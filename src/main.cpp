@@ -37,6 +37,8 @@
 #include "runtime_handlers.h"
 #include "string_formatter.h"
 #include "main_menu.h"
+#include "engine_client/engine_client_session.h"
+#include "engine_client/game_session.h"
 #include "engine_client/protocol_engine.h"
 #include "mapsharing.h"
 #include "options.h"
@@ -233,6 +235,7 @@ int main( int argc, char *argv[] )
     auto replay_record_path = std::string{};
     auto replay_play_path = std::string{};
     auto state_hash_log_path = std::string{};
+    auto contract_record_path = std::string{};
     bool verifyexit = false;
     bool check_mods = false;
     auto check_mods_mode = init::check_mods_mode::default_mods;
@@ -284,7 +287,7 @@ int main( int argc, char *argv[] )
                 return 1;
             };
         };
-        const auto first_pass_arguments = std::array<arg_handler, 20> {{
+        const auto first_pass_arguments = std::array<arg_handler, 21> {{
                 {
                     "--seed", "<string of letters and or numbers>",
                     "Sets the random number generator's seed value",
@@ -317,6 +320,12 @@ int main( int argc, char *argv[] )
                     "Write hashes of the game state after every turn to a new file, to compare runs",
                     section_default,
                     path_argument( state_hash_log_path ),
+                },
+                {
+                    "--contract-record", "<jsonl path>",
+                    "Write every publication of the client contract, its events and the snapshot it leaves, to a new file",
+                    section_default,
+                    path_argument( contract_record_path ),
                 },
                 {
                     "--jsonverify", nullptr,
@@ -895,6 +904,7 @@ int main( int argc, char *argv[] )
     } else {
         rng_set_engine_seed( seed );
     }
+    if( !contract_record_path.empty() ) { engine_client::process_session().record_to( contract_record_path ); }
 
     g = std::make_unique<game>();
     // First load and initialize everything that does not
@@ -972,7 +982,9 @@ int main( int argc, char *argv[] )
     replay_buffered_debugmsg_prompts();
 
     while( true ) {
+        game_session::set_running( false );
         if( !world.empty() ) {
+            game_session::set_phase( "loading" );
             if( !g->load( world ) ) {
                 break;
             }
@@ -987,9 +999,13 @@ int main( int argc, char *argv[] )
 
         shared_ptr_fast<ui_adaptor> ui = g->create_or_get_main_ui_adaptor();
         options_manager::cache_balance_options();
+        game_session::set_running( true );
         while( !g->do_turn() ) { replay::log_state_hash(); }
+        game_session::set_running( false );
     }
 
+    game_session::set_phase( "shutting_down" );
+    if( protocol_engine() ) { engine_client::process_session().interrupt( engine_client::error::not_ready ); }
     exit_handler( replay::is_enabled() ? 0 : -999 );
     return 0;
 }

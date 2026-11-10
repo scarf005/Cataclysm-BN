@@ -1,21 +1,16 @@
-#include "avatar.h"
 #include "color_loader.h"
-#include "cuboid_rectangle.h"
 #include "cursesdef.h"
 #include "cursesport.h"
+#include "engine_client/engine_client_session.h"
+#include "engine_client/engine_client_world.h"
 #include "game.h"
 #include "game_client/client_memory.h"
-#include "game_client/client_render_hooks.h"
 #include "game_constants.h"
 #include "hsv_color.h"
 #include "input.h"
-#include "json.h"
-#include "map/map.h"
 #include "ncurses_def.h"
 #include "options.h"
 #include "output.h"
-#include "vehicle/vehicle.h"
-#include "vehicle/vpart_position.h"
 
 #if defined(_WIN32)
 #    include "platform_win.h"
@@ -44,6 +39,8 @@ auto catacurses::init_interface() -> void {
     auto palette = std::array<RGBColor, color_loader<RGBColor>::COLOR_NAMES_COUNT>{};
     color_loader<RGBColor>().load(palette);
     memory::initialize(width, height);
+    engine_client::process_session().set_world_capture(
+        &engine_client::world::capture_world, &engine_client::world::capture_patch);
 }
 
 auto catacurses::endwin() -> void { memory::shutdown(); }
@@ -63,7 +60,7 @@ auto resize_term(const int cell_w, const int cell_h) -> void { memory::resize(ce
 
 auto input_manager::read_native_input_event() -> input_event {
     memory::set_timeout(get_timeout());
-    const auto result = memory::read_input();
+    const auto result = engine_client::process_session().delivered(memory::read_input());
     previously_pressed_key = result.type == input_event_t::keyboard ? result.get_first_input() : 0;
     return result;
 }

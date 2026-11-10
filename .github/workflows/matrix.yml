@@ -408,7 +408,8 @@ jobs:
       - name: build
         run: |
           cmake --preset linux-slim -DTILES=OFF -DSOUND=OFF -DMCP=ON
-          cmake --build out/build/linux-slim --target cataclysm-bn-mcp cata_test-mcp
+          cmake --build out/build/linux-slim --target cataclysm-bn-mcp cata_test-mcp cata_test-mcp-messages
       - name: run tests
         run: |
           ./out/build/linux-slim/tests/cata_test-mcp -w NoTests --use-colour yes --rng-seed time --error-format=github-action
+          ./out/build/linux-slim/tests/cata_test-mcp-messages -w NoTests --use-colour yes --rng-seed 424242 --error-format=github-action

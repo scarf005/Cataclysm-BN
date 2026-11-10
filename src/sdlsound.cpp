@@ -934,6 +934,7 @@ auto load_soundset() -> void
 }
 
 auto sound_supported() -> bool { return true; }
+auto soundpack_path() -> std::string { return current_soundpack_path; }
 
 #else
 
@@ -944,5 +945,6 @@ auto play_music( const std::string &/*playlist*/ ) -> void {}
 auto stop_music() -> void {}
 auto update_volumes() -> void {}
 auto load_soundset() -> void {}
+auto soundpack_path() -> std::string { return {}; }
 
 #endif

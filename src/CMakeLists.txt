@@ -333,7 +333,8 @@ endif ()
 if (MCP)
     add_library(cataclysm-bn-mcp-common OBJECT
             ${CATACLYSM_BN_MCP_SOURCES}
-            ${CURSESPORT_CPP})
+            ${CURSESPORT_CPP}
+            ${SDLSOUND_CPP})
     target_link_libraries(cataclysm-bn-mcp-common PUBLIC cataclysm-bn-common)
     setup_common_target_properties(cataclysm-bn-mcp-common)
 
