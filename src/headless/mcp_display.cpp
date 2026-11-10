@@ -8,6 +8,7 @@
 #include "game_constants.h"
 #include "hsv_color.h"
 #include "input.h"
+#include "mcp/mcp_session.h"
 #include "ncurses_def.h"
 #include "options.h"
 #include "output.h"
@@ -43,7 +44,10 @@ auto catacurses::init_interface() -> void {
         &engine_client::world::capture_world, &engine_client::world::capture_patch);
 }
 
-auto catacurses::endwin() -> void { memory::shutdown(); }
+auto catacurses::endwin() -> void {
+    bn::mcp::finish_session();
+    memory::shutdown();
+}
 
 auto cata_cursesport::curses_drawwindow(const catacurses::window& win) -> void {
     memory::draw_window(win);

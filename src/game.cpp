@@ -116,6 +116,7 @@
 #include "map_iterator.h"
 #include "map_memory.h"
 #include "mapsharing.h"
+#include "mcp/mcp_session.h"
 #include "memorial_logger.h"
 #include "memory_fast.h"
 #include "messages.h"
@@ -2693,6 +2694,7 @@ void game::process_activity()
             restore_debug_infinite_speed_moves( before_avatar_moves );
         }
     }
+    if( u.activity ) { bn::mcp::publish_activity(); }
 }
 
 auto game::debug_infinite_speed_can_freeze_time() const -> bool

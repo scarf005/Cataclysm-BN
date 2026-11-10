@@ -34,6 +34,7 @@
 #include "input.h"
 #include "language.h"
 #include "loading_ui.h"
+#include "mcp/mcp_session.h"
 #include "runtime_handlers.h"
 #include "string_formatter.h"
 #include "main_menu.h"
@@ -730,6 +731,7 @@ int main( int argc, char *argv[] )
         }
     }
 
+    if( !test_mode ) { bn::mcp::start_session(); }
     preload_config::load();
 
     std::string current_path = std::filesystem::current_path().string();

@@ -62,6 +62,7 @@
 #include "map/mapdata.h"
 #include "map_memory.h"
 #include "mapsharing.h"
+#include "mcp/mcp_session.h"
 #include "messages.h"
 #include "monster.h"
 #include "mtype.h"
@@ -1956,6 +1957,7 @@ bool game::handle_action()
         // Check if we have an auto-move destination
         if( u.has_destination() ) {
             ZoneScopedN( "handle_action_get_auto_move" );
+            bn::mcp::publish_step();
             act = u.get_next_auto_move_direction();
             if( act == ACTION_NULL ) {
                 add_msg( m_info, _( "Auto-move canceled" ) );
