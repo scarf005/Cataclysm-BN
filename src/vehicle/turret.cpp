@@ -5,6 +5,7 @@
 #include "creature.h"
 #include "creature_functions.h"
 #include "debug.h"
+#include "engine_client/protocol_engine.h"
 #include "enums.h"
 #include "game.h"
 #include "gun_mode.h"
@@ -396,6 +397,11 @@ void vehicle::turrets_set_targeting() {
                     : _("manual (turret control unit required for auto mode)"));
         }
 
+        if (protocol_engine()) {
+            for (auto row = 0; row < static_cast<int>(menu.entries.size()); row++) {
+                menu.entries[row].retval = row;
+            }
+        }
         menu.query();
         if (menu.ret < 0 || static_cast<size_t>(menu.ret) >= turrets.size()) { break; }
 

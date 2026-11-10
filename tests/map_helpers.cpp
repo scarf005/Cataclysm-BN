@@ -9,6 +9,7 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "distribution_grid.h"
+#include "engine_client/protocol_engine.h"
 #include "game.h"
 #include "game_constants.h"
 #include "map/field.h"
@@ -41,9 +42,21 @@ void wipe_map_terrain() {
     const int mapsize = here.getmapsize() * SEEX;
     for (int z = -2; z <= OVERMAP_HEIGHT; ++z) {
         const ter_id terrain = z == 0 ? t_grass : z < 0 ? t_rock : t_open_air;
-        for (int x = 0; x < mapsize; ++x) {
-            for (int y = 0; y < mapsize; ++y) {
-                g->m.set(tripoint_bub_ms{x, y, z}, terrain, f_null);
+        // The headless protocol engine sets only the tiles that differ: set() is costly and marks
+        // the caches of their level dirty, and a level left as it was keeps caches that match it.
+        for (int x = 0; x < mapsize; x += protocol_engine() ? SEEX : 1) {
+            for (int y = 0; y < mapsize; y += protocol_engine() ? SEEY : 1) {
+                if (!protocol_engine()) {
+                    g->m.set(tripoint_bub_ms{x, y, z}, terrain, f_null);
+                    continue;
+                }
+                const auto* const sm = g->m.get_submap_at(tripoint_bub_ms{x, y, z});
+                for (const auto p : submap_tiles()) {
+                    if (sm != nullptr && sm->get_ter(p) == terrain && sm->get_furn(p) == f_null) {
+                        continue;
+                    }
+                    g->m.set(tripoint_bub_ms{x + p.x(), y + p.y(), z}, terrain, f_null);
+                }
             }
         }
     }
@@ -120,8 +133,20 @@ static auto clear_simulated_fields() -> void {
 
 void clear_items(const int zlevel) {
     const int mapsize = g->m.getmapsize() * SEEX;
-    for (int x = 0; x < mapsize; ++x) {
-        for (int y = 0; y < mapsize; ++y) { g->m.i_clear(tripoint_bub_ms{x, y, zlevel}); }
+    // The headless protocol engine clears only the squares that have items or light.
+    for (int x = 0; x < mapsize; x += protocol_engine() ? SEEX : 1) {
+        for (int y = 0; y < mapsize; y += protocol_engine() ? SEEY : 1) {
+            if (!protocol_engine()) {
+                g->m.i_clear(tripoint_bub_ms{x, y, zlevel});
+                continue;
+            }
+            const auto* const sm = g->m.get_submap_at(tripoint_bub_ms{x, y, zlevel});
+            for (const auto p : submap_tiles()) {
+                // i_clear() on an empty unlit square would only refresh its submap's indexes.
+                if (sm != nullptr && sm->get_items(p).empty() && sm->get_lum(p) == 0) { continue; }
+                g->m.i_clear(tripoint_bub_ms{x + p.x(), y + p.y(), zlevel});
+            }
+        }
     }
 }
 
@@ -149,10 +174,33 @@ void clear_map() {
         const auto size = g->m.getmapsize();
         g->m.update_active_load_region(begin, begin + point_rel_sm(size, size));
     }
+    // A resident submap outside the bubble keeps its active items' processing turns, which a
+    // test that sets the clock back would replay differently.
+    if (protocol_engine()) {
+        auto& buffer = g->m.get_mapbuffer();
+        const auto active = buffer.get_submaps_with_active_items() | std::ranges::to<std::vector>();
+        for (const auto& sm : active) {
+            for (const auto p : submap_tiles()) { buffer.clear_items(project_combine(sm, p)); }
+        }
+    }
     // Reset the distribution grid tracker so that stale grids from a previous
     // test's Catch2 WHEN section do not bleed into the next run.  The tracker
     // is a global singleton; grid_at() rebuilds on demand, so clearing here is safe.
     get_distribution_grid_tracker().clear();
+}
+
+auto make_open_air_uniform() -> void {
+    auto& here = get_map();
+    for (const auto z : std::views::iota(1, OVERMAP_HEIGHT + 1)) {
+        for (const auto y : std::views::iota(0, here.getmapsize())) {
+            for (const auto x : std::views::iota(0, here.getmapsize())) {
+                auto* const sm = here.get_submap_at(tripoint_bub_ms(x * SEEX, y * SEEY, z));
+                if (sm == nullptr) { continue; }
+                sm->set_all_ter(t_open_air);
+                sm->is_uniform = true;
+            }
+        }
+    }
 }
 
 void put_player_underground() {

@@ -19,6 +19,8 @@ bool sounds::sound_enabled = false;
 
 #include "cached_options.h"
 #include "debug.h"
+#include "engine_client/engine_client_presentation.h"
+#include "engine_client/protocol_engine.h"
 #include "init.h"
 #include "json.h"
 #include "messages.h"
@@ -109,6 +111,25 @@ static auto sfx_group_to_tag( const sfx::group group ) -> const char *
 namespace
 {
 
+/// The reserved channels a group fades together, for the clients of the headless protocol engine.
+auto group_channels( const sfx::group group ) -> std::vector<sfx::channel>
+{
+    using ch = sfx::channel;
+    switch( group ) {
+        case sfx::group::time_of_day:
+            return { ch::daytime_outdoors_env, ch::nighttime_outdoors_env };
+        case sfx::group::weather:
+            return { ch::underground_env, ch::indoors_env, ch::indoors_rain_env, ch::outdoors_snow_env,
+                     ch::outdoors_flurry_env, ch::outdoors_thunderstorm_env, ch::outdoors_rain_env,
+                     ch::outdoors_drizzle_env, ch::outdoor_blizzard };
+        case sfx::group::context_themes:
+            return { ch::danger_extreme_theme, ch::danger_high_theme, ch::danger_medium_theme, ch::danger_low_theme };
+        case sfx::group::fatigue:
+            return { ch::stamina_75, ch::stamina_50, ch::stamina_35 };
+    }
+    return {};
+}
+
 // SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK expands to a C-style cast.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wold-style-cast"
@@ -180,6 +201,10 @@ static auto get_free_temp_track() -> MIX_Track *
 
 auto init_sound() -> bool
 {
+    // The headless protocol engine plays nothing: its clients play the sounds it publishes.
+    if( protocol_engine() ) {
+        return false;
+    }
     if( sound_init_success ) {
         return true;
     }
@@ -379,6 +404,10 @@ void musicFinished()
 
 auto play_music( const std::string &playlist ) -> void
 {
+    if( protocol_engine() ) {
+        engine_client::presentation::record_music( playlist );
+        return;
+    }
     const auto iter = playlists.find( playlist );
     if( iter == playlists.end() ) {
         return;
@@ -409,6 +438,10 @@ auto play_music( const std::string &playlist ) -> void
 
 auto stop_music() -> void
 {
+    if( protocol_engine() ) {
+        engine_client::presentation::record_music( {} );
+        return;
+    }
     if( test_mode ) {
         return;
     }
@@ -428,6 +461,9 @@ auto stop_music() -> void
 
 auto update_volumes() -> void
 {
+    if( protocol_engine() ) {
+        return;
+    }
     if( test_mode ) {
         return;
     }
@@ -491,7 +527,8 @@ static auto add_sfx_path( const std::string &path ) -> int
 
 auto sfx::load_sound_effects( const JsonObject &jsobj ) -> void
 {
-    if( !sound_init_success ) {
+    // The headless protocol engine reads the sound pack to know which sounds it has.
+    if( !sound_init_success && !protocol_engine() ) {
         return;
     }
     const id_and_variant key( jsobj.get_string( "id" ), jsobj.get_string( "variant", "default" ) );
@@ -509,6 +546,8 @@ auto sfx::load_sound_effects( const JsonObject &jsobj ) -> void
 auto sfx::load_sound_effect_preload( const JsonObject &jsobj ) -> void
 {
     if( !sound_init_success ) {
+        // The headless protocol engine reads the sound pack, but it loads no audio.
+        if( protocol_engine() ) { jsobj.allow_omitted_members(); }
         return;
     }
     for( JsonObject aobj : jsobj.get_array( "preload" ) ) {
@@ -521,6 +560,8 @@ auto sfx::load_sound_effect_preload( const JsonObject &jsobj ) -> void
 auto sfx::load_playlist( const JsonObject &jsobj ) -> void
 {
     if( !sound_init_success ) {
+        // The headless protocol engine reads the sound pack, but its clients play the music.
+        if( protocol_engine() ) { jsobj.allow_omitted_members(); }
         return;
     }
     for( JsonObject playlist : jsobj.get_array( "playlists" ) ) {
@@ -594,6 +635,10 @@ bool valid_last_time_played( MIX_Audio *audio, const int res_id, const std::stri
 auto sfx::play_variant_sound( const std::string &id, const std::string &variant,
                               const int volume, const bool stacks ) -> void
 {
+    if( protocol_engine() ) {
+        engine_client::presentation::record_sound_effect( { .id = id, .variant = variant, .volume = volume, .stacks = stacks } );
+        return;
+    }
     if( test_mode ) {
         return;
     }
@@ -639,6 +684,10 @@ auto sfx::play_variant_sound( const std::string &id, const std::string &variant,
                               const units::angle angle,
                               double /*pitch_min*/, double /*pitch_max*/, const bool stacks ) -> void
 {
+    if( protocol_engine() ) {
+        engine_client::presentation::record_sound_effect( { .id = id, .variant = variant, .volume = volume, .angle = angle, .stacks = stacks } );
+        return;
+    }
     if( test_mode ) {
         return;
     }
@@ -679,11 +728,31 @@ auto sfx::play_variant_sound( const std::string &id, const std::string &variant,
     }
 }
 
+auto sfx::play_paced_sound( const paced_sound_options &options ) -> void
+{
+    if( protocol_engine() ) {
+        engine_client::presentation::record_sound_effect( {
+            .id = options.id, .variant = options.variant, .volume = options.volume,
+            .angle = options.angle, .stacks = options.stacks, .wait_ms = options.wait_ms
+        } );
+        return;
+    }
+    play_variant_sound( options.id, options.variant, options.volume, options.angle, 0.8, 1.2,
+                        options.stacks );
+}
+
 auto sfx::play_ambient_variant_sound( const std::string &id, const std::string &variant,
                                       const int volume, const channel channel,
                                       const int fade_in_duration,
                                       double /*pitch*/, const int loops ) -> void
 {
+    if( protocol_engine() ) {
+        engine_client::presentation::record_channel_sound( {
+            .channel = channel, .id = id, .variant = variant, .volume = volume,
+            .fade_in_ms = fade_in_duration, .loops = loops
+        } );
+        return;
+    }
     if( test_mode ) {
         return;
     }
@@ -749,6 +818,10 @@ auto sfx::play_ambient_variant_sound( const std::string &id, const std::string &
 
 auto sfx::fade_audio_group( const group group, const int duration ) -> void
 {
+    if( protocol_engine() ) {
+        for( const auto channel : group_channels( group ) ) { engine_client::presentation::record_channel_stop( channel, duration ); }
+        return;
+    }
     if( test_mode ) {
         return;
     }
@@ -760,6 +833,10 @@ auto sfx::fade_audio_group( const group group, const int duration ) -> void
 
 auto sfx::fade_audio_channel( const channel channel, const int duration ) -> void
 {
+    if( protocol_engine() ) {
+        engine_client::presentation::record_channel_stop( channel, duration );
+        return;
+    }
     if( test_mode ) {
         return;
     }
@@ -775,6 +852,10 @@ auto sfx::fade_audio_channel( const channel channel, const int duration ) -> voi
 
 auto sfx::is_channel_playing( const channel channel ) -> bool
 {
+    if( protocol_engine() ) {
+        // The channels play what the published facts told them to.
+        return !test_mode && engine_client::presentation::channel_playing( channel );
+    }
     if( test_mode ) {
         return false;
     }
@@ -787,6 +868,10 @@ auto sfx::is_channel_playing( const channel channel ) -> bool
 
 auto sfx::stop_sound_effect_fade( const channel channel, const int duration ) -> void
 {
+    if( protocol_engine() ) {
+        engine_client::presentation::record_channel_stop( channel, duration );
+        return;
+    }
     if( test_mode ) {
         return;
     }
@@ -802,6 +887,10 @@ auto sfx::stop_sound_effect_fade( const channel channel, const int duration ) ->
 
 auto sfx::stop_sound_effect_timed( const channel channel, const int time ) -> void
 {
+    if( protocol_engine() ) {
+        if( channel != channel::any ) { engine_client::presentation::record_channel_stop( channel, time ); }
+        return;
+    }
     if( test_mode ) {
         return;
     }
@@ -817,6 +906,10 @@ auto sfx::stop_sound_effect_timed( const channel channel, const int time ) -> vo
 
 auto sfx::set_channel_volume( const channel channel, const int volume ) -> int
 {
+    if( protocol_engine() ) {
+        engine_client::presentation::record_channel_change( { .channel = channel, .volume = volume } );
+        return test_mode ? 0 : -1;
+    }
     if( test_mode ) {
         return 0;
     }
@@ -839,6 +932,10 @@ auto sfx::set_channel_volume( const channel channel, const int volume ) -> int
 auto sfx::set_channel_3d_position( const channel channel, const units::angle angle,
                                    int /*distance*/ ) -> void
 {
+    if( protocol_engine() ) {
+        engine_client::presentation::record_channel_change( { .channel = channel, .angle = angle } );
+        return;
+    }
     if( !sound_init_success || channel == channel::any ) {
         return;
     }

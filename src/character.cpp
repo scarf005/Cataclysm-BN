@@ -1,4 +1,7 @@
 #include "character.h"
+#include "engine_client/protocol_engine.h"
+#include "engine_client/engine_client_presentation.h"
+#include "engine_client/engine_client_contract.h"
 
 #include "action.h"
 #include "action_time_scale.h"
@@ -2068,6 +2071,9 @@ float Character::night_vision_sight_range() const
 void Character::recalc_sight_limits()
 {
     ZoneScopedN( "recalc_sight_limits" );
+    const auto previous_limit = sight_max;
+    const auto previous_modes = vision_mode_cache;
+    const auto previous_nv = nv_range;
     sight_max = 9999;
     vision_mode_cache.reset();
 
@@ -2144,6 +2150,12 @@ void Character::recalc_sight_limits()
     } else if( has_artifact_with( AEP_CLAIRVOYANCE ) ||
                has_effect_with_flag( flag_EFFECT_CLAIRVOYANCE ) ) {
         vision_mode_cache.set( VISION_CLAIRVOYANCE );
+    }
+    // Invalidate only changed native actor inputs, including changes hidden by
+    // the final visibility threshold/range clamps. Inactive actors are not owners.
+    if( protocol_engine() && g && this == &get_avatar() && ( previous_limit != sight_max ||
+            previous_modes != vision_mode_cache || previous_nv != nv_range ) ) {
+        get_map().invalidate_visibility_caches();
     }
 }
 
@@ -10181,6 +10193,7 @@ void Character::apply_damage( Creature *source, item *source_weapon, item *sourc
         debugmsg( "Wacky body part hurt!" );
         hurt = bodypart_id( "torso" );
     }
+    engine_client::presentation::record_damage( { .hurt = *this, .part = hurt, .amount = dam } );
 
     mod_pain( dam / 2 );
 
@@ -12301,11 +12314,17 @@ bool Character::knows_trap( const tripoint_bub_ms &pos ) const
 void Character::add_known_trap( const tripoint_bub_ms &pos, const trap &t )
 {
     const auto p = bub_to_abs( pos );
+    const auto previous = known_traps.find( p );
+    const auto changed = t.is_null() ? previous != known_traps.end() :
+                         previous == known_traps.end() || previous->second != t.id.str();
     if( t.is_null() ) {
         known_traps.erase( p );
     } else {
         // TODO: known_traps should map to a trap_str_id
         known_traps[p] = t.id.str();
+    }
+    if( protocol_engine() && changed && g && this == &get_avatar() ) {
+        get_map().set_memory_seen_cache_dirty( pos );
     }
 }
 
@@ -12399,7 +12418,7 @@ std::vector<std::string> Character::short_description_parts() const
     if( !worn_str.empty() ) {
         result.push_back( _( "Wearing: " ) + worn_str );
     }
-    const int visibility_cap = 0; // no cap
+    const auto visibility_cap = 0; // no cap
     const auto trait_str = visible_mutations( visibility_cap );
     if( !trait_str.empty() ) {
         result.push_back( _( "Traits: " ) + trait_str );
@@ -12407,9 +12426,43 @@ std::vector<std::string> Character::short_description_parts() const
     return result;
 }
 
+auto Character::equipment_facts( const int visibility_cap ) const ->
+std::vector<engine_client::fact>
+{
+    auto facts = std::vector<engine_client::fact> {};
+    if( is_armed() ) {
+        facts.push_back( { .kind = "wielding", .label = _( "Wielding: " ), .text = primary_weapon().tname(),
+                           .color = c_red } );
+    }
+    const auto worn_str = enumerate_as_string( worn.begin(), worn.end(),
+    []( const item * const & it ) {
+        return it->tname();
+    } );
+    if( !worn_str.empty() ) {
+        facts.push_back( { .kind = "wearing", .label = _( "Wearing: " ), .text = worn_str, .color = c_light_gray } );
+    }
+    const auto trait_str = visible_mutations( visibility_cap );
+    if( !trait_str.empty() ) {
+        facts.push_back( { .kind = "traits", .label = _( "Traits: " ), .text = trait_str, .color = c_light_gray } );
+    }
+    return facts;
+}
+
 std::string Character::short_description() const
 {
     return join( short_description_parts(), ";   " );
+}
+
+auto Character::info_facts() const -> std::vector<engine_client::fact>
+{
+    const auto bar = ::get_hp_bar( get_hp(), get_hp_max(), false );
+    auto facts = std::vector<engine_client::fact> {};
+    facts.push_back( { .kind = "hp", .text = bar.first, .color = bar.second,
+    .values = { { "hp", get_hp() }, { "max", get_hp_max() } } } );
+    facts.push_back( { .kind = "creature", .text = string_format( _( "You (%s)" ), name ), .color = basic_symbol_color() } );
+    const auto visibility_cap = 0; // no cap
+    std::ranges::copy( equipment_facts( visibility_cap ), std::back_inserter( facts ) );
+    return facts;
 }
 
 auto Character::print_info( const catacurses::window &w, int vStart, int vLines,

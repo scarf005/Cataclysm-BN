@@ -34,6 +34,8 @@
 #include "gun_mode.h"
 #include "input.h"
 #include "item.h"
+#include "engine_client/protocol_engine.h"
+#include "engine_client/engine_client_presentation.h"
 #include "item_functions.h"
 #include "itype.h"
 #include "line.h"
@@ -1419,13 +1421,19 @@ int ranged::fire_gun( Character &who, const tripoint_bub_ms &target, int max_sho
             projectile.add_effect( ammo_effect_NO_CRIT );
         }
         if( !shape ) {
-            const auto render_multishot = shot_count > 1 && get_option<bool>( "ANIMATION_PROJECTILES" );
+            const auto render_multishot = shot_count > 1 && ( protocol_engine() ||
+                                          get_option<bool>( "ANIMATION_PROJECTILES" ) );
             const auto render_projectile = projectile;
             auto projectile_trajectories = std::vector<std::vector<tripoint_bub_ms>> {};
             projectile_trajectories.reserve( shot_count );
             auto grouped_shot_hits = std::vector<grouped_shot_hit> {};
+            // A protocol client sees the pellets of a multishot together, and native frontends see
+            // them in one animation.
+            auto pellets = std::optional<scoped_projectile_group> {};
             auto animation_suppression = std::optional<scoped_projectile_animation_suppression> {};
-            if( render_multishot ) {
+            if( render_multishot && protocol_engine() ) {
+                pellets.emplace();
+            } else if( render_multishot ) {
                 animation_suppression.emplace();
             }
             auto shell_hit = false;
@@ -1972,6 +1980,7 @@ dealt_projectile_attack throw_item( Character &who, const tripoint_bub_ms &targe
     // This should generally have values below ~20*sqrt(skill_lvl)
     const float final_xp_mult = range_factor * damage_factor;
 
+    engine_client::presentation::record_throw( { .by = who, .thrown = thrown, .from = throw_from, .to = target } );
     auto dealt_attack = projectile_attack( proj, throw_from, target, dispersion, &who );
 
     const double missed_by = dealt_attack.missed_by;
