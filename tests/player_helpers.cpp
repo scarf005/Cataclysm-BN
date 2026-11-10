@@ -24,7 +24,9 @@
 #include "stomach.h"
 #include "string_id.h"
 #include "type_id.h"
+#include "vitamin.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <list>
 #include <memory>
@@ -59,6 +61,8 @@ void clear_character(player& dummy, bool debug_storage) {
     dummy.remove_primary_weapon();
     dummy.clear_mutations();
     dummy.forget_all_recipes();
+    // Clearing keeps the grown table, whose layout would order the mutations.
+    dummy.my_mutations = {};
 
     // Prevent spilling, but don't cause encumbrance
     if (debug_storage && !dummy.has_trait(trait_id("DEBUG_STORAGE"))) {
@@ -75,6 +79,8 @@ void clear_character(player& dummy, bool debug_storage) {
     // contents (needs to happen before clear_morale).
     dummy.stomach.empty();
     dummy.consumption_history->elems.clear();
+    // As a new character's: a deficiency an earlier test starved into it would blind it at night.
+    std::ranges::for_each(vitamin::all(), [&](const auto& v) { dummy.vitamin_set(v.id, 0); });
     item& food = *item::spawn_temporary("debug_nutrition");
     dummy.eat(food);
 
@@ -103,6 +109,8 @@ void clear_character(player& dummy, bool debug_storage) {
     dummy.clear_effects();   // mark effects for removal
     dummy.process_effects(); // actually remove them
     dummy.set_underwater(false);
+    // Removing a blindness or a sleep leaves the sight it limited cut short until recalculated.
+    dummy.recalc_sight_limits();
 
     // Make stats nominal.
     dummy.str_max = 8;
@@ -130,6 +138,7 @@ void clear_character(player& dummy, bool debug_storage) {
 void clear_avatar() {
     g->u.grab(OBJECT_NONE);
     clear_character(g->u);
+    g->u.reset_all_missions();
 }
 
 void process_activity(player& dummy) {

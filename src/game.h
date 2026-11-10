@@ -1067,7 +1067,9 @@ class game : public submap_load_listener
         auto has_activity_skip_relevant_vehicle() -> bool;
         auto run_activity_skip_batch_turns( int skipped_turns,
                                             const activity_skip_fire_submap_list &fire_submaps ) -> void;
+    public:
         auto handle_wait_activity_redraw( bool force = false ) -> void;
+    private:
         auto run_activity_cadence_boundary() -> void;
         void handle_key_blocking_activity(); // Abort reading etc.
         void open_consume_item_menu(); // Custom menu for consuming specific group of items
@@ -1344,7 +1346,9 @@ class game : public submap_load_listener
         /// is set and before bind_dimension().
         auto activate_dimension_state( const dimension_id &new_dim_id,
                                        const dimension_id &old_dim_id ) -> void;
+    public:
         auto release_active_load_regions() -> void;
+    private:
         auto update_active_load_regions( const dimension_id &dim_id,
                                          const point_abs_sm &begin,
                                          const point_abs_sm &end ) -> void;
