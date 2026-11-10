@@ -13,6 +13,7 @@
 #    include "cursesport.h"
 #    include "debug.h"
 #    include "dynamic_atlas.h"
+#    include "engine_client/protocol_engine.h"
 #    include "filesystem.h"
 #    include "font_loader.h"
 #    include "game.h"
@@ -3717,6 +3718,8 @@ static void init_term_size_and_scaling_factor()
     TERMINAL_WIDTH = terminal.x / scaling_factor;
     TERMINAL_HEIGHT = terminal.y / scaling_factor;
 }
+
+auto protocol_engine() -> bool { return false; }
 
 //Basic Init, create the font, backbuffer, etc
 void catacurses::init_interface()

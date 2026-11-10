@@ -23,6 +23,7 @@
 #include "cursesdef.h"
 #include "catacharset.h"
 #include "color.h"
+#include "engine_client/protocol_engine.h"
 #include "game_ui.h"
 #include "output.h"
 #include "ui_manager.h"
@@ -301,6 +302,8 @@ void catacurses::resizeterm()
         catacurses::doupdate();
     }
 }
+
+auto protocol_engine() -> bool { return false; }
 
 // init_interface is defined in another cpp file, depending on build type:
 // wincurse.cpp for Windows builds without SDL and sdltiles.cpp for SDL builds.

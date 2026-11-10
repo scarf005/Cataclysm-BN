@@ -387,3 +387,28 @@ jobs:
       android-localize: false
       upload-artifacts: true
     secrets: inherit
+
+  mcp:
+    name: MCP engine
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mold ccache gettext libsqlite3-dev zlib1g-dev
+      - uses: aminya/setup-cpp@v1
+        with:
+          compiler: llvm-${{ env.LLVM_VERSION }}
+          cmake: true
+          ninja: true
+          setup-cpp: false
+      - name: build
+        run: |
+          cmake --preset linux-slim -DTILES=OFF -DSOUND=OFF -DMCP=ON
+          cmake --build out/build/linux-slim --target cataclysm-bn-mcp cata_test-mcp
+      - name: run tests
+        run: |
+          ./out/build/linux-slim/tests/cata_test-mcp -w NoTests --use-colour yes --rng-seed time --error-format=github-action

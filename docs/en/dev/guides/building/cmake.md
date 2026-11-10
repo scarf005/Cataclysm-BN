@@ -392,6 +392,7 @@ Installation prefix for binaries, resources, and documentation files.
 | --------------------- | --------------------------------------- | --------------------------------------------------------------------------------- |
 | `CURSES`              | `ON` (`OFF` with `TILES`)               | Build curses version.                                                             |
 | `TILES`               | `OFF`                                   | Build graphical tileset version.                                                  |
+| `MCP`                 | `OFF`                                   | Build the headless protocol engine `cataclysm-bn-mcp`.                            |
 | `SOUND`               | `ON`                                    | Build audio support.                                                              |
 | `LANGUAGES`           | `" "`                                   | Build specificed language support.                                                |
 | `TESTS`               | `ON`                                    | Build test units.                                                                 |

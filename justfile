@@ -3,7 +3,7 @@ set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 default:
     @just --list
 
-# Build the game and its tests: just build [tiles|curses|all] [--no-sound].
+# Build the game and its tests: just build [tiles|curses|mcp|all] [--no-sound].
 [positional-arguments]
 build *args:
     #!/usr/bin/env bash
@@ -11,18 +11,19 @@ build *args:
     frontend=tiles sound=ON dir=out/build/linux-full
     for arg in "$@"; do
         case $arg in
-            tiles | curses | all) frontend=$arg ;;
+            tiles | curses | mcp | all) frontend=$arg ;;
             --no-sound) sound=OFF ;;
-            *) echo "usage: just build [tiles|curses|all] [--no-sound]" >&2; exit 2 ;;
+            *) echo "usage: just build [tiles|curses|mcp|all] [--no-sound]" >&2; exit 2 ;;
         esac
     done
-    tiles="cataclysm-bn-tiles cata_test-tiles" curses="cataclysm-bn cata_test"
+    tiles="cataclysm-bn-tiles cata_test-tiles" curses="cataclysm-bn cata_test" mcp="cataclysm-bn-mcp cata_test-mcp"
     case $frontend in
         tiles) targets=$tiles ;;
         curses) targets=$curses ;;
-        all) targets="$tiles $curses" ;;
+        mcp) targets=$mcp ;;
+        all) targets="$tiles $curses $mcp" ;;
     esac
-    cmake --preset linux-full -B "$dir" -DTILES=ON -DCURSES=ON -DSOUND="$sound" > /dev/null
+    cmake --preset linux-full -B "$dir" -DTILES=ON -DCURSES=ON -DMCP=ON -DSOUND="$sound" > /dev/null
     cmake --build "$dir" --target $targets
     echo "binaries: $dir/src, tests: $dir/tests"
 

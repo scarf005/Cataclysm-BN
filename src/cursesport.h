@@ -1,10 +1,8 @@
 #pragma once
 
-#include <utility>
-#if defined(TILES) || defined(_WIN32)
-
 #include <array>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "point.h"
@@ -86,7 +84,3 @@ int projected_window_height();
 bool handle_resize( int w, int h );
 void resize_term( int cell_w, int cell_h );
 int get_scaling_factor();
-
-#endif
-
-

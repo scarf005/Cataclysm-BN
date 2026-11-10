@@ -1,4 +1,4 @@
-if (BUILD_TESTING AND (TILES OR CURSES))
+if (BUILD_TESTING AND (TILES OR CURSES OR MCP))
     file(GLOB CATACLYSM_BN_TEST_SOURCES
             ${CMAKE_SOURCE_DIR}/tests/*.cpp)
 
@@ -12,6 +12,12 @@ if (BUILD_TESTING AND (TILES OR CURSES))
 
     # Catch2 v2 uses __COUNTER__, which Clang 22 reports under -Wpedantic.
     set(CATCH2_COMPILE_OPTIONS $<$<CXX_COMPILER_ID:Clang>:-Wno-c2y-extensions>)
+
+    # What only the headless protocol engine has is tested only against it.
+    set(MCP_TEST_REGEX "/tests/(client_(command|input|interaction[^/]*|memory|screen_support|text_interaction)|drawn_screen|editmap_screen|engine_client_[^/]*|iteminfo_observation|bionics_fuel_observation|map_perception_[^/]*|mcp_server|native_(info_render|overmap_render)|overmap_screen|screen_[^/]*|settings_native_pin|spell_menu|step_cost|target_screen|vending_screen|zones_screen)_test\\.cpp$")
+    set(CATACLYSM_BN_TEST_MCP_SOURCES ${CATACLYSM_BN_TEST_SOURCES})
+    list(FILTER CATACLYSM_BN_TEST_MCP_SOURCES INCLUDE REGEX "${MCP_TEST_REGEX}")
+    list(FILTER CATACLYSM_BN_TEST_SOURCES EXCLUDE REGEX "${MCP_TEST_REGEX}")
 
     cata_split_frontend_sources("${CATACLYSM_BN_TEST_SOURCES}"
         CATACLYSM_BN_TEST_FRONTEND_SOURCES CATACLYSM_BN_TEST_SHARED_SOURCES)
@@ -49,7 +55,7 @@ if (BUILD_TESTING AND (TILES OR CURSES))
 
     if (CURSES)
         add_executable(cata_test ${CATACLYSM_BN_TEST_FRONTEND_SOURCES})
-        target_link_libraries(cata_test PRIVATE cataclysm-bn-common cataclysm-bn-game cata_test-common)
+        target_link_libraries(cata_test PRIVATE cataclysm-bn-curses cataclysm-bn-common cataclysm-bn-game cata_test-common)
         target_compile_options(cata_test PRIVATE ${CATCH2_COMPILE_OPTIONS})
 
         add_test(
@@ -60,5 +66,17 @@ if (BUILD_TESTING AND (TILES OR CURSES))
         if (COMMAND cata_copy_windows_lavapipe_runtime)
             cata_copy_windows_lavapipe_runtime(cata_test)
         endif()
+    endif ()
+
+    if (MCP)
+        add_executable(cata_test-mcp ${CATACLYSM_BN_TEST_FRONTEND_SOURCES} ${CATACLYSM_BN_TEST_MCP_SOURCES})
+        target_link_libraries(cata_test-mcp PRIVATE
+            cataclysm-bn-mcp-common cataclysm-bn-common cataclysm-bn-game cata_test-common)
+        target_compile_options(cata_test-mcp PRIVATE ${CATCH2_COMPILE_OPTIONS})
+
+        add_test(
+            NAME test-mcp
+            COMMAND sh -c "$<TARGET_FILE:cata_test-mcp> --rng-seed time"
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     endif ()
 endif ()
