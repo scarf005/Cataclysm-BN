@@ -574,6 +574,7 @@ auto visibility_refresh_count() -> size_t { return visibility_refreshes; }
 auto visibility_refreshed() -> void { ++visibility_refreshes; }
 
 auto invalidate_stale_visibility(map& here) -> void {
+    if (!protocol_engine()) { return; }
     auto& you = get_avatar();
     const auto vision = here.make_visibility_variables(you.bub_pos().z());
     if (state.owner != &here || state.position != you.abs_pos()
@@ -640,6 +641,7 @@ auto changed_columns(
 
 auto acquire(const acquire_options& options) -> acquisition_counts {
     ZoneScopedN("map_perception_acquire");
+    if (!protocol_engine()) { return {}; }
     auto counts = acquisition_counts{};
     auto& here = get_map();
     auto& you = get_avatar();

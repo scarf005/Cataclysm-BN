@@ -955,6 +955,9 @@ class game : public submap_load_listener
         bool grabbed_veh_move( const tripoint_rel_ms &dp );
         auto grabbed_furn_move( const tripoint_rel_ms &dp ) -> bool;
 
+        /// Aims the next shot at @p target from scratch, as firing at it from the creature list does;
+        /// false when it is beyond the range of the wielded gun.
+        auto choose_fire_target( const Creature &target ) -> bool;
         void examine( const tripoint_bub_ms &p ); // Examine nearby terrain  'e'
         void examine();
 
@@ -969,7 +972,8 @@ class game : public submap_load_listener
         void butcher(); // Butcher a corpse  'B'
         void dissect(); // dissect a corpse
     public:
-        void control_vehicle(); // Use vehicle controls  '^'
+        /// Uses vehicle controls  '^'; @p where picks the adjacent controls the native prompt would ask for.
+        auto control_vehicle( const std::optional<tripoint_bub_ms> &where = std::nullopt ) -> void;
         // Places the player at the specified point; hurts feet, lists items etc.
         auto place_player( const tripoint_bub_ms &dest ) -> point_rel_sm;
         void place_player_overmap( const tripoint_abs_omt &om_dest );

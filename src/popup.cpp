@@ -6,6 +6,7 @@
 
 #include "cached_options.h"
 #include "catacharset.h"
+#include "engine_client/engine_client_component.h"
 #include "game_client/client_interaction.h"
 #include "ime.h"
 #include "input.h"
@@ -376,6 +377,7 @@ query_popup::result query_popup::query_once()
         ctxt.register_action( "QUIT" );
     }
 
+    const auto screen = engine_client::screen_scope( ctxt, "popup" );
     result res;
     // Assign outside construction of `res` to ensure execution order
     res.wait_input = !anykey;

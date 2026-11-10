@@ -119,12 +119,13 @@ struct acquire_options {
 };
 
 /// Game-thread boundary only. Complete lighting/visibility, then acquire both memory channels.
-/// Never call from a renderer or a passive observation.
+/// Never call from a renderer or a passive observation. Does nothing outside the headless protocol
+/// engine.
 auto acquire(const acquire_options& options = {}) -> acquisition_counts;
 
 /// Dirty the visibility caches only when the avatar's position or vision differ from what the last
 /// acquisition saw; other changes mark the caches themselves. Lets a turn reuse the refresh that
-/// acquisition already paid for.
+/// acquisition already paid for. Does nothing outside the headless protocol engine.
 auto invalidate_stale_visibility(map& here) -> void;
 
 /// Number of visibility cache rebuilds so far.

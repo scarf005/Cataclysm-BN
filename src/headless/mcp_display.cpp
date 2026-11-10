@@ -91,6 +91,11 @@ auto ncurses::color_to_RGB(const nc_color& color) -> RGBColor {
     if (color.is_bold()) { index += palette.size() / 2; }
     return palette[std::clamp(index, 0, static_cast<int>(palette.size()) - 1)];
 }
+
+auto ncurses::color_pair(const nc_color& color) -> pairs {
+    const auto& pair = cata_cursesport::colorpairs[color.to_color_pair_index()];
+    return {.FG = pair.FG, .BG = pair.BG};
+}
 #endif
 
 #if defined(_WIN32)

@@ -4,7 +4,7 @@
 #include "activity_actor_definitions.h"
 #include "avatar.h"
 #include "catacharset.h"
-#include "engine_client_component.h"
+#include "engine_client/engine_client_component.h"
 #include "game.h"
 #include "game_client/client_input.h"
 #include "game_client/client_interaction_validation.h"

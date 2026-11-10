@@ -1,7 +1,7 @@
 #include "catch/catch.hpp"
+#include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_wire.h"
-#include "engine_client_component.h"
 #include "game_client/client_input.h"
 #include "input.h"
 #include "path_info.h"

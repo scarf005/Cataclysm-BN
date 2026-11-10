@@ -1,6 +1,6 @@
 #include "catch/catch.hpp"
+#include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_event.h"
-#include "engine_client_component.h"
 
 #include <algorithm>
 #include <memory>

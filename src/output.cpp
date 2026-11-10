@@ -1,4 +1,7 @@
 #include "output.h"
+#include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_contract.h"
+#include "engine_client/engine_client_presentation.h"
 #include "engine_client/protocol_engine.h"
 #include "game_client/client_memory.h"
 
@@ -413,6 +416,15 @@ void scrollable_text( const std::function<catacurses::window()> &init_window,
         .viewport_pos( std::min( beg_line, max_beg_line ) ).viewport_size( text_h ).apply( w );
         wnoutrefresh( w );
     } );
+
+    const auto screen = engine_client::screen_scope( ctxt, "scrollable_text", { .view = [&]( const engine_client::boundary_state & )
+    {
+        return engine_client::screen_view{
+            .title = title,
+            .root = engine_client::component{ .id = "text:body", .body = engine_client::text_body{ .markup = text } },
+        };
+    }
+                                                                              } );
 
     std::string action;
     do {
@@ -1889,6 +1901,7 @@ void scrollingcombattext::add( point pos, direction p_oDir,
                                const std::string &p_sText2, const game_message_type p_gmt2,
                                const std::string &p_sType )
 {
+    engine_client::presentation::record_text( { .at = pos, .scroll = p_oDir, .kind = p_sType, .first = p_sText, .first_type = p_gmt, .second = p_sText2, .second_type = p_gmt2 } );
     // TODO: A non-hack
     if( test_mode ) {
         return;

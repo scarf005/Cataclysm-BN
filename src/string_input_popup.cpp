@@ -1,5 +1,6 @@
 #include "string_input_popup.h"
 
+#include "engine_client/engine_client_component.h"
 #include "game_client/client_interaction.h"
 #include <cctype>
 #include <optional>
@@ -393,6 +394,9 @@ const std::string &string_input_popup::query_string( const bool loop, const bool
 
     _canceled = false;
     _confirmed = false;
+    // A drawing-only call reads no input, so it is no screen of its own.
+    auto screen = std::optional<engine_client::screen_scope> {};
+    if( !draw_only && !embedded ) { screen.emplace( *ctxt, "text_input" ); }
     do {
         if( _position < 0 ) {
             _position = 0;

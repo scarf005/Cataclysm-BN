@@ -3,6 +3,8 @@
 #include "catch/catch.hpp"
 #include "cursesdef.h"
 #include "cursesport.h"
+#include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_contract.h"
 #include "game_client/client_command.h"
 #include "game_client/client_input.h"
 #include "game_client/client_interaction.h"
@@ -21,6 +23,9 @@
 /// Drives a native screen through the client protocol: its input reads are answered with semantic
 /// commands.
 namespace client_screen_test {
+
+using engine_client::invoke_args;
+using engine_client::screen_view;
 
 struct screen_guard {
     const game_client::memory::scoped_state memory;
@@ -83,6 +88,32 @@ constexpr auto max_screen_reads = 1000;
 auto open_screen(
     const std::function<auto()->void>& open,
     const std::function<auto(const snapshot_t&)->input_event>& script) -> void;
+
+/// The screen on top of the 0.2 stack now, with the 0.1 snapshot of the same read.
+auto top_screen_now() -> engine_client::screen_view;
+
+/// Like `open_screen`, for a screen that publishes components: `script` gets the screen on top of
+/// the stack, and the 0.1 snapshot, which a screen of components has none of.
+auto open_stack(
+    const std::function<auto()->void>& open,
+    const std::function<auto(const snapshot_t&, const engine_client::screen_view&)->input_event>&
+        script) -> void;
+
+/// The screen on top as the wire carries it, less the serial that is new on every open.
+auto top_json() -> nlohmann::json;
+
+/// `value` with every string member emptied, as a client sees the shape of a screen without its
+/// words.
+auto without_words(nlohmann::json value) -> nlohmann::json;
+
+/// The same screen at the sizes of a small and a large terminal: equal when it reads its model
+/// only.
+auto at_both_sizes() -> std::pair<nlohmann::json, nlohmann::json>;
+
+/// The input a client sends to run `affordance` of `top` with `args`, validated as the lifecycle
+/// does.
+auto invoke_event(const screen_view& top, const std::string& affordance, invoke_args args = {})
+    -> input_event;
 
 /// The named action of the context the screen reads, as a client runs it.
 auto run_action(const std::string& id) -> input_event;

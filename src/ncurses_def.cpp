@@ -43,11 +43,6 @@ constexpr auto report_mouse_position = REPORT_MOUSE_POSITION;
 
 } // namespace
 
-struct pairs {
-    catacurses::base_color FG;
-    catacurses::base_color BG;
-};
-
 template<>
 RGBColor color_loader<RGBColor>::from_rgb( const int r, const int g, const int b )
 {
@@ -60,7 +55,7 @@ RGBColor color_loader<RGBColor>::from_rgb( const int r, const int g, const int b
 }
 
 static std::array<RGBColor, color_loader<RGBColor>::COLOR_NAMES_COUNT> windowsPalette;
-static std::array<pairs, 100> colorpairs;
+static std::array<ncurses::pairs, 100> colorpairs;
 
 auto ncurses::color_to_RGB( const nc_color &color ) -> RGBColor
 {
@@ -73,6 +68,11 @@ auto ncurses::color_to_RGB( const nc_color &color ) -> RGBColor
         palette_index += color_loader<RGBColor>::COLOR_NAMES_COUNT / 2;
     }
     return windowsPalette[palette_index];
+}
+
+auto ncurses::color_pair( const nc_color &color ) -> pairs
+{
+    return colorpairs[color.to_color_pair_index()];
 }
 
 static void curses_check_result( const int result, const int expected, const char *const /*name*/ )

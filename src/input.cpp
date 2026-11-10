@@ -1,5 +1,7 @@
 #include "input.h"
 
+#include "engine_client/engine_client_contract.h"
+#include "engine_client/engine_client_mode.h"
 #include "engine_client/protocol_engine.h"
 #include "game_client/client_interaction.h"
 #include "game_client/client_command.h"
@@ -1002,6 +1004,13 @@ const std::string &input_context::handle_input( const int timeout )
             const auto active_context = game_client::input_context_scope( *this, category,
                                         inp_mngr.get_timeout() );
             next_action = inp_mngr.get_input_event();
+        }
+        // The map view carries out a client's pickup, drop or square action itself (game::handle_action); it has no widget.
+        if( category == "DEFAULTMODE" && ( engine_client::item_operation_of( next_action ) ||
+                                           engine_client::tile_operation_of( next_action ) ||
+                                           engine_client::mode_operation_of( next_action ) ) ) {
+            result = &ANY_INPUT;
+            break;
         }
         if( next_action.interaction ) {
             const auto valid = game_client::validate_interaction_event( *this, *next_action.interaction );

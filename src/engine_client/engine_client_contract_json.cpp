@@ -1,6 +1,6 @@
+#include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_event.h"
-#include "engine_client_component.h"
 #include "string_formatter.h"
 #include "translations.h"
 

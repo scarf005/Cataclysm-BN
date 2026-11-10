@@ -1,5 +1,6 @@
 #include "ui.h"
 
+#include "engine_client/engine_client_component.h"
 #include "engine_client/protocol_engine.h"
 #include "game_client/client_interaction.h"
 #include <algorithm>
@@ -1122,6 +1123,7 @@ void uilist::query( bool loop, int timeout )
     ret = UILIST_WAIT_INPUT;
 
     input_context ctxt = create_main_input_context();
+    const auto screen = engine_client::screen_scope( ctxt, "uilist" );
 
     shared_ptr_fast<ui_adaptor> ui = create_or_get_ui_adaptor();
 
