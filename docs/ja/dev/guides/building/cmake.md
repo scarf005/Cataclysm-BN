@@ -36,6 +36,8 @@ CataclysmBN をビルドするには、以下のライブラリと開発用ヘ�
 
 ## ビルド環境
 
+`-DMCP=ON` を指定すると、プロトコルエンジン `cataclysm-bn-mcp` もビルドされます。[エンジンとクライアント](../../explanation/engine_clients.md)を参照してください。
+
 最新バージョンのソースコード tarball は [git](https://github.com/cataclysmbn/Cataclysm-BN) から取得できます。
 
 ```sh
