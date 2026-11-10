@@ -29,6 +29,7 @@
 #include "line.h"
 #include "mapsharing.h"
 #include "mod_manager.h"
+#include "engine_client/protocol_engine.h"
 #include "output.h"
 #include "path_info.h"
 #include "preload_config.h"
@@ -984,7 +985,7 @@ bool options_manager::cOpt::is_hidden() const
 #if defined(TILES) || defined(_WIN32)
             return false;
 #else
-            return true;
+            return !protocol_engine();
 #endif
 
         case COPT_NO_SOUND_HIDE:
@@ -4208,7 +4209,8 @@ void options_manager::cache_to_globals()
     use_tiles_overmap = ::get_option<bool>( "USE_TILES_OVERMAP" );
 #else
     use_tiles = false;
-    colored_lighting = false;
+    // A protocol client draws tiles from the published map, colored light included.
+    colored_lighting = protocol_engine() && ::get_option<bool>( "COLORED_LIGHTING" );
     use_tiles_overmap = false;
 #endif
     use_pinyin_search = ::get_option<bool>( "USE_PINYIN_SEARCH" );

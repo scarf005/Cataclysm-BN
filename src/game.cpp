@@ -51,6 +51,9 @@
 #include "drop_token.h"
 #include "editmap.h"
 #include "enchantments/enchantment_vision.h"
+#include "engine_client/protocol_engine.h"
+#include "game_client/client_choice.h"
+#include "game_client/client_interaction.h"
 #include "enums.h"
 #include "event.h"
 #include "event_bus.h"
@@ -558,7 +561,7 @@ void game::load_static_data()
 }
 
 #if !(defined(_WIN32) || defined(TILES))
-// in ncurses_def.cpp
+// in ncurses_def.cpp, and as no-ops in the headless frontend
 void check_encoding();
 void ensure_term_size();
 #endif
@@ -579,6 +582,9 @@ void game_ui::init_ui()
         //class variable to track the option being active
         //only set once, toggle action is used to change during game
         pixel_minimap_option = get_option<bool>( "PIXEL_MINIMAP" );
+#else
+        // The headless protocol engine draws the minimap as colored cells.
+        if( protocol_engine() ) { pixel_minimap_option = get_option<bool>( "PIXEL_MINIMAP" ); }
 #endif // TILES
     }
 
@@ -591,6 +597,15 @@ void game_ui::init_ui()
     get_options().get_option( "TERMINAL_Y" ).setValue( TERMY * get_scaling_factor() );
     get_options().save();
 #else
+    if( protocol_engine() ) {
+        // The headless protocol engine has a cell for each pixel.
+        TERMX = get_terminal_width();
+        TERMY = get_terminal_height();
+        get_options().get_option( "TERMINAL_X" ).setValue( TERMX );
+        get_options().get_option( "TERMINAL_Y" ).setValue( TERMY );
+        get_options().save();
+        return;
+    }
     ensure_term_size();
 
     TERMY = getmaxy( catacurses::stdscr );
@@ -4002,6 +4017,30 @@ bool game::try_get_left_click_action( action_id &act, const tripoint_bub_ms &mou
     return true;
 }
 
+auto game::terrain_view_center() const -> point_bub_ms
+{
+    return ( is_looking ? ter_view_p : u.bub_pos() + u.view_offset ).xy();
+}
+
+auto game::click_window() const -> std::optional<half_open_rectangle<point_bub_ms>>
+{
+    if( !w_terrain ) { return std::nullopt; }
+    const auto view_size = point( getmaxx( w_terrain ), getmaxy( w_terrain ) );
+    const auto min = terrain_view_center().raw() - view_size / 2;
+    return half_open_rectangle<point_bub_ms>( point_bub_ms( min ), point_bub_ms( min + view_size ) );
+}
+
+auto game::click_cell_of( const tripoint_bub_ms &target ) const -> std::optional<point>
+{
+    const auto window = click_window();
+    if( !window || target.z() != get_levz() || !window->contains( target.xy() ) ) {
+        return std::nullopt;
+    }
+    const auto win_min = point( getbegx( w_terrain ), getbegy( w_terrain ) );
+    return win_min + target.xy().raw() - terrain_view_center().raw() +
+           point( getmaxx( w_terrain ), getmaxy( w_terrain ) ) / 2;
+}
+
 bool game::try_get_right_click_action( action_id &act, const tripoint_bub_ms &mouse_target )
 {
     const bool cleared_destination = !destination_preview.empty();
@@ -4782,6 +4821,7 @@ shared_ptr_fast<ui_adaptor> game::create_or_get_main_ui_adaptor()
     shared_ptr_fast<ui_adaptor> ui = main_ui_adaptor.lock();
     if( !ui ) {
         main_ui_adaptor = ui = make_shared_fast<ui_adaptor>();
+        ui->set_background();
         ui->on_redraw( []( ui_adaptor & ui ) {
             g->draw( ui );
         } );
@@ -5103,9 +5143,33 @@ void game::draw_panels( bool force_draw )
     previous_turn = current_turn;
 }
 
+namespace
+{
+auto minimap_color_at( const map &here, const tripoint_bub_ms &p ) -> nc_color
+{
+    if( const auto vp = here.veh_at( p ) ) { return vp->vehicle().part_color( vp->part_index() ); }
+    if( const auto furn = here.furn( p ) ) { return furn->color(); }
+    return here.ter( p )->color();
+}
+} // namespace
+
 void game::draw_pixel_minimap( const catacurses::window &w )
 {
     w_pixel_minimap = w;
+    if( !protocol_engine() ) { return; }
+    // A protocol client has no pixels: each cell shows the colour of the lit map tile it covers.
+    const auto &here = get_map();
+    const auto &cache = here.access_cache( u.bub_pos().z() );
+    const auto size = point( getmaxx( w ), getmaxy( w ) );
+    for( const auto y : std::views::iota( 0, size.y ) ) {
+        for( const auto x : std::views::iota( 0, size.x ) ) {
+            const auto at = tripoint_bub_ms( u.bub_pos().xy() + point( x, y ) - size / 2, u.bub_pos().z() );
+            if( !here.inbounds( at ) ) { continue; }
+            const auto lighting = cache.visibility_cache[cache.idx( at.x(), at.y() )];
+            if( lighting == lit_level::DARK || lighting == lit_level::BLANK ) { continue; }
+            mvwputch_inv( w, point( x, y ), minimap_color_at( here, at ), " " );
+        }
+    }
 }
 
 static void draw_critter_internal( const catacurses::window &w, const Creature &critter,
@@ -11221,6 +11285,42 @@ static auto list_vehicles( const vehicle_list_t &vehicle_list ) -> vehicle_menu_
             trail_end_x );
     g->add_draw_callback( trail_cb );
 
+    const auto interaction = game_client::interaction_scope( ctxt, [&]() {
+        auto snapshot = game_client::interaction_snapshot{
+            .kind = game_client::interaction_kind::choices,
+            .title = _( "Vehicles" ),
+            .message = vehicle_list.empty() ? _( "You don't see any vehicles around you!" ) : std::string(),
+            .allow_cancel = true,
+        };
+        for( auto i = std::size_t{ 0 }; i < vehicle_list.size(); ++i ) {
+            const auto &entry = vehicle_list[i];
+            const auto &veh = *entry.veh;
+            auto details = string_format( "[%s]\n", veh.type.str() );
+            details += string_format( _( "Speed: %d %s" ), static_cast<int>( convert_velocity( veh.velocity,
+                                      VU_VEHICLE ) ),
+                                      velocity_units( VU_VEHICLE ) ) + "\n";
+            details += string_format( _( "Engine: %s" ), veh.engine_on ? _( "on" ) : _( "off" ) ) + "\n";
+            details += ( veh.sufficient_wheel_config() ? _( "This vehicle has enough wheels." )
+                         : _( "This vehicle does not have enough wheels." ) ) + std::string( "\n" );
+            details += _( "Status: " ) + veh.vehicle_damage_summary().first;
+            if( !veh.floating.empty() ) {
+                details += "\n" + std::string( veh.can_float() ? _( "This vehicle can float." ) :
+                                               _( "This vehicle can't float." ) );
+            }
+            snapshot.choices.push_back( {
+                .id = "vehicle:" + std::to_string( i ), .label = veh.name,
+                .description = remove_color_tags( details ),
+                .highlighted = static_cast<int>( i ) == iActive,
+                .columns = {
+                    { .key = "distance", .label = _( "Distance" ), .value = std::to_string( entry.dist ) },
+                    { .key = "direction", .label = _( "Direction" ), .value = direction_name_short( direction_from( viewer.bub_pos(), entry.pos ) ) },
+                },
+            } );
+        }
+        snapshot.choices.push_back( { .id = "action:NEXT_TAB", .label = remove_color_tags( ctxt.get_action_name( "NEXT_TAB" ) ) } );
+        return snapshot;
+    } );
+
     do {
         if( action == "UP" ) {
             iActive--;
@@ -11258,6 +11358,10 @@ static auto list_vehicles( const vehicle_list_t &vehicle_list ) -> vehicle_menu_
 
         ui_manager::redraw();
         action = ctxt.handle_input();
+        action = game_client::action_of( ctxt, action, [&]( const std::string & id ) {
+            if( id.starts_with( "vehicle:" ) ) { iActive = std::stoi( id.substr( 8 ) ); }
+            return std::string();
+        } );
     } while( action != "QUIT" );
 
     viewer.view_offset = stored_view_offset;
@@ -11594,6 +11698,54 @@ game::vmenu_ret game::list_items( const std::vector<map_item_stack> &item_list )
             trail_end_x );
     add_draw_callback( trail_cb );
 
+    const auto interaction = game_client::interaction_scope( ctxt, [&]() {
+        auto snapshot = game_client::interaction_snapshot{
+            .kind = game_client::interaction_kind::choices,
+            .title = _( "Items around you" ),
+            .allow_cancel = true,
+        };
+        if( ground_items.empty() ) {
+            snapshot.message = _( "You don't see any items around you!" );
+        } else if( !sFilter.empty() ) {
+            snapshot.message = string_format( _( "Filter: %s" ), sFilter );
+        }
+        for( auto i = std::size_t{ 0 }; i < filtered_items.size(); ++i ) {
+            const auto &stack = filtered_items[i];
+            const auto is_active = activeItem == &stack;
+            const auto &first = stack.vIG[is_active ? page_num : 0];
+            auto label = stack.example->tname();
+            if( first.count > 1 ) { label += string_format( "[%d]", first.count ); }
+            const auto priority = static_cast<int>( i ) < highPEnd ? _( "High" ) :
+                                  static_cast<int>( i ) >= lowPStart ? _( "Low" ) : std::string();
+            snapshot.choices.push_back( {
+                .id = "item:" + std::to_string( i ), .label = remove_color_tags( label ),
+                .description = is_active ? [&]()
+                {
+                    const auto rng_scope = rng_deterministic_task_scope( 1u );
+                    return remove_color_tags( stack.example->info_string() );
+                }
+                ()
+                    : std::string(),
+                      .highlighted = is_active,
+                      .columns = {
+                    { .key = "distance", .label = _( "Distance" ), .value = std::to_string( rl_dist( point_rel_ms::zero(), first.pos.xy() ) ) },
+                    { .key = "direction", .label = _( "Direction" ), .value = direction_name_short( direction_from( point_rel_ms::zero(), first.pos.xy() ) ) },
+                    { .key = "category", .label = _( "Category" ), .value = stack.example->get_category().name() },
+                    { .key = "stacks", .label = _( "Stacks" ), .value = std::to_string( stack.vIG.size() ) },
+                    { .key = "priority", .label = _( "Priority" ), .value = priority },
+                },
+            } );
+        }
+        for( const auto *id : {
+                 "LEFT", "RIGHT", "EXAMINE", "COMPARE", "TRAVEL_TO", "FILTER", "RESET_FILTER",
+                 "PRIORITY_INCREASE", "PRIORITY_DECREASE", "SORT", "NEXT_TAB"
+             } ) {
+            snapshot.choices.push_back( { .id = std::string( "action:" ) + id,
+                                          .label = remove_color_tags( ctxt.get_action_name( id ) ) } );
+        }
+        return snapshot;
+    } );
+
     do {
         bool recalc_unread = false;
         if( action == "COMPARE" && activeItem ) {
@@ -11815,6 +11967,19 @@ game::vmenu_ret game::list_items( const std::vector<map_item_stack> &item_list )
         ui_manager::redraw();
 
         action = ctxt.handle_input();
+        action = game_client::action_of( ctxt, action, [&]( const std::string & id ) {
+            if( id.starts_with( "item:" ) ) {
+                // The row among the item rows, past the category headings of the native list.
+                auto remaining = std::stoi( id.substr( 5 ) );
+                iActive = 0;
+                for( ; iActive < iItemNum; ++iActive ) {
+                    if( mSortCategory[iActive].empty() && remaining-- == 0 ) { break; }
+                }
+                iScrollPos = 0;
+                page_num = 0;
+            }
+            return std::string();
+        } );
     } while( action != "QUIT" );
 
     u.view_offset = stored_view_offset;
@@ -12079,6 +12244,57 @@ game::vmenu_ret game::list_monsters( const std::vector<Creature *> &monster_list
             trail_end_x );
     add_draw_callback( trail_cb );
 
+    const auto interaction = game_client::interaction_scope( ctxt, [&]() {
+        auto snapshot = game_client::interaction_snapshot{
+            .kind = game_client::interaction_kind::choices,
+            .title = _( "Monsters" ),
+            .message = monster_list.empty() ? _( "You don't see any monsters around you!" ) : std::string(),
+            .allow_cancel = true,
+        };
+        for( auto i = std::size_t{ 0 }; i < monster_list.size(); ++i ) {
+            const auto *critter = monster_list[i];
+            const auto *m = dynamic_cast<const monster *>( critter );
+            const auto *p = dynamic_cast<const npc *>( critter );
+            auto hp_text = std::string();
+            auto hp_color = c_white;
+            if( m != nullptr ) {
+                m->get_HP_Bar( hp_color, hp_text );
+            } else {
+                std::tie( hp_text, hp_color ) = ::get_hp_bar( critter->get_hp(), critter->get_hp_max(), false );
+            }
+            const auto attitude = m != nullptr ? m->get_attitude().first
+                                  : p != nullptr ? npc_attitude_name( p->get_attitude() ) : std::string();
+            snapshot.choices.push_back( {
+                .id = "monster:" + std::to_string( i ),
+                .label = m != nullptr ? m->name() : critter->disp_name(),
+                .description = static_cast<int>( i ) == iActive ? remove_color_tags( critter->extended_description() )
+                : std::string(),
+                .highlighted = static_cast<int>( i ) == iActive,
+                .columns = {
+                    {
+                        .key = "attitude", .label = _( "Attitude" ), .value = player_knows
+                        ? Creature::get_attitude_ui_data( critter->attitude_to( u ) ).first.translated() : std::string()
+                    },
+                    { .key = "health", .label = _( "Health" ), .value = player_knows ? hp_text : std::string() },
+                    { .key = "state", .label = _( "State" ), .value = attitude },
+                    { .key = "aware", .label = _( "Aware" ), .value = player_knows && critter->sees( g->u ) ? _( "Yes" ) : _( "No" ) },
+                    { .key = "distance", .label = _( "Distance" ), .value = std::to_string( rl_dist( u.bub_pos(), critter->bub_pos() ) ) },
+                    { .key = "direction", .label = _( "Direction" ), .value = direction_name_short( direction_from( u.bub_pos(), critter->bub_pos() ) ) },
+                },
+            } );
+        }
+        auto actions = std::vector<const char *> { "NEXT_TAB", "SAFEMODE_BLACKLIST_ADD", "SAFEMODE_BLACKLIST_REMOVE" };
+        if( bVMonsterLookFire ) {
+            actions.push_back( "look" );
+            actions.push_back( "fire" );
+        }
+        for( const auto *id : actions ) {
+            snapshot.choices.push_back( { .id = std::string( "action:" ) + id,
+                                          .label = remove_color_tags( ctxt.get_action_name( id ) ) } );
+        }
+        return snapshot;
+    } );
+
     do {
         if( action == "UP" ) {
             iActive--;
@@ -12149,6 +12365,10 @@ game::vmenu_ret game::list_monsters( const std::vector<Creature *> &monster_list
         ui_manager::redraw();
 
         action = ctxt.handle_input();
+        action = game_client::action_of( ctxt, action, [&]( const std::string & id ) {
+            if( id.starts_with( "monster:" ) ) { iActive = std::stoi( id.substr( 8 ) ); }
+            return std::string();
+        } );
     } while( action != "QUIT" );
 
     u.view_offset = stored_view_offset;

@@ -21,6 +21,9 @@
 #include "debug.h"
 #include "filesystem.h"
 #include "input.h"
+#include "game_client/loading_ui_client.h"
+#include "path_info.h"
+#include "options.h"
 #include "mod_manager.h"
 #include "output.h"
 #include "point.h"
@@ -63,7 +66,6 @@ std::optional<point>
 namespace
 {
 
-#if defined( TILES )
 
 auto log_loading_image( const std::string &message ) -> void
 {
@@ -218,6 +220,7 @@ auto choose_loading_image_paths() -> std::vector<std::string>
     return candidates;
 }
 
+#if defined( TILES )
 /// Loading images being decoded on worker threads before they are shown, by path.
 auto pending_loading_images() -> std::unordered_map<std::string, std::future<SDL_Surface_Ptr>>
         & // *NOPAD*
@@ -409,7 +412,6 @@ struct sdl_render_state_guard {
 
 } // namespace
 
-#if defined( TILES )
 auto advance_loading_image( loading_image_selection_state &state ) -> bool
 {
     if( state.paths.empty() ) {
@@ -424,10 +426,15 @@ auto advance_loading_image( loading_image_selection_state &state ) -> bool
     state.current_path = state.paths[state.next_path++];
     state.current_author = get_loading_image_author( state.current_path );
     const auto &next_path = state.paths[state.next_path < state.paths.size() ? state.next_path : 0];
+#if defined( TILES )
     decode_loading_image_ahead( next_path, state.current_path );
+#else
+    static_cast<void>( next_path );
+#endif
     return true;
 }
 
+#if defined( TILES )
 auto loading_image_splash::draw_current_loading_image() -> bool
 {
     while( !this->selection_state->current_path.empty() ) {
@@ -534,8 +541,50 @@ loading_ui::loading_ui( bool display )
     }
 }
 
+namespace
+{
+auto loading_observer = game_client::loading_observer {};
+} // namespace
+
+auto game_client::set_loading_observer( const loading_observer observer ) -> void { ::loading_observer = observer; }
+
+void loading_ui::report()
+{
+    if( menu == nullptr || loading_observer == nullptr ) { return; }
+    reported = true;
+    auto &selection = loading_image_selection;
+    if( get_option<bool>( "LOADING_SCREEN_IMAGES" ) ) {
+        if( !selection.lookup_attempted && can_choose_loading_image_path() ) {
+            selection.paths = choose_loading_image_paths();
+            selection.next_path = 0;
+            selection.lookup_attempted = true;
+        }
+        if( !loading_image_selected && selection.lookup_attempted ) {
+            loading_image_selected = true;
+            advance_loading_image( selection );
+        }
+    }
+    auto progress = game_client::loading_progress{ .title = menu->text };
+    for( const auto &entry : menu->entries ) {
+        progress.entries.push_back( remove_color_tags( entry.txt ) );
+    }
+    progress.index = static_cast<std::size_t>( std::max( menu->selected, 0 ) );
+    if( !selection.current_path.empty() ) {
+        // The client knows the base path, not the working directory this path was found from.
+        const auto path = std::filesystem::path( selection.current_path ).lexically_normal();
+        const auto relative = path.lexically_relative( std::filesystem::path(
+                                  PATH_INFO::base_path() ).lexically_normal() );
+        progress.image = {
+            .path = ( relative.empty() || *relative.begin() == ".." ? path : relative ).generic_string(),
+            .author = selection.current_author
+        };
+    }
+    loading_observer( progress );
+}
+
 loading_ui::~loading_ui()
 {
+    if( reported && loading_observer != nullptr ) { loading_observer( { .done = true } ); }
 #if defined( TILES )
     pending_loading_images().clear();
     clear_sdl_display_buffer_before_redraw();
@@ -554,6 +603,7 @@ void loading_ui::new_context( const std::string &desc )
     if( menu != nullptr ) {
         menu->reset();
         menu->settext( desc );
+        loading_image_selected = false;
         ui = nullptr;
         ui_splash = nullptr;
     }
@@ -637,5 +687,6 @@ void loading_ui::show()
         ui_manager::redraw();
         refresh_display();
         inp_mngr.pump_events();
+        report();
     }
 }

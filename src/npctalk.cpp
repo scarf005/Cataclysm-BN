@@ -13,6 +13,7 @@
 #include "character_effects.h"
 #include "character_functions.h"
 #include "character_id.h"
+#include "game_client/client_input.h"
 #include "clzones.h"
 #include "color.h"
 #include "condition.h"
@@ -2201,8 +2202,8 @@ talk_topic dialogue::opt( dialogue_window &d_win, const std::string &npc_name,
     }
     auto selected_response = size_t{ 0 };
 
-#if defined(__ANDROID__)
     input_context ctxt( "DIALOGUE_CHOOSE_RESPONSE" );
+#if defined(__ANDROID__)
     for( size_t i = 0; i < responses.size(); i++ ) {
         ctxt.register_manual_key( 'a' + i );
     }
@@ -2230,6 +2231,8 @@ talk_topic dialogue::opt( dialogue_window &d_win, const std::string &npc_name,
         d_win.refresh_response_display();
         do {
             ui_manager::redraw();
+            const auto reading = game_client::input_context_scope( ctxt, ctxt.category_name(),
+                                 inp_mngr.get_timeout() );
             ch = inp_mngr.get_input_event().get_first_input();
             if( ch == KEY_UP ) {
                 if( selected_response > 0 ) {

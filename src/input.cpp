@@ -1,5 +1,9 @@
 #include "input.h"
 
+#include "engine_client/protocol_engine.h"
+#include "game_client/client_interaction.h"
+#include "game_client/client_command.h"
+#include "game_client/client_input.h"
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -79,7 +83,7 @@ static std::string int_to_str( int number )
 bool is_mouse_enabled()
 {
 #if defined(_WIN32) && !defined(TILES)
-    return false;
+    return protocol_engine();
 #else
     return true;
 #endif
@@ -710,6 +714,10 @@ auto reading_context = static_cast<input_context *>( nullptr );
 
 auto input_manager::get_input_event() -> input_event
 {
+    game_client::begin_input_boundary();
+    if( protocol_engine() ) {
+        reading_context = const_cast<input_context *>( game_client::active_input_context().context );
+    }
     if( !replay::is_enabled() ) {
         return read_native_input_event();
     }
@@ -785,7 +793,10 @@ void input_context::register_action( const std::string &action_descriptor,
         handling_coordinate_input = true;
     }
 
-    registered_actions.push_back( action_descriptor );
+    // The headless protocol engine lists each action once.
+    if( !protocol_engine() || !std::ranges::contains( registered_actions, action_descriptor ) ) {
+        registered_actions.push_back( action_descriptor );
+    }
     if( !name.empty() ) {
         action_name_overrides[action_descriptor] = name;
     }
@@ -988,7 +999,17 @@ const std::string &input_context::handle_input( const int timeout )
             ZoneScopedN( "input_context_get_input_event" );
             const auto reading = restore_on_out_of_scope<input_context *>( reading_context );
             reading_context = this;
+            const auto active_context = game_client::input_context_scope( *this, category,
+                                        inp_mngr.get_timeout() );
             next_action = inp_mngr.get_input_event();
+        }
+        if( next_action.interaction ) {
+            const auto valid = game_client::validate_interaction_event( *this, *next_action.interaction );
+            if( !valid ) {
+                throw std::runtime_error( "Semantic interaction rejected: " + valid.error() );
+            }
+            result = &ANY_INPUT;
+            break;
         }
         if( next_action.type == input_event_t::timeout ) {
             result = &TIMEOUT;
@@ -997,6 +1018,11 @@ const std::string &input_context::handle_input( const int timeout )
 
         const auto &action = [&]() -> const std::string & {
             ZoneScopedN( "input_context_input_to_action" );
+            if( !next_action.action.empty() )
+            {
+                const auto found = std::ranges::find( registered_actions, next_action.action );
+                return found != registered_actions.end() ? *found : CATA_ERROR;
+            }
             return input_to_action( next_action );
         }();
 
@@ -1187,6 +1213,7 @@ action_id input_context::display_menu( const bool permit_execute_action )
     size_t display_height = 0;
     size_t legwidth = 0;
     string_input_popup spopup;
+    spopup.embedded = true;
     // ignore hardcoded keys in string input popup
     for( const std::pair<const fallback_action, int> &v : fallback_keys ) {
         spopup.callbacks[v.second] = []() {
@@ -1535,6 +1562,20 @@ bool gamepad_available()
 std::optional<tripoint_bub_ms> input_context::get_coordinates( const catacurses::window
         &capture_win )
 {
+    if( protocol_engine() ) {
+        // The headless protocol engine clicks the terrain window by default, at the square it shows.
+        if( !coordinate_input_received || g == nullptr ) { return std::nullopt; }
+        const auto &capture_window = capture_win ? capture_win : g->w_terrain;
+        if( !capture_window ) { return std::nullopt; }
+        const auto view_size = point( getmaxx( capture_window ), getmaxy( capture_window ) );
+        const auto win_min = point( getbegx( capture_window ), getbegy( capture_window ) );
+        const auto win_bounds = half_open_rectangle<point>( win_min, win_min + view_size );
+        if( !win_bounds.contains( coordinate ) ) { return std::nullopt; }
+        auto view_offset = point_bub_ms{};
+        if( capture_window == g->w_terrain ) { view_offset = g->terrain_view_center(); }
+        const auto p = view_offset + ( coordinate - win_min ) - view_size / 2;
+        return tripoint_bub_ms( p, g->get_levz() );
+    }
     if( !coordinate_input_received ) {
         return std::nullopt;
     }
@@ -1555,6 +1596,19 @@ std::optional<tripoint_bub_ms> input_context::get_coordinates( const catacurses:
     return tripoint_bub_ms( p, g->get_levz() );
 }
 #endif
+
+auto input_context::action_name_source( const std::string &action_id ) const ->
+std::optional<std::reference_wrapper<const translation>> // *NOPAD*
+{
+    const auto action_override = action_name_overrides.find( action_id );
+    if( action_override != action_name_overrides.end() ) { return std::cref( action_override->second ); }
+    const auto &attributes = inp_mngr.get_action_attributes( action_id, category );
+    if( !attributes.name.empty() ) { return std::cref( attributes.name ); }
+    // A local unnamed action masks the global binding, but keeps its native label fallback.
+    const auto &defaults = inp_mngr.get_action_attributes( action_id, default_context_id );
+    if( !defaults.name.empty() ) { return std::cref( defaults.name ); }
+    return std::nullopt;
+}
 
 std::string input_context::get_action_name( const std::string &action_id ) const
 {

@@ -1,4 +1,5 @@
 #include "catch/catch.hpp"
+#include "engine_client/protocol_engine.h"
 #include "filesystem.h"
 #include "input.h"
 #include "path_info.h"
@@ -91,4 +92,18 @@ TEST_CASE("manual combat default bindings reserve backtab for the toggle", "[inp
     CHECK(autoattack_key == inp_mngr.get_keycode("TAB"));
     CHECK(toggle_key == inp_mngr.get_keycode("BACKTAB"));
     CHECK(removed_manual_attack_key == 0);
+}
+
+/// Registers HELP_KEYBINDINGS twice. The headless engine lists it once, so a client sees no
+/// duplicate action; the native frontends keep both registrations.
+TEST_CASE("only the headless engine lists an action registered twice once", "[input]") {
+    auto context = input_context("TEST_REGISTER_TWICE");
+    context.register_action("HELP_KEYBINDINGS");
+    context.register_action("CONFIRM");
+    context.register_action("HELP_KEYBINDINGS");
+    CHECK(
+        context.get_registered_actions_copy()
+        == (protocol_engine()
+                ? std::vector<std::string>{"HELP_KEYBINDINGS", "CONFIRM"}
+                : std::vector<std::string>{"HELP_KEYBINDINGS", "CONFIRM", "HELP_KEYBINDINGS"}));
 }

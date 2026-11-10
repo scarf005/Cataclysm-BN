@@ -37,6 +37,7 @@
 #include "runtime_handlers.h"
 #include "string_formatter.h"
 #include "main_menu.h"
+#include "engine_client/protocol_engine.h"
 #include "mapsharing.h"
 #include "options.h"
 #include "output.h"
@@ -957,11 +958,14 @@ int main( int argc, char *argv[] )
     catacurses::curs_set( 0 ); // Invisible cursor here, because MAPBUFFER.load() is crash-prone
 
 #if !defined(_WIN32)
-    struct sigaction sigIntHandler;
-    sigIntHandler.sa_handler = signal_handler;
-    sigemptyset( &sigIntHandler.sa_mask );
-    sigIntHandler.sa_flags = 0;
-    sigaction( SIGINT, &sigIntHandler, nullptr );
+    // The headless protocol engine has no player at a terminal to ask.
+    if( !protocol_engine() ) {
+        struct sigaction sigIntHandler;
+        sigIntHandler.sa_handler = signal_handler;
+        sigemptyset( &sigIntHandler.sa_mask );
+        sigIntHandler.sa_flags = 0;
+        sigaction( SIGINT, &sigIntHandler, nullptr );
+    }
 #endif
 
     prompt_select_lang_on_startup();

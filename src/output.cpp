@@ -1,4 +1,6 @@
 #include "output.h"
+#include "engine_client/protocol_engine.h"
+#include "game_client/client_memory.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -2200,12 +2202,14 @@ std::string format_volume( const units::volume &volume, int width, bool *out_tru
 #   if !defined(_WIN32)
 int get_terminal_width()
 {
+    if( protocol_engine() ) { return game_client::memory::screen_size().x; }
     int width = get_option<int>( "TERMINAL_X" );
     return width < FULL_SCREEN_WIDTH ? FULL_SCREEN_WIDTH : width;
 }
 
 int get_terminal_height()
 {
+    if( protocol_engine() ) { return game_client::memory::screen_size().y; }
     return get_option<int>( "TERMINAL_Y" );
 }
 #   endif

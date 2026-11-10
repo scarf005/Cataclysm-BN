@@ -15,6 +15,9 @@
 #include "catalua_impl.h"
 #include "character_value.h"
 #include "clothing_mod.h"
+#include "engine_client/protocol_engine.h"
+#include "game_client/client_render_hooks.h"
+#include "game_client/client_shortcut.h"
 #include "clzones.h"
 #include "construction.h"
 #include "construction_category.h"
@@ -347,6 +350,12 @@ void DynamicDataLoader::initialize()
     add( "scent_type", &scent_type::load_scent_type );
     add( "disease_type", &disease_type::load_disease_type );
     add( "ascii_art", &ascii_art::load_ascii_art );
+    // Only the headless protocol engine has clients that take shortcuts.
+    if( protocol_engine() ) {
+        add( "client_shortcut", &client_shortcuts::load );
+    } else {
+        add( "client_shortcut", &load_ignored_type );
+    }
 
     // json/colors.json would be listed here, but it's loaded before the others (see init_colors())
     // Non Static Function Access
@@ -530,8 +539,15 @@ void DynamicDataLoader::initialize()
 #if defined(TILES)
     add( "mod_tileset", &load_mod_tileset );
 #else
-    // No TILES - no tilesets
-    add( "mod_tileset", &load_ignored_type );
+    // No TILES - no tilesets, but the headless protocol engine lists them for its clients
+    if( protocol_engine() ) {
+        add( "mod_tileset", []( const JsonObject & jo, const std::string & /*src*/,
+        const std::string & base_path, const std::string & full_path ) {
+            game_client::load_mod_tileset( jo, base_path, full_path );
+        } );
+    } else {
+        add( "mod_tileset", &load_ignored_type );
+    }
 #endif
 }
 
@@ -641,6 +657,8 @@ void DynamicDataLoader::unload_data()
     charge_removal_blacklist::reset();
     character_value::reset();
     clear_techniques_and_martial_arts();
+    client_shortcuts::reset();
+    game_client::reset_mod_tileset();
     clothing_mods::reset();
     construction_categories::reset();
     construction_groups::reset();

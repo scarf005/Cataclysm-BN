@@ -1,5 +1,7 @@
 #pragma once
 
+#include "point.h"
+
 namespace catacurses
 {
 class window;
@@ -8,6 +10,9 @@ class window;
 namespace game_ui
 {
 void init_ui();
+/// Resizes the headless protocol engine's memory terminal as a window resize would, so the terrain
+/// window shows `cells`.
+auto resize_terrain_window( point cells ) -> void;
 } // namespace game_ui
 
 // defined in sdltiles.cpp

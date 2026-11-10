@@ -1,4 +1,7 @@
 #include "melee.h"
+#include "game_client/client_interaction.h"
+#include "game_client/client_choice.h"
+#include "game_client/technique_reference.h"
 
 #include "avatar.h"
 #include "avatar_action.h"
@@ -811,6 +814,8 @@ auto technique_unavailable_reason( Character &self, Creature &target,
     return {};
 }
 
+} // namespace
+
 auto show_technique_reference_popup( const std::string &text ) -> void
 {
     auto window = catacurses::window();
@@ -847,9 +852,20 @@ auto show_technique_reference_popup( const std::string &text ) -> void
         wnoutrefresh( window );
     } );
 
+    const auto interaction = game_client::interaction_scope( ict, [&]() {
+        return game_client::interaction_snapshot{
+            .kind = game_client::interaction_kind::custom,
+            .title = _( "Technique Reference" ),
+            .message = remove_color_tags( text ),
+            .allow_cancel = true,
+        };
+    } );
+
     while( true ) {
         ui_manager::redraw();
-        const auto action = ict.handle_input();
+        const auto action = game_client::action_of( ict, ict.handle_input(), []( const std::string & ) {
+            return std::string();
+        } );
 
         if( action == "QUIT" ) {
             break;
@@ -871,10 +887,17 @@ auto show_technique_reference_popup( const std::string &text ) -> void
     }
 }
 
+namespace
+{
+
 class technique_help_callback : public uilist_callback
 {
     public:
         explicit technique_help_callback( std::string text ) : reference_text( std::move( text ) ) {}
+
+        auto keys() const -> std::vector<uilist_key> override {
+            return { { .key = KEY_F( 1 ), .name = _( "Technique reference" ) } };
+        }
 
         bool key( const input_context &ctxt, const input_event &event, int,
                   uilist * ) override {

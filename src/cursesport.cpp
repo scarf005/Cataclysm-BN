@@ -6,6 +6,8 @@
 #include "catacharset.h"
 #include "color.h"
 #include "cursesdef.h"
+#include "engine_client/protocol_engine.h"
+#include "game_client/client_memory.h"
 #include "game_ui.h"
 #include "output.h"
 #include "wcwidth.h"
@@ -33,6 +35,7 @@
 //***********************************
 
 catacurses::window catacurses::stdscr;
+catacurses::window catacurses::newscr;
 std::array<cata_cursesport::pairs, 100> cata_cursesport::colorpairs;   //storage for pair'ed colored
 
 static bool wmove_internal( const catacurses::window &win_, point p )
@@ -184,6 +187,14 @@ void catacurses::wnoutrefresh( const window &win_ )
 {
     cata_cursesport::WINDOW *const win = win_.get<cata_cursesport::WINDOW>();
     // TODO: log win == nullptr
+    if( protocol_engine() && win != nullptr && newscr && newscr != win_ ) {
+        const auto cursor = win->pos + win->cursor;
+        const auto *const screen = newscr.get<cata_cursesport::WINDOW>();
+        if( screen != nullptr && cursor.x >= 0 && cursor.y >= 0 && cursor.x < screen->width
+            && cursor.y < screen->height ) {
+            wmove( newscr, cursor );
+        }
+    }
     if( win != nullptr && win->draw ) {
         cata_cursesport::curses_drawwindow( win_ );
     }
@@ -207,14 +218,21 @@ void catacurses::doupdate()
     refresh_display();
 }
 
-void catacurses::wredrawln( const window &/*win*/, int /*beg_line*/, int /*num_lines*/ )
+void catacurses::wredrawln( const window &win_, int beg_line, int num_lines )
 {
     /**
      * This is a no-op for non-curses implementations. wincurse.cpp doesn't
      * use windows console for rendering, and sdltiles.cpp doesn't either.
      * If we had a console-based windows implementation, we'd need to do
      * something here to force the line to redraw.
+     * The headless protocol engine redraws the lines for its memory screen.
      */
+    auto *const win = win_.get<cata_cursesport::WINDOW>();
+    if( !protocol_engine() || win == nullptr || num_lines <= 0 ) { return; }
+    const auto first_line = std::clamp( beg_line, 0, win->height );
+    const auto last_line = std::clamp( beg_line + num_lines, first_line, win->height );
+    for( auto line = first_line; line < last_line; ++line ) { win->line[line].touched = true; }
+    if( first_line < last_line ) { win->draw = true; }
 }
 
 // Get a sequence of Unicode code points, store them in target
@@ -268,6 +286,7 @@ inline cata_cursesport::cursecell *cur_cell( cata_cursesport::WINDOW *win )
 //The core printing function, prints characters to the array, and sets colors
 inline void printstring( cata_cursesport::WINDOW *win, const std::string &text )
 {
+    if( win == nullptr ) { return; }
     using cata_cursesport::cursecell;
     win->draw = true;
     int len = text.length();
@@ -483,8 +502,9 @@ int catacurses::getcury( const window &win )
     return win ? win.get<cata_cursesport::WINDOW>()->cursor.y : 0;
 }
 
-void catacurses::curs_set( int )
+void catacurses::curs_set( int visibility )
 {
+    if( protocol_engine() ) { game_client::memory::set_cursor( visibility ); }
 }
 
 void catacurses::wattron( const window &win_, const nc_color &attrs )
