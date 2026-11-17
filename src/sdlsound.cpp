@@ -24,6 +24,7 @@ bool sounds::sound_enabled = false;
 #include "messages.h"
 #include "options.h"
 #include "path_info.h"
+#include "math/presentation_rng.h"
 #include "rng.h"
 #include "units_angle.h"
 
@@ -539,10 +540,11 @@ auto sfx::load_playlist( const JsonObject &jsobj ) -> void
 static auto find_random_effect( const id_and_variant &id_variants_pair ) -> const sound_effect *
 {
     const auto iter = sfx_resources.sound_effects.find( id_variants_pair );
-    if( iter == sfx_resources.sound_effects.end() ) {
+    if( iter == sfx_resources.sound_effects.end() || iter->second.empty() ) {
         return nullptr;
     }
-    return &random_entry_ref( iter->second );
+    // Whether a sound plays depends on the audio device and wall time.
+    return &iter->second[presentation_rng( 0, static_cast<int>( iter->second.size() ) - 1 )];
 }
 
 static auto find_random_effect( const std::string &id,

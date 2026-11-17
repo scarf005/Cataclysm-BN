@@ -67,6 +67,7 @@
 #include "mapbuffer.h"
 #include "mapdata.h"
 #include "mapgen/mapgen_async.h"
+#include "math/presentation_rng.h"
 #include "math_defines.h"
 #include "memory_fast.h"
 #include "messages.h"
@@ -6756,7 +6757,7 @@ auto map::draw_maptile(
     if (curr_trap.can_see(p, g->u)) {
         tercol = curr_trap.color;
         if (curr_trap.sym == '%') {
-            switch (rng(1, 5)) {
+            switch (presentation_rng(1, 5)) {
                 case 1:
                     sym = '*';
                     break;
@@ -6785,7 +6786,7 @@ auto map::draw_maptile(
             // Do nothing, a '&' indicates invisible fields.
         } else if (field_symbol == "*") {
             // A random symbol.
-            switch (rng(1, 5)) {
+            switch (presentation_rng(1, 5)) {
                 case 1:
                     sym = '*';
                     break;
