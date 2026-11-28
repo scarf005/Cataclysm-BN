@@ -3284,13 +3284,15 @@ void map::decay_fields_and_scent(const time_duration& amount) {
     // Decay scent separately, so that later we can use field count to skip empty submaps
     g->scent.decay();
 
-    // Coordinate code copied from lightmap calculations
     // TODO: Z
-    for (const auto p : bubble_submaps()) {
-        level_cache& smz_cache = get_cache(p.z());
-        const auto abs_sm = map_local_to_abs(*this, p);
+    // Read field counts through the active view, and look up only the submaps with fields.
+    for (const auto& view : active_submaps_.submaps()) {
+        if (view.get_submap().field_count == 0) { continue; }
+        const auto abs_sm = view.abs_pos();
         const auto cur_submap = get_mapbuffer().lookup_submap_in_memory(abs_sm);
         if (cur_submap == nullptr) { continue; }
+        const auto p = abs_to_map_local(*this, abs_sm);
+        auto& smz_cache = get_cache(p.z());
         int to_proc = cur_submap->field_count;
         if (to_proc < 1) {
             if (to_proc < 0) {
