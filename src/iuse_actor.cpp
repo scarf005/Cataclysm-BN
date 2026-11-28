@@ -1495,6 +1495,10 @@ int deploy_furn_actor::use( player &p, item &it, bool t, const tripoint_bub_ms &
         p.add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
         return 0;
     }
+    if( it.is_container() && !it.is_container_empty() ) {
+        p.add_msg_if_player( m_info, _( "Empty the %s first." ), it.tname() );
+        return 0;
+    }
     tripoint_bub_ms pnt = pos;
     if( const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent( _( "Deploy where?" ) ) ) {
         pnt = *pnt_;
