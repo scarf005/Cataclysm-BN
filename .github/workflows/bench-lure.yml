@@ -1,0 +1,80 @@
+name: bench-lure
+
+on:
+  push:
+    branches: ["bench/10859-lure*"]
+  workflow_dispatch:
+
+permissions: { contents: read }
+
+env: { UPSTREAM: "https://github.com/cataclysmbn/Cataclysm-BN.git", RELEASE: bench-bins-10859 }
+
+# Binaries are built locally (Fedora 44, curses, no Tracy) and come from the release; nothing is built here.
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    container: fedora:44
+    timeout-minutes: 150
+    steps:
+      - name: binaries and data
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          dnf -y -q install git gh tar zstd python3 ncurses-libs sqlite-libs zlib-ng-compat glibc-langpack-en
+          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p bins.tar.zst
+          tar --zstd -xf bins.tar.zst
+          for rev in base pr fix; do
+            sha=$(cat "bins/$rev/sha")
+            ldd "bins/$rev/cata_test" | tee "bins/$rev/ldd.txt"
+            test -z "$(sed -n '/not found/p' "bins/$rev/ldd.txt")"
+            git init -q "tree-$rev"
+            git -C "tree-$rev" fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$sha" ||
+              git -C "tree-$rev" fetch -q --depth=1 "$UPSTREAM" "$sha"
+            git -C "tree-$rev" checkout -q --detach FETCH_HEAD
+            echo "rev=$rev sha=$sha"
+          done
+          nproc; lscpu | sed -n 1,20p
+
+      # base, pr and fix alternate in one job, so all three run on the same CPU.
+      # Runs are sequential: two test processes in one directory lock the world database.
+      - name: sweep
+        run: |
+          for r in 1 2 3 4 5 6 7; do for rev in base pr fix; do
+            echo "round=$r rev=$rev"
+            (cd "tree-$rev" && timeout 1200 "$GITHUB_WORKSPACE/bins/$rev/cata_test" -w NoTests --rng-seed $r profile_lure) 2>&1 |
+              sed -n '/PROFILE lure/p;/FAILED/p'
+          done; done | tee sweep.txt
+          test "$(sed -n '/PROFILE lure/p' sweep.txt | wc -l)" -eq 63
+
+      - name: summary
+        run: |
+          python3 - <<'EOF' | tee summary.txt
+          import re, statistics
+          runs = {}
+          rev = None
+          for line in open("sweep.txt"):
+              m = re.match(r"round=\d+ rev=(\w+)", line)
+              if m:
+                  rev = m.group(1)
+                  continue
+              m = re.search(r"chickens=(\d+) items=(\d).*per_turn_ms=([\d.]+)", line)
+              if m:
+                  key = f"{m.group(1)} chickens, items={m.group(2)}"
+                  runs.setdefault((key, rev), []).append(float(m.group(3)))
+          med = lambda key, rev: statistics.median(runs[(key, rev)])
+          ratio = lambda a, b: f"{a / b:.2f}x ({(b / a - 1) * 100:+.1f}%)"
+          print("| scene | main ms/turn | PR ms/turn | fix ms/turn | PR vs main | fix vs PR | fix vs main | n |")
+          print("| --- | --- | --- | --- | --- | --- | --- | --- |")
+          for key in sorted({k for k, _ in runs}):
+              b, p, f = med(key, "base"), med(key, "pr"), med(key, "fix")
+              n = len(runs[(key, "fix")])
+              print(f"| {key} | {b:.4f} | {p:.4f} | {f:.4f} | {ratio(b, p)} | {ratio(p, f)} | {ratio(b, f)} | {n} |")
+          EOF
+          cat summary.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-lure-${{ github.sha }}
+          path: |
+            sweep.txt
+            summary.txt
