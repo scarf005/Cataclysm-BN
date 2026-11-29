@@ -40,8 +40,10 @@ jobs:
         run: |
           for r in 1 2 3 4 5; do for rev in base pr fix; do
             echo "round=$r rev=$rev"
-            (cd "tree-$rev" && timeout 1200 "$GITHUB_WORKSPACE/bins/$rev/cata_test" -w NoTests --rng-seed $r profile_lure) 2>&1 |
-              sed -n '/PROFILE lure/p;/FAILED/p'
+            status=0
+            (cd "tree-$rev" && timeout 1200 "$GITHUB_WORKSPACE/bins/$rev/cata_test" -w NoTests --rng-seed $r profile_lure) > run.log 2>&1 || status=$?
+            sed -n '/PROFILE lure/p;/FAILED/p' run.log
+            if [ "$status" -ne 0 ]; then echo "round=$r rev=$rev exit=$status"; tail -n 30 run.log >&2; fi
           done; done | tee sweep.txt
           test "$(sed -n '/PROFILE lure/p' sweep.txt | wc -l)" -eq 45
 
