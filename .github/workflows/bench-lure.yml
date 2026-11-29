@@ -7,7 +7,7 @@ on:
 
 permissions: { contents: read }
 
-env: { UPSTREAM: "https://github.com/cataclysmbn/Cataclysm-BN.git", RELEASE: bench-bins-10859 }
+env: { UPSTREAM: "https://github.com/cataclysmbn/Cataclysm-BN.git", RELEASE: bench-bins-10859, CATA_TEST_COMPUTE_ACCELERATION: cpu }
 
 # Binaries are built locally (Fedora 44, curses, no Tracy) and come from the release; nothing is built here.
 jobs:
