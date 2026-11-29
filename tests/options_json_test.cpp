@@ -1,5 +1,6 @@
 #include "catch/catch.hpp"
 #include "json.h"
+#include "mod_manager.h"
 #include "options.h"
 #include "worldfactory.h"
 
@@ -82,9 +83,11 @@ TEST_CASE("jsonized_options_keep_existing_saved_values", "[options][json]") {
 }
 
 /// Sets SKILL_TRAINING_SPEED to 100, then loads the EXTERNAL_OPTION of Skills Through Kills (value
-/// 0). Expects 100 before the load, 0 after the load, and 100 in the saved options. If the saved
-/// options get 0, the player loses the value 100 in worlds without the mod.
+/// 0). Expects 100 before the load, 0 after the load, 100 in the saved options, and 100 after the
+/// mod value is removed as on data unload. If the saved options get 0, the player loses the value
+/// 100 in worlds without the mod.
 TEST_CASE("keeps_player_option_value_when_mod_option_loads", "[options][json]") {
+    auto loaded_mod_value = get_options().external_overrides.extract("SKILL_TRAINING_SPEED");
     auto& player_option = get_options().get_option("SKILL_TRAINING_SPEED");
     const auto original_value = player_option.getValue(true);
     player_option.setValue("100");
@@ -102,5 +105,41 @@ TEST_CASE("keeps_player_option_value_when_mod_option_loads", "[options][json]") 
     CHECK_THAT(saved_options.str(),
                Catch::Contains(R"("name":"SKILL_TRAINING_SPEED","value":"100.00")"));
 
+    get_options().external_overrides.erase("SKILL_TRAINING_SPEED");
+    CHECK(get_option<float>("SKILL_TRAINING_SPEED") == 100.0f);
+
     player_option.setValue(original_value);
+    get_options().external_overrides.insert(std::move(loaded_mod_value));
+}
+
+/// Closes the world as a canceled character creation does, with core values such as
+/// ALWAYS_SHOW_MANA loaded. Expects no EXTERNAL_OPTION value left for the main menu. If a value
+/// stays from a Skills Through Kills world, the player cannot change Skill training speed there.
+TEST_CASE("drops_external_option_values_when_world_closes", "[options][json]") {
+    const auto loaded_values = get_options().external_overrides;
+    REQUIRE_FALSE(loaded_values.empty());
+    auto* const test_world = world_generator->active_world->info;
+    world_generator->set_active_world(nullptr);
+    CHECK(get_options().external_overrides.empty());
+
+    world_generator->set_active_world(test_world);
+    get_options().external_overrides = loaded_values;
+}
+
+/// Checks every EXTERNAL_OPTION that core data loads, for example ALWAYS_SHOW_MANA. Expects each
+/// one on the "external_options" page. If core data has an entry with the name of a player option,
+/// such as SKILL_TRAINING_SPEED, the player loses that setting in every world. Skips the check when
+/// the suite runs with --mods, because mods such as Gunchair set player options on purpose.
+TEST_CASE("puts_every_loaded_external_option_on_its_own_page", "[options][json]") {
+    const auto& mods = world_generator->active_world->info->active_mod_order;
+    if (std::ranges::any_of(mods, [](const mod_id& mod) {
+            return !mod->core && mod.str() != "test_data";
+        })) {
+        return;
+    }
+    REQUIRE_FALSE(get_options().external_overrides.empty());
+    for (const auto& [name, opt] : get_options().external_overrides) {
+        INFO(name);
+        CHECK(opt.getPage() == "external_options");
+    }
 }
