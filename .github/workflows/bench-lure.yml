@@ -19,7 +19,7 @@ jobs:
       - name: binaries and data
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          dnf -y -q install git gh tar zstd python3 ncurses-libs sqlite-libs zlib-ng-compat glibc-langpack-en
+          dnf -y -q install git gh tar zstd python3 ncurses-libs sqlite-libs zlib-ng-compat glibc-langpack-en SDL3
           gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p bins.tar.zst
           tar --zstd -xf bins.tar.zst
           for rev in base pr fix; do
@@ -38,12 +38,12 @@ jobs:
       # Runs are sequential: two test processes in one directory lock the world database.
       - name: sweep
         run: |
-          for r in 1 2 3 4 5 6 7; do for rev in base pr fix; do
+          for r in 1 2 3 4 5; do for rev in base pr fix; do
             echo "round=$r rev=$rev"
             (cd "tree-$rev" && timeout 1200 "$GITHUB_WORKSPACE/bins/$rev/cata_test" -w NoTests --rng-seed $r profile_lure) 2>&1 |
               sed -n '/PROFILE lure/p;/FAILED/p'
           done; done | tee sweep.txt
-          test "$(sed -n '/PROFILE lure/p' sweep.txt | wc -l)" -eq 63
+          test "$(sed -n '/PROFILE lure/p' sweep.txt | wc -l)" -eq 45
 
       - name: summary
         run: |
