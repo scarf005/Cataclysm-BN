@@ -7,14 +7,14 @@ on:
 
 permissions: { contents: read }
 
-env: { UPSTREAM: "https://github.com/cataclysmbn/Cataclysm-BN.git", RELEASE: bench-bins-9430, ROUNDS: "15" }
+env: { UPSTREAM: "https://github.com/cataclysmbn/Cataclysm-BN.git", RELEASE: bench-bins-9430, CATA_TEST_COMPUTE_ACCELERATION: cpu }
 
-# Binaries are built locally (Fedora 44, curses) and come from the release; nothing is built here.
+# Binaries are built locally in the CI image (preset ci-curses) and come from the release; nothing is built here.
 # Cases: main on plain JSON, PR on plain JSON, PR on the same data as JSONC (comments and trailing commas).
 jobs:
   bench:
     runs-on: ubuntu-24.04
-    container: { image: "fedora:44", options: --privileged }
+    container: { image: "ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22", options: --privileged }
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +23,8 @@ jobs:
       - name: binaries and data
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          dnf -y -q install git gh tar zstd python3 ncurses-libs sqlite-libs zlib-ng-compat glibc-langpack-en perf SDL3
+          apt-get update -qq && apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)" > /dev/null ||
+            apt-get install -y -qq linux-tools-common linux-tools-azure > /dev/null
           gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p bins.tar.zst
           tar --zstd -xf bins.tar.zst
           for rev in base pr; do
@@ -44,15 +45,15 @@ jobs:
       # All cases alternate in one job, so they run on the same CPU.
       - name: sweep
         run: |
+          perf=$(ls /usr/lib/linux-tools/*/perf | head -n 1)
           events=instructions:u,task-clock
-          perf stat -e instructions:u true || events=task-clock
+          "$perf" stat -e instructions:u true || events=task-clock
           mkdir -p perf
-          for r in $(seq 1 "$ROUNDS"); do for c in base:json pr:json pr:jsonc; do
+          for r in 1 2 3 4 5; do for c in base:json pr:json pr:jsonc; do
             rev=${c%%:*} v=${c#*:}
-            rm -rf "run-$v/user"
             status=0
-            (cd "run-$v" && perf stat -x, -e "$events" -o "../perf/$rev-$v-$r.csv" \
-              "$GITHUB_WORKSPACE/bins/$rev/cata_test" --user-dir=user/ --drop-world -w NoTests serialize_set) > run.log 2>&1 || status=$?
+            (cd "run-$v" && "$perf" stat -x, -e "$events" -o "../perf/$rev-$v-$r.csv" \
+              "$GITHUB_WORKSPACE/bins/$rev/cata_test" "--user-dir=user-$rev-$r/" --drop-world -w NoTests serialize_set) > run.log 2>&1 || status=$?
             if [ "$status" -ne 0 ] || [[ "$(tail -n 20 run.log)" != *"All tests passed"* ]]; then
               echo "round=$r case=$c exit=$status"; tail -n 40 run.log; exit 1
             fi
