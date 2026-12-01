@@ -393,24 +393,22 @@ cmake-gui -S . -B out/build/linux-slim
 
 詳細は [CMake ドキュメント](https://cmake.org/cmake/help/latest/manual/cmake-presets.7.html) を確認してください。
 
-| プリセット名               | 説明                                                |
-| -------------------------- | --------------------------------------------------- |
-| `linux-curses`             | Linux Slim Build (Curses)                           |
-| `linux-slim`               | Linux Slim Build (Tiles, Sounds)                    |
-| `linux-full`               | Linux Full Build (Tiles, Sounds, Clang-Tidy, Tracy) |
-| `linux-cross-aarch64`      |                                                     |
-| `linux-slim-cross-aarch64` |                                                     |
-| `linux-full-cross-aarch64` |                                                     |
-| `dist-tiles`               | Linux Distribution (Tiles, Sounds, Languages)       |
-| `dist-curses`              | Linux Distribution (Curses, Languages)              |
-| `osx-curses-x64-dist`      | macOS x64 Distribution (Curses, Languages)          |
-| `osx-tiles-x64-dist`       | macOS x64 Distribution (Tiles, Sounds, Languages)   |
-| `osx-arm-slim`             | macOS ARM Slim Build (Tiles, Sounds)                |
-| `osx-curses-arm-dist`      | macOS ARM Distribution (Curses, Languages)          |
-| `osx-tiles-arm-dist`       | macOS ARM Distribution (Tiles, Sounds, Languages)   |
-| `osx-arm-dist`             | macOS ARM Distribution (Tiles, Sounds, Languages)   |
-| `lint`                     | Lint and Format Only                                |
-| `ci`                       | CI Build (Tiles, Curses, Sound)                     |
+| プリセット名                | 説明                                                    |
+| --------------------------- | ------------------------------------------------------- |
+| `linux-curses`              | Linux Slim Build (Curses)                               |
+| `linux-slim`                | Linux Slim Build (Tiles, Sounds)                        |
+| `linux-full`                | Linux Full Build (Tiles, Sounds, Clang-Tidy, Tracy)     |
+| `linux-cross-aarch64`       |                                                         |
+| `linux-slim-cross-aarch64`  |                                                         |
+| `linux-full-cross-aarch64`  |                                                         |
+| `dist-tiles`                | Linux Distribution (Tiles, Sounds, Languages)           |
+| `dist-curses`               | Linux Distribution (Curses, Languages)                  |
+| `osx-curses-universal-dist` | macOS Universal Distribution (Curses, Languages)        |
+| `osx-tiles-universal-dist`  | macOS Universal Distribution (Tiles, Sounds, Languages) |
+| `osx-arm-slim`              | macOS ARM Slim Build (Tiles, Sounds)                    |
+| `osx-arm-dist`              | macOS ARM Distribution (Tiles, Sounds, Languages)       |
+| `lint`                      | Lint and Format Only                                    |
+| `ci`                        | CI Build (Tiles, Curses, Sound)                         |
 
 > [!NOTE]
 >
@@ -419,6 +417,14 @@ cmake-gui -S . -B out/build/linux-slim
 >
 > ```sh
 > python3 -m pip install dmgbuild biplist
+> ```
+>
+> ユニバーサルプリセットには、ユニバーサル版の SDL3 フレームワークと ncurses が必要です。Homebrew は 1 つのアーキテクチャしかインストールしません。
+> 先にユニバーサルライブラリをインストールし、ncurses のパスを CMake に渡してください。
+>
+> ```sh
+> build-scripts/macos-universal-libs.sh ~/Library/Frameworks ~/ncurses-universal
+> cmake --preset osx-curses-universal-dist -DCMAKE_PREFIX_PATH="$HOME/ncurses-universal"
 > ```
 
 ### ローカルで翻訳込みのビルドを行う

@@ -890,8 +890,9 @@ if (APPLE AND RELEASE AND (TILES OR CURSES))
         list(APPEND CATA_OSX_COPY_RESOURCE_COMMANDS
             COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/sound" "${CATA_OSX_DATA_DIR}/sound")
     endif()
-    if (NOT TILES)
-        find_library(CATA_OSX_NCURSESW_LIBRARY NAMES ncursesw REQUIRED)
+    find_library(CATA_OSX_NCURSESW_LIBRARY NAMES ncursesw)
+    # A static ncurses (universal builds) is linked into the game, so only a shared one is copied.
+    if (NOT TILES AND CATA_OSX_NCURSESW_LIBRARY MATCHES "\\.dylib$")
         find_library(CATA_OSX_FORMW_LIBRARY NAMES formw REQUIRED)
         file(REAL_PATH "${CATA_OSX_NCURSESW_LIBRARY}" CATA_OSX_NCURSESW_LIBRARY)
         file(REAL_PATH "${CATA_OSX_FORMW_LIBRARY}" CATA_OSX_FORMW_LIBRARY)
@@ -912,14 +913,16 @@ if (APPLE AND RELEASE AND (TILES OR CURSES))
             list(APPEND CATA_OSX_FRAMEWORK_NAMES SDL3_mixer)
         endif()
         foreach (CATA_OSX_FRAMEWORK_NAME ${CATA_OSX_FRAMEWORK_NAMES})
+            # Use cp -R to keep the framework symlinks. cmake -E copy_directory follows them.
             list(APPEND CATA_OSX_COPY_FRAMEWORK_COMMANDS
-                COMMAND ${CMAKE_COMMAND} -E copy_directory
-                    "${CATA_OSX_FRAMEWORKS_DIR}/${CATA_OSX_FRAMEWORK_NAME}.framework"
-                    "${CATA_OSX_RESOURCES_DIR}/${CATA_OSX_FRAMEWORK_NAME}.framework")
+                COMMAND cp -R "${CATA_OSX_FRAMEWORKS_DIR}/${CATA_OSX_FRAMEWORK_NAME}.framework" "${CATA_OSX_RESOURCES_DIR}/")
         endforeach()
+        # The game links the frameworks through @rpath, and osx-app copies them next to the game.
+        set_property(TARGET ${CATA_OSX_GAME_TARGET} APPEND PROPERTY BUILD_RPATH "@executable_path")
     endif()
 
-    if (DYNAMIC_LINKING)
+    # SDL frameworks are copied whole, so dylibbundler only runs for Homebrew SDL libraries.
+    if (DYNAMIC_LINKING AND NOT CATA_OSX_FRAMEWORKS_DIR)
         find_program(CATA_OSX_DYLIBBUNDLER dylibbundler REQUIRED)
         set(CATA_OSX_BUNDLE_RUNTIME_COMMANDS
             COMMAND "${CATA_OSX_DYLIBBUNDLER}" -od -b

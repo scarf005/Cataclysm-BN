@@ -414,24 +414,22 @@ Installation prefix for binaries, resources, and documentation files.
 
 Check the [cmake docs](https://cmake.org/cmake/help/latest/manual/cmake-presets.7.html) for more information
 
-| Preset Name                | Description                                         |
-| -------------------------- | --------------------------------------------------- |
-| `linux-curses`             | Linux Slim Build (Curses)                           |
-| `linux-slim`               | Linux Slim Build (Tiles, Sounds)                    |
-| `linux-full`               | Linux Full Build (Tiles, Sounds, Clang-Tidy, Tracy) |
-| `linux-cross-aarch64`      |                                                     |
-| `linux-slim-cross-aarch64` |                                                     |
-| `linux-full-cross-aarch64` |                                                     |
-| `dist-tiles`               | Linux Distribution (Tiles, Sounds, Languages)       |
-| `dist-curses`              | Linux Distribution (Curses, Languages)              |
-| `osx-curses-x64-dist`      | macOS x64 Distribution (Curses, Languages)          |
-| `osx-tiles-x64-dist`       | macOS x64 Distribution (Tiles, Sounds, Languages)   |
-| `osx-arm-slim`             | macOS ARM Slim Build (Tiles, Sounds)                |
-| `osx-curses-arm-dist`      | macOS ARM Distribution (Curses, Languages)          |
-| `osx-tiles-arm-dist`       | macOS ARM Distribution (Tiles, Sounds, Languages)   |
-| `osx-arm-dist`             | macOS ARM Distribution (Tiles, Sounds, Languages)   |
-| `lint`                     | Lint and Format Only                                |
-| `ci`                       | CI Build (Tiles, Curses, Sound)                     |
+| Preset Name                 | Description                                             |
+| --------------------------- | ------------------------------------------------------- |
+| `linux-curses`              | Linux Slim Build (Curses)                               |
+| `linux-slim`                | Linux Slim Build (Tiles, Sounds)                        |
+| `linux-full`                | Linux Full Build (Tiles, Sounds, Clang-Tidy, Tracy)     |
+| `linux-cross-aarch64`       |                                                         |
+| `linux-slim-cross-aarch64`  |                                                         |
+| `linux-full-cross-aarch64`  |                                                         |
+| `dist-tiles`                | Linux Distribution (Tiles, Sounds, Languages)           |
+| `dist-curses`               | Linux Distribution (Curses, Languages)                  |
+| `osx-curses-universal-dist` | macOS Universal Distribution (Curses, Languages)        |
+| `osx-tiles-universal-dist`  | macOS Universal Distribution (Tiles, Sounds, Languages) |
+| `osx-arm-slim`              | macOS ARM Slim Build (Tiles, Sounds)                    |
+| `osx-arm-dist`              | macOS ARM Distribution (Tiles, Sounds, Languages)       |
+| `lint`                      | Lint and Format Only                                    |
+| `ci`                        | CI Build (Tiles, Curses, Sound)                         |
 
 > [!NOTE]
 >
@@ -440,6 +438,14 @@ Check the [cmake docs](https://cmake.org/cmake/help/latest/manual/cmake-presets.
 >
 > ```sh
 > python3 -m pip install dmgbuild biplist
+> ```
+>
+> The universal presets need universal SDL3 frameworks and ncurses. Homebrew installs only one architecture.
+> Install the universal libraries first, then give the ncurses path to CMake:
+>
+> ```sh
+> build-scripts/macos-universal-libs.sh ~/Library/Frameworks ~/ncurses-universal
+> cmake --preset osx-curses-universal-dist -DCMAKE_PREFIX_PATH="$HOME/ncurses-universal"
 > ```
 
 ### Building with Translations Locally
