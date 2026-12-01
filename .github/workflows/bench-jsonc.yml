@@ -7,14 +7,21 @@ on:
 
 permissions: { contents: read }
 
-env: { UPSTREAM: "https://github.com/cataclysmbn/Cataclysm-BN.git", RELEASE: bench-bins-9430, CATA_TEST_COMPUTE_ACCELERATION: cpu }
+env: {
+  UPSTREAM: "https://github.com/cataclysmbn/Cataclysm-BN.git",
+  RELEASE: bench-bins-9430,
+  CATA_TEST_COMPUTE_ACCELERATION: cpu,
+}
 
 # Binaries are built locally in the CI image (preset ci-curses) and come from the release; nothing is built here.
 # Cases: main on plain JSON, PR on plain JSON, PR on the same data as JSONC (comments and trailing commas).
 jobs:
   bench:
     runs-on: ubuntu-24.04
-    container: { image: "ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22", options: --privileged }
+    container: {
+      image: "ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22",
+      options: --privileged,
+    }
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
@@ -42,7 +49,8 @@ jobs:
           sysctl -w kernel.perf_event_paranoid=-1 || true
           nproc; lscpu | sed -n 1,20p
 
-      # All cases alternate in one job, so they run on the same CPU.
+      # All cases alternate in one job, so they run on the same CPU. Loading runs on one thread,
+      # because worker threads make the instruction count of the whole process vary by 5-30%.
       - name: sweep
         run: |
           perf=$(ls /usr/lib/linux-tools/*/perf | head -n 1)
@@ -53,16 +61,39 @@ jobs:
             rev=${c%%:*} v=${c#*:}
             status=0
             (cd "run-$v" && "$perf" stat -x, -e "$events" -o "../perf/$rev-$v-$r.csv" \
-              "$GITHUB_WORKSPACE/bins/$rev/cata_test" "--user-dir=user-$rev-$r/" --drop-world -w NoTests serialize_set) > run.log 2>&1 || status=$?
+              "$GITHUB_WORKSPACE/bins/$rev/cata_test" "--user-dir=user-$rev-$r/" --option_overrides=MULTITHREADING_ENABLED:false --drop-world -w NoTests serialize_set) > run.log 2>&1 || status=$?
             if [ "$status" -ne 0 ] || [[ "$(tail -n 20 run.log)" != *"All tests passed"* ]]; then
               echo "round=$r case=$c exit=$status"; tail -n 40 run.log; exit 1
             fi
             echo "round=$r case=$c ok"
           done; done
 
+      # jsonc_parse_bench (bench/jsonc_parse_bench_test.cpp) parses every data file once per pass on one thread
+      # and counts only that thread's user-space instructions, so worker threads do not add noise.
+      - name: parse
+        run: |
+          for r in 1 2 3 4 5; do for c in base:json pr:json,jsonc:jsonc; do
+            rev=${c%%:*} sets=${c#*:} spec=
+            for s in ${sets//,/ }; do spec+="${spec:+,}${s%%:*}=$GITHUB_WORKSPACE/data-${s#*:}"; done
+            (cd run-json && BENCH_JSONC_SETS="$spec" "$GITHUB_WORKSPACE/bins/$rev/cata_test" \
+              "--user-dir=parse-$rev-$r/" -w NoTests jsonc_parse_bench) > parse.log 2>&1 || { tail -n 40 parse.log; exit 1; }
+            sed -n "s/^BENCH /rev=$rev round=$r /p" parse.log | tee -a parse.txt
+          done; done
+
       - name: summary
         run: |
           python3 - <<'EOF' | tee summary.txt
+          import statistics
+          rows = [dict(kv.split("=") for kv in line.split()) for line in open("parse.txt")]
+          parse = lambda rev, s, k: statistics.median(int(r[k]) for r in rows if r["rev"] == rev and r["set"] == s)
+          print("| parse, one thread | main, JSON | PR, JSON | PR, JSONC | PR JSON vs main | PR JSONC vs PR JSON |")
+          print("| --- | --- | --- | --- | --- | --- |")
+          for k in ("instructions", "ns"):
+              b, j, c = parse("base", "json", k), parse("pr", "json", k), parse("pr", "jsonc", k)
+              print(f"| {k} | {b} | {j} | {c} | {(j / b - 1) * 100:+.3f}% | {(c / j - 1) * 100:+.3f}% |")
+          print()
+          EOF
+          python3 - <<'EOF' | tee -a summary.txt
           import csv, glob, re, statistics
           runs = {}
           for f in glob.glob("perf/*.csv"):
@@ -88,6 +119,7 @@ jobs:
           name: bench-jsonc-${{ github.sha }}
           path: |
             perf/
+            parse.txt
             summary.txt
             sizes.txt
             run.log
