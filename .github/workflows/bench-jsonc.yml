@@ -23,6 +23,7 @@ jobs:
       options: --privileged,
     }
     timeout-minutes: 150
+    defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
         with: { path: bench-src }
@@ -51,6 +52,7 @@ jobs:
 
       # All cases alternate in one job, so they run on the same CPU. Loading runs on one thread,
       # because worker threads make the instruction count of the whole process vary by 5-30%.
+      # setarch -R turns off address randomization, which still moved single-thread runs between 33G and 40G.
       - name: sweep
         run: |
           perf=$(ls /usr/lib/linux-tools/*/perf | head -n 1)
@@ -60,7 +62,7 @@ jobs:
           for r in 1 2 3 4 5; do for c in base:json pr:json pr:jsonc; do
             rev=${c%%:*} v=${c#*:}
             status=0
-            (cd "run-$v" && "$perf" stat -x, -e "$events" -o "../perf/$rev-$v-$r.csv" \
+            (cd "run-$v" && setarch -R "$perf" stat -x, -e "$events" -o "../perf/$rev-$v-$r.csv" \
               "$GITHUB_WORKSPACE/bins/$rev/cata_test" "--user-dir=user-$rev-$r/" --option_overrides=MULTITHREADING_ENABLED:false --drop-world -w NoTests serialize_set) > run.log 2>&1 || status=$?
             if [ "$status" -ne 0 ] || [[ "$(tail -n 20 run.log)" != *"All tests passed"* ]]; then
               echo "round=$r case=$c exit=$status"; tail -n 40 run.log; exit 1
