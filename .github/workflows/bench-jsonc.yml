@@ -1,0 +1,92 @@
+name: bench-jsonc
+
+on:
+  push:
+    branches: ["bench/9430-jsonc*"]
+  workflow_dispatch:
+
+permissions: { contents: read }
+
+env: { UPSTREAM: "https://github.com/cataclysmbn/Cataclysm-BN.git", RELEASE: bench-bins-9430, ROUNDS: "15" }
+
+# Binaries are built locally (Fedora 44, curses) and come from the release; nothing is built here.
+# Cases: main on plain JSON, PR on plain JSON, PR on the same data as JSONC (comments and trailing commas).
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    container: { image: "fedora:44", options: --privileged }
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: bench-src }
+
+      - name: binaries and data
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          dnf -y -q install git gh tar zstd python3 ncurses-libs sqlite-libs zlib-ng-compat glibc-langpack-en perf
+          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p bins.tar.zst
+          tar --zstd -xf bins.tar.zst
+          for rev in base pr; do
+            ldd "bins/$rev/cata_test" | tee "ldd-$rev.txt"
+            test -z "$(sed -n '/not found/p' "ldd-$rev.txt")"
+          done
+          sha=$(cat bins/pr/sha)
+          git init -q tree
+          git -C tree fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$sha" ||
+            git -C tree fetch -q --depth=1 "$UPSTREAM" "$sha"
+          git -C tree checkout -q --detach FETCH_HEAD
+          python3 -I bench-src/bench/make_data.py tree/data .
+          for v in json jsonc; do mkdir -p "run-$v" && ln -s "../data-$v" "run-$v/data"; done
+          du -sb data-json/json data-jsonc/json data-json/mods data-jsonc/mods | tee sizes.txt
+          sysctl -w kernel.perf_event_paranoid=-1 || true
+          nproc; lscpu | sed -n 1,20p
+
+      # All cases alternate in one job, so they run on the same CPU.
+      - name: sweep
+        run: |
+          events=instructions:u,task-clock
+          perf stat -e instructions:u true || events=task-clock
+          mkdir -p perf
+          for r in $(seq 1 "$ROUNDS"); do for c in base:json pr:json pr:jsonc; do
+            rev=${c%%:*} v=${c#*:}
+            rm -rf "run-$v/user"
+            status=0
+            (cd "run-$v" && perf stat -x, -e "$events" -o "../perf/$rev-$v-$r.csv" \
+              "$GITHUB_WORKSPACE/bins/$rev/cata_test" --user-dir=user/ --drop-world -w NoTests serialize_set) > run.log 2>&1 || status=$?
+            if [ "$status" -ne 0 ] || [[ "$(tail -n 20 run.log)" != *"All tests passed"* ]]; then
+              echo "round=$r case=$c exit=$status"; tail -n 40 run.log; exit 1
+            fi
+            echo "round=$r case=$c ok"
+          done; done
+
+      - name: summary
+        run: |
+          python3 - <<'EOF' | tee summary.txt
+          import csv, glob, re, statistics
+          runs = {}
+          for f in glob.glob("perf/*.csv"):
+              case = re.match(r"perf/(\w+-\w+)-\d+\.csv", f).group(1)
+              for row in csv.reader(l for l in open(f) if l.strip() and not l.startswith("#")):
+                  runs.setdefault((case, row[2].split(":")[0]), []).append(float(row[0]))
+          events = sorted({e for _, e in runs})
+          med = lambda c, e: statistics.median(runs[(c, e)])
+          spread = lambda c, e: (max(runs[(c, e)]) - min(runs[(c, e)])) / med(c, e) * 100
+          print("| event | main, JSON | PR, JSON | PR, JSONC | PR JSON vs main | PR JSONC vs PR JSON | n |")
+          print("| --- | --- | --- | --- | --- | --- | --- |")
+          for e in events:
+              b, j, c = med("base-json", e), med("pr-json", e), med("pr-jsonc", e)
+              print(f"| {e} | {b:.6g} | {j:.6g} | {c:.6g} | {(j / b - 1) * 100:+.3f}% | {(c / j - 1) * 100:+.3f}% | {len(runs[('pr-jsonc', e)])} |")
+          print()
+          print("max-min spread % of median: " + ", ".join(f"{c} {e} {spread(c, e):.3f}" for c, e in sorted(runs)))
+          EOF
+          { cat summary.txt; echo; echo '```'; cat sizes.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-jsonc-${{ github.sha }}
+          path: |
+            perf/
+            summary.txt
+            sizes.txt
+            run.log
