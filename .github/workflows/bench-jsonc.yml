@@ -23,7 +23,7 @@ jobs:
       - name: binaries and data
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          dnf -y -q install git gh tar zstd python3 ncurses-libs sqlite-libs zlib-ng-compat glibc-langpack-en perf
+          dnf -y -q install git gh tar zstd python3 ncurses-libs sqlite-libs zlib-ng-compat glibc-langpack-en perf SDL3
           gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p bins.tar.zst
           tar --zstd -xf bins.tar.zst
           for rev in base pr; do
