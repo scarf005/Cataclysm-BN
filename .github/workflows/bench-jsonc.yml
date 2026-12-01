@@ -14,7 +14,8 @@ env: {
 }
 
 # Binaries are built locally in the CI image (preset ci-curses) and come from the release; nothing is built here.
-# Cases: main on plain JSON, PR on plain JSON, PR on the same data as JSONC (comments and trailing commas).
+# Data: json (plain), jsonc (a `//` comment before each entry and trailing commas), dense (jsonc plus a `/* */`
+# comment in every object). main parses only json.
 jobs:
   bench:
     runs-on: ubuntu-24.04
@@ -31,8 +32,6 @@ jobs:
       - name: binaries and data
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          apt-get update -qq && apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)" > /dev/null ||
-            apt-get install -y -qq linux-tools-common linux-tools-azure > /dev/null
           gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p bins.tar.zst
           tar --zstd -xf bins.tar.zst
           for rev in base pr; do
@@ -45,40 +44,20 @@ jobs:
             git -C tree fetch -q --depth=1 "$UPSTREAM" "$sha"
           git -C tree checkout -q --detach FETCH_HEAD
           python3 -I bench-src/bench/make_data.py tree/data .
-          for v in json jsonc; do mkdir -p "run-$v" && ln -s "../data-$v" "run-$v/data"; done
-          du -sb data-json/json data-jsonc/json data-json/mods data-jsonc/mods | tee sizes.txt
+          mkdir -p run && ln -s ../data-json run/data
+          du -sb data-*/json data-*/mods | tee sizes.txt
           sysctl -w kernel.perf_event_paranoid=-1 || true
-          nproc; lscpu | sed -n 1,20p
-
-      # All cases alternate in one job, so they run on the same CPU. Loading runs on one thread,
-      # because worker threads make the instruction count of the whole process vary by 5-30%.
-      # setarch -R and --no-inherit (main thread only) test whether address randomization or helper threads
-      # move single-thread runs between 33G and 40G instructions.
-      - name: sweep
-        run: |
-          perf=$(ls /usr/lib/linux-tools/*/perf | head -n 1)
-          events=instructions:u,task-clock
-          "$perf" stat -e instructions:u true || events=task-clock
-          mkdir -p perf
-          for r in 1 2 3 4 5; do for c in base:json pr:json pr:jsonc; do
-            rev=${c%%:*} v=${c#*:}
-            status=0
-            (cd "run-$v" && setarch -R "$perf" stat --no-inherit -x, -e "$events" -o "../perf/$rev-$v-$r.csv" \
-              "$GITHUB_WORKSPACE/bins/$rev/cata_test" "--user-dir=user-$rev-$r/" --option_overrides=MULTITHREADING_ENABLED:false --drop-world -w NoTests serialize_set) > run.log 2>&1 || status=$?
-            if [ "$status" -ne 0 ] || [[ "$(tail -n 20 run.log)" != *"All tests passed"* ]]; then
-              echo "round=$r case=$c exit=$status"; tail -n 40 run.log; exit 1
-            fi
-            echo "round=$r case=$c ok"
-          done; done
+          lscpu | sed -n 1,20p
 
       # jsonc_parse_bench (bench/jsonc_parse_bench_test.cpp) parses every data file once per pass on one thread
-      # and counts only that thread's user-space instructions, so worker threads do not add noise.
+      # and counts only that thread's user-space instructions. Whole-process counts of a test run varied by 20%
+      # between runs, even with one thread and no address randomization.
       - name: parse
         run: |
-          for r in 1 2 3 4 5; do for c in base:json pr:json,jsonc:jsonc; do
-            rev=${c%%:*} sets=${c#*:} spec=
-            for s in ${sets//,/ }; do spec+="${spec:+,}${s%%:*}=$GITHUB_WORKSPACE/data-${s#*:}"; done
-            (cd run-json && BENCH_JSONC_SETS="$spec" "$GITHUB_WORKSPACE/bins/$rev/cata_test" \
+          for r in 1 2 3 4 5; do for c in base:json pr:json,jsonc,dense; do
+            rev=${c%%:*} spec=
+            for s in $(tr , ' ' <<< "${c#*:}"); do spec+="${spec:+,}$s=$GITHUB_WORKSPACE/data-$s"; done
+            (cd run && BENCH_JSONC_SETS="$spec" "$GITHUB_WORKSPACE/bins/$rev/cata_test" \
               "--user-dir=parse-$rev-$r/" -w NoTests jsonc_parse_bench) > parse.log 2>&1 || { tail -n 40 parse.log; exit 1; }
             sed -n "s/^BENCH /rev=$rev round=$r /p" parse.log | tee -a parse.txt
           done; done
@@ -88,31 +67,16 @@ jobs:
           python3 - <<'EOF' | tee summary.txt
           import statistics
           rows = [dict(kv.split("=") for kv in line.split()) for line in open("parse.txt")]
-          parse = lambda rev, s, k: statistics.median(int(r[k]) for r in rows if r["rev"] == rev and r["set"] == s)
-          print("| parse, one thread | main, JSON | PR, JSON | PR, JSONC | PR JSON vs main | PR JSONC vs PR JSON |")
-          print("| --- | --- | --- | --- | --- | --- |")
-          for k in ("instructions", "ns"):
-              b, j, c = parse("base", "json", k), parse("pr", "json", k), parse("pr", "jsonc", k)
-              print(f"| {k} | {b} | {j} | {c} | {(j / b - 1) * 100:+.3f}% | {(c / j - 1) * 100:+.3f}% |")
-          print()
-          EOF
-          python3 - <<'EOF' | tee -a summary.txt
-          import csv, glob, re, statistics
-          runs = {}
-          for f in glob.glob("perf/*.csv"):
-              case = re.match(r"perf/(\w+-\w+)-\d+\.csv", f).group(1)
-              for row in csv.reader(l for l in open(f) if l.strip() and not l.startswith("#")):
-                  runs.setdefault((case, row[2].split(":")[0]), []).append(float(row[0]))
-          events = sorted({e for _, e in runs})
-          med = lambda c, e: statistics.median(runs[(c, e)])
-          spread = lambda c, e: (max(runs[(c, e)]) - min(runs[(c, e)])) / med(c, e) * 100
-          print("| event | main, JSON | PR, JSON | PR, JSONC | PR JSON vs main | PR JSONC vs PR JSON | n |")
+          assert all(int(r["instructions"]) > 0 for r in rows), "no hardware instruction counter on this runner"
+          med = lambda rev, s, k: statistics.median(int(r[k]) for r in rows if r["rev"] == rev and r["set"] == s)
+          cases = [("main", "base", "json"), ("PR", "pr", "json"), ("PR", "pr", "jsonc"), ("PR", "pr", "dense")]
+          print("| data | build | bytes | instructions | time (ms) | vs main JSON | vs PR JSON |")
           print("| --- | --- | --- | --- | --- | --- | --- |")
-          for e in events:
-              b, j, c = med("base-json", e), med("pr-json", e), med("pr-jsonc", e)
-              print(f"| {e} | {b:.6g} | {j:.6g} | {c:.6g} | {(j / b - 1) * 100:+.3f}% | {(c / j - 1) * 100:+.3f}% | {len(runs[('pr-jsonc', e)])} |")
-          print()
-          print("max-min spread % of median: " + ", ".join(f"{c} {e} {spread(c, e):.3f}" for c, e in sorted(runs)))
+          for name, rev, s in cases:
+              i = med(rev, s, "instructions")
+              size = next(r["bytes"] for r in rows if r["set"] == s)
+              vs = lambda ref: f"{(i / med(*ref, 'instructions') - 1) * 100:+.2f}%"
+              print(f"| {s} | {name} | {size} | {i} | {med(rev, s, 'ns') / 1e6:.1f} | {vs(('base', 'json'))} | {vs(('pr', 'json'))} |")
           EOF
           { cat summary.txt; echo; echo '```'; cat sizes.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
@@ -121,8 +85,6 @@ jobs:
         with:
           name: bench-jsonc-${{ github.sha }}
           path: |
-            perf/
             parse.txt
             summary.txt
             sizes.txt
-            run.log

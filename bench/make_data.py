@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Make two equivalent copies of a BN data dir: plain .json and .jsonc with comments and trailing commas.
+"""Make three equivalent copies of a BN data dir: plain .json; .jsonc with a `//` comment before each entry
+and trailing commas; and dense .jsonc that also has a `/* */` comment in every object.
 
-Both copies come from one serializer, so they differ only in comments, trailing commas and the extension.
+All copies come from one serializer, so they differ only in comments, trailing commas and the extension.
 Usage: make_data.py <src data dir> <out dir>
 """
 import json
@@ -14,7 +15,7 @@ class Raw(str):
     pass
 
 
-def dump(v, out, ind, jsonc):
+def dump(v, out, ind, jsonc, dense):
     pad = "  " * ind
     if isinstance(v, Raw):
         out.append(v)
@@ -31,7 +32,7 @@ def dump(v, out, ind, jsonc):
             if jsonc and ind == 0:
                 out.append(f"{pad}  // entry {i}\n")
             out.append(pad + "  ")
-            dump(x, out, ind + 1, jsonc)
+            dump(x, out, ind + 1, jsonc, dense)
             out.append(",\n" if jsonc or i + 1 < len(v) else "\n")
         out.append(pad + "]")
     elif isinstance(v, dict):
@@ -39,12 +40,12 @@ def dump(v, out, ind, jsonc):
             out.append("{}")
             return
         out.append("{\n")
-        if jsonc:
+        if dense:
             out.append(f"{pad}  /* {len(v)} members */\n")
         items = list(v.items())
         for i, (k, x) in enumerate(items):
             out.append(f"{pad}  {json.dumps(k, ensure_ascii=False)}: ")
-            dump(x, out, ind + 1, jsonc)
+            dump(x, out, ind + 1, jsonc, dense)
             out.append(",\n" if jsonc or i + 1 < len(items) else "\n")
         out.append(pad + "}")
     else:
@@ -58,7 +59,7 @@ def pairs(kv):
 
 def main():
     src, out = Path(sys.argv[1]), Path(sys.argv[2])
-    for name, jsonc in (("data-json", False), ("data-jsonc", True)):
+    for name, jsonc, dense in (("data-json", False, False), ("data-jsonc", True, False), ("data-dense", True, True)):
         dst = out / name
         shutil.copytree(src, dst, symlinks=True)
         count = 0
@@ -69,7 +70,7 @@ def main():
                 v = json.loads(f.read_text(encoding="utf-8"), parse_float=Raw, parse_int=Raw,
                                object_pairs_hook=pairs)
                 buf = []
-                dump(v, buf, 0, jsonc)
+                dump(v, buf, 0, jsonc, dense)
                 text = "".join(buf) + "\n"
                 if jsonc:
                     f.unlink()

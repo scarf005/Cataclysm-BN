@@ -28,10 +28,19 @@ auto instructions_counter() -> int {
     return static_cast<int>(syscall(SYS_perf_event_open, &attr, 0, -1, -1, 0));
 }
 
+/// 0 when the counter is missing, e.g. under valgrind.
 auto read_counter(const int fd) -> std::uint64_t {
     auto value = std::uint64_t{0};
-    REQUIRE(read(fd, &value, sizeof(value)) == sizeof(value));
-    return value;
+    return fd >= 0 && read(fd, &value, sizeof(value)) == sizeof(value) ? value : 0;
+}
+
+/// Parses each file once. Out of line, so that callgrind can collect only this function.
+[[gnu::noinline]] auto parse_all(const std::vector<std::string>& files) -> void {
+    for (const auto& f : files) {
+        auto stream = memory_istream(f);
+        auto jsin = JsonIn(stream);
+        jsin.skip_value();
+    }
 }
 
 /// Contents of every .json and .jsonc file under `dir`, sorted by path.
@@ -55,7 +64,6 @@ TEST_CASE("jsonc_parse_bench", "[.]") {
     const auto* sets = std::getenv("BENCH_JSONC_SETS");
     REQUIRE(sets != nullptr);
     const auto fd = instructions_counter();
-    REQUIRE(fd >= 0);
     auto spec = std::string(sets);
     for (auto start = size_t{0}; start < spec.size();) {
         const auto end = std::min(spec.find(',', start), spec.size());
@@ -72,11 +80,7 @@ TEST_CASE("jsonc_parse_bench", "[.]") {
         for (auto round = 0; round < 3; ++round) {
             const auto t0 = std::chrono::steady_clock::now();
             const auto i0 = read_counter(fd);
-            for (const auto& f : files) {
-                auto stream = memory_istream(f);
-                auto jsin = JsonIn(stream);
-                jsin.skip_value();
-            }
+            parse_all(files);
             const auto i1 = read_counter(fd);
             const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
             best_instructions = std::min(best_instructions, i1 - i0);
@@ -86,5 +90,7 @@ TEST_CASE("jsonc_parse_bench", "[.]") {
                     files.size(), bytes, static_cast<unsigned long long>(best_instructions),
                     static_cast<long long>(best_ns));
     }
-    close(fd);
+    if (fd >= 0) {
+        close(fd);
+    }
 }
