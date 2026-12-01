@@ -49,15 +49,15 @@ jobs:
           sysctl -w kernel.perf_event_paranoid=-1 || true
           lscpu | sed -n 1,20p
 
-      # jsonc_parse_bench (bench/jsonc_parse_bench_test.cpp) parses every data file once per pass on one thread
-      # and counts only that thread's user-space instructions. Whole-process counts of a test run varied by 20%
-      # between runs, even with one thread and no address randomization.
+      # jsonc_parse_bench (bench/jsonc_parse_bench_test.cpp) parses every data file in one thread and prints the
+      # best of 3 passes: user-space instructions of that thread (when the runner has a counter) and time.
+      # Each case runs in its own process, and the cases alternate, so no case always runs first or warm.
+      # Whole-process counts of a test run varied by 20% between runs, even with one thread and no address randomization.
       - name: parse
         run: |
-          for r in 1 2 3 4 5; do for c in base:json pr:json,jsonc,dense; do
-            rev=${c%%:*} spec=
-            for s in $(tr , ' ' <<< "${c#*:}"); do spec+="${spec:+,}$s=$GITHUB_WORKSPACE/data-$s"; done
-            (cd run && BENCH_JSONC_SETS="$spec" "$GITHUB_WORKSPACE/bins/$rev/cata_test" \
+          for r in 1 2 3 4 5; do for c in base:json pr:json pr:jsonc pr:dense; do
+            rev=${c%%:*} s=${c#*:}
+            (cd run && BENCH_JSONC_SETS="$s=$GITHUB_WORKSPACE/data-$s" "$GITHUB_WORKSPACE/bins/$rev/cata_test" \
               "--user-dir=parse-$rev-$r/" -w NoTests jsonc_parse_bench) > parse.log 2>&1 || { tail -n 40 parse.log; exit 1; }
             sed -n "s/^BENCH /rev=$rev round=$r /p" parse.log | tee -a parse.txt
           done; done
@@ -67,16 +67,21 @@ jobs:
           python3 - <<'EOF' | tee summary.txt
           import statistics
           rows = [dict(kv.split("=") for kv in line.split()) for line in open("parse.txt")]
-          assert all(int(r["instructions"]) > 0 for r in rows), "no hardware instruction counter on this runner"
-          med = lambda rev, s, k: statistics.median(int(r[k]) for r in rows if r["rev"] == rev and r["set"] == s)
           cases = [("main", "base", "json"), ("PR", "pr", "json"), ("PR", "pr", "jsonc"), ("PR", "pr", "dense")]
-          print("| data | build | bytes | instructions | time (ms) | vs main JSON | vs PR JSON |")
-          print("| --- | --- | --- | --- | --- | --- | --- |")
-          for name, rev, s in cases:
-              i = med(rev, s, "instructions")
-              size = next(r["bytes"] for r in rows if r["set"] == s)
-              vs = lambda ref: f"{(i / med(*ref, 'instructions') - 1) * 100:+.2f}%"
-              print(f"| {s} | {name} | {size} | {i} | {med(rev, s, 'ns') / 1e6:.1f} | {vs(('base', 'json'))} | {vs(('pr', 'json'))} |")
+          values = lambda rev, s, k: [int(r[k]) for r in rows if r["rev"] == rev and r["set"] == s]
+          for k in ("instructions", "ns"):
+              if not all(values("base", "json", k)):
+                  print(f"{k}: no hardware instruction counter on this runner\n")
+                  continue
+              med = lambda rev, s: statistics.median(values(rev, s, k))
+              print(f"| data | build | bytes | {k} (median of 5) | max-min | vs main JSON | vs PR JSON |")
+              print("| --- | --- | --- | --- | --- | --- | --- |")
+              for name, rev, s in cases:
+                  m, v = med(rev, s), values(rev, s, k)
+                  size = next(r["bytes"] for r in rows if r["set"] == s)
+                  vs = lambda ref: f"{(m / med(*ref) - 1) * 100:+.2f}%"
+                  print(f"| {s} | {name} | {size} | {m:.0f} | {(max(v) - min(v)) / m * 100:.2f}% | {vs(('base', 'json'))} | {vs(('pr', 'json'))} |")
+              print()
           EOF
           { cat summary.txt; echo; echo '```'; cat sizes.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
