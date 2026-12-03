@@ -1,5 +1,6 @@
 #include "avatar.h"
 #include "catch/catch.hpp"
+#include "client_screen_support.h"
 #include "coordinates.h"
 #include "cursesdef.h"
 #include "cursesport.h"
@@ -7,16 +8,16 @@
 #include "engine_client/engine_client_contract.h"
 #include "game.h"
 #include "game_client/client_command.h"
-#include "game_client/client_input.h"
 #include "game_client/client_interaction.h"
 #include "game_client/client_memory.h"
-#include "game_client/client_memory_scope.h"
 #include "game_constants.h"
 #include "input.h"
+#include "mission.h"
 #include "output.h"
+#include "overmap/omdata.h"
+#include "overmap/overmap.h"
 #include "overmap/overmap_ui.h"
 #include "overmap/overmapbuffer.h"
-#include "overmap_helpers.h"
 #include "player_helpers.h"
 #include "rng.h"
 #include "state_helpers.h"
@@ -24,12 +25,15 @@
 #include "uistate.h"
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdlib>
 #include <format>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <ranges>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -43,55 +47,9 @@ constexpr auto published_cols = 61;
 constexpr auto published_rows = 37;
 constexpr auto map_id = "map:overmap";
 
-struct screen_guard {
-    const game_client::memory::scoped_state memory;
-    bool old_test_mode = test_mode;
-    int old_termx = TERMX;
-    int old_termy = TERMY;
-    int old_full_screen_width = FULL_SCREEN_WIDTH;
-    int old_full_screen_height = FULL_SCREEN_HEIGHT;
-
-    screen_guard() {
-        test_mode = false;
-        TERMX = 100;
-        TERMY = 40;
-        FULL_SCREEN_WIDTH = 80;
-        FULL_SCREEN_HEIGHT = 24;
-        game_client::memory::resize(TERMX, TERMY);
-        catacurses::stdscr = catacurses::newwin(TERMY, TERMX, point_zero);
-        catacurses::newscr = catacurses::newwin(TERMY, TERMX, point_zero);
-    }
-
-    ~screen_guard() {
-        TERMX = old_termx;
-        TERMY = old_termy;
-        FULL_SCREEN_WIDTH = old_full_screen_width;
-        FULL_SCREEN_HEIGHT = old_full_screen_height;
-        test_mode = old_test_mode;
-    }
-};
-
-auto captured() -> ec::boundary_state {
-    const auto state = ec::capture_boundary(
-        {.epoch = "epoch:overmap",
-         .ready =
-             {.phase = "waiting_for_input",
-              .game_ready = true,
-              .accepts_interaction_commands = true,
-              .accepts_registered_actions = true}});
-    REQUIRE(state.has_value());
-    return *state;
-}
-
-/// The key a client sends for a registered action.
-auto act(const std::string& action) -> input_event {
-    auto input = game_client::input_command{};
-    input.action = action;
-    const auto result =
-        game_client::resolve_input_command(input, game_client::memory::screen_size());
-    REQUIRE(result.has_value());
-    return *result;
-}
+using client_screen_test::screen_guard;
+const auto act = client_screen_test::run_action;
+auto captured() -> ec::boundary_state { return client_screen_test::captured(true); }
 
 /// The invoke a client sends for an affordance the screen's loop runs.
 auto invoke(const std::string& affordance, game_client::interaction_arguments args = {})
@@ -171,11 +129,93 @@ auto trimmed(std::string text) -> std::string {
     return text;
 }
 
+/// Sets the generated cities one overmap around a square aside while it lives: they depend on the
+/// seed and name the squares near them, so only the cities a case lays exist.
+struct cities_aside {
+    struct held {
+        overmap* om;
+        std::vector<city> cities;
+    };
+    std::vector<held> aside;
+
+    explicit cities_aside(const tripoint_abs_omt& center) {
+        // The closest city is looked for one overmap around the square.
+        for (auto y = -1; y <= 1; ++y) {
+            for (auto x = -1; x <= 1; ++x) {
+                auto* const om =
+                    ACTIVE_OVERMAP_BUFFER.get_existing_om_global(center.xy() + point(x, y) * OMAPX)
+                        .om;
+                if (om != nullptr) {
+                    aside.push_back({.om = om, .cities = std::exchange(om->cities, {})});
+                }
+            }
+        }
+    }
+    cities_aside(const cities_aside&) = delete;
+    auto operator=(const cities_aside&) -> cities_aside& = delete;
+    ~cities_aside() {
+        for (auto& [om, cities] : aside) { om->cities = std::move(cities); }
+    }
+};
+
+/// Sets every square the window can show, so that the picture comes from the code alone: terrain
+/// that cycles through the kinds the cell logic tells apart, every fifth square unseen, some
+/// explored and none with a note or a route mark an earlier case left.
+auto lay_terrain(const tripoint_abs_omt& center) -> void {
+    constexpr auto kinds = std::array{
+        "forest", "field", "road_ns", "road_ew", "forest_trail_ns", "lake_surface", "forest_thick"};
+    for (auto y = -25; y <= 25; ++y) {
+        for (auto x = -40; x <= 40; ++x) {
+            const auto at = center + point(x, y);
+            ACTIVE_OVERMAP_BUFFER
+                .ter_set(at, oter_id(kinds[static_cast<std::size_t>((x * 7 + y * 3 + 1000) % 7)]));
+            ACTIVE_OVERMAP_BUFFER.set_seen(at, (x + 2 * y + 1001) % 5 != 0);
+            const auto explored = (x * 3 + y + 1000) % 11 == 0 && ACTIVE_OVERMAP_BUFFER.seen(at);
+            if (ACTIVE_OVERMAP_BUFFER.is_explored(at) != explored) {
+                ACTIVE_OVERMAP_BUFFER.toggle_explored(at);
+            }
+            if (ACTIVE_OVERMAP_BUFFER.is_path(at)) { ACTIVE_OVERMAP_BUFFER.toggle_path(at); }
+            if (ACTIVE_OVERMAP_BUFFER.has_note(at)) { ACTIVE_OVERMAP_BUFFER.delete_note(at); }
+        }
+    }
+}
+
+/// A city of the overmap the avatar stands on, `offset` squares from `center`.
+auto lay_city(const tripoint_abs_omt& center, const point& offset, const std::string& name)
+    -> void {
+    const auto at = center + offset;
+    ACTIVE_OVERMAP_BUFFER.set_seen(at, true);
+    auto& overmap = *ACTIVE_OVERMAP_BUFFER.get_om_global(at).om;
+    auto made = city(ACTIVE_OVERMAP_BUFFER.get_om_global(at).local.xy(), 4);
+    made.name = name;
+    overmap.cities.push_back(made);
+}
+
+/// Makes the avatar's active mission and puts its target at `at`.
+auto lay_mission(const tripoint_abs_omt& at) -> void {
+    auto& you = get_avatar();
+    you.reset_all_missions();
+    auto* assigned = static_cast<mission*>(nullptr);
+    for (const mission_type& type : mission_type::get_all()) {
+        if (type.goal == MGOAL_ASSASSINATE) {
+            assigned = mission::reserve_new(type.id, you.getID());
+            break;
+        }
+    }
+    REQUIRE(assigned != nullptr);
+    if (assigned->get_assigned_player_id() == you.getID()) {
+        you.on_mission_assignment(*assigned);
+    } else {
+        assigned->assign(you);
+    }
+    assigned->set_target(at);
+}
+
 /// A world whose overmap the code alone makes, with the toggles at their defaults and a player
 /// who knows the squares around.
 struct fixed_world {
     tripoint_abs_omt center;
-    std::optional<overmap_helpers::cities_aside> cities;
+    std::optional<cities_aside> cities;
     // The state is cleared before the guard turns off test mode: clearing eats, which asks.
     explicit fixed_world() {
         clear_all_state();
@@ -183,7 +223,7 @@ struct fixed_world {
         cities.emplace(center);
         // A mission an earlier case laid would add its marker and distance.
         get_avatar().reset_all_missions();
-        overmap_helpers::lay_terrain(center);
+        lay_terrain(center);
         uistate.overmap_show_overlays = true;
         uistate.overmap_blinking = false;
         uistate.overmap_show_land_use_codes = false;
@@ -498,13 +538,13 @@ TEST_CASE(
     const auto world = fixed_world{};
     const auto guard = screen_guard{};
     uistate.overmap_show_city_labels = true;
-    overmap_helpers::lay_city(world.center, point(-9, 4), "Testville");
+    lay_city(world.center, point(-9, 4), "Testville");
     ACTIVE_OVERMAP_BUFFER.add_note(world.center + point(8, -5), "LABEL:Depot");
     ACTIVE_OVERMAP_BUFFER.set_seen(world.center + point(8, -5), true);
     // A city on a square the player has not seen is not a label.
-    overmap_helpers::lay_city(world.center, point(-20, -9), "Hidden");
+    lay_city(world.center, point(-20, -9), "Hidden");
     ACTIVE_OVERMAP_BUFFER.set_seen(world.center + point(-20, -9), false);
-    overmap_helpers::lay_mission(world.center + point(200, 3));
+    lay_mission(world.center + point(200, 3));
     auto step = 0;
     game_client::memory::set_input_provider([&](const int /*timeout*/) {
         const auto screen = ec::top_screen(captured());

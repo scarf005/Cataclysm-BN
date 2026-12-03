@@ -77,14 +77,20 @@ auto open_screen(
 
 auto run_action(const std::string& id) -> input_event { return event_of({.action = id}); }
 
-auto top_screen_now() -> engine_client::screen_view {
+auto captured(const bool game_ready) -> engine_client::boundary_state {
     const auto state = engine_client::capture_boundary(
         {.epoch = "epoch:test",
-         .ready = {.phase = "waiting_for_input",
-                   .accepts_interaction_commands = true,
-                   .accepts_registered_actions = true}});
+         .ready =
+             {.phase = "waiting_for_input",
+              .game_ready = game_ready,
+              .accepts_interaction_commands = true,
+              .accepts_registered_actions = true}});
     REQUIRE(state.has_value());
-    return engine_client::top_screen(*state);
+    return *state;
+}
+
+auto top_screen_now() -> engine_client::screen_view {
+    return engine_client::top_screen(captured());
 }
 
 auto open_stack(
@@ -100,13 +106,7 @@ auto open_stack(
 }
 
 auto top_json() -> nlohmann::json {
-    const auto state = engine_client::capture_boundary(
-        {.epoch = "epoch:test",
-         .ready = {.phase = "waiting_for_input",
-                   .accepts_interaction_commands = true,
-                   .accepts_registered_actions = true}});
-    REQUIRE(state.has_value());
-    auto top = nlohmann::json::parse(engine_client::serialize_boundary(*state))["stack"].back();
+    auto top = nlohmann::json::parse(engine_client::serialize_boundary(captured()))["stack"].back();
     top.erase("screen_id");
     return top;
 }
@@ -142,12 +142,7 @@ auto invoke_event(
             return {.accepts_interaction_commands = true, .accepts_registered_actions = true};
         }
     };
-    const auto state = ec::capture_boundary(
-        {.epoch = "epoch:test",
-         .ready = {.phase = "waiting_for_input",
-                   .accepts_interaction_commands = true,
-                   .accepts_registered_actions = true}});
-    REQUIRE(state.has_value());
+    const auto state = captured();
     const auto found = std::ranges::find(top.affordances, affordance, &ec::affordance::id);
     REQUIRE(found != top.affordances.end());
     const auto owner = authority{};
@@ -156,11 +151,11 @@ auto invoke_event(
         {.epoch = "epoch:test",
          .expect = ec::scope_of(*found) == ec::expect_scope::screen
                      ? ec::expectation{.screen_id = top.screen_id}
-                     : ec::expectation{.revision = 1, .boundary_id = state->id},
+                     : ec::expectation{.revision = 1, .boundary_id = state.id},
          .operation = ec::invoke_operation{.affordance_id = affordance, .args = std::move(args)}});
     REQUIRE(submitted.has_value());
     const auto event = lifecycle.validate(
-        {.epoch = "epoch:test", .sequence = 1, .revision = 1}, *state, point{80, 24});
+        {.epoch = "epoch:test", .sequence = 1, .revision = 1}, state, point{80, 24});
     REQUIRE(event.has_value());
     return *event;
 }

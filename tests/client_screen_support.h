@@ -89,6 +89,9 @@ auto open_screen(
     const std::function<auto()->void>& open,
     const std::function<auto(const snapshot_t&)->input_event>& script) -> void;
 
+/// The boundary a client reads now. With `game_ready` its stack starts at the map.
+auto captured(bool game_ready = false) -> engine_client::boundary_state;
+
 /// The screen on top of the 0.2 stack now, with the 0.1 snapshot of the same read.
 auto top_screen_now() -> engine_client::screen_view;
 

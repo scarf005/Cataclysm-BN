@@ -1,14 +1,11 @@
 #include "avatar.h"
-#include "cata_utility.h"
 #include "catch/catch.hpp"
-#include "cursesdef.h"
+#include "client_screen_support.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_contract.h"
 #include "game_client/client_command.h"
-#include "game_client/client_input.h"
 #include "game_client/client_interaction.h"
 #include "game_client/client_memory.h"
-#include "game_client/client_memory_scope.h"
 #include "input.h"
 #include "magic/magic.h"
 #include "output.h"
@@ -25,56 +22,9 @@ namespace {
 namespace ec = engine_client;
 using json = nlohmann::json;
 
-struct screen_guard {
-    const game_client::memory::scoped_state memory;
-    bool old_test_mode = test_mode;
-    int old_termx = TERMX;
-    int old_termy = TERMY;
-    int old_full_screen_width = FULL_SCREEN_WIDTH;
-    int old_full_screen_height = FULL_SCREEN_HEIGHT;
-
-    screen_guard() {
-        test_mode = false;
-        TERMX = 100;
-        TERMY = 40;
-        FULL_SCREEN_WIDTH = 80;
-        FULL_SCREEN_HEIGHT = 24;
-        game_client::memory::resize(TERMX, TERMY);
-        catacurses::stdscr = catacurses::newwin(TERMY, TERMX, point_zero);
-        catacurses::newscr = catacurses::newwin(TERMY, TERMX, point_zero);
-    }
-
-    ~screen_guard() {
-        game_client::memory::set_input_provider({});
-        TERMX = old_termx;
-        TERMY = old_termy;
-        FULL_SCREEN_WIDTH = old_full_screen_width;
-        FULL_SCREEN_HEIGHT = old_full_screen_height;
-        test_mode = old_test_mode;
-    }
-};
-
-auto captured() -> ec::boundary_state {
-    const auto state = ec::capture_boundary(
-        {.epoch = "epoch:spells",
-         .ready =
-             {.phase = "waiting_for_input",
-              .game_ready = true,
-              .accepts_interaction_commands = true,
-              .accepts_registered_actions = true}});
-    REQUIRE(state.has_value());
-    return *state;
-}
-
-/// The key a client sends for a registered action.
-auto act(const std::string& action) -> input_event {
-    auto input = game_client::input_command{};
-    input.action = action;
-    const auto result =
-        game_client::resolve_input_command(input, game_client::memory::screen_size());
-    REQUIRE(result.has_value());
-    return *result;
-}
+using client_screen_test::screen_guard;
+const auto act = client_screen_test::run_action;
+auto captured() -> ec::boundary_state { return client_screen_test::captured(true); }
 
 /// The input a client's invoke of `affordance` becomes.
 auto invoke(const ec::boundary_state& state, const ec::invoke_operation& request) -> input_event {
