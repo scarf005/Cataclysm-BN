@@ -5,7 +5,7 @@
 #include "catacharset.h"
 #include "catch/catch.hpp"
 #include "cursesdef.h"
-#include "engine_client/engine_client_session.h"
+#include "engine_client/engine_client_patch.h"
 #include "engine_client/engine_client_world.h"
 #include "engine_client/game_session.h"
 #include "game.h"
@@ -100,8 +100,9 @@ struct wire_client {
     int next_id = 10;
 
     wire_client() {
-        authority.set_world_capture(
-            &engine_client::world::capture_world, &engine_client::world::capture_patch);
+        authority.set_world_capture(&engine_client::world::capture_world);
+        authority.set_world_publisher(std::make_shared<engine_client::patch_publisher>(
+            &engine_client::world::capture_world, &engine_client::world::capture_patch));
     }
 
     /// The members of the response to the request `id` among the frames written so far.

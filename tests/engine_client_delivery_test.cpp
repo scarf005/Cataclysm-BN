@@ -2,7 +2,7 @@
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
-#include "engine_client/engine_client_session.h"
+#include "engine_client/engine_client_patch.h"
 #include "engine_client/engine_client_world.h"
 #include "engine_client/game_session.h"
 #include "engine_client/map_perception.h"
@@ -160,9 +160,11 @@ auto wait_for(const std::string& start, const wait_options& options) -> wait_run
     context.register_action("YES");
     game_client::begin_input_boundary();
     auto authority_session = session{};
-    authority_session.set_world_capture(
+    authority_session.set_world_capture(&engine_client::world::capture_world);
+    const auto patches = std::make_shared<engine_client::patch_publisher>(
         &engine_client::world::capture_world, &engine_client::world::capture_patch);
-    authority_session.set_oracle(true);
+    patches->set_oracle(true);
+    authority_session.set_world_publisher(patches);
     auto output = std::ostringstream{};
     auto errors = std::ostringstream{};
     const auto frozen = std::function<auto()->std::chrono::steady_clock::time_point>{[] {
@@ -213,7 +215,7 @@ auto wait_for(const std::string& start, const wait_options& options) -> wait_run
     result.milliseconds =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     result.frames = count_of(output.str(), R"("method":"bn.events")");
-    result.oracle_mismatches = authority_session.oracle_mismatches().size();
+    result.oracle_mismatches = patches->oracle_mismatches().size();
     result.rng = rng_get_engine();
     result.state = authority();
     if (options.corpse_outside) { result.corpse = items_at(buffer, corpse_at); }
