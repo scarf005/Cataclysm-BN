@@ -900,6 +900,32 @@ TEST_CASE("moves_loot_zone_with_vehicle_loaded_on_bike_rack", "[vehicle][zones]"
     CHECK(carrier.part_with_feature(carrier.loot_zones.begin()->first, "CARGO", false) >= 0);
 }
 
+/// Checks that unloading a bike rack leaves a NOCOLLIDE part of the carrier on the carrier.
+/// The carrier has a TEST NOCOLLIDE balloon on the tile south of its bike rack.
+/// A cargo cart stands on the balloon tile. Loads the cart on the rack, then unloads it.
+/// Expects the balloon on the carrier, and the unloaded cart without a balloon.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/8318
+TEST_CASE("keeps_carrier_nocollide_part_when_unloading_bike_rack", "[vehicle]") {
+    clear_all_state();
+    auto& here = get_map();
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    const auto chair_pos = origin + tripoint_rel_ms::south();
+    const auto balloon_mount = tripoint_mnt_veh(0, 1, 0);
+    auto& carrier = spawn_bike_rack_carrier(origin);
+    REQUIRE(here.add_vehicle(vproto_id("test_cargo_cart"), chair_pos, 0_degrees, 0, 0) != nullptr);
+    REQUIRE(carrier.install_part(balloon_mount, vpart_id("test_nocollide_balloon")) >= 0);
+
+    carrier.use_bike_rack(bike_rack_part(carrier));
+    REQUIRE(veh_pointer_or_null(here.veh_at(chair_pos)) == &carrier);
+    carrier.use_bike_rack(bike_rack_part(carrier));
+
+    CHECK(carrier.part_with_feature(balloon_mount, "BALLOON", false) >= 0);
+    auto* unloaded = veh_pointer_or_null(here.veh_at(chair_pos));
+    REQUIRE(unloaded != nullptr);
+    REQUIRE(unloaded != &carrier);
+    CHECK(unloaded->part_with_feature(tripoint_mnt_veh::zero(), "BALLOON", false) == -1);
+}
+
 /// Checks that autodrive does not plan a route over a pit.
 /// A car faces east, and the next overmap tile east is the destination. A column of t_pit
 /// crosses the whole map 8 tiles east of the car. The driver sees the pits, but does not know

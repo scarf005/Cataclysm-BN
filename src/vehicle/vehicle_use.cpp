@@ -1797,6 +1797,9 @@ void vehicle::use_harness(int part, const tripoint_bub_ms& pos) {
 }
 
 void vehicle::use_bike_rack(int part) {
+    using namespace std::views;
+    namespace ranges = std::ranges;
+
     if (parts[part].is_unavailable() || parts[part].removed) { return; }
     std::vector<std::vector<int>> racks_parts = find_lines_of_parts(part, "BIKE_RACK_VEH");
     if (racks_parts.empty()) { return; }
@@ -1832,9 +1835,13 @@ void vehicle::use_bike_rack(int part) {
             }
             for (point mount_dir : five_cardinal_directions) {
                 auto near_loc = parts[rack_part].mount + mount_dir;
-                std::vector<int> near_parts = parts_at_relative(near_loc, true);
-                if (near_parts.empty()) { continue; }
-                if (parts[near_parts[0]].has_flag(vehicle_part::carried_flag)) {
+                // collect only carried parts. A NOCOLLIDE part of this vehicle can share the tile.
+                const auto near_parts =
+                    parts_at_relative(near_loc, true) | filter([&](const auto p) {
+                        return parts[p].has_flag(vehicle_part::carried_flag);
+                    })
+                    | ranges::to<std::vector>();
+                if (!near_parts.empty()) {
                     carry_size += 1;
                     found_vehicle = true;
                     // found a carried vehicle part
