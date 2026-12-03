@@ -1186,11 +1186,6 @@ TEST_CASE(
     // Off the avatar's level open air is unknown again.
     step_to(setup.start);
     CHECK(find_cell(ec::world::capture_world(), at(air)) == nullptr);
-    for (const auto y : std::views::iota(-6, 7)) {
-        for (const auto x : std::views::iota(-6, 7)) {
-            here.ter_set(setup.start + tripoint(x, y, 1), ter_id("t_open_air"));
-        }
-    }
 }
 
 TEST_CASE(
@@ -1752,11 +1747,6 @@ TEST_CASE(
     CHECK_FALSE(std::ranges::contains(stood_on, from_above.back()));
     CHECK(stood_on.size() + 1 == from_above.size());
     here.destroy_vehicle(car);
-    for (const auto y : std::views::iota(-8, 9)) {
-        for (const auto x : std::views::iota(-8, 9)) {
-            here.ter_set(setup.start + tripoint(x, y, 1), ter_id("t_open_air"));
-        }
-    }
 }
 
 TEST_CASE(
@@ -1798,11 +1788,6 @@ TEST_CASE(
         const auto* through = find_cell(upper, at(air));
         REQUIRE(through != nullptr);
         CHECK(through->below == 1);
-    }
-    for (const auto y : std::views::iota(-6, 7)) {
-        for (const auto x : std::views::iota(-6, 7)) {
-            here.ter_set(setup.start + tripoint(x, y, 1), ter_id("t_open_air"));
-        }
     }
 }
 
