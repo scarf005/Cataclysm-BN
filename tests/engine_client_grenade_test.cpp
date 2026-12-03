@@ -24,7 +24,6 @@
 #include "weather/weather.h"
 
 #include <algorithm>
-#include <fstream>
 #include <locale>
 #include <nlohmann/json.hpp>
 #include <ranges>
@@ -276,11 +275,6 @@ TEST_CASE(
     CHECK(again.state == bare.state);
     const auto animated = throw_grenade(presentation_mode::animated, start);
     const auto silenced = throw_grenade(presentation_mode::silenced, start);
-    if (const auto* dir = std::getenv("BN_GRENADE_DUMP")) {
-        std::ofstream(std::string(dir) + "/bare.json") << bare.state;
-        std::ofstream(std::string(dir) + "/animated.json") << animated.state;
-        std::ofstream(std::string(dir) + "/again.json") << again.state;
-    }
     CHECK(bare.facts.empty());
     CHECK_FALSE(animated.facts.empty());
     // The ANIMATIONS option is the player's to draw with; the facts of the grenade do not depend on
@@ -310,9 +304,6 @@ TEST_CASE("the facts of a thrown grenade survive the wire in order", "[engine_cl
         batch.events.push_back(*published);
     }
     const auto wire = nlohmann::json::parse(serialize_events(batch));
-    if (const auto* dir = std::getenv("BN_GRENADE_DUMP")) {
-        std::ofstream(std::string(dir) + "/wire.json") << wire.dump(1);
-    }
     REQUIRE(wire["events"].size() == run.facts.size());
     for (auto index = std::size_t{}; index < run.facts.size(); ++index) {
         CHECK(wire["events"][index]["type"].get<std::string>() == run.facts[index].type);
