@@ -1,0 +1,26 @@
+name: Test release tiles and curses in one job
+
+on:
+  push:
+    branches: [ci/release-one-job-test]
+
+jobs:
+  build-translations:
+    uses: ./.github/workflows/build-translations.yml
+    secrets:
+      TX_TOKEN: ${{ secrets.TX_TOKEN }}
+
+  builds:
+    needs: [build-translations]
+    uses: ./.github/workflows/build.yml
+    with:
+      version-label: test-one-job
+      upload-to-release: true
+      release-tag: test-one-job
+      matrix-json: |
+        [
+          { "name": "Windows MSVC", "platform": "windows", "artifact": "windows-tiles-x64-msvc", "os": "windows-2022", "arch": "x64", "tiles": true, "sound": true, "ext": "zip", "content-type": "application/zip" },
+          { "name": "Linux Curses, Tiles", "platform": "linux", "artifact": "linux-tiles-x64", "curses-artifact": "linux-curses-x64", "os": "ubuntu-24.04", "tiles": true, "curses": true, "sound": true, "ext": "tar.gz", "content-type": "application/gzip" },
+          { "name": "macOS Curses, Tiles", "platform": "macos", "artifact": "osx-tiles-universal", "aliases": ["osx-tiles-x64", "osx-tiles-arm"], "curses-artifact": "osx-curses-universal", "curses-aliases": ["osx-curses-x64", "osx-curses-arm"], "os": "macos-15", "preset": "osx-tiles-dist", "tiles": true, "curses": true, "sound": true, "ext": "dmg", "content-type": "application/x-apple-diskimage" }
+        ]
+    secrets: inherit
