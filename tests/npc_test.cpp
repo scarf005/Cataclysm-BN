@@ -584,6 +584,26 @@ TEST_CASE("random npc spawn chance") {
     CHECK(npc_overmap::spawn_chance_in_hour(8 * days_in_year, 1.0) == Approx(0.125 / 24.0));
 }
 
+/// Checks that a random NPC cannot spawn on a river or lake tile near the avatar.
+/// If every tile is lake_surface, random_spawn_point returns nothing. If only the tiles less
+/// than 30 tiles from the avatar are lake_surface, random_spawn_point returns a field tile.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/5236
+TEST_CASE("skips_river_and_lake_tiles_for_random_npc_spawn", "[npc]") {
+    const auto center = tripoint_abs_omt(0, 0, 0);
+    const auto lake = oter_id("lake_surface");
+    const auto field = oter_id("field");
+    CHECK_FALSE(npc_overmap::random_spawn_point(center, [&](const tripoint_abs_omt&) {
+        return lake;
+    }));
+
+    const auto lake_near_center = [&](const tripoint_abs_omt& p) {
+        return rl_dist(center.xy(), p.xy()) < 30 ? lake : field;
+    };
+    const auto spawn_point = npc_overmap::random_spawn_point(center, lake_near_center);
+    REQUIRE(spawn_point);
+    CHECK(lake_near_center(*spawn_point) == field);
+}
+
 TEST_CASE("shows_no_attitude_change_for_npc_activity", "[npc][attitude]") {
     const auto guy = npc();
     const auto change = [&](npc_attitude from, npc_attitude to, npc_attitude before_activity) {

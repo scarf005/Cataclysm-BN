@@ -16176,6 +16176,22 @@ double npc_overmap::spawn_chance_in_hour( int current_npc_count, double density 
     return ( 1.0 / 24.0 ) / overcrowding_ratio;
 }
 
+auto npc_overmap::random_spawn_point( const tripoint_abs_omt &center,
+                                      const terrain_at &ter_at ) -> std::optional<tripoint_abs_omt>
+{
+    for( auto tries = 0; tries < 100; tries++ ) {
+        // Shouldn't be larger than search radius or it might get swarmy at the edges
+        const auto spawn_point = tripoint_abs_omt( center.xy() + point( rng( -density_search_radius,
+                                 density_search_radius ), rng( -density_search_radius, density_search_radius ) ), 0 );
+        // Shouldn't spawn on lakes or rivers.
+        // TODO: Prefer greater distance
+        if( !is_river_or_lake( ter_at( spawn_point ) ) ) {
+            return spawn_point;
+        }
+    }
+    return std::nullopt;
+}
+
 void game::perhaps_add_random_npc()
 {
     ZoneScoped;
@@ -16199,26 +16215,12 @@ void game::perhaps_add_random_npc()
         return;
     }
 
-    bool spawn_allowed = false;
-    tripoint_abs_omt spawn_point;
-    int counter = 0;
-    while( !spawn_allowed ) {
-        if( counter >= 100 ) {
-            return;
-        }
-        // Shouldn't be larger than search radius or it might get swarmy at the edges
-        static constexpr int radius_spawn_range = npc_overmap::density_search_radius;
-        const tripoint_abs_omt u_omt = u.abs_omt_pos();
-        spawn_point = u_omt + point( rng( -radius_spawn_range, radius_spawn_range ),
-                                     rng( -radius_spawn_range, radius_spawn_range ) );
-        spawn_point.z() = 0;
-        const oter_id oter = get_overmapbuffer( current_dimension_id_ ).ter( spawn_point );
-        // Shouldn't spawn on lakes or rivers.
-        // TODO: Prefer greater distance
-        if( !is_river_or_lake( oter ) || rl_dist( u_omt.xy(), spawn_point.xy() ) < 30 ) {
-            spawn_allowed = true;
-        }
-        counter += 1;
+    const auto spawn_point = npc_overmap::random_spawn_point( u.abs_omt_pos(),
+    [this]( const tripoint_abs_omt & p ) {
+        return get_overmapbuffer( current_dimension_id_ ).ter( p );
+    } );
+    if( !spawn_point ) {
+        return;
     }
     shared_ptr_fast<npc> tmp = make_shared_fast<npc>();
     tmp->randomize();
@@ -16230,7 +16232,7 @@ void game::perhaps_add_random_npc()
     tmp->set_fac( new_solo_fac ? new_solo_fac->id : faction_id( "no_faction" ) );
     // adds the npc to the correct overmap.
     // Only spawn random NPCs on z-level 0
-    auto submap_spawn = project_to<coords::sm>( spawn_point );
+    auto submap_spawn = project_to<coords::sm>( *spawn_point );
     tmp->spawn_at_sm( tripoint_abs_sm( submap_spawn.xy(), 0 ) );
     get_overmapbuffer( current_dimension_id_ ).insert_npc( tmp );
     tmp->form_opinion( u );
@@ -16238,7 +16240,7 @@ void game::perhaps_add_random_npc()
     tmp->long_term_goal_action();
     tmp->add_new_mission( mission::reserve_random( ORIGIN_ANY_NPC, tmp->abs_omt_pos(),
                           tmp->getID() ) );
-    dbg( DL::Debug ) << "Spawning a random NPC at " << spawn_point;
+    dbg( DL::Debug ) << "Spawning a random NPC at " << *spawn_point;
     cata::run_hooks( "on_creature_spawn", [&]( sol::table & params ) {
         params["creature"] = tmp.get();
     } );

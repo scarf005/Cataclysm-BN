@@ -1499,4 +1499,11 @@ namespace npc_overmap
 static constexpr int density_search_radius = 120;
 /** Chance that a random NPC spawns somewhere on overmap. */
 double spawn_chance_in_hour( int current_npc_count, double density );
+/// Function that returns the overmap terrain of a tile.
+using terrain_at = std::function<auto( const tripoint_abs_omt & ) -> oter_id>; // *NOPAD*
+/// Picks a random tile at z=0 within density_search_radius of @p center for a random NPC.
+/// Call @p ter_at to get the terrain of a tile, and skip tiles on a river or lake.
+/// Returns nothing when all 100 random tiles are on a river or lake.
+auto random_spawn_point( const tripoint_abs_omt &center,
+                         const terrain_at &ter_at ) -> std::optional<tripoint_abs_omt>;
 } // namespace npc_overmap
