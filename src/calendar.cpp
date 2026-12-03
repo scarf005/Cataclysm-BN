@@ -666,3 +666,5 @@ void calendar::set_calendar_config( const calendar_config &calendar_config )
 {
     calendar::config = calendar_config;
 }
+
+static_assert( false, "ci-ok failure path test" );
