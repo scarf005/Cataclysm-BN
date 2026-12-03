@@ -1833,3 +1833,18 @@ TEST_CASE("map_shift_load_region_covers_the_whole_map", "[map]") {
     const auto corner = m.get_abs_sub() + point_rel_sm(m.getmapsize() - 1, m.getmapsize() - 1);
     CHECK(submap_loader.is_simulated(m.get_bound_dimension(), corner));
 }
+
+/// Checks which field the player sees on a tile with several fields.
+/// Add fd_toxic_gas and fd_smoke to one tile. Expect fd_toxic_gas as the displayed field.
+/// Add fd_fire. Expect fd_fire. Remove fd_fire. Expect fd_toxic_gas again.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/1240
+TEST_CASE("displays_fire_then_toxic_gas_over_smoke", "[map][field]") {
+    auto fields = field{};
+    REQUIRE(fields.add_field(fd_toxic_gas));
+    REQUIRE(fields.add_field(fd_smoke));
+    CHECK(fields.displayed_field_type() == fd_toxic_gas);
+    REQUIRE(fields.add_field(fd_fire));
+    CHECK(fields.displayed_field_type() == fd_fire);
+    REQUIRE(fields.remove_field(fd_fire));
+    CHECK(fields.displayed_field_type() == fd_toxic_gas);
+}
