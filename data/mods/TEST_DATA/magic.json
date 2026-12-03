@@ -210,5 +210,13 @@
     "base_casting_time": 100,
     "base_energy_cost": 100,
     "energy_source": "MANA"
+  },
+  {
+    "type": "mutation",
+    "id": "TEST_SPELL_PEW_MUTATION",
+    "name": { "str": "TEST spell pew mutation" },
+    "points": 0,
+    "description": "Teaches Pew, Pew at level 8.",
+    "spells_learned": [ [ "test_spell_pew", 8 ] ]
   }
 ]

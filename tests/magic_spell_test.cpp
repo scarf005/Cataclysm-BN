@@ -710,3 +710,24 @@ TEST_CASE("spell effect - recover_energy", "[magic][spell][effect][recover_energ
         CHECK(dummy.get_pain() == 2);
     }
 }
+
+/// Checks the spell level after the avatar gains a spell mutation twice.
+/// TEST_SPELL_PEW_MUTATION teaches "test_spell_pew" (max level 10) at level 8. The avatar gains,
+/// loses, and gains the trait again, as when the player wears a relic that grants it twice.
+/// The spell must stay at level 8. A second grant of 8 levels would put it at 16.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/7233
+TEST_CASE(
+    "keeps the spell level when a spell mutation is gained again",
+    "[magic][spell][level][mutation]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    const auto trait = trait_id("TEST_SPELL_PEW_MUTATION");
+    const auto pew_id = spell_id("test_spell_pew");
+
+    you.set_mutation(trait);
+    REQUIRE(you.magic->get_spell(pew_id).get_level() == 8);
+    you.unset_mutation(trait);
+    you.set_mutation(trait);
+
+    CHECK(you.magic->get_spell(pew_id).get_level() == 8);
+}
