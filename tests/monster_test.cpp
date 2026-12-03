@@ -763,3 +763,22 @@ TEST_CASE("final_evolution_monsters_do_not_upgrade", "[monster]") {
     CAPTURE(id);
     CHECK_FALSE(mtype_id(id).obj().upgrades);
 }
+
+/// Checks that the avatar swaps places with a friendly monster that has the ATTACKMON flag.
+/// A friendly mon_gator stands east of the avatar, and the avatar moves onto its tile.
+/// Expected: the avatar stands on the old gator tile, and the gator stands on the old avatar
+/// tile.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/9599
+TEST_CASE("swaps_avatar_with_friendly_attackmon_monster", "[monster]") {
+    clear_all_state();
+    auto& u = get_avatar();
+    const auto origin = u.bub_pos();
+    const auto destination = origin + tripoint_rel_ms::east();
+    auto& gator = spawn_test_monster("mon_gator", destination);
+    gator.friendly = -1;
+    REQUIRE(gator.has_flag(MF_ATTACKMON));
+
+    g->place_player(destination);
+    CHECK(u.bub_pos() == destination);
+    CHECK(gator.bub_pos() == origin);
+}
