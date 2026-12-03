@@ -670,7 +670,7 @@ void ExplosionProcess::project_shrapnel( const tripoint_bub_ms position )
     if( is_occluded( center, position ) ) {
         return;
     }
-    frame_shrapnel.push_back( position );
+    if( !presentation_id.empty() ) { frame_shrapnel.push_back( position ); }
 
     projectile fragment = shrapnel.value();
     fragment.add_effect( ammo_effect_NULL_SOURCE );
@@ -754,7 +754,7 @@ void ExplosionProcess::blast_tile( const tripoint_bub_ms position, const int rl_
     if( is_occluded( center, position ) ) {
         return;
     }
-    frame_blast.push_back( position );
+    if( !presentation_id.empty() ) { frame_blast.push_back( position ); }
 
     map &here = get_map();
 
