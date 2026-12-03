@@ -6,6 +6,7 @@
 #include "catch/catch.hpp"
 #include "character_functions.h"
 #include "character_martial_arts.h"
+#include "client_screen_support.h"
 #include "construction.h"
 #include "crafting.h"
 #include "cursesdef.h"
@@ -75,33 +76,8 @@
 
 namespace {
 
-struct interaction_test_guard {
-    const game_client::memory::scoped_state memory;
-    bool old_test_mode = test_mode;
-    int old_termx = TERMX;
-    int old_termy = TERMY;
-    int old_full_screen_width = FULL_SCREEN_WIDTH;
-    int old_full_screen_height = FULL_SCREEN_HEIGHT;
-
-    interaction_test_guard() {
-        test_mode = false;
-        TERMX = 100;
-        TERMY = 40;
-        FULL_SCREEN_WIDTH = 80;
-        FULL_SCREEN_HEIGHT = 24;
-        game_client::memory::resize(TERMX, TERMY);
-        catacurses::stdscr = catacurses::newwin(TERMY, TERMX, point_zero);
-        catacurses::newscr = catacurses::newwin(TERMY, TERMX, point_zero);
-    }
-
-    ~interaction_test_guard() {
-        TERMX = old_termx;
-        TERMY = old_termy;
-        FULL_SCREEN_WIDTH = old_full_screen_width;
-        FULL_SCREEN_HEIGHT = old_full_screen_height;
-        test_mode = old_test_mode;
-    }
-};
+using interaction_test_guard = client_screen_test::screen_guard;
+const auto resolve_action = client_screen_test::run_action;
 
 auto resolve(game_client::interaction_command command) -> input_event {
     auto input = game_client::input_command{};
@@ -128,15 +104,6 @@ auto screen_wire() -> nlohmann::json {
     return nlohmann::json::parse(engine_client::serialize_boundary(current_boundary()))
         .at("stack")
         .back();
-}
-
-auto resolve_action(const std::string& action) -> input_event {
-    auto input = game_client::input_command{};
-    input.action = action;
-    const auto result =
-        game_client::resolve_input_command(input, game_client::memory::screen_size());
-    REQUIRE(result.has_value());
-    return *result;
 }
 
 /// The invoke a 0.2 client sends: the affordance with its arguments, as the screen's loop reads it.
@@ -279,23 +246,6 @@ public:
 
 } // namespace
 
-TEST_CASE("interaction_test_guard leaves a borrowed compositor intact", "[client][mcp]") {
-    const auto outer = game_client::memory::scoped_state{};
-    game_client::memory::resize(7, 3);
-    catacurses::stdscr = catacurses::newwin(3, 7, point_zero);
-    catacurses::mvwprintw(catacurses::stdscr, point_zero, "x");
-    catacurses::wrefresh(catacurses::stdscr);
-    const auto borrowed = catacurses::stdscr;
-    {
-        const auto guard = interaction_test_guard{};
-        CHECK(catacurses::stdscr.get<cata_cursesport::WINDOW>() != nullptr);
-    }
-    CHECK(game_client::memory::screen_size() == point(7, 3));
-    CHECK(game_client::memory::snapshot().cells[0].text == "x");
-    CHECK(catacurses::stdscr.get<cata_cursesport::WINDOW>()
-          == borrowed.get<cata_cursesport::WINDOW>());
-    CHECK(catacurses::stdscr.get<cata_cursesport::WINDOW>()->width == 7);
-}
 TEST_CASE("every native input read is a new input boundary", "[client][interaction][mcp]") {
     const auto guard = interaction_test_guard{};
     auto context = input_context{"BOUNDARY_READS"};

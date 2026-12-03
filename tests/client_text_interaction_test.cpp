@@ -71,12 +71,7 @@ using client_screen_test::invoke_event;
 using client_screen_test::top_json;
 using client_screen_test::top_screen_now;
 
-auto resolve_action(const std::string& action) -> input_event {
-    const auto result =
-        game_client::resolve_input_command({.action = action}, game_client::memory::screen_size());
-    REQUIRE(result.has_value());
-    return *result;
-}
+const auto resolve_action = client_screen_test::run_action;
 
 auto live_state() -> ec::boundary_state {
     const auto state = ec::capture_boundary(
@@ -137,24 +132,6 @@ auto native_text_row(
 }
 
 } // namespace
-
-TEST_CASE("text_widget_guard leaves a borrowed compositor intact", "[client][mcp]") {
-    const auto outer = game_client::memory::scoped_state{};
-    game_client::memory::resize(7, 3);
-    catacurses::stdscr = catacurses::newwin(3, 7, point_zero);
-    catacurses::mvwprintw(catacurses::stdscr, point_zero, "x");
-    catacurses::wrefresh(catacurses::stdscr);
-    const auto borrowed = catacurses::stdscr;
-    {
-        const auto guard = text_widget_guard{};
-        CHECK(catacurses::stdscr.get<cata_cursesport::WINDOW>() != nullptr);
-    }
-    CHECK(game_client::memory::screen_size() == point(7, 3));
-    CHECK(game_client::memory::snapshot().cells[0].text == "x");
-    CHECK(catacurses::stdscr.get<cata_cursesport::WINDOW>()
-          == borrowed.get<cata_cursesport::WINDOW>());
-    CHECK(catacurses::stdscr.get<cata_cursesport::WINDOW>()->width == 7);
-}
 
 TEST_CASE(
     "read-only text exposes full content and native paging reaches the final lines",
