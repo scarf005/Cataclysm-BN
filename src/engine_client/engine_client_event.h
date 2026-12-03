@@ -53,17 +53,11 @@ auto diff(const state_value& from, const state_value& to) -> changes;
 /// stands for, found by comparing only the cells it names.
 auto diff(const state_value& from, const boundary_state& interaction, const world_patch& patch)
     -> changes;
-/// The members of `after` the wire leaves out of an avatar that replaces `before`: those that equal
-/// `before`'s and are not empty (`changes::avatar_kept`).
-auto kept_members(const avatar_value& before, const avatar_value& after)
-    -> std::vector<std::string>;
 /// Fails without partial effects when the changes do not fit `value` (unknown id, cell outside
 /// the coverage, duplicate entry).
 auto apply(state_value& value, const changes& delta) -> std::expected<void, error>;
 auto same_state(const state_value& left, const state_value& right) -> bool;
 
-/// Supplied by the engine at the logical event boundary, never queried from a sink.
-enum class disclosure { withheld, publish };
 /// `message.logged`: one line of the native message log. A repeat of the last line is published
 /// again with the same `id` and a higher `count`, replacing the line the client shows.
 struct message_value {
@@ -84,7 +78,6 @@ struct event_value {
     counter sequence = 0;
     counter revision = 0;
     std::string type = {};
-    std::optional<counter> cause = std::nullopt;
     std::optional<std::string> command = std::nullopt;
     changes delta = {};
     /// Present exactly for `message.logged`, which changes no state.
@@ -140,10 +133,8 @@ struct presentation_request {
     std::optional<std::string> command = std::nullopt;
 };
 struct publish_request {
-    disclosure decision = disclosure::publish;
     state_value next = {};
     std::optional<std::string> command = std::nullopt;
-    std::optional<counter> cause = std::nullopt;
 };
 /// A publication whose next state is given as a patch over the current one.
 struct patch_request {
@@ -151,8 +142,8 @@ struct patch_request {
     world_patch patch = {};
     std::optional<std::string> command = std::nullopt;
 };
-/// The one ordered stream of an epoch. A failed or withheld publication consumes no
-/// sequence, revision or ID and leaves the state unchanged.
+/// The one ordered stream of an epoch. A failed publication consumes no sequence, revision or ID
+/// and leaves the state unchanged.
 class event_stream {
 public:
     static auto create(std::string epoch, state_value initial)
@@ -161,8 +152,8 @@ public:
     /// Puts lines the game wrote before this stream existed into its log: a snapshot carries them,
     /// and they take no sequence, since no subscriber can have missed an event.
     auto seed_log(std::vector<message_value> lines) -> void;
-    /// Nothing is published when the decision is withheld or the state did not change; a change too
-    /// large for one event is published as several, in order, each naming some of its cells.
+    /// Nothing is published when the state did not change; a change too large for one event is
+    /// published as several, in order, each naming some of its cells.
     /// `resync_required`: the state drops a coverage, avatar or environment, which no event
     /// can express; the caller rebases and tells subscribers to start over.
     auto publish(publish_request request) -> std::expected<std::vector<public_event>, error>;
@@ -183,7 +174,7 @@ private:
     /// The events of a delta, with their sequences and revisions taken; none when the delta is
     /// empty, and more than one when it does not fit one. The caller then adopts the state the
     /// delta leads to.
-    auto issue(changes delta, std::optional<std::string> command, std::optional<counter> cause)
+    auto issue(changes delta, std::optional<std::string> command)
         -> std::expected<std::vector<public_event>, error>;
     snapshot current_;
 };

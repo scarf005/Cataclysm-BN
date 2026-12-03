@@ -190,13 +190,8 @@ TEST_CASE("stream numbering and receiver continuity", "[engine_client_event]") {
     }
 }
 
-TEST_CASE("withheld and unchanged candidates consume nothing", "[engine_client_event]") {
+TEST_CASE("publishes nothing for an unchanged state", "[engine_client_event]") {
     auto stream = stream_of(world_of({visible_cell(1)}));
-    const auto withheld = stream.publish(
-        {.decision = disclosure::withheld, .next = world_of({visible_cell(1), visible_cell(2)})});
-    REQUIRE(withheld);
-    CHECK(withheld->empty());
-    CHECK(stream.current().at == clock_point{"epoch:a", 0, 0});
     const auto unchanged = stream.publish({.next = world_of({visible_cell(1)})});
     REQUIRE(unchanged);
     CHECK(unchanged->empty());
@@ -205,18 +200,11 @@ TEST_CASE("withheld and unchanged candidates consume nothing", "[engine_client_e
     CHECK(next.value().sequence == 1);
 }
 
-TEST_CASE("cause and command identify earlier published work", "[engine_client_event]") {
+TEST_CASE("puts the command id in the event it caused", "[engine_client_event]") {
     auto stream = stream_of(world_of({visible_cell(1)}));
-    const auto future = stream.publish({.next = world_of({}), .cause = 5});
-    REQUIRE_FALSE(future);
-    CHECK(future.error() == error::validation_failed);
-    CHECK(stream.current().at.sequence == 0);
-    const auto first = publish(stream, world_of({visible_cell(1), visible_cell(2)}));
-    const auto caused = stream.publish(
-        {.next = world_of({visible_cell(2)}), .command = "c:1", .cause = first.value().sequence});
+    const auto caused = stream.publish({.next = world_of({visible_cell(2)}), .command = "c:1"});
     REQUIRE(caused);
     REQUIRE(caused->size() == 1);
-    CHECK(caused->front().value().cause == 1);
     CHECK(caused->front().value().command == "c:1");
 }
 

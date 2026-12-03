@@ -806,7 +806,6 @@ auto to_json(const event_value& value) -> json {
         {"sequence", std::to_string(value.sequence)},
         {"revision", std::to_string(value.revision)},
         {"type", value.type}};
-    if (value.cause) { result["cause"] = std::to_string(*value.cause); }
     if (value.command) { result["command"] = *value.command; }
     result["changes"] = to_json(value.delta);
     if (value.message) { result["data"] = to_json(*value.message); }

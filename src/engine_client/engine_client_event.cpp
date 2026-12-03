@@ -35,7 +35,6 @@ auto valid_event(const event_value& value) -> bool {
         && (!value.message
             || (value.message->id != 0 && !value.message->text.empty() && value.message->count != 0
                 && !value.message->label.empty()))
-        && (!value.cause || (*value.cause != 0 && *value.cause < value.sequence))
         && (!value.command
             || (!value.command->empty() && value.command->size() <= maximum_id_bytes));
 }
@@ -85,16 +84,6 @@ auto removes_value(const world_state& from, const world_state& to) -> bool {
     return (from.coverage && !to.coverage) || (from.view && !to.view) || (from.avatar && !to.avatar)
         || (from.environment && !to.environment);
 }
-template <typename Key, typename Value, typename Remove>
-auto erase_where(std::map<Key, Value>& values, const Remove& remove) -> void {
-    for (auto it = values.begin(); it != values.end();) {
-        if (remove(*it)) {
-            it = values.erase(it);
-        } else {
-            ++it;
-        }
-    }
-}
 } // namespace
 
 auto changes::empty() const -> bool {
@@ -109,6 +98,24 @@ namespace {
 /// Whether a cell or entity at `at` is still inside the coverage `delta` moves to, if it does.
 auto survives(const changes& delta, const position& at) -> bool {
     return !delta.coverage || inside(*delta.coverage, at);
+}
+/// The members of `after` the wire leaves out of an avatar that replaces `before`: those that equal
+/// `before`'s and are not empty (`changes::avatar_kept`).
+auto kept_members(const avatar_value& before, const avatar_value& after)
+    -> std::vector<std::string> {
+    auto kept = std::vector<std::string>{};
+    const auto keep = [&](const char* member, const bool same, const bool empty) {
+        if (same && !empty) { kept.emplace_back(member); }
+    };
+    keep("look", before.appearance == after.appearance, !after.appearance);
+    keep("overlays", before.overlays == after.overlays, after.overlays.empty());
+    keep("traits", before.traits == after.traits, after.traits.empty());
+    keep("stats", before.stats == after.stats, after.stats.empty());
+    keep("inventory", before.inventory == after.inventory, after.inventory.empty());
+    keep("sidebar", before.sidebar == after.sidebar, false);
+    keep("modes", before.modes == after.modes, after.modes.empty());
+    keep("ground", before.ground == after.ground, after.ground.empty());
+    return kept;
 }
 /// Everything of the diff but the cells.
 auto diff_sections(
@@ -146,24 +153,8 @@ auto diff_sections(
     }
     return result;
 }
-} // namespace
 
-auto kept_members(const avatar_value& before, const avatar_value& after)
-    -> std::vector<std::string> {
-    auto kept = std::vector<std::string>{};
-    const auto keep = [&](const char* member, const bool same, const bool empty) {
-        if (same && !empty) { kept.emplace_back(member); }
-    };
-    keep("look", before.appearance == after.appearance, !after.appearance);
-    keep("overlays", before.overlays == after.overlays, after.overlays.empty());
-    keep("traits", before.traits == after.traits, after.traits.empty());
-    keep("stats", before.stats == after.stats, after.stats.empty());
-    keep("inventory", before.inventory == after.inventory, after.inventory.empty());
-    keep("sidebar", before.sidebar == after.sidebar, false);
-    keep("modes", before.modes == after.modes, after.modes.empty());
-    keep("ground", before.ground == after.ground, after.ground.empty());
-    return kept;
-}
+} // namespace
 
 auto diff(const state_value& from, const state_value& to) -> changes {
     auto result = diff_sections(from, to.world, to.interaction);
@@ -209,10 +200,10 @@ auto apply(state_value& value, const changes& delta) -> std::expected<void, erro
     auto& world = next.world;
     if (delta.coverage) {
         world.coverage = delta.coverage;
-        erase_where(world.cells, [&](const auto& entry) {
+        std::erase_if(world.cells, [&](const auto& entry) {
             return !inside(*delta.coverage, entry.first);
         });
-        erase_where(world.entities, [&](const auto& entry) {
+        std::erase_if(world.entities, [&](const auto& entry) {
             return !inside(*delta.coverage, entry.second.at);
         });
     }
@@ -301,8 +292,7 @@ auto public_event::seal(const std::string& epoch) -> bool {
     return wire_.size() <= maximum_event_bytes;
 }
 
-auto event_stream::issue(
-    changes delta, std::optional<std::string> command, std::optional<counter> cause)
+auto event_stream::issue(changes delta, std::optional<std::string> command)
     -> std::expected<std::vector<public_event>, error> {
     if (delta.empty()) { return std::vector<public_event>{}; }
     if (current_.at.revision == std::numeric_limits<counter>::max()
@@ -314,7 +304,6 @@ auto event_stream::issue(
         .sequence = current_.at.sequence + 1,
         .revision = current_.at.revision + 1,
         .type = std::move(type),
-        .cause = cause,
         .command = command,
         .delta = std::move(delta),
     }};
@@ -345,8 +334,8 @@ auto event_stream::issue(
         return std::unexpected(error::resource_limit);
     }
     const auto at = current_.at;
-    auto events = issue(std::move(whole), command, cause);
-    auto after = events ? issue(std::move(rest), std::move(command), cause) : events;
+    auto events = issue(std::move(whole), command);
+    auto after = events ? issue(std::move(rest), std::move(command)) : events;
     if (!after) {
         current_.at = at;
         return after;
@@ -357,7 +346,6 @@ auto event_stream::issue(
 
 auto event_stream::publish(publish_request request)
     -> std::expected<std::vector<public_event>, error> {
-    if (request.decision == disclosure::withheld) { return std::vector<public_event>{}; }
     {
         ZoneScopedN("engine_client_validate_state");
         if (const auto valid = validate_state(request.next); !valid) {
@@ -367,14 +355,11 @@ auto event_stream::publish(publish_request request)
     if (removes_value(current_.value.world, request.next.world)) {
         return std::unexpected(error::resync_required);
     }
-    if (request.cause && (*request.cause == 0 || *request.cause > current_.at.sequence)) {
-        return std::unexpected(error::validation_failed);
-    }
     auto delta = [&] {
         ZoneScopedN("engine_client_diff");
         return diff(current_.value, request.next);
     }();
-    auto events = issue(std::move(delta), std::move(request.command), request.cause);
+    auto events = issue(std::move(delta), std::move(request.command));
     if (events && !events->empty()) { current_.value = std::move(request.next); }
     return events;
 }
@@ -402,7 +387,7 @@ auto event_stream::publish(patch_request request)
         ZoneScopedN("engine_client_diff");
         return diff(current_.value, request.interaction, patch);
     }();
-    auto events = issue(std::move(delta), std::move(request.command), std::nullopt);
+    auto events = issue(std::move(delta), std::move(request.command));
     if (!events || events->empty()) { return events; }
     auto& world = current_.value.world;
     auto cells = std::move(world.cells);
@@ -412,7 +397,7 @@ auto event_stream::publish(patch_request request)
         for (const auto& event : *events) {
             const auto& changed = event.value().delta;
             if (changed.coverage) {
-                erase_where(cells, [&](const auto& entry) {
+                std::erase_if(cells, [&](const auto& entry) {
                     return !inside(*changed.coverage, entry.first);
                 });
             }
