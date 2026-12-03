@@ -23,6 +23,7 @@
 #include "type_id.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
+#include "vehicle/vehicle_functions.h"
 #include "vehicle/vehicle_wait.h"
 #include "vehicle/vpart_range.h"
 
@@ -789,4 +790,27 @@ TEST_CASE("door_lock_removal_rules", "[vehicle]") {
     auto lock_reason = std::string{};
     CHECK(veh_ptr->can_unmount(door_idx, door_reason));
     CHECK(veh_ptr->can_unmount(lock_idx, lock_reason));
+}
+
+/// Checks that the player can turn off an active engine after its fuel runs out.
+/// Spawn a car with empty tanks. Its first engine uses its default fuel.
+/// Enabled engine: expect the "Control individual engines" menu to let the player pick that
+/// engine and fuel, to turn it off. Disabled engine: expect the menu to keep the choice
+/// unavailable.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/6207
+TEST_CASE("player_can_turn_off_active_engine_without_fuel", "[vehicle][engine]") {
+    clear_all_state();
+    auto* veh_ptr =
+        get_map().add_vehicle(vproto_id("car_test"), tripoint_bub_ms(60, 60, 0), 0_degrees, 0, 0);
+    REQUIRE(veh_ptr != nullptr);
+    REQUIRE_FALSE(veh_ptr->engines.empty());
+    auto& engine = veh_ptr->part(veh_ptr->engines.front());
+    const auto fuel = engine.fuel_current();
+    REQUIRE(engine.is_available());
+    REQUIRE(veh_ptr->fuel_left(fuel) == 0);
+
+    engine.enabled = GENERATE(true, false);
+    CAPTURE(engine.enabled);
+    CHECK(vehicle_funcs::can_select_engine_fuel(*veh_ptr, {.engine = 0, .fuel = fuel})
+          == engine.enabled);
 }
