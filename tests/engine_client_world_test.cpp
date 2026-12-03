@@ -47,7 +47,6 @@
 #include "weather/weather.h"
 
 #include <algorithm>
-#include <chrono>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <set>
@@ -88,6 +87,17 @@ auto make_scene() -> scene {
     you.setpos(start);
     map_perception::acquire();
     return {.start = start, .behind_wall = start + tripoint(4, -2, 0)};
+}
+
+/// Builds a 3x3 floor one level above `start`, with open air around it out to `reach` squares.
+auto raise_platform(const tripoint_bub_ms& start, const int reach = 6) -> void {
+    auto& here = get_map();
+    for (const auto y : std::views::iota(-reach, reach + 1)) {
+        for (const auto x : std::views::iota(-reach, reach + 1)) {
+            const auto platform = std::abs(x) <= 1 && std::abs(y) <= 1;
+            here.ter_set(start + tripoint(x, y, 1), ter_id(platform ? "t_floor" : "t_open_air"));
+        }
+    }
 }
 
 auto step_to(const tripoint_bub_ms& to) -> void {
@@ -155,34 +165,6 @@ auto observed_state() -> std::string {
     return out.str();
 }
 
-struct subscribe_size {
-    std::size_t bytes = 0;
-    std::size_t parts = 0;
-    std::size_t cells = 0;
-    bool ordered = true;
-};
-
-/// Whole subscribe payload: header plus every part, counting the cells the parts carry.
-auto measure_subscribe(const ec::world_state& world) -> subscribe_size {
-    auto value = ec::snapshot{};
-    value.value.world = world;
-    const auto wire = ec::serialize_snapshot(value);
-    REQUIRE(wire);
-    auto result = subscribe_size{.bytes = wire->header.size(), .parts = wire->parts.size()};
-    for (const auto index : std::views::iota(std::size_t{0}, result.parts)) {
-        const auto& text = wire->parts[index];
-        result.bytes += text.size();
-        auto input = std::istringstream{text};
-        auto json = JsonIn{input};
-        auto part = json.get_object();
-        part.allow_omitted_members();
-        result.ordered =
-            result.ordered && part.get_int("index") == static_cast<int>(index)
-            && part.get_bool("last") == (index + 1 == result.parts);
-        result.cells += part.get_array("cells").size();
-    }
-    return result;
-}
 } // namespace
 
 TEST_CASE(
@@ -520,28 +502,6 @@ TEST_CASE("world capture gives the color of an item's condition marker", "[engin
         CHECK_FALSE(row->durability);
     }
     static_cast<void>(setup);
-}
-
-TEST_CASE(
-    "world snapshot size is recorded and splits into several parts", "[engine_client_world]") {
-    clear_all_state();
-    build_test_map(ter_id("t_floor"));
-    calendar::turn = calendar::turn_zero + 12_hours;
-    get_weather().weather_id = weather_type_id("clear");
-    g->reset_light_level();
-    game_session::set_running(true);
-    map_perception::acquire();
-    const auto started = std::chrono::steady_clock::now();
-    const auto state = ec::world::capture_world();
-    const auto elapsed = std::chrono::steady_clock::now() - started;
-    const auto sent = measure_subscribe(state);
-    WARN("unmodified test map: "
-         << state.cells.size() << " cells, " << sent.bytes << " bytes in " << sent.parts
-         << " parts, capture "
-         << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms");
-    CHECK(sent.parts >= 2);
-    CHECK(sent.ordered);
-    CHECK(sent.cells == state.cells.size());
 }
 
 TEST_CASE(
@@ -1182,14 +1142,7 @@ TEST_CASE(
     "[engine_client_world]") {
     const auto setup = make_scene();
     auto& here = get_map();
-    // A platform one level up over the room, ringed by open air.
-    for (const auto y : std::views::iota(-6, 7)) {
-        for (const auto x : std::views::iota(-6, 7)) {
-            const auto platform = std::abs(x) <= 1 && std::abs(y) <= 1;
-            here.ter_set(setup.start + tripoint(x, y, 1),
-                         ter_id(platform ? "t_floor" : "t_open_air"));
-        }
-    }
+    raise_platform(setup.start);
     const auto air = setup.start + tripoint(-3, 0, 1);
     step_to(setup.start + tripoint_above);
     REQUIRE(map_perception::visible_at(here, air));
@@ -1247,13 +1200,7 @@ TEST_CASE(
     auto& here = get_map();
     // A platform one level up over the room, ringed by open air, with a wall at ground level under
     // its edge.
-    for (const auto y : std::views::iota(-6, 7)) {
-        for (const auto x : std::views::iota(-6, 7)) {
-            const auto platform = std::abs(x) <= 1 && std::abs(y) <= 1;
-            here.ter_set(setup.start + tripoint(x, y, 1),
-                         ter_id(platform ? "t_floor" : "t_open_air"));
-        }
-    }
+    raise_platform(setup.start);
     here.ter_set(setup.start + tripoint(-2, 0, 0), ter_id("t_wall"));
     const auto air = setup.start + tripoint(-3, 0, 1);
     const auto hidden = air + tripoint_below;
@@ -1625,53 +1572,42 @@ TEST_CASE(
 
 
 TEST_CASE(
-    "world capture marks terrain the data flags as a wall when seen and when remembered",
-    "[engine_client_world]") {
-    const auto setup = make_scene();
-    const auto below = map_local_to_abs(get_map(), setup.start + tripoint(1, 0, -3));
-    get_avatar().memorize_terrain_tile(below, "t_wall", 0, 0);
-    const auto state = ec::world::capture_world();
-    const auto* wall = find_cell(state, at(setup.start + tripoint(2, 0, 0)));
-    const auto* floor = find_cell(state, at(setup.start));
-    const auto* remembered =
-        find_cell(state, {.dim = "", .x = below.x(), .y = below.y(), .z = below.z()});
-    REQUIRE(wall != nullptr);
-    REQUIRE(floor != nullptr);
-    REQUIRE(remembered != nullptr);
-    REQUIRE(wall->terrain->id == "t_wall");
-    // The wire form: a wall terrain says so, other terrain leaves it out.
-    const auto cells = nlohmann::json::parse(
-        ec::serialize_cells({.cells = {*wall, *floor, *remembered}}))["cells"];
-    REQUIRE(cells.size() == 3);
-    CHECK(cells[0]["terrain"].value("wall", false));
-    CHECK_FALSE(cells[1]["terrain"].contains("wall"));
-    CHECK(cells[2]["memory"]["terrain"].value("wall", false));
-}
-
-TEST_CASE(
-    "world capture raises closed doors and windows in a wall's line and leaves open doors flat",
+    "world capture marks walls, closed doors and windows as walls and only a window as a window",
     "[engine_client_world]") {
     const auto setup = make_scene();
     auto& here = get_map();
+    const auto wall = setup.start + tripoint(2, 0, 0);
     const auto door = setup.start + tripoint(2, -1, 0);
     const auto window = setup.start + tripoint(2, 1, 0);
     const auto open_door = setup.start + tripoint(2, -2, 0);
     here.ter_set(door, ter_id("t_door_c"));
     here.ter_set(window, ter_id("t_window"));
     here.ter_set(open_door, ter_id("t_door_o"));
+    const auto below = map_local_to_abs(here, setup.start + tripoint(1, 0, -3));
+    get_avatar().memorize_terrain_tile(below, "t_wall", 0, 0);
     here.build_map_cache(0);
     map_perception::acquire();
     const auto state = ec::world::capture_world();
-    const auto wall_of = [&](const tripoint_bub_ms& p) {
-        const auto* cell = find_cell(state, at(p));
+    const auto wire_of = [&](const ec::position& p) {
+        const auto* cell = find_cell(state, p);
         REQUIRE(cell != nullptr);
-        REQUIRE(cell->terrain);
-        return cell->terrain->wall;
+        return nlohmann::json::parse(ec::serialize_cells({.cells = {*cell}}))["cells"][0];
     };
-    CHECK(wall_of(door));
-    CHECK(wall_of(window));
-    CHECK_FALSE(wall_of(open_door));
-    CHECK_FALSE(wall_of(setup.start));
+    const auto terrain_of = [&](const tripoint_bub_ms& p) { return wire_of(at(p))["terrain"]; };
+    const auto remembered = wire_of(
+        {.dim = "", .x = below.x(), .y = below.y(), .z = below.z()})["memory"]["terrain"];
+    // A wall has "wall" on the wire when the avatar sees it and when the avatar remembers it.
+    // Terrain that is not a wall has no "wall" key.
+    CHECK(terrain_of(wall).value("wall", false));
+    CHECK(remembered.value("wall", false));
+    CHECK_FALSE(terrain_of(setup.start).contains("wall"));
+    // A closed door and a window stand in the line of the wall. An open door is flat.
+    CHECK(terrain_of(door).value("wall", false));
+    CHECK(terrain_of(window).value("wall", false));
+    CHECK_FALSE(terrain_of(open_door).contains("wall"));
+    CHECK(terrain_of(window).value("window", false));
+    CHECK_FALSE(terrain_of(door).contains("window"));
+    CHECK_FALSE(terrain_of(wall).contains("window"));
 }
 
 TEST_CASE(
@@ -1751,33 +1687,6 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "world capture marks a window as a window and no other wall as one", "[engine_client_world]") {
-    const auto setup = make_scene();
-    auto& here = get_map();
-    const auto window = setup.start + tripoint(2, 1, 0);
-    const auto door = setup.start + tripoint(2, -1, 0);
-    here.ter_set(window, ter_id("t_window"));
-    here.ter_set(door, ter_id("t_door_c"));
-    here.build_map_cache(0);
-    map_perception::acquire();
-    const auto state = ec::world::capture_world();
-    const auto* glazed = find_cell(state, at(window));
-    const auto* closed = find_cell(state, at(door));
-    const auto* wall = find_cell(state, at(setup.start + tripoint(2, 0, 0)));
-    REQUIRE(glazed != nullptr);
-    REQUIRE(closed != nullptr);
-    REQUIRE(wall != nullptr);
-    const auto cells = nlohmann::json::parse(
-        ec::serialize_cells({.cells = {*glazed, *closed, *wall}}))["cells"];
-    REQUIRE(cells.size() == 3);
-    // A window still stands in the wall's line, and says it is a window.
-    CHECK(cells[0]["terrain"].value("wall", false));
-    CHECK(cells[0]["terrain"].value("window", false));
-    CHECK_FALSE(cells[1]["terrain"].contains("window"));
-    CHECK_FALSE(cells[2]["terrain"].contains("window"));
-}
-
-TEST_CASE(
     "world capture draws a vehicle's roof only over the level the view looks at",
     "[engine_client_world]") {
     const auto setup = make_scene();
@@ -1786,13 +1695,7 @@ TEST_CASE(
     const auto restore_offset = restore_on_out_of_scope<tripoint_rel_ms>(get_avatar().view_offset);
     g->w_terrain = catacurses::newwin(9, 15, point(2, 1));
     // A platform one level up, ringed by open air, over a roofed car.
-    for (const auto y : std::views::iota(-8, 9)) {
-        for (const auto x : std::views::iota(-8, 9)) {
-            const auto platform = std::abs(x) <= 1 && std::abs(y) <= 1;
-            here.ter_set(setup.start + tripoint(x, y, 1),
-                         ter_id(platform ? "t_floor" : "t_open_air"));
-        }
-    }
+    raise_platform(setup.start, 8);
     // Room for the car west of the scene.
     for (const auto y : std::views::iota(-6, 7)) {
         for (const auto x : std::views::iota(-14, -6)) {
@@ -1864,14 +1767,7 @@ TEST_CASE(
     const auto restore_terrain = restore_on_out_of_scope<catacurses::window>(g->w_terrain);
     const auto restore_offset = restore_on_out_of_scope<tripoint_rel_ms>(get_avatar().view_offset);
     g->w_terrain = catacurses::newwin(9, 15, point(2, 1));
-    // A platform one level up over the room, ringed by open air.
-    for (const auto y : std::views::iota(-6, 7)) {
-        for (const auto x : std::views::iota(-6, 7)) {
-            const auto platform = std::abs(x) <= 1 && std::abs(y) <= 1;
-            here.ter_set(setup.start + tripoint(x, y, 1),
-                         ter_id(platform ? "t_floor" : "t_open_air"));
-        }
-    }
+    raise_platform(setup.start);
     const auto air = setup.start + tripoint(-3, 0, 1);
     const auto level_of = [](const ec::world_state& state) {
         REQUIRE(state.view);

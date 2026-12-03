@@ -90,6 +90,17 @@ auto of_type(const std::vector<presentation_value>& facts, const std::string& ty
          | std::ranges::to<std::vector>();
 }
 
+/// Walls two squares around the avatar, so that what lies outside is out of sight.
+auto wall_in() -> void {
+    auto& here = get_map();
+    for (const auto& wall : here.points_in_radius(you_at, 2)) {
+        const auto reach =
+            std::max(std::abs(wall.x() - you_at.x()), std::abs(wall.y() - you_at.y()));
+        if (reach == 2) { here.ter_set(wall, ter_id("t_wall")); }
+    }
+    scene::refresh();
+}
+
 } // namespace
 
 TEST_CASE("damage applied directly to a creature is published", "[engine_client_fact]") {
@@ -124,12 +135,7 @@ TEST_CASE("damage dealt through the creature is published once", "[engine_client
 TEST_CASE(
     "damage to a creature out of sight or of no size is not published", "[engine_client_fact]") {
     const auto room = scene{};
-    auto& here = get_map();
-    for (const auto& wall : here.points_in_radius(you_at, 2)) {
-        const auto reach =
-            std::max(std::abs(wall.x() - you_at.x()), std::abs(wall.y() - you_at.y()));
-        if (reach == 2) { here.ter_set(wall, ter_id("t_wall")); }
-    }
+    wall_in();
     auto& hidden = spawn_test_monster("mon_zombie", tripoint_bub_ms(70, 70, 0));
     auto& seen = spawn_test_monster("mon_zombie", you_at + tripoint_east);
     scene::refresh();
@@ -237,12 +243,7 @@ TEST_CASE("a projectile that hits a wall names the wall's square", "[engine_clie
 
 TEST_CASE("a projectile out of sight hits nothing the client is told of", "[engine_client_fact]") {
     const auto room = scene{};
-    auto& here = get_map();
-    for (const auto& wall : here.points_in_radius(you_at, 2)) {
-        const auto reach =
-            std::max(std::abs(wall.x() - you_at.x()), std::abs(wall.y() - you_at.y()));
-        if (reach == 2) { here.ter_set(wall, ter_id("t_wall")); }
-    }
+    wall_in();
     const auto from = tripoint_bub_ms(70, 70, 0);
     const auto at = tripoint_bub_ms(75, 70, 0);
     spawn_test_monster("mon_zombie", at);
@@ -298,17 +299,6 @@ auto make_noise(const noise_options& options) -> void {
          .category = options.category,
          .description = options.description,
          .movement_noise = true});
-}
-
-/// Walls two squares around the avatar, so that what lies outside is out of sight.
-auto wall_in() -> void {
-    auto& here = get_map();
-    for (const auto& wall : here.points_in_radius(you_at, 2)) {
-        const auto reach =
-            std::max(std::abs(wall.x() - you_at.x()), std::abs(wall.y() - you_at.y()));
-        if (reach == 2) { here.ter_set(wall, ter_id("t_wall")); }
-    }
-    scene::refresh();
 }
 
 } // namespace
