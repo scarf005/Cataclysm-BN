@@ -1043,6 +1043,21 @@ auto avatar_action::is_manual_combat_mode() -> bool
     return g->manual_combat_mode;
 }
 
+namespace
+{
+
+const auto weapon_cat_PNEUMATIC = weapon_category_id( "PNEUMATIC" );
+
+/// Returns true when @p you has Gun Shy and @p gun is a firearm that is not pneumatic.
+/// A Gun Shy character refuses firearms only, so the character can fire pneumatic guns.
+auto gun_shy_refuses( const avatar &you, const item &gun ) -> bool
+{
+    return you.has_trait( trait_GUNSHY ) && gun.is_firearm() &&
+           !gun.type->weapon_category.contains( weapon_cat_PNEUMATIC );
+}
+
+} // namespace
+
 bool avatar_action::can_fire_weapon( avatar &you, const map &m, const item &weapon )
 {
     if( !weapon.is_gun() ) {
@@ -1053,7 +1068,7 @@ bool avatar_action::can_fire_weapon( avatar &you, const map &m, const item &weap
     if( you.has_trait( trait_BRAWLER ) ) {
         add_msg( m_good, _( "You refuse to use this ranged weapon." ) );
         return false;
-    } else if( you.has_trait( trait_GUNSHY ) && weapon.is_firearm() ) {
+    } else if( gun_shy_refuses( you, weapon ) ) {
         add_msg( m_good, _( "You refuse to use this gun." ) );
         return false;
     } else if( you.has_trait( trait_GUNNUT ) && !weapon.is_firearm() ) {
@@ -1093,7 +1108,7 @@ bool avatar_action::will_fire_turret( avatar &you, const turret_data &turret )
     if( you.has_trait( trait_BRAWLER ) ) {
         add_msg( m_bad, _( "You refuse to use this ranged weapon." ) );
         return false;
-    } else if( you.has_trait( trait_GUNSHY ) && turret.base().is_firearm() ) {
+    } else if( gun_shy_refuses( you, turret.base() ) ) {
         add_msg( m_bad, _( "You refuse to use this gun turret." ) );
         return false;
     } else if( you.has_trait( trait_GUNNUT ) && !turret.base().is_firearm() ) {
