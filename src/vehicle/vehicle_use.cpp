@@ -464,6 +464,12 @@ auto vehicle_funcs::can_select_engine_fuel(const vehicle& veh, const engine_fuel
                 || veh.fuel_left(choice.fuel) > 0));
 }
 
+void vehicle_funcs::start_remote_control(vehicle& veh) {
+    veh.stop_autodriving(false);
+    if (!veh.engine_on) { veh.start_engines(); }
+    if (veh.has_part("CAMERA") && veh.has_part("CAMERA_CONTROL")) { veh.camera_on = true; }
+}
+
 auto vehicle::interact_vehicle_locked() -> bool {
     if (is_locked) {
         const inventory& crafting_inv = g->u.crafting_inventory();

@@ -105,6 +105,7 @@
 #include "value_ptr.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
+#include "vehicle/vehicle_functions.h"
 #include "vehicle/vehicle_part.h"
 #include "vehicle/vehicle_selector.h"
 #include "vehicle/vpart_position.h"
@@ -8302,12 +8303,7 @@ int iuse::remoteveh( player *p, item *it, bool t, const tripoint_bub_ms &pos )
             it->activate();
             g->setremoteveh( veh );
             p->add_msg_if_player( m_good, _( "You take control of the vehicle." ) );
-            if( !veh->engine_on ) {
-                veh->start_engines();
-            }
-            if( veh->has_part( "CAMERA" ) && veh->has_part( "CAMERA_CONTROL" ) ) {
-                veh->camera_on = true;
-            }
+            vehicle_funcs::start_remote_control( *veh );
         }
     } else if( choice == 1 ) {
         if( !controlling ) {

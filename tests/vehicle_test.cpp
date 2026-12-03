@@ -814,3 +814,25 @@ TEST_CASE("player_can_turn_off_active_engine_without_fuel", "[vehicle][engine]")
     CHECK(vehicle_funcs::can_select_engine_fuel(*veh_ptr, {.engine = 0, .fuel = fuel})
           == engine.enabled);
 }
+
+/// Checks that the autopilot stops when the player takes remote control of a vehicle.
+/// Put a car on autopilot patrol with a cruise velocity of 1000, then take remote control of it.
+/// Expect patrol and autopilot off, so only the player drives the car. Expect a cruise velocity
+/// of 1000, so the player keeps the current speed.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/6601
+TEST_CASE("stops_autopilot_when_player_takes_remote_control", "[vehicle][autopilot]") {
+    clear_all_state();
+    auto* veh_ptr =
+        get_map().add_vehicle(vproto_id("car_test"), tripoint_bub_ms(60, 60, 0), 0_degrees, 0, 0);
+    REQUIRE(veh_ptr != nullptr);
+    veh_ptr->engine_on = true;
+    veh_ptr->is_patrolling = true;
+    veh_ptr->autopilot_on = true;
+    veh_ptr->cruise_velocity = 1000;
+
+    vehicle_funcs::start_remote_control(*veh_ptr);
+
+    CHECK_FALSE(veh_ptr->is_patrolling);
+    CHECK_FALSE(veh_ptr->autopilot_on);
+    CHECK(veh_ptr->cruise_velocity == 1000);
+}

@@ -32,4 +32,9 @@ struct engine_fuel_choice {
 /// when it is disabled.
 auto can_select_engine_fuel(const vehicle& veh, const engine_fuel_choice& choice) -> bool;
 
+/// Give the player remote control of the vehicle ("Take control of a vehicle" on a remote
+/// vehicle controller). Stop the autopilot without brakes, to keep the current speed. Then start
+/// the engines and turn on the cameras.
+void start_remote_control(vehicle& veh);
+
 } // namespace vehicle_funcs
