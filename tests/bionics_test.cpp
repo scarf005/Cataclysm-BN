@@ -3,6 +3,7 @@
 #include "calendar.h"
 #include "catch/catch.hpp"
 #include "examine_item_menu.h"
+#include "input.h"
 #include "item.h"
 #include "itype.h"
 #include "json.h"
@@ -344,4 +345,21 @@ TEST_CASE("npc_with_negative_bionic_power_loads_with_zero_power", "[bionics][npc
     REQUIRE_NOTHROW(loaded.deserialize(jsin));
     CHECK(loaded.get_power_level() == 0_J);
     CHECK(loaded.get_max_power_level() == 0_J);
+}
+
+/// Checks that a new bionic does not get a letter that the bionic menu uses as a key.
+/// In the bionic menu, `q` closes the menu and `s` opens the sort menu.
+/// So the player cannot pick a bionic on these letters.
+/// Fill letters `a` to `p`: the free letter is `r`. Then also fill `r`: the free letter is `t`.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/1843
+TEST_CASE("free_bionic_letter_skips_bionic_menu_keys", "[bionics]") {
+    inp_mngr.init();
+    auto bionics = bionic_collection();
+    for (auto letter = 'a'; letter < 'q'; ++letter) {
+        bionics.emplace_back(bionic_id("bio_flashlight"), letter);
+    }
+    CHECK(get_free_invlet(bionics) == 'r');
+
+    bionics.emplace_back(bionic_id("bio_flashlight"), 'r');
+    CHECK(get_free_invlet(bionics) == 't');
 }
