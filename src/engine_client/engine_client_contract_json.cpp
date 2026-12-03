@@ -410,7 +410,6 @@ auto to_json(const affordance& value) -> json {
     if (auto args = to_json(value.args); !args.empty()) { result["args"] = std::move(args); }
     result["expect"] = scope_name(scope_of(value));
     if (value.holdable) { result["holdable"] = true; }
-    if (!value.group.empty()) { result["group"] = value.group; }
     return result;
 }
 /// A row of a `list`.
@@ -480,23 +479,6 @@ auto body_json(const list_body& body, const bubble_frame& /*frame*/) -> json {
     if (body.rows_shown != 0) { result["rows_shown"] = body.rows_shown; }
     return result;
 }
-auto body_json(const tabs_body& body, const bubble_frame& /*frame*/) -> json {
-    auto tabs = json::array();
-    for (const auto& tab : body.tabs) {
-        auto entry = json{
-            {"id", tab.id},
-            {"label", tab.label},
-            {"selected", tab.selected},
-            {"enabled", tab.enabled}};
-        if (!tab.denial.empty()) { entry["denial"] = tab.denial; }
-        if (tab.unread) { entry["unread"] = true; }
-        if (!tab.hotkey.empty()) { entry["hotkey"] = tab.hotkey; }
-        tabs.push_back(std::move(entry));
-    }
-    auto result = json{{"tabs", std::move(tabs)}};
-    if (!body.select.empty()) { result["select"] = body.select; }
-    return result;
-}
 auto body_json(const split_body& body, const bubble_frame& /*frame*/) -> json {
     auto result = json{{"relation", body.relation}};
     if (!body.active.empty()) { result["active"] = body.active; }
@@ -554,123 +536,6 @@ auto body_json(const text_body& body, const bubble_frame& /*frame*/) -> json {
     if (!body.role.empty()) { result["role"] = body.role; }
     return result;
 }
-auto body_json(const grid_body& body, const bubble_frame& /*frame*/) -> json {
-    auto result = json{{"cols", body.cols}, {"rows", body.rows}};
-    if (body.cursor) { result["cursor"] = {{"x", body.cursor->x}, {"y", body.cursor->y}}; }
-    // Each reason once, as the cells name it by its index: a canvas full of empty squares
-    // refuses most of them for the same reason.
-    auto refusals = std::vector<std::string>{};
-    const auto look_of = [&](const grid_cell& cell) {
-        auto entry = json::object();
-        for (const auto& [name, text] :
-             {std::pair{"glyph", &cell.glyph}, std::pair{"label", &cell.label},
-              std::pair{"color", &cell.color}, std::pair{"affordance", &cell.affordance}}) {
-            if (!text->empty()) { entry[name] = *text; }
-        }
-        entry["enabled"] = cell.enabled;
-        if (!cell.denial.empty()) { entry["denial"] = cell.denial; }
-        if (cell.selected) { entry["selected"] = true; }
-        if (!cell.looks.empty()) { entry["looks"] = cell.looks; }
-        if (cell.faded) { entry["faded"] = true; }
-        if (!cell.refused.empty()) {
-            const auto found = std::ranges::find(refusals, cell.refused);
-            entry["refused"] = std::distance(refusals.begin(), found);
-            if (found == refusals.end()) { refusals.push_back(cell.refused); }
-        }
-        return entry;
-    };
-    if (!body.blank) {
-        result["cells"] = json::array();
-        for (const auto& cell : body.cells) {
-            auto entry = json{{"x", cell.at.x}, {"y", cell.at.y}};
-            if (!cell.id.empty()) { entry["id"] = cell.id; }
-            entry.update(look_of(cell));
-            result["cells"].push_back(std::move(entry));
-        }
-    } else {
-        // A grid of squares named by place sends each look once, as a style, the blank one
-        // first and the others as they first show from the north-west, and each row's squares
-        // of one style as a run east; the squares that show the blank cell are left to it.
-        auto styles = json::array();
-        // Each style's index by its text, so a canvas of many looks stays quick.
-        auto indexes = std::unordered_map<std::string, std::size_t>{};
-        const auto style_of = [&](const grid_cell& cell) {
-            auto look = look_of(cell);
-            const auto [found, added] = indexes.try_emplace(to_wire(look), styles.size());
-            if (added) { styles.push_back(std::move(look)); }
-            return found->second;
-        };
-        result["blank"] = style_of(*body.blank);
-        auto shown =
-            body.cells
-            | std::views::filter([&](const grid_cell& entry) { return !blank_square(body, entry); })
-            | std::views::transform([](const grid_cell& entry) { return &entry; })
-            | std::ranges::to<std::vector>();
-        std::ranges::sort(shown, [](const grid_cell* a, const grid_cell* b) {
-            return std::tie(a->at.y, a->at.x) < std::tie(b->at.y, b->at.x);
-        });
-        auto cells = json::array();
-        for (const auto* const cell : shown) {
-            const auto style = style_of(*cell);
-            if (!cells.empty()) {
-                auto& last = cells.back();
-                const auto run = last.value("n", 1);
-                if (last["y"] == cell->at.y && last["style"] == style
-                    && last["x"].get<int>() + run == cell->at.x) {
-                    last["n"] = run + 1;
-                    continue;
-                }
-            }
-            cells.push_back({{"x", cell->at.x}, {"y", cell->at.y}, {"style", style}});
-        }
-        result["styles"] = std::move(styles);
-        result["cells"] = std::move(cells);
-    }
-    if (!refusals.empty()) { result["refusals"] = refusals; }
-    if (!body.looks.empty()) { result["looks"] = to_array(body.looks); }
-    if (!body.role.empty()) { result["role"] = body.role; }
-    if (!body.drag.empty()) { result["drag"] = body.drag; }
-    if (!body.drag_begin.empty()) { result["drag_begin"] = body.drag_begin; }
-    if (!body.drag_end.empty()) { result["drag_end"] = body.drag_end; }
-    if (body.block.x > 0 && body.block.y > 0) {
-        result["block"] = {{"x", body.block.x}, {"y", body.block.y}};
-    }
-    if (!body.regions.empty()) {
-        result["regions"] = json::array();
-        for (const auto& region : body.regions) {
-            auto entry = json{
-                {"id", region.id},
-                {"from", {{"x", region.from.x}, {"y", region.from.y}}},
-                {"to", {{"x", region.to.x}, {"y", region.to.y}}}};
-            if (!region.label.empty()) { entry["label"] = region.label; }
-            if (region.selected) { entry["selected"] = true; }
-            result["regions"].push_back(std::move(entry));
-        }
-    }
-    if (!body.region_drag.empty()) { result["region_drag"] = body.region_drag; }
-    if (!body.secondary.empty()) { result["secondary"] = body.secondary; }
-    if (!body.secondary_drag.empty()) { result["secondary_drag"] = body.secondary_drag; }
-    if (!body.stamp.empty()) {
-        result["stamp"] = json::array();
-        for (const auto& offset : body.stamp) {
-            result["stamp"].push_back({{"x", offset.x}, {"y", offset.y}});
-        }
-    }
-    if (body.span) {
-        const auto& span = *body.span;
-        auto entry = json{
-            {"shape", span.shape},
-            {"size", span.size},
-            {"from", {{"x", span.from.x}, {"y", span.from.y}}},
-            {"to", {{"x", span.to.x}, {"y", span.to.y}}},
-            {"looks", span.looks}};
-        if (span.mirror_x) { entry["mirror_x"] = true; }
-        if (span.mirror_y) { entry["mirror_y"] = true; }
-        if (!span.fill.empty()) { entry["fill"] = span.fill; }
-        result["span"] = std::move(entry);
-    }
-    return result;
-}
 auto body_json(const map_body& body, const bubble_frame& frame) -> json {
     auto result = json{{"mode", body.mode}};
     if (body.target) {
@@ -693,8 +558,6 @@ auto to_json(const component& value, const bubble_frame& frame) -> json {
     auto result = json{{"id", value.id}, {"kind", component_kind(value)}};
     if (!value.label.empty()) { result["label"] = value.label; }
     if (!value.affordances.empty()) { result["affordances"] = value.affordances; }
-    if (!value.slot.empty()) { result["slot"] = value.slot; }
-    if (value.collapsed) { result["collapsed"] = true; }
     result.update(std::visit([&](const auto& body) { return body_json(body, frame); }, value.body));
     const auto kind = component_kind(value);
     if (kind == "split") {
@@ -717,16 +580,7 @@ auto to_json(const screen_view& view, const bubble_frame& frame) -> json {
     if (!view.focus_component.empty() || !view.focus_row.empty()) {
         auto& focus = result["focus"] = json::object();
         if (!view.focus_component.empty()) { focus["component_id"] = view.focus_component; }
-        // A grid that names its squares by place names the focused cell so too.
-        const auto* const part =
-            view.root && !view.focus_component.empty()
-                ? find_component(*view.root, view.focus_component)
-                : nullptr;
-        const auto* const grid = part ? std::get_if<grid_body>(&part->body) : nullptr;
-        const auto* const cell = grid && grid->blank ? cell_of(*grid, view.focus_row) : nullptr;
-        if (!view.focus_row.empty()) {
-            focus["row_id"] = cell ? square_id(cell->at) : view.focus_row;
-        }
+        if (!view.focus_row.empty()) { focus["row_id"] = view.focus_row; }
     }
     if (view.refresh_ms > 0) { result["refresh_ms"] = view.refresh_ms; }
     if (!view.dock.empty()) { result["dock"] = view.dock; }
