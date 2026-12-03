@@ -552,12 +552,13 @@ auto take_memory_changes() -> std::optional<std::set<tripoint_abs_ms>> {
     return std::exchange(memory_log, std::set<tripoint_abs_ms>{});
 }
 
-auto memory_changed(const tripoint_abs_ms& p) -> void {
+auto memory_changed(const avatar& who, const tripoint_abs_ms& p) -> void {
+    if ((state.owner == nullptr && !memory_log) || !g || &who != &get_avatar()) { return; }
     if (memory_log) {
         memory_log->insert(p);
         if (memory_log->size() > memory_log_limit) { memory_log.reset(); }
     }
-    if (g) { invalidate_cell(get_map(), abs_to_map_local(get_map(), p)); }
+    invalidate_cell(get_map(), abs_to_map_local(get_map(), p));
 }
 
 namespace {

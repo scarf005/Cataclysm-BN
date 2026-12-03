@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+class avatar;
 class map;
 class vehicle;
 
@@ -83,7 +84,10 @@ auto invalidate_visibility(const map& here) -> void;
 /// Also look at every column again, not only those whose sight changed: the seen flags were reset.
 auto invalidate_all(const map& here) -> void;
 auto invalidate_cell(const map& here, const tripoint_bub_ms& p) -> void;
-auto memory_changed(const tripoint_abs_ms& p) -> void;
+/// Call this after `who` writes its map memory at `p`. The next `acquire` then looks at the square
+/// again and `take_memory_changes` reports it. The call does nothing for an avatar other than the
+/// player's. In a native frontend it returns after one test.
+auto memory_changed(const avatar& who, const tripoint_abs_ms& p) -> void;
 /// The squares the avatar's memory was written at since the last call, the one consumer's way to
 /// learn what changed. None when that is not known: on the first call, after the memory was
 /// replaced as a whole, or when more squares changed than are kept.
