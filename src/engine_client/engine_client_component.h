@@ -95,8 +95,6 @@ struct affordance {
     /// The client may hold the key down with `bn.hold`, and the engine takes one step of it per
     /// input prompt until `bn.release`: only a step of the map, which is a registered action.
     bool holdable = false;
-    /// The menu of a workspace it sits in, localized, such as "File"; empty for none.
-    std::string group = {};
 };
 /// The expectation an invoke of `value` carries: its screen's when it takes no `row`, `pos` or
 /// `text`, so a held key may queue behind another; the boundary's when it names rows or squares.
@@ -159,22 +157,6 @@ struct list_body {
     /// The most rows a client shows at once, scrolling the rest; zero for no limit.
     std::size_t rows_shown = 0;
 };
-struct tab_entry {
-    std::string id = {};
-    std::string label = {};
-    bool selected = false;
-    bool enabled = true;
-    std::string denial = {};
-    /// Something in the tab is new to the player.
-    bool unread = false;
-    /// The key that shows the tab; empty when it has none.
-    std::string hotkey = {};
-};
-/// The selected tab's content is the component's one child.
-struct tabs_body {
-    std::vector<tab_entry> tabs = {};
-    std::string select = {};
-};
 struct split_body {
     std::string active = {};
     /// `peers`, or `detail` when the later parts describe the first.
@@ -232,106 +214,6 @@ struct text_body {
     /// `terminal_output`, `banner`, `prompt` or empty.
     std::string role = {};
 };
-struct grid_point {
-    int x = 0;
-    int y = 0;
-    auto operator<=>(const grid_point&) const = default;
-};
-/// A rectangle of a grid's squares from `from` to `to`, both inside it.
-struct grid_region {
-    std::string id = {};
-    grid_point from = {};
-    grid_point to = {};
-    std::string label = {};
-    bool selected = false;
-};
-/// What a span drag draws from its press square to the square under the pointer, which a client
-/// shows over the cells while the drag lasts.
-struct grid_span {
-    /// `line`, `rect` (the outline), `rect_filled`, `ellipse` or `room` (the outline in `looks`
-    /// around its inside in `fill`).
-    std::string shape = {};
-    /// The side of the square of squares each square of the shape stands for.
-    int size = 1;
-    /// Whether the shape is also drawn mirrored across the middle column, or the middle row, of
-    /// the squares from `from` to `to`; squares outside those are not drawn.
-    bool mirror_x = false;
-    bool mirror_y = false;
-    grid_point from = {};
-    grid_point to = {};
-    /// What it draws, bottom up, as indexes into the grid's `looks`.
-    std::vector<int> looks = {};
-    std::vector<int> fill = {};
-};
-struct grid_cell {
-    grid_point at = {};
-    std::string id = {};
-    std::string glyph = {};
-    std::string label = {};
-    std::string color = {};
-    std::string affordance = {};
-    bool enabled = true;
-    std::string denial = {};
-    bool selected = false;
-    /// What the cell shows from the bottom up, as indexes into the grid's `looks`, for a client
-    /// that draws sprites; the glyph stands for it otherwise.
-    std::vector<int> looks = {};
-    /// Whether it shows another level, which a client draws faded.
-    bool faded = false;
-    /// Why the tool in hand cannot act on the cell, which a client draws dimmed and shows on hover;
-    /// the cell still takes a click. Empty when it can. On the wire it is an index into the
-    /// grid's `refusals`, which lists each reason once.
-    std::string refused = {};
-    auto operator==(const grid_cell&) const -> bool = default;
-};
-struct grid_body {
-    int cols = 0;
-    int rows = 0;
-    std::optional<grid_point> cursor = std::nullopt;
-    std::vector<grid_cell> cells = {};
-    /// The looks the cells name, each once.
-    std::vector<engine_client::look> looks = {};
-    /// `canvas` for squares the player draws on, which take whatever room a client has; empty for
-    /// none.
-    std::string role = {};
-    /// `trail` for a drag whose every crossed square runs the cells' affordance, `span` for one
-    /// whose press and release squares do; empty for none, a click only.
-    std::string drag = {};
-    /// The affordances a client runs on press and after release of a drag, to make it one step;
-    /// empty for none.
-    std::string drag_begin = {};
-    std::string drag_end = {};
-    /// The squares a client outlines as one, such as an overmap square's; none while zero.
-    grid_point block = {};
-    /// Rectangles of squares a client outlines over the cells, such as where a placement may land.
-    std::vector<grid_region> regions = {};
-    /// The affordance a client runs after dragging a region: its inside moves it, a corner
-    /// stretches it; empty for none.
-    std::string region_drag = {};
-    /// The affordance a client runs with a cell's id as the row on a secondary click of that cell,
-    /// such as a right click; empty for none.
-    std::string secondary = {};
-    /// `trail` for a secondary drag, such as a right drag, whose every crossed square runs
-    /// `secondary`, between `drag_begin` and `drag_end`; empty for none.
-    std::string secondary_drag = {};
-    /// The cell every square shows that the wire lists no cell for, as most of a canvas's empty
-    /// squares are. A grid with one names every square by `square_id` on the wire, and sends
-    /// each look once among its `styles` and the other squares as runs east of one style.
-    std::optional<grid_cell> blank = std::nullopt;
-    /// The squares a client outlines around the square under the pointer, as offsets east and
-    /// south of it, such as where a paste lands; none for none.
-    std::vector<grid_point> stamp = {};
-    /// What a `span` drag draws; none for no shape to show.
-    std::optional<grid_span> span = std::nullopt;
-};
-/// The row id `square:<x>,<y>` a client gives the square `at` of a grid that lists no cell there.
-auto square_id(grid_point at) -> std::string;
-/// Whether the wire leaves out `cell` of `body`: it shows the grid's blank cell, whatever its id,
-/// so that a client names it by `square_id`, which `cell_of` reads back to it.
-auto blank_square(const grid_body& body, const grid_cell& cell) -> bool;
-/// The cell of `body` that `row` names: the one of that id, else, in a grid with a blank cell,
-/// the one at the square a `square:<x>,<y>` id names; nullptr when there is none.
-auto cell_of(const grid_body& body, std::string_view row) -> const grid_cell*;
 /// Positions stay bubble-relative here, as natively; they become absolute on the wire.
 /// A list of the avatar's items the map shows beside it.
 struct item_list {
@@ -350,7 +232,7 @@ struct map_body {
     std::vector<item_list> item_lists = {};
 };
 using component_body = std::variant<
-    list_body, tabs_body, split_body, panel_body, form_body, text_body, grid_body, map_body,
+    list_body, split_body, panel_body, form_body, text_body, map_body,
     game_client::interaction_canvas>;
 
 struct component {
@@ -359,20 +241,15 @@ struct component {
     /// Ids of the screen's affordances that act on this component.
     std::vector<std::string> affordances = {};
     component_body body = text_body{};
-    /// A split's parts; the one child of tabs and panel.
+    /// A split's parts; the one child of a panel.
     std::vector<component> children = {};
-    /// What a part of a workspace's root is for: `tools`, `canvas`, `palette`, `outline`,
-    /// `inspector`, `log` or `status`; empty for none.
-    std::string slot = {};
-    /// The part starts folded to its heading, which the player unfolds.
-    bool collapsed = false;
 };
 /// The wire name of the component's kind.
 auto component_kind(const component& value) -> std::string;
 /// The component with `id` in the tree under `root`, `root` included; nullptr when none.
 auto find_component(const component& root, std::string_view id) -> const component*;
 /// The ids an affordance's `row` may name in `value` and the parts inside it: not a heading, nor a
-/// row, tab or cell the screen does not let be picked; nullopt when it holds only some of them (a
+/// row the screen does not let be picked; nullopt when it holds only some of them (a
 /// paged list).
 auto row_ids(const component& value) -> std::optional<std::vector<std::string>>;
 
@@ -430,15 +307,6 @@ struct split_options {
 };
 auto split(split_options options) -> component;
 
-struct tabs_options {
-    std::string id = {};
-    std::vector<tab_entry> tabs = {};
-    /// The affordance that switches tab.
-    std::string select = {};
-    component child = {};
-};
-auto tabs(tabs_options options) -> component;
-
 struct invoke_options {
     std::string id = {};
     std::string label = {};
@@ -451,7 +319,6 @@ struct invoke_options {
     std::string role = {};
     /// The registered action it performs: see `affordance::covers`.
     std::string covers = {};
-    std::string group = {};
 };
 /// An affordance the screen runs itself: its loop reads the invoke with `invoked`.
 auto invoke_affordance(invoke_options options) -> affordance;
@@ -493,7 +360,7 @@ struct screen_view {
     /// What screen this is, the same at every opening and in every language; empty for a read
     /// without a scope.
     std::string kind = {};
-    /// `map`, `screen`, `dialog` or `workspace`.
+    /// `map`, `screen` or `dialog`.
     std::string role = "dialog";
     std::string context = {};
     std::string title = {};

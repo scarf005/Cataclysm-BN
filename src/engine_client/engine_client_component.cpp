@@ -245,12 +245,6 @@ auto native_affordances(build& b) -> void {
     }
 }
 
-/// Whether `value` or a part inside it is a row of tabs.
-auto has_tabs(const component& value) -> bool {
-    return std::holds_alternative<tabs_body>(value.body)
-        || std::ranges::any_of(value.children, has_tabs);
-}
-
 /// The role a registered action plays on every screen that has it: CONFIRM accepts, QUIT leaves,
 /// any key acknowledges where a screen names that key, the cursor, paging, tab and scroll actions
 /// and the mouse's moves and clicks only navigate, the keybindings menu is the help, and the
@@ -278,8 +272,6 @@ auto registered_role(const std::string& id, const bool map) -> std::string {
         "PAGE_DOWN",
         "HOME",
         "END",
-        "NEXT_TAB",
-        "PREV_TAB",
         "NEXT_CATEGORY_TAB",
         "PREV_CATEGORY_TAB",
         "SCROLL_UP",
@@ -620,15 +612,6 @@ auto screen_of(const boundary_state& state, const slot& entry, const bool top) -
         }
         // The registered actions of the context follow the screen's own affordances.
         auto registered = registered_affordances(state, entry.map);
-        // The tab actions only navigate where the screen has tabs; elsewhere, such as the worldgen
-        // name field's next tab, they are the screen's buttons.
-        if (!result.root || !has_tabs(*result.root)) {
-            for (auto& entry_action : registered) {
-                if (entry_action.id == "NEXT_TAB" || entry_action.id == "PREV_TAB") {
-                    entry_action.role.clear();
-                }
-            }
-        }
         // An affordance that performs a registered action answers to its keys, unless it runs a
         // row, which the client runs from the row itself.
         for (auto& own : result.affordances) {
@@ -683,7 +666,6 @@ auto screen_of(const boundary_state& state, const slot& entry, const bool top) -
 auto clear_affordances(component& value) -> void {
     value.affordances.clear();
     if (auto* const body = std::get_if<list_body>(&value.body)) { body->activate.clear(); }
-    if (auto* const body = std::get_if<tabs_body>(&value.body)) { body->select.clear(); }
     if (auto* const body = std::get_if<form_body>(&value.body)) { body->submit.clear(); }
     for (auto& child : value.children) { clear_affordances(child); }
 }
@@ -694,19 +676,13 @@ auto give_reason(const bool enabled, std::string& denial) -> void {
     if (!enabled && denial.empty()) { denial = _("Not available now."); }
 }
 
-/// Every row, tab and cell under `value` that is off and could be picked says why; a row that
+/// Every row under `value` that is off and could be picked says why; a row that
 /// cannot be picked, such as a heading, needs no reason.
 auto give_reasons(component& value) -> void {
     if (auto* const body = std::get_if<list_body>(&value.body)) {
         for (auto& entry : body->rows | std::views::filter(&row::selectable)) {
             give_reason(entry.enabled, entry.denial);
         }
-    }
-    if (auto* const body = std::get_if<tabs_body>(&value.body)) {
-        for (auto& tab : body->tabs) { give_reason(tab.enabled, tab.denial); }
-    }
-    if (auto* const body = std::get_if<grid_body>(&value.body)) {
-        for (auto& cell : body->cells) { give_reason(cell.enabled, cell.denial); }
     }
     for (auto& child : value.children) { give_reasons(child); }
 }
@@ -723,15 +699,6 @@ auto collect_rows(const component& value, std::vector<std::string>& into) -> boo
                 }),
                 std::back_inserter(into), &row::id);
         }
-    } else if (const auto* const tabs = std::get_if<tabs_body>(&value.body)) {
-        std::ranges::transform(
-            tabs->tabs | std::views::filter(&tab_entry::enabled), std::back_inserter(into),
-            &tab_entry::id);
-    } else if (const auto* const grid = std::get_if<grid_body>(&value.body)) {
-        std::ranges::transform(
-            grid->cells | std::views::filter(&grid_cell::enabled), std::back_inserter(into),
-            &grid_cell::id);
-        std::ranges::transform(grid->regions, std::back_inserter(into), &grid_region::id);
     } else if (const auto* const form = std::get_if<form_body>(&value.body)) {
         std::ranges::transform(form->fields, std::back_inserter(into), &form_field::id);
     } else if (const auto* const map_view = std::get_if<map_body>(&value.body)) {
@@ -744,8 +711,7 @@ auto collect_rows(const component& value, std::vector<std::string>& into) -> boo
         // Every cell is a row by its place; the screen's input checks it against the terminal.
         own = false;
     }
-    // A pane or a split holds the rows of the lists inside it; the page of a tab strip is not its
-    // rows.
+    // A pane or a split holds the rows of the lists inside it.
     const auto holds_parts =
         std::holds_alternative<split_body>(value.body)
         || std::holds_alternative<panel_body>(value.body);
@@ -761,8 +727,7 @@ auto scope_of(const affordance& value) -> expect_scope {
 }
 
 auto component_kind(const component& value) -> std::string {
-    constexpr auto names =
-        std::array{"list", "tabs", "split", "panel", "form", "text", "grid", "map", "canvas"};
+    constexpr auto names = std::array{"list", "split", "panel", "form", "text", "map", "canvas"};
     static_assert(names.size() == std::variant_size_v<component_body>);
     return names[value.body.index()];
 }
@@ -838,15 +803,6 @@ auto split(split_options options) -> component {
         .children = std::move(options.children)};
 }
 
-auto tabs(tabs_options options) -> component {
-    auto result = component{
-        .id = std::move(options.id),
-        .body = tabs_body{.tabs = std::move(options.tabs), .select = options.select},
-        .children = children_of(std::move(options.child))};
-    if (!options.select.empty()) { result.affordances.push_back(options.select); }
-    return result;
-}
-
 auto invoke_affordance(invoke_options options) -> affordance {
     return {
         .id = std::move(options.id),
@@ -859,7 +815,6 @@ auto invoke_affordance(invoke_options options) -> affordance {
         .args = std::move(options.args),
         .runs = invoke_kind::screen,
         .covers = std::move(options.covers),
-        .group = std::move(options.group),
     };
 }
 

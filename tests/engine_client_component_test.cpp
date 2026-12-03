@@ -139,30 +139,6 @@ TEST_CASE("an affordance label is the native action name", "[engine_client_compo
     CHECK(affordance(top_of(state), "bn:cancel").label == "Quit");
 }
 
-TEST_CASE("the registered CONFIRM accepts and QUIT leaves", "[engine_client_component]") {
-    auto native = menu();
-    native.allow_cancel = false;
-    auto state = boundary(std::move(native));
-    state.actions.push_back({.id = "CONFIRM", .name = "Confirm", .keys = {"RETURN"}});
-    state.actions.push_back({.id = "QUIT", .name = "Quit", .keys = {"ESC"}});
-    const auto view = top_of(state);
-    CHECK(affordance(view, "CONFIRM").role == "confirm");
-    CHECK(affordance(view, "QUIT").role == "cancel");
-    CHECK(affordance(view, "UP").role == "navigate");
-}
-
-TEST_CASE("the wide cursor steps only navigate", "[engine_client_component]") {
-    auto state = boundary(menu());
-    for (const auto* id : {"LEFT_WIDE", "RIGHT_WIDE", "UP_WIDE", "DOWN_WIDE"}) {
-        state.actions.push_back({.id = id, .name = std::string{id} + " name", .keys = {}});
-    }
-    const auto view = top_of(state);
-    for (const auto* id : {"LEFT_WIDE", "RIGHT_WIDE", "UP_WIDE", "DOWN_WIDE"}) {
-        INFO(id);
-        CHECK(affordance(view, id).role == "navigate");
-    }
-}
-
 TEST_CASE("a screen publishes each role once", "[engine_client_component]") {
     const auto holders = [](const ec::screen_view& view, const std::string& role) {
         return view.affordances
@@ -965,16 +941,10 @@ TEST_CASE(
                      .children = ec::children_of(
                          ec::split({.id = "split:two", .children = ec::children_of(left, right)}),
                          ec::panel({.id = "panel:one", .child = left}),
-                         ec::tabs(
-                             {.id = "tabs:page",
-                              .tabs = {{.id = "tab:a"},
-                                       {.id = "tab:b"},
-                                       {.id = "tab:off", .enabled = false}},
-                              .child = left}),
                          ec::panel({.id = "panel:paged", .child = paged}))}),
                 .affordances =
                     {naming("own:split", "split:two"), naming("own:panel", "panel:one"),
-                     naming("own:tabs", "tabs:page"), naming("own:paged", "panel:paged")}};
+                     naming("own:paged", "panel:paged")}};
         }});
     const auto input = client::input_context_scope(context, "TEST_ROWS");
     const auto resolve = [](const std::string& affordance, const std::string& row) {
@@ -996,17 +966,9 @@ TEST_CASE(
     SECTION("a panel holds the rows of the list inside it") {
         CHECK(resolve("own:panel", "item:2"));
         refused("own:panel", "item:3");
-        refused("own:panel", "tab:a");
     }
-    SECTION("a tab strip holds its tabs, not the rows of its page") {
-        CHECK(resolve("own:tabs", "tab:b"));
-        refused("own:tabs", "item:1");
-        refused("own:tabs", "tab:c");
-    }
-    SECTION("a row or tab the screen does not let be picked is no row an affordance may name") {
+    SECTION("a row the screen does not let be picked is no row an affordance may name") {
         refused("own:split", "item:5");
-        refused("own:tabs", "tab:off");
-        CHECK(resolve("own:tabs", "tab:a"));
     }
     SECTION("the rows a paged list did not read are checked natively") {
         CHECK_FALSE(ec::row_ids(*ec::top_screen(map_only()).root));
@@ -1067,36 +1029,22 @@ TEST_CASE(
     const auto context = input_context("TEST_OFF");
     const auto scope = ec::screen_scope(
         context, "test", {.view = [](const auto&) {
-            const auto rows = ec::list(
-                {.id = "list:rows",
-                 .rows =
-                     {{.id = "row:on"},
-                      {.id = "row:off", .enabled = false},
-                      {.id = "row:full", .denial = "No room.", .enabled = false},
-                      {.id = "heading", .enabled = false, .selectable = false, .header = true}}});
-            const auto grid = ec::component{
-                .id = "grid:cells",
-                .body = ec::grid_body{
-                    .cols = 2,
-                    .rows = 1,
-                    .cells = {{.at = {0, 0}, .id = "cell:on"},
-                              {.at = {1, 0}, .id = "cell:off", .enabled = false}}}};
             return ec::screen_view{
-                .root = ec::split(
-                    {.id = "split:root",
-                     .children = ec::children_of(
-                         ec::tabs({.id = "tabs:page",
-                                   .tabs = {{.id = "tab:on"}, {.id = "tab:off", .enabled = false}},
-                                   .child = rows}),
-                         grid)}),
+                .root = ec::list(
+                    {.id = "list:rows",
+                     .rows =
+                         {{.id = "row:on"},
+                          {.id = "row:off", .enabled = false},
+                          {.id = "row:full", .denial = "No room.", .enabled = false},
+                          {.id = "heading", .enabled = false, .selectable = false, .header = true}}}),
                 .affordances = {ec::invoke_affordance({.id = "own:off", .enabled = false})}};
         }});
     const auto input = client::input_context_scope(context, "TEST_OFF");
     auto found = std::vector<nlohmann::json>{};
     off_on_wire(wire(map_only())["stack"].back(), found);
 
-    // The off affordance, row, row with its own reason, tab and cell; the heading is not picked.
-    REQUIRE(found.size() == 5);
+    // The off affordance, row and row with its own reason; the heading is not picked.
+    REQUIRE(found.size() == 3);
     for (const auto& each : found) {
         INFO(each.dump());
         REQUIRE(each.contains("denial"));
@@ -1105,120 +1053,6 @@ TEST_CASE(
     CHECK(
         std::ranges::count_if(found, [](const auto& each) { return each["denial"] == "No room."; })
         == 1);
-}
-
-namespace {
-/// The object of `value` with the id `id`, null when there is none.
-auto with_id(const nlohmann::json& value, const std::string& id) -> nlohmann::json {
-    if (value.is_object() && value.value("id", "") == id) { return value; }
-    if (!value.is_structured()) { return nullptr; }
-    for (const auto& member : value) {
-        if (auto found = with_id(member, id); !found.is_null()) { return found; }
-    }
-    return nullptr;
-}
-} // namespace
-
-TEST_CASE(
-    "a grid's cells name why they are refused from a list of each reason once",
-    "[engine_client_component]") {
-    const auto context = input_context("TEST_REFUSALS");
-    const auto scope = ec::screen_scope(
-        context, "test", {.view = [](const auto&) {
-            return ec::screen_view{
-                .root = ec::component{
-                    .id = "grid:refusals",
-                    .body = ec::grid_body{
-                        .cols = 4,
-                        .rows = 1,
-                        .cells = {{.at = {0, 0}, .id = "cell:a", .refused = "No frame here."},
-                                  {.at = {1, 0}, .id = "cell:b", .refused = "Too heavy."},
-                                  {.at = {2, 0}, .id = "cell:c", .refused = "No frame here."},
-                                  {.at = {3, 0}, .id = "cell:d"}}}}};
-        }});
-    const auto input = client::input_context_scope(context, "TEST_REFUSALS");
-    const auto grid = with_id(wire(map_only())["stack"].back(), "grid:refusals");
-    REQUIRE(grid.is_object());
-    CHECK(grid["refusals"] == nlohmann::json::array({"No frame here.", "Too heavy."}));
-    const auto& cells = grid["cells"];
-    REQUIRE(cells.size() == 4);
-    CHECK(cells[0]["refused"] == 0);
-    CHECK(cells[1]["refused"] == 1);
-    CHECK(cells[2]["refused"] == 0);
-    CHECK_FALSE(cells[3].contains("refused"));
-}
-
-TEST_CASE(
-    "a grid with a blank cell sends each look once and runs of squares east, named by place",
-    "[engine_client_component]") {
-    const auto context = input_context("TEST_GRID_BLANK");
-    const auto blank =
-        ec::grid_cell{.glyph = " ", .affordance = "grid:pick", .refused = "Too far."};
-    const auto at = [&](const int x, const int y, const std::string& id, const std::string& glyph) {
-        auto cell = blank;
-        cell.at = {x, y};
-        cell.id = id;
-        cell.glyph = glyph;
-        return cell;
-    };
-    // Listed out of order, as a screen may build them.
-    const auto cells = std::vector<ec::grid_cell>{
-        at(0, 1, "cell:d", "#"), at(1, 1, "cell:e", " "), at(2, 1, "cell:f", " "),
-        at(3, 1, "cell:g", " "), at(0, 0, "cell:a", " "), at(1, 0, "cell:b", "#"),
-        at(2, 0, "cell:c", "#"), at(3, 0, "cell:o", "@")};
-    const auto scope = ec::screen_scope(
-        context, "test", {.view = [&](const auto&) {
-            return ec::screen_view{
-                .root =
-                    ec::component{
-                        .id = "grid:blank",
-                        .affordances = {"grid:pick"},
-                        .body = ec::grid_body{.cols = 4, .rows = 2, .cells = cells, .blank = blank}},
-                .affordances = {ec::invoke_affordance(
-                    {.id = "grid:pick",
-                     .args = {.row = ec::row_shape{.component_id = "grid:blank"}}})},
-                .focus_component = "grid:blank",
-                .focus_row = "cell:c"};
-        }});
-    const auto input = client::input_context_scope(context, "TEST_GRID_BLANK");
-    const auto top = wire(map_only())["stack"].back();
-    const auto grid = with_id(top, "grid:blank");
-    REQUIRE(grid.is_object());
-    // Each look once, the blank one first, then as they show from the north-west; a refusal is
-    // listed once and named by index.
-    CHECK(grid["styles"] == nlohmann::json::parse(R"([
-        {"glyph":" ","affordance":"grid:pick","enabled":true,"refused":0},
-        {"glyph":"#","affordance":"grid:pick","enabled":true,"refused":0},
-        {"glyph":"@","affordance":"grid:pick","enabled":true,"refused":0}])"));
-    CHECK(grid["blank"] == 0);
-    CHECK(grid["refusals"] == nlohmann::json::array({"Too far."}));
-    // The other squares as runs east within a row, with no ids.
-    CHECK(grid["cells"] == nlohmann::json::parse(R"([
-        {"x":1,"y":0,"style":1,"n":2},
-        {"x":3,"y":0,"style":2},
-        {"x":0,"y":1,"style":1}])"));
-    // The focused cell is named by its square too.
-    CHECK(top["focus"]["row_id"] == "square:2,0");
-    // A square names the cell there, listed or not; one off the grid names none.
-    const auto screen = ec::top_screen(map_only());
-    const auto& body = std::get<ec::grid_body>(screen.root->body);
-    REQUIRE(ec::cell_of(body, "square:1,1") != nullptr);
-    CHECK(ec::cell_of(body, "square:1,1")->id == "cell:e");
-    CHECK(ec::cell_of(body, "square:2,0")->id == "cell:c");
-    CHECK(ec::cell_of(body, "cell:a")->id == "cell:a");
-    CHECK(ec::cell_of(body, "square:4,0") == nullptr);
-    CHECK(ec::cell_of(body, "square:1") == nullptr);
-    CHECK(ec::cell_of(body, "square:1,0x") == nullptr);
-    CHECK(ec::square_id({4, 7}) == "square:4,7");
-    // The screen reads the id of the cell at the square a client picks.
-    const auto picked = ec::
-        resolve_invoke(map_only(), {.affordance_id = "grid:pick", .args = {.row = "square:2,1"}});
-    REQUIRE(picked);
-    CHECK(std::get<ec::invoke_operation>(*picked).args.row == "cell:f");
-    const auto off = ec::
-        resolve_invoke(map_only(), {.affordance_id = "grid:pick", .args = {.row = "square:4,0"}});
-    REQUIRE_FALSE(off);
-    CHECK(off.error() == ec::error::invalid_arguments);
 }
 
 namespace {
@@ -1470,32 +1304,56 @@ TEST_CASE(
     CHECK_FALSE(wire(boundary(menu()))["stack"].back().contains("shortcuts"));
 }
 
-TEST_CASE(
-    "cursor and paging actions of a screen only navigate, its tab actions too where it has tabs, and the keybindings menu is its help",
-    "[engine_client_component][roles]") {
-    auto state = boundary(menu());
-    state.actions = {
-        {.id = "UP", .name = "Pan up", .keys = {"k"}},
-        {.id = "PAGE_DOWN", .name = "Fast scroll down", .keys = {"NPAGE"}},
-        {.id = "NEXT_TAB", .name = "Go to next tab", .keys = {"TAB"}},
-        {.id = "HELP_KEYBINDINGS", .name = "Display keybindings menu", .keys = {"?"}},
-        {.id = "FILTER", .name = "Filter", .keys = {"f"}},
-        {.id = "SELECT", .name = "Select", .keys = {}},
+TEST_CASE("a registered action has the role its id gives it", "[engine_client_component][roles]") {
+    struct expected {
+        std::string id;
+        std::string role;
     };
+    // The ids without a role are the screen's buttons: its next tab, its filter, the blinking that
+    // changes what the overmap publishes, and the key that confirms a text.
+    const auto roles = std::vector<expected>{
+        {"CONFIRM", "confirm"},
+        {"QUIT", "cancel"},
+        {"HELP_KEYBINDINGS", "help"},
+        {"UP", "navigate"},
+        {"PAGE_DOWN", "navigate"},
+        {"SELECT", "navigate"},
+        {"LEFT_WIDE", "navigate"},
+        {"RIGHT_WIDE", "navigate"},
+        {"UP_WIDE", "navigate"},
+        {"DOWN_WIDE", "navigate"},
+        {"TOGGLE_WIDE_DISPLAY", "layout"},
+        {"TOGGLE_FULL_HEIGHT_DISPLAY", "layout"},
+        {"TOGGLE_ITEM_INFO", "layout"},
+        {"TOGGLE_EXPANDED", "layout"},
+        {"TEXT.BACKSPACE", "edit"},
+        {"TEXT.DELETE", "edit"},
+        {"TEXT.CLEAR", "edit"},
+        {"TEXT.PASTE", "edit"},
+        {"TEXT.INPUT_FROM_FILE", "edit"},
+        {"NEXT_TAB", ""},
+        {"FILTER", ""},
+        {"TOGGLE_BLINKING", ""},
+        {"TEXT.CONFIRM", ""}};
+    auto native = menu();
+    // With no cancel of its own, the list leaves QUIT among the registered actions.
+    native.allow_cancel = false;
+    auto state = boundary(std::move(native));
+    state.actions.clear();
+    for (const auto& [id, role] : roles) {
+        state.actions.push_back({.id = id, .name = id + " name", .keys = {}});
+    }
     const auto view = top_of(state);
-    CHECK(affordance(view, "UP").role == "navigate");
-    // The mouse's click on a row or a square, which a client makes with its own clicks.
-    CHECK(affordance(view, "SELECT").role == "navigate");
-    CHECK(affordance(view, "PAGE_DOWN").role == "navigate");
-    // A screen without tabs, such as the worldgen name field, has no tab to move: the action is its
-    // button.
-    CHECK(affordance(view, "NEXT_TAB").role.empty());
-    CHECK(affordance(view, "HELP_KEYBINDINGS").role == "help");
-    CHECK(affordance(view, "FILTER").role.empty());
-    // On the map the same key is a step.
+    for (const auto& [id, role] : roles) {
+        INFO(id);
+        CHECK(affordance(view, id).role == role);
+    }
+    // On the map a cursor key is a step, and the fullscreen toggle changes the layout.
     auto map = map_only();
     map.actions = state.actions;
+    map.actions.push_back({.id = "toggle_fullscreen", .name = "Toggle Fullscreen mode"});
     CHECK(affordance(top_of(map), "UP").role.empty());
+    CHECK(affordance(top_of(map), "toggle_fullscreen").role == "layout");
 }
 
 TEST_CASE("a generic message asks what the parts after it answer", "[engine_client_component]") {
@@ -1524,47 +1382,6 @@ TEST_CASE(
     CHECK_FALSE(rows[1].contains("affordance"));
 }
 
-TEST_CASE(
-    "an action that only changes the native layout is a layout affordance",
-    "[engine_client_component]") {
-    constexpr auto layout = std::array{
-        "TOGGLE_WIDE_DISPLAY", "TOGGLE_FULL_HEIGHT_DISPLAY", "TOGGLE_ITEM_INFO", "TOGGLE_EXPANDED"};
-    auto state = boundary(menu());
-    for (const auto* const id : layout) {
-        state.actions.push_back({.id = id, .name = std::string{id} + " name", .keys = {}});
-    }
-    // Blinking changes what the overmap publishes: its overlays come and go with it.
-    state.actions.push_back({.id = "TOGGLE_BLINKING", .name = "Toggle Blinking", .keys = {}});
-    const auto view = top_of(state);
-    for (const auto* const id : layout) {
-        INFO(id);
-        CHECK(affordance(view, id).role == "layout");
-    }
-    CHECK(affordance(view, "TOGGLE_BLINKING").role.empty());
-    auto map = map_only();
-    map.actions.push_back({.id = "toggle_fullscreen", .name = "Toggle Fullscreen mode"});
-    CHECK(affordance(top_of(map), "toggle_fullscreen").role == "layout");
-}
-
-TEST_CASE(
-    "the keys that edit a text field's text are edits, not buttons",
-    "[engine_client_component][roles]") {
-    constexpr auto editing = std::
-        array{"TEXT.BACKSPACE", "TEXT.DELETE", "TEXT.CLEAR", "TEXT.PASTE", "TEXT.INPUT_FROM_FILE"};
-    auto state = boundary(menu());
-    for (const auto* const id : editing) {
-        state.actions.push_back({.id = id, .name = std::string{id} + " name", .keys = {}});
-    }
-    state.actions.push_back(
-        {.id = "TEXT.CONFIRM", .name = "Confirm text input", .keys = {"RETURN"}});
-    const auto view = top_of(state);
-    for (const auto* const id : editing) {
-        INFO(id);
-        CHECK(affordance(view, id).role == "edit");
-    }
-    CHECK(affordance(view, "TEXT.CONFIRM").role.empty());
-}
-
 TEST_CASE("a pane titled as its screen goes untitled", "[engine_client_component]") {
     const auto context = input_context("TEST_TITLES");
     const auto scope = ec::screen_scope(
@@ -1582,39 +1399,6 @@ TEST_CASE("a pane titled as its screen goes untitled", "[engine_client_component
     CHECK(view.title == "Car");
     CHECK(body<ec::panel_body>(find(view, "pane:same")).title.empty());
     CHECK(body<ec::panel_body>(find(view, "pane:other")).title == "Engine");
-}
-
-TEST_CASE(
-    "a workspace's parts name their place and its affordances their menu on the wire",
-    "[engine_client_component]") {
-    const auto context = input_context("TEST_WORKSPACE");
-    const auto scope = ec::screen_scope(
-        context, "test",
-        {.role = "workspace", .view = [](const auto& /*state*/) {
-             return ec::screen_view{
-                 .root = ec::split(
-                     {.id = "split:root",
-                      .children = ec::children_of(ec::component{.id = "tools", .slot = "tools"},
-                                                  ec::component{.id = "loose"})}),
-                 .affordances =
-                     {ec::invoke_affordance({.id = "own:save", .group = "File"}),
-                      ec::invoke_affordance({.id = "own:loose"})}};
-         }});
-    const auto input = client::input_context_scope(context, "TEST_WORKSPACE");
-    const auto screen = wire(map_only())["stack"].back();
-    const auto& children = screen["root"]["children"];
-    CHECK(children[0]["slot"] == "tools");
-    CHECK_FALSE(children[1].contains("slot"));
-    const auto& affordances = screen["affordances"];
-    const auto of = [&](const std::string& id) {
-        const auto found = std::ranges::find_if(affordances, [&](const nlohmann::json& entry) {
-            return entry["id"].get<std::string>() == id;
-        });
-        REQUIRE(found != affordances.end());
-        return *found;
-    };
-    CHECK(of("own:save")["group"] == "File");
-    CHECK_FALSE(of("own:loose").contains("group"));
 }
 
 TEST_CASE(
