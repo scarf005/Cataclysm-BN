@@ -41,6 +41,10 @@ using move_statistics = statistics<int>;
 
 namespace {
 
+const auto effect_leashed = efftype_id("leashed");
+const auto effect_led_by_leash = efftype_id("led_by_leash");
+const auto effect_tied = efftype_id("tied");
+
 auto count_items_at(const tripoint_bub_ms& pos, const itype_id& type) -> int {
     return std::ranges::count_if(get_map().i_at(pos), [&type](const auto* it) {
         return it->typeId() == type;
@@ -762,4 +766,28 @@ TEST_CASE("final_evolution_monsters_do_not_upgrade", "[monster]") {
                  "mon_zombie_vivisector", "mon_feral_soldier_rifle");
     CAPTURE(id);
     CHECK_FALSE(mtype_id(id).obj().upgrades);
+}
+
+/// Checks that a pet loses its leash when it breaks free of its bindings.
+/// The pet has a leash (a test rag as the tied item), the player leads it, and it is tied in
+/// place. Let it struggle until it is free. A strong pet needs some tries. A snake slips out at
+/// once.
+/// After that, expect no "leashed" or "led_by_leash" effect and no tied item, so the pet menu
+/// does not offer "Lead" or "Remove leash".
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/6670
+TEST_CASE("pet_that_breaks_free_of_its_bindings_loses_its_leash", "[monster]") {
+    clear_all_state();
+    const auto id = GENERATE(as<std::string>{}, "mon_test_pet", "mon_test_pet_snake");
+    CAPTURE(id);
+    auto& pet = spawn_test_monster(id, get_avatar().bub_pos() + tripoint(2, 0, 0));
+    pet.friendly = 10;
+    pet.set_tied_item(item::spawn(itype_id("test_rag")));
+    for (const auto& effect : {effect_leashed, effect_led_by_leash, effect_tied}) {
+        pet.add_effect(effect, 1_turns);
+    }
+    for (auto i = 0; i < 1000 && pet.has_effect(effect_tied); ++i) { pet.move_effects(false); }
+    REQUIRE_FALSE(pet.has_effect(effect_tied));
+    CHECK_FALSE(pet.has_effect(effect_leashed));
+    CHECK_FALSE(pet.has_effect(effect_led_by_leash));
+    CHECK(pet.get_tied_item() == nullptr);
 }
