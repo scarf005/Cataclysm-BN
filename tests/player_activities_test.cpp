@@ -8,11 +8,13 @@
 #include "character.h"
 #include "character_turn.h"
 #include "coordinates.h"
+#include "debug.h"
 #include "enums.h"
 #include "game.h"
 #include "item.h"
 #include "itype.h"
 #include "iuse_actor.h"
+#include "json.h"
 #include "map/field_type.h"
 #include "map_helpers.h"
 #include "player_activity.h"
@@ -28,6 +30,7 @@
 #include "weather/weather.h"
 
 #include <algorithm>
+#include <sstream>
 
 static const activity_id ACT_NULL = activity_id::NULL_ID();
 static const activity_id ACT_BOLTCUTTING("ACT_BOLTCUTTING");
@@ -965,4 +968,28 @@ TEST_CASE("search_surroundings_spots_a_trap_on_the_next_submap", "[activity][tra
     g->m.trap_set(trap_pos, tr_pit);
     character_funcs::search_surroundings(g->u);
     CHECK(g->u.knows_trap(trap_pos));
+}
+
+/// Checks that saving a lockpick activity gives no debug message (the autosave error).
+/// The player picks a lock with a real tool, so the activity has no fake bionic lockpick.
+/// Save the activity to JSON, then load it back. Expect no debug message from either step.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/4244
+TEST_CASE(
+    "lockpick_activity_with_a_real_lockpick_saves_and_loads_without_error",
+    "[activity][lockpick]") {
+    clear_all_state();
+    auto& lockpick = g->u.i_add(item::spawn(itype_id("test_sonic_screwdriver")));
+    const auto actor = lockpick_activity_actor::use_item(100, lockpick, g->u.abs_pos());
+    auto saved = std::ostringstream();
+    const auto save_msg = capture_debugmsg_during([&]() {
+        auto jsout = JsonOut(saved);
+        actor->serialize(jsout);
+    });
+    CHECK(save_msg.empty());
+    auto loaded = std::istringstream(saved.str());
+    const auto load_msg = capture_debugmsg_during([&]() {
+        auto jsin = JsonIn(loaded);
+        CHECK(lockpick_activity_actor::deserialize(jsin) != nullptr);
+    });
+    CHECK(load_msg.empty());
 }
