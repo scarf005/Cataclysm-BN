@@ -812,6 +812,29 @@ TEST_CASE("nutrients in food", "[item][iteminfo][food]") {
     }
 }
 
+/// Checks the calories in the crafting preview of a peanut butter sandwich.
+/// The player has bread (84 kcal), cornbread (152 kcal) and peanut butter. The recipe takes either
+/// bread, so compute_nutrient_range gives a range with min < max. The info must show "<min>-<max>".
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/5415
+TEST_CASE("shows the calorie range in a recipe preview", "[item][iteminfo][food]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    const auto rec = recipe_id("sandwich_pb");
+    you.learn_recipe(&rec.obj());
+    you.i_add(item::spawn("bread", calendar::turn, 20));
+    you.i_add(item::spawn("cornbread", calendar::turn, 20));
+    you.i_add(item::spawn("peanutbutter", calendar::turn, 20));
+    auto& sandwich = *item::spawn_temporary("sandwich_pb");
+    sandwich.set_var("recipe_exemplar", rec.str());
+
+    const auto range = you.compute_nutrient_range(sandwich, rec);
+    REQUIRE(range.first.kcal < range.second.kcal);
+    test_info_contains(
+        sandwich, q_vec({iteminfo_parts::FOOD_NUTRITION}),
+        "<color_c_yellow>" + std::to_string(range.first.kcal) + "</color>-<color_c_yellow>"
+            + std::to_string(range.second.kcal) + "</color>");
+}
+
 TEST_CASE("healthy modifier in food", "[item][iteminfo][food]") {
     clear_all_state();
     iteminfo_query q = q_vec({iteminfo_parts::FOOD_HEALTHY});
