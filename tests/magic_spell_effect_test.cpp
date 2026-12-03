@@ -52,3 +52,25 @@ TEST_CASE("line_attack", "[magic]") {
         CHECK(reference == targets);
     }
 }
+
+/// Checks when spell targeting shows "WARNING!  IN RANGE" for the caster.
+/// The caster stands at 0,0,0 and aims at 2,0,0. Both spells have an area of radius 4.
+/// "test_spell_lava" hits only hostile creatures, so in_aoe must give false.
+/// "test_self_blast_spell" can hit the caster, so in_aoe must give true.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/2666
+TEST_CASE("warns_caster_only_about_spells_that_can_hit_self", "[magic][aoe]") {
+    clear_all_state();
+    auto str = std::istringstream(
+        R"({ "id": "test_self_blast_spell", "name": { "str": "Test Self Blast" },
+             "description": "Hits everything around the target.",
+             "valid_targets": [ "self", "hostile" ], "effect": "target_attack",
+             "min_range": 5, "max_range": 5, "min_aoe": 4, "max_aoe": 4 })");
+    auto in = JsonIn(str);
+    auto obj = JsonObject(in);
+    spell_type::load_spell(obj, "");
+
+    const auto caster = tripoint_bub_ms::zero();
+    const auto target = tripoint_bub_ms(2, 0, 0);
+    CHECK_FALSE(spell(spell_id("test_spell_lava")).in_aoe(caster, target));
+    CHECK(spell(spell_id("test_self_blast_spell")).in_aoe(caster, target));
+}

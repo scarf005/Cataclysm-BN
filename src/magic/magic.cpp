@@ -640,6 +640,8 @@ auto spell::aoe() const -> int {
 }
 
 auto spell::in_aoe(const tripoint_bub_ms& source, const tripoint_bub_ms& target) const -> bool {
+    // The caster at source is safe from a spell that cannot target the caster.
+    if (!is_valid_target(valid_target::target_self)) { return false; }
     if (has_flag(spell_flag::RANDOM_AOE)) {
         return rl_dist(source, target) <= type->max_aoe;
     } else {
