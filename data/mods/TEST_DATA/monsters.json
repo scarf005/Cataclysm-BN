@@ -189,5 +189,22 @@
     "vision_day": 50,
     "vision_night": 8,
     "flags": [ "SEES", "NEMESIS" ]
+  },
+  {
+    "id": "mon_test_pet",
+    "copy-from": "debug_mon",
+    "type": "MONSTER",
+    "name": { "str": "pet test monster" },
+    "description": "This monster exists only for testing purposes.",
+    "melee_dice": 10,
+    "melee_dice_sides": 10
+  },
+  {
+    "id": "mon_test_pet_snake",
+    "copy-from": "mon_test_pet",
+    "type": "MONSTER",
+    "name": { "str": "snake pet test monster" },
+    "description": "This monster exists only for testing purposes.",
+    "bodytype": "snake"
   }
 ]
