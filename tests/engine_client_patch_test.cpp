@@ -2,7 +2,7 @@
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
-#include "engine_client/engine_client_session.h"
+#include "engine_client/engine_client_patch.h"
 #include "engine_client/engine_client_world.h"
 #include "engine_client/game_session.h"
 #include "engine_client/map_perception.h"
@@ -25,6 +25,7 @@
 #include <chrono>
 #include <ctime>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -92,14 +93,20 @@ struct watched_session {
     watched_session() {
         context.register_action("YES");
         game_client::begin_input_boundary();
-        authority.set_world_capture(&ec::world::capture_world, &ec::world::capture_patch);
-        authority.set_oracle(true);
+        authority.set_world_capture(&ec::world::capture_world);
+        patch_with(&ec::world::capture_patch);
         publish();
+    }
+    /// Publishes the patches of `patch` from now on, with the oracle on.
+    auto patch_with(const ec::world_patch_fn patch) -> void {
+        patches = std::make_shared<ec::patch_publisher>(&ec::world::capture_world, patch);
+        patches->set_oracle(true);
+        authority.set_world_publisher(patches);
     }
     auto publish() -> void {
         map_perception::acquire();
         REQUIRE(authority.publish_boundary());
-        CHECK(authority.oracle_mismatches().empty());
+        CHECK(patches->oracle_mismatches().empty());
     }
     auto step_to(const tripoint_bub_ms& to) -> void {
         get_avatar().setpos(to);
@@ -108,6 +115,7 @@ struct watched_session {
     input_context context{"YESNO"};
     game_client::input_context_scope input{context, "YESNO"};
     ec::session authority;
+    std::shared_ptr<ec::patch_publisher> patches;
 };
 } // namespace
 
@@ -233,8 +241,6 @@ TEST_CASE(
             watched.publish();
         }
     }
-
-    CHECK(watched.authority.oracle_mismatches().empty());
 }
 
 TEST_CASE(
@@ -309,8 +315,6 @@ TEST_CASE(
             }
         }
     }
-
-    CHECK(watched.authority.oracle_mismatches().empty());
 }
 
 namespace {
@@ -330,7 +334,7 @@ TEST_CASE(
     auto& here = get_map();
     auto& you = get_avatar();
     auto watched = watched_session{};
-    watched.authority.set_world_capture(&ec::world::capture_world, &counting_patch);
+    watched.patch_with(&counting_patch);
     exhaustive_continuations = 0;
     auto shifts = 0;
     const auto walk = [&](const tripoint& step, const int count) {
@@ -351,7 +355,6 @@ TEST_CASE(
     walk(tripoint_south, SEEX + 1);
     CHECK(shifts >= 6);
     CHECK(exhaustive_continuations == 0);
-    CHECK(watched.authority.oracle_mismatches().empty());
 }
 
 TEST_CASE(
@@ -500,7 +503,6 @@ TEST_CASE(
         watched.publish();
         CHECK(cell_at() == before);
     }
-    CHECK(watched.authority.oracle_mismatches().empty());
 }
 
 TEST_CASE(
@@ -727,8 +729,11 @@ TEST_CASE("the cost of a publication by squares memorized", "[.engine_client_pat
             context.register_action("YES");
             game_client::begin_input_boundary();
             auto authority = ec::session{};
-            authority.set_world_capture(
-                &ec::world::capture_world, patched ? &ec::world::capture_patch : nullptr);
+            authority.set_world_capture(&ec::world::capture_world);
+            if (patched) {
+                authority.set_world_publisher(std::make_shared<ec::patch_publisher>(
+                    &ec::world::capture_world, &ec::world::capture_patch));
+            }
             map_perception::acquire();
             REQUIRE(authority.publish_boundary());
             const auto turns = 100;
@@ -778,8 +783,8 @@ TEST_CASE(
         auto& here = get_map();
         auto& you = get_avatar();
         auto watched = watched_session{};
-        watched.authority.set_oracle(false);
-        watched.authority.set_world_capture(&ec::world::capture_world, &shift_cost_patch);
+        watched.patch_with(&shift_cost_patch);
+        watched.patches->set_oracle(false);
         force_full_at_shift = full;
         last_origin = std::nullopt;
         auto plain = std::vector<double>{};

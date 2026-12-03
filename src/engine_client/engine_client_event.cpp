@@ -22,10 +22,6 @@ static_assert(std::is_nothrow_move_assignable_v<snapshot>);
 /// One event must fit a frame with room for its siblings in the same notification.
 constexpr auto maximum_event_bytes = maximum_frame_bytes / 2;
 
-auto inside(const bounds& area, const position& at) -> bool {
-    return at.dim == area.min.dim && at.x >= area.min.x && at.x <= area.max.x && at.y >= area.min.y
-        && at.y <= area.max.y && at.z >= area.min.z && at.z <= area.max.z;
-}
 auto valid_event(const event_value& value) -> bool {
     const auto message = value.type == "message.logged";
     const auto transient = message || value.presentation.has_value();
@@ -79,12 +75,16 @@ auto validate_state(const state_value& value) -> std::expected<void, error> {
     if (!valid_world(value.world)) { return std::unexpected(error::validation_failed); }
     return validate_boundary(value.interaction);
 }
-/// The diff cannot say that a coverage, avatar or environment disappeared.
+} // namespace
+
+auto inside(const bounds& area, const position& at) -> bool {
+    return at.dim == area.min.dim && at.x >= area.min.x && at.x <= area.max.x && at.y >= area.min.y
+        && at.y <= area.max.y && at.z >= area.min.z && at.z <= area.max.z;
+}
 auto removes_value(const world_state& from, const world_state& to) -> bool {
     return (from.coverage && !to.coverage) || (from.view && !to.view) || (from.avatar && !to.avatar)
         || (from.environment && !to.environment);
 }
-} // namespace
 
 auto changes::empty() const -> bool {
     return !coverage && !view && cells.empty() && forgotten.empty() && entities.empty()
@@ -117,10 +117,11 @@ auto kept_members(const avatar_value& before, const avatar_value& after)
     keep("ground", before.ground == after.ground, after.ground.empty());
     return kept;
 }
-/// Everything of the diff but the cells.
-auto diff_sections(
-    const state_value& from, const world_state& world, const boundary_state& interaction)
-    -> changes {
+} // namespace
+
+auto diff_sections(const state_value& from, const state_value& to) -> changes {
+    const auto& world = to.world;
+    const auto& interaction = to.interaction;
     auto result = changes{};
     if (world.coverage && world.coverage != from.world.coverage) {
         result.coverage = world.coverage;
@@ -154,10 +155,8 @@ auto diff_sections(
     return result;
 }
 
-} // namespace
-
 auto diff(const state_value& from, const state_value& to) -> changes {
-    auto result = diff_sections(from, to.world, to.interaction);
+    auto result = diff_sections(from, to);
     // Cells and entities outside a new coverage are dropped by the coverage itself.
     for (const auto& [at, value] : to.world.cells) {
         const auto old = from.world.cells.find(at);
@@ -168,28 +167,6 @@ auto diff(const state_value& from, const state_value& to) -> changes {
     for (const auto& [at, value] : from.world.cells) {
         if (survives(result, at) && !to.world.cells.contains(at)) {
             result.forgotten.push_back(at);
-        }
-    }
-    return result;
-}
-
-auto diff(const state_value& from, const boundary_state& interaction, const world_patch& patch)
-    -> changes {
-    auto result = diff_sections(from, patch.world, interaction);
-    const auto& known = from.world.cells;
-    for (const auto& [at, value] : patch.cells) {
-        const auto old = known.find(at);
-        if (old == known.end() || old->second != value) { result.cells.push_back(value); }
-    }
-    if (patch.exhaustive) {
-        for (const auto& [at, value] : known) {
-            if (survives(result, at) && !patch.cells.contains(at)) {
-                result.forgotten.push_back(at);
-            }
-        }
-    } else {
-        for (const auto& at : patch.unknown) {
-            if (known.contains(at) && survives(result, at)) { result.forgotten.push_back(at); }
         }
     }
     return result;
@@ -346,11 +323,8 @@ auto event_stream::issue(changes delta, std::optional<std::string> command)
 
 auto event_stream::publish(publish_request request)
     -> std::expected<std::vector<public_event>, error> {
-    {
-        ZoneScopedN("engine_client_validate_state");
-        if (const auto valid = validate_state(request.next); !valid) {
-            return std::unexpected(valid.error());
-        }
+    if (const auto valid = validate_boundary(request.next.interaction); !valid) {
+        return std::unexpected(valid.error());
     }
     if (removes_value(current_.value.world, request.next.world)) {
         return std::unexpected(error::resync_required);
@@ -359,57 +333,23 @@ auto event_stream::publish(publish_request request)
         ZoneScopedN("engine_client_diff");
         return diff(current_.value, request.next);
     }();
-    auto events = issue(std::move(delta), std::move(request.command));
-    if (events && !events->empty()) { current_.value = std::move(request.next); }
-    return events;
+    return publish_delta(
+        {.delta = std::move(delta),
+         .command = std::move(request.command),
+         .adopt = [&](state_value& value, const std::vector<public_event>& /*events*/) {
+             value = std::move(request.next);
+         }});
 }
 
-auto event_stream::publish(patch_request request)
+auto event_stream::publish_delta(delta_request request)
     -> std::expected<std::vector<public_event>, error> {
-    auto& patch = request.patch;
-    {
-        ZoneScopedN("engine_client_validate_state");
-        const auto valid =
-            std::ranges::
-                all_of(patch.cells, [](const auto& entry) { return valid_cell(entry.second); })
-            && std::ranges::all_of(patch.world.entities, [](const auto& entry) {
-                   return valid_entity(entry.second);
-               });
-        if (!valid) { return std::unexpected(error::validation_failed); }
-        if (const auto boundary = validate_boundary(request.interaction); !boundary) {
-            return std::unexpected(boundary.error());
-        }
+    // Every other cell and entity of the next state is one of the current state, which is valid.
+    if (!std::ranges::all_of(request.delta.cells, valid_cell)
+        || !std::ranges::all_of(request.delta.entities, valid_entity)) {
+        return std::unexpected(error::validation_failed);
     }
-    if (removes_value(current_.value.world, patch.world)) {
-        return std::unexpected(error::resync_required);
-    }
-    auto delta = [&] {
-        ZoneScopedN("engine_client_diff");
-        return diff(current_.value, request.interaction, patch);
-    }();
-    auto events = issue(std::move(delta), std::move(request.command));
-    if (!events || events->empty()) { return events; }
-    auto& world = current_.value.world;
-    auto cells = std::move(world.cells);
-    if (patch.exhaustive) {
-        cells = std::move(patch.cells);
-    } else {
-        for (const auto& event : *events) {
-            const auto& changed = event.value().delta;
-            if (changed.coverage) {
-                std::erase_if(cells, [&](const auto& entry) {
-                    return !inside(*changed.coverage, entry.first);
-                });
-            }
-            for (const auto& at : changed.forgotten) { cells.erase(at); }
-            for (const auto& entry : changed.cells) {
-                cells.insert_or_assign(entry.at, std::move(patch.cells.at(entry.at)));
-            }
-        }
-    }
-    world = std::move(patch.world);
-    world.cells = std::move(cells);
-    current_.value.interaction = std::move(request.interaction);
+    auto events = issue(std::move(request.delta), std::move(request.command));
+    if (events && !events->empty()) { request.adopt(current_.value, *events); }
     return events;
 }
 

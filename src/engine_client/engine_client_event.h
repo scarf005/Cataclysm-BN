@@ -5,6 +5,7 @@
 #include "game_client/loading_ui_client.h"
 
 #include <expected>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -49,10 +50,11 @@ struct changes {
 /// The changes that turn `from` into `to`. A cell or entity that left perception is
 /// republished (`remembered`) or listed as forgotten/gone, so nothing visible survives implicitly.
 auto diff(const state_value& from, const state_value& to) -> changes;
-/// The changes that turn `from` into the state `patch` captures: the same as `diff` of the state it
-/// stands for, found by comparing only the cells it names.
-auto diff(const state_value& from, const boundary_state& interaction, const world_patch& patch)
-    -> changes;
+/// `diff` without the cells of either state. Call it to compare the cells yourself.
+auto diff_sections(const state_value& from, const state_value& to) -> changes;
+/// Whether `to` lacks a coverage, view, avatar or environment that `from` has. Changes cannot
+/// express that. Call `event_stream::rebase` to adopt such a state.
+auto removes_value(const world_state& from, const world_state& to) -> bool;
 /// Fails without partial effects when the changes do not fit `value` (unknown id, cell outside
 /// the coverage, duplicate entry).
 auto apply(state_value& value, const changes& delta) -> std::expected<void, error>;
@@ -136,11 +138,13 @@ struct publish_request {
     state_value next = {};
     std::optional<std::string> command = std::nullopt;
 };
-/// A publication whose next state is given as a patch over the current one.
-struct patch_request {
-    boundary_state interaction = {};
-    world_patch patch = {};
+/// The changes that the caller found between the current state of a stream and its next state.
+struct delta_request {
+    changes delta = {};
     std::optional<std::string> command = std::nullopt;
+    /// Turns the current state into the next state. It gets the events that carry `delta`, and
+    /// must leave the state that `apply` of `delta` gives a receiver.
+    std::function<auto(state_value&, const std::vector<public_event>&)->void> adopt;
 };
 /// The one ordered stream of an epoch. A failed publication consumes no sequence, revision or ID
 /// and leaves the state unchanged.
@@ -157,9 +161,12 @@ public:
     /// `resync_required`: the state drops a coverage, avatar or environment, which no event
     /// can express; the caller rebases and tells subscribers to start over.
     auto publish(publish_request request) -> std::expected<std::vector<public_event>, error>;
-    /// Publishes the state a patch over the current one stands for, with the event, errors and
-    /// effects `publish` of that state would give, at a cost of what the patch names and changes.
-    auto publish(patch_request request) -> std::expected<std::vector<public_event>, error>;
+    /// Publishes `request.delta` as `publish` of the next state would. Call it when the whole next
+    /// state costs too much to build. `validation_failed`: a changed cell or entity is not valid.
+    /// `request.adopt` runs only when events were published.
+    /// Example: `stream.publish_delta({.delta = diff(stream.current().value, next), .adopt =
+    /// [&](auto& value, auto&) { value = next; }})` publishes `next`.
+    auto publish_delta(delta_request request) -> std::expected<std::vector<public_event>, error>;
     /// A transient event: consumes a sequence, never a revision. resource_limit when it cannot fit
     /// a frame.
     auto publish_message(message_request request) -> std::expected<public_event, error>;

@@ -42,11 +42,18 @@ private:
 /// The session diffs it against the previous capture; the hook never produces events and must
 /// not change game state, RNG or memory. Unset means no world is known (menus).
 using world_capture_fn = auto (*)() -> world_state;
-/// The same capture as a patch over the state published last, naming only the cells that can
-/// differ. `consecutive`: `previous` is the state the previous patch stood for. A patch must give
-/// exactly the publication of `world_capture_fn` (the oracle checks it); without the hook every
-/// publication captures the whole world.
-using world_patch_fn = auto (*)(const snapshot& previous, bool consecutive) -> world_patch;
+/// A cheaper way to publish the world at a boundary than `world_capture_fn`, which captures all of
+/// it. The session asks it first at every boundary after the first one.
+class world_publisher {
+public:
+    virtual ~world_publisher() = default;
+    /// Publishes to `stream` the change from its state to the world now. `boundary` gives the
+    /// interaction and the command, and its world is empty. Returns the events, none when nothing
+    /// changed. Returns nullopt when it cannot publish the change. The session then captures the
+    /// whole world.
+    virtual auto publish(event_stream& stream, const publish_request& boundary)
+        -> std::optional<std::vector<public_event>> = 0;
+};
 
 /// What a step that did anything changes: where the avatar stands and the turn it is.
 struct avatar_standing {
@@ -62,13 +69,9 @@ public:
     auto epoch() const -> const std::string&;
     auto current_permissions() const -> command_permissions override;
     auto set_phase(std::string phase) -> void;
-    auto set_world_capture(world_capture_fn capture, world_patch_fn patch = nullptr) -> void;
-    /// With the oracle on, every publication made from a patch is checked against the publication
-    /// of a full capture: the same event and the same state, or the difference is recorded (and the
-    /// process aborts when `BN_CAPTURE_ORACLE` is set). Costs a full capture and diff per
-    /// publication.
-    auto set_oracle(bool on) -> void;
-    auto oracle_mismatches() const -> const std::vector<std::string>&;
+    auto set_world_capture(world_capture_fn capture) -> void;
+    /// Asks `publisher` before the capture of `set_world_capture`, which stays the fallback.
+    auto set_world_publisher(std::shared_ptr<world_publisher> publisher) -> void;
     /// Writes every publication to `path` as one JSON line: the events it published and the
     /// snapshot it left, `{published: {epoch, events}, snapshot: {header, parts}}`. An engine-side
     /// consumer that a client's reconstruction is compared with; costs a snapshot per publication.
@@ -100,12 +103,7 @@ private:
     std::string epoch_;
     std::string phase_ = "starting";
     world_capture_fn world_capture_ = nullptr;
-    world_patch_fn world_patch_ = nullptr;
-    /// Whether the stream's state is what the last patch stood for, which the next one builds on.
-    bool patch_consecutive_ = false;
-    bool oracle_ = false;
-    bool oracle_aborts_ = false;
-    std::vector<std::string> oracle_mismatches_;
+    std::shared_ptr<world_publisher> world_publisher_;
     std::unique_ptr<std::ofstream> recording_;
     std::vector<public_event> recorded_;
     std::unique_ptr<command_lifecycle> lifecycle_;
@@ -120,7 +118,6 @@ private:
     auto post(push_item item) -> void;
     auto capture() const -> std::expected<state_value, error>;
     auto capture_interaction() const -> std::expected<boundary_state, error>;
-    auto check_oracle(const state_value& before, const std::vector<public_event>& events) -> void;
     /// Writes the events posted since the last publication with the snapshot this one left.
     auto record() -> void;
     auto restart_epoch(std::string_view reason) -> void;

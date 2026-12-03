@@ -1,7 +1,7 @@
 #include "color_loader.h"
 #include "cursesdef.h"
 #include "cursesport.h"
-#include "engine_client/engine_client_session.h"
+#include "engine_client/engine_client_patch.h"
 #include "engine_client/engine_client_world.h"
 #include "game.h"
 #include "game_client/client_memory.h"
@@ -40,8 +40,10 @@ auto catacurses::init_interface() -> void {
     auto palette = std::array<RGBColor, color_loader<RGBColor>::COLOR_NAMES_COUNT>{};
     color_loader<RGBColor>().load(palette);
     memory::initialize(width, height);
-    engine_client::process_session().set_world_capture(
-        &engine_client::world::capture_world, &engine_client::world::capture_patch);
+    engine_client::process_session().set_world_capture(&engine_client::world::capture_world);
+    engine_client::process_session().set_world_publisher(
+        std::make_shared<engine_client::patch_publisher>(
+            &engine_client::world::capture_world, &engine_client::world::capture_patch));
 }
 
 auto catacurses::endwin() -> void {
