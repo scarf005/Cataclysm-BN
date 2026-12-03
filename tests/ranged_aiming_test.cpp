@@ -339,3 +339,22 @@ TEST_CASE("Aiming a turret from a solid vehicle", "[ranged][aiming]") {
 //     CHECK( failed.empty() );
 //     CHECK( unseen == 0 );
 // }
+
+/// Checks which loaded guns a character with the "Gun Shy" trait can fire.
+/// The character must refuse the firearm "shotgun_s".
+/// The character must fire the pneumatic guns "helsing" (copied from "rifle_pneumatic"),
+/// "pneumatic_shotgun" and "airspeargun".
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/9581
+TEST_CASE("gun_shy_character_fires_pneumatic_guns", "[ranged][trait]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    you.set_mutation(trait_id("GUNSHY"));
+    const auto loaded = [](const char* id) -> item& {
+        auto& gun = *item::spawn_temporary(itype_id(id));
+        gun.ammo_set(gun.ammo_default());
+        return gun;
+    };
+    CHECK_FALSE(avatar_action::can_fire_weapon(you, get_map(), loaded("shotgun_s")));
+    const auto pneumatic = GENERATE("helsing", "pneumatic_shotgun", "airspeargun");
+    CHECK(avatar_action::can_fire_weapon(you, get_map(), loaded(pneumatic)));
+}
