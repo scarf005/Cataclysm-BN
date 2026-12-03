@@ -3,6 +3,7 @@
 #include "calendar.h"
 #include "catch/catch.hpp"
 #include "game.h"
+#include "game_constants.h"
 #include "map_helpers.h"
 #include "monster.h"
 #include "state_helpers.h"
@@ -88,4 +89,18 @@ TEST_CASE("monsters_dont_see_through_vehicle_holes", "[vision]") {
 
     CHECK(!inside.sees(outside));
     CHECK(!outside.sees(inside));
+}
+
+/// Checks that a nemesis (the relentless hulk) sees across the reality bubble by day and night.
+/// The test nemesis has the relentless hulk's JSON vision: 50 tiles by day and 8 tiles by night,
+/// less than the bubble radius. Put it 55 tiles from another monster on open ground. Expect the
+/// nemesis to see that monster at noon and at midnight.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/9553
+TEST_CASE("nemesis_sees_across_the_reality_bubble", "[vision][nemesis]") {
+    clear_all_state();
+    REQUIRE(g_max_view_distance >= 55);
+    calendar::turn = calendar::turn_zero + 7_days + time_duration::from_hours(GENERATE(12, 24));
+    auto& nemesis = spawn_test_monster("mon_test_nemesis", {5, 5, 0});
+    const auto& target = spawn_test_monster("debug_mon", {60, 5, 0});
+    CHECK(nemesis.sees(target));
 }
