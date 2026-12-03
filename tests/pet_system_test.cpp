@@ -2,6 +2,7 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "catch/catch.hpp"
+#include "flag.h"
 #include "game.h"
 #include "item.h"
 #include "map_helpers.h"
@@ -21,6 +22,7 @@
 static const activity_id ACT_TRAIN_PET("ACT_TRAIN_PET");
 
 static const efftype_id effect_ai_waiting("ai_waiting");
+static const auto effect_has_bag = efftype_id("has_bag");
 static const efftype_id effect_pet("pet");
 static const efftype_id effect_well_fed("well_fed");
 
@@ -595,4 +597,27 @@ TEST_CASE("play_with keeps the pet waiting as long as the activity lasts", "[pet
     CHECK(waiting_turns == turns);
     CHECK(to_turns<int>(wait) <= turns);
     CHECK_FALSE(mon.has_effect(effect_ai_waiting));
+}
+
+/// Checks that a pet loses the bag options in its menu when its temporary bag disappears.
+/// The test gives a mon_dog an ETHEREAL_ITEM backpack with 2 turns left. After 1 turn, the dog
+/// keeps the backpack and effect_has_bag. After 2 turns, the backpack is gone, and the dog
+/// loses effect_has_bag.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/6669
+TEST_CASE("removes_has_bag_when_temporary_pet_bag_disappears", "[pet][monster]") {
+    clear_all_state();
+    auto& mon = spawn_test_monster(mon_dog.str(), mon_pos);
+    auto bag = item::spawn("backpack");
+    bag->set_flag(flag_ETHEREAL_ITEM);
+    bag->set_var("ethereal", 2);
+    mon.set_storage_item(std::move(bag));
+    REQUIRE(mon.has_effect(effect_has_bag));
+
+    mon.process_items();
+    CHECK(mon.get_storage_item() != nullptr);
+    CHECK(mon.has_effect(effect_has_bag));
+
+    mon.process_items();
+    CHECK(mon.get_storage_item() == nullptr);
+    CHECK_FALSE(mon.has_effect(effect_has_bag));
 }

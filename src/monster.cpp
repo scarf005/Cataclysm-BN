@@ -4014,6 +4014,9 @@ void monster::process_items()
 
     if( has_processable_items ) {
         process_item_valptr( &*storage_item, *this );
+        if( !storage_item ) {
+            remove_effect( effect_has_bag );
+        }
         process_item_valptr( &*armor_item, *this );
         process_item_valptr( &*tack_item, *this );
         process_item_valptr( &*tied_item, *this );
