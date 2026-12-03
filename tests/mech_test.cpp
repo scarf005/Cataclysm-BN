@@ -2,6 +2,7 @@
 #include "avatar.h"
 #include "catch/catch.hpp"
 #include "debug.h"
+#include "game.h"
 #include "map_helpers.h"
 #include "monster.h"
 #include "rng.h"
@@ -25,6 +26,23 @@ TEST_CASE("ejects_pilot_without_error_from_mech_over_pit", "[mech]") {
 
     const auto debug = capture_debugmsg_during([&]() { u.mount_creature(mech); });
     CHECK(debug.empty());
+    CHECK_FALSE(u.is_mounted());
+    CHECK_FALSE(u.is_armed());
+}
+
+/// Checks that the avatar leaves the mech weapon behind with the mech after a teleport.
+/// The avatar climbs into a mon_test_mech and holds its test_mech_weapon. Then the test calls
+/// place_player_overmap, which the long-range debug teleport uses, with the overmap tile of the
+/// avatar. Expected: the avatar is not mounted and holds no weapon.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/3717
+TEST_CASE("drops_mech_weapon_when_pilot_teleports_away", "[mech]") {
+    clear_all_state();
+    auto& u = get_avatar();
+    auto& mech = spawn_test_monster("mon_test_mech", u.bub_pos() + tripoint_rel_ms::east());
+    u.mount_creature(mech);
+    REQUIRE(u.primary_weapon().typeId() == itype_id("test_mech_weapon"));
+
+    g->place_player_overmap(u.abs_omt_pos());
     CHECK_FALSE(u.is_mounted());
     CHECK_FALSE(u.is_armed());
 }
