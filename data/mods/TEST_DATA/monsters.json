@@ -206,5 +206,24 @@
     "name": { "str": "snake pet test monster" },
     "description": "This monster exists only for testing purposes.",
     "bodytype": "snake"
+  },
+  {
+    "id": "mon_test_mech",
+    "copy-from": "debug_mon",
+    "type": "MONSTER",
+    "name": { "str": "mech test monster" },
+    "description": "This monster exists only for testing purposes.",
+    "mech_weapon": "test_mech_weapon",
+    "delete": { "flags": [ "IMMOBILE" ] },
+    "extend": { "flags": [ "RIDEABLE_MECH", "MOUNTABLE_OBSTACLES" ] }
+  },
+  {
+    "id": "mon_test_attackmon",
+    "copy-from": "debug_mon",
+    "type": "MONSTER",
+    "name": { "str": "attack monster test monster" },
+    "description": "This monster exists only for testing purposes.",
+    "delete": { "flags": [ "IMMOBILE" ] },
+    "extend": { "flags": [ "ATTACKMON" ] }
   }
 ]

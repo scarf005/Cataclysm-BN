@@ -1052,5 +1052,15 @@
     "name": { "str": "TEST tool with charges without ammo" },
     "description": "Tool that stores its own charges and accepts no ammo.",
     "max_charges": 10
+  },
+  {
+    "id": "test_mech_weapon",
+    "type": "GENERIC",
+    "name": "TEST mech weapon",
+    "symbol": "/",
+    "description": "This item exists only for testing purposes.",
+    "weight": "1 kg",
+    "volume": "1 L",
+    "flags": [ "NO_UNWIELD" ]
   }
 ]
