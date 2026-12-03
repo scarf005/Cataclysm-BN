@@ -69,8 +69,6 @@ struct acquisition_state {
     // the next scan can skip the columns a visibility refresh left unchanged.
     std::vector<std::vector<uint8_t>> clear;
     std::set<tripoint_bub_ms> dirty;
-    // Keep hidden/unvisited invalidations until a visibility completion can authorize them.
-    std::set<tripoint_bub_ms> pending;
     std::map<tripoint_bub_ms, field_appearance> fields;
     std::map<tripoint_bub_ms, trap_id> traps;
     std::map<tripoint_bub_ms, vehicle_appearance> vehicles;
@@ -538,12 +536,8 @@ auto invalidate_all(const map& here) -> void {
 auto invalidate_cell(const map& here, const tripoint_bub_ms& p) -> void {
     if (state.owner != &here || state.committing || !here.inbounds(p)) { return; }
     state.dirty.insert(p);
-    state.pending.insert(p);
     for (const auto& delta : neighbors) {
-        if (here.inbounds(p + delta)) {
-            state.dirty.insert(p + delta);
-            state.pending.insert(p + delta);
-        }
+        if (here.inbounds(p + delta)) { state.dirty.insert(p + delta); }
     }
 }
 
@@ -660,14 +654,8 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
     // inputs reuse native caches; camera offset, zoom and redraw are not inputs.
     invalidate_stale_visibility(here);
     // Native sparse dynamic-light detection must run even with a clean visibility flag.
-    if (options.build_caches) {
-        ++counts.cache_checks;
-        here.build_map_cache(zlev, false);
-    }
-    if (here.visibility_caches_dirty()) {
-        ++counts.visibility_updates;
-        here.update_visibility_cache(zlev);
-    }
+    if (options.build_caches) { here.build_map_cache(zlev, false); }
+    if (here.visibility_caches_dirty()) { here.update_visibility_cache(zlev); }
     const auto previous_position = std::exchange(state.position, you.abs_pos());
     const auto previous_blind = std::exchange(state.blind, you.is_blind());
     state.vision = here.get_visibility_variables_cache();
@@ -679,10 +667,8 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
         auto fields = decltype(state.fields){};
         auto traps = decltype(state.traps){};
         for (const auto& submap_view : here.active_submap_views()) {
-            ++counts.submaps_checked;
             const auto& sm = submap_view.get_submap();
             for (const auto& local : sm.trap_cache) {
-                ++counts.traps_checked;
                 const auto trap = sm.get_effective_trap(local);
                 if (trap != tr_null) {
                     traps.emplace(
@@ -691,7 +677,6 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
                 }
             }
             for (const auto& local : sm.field_cache) {
-                ++counts.fields_checked;
                 const auto p =
                     abs_to_map_local(here, project_combine(submap_view.abs_pos(), local));
                 const auto& field = sm.get_field(local);
@@ -710,7 +695,6 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
         auto vehicles = decltype(state.vehicles){};
         for (const auto& wrapped : here.get_vehicles()) {
             for (const auto& abs : wrapped.v->get_points()) {
-                ++counts.vehicle_points_checked;
                 const auto p = abs_to_map_local(here, abs);
                 if (!here.inbounds(p)) { continue; }
                 const auto facts = observe(here, p, normally_visible(here, p, view));
@@ -735,7 +719,6 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
         ++counts.candidates;
         if (detailed_at(here, p, view)) {
             facts.push_back(observe(here, p, normally_visible(here, p, view)));
-            state.pending.erase(p);
         }
     };
     if (state.full_pending) {
@@ -823,7 +806,6 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
     }
     state.full_pending = false;
     state.dirty.clear();
-    counts.acquired = memories.size();
     return counts;
 }
 

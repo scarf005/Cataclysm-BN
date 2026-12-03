@@ -70,17 +70,10 @@ auto visible_cells(const map& here) -> std::vector<tripoint_bub_ms>;
 auto detailed_at(const map& here, const tripoint_bub_ms& p) -> bool;
 auto vehicle_known(const map& here, const vehicle& veh) -> bool;
 
+/// Work counts of one `acquire` call.
 struct acquisition_counts {
-    /// Actual acquisition work, including checks performed on the unchanged fast path.
-    /// cache_checks counts native build calls, not work inside those calls.
-    size_t cache_checks = 0;
-    size_t visibility_updates = 0;
-    size_t submaps_checked = 0;
-    size_t fields_checked = 0;
-    size_t traps_checked = 0;
-    size_t vehicle_points_checked = 0;
+    /// Squares that the call looked at.
     size_t candidates = 0;
-    size_t acquired = 0;
     size_t full_rescans = 0;
     size_t memory_writes = 0;
 };
