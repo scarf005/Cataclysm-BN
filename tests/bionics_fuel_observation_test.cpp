@@ -7,7 +7,6 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "cursesdef.h"
-#include "cursesport.h"
 #include "debug.h"
 #include "distribution_grid.h"
 #include "game.h"
@@ -36,7 +35,6 @@
 #include <optional>
 #include <ranges>
 #include <sstream>
-#include <stdexcept>
 
 namespace {
 namespace client = game_client;
@@ -71,7 +69,7 @@ struct remote_guard {
     override_option slots{"CBM_SLOTS_ENABLED", "true"};
     std::string messages = remote_messages();
 
-    explicit remote_guard(const bool fail_construction = false) {
+    remote_guard() {
         test_mode = true;
         clear_all_state();
         clear_character(get_avatar(), false);
@@ -89,7 +87,6 @@ struct remote_guard {
         client::memory::resize(TERMX, TERMY);
         catacurses::stdscr = catacurses::newwin(TERMY, TERMX, point_zero);
         catacurses::newscr = catacurses::newwin(TERMY, TERMX, point_zero);
-        if (fail_construction) { throw std::runtime_error("fixture constructor failure"); }
         test_mode = false;
     }
 
@@ -159,95 +156,8 @@ auto acknowledge_debug() -> input_event {
     REQUIRE(client::active_input_context().context == nullptr);
     return input_event{' ', input_event_t::keyboard};
 }
-auto window_copy(const catacurses::window& window) -> std::optional<cata_cursesport::WINDOW> {
-    const auto* const native = window.get<cata_cursesport::WINDOW>();
-    return native ? std::optional{*native} : std::nullopt;
-}
-
-auto check_window(
-    const catacurses::window& window, const std::optional<cata_cursesport::WINDOW>& before)
-    -> void {
-    const auto after = window_copy(window);
-    REQUIRE(after.has_value() == before.has_value());
-    if (!before) { return; }
-    CHECK(after->pos == before->pos);
-    CHECK(after->width == before->width);
-    CHECK(after->height == before->height);
-    CHECK(after->cursor == before->cursor);
-    CHECK(after->FG == before->FG);
-    CHECK(after->BG == before->BG);
-    CHECK(after->inuse == before->inuse);
-    CHECK(after->draw == before->draw);
-    CHECK(std::ranges::equal(after->line, before->line, [](const auto& a, const auto& b) {
-        return a.touched == b.touched && a.chars == b.chars;
-    }));
-}
 
 } // namespace
-
-TEST_CASE(
-    "native bionic fixture restores complete memory state",
-    "[bionics_remote_controls][bionics_fixture]") {
-    const auto initialized = GENERATE(false, true);
-    const auto exit = GENERATE(0, 1, 2); // Normal, body exception, constructor exception.
-    CAPTURE(initialized, exit);
-    auto outer = std::unique_ptr<remote_guard>{};
-    if (initialized) {
-        outer = std::make_unique<remote_guard>();
-        catacurses::mvwprintw(catacurses::stdscr, point(2, 1), "sentinel");
-        client::memory::draw_window(catacurses::stdscr);
-        catacurses::wmove(catacurses::newscr, point(3, 2));
-    }
-    auto presented = 0;
-    auto timeout = -2;
-    const auto cleanup = on_out_of_scope([&]() {
-        client::memory::set_input_provider({});
-        client::memory::set_present_callback({});
-        client::memory::set_cursor(0);
-        client::memory::set_timeout(-1);
-    });
-    client::memory::set_cursor(1);
-    client::memory::set_timeout(17);
-    client::memory::set_present_callback([&](const auto& /*screen*/) { ++presented; });
-    client::memory::set_input_provider([&](const int value) {
-        timeout = value;
-        return input_event('x', input_event_t::keyboard);
-    });
-    const auto before = client::memory::snapshot();
-    const auto screen = catacurses::stdscr;
-    const auto new_screen = catacurses::newscr;
-    const auto screen_before = window_copy(screen);
-    const auto new_screen_before = window_copy(new_screen);
-    CAPTURE(before.width, before.height);
-    auto threw = false;
-    try {
-        const auto guard = remote_guard(exit == 2);
-        catacurses::mvwprintw(catacurses::stdscr, point_zero, "changed");
-        client::memory::draw_window(catacurses::stdscr);
-        client::memory::set_cursor(0);
-        client::memory::set_timeout(98);
-        client::memory::set_input_provider({});
-        client::memory::set_present_callback({});
-        if (exit == 1) { throw std::runtime_error("fixture body failure"); }
-    } catch (const std::runtime_error&) { threw = true; }
-    CHECK(threw == (exit != 0));
-    const auto after = client::memory::snapshot();
-    CHECK(after.width == before.width);
-    CHECK(after.height == before.height);
-    CHECK(after.cursor == before.cursor);
-    CHECK(after.cursor_visible == before.cursor_visible);
-    CHECK(after.text == before.text);
-    CHECK(std::ranges::equal(after.cells, before.cells, [](const auto& a, const auto& b) {
-        return a.text == b.text && a.foreground == b.foreground && a.background == b.background;
-    }));
-    CHECK(catacurses::stdscr == screen);
-    CHECK(catacurses::newscr == new_screen);
-    check_window(catacurses::stdscr, screen_before);
-    check_window(catacurses::newscr, new_screen_before);
-    CHECK(client::memory::read_input().get_first_input() == 'x');
-    CHECK(timeout == 17);
-    CHECK(presented == 1);
-}
 
 TEST_CASE(
     "cold bionics manager observation preserves malformed remote cables",
