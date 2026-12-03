@@ -11,6 +11,7 @@
 #include "craft_command.h"
 #include "faction.h"
 #include "game.h"
+#include "game/random_npc_spawn.h"
 #include "item.h"
 #include "itype.h"
 #include "line.h"
@@ -582,6 +583,18 @@ TEST_CASE("random npc spawn chance") {
     CHECK(npc_overmap::spawn_chance_in_hour(2 * days_in_year, 1.0) == Approx(0.5 / 24.0));
     CHECK(npc_overmap::spawn_chance_in_hour(4 * days_in_year, 1.0) == Approx(0.25 / 24.0));
     CHECK(npc_overmap::spawn_chance_in_hour(8 * days_in_year, 1.0) == Approx(0.125 / 24.0));
+}
+
+/// Checks that a random NPC cannot spawn on a river or lake tile near the avatar.
+/// Input: every tile is lake_surface. Expected: random_spawn_point returns nothing.
+/// Before the fix, a lake tile less than 30 tiles from the avatar was a valid spawn point.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/5236
+TEST_CASE("skips_river_and_lake_tiles_for_random_npc_spawn", "[npc]") {
+    const auto lake = oter_id("lake_surface");
+    CHECK_FALSE(
+        npc_overmap::random_spawn_point(tripoint_abs_omt(0, 0, 0), [&](const tripoint_abs_omt&) {
+            return lake;
+        }));
 }
 
 TEST_CASE("shows_no_attitude_change_for_npc_activity", "[npc][attitude]") {
