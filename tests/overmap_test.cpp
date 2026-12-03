@@ -1,5 +1,6 @@
 #include "../src/overmap/overmap.h"
 #include "../src/overmap/overmapbuffer.h"
+#include "avatar.h"
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
@@ -771,4 +772,23 @@ TEST_CASE("generates_slope_up_below_anthill_without_saved_joins", "[overmap][map
     om.ter_set(entrance + tripoint_above, oter_id(surface));
     om.ter_set(entrance, oter_id(tunnel));
     CHECK(generates_slope_up(om, entrance));
+}
+
+/// Checks overmap sight past the wall of the Bordered challenge.
+/// Put the target tile 2 overmap tiles east of the avatar, with "field" between them.
+/// With 50 sight points, the avatar sees the target. Change the middle tile to "rock_border".
+/// Then the avatar must not see the target.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/2556
+TEST_CASE("hides_overmap_tiles_behind_rock_border", "[overmap][vision]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    auto& omb = ACTIVE_OVERMAP_BUFFER;
+    const auto origin = you.abs_omt_pos();
+    const auto between = tripoint_abs_omt(origin.x() + 1, origin.y(), origin.z());
+    const auto target = tripoint_abs_omt(origin.x() + 2, origin.y(), origin.z());
+    omb.ter_set(between, oter_id("field"));
+    omb.ter_set(target, oter_id("field"));
+    REQUIRE(you.overmap_los(target, 50));
+    omb.ter_set(between, oter_id("rock_border"));
+    CHECK_FALSE(you.overmap_los(target, 50));
 }
