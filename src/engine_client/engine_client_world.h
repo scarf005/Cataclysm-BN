@@ -18,6 +18,7 @@ class map;
 
 namespace engine_client {
 struct snapshot;
+struct world_patch;
 } // namespace engine_client
 
 /// What the avatar currently sees and remembers, as the owned `world_state` of the 0.1 contract.

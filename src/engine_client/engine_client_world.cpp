@@ -8,6 +8,7 @@
 #include "color.h"
 #include "creature.h"
 #include "effect.h"
+#include "engine_client/engine_client_patch.h"
 #include "engine_client/game_session.h"
 #include "engine_client/map_perception.h"
 #include "engine_client_event.h"

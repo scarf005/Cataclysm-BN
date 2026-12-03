@@ -3,7 +3,7 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "compute/compute_backend.h"
-#include "engine_client/engine_client_session.h"
+#include "engine_client/engine_client_patch.h"
 #include "engine_client/engine_client_world.h"
 #include "engine_client/game_session.h"
 #include "engine_client/map_perception.h"
@@ -112,8 +112,9 @@ TEST_CASE("the cost of an avatar step by its parts", "[.step_cost]") {
                     context.register_action("YES");
                     game_client::begin_input_boundary();
                     auto authority = ec::session{};
-                    authority
-                        .set_world_capture(&ec::world::capture_world, &ec::world::capture_patch);
+                    authority.set_world_capture(&ec::world::capture_world);
+                    authority.set_world_publisher(std::make_shared<ec::patch_publisher>(
+                        &ec::world::capture_world, &ec::world::capture_patch));
                     map_perception::acquire();
                     REQUIRE(authority.publish_boundary());
                     auto acquisition = std::vector<double>{};
