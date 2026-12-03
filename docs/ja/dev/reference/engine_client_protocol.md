@@ -31,30 +31,52 @@ title: エンジン/クライアントプロトコル 0.3
 | `bn.release`             | なし                                                      | なし                                                                           |
 | `bn.subscribe`           | なし                                                      | スナップショットヘッダー。続いてパートとイベント                               |
 | `bn.interaction.choices` | `epoch`, `boundary_id`, `component_id`, `offset`, `limit` | `boundary_id`, `component_id`, `total`, `rows` (読み取り専用)                  |
-| `bn.world.describe`      | `epoch`, `boundary_id`, `pos`                             | `lines` (読み取り専用)                                                         |
+| `bn.world.describe`      | `epoch`, `boundary_id`, `pos`                             | `parts`, `actions` (読み取り専用)                                              |
 | `bn.overmap.cells`       | `epoch`, `min`, `max`                                     | オーバーマップ階層の `overmap` マス (読み取り専用)                             |
 | `bn.command.submit`      | `epoch`, `expect`, `operation`                            | `command_id`, `stage: "received"`                                              |
 | `bn.command.result`      | `epoch`, `command_id`                                     | 最新のステージ。失われた通知の復旧用                                           |
 | `bn.credit`              | `frames`                                                  | 付与後に保持する `credits`                                                     |
 
-エンジンからの通知: `bn.snapshot.part`、`bn.events`、`bn.command`、`bn.resync`、`bn.loading`、`bn.progress`。
+`capabilities` は `{viewport?, tiles?, tint_ids?, delivery?}` です。エンジンは、この 4 つのメンバーを `bn.hello` のパラメータから直接読み取ることもあります。
 
-エラーはコード `1000` と `error.data = {kind, action?, at?}` を使います。`action` は次に行う操作(`hello`、`subscribe`、`retry`)を示します。
+エンジンからの通知:
+
+- `bn.snapshot.part`: `epoch`、`at`、`index`、`last`、`cells`。
+- `bn.events`: `epoch`、`events`。イベントは `sequence`、`revision`、`type`、`changes`、`command?`、`data?`、`display?` を持ちます。
+- `bn.command`: 新しいステージごとに送る `bn.command.result` の値。
+- `bn.resync`: `epoch`、`reason`、`lost_after`。reason は `world_replaced`、`overflow`、`state_removed`、`backpressure` のいずれかです。
+- `bn.loading`: `epoch`、`title`、`entries`、`index`、`image?`。最後の通知は `epoch`、`done` です。
+- `bn.progress`: `epoch`。アクティビティの実行中、2 秒ごとに送ります。
+
+エラーはコード `1000` と `error.data = {kind, message, action?, at?}` を使います。`action` は次に行う操作(`hello`、`subscribe`、`retry`)を示します。
 
 ## 画面
 
 すべての境界は、開いている画面を外側から順に並べた `stack` を持ちます。affordance を持つのは最後の画面だけです。マップ(role `map`)が最後のときは、ほかの画面は入力を受け取りません。操作するには、`operation: {kind: "invoke", affordance_id, args?}` と、その affordance の `expect` スコープを付けて `bn.command.submit` を送ります。
 
-- `screen`: `{screen_id}`。その画面が最前面にある間のみ有効で、それ以外は `stale_screen` になります。
+- `screen`: `{screen_id}`。その画面が最前面にある間のみ有効で、それ以外は `stale_screen` になります。コマンドの実行中は、この submit が `limits.screen_queue` 個まで待機します。
 - `boundary`: `{boundary_id, revision}`。コマンドの実行中は、submit が `command_busy` で失敗します。
 
 独自の記述を持たない画面は、role が `screen`、kind が入力コンテキスト名の小文字形になり、端末のセルが `canvas` として入ります。`avatar.sidebar` は、ネイティブのサイドバーを同じセル形式で表したものです。
 
 ## コマンド
 
-`operation.kind` には `action`(登録済みのアクション)と `travel`(マップのクリック)も指定でき、これらは `{boundary_id, revision}` を期待します。古い `expect` は拒否されるため、クライアントが見ていない画面を操作することはありません。
+ほかの `operation.kind` はすべて `{boundary_id, revision}` を期待します。古い `expect` は拒否されるため、クライアントが見ていない画面を操作することはありません。
 
-ステージ: `received`、`validated`、`executing`、`completed`。または `rejected`。または `interrupted` で、理由は `error` に入ります。
+| `kind`                | メンバー                               | 用途                                                                                          |
+| --------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `invoke`              | `affordance_id`, `args?`               | 最前面の画面の affordance を実行します。`args` は `{row?, count?, text?, pos?, pane?}` です。 |
+| `action`              | `action_id`                            | 登録済みのアクションを実行します。                                                            |
+| `travel`, `context`   | `pos`                                  | マップのマスを左または右のボタンでクリックします。                                            |
+| `tile_action`         | `action_id`, `pos`                     | `bn.world.describe` がそのマスに列挙したアクションを実行します。                              |
+| `set_mode`            | `mode`, `value`                        | `avatar.modes` のモードを設定します。                                                         |
+| `pickup`, `drop`      | `item_id`, `count`                     | `avatar.ground` から拾うか、`avatar.inventory` から落とします。                               |
+| `choose`, `set_count` | `choice_id`、`set_count` は `count` も | 行のネイティブコマンドを実行します。                                                          |
+| `fill`                | `field_id`, `value`, `submit`          | テキストフィールドのネイティブコマンドを実行します。                                          |
+| `set_target`          | `pos`, `candidate_id?`                 | ターゲット画面のカーソルを動かします。                                                        |
+| `cancel`              | なし                                   | 最前面の画面をキャンセルします。                                                              |
+
+ステージ: `received`、`validated`、`executing`、`completed`。または `rejected`。または `interrupted`。失敗したステージは `error` と `error_text` を持ちます。すべてのステージは `stage_text` を持ちます。
 
 ## 配信クレジット
 

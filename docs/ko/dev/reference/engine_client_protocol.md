@@ -31,30 +31,52 @@ title: 엔진/클라이언트 프로토콜 0.3
 | `bn.release`             | 없음                                                      | 없음                                                                           |
 | `bn.subscribe`           | 없음                                                      | 스냅샷 헤더, 이어서 파트와 이벤트                                              |
 | `bn.interaction.choices` | `epoch`, `boundary_id`, `component_id`, `offset`, `limit` | `boundary_id`, `component_id`, `total`, `rows` (읽기 전용)                     |
-| `bn.world.describe`      | `epoch`, `boundary_id`, `pos`                             | `lines` (읽기 전용)                                                            |
+| `bn.world.describe`      | `epoch`, `boundary_id`, `pos`                             | `parts`, `actions` (읽기 전용)                                                 |
 | `bn.overmap.cells`       | `epoch`, `min`, `max`                                     | 오버맵 레벨의 `overmap` 칸 (읽기 전용)                                         |
 | `bn.command.submit`      | `epoch`, `expect`, `operation`                            | `command_id`, `stage: "received"`                                              |
 | `bn.command.result`      | `epoch`, `command_id`                                     | 최신 단계, 유실된 알림 복구용                                                  |
 | `bn.credit`              | `frames`                                                  | 지급 후 보유한 `credits`                                                       |
 
-엔진이 보내는 알림: `bn.snapshot.part`, `bn.events`, `bn.command`, `bn.resync`, `bn.loading`, `bn.progress`.
+`capabilities`는 `{viewport?, tiles?, tint_ids?, delivery?}`입니다. 엔진은 이 네 멤버를 `bn.hello` 파라미터에서 직접 읽기도 합니다.
 
-오류는 코드 `1000`과 `error.data = {kind, action?, at?}`를 사용합니다. `action`은 다음에 할 일(`hello`, `subscribe`, `retry`)을 알려 줍니다.
+엔진이 보내는 알림:
+
+- `bn.snapshot.part`: `epoch`, `at`, `index`, `last`, `cells`.
+- `bn.events`: `epoch`, `events`. 이벤트에는 `sequence`, `revision`, `type`, `changes`, `command?`, `data?`, `display?`가 있습니다.
+- `bn.command`: 새 단계마다 보내는 `bn.command.result` 값.
+- `bn.resync`: `epoch`, `reason`, `lost_after`. reason은 `world_replaced`, `overflow`, `state_removed`, `backpressure` 중 하나입니다.
+- `bn.loading`: `epoch`, `title`, `entries`, `index`, `image?`. 마지막 알림은 `epoch`, `done`입니다.
+- `bn.progress`: `epoch`. 활동이 실행되는 동안 2초마다 보냅니다.
+
+오류는 코드 `1000`과 `error.data = {kind, message, action?, at?}`를 사용합니다. `action`은 다음에 할 일(`hello`, `subscribe`, `retry`)을 알려 줍니다.
 
 ## 화면
 
 모든 경계에는 열려 있는 화면을 바깥쪽부터 나열한 `stack`이 들어 있습니다. 마지막 화면에만 affordance가 있습니다. 지도(role `map`)가 마지막이면 다른 화면은 입력을 받지 않습니다. 동작하려면 `operation: {kind: "invoke", affordance_id, args?}`와 해당 affordance의 `expect` 범위를 담아 `bn.command.submit`을 보냅니다.
 
-- `screen`: `{screen_id}`. 해당 화면이 맨 위에 있는 동안만 유효하며, 아니면 `stale_screen`입니다.
+- `screen`: `{screen_id}`. 해당 화면이 맨 위에 있는 동안만 유효하며, 아니면 `stale_screen`입니다. 명령이 실행되는 동안에는 이런 submit이 `limits.screen_queue`개까지 대기합니다.
 - `boundary`: `{boundary_id, revision}`. 명령이 실행되는 동안 submit은 `command_busy`로 실패합니다.
 
 자체 설명이 없는 화면은 role이 `screen`이고, kind는 입력 컨텍스트 이름을 소문자로 바꾼 값이며, 터미널 셀이 `canvas`로 들어갑니다. `avatar.sidebar`는 네이티브 사이드바를 같은 셀 형태로 담은 것입니다.
 
 ## 명령
 
-`operation.kind`에는 `action`(등록된 액션)과 `travel`(지도 클릭)도 쓸 수 있으며, 이들은 `{boundary_id, revision}`을 기대합니다. 오래된 `expect`는 거부되므로, 클라이언트가 보지 못한 화면에서 동작하는 일은 없습니다.
+그 밖의 `operation.kind`는 모두 `{boundary_id, revision}`을 기대합니다. 오래된 `expect`는 거부되므로, 클라이언트가 보지 못한 화면에서 동작하는 일은 없습니다.
 
-단계: `received`, `validated`, `executing`, `completed`. 또는 `rejected`. 또는 `interrupted`이며, 이유는 `error`에 들어 있습니다.
+| `kind`                | 멤버                                 | 용도                                                                                       |
+| --------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `invoke`              | `affordance_id`, `args?`             | 맨 위 화면의 affordance를 실행합니다. `args`는 `{row?, count?, text?, pos?, pane?}`입니다. |
+| `action`              | `action_id`                          | 등록된 액션을 실행합니다.                                                                  |
+| `travel`, `context`   | `pos`                                | 지도 칸을 왼쪽 또는 오른쪽 버튼으로 클릭합니다.                                            |
+| `tile_action`         | `action_id`, `pos`                   | `bn.world.describe`가 그 칸에 나열한 액션을 실행합니다.                                    |
+| `set_mode`            | `mode`, `value`                      | `avatar.modes`의 모드를 설정합니다.                                                        |
+| `pickup`, `drop`      | `item_id`, `count`                   | `avatar.ground`에서 줍거나 `avatar.inventory`에서 버립니다.                                |
+| `choose`, `set_count` | `choice_id`, `set_count`는 `count`도 | 행의 네이티브 명령을 실행합니다.                                                           |
+| `fill`                | `field_id`, `value`, `submit`        | 텍스트 필드의 네이티브 명령을 실행합니다.                                                  |
+| `set_target`          | `pos`, `candidate_id?`               | 대상 화면의 커서를 옮깁니다.                                                               |
+| `cancel`              | 없음                                 | 맨 위 화면을 취소합니다.                                                                   |
+
+단계: `received`, `validated`, `executing`, `completed`. 또는 `rejected`. 또는 `interrupted`. 실패한 단계에는 `error`와 `error_text`가 있습니다. 모든 단계에는 `stage_text`가 있습니다.
 
 ## 전달 크레딧
 

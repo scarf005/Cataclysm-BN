@@ -31,30 +31,52 @@ Collect the `parts` snapshot parts, then apply `bn.events` in order. A gap, an e
 | `bn.release`             | none                                                      | none                                                                           |
 | `bn.subscribe`           | none                                                      | snapshot header; parts and events follow                                       |
 | `bn.interaction.choices` | `epoch`, `boundary_id`, `component_id`, `offset`, `limit` | `boundary_id`, `component_id`, `total`, `rows` (reads only)                    |
-| `bn.world.describe`      | `epoch`, `boundary_id`, `pos`                             | `lines` (reads only)                                                           |
+| `bn.world.describe`      | `epoch`, `boundary_id`, `pos`                             | `parts`, `actions` (reads only)                                                |
 | `bn.overmap.cells`       | `epoch`, `min`, `max`                                     | `overmap` squares of an overmap level (reads only)                             |
 | `bn.command.submit`      | `epoch`, `expect`, `operation`                            | `command_id`, `stage: "received"`                                              |
 | `bn.command.result`      | `epoch`, `command_id`                                     | latest stage, for recovering a lost notification                               |
 | `bn.credit`              | `frames`                                                  | `credits` held after the grant                                                 |
 
-Notifications from the engine: `bn.snapshot.part`, `bn.events`, `bn.command`, `bn.resync`, `bn.loading`, `bn.progress`.
+`capabilities` is `{viewport?, tiles?, tint_ids?, delivery?}`. The engine also reads these four members directly from the `bn.hello` params.
 
-Errors use code `1000` with `error.data = {kind, action?, at?}`; `action` says what to do next (`hello`, `subscribe`, `retry`).
+Notifications from the engine:
+
+- `bn.snapshot.part`: `epoch`, `at`, `index`, `last`, `cells`.
+- `bn.events`: `epoch`, `events`. An event has `sequence`, `revision`, `type`, `changes`, `command?`, `data?` and `display?`.
+- `bn.command`: the `bn.command.result` value at each new stage.
+- `bn.resync`: `epoch`, `reason`, `lost_after`. The reason is `world_replaced`, `overflow`, `state_removed` or `backpressure`.
+- `bn.loading`: `epoch`, `title`, `entries`, `index`, `image?`. The last one is `epoch`, `done`.
+- `bn.progress`: `epoch`, every 2 seconds while an activity runs.
+
+Errors use code `1000` with `error.data = {kind, message, action?, at?}`; `action` says what to do next (`hello`, `subscribe`, `retry`).
 
 ## Screens
 
 Every boundary carries `stack`, the open screens, outermost first. Only the last screen has affordances. While the map (role `map`) is last, no other screen takes input. To act, send `bn.command.submit` with `operation: {kind: "invoke", affordance_id, args?}` and the affordance's `expect` scope:
 
-- `screen`: `{screen_id}`, valid while that screen is on top, else `stale_screen`.
+- `screen`: `{screen_id}`, valid while that screen is on top, else `stale_screen`. While a command runs, up to `limits.screen_queue` such submits wait for it.
 - `boundary`: `{boundary_id, revision}`. While a command runs the submit fails with `command_busy`.
 
 A screen without a description of its own is role `screen`, kind the lower-cased name of its input context, with the terminal cells as a `canvas`. `avatar.sidebar` is the native sidebar in the same cell form.
 
 ## Commands
 
-`operation.kind` also takes `action` (a registered action) and `travel` (a map click), which expect `{boundary_id, revision}`. A stale `expect` is rejected, so a client never acts on a screen it has not seen.
+Every other `operation.kind` expects `{boundary_id, revision}`. A stale `expect` is rejected, so a client never acts on a screen it has not seen.
 
-Stages: `received`, `validated`, `executing`, `completed`; or `rejected`; or `interrupted`, whose `error` says why.
+| `kind`                | Members                                  | Use                                                                                  |
+| --------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------ |
+| `invoke`              | `affordance_id`, `args?`                 | Run an affordance of the top screen. `args` is `{row?, count?, text?, pos?, pane?}`. |
+| `action`              | `action_id`                              | Run a registered action.                                                             |
+| `travel`, `context`   | `pos`                                    | Click a map square with the left or the right button.                                |
+| `tile_action`         | `action_id`, `pos`                       | Run an action that `bn.world.describe` lists for the square.                         |
+| `set_mode`            | `mode`, `value`                          | Set a mode of `avatar.modes`.                                                        |
+| `pickup`, `drop`      | `item_id`, `count`                       | Pick up from `avatar.ground` or drop from `avatar.inventory`.                        |
+| `choose`, `set_count` | `choice_id`, and `count` for `set_count` | Run the native command of a row.                                                     |
+| `fill`                | `field_id`, `value`, `submit`            | Run the native command of a text field.                                              |
+| `set_target`          | `pos`, `candidate_id?`                   | Move the cursor of a target screen.                                                  |
+| `cancel`              | none                                     | Cancel the top screen.                                                               |
+
+Stages: `received`, `validated`, `executing`, `completed`; or `rejected`; or `interrupted`. A failed stage has `error` and `error_text`. Every stage has `stage_text`.
 
 ## Delivery credits
 
