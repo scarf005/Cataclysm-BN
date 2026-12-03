@@ -8,6 +8,7 @@
 #include "character.h"
 #include "character_turn.h"
 #include "coordinates.h"
+#include "debug.h"
 #include "enums.h"
 #include "game.h"
 #include "item.h"
@@ -28,6 +29,7 @@
 #include "weather/weather.h"
 
 #include <algorithm>
+#include <memory>
 
 static const activity_id ACT_NULL = activity_id::NULL_ID();
 static const activity_id ACT_BOLTCUTTING("ACT_BOLTCUTTING");
@@ -983,4 +985,42 @@ TEST_CASE("clears_floating_trash_with_a_shovel", "[activity][rubble]") {
     process_activity(you);
     CHECK(g->m.furn(pos) == f_null);
     CHECK(g->m.ter(pos) == deep_water);
+}
+
+/// Checks a stamina wait in which the player recovers no stamina, for example in smoke.
+/// Suspend ACT_WAIT with auto_resume, then start ACT_WAIT_STAMINA with a target of 1000 stamina.
+/// Keep stamina at 100 for the whole wait. Expect no debug message.
+/// Expect ACT_WAIT to stay in the backlog without resuming.
+/// With stamina at 1000, expect ACT_WAIT to resume.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/746
+TEST_CASE("stops_suspended_activity_when_stamina_wait_recovers_nothing", "[activity][stamina]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    const auto act_wait = activity_id("ACT_WAIT");
+    const auto act_wait_stamina = activity_id("ACT_WAIT_STAMINA");
+    you.assign_activity(act_wait, to_moves<int>(1_hours));
+    you.activity->auto_resume = true;
+    auto stamina_wait =
+        std::make_unique<player_activity>(act_wait_stamina, to_moves<int>(1_minutes));
+    stamina_wait->values.push_back(1000);
+    you.assign_activity(std::move(stamina_wait));
+    you.set_stamina(100);
+    const auto finish_wait = [&]() {
+        while (you.has_activity(act_wait_stamina)) {
+            you.moves = 100;
+            you.activity->do_turn(you);
+        }
+    };
+
+    SECTION("no recovery") {
+        CHECK(capture_debugmsg_during(finish_wait).empty());
+        CHECK_FALSE(you.has_activity(act_wait));
+        REQUIRE(you.backlog.size() == 1);
+        CHECK(you.backlog.front()->id() == act_wait);
+    }
+    SECTION("recovery") {
+        you.set_stamina(1000);
+        finish_wait();
+        CHECK(you.has_activity(act_wait));
+    }
 }
