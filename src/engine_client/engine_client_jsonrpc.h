@@ -69,7 +69,6 @@ private:
 };
 /// Parse and bound the WHOLE frame (size and nesting) before any entry is exposed.
 auto inspect_frame(std::string_view input) -> std::expected<inspected_frame, parse_error>;
-auto method_of(const envelope& input) -> std::string;
 auto apply_strict_policy(const envelope& input) -> request_entry;
 
 
@@ -119,11 +118,6 @@ auto make_error(const error_options& options)
 class response_frame {
 public:
     explicit response_frame(bool batch);
-    response_frame(const response_frame&) = default;
-    auto operator=(const response_frame&) -> response_frame& = default;
-    /// Ownership transfer preserves the destination and poisons the moved-from source.
-    response_frame(response_frame&& other) noexcept;
-    auto operator=(response_frame&& other) noexcept -> response_frame&;
     auto append(const std::optional<response>& value) -> std::expected<void, output_error>;
     /// Whether `value` fits the bytes the frame has left. Appending one that does not fit fails the
     /// frame.

@@ -79,10 +79,6 @@ auto error_message(error_code code) -> std::optional<std::string_view> {
     }
     return std::nullopt;
 }
-struct trusted_error {
-    error_code code;
-    std::string_view message;
-};
 /// Only the closed tables above supply messages; there is no public arbitrary-string seam.
 auto assemble_error(const error_options& options, std::string_view message)
     -> std::expected<std::string, output_error> {
@@ -148,11 +144,6 @@ auto inspect_frame(std::string_view input) -> std::expected<inspected_frame, par
         std::make_shared<const std::vector<envelope>>(std::move(entries))};
     return result;
 }
-auto method_of(const envelope& input) -> std::string {
-    const auto method = input.is_object() ? member(input, "method") : nullptr;
-    return method && method->is_string() ? method->get<std::string>() : std::string{};
-}
-
 auto apply_strict_policy(const envelope& input) -> request_entry {
     if (!input.is_object()) { return error_code::invalid_request; }
     const auto version = member(input, "jsonrpc");
@@ -239,20 +230,6 @@ auto make_error(const error_options& options)
 }
 
 response_frame::response_frame(bool batch): batch_(batch) {}
-response_frame::response_frame(response_frame&& other) noexcept
-    : batch_(other.batch_),
-      count_(std::exchange(other.count_, 0)),
-      bytes_(std::move(other.bytes_)),
-      failure_(std::exchange(other.failure_, output_error::invalid_value)) {}
-auto response_frame::operator=(response_frame&& other) noexcept -> response_frame& {
-    if (this != &other) {
-        batch_ = other.batch_;
-        count_ = std::exchange(other.count_, 0);
-        bytes_ = std::move(other.bytes_);
-        failure_ = std::exchange(other.failure_, output_error::invalid_value);
-    }
-    return *this;
-}
 auto response_frame::append(const std::optional<response>& value)
     -> std::expected<void, output_error> {
     if (failure_) { return std::unexpected(*failure_); }
