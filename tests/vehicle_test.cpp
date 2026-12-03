@@ -6,6 +6,7 @@
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
+#include "clzones.h"
 #include "coordinates.h"
 #include "creature_tracker.h"
 #include "damage.h"
@@ -845,6 +846,58 @@ TEST_CASE("player_can_turn_off_active_engine_without_fuel", "[vehicle][engine]")
     CAPTURE(engine.enabled);
     CHECK(vehicle_funcs::can_select_engine_fuel(*veh_ptr, {.engine = 0, .fuel = fuel})
           == engine.enabled);
+}
+
+namespace {
+
+/// Spawns a one-tile vehicle with a bike rack at `pos`. The vehicle faces east, so mount (0, 1)
+/// is the tile south of `pos`.
+auto spawn_bike_rack_carrier(const tripoint_bub_ms& pos) -> vehicle& {
+    auto* veh = get_map().add_vehicle(vproto_id("none"), pos, 0_degrees, 0, 0);
+    REQUIRE(veh != nullptr);
+    REQUIRE(veh->install_part(tripoint_mnt_veh::zero(), vpart_id("frame_vertical"), true) >= 0);
+    REQUIRE(veh->install_part(tripoint_mnt_veh::zero(), vpart_id("test_bike_rack"), true) >= 0);
+    return *veh;
+}
+
+auto bike_rack_part(const vehicle& veh) -> int {
+    return veh.part_with_feature(tripoint_mnt_veh::zero(), "BIKE_RACK_VEH", false);
+}
+
+} // namespace
+
+/// Checks that loading a vehicle with a loot zone on a bike rack moves the zone without an error.
+/// Puts a cargo cart with an unsorted loot zone on its box south of a bike rack. Marks the
+/// cart zones dirty, as dragging the cart does. Then loads it on the rack.
+/// Expects no debug message, and one loot zone on the carrier at the moved box.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/4808
+TEST_CASE("moves_loot_zone_with_vehicle_loaded_on_bike_rack", "[vehicle][zones]") {
+    clear_all_state();
+    // Reset the zone manager at the end of the test. Its added_vzones holds pointers to zones in
+    // the vehicles of this test. After clear_all_state frees the vehicles, load_zones() reads them.
+    const auto reset_zones = on_out_of_scope([] { zone_manager::reset_manager(); });
+    auto& here = get_map();
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    auto& carrier = spawn_bike_rack_carrier(origin);
+    auto* chair = here.add_vehicle(
+        vproto_id("test_cargo_cart"), origin + tripoint_rel_ms::south(), 0_degrees, 0, 0);
+    REQUIRE(chair != nullptr);
+    const auto basket = chair->part_with_feature(tripoint_mnt_veh::zero(), "CARGO", false);
+    REQUIRE(basket >= 0);
+    const auto basket_pos = chair->abs_part_location(basket);
+    auto zone = zone_data(
+        "unsorted", zone_type_id("LOOT_UNSORTED"), faction_id("your_followers"), false, true,
+        basket_pos, basket_pos);
+    zone_manager::get_manager().create_vehicle_loot_zone(*chair, tripoint_mnt_veh::zero(), zone);
+    chair->zones_dirty = true;
+
+    const auto messages = capture_debugmsg_during([&] {
+        carrier.use_bike_rack(bike_rack_part(carrier));
+    });
+
+    CHECK(messages.empty());
+    REQUIRE(carrier.loot_zones.size() == 1);
+    CHECK(carrier.part_with_feature(carrier.loot_zones.begin()->first, "CARGO", false) >= 0);
 }
 
 /// Checks that autodrive does not plan a route over a pit.
