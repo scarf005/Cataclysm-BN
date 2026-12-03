@@ -1819,7 +1819,7 @@ private:
     const std::string popup_distractions_hint;
     const std::string assign_hotkey_hint;
     const int assign_hotkey_hint_width;
-    int info_scroll;
+    int info_scroll = 0;
     auto draw_spell_info(const spell& sp, const uilist* menu) -> void;
     auto update_categories(
         uilist* menu, const spell_selector_category_id& requested_category, bool rebuild_topology)
@@ -2225,7 +2225,7 @@ auto spellcasting_callback::draw_spell_info(const spell& sp, const uilist* menu)
     if (info_scroll > total_lines - win_height + 3) {
         info_scroll = 0;
     } else if (info_scroll < 0) {
-        info_scroll = total_lines - win_height + 3;
+        info_scroll = std::max(0, total_lines - win_height + 3);
     }
     int info_scroll_max;
     info_scroll_max = std::min(total_lines, info_scroll + win_height - 3);
