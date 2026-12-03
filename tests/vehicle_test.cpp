@@ -846,3 +846,46 @@ TEST_CASE("player_can_turn_off_active_engine_without_fuel", "[vehicle][engine]")
     CHECK(vehicle_funcs::can_select_engine_fuel(*veh_ptr, {.engine = 0, .fuel = fuel})
           == engine.enabled);
 }
+
+/// Checks that autodrive does not plan a route over a pit.
+/// A car faces east, and the next overmap tile east is the destination. A column of t_pit
+/// crosses the whole map 8 tiles east of the car. The driver sees the pits, but does not know
+/// their traps.
+/// Expects autodrive to abort, because each route to the destination crosses a pit.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/7490
+TEST_CASE("refuses_autodrive_route_across_pit", "[vehicle][autodrive]") {
+    clear_all_state();
+    set_time(calendar::turn_zero + 12_hours);
+
+    auto& here = get_map();
+    auto& you = get_avatar();
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    you.setpos(origin);
+    you.clear_map_memory();
+    you.set_moves(1000);
+
+    auto* veh_ptr =
+        here.add_vehicle(vproto_id("car"), origin, 0_degrees, 100, 0, true, false, true);
+    REQUIRE(veh_ptr != nullptr);
+    here.board_vehicle(origin, &you);
+    veh_ptr->start_engines(true, true);
+    veh_ptr->engine_on = true;
+    REQUIRE(veh_ptr->player_in_control(you));
+
+    using namespace std::views;
+    for (const auto y : iota(0, SEEY * MAPSIZE)) {
+        here.ter_set(tripoint_bub_ms(origin.x() + 8, y, 0), ter_id("t_pit"));
+    }
+    const auto current_omt = project_to<coords::omt>(veh_ptr->abs_ms_location());
+    const auto memory_origin = project_to<coords::ms>(current_omt);
+    constexpr auto omt_size = coords::map_squares_per(coords::omt);
+    for (const auto x : iota(0, omt_size * 2)) {
+        for (const auto y : iota(0, omt_size)) {
+            you.memorize_tile(memory_origin + tripoint_rel_ms(x, y, 0), "t_grass", 0, 0);
+        }
+    }
+    you.omt_path = {current_omt + tripoint_rel_omt(1, 0, 0)};
+    veh_ptr->is_autodriving = true;
+
+    CHECK(veh_ptr->do_autodrive(you) == autodrive_result::abort);
+}
