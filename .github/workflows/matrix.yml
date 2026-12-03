@@ -6,7 +6,7 @@ on:
     paths-ignore: [docs/**, doxygen_doc/**, lgtm/**, scripts/**, utilities/**, "**.md", "**.mdx"]
   # Run on all PRs to give each PR a ci-ok result. Skip the build jobs through the code output of skip-duplicates for docs-only PRs.
   pull_request:
-    branches: [main]
+    branches: [main, test/ci-ok-base]
     types: [opened, reopened, synchronize]
   workflow_dispatch:
 
