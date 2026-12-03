@@ -117,7 +117,45 @@ struct watched_session {
     ec::session authority;
     std::shared_ptr<ec::patch_publisher> patches;
 };
+
+/// A square of the test below.
+auto square(const int x, const int y) -> ec::position {
+    return {.dim = "", .x = x, .y = y, .z = 0};
+}
+/// What the avatar knows after it forgot every square: a coverage with no cells.
+auto forgotten_world() -> ec::world_state {
+    return {.coverage = ec::bounds{.min = square(0, -5), .max = square(3999, 5)}};
+}
 } // namespace
+
+TEST_CASE(
+    "reports no oracle mismatch for a forget published as several events",
+    "[engine_client_patch]") {
+    // 44,000 forgotten squares do not fit one event, so the stream publishes them as several.
+    auto known = ec::state_value{
+        .interaction = {.id = "boundary:1", .ready = {.phase = "menu"}},
+        .world = forgotten_world()};
+    for (const auto x : std::views::iota(0, 4000)) {
+        for (const auto y : std::views::iota(-5, 6)) {
+            known.world.cells[square(x, y)] =
+                {.at = square(x, y),
+                 .known = ec::knowledge::visible,
+                 .terrain =
+                     ec::look{.kind = "terrain", .id = "t_dirt", .glyph = ".", .color = "brown"}};
+        }
+    }
+    auto stream = ec::event_stream::create("epoch:a", known);
+    REQUIRE(stream);
+    auto patches = ec::patch_publisher(
+        &forgotten_world, [](const ec::snapshot& /*previous*/, bool /*consecutive*/) {
+            return ec::world_patch{.world = forgotten_world(), .exhaustive = true};
+        });
+    patches.set_oracle(true);
+    const auto published = patches.publish(*stream, {.next = {.interaction = known.interaction}});
+    REQUIRE(published);
+    CHECK(published->size() > 1);
+    CHECK(patches.oracle_mismatches().empty());
+}
 
 TEST_CASE(
     "a patch publication equals the full capture through a fight, items, doors, fields and light",
