@@ -50,6 +50,7 @@
 #include "veh_interact.h"
 #include "veh_type.h"
 #include "vehicle.h"
+#include "vehicle_functions.h"
 #include "vehicle_move.h"
 #include "vehicle_part.h"
 #include "vpart_position.h"
@@ -409,19 +410,19 @@ void vehicle::control_engines() {
     if (engine_on) { start_engines(); }
 }
 
+namespace {
+
+auto is_engine_fuel_active(const vehicle& veh, const vehicle_funcs::engine_fuel_choice& choice)
+    -> bool {
+    const auto& engine = veh.cpart(veh.engines[choice.engine]);
+    return engine.enabled && engine.fuel_current() == choice.fuel;
+}
+
+} // namespace
+
 auto vehicle::select_engine() -> int {
     uilist tmenu;
     tmenu.text = _("Toggle which?");
-
-    const auto is_engine_active = [this](size_t x, const itype_id& fuel_id) -> bool {
-        const int e = engines[x];
-        return parts[e].enabled && parts[e].fuel_current() == fuel_id;
-    };
-    const auto is_engine_available = [this](size_t x, const itype_id& fuel_id) -> bool {
-        const int e = engines[x];
-        return parts[e].is_available()
-            && (is_perpetual_type(x) || fuel_id == fuel_type_muscle || fuel_left(fuel_id) > 0);
-    };
 
     const auto get_title = [](const std::string& s) -> uilist_entry {
         auto title = uilist_entry(s).with_enabled(false).with_txt_color(c_cyan);
@@ -431,11 +432,12 @@ auto vehicle::select_engine() -> int {
     };
 
     const auto get_opt = [&](size_t x, const itype_id& fuel_id) -> uilist_entry {
-        const bool is_active = is_engine_active(x, fuel_id);
-        const bool is_available = is_engine_available(x, fuel_id);
+        const auto choice =
+            vehicle_funcs::engine_fuel_choice{.engine = static_cast<int>(x), .fuel = fuel_id};
+        const auto is_active = is_engine_fuel_active(*this, choice);
 
         return uilist_entry(item::nname(fuel_id) + (is_active ? _(" (active)") : ""))
-            .with_enabled(is_available)
+            .with_enabled(vehicle_funcs::can_select_engine_fuel(*this, choice))
             .with_txt_color(is_active ? c_light_green : c_light_gray);
     };
 
@@ -456,6 +458,15 @@ auto vehicle::select_engine() -> int {
 
     tmenu.query();
     return tmenu.ret;
+}
+
+auto vehicle_funcs::can_select_engine_fuel(const vehicle& veh, const engine_fuel_choice& choice)
+    -> bool {
+    const auto& engine = veh.cpart(veh.engines[choice.engine]);
+    return is_engine_fuel_active(veh, choice)
+        || (engine.is_available()
+            && (veh.is_perpetual_type(choice.engine) || choice.fuel == fuel_type_muscle
+                || veh.fuel_left(choice.fuel) > 0));
 }
 
 auto vehicle::interact_vehicle_locked() -> bool {
