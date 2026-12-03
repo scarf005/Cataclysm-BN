@@ -2,9 +2,12 @@
 #include "../src/overmap/omdata.h"
 #include "../src/overmap/overmapbuffer.h"
 #include "avatar.h"
+#include "calendar.h"
+#include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "computer.h"
 #include "coordinates.h"
+#include "item.h"
 #include "mission.h"
 #include "state_helpers.h"
 #include "type_id.h"
@@ -51,4 +54,35 @@ TEST_CASE("lab_console_mission_places_consoles_underground", "[mission]") {
     compmap.load(project_to<coords::sm>(lab.xy()), false);
     CHECK(count_computers(compmap, -1) > 0);
     CHECK(count_computers(compmap, 0) == 0);
+}
+
+/// Checks that the player must bring new items to complete a repeated find-item mission.
+/// A follow-up find-item mission, such as the Hub 01 gold mission, repeats after the player turns
+/// it in. In the same dialogue, the player could accept and turn in the new mission with no gold.
+/// Give the avatar 200 test_find_item_gold and turn in MISSION_TEST_FIND_ITEM. Then start the same
+/// mission again in the same turn.
+/// Expected: the gold is gone, and the second mission is not complete.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/6591
+TEST_CASE("requires_new_items_to_complete_repeated_find_item_mission", "[mission]") {
+    clear_all_state();
+    auto& u = get_avatar();
+    const auto previous_id = u.getID();
+    u.setID(character_id(1), true);
+    const auto restore_id = on_out_of_scope([&u, previous_id] { u.setID(previous_id, true); });
+    const auto gold = itype_id("test_find_item_gold");
+    u.i_add(item::spawn(gold, calendar::turn, 200));
+    const auto start_gold_mission = [&u] {
+        auto* const miss =
+            mission::reserve_new(mission_type_id("MISSION_TEST_FIND_ITEM"), character_id());
+        REQUIRE(miss != nullptr);
+        miss->assign(u);
+        return miss;
+    };
+
+    auto* const first = start_gold_mission();
+    REQUIRE(first->is_complete(character_id()));
+    first->wrap_up();
+    CHECK(u.charges_of(gold) == 0);
+
+    CHECK_FALSE(start_gold_mission()->is_complete(character_id()));
 }

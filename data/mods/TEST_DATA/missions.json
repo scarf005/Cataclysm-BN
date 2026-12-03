@@ -1,0 +1,27 @@
+[
+  {
+    "id": "MISSION_TEST_FIND_ITEM",
+    "type": "mission_definition",
+    "name": { "str": "TEST find item" },
+    "description": "Find 200 units of TEST gold.",
+    "goal": "MGOAL_FIND_ITEM",
+    "difficulty": 1,
+    "followup": "MISSION_TEST_FIND_ITEM",
+    "value": 0,
+    "item": "test_find_item_gold",
+    "count": 200,
+    "origins": [ "ORIGIN_SECONDARY" ],
+    "has_generic_rewards": false,
+    "dialogue": {
+      "describe": "TEST describe",
+      "offer": "TEST offer",
+      "accepted": "TEST accepted",
+      "rejected": "TEST rejected",
+      "advice": "TEST advice",
+      "inquire": "TEST inquire",
+      "success": "TEST success",
+      "success_lie": "TEST success lie",
+      "failure": "TEST failure"
+    }
+  }
+]

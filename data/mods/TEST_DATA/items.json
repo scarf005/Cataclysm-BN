@@ -1052,5 +1052,11 @@
     "name": { "str": "TEST tool with charges without ammo" },
     "description": "Tool that stores its own charges and accepts no ammo.",
     "max_charges": 10
+  },
+  {
+    "id": "test_find_item_gold",
+    "type": "AMMO",
+    "copy-from": "gold_small",
+    "name": { "str_sp": "TEST find-item gold" }
   }
 ]
