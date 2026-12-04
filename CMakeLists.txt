@@ -400,11 +400,14 @@ if (CATA_SDL)
         if (NOT BUILD_SDL3)
             set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)
             # ^^ Use sdl3-config.cmake provided by the system or VCPKG
-            find_package(SDL3 CONFIG)
+            # Require SDL 3.4.0 for SDL3_mixer 3.2.0.
+            find_package(SDL3 3.4.0 CONFIG)
             set(CMAKE_FIND_PACKAGE_PREFER_CONFIG OFF)
         endif ()
         if(NOT SDL3_FOUND)
             message("Installing SDL3 from Source")
+            # Build SDL3_ttf, SDL3_image and SDL3_mixer from source too, against this SDL3.
+            set(BUILD_SDL3 ON)
             set(SDL_TEST_LIBRARY OFF)
             SET(SDL_SHARED ON)
             # Install via FetchContent
