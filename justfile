@@ -61,6 +61,10 @@ lint-json:
 lint-dialogue:
     tools/dialogue_validator.py data/json/npcs/* data/json/npcs/*/* data/json/npcs/*/*/*
 
+# Install the system packages for `just build` on Ubuntu, Debian, Mint, Fedora, Arch or openSUSE (with sudo).
+install-deps:
+    build-scripts/install-deps.sh
+
 install-hooks:
     prek install
 

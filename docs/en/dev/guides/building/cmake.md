@@ -47,39 +47,35 @@ cd Cataclysm-BN
 
 ### UNIX Environment
 
-Obtain packages specified above with your system package manager.
-
-- For Ubuntu-based distros (26.04 onwards):
+To install the system packages for `just build` (the `linux-full` CMake preset), run:
 
 ```sh
-sudo apt install git cmake ninja-build mold clang-22 llvm-22 ccache \
-libsdl3-dev libsdl3-image-dev libsdl3-ttf-dev \
-libfreetype-dev bzip2 zlib1g-dev libvorbis-dev libncurses-dev \
-gettext libflac++-dev libsqlite3-dev zlib1g-dev
+just install-deps
 ```
 
-- For Fedora-based distros:
+Script: `build-scripts/install-deps.sh`, with `sudo` if you are not root. Supported package
+managers:
 
-```sh
-sudo dnf install git cmake ninja-build mold clang llvm ccache \
-SDL3-devel SDL3_image-devel SDL3_ttf-devel \
-freetype glibc bzip2 zlib-ng libvorbis ncurses gettext flac-devel \
-sqlite-devel zlib-devel
-```
+- `apt` (Ubuntu 24.04+, Debian 13+, Mint 22)
+- `dnf` (Fedora 44+)
+- `pacman` (Arch)
+- `zypper` (openSUSE Tumbleweed)
 
-> [!NOTE]
-> Neither Ubuntu or Fedora ship SDL3_mixer or shadercross
-> These libraries will be build automatically when compiling
+Extra steps of the script on `apt` systems:
 
-- For Arch based distros:
+- Without a `clang-22` package, add the LLVM apt repository.
+- With no system SDL3, or SDL3 older than 3.4.0, install the SDL3 backend headers instead of the
+  SDL3 packages.
+- Register `clang`, `clang++`, `llvm-ar` and `llvm-ranlib` with `update-alternatives`.
 
-```sh
-sudo pacman -S sdl3 sdl3_image sdl3_ttf sdl3_mixer zip sqlite
-```
+SDL3 libraries missing from your distribution get built from source by CMake.
+
+To install packages manually, use the package lists in `build-scripts/install-deps.sh`. On other
+distributions, install the libraries in [Prerequisites](#prerequisites).
 
 #### Verifying Compiler Version
 
-You need Clang 22 or newer to build CataclysmBN. You can check your compiler version with:
+You need Clang 22 or newer to build CataclysmBN. Check your compiler version with:
 
 ```sh
 $ clang++ --version
@@ -91,19 +87,14 @@ InstalledDir: /usr/bin
 
 > [!TIP]
 >
-> **when installed `clang-{version}` but `clang` is not found**
+> **If you installed `clang-22` manually and your shell cannot find `clang`**
 >
-> Use `update-alternatives` to set the default Clang version:
+> After `just install-deps` on an `apt` system, skip this step. Otherwise, register the unversioned
+> names:
 >
 > ```sh
 > sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-22 100
 > sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-22 100
-> ```
->
-> If Ubuntu only installs versioned LLVM binutils such as `llvm-ar-22` and
-> `llvm-ranlib-22`, register those names too:
->
-> ```sh
 > sudo update-alternatives --install /usr/bin/llvm-ar llvm-ar /usr/bin/llvm-ar-22 100
 > sudo update-alternatives --install /usr/bin/llvm-ranlib llvm-ranlib /usr/bin/llvm-ranlib-22 100
 > ```
