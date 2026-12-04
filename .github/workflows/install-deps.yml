@@ -1,0 +1,56 @@
+name: Install dependencies
+
+# Run `just install-deps`, then build the game, on each supported distro.
+on:
+  push:
+    paths:
+      - build-scripts/install-deps.sh
+      - CMakeLists.txt
+      - CMakePresets.json
+      - .github/workflows/install-deps.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - build-scripts/install-deps.sh
+      - CMakeLists.txt
+      - CMakePresets.json
+      - .github/workflows/install-deps.yml
+  workflow_dispatch:
+
+concurrency:
+  group: install-deps-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - ubuntu:24.04
+          - ubuntu:26.04
+          - debian:13
+          - linuxmintd/mint22.3-amd64
+          - fedora:44
+          - archlinux:latest
+          - opensuse/tumbleweed:latest
+    env:
+      XDG_DATA_HOME: /tmp/xdg-data
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: build-scripts/install-deps.sh
+
+      - name: Configure
+        run: cmake --preset linux-full -B build -DTILES=ON -DCURSES=ON -DSOUND=ON
+
+      - name: Build the game and the clang-tidy plugin
+        run: cmake --build build --target cataclysm-bn-tiles cataclysm-bn CataAnalyzerPlugin
