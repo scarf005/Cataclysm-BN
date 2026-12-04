@@ -115,7 +115,7 @@ Install the optional pre-commit hook with [`prek`](https://github.com/j178/prek)
 ```sh
 prek install
 # or
-just hooks-setup
+just install-hooks
 ```
 
 When you commit, the hook runs `just fmt`: Deno and dprint run normally, while C++ and JSON formatters

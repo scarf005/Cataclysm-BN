@@ -61,7 +61,7 @@ lint-json:
 lint-dialogue:
     tools/dialogue_validator.py data/json/npcs/* data/json/npcs/*/* data/json/npcs/*/*/*
 
-hooks-setup:
+install-hooks:
     prek install
 
 # Download loading screen images into data/.

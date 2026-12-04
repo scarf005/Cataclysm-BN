@@ -71,7 +71,7 @@ cmake --build <build-dir> --target format
 Install the optional hook with:
 
 ```sh
-just hooks-setup
+just install-hooks
 ```
 
 ### Astyle extensions for Visual Studio
