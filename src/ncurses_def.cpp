@@ -16,6 +16,16 @@
 #include <curses.h>
 #endif
 
+// Remove the stdscr and newscr macros of reentrant ncurses (openSUSE). With the macros,
+// catacurses::stdscr and catacurses::newscr become function declarations, and the curses game
+// fails to link. Read newscr before the #undef.
+namespace
+{
+auto curses_newscr() -> ::WINDOW * { return newscr; } // *NOPAD*
+} // namespace
+#undef stdscr
+#undef newscr
+
 #include <cstring>
 #include <langinfo.h>
 #include <stdexcept>
@@ -311,7 +321,7 @@ void catacurses::init_interface()
     if( !stdscr ) {
         throw std::runtime_error( "initscr failed" );
     }
-    newscr = window( std::shared_ptr<void>( ::newscr, []( void *const ) { } ) );
+    newscr = window( std::shared_ptr<void>( curses_newscr(), []( void *const ) { } ) );
     if( !newscr ) {
         throw std::runtime_error( "null newscr" );
     }
