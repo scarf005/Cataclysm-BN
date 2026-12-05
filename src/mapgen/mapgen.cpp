@@ -76,6 +76,7 @@
 #include "trap.h"
 #include "type_id.h"
 #include "units_utility.h"
+#include "utils/load_trace.h"
 #include "value_ptr.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vehicle_group.h"
@@ -526,6 +527,7 @@ auto run_on_all_threads(const size_t count, Task&& task, const std::function<voi
     auto first_error = std::exception_ptr{};
     auto error_mutex = std::mutex{};
     const auto work = [&]() {
+        const auto lt = load_trace::scope("mapgen:setup_worker_loop");
         for (auto i = next.fetch_add(1); i < count; i = next.fetch_add(1)) {
             try {
                 task(i);
@@ -555,7 +557,10 @@ auto run_on_all_threads(const size_t count, Task&& task, const std::function<voi
         } catch (...) { meanwhile_error = std::current_exception(); }
     }
     work();
-    done.wait();
+    {
+        const auto lt = load_trace::scope("mapgen:wait_for_workers");
+        done.wait();
+    }
     if (first_error) { std::rethrow_exception(first_error); }
     if (meanwhile_error) { std::rethrow_exception(meanwhile_error); }
 }
@@ -564,6 +569,8 @@ auto run_on_all_threads(const size_t count, Task&& task, const std::function<voi
 /// That is nearly all the work of setting them up: the regular pass that follows finds
 /// them ready. Functions are grouped by file, as each file is read through one stream.
 auto setup_json_mapgens_in_parallel(const std::function<void()>& meanwhile) -> void {
+    const auto lt_total = load_trace::scope("mapgen:setup_json_mapgens_in_parallel");
+    auto lt_collect = std::optional<load_trace::scope>(std::in_place, "mapgen:collect_by_file");
     using functions = std::vector<mapgen_function_json_base*>;
     auto by_file = std::unordered_map<std::string_view, functions>{};
     auto seen = std::unordered_set<const mapgen_function_json_base*>{};
@@ -583,6 +590,7 @@ auto setup_json_mapgens_in_parallel(const std::function<void()>& meanwhile) -> v
     auto files = by_file | std::views::values | std::ranges::to<std::vector>();
     // Biggest files first, so that threads run out of work at about the same time.
     std::ranges::sort(files, std::ranges::greater{}, &functions::size);
+    lt_collect.reset();
     run_on_all_threads(
         files.size(),
         [&](const size_t i) {
@@ -602,7 +610,11 @@ void calculate_mapgen_weights(const std::function<void()>& meanwhile) // TODO: r
                                                                       // jsonfunction setup too
 {
     setup_json_mapgens_in_parallel(meanwhile);
-    oter_mapgen.setup();
+    {
+        const auto lt = load_trace::scope("mapgen:oter_mapgen.setup");
+        oter_mapgen.setup();
+    }
+    const auto lt_rest = load_trace::scope("mapgen:nested_and_update_setup");
     // Not really calculate weights, but let's keep it here for now
     for (auto& pr : nested_mapgen) {
         pr.second.precalc();
