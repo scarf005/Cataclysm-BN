@@ -1,0 +1,138 @@
+name: bench-json-libs
+
+on:
+  push:
+    branches: ["bench/json-libs"]
+  workflow_dispatch:
+
+permissions: { contents: read }
+
+env: {
+  CATA_TEST_COMPUTE_ACCELERATION: cpu,
+}
+
+# Prototype: BN's JSON parser against yyjson and simdjson on the game's data (tests/json_lib_bench_test.cpp).
+# The build job builds the curses test binary once. Each bench job runs one library's cases and BN's cases in the
+# same process, 5 rounds, so its ratios to BN come from one runner.
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 240
+    defaults: { run: { shell: bash } }
+    env:
+      ZSTD_CLEVEL: 3
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        with:
+          key: bench-json-libs
+          restore-keys: |
+            bench-json-libs
+            linux-clang-main
+            linux-clang-
+          max-size: 3G
+          evict-old-files: job
+
+      - name: build
+        run: |
+          cmake --preset ci -DTILES=OFF -DSOUND=OFF -DLOCALIZE=OFF \
+            -DCMAKE_C_COMPILER=/usr/bin/clang-22 -DCMAKE_CXX_COMPILER=/usr/bin/clang++-22 \
+            -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          cmake --build build --target cata_test -j 4
+          ldd build/tests/cata_test
+          # The test binary has absolute RUNPATHs into build/, so keep the paths of its shared libraries.
+          { find build -name '*.so*'; echo build/tests/cata_test; } > bin-files
+          tar --zstd -cf bins.tar.zst -T bin-files
+
+      - uses: actions/upload-artifact@v4
+        with: { name: bins, path: bins.tar.zst, if-no-files-found: error, compression-level: 0 }
+
+  check:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { name: bins }
+      - name: libraries read the data like BN
+        run: |
+          tar --zstd -xf bins.tar.zst
+          build/tests/cata_test --user-dir=check/ -w NoTests json_lib_check 2>&1 | tee check.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: check, path: check.log }
+
+  bench:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { lib: yyjson, cases: "bn_index,bn_walk,yyjson_parse,yyjson_walk,yyjson_index" }
+          - {
+              lib: simdjson,
+              cases: "bn_index,bn_walk,simdjson_dom_parse,simdjson_dom_walk,simdjson_ondemand_walk,simdjson_index",
+            }
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { name: bins }
+      # json_lib_bench prints, per case, the best of 5 repetitions in one thread.
+      - name: bench
+        run: |
+          tar --zstd -xf bins.tar.zst
+          lscpu | sed -n 1,20p
+          for r in 1 2 3 4 5; do
+            BENCH_JSON_CASES="${{ matrix.cases }}" build/tests/cata_test "--user-dir=bench-$r/" -w NoTests json_lib_bench \
+              > run.log 2>&1 || { tail -n 40 run.log; exit 1; }
+            sed -n "s/^BENCH /job=${{ matrix.lib }} round=$r /p" run.log | tee -a bench.txt
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: "bench-${{ matrix.lib }}", path: bench.txt }
+
+  summary:
+    needs: bench
+    runs-on: ubuntu-24.04
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "bench-*", merge-multiple: false }
+      - name: summary
+        run: |
+          cat bench-*/bench.txt > bench.txt
+          python3 - <<'EOF' | tee summary.txt
+          import statistics
+          rows = [dict(kv.split("=", 1) for kv in line.split()) for line in open("bench.txt")]
+          ms = lambda job, case, r: next(float(x["best_ms"]) for x in rows if (x["job"], x["case"], x["round"]) == (job, case, r))
+          print("| job | case | median ms (5 rounds) | max-min | MiB/s | vs BN (median of per-round ratios) |")
+          print("| --- | --- | --- | --- | --- | --- |")
+          seen = []
+          for x in rows:
+              if (x["job"], x["case"]) not in seen:
+                  seen.append((x["job"], x["case"]))
+          for job, case in seen:
+              rounds = sorted({x["round"] for x in rows if x["job"] == job})
+              v = [ms(job, case, r) for r in rounds]
+              m = statistics.median(v)
+              size = int(next(x["bytes"] for x in rows if x["job"] == job))
+              ref = "bn_index" if case.endswith("_index") and case != "bn_index" else "bn_walk"
+              ratio = statistics.median(ms(job, case, r) / ms(job, ref, r) for r in rounds)
+              print(f"| {job} | {case} | {m:.1f} | {(max(v) - min(v)) / m * 100:.1f}% | {size / 2**20 / (m / 1e3):.0f} | {ratio:.3f} of {ref} |")
+          EOF
+          cat summary.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: { name: summary, path: "summary.txt\nbench.txt" }
