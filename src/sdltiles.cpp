@@ -2,6 +2,8 @@
 
 #    include "sdltiles.h" // IWYU pragma: associated
 
+#    include <chrono>
+
 #    include "avatar.h"
 #    include "cata_tiles.h"
 #    include "cata_utility.h"
@@ -3893,6 +3895,15 @@ void input_manager::pump_events()
     if( test_mode ) {
         return;
     }
+
+    // Called thousands of times during loading, so poll at most once per interval.
+    constexpr auto poll_interval = std::chrono::milliseconds( 10 );
+    static auto last_poll = std::chrono::steady_clock::time_point{};
+    const auto now = std::chrono::steady_clock::now();
+    if( now - last_poll < poll_interval ) {
+        return;
+    }
+    last_poll = now;
 
     // Handle all events, but ignore any keypress
     CheckMessages();
