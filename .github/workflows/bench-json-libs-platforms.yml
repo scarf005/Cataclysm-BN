@@ -1,0 +1,143 @@
+name: bench-json-libs-platforms
+
+on:
+  push:
+    branches: ["bench/json-libs-platforms"]
+  workflow_dispatch:
+
+permissions: { contents: read }
+
+# Prototype: builds tools/json_lib_platform_bench (yyjson 0.13.0, simdjson 5.4.0) on every platform the game ships for,
+# runs it where the runner can, and writes the output to the step summary. The libraries are downloaded and checked
+# against SHA256 by tools/json_lib_platform_bench/fetch_libs.sh; they are not committed.
+env:
+  DIRS: "data/json data/mods data/core"
+  SRC: tools/json_lib_platform_bench
+
+jobs:
+  unix:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64-gcc, os: ubuntu-24.04, cc: gcc, cxx: g++ }
+          - { name: linux-x86_64-clang, os: ubuntu-24.04, cc: clang, cxx: clang++ }
+          - { name: linux-arm64-gcc, os: ubuntu-24.04-arm, cc: gcc, cxx: g++ }
+          - { name: linux-arm64-clang, os: ubuntu-24.04-arm, cc: clang, cxx: clang++ }
+          - { name: macos-arm64-appleclang, os: macos-latest, cc: clang, cxx: clang++ }
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+
+      - name: cpu
+        run: |
+          if [ "$(uname)" = Darwin ]; then sysctl -n machdep.cpu.brand_string; else lscpu; fi
+          uname -m
+          ${{ matrix.cxx }} --version
+
+      - name: build
+        run: |
+          $SRC/fetch_libs.sh libs
+          ${{ matrix.cc }} -O2 -c libs/yyjson.c -o yyjson.o
+          ${{ matrix.cxx }} -O3 -std=c++20 -Ilibs -c libs/simdjson.cpp -o simdjson.o
+          ${{ matrix.cxx }} -O3 -std=c++20 -Ilibs $SRC/main.cpp yyjson.o simdjson.o -o bench
+
+      - name: run
+        run: |
+          { echo "## ${{ matrix.name }}"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          set +e
+          ./bench $DIRS 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          status=${PIPESTATUS[0]}
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+  windows:
+    name: windows-x86_64-msvc
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with: { arch: x64 }
+
+      - name: cpu
+        shell: pwsh
+        run: |
+          (Get-CimInstance Win32_Processor).Name
+          cl 2>&1 | Select-Object -First 1
+
+      - name: build
+        run: |
+          $SRC/fetch_libs.sh libs
+          cl /nologo /O2 /Ilibs /c libs/yyjson.c /Foyyjson.obj
+          cl /nologo /O2 /std:c++latest /EHsc /Ilibs /c libs/simdjson.cpp /Fosimdjson.obj
+          cl /nologo /O2 /std:c++latest /EHsc /Ilibs $SRC/main.cpp yyjson.obj simdjson.obj /Febench.exe
+
+      - name: run
+        run: |
+          { echo "## windows-x86_64-msvc"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          set +e
+          ./bench.exe $DIRS 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          status=${PIPESTATUS[0]}
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+  android:
+    name: android-${{ matrix.abi }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { abi: arm64-v8a, target: aarch64-linux-android24 }
+          - { abi: armeabi-v7a, target: armv7a-linux-androideabi24 }
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+
+      - name: toolchain
+        run: |
+          echo "NDK=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "BIN=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_ENV"
+          "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++" --version
+
+      - name: build
+        run: |
+          $SRC/fetch_libs.sh libs
+          CC="$BIN/clang --target=${{ matrix.target }}"
+          CXX="$BIN/clang++ --target=${{ matrix.target }}"
+          $CC -O2 -c libs/yyjson.c -o yyjson.o
+          $CXX -O3 -std=c++20 -Ilibs -c libs/simdjson.cpp -o simdjson.o
+          $CXX -O3 -std=c++20 -Ilibs -c $SRC/main.cpp -o main.o
+          $CXX main.o yyjson.o simdjson.o -static-libstdc++ -o bench
+          file bench
+          # Static build for the emulator: there is no Android dynamic linker on the runner.
+          $CXX -static main.o yyjson.o simdjson.o -o bench-static
+          file bench-static
+
+      - name: install qemu
+        if: matrix.abi == 'armeabi-v7a'
+        run: sudo apt-get update && sudo apt-get install -y qemu-user-static
+
+      # Timings under qemu emulation are not meaningful; this step only checks that the binary runs and the counts agree.
+      # data/json/items and data/core keep the emulated run short.
+      - name: run under qemu (emulated)
+        if: matrix.abi == 'armeabi-v7a'
+        continue-on-error: true
+        timeout-minutes: 40
+        run: |
+          { echo "## android-${{ matrix.abi }} (EMULATED with qemu-arm-static, subset data/json/items data/core, timings not meaningful)"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          set +e
+          qemu-arm-static ./bench-static data/json/items data/core 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          status=${PIPESTATUS[0]}
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit $status
