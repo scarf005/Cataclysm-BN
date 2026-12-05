@@ -13,7 +13,9 @@
 #    include "int_id.h"
 #    include "map/lightmap.h"
 #    include "map/map.h"
+#    include "map/mapbuffer.h"
 #    include "map/mapdata.h"
+#    include "map/submap.h"
 #    include "math_defines.h"
 #    include "monster.h"
 #    include "sdl/pixel_minimap_projectors.h"
@@ -91,20 +93,6 @@ SDL_Texture_Ptr create_cache_texture( const SDL_Renderer_Ptr &renderer, int tile
                           SDL_TEXTUREACCESS_TARGET,
                           tile_width,
                           tile_height );
-}
-
-SDL_Color get_map_color_at( const tripoint_bub_ms &p )
-{
-    const auto &here = get_map();
-    if( const auto vp = here.veh_at( p ) ) {
-        return curses_color_to_SDL( vp->vehicle().part_color( vp->part_index() ) );
-    }
-
-    if( const auto furn_id = here.furn( p ) ) {
-        return curses_color_to_SDL( furn_id->color() );
-    }
-
-    return curses_color_to_SDL( here.ter( p )->color() );
 }
 
 bool is_critter_animated( Creature *critter )
@@ -347,7 +335,22 @@ void pixel_minimap::update_cache_at( const tripoint_bub_sm &pos )
     const bool nv_goggle = get_avatar().get_vision_modes()[NV_GOGGLES];
     const bool env_goggle = get_avatar().get_vision_modes()[ENV_GOGGLES];
 
-    auto &cache_item = get_cache_at( bub_to_abs( pos ) );
+    const auto abs_pos = bub_to_abs( pos );
+    auto &cache_item = get_cache_at( abs_pos );
+    // Read terrain and furniture from the submap itself to skip a lookup for each tile.
+    // Outside the pocket dimension bounds, use map::ter and map::furn for the boundary terrain.
+    const auto view = here.get_mapbuffer().is_outside_pocket_dimension_bounds( abs_pos )
+                      ? std::nullopt : here.active_submap_view( abs_pos );
+    const auto map_color_at = [&]( const tripoint_bub_ms & p, const point_sm_ms & local ) {
+        if( const auto vp = here.veh_at( p ) ) {
+            return curses_color_to_SDL( vp->vehicle().part_color( vp->part_index() ) );
+        }
+        if( const auto furn_id = view ? view->get_submap().get_furn( local ) : here.furn( p ) ) {
+            return curses_color_to_SDL( furn_id->color() );
+        }
+        const auto ter_id = view ? view->get_submap().get_ter( local ) : here.ter( p );
+        return curses_color_to_SDL( ter_id->color() );
+    };
 
     cache_item.touched = true;
     for( const auto sm_ms : submap_tiles() ) {
@@ -360,7 +363,7 @@ void pixel_minimap::update_cache_at( const tripoint_bub_sm &pos )
             // TODO: Map memory?
             color = { 0x00, 0x00, 0x00, 0xFF };
         } else {
-            color = get_map_color_at( ms_pos );
+            color = map_color_at( ms_pos, sm_ms );
 
             //color terrain according to lighting conditions
             if( nv_goggle || env_goggle ) {
