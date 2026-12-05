@@ -176,6 +176,31 @@ if (TILES OR CURSES)
     if (CATA_SHADERS)
         add_dependencies(cataclysm-bn-game cata_shaders)
     endif ()
+
+    # Prototype: JSON libraries for the JSON parser benchmark, pinned release files.
+    # yyjson 0.13.0 (MIT), simdjson 5.4.0 single header (Apache-2.0 or MIT).
+    set(JSON_LIBS_DIR ${CMAKE_BINARY_DIR}/json-libs)
+    foreach (json_lib_file IN ITEMS
+            "yyjson/yyjson.h|ibireme/yyjson/0.13.0/src/yyjson.h|ef803cda5c06b8962face6dfa39c3284b3bcf3e73f4d7317664690cc779679ca"
+            "yyjson/yyjson.c|ibireme/yyjson/0.13.0/src/yyjson.c|d2d58ef0a3b2267862dc363832c4f3185fd375aea933d5d3419d1a940d6ece2e"
+            "simdjson/simdjson.h|simdjson/simdjson/v5.4.0/singleheader/simdjson.h|56cb046d264af8e8a7bb4d649a3e99be14f861082320587a5541d631e0997806"
+            "simdjson/simdjson.cpp|simdjson/simdjson/v5.4.0/singleheader/simdjson.cpp|a7fec353378c32848e8ede1a018e4a77a84fcad3c4140ea84f79af790cc2ca0e")
+        string(REPLACE "|" ";" parts "${json_lib_file}")
+        list(GET parts 0 dst)
+        list(GET parts 1 url)
+        list(GET parts 2 hash)
+        if (NOT EXISTS ${JSON_LIBS_DIR}/${dst})
+            file(DOWNLOAD https://raw.githubusercontent.com/${url} ${JSON_LIBS_DIR}/${dst}
+                EXPECTED_HASH SHA256=${hash} TLS_VERIFY ON)
+        endif ()
+    endforeach ()
+    add_library(cata-json-libs STATIC
+            ${JSON_LIBS_DIR}/yyjson/yyjson.c
+            ${JSON_LIBS_DIR}/simdjson/simdjson.cpp)
+    target_include_directories(cata-json-libs SYSTEM PUBLIC ${JSON_LIBS_DIR})
+    target_compile_options(cata-json-libs PRIVATE -w)
+    set_target_properties(cata-json-libs PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    target_link_libraries(cataclysm-bn-game PUBLIC cata-json-libs)
 endif ()
 
 # Build tiles version if requested
