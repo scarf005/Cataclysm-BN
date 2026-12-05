@@ -1,7 +1,8 @@
 """Prototype: checks that cata_test prints the same messages with every CATA_JSON_INDEX variant.
 
-Usage: bench-json-libs-compare.py load|err <dir>
-Times, per-run directory names and backtrace addresses are dropped before comparing.
+Usage: bench-json-libs-compare.py load|err|err-base <dir>
+err-base compares the binaries from before the index (err-*-base.log) with variant off.
+Times, per-run directory names and backtrace frames are dropped before comparing.
 """
 
 import difflib
@@ -19,7 +20,8 @@ def normalized(path: Path) -> list[str]:
         line = re.sub(r"\b(load|err|json)-([a-z0-9-]+)/", "DIR/", line)
         line = re.sub(r"\d+(\.\d+)? ?(ms|s|seconds)\b", "T", line)
         line = re.sub(r"^(Starting the actual test|Ended test) at .*", r"\1 at T", line)
-        line = re.sub(r"0x[0-9a-f]+", "0xADDR", line)
+        if re.match(r"\s+0x[0-9a-f]+\s", line):
+            continue
         lines.append(line)
     return lines
 
@@ -39,8 +41,9 @@ def main() -> int:
     if kind == "load":
         pairs = [(root / "load-off/load-1.log", log) for log in sorted(root.glob("load-*/load-*.log"))]
     else:
+        others = ["base"] if kind == "err-base" else VARIANTS[1:]
         pairs = [(root / f"err-{m}-off.log", root / f"err-{m}-{v}.log")
-                 for m in ("zz_json_err_member", "zz_json_err_type") for v in VARIANTS[1:]]
+                 for m in ("zz_json_err_member", "zz_json_err_type") for v in others]
     results = [same(a, b) for a, b in pairs]
     print(f"{sum(results)} of {len(results)} outputs match")
     return 0 if all(results) else 1

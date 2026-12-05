@@ -115,6 +115,10 @@ jobs:
           tar --zstd -xf base/bins.tar.zst
           build/tests/cata_test -w NoTests --rng-seed 1 --user-dir=json-base/ '[json]' > json-base.log 2>&1 || true
           grep -E '^(test cases|All tests passed)' json-base.log
+          for m in zz_json_err_member zz_json_err_type; do
+            build/tests/cata_test -w NoTests --rng-seed 1 --user-dir=err-base/ --mods=$m '~*' > "err-$m-base.log" 2>&1 || true
+          done
+          python3 .github/workflows/bench-json-libs-compare.py err-base .
       - uses: actions/upload-artifact@v4
         if: always()
         with:
