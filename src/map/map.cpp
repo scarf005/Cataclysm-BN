@@ -9772,9 +9772,9 @@ auto map::current_lightmap_source_signature() -> std::size_t {
     }
 
     for (const auto& view : active_submap_views()) {
-        const auto grid = abs_to_bub(view.abs_pos());
         const submap& sm = view.get_submap();
-        if (sm.is_uniform) { continue; }
+        if (sm.field_cache.empty()) { continue; }
+        const auto grid = abs_to_bub(view.abs_pos());
         for (const auto local : sm.field_cache) {
             const auto& curfield = sm.get_field(local);
             if (curfield.field_count() == 0) { continue; }
