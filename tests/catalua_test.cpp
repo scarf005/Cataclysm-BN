@@ -400,6 +400,11 @@ auto read_saved_player_dimension_state(world& active_world)
 
 } // namespace
 
+/// Checks that the Lua startup script runs without error.
+/// This check is not part of a normal game start. A failure is reported with debugmsg,
+/// and a debugmsg during a test is a test failure, so the call is the whole check.
+TEST_CASE("lua_startup_script_runs", "[lua]") { cata::startup_lua_test(); }
+
 TEST_CASE("lua_class_members", "[lua]") {
     sol::state lua = make_lua_state();
 

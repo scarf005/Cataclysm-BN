@@ -865,7 +865,6 @@ int main( int argc, char *argv[] )
     }
 
     DebugLog( DL::Info, DC::Main ) << "LAPI version: " << cata::get_lapi_version_string();
-    cata::startup_lua_test();
 
     if( !lua_doc_output_path.empty() || !lua_types_output_path.empty() ) {
         init_colors();
