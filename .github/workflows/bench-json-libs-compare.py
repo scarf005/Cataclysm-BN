@@ -15,8 +15,8 @@ VARIANTS = ["off", "scan", "yyjson", "simdjson"]
 def normalized(path: Path) -> list[str]:
     lines = []
     for line in path.read_text(errors="replace").splitlines():
-        line = re.sub(r"^\d\d:\d\d:\d\d\.\d{3} ", "", line)
-        line = re.sub(r"\b(load|err|json)-(off|scan|yyjson|simdjson|[1-5])/", "DIR/", line)
+        line = re.sub(r"^\d\d:\d\d:\d\d\.\d{3,4} ", "", line)
+        line = re.sub(r"\b(load|err|json)-([a-z0-9-]+)/", "DIR/", line)
         line = re.sub(r"\d+(\.\d+)? ?(ms|s|seconds)\b", "T", line)
         line = re.sub(r"^(Starting the actual test|Ended test) at .*", r"\1 at T", line)
         line = re.sub(r"0x[0-9a-f]+", "0xADDR", line)
@@ -37,8 +37,7 @@ def same(reference: Path, other: Path) -> bool:
 def main() -> int:
     kind, root = sys.argv[1], Path(sys.argv[2])
     if kind == "load":
-        pairs = [(root / "load-off/load-1.log", root / f"load-{v}/load-{r}.log")
-                 for v in VARIANTS for r in range(1, 6)]
+        pairs = [(root / "load-off/load-1.log", log) for log in sorted(root.glob("load-*/load-*.log"))]
     else:
         pairs = [(root / f"err-{m}-off.log", root / f"err-{m}-{v}.log")
                  for m in ("zz_json_err_member", "zz_json_err_type") for v in VARIANTS[1:]]

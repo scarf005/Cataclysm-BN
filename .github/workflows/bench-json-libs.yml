@@ -9,19 +9,21 @@ permissions: { contents: read, actions: read }
 
 env: {
   CATA_TEST_COMPUTE_ACCELERATION: cpu,
+  VARIANTS: "off scan yyjson simdjson scan-readonly simdjson-readonly",
   MODS: "no_npc_food,novitamins,No_Rail_Stations,no_reviving_zombies,limit_fungal_growth,udp_redux,pride_flags,tablet_ebook,change_hairstyle,cbm_slots",
 }
 
 # Prototype: the game's JSON read phase with JsonObject member tables built ahead on pool workers (CATA_JSON_INDEX,
-# src/utils/json_index.h). The build job builds the curses test binary once. Each load job runs one variant: the test
-# binary's startup loads bn, the reference mods and test_data through load_and_finalize_packs once per run, 5 runs,
-# with the load tracer (src/utils/load_trace.h) on. The parse benchmark of the first report is
-# tests/json_lib_bench_test.cpp.
-# Pushes that change only this file reuse the binaries of run 47521560134 (commit 3c55b05e7e, same C++ sources);
-# workflow_dispatch builds them. BASE_RUN holds the binaries of 62761bdc1e, before the index, for the [json] tests.
+# src/utils/json_index.h). The build job builds the curses test binary once. The test binary's startup loads bn, the
+# reference mods and test_data through load_and_finalize_packs once per run, with the load tracer
+# (src/utils/load_trace.h) on. GitHub hands out runners with different CPUs, so each load job runs every variant on
+# one runner, 5 rounds with the variants interleaved, and the jobs only repeat that on other runners.
+# The parse benchmark of the first report is tests/json_lib_bench_test.cpp.
+# The check job also runs the [json] tests on the binaries of run 47516503055 (62761bdc1e, before the index).
+# The -readonly variants drop the indexes once all files are read (CATA_JSON_INDEX_READ_ONLY), so that finalization
+# scans as without an index.
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
     timeout-minutes: 240
@@ -60,7 +62,6 @@ jobs:
 
   check:
     needs: build
-    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
     timeout-minutes: 90
@@ -71,8 +72,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: bins
-          run-id: "${{ github.event_name == 'workflow_dispatch' && github.run_id || '47521560134' }}"
-          github-token: "${{ github.token }}"
       - name: libraries and index builders read the data like BN
         run: |
           tar --zstd -xf bins.tar.zst
@@ -127,7 +126,6 @@ jobs:
 
   load:
     needs: build
-    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
     timeout-minutes: 90
@@ -135,89 +133,33 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [off, scan, yyjson, simdjson]
+        runner: [1, 2, 3]
     steps:
       - uses: actions/checkout@v5
         with: { persist-credentials: false, fetch-depth: 1 }
       - uses: actions/download-artifact@v4
-        with:
-          name: bins
-          run-id: "${{ github.event_name == 'workflow_dispatch' && github.run_id || '47521560134' }}"
-          github-token: "${{ github.token }}"
+        with: { name: bins }
       - name: load
-        env: { CATA_JSON_INDEX: "${{ matrix.variant }}" }
         run: |
           tar --zstd -xf bins.tar.zst
-          nproc
-          lscpu | sed -n 1,20p
           mkdir out
+          { nproc; lscpu | grep -E 'Model name|^CPU\(s\)|Thread'; } | tee out/cpu.txt
           for r in 1 2 3 4 5; do
-            CATA_LOAD_TRACE="$PWD/out/trace-$r.tsv" build/tests/cata_test -w NoTests --rng-seed 1 "--user-dir=load-$r/" \
-              --mods="$MODS" '~*' > "out/load-$r.log" 2>&1 || echo "round $r exit $?"
-            grep -q 'MARK packs:json_read_done' "out/trace-$r.tsv" || { tail -n 40 "out/load-$r.log"; exit 1; }
-            grep 'MARK json_index:' "out/trace-$r.tsv"
+            for v in $VARIANTS; do
+              mkdir -p "out/load-$v"
+              (
+                export CATA_JSON_INDEX="${v%-readonly}"
+                if [[ $v == *-readonly ]]; then export CATA_JSON_INDEX_READ_ONLY=1; fi
+                CATA_LOAD_TRACE="$PWD/out/load-$v/trace-$r.tsv" build/tests/cata_test -w NoTests --rng-seed 1 \
+                  "--user-dir=load-$v-$r/" --mods="$MODS" '~*' > "out/load-$v/load-$r.log" 2>&1
+              ) || echo "$v round $r exit $?"
+              grep -q 'MARK packs:json_read_done' "out/load-$v/trace-$r.tsv" || { tail -n 40 "out/load-$v/load-$r.log"; exit 1; }
+            done
           done
-      - uses: actions/upload-artifact@v4
-        with: { name: "load-${{ matrix.variant }}", path: out }
-
-  summary:
-    needs: load
-    runs-on: ubuntu-24.04
-    defaults: { run: { shell: bash } }
-    steps:
-      - uses: actions/checkout@v5
-        with: { persist-credentials: false, fetch-depth: 1, sparse-checkout: .github }
-      - uses: actions/download-artifact@v4
-        with: { pattern: "load-*" }
-      - name: summary
-        run: |
-          python3 - <<'EOF' | tee summary.txt
-          import statistics
-          variants = ["off", "scan", "yyjson", "simdjson"]
-          def measure(path):
-              lines = [l.rstrip("\n").split("\t", 5) for l in open(path) if l.count("\t") >= 5]
-              marks = {}
-              for tid, depth, start, wall, cpu, name in lines:
-                  if name.startswith("MARK "):
-                      marks.setdefault(name[5:].split(" ")[0], (int(tid), int(start), name))
-              span = lambda a, b: (marks[b][1] - marks[a][1]) / 1e6
-              builds = [(int(s), int(w), int(c)) for t, d, s, w, c, n in lines if n == "json_index:build"]
-              counts = {k: {kv.split("=")[0]: int(kv.split("=")[1]) for kv in marks["json_index:" + k][2].split()[2:]}
-                        for k in ("lua_preload_done", "json_read_done", "finalize_done", "check_done")}
-              delta = lambda a, b: {k: counts[b][k] - counts[a][k] for k in ("hits", "not_found", "unindexed_memory", "unindexed_other")}
-              return {
-                  "read": span("packs:lua_preload_done", "packs:json_read_done"),
-                  "wait": sum(int(w) for t, d, s, w, c, n in lines if n == "json_index:wait") / 1e6,
-                  "build_wall": (max(s + w for s, w, c in builds) - min(s for s, w, c in builds)) / 1e6 if builds else 0.0,
-                  "build_cpu": sum(c for s, w, c in builds) / 1e6,
-                  "finalize": span("packs:json_read_done", "packs:finalize_done"),
-                  "total": next(int(w) for t, d, s, w, c, n in lines if n == "load_and_finalize_packs") / 1e6,
-                  "read_counts": delta("lua_preload_done", "json_read_done"),
-                  "finalize_counts": delta("json_read_done", "finalize_done"),
-                  "check_counts": delta("finalize_done", "check_done"),
-                  "workers": counts["json_read_done"]["pool_workers"],
-                  "threads": counts["json_read_done"]["hardware_threads"],
-              }
-          runs = {v: [measure(f"load-{v}/trace-{r}.tsv") for r in range(1, 6)] for v in variants}
-          med = lambda v, k: statistics.median(x[k] for x in runs[v])
-          spread = lambda v, k: (max(x[k] for x in runs[v]) - min(x[k] for x in runs[v])) / max(med(v, k), 1e-9) * 100
-          print(f"hardware threads {runs['off'][0]['threads']}, pool workers {runs['off'][0]['workers']}\n")
-          print("| variant | JSON read (main) ms | max-min | vs off | wait for index ms | index build wall ms | index build worker CPU ms | finalize ms | total load ms | vs off |")
-          print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
-          for v in variants:
-              print(f"| {v} | {med(v, 'read'):.0f} | {spread(v, 'read'):.1f}% | {med(v, 'read') - med('off', 'read'):+.0f} | {med(v, 'wait'):.0f} | {med(v, 'build_wall'):.0f} | {med(v, 'build_cpu'):.0f} | {med(v, 'finalize'):.0f} | {med(v, 'total'):.0f} | {med(v, 'total') - med('off', 'total'):+.0f} |")
-          print("\nJsonObject constructions (round 1; the 5 rounds agree when the max-min column below is 0)\n")
-          print("| variant | phase | hits | not in index | memory stream without index | other stream | hit rate | max-min of hits |")
-          print("| --- | --- | --- | --- | --- | --- | --- | --- |")
-          for v in variants:
-              for phase in ("read_counts", "finalize_counts", "check_counts"):
-                  c = runs[v][0][phase]
-                  total = sum(c.values())
-                  hits = [x[phase]["hits"] for x in runs[v]]
-                  print(f"| {v} | {phase.split('_')[0]} | {c['hits']} | {c['not_found']} | {c['unindexed_memory']} | {c['unindexed_other']} | {c['hits'] / max(total, 1) * 100:.1f}% | {max(hits) - min(hits)} |")
-          EOF
-          cat summary.txt >> "$GITHUB_STEP_SUMMARY"
-          python3 .github/workflows/bench-json-libs-compare.py load .
+          # shellcheck disable=SC2086
+          python3 .github/workflows/bench-json-libs-summary.py out $VARIANTS | tee out/summary.txt
+          { cat out/cpu.txt; echo; cat out/summary.txt; } >> "$GITHUB_STEP_SUMMARY"
+          python3 .github/workflows/bench-json-libs-compare.py load out
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: summary, path: summary.txt }
+        with: { name: "load-${{ matrix.runner }}", path: out }
