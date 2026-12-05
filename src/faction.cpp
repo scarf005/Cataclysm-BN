@@ -6,6 +6,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "game.h"
+#include "game/follower_scan.h"
 #include "game_constants.h"
 #include "input.h"
 #include "item.h"
@@ -636,6 +637,8 @@ void faction_manager::display() const
         LAST_TAB = NUM_TABS - 1
     };
     g->validate_npc_followers();
+    // The follower tab needs the followers from overmaps that are still loading.
+    follower_scan::commit( get_overmapbuffer( g->get_current_dimension_id() ), true );
     tab_mode tab = tab_mode::FIRST_TAB;
     size_t selection = 0;
     input_context ctxt( "FACTION MANAGER" );

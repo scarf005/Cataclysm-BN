@@ -29,6 +29,7 @@ class mapgendata;
 class monster;
 class npc;
 class overmap;
+struct overmap_background_load;
 class overmap_special;
 class overmap_special_batch;
 class throbber_popup;
@@ -160,6 +161,7 @@ struct omt_route_params {
 class overmapbuffer {
 public:
     overmapbuffer();
+    ~overmapbuffer();
 
     /**
      * The dimension this buffer belongs to.  Set by the overmapbuffer
@@ -327,6 +329,20 @@ public:
      * player position as center.
      */
     auto get_npcs_near_player(int radius) -> std::vector<shared_ptr_fast<npc>>;
+    /// Same as @ref get_npcs_near_player, but only searches overmaps that are in memory.
+    auto get_loaded_npcs_near_player(int radius) -> std::vector<shared_ptr_fast<npc>>;
+    /// Start loading every overmap that overlaps the square of @p radius submaps around the
+    /// player, exists on disk, and is not in memory or loading yet. Workers read the save files;
+    /// the overmaps join the buffer in @ref commit_background_loads. Never generates terrain.
+    auto load_near_player_in_background(int radius) -> void;
+    /// Insert finished background loads into the buffer and parse their NPCs, monsters and
+    /// fluid grids. If another path loaded a location first, its background copy is dropped.
+    /// Main thread only.
+    /// @param wait Wait for every pending load instead of taking only the finished ones.
+    /// @returns Whether any background load finished.
+    auto commit_background_loads(bool wait) -> bool;
+    /// True if the overmap at @p p is in memory. Never reads the disk.
+    auto is_loaded(const point_abs_om& p) -> bool;
     /**
      * Find the npc with the given ID.
      * Returns NULL if the npc could not be found.
@@ -627,6 +643,11 @@ private:
      * to not exist on disk. See @ref get_existing for usage.
      */
     std::set<point_abs_om> known_non_existing;
+    /// Background loads that @ref commit_background_loads has not taken yet. Main thread only.
+    std::vector<overmap_background_load> background_loads_;
+    /// Waits for every background load and drops it unapplied.
+    auto discard_background_loads() -> void;
+    auto commit_background_load(overmap_background_load& load) -> void;
 
     // Optional dimension bounds for pocket dimension rendering
     std::optional<pocket_dimension_data> pocket_info_;
@@ -710,6 +731,10 @@ private:
      */
     auto get_overmaps_near(const point_abs_sm& p, int radius) -> std::vector<overmap*>;
     auto get_overmaps_near(const tripoint_abs_sm& location, int radius) -> std::vector<overmap*>;
+    /// NPCs on the overmaps @p nearby that match @p filter.
+    auto get_npcs_on(
+        const std::vector<overmap*>& nearby, const std::function<auto(const npc&)->bool>& filter)
+        -> std::vector<shared_ptr_fast<npc>>;
 
 public:
     /**

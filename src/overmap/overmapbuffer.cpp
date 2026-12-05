@@ -25,6 +25,7 @@
 #include "npc.h"
 #include "numeric_interval.h"
 #include "overmap.h"
+#include "overmap_background_load.h"
 #include "overmap_connection.h"
 #include "overmap_special.h"
 #include "overmap_types.h"
@@ -45,6 +46,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <climits>
 #include <cstdint>
 #include <future>
@@ -62,6 +64,42 @@ template <typename _Mutex> using write_lock = std::unique_lock<_Mutex>;
 template <typename _Mutex> using read_lock = std::shared_lock<_Mutex>;
 
 overmapbuffer::overmapbuffer() {}
+
+overmapbuffer::~overmapbuffer() { discard_background_loads(); }
+
+namespace {
+
+/// Overmap positions that overlap the square of @p radius submaps around @p location.
+auto overmap_points_near(const point_abs_sm& location, int radius) -> std::vector<point_abs_om> {
+    const auto start = project_to<coords::om>(location + point(-radius, -radius));
+    const auto end = project_to<coords::om>(location + point(radius, radius));
+    auto result = std::vector<point_abs_om>{};
+    for (auto x = start.x(); x <= end.x(); ++x) {
+        for (auto y = start.y(); y <= end.y(); ++y) { result.emplace_back(x, y); }
+    }
+    return result;
+}
+
+/// Center of NPC searches around the player, in submap coordinates. Its z is INT_MIN, which
+/// tells get_npcs_near not to filter by z-level.
+auto player_search_center() -> tripoint_abs_sm {
+    const auto plpos = project_to<coords::sm>(get_player_character().abs_omt_pos());
+    return tripoint_abs_sm(plpos.xy(), INT_MIN);
+}
+
+/// Matches NPCs within @p radius submaps of @p p (square distance). A z of INT_MIN matches
+/// every z-level.
+auto npcs_within(const tripoint_abs_sm& p, int radius) -> std::function<auto(const npc&)->bool> {
+    return [p, radius](const npc& guy) {
+        // Global position of NPC, in submap coordinates
+        // TODO: fix point types
+        const auto pos = tripoint_abs_sm(guy.abs_sm_pos());
+        if (p.z() != INT_MIN && pos.z() != p.z()) { return false; }
+        return square_dist(p.xy(), pos.xy()) <= radius;
+    };
+}
+
+} // namespace
 
 const city_reference city_reference::invalid{nullptr, tripoint_abs_sm(), -1};
 
@@ -291,6 +329,7 @@ auto overmapbuffer::save(const dimension_id& dim_id) -> void {
 }
 
 void overmapbuffer::clear() {
+    discard_background_loads();
     write_lock<std::shared_mutex> _l(mutex);
 
     overmaps.clear();
@@ -1418,30 +1457,104 @@ auto overmapbuffer::remove_npc(const character_id& id) -> shared_ptr_fast<npc> {
 }
 
 auto overmapbuffer::get_npcs_near_player(int radius) -> std::vector<shared_ptr_fast<npc>> {
-    tripoint_abs_omt plpos_omt = get_player_character().abs_omt_pos();
-    // get_npcs_near needs submap coordinates
-    tripoint_abs_sm plpos = project_to<coords::sm>(plpos_omt);
-    // INT_MIN is a (a bit ugly) way to inform get_npcs_near not to filter by z-level
-    return get_npcs_near(tripoint_abs_sm(plpos.xy(), INT_MIN), radius);
+    return get_npcs_near(player_search_center(), radius);
+}
+
+auto overmapbuffer::get_loaded_npcs_near_player(int radius) -> std::vector<shared_ptr_fast<npc>> {
+    const auto center = player_search_center();
+    auto loaded = std::vector<overmap*>{};
+    {
+        const auto _l = read_lock<std::shared_mutex>(mutex);
+        for (const auto& p : overmap_points_near(center.xy(), radius)) {
+            if (const auto it = overmaps.find(p); it != overmaps.end()) {
+                loaded.push_back(it->second.get());
+            }
+        }
+    }
+    return get_npcs_on(loaded, npcs_within(center, radius));
+}
+
+auto overmapbuffer::is_loaded(const point_abs_om& p) -> bool {
+    const auto _l = read_lock<std::shared_mutex>(mutex);
+    return overmaps.contains(p);
+}
+
+auto overmapbuffer::load_near_player_in_background(int radius) -> void {
+    auto* const active_world = g->get_active_world();
+    if (active_world == nullptr) { return; }
+    for (const auto& p : overmap_points_near(player_search_center().xy(), radius)) {
+        if (std::ranges::contains(background_loads_, p, &overmap_background_load::loc)) {
+            continue;
+        }
+        {
+            const auto _l = read_lock<std::shared_mutex>(mutex);
+            if (overmaps.contains(p) || known_non_existing.contains(p)) { continue; }
+        }
+        if (!active_world->overmap_exists(dimension_id_.str(), p)) {
+            const auto _l = write_lock<std::shared_mutex>(mutex);
+            known_non_existing.insert(p);
+            continue;
+        }
+        // Read the region on the main thread: it comes from this buffer, the options and the
+        // region settings. The worker builds and fills the overmap.
+        auto load = [init = overmap::resolve_init(p, dimension_id_)]() {
+            auto om = std::make_unique<overmap>(init);
+            // A copy that fails to read is dropped; a later synchronous load reports the error.
+            try {
+                if (auto deferred = om->load_without_shared_effects(init.dim_id)) {
+                    return overmap_background_result{
+                        .om = std::move(om), .deferred = std::move(*deferred)};
+                }
+            } catch (const std::exception&) {}
+            return overmap_background_result{};
+        };
+        background_loads_.push_back(
+            {.loc = p, .result = get_thread_pool().submit_returning(std::move(load))});
+    }
+}
+
+auto overmapbuffer::commit_background_loads(bool wait) -> bool {
+    // Take the finished loads out first: their fix passes can load other overmaps.
+    const auto done = std::ranges::partition(background_loads_, [wait](const auto& load) {
+        return !wait && load.result.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+    });
+    auto finished = std::vector<overmap_background_load>(
+        std::make_move_iterator(done.begin()), std::make_move_iterator(done.end()));
+    background_loads_.erase(done.begin(), done.end());
+    std::ranges::for_each(finished, [this](auto& load) { commit_background_load(load); });
+    return !finished.empty();
+}
+
+auto overmapbuffer::commit_background_load(overmap_background_load& load) -> void {
+    auto result = load.result.get();
+    if (!result.om) { return; }
+    auto* const om = [&]() -> overmap* {
+        const auto _l = write_lock<std::shared_mutex>(mutex);
+        const auto [it, inserted] = overmaps.try_emplace(load.loc, std::move(result.om));
+        return inserted ? it->second.get() : nullptr;
+    }();
+    // Another path loaded this location first. Drop the copy without its deferred sections: the
+    // worker changed nothing outside it.
+    if (om == nullptr) { return; }
+    // Same order as get(): finish loading, then run the fix passes without holding the lock.
+    om->apply_deferred_sections(dimension_id_, result.deferred);
+    fix_mongroups(*om);
+    fix_nemesis(*om);
+    fix_npcs(*om);
+}
+
+auto overmapbuffer::discard_background_loads() -> void {
+    // The copies changed nothing outside themselves, so dropping them unapplied is safe. Wait for
+    // the workers anyway: they read world files and region settings that may unload after this.
+    std::ranges::for_each(background_loads_, [](const auto& load) { load.result.wait(); });
+    background_loads_.clear();
 }
 
 auto overmapbuffer::get_overmaps_near(const tripoint_abs_sm& location, const int radius)
     -> std::vector<overmap*> {
-    // Grab the corners of a square around the target location at distance radius.
-    // Convert to overmap coordinates and iterate from the minimum to the maximum.
-    const point_abs_om start = project_to<coords::om>(location.xy() + point(-radius, -radius));
-    const point_abs_om end = project_to<coords::om>(location.xy() + point(radius, radius));
-    const point_rel_om offset = end - start;
-
     std::vector<overmap*> result;
-    result.reserve((offset.x() + 1) * (offset.y() + 1));
-
-    for (int x = start.x(); x <= end.x(); ++x) {
-        for (int y = start.y(); y <= end.y(); ++y) {
-            if (overmap* existing_om = get_existing(point_abs_om(x, y))) {
-                result.emplace_back(existing_om);
-            }
-        }
+    for (const auto& p : overmap_points_near(location.xy(), radius)) {
+        if (overmap* existing_om = get_existing(p)) { result.emplace_back(existing_om); }
     }
 
     // Sort the resulting overmaps so that the closest ones are first.
@@ -1474,17 +1587,16 @@ auto overmapbuffer::get_npcs_near(const tripoint_abs_sm& p, int radius)
     -> std::vector<shared_ptr_fast<npc>> {
     // get_overmaps_near() acquires+releases mutex internally; collect the list
     // first so we hold npc_mutex_ only while reading NPC containers (not mutex).
-    auto nearby = get_overmaps_near(p.xy(), radius);
+    return get_npcs_on(get_overmaps_near(p.xy(), radius), npcs_within(p, radius));
+}
+
+auto overmapbuffer::get_npcs_on(
+    const std::vector<overmap*>& nearby, const std::function<auto(const npc&)->bool>& filter)
+    -> std::vector<shared_ptr_fast<npc>> {
     std::lock_guard<std::mutex> lk(npc_mutex_);
     std::vector<shared_ptr_fast<npc>> result;
     for (auto& it : nearby) {
-        auto temp = it->get_npcs([&](const npc& guy) {
-            // Global position of NPC, in submap coordinates
-            // TODO: fix point types
-            const tripoint_abs_sm pos(guy.abs_sm_pos());
-            if (p.z() != INT_MIN && pos.z() != p.z()) { return false; }
-            return square_dist(p.xy(), pos.xy()) <= radius;
-        });
+        auto temp = it->get_npcs(filter);
         result.insert(result.end(), temp.begin(), temp.end());
     }
     return result;

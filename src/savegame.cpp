@@ -26,6 +26,7 @@
 #include "output.h"
 #include "overmap/omdata.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_background_load.h"
 #include "overmap/overmap_types.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
@@ -33,6 +34,7 @@
 #include "regional_settings.h"
 #include "scent_map.h"
 #include "stats_tracker.h"
+#include "string_formatter.h"
 #include "string_id.h"
 #include "translations.h"
 #include "ui_manager.h"
@@ -42,6 +44,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <ranges>
 #include <sstream>
 #include <string>
@@ -167,7 +170,11 @@ void game::serialize( std::ostream &fout )
 
 // scent_map::serialize() moved to scent_map.cpp
 
-static void chkversion( std::istream &fin )
+namespace
+{
+
+/// Reads the optional "# version N" header line of a save file.
+auto read_save_version( std::istream &fin ) -> std::optional<int>
 {
     if( fin.peek() == '#' ) {
         std::string vline;
@@ -178,10 +185,40 @@ static void chkversion( std::istream &fin )
         std::stringstream vliness( vline );
         vliness >> tmphash >> tmpver >> savedver;
         if( tmpver == "version" && savedver != -1 ) {
-            savegame_loading_version = savedver;
+            return savedver;
         }
     }
+    return std::nullopt;
 }
+
+/// Reads the version header into @p version when deferring, else into the global version.
+auto read_version_header( std::istream &fin, std::optional<int> *version ) -> void
+{
+    const auto saved = read_save_version( fin );
+    if( version != nullptr ) {
+        *version = saved;
+    } else if( saved ) {
+        savegame_loading_version = *saved;
+    }
+}
+
+/// Overmap members whose loading changes state outside the overmap: faction membership,
+/// item safe references, fluid grid stores, the creature tracker, and mutation callbacks.
+auto is_shared_overmap_member( const std::string &name ) -> bool
+{
+    static const auto names = std::unordered_set<std::string> {
+        "mongroups", "monster_groups", "fluid_grid_connections", "fluid_grid_storage",
+        "monster_map", "npcs"
+    };
+    return names.contains( name );
+}
+
+auto chkversion( std::istream &fin ) -> void
+{
+    read_version_header( fin, nullptr );
+}
+
+} // namespace
 
 auto game::validate_save_json( std::istream &fin ) -> bool
 {
@@ -530,12 +567,30 @@ void overmap::load_legacy_monstergroups( JsonIn &jsin )
 // throws std::exception
 void overmap::unserialize( std::istream &fin, const std::string &file_path )
 {
-    chkversion( fin );
-    JsonIn jsin( fin, file_path );
+    unserialize( fin, { .file_path = file_path } );
+}
+
+// throws std::exception
+auto overmap::unserialize( std::istream &fin, const overmap_read_options &opts ) -> void
+{
+    auto *const deferred = opts.deferred;
+    read_version_header( fin, deferred != nullptr ? &deferred->terrain_version : nullptr );
+    auto jsin = JsonIn( fin, opts.file_path );
     jsin.start_object();
     while( !jsin.end_object() ) {
         const std::string name = jsin.get_member_name();
-        if( name == "layers" ) {
+        if( is_shared_overmap_member( name ) ) {
+            if( deferred == nullptr ) {
+                unserialize_shared_member( name, jsin );
+            } else {
+                jsin.eat_whitespace();
+                const auto start = jsin.tell();
+                jsin.skip_value();
+                deferred->members.push_back( {
+                    .name = name, .json = jsin.substr( start, jsin.tell() - start )
+                } );
+            }
+        } else if( name == "layers" ) {
             std::unordered_map<tripoint_om_omt, std::string> oter_id_migrations;
             jsin.start_array();
             for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
@@ -579,10 +634,6 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                     settings = &rit->second;
                 }
             }
-        } else if( name == "mongroups" ) {
-            load_legacy_monstergroups( jsin );
-        } else if( name == "monster_groups" ) {
-            load_monster_groups( jsin );
         } else if( name == "cities" ) {
             jsin.start_array();
             while( !jsin.end_array() ) {
@@ -622,53 +673,6 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                     }
                 }
             }
-        } else if( name == "fluid_grid_connections" ) {
-            auto &fluid_connections = fluid_grid::connections_for( *this );
-            jsin.start_array();
-            while( !jsin.end_array() ) {
-                jsin.start_array();
-                auto origin = tripoint_om_omt{};
-                jsin.read( origin );
-                auto &conn = fluid_connections[origin];
-                while( !jsin.end_array() ) {
-                    auto offset = tripoint{};
-                    jsin.read( offset );
-                    const auto iter = std::ranges::find( six_cardinal_directions, offset );
-                    if( iter != six_cardinal_directions.end() ) {
-                        const auto index = std::distance( six_cardinal_directions.begin(), iter );
-                        conn.set( index, true );
-                    }
-                }
-            }
-        } else if( name == "fluid_grid_storage" ) {
-            auto &storage = fluid_grid::storage_for( *this );
-            jsin.start_array();
-            while( !jsin.end_array() ) {
-                const auto entry = jsin.get_object();
-                auto origin = tripoint_om_omt{};
-                auto capacity_ml = std::int64_t{ 0 };
-                entry.read( "pos", origin );
-                entry.read( "capacity_ml", capacity_ml );
-
-                auto state = fluid_grid::liquid_storage_state{
-                    .stored_by_type = {},
-                    .capacity = units::from_milliliter( capacity_ml )
-                };
-                const auto liquids = entry.get_array( "liquids" );
-                std::ranges::for_each( std::views::iota( size_t{ 0 }, liquids.size() ),
-                [&]( size_t i ) {
-                    const auto liquid_entry = liquids.get_array( i );
-                    auto liquid_entry_iter = liquid_entry.begin();
-                    const auto liquid_type = itype_id( ( *liquid_entry_iter ).get_string() );
-                    ++liquid_entry_iter;
-                    const auto volume_ml = ( *liquid_entry_iter ).get_int64();
-                    if( volume_ml > 0 ) {
-                        state.stored_by_type[liquid_type] += units::from_milliliter( volume_ml );
-                    }
-                } );
-
-                storage[origin] = state;
-            }
         } else if( name == "radios" ) {
             jsin.start_array();
             while( !jsin.end_array() ) {
@@ -699,15 +703,6 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                     }
                 }
                 radios.push_back( new_radio );
-            }
-        } else if( name == "monster_map" ) {
-            jsin.start_array();
-            while( !jsin.end_array() ) {
-                tripoint_om_sm monster_location;
-                monster new_monster;
-                monster_location.deserialize( jsin );
-                new_monster.deserialize_from_overmap( jsin, pos(), monster_location );
-                monster_map->insert( std::make_pair( monster_location, std::move( new_monster ) ) );
             }
         } else if( name == "tracked_vehicles" ) {
             jsin.start_array();
@@ -747,16 +742,6 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                     }
                 }
                 scents[pos] = scent_trace( time, strength );
-            }
-        } else if( name == "npcs" ) {
-            jsin.start_array();
-            while( !jsin.end_array() ) {
-                shared_ptr_fast<npc> new_npc = make_shared_fast<npc>();
-                new_npc->deserialize( jsin );
-                if( !new_npc->get_fac_id().str().empty() ) {
-                    new_npc->set_fac( new_npc->get_fac_id() );
-                }
-                npcs.push_back( new_npc );
             }
         } else if( name == "overmap_special_placements" ) {
             jsin.start_array();
@@ -813,6 +798,104 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
     sync_mapgen_args_init_flags();
 }
 
+// throws std::exception
+auto overmap::unserialize_shared_member( const std::string &name, JsonIn &jsin ) -> void
+{
+    if( name == "mongroups" ) {
+        load_legacy_monstergroups( jsin );
+    } else if( name == "monster_groups" ) {
+        load_monster_groups( jsin );
+    } else if( name == "fluid_grid_connections" ) {
+        auto &fluid_connections = fluid_grid::connections_for( *this );
+        jsin.start_array();
+        while( !jsin.end_array() ) {
+            jsin.start_array();
+            auto origin = tripoint_om_omt{};
+            jsin.read( origin );
+            auto &conn = fluid_connections[origin];
+            while( !jsin.end_array() ) {
+                auto offset = tripoint{};
+                jsin.read( offset );
+                const auto iter = std::ranges::find( six_cardinal_directions, offset );
+                if( iter != six_cardinal_directions.end() ) {
+                    const auto index = std::distance( six_cardinal_directions.begin(), iter );
+                    conn.set( index, true );
+                }
+            }
+        }
+    } else if( name == "fluid_grid_storage" ) {
+        auto &storage = fluid_grid::storage_for( *this );
+        jsin.start_array();
+        while( !jsin.end_array() ) {
+            const auto entry = jsin.get_object();
+            auto origin = tripoint_om_omt{};
+            auto capacity_ml = std::int64_t{ 0 };
+            entry.read( "pos", origin );
+            entry.read( "capacity_ml", capacity_ml );
+
+            auto state = fluid_grid::liquid_storage_state{
+                .stored_by_type = {},
+                .capacity = units::from_milliliter( capacity_ml )
+            };
+            const auto liquids = entry.get_array( "liquids" );
+            std::ranges::for_each( std::views::iota( size_t{ 0 }, liquids.size() ),
+            [&]( size_t i ) {
+                const auto liquid_entry = liquids.get_array( i );
+                auto liquid_entry_iter = liquid_entry.begin();
+                const auto liquid_type = itype_id( ( *liquid_entry_iter ).get_string() );
+                ++liquid_entry_iter;
+                const auto volume_ml = ( *liquid_entry_iter ).get_int64();
+                if( volume_ml > 0 ) {
+                    state.stored_by_type[liquid_type] += units::from_milliliter( volume_ml );
+                }
+            } );
+
+            storage[origin] = state;
+        }
+    } else if( name == "monster_map" ) {
+        jsin.start_array();
+        while( !jsin.end_array() ) {
+            tripoint_om_sm monster_location;
+            monster new_monster;
+            monster_location.deserialize( jsin );
+            new_monster.deserialize_from_overmap( jsin, pos(), monster_location );
+            monster_map->insert( std::make_pair( monster_location, std::move( new_monster ) ) );
+        }
+    } else if( name == "npcs" ) {
+        jsin.start_array();
+        while( !jsin.end_array() ) {
+            auto new_npc = make_shared_fast<npc>();
+            new_npc->deserialize( jsin );
+            if( !new_npc->get_fac_id().str().empty() ) {
+                new_npc->set_fac( new_npc->get_fac_id() );
+            }
+            npcs.push_back( new_npc );
+        }
+    }
+}
+
+auto overmap::apply_deferred_sections( const dimension_id &dim_id,
+                                       const overmap_deferred_sections &sections ) -> void
+{
+    // Mirrors populate(): a parse error marks the overmap as failed instead of throwing.
+    try {
+        // Same version order as a synchronous load: terrain first, then visibility.
+        if( sections.terrain_version ) {
+            savegame_loading_version = *sections.terrain_version;
+        }
+        const auto file_path = string_format( "overmap terrain %d.%d", loc.x(), loc.y() );
+        for( const auto &member : sections.members ) {
+            auto fin = std::istringstream( member.json );
+            auto jsin = JsonIn( fin, file_path );
+            unserialize_shared_member( member.name, jsin );
+        }
+        read_view( dim_id );
+    } catch( const std::exception &err ) {
+        load_failed = true;
+        debugmsg( "overmap %s failed to load: %s", loc.to_string(), err.what() );
+    }
+}
+
 static void unserialize_array_from_compacted_sequence( JsonIn &jsin, bool ( &array )[OMAPX][OMAPY] )
 {
     int count = 0;
@@ -835,7 +918,7 @@ static void unserialize_array_from_compacted_sequence( JsonIn &jsin, bool ( &arr
 void overmap::unserialize_view( std::istream &fin, const std::string &file_path )
 {
     chkversion( fin );
-    JsonIn jsin( fin, file_path );
+    auto jsin = JsonIn( fin, file_path );
     jsin.start_object();
     while( !jsin.end_object() ) {
         const std::string name = jsin.get_member_name();

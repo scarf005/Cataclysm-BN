@@ -43,6 +43,9 @@ class npc;
 class overmap_connection;
 class overmap_special;
 class overmap_special_batch;
+struct overmap_deferred_sections;
+struct overmap_init;
+struct overmap_read_options;
 struct regional_settings;
 struct specials_overlay;
 template <typename E> struct enum_traits;
@@ -250,7 +253,14 @@ class overmap {
 public:
     overmap(overmap&&) noexcept;
     overmap(const point_abs_om& p, const dimension_id& dim_id = dimension_id());
+    /// Builds an empty overmap from the state that @ref resolve_init read. Reads no shared
+    /// state, so it is safe on a worker thread.
+    explicit overmap(const overmap_init& init);
     ~overmap();
+
+    /// Reads the shared state that a new overmap at @p p needs: the region of its overmapbuffer
+    /// and the default terrain of that region. Main thread only.
+    static auto resolve_init(const point_abs_om& p, const dimension_id& dim_id) -> overmap_init;
 
     auto get_dimension_id() const -> const dimension_id& { return dimension_id_; }
 
@@ -259,6 +269,16 @@ public:
      **/
     auto populate(const dimension_id& dim_id, overmap_special_batch& enabled_specials) -> void;
     auto populate(const dimension_id& dim_id) -> void;
+    /// Load the terrain file of this overmap on a worker thread. Parses only the members that
+    /// change nothing outside this overmap and returns the others for @ref apply_deferred_sections.
+    /// Never generates terrain.
+    /// @returns std::nullopt if the terrain file could not be read.
+    auto load_without_shared_effects(const dimension_id& dim_id)
+        -> std::optional<overmap_deferred_sections>;
+    /// Parses the members that @ref load_without_shared_effects deferred, then reads the player
+    /// visibility file, whose path depends on the avatar. Main thread only.
+    auto apply_deferred_sections(
+        const dimension_id& dim_id, const overmap_deferred_sections& sections) -> void;
 
     auto pos() const -> const point_abs_om& { return loc; }
 
@@ -473,7 +493,7 @@ private:
     auto get_default_terrain(int z) const -> oter_id;
 
     // Initialize
-    void init_layers();
+    void init_layers(const std::array<oter_id, OVERMAP_LAYERS>& default_terrain);
     // open existing overmap, or generate a new one
     auto open(const dimension_id& dim_id, overmap_special_batch& enabled_specials) -> void;
 
@@ -496,6 +516,12 @@ public:
     void serialize_view(std::ostream& fout) const;
 
 private:
+    auto unserialize(std::istream& fin, const overmap_read_options& opts) -> void;
+    /// Reads the player visibility file of this overmap, if there is one.
+    auto read_view(const dimension_id& dim_id) -> void;
+    /// Parses a member that changes shared game state, such as NPCs and fluid grids.
+    auto unserialize_shared_member(const std::string& name, JsonIn& jsin) -> void;
+
     void generate(
         const overmap* north, const overmap* east, const overmap* south, const overmap* west,
         overmap_special_batch& enabled_specials);

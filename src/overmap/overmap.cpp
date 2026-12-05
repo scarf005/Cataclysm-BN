@@ -38,6 +38,7 @@
 #include "omdata.h"       // IWYU pragma: associated
 #include "options.h"
 #include "output.h"
+#include "overmap_background_load.h"
 #include "overmap_connection.h"
 #include "overmap_label.h"
 #include "overmap_location.h"
@@ -2710,10 +2711,37 @@ void overmap_special::check() const {
     }
 }
 
+namespace {
+
+/// Terrain of z-level @p z before anything is placed in an overmap of region @p settings.
+auto region_default_terrain(const regional_settings& settings, int z) -> oter_id {
+    if (z == 0) {
+        return settings.default_oter.id();
+    } else {
+        // // TODO: Get rid of the hard-coded ids.
+        static const auto open_air = oter_str_id("open_air");
+        static const auto empty_rock = oter_str_id("empty_rock");
+
+        return z > 0 ? open_air.id() : empty_rock.id();
+    }
+}
+
+} // namespace
+
 // *** BEGIN overmap FUNCTIONS ***
-overmap::overmap(const point_abs_om& p, const dimension_id& dim_id): loc(p), dimension_id_(dim_id) {
+overmap::overmap(const point_abs_om& p, const dimension_id& dim_id)
+    : overmap(resolve_init(p, dim_id)) {}
+
+overmap::overmap(const overmap_init& init)
+    : loc(init.loc),
+      dimension_id_(init.dim_id),
+      settings(init.settings) {
+    init_layers(init.default_terrain);
+}
+
+auto overmap::resolve_init(const point_abs_om& p, const dimension_id& dim_id) -> overmap_init {
     // Try to use current_region_type if set, otherwise fall back to DEFAULT_REGION option
-    std::string rsettings_id = get_overmapbuffer(dimension_id_).current_region_type;
+    auto rsettings_id = get_overmapbuffer(dim_id).current_region_type;
 
     // If current_region_type is empty or "default", use the DEFAULT_REGION option
     if (rsettings_id.empty() || rsettings_id == "default") {
@@ -2727,16 +2755,18 @@ overmap::overmap(const point_abs_om& p, const dimension_id& dim_id): loc(p), dim
         // Fallback to "default" if the specified region doesn't exist
         rsit = region_settings_map.find("default");
         if (rsit == region_settings_map.end()) {
-            debugmsg("overmap %s: can't find region '%s' or 'default'", loc.to_string(),
+            debugmsg("overmap %s: can't find region '%s' or 'default'", p.to_string(),
                      rsettings_id.c_str());
             // Use first available region as last resort
             rsit = region_settings_map.begin();
         }
     }
 
-    settings = &rsit->second;
-
-    init_layers();
+    auto init = overmap_init{.loc = p, .dim_id = dim_id, .settings = &rsit->second};
+    for (auto k = 0; k < OVERMAP_LAYERS; ++k) {
+        init.default_terrain[k] = region_default_terrain(*init.settings, k - OVERMAP_DEPTH);
+    }
+    return init;
 }
 
 overmap::overmap(overmap&&) noexcept = default;
@@ -2791,20 +2821,12 @@ auto overmap::populate(const dimension_id& dim_id) -> void {
 }
 
 auto overmap::get_default_terrain(int z) const -> oter_id {
-    if (z == 0) {
-        return settings->default_oter.id();
-    } else {
-        // // TODO: Get rid of the hard-coded ids.
-        static const oter_str_id open_air("open_air");
-        static const oter_str_id empty_rock("empty_rock");
-
-        return z > 0 ? open_air.id() : empty_rock.id();
-    }
+    return region_default_terrain(*settings, z);
 }
 
-void overmap::init_layers() {
+void overmap::init_layers(const std::array<oter_id, OVERMAP_LAYERS>& default_terrain) {
     for (int k = 0; k < OVERMAP_LAYERS; ++k) {
-        const oter_id tid = get_default_terrain(k - OVERMAP_DEPTH);
+        const auto tid = default_terrain[k];
 
         for (int i = 0; i < OMAPX; ++i) {
             for (int j = 0; j < OMAPY; ++j) {
@@ -6551,11 +6573,7 @@ auto overmap::open(const dimension_id& dim_id, overmap_special_batch& enabled_sp
     };
 
     if (g->get_active_world()->read_overmap(dim_id.str(), loc, ter_reader)) {
-        const auto plr_reader = [&](std::istream& fin) {
-            overmap::
-                unserialize_view(fin, string_format("overmap visibility %d.%d", loc.x(), loc.y()));
-        };
-        g->get_active_world()->read_overmap_player_visibility(dim_id.str(), loc, plr_reader);
+        read_view(dim_id);
     } else { // No map exists!  Prepare neighbors, and generate one.
         auto& owning_omb = get_overmapbuffer(dim_id);
         std::vector<const overmap*> pointers;
@@ -6571,6 +6589,26 @@ auto overmap::open(const dimension_id& dim_id, overmap_special_batch& enabled_sp
         // pointers looks like (north, south, west, east)
         generate(pointers[0], pointers[3], pointers[1], pointers[2], enabled_specials);
     }
+}
+
+auto overmap::load_without_shared_effects(const dimension_id& dim_id)
+    -> std::optional<overmap_deferred_sections> {
+    auto deferred = overmap_deferred_sections{};
+    const auto ter_reader = [&](std::istream& fin) {
+        unserialize(fin, {.file_path = string_format("overmap terrain %d.%d", loc.x(), loc.y()),
+                          .deferred = &deferred});
+    };
+    if (!g->get_active_world()->read_overmap(dim_id.str(), loc, ter_reader)) {
+        return std::nullopt;
+    }
+    return deferred;
+}
+
+auto overmap::read_view(const dimension_id& dim_id) -> void {
+    const auto plr_reader = [&](std::istream& fin) {
+        unserialize_view(fin, string_format("overmap visibility %d.%d", loc.x(), loc.y()));
+    };
+    g->get_active_world()->read_overmap_player_visibility(dim_id.str(), loc, plr_reader);
 }
 
 // Note: this may throw io errors from std::ofstream

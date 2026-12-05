@@ -62,6 +62,7 @@
 #include "flag_trait.h"
 #include "fluid_grid.h"
 #include "fstream_utils.h"
+#include "game/follower_scan.h"
 #include "game/monster_food_lure.h"
 #include "game_constants.h"
 #include "game_inventory.h"
@@ -461,8 +462,6 @@ static const trait_flag_str_id trait_flag_MUTATION_FLIGHT( "MUTATION_FLIGHT" );
 static const trait_flag_str_id trait_flag_MUTATION_SWIM( "MUTATION_SWIM" );
 
 static const trap_str_id tr_unfinished_construction( "tr_unfinished_construction" );
-
-static const faction_id your_followers( "your_followers" );
 
 #if defined(__ANDROID__)
 extern std::map<std::string, std::list<input_event>> quick_shortcuts_map;
@@ -1669,6 +1668,8 @@ bool game::cleanup_at_end()
         if( u.has_trait( trait_HAS_NEMESIS ) ) {
             get_overmapbuffer( current_dimension_id_ ).remove_nemesis();
         }
+        // Background overmap loads hold NPCs that the reset and the save below need.
+        follower_scan::commit( get_overmapbuffer( current_dimension_id_ ), true );
         // Reset NPC factions and disposition
         reset_npc_dispositions();
         // Save the factions', missions and set the NPC's overmap coordinates
@@ -2150,6 +2151,10 @@ bool game::do_turn()
         if( is_game_over() ) {
             return cleanup_at_end();
         }
+    }
+    {
+        ZoneScopedN( "do_turn_commit_background_overmaps" );
+        follower_scan::commit( get_overmapbuffer( current_dimension_id_ ), false );
     }
     if( try_activity_fixed_window_skip() ) {
         return false;
@@ -3555,14 +3560,6 @@ void game::remove_npc_follower( const character_id &id )
     u.follower_ids.erase( id );
 }
 
-static void update_faction_api( npc *guy )
-{
-    if( guy->get_faction_ver() < 2 ) {
-        guy->set_fac( your_followers );
-        guy->set_faction_ver( 2 );
-    }
-}
-
 void game::validate_linked_vehicles()
 {
     for( auto &veh : m.get_vehicles() ) {
@@ -3604,18 +3601,11 @@ void game::validate_npc_followers()
         return guy.is_player_ally();
     } );
     for( npc *guy : visible_followers ) {
-        update_faction_api( guy );
-        add_npc_follower( guy->getID() );
+        follower_scan::add_follower( *guy );
     }
-    // Make sure overmapbuffered NPC followers are in the list.
-    for( const auto &temp_guy : get_overmapbuffer( current_dimension_id_ ).get_npcs_near_player(
-             300 ) ) {
-        npc *guy = temp_guy.get();
-        if( guy->is_player_ally() ) {
-            update_faction_api( guy );
-            add_npc_follower( guy->getID() );
-        }
-    }
+    // Make sure overmapbuffered NPC followers are in the list. Overmaps that are not in memory
+    // load in the background and add their followers when they are committed.
+    follower_scan::scan( get_overmapbuffer( current_dimension_id_ ) );
     // Make sure that serialized player followers sync up with game list
     for( const auto &temp_id : u.follower_ids ) {
         add_npc_follower( temp_id );
@@ -4593,6 +4583,8 @@ bool game::save( bool quitting )
     if( saving_blocked_by_failed_load ) {
         return false;
     }
+    // Background overmap loads hold NPCs and faction members that the save below writes.
+    follower_scan::commit( get_overmapbuffer( current_dimension_id_ ), true );
 
     world->start_save_tx();
 
@@ -7152,9 +7144,8 @@ void game::overmap_npc_move()
 {
     ZoneScoped;
     std::vector<npc *> travelling_npcs;
-    static constexpr int move_search_radius = 600;
-    for( auto &elem : get_overmapbuffer( current_dimension_id_ ).get_npcs_near_player(
-             move_search_radius ) ) {
+    for( auto &elem : follower_scan::npcs_for_overmap_travel( get_overmapbuffer(
+                current_dimension_id_ ) ) ) {
         if( !elem ) {
             continue;
         }
@@ -15288,6 +15279,8 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
     // Snapshot the old dimension state before any mutation.
     const auto old_dim_id = here.get_bound_dimension();
     const auto current_abs_sm = player_reality_bubble_origin();
+    // Finish background overmap loads of the old dimension before it is saved and left.
+    follower_scan::commit( get_overmapbuffer( current_dimension_id_ ), true );
 
     {
         ZoneScopedN( "travel_unload" );
