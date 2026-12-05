@@ -940,6 +940,60 @@ TEST_CASE(
     CHECK(explicit_true.is_ash_flammable());
 }
 
+/// Check when field processing marks the transparency cache dirty for a smoke-like field
+/// (dirty_transparency_cache), because of the map relight after each mark.
+/// Process a submap with a haze without spread or decay. Expect a clean cache after a pass with
+/// the same haze, and a dirty cache after the pass behind a direct change of its intensity
+/// (to 2, then to 0 to remove it) made without the map functions.
+TEST_CASE("marks_transparency_dirty_only_for_a_changed_haze", "[map][field][transparency]") {
+    clear_all_state();
+
+    auto& here = get_map();
+    const auto pos = tripoint_bub_ms{60, 60, 0};
+    const auto haze = field_type_id("test_fd_still_haze");
+    REQUIRE(haze->dirty_transparency_cache);
+    auto* sm = here.get_submap_at(pos);
+    REQUIRE(sm != nullptr);
+    const auto abs_sm = project_to<coords::sm>(map_local_to_abs(here, pos));
+    const auto dim = get_avatar().get_dimension();
+    // Request the submap as reality bubble: required for cache marks from field processing.
+    const auto bubble = submap_loader.request_load(
+        load_request_source::reality_bubble, dim, abs_sm.xy(), abs_sm.xy() + point_rel_sm(1, 1));
+    const auto cleanup = on_out_of_scope([&]() {
+        submap_loader.release_load(bubble);
+        clear_all_state();
+    });
+    REQUIRE(submap_loader.is_properly_requested(dim, abs_sm));
+    const auto process_fields = [&]() { process_fields_in_submap(dim, *sm, abs_sm, MAPBUFFER); };
+    const auto transparency_dirty = [&]() {
+        return here.access_cache(pos.z()).transparency_cache_dirty.any();
+    };
+    const auto settle = [&]() {
+        here.build_map_cache(pos.z());
+        REQUIRE_FALSE(transparency_dirty());
+    };
+
+    REQUIRE(here.add_field(pos, haze, 1));
+    process_fields();
+    settle();
+
+    process_fields();
+    CHECK_FALSE(transparency_dirty());
+
+    here.get_field(pos, haze)->set_field_intensity(2);
+    process_fields();
+    CHECK(transparency_dirty());
+    settle();
+
+    process_fields();
+    CHECK_FALSE(transparency_dirty());
+
+    here.get_field(pos, haze)->set_field_intensity(0);
+    process_fields();
+    CHECK(here.get_field(pos, haze) == nullptr);
+    CHECK(transparency_dirty());
+}
+
 TEST_CASE(
     "gasoline_spilled_on_fire_fuels_the_same_tile",
     "[map][field][fire][liquid][fluid_regression]") {

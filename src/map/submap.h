@@ -264,6 +264,9 @@ public:
     active_item_cache active_items;
 
     int field_count = 0;
+    /// Sum of the hashes (tile, type, intensity) of the fields with dirty_transparency_cache, as of
+    /// the last field processing. Not saved.
+    std::size_t field_transparency_signature = 0;
     // Per-submap flat lists used to avoid full 144-tile scans.
     // Entries may be stale (tile no longer has the relevant data); callers must validate.
     // A stale entry is benign — it just costs a cheap branch on iteration.

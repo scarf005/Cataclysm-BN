@@ -1299,6 +1299,7 @@ auto process_fields_in_submap(
     // Newly-added entries are newborn (age 0) and skip all effects anyway, so processing
     // them next tick is correct behaviour.
     const auto field_positions = sm.field_cache;
+    auto transparency_signature = std::size_t{0};
     for_each_field_tile(field_positions, [&](const point_sm_ms& local) {
         auto& curfield = sm.get_field(local);
 
@@ -1326,8 +1327,6 @@ auto process_fields_in_submap(
                 }
                 continue;
             }
-
-            dirty_transparency_cache |= cur_fd_type_id->dirty_transparency_cache;
 
             // Track fire before the newborn suppression below.
             if (cur_fd_type_id.obj().has_fire) { has_fire = true; }
@@ -1943,6 +1942,13 @@ auto process_fields_in_submap(
                     || !removed_fd_type.is_transparent();
                 curfield.remove_field(it++);
             } else {
+                if (cur.get_field_type()->dirty_transparency_cache) {
+                    auto entry_hash = std::size_t{0};
+                    cata::hash_combine(entry_hash, local.x() * SEEY + local.y());
+                    cata::hash_combine(entry_hash, cur.get_field_type().to_i());
+                    cata::hash_combine(entry_hash, cur.get_field_intensity());
+                    transparency_signature += entry_hash;
+                }
                 ++it;
             }
 
@@ -1953,6 +1959,15 @@ auto process_fields_in_submap(
 
         } // end field-entry loop
     });
+
+    // Transparency of a tile with smoke-like fields: a function of field type and intensity only.
+    // Mark the caches dirty only for a set of (tile, type, intensity) that differs from the last
+    // processing, to catch the changes of every caller.
+    if (in_bubble && transparency_signature != sm.field_transparency_signature) {
+        map.set_transparency_cache_dirty(abs_to_bub(project_to<coords::ms>(pos)));
+        map.set_seen_cache_dirty(abs_to_bub(project_to<coords::ms>(pos)));
+    }
+    sm.field_transparency_signature = transparency_signature;
 
     // Compact + deduplicate the field_cache in one O(n) pass.
     //

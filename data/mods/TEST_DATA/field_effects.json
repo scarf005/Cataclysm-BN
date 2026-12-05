@@ -80,5 +80,17 @@
     "id": "test_fd_palette_tint_inherited",
     "type": "field_type",
     "copy-from": "test_fd_palette_tint"
+  },
+  {
+    "id": "test_fd_still_haze",
+    "type": "field_type",
+    "intensity_levels": [
+      { "name": "test thin haze", "sym": "8", "color": "light_gray", "translucency": 6.0 },
+      { "name": "test haze", "translucency": 3.0 },
+      { "name": "test thick haze", "transparent": false }
+    ],
+    "half_life": "0 turns",
+    "dirty_transparency_cache": true,
+    "display_field": true
   }
 ]
