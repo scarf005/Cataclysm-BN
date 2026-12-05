@@ -20,6 +20,8 @@ def normalized(path: Path) -> list[str]:
         line = re.sub(r"\b(load|err|json)-([a-z0-9-]+)/", "DIR/", line)
         line = re.sub(r"\d+(\.\d+)? ?(ms|s|seconds)\b", "T", line)
         line = re.sub(r"^(Starting the actual test|Ended test) at .*", r"\1 at T", line)
+        # Source lines of the reporting function move between the binaries.
+        line = re.sub(r"(/src/[\w/]+\.(cpp|h)):\d+", r"\1:N", line)
         if re.match(r"\s+0x[0-9a-f]+\s", line):
             continue
         lines.append(line)
