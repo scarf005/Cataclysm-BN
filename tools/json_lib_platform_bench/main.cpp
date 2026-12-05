@@ -84,18 +84,23 @@ auto yy_walk(yyjson_val* v, walk_counts& c) -> void {
 auto sj_walk(const simdjson::dom::element& e, walk_counts& c) -> void {
     using simdjson::dom::element_type;
     switch (e.type()) {
-        case element_type::OBJECT:
+        case element_type::OBJECT: {
             ++c.objects;
-            for (const auto field : e.get_object().value()) {
+            // Keep the object in a local: iterating a temporary result dangles before C++23.
+            const auto object = e.get_object().value();
+            for (const auto field : object) {
                 ++c.keys;
                 sink = sink + field.key.size();
                 sj_walk(field.value, c);
             }
             break;
-        case element_type::ARRAY:
+        }
+        case element_type::ARRAY: {
             ++c.arrays;
-            for (const auto element : e.get_array().value()) { sj_walk(element, c); }
+            const auto array = e.get_array().value();
+            for (const auto element : array) { sj_walk(element, c); }
             break;
+        }
         case element_type::STRING:
             ++c.strings;
             sink = sink + e.get_string().value().size();

@@ -60,6 +60,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     defaults: { run: { shell: bash } }
+    env: { MSYS_NO_PATHCONV: 1 }
     steps:
       - uses: actions/checkout@v5
         with: { persist-credentials: false, fetch-depth: 1 }
