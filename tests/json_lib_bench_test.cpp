@@ -2,6 +2,7 @@
 #include "catch/catch.hpp"
 #include "filesystem.h"
 #include "json.h"
+#include "utils/json_index.h"
 #include "utils/memory_stream.h"
 
 #include <algorithm>
@@ -14,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <simdjson/simdjson.h>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -712,6 +714,24 @@ auto load_checked_files() -> std::vector<data_file> {
     return files;
 }
 
+/// The game's index (utils/json_index.h) in the layout of this file's checks. Objects that the
+/// index leaves to JsonObject are counted, not listed.
+auto from_game_index(const json_file_index& index, size_t& unindexed) -> file_index {
+    auto out = file_index{};
+    for (const auto& object : index.objects) {
+        if (!object.indexed) {
+            ++unindexed;
+            continue;
+        }
+        auto entry = object_entry{.start = object.start, .close = object.close, .members = {}};
+        for (const auto& member : std::span(index.members).subspan(object.first, object.count)) {
+            entry.members.push_back({.name = member.name, .offset = member.offset});
+        }
+        out.push_back(std::move(entry));
+    }
+    return out;
+}
+
 } // namespace
 
 /// Times BN's parser, yyjson and simdjson on the reference world's data files in one thread.
@@ -816,4 +836,57 @@ TEST_CASE("json_lib_check", "[.][json_lib_check]") {
         printf("CHECK walk_mismatches=%d index_mismatches=%d\n", walk_mismatches, index_mismatches);
     CHECK(walk_mismatches == 0);
     CHECK(index_mismatches == 0);
+}
+
+/// Checks the game's index builders (CATA_JSON_INDEX) on every data file: each builder's tables
+/// must equal the ones JsonObject builds, and a full visit through JsonObject must see the same
+/// values with the index attached to the stream as without it, taking every table from the index.
+TEST_CASE("json_index_check", "[.][json_lib_check]") {
+    const auto files = load_checked_files();
+    auto failures = 0;
+    for (const auto mode :
+         {json_index_mode::scan, json_index_mode::yyjson, json_index_mode::simdjson}) {
+        auto rejected = 0;
+        auto unindexed = size_t{0};
+        auto objects = size_t{0};
+        const auto before = get_json_index_counts();
+        for (const auto& f : files) {
+            const auto index = build_json_index(f.text, mode);
+            if (!index) {
+                ++rejected;
+                std::printf("INDEX_REJECTED mode=%d file=%s\n", static_cast<int>(mode),
+                            f.path.c_str());
+                continue;
+            }
+            objects += index->objects.size();
+            // Objects left to JsonObject are not compared.
+            auto reference = bn_reference_file(f);
+            std::erase_if(reference, [&](const object_entry& entry) {
+                const auto found =
+                    std::ranges::find(index->objects, entry.start, &json_indexed_object::start);
+                return found != index->objects.end() && !found->indexed;
+            });
+            const auto diff =
+                index_difference(reference, as_bn_ends(from_game_index(*index, unindexed), f.text));
+            auto plain = memory_istream(f.text);
+            auto indexed = memory_istream(f.text);
+            indexed.set_json_index(index);
+            const auto same_walk = bn_walk_file(plain) == bn_walk_file(indexed);
+            if (!diff.empty() || !same_walk) {
+                ++failures;
+                std::printf("INDEX_DIFF mode=%d file=%s %s%s\n", static_cast<int>(mode),
+                            f.path.c_str(), diff.c_str(), same_walk ? "" : " walk differs");
+            }
+        }
+        const auto after = get_json_index_counts();
+        std::printf(
+            "INDEX mode=%d rejected_files=%d objects=%zu unindexed_objects=%zu hits=%lld "
+            "not_found=%lld\n",
+            static_cast<int>(mode), rejected, objects, unindexed,
+            static_cast<long long>(after.hits - before.hits),
+            static_cast<long long>(after.not_found - before.not_found));
+        CHECK(rejected == 0);
+        CHECK(after.not_found - before.not_found == static_cast<int64_t>(unindexed));
+    }
+    CHECK(failures == 0);
 }

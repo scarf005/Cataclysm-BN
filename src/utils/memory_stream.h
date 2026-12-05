@@ -2,11 +2,14 @@
 
 #include <cstddef>
 #include <istream>
+#include <memory>
 #include <streambuf>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+
+struct json_file_index;
 
 /// Where a JSON object or array that was already skipped ends; see JsonIn::skip_value.
 struct skipped_json_value {
@@ -40,6 +43,12 @@ public:
     auto skipped_json_values() -> std::unordered_map<int, skipped_json_value>& {
         return skipped_json_values_;
     }
+    /// Prototype: member tables of this file's objects built ahead of time (see
+    /// utils/json_index.h).
+    auto json_index() const -> const std::shared_ptr<const json_file_index>& { return json_index_; }
+    auto set_json_index(std::shared_ptr<const json_file_index> index) -> void {
+        json_index_ = std::move(index);
+    }
 
 protected:
     auto seekoff(
@@ -70,6 +79,7 @@ protected:
 private:
     std::string data_;
     std::unordered_map<int, skipped_json_value> skipped_json_values_;
+    std::shared_ptr<const json_file_index> json_index_;
 };
 
 /// Input stream reading from an owned string through memory_streambuf.
@@ -82,6 +92,12 @@ public:
     }
 
     auto contents() const -> const std::string& { return buffer_.contents(); }
+    auto json_index() const -> const std::shared_ptr<const json_file_index>& {
+        return buffer_.json_index();
+    }
+    auto set_json_index(std::shared_ptr<const json_file_index> index) -> void {
+        buffer_.set_json_index(std::move(index));
+    }
 
 private:
     memory_streambuf buffer_;

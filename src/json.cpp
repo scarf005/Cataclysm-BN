@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bitset>
 #include <cmath> // pow
 #include <cstdint>
@@ -23,6 +24,7 @@
 #include "cached_options.h"
 #include "cata_utility.h"
 #include "debug.h"
+#include "utils/json_index.h"
 #include "utils/memory_stream.h"
 #include "string_formatter.h"
 #include "string_utils.h"
@@ -68,6 +70,17 @@ auto memory_buffer( std::istream &s ) -> memory_streambuf *
         return static_cast<memory_streambuf *>( buf );
     }
     return nullptr;
+}
+
+/// Prototype: JsonObject constructions by outcome; see json_index_counts.
+auto index_hits = std::atomic<int64_t> { 0 };
+auto index_not_found = std::atomic<int64_t> { 0 };
+auto unindexed_memory = std::atomic<int64_t> { 0 };
+auto unindexed_other = std::atomic<int64_t> { 0 };
+
+auto count_outcome( std::atomic<int64_t> &counter ) -> void
+{
+    counter.fetch_add( 1, std::memory_order_relaxed );
 }
 
 /// Length of the leading run of `text` for which `pred` holds.
@@ -239,10 +252,61 @@ static std::string utf16_to_utf8( uint32_t ch )
  * represents a JSON object,
  * providing access to the underlying data.
  */
+auto get_json_index_counts() -> json_index_counts
+{
+    return {
+        .hits = index_hits.load(),
+        .not_found = index_not_found.load(),
+        .unindexed_memory = unindexed_memory.load(),
+        .unindexed_other = unindexed_other.load(),
+    };
+}
+
+auto JsonIn::object_index() -> std::shared_ptr<const json_file_index>
+{
+    auto *const mem = memory_buffer( *stream );
+    if( mem == nullptr ) {
+        count_outcome( unindexed_other );
+        return nullptr;
+    }
+    if( !mem->json_index() ) {
+        count_outcome( unindexed_memory );
+    }
+    return mem->json_index();
+}
+
+auto JsonObject::members() const -> std::span<const json_member_position>
+{
+    if( index_owner ) {
+        return std::span( index_owner->members ).subspan( index_first, index_count );
+    }
+    return positions;
+}
+
 JsonObject::JsonObject( JsonIn &j )
 {
     jsin = &j;
     start = jsin->tell();
+    // Prototype: take the member table from the file's index when it has this object.
+    if( auto file_index = jsin->object_index() ) {
+        jsin->eat_whitespace();
+        if( const auto *const object = file_index->find( jsin->tell() ) ) {
+            count_outcome( index_hits );
+            index_owner = std::move( file_index );
+            index_first = object->first;
+            index_count = object->count;
+            // end_object() eats the separator after the '}' as a scan would.
+            jsin->seek( object->close );
+            jsin->end_object();
+#ifndef CATA_IN_TOOL
+            visited_members.assign( index_count, false );
+#endif
+            end_ = jsin->tell();
+            final_separator = jsin->get_ate_separator();
+            return;
+        }
+        count_outcome( index_not_found );
+    }
     // cache the position of the value for each member
     jsin->start_object();
     while( !jsin->end_object() ) {
@@ -263,15 +327,15 @@ JsonObject::JsonObject( JsonIn &j )
     final_separator = jsin->get_ate_separator();
 }
 
-auto JsonObject::find_member( const std::string &name ) const ->
-std::vector<json_member_position>::const_iterator
+auto JsonObject::find_member( const std::string &name ) const -> member_iterator
 {
-    const auto iter = std::ranges::lower_bound( positions, name, std::less<>(),
+    const auto table = members();
+    const auto iter = std::ranges::lower_bound( table, name, std::less<>(),
                       &json_member_position::name );
-    if( iter != positions.end() && iter->name == name ) {
+    if( iter != table.end() && iter->name == name ) {
         return iter;
     }
-    return positions.end();
+    return table.end();
 }
 
 void JsonObject::mark_visited_at( const size_t index ) const
@@ -288,8 +352,8 @@ void JsonObject::mark_visited_at( const size_t index ) const
 void JsonObject::mark_visited( const std::string &name ) const
 {
     const auto iter = find_member( name );
-    if( iter != positions.end() ) {
-        mark_visited_at( static_cast<size_t>( iter - positions.begin() ) );
+    if( iter != members().end() ) {
+        mark_visited_at( static_cast<size_t>( iter - members().begin() ) );
     }
 }
 
@@ -303,8 +367,9 @@ void JsonObject::report_unvisited() const
         && !std::uncaught_exceptions()
     ) {
         reported_unvisited_members = true;
-        for( size_t i = 0; i < positions.size(); ++i ) {
-            const std::string &name = positions[i].name;
+        const auto table = members();
+        for( size_t i = 0; i < table.size(); ++i ) {
+            const auto &name = table[i].name;
             if( !visited_members[i] && !name.starts_with( "//" ) ) {
                 try {
                     throw_error( string_format( "Invalid or misplaced field name \"%s\" in JSON data", name ), name );
@@ -328,11 +393,11 @@ void JsonObject::finish()
 
 size_t JsonObject::size() const
 {
-    return positions.size();
+    return members().size();
 }
 bool JsonObject::empty() const
 {
-    return positions.empty();
+    return members().empty();
 }
 
 void JsonObject::allow_omitted_members() const
@@ -354,7 +419,7 @@ int JsonObject::verify_position( const std::string &name,
         return 0;
     }
     const auto iter = find_member( name );
-    if( iter == positions.end() ) {
+    if( iter == members().end() ) {
         if( throw_exception ) {
             jsin->seek( start );
             jsin->error( "member not found: " + name );
@@ -368,7 +433,7 @@ int JsonObject::verify_position( const std::string &name,
 
 bool JsonObject::has_member( const std::string &name ) const
 {
-    return find_member( name ) != positions.end();
+    return find_member( name ) != members().end();
 }
 
 std::string JsonObject::line_number() const
@@ -2717,9 +2782,9 @@ JsonIn &JsonValue::seek() const
 JsonValue JsonObject::get_member( const std::string &name ) const
 {
     const auto iter = find_member( name );
-    if( !jsin || iter == positions.end() ) {
+    if( !jsin || iter == members().end() ) {
         throw_error( "missing required field \"" + name + "\" in object: " + str() );
     }
-    mark_visited_at( static_cast<size_t>( iter - positions.begin() ) );
+    mark_visited_at( static_cast<size_t>( iter - members().begin() ) );
     return JsonValue( *jsin, iter->offset );
 }

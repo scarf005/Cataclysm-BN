@@ -63,7 +63,9 @@
 #include "mapgen/mapgen_color_palette.h"
 #include "martialarts.h"
 #include "material.h"
+#include "thread_pool.h"
 #include "utils/json_files.h"
+#include "utils/json_index.h"
 #include "utils/load_trace.h"
 #include "utils/memory_stream.h"
 #include "mission.h"
@@ -119,7 +121,9 @@
 #include <cassert>
 #include <cstddef>
 #include <exception>
+#include <format>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -128,6 +132,7 @@
 #include <sstream> // for throwing errors
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -148,6 +153,60 @@ auto loaded_data_files() -> loaded_files & // *NOPAD*
 {
     static auto files = loaded_files{};
     return files;
+}
+
+/// Prototype: a data file read ahead, with its index being built on a pool worker.
+struct prepared_file {
+    shared_ptr_fast<memory_istream> stream;
+    std::future<std::shared_ptr<const json_file_index>> index;
+};
+
+/// With CATA_JSON_INDEX set, reads `files` and starts indexing each one on the thread pool.
+/// Otherwise returns nothing, and files are read one at a time as before.
+auto prepare_json_files( const std::vector<std::string> &files ) -> std::vector<prepared_file>
+{
+    const auto mode = json_index_mode_from_env();
+    if( mode == json_index_mode::off ) {
+        return {};
+    }
+    return files | std::views::transform( [mode]( const std::string & file ) {
+        auto stream = make_shared_fast<memory_istream>( read_entire_file( file ) );
+        auto index = get_thread_pool().submit_returning( [stream, mode] {
+            const auto lt = load_trace::scope( "json_index:build" );
+            return build_json_index( stream->contents(), mode );
+        } );
+        return prepared_file{ .stream = std::move( stream ), .index = std::move( index ) };
+    } ) | std::ranges::to<std::vector>();
+}
+
+/// Waits for the file's index and attaches it to its stream.
+auto take_prepared( prepared_file &prepared ) -> shared_ptr_fast<memory_istream>
+{
+    const auto lt = load_trace::scope( "json_index:wait" );
+    prepared.stream->set_json_index( prepared.index.get() );
+    return std::move( prepared.stream );
+}
+
+/// A copy of `stream` that shares its index.
+auto copy_stream( const memory_istream &stream ) -> shared_ptr_fast<memory_istream>
+{
+    auto copy = make_shared_fast<memory_istream>( stream.contents() );
+    copy->set_json_index( stream.json_index() );
+    return copy;
+}
+
+auto mark_json_index_counts( const std::string_view when ) -> void
+{
+    if( load_trace::out() == nullptr ) {
+        return;
+    }
+    const auto c = get_json_index_counts();
+    load_trace::mark( std::format(
+                          "json_index:{} mode={} pool_workers={} hardware_threads={} hits={} not_found={} "
+                          "unindexed_memory={} unindexed_other={}",
+                          when, static_cast<int>( json_index_mode_from_env() ), get_thread_pool().num_workers(),
+                          std::thread::hardware_concurrency(), c.hits, c.not_found, c.unindexed_memory,
+                          c.unindexed_other ) );
 }
 
 } // namespace
@@ -192,7 +251,7 @@ shared_ptr_fast<std::istream> DynamicDataLoader::get_cached_stream( const std::s
         if( loaded->second.use_count() == 1 ) {
             return loaded->second;
         }
-        return make_shared_fast<memory_istream>( loaded->second->contents() );
+        return copy_stream( *loaded->second );
     }
     static auto cache_mutex = std::mutex{};
     const auto lock = std::lock_guard( cache_mutex );
@@ -203,7 +262,7 @@ shared_ptr_fast<std::istream> DynamicDataLoader::get_cached_stream( const std::s
     if( !cached ) {
         cached = make_shared_fast<memory_istream>( read_entire_file( path ) );
     } else if( cached.use_count() > 2 ) {
-        cached = make_shared_fast<memory_istream>( cached->contents() );
+        cached = copy_stream( *cached );
     }
     stream_cache->cache.insert( 8, path, cached );
     return cached;
@@ -579,11 +638,13 @@ void DynamicDataLoader::load_data_from_path( const std::string &path, const std:
             files.push_back( path );
         }
     }
+    auto prepared = prepare_json_files( files );
     // iterate over each file
-    for( auto &files_i : files ) {
-        const std::string &file = files_i;
+    for( size_t i = 0; i < files.size(); ++i ) {
+        const auto &file = files[i];
         // read the whole file into ram
-        auto stream = make_shared_fast<memory_istream>( read_entire_file( file ) );
+        auto stream = prepared.empty() ? make_shared_fast<memory_istream>( read_entire_file( file ) )
+                      : take_prepared( prepared[i] );
         loaded_data_files().insert_or_assign( file, stream );
         try {
             // parse it
@@ -1032,6 +1093,7 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
 
     cata::reg_lua_icallback_actors( *loader.lua, *item_controller );
     load_trace::mark( "packs:lua_preload_done" );
+    mark_json_index_counts( "lua_preload_done" );
 
     for( const mod_id &mod : available ) {
         loader.load_data_from_path( mod->path, mod.str(), ui, false );
@@ -1048,8 +1110,10 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
     }
 
     load_trace::mark( "packs:json_read_done" );
+    mark_json_index_counts( "json_read_done" );
     loader.finalize_loaded_data( ui );
     load_trace::mark( "packs:finalize_done" );
+    mark_json_index_counts( "finalize_done" );
 
     cata::resolve_extra_lua_callbacks();
 
@@ -1063,6 +1127,7 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
     load_trace::mark( "packs:lua_finalize_done" );
     loader.check_consistency( ui );
     load_trace::mark( "packs:check_done" );
+    mark_json_index_counts( "check_done" );
 
     init::load_main_lua_scripts( *loader.lua, packs );
     cata::clear_mod_being_loaded( *loader.lua );

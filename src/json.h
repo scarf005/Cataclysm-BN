@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -41,6 +43,7 @@
  */
 
 class JsonArray;
+struct json_file_index;
 class JsonDeserializer;
 class JsonObject;
 class JsonSerializer;
@@ -215,6 +218,8 @@ class JsonIn
         void seek( int pos ); // seek to specified stream position
         char peek(); // what's the next char gonna be?
         bool good(); // whether stream is ok
+        /// Prototype: the precomputed object index of the file this stream reads, if any.
+        auto object_index() -> std::shared_ptr<const json_file_index>;
 
         // advance seek head to the next non-whitespace character
         void eat_whitespace();
@@ -946,12 +951,19 @@ class JsonObject
 {
     private:
         /// Members sorted by name, matching the iteration order of the former std::map.
+        /// Empty when `index_owner` holds them.
         std::vector<json_member_position> positions;
+        /// Prototype: the file's index when the members came from it, and their run in it.
+        std::shared_ptr<const json_file_index> index_owner;
+        uint32_t index_first = 0;
+        uint32_t index_count = 0;
+        using member_iterator = std::span<const json_member_position>::iterator;
+        auto members() const -> std::span<const json_member_position>;
         int start;
         int end_;
         bool final_separator = false;
 #ifndef CATA_IN_TOOL
-        /// Parallel to `positions`.
+        /// Parallel to `members()`.
         mutable std::vector<bool> visited_members;
         mutable bool report_unvisited_members = true;
         mutable bool reported_unvisited_members = false;
@@ -959,8 +971,7 @@ class JsonObject
         void mark_visited( const std::string &name ) const;
         void mark_visited_at( size_t index ) const;
         void report_unvisited() const;
-        auto find_member( const std::string &name ) const ->
-        std::vector<json_member_position>::const_iterator;
+        auto find_member( const std::string &name ) const -> member_iterator;
 
         JsonIn *jsin;
         int verify_position( const std::string &name,
@@ -1422,7 +1433,7 @@ class JsonObject::const_iterator
 {
     private:
         const JsonObject &object_;
-        decltype( JsonObject::positions )::const_iterator iter_;
+        JsonObject::member_iterator iter_;
 
     public:
         const_iterator( const JsonObject &object, const decltype( iter_ ) &iter ) : object_( object ),
@@ -1433,7 +1444,7 @@ class JsonObject::const_iterator
             return *this;
         }
         JsonMember operator*() const {
-            object_.mark_visited_at( static_cast<size_t>( iter_ - object_.positions.begin() ) );
+            object_.mark_visited_at( static_cast<size_t>( iter_ - object_.members().begin() ) );
             return JsonMember( iter_->name, JsonValue( *object_.jsin, iter_->offset ) );
         }
 
@@ -1447,12 +1458,12 @@ class JsonObject::const_iterator
 
 inline JsonObject::const_iterator JsonObject::begin() const
 {
-    return const_iterator( *this, positions.begin() );
+    return const_iterator( *this, members().begin() );
 }
 
 inline JsonObject::const_iterator JsonObject::end() const
 {
-    return const_iterator( *this, positions.end() );
+    return const_iterator( *this, members().end() );
 }
 
 template <typename T, typename Res>
