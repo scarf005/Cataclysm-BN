@@ -4,13 +4,23 @@
 
 #if defined(TILES)
 
+#    include "calendar.h"
+#    include "cata_utility.h"
+#    include "coordinates.h"
+#    include "map_helpers.h"
+#    include "monster.h"
 #    include "pixel_minimap.h"
 #    include "sdl_geometry.h"
 #    include "sdl_wrappers.h"
 #    include "sdltiles.h"
 #    include "tile_helpers.h"
+#    include "type_id.h"
+#    include "weather/weather.h"
 
 #    include <SDL3/SDL.h>
+#    include <algorithm>
+#    include <iterator>
+#    include <vector>
 
 /// Check the auto-travel route (Character::omt_path) on the pixel minimap.
 /// Set a route from the player's overmap tile to 2 tiles east, draw a 240x240 minimap on a
@@ -52,6 +62,62 @@ TEST_CASE("draws auto-travel route on pixel minimap", "[minimap][tiles]") {
     you.omt_path.clear();
     CHECK(with_route > 0);
     CHECK(route_pixels() == 0);
+}
+
+/// Check the creature beacons on the pixel minimap.
+/// At noon, draw a 240x240 minimap on a headless renderer and compare frames. Expect a changed
+/// frame with a monster 3 tiles east of the player, and the same frame with the monster one
+/// z-level above that tile (beacons only for the z-level of the view). Give each palette entry
+/// its own color first: without a loaded palette all colors are black and all frames equal.
+TEST_CASE("draws a beacon for a seen monster on pixel minimap", "[minimap][tiles]") {
+    clear_all_state();
+    const auto fixture = tile_context_fixture(/*alias_overmap_context=*/true);
+    if (!fixture.valid()) {
+        WARN("skipped: this environment cannot set up a headless tile context");
+        return;
+    }
+    auto& you = get_avatar();
+    get_weather().weather_id = weather_type_id("clear");
+    you.recalc_sight_limits();
+    // No color palette in tests: without this, black for every creature and terrain color.
+    const auto restore_palette = restore_on_out_of_scope(windowsPalette);
+    for (auto i = 0; i < std::ssize(windowsPalette); i++) {
+        windowsPalette[i] = SDL_Color{.r = 0xFF, .g = static_cast<Uint8>(8 * i), .b = 0, .a = 0xFF};
+    }
+    const auto geometry = GeometryRenderer_Ptr(std::make_unique<DefaultGeometryRenderer>());
+    auto minimap = pixel_minimap(get_sdl_renderer(), geometry);
+    const auto rect = SDL_Rect{.x = 0, .y = 0, .w = 240, .h = 240};
+    const auto frame = [&] {
+        // twice: vision threshold of the first pass = lighting before that pass
+        set_time(calendar::turn_zero + 12_hours);
+        set_time(calendar::turn_zero + 12_hours);
+        SDL_SetRenderDrawColor(get_sdl_renderer().get(), 0, 0, 0, 0xFF);
+        SDL_RenderClear(get_sdl_renderer().get());
+        minimap.draw(rect, you.bub_pos());
+        const auto surface = SDL_Surface_Ptr(SDL_RenderReadPixels(get_sdl_renderer().get(), &rect));
+        REQUIRE(surface);
+        auto pixels = std::vector<Uint32>{};
+        for (int y = 0; y < surface->h; y++) {
+            for (int x = 0; x < surface->w; x++) {
+                auto c = SDL_Color{};
+                SDL_ReadSurfacePixel(surface.get(), x, y, &c.r, &c.g, &c.b, &c.a);
+                pixels.push_back(c.r << 16 | c.g << 8 | c.b);
+            }
+        }
+        return pixels;
+    };
+
+    const auto east = you.bub_pos() + tripoint_rel_ms{3, 0, 0};
+    const auto empty = frame();
+    // lit terrain visible
+    REQUIRE(std::ranges::max(empty) > 0);
+    spawn_test_monster("mon_zombie", east + tripoint_rel_ms{0, 0, 1});
+    CHECK(frame() == empty);
+    clear_creatures();
+    REQUIRE(you.sees(spawn_test_monster("mon_zombie", east)));
+    CHECK(frame() != empty);
+    clear_creatures();
+    CHECK(frame() == empty);
 }
 
 #endif

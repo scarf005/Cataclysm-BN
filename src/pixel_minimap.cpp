@@ -7,6 +7,7 @@
 #    include "character.h"
 #    include "color.h"
 #    include "creature.h"
+#    include "cuboid_rectangle.h"
 #    include "debug.h"
 #    include "game.h"
 #    include "game_constants.h"
@@ -605,35 +606,33 @@ void pixel_minimap::render_critters( const tripoint_bub_ms &center )
     };
 
     cached_has_animated_beacons = false;
-    // Loop over view_tiles_count (the clipped view, not total_tiles_count) so that
-    // start_{x,y} + loop index always stays within the loaded cache for large bubbles.
-    // An inbounds() guard handles the opposite case (small bubble, wide screen) where
-    // view_tiles_count can exceed the cache dimensions.
-    for( int y = 0; y < view_tiles_count.y; y++ ) {
-        for( int x = 0; x < view_tiles_count.x; x++ ) {
-            const tripoint p = tripoint{ start_x + x, start_y + y, center.z() };
-            if( !access_cache.inbounds( tripoint_bub_ms( p ).xy() ) ) {
-                continue;
-            }
-            const lit_level lighting = access_cache.visibility_cache[access_cache.idx( p.x, p.y )];
-
-            if( lighting == lit_level::DARK || lighting == lit_level::BLANK ) {
-                continue;
-            }
-
-            const auto critter = g->critter_at( tripoint_bub_ms( p ), true );
-
-            if( critter == nullptr || !get_avatar().sees( *critter ) ) {
-                continue;
-            }
-
-            const auto critter_pos = projector->get_tile_pos( { x, y }, view_tiles_count );
-            const SDL_Rect critter_rect = SDL_Rect{ critter_pos.x, critter_pos.y, beacon_size.x, beacon_size.y };
-            const SDL_Color critter_color = get_critter_color( critter, flicker, mixture );
-            cached_has_animated_beacons = cached_has_animated_beacons || is_critter_animated( critter );
-
-            draw_beacon( critter_rect, critter_color );
+    // Visit the creatures, not the tiles of the view: far fewer creatures than tiles.
+    // Skip creatures outside the clipped view (view_tiles_count) or outside the loaded cache.
+    const auto view_origin = point( start_x, start_y );
+    const auto view_tiles = half_open_rectangle<point>( point_zero, view_tiles_count );
+    auto shown = g->get_creatures_if( [&]( const Creature & critter ) {
+        const auto p = critter.bub_pos();
+        if( p.z() != center.z() || !view_tiles.contains( p.xy().raw() - view_origin ) ||
+            !access_cache.inbounds( p.xy() ) ) {
+            return false;
         }
+        const auto lighting = access_cache.visibility_cache[access_cache.idx( p.x(), p.y() )];
+        // One creature for each tile, as game::critter_at picks it: the mount, not its rider.
+        return lighting != lit_level::DARK && lighting != lit_level::BLANK &&
+               g->critter_at( p, true ) == &critter && get_avatar().sees( critter );
+    } );
+    // Sort by row, then column, like the tile order of the view: same beacon on top of an overlap.
+    std::ranges::sort( shown, {}, []( const Creature * critter ) {
+        const auto p = critter->bub_pos();
+        return std::array{ p.y(), p.x() };
+    } );
+    for( auto *const critter : shown ) {
+        const auto critter_pos = projector->get_tile_pos( critter->bub_pos().xy().raw() - view_origin,
+                                 view_tiles_count );
+        const auto critter_rect = SDL_Rect{ .x = critter_pos.x, .y = critter_pos.y, .w = beacon_size.x, .h = beacon_size.y };
+        cached_has_animated_beacons = cached_has_animated_beacons || is_critter_animated( critter );
+
+        draw_beacon( critter_rect, get_critter_color( critter, flicker, mixture ) );
     }
 }
 
