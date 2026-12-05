@@ -5,7 +5,7 @@ on:
     branches: ["bench/json-libs"]
   workflow_dispatch:
 
-permissions: { contents: read }
+permissions: { contents: read, actions: read }
 
 env: {
   CATA_TEST_COMPUTE_ACCELERATION: cpu,
@@ -15,9 +15,13 @@ env: {
 # Prototype: the game's JSON read phase with JsonObject member tables built ahead on pool workers (CATA_JSON_INDEX,
 # src/utils/json_index.h). The build job builds the curses test binary once. Each load job runs one variant: the test
 # binary's startup loads bn, the reference mods and test_data through load_and_finalize_packs once per run, 5 runs,
-# with the load tracer (src/load_trace.h) on. The parse benchmark of the first report is tests/json_lib_bench_test.cpp.
+# with the load tracer (src/utils/load_trace.h) on. The parse benchmark of the first report is
+# tests/json_lib_bench_test.cpp.
+# Pushes that change only this file reuse the binaries of run 47521560134 (commit 3c55b05e7e, same C++ sources);
+# workflow_dispatch builds them. BASE_RUN holds the binaries of 62761bdc1e, before the index, for the [json] tests.
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
     timeout-minutes: 240
@@ -56,6 +60,7 @@ jobs:
 
   check:
     needs: build
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
     timeout-minutes: 90
@@ -64,7 +69,10 @@ jobs:
       - uses: actions/checkout@v5
         with: { persist-credentials: false, fetch-depth: 1 }
       - uses: actions/download-artifact@v4
-        with: { name: bins }
+        with:
+          name: bins
+          run-id: "${{ github.event_name == 'workflow_dispatch' && github.run_id || '47521560134' }}"
+          github-token: "${{ github.token }}"
       - name: libraries and index builders read the data like BN
         run: |
           tar --zstd -xf bins.tar.zst
@@ -74,8 +82,10 @@ jobs:
         run: |
           status=0
           for v in off scan yyjson simdjson; do
-            CATA_JSON_INDEX=$v build/tests/cata_test --rng-seed 1 "--user-dir=json-$v/" '[json]' > "json-$v.log" 2>&1 || status=1
-            tail -n 3 "json-$v.log"
+            CATA_JSON_INDEX=$v build/tests/cata_test -w NoTests --rng-seed 1 "--user-dir=json-$v/" '[json]' > "json-$v.log" 2>&1 || true
+            grep -E '^(test cases|All tests passed)' "json-$v.log"
+            grep -E '^(test cases|All tests passed)' json-off.log > want.txt
+            grep -qxFf want.txt <(grep -E '^(test cases|All tests passed)' "json-$v.log") || status=1
           done
           mod() {
             mkdir -p "data/mods/$1"
@@ -86,18 +96,26 @@ jobs:
           mod zz_json_err_type '{ "type": 5, "id": "zz_thing2" }'
           for v in off scan yyjson simdjson; do
             for m in zz_json_err_member zz_json_err_type; do
-              CATA_JSON_INDEX=$v build/tests/cata_test --rng-seed 1 "--user-dir=err-$v/" --mods=$m '~*' > "err-$m-$v.raw" 2>&1 || true
-              # Drop the start time line.
-              sed '/^Starting the actual test at/d' "err-$m-$v.raw" > "err-$m-$v.log"
+              CATA_JSON_INDEX=$v build/tests/cata_test -w NoTests --rng-seed 1 "--user-dir=err-$v/" --mods=$m '~*' > "err-$m-$v.log" 2>&1 || true
             done
           done
           grep -q 'bogus_member' err-zz_json_err_member-off.log || { echo "no unknown-member error"; status=1; }
           grep -q 'zz_json_err_type/items.json' err-zz_json_err_type-off.log || { echo "no wrong-type error"; status=1; }
           for m in zz_json_err_member zz_json_err_type; do
-            echo "== $m (off)"; grep -iE 'error|invalid|expected|json' "err-$m-off.log" | head -n 20
-            for v in scan yyjson simdjson; do diff "err-$m-off.log" "err-$m-$v.log" || status=1; done
+            echo "== $m (off)"; grep -E 'Json error' "err-$m-off.log"
           done
+          python3 .github/workflows/bench-json-libs-compare.py err . || status=1
           exit $status
+      # The same [json] tests on the binaries from before the index.
+      - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: bins, path: base, run-id: "47516503055", github-token: "${{ github.token }}" }
+      - name: json tests before the index
+        if: ${{ !cancelled() }}
+        run: |
+          tar --zstd -xf base/bins.tar.zst
+          build/tests/cata_test -w NoTests --rng-seed 1 --user-dir=json-base/ '[json]' > json-base.log 2>&1 || true
+          grep -E '^(test cases|All tests passed)' json-base.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -109,6 +127,7 @@ jobs:
 
   load:
     needs: build
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
     timeout-minutes: 90
@@ -121,7 +140,10 @@ jobs:
       - uses: actions/checkout@v5
         with: { persist-credentials: false, fetch-depth: 1 }
       - uses: actions/download-artifact@v4
-        with: { name: bins }
+        with:
+          name: bins
+          run-id: "${{ github.event_name == 'workflow_dispatch' && github.run_id || '47521560134' }}"
+          github-token: "${{ github.token }}"
       - name: load
         env: { CATA_JSON_INDEX: "${{ matrix.variant }}" }
         run: |
@@ -130,10 +152,9 @@ jobs:
           lscpu | sed -n 1,20p
           mkdir out
           for r in 1 2 3 4 5; do
-            CATA_LOAD_TRACE="$PWD/out/trace-$r.tsv" build/tests/cata_test --rng-seed 1 "--user-dir=load-$r/" \
-              --mods="$MODS" '~*' > "out/load-$r.raw" 2>&1 || echo "round $r exit $?"
-            grep -q 'MARK packs:json_read_done' "out/trace-$r.tsv" || { tail -n 40 "out/load-$r.raw"; exit 1; }
-            sed '/^Starting the actual test at/d' "out/load-$r.raw" > "out/load-$r.log"
+            CATA_LOAD_TRACE="$PWD/out/trace-$r.tsv" build/tests/cata_test -w NoTests --rng-seed 1 "--user-dir=load-$r/" \
+              --mods="$MODS" '~*' > "out/load-$r.log" 2>&1 || echo "round $r exit $?"
+            grep -q 'MARK packs:json_read_done' "out/trace-$r.tsv" || { tail -n 40 "out/load-$r.log"; exit 1; }
             grep 'MARK json_index:' "out/trace-$r.tsv"
           done
       - uses: actions/upload-artifact@v4
@@ -144,6 +165,8 @@ jobs:
     runs-on: ubuntu-24.04
     defaults: { run: { shell: bash } }
     steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1, sparse-checkout: .github }
       - uses: actions/download-artifact@v4
         with: { pattern: "load-*" }
       - name: summary
@@ -194,11 +217,7 @@ jobs:
                   print(f"| {v} | {phase.split('_')[0]} | {c['hits']} | {c['not_found']} | {c['unindexed_memory']} | {c['unindexed_other']} | {c['hits'] / max(total, 1) * 100:.1f}% | {max(hits) - min(hits)} |")
           EOF
           cat summary.txt >> "$GITHUB_STEP_SUMMARY"
-          status=0
-          for v in scan yyjson simdjson; do
-            for r in 1 2 3 4 5; do diff -q load-off/load-1.log "load-$v/load-$r.log" > /dev/null || { echo "messages differ: $v round $r"; diff load-off/load-1.log "load-$v/load-$r.log" | head -n 20; status=1; }; done
-          done
-          exit $status
+          python3 .github/workflows/bench-json-libs-compare.py load .
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: summary, path: summary.txt }
