@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <ctime>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -17,6 +18,12 @@ auto clock_ns(const clockid_t id) -> int64_t {
 auto tid() -> int {
     thread_local const auto id = static_cast<int>(syscall(SYS_gettid));
     return id;
+}
+
+auto thread_usage() -> rusage {
+    auto usage = rusage{};
+    getrusage(RUSAGE_THREAD, &usage);
+    return usage;
 }
 
 /// Open scopes on the calling thread.
@@ -38,6 +45,10 @@ scope::scope(const std::string_view name) {
     ++depth;
     real0_ = clock_ns(CLOCK_REALTIME);
     cpu0_ = clock_ns(CLOCK_THREAD_CPUTIME_ID);
+    const auto usage = thread_usage();
+    waits0_ = usage.ru_nvcsw;
+    preempts0_ = usage.ru_nivcsw;
+    faults0_ = usage.ru_minflt;
     mono0_ = clock_ns(CLOCK_MONOTONIC);
 }
 
@@ -45,10 +56,13 @@ scope::~scope() {
     if (out() == nullptr) { return; }
     const auto wall = clock_ns(CLOCK_MONOTONIC) - mono0_;
     const auto cpu = clock_ns(CLOCK_THREAD_CPUTIME_ID) - cpu0_;
+    const auto usage = thread_usage();
     --depth;
     std::fprintf(
-        out(), "%d\t%d\t%lld\t%lld\t%lld\t%s\n", tid(), depth, static_cast<long long>(real0_),
-        static_cast<long long>(wall), static_cast<long long>(cpu), name_.c_str());
+        out(), "%d\t%d\t%lld\t%lld\t%lld\t%s\twaits=%ld\tpreempts=%ld\tminor_faults=%ld\n", tid(),
+        depth, static_cast<long long>(real0_), static_cast<long long>(wall),
+        static_cast<long long>(cpu), name_.c_str(), usage.ru_nvcsw - waits0_,
+        usage.ru_nivcsw - preempts0_, usage.ru_minflt - faults0_);
 }
 
 auto mark(const std::string_view name) -> void {

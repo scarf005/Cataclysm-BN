@@ -2,6 +2,8 @@
 
 // Prototype: CATA_LOAD_TRACE=<file> writes one tab-separated line per scope and mark:
 //   tid depth start_realtime_ns wall_ns cpu_ns name
+// Scope lines go on with the thread's voluntary and involuntary context switches and minor page
+// faults during the scope: waits=N preempts=N minor_faults=N.
 
 #include <cstdint>
 #include <cstdio>
@@ -26,6 +28,9 @@ private:
     int64_t real0_ = 0;
     int64_t mono0_ = 0;
     int64_t cpu0_ = 0;
+    long waits0_ = 0;
+    long preempts0_ = 0;
+    long faults0_ = 0;
 };
 
 /// Writes an instant marker; its CPU column holds the thread's CPU time so far.

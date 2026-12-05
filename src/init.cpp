@@ -195,6 +195,19 @@ auto copy_stream( const memory_istream &stream ) -> shared_ptr_fast<memory_istre
     return copy;
 }
 
+/// Prototype: CATA_JSON_INDEX_READ_ONLY=1 drops the indexes once all files are read, so that
+/// finalization scans every object, to tell the index's cost there apart.
+auto drop_json_indexes_if_asked() -> void
+{
+    if( std::getenv( "CATA_JSON_INDEX_READ_ONLY" ) == nullptr ) {
+        return;
+    }
+    const auto lt = load_trace::scope( "json_index:drop" );
+    for( auto &entry : loaded_data_files() ) {
+        entry.second->set_json_index( nullptr );
+    }
+}
+
 auto mark_json_index_counts( const std::string_view when ) -> void
 {
     if( load_trace::out() == nullptr ) {
@@ -1111,6 +1124,7 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
 
     load_trace::mark( "packs:json_read_done" );
     mark_json_index_counts( "json_read_done" );
+    drop_json_indexes_if_asked();
     loader.finalize_loaded_data( ui );
     load_trace::mark( "packs:finalize_done" );
     mark_json_index_counts( "finalize_done" );
