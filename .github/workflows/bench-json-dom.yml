@@ -191,10 +191,10 @@ jobs:
         run: |
           python3 .github/workflows/bench-json-dom-summary.py load-* | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # The Linux test suite of the tiles test binary in DOM mode, split like the Linux CI tests.
+  # The Linux test suite of the tiles test binary in DOM mode, split like the Linux CI tests. Pushes always run it.
   tests:
     needs: build
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_tests }}
+    if: ${{ github.event_name == 'push' || inputs.full_tests }}
     strategy:
       fail-fast: false
       matrix:
