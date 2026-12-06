@@ -1,0 +1,141 @@
+name: bench-faster-turn
+
+on:
+  push:
+    branches: ["bench/faster-turn"]
+  workflow_dispatch:
+
+permissions: { contents: read, actions: read }
+
+# Benchmark only, never merged: CPU time for each turn of the real tiles game at three commits of perf/faster-turn.
+# The build jobs build cataclysm-bn-tiles of each commit. Each measure job loads the two scene saves
+# (.github/bench/faster-turn/*.tar.zst) on a virtual display, sends 80 key presses for each scene and reads the CPU
+# time of the game from /proc (scene.sh). GitHub hands out runners with different CPUs, so each measure job runs
+# all three binaries on one runner, 5 rounds with the binaries interleaved, and the jobs only repeat that on other
+# runners. A runner has no GPU: OPTS selects the 2D renderer and the compute path (lightmap, visibility).
+env:
+  OPTS: USE_LANG=en_US,RENDERER=software,COMPUTE_ACCELERATION=cpu
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 240
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: base, sha: 809c446d1cb486fe086fc8e349d2ea76f629b5de }
+          - { name: mid, sha: aee539a06b5c592d463bc11e3c235028aac78792 }
+          - { name: head, sha: 3bec2973eeaa2d5e13c91c1a7f682a85c6913ef2 }
+    env:
+      ZSTD_CLEVEL: 3
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1, ref: "${{ matrix.sha }}" }
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        with:
+          key: bench-faster-turn-${{ matrix.name }}
+          restore-keys: |
+            bench-faster-turn-
+            linux-clang-main
+            linux-clang-
+          max-size: 3G
+          evict-old-files: job
+
+      # Same configuration as the Linux CI build, so that its ccache hits.
+      - name: build
+        run: |
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF \
+            -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          grep -E '^(CMAKE_BUILD_TYPE|TILES|DYNAMIC_ATLAS|SOUND|CMAKE_CXX_COMPILER):' build/CMakeCache.txt
+          cmake --build build --target cataclysm-bn-tiles -j 4
+          mkdir -p pkg/lib
+          cp "$(find build -name cataclysm-bn-tiles -type f | head -n 1)" pkg/
+          find build -name '*.so*' -not -path '*/CMakeFiles/*' -exec cp -a {} pkg/lib/ \;
+          LD_LIBRARY_PATH=pkg/lib ldd pkg/cataclysm-bn-tiles
+          tar --zstd -cf game-${{ matrix.name }}.tar.zst -C pkg .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: game-${{ matrix.name }}
+          path: game-${{ matrix.name }}.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+
+  measure:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 240
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3]
+    env:
+      OUT: turn-${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { pattern: game-*, merge-multiple: true }
+      - name: install the virtual display and the key sender
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth xdotool imagemagick
+      - name: measure
+        run: |
+          mkdir -p "$OUT"
+          { echo "nproc $(nproc)"; lscpu | grep -E 'Model name|^CPU\(s\)|Thread'; } | tee "$OUT/cpu.txt"
+          for b in base mid head; do
+            mkdir -p "games/$b"
+            tar --zstd -xf "game-$b.tar.zst" -C "games/$b"
+          done
+          Xvfb :99 -screen 0 1920x1080x24 > "$OUT/xvfb.log" 2>&1 &
+          export DISPLAY=:99
+          sleep 2
+          for r in 1 2 3 4 5; do
+            for scene in town-pass town-walk town-zoom field-pass field-walk; do
+              for b in base mid head; do
+                dir="$OUT/$scene/$b/$r"
+                shot=
+                if [[ $r == 1 ]]; then shot=1; fi
+                echo "== round $r $scene $b $(date +%T)"
+                SHOT=$shot bash .github/bench/faster-turn/scene.sh "$scene" "games/$b" "$dir" || echo "FAILED $dir"
+              done
+            done
+          done
+          cat "$OUT/town-pass/head/1/backend.txt" | tee "$OUT/backend.txt"
+          python3 .github/bench/faster-turn/summary.py "$OUT" | tee "$OUT/summary.md"
+          cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ env.OUT }}
+          path: |
+            ${{ env.OUT }}/*.txt
+            ${{ env.OUT }}/*.md
+            ${{ env.OUT }}/*.log
+            ${{ env.OUT }}/*/*/*/cpu.txt
+            ${{ env.OUT }}/*/*/*/backend.txt
+            ${{ env.OUT }}/*/*/*/game.log
+            ${{ env.OUT }}/*/*/*/debug.log
+            ${{ env.OUT }}/*/*/*/after.png
+
+  summary:
+    needs: measure
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { pattern: turn-* }
+      - name: summary of all runners
+        run: python3 .github/bench/faster-turn/summary.py turn-* | tee -a "$GITHUB_STEP_SUMMARY"
