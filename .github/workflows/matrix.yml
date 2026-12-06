@@ -297,6 +297,11 @@ jobs:
               --gpu-backend=software || status=1
           done
 
+          # PR 11171 review: unload/reload repro runs in its own process (local review branch only)
+          if [ "${{ matrix.group }}" = "1/2" ]; then
+            build/tests/cata_test -w NoTests "[pr11171_reload]" --error-format=github-action || status=1
+          fi
+
           # Run test with all mods (curses only, once)
           if [ "${{ matrix.group }}" = "1/2" ]; then
             blacklist=build-scripts/mod_test_blacklist
