@@ -1,0 +1,128 @@
+name: bench-json-dom-profile
+
+on:
+  push:
+    branches: ["bench/json-dom-profile"]
+
+permissions: { contents: read, actions: read }
+
+# Measurement only, never merged: a sampled CPU profile of the main thread during the JSON read phase of the game
+# data load of the bench/json-dom prototype, in DOM mode (the default) and in text mode (CATA_JSON_DOM=0). The
+# game samples its main thread itself (src/utils/load_trace.cpp, CATA_LOAD_SAMPLE: a SIGPROF timer on the
+# main thread's CPU time, 250 us, backtrace() into memory), the job symbolizes the addresses with llvm-symbolizer
+# and cuts the window between the tracer marks packs:lua_preload_done and packs:json_read_done
+# (.github/workflows/bench-json-dom-profile.py).
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 300
+    defaults: { run: { shell: bash } }
+    env:
+      ZSTD_CLEVEL: 3
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        with:
+          key: bench-json-dom-profile
+          restore-keys: |
+            bench-json-dom-profile
+            bench-json-dom
+            bench-tileset-load-ahead
+            linux-clang-main
+            linux-clang-
+          max-size: 3G
+          evict-old-files: job
+
+      # Same configuration as the bench-json-dom build (RelWithDebInfo, so the binary has the inline debug info).
+      - name: build
+        run: |
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF \
+            -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          cmake --build build --target cataclysm-bn-tiles -j 4
+          bin=$(find build -name cataclysm-bn-tiles -type f | head -n 1)
+          echo "$bin" > bin-path
+          ldd "$bin"
+          # Keep the build paths of the shared libraries for the RUNPATHs into build/.
+          { find build -name '*.so*'; echo "$bin"; echo bin-path; } > bin-files
+          tar --zstd -cf bins.tar.zst -T bin-files
+
+      - uses: actions/upload-artifact@v4
+        with: { name: bins, path: bins.tar.zst, if-no-files-found: error, compression-level: 0 }
+
+  profile:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    env:
+      OUT: prof
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { name: bins }
+      - name: install the tools
+        run: |
+          command -v xvfb-run > /dev/null || { apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth; }
+          command -v llvm-symbolizer > /dev/null || ln -sf "$(command -v llvm-symbolizer-22)" /usr/local/bin/llvm-symbolizer || true
+          command -v llvm-symbolizer > /dev/null || { apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends llvm-22; ln -sf /usr/bin/llvm-symbolizer-22 /usr/local/bin/llvm-symbolizer; }
+          # Symbols of the C library (malloc internals, memcpy variants), found by llvm-symbolizer under /usr/lib/debug.
+          apt-get update || true
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libc6-dbg || echo "no libc6-dbg"
+          llvm-symbolizer --version
+      - name: profile
+        run: |
+          tar --zstd -xf bins.tar.zst
+          bin=$(cat bin-path)
+          mkdir -p "$OUT"
+          { echo "nproc $(nproc)"; lscpu | grep -E 'Model name|^CPU\(s\)|Thread'; } | tee "$OUT/cpu.txt"
+          export SDL_AUDIODRIVER=dummy
+          # Rounds interleave the four variants: sampled and plain runs of both modes, each with a fresh profile.
+          for r in 1 2 3; do
+            for v in dom text dom-plain text-plain; do
+              dir="$PWD/$OUT/$v/$r"
+              mkdir -p "$dir/profile/config"
+              (
+                if [[ $v == text* ]]; then export CATA_JSON_DOM=0; fi
+                if [[ $v != *-plain ]]; then export CATA_LOAD_SAMPLE="$dir/samples.txt"; fi
+                CATA_BENCH_LOAD_EXIT=1 CATA_LOAD_TRACE="$dir/trace.tsv" timeout 300 \
+                  xvfb-run -a -s '-screen 0 1920x1080x24' "$bin" \
+                  --userdir "$dir/profile/" --configdir "$dir/profile/config/" > "$dir/stdout.log" 2>&1
+              ) || echo "$v round $r exit $?"
+              cp "$dir/profile/config/debug.log" "$dir/debug.log" || true
+              rm -rf "$dir/profile"
+              cat "$dir/stdout.log"
+              if ! grep -q 'MARK packs:lua_main_done' "$dir/trace.tsv" 2> /dev/null; then
+                tail -n 60 "$dir/debug.log" || true
+                exit 1
+              fi
+              if [[ $v != *-plain && ! -s "$dir/samples.txt" ]]; then
+                echo "no samples in $dir"
+                exit 1
+              fi
+            done
+          done
+      - name: analyze
+        run: |
+          python3 -I .github/workflows/bench-json-dom-profile.py "$OUT" "$OUT/folded" | tee "$OUT/report.md"
+          { echo '```'; cat "$OUT/cpu.txt"; echo '```'; cat "$OUT/report.md"; } >> "$GITHUB_STEP_SUMMARY"
+      - name: pack the raw data
+        if: always()
+        run: |
+          tar --zstd -cf raw.tar.zst "$OUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile
+          path: |
+            raw.tar.zst
+            ${{ env.OUT }}/report.md
+            ${{ env.OUT }}/cpu.txt
+          if-no-files-found: warn
+          compression-level: 0

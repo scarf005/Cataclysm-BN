@@ -240,11 +240,13 @@ auto init_sdl_platform( bool init_audio ) -> bool
                  use_tiles ? 1 : 0, get_thread_pool().num_workers(), load_trace::tid(),
                  world_generator->active_world->info->active_mod_order.size() );
     std::fflush( stdout );
+    load_trace::start_sampling();
     {
         auto ui = loading_ui( true );
         init::load_world_modfiles( ui, world_generator->active_world.get(), SAVE_ARTIFACTS );
     }
     load_trace::mark( "bench:load_done" );
+    load_trace::dump_samples();
     const auto *const ts = tilecontext ? tilecontext->current_tileset() : nullptr;
     std::printf( "bench: tileset=%s\n", ts ? ts->get_tileset_id().c_str() : "none" );
 #if !defined(_WIN32)
