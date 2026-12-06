@@ -13,12 +13,14 @@ on:
 permissions: { contents: read, actions: read }
 
 # Prototype, never merged: the game data load with JSON read from a yyjson DOM parsed on pool workers (dom, the
-# default) and with the text parser (text, CATA_JSON_DOM=0). The build job builds cataclysm-bn-tiles and
-# cata_test-tiles once. The check job runs the [json] tests in both modes, including the DOM equivalence test over
-# every data file, and compares the data errors of three broken mods in both modes. The load jobs run the game with
-# CATA_BENCH_LOAD_EXIT, which makes a world with the default mods, loads its data, writes the load tracer
-# (src/utils/load_trace.h) output and exits. GitHub hands out runners with different CPUs, so each load job runs
-# both variants on one runner, 5 rounds with the variants interleaved, and the jobs only repeat that on other runners.
+# default) and with the text parser (text, CATA_JSON_DOM=0). CATA_JSON_DOM_STAGE3 picks the stage 3 steps of DOM
+# mode (src/utils/json_dom.h): dom-s2 has none of them (stage 2), dom-a step a, dom-ab steps a and b, dom-all every
+# step, and dom the defaults. The build job builds cataclysm-bn-tiles and cata_test-tiles once. The check job runs
+# the [json] tests in each mode, including the DOM equivalence test over every data file, and compares the data
+# errors of three broken mods in each mode with text mode. The load jobs run the game with CATA_BENCH_LOAD_EXIT,
+# which makes a world with the default mods, loads its data, writes the load tracer (src/utils/load_trace.h) output
+# and exits. GitHub hands out runners with different CPUs, so each load job runs every variant on one runner, 5
+# rounds with the variants interleaved, and the jobs only repeat that on other runners.
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -74,20 +76,28 @@ jobs:
       # Without the shaders the test teardown logs GPU pipeline errors and cata_test exits with 1.
       - name: generate shaders
         run: bash build-scripts/generate-shaders.sh
-      - name: "[json] tests in both modes, data errors in both modes"
+      - name: "[json] tests in each mode, data errors in each mode"
         run: |
           tar --zstd -xf bins.tar.zst
           mkdir -p lang/mo
           command -v xvfb-run > /dev/null || { apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth; }
           export SDL_AUDIODRIVER=dummy
           t() { xvfb-run -a -s '-screen 0 1280x1024x24' build/tests/cata_test-tiles --gpu-backend=software "$@"; }
+          variant_env() {
+            case $1 in
+              text) export CATA_JSON_DOM=0 ;;
+              dom-s2) export CATA_JSON_DOM_STAGE3=0 ;;
+              dom-all) export CATA_JSON_DOM_STAGE3=abc ;;
+            esac
+          }
+          variants="dom dom-all dom-s2 text"
           status=0
           # Hidden [.] tests are left out like in the Linux CI tests: the translation style checks there
           # fail since #6816 turned the rule off.
-          echo "== [json] with DOM mode"
-          t -w NoTests --rng-seed 1 --user-dir=json-dom/ '[json]~[.]' -d yes 2>&1 | tee json-dom.log || status=1
-          echo "== [json] with text mode"
-          CATA_JSON_DOM=0 t -w NoTests --rng-seed 1 --user-dir=json-text/ '[json]~[.]' 2>&1 | tee json-text.log || status=1
+          for v in $variants; do
+            echo "== [json] with $v"
+            ( variant_env "$v"; t -w NoTests --rng-seed 1 "--user-dir=json-$v/" '[json]~[.]' -d yes 2>&1 | tee "json-$v.log" ) || status=1
+          done
           mod() {
             mkdir -p "data/mods/$1"
             printf '[ { "type": "MOD_INFO", "id": "%s", "name": "%s", "authors": [ "x" ], "description": "x", "category": "content", "dependencies": [ "bn" ] } ]\n' "$1" "$1" > "data/mods/$1/modinfo.json"
@@ -97,10 +107,10 @@ jobs:
           mod zz_json_err_type '{ "type": 5, "id": "zz_thing2" }'
           mod zz_json_err_nested '{ "type": "GENERIC", "id": "zz_thing3", "name": { "str": "thing" }, "description": "x", "weight": "1 g", "volume": "1 ml", "explosion": { "distance_factor": 0.5 } }'
           mods="zz_json_err_member zz_json_err_type zz_json_err_nested"
-          for v in dom text; do
+          for v in $variants; do
             for m in $mods; do
               (
-                if [[ $v == text ]]; then export CATA_JSON_DOM=0; fi
+                variant_env "$v"
                 t -w NoTests --rng-seed 1 "--user-dir=err-$v/" --mods=$m '~*' > "err-$m-$v.log" 2>&1
               ) || true
             done
@@ -149,12 +159,15 @@ jobs:
           { echo "nproc $(nproc)"; lscpu | grep -E 'Model name|^CPU\(s\)|Thread'; } | tee "$OUT/cpu.txt"
           export SDL_AUDIODRIVER=dummy
           # Fresh profile, so the renderer is the default (the first SDL render driver).
+          # The variants of bench-json-dom-summary.py; the stage 3 letters follow "dom-", "s2" has none.
           for r in 1 2 3 4 5; do
-            for v in dom text; do
+            for v in text dom-s2 dom-a dom-ab; do
               dir="$PWD/$OUT/$v/$r"
               mkdir -p "$dir/profile/config"
               (
                 if [[ $v == text ]]; then export CATA_JSON_DOM=0; fi
+                if [[ $v == dom-s2 ]]; then export CATA_JSON_DOM_STAGE3=0; fi
+                if [[ $v == dom-a* ]]; then export CATA_JSON_DOM_STAGE3="${v#dom-}"; fi
                 CATA_BENCH_LOAD_EXIT=1 CATA_LOAD_TRACE="$dir/trace.tsv" timeout 300 \
                   xvfb-run -a -s '-screen 0 1920x1080x24' "$bin" \
                   --userdir "$dir/profile/" --configdir "$dir/profile/config/" > "$dir/stdout.log" 2>&1

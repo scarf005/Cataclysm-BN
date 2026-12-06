@@ -64,14 +64,14 @@ OTHER = "everything else"
 # Inclusive time under the loader of a JSON type, searched in the cleaned function names of the whole stack.
 LOADERS = [
     ("item_group", r"Item_factory::load_item_group$"),
-    ("recipe", r"recipe_dictionary::load_recipe$"),
+    ("recipe (recipe_dictionary::load)", r"recipe_dictionary::load$"),
     ("item types (Item_factory::load_*, not item_group)", r"Item_factory::load_(?!item_group)"),
-    ("MONSTER (MonsterGenerator::load_monster)", r"MonsterGenerator::load_monster$"),
+    ("MONSTER (mtype::load)", r"mtype::load$"),
     ("terrain / furniture", r"(^|::)load_(terrain|furniture)$"),
-    ("mutation (mutation_branch::load_trait)", r"mutation_branch::load_trait$"),
+    ("mutation (mutation_branch::load)", r"mutation_branch::load$"),
     ("palette (mapgen_palette::load)", r"mapgen_palette::load$"),
     ("talk_topic", r"(^|::)load_talk_topic$"),
-    ("overmap_terrain (overmap_terrains::load)", r"overmap_terrains::load$"),
+    ("overmap_terrain (oter_type_t::load)", r"oter_type_t::load$"),
     ("reference: DynamicDataLoader::load_object", r"DynamicDataLoader::load_object$"),
     ("reference: DynamicDataLoader::load_data_from_path", r"DynamicDataLoader::load_data_from_path$"),
 ]

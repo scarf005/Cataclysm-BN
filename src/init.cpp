@@ -1191,6 +1191,8 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
     }
     const auto stop_prefetch = on_out_of_scope( &stop_json_dom_prefetch );
     load_trace::mark( json_dom_enabled() ? "json_dom:mode dom" : "json_dom:mode text" );
+    load_trace::mark( std::format( "json_dom:stage3 lookup={:d} object={:d}",
+                                   json_dom_stage3().lookup, json_dom_stage3().object ) );
 
 #if defined(TILES)
     // Loading the tileset comes last, but the part of it without game data and renderer calls
