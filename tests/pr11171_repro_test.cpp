@@ -1,5 +1,6 @@
 // Local reproduction for PR 11171 review findings. Not for upstream.
 #include "catch/catch.hpp"
+#include "construction.h"
 #include "debug.h"
 #include "event/achievement.h"
 #include "flag.h"
@@ -29,6 +30,36 @@ auto count_of(const std::string& hay, const std::string& needle) -> size_t {
     return n;
 }
 
+/// Loads one JSON object through the generic factory loader registered for `type`.
+auto load_one(const std::string& type, const std::string& json) -> bool {
+    auto is = std::istringstream(json);
+    auto jsin = JsonIn(is);
+    auto jo = jsin.get_object();
+    jo.allow_omitted_members();
+    auto loaded = false;
+    for (const auto& [t, load] : generic_factory_base::get_all_loaders()) {
+        if (t == type) {
+            load(jo, "dda");
+            loaded = true;
+        }
+    }
+    return loaded;
+}
+
+/// Runs the generic factory checker named `name` and returns its debugmsg output.
+auto run_checker(const std::string& name) -> std::string {
+    auto msg = std::string();
+    auto found = false;
+    for (const auto& [n, check] : generic_factory_base::get_all_checkers()) {
+        if (n == name) {
+            msg += capture_debugmsg_during(check);
+            found = true;
+        }
+    }
+    REQUIRE(found);
+    return msg;
+}
+
 } // namespace
 
 /// Each mutation category lists a trait once; finalize must not append the same trait repeatedly.
@@ -41,13 +72,15 @@ TEST_CASE("pr11171_mutation_category_has_no_duplicates", "[pr11171]") {
     }
 }
 
-/// A technique that requires a missing buff must be reported by its own check().
+/// A technique that requires a missing buff must be reported by the technique consistency pass.
 TEST_CASE("pr11171_technique_check_reports_its_own_missing_buff", "[pr11171]") {
-    auto tec = ma_technique();
-    tec.id = matec_id("pr11171_tec");
-    tec.reqs.req_buffs.insert(mabuff_id("pr11171_missing_buff_tec"));
-    const auto msg = capture_debugmsg_during([&]() { tec.check(); });
-    CHECK(count_of(msg, "pr11171_missing_buff_tec") == 1);
+    REQUIRE(load_one(
+        "technique",
+        R"({"type":"technique","id":"test_pr11171_tec","name":"x",)"
+        R"("req_buffs":["test_pr11171_missing_buff_tec"]})"));
+    const auto msg = run_checker("Martial Art Techniques");
+    INFO(msg.substr(0, 400));
+    CHECK(count_of(msg, "test_pr11171_missing_buff_tec") == 1);
 }
 
 /// One buff with one missing required buff must produce one error in the buff consistency pass.
@@ -120,4 +153,38 @@ TEST_CASE("pr11171_achievement_requirements_are_finalized", "[pr11171]") {
     }
     INFO("requirements with becomes_false: " << marked);
     CHECK(marked > 0);
+}
+
+/// A disease with an unknown symptom effect must be reported by the disease consistency pass.
+TEST_CASE("pr11171_disease_check_reports_bad_symptoms", "[pr11171]") {
+    REQUIRE(load_one(
+        "disease_type",
+        R"({"type":"disease_type","id":"test_pr11171_disease",)"
+        R"("symptoms":"test_pr11171_missing_effect",)"
+        R"("affected_bodyparts":[]})"));
+    const auto msg = run_checker("Disease Types");
+    CHECK(count_of(msg, "test_pr11171_missing_effect") == 1);
+}
+
+/// A scent type with an unknown species must be reported by the scent consistency pass.
+TEST_CASE("pr11171_scent_check_reports_bad_species", "[pr11171]") {
+    REQUIRE(load_one(
+        "scent_type",
+        R"({"type":"scent_type","id":"test_pr11171_scent",)"
+        R"("receptive_species":["test_pr11171_missing_species"]})"));
+    const auto msg = run_checker("Scent types");
+    CHECK(count_of(msg, "test_pr11171_missing_species") == 1);
+}
+
+/// A construction whose `using` requirement is blacklisted must not be listed for the player.
+TEST_CASE("pr11171_construction_using_blacklisted_requirement_is_hidden", "[pr11171]") {
+    const auto con = construction_str_id("test_pr11171_con");
+    REQUIRE(con.is_valid());
+    REQUIRE(con->is_blacklisted());
+    const auto& sorted = constructions::get_all_sorted();
+    const auto listed = std::ranges::count_if(sorted, [&](const construction_id& id) {
+        return id.is_valid() && id->id == con;
+    });
+    INFO("test_pr11171_con entries in get_all_sorted(): " << listed);
+    CHECK(listed == 0);
 }

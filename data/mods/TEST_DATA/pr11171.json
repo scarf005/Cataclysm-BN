@@ -1,0 +1,32 @@
+[
+  {
+    "type": "GENERIC",
+    "id": "test_pr11171_blacklisted",
+    "name": "TEST pr11171 blacklisted item",
+    "description": "Blacklisted item for the PR 11171 review repro.",
+    "weight": "1 g",
+    "volume": "250 ml",
+    "material": [ "steel" ],
+    "symbol": "x",
+    "color": "white"
+  },
+  {
+    "type": "ITEM_BLACKLIST",
+    "items": [ "test_pr11171_blacklisted" ]
+  },
+  {
+    "type": "requirement",
+    "id": "test_pr11171_req",
+    "components": [ [ [ "test_pr11171_blacklisted", 1 ] ] ]
+  },
+  {
+    "type": "construction",
+    "id": "test_pr11171_con",
+    "group": "install_wind_turbine",
+    "category": "WORKSHOP",
+    "time": "1 m",
+    "using": [ [ "test_pr11171_req", 1 ] ],
+    "pre_special": "check_empty",
+    "post_terrain": "t_rock_floor"
+  }
+]
