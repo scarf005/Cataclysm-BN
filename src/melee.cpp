@@ -784,14 +784,6 @@ auto technique_unavailable_reason( Character &self, Creature &target,
         return _( "human target only" );
     }
 
-    if( self.is_armed() && !tec.reqs.melee_allowed && tec.reqs.unarmed_allowed ) {
-        return _( "unarmed only" );
-    }
-
-    if( !self.is_armed() && !tec.reqs.unarmed_allowed && tec.reqs.melee_allowed ) {
-        return _( "requires a weapon" );
-    }
-
     if( !tec.aoe.empty() && !aoe_technique_is_valid( self, target, tec ) ) {
         return technique_aoe_reason( self, target, tec );
     }
