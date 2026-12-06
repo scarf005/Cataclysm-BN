@@ -299,7 +299,8 @@ jobs:
 
           # PR 11171 review: unload/reload repro runs in its own process (local review branch only)
           if [ "${{ matrix.group }}" = "1/2" ]; then
-            build/tests/cata_test -w NoTests "[pr11171_reload]" --error-format=github-action || status=1
+            timeout --signal=SEGV 600 build/tests/cata_test -w NoTests "[pr11171_reload]" --error-format=github-action || status=1
+            cat test_user_dir*/config/crash.log config/crash.log 2>/dev/null || true
           fi
 
           # Run test with all mods (curses only, once)
