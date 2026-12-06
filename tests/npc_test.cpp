@@ -1,4 +1,5 @@
 #include "../src/map/map.h"
+#include "../src/overmap/overmap.h"
 #include "../src/overmap/overmapbuffer.h"
 #include "../src/vehicle/vehicle_part.h"
 #include "../src/vehicle/vpart_position.h"
@@ -23,6 +24,7 @@
 #include "npc_attitude_message.h"
 #include "npc_class.h"
 #include "numeric_interval.h"
+#include "options_helpers.h"
 #include "pimpl.h"
 #include "player_helpers.h"
 #include "recipe.h"
@@ -660,4 +662,44 @@ TEST_CASE("calm_npc_reassesses_danger_in_a_multi_turn_tick_in_activity_skip", "[
     set_time(calendar::turn_zero + 12_hours + 13_turns);
     guy.move();
     CHECK(guy.current_target() == static_cast<Creature*>(&zombie));
+}
+
+namespace {
+
+// Local-only test access to the private game::perhaps_add_random_npc.
+struct random_npc_tag {
+    using type = void (game::*)();
+    friend auto member(random_npc_tag) -> type;
+};
+template <typename Tag, typename Tag::type M> struct rob {
+    friend auto member(Tag) -> typename Tag::type { return M; }
+};
+template struct rob<random_npc_tag, &game::perhaps_add_random_npc>;
+
+} // namespace
+
+/// Local test for #5236. Every overmap tile within 30 tiles of the avatar is a lake.
+/// Call the random NPC spawner 200 times. Expect no random NPC on a river or lake tile.
+TEST_CASE("local_random_npc_never_spawns_on_lake_near_avatar", "[npc][local]") {
+    clear_all_state();
+    const auto random_npc = override_option("RANDOM_NPC", "true");
+    const auto density = override_option("NPC_DENSITY", "100");
+    set_time(calendar::turn_zero + 1_hours);
+    auto& omb = get_overmapbuffer(get_avatar().get_dimension());
+    const auto center = get_avatar().abs_omt_pos();
+    for (auto x = -30; x <= 30; ++x) {
+        for (auto y = -30; y <= 30; ++y) {
+            omb.ter_set(tripoint_abs_omt(center.x() + x, center.y() + y, 0),
+                        oter_id("lake_surface"));
+        }
+    }
+    for (auto i = 0; i < 200; ++i) { (g.get()->*member(random_npc_tag{}))(); }
+    auto spawned = 0;
+    for (const auto& guy : omb.get_npcs_near_player(130)) {
+        const auto omt = guy->abs_omt_pos();
+        CAPTURE(omt);
+        CHECK_FALSE(is_river_or_lake(omb.ter(tripoint_abs_omt(omt.xy(), 0))));
+        ++spawned;
+    }
+    CHECK(spawned > 0);
 }

@@ -1114,5 +1114,15 @@
     "name": { "str": "TEST bionic" },
     "description": "A bionic that has no effect.",
     "occupied_bodyparts": [ [ "torso", 1 ] ]
+  },
+  {
+    "id": "test_mech_weapon",
+    "type": "GENERIC",
+    "name": "TEST mech weapon",
+    "symbol": "/",
+    "description": "This item exists only for testing purposes.",
+    "weight": "1 kg",
+    "volume": "1 L",
+    "flags": [ "NO_UNWIELD" ]
   }
 ]

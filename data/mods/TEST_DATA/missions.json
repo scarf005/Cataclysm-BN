@@ -1,0 +1,10 @@
+[
+  {
+    "id": "TEST_MISSION_FIND_MONSTER",
+    "type": "mission_definition",
+    "name": { "str": "Find a test monster" },
+    "goal": "MGOAL_FIND_MONSTER",
+    "difficulty": 1,
+    "value": 0
+  }
+]
