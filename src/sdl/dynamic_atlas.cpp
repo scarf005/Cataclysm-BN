@@ -21,13 +21,11 @@ template <typename T> static auto round_up(T n, T m) -> T {
     return ((n + m - 1) / m) * m;
 }
 
-static auto use_texture_streaming() -> bool {
-    static std::unordered_map<std::string, bool> auto_values = {
+static auto use_texture_streaming(const std::string_view renderer) -> bool {
+    static const auto auto_values = std::unordered_map<std::string_view, bool>{
         {SDL_SOFTWARE_RENDERER, false},
         {SDL_GPU_RENDERER, true},
     };
-    const auto& r = get_sdl_renderer();
-    const auto renderer = SDL_GetRendererName(r.get());
     switch (preload_config::get_texture_streaming()) {
         default:
         case preload_config::tristate::auto_select: {
@@ -42,6 +40,18 @@ static auto use_texture_streaming() -> bool {
             return false;
         }
     }
+}
+
+auto read_renderer_facts(const SDL_Renderer_Ptr& r) -> renderer_facts {
+    if (!r) { return {}; }
+    const auto name = std::string_view(SDL_GetRendererName(r.get()));
+    const auto props = SDL_GetRendererProperties(r.get());
+    return {
+        .software = name == SDL_SOFTWARE_RENDERER,
+        .max_texture_size = static_cast<int>(
+            SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0)),
+        .streaming = use_texture_streaming(name),
+    };
 }
 
 struct stripe_texture_packer final: detail::texture_packer {
@@ -153,21 +163,14 @@ auto dynamic_atlas::find_sheet(const SDL_Texture_SharedPtr& tex) -> sprite_sheet
     return it == sheet_indices.end() ? nullptr : &sheets[it->second];
 }
 
-auto dynamic_atlas::assign_id_internal(const size_t id, const atlas_texture& tex) -> bool {
-    const auto it = sheet_indices.find(std::get<0>(tex).get());
-    if (it == sheet_indices.end()) { return false; }
-
-    auto [iter, ok] = sprite_ids.emplace(id, std::make_pair(it->second, std::get<1>(tex)));
-    return ok;
+auto dynamic_atlas::sprite_texture(const atlas_sprite& sprite) const -> atlas_texture {
+    return atlas_texture{sheets[sprite.sheet].texture, sprite.rect};
 }
 
 auto dynamic_atlas::find_sprite(const size_t id) -> std::optional<atlas_texture> {
     const auto it = sprite_ids.find(id);
     if (it == sprite_ids.end()) { return std::nullopt; }
-
-    auto [sheet_idx, rect] = it->second;
-
-    return atlas_texture{sheets[sheet_idx].texture, rect};
+    return sprite_texture(it->second);
 }
 
 void dynamic_atlas::start_batch() {
@@ -180,6 +183,7 @@ void dynamic_atlas::end_batch() {
     if (!is_batching) { return; }
 
     is_batching = false;
+    create_textures();
     for (auto& s : sheets) {
         if (s.dirty) {
             s.dirty = false;
@@ -210,28 +214,39 @@ auto dynamic_atlas::get_or_create_sprite(
     return create_sprite(w, h, id, cb);
 }
 
+auto dynamic_atlas::get_or_place_sprite(
+    const int w, const int h, const std::optional<size_t>& id, const sprite_callback& cb)
+    -> atlas_sprite {
+    const auto existing = id.has_value() ? sprite_ids.find(id.value()) : sprite_ids.end();
+    if (existing != sprite_ids.end()) { return existing->second; }
+    return place_sprite(w, h, id, cb);
+}
+
+auto dynamic_atlas::place_sprite(
+    const int w, const int h, const std::optional<size_t>& id, const sprite_callback& blitFn)
+    -> atlas_sprite {
+    // TODO: Update sprite instead of allocating a new one if ID already exists?
+    const auto sprite = allocate_sprite_internal(w, h);
+    if (id.has_value() && !sprite_ids.emplace(id.value(), sprite).second) {
+        debugmsg("Duplicate sprite ID in atlas: %x", id.value());
+    }
+    // Keep the CPU copy of the sheet current, so get_or_default reads sprites without a GPU
+    // readback.
+    blitFn(sheets[sprite.sheet].surface.get(), &sprite.rect);
+    return sprite;
+}
+
 auto dynamic_atlas::create_sprite(
     const int w, const int h, const std::optional<size_t>& id, const sprite_callback& blitFn)
     -> atlas_texture {
-    // TODO: Update sprite instead of allocating a new one if ID already exists?
-    auto atl_tex = allocate_sprite_internal(w, h);
-    if (id.has_value() && !this->assign_id_internal(id.value(), atl_tex)) {
-        debugmsg("Duplicate sprite ID in atlas: %x", id.value());
-    }
+    const auto sprite = place_sprite(w, h, id, blitFn);
+    create_textures();
+    auto atl_tex = sprite_texture(sprite);
+    if (is_batching) { return atl_tex; }
     auto& [tex, dstRect] = atl_tex;
 
-    // Keep the CPU copy of the sheet current, so get_or_default reads sprites without a GPU
-    // readback.
-    const auto* const sheet = find_sheet(tex);
-    const auto surf = sheet == nullptr ? nullptr : sheet->surface.get();
-    if (surf != nullptr) { blitFn(surf, &dstRect); }
-    if (is_batching) {
-        if (surf == nullptr) { debugmsg("Dynamic atlas surface missing"); }
-        return atl_tex;
-    }
-
     const auto tmpRect = SDL_Rect(0, 0, w, h);
-    if (use_texture_streaming()) {
+    if (renderer.streaming) {
         SDL_Surface* tmpSurf{};
         if (SDL_LockTextureToSurface(tex.get(), &dstRect, &tmpSurf)) {
             blitFn(tmpSurf, &tmpRect);
@@ -262,40 +277,36 @@ auto dynamic_atlas::create_sprite(
     return atl_tex;
 }
 
-auto dynamic_atlas::allocate_sprite_internal(const int w, const int h) -> atlas_texture {
-    constexpr auto get_texture =
-        [](const SDL_Texture_SharedPtr& tex, const SDL_Rect& r, const int actual_w,
-           const int actual_h) {
+auto dynamic_atlas::allocate_sprite_internal(const int w, const int h) -> atlas_sprite {
+    constexpr auto get_sprite =
+        [](const size_t sheet, const SDL_Rect& r, const int actual_w, const int actual_h) {
             assert(actual_w <= r.w && actual_h <= r.h);
-            SDL_Rect r2 = {r.x, r.y, actual_w, actual_h};
-            return atlas_texture{tex, r2};
+            return atlas_sprite{
+                .sheet = static_cast<int>(sheet), .rect = {r.x, r.y, actual_w, actual_h}};
         };
 
     while (first_open_sheet < sheets.size() && sheets[first_open_sheet].packer->full()) {
         ++first_open_sheet;
     }
-    for (auto& s : sheets | std::views::drop(first_open_sheet)) {
+    for (auto i = first_open_sheet; i < sheets.size(); ++i) {
+        auto& s = sheets[i];
         auto p = s.packer->pack(w, h);
         if (p.has_value()) {
             s.dirty = s.dirty || is_batching;
-            return get_texture(s.texture, p.value(), w, h);
+            return get_sprite(i, p.value(), w, h);
         }
     }
 
-    const auto& r = get_sdl_renderer();
-    const bool is_software = (std::string_view(SDL_GetRendererName(r.get())) == "software");
     int tex_width;
     int tex_height;
 
     std::unique_ptr<detail::texture_packer> packer;
-    if (is_software) {
+    if (renderer.software) {
         tex_width = w;
         tex_height = h;
         packer = std::make_unique<null_texture_packer>(SDL_Rect{0, 0, tex_width, tex_height});
     } else {
-        const auto props = SDL_GetRendererProperties(r.get());
-        const int max_tex = static_cast<int>(
-            SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 4096));
+        const auto max_tex = renderer.max_texture_size == 0 ? 4096 : renderer.max_texture_size;
         tex_width = std::min(max_atlas_width, max_tex);
         tex_height = std::min(max_atlas_height, max_tex);
         packer = std::make_unique<
@@ -304,28 +315,33 @@ auto dynamic_atlas::allocate_sprite_internal(const int w, const int h) -> atlas_
 
     assert(w <= tex_width && h <= tex_height);
 
-    const auto access =
-        use_texture_streaming() ? SDL_TEXTUREACCESS_STREAMING : SDL_TEXTUREACCESS_TARGET;
-
-    const auto tex =
-        SDL_CreateTexture(r.get(), sdl_color_pixel_format, access, tex_width, tex_height);
-    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
-    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
-
     auto surface = CreateSurface(sdl_color_pixel_format, tex_width, tex_height);
     auto s = sprite_sheet{
-        .texture = SDL_Texture_Ptr(tex),
+        .texture = nullptr,
         .surface = std::move(surface),
         .packer = std::move(packer),
         .atlas_width = tex_width,
         .atlas_height = tex_height,
         .dirty = is_batching};
-    sheet_indices.emplace(tex, static_cast<int>(sheets.size()));
     const auto& entry = sheets.emplace_back(std::move(s));
 
     const auto rect = entry.packer->pack(w, h);
 
-    return get_texture(entry.texture, rect.value(), w, h);
+    return get_sprite(sheets.size() - 1, rect.value(), w, h);
+}
+
+auto dynamic_atlas::create_textures() -> void {
+    const auto& r = get_sdl_renderer();
+    const auto access = renderer.streaming ? SDL_TEXTUREACCESS_STREAMING : SDL_TEXTUREACCESS_TARGET;
+    for (; first_sheet_without_texture < sheets.size(); ++first_sheet_without_texture) {
+        auto& s = sheets[first_sheet_without_texture];
+        const auto tex = SDL_CreateTexture(
+            r.get(), sdl_color_pixel_format, access, s.atlas_width, s.atlas_height);
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+        s.texture = SDL_Texture_Ptr(tex);
+        sheet_indices.emplace(tex, static_cast<int>(first_sheet_without_texture));
+    }
 }
 
 void dynamic_atlas::readback_dump(const std::string& s) {
@@ -343,6 +359,7 @@ void dynamic_atlas::clear() {
     sheets.clear();
     sheet_indices.clear();
     first_open_sheet = 0;
+    first_sheet_without_texture = 0;
 }
 
 #endif

@@ -2293,7 +2293,13 @@ void tileset_loader::load( const std::string &tileset_id, const bool precheck,
         return;
     }
 #if defined(DYNAMIC_ATLAS)
-    ts.tileset_atlas = std::make_unique<dynamic_atlas>( 4096, 4096, ts.tile_width, ts.tile_height );
+    ts.tileset_atlas = std::make_unique<dynamic_atlas>( dynamic_atlas::options {
+        .max_width = 4096,
+        .max_height = 4096,
+        .hint_sprite_width = ts.tile_width,
+        .hint_sprite_height = ts.tile_height,
+        .renderer = read_renderer_facts( renderer ),
+    } );
     ts.tileset_atlas->start_batch();
 #endif
     // Load tile information if available.
