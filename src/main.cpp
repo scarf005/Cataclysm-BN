@@ -229,7 +229,11 @@ auto init_sdl_platform( bool init_audio ) -> bool
         std::exit( 1 );
     }
     world_generator->set_active_world( bench_world );
+    for( auto i = 0; i < SDL_GetNumRenderDrivers(); ++i ) {
+        std::printf( "bench: render driver %d/%s\n", i, SDL_GetRenderDriver( i ) );
+    }
     auto *const renderer = get_sdl_renderer().get();
+    std::printf( "bench: option RENDERER=%s\n", get_option<std::string>( "RENDERER" ).c_str() );
     std::printf( "bench: renderer=%s use_tiles=%d pool_workers=%u main_tid=%d mods=%zu\n",
                  renderer ? SDL_GetRendererName( renderer ) : "none",
                  use_tiles ? 1 : 0, get_thread_pool().num_workers(), load_trace::tid(),
@@ -244,6 +248,7 @@ auto init_sdl_platform( bool init_audio ) -> bool
     std::printf( "bench: tileset=%s\n", ts ? ts->get_tileset_id().c_str() : "none" );
     std::fflush( stdout );
     load_trace::dump_accs();
+    flush_debug_log();
     _exit( 0 );
 }
 #endif

@@ -97,7 +97,9 @@ jobs:
           for r in 1 2 3 4 5; do
             for v in ahead no-ahead; do
               dir="$PWD/$OUT/$v/$r"
-              mkdir -p "$dir"
+              mkdir -p "$dir/profile/config"
+              # The first SDL render driver is the default; ask for the SDL GPU renderer by name.
+              echo '[ { "name": "RENDERER", "value": "gpu" } ]' > "$dir/profile/config/options.json"
               (
                 if [[ $v == no-ahead ]]; then export CATA_BENCH_NO_TILESET_AHEAD=1; fi
                 CATA_BENCH_LOAD_EXIT=1 CATA_LOAD_TRACE="$dir/trace.tsv" timeout 600 \
