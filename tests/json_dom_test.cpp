@@ -1,0 +1,401 @@
+#include "cached_options.h"
+#include "cata_utility.h"
+#include "catch/catch.hpp"
+#include "debug.h"
+#include "json.h"
+#include "utils/json_dom.h"
+#include "utils/memory_stream.h"
+
+#include <algorithm>
+#include <bit>
+#include <cstdint>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace {
+
+/// The result of one reader operation: its value as text, or its error message.
+struct outcome {
+    std::string value;
+    std::string error;
+
+    auto operator==(const outcome&) const -> bool = default;
+};
+
+template <typename Op> auto attempt(Op&& op) -> outcome {
+    try {
+        return outcome{.value = op(), .error = {}};
+    } catch (const JsonError& e) { return outcome{.value = {}, .error = e.what()}; }
+}
+
+auto describe(const outcome& o) -> std::string {
+    return o.error.empty() ? "value \"" + o.value + "\"" : "error \"" + o.error + "\"";
+}
+
+auto flag(const bool b) -> std::string { return b ? "1" : "0"; }
+
+/// Limits on the slow checks per file: error messages and JsonObject::str() copies.
+constexpr auto max_error_probes = 12;
+constexpr auto max_str_probes = 40;
+
+/// A text-mode and a DOM-mode reader of the same text, moved in step. Every operation runs on
+/// both and must give the same value or error. After it, both must be at the same byte offset
+/// (the DOM position converted to bytes), with the same separator and stream state.
+struct reader_pair {
+    JsonIn& text;
+    JsonIn& dom;
+    std::vector<std::string> mismatches = {};
+    int mismatch_count = 0;
+    int error_probes = 0;
+    int str_probes = 0;
+
+    auto mismatch(const std::string& what) -> void {
+        ++mismatch_count;
+        if (mismatches.size() < 10) { mismatches.push_back(what); }
+    }
+
+    auto same_place(const std::string& what) -> void {
+        const auto t = text.source_offset();
+        const auto d = dom.source_offset();
+        if (t != d) { mismatch(std::format("{}: text at byte {}, DOM at byte {}", what, t, d)); }
+        if (text.get_ate_separator() != dom.get_ate_separator()) {
+            mismatch(std::format("{}: ate_separator differs at byte {}", what, t));
+        }
+        if (text.good() != dom.good()) {
+            mismatch(std::format("{}: good() differs at byte {}", what, t));
+        }
+    }
+
+    template <typename Op> auto both(const std::string& what, Op&& op) -> outcome {
+        const auto t = attempt([&] { return op(text); });
+        const auto d = attempt([&] { return op(dom); });
+        if (t != d) {
+            mismatch(std::format("{}: text {}, DOM {}", what, describe(t), describe(d)));
+        }
+        same_place(what);
+        return t;
+    }
+
+    /// Runs `op` on both readers and moves both back to where they were.
+    template <typename Op> auto both_and_back(const std::string& what, Op&& op) -> outcome {
+        const auto t_pos = text.tell();
+        const auto d_pos = dom.tell();
+        const auto result = both(what, op);
+        text.seek(t_pos);
+        dom.seek(d_pos);
+        return result;
+    }
+
+    auto probe_error(const std::string& what) -> void {
+        if (error_probes >= max_error_probes) { return; }
+        ++error_probes;
+        both_and_back(what + " error()", [](JsonIn& j) -> std::string {
+            j.error("probe");
+            return "no error";
+        });
+        both_and_back(what + " line_number()", [](JsonIn& j) { return j.line_number(); });
+    }
+
+    /// The JsonObject or JsonArray made at this place: members, sizes and text.
+    auto compare_views(const bool object) -> void {
+        const auto with_str = str_probes++ < max_str_probes;
+        both_and_back(object ? "JsonObject" : "JsonArray", [&](JsonIn& j) {
+            auto out = std::string{};
+            if (object) {
+                const auto jo = j.get_object();
+                jo.allow_omitted_members();
+                out = std::format("size {}:", jo.size());
+                for (const JsonMember member : jo) { out += " " + member.name(); }
+                if (with_str) { out += " str " + jo.str(); }
+            } else {
+                auto ja = j.get_array();
+                out = std::format("size {}", ja.size());
+                if (with_str) { out += " str " + ja.str(); }
+            }
+            return out;
+        });
+    }
+
+    auto walk_number() -> void {
+        both_and_back("get_float bits", [](JsonIn& j) {
+            return std::format("{:016x}", std::bit_cast<uint64_t>(j.get_float()));
+        });
+        both_and_back("get_int", [](JsonIn& j) { return std::to_string(j.get_int()); });
+        both_and_back("get_int64", [](JsonIn& j) { return std::to_string(j.get_int64()); });
+        both_and_back("get_uint64", [](JsonIn& j) { return std::to_string(j.get_uint64()); });
+        both_and_back("get_uint", [](JsonIn& j) { return std::to_string(j.get_uint()); });
+        both("skip_value", [](JsonIn& j) {
+            j.skip_value();
+            return std::string{};
+        });
+    }
+
+    auto walk_value() -> void {
+        const auto kind = both("test_*", [](JsonIn& j) {
+            return flag(j.test_object()) + flag(j.test_array()) + flag(j.test_string())
+                 + flag(j.test_number()) + flag(j.test_bool()) + flag(j.test_null());
+        });
+        if (!kind.error.empty() || mismatch_count > 0) { return; }
+        const auto& k = kind.value;
+        if (k[0] == '1' || k[1] == '1') {
+            const auto object = k[0] == '1';
+            compare_views(object);
+            probe_error(object ? "object" : "array");
+            both("start", [&](JsonIn& j) {
+                object ? j.start_object() : j.start_array();
+                return std::string{};
+            });
+            while (mismatch_count == 0) {
+                const auto end = both("end", [&](JsonIn& j) {
+                    return flag(object ? j.end_object() : j.end_array());
+                });
+                if (end.value != "0") { break; }
+                if (object) {
+                    both("get_member_name", [](JsonIn& j) { return j.get_member_name(); });
+                }
+                walk_value();
+            }
+        } else if (k[2] == '1') {
+            if (error_probes < max_error_probes) {
+                both_and_back("string_error", [](JsonIn& j) -> std::string {
+                    j.string_error("probe", 1);
+                    return "no error";
+                });
+            }
+            both("get_string", [](JsonIn& j) { return j.get_string(); });
+        } else if (k[3] == '1') {
+            walk_number();
+        } else if (k[4] == '1') {
+            both("get_bool", [](JsonIn& j) { return flag(j.get_bool()); });
+        } else if (k[5] == '1') {
+            both("read_null", [](JsonIn& j) { return flag(j.read_null()); });
+        } else {
+            both("skip_value", [](JsonIn& j) {
+                j.skip_value();
+                return std::string{};
+            });
+        }
+    }
+};
+
+struct walk_result {
+    int mismatch_count = 0;
+    std::vector<std::string> mismatches;
+};
+
+/// Walks `doc` with a DOM reader and `text` with a text reader in step, from the start to the end.
+auto walk_both(
+    const std::string& text, std::shared_ptr<const json_dom_doc> doc, const std::string& path)
+    -> walk_result {
+    auto stream = memory_istream(text);
+    auto text_in = JsonIn(stream, path);
+    auto dom_in = JsonIn(std::move(doc), path);
+    auto pair = reader_pair{.text = text_in, .dom = dom_in};
+    pair.same_place("start");
+    pair.walk_value();
+    pair.both("after root", [](JsonIn& j) {
+        j.eat_whitespace();
+        return flag(j.good());
+    });
+    return walk_result{.mismatch_count = pair.mismatch_count, .mismatches = pair.mismatches};
+}
+
+auto read_file(const std::filesystem::path& path) -> std::string {
+    auto file = std::ifstream(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+auto dom_of(const std::string& text) -> std::shared_ptr<const json_dom_doc> {
+    return parse_json_dom(text).doc;
+}
+
+} // namespace
+
+/// Checks that DOM mode reads every data file exactly like text mode. For each .json file under
+/// data/, a text-mode JsonIn and a DOM-mode JsonIn walk the whole file in step: the same token
+/// kinds, member names, strings, float bits, integers (and integer range errors), bools, nulls,
+/// JsonObject members and JsonArray sizes, and for some values the same error text. After each
+/// step the DOM position converted to a byte offset must equal the text reader's offset. Files
+/// that DOM mode leaves to the text parser are listed with the reason.
+TEST_CASE("json_dom_reads_every_data_file_like_text_mode", "[json]") {
+    auto restore_error_log_format = restore_on_out_of_scope<error_log_format_t>(error_log_format);
+    error_log_format = error_log_format_t::human_readable;
+    auto paths = std::vector<std::filesystem::path>{};
+    for (const auto& entry : std::filesystem::recursive_directory_iterator("data")) {
+        if (entry.is_regular_file() && entry.path().extension() == ".json") {
+            paths.push_back(entry.path());
+        }
+    }
+    std::ranges::sort(paths);
+    REQUIRE(paths.size() > 1000);
+    auto fallbacks = 0;
+    for (const auto& path : paths) {
+        auto text = read_file(path);
+        auto parsed = parse_json_dom(text);
+        if (!parsed.doc) {
+            ++fallbacks;
+            WARN("text parser reads " << path.generic_string() << ": " << parsed.fallback);
+            continue;
+        }
+        const auto result = walk_both(text, parsed.doc, path.generic_string());
+        CAPTURE(path.generic_string());
+        for (const auto& m : result.mismatches) { UNSCOPED_INFO(m); }
+        CHECK(result.mismatch_count == 0);
+    }
+    WARN(std::format("{} files, {} read by the text parser", paths.size(), fallbacks));
+}
+
+/// Checks DOM mode on small texts with edge cases: numbers whose double or integer parsing is
+/// easy to get wrong, escapes, comments, empty containers and a single value at the root. Each
+/// one is walked in step with text mode like a data file.
+TEST_CASE("json_dom_reads_edge_cases_like_text_mode", "[json]") {
+    auto restore_error_log_format = restore_on_out_of_scope<error_log_format_t>(error_log_format);
+    error_log_format = error_log_format_t::human_readable;
+    const auto texts = std::vector<std::string>{
+        R"([ 0, -0, 1, -1, 0.1, 1.5e-3, 1E5, 2e+2, 123456789012345678901234567890, 9223372036854775807,
+             9223372036854775808, 18446744073709551616, -2147483649, 2147483648, 4294967296,
+             4.9e-324, 1.7976931348623157e308, 1e400, -1e-400, 0.30000000000000004, 1.0000000000000002 ])",
+        R"({ "s": "a\"b\\c\/d\b\f\n\r\t", "u": "\u00e9\u20ac\uFFFF\u0041", "utf8": "漢字 é", "": "" })",
+        "// head\n{ /* a */ \"xs\": [ 1, /* b */ 2 ], // c\r\n \"o\": {}, \"a\": [], \"n\": null, \"t\": true, "
+        "\"f\": false } // end",
+        "  42  ",
+        R"("root string")",
+        "[]",
+        "{ \"dup\": 1, \"dup\": 2 }",
+        R"([ { "a": [ [ [ ] ], { } ] }, [ { "b": { "c": [ 1 ] } } ] ])",
+    };
+    for (const auto& text : texts) {
+        CAPTURE(text);
+        const auto doc = dom_of(text);
+        REQUIRE(doc);
+        const auto result = walk_both(text, doc, "edge.json");
+        for (const auto& m : result.mismatches) { UNSCOPED_INFO(m); }
+        CHECK(result.mismatch_count == 0);
+    }
+}
+
+/// Checks the texts that DOM mode leaves to the text parser: syntax that yyjson rejects (so the
+/// text parser reports the error as before) and escapes or line ends that the two parsers read
+/// differently.
+TEST_CASE("json_dom_leaves_differing_texts_to_the_text_parser", "[json]") {
+    for (const auto* const text :
+         {"[ 1, ]", "[ 01 ]", "[ .5 ]", "[ \"\\u0000\" ]", "[ \"\\ud83d\\ude00\" ]", "[ 1 ] x",
+          "// comment\r[ 1 ]", "\xEF\xBB\xBF[ 1 ]", "[ \"\t\" ]", "", "[ /* open"}) {
+        CAPTURE(text);
+        const auto parsed = parse_json_dom(text);
+        CHECK_FALSE(parsed.doc);
+        CHECK_FALSE(parsed.fallback.empty());
+        CHECK(parsed.text == text);
+    }
+}
+
+/// Checks that the errors that loaders raise read the same in both modes: a wrong type, a
+/// missing member, a duplicate member, an unknown member report, an invalid enum value and a
+/// string error at an offset. Each one runs on a text reader and on a DOM reader of the same text.
+TEST_CASE("json_dom_errors_match_text_mode", "[json]") {
+    auto restore_error_log_format = restore_on_out_of_scope<error_log_format_t>(error_log_format);
+    error_log_format = error_log_format_t::human_readable;
+    const auto text = std::string(R"([
+  { "type": "GENERIC", "id": "a", "weight": "1 g",
+    "nested": { "inner": 5 }, "list": [ 1, "two", 3 ] },
+  { "type": 5, "dup": 1, "dup": 2 }
+])");
+    const auto doc = dom_of(text);
+    REQUIRE(doc);
+    const auto run = [&](const auto& op) {
+        auto stream = memory_istream(text);
+        auto text_in = JsonIn(stream, std::string("errors.json"));
+        auto dom_in = JsonIn(doc, std::string("errors.json"));
+        const auto t = attempt([&] { return op(text_in); });
+        const auto d = attempt([&] { return op(dom_in); });
+        CHECK(t == d);
+        CHECK_FALSE(t.error.empty());
+        CHECK(text_in.source_offset() == dom_in.source_offset());
+    };
+    // A string where a number belongs.
+    run([](JsonIn& j) {
+        auto ja = j.get_array();
+        auto jo = ja.next_object();
+        jo.allow_omitted_members();
+        return std::to_string(jo.get_int("id"));
+    });
+    // A number where a string belongs.
+    run([](JsonIn& j) {
+        auto ja = j.get_array();
+        ja.next_object().allow_omitted_members();
+        auto jo = ja.next_object();
+        jo.allow_omitted_members();
+        return jo.get_string("type");
+    });
+    // A missing member inside a nested object.
+    run([](JsonIn& j) {
+        auto ja = j.get_array();
+        auto jo = ja.next_object();
+        jo.allow_omitted_members();
+        auto nested = jo.get_object("nested");
+        nested.allow_omitted_members();
+        return std::to_string(nested.get_int("missing"));
+    });
+    // A duplicate member.
+    run([](JsonIn& j) {
+        auto ja = j.get_array();
+        ja.next_object().allow_omitted_members();
+        ja.next_object();
+        return std::string("no error");
+    });
+    // An error at a member and an element.
+    run([](JsonIn& j) -> std::string {
+        auto ja = j.get_array();
+        auto jo = ja.next_object();
+        jo.allow_omitted_members();
+        jo.get_array("list").throw_error("bad list entry", 1);
+    });
+    run([](JsonIn& j) -> std::string {
+        auto ja = j.get_array();
+        auto jo = ja.next_object();
+        jo.allow_omitted_members();
+        jo.throw_error("member", "weight");
+    });
+    // A string error two characters into a string.
+    run([](JsonIn& j) -> std::string {
+        auto ja = j.get_array();
+        auto jo = ja.next_object();
+        jo.allow_omitted_members();
+        jo.get_raw("id")->string_error("inside", 2);
+    });
+    // An unknown member, reported when the object goes out of scope.
+    const auto unvisited = [&](JsonIn& j) {
+        return capture_debugmsg_during([&] {
+            auto ja = j.get_array();
+            auto jo = ja.next_object();
+            jo.get_string("type");
+            jo.get_string("id");
+        });
+    };
+    auto stream = memory_istream(text);
+    auto text_in = JsonIn(stream, std::string("errors.json"));
+    auto dom_in = JsonIn(doc, std::string("errors.json"));
+    const auto text_message = unvisited(text_in);
+    CHECK(text_message.find("Invalid or misplaced field name") != std::string::npos);
+    CHECK(text_message == unvisited(dom_in));
+}
+
+/// Checks that a JsonObject's saved source location reads the same object again in DOM mode,
+/// as deferred loading and mapgen do, and that it is marked as a DOM location.
+TEST_CASE("json_dom_source_location_reads_the_object_again", "[json]") {
+    const auto text = std::string(R"([ { "id": "x", "object": { "n": 7 } } ])");
+    const auto doc = dom_of(text);
+    REQUIRE(doc);
+    auto first = JsonIn(doc, std::string("loc.json"));
+    auto ja = first.get_array();
+    auto jo = ja.next_object();
+    jo.allow_omitted_members();
+    const auto loc = jo.get_member_source_location("object");
+    CHECK(loc.dom);
+    auto second = JsonIn(doc, loc);
+    CHECK(second.get_object().get_int("n") == 7);
+}
