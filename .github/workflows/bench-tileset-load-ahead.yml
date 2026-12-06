@@ -94,28 +94,37 @@ jobs:
           lvp=$(compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' | head -n 1)
           export VK_DRIVER_FILES="$lvp" VK_ICD_FILENAMES="$lvp"
           xvfb-run -a -s '-screen 0 1920x1080x24' vulkaninfo --summary 2>&1 | tail -n 25 || true
+          # ahead/no-ahead: fresh profile, so the renderer is the default (the first SDL render driver).
+          # gpu-*: one attempt at the SDL GPU renderer on lavapipe; a failed round stops only the gpu pair.
+          gpu_failed=
           for r in 1 2 3 4 5; do
-            for v in ahead no-ahead; do
+            for v in ahead no-ahead gpu-ahead gpu-no-ahead; do
+              if [[ $v == gpu-* && -n $gpu_failed ]]; then continue; fi
               dir="$PWD/$OUT/$v/$r"
               mkdir -p "$dir/profile/config"
-              # The first SDL render driver is the default; ask for the SDL GPU renderer by name.
-              echo '[ { "name": "RENDERER", "value": "gpu" } ]' > "$dir/profile/config/options.json"
+              if [[ $v == gpu-* ]]; then
+                echo '[ { "name": "RENDERER", "value": "gpu" } ]' > "$dir/profile/config/options.json"
+              fi
               (
-                if [[ $v == no-ahead ]]; then export CATA_BENCH_NO_TILESET_AHEAD=1; fi
-                CATA_BENCH_LOAD_EXIT=1 CATA_LOAD_TRACE="$dir/trace.tsv" timeout 600 \
+                if [[ $v == *no-ahead ]]; then export CATA_BENCH_NO_TILESET_AHEAD=1; fi
+                if [[ $v == gpu-* ]]; then export SDL_RENDER_DRIVER=gpu SDL_GPU_DRIVER=vulkan; fi
+                CATA_BENCH_LOAD_EXIT=1 CATA_LOAD_TRACE="$dir/trace.tsv" timeout 300 \
                   xvfb-run -a -s '-screen 0 1920x1080x24' "$bin" \
                   --userdir "$dir/profile/" --configdir "$dir/profile/config/" > "$dir/stdout.log" 2>&1
               ) || echo "$v round $r exit $?"
               cp "$dir/profile/config/debug.log" "$dir/debug.log" || true
               cat "$dir/stdout.log"
-              if ! grep -q 'MARK packs:lua_main_done' "$dir/trace.tsv"; then
+              if ! grep -q 'MARK packs:lua_main_done' "$dir/trace.tsv" 2> /dev/null; then
                 tail -n 60 "$dir/debug.log" || true
-                exit 1
+                if [[ $v != gpu-* ]]; then exit 1; fi
+                gpu_failed=1
               fi
             done
           done
-          echo "renderer lines of ahead round 1:"
-          grep -E 'Render driver|Active renderer|Renderer|renderer|SDL_GPU' "$OUT/ahead/1/debug.log" || true
+          for v in ahead gpu-ahead; do
+            echo "renderer lines of $v round 1:"
+            grep -iE 'render|SDL_GPU|vulkan' "$OUT/$v/1/debug.log" || true
+          done
           python3 .github/workflows/bench-tileset-load-ahead-summary.py "$OUT" | tee "$OUT/summary.md"
           cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
