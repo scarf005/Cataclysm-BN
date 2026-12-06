@@ -118,6 +118,24 @@ struct reader_pair {
             }
             return out;
         });
+        // Errors at the last member or element show the place that the view keeps for it.
+        if (error_probes >= max_error_probes) { return; }
+        ++error_probes;
+        both_and_back(
+            object ? "JsonObject member error" : "JsonArray element error",
+            [&](JsonIn& j) -> std::string {
+                if (object) {
+                    const auto jo = j.get_object();
+                    jo.allow_omitted_members();
+                    auto last = std::string{};
+                    for (const JsonMember member : jo) { last = member.name(); }
+                    if (jo.empty()) { return "empty"; }
+                    jo.throw_error("probe", last);
+                }
+                auto ja = j.get_array();
+                if (ja.empty()) { return "empty"; }
+                ja.throw_error("probe", static_cast<int>(ja.size()) - 1);
+            });
     }
 
     auto walk_number() -> void {

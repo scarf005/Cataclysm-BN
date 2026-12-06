@@ -1211,7 +1211,17 @@ class JsonObject
 class JsonArray
 {
     private:
+        /// Text mode: the position of each element.
         std::vector<size_t> positions;
+        size_t element_count = 0;
+        /// DOM mode: the index of the first element in the document, and the element that
+        /// position() last walked to, so that reading in order walks the array once.
+        uint32_t dom_first = 0;
+        mutable size_t dom_cursor = 0;
+        mutable uint32_t dom_cursor_value = 0;
+        friend struct json_dom_access;
+        /// The position of element `i`, which must exist.
+        auto position( size_t i ) const -> int;
         int start;
         size_t index;
         int end_;
@@ -1300,13 +1310,13 @@ class JsonArray
         // iteratively read values by reference
         template <typename T> bool read_next( T &t ) {
             verify_index( index );
-            jsin->seek( positions[index++] );
+            jsin->seek( position( index++ ) );
             return jsin->read( t );
         }
         // random-access read values by reference
         template <typename T> bool read( size_t i, T &t, bool throw_on_error = false ) const {
             verify_index( i );
-            jsin->seek( positions[i] );
+            jsin->seek( position( i ) );
             return jsin->read( t, throw_on_error );
         }
 };
@@ -1413,7 +1423,7 @@ class JsonArray::const_iterator
         }
         JsonValue operator*() const {
             array_.verify_index( index_ );
-            return JsonValue( *array_.jsin, array_.positions[index_] );
+            return JsonValue( *array_.jsin, array_.position( index_ ) );
         }
 
         friend bool operator==( const const_iterator &lhs, const const_iterator &rhs ) {
@@ -1508,7 +1518,7 @@ Res JsonArray::get_tags( const size_t index ) const
     Res res;
 
     verify_index( index );
-    jsin->seek( positions[ index ] );
+    jsin->seek( position( index ) );
 
     // allow single string as tag
     if( jsin->test_string() ) {

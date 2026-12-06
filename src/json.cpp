@@ -710,6 +710,36 @@ struct json_dom_access {
         return std::nullopt;
     }
 
+    /// JsonArray( JsonIn & ) in DOM mode: no element positions, see JsonArray::position.
+    static auto read_array( JsonArray &ja ) -> void {
+        auto &in = *ja.jsin;
+        const auto *const v = value_here( in );
+        if( v == nullptr || !unsafe_yyjson_is_arr( v ) ) {
+            replay( in, []( JsonIn & twin ) {
+                twin.start_array();
+            } );
+        }
+        const auto idx = index_of( in.dom_pos );
+        ja.element_count = unsafe_yyjson_get_len( v );
+        ja.dom_first = idx + 1;
+        ja.dom_cursor = 0;
+        ja.dom_cursor_value = idx + 1;
+        advance_past( in, idx );
+    }
+
+    static auto array_position( const JsonArray &ja, const size_t i ) -> int {
+        const auto &doc = *ja.jsin->dom;
+        if( i < ja.dom_cursor ) {
+            ja.dom_cursor = 0;
+            ja.dom_cursor_value = ja.dom_first;
+        }
+        for( ; ja.dom_cursor < i; ++ja.dom_cursor ) {
+            ja.dom_cursor_value = subtree_end( doc, ja.dom_cursor_value );
+        }
+        // Text mode stores where the element starts, after whitespace.
+        return make( ja.dom_cursor_value, at );
+    }
+
     /// The members of `jo` sorted by name, as text mode keeps them.
     static auto fill_positions( const JsonObject &jo ) -> void {
         const auto &doc = *jo.jsin->dom;
@@ -928,8 +958,8 @@ void JsonObject::throw_error( const std::string &err, const std::string &name ) 
 
 void JsonArray::string_error( const std::string &err, int idx, int offset )
 {
-    if( jsin && idx >= 0 && static_cast<size_t>( idx ) < positions.size() ) {
-        jsin->seek( positions[idx] );
+    if( jsin && idx >= 0 && static_cast<size_t>( idx ) < element_count ) {
+        jsin->seek( position( idx ) );
         jsin->string_error( err, offset );
     } else {
         throw_error( err );
@@ -949,8 +979,8 @@ void JsonArray::throw_error( const std::string &err, int idx )
     if( !jsin ) {
         throw JsonError( err );
     }
-    if( idx >= 0 && size_t( idx ) < positions.size() ) {
-        jsin->seek( positions[idx] );
+    if( idx >= 0 && size_t( idx ) < element_count ) {
+        jsin->seek( position( idx ) );
     }
     jsin->error( err );
 }
@@ -1252,11 +1282,16 @@ JsonArray::JsonArray( JsonIn &j )
     jsin = &j;
     start = jsin->tell();
     index = 0;
-    // cache the position of each element
-    jsin->start_array();
-    while( !jsin->end_array() ) {
-        positions.push_back( jsin->tell() );
-        jsin->skip_value();
+    if( j.is_dom() ) {
+        json_dom_access::read_array( *this );
+    } else {
+        // cache the position of each element
+        jsin->start_array();
+        while( !jsin->end_array() ) {
+            positions.push_back( jsin->tell() );
+            jsin->skip_value();
+        }
+        element_count = positions.size();
     }
     end_ = jsin->tell();
     final_separator = jsin->get_ate_separator();
@@ -1268,6 +1303,10 @@ JsonArray::JsonArray( const JsonArray &ja )
     start = ja.start;
     index = 0;
     positions = ja.positions;
+    element_count = ja.element_count;
+    dom_first = ja.dom_first;
+    dom_cursor = ja.dom_cursor;
+    dom_cursor_value = ja.dom_cursor_value;
     end_ = ja.end_;
     final_separator = ja.final_separator;
 }
@@ -1278,6 +1317,10 @@ JsonArray &JsonArray::operator=( const JsonArray &ja )
     start = ja.start;
     index = 0;
     positions = ja.positions;
+    element_count = ja.element_count;
+    dom_first = ja.dom_first;
+    dom_cursor = ja.dom_cursor;
+    dom_cursor_value = ja.dom_cursor_value;
     end_ = ja.end_;
     final_separator = ja.final_separator;
 
@@ -1294,15 +1337,23 @@ void JsonArray::finish()
 
 bool JsonArray::has_more() const
 {
-    return index < positions.size();
+    return index < element_count;
 }
 size_t JsonArray::size() const
 {
-    return positions.size();
+    return element_count;
 }
 bool JsonArray::empty()
 {
-    return positions.empty();
+    return element_count == 0;
+}
+
+auto JsonArray::position( const size_t i ) const -> int
+{
+    if( !jsin->is_dom() ) {
+        return static_cast<int>( positions[i] );
+    }
+    return json_dom_access::array_position( *this, i );
 }
 
 std::string JsonArray::str()
@@ -1318,7 +1369,7 @@ void JsonArray::verify_index( const size_t i ) const
 {
     if( !jsin ) {
         throw JsonError( "tried to access empty array." );
-    } else if( i >= positions.size() ) {
+    } else if( i >= element_count ) {
         jsin->seek( start );
         std::stringstream err;
         err << "bad index value: " << i;
@@ -1331,48 +1382,48 @@ void JsonArray::verify_index( const size_t i ) const
 JsonValue JsonArray::next()
 {
     verify_index( index );
-    return JsonValue( *jsin, positions[index++] );
+    return JsonValue( *jsin, position( index++ ) );
 }
 
 bool JsonArray::next_bool()
 {
     verify_index( index );
-    jsin->seek( positions[index++] );
+    jsin->seek( position( index++ ) );
     return jsin->get_bool();
 }
 
 int JsonArray::next_int()
 {
     verify_index( index );
-    jsin->seek( positions[index++] );
+    jsin->seek( position( index++ ) );
     return jsin->get_int();
 }
 
 double JsonArray::next_float()
 {
     verify_index( index );
-    jsin->seek( positions[index++] );
+    jsin->seek( position( index++ ) );
     return jsin->get_float();
 }
 
 std::string JsonArray::next_string()
 {
     verify_index( index );
-    jsin->seek( positions[index++] );
+    jsin->seek( position( index++ ) );
     return jsin->get_string();
 }
 
 JsonArray JsonArray::next_array()
 {
     verify_index( index );
-    jsin->seek( positions[index++] );
+    jsin->seek( position( index++ ) );
     return jsin->get_array();
 }
 
 JsonObject JsonArray::next_object()
 {
     verify_index( index );
-    jsin->seek( positions[index++] );
+    jsin->seek( position( index++ ) );
     return jsin->get_object();
 }
 
@@ -1387,42 +1438,42 @@ void JsonArray::skip_value()
 bool JsonArray::get_bool( const size_t i ) const
 {
     verify_index( i );
-    jsin->seek( positions[i] );
+    jsin->seek( position( i ) );
     return jsin->get_bool();
 }
 
 int JsonArray::get_int( const size_t i ) const
 {
     verify_index( i );
-    jsin->seek( positions[i] );
+    jsin->seek( position( i ) );
     return jsin->get_int();
 }
 
 double JsonArray::get_float( const size_t i ) const
 {
     verify_index( i );
-    jsin->seek( positions[i] );
+    jsin->seek( position( i ) );
     return jsin->get_float();
 }
 
 std::string JsonArray::get_string( const size_t i ) const
 {
     verify_index( i );
-    jsin->seek( positions[i] );
+    jsin->seek( position( i ) );
     return jsin->get_string();
 }
 
 JsonArray JsonArray::get_array( const size_t i ) const
 {
     verify_index( i );
-    jsin->seek( positions[i] );
+    jsin->seek( position( i ) );
     return jsin->get_array();
 }
 
 JsonObject JsonArray::get_object( const size_t i ) const
 {
     verify_index( i );
-    jsin->seek( positions[i] );
+    jsin->seek( position( i ) );
     return jsin->get_object();
 }
 
@@ -1433,7 +1484,7 @@ bool JsonArray::test_null() const
     if( !has_more() ) {
         return false;
     }
-    jsin->seek( positions[index] );
+    jsin->seek( position( index ) );
     return jsin->test_null();
 }
 
@@ -1442,7 +1493,7 @@ bool JsonArray::test_bool() const
     if( !has_more() ) {
         return false;
     }
-    jsin->seek( positions[index] );
+    jsin->seek( position( index ) );
     return jsin->test_bool();
 }
 
@@ -1451,7 +1502,7 @@ bool JsonArray::test_number() const
     if( !has_more() ) {
         return false;
     }
-    jsin->seek( positions[index] );
+    jsin->seek( position( index ) );
     return jsin->test_number();
 }
 
@@ -1460,7 +1511,7 @@ bool JsonArray::test_string() const
     if( !has_more() ) {
         return false;
     }
-    jsin->seek( positions[index] );
+    jsin->seek( position( index ) );
     return jsin->test_string();
 }
 
@@ -1469,7 +1520,7 @@ bool JsonArray::test_bitset() const
     if( !has_more() ) {
         return false;
     }
-    jsin->seek( positions[index] );
+    jsin->seek( position( index ) );
     return jsin->test_bitset();
 }
 
@@ -1478,7 +1529,7 @@ bool JsonArray::test_array() const
     if( !has_more() ) {
         return false;
     }
-    jsin->seek( positions[index] );
+    jsin->seek( position( index ) );
     return jsin->test_array();
 }
 
@@ -1487,7 +1538,7 @@ bool JsonArray::test_object() const
     if( !has_more() ) {
         return false;
     }
-    jsin->seek( positions[index] );
+    jsin->seek( position( index ) );
     return jsin->test_object();
 }
 
@@ -1496,42 +1547,42 @@ bool JsonArray::test_object() const
 bool JsonArray::has_null( const size_t i ) const
 {
     verify_index( i );
-    jsin->seek( positions[i] );
+    jsin->seek( position( i ) );
     return jsin->test_null();
 }
 
 bool JsonArray::has_bool( const size_t i ) const
 {
     verify_index( i );
-    jsin->seek( positions[i] );
+    jsin->seek( position( i ) );
     return jsin->test_bool();
 }
 
 bool JsonArray::has_number( const size_t i ) const
 {
     verify_index( i );
-    jsin->seek( positions[i] );
+    jsin->seek( position( i ) );
     return jsin->test_number();
 }
 
 bool JsonArray::has_string( const size_t i ) const
 {
     verify_index( i );
-    jsin->seek( positions[i] );
+    jsin->seek( position( i ) );
     return jsin->test_string();
 }
 
 bool JsonArray::has_array( const size_t i ) const
 {
     verify_index( i );
-    jsin->seek( positions[i] );
+    jsin->seek( position( i ) );
     return jsin->test_array();
 }
 
 bool JsonArray::has_object( const size_t i ) const
 {
     verify_index( i );
-    jsin->seek( positions[i] );
+    jsin->seek( position( i ) );
     return jsin->test_object();
 }
 
