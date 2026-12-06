@@ -128,6 +128,7 @@
 #include <fstream>
 #include <future>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <ranges>
@@ -136,6 +137,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #if defined(TILES)
@@ -222,6 +224,8 @@ struct json_dom_prefetch {
     }
 
     std::vector<slot> slots;
+    /// The file lists of data_files_of by path and mod_interactions, for load_data_from_path.
+    std::map<std::pair<std::string, bool>, std::vector<std::string>> file_lists;
     std::atomic<size_t> next_for_workers = 0;
     std::atomic<bool> stopped = false;
     /// Numbers for the load tracer.
@@ -269,12 +273,16 @@ auto start_json_dom_prefetch( const std::vector<mod_id> &packs ) -> void
         return;
     }
     auto paths = std::vector<std::string> {};
+    auto file_lists = decltype( json_dom_prefetch::file_lists ) {};
     for( const auto mod_interactions : { false, true } ) {
         for( const mod_id &mod : packs ) {
-            std::ranges::copy( data_files_of( mod->path, mod_interactions ), std::back_inserter( paths ) );
+            auto files = data_files_of( mod->path, mod_interactions );
+            std::ranges::copy( files, std::back_inserter( paths ) );
+            file_lists.insert_or_assign( std::pair{ mod->path, mod_interactions }, std::move( files ) );
         }
     }
     auto state = std::make_shared<json_dom_prefetch>( paths );
+    state->file_lists = std::move( file_lists );
     active_json_dom_prefetch() = state;
     for( auto i = 0U; i < pool.num_workers(); ++i ) {
         pool.submit( [state]() {
@@ -289,6 +297,21 @@ auto stop_json_dom_prefetch() -> void
         state->stopped = true;
         state.reset();
     }
+}
+
+/// data_files_of( path, mod_interactions ), from the list that the prefetch made if it has one.
+auto take_data_files( const std::string &path,
+                      const bool mod_interactions ) -> std::vector<std::string>
+{
+    if( const auto &state = active_json_dom_prefetch() ) {
+        const auto found = state->file_lists.find( std::pair{ path, mod_interactions } );
+        if( found != state->file_lists.end() ) {
+            auto files = std::move( found->second );
+            state->file_lists.erase( found );
+            return files;
+        }
+    }
+    return data_files_of( path, mod_interactions );
 }
 
 /// The data file at `path` read for DOM mode, from a pool worker or parsed now.
@@ -741,7 +764,7 @@ void DynamicDataLoader::load_data_from_path( const std::string &path, const std:
     const auto lt_path = load_trace::scope( "load_data_from_path " + src + ( mod_interactions ?
                                             " (interactions)" : "" ) );
     // get a list of all files in the directory
-    const auto files = data_files_of( path, mod_interactions );
+    const auto files = take_data_files( path, mod_interactions );
     // iterate over each file
     for( const auto &file : files ) {
         auto text = std::string{};
