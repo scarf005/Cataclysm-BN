@@ -1772,34 +1772,11 @@ bool map::build_absorption_cache( const int zlev )
             }
             cur_submap->absorption_dirty = true;
             cur_submap->rebuild_absorption_cache( *this, tripoint_bub_sm( smx, smy, zlev ) );
-
-
-
-            if( cur_submap->is_uniform ) {
-                const short value = cur_submap->absorption_cache[0][0];
-                // if rebuild_all==true all values were already set to 0
-                if( !rebuild_all || value != SOUND_ABSORPTION_OPEN_FIELD ) {
-                    for( int sx = 0; sx < SEEX; ++sx ) {
-                        std::fill_n( absorption_cache.data() + map_cache.idx( sm_offset.x() + sx, sm_offset.y() ),
-                                     SEEY, value );
-                    }
-                }
-            } else {
-                for( int sx = 0; sx < SEEX; ++sx ) {
-                    const int x = sx + sm_offset.x();
-                    for( int sy = 0; sy < SEEY; ++sy ) {
-                        const int y = sy + sm_offset.y();
-                        absorption_cache[map_cache.idx( x, y )] = cur_submap->absorption_cache[sx][sy];
-                        //if( absorption_cache[map_cache.idx( x, y )] >= SOUND_ABSORPTION_THICK_BARRIER ) {
-                        //    map_cache.sound_wall_cache[map_cache.idx( x, y )] = true;
-                        //}
-                    }
-                }
-            }
-            for( const auto sm_ms : submap_tiles() ) {
-                const auto ms_pos = project_combine( sm_pos, sm_ms );
-                sound_wall_cache[static_cast<size_t>( map_cache.idx( ms_pos.x(), ms_pos.y() ) )] =
-                    cur_submap->sound_wall_cache[sm_ms.x()][sm_ms.y()];
+            // A uniform submap can still differ per tile (outside, roof above), so copy every tile.
+            for( int sx = 0; sx < SEEX; ++sx ) {
+                const auto idx = map_cache.idx( sm_offset.x() + sx, sm_offset.y() );
+                std::copy_n( cur_submap->absorption_cache[sx], SEEY, absorption_cache.begin() + idx );
+                std::copy_n( cur_submap->sound_wall_cache[sx], SEEY, sound_wall_cache.begin() + idx );
             }
         }
     }

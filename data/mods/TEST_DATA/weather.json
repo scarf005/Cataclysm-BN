@@ -36,6 +36,14 @@
     "requirements": { "required_weather_patterns": [ "test_weather_front" ] }
   },
   {
+    "type": "weather_type",
+    "id": "test_weather_rain",
+    "copy-from": "test_weather_basic",
+    "sight_penalty": 1.1,
+    "precip": "medium",
+    "rains": true
+  },
+  {
     "type": "base_weather",
     "id": "test_weather_base",
     "copy-from": "default",

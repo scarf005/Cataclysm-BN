@@ -669,31 +669,20 @@ auto map::build_transparency_cache(const int zlev) -> bool {
             cur_submap->transparency_dirty = true;
             cur_submap->rebuild_transparency_cache(*this, tripoint_bub_sm(smx, smy, zlev));
 
-            if (cur_submap->is_uniform) {
-                const float value = cur_submap->transparency_cache[0][0];
-                // if rebuild_all==true all values were already set to LIGHT_TRANSPARENCY_OPEN_AIR
-                if (!rebuild_all || value != LIGHT_TRANSPARENCY_OPEN_AIR) {
-                    for (int sx = 0; sx < SEEX; ++sx) {
-                        std::fill_n(
-                            transparency_cache.data()
-                                + map_cache.idx(sm_offset.x() + sx, sm_offset.y()),
-                            SEEY, value);
+            // A uniform submap can still differ per tile (weather on outside tiles), so copy every
+            // tile.
+            for (int sx = 0; sx < SEEX; ++sx) {
+                const auto x = sx + sm_offset.x();
+                for (int sy = 0; sy < SEEY; ++sy) {
+                    const auto y = sy + sm_offset.y();
+                    auto value = cur_submap->transparency_cache[sx][sy];
+                    // Nudge towards fast paths
+                    if (std::fabs(value - LIGHT_TRANSPARENCY_OPEN_AIR) <= 0.0001f) {
+                        value = LIGHT_TRANSPARENCY_OPEN_AIR;
+                    } else if (std::fabs(value - weather_lookup_.transparency) <= 0.0001f) {
+                        value = weather_lookup_.transparency;
                     }
-                }
-            } else {
-                for (int sx = 0; sx < SEEX; ++sx) {
-                    const int x = sx + sm_offset.x();
-                    for (int sy = 0; sy < SEEY; ++sy) {
-                        const int y = sy + sm_offset.y();
-                        auto value = cur_submap->transparency_cache[sx][sy];
-                        // Nudge towards fast paths
-                        if (std::fabs(value - LIGHT_TRANSPARENCY_OPEN_AIR) <= 0.0001f) {
-                            value = LIGHT_TRANSPARENCY_OPEN_AIR;
-                        } else if (std::fabs(value - weather_lookup_.transparency) <= 0.0001f) {
-                            value = weather_lookup_.transparency;
-                        }
-                        transparency_cache[map_cache.idx(x, y)] = value;
-                    }
+                    transparency_cache[map_cache.idx(x, y)] = value;
                 }
             }
         }
