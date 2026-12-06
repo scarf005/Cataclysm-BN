@@ -9,8 +9,18 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <yyjson/yyjson.h>
+
+/// The hash of an object member name in the member index of json_dom_doc.
+auto json_dom_key_hash(std::string_view name) -> uint32_t;
+
+/// One member in the member index: the hash of its name and the index of its key.
+struct json_dom_member {
+    uint32_t hash = 0;
+    uint32_t key = 0;
+};
 
 /// A data file parsed with yyjson.
 struct json_dom_doc {
@@ -43,6 +53,12 @@ struct json_dom_doc {
     /// Value `i` is `root + i`.
     std::vector<uint32_t> parent;
 
+    /// Stage 3 step a: the members of every object in one block each, in document order, so that
+    /// a lookup by name compares hashes instead of walking the document. `member_block[i]` is the
+    /// start of the block of object `i` in `members`. Both are empty when the step is off.
+    std::vector<json_dom_member> members;
+    std::vector<uint32_t> member_block;
+
     /// Walks `text` once on first use. Thread-safe.
     auto offsets() const -> const source_offsets&;
 
@@ -67,6 +83,15 @@ auto parse_json_dom(std::string text) -> json_dom_file;
 
 /// Whether data files are read in DOM mode: yes unless the environment sets CATA_JSON_DOM=0.
 auto json_dom_enabled() -> bool;
+
+/// The steps of stage 3 of DOM mode in use (bench switch). The environment variable
+/// CATA_JSON_DOM_STAGE3 turns on the steps whose letters it has: "0" none, "a" the member index.
+/// Unset, it leaves them at their defaults. Text mode never uses them.
+struct json_dom_steps {
+    /// a: lookups by name through the member index, and one lookup per read.
+    bool lookup = false;
+};
+auto json_dom_stage3() -> const json_dom_steps&;
 
 /// Documents of loaded data files by path, for JSON read again from a json_source_location.
 /// Kept as long as the loaded data streams. Thread-safe.

@@ -13,6 +13,7 @@
 #include <limits>
 #include <locale> // ensure user's locale doesn't interfere with output
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <typeinfo>
@@ -648,6 +649,11 @@ struct json_dom_access {
         return in.dom->text.substr( first, std::max( last - first, 0 ) );
     }
 
+    /// The bit of a member name hash in the name filter of a JsonObject.
+    static auto filter_bit( const uint32_t hash ) -> uint64_t {
+        return uint64_t{ 1 } << ( hash >> 26 );
+    }
+
     static auto key_view( const json_dom_doc &doc, const uint32_t key ) -> std::string_view {
         const auto *const k = val( doc, key );
         return { unsafe_yyjson_get_str( k ), unsafe_yyjson_get_len( k ) };
@@ -703,6 +709,12 @@ struct json_dom_access {
         jo.dom_object = idx;
         jo.member_count = unsafe_yyjson_get_len( v );
         jo.positions_ready = jo.member_count == 0;
+        if( !doc.member_block.empty() ) {
+            jo.dom_members = doc.members.data() + doc.member_block[idx];
+            for( const auto &member : std::span( jo.dom_members, jo.member_count ) ) {
+                jo.dom_mask |= filter_bit( member.hash );
+            }
+        }
         if( const auto dup = first_duplicate( doc, idx, jo.member_count ) ) {
             // Where text mode is when it finds the duplicate: after the name.
             in.dom_pos = make( *dup + 1, before );
@@ -715,6 +727,19 @@ struct json_dom_access {
     static auto find_member( const JsonObject &jo, const std::string_view name ) ->
     std::optional<json_member_ref> {
         const auto &doc = *jo.jsin->dom;
+        if( jo.dom_members != nullptr ) {
+            const auto hash = json_dom_key_hash( name );
+            if( ( jo.dom_mask & filter_bit( hash ) ) == 0 ) {
+                return std::nullopt;
+            }
+            for( size_t slot = 0; slot < jo.member_count; ++slot ) {
+                const auto &member = jo.dom_members[slot];
+                if( member.hash == hash && key_view( doc, member.key ) == name ) {
+                    return json_member_ref{ .offset = make( member.key + 1, before ), .slot = slot };
+                }
+            }
+            return std::nullopt;
+        }
         auto key = jo.dom_object + 1;
         for( size_t slot = 0; slot < jo.member_count; ++slot ) {
             if( key_view( doc, key ) == name ) {
@@ -825,7 +850,7 @@ JsonObject::JsonObject( JsonIn &j )
 
 auto JsonObject::find_member( const std::string &name ) const -> std::optional<json_member_ref>
 {
-    if( !positions_ready ) {
+    if( !positions_ready || dom_members != nullptr ) {
         return json_dom_access::find_member( *this, name );
     }
     const auto iter = std::ranges::lower_bound( positions, name, std::less<>(),
@@ -935,6 +960,25 @@ int JsonObject::verify_position( const std::string &name,
         // so it will never indicate a valid member position
         return 0;
     }
+    return member->offset;
+}
+
+auto JsonObject::visit_member( const std::string &name ) const -> int
+{
+    if( dom_members == nullptr ) {
+        // Text mode and DOM mode without the member index: a lookup for the position and another
+        // one for the visited mark.
+        const auto pos = verify_position( name, false );
+        if( pos != 0 ) {
+            mark_visited( name );
+        }
+        return pos;
+    }
+    const auto member = find_member( name );
+    if( !member ) {
+        return 0;
+    }
+    mark_visited_at( member->slot );
     return member->offset;
 }
 
@@ -1087,16 +1131,16 @@ void JsonValue::show_warning( const std::string &err, const bool debug ) const
 
 JsonIn *JsonObject::get_raw( const std::string &name ) const
 {
-    int pos = verify_position( name );
-    mark_visited( name );
+    const auto visited = visit_member( name );
+    const auto pos = visited ? visited : verify_position( name );
     jsin->seek( pos );
     return jsin;
 }
 
 auto JsonObject::get_member_source_location( const std::string &name ) const -> json_source_location
 {
-    const auto pos = verify_position( name );
-    mark_visited( name );
+    const auto visited = visit_member( name );
+    const auto pos = visited ? visited : verify_position( name );
     auto loc = json_source_location{ .path = jsin->get_path(), .offset = pos, .dom = jsin->is_dom() };
     if( !loc.path ) {
         jsin->seek( pos );
@@ -1130,11 +1174,10 @@ bool JsonObject::get_bool( const std::string &name ) const
 
 bool JsonObject::get_bool( const std::string &name, const bool fallback ) const
 {
-    int pos = verify_position( name, false );
+    const auto pos = visit_member( name );
     if( !pos ) {
         return fallback;
     }
-    mark_visited( name );
     jsin->seek( pos );
     return jsin->get_bool();
 }
@@ -1146,11 +1189,10 @@ int JsonObject::get_int( const std::string &name ) const
 
 int JsonObject::get_int( const std::string &name, const int fallback ) const
 {
-    int pos = verify_position( name, false );
+    const auto pos = visit_member( name );
     if( !pos ) {
         return fallback;
     }
-    mark_visited( name );
     jsin->seek( pos );
     return jsin->get_int();
 }
@@ -1162,11 +1204,10 @@ double JsonObject::get_float( const std::string &name ) const
 
 double JsonObject::get_float( const std::string &name, const double fallback ) const
 {
-    int pos = verify_position( name, false );
+    const auto pos = visit_member( name );
     if( !pos ) {
         return fallback;
     }
-    mark_visited( name );
     jsin->seek( pos );
     return jsin->get_float();
 }
@@ -1178,11 +1219,10 @@ std::string JsonObject::get_string( const std::string &name ) const
 
 std::string JsonObject::get_string( const std::string &name, const std::string &fallback ) const
 {
-    int pos = verify_position( name, false );
+    const auto pos = visit_member( name );
     if( !pos ) {
         return fallback;
     }
-    mark_visited( name );
     jsin->seek( pos );
     return jsin->get_string();
 }
@@ -1191,11 +1231,10 @@ std::string JsonObject::get_string( const std::string &name, const std::string &
 
 JsonArray JsonObject::get_array( const std::string &name ) const
 {
-    int pos = verify_position( name, false );
+    const auto pos = visit_member( name );
     if( !pos ) {
         return JsonArray();
     }
-    mark_visited( name );
     jsin->seek( pos );
     return JsonArray( *jsin );
 }
@@ -1220,11 +1259,10 @@ std::vector<std::string> JsonObject::get_string_array( const std::string &name )
 
 JsonObject JsonObject::get_object( const std::string &name ) const
 {
-    int pos = verify_position( name, false );
+    const auto pos = visit_member( name );
     if( !pos ) {
         return JsonObject();
     }
-    mark_visited( name );
     jsin->seek( pos );
     return jsin->get_object();
 }
@@ -1233,11 +1271,10 @@ JsonObject JsonObject::get_object( const std::string &name ) const
 
 bool JsonObject::has_null( const std::string &name ) const
 {
-    int pos = verify_position( name, false );
+    const auto pos = visit_member( name );
     if( !pos ) {
         return false;
     }
-    mark_visited( name );
     jsin->seek( pos );
     return jsin->test_null();
 }

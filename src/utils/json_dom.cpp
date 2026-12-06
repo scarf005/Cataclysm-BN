@@ -154,6 +154,24 @@ auto registry() -> dom_registry& {
 
 } // namespace
 
+auto json_dom_key_hash(const std::string_view name) -> uint32_t {
+    constexpr auto mul = uint64_t{0x9E3779B97F4A7C15};
+    auto h = (name.size() + 1) * mul;
+    for (auto i = size_t{0}; i < name.size(); i += 8) {
+        auto word = uint64_t{0};
+        if (i + 8 <= name.size()) {
+            std::memcpy(&word, name.data() + i, 8);
+        } else {
+            for (auto b = i; b < name.size(); ++b) {
+                word |= uint64_t{static_cast<unsigned char>(name[b])} << (8 * (b - i));
+            }
+        }
+        h = (h ^ word) * mul;
+        h ^= h >> 32;
+    }
+    return static_cast<uint32_t>(h);
+}
+
 json_dom_doc::~json_dom_doc() { yyjson_doc_free(doc); }
 
 auto json_dom_doc::offsets() const -> const source_offsets& {
@@ -191,29 +209,45 @@ auto parse_json_dom(std::string text) -> json_dom_file {
     result->root = yyjson_doc_get_root(doc);
     result->count = static_cast<uint32_t>(count);
     result->parent.resize(count);
+    const auto index = json_dom_stage3().lookup;
+    if (index) { result->member_block.resize(count); }
     struct frame {
         uint32_t idx = 0;
         uint32_t end = 0;
         bool object = false;
         bool next_is_key = false;
+        /// The slot in `members` of the next key of the object.
+        size_t next_member = 0;
     };
     auto open = std::vector<frame>{};
     for (auto i = uint32_t{0}; i < result->count; ++i) {
         while (!open.empty() && i >= open.back().end) { open.pop_back(); }
+        const auto* const v = result->root + i;
         if (open.empty()) {
             result->parent[i] = json_dom_doc::no_parent;
         } else {
             auto& f = open.back();
-            result->parent[i] = f.idx | (f.object && f.next_is_key ? json_dom_doc::key_bit : 0);
+            const auto key = f.object && f.next_is_key;
+            result->parent[i] = f.idx | (key ? json_dom_doc::key_bit : 0);
             f.next_is_key = f.object && !f.next_is_key;
+            if (key && index) {
+                const auto name =
+                    std::string_view(unsafe_yyjson_get_str(v), unsafe_yyjson_get_len(v));
+                result->members[f.next_member++] = {.hash = json_dom_key_hash(name), .key = i};
+            }
         }
-        const auto* const v = result->root + i;
         if (unsafe_yyjson_is_ctn(v)) {
+            const auto first_member = result->members.size();
+            if (index && unsafe_yyjson_is_obj(v)) {
+                result->member_block[i] = static_cast<uint32_t>(first_member);
+                result->members.resize(first_member + unsafe_yyjson_get_len(v));
+            }
             open.push_back(frame{
                 .idx = i,
                 .end = i + static_cast<uint32_t>(v->uni.ofs / sizeof(yyjson_val)),
                 .object = unsafe_yyjson_is_obj(v),
-                .next_is_key = true});
+                .next_is_key = true,
+                .next_member = first_member});
         }
     }
     result->text = std::move(text);
@@ -226,6 +260,16 @@ auto json_dom_enabled() -> bool {
         return value == nullptr || std::strcmp(value, "0") != 0;
     }();
     return enabled;
+}
+
+auto json_dom_stage3() -> const json_dom_steps& {
+    static const auto steps = [] {
+        const auto* const value = std::getenv("CATA_JSON_DOM_STAGE3");
+        if (value == nullptr) { return json_dom_steps{}; }
+        const auto has = [&](const char step) { return std::strchr(value, step) != nullptr; };
+        return json_dom_steps{.lookup = has('a')};
+    }();
+    return steps;
 }
 
 auto register_json_dom(const std::string& path, std::shared_ptr<const json_dom_doc> doc) -> void {

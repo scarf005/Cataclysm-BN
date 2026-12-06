@@ -13,6 +13,8 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <ranges>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -103,6 +105,50 @@ struct reader_pair {
         both_and_back(what + " line_number()", [](JsonIn& j) { return j.line_number(); });
     }
 
+    /// Lookups by name in the JsonObject made at this place, which stage 3 answers from the member
+    /// index: every member name in order, some of them read (which marks them visited) and asked
+    /// for again, names that are missing, and the names again in reverse order. Within the error
+    /// probe budget, the object then goes out of scope with half of its members unread, and the
+    /// report of those members must match too.
+    auto compare_lookups() -> void {
+        const auto report = error_probes < max_error_probes;
+        if (report) { ++error_probes; }
+        both_and_back("JsonObject lookups", [&](JsonIn& j) {
+            auto out = std::string{};
+            const auto lookups = [&] {
+                const auto jo = j.get_object();
+                auto names = std::vector<std::string>{};
+                {
+                    const auto copy = jo;
+                    copy.allow_omitted_members();
+                    for (const JsonMember member : copy) { names.push_back(member.name()); }
+                }
+                for (auto i = size_t{0}; i < names.size(); ++i) {
+                    const auto& name = names[i];
+                    out += flag(jo.has_member(name));
+                    if (i % 2 == 0) {
+                        out += std::format(" {} ", jo.get_raw(name)->source_offset());
+                        out += flag(jo.has_member(name));
+                    } else {
+                        out += flag(jo.has_string(name)) + flag(jo.has_number(name));
+                    }
+                    out += flag(jo.has_member(name + "#")) + flag(jo.has_member("#" + name));
+                }
+                for (const auto& name : std::views::reverse(names)) {
+                    out += flag(jo.has_object(name));
+                }
+                out += flag(jo.has_member("")) + flag(jo.has_member("relative"));
+                if (!report || names.size() > 80) { jo.allow_omitted_members(); }
+            };
+            if (report) {
+                out += " report " + capture_debugmsg_during(lookups);
+            } else {
+                lookups();
+            }
+            return out;
+        });
+    }
+
     /// The JsonObject or JsonArray made at this place: members, sizes and text.
     auto compare_views(const bool object) -> void {
         const auto with_str = depth > 0 && str_probes++ < max_str_probes;
@@ -121,6 +167,7 @@ struct reader_pair {
             }
             return out;
         });
+        if (object && mismatch_count == 0) { compare_lookups(); }
         // Errors at the last member or element show the place that the view keeps for it.
         if (error_probes >= max_error_probes) { return; }
         ++error_probes;
@@ -303,6 +350,8 @@ TEST_CASE("json_dom_reads_edge_cases_like_text_mode", "[json]") {
         "[]",
         "{ \"dup\": 1, \"dup\": 2 }",
         R"([ { "a": [ [ [ ] ], { } ] }, [ { "b": { "c": [ 1 ] } } ] ])",
+        R"({ "aa": 1, "ab": 2, "ba": 3, "a": 4, "": 5, "abcdefgh": 6, "abcdefgi": 7,
+             "abcdefghijklmnopq": 8, "abcdefghijklmnopr": { "abcdefgh": 1, "": [] } })",
     };
     for (const auto& text : texts) {
         CAPTURE(text);
@@ -441,6 +490,63 @@ TEST_CASE("json_dom_errors_match_text_mode", "[json]") {
     const auto text_message = unvisited(text_in);
     CHECK(text_message.find("Invalid or misplaced field name") != std::string::npos);
     CHECK(text_message == unvisited(dom_in));
+}
+
+/// Checks the lookups by name that loaders make, in both modes: a member tested and then read (the
+/// same name looked up again), missing members asked for again and again like "relative" in
+/// assign(), reads with fallbacks, get_tags, names of equal length that differ only in the last
+/// byte, the empty name, and then the report of the members left unread. DOM mode answers these
+/// from the member index with one lookup per read, so each result and the report must be the same.
+TEST_CASE("json_dom_member_lookups_match_text_mode", "[json]") {
+    auto restore_error_log_format = restore_on_out_of_scope<error_log_format_t>(error_log_format);
+    error_log_format = error_log_format_t::human_readable;
+    const auto text = std::string(R"([
+  { "id": "x", "name": { "str": "n" }, "weight": 5, "flags": [ "A", "B" ], "tag": "T",
+    "relative": { "weight": 1 }, "abcdefgh": 1, "abcdefgi": 2, "abcdefghijklmnopq": 3, "": 4,
+    "left": 1, "also_left": { "x": 1 } }
+])");
+    const auto doc = dom_of(text);
+    REQUIRE(doc);
+    const auto lookups = [](JsonIn& j) {
+        auto out = std::string{};
+        const auto report = capture_debugmsg_during([&] {
+            auto ja = j.get_array();
+            const auto jo = ja.next_object();
+            out += flag(jo.has_string("id")) + jo.get_string("id") + flag(jo.has_string("id"));
+            for (auto i = 0; i < 3; ++i) {
+                out += flag(jo.has_object("proportional")) + flag(jo.has_object("relative"));
+                out += std::to_string(jo.get_object("proportional").size());
+                const auto relative = jo.get_object("relative");
+                out += std::to_string(relative.get_int("weight", -1));
+            }
+            out += std::format(
+                " {} {} {} {}", jo.get_int("weight", 0), jo.get_int("missing", 7),
+                jo.get_float("missing", 1.5), jo.get_string("missing", "fallback"));
+            for (const auto& tag : jo.get_tags("flags")) { out += " " + tag; }
+            for (const auto& tag : jo.get_tags("tag")) { out += " " + tag; }
+            out += flag(jo.get_tags("missing").empty());
+            auto n = 0;
+            out += flag(jo.read("abcdefgi", n)) + std::to_string(n);
+            out += flag(jo.has_member("abcdefgh")) + flag(jo.has_member("abcdefghijklmnopq"))
+                 + flag(jo.has_member("abcdefghijklmnopr")) + flag(jo.has_member("abcdefgj"));
+            out += std::to_string(jo.get_int("", -1)) + flag(jo.read("missing", n));
+            out += jo.get_member("name").get_object().get_string("str");
+            out +=
+                std::format(" {}", jo.get_member_source_location("abcdefghijklmnopq").offset > 0);
+        });
+        return out + " report " + report;
+    };
+    auto stream = memory_istream(text);
+    auto text_in = JsonIn(stream, std::string("lookups.json"));
+    auto dom_in = JsonIn(doc, std::string("lookups.json"));
+    const auto t = attempt([&] { return lookups(text_in); });
+    const auto d = attempt([&] { return lookups(dom_in); });
+    CHECK(t.error.empty());
+    CHECK(t == d);
+    CHECK(t.value.find("\"left\"") != std::string::npos);
+    CHECK(t.value.find("\"also_left\"") != std::string::npos);
+    CHECK(t.value.find("\"abcdefgh\"") != std::string::npos);
+    CHECK(t.value.find("\"abcdefgi\"") == std::string::npos);
 }
 
 /// Checks that a JsonObject's saved source location reads the same object again in DOM mode,

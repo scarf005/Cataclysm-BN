@@ -43,6 +43,7 @@
 
 class JsonArray;
 struct json_dom_doc;
+struct json_dom_member;
 class JsonDeserializer;
 class JsonObject;
 class JsonSerializer;
@@ -993,6 +994,10 @@ class JsonObject
         size_t member_count = 0;
         /// DOM mode: the index of the object in the document. Lookups walk its keys there.
         uint32_t dom_object = 0;
+        /// DOM mode with the member index (stage 3 step a): the members of the object in the index,
+        /// and a filter of their name hashes, one bit per member, that rejects most missing names.
+        const json_dom_member *dom_members = nullptr;
+        uint64_t dom_mask = 0;
         int start;
         int end_;
         bool final_separator = false;
@@ -1012,6 +1017,8 @@ class JsonObject
         JsonIn *jsin;
         int verify_position( const std::string &name,
                              bool throw_exception = true ) const;
+        /// The position of member `name`, marked as visited, or 0 when it is missing.
+        auto visit_member( const std::string &name ) const -> int;
 
     public:
         JsonObject( JsonIn &jsin );
@@ -1065,17 +1072,18 @@ class JsonObject
         template<typename E>
         E get_enum_value( const std::string &name,
                           const E fallback ) const requires std::is_enum_v<E> {
-            if( !has_member( name ) ) {
+            const auto pos = visit_member( name );
+            if( !pos ) {
                 return fallback;
             }
-            mark_visited( name );
-            jsin->seek( verify_position( name ) );
+            jsin->seek( pos );
             return jsin->get_enum_value<E>();
         }
         template<typename E>
         E get_enum_value( const std::string &name ) const requires std::is_enum_v<E> {
-            mark_visited( name );
-            jsin->seek( verify_position( name ) );
+            const auto visited = visit_member( name );
+            const auto pos = visited ? visited : verify_position( name );
+            jsin->seek( pos );
             return jsin->get_enum_value<E>();
         }
 
@@ -1114,22 +1122,20 @@ class JsonObject
         // but the read fails.
         template <typename T>
         bool read( const std::string &name, T &t, bool throw_on_error = true ) const {
-            int pos = verify_position( name, false );
+            const auto pos = visit_member( name );
             if( !pos ) {
                 return false;
             }
-            mark_visited( name );
             jsin->seek( pos );
             return jsin->read( t, throw_on_error );
         }
 
         template <typename T>
         bool read( const std::string &name, detached_ptr<T> &t, bool throw_on_error = true ) const {
-            int pos = verify_position( name, false );
+            const auto pos = visit_member( name );
             if( !pos ) {
                 return false;
             }
-            mark_visited( name );
             jsin->seek( pos );
             return jsin->read( t, throw_on_error );
         }
@@ -1537,11 +1543,10 @@ template <typename T, typename Res>
 Res JsonObject::get_tags( const std::string &name ) const
 {
     Res res;
-    int pos = verify_position( name, false );
+    const auto pos = visit_member( name );
     if( !pos ) {
         return res;
     }
-    mark_visited( name );
     jsin->seek( pos );
 
     // allow single string as tag
