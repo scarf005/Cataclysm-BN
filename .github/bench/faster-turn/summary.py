@@ -24,7 +24,7 @@ for runner in sys.argv[1:]:
         cpu = run / "cpu.txt"
         if not cpu.exists():
             continue
-        fields = dict(re.findall(r"(\w+)=([\d.]+)", cpu.read_text()))
+        fields = dict(re.findall(r"(\w+)=(-?[\d.]+)", cpu.read_text()))
         for metric in ("main_ms", "all_ms"):
             runs[(metric, scene, name)][(runner, rnd)] = float(fields[metric])
 
