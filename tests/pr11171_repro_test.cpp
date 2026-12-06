@@ -12,6 +12,7 @@
 #include "map_helpers.h"
 #include "martialarts.h"
 #include "mutation.h"
+#include "state_helpers.h"
 #include "utils/generic_factory.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
@@ -127,6 +128,8 @@ TEST_CASE("pr11171_spawned_car_engine_cache", "[pr11171]") {
 
 /// Unloading data must empty generic factories, and loading the world again must finalize cleanly.
 TEST_CASE("pr11171_unload_then_reload", "[.][pr11171_reload]") {
+    // Items made before the unload would point at freed itypes after the reload.
+    clear_all_state();
     const auto flags_before = json_flag::get_all().size();
     DynamicDataLoader::get_instance().unload_data();
     INFO("json_flag count before unload: "
