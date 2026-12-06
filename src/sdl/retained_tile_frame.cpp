@@ -103,8 +103,7 @@ auto same_grid(const tile_frame_layout& a, const tile_frame_layout& b) -> bool {
         && a.area.h == b.area.h;
 }
 
-} // namespace
-
+/// Pixels a blit can touch after rotation.
 auto blit_bounds(const tile_blit& b) -> SDL_Rect {
     const auto [x, y, w, h] = b.dst;
     if (b.angle % 180 == 0) { return SDL_Rect{.x = x, .y = y, .w = w, .h = h}; }
@@ -121,6 +120,58 @@ auto blit_bounds(const tile_blit& b) -> SDL_Rect {
         .w = static_cast<int>(std::ceil(cx + half_w)) - x0,
         .h = static_cast<int>(std::ceil(cy + half_h)) - y0};
 }
+
+/// Dirty cells merged into rectangles of cells: runs along each row, joined with equal runs below.
+auto dirty_rects(const std::vector<bool>& dirty, const point cells) -> std::vector<SDL_Rect> {
+    auto rects = std::vector<SDL_Rect>{};
+    auto above = std::vector<int>{};
+    for (auto y = 0; y < cells.y; ++y) {
+        auto row = std::vector<int>{};
+        for (auto x = 0; x < cells.x;) {
+            if (!dirty[x + y * cells.x]) {
+                ++x;
+                continue;
+            }
+            const auto x0 = x;
+            while (x < cells.x && dirty[x + y * cells.x]) { ++x; }
+            const auto same = std::ranges::find_if(above, [&](const int i) {
+                return rects[i].x == x0 && rects[i].w == x - x0;
+            });
+            if (same != above.end()) {
+                ++rects[*same].h;
+                row.push_back(*same);
+            } else {
+                rects.push_back(SDL_Rect{.x = x0, .y = y, .w = x - x0, .h = 1});
+                row.push_back(static_cast<int>(rects.size()) - 1);
+            }
+        }
+        above = std::move(row);
+    }
+    return rects;
+}
+
+/// For each rectangle of cells, the blits of @p frame that touch it, in draw order.
+auto replay_lists(const tile_frame& frame, const std::vector<SDL_Rect>& rects)
+    -> std::vector<std::vector<int>> {
+    const auto& cells = frame.layout.cells;
+    auto rect_of = std::vector<int>(cells.x * cells.y, -1);
+    for (auto i = 0; i < static_cast<int>(rects.size()); ++i) {
+        const auto& r = rects[i];
+        for (auto y = r.y; y < r.y + r.h; ++y) {
+            for (auto x = r.x; x < r.x + r.w; ++x) { rect_of[x + y * cells.x] = i; }
+        }
+    }
+    auto lists = std::vector<std::vector<int>>(rects.size());
+    for (auto i = 0; i < static_cast<int>(frame.blits.size()); ++i) {
+        for_each_touched_cell(blit_bounds(frame.blits[i]), frame.layout, [&](const int cell) {
+            const auto r = rect_of[cell];
+            if (r >= 0 && (lists[r].empty() || lists[r].back() != i)) { lists[r].push_back(i); }
+        });
+    }
+    return lists;
+}
+
+} // namespace
 
 auto dirty_cells(const tile_frame& prev, const tile_frame& cur) -> std::vector<bool> {
     const auto& layout = cur.layout;
@@ -170,58 +221,13 @@ auto dirty_cells(const tile_frame& prev, const tile_frame& cur) -> std::vector<b
     return dirty;
 }
 
-auto dirty_rects(const std::vector<bool>& dirty, const point cells) -> std::vector<SDL_Rect> {
-    auto rects = std::vector<SDL_Rect>{};
-    auto above = std::vector<int>{};
-    for (auto y = 0; y < cells.y; ++y) {
-        auto row = std::vector<int>{};
-        for (auto x = 0; x < cells.x;) {
-            if (!dirty[x + y * cells.x]) {
-                ++x;
-                continue;
-            }
-            const auto x0 = x;
-            while (x < cells.x && dirty[x + y * cells.x]) { ++x; }
-            const auto same = std::ranges::find_if(above, [&](const int i) {
-                return rects[i].x == x0 && rects[i].w == x - x0;
-            });
-            if (same != above.end()) {
-                ++rects[*same].h;
-                row.push_back(*same);
-            } else {
-                rects.push_back(SDL_Rect{.x = x0, .y = y, .w = x - x0, .h = 1});
-                row.push_back(static_cast<int>(rects.size()) - 1);
-            }
-        }
-        above = std::move(row);
-    }
-    return rects;
-}
-
-auto replay_lists(const tile_frame& frame, const std::vector<SDL_Rect>& rects)
-    -> std::vector<std::vector<int>> {
-    const auto& cells = frame.layout.cells;
-    auto rect_of = std::vector<int>(cells.x * cells.y, -1);
-    for (auto i = 0; i < static_cast<int>(rects.size()); ++i) {
-        const auto& r = rects[i];
-        for (auto y = r.y; y < r.y + r.h; ++y) {
-            for (auto x = r.x; x < r.x + r.w; ++x) { rect_of[x + y * cells.x] = i; }
-        }
-    }
-    auto lists = std::vector<std::vector<int>>(rects.size());
-    for (auto i = 0; i < static_cast<int>(frame.blits.size()); ++i) {
-        for_each_touched_cell(blit_bounds(frame.blits[i]), frame.layout, [&](const int cell) {
-            const auto r = rect_of[cell];
-            if (r >= 0 && (lists[r].empty() || lists[r].back() != i)) { lists[r].push_back(i); }
-        });
-    }
-    return lists;
-}
-
 auto retained_tile_frame::begin(const tile_frame_layout& layout) -> void {
     cur.layout = layout;
     cur.blits.clear();
     cur.owners.clear();
+    cur.keys.clear();
+    reuse.clear();
+    animated.clear();
     stage = 0;
     stray = false;
     recording_ = true;
@@ -230,21 +236,74 @@ auto retained_tile_frame::begin(const tile_frame_layout& layout) -> void {
 auto retained_tile_frame::recording() const -> bool { return recording_; }
 
 auto retained_tile_frame::record(tile_blit b, const point tile) -> void {
-    const auto& [area, cells, cell_size, origin] = cur.layout;
-    b.dst[0] -= area.x;
-    b.dst[1] -= area.y;
+    b.dst[0] -= cur.layout.area.x;
+    b.dst[1] -= cur.layout.area.y;
     b.stage = stage;
+    const auto cell = cell_at(tile);
+    stray = stray || !cell;
+    cur.blits.push_back(b);
+    cur.owners.push_back(cell.value_or(0));
+}
+
+auto retained_tile_frame::cell_at(const point tile) const -> std::optional<int> {
+    const auto& [area, cells, cell_size, origin] = cur.layout;
     const auto cell =
         point(divide_round_to_minus_infinity(tile.x - area.x, cell_size.x),
               divide_round_to_minus_infinity(tile.y - area.y, cell_size.y));
-    stray = stray || !in_grid(cell, cells);
-    cur.blits.push_back(b);
-    cur.owners.push_back(
-        std::clamp(cell.x, 0, cells.x - 1) + std::clamp(cell.y, 0, cells.y - 1) * cells.x);
+    if (!in_grid(cell, cells)) { return std::nullopt; }
+    return cell.x + cell.y * cells.x;
+}
+
+auto retained_tile_frame::set_keys(std::vector<std::uint64_t> keys) -> void {
+    cur.keys = std::move(keys);
+    const auto& cells = cur.layout.cells;
+    reuse.assign(cells.x * cells.y, false);
+    if (!kept || !same_grid(prev.layout, cur.layout) || prev.keys.size() != reuse.size()) {
+        return;
+    }
+    auto groups = group_by_cell(prev);
+    kept_start = std::move(groups.start);
+    kept_order = std::move(groups.order);
+    const auto shift = cur.layout.origin - prev.layout.origin;
+    for (auto y = 0; y < cells.y; ++y) {
+        for (auto x = 0; x < cells.x; ++x) {
+            const auto old = point(x, y) + shift;
+            const auto key = cur.keys[x + y * cells.x];
+            reuse[x + y * cells.x] =
+                key != 0 && in_grid(old, cells) && prev.keys[old.x + old.y * cells.x] == key;
+        }
+    }
+}
+
+auto retained_tile_frame::copy_kept(const point tile) -> bool {
+    const auto cell = recording_ && !reuse.empty() ? cell_at(tile) : std::nullopt;
+    if (!cell || !reuse[*cell]) { return false; }
+    const auto& [area, cells, cell_size, origin] = cur.layout;
+    const auto shift = origin - prev.layout.origin;
+    const auto old = point(*cell % cells.x, *cell / cells.x) + shift;
+    const auto old_cell = old.x + old.y * cells.x;
+    for (auto i = kept_start[old_cell]; i < kept_start[old_cell + 1]; ++i) {
+        auto b = prev.blits[kept_order[i]];
+        if (b.stage != stage) { continue; }
+        b.dst[0] -= shift.x * cell_size.x;
+        b.dst[1] -= shift.y * cell_size.y;
+        cur.blits.push_back(b);
+        cur.owners.push_back(*cell);
+    }
+    return true;
+}
+
+auto retained_tile_frame::mark_animated(const point tile) -> void {
+    if (const auto cell = recording_ ? cell_at(tile) : std::nullopt) { animated.push_back(*cell); }
 }
 
 auto retained_tile_frame::finish(SDL_Renderer* const renderer) -> void {
     recording_ = false;
+    if (stray) {
+        cur.keys.clear();
+    } else if (!cur.keys.empty()) {
+        for (const auto cell : animated) { cur.keys[cell] = 0; }
+    }
     const auto& [area, cells, cell_size, origin] = cur.layout;
     if (renderer != owner || !front || front->w != area.w || front->h != area.h) {
         owner = renderer;

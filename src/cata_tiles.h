@@ -1234,6 +1234,8 @@ class cata_tiles
         pimpl<pixel_minimap> minimap;
         /// Map image of the last draw(); the map layers record into it instead of drawing.
         pimpl<retained_tile_frame> retained_frame;
+        /// How far (0-100) tall sprites at @p pos retract or turn transparent to show the player.
+        auto occlusion_retract( point_bub_ms pos ) const -> int;
 
     public:
         std::string memory_map_mode = "color_pixel_sepia";

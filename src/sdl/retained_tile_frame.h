@@ -7,6 +7,8 @@
 
 #    include <array>
 #    include <compare>
+#    include <cstdint>
+#    include <optional>
 #    include <vector>
 
 /// One texture draw of the map layers, kept so the next frame can compare and replay it.
@@ -44,23 +46,16 @@ struct tile_frame {
     std::vector<tile_blit> blits;
     /// Index of the drawing cell (x + y * cells.x) of each blit.
     std::vector<int> owners;
+    /// Draw inputs of each cell. A cell whose key equals the key of the last frame at the same
+    /// map position may reuse its last blits; 0 never matches.
+    std::vector<std::uint64_t> keys;
 };
-
-/// Pixels a blit can touch after rotation.
-auto blit_bounds(const tile_blit& b) -> SDL_Rect;
 
 /// Cells of @p cur whose pixels may differ from the image of @p prev moved to the origin of @p cur.
 /// When the blits of a cell differ from those of the same map position in @p prev, every cell
 /// that the old or new blits touch is dirty. Cells moved in from outside the old image are dirty.
 /// All cells are dirty when the grids differ.
 auto dirty_cells(const tile_frame& prev, const tile_frame& cur) -> std::vector<bool>;
-
-/// Dirty cells merged into rectangles of cells: runs along each row, joined with equal runs below.
-auto dirty_rects(const std::vector<bool>& dirty, point cells) -> std::vector<SDL_Rect>;
-
-/// For each rectangle of cells, the blits of @p frame that touch it, in draw order.
-auto replay_lists(const tile_frame& frame, const std::vector<SDL_Rect>& rects)
-    -> std::vector<std::vector<int>>;
 
 /// Keeps the map image between frames and repaints only the cells whose blits changed.
 /// While recording, the map layers hand their blits to record() instead of drawing them;
@@ -73,6 +68,13 @@ public:
     auto recording() const -> bool;
     /// Keeps @p b (in render target pixels), drawn by the tile at render target pixel @p tile.
     auto record(tile_blit b, point tile) -> void;
+    /// Sets the input keys of the cells (see tile_frame::keys).
+    auto set_keys(std::vector<std::uint64_t> keys) -> void;
+    /// When the tile at render target pixel @p tile has the key of the last frame, records its
+    /// last blits of the current stage and returns true; the tile then needs no drawing.
+    auto copy_kept(point tile) -> bool;
+    /// Keeps the cell of the tile at render target pixel @p tile from reusing its blits next frame.
+    auto mark_animated(point tile) -> void;
     /// Repaints changed cells of the kept image and copies it to the current render target.
     auto finish(SDL_Renderer* renderer) -> void;
     /// Forgets the kept image, so the next frame repaints every cell.
@@ -81,10 +83,20 @@ public:
     int stage = 0;
 
 private:
+    /// Cell of the tile at render target pixel @p tile, if inside the grid.
+    auto cell_at(point tile) const -> std::optional<int>;
     tile_frame prev;
     tile_frame cur;
     SDL_Texture_Ptr front;
     SDL_Texture_Ptr back;
+    /// Cells of this frame that reuse the blits of the last frame.
+    std::vector<bool> reuse;
+    /// Blit indices of the last frame grouped by cell: cell c holds
+    /// kept_order[kept_start[c]] to kept_order[kept_start[c + 1]].
+    std::vector<int> kept_start;
+    std::vector<int> kept_order;
+    /// Cells that drew an animated sprite this frame.
+    std::vector<int> animated;
     /// Renderer that made the textures.
     SDL_Renderer* owner = nullptr;
     bool recording_ = false;

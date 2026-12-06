@@ -374,6 +374,94 @@ struct tile_render_info {
     }
 };
 
+namespace
+{
+
+auto mix_key( std::uint64_t &key, const std::uint64_t value ) -> void
+{
+    key = ( key ^ value ) * 0x100000001b3ULL;
+}
+
+auto mix_memory( std::uint64_t &key, const memorized_terrain_tile &tile ) -> void
+{
+    mix_key( key, std::hash<std::string> {}( tile.tile ) );
+    mix_key( key, static_cast<std::uint64_t>( tile.subtile ) );
+    mix_key( key, static_cast<std::uint64_t>( tile.rotation ) );
+}
+
+struct cell_key_options {
+    const map &here;
+    const visibility_variables &vision;
+    /// Inputs shared by all cells; 0 keeps every cell from reusing its blits.
+    std::uint64_t frame;
+    int z;
+};
+
+/// Key of what the map layers read to draw the tile @p p, or 0 when the tile holds something
+/// the key does not cover: creature, vehicle, rope, items, field, trap, graffiti, data vars,
+/// or a lower z-level seen through it.
+auto cell_key( const cell_key_options &opt, const tile_render_info &p ) -> std::uint64_t
+{
+    const auto &here = opt.here;
+    const auto &pos = p.pos;
+    if( opt.frame == 0 || pos.z() != opt.z ) {
+        return 0;
+    }
+    auto key = opt.frame;
+    mix_key( key, static_cast<std::uint64_t>( p.ll ) );
+    mix_key( key, static_cast<std::uint64_t>( p.height_3d ) );
+    for( const auto invisible : p.invisible ) {
+        mix_key( key, invisible );
+    }
+    if( here.inbounds( pos ) ) {
+        const auto tile = here.get_tile_view_at( pos );
+        if( !tile || tile->get_trap() != tr_null || tile->get_field().field_count() > 0 ||
+            !tile->get_items().empty() || !tile->get_furn_vars().empty() ||
+            !here.ter_vars( pos )->empty() || here.has_graffiti_at( pos ) || here.veh_at( pos ) ||
+            here.has_rope_at( pos ) || g->critter_at( pos, true ) ) {
+            return 0;
+        }
+        const auto ter = tile->get_ter();
+        const auto furn = tile->get_furn();
+        mix_key( key, ter.to_i() );
+        mix_key( key, furn.to_i() );
+        if( !p.invisible[0] ) {
+            // drawing memorizes visible tiles; a reused cell must not hide lost memory
+            mix_key( key, g->u.get_memorized_tile( bub_to_abs( pos ) ).tile.empty() );
+            const auto &ch = here.access_cache( pos.z() );
+            // connected sprites also look at transparency, visibility and memory around them
+            auto group = 0;
+            const auto connects = ter.obj().connects( group ) || furn.obj().connects( group );
+            if( connects ) {
+                mix_key( key, ch.transparency_cache[ch.idx( pos.x(), pos.y() )] > LIGHT_TRANSPARENCY_SOLID );
+            }
+            for( const auto &dir : neighborhood ) {
+                const auto q = pos + dir;
+                mix_key( key, here.ter( q ).to_i() );
+                mix_key( key, here.furn( q ).to_i() );
+                if( connects && here.inbounds( q ) ) {
+                    mix_key( key, here.get_visibility( ch.visibility_cache[ch.idx( q.x(), q.y() )],
+                                                       opt.vision ) == VIS_CLEAR );
+                    mix_key( key, g->u.get_memorized_tile( bub_to_abs( q ) ).tile.empty() );
+                }
+            }
+            if( ch.colored_light_cache_active ) {
+                mix_key( key, ch.colored_light_cache[ch.idx( pos.x(), pos.y() )] );
+            }
+        }
+    } else if( !p.invisible[0] ) {
+        return 0;
+    }
+    if( p.invisible[0] ) {
+        const auto abs = bub_to_abs( pos );
+        mix_memory( key, g->u.get_memorized_tile( abs ) );
+        mix_memory( key, g->u.get_terrain_tile( abs ) );
+    }
+    return key;
+}
+
+} // namespace
+
 cata_tiles::cata_tiles( const SDL_Renderer_Ptr &renderer, const GeometryRenderer_Ptr &geometry ) :
     renderer( renderer ),
     geometry( geometry ),
@@ -3865,6 +3953,38 @@ void cata_tiles::draw( point dest, const tripoint_bub_ms &center, int width, int
 
     }
 
+    if( retained_frame->recording() ) {
+        ZoneScopedN( "cata_tiles_retained_cell_keys" );
+        const auto overridden = !terrain_override.empty() || !furniture_override.empty() ||
+                                !graffiti_override.empty() || !trap_override.empty() || !field_override.empty() ||
+                                !item_override.empty() || !vpart_override.empty() || !draw_below_override.empty() ||
+                                !monster_override.empty();
+        auto frame = std::uint64_t{ 0xcbf29ce484222325ULL };
+        for( const auto flag : {
+                 nv_goggles_activated, env_goggles_activated, g->u.is_underwater(),
+                 g->display_overlay_state( ACTION_DISPLAY_TILES_NO_VFX ), g->u.should_show_map_memory(),
+                 static_z_effect, colored_lighting, idle_animations.enabled()
+             } ) {
+            mix_key( frame, flag );
+        }
+        mix_key( frame, std::hash<decltype( vision_cache )> {}( vision_cache ) );
+        mix_key( frame, std::hash<std::string> {}( memory_map_mode ) );
+        mix_key( frame, static_cast<std::uint64_t>( season_of_year( calendar::turn ) ) );
+        const auto shared = overridden || g->is_zones_manager_open() ? 0 : frame;
+        auto keys = std::vector<std::uint64_t>( s.x * s.y, shared );
+        const auto opt = cell_key_options{ .here = here, .vision = cache, .frame = shared, .z = center.z() };
+        for( const auto &p : draw_points ) {
+            const auto cell = p.pos.xy().raw() - o.raw();
+            auto key = cell_key( opt, p );
+            if( key != 0 ) {
+                // tall sprites retract by their distance to the screen center
+                mix_key( key, occlusion_retract( p.pos.xy() ) );
+            }
+            keys[cell.x + cell.y * s.x] = key;
+        }
+        retained_frame->set_keys( std::move( keys ) );
+    }
+
     struct zlevel_layer {
         bool hide_unseen;
         decltype( &cata_tiles::draw_furniture ) function;
@@ -3937,14 +4057,14 @@ void cata_tiles::draw( point dest, const tripoint_bub_ms &center, int width, int
                     const auto row_points = std::ranges::subrange( row_begin, row_end );
                     retained_frame->stage = z_stage;
                     for( tile_render_info &p : row_points ) {
-                        if( p.pos.z() == z ) {
+                        if( p.pos.z() == z && !retained_frame->copy_kept( player_to_screen( p.pos.xy() ) ) ) {
                             draw_terrain( p.pos, p.ll, p.height_3d, p.invisible, center.z() - p.pos.z() );
                             draw_zone_overlay_for( p );
                         }
                     }
                     retained_frame->stage = z_stage + 1;
                     for( tile_render_info &p : row_points ) {
-                        if( p.pos.z() == z ) {
+                        if( p.pos.z() == z && !retained_frame->copy_kept( player_to_screen( p.pos.xy() ) ) ) {
                             for( const auto f : base_drawing_layers ) {
                                 ( this->*f )( p.pos, p.ll, p.height_3d, p.invisible, center.z() - p.pos.z() );
                             }
@@ -3953,7 +4073,7 @@ void cata_tiles::draw( point dest, const tripoint_bub_ms &center, int width, int
                     const auto &ch = here.access_cache( z );
                     retained_frame->stage = z_stage + 2;
                     for( tile_render_info &p : row_points ) {
-                        if( p.pos.z() > z ) {
+                        if( p.pos.z() > z || retained_frame->copy_kept( player_to_screen( p.pos.xy() ) ) ) {
                             continue;
                         }
                         for( const zlevel_layer &f : zlevel_drawing_layers ) {
@@ -3980,6 +4100,9 @@ void cata_tiles::draw( point dest, const tripoint_bub_ms &center, int width, int
         ZoneScopedN( "cata_tiles_draw_final_layers" );
         retained_frame->stage = ( OVERMAP_HEIGHT + OVERMAP_DEPTH + 1 ) * 3 + 1;
         for( tile_render_info &p : draw_points ) {
+            if( retained_frame->copy_kept( player_to_screen( p.pos.xy() ) ) ) {
+                continue;
+            }
             for( const auto f : final_drawing_layers ) {
                 ( this->*f )( p.pos, p.ll, p.height_3d, p.invisible, 0 );
             }
@@ -4693,6 +4816,27 @@ bool cata_tiles::find_overlay_looks_like( const bool male, const std::string &ov
     return exists;
 }
 
+auto cata_tiles::occlusion_retract( const point_bub_ms pos ) const -> int
+{
+    if( !prevent_occlusion_retract && !prevent_occlusion_transp ) {
+        return 0;
+    }
+    if( prevent_occlusion != 2 ) {
+        return prevent_occlusion == 1 ? 100 : 0;
+    }
+    const auto screen_center = point( static_cast<int>( o.x() + screentile_width / 2.0f ),
+                                      static_cast<int>( o.y() - 1 + screentile_height / 2.0f ) );
+    const auto distance = tile_iso ? rl_dist( o, pos ) : rl_dist( screen_center, pos.raw() );
+    const auto d_min = prevent_occlusion_min_dist > 0.0f ? prevent_occlusion_min_dist :
+                       tileset_ptr->get_prevent_occlusion_min_dist();
+    const auto d_max = prevent_occlusion_max_dist > 0.0f ? prevent_occlusion_max_dist :
+                       tileset_ptr->get_prevent_occlusion_max_dist();
+    const auto d_range = d_max - d_min;
+    const auto d_slope = d_range <= 0.0f ? 100.0f : 1.0f / d_range;
+    const auto distance_factor = ( static_cast<float>( distance ) - d_min ) * d_slope;
+    return static_cast<int>( 100.0f * ( 1.0f - std::clamp( distance_factor, 0.0f, 1.0f ) ) );
+}
+
 bool cata_tiles::draw_from_id_string(
     const tile_search_params &tile, const tripoint_bub_ms &pos,
     const tint_config &bg_tint, const tint_config &fg_tint,
@@ -4714,24 +4858,7 @@ bool cata_tiles::draw_from_id_string(
         return false;
     }
 
-    auto retract = 0;
-    if( !as_independent_entity && ( prevent_occlusion_retract || prevent_occlusion_transp ) ) {
-        if( prevent_occlusion == 1 ) {
-            retract = 100;
-        } else if( prevent_occlusion == 2 ) {
-            const auto screen_center = point( static_cast<int>( o.x() + screentile_width / 2.0f ),
-                                              static_cast<int>( o.y() - 1 + screentile_height / 2.0f ) );
-            const auto distance = tile_iso ? rl_dist( o, pos.xy() ) : rl_dist( screen_center, pos.xy().raw() );
-            const auto d_min = prevent_occlusion_min_dist > 0.0f ? prevent_occlusion_min_dist :
-                               tileset_ptr->get_prevent_occlusion_min_dist();
-            const auto d_max = prevent_occlusion_max_dist > 0.0f ? prevent_occlusion_max_dist :
-                               tileset_ptr->get_prevent_occlusion_max_dist();
-            const auto d_range = d_max - d_min;
-            const auto d_slope = d_range <= 0.0f ? 100.0f : 1.0f / d_range;
-            const auto distance_factor = ( static_cast<float>( distance ) - d_min ) * d_slope;
-            retract = static_cast<int>( 100.0f * ( 1.0f - std::clamp( distance_factor, 0.0f, 1.0f ) ) );
-        }
-    }
+    auto retract = as_independent_entity ? 0 : occlusion_retract( pos.xy() );
 
     // Trying to search for tile type
     auto search_result = prevent_occlusion_transp && retract > 0 && tile.category != C_OVERMAP_TERRAIN
@@ -4929,6 +5056,7 @@ bool cata_tiles::draw_from_id_string(
         // idle tile animations:
         if( display_tile.animated ) {
             idle_animations.mark_present();
+            retained_frame->mark_animated( screen_pos.raw() );
             // offset by loc_rand so that everything does not blink at the same time:
             int frame = idle_animations.current_frame() + loc_rand;
             int frames_in_loop = display_tile.sprite.fg.get_weight();
