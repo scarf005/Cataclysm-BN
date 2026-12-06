@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <bitset>
 #include <cmath> // pow
 #include <cstdint>
@@ -315,6 +316,38 @@ auto first_char( const yyjson_val *const v ) -> char
 }
 
 } // namespace
+
+// Defined here rather than in utils/json_dom.cpp, so that the member lookups below can inline it.
+// It reads the first and the last 8 bytes (4 bytes, or 3 single bytes, for shorter names) instead
+// of every byte: equal hashes are always checked by comparing the names.
+auto json_dom_key_hash( const std::string_view name ) -> uint32_t
+{
+    const auto n = name.size();
+    const auto *const p = name.data();
+    auto first = uint64_t{ 0 };
+    auto last = uint64_t{ 0 };
+    if( n >= 8 ) {
+        std::memcpy( &first, p, 8 );
+        std::memcpy( &last, p + n - 8, 8 );
+    } else if( n >= 4 ) {
+        auto a = uint32_t{ 0 };
+        auto b = uint32_t{ 0 };
+        std::memcpy( &a, p, 4 );
+        std::memcpy( &b, p + n - 4, 4 );
+        first = a;
+        last = b;
+    } else if( n > 0 ) {
+        const auto byte = [&]( const size_t i ) {
+            return uint64_t{ static_cast<unsigned char>( p[i] ) };
+        };
+        first = byte( 0 ) | byte( n / 2 ) << 8 | byte( n - 1 ) << 16;
+    }
+    auto h = ( first * 0x9E3779B97F4A7C15 ) ^ std::rotl( last * 0xBF58476D1CE4E5B9, 31 ) ^
+             ( n * 0x94D049BB133111EB );
+    h ^= h >> 32;
+    h *= 0x9E3779B97F4A7C15;
+    return static_cast<uint32_t>( h >> 32 );
+}
 
 /// JsonIn in DOM mode, see json.h.
 struct json_dom_access {

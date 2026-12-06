@@ -169,24 +169,6 @@ auto registry() -> dom_registry& {
 
 } // namespace
 
-auto json_dom_key_hash(const std::string_view name) -> uint32_t {
-    constexpr auto mul = uint64_t{0x9E3779B97F4A7C15};
-    auto h = (name.size() + 1) * mul;
-    for (auto i = size_t{0}; i < name.size(); i += 8) {
-        auto word = uint64_t{0};
-        if (i + 8 <= name.size()) {
-            std::memcpy(&word, name.data() + i, 8);
-        } else {
-            for (auto b = i; b < name.size(); ++b) {
-                word |= uint64_t{static_cast<unsigned char>(name[b])} << (8 * (b - i));
-            }
-        }
-        h = (h ^ word) * mul;
-        h ^= h >> 32;
-    }
-    return static_cast<uint32_t>(h);
-}
-
 auto json_dom_first_duplicate(const json_dom_doc& doc, const uint32_t object, const size_t count)
     -> std::optional<uint32_t> {
     // Most objects are small: compare each pair of names, without an allocation.
