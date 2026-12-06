@@ -64,7 +64,7 @@ for metric, title in titles.items():
         cells.append(f"{sum(d < 0 for d in diff)}/{len(diff)}" if diff else "-")
         print(f"| {scene} | " + " | ".join(cells) + " |")
     print()
-print("base = upstream main 809c446d1c, mid = aee539a06b (10 commits), head = 3bec2973ee (12 commits).")
+print("base = upstream main 809c446d1c, mid = 3bec2973ee (12 commits), head = 98fc542e64 (18 commits: retained tile frame, sidebar, uniform submap caches).")
 print("Cells: median (valid runs / all runs). Brackets: lowest and highest paired value.")
 for runner in sys.argv[1:]:
     for name in ("cpu.txt", "backend.txt"):

@@ -27,8 +27,8 @@ jobs:
       matrix:
         include:
           - { name: base, sha: 809c446d1cb486fe086fc8e349d2ea76f629b5de }
-          - { name: mid, sha: aee539a06b5c592d463bc11e3c235028aac78792 }
-          - { name: head, sha: 3bec2973eeaa2d5e13c91c1a7f682a85c6913ef2 }
+          - { name: mid, sha: 3bec2973eeaa2d5e13c91c1a7f682a85c6913ef2 }
+          - { name: head, sha: 98fc542e641299fda4fc2fa2087ef1b47259aefc }
     env:
       ZSTD_CLEVEL: 3
       CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
