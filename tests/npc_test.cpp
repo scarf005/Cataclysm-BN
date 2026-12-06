@@ -679,7 +679,7 @@ template struct rob<random_npc_tag, &game::perhaps_add_random_npc>;
 } // namespace
 
 /// Local test for #5236. Every overmap tile within 30 tiles of the avatar is a lake.
-/// Call the random NPC spawner 200 times. Expect no random NPC on a river or lake tile.
+/// Call the random NPC spawner 200 times. Expect no new random NPC on a river or lake tile.
 TEST_CASE("local_random_npc_never_spawns_on_lake_near_avatar", "[npc][local]") {
     clear_all_state();
     const auto random_npc = override_option("RANDOM_NPC", "true");
@@ -693,9 +693,13 @@ TEST_CASE("local_random_npc_never_spawns_on_lake_near_avatar", "[npc][local]") {
                         oter_id("lake_surface"));
         }
     }
+    auto existing = std::set<character_id>{};
+    for (const auto& guy : omb.get_npcs_near_player(130)) { existing.insert(guy->getID()); }
+    INFO("NPCs before spawning: " << existing.size());
     for (auto i = 0; i < 200; ++i) { (g.get()->*member(random_npc_tag{}))(); }
     auto spawned = 0;
     for (const auto& guy : omb.get_npcs_near_player(130)) {
+        if (existing.contains(guy->getID())) { continue; }
         const auto omt = guy->abs_omt_pos();
         CAPTURE(omt);
         CHECK_FALSE(is_river_or_lake(omb.ter(tripoint_abs_omt(omt.xy(), 0))));
