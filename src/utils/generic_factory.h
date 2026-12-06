@@ -118,7 +118,7 @@ template <typename T> class string_id_reader;
 // So we can assert finalization checks in one spot
 class generic_factory_base {
 public:
-    virtual ~generic_factory_base() = default;
+    virtual ~generic_factory_base() { std::erase(factories, this); }
 
 private:
     inline static std::vector<generic_factory_base*> factories = {};
