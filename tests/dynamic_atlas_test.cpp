@@ -1,24 +1,31 @@
 #if defined(TILES) && defined(DYNAMIC_ATLAS)
 
 #    include "cata_tiles.h"
+#    include "cata_utility.h"
 #    include "catch/catch.hpp"
 #    include "sdl/dynamic_atlas.h"
 #    include "sdl/sdl_wrappers.h"
 #    include "sdl_utils.h"
 #    include "sdltiles.h"
+#    include "thread_pool.h"
 #    include "tile_helpers.h"
 
 #    include <SDL3/SDL.h>
 #    include <algorithm>
 #    include <chrono>
+#    include <condition_variable>
 #    include <cstdint>
 #    include <cstdio>
 #    include <cstdlib>
 #    include <cstring>
+#    include <future>
+#    include <latch>
 #    include <map>
+#    include <mutex>
 #    include <ranges>
 #    include <set>
 #    include <string>
+#    include <thread>
 #    include <vector>
 
 namespace {
@@ -42,7 +49,7 @@ auto distinct_colors(dynamic_atlas& atlas, const texture& tex) -> size_t {
 }
 
 /// View of the pixels of RGBA32 surface @p surf inside @p rect, without a copy.
-auto pixels_in(const SDL_Surface_Ptr& surf, const SDL_Rect& rect) -> SDL_Surface_Ptr {
+auto pixels_in(SDL_Surface* const surf, const SDL_Rect& rect) -> SDL_Surface_Ptr {
     auto* const first =
         static_cast<std::uint8_t*>(surf->pixels) + rect.y * surf->pitch + rect.x * 4;
     return SDL_Surface_Ptr(
@@ -66,8 +73,22 @@ auto check_cpu_copy_equals_gpu(dynamic_atlas& atlas, const std::vector<const tex
             cpu = to_rgba(sheet);
             gpu = texture_pixels(get_sdl_renderer().get(), it->texture.get());
         }
-        CHECK(same_pixels(pixels_in(cpu, rect).get(), pixels_in(gpu, rect).get()));
+        CHECK(same_pixels(pixels_in(cpu.get(), rect).get(), pixels_in(gpu.get(), rect).get()));
     }
+}
+
+/// One variant of a tile sprite list: its weight and its sprite indices.
+struct sprite_variant {
+    int weight;
+    std::vector<int> sprites;
+    auto operator<=>(const sprite_variant&) const = default;
+};
+
+auto variants(const tile_type::sprite_list& list) -> std::vector<sprite_variant> {
+    return list | std::views::transform([](const auto& v) {
+               return sprite_variant{.weight = v.weight, .sprites = v.obj};
+           })
+         | std::ranges::to<std::vector>();
 }
 
 /// Installs the SDL renderer named @p kind ("software", "opengl", ...) on a hidden window as the
@@ -205,12 +226,12 @@ TEST_CASE("atlas_cpu_copy_matches_gpu_for_sprites_made_inside_and_outside_a_batc
     CHECK(rect.w == 0);
 }
 
-/// Checks sprites placed while their sheet has no texture yet. A tileset places its sprites on a
-/// worker thread, where no renderer call is allowed, and end_batch creates the sheet textures on
-/// the main thread afterwards. Places 20 sprites of 16 x 16 into 64 x 64 sheets inside a batch;
-/// sprite n is one flat color (n, 255 - n, 7n). No sheet has a texture before end_batch. After it,
-/// each sprite resolves to the texture of its own sheet with the placed rectangle, the CPU copy
-/// holds its color, and the GPU sheet holds the same pixels.
+/// Checks sprites placed while their sheet has no texture yet. Tileset sprites are placed on a
+/// worker thread, where no renderer call is allowed, and the sheet textures are created on the
+/// main thread in end_batch afterwards. Places 20 sprites of 16 x 16 into 64 x 64 sheets inside a
+/// batch; sprite n is one flat color (n, 255 - n, 7n). No sheet has a texture before end_batch.
+/// After it, each sprite has the texture of its own sheet and the placed rectangle, its color is in
+/// the CPU copy, and the GPU sheet has the same pixels.
 TEST_CASE(
     "atlas_sprites_placed_before_their_sheet_has_a_texture_resolve_after_the_batch", "[tiles]") {
     const auto kind = GENERATE(as<std::string>{}, "software", "gpu");
@@ -265,6 +286,133 @@ TEST_CASE(
         made | std::views::transform([](const auto& t) {
             return &t;
         }) | std::ranges::to<std::vector>());
+}
+
+/// Checks that loading a tileset with its base phase on a pool worker gives the same tileset as
+/// loading it on the main thread alone. Loading a world runs the base phase on a worker while the
+/// game data is read, and the finish phase later on the main thread. Loads "hoder" (three
+/// tilesheets, two sprite sizes, ASCII tiles) both ways. Both tilesets have the same tile ids with
+/// the same sprite variants, and every sprite index has the same pixels in the atlas CPU copy. The
+/// sprites of the worker-loaded tileset have the same pixels on the GPU, so their sheet textures
+/// were created and uploaded after the base phase.
+TEST_CASE("tileset_with_its_base_phase_on_a_worker_equals_the_main_thread_load", "[tiles]") {
+    const auto kind = GENERATE(as<std::string>{}, "software", "gpu");
+    const auto renderer = renderer_scope(kind);
+    if (!renderer.valid()) {
+        WARN("skipped: this environment cannot make a headless " << kind << " renderer");
+        return;
+    }
+    auto& pool = get_thread_pool();
+    if (pool.num_workers() < 2) {
+        WARN("skipped: the base phase waits for images decoded on a second pool worker");
+        return;
+    }
+    const auto id = std::string("hoder");
+    auto ahead = tileset();
+    auto ahead_loader = tileset_loader(ahead, get_sdl_renderer());
+    pool.submit_returning([&] {
+            ahead_loader.load_base(id, /*precheck=*/false, /*pump_events=*/false);
+        })
+        .get();
+    ahead_loader.finish_load(/*pump_events=*/false);
+    auto sync = tileset();
+    tileset_loader(sync, get_sdl_renderer()).load(id, /*precheck=*/false, /*pump_events=*/false);
+
+    CHECK(ahead.get_tileset_id() == id);
+    const auto& ahead_tiles = ahead.get_tile_ids();
+    const auto& sync_tiles = sync.get_tile_ids();
+    REQUIRE(sync_tiles.size() > 100);
+    CHECK(ahead_tiles.size() == sync_tiles.size());
+    auto differing_tiles = std::vector<std::string>{};
+    for (const auto& [tile_id, tile] : sync_tiles) {
+        const auto it = ahead_tiles.find(tile_id);
+        if (it == ahead_tiles.end() || variants(it->second.sprite.fg) != variants(tile.sprite.fg)
+            || variants(it->second.sprite.bg) != variants(tile.sprite.bg)) {
+            differing_tiles.push_back(tile_id);
+        }
+    }
+    CHECK(differing_tiles.empty());
+
+    auto differing_sprites = std::vector<int>{};
+    auto ahead_sprites = std::vector<const texture*>{};
+    for (auto i = 0; i < 65536; ++i) {
+        const auto [ahead_found, ahead_sheet, ahead_rect] = ahead.get_sprite_surface(i);
+        const auto [sync_found, sync_sheet, sync_rect] = sync.get_sprite_surface(i);
+        if (!ahead_found && !sync_found) { continue; }
+        if (ahead_found != sync_found
+            || !same_pixels(
+                pixels_in(ahead_sheet, ahead_rect).get(), pixels_in(sync_sheet, sync_rect).get())) {
+            differing_sprites.push_back(i);
+            continue;
+        }
+        ahead_sprites.push_back(
+            ahead.get_or_default(i, TILESET_NO_MASK, tileset_fx_type::none).tex);
+    }
+    CHECK(differing_sprites.empty());
+    REQUIRE(ahead_sprites.size() > 100);
+    check_cpu_copy_equals_gpu(*ahead.texture_atlas(), ahead_sprites);
+}
+
+/// Checks that loading a tileset on the main thread finishes while every pool worker is busy.
+/// Loading a world loads the mod tilesets on the main thread while the pool runs long mapgen
+/// tasks, and the decode tasks of their images wait in the pool queue behind those. Blocks every
+/// worker on a latch, then loads "hoder" with tileset_loader::load. Its image decode tasks queue
+/// behind the blocked workers, so the main thread must decode the images itself. A watchdog
+/// thread releases the workers after 60 s in case the load waits for them, and the test checks
+/// that the watchdog did not do so and that the tileset has its tiles.
+TEST_CASE("tileset_load_on_the_main_thread_finishes_while_every_pool_worker_is_busy", "[tiles]") {
+    const auto renderer = renderer_scope("software");
+    if (!renderer.valid()) {
+        WARN("skipped: this environment cannot make a headless software renderer");
+        return;
+    }
+    auto& pool = get_thread_pool();
+    const auto workers = static_cast<std::ptrdiff_t>(pool.num_workers());
+    if (workers == 0) {
+        WARN("skipped: the pool has no workers, so images are not decoded ahead");
+        return;
+    }
+    auto started = std::latch(workers);
+    auto release = std::latch(1);
+    auto blockers = std::vector<std::future<void>>{};
+    auto watchdog_mutex = std::mutex{};
+    auto watchdog_wake = std::condition_variable{};
+    auto watchdog_stopped = false;
+    auto watchdog_fired = false;
+    auto watchdog = std::thread([&] {
+        auto lock = std::unique_lock(watchdog_mutex);
+        watchdog_fired = !watchdog_wake.wait_for(lock, std::chrono::seconds(60), [&] {
+            return watchdog_stopped;
+        });
+        release.count_down();
+    });
+    // Releases the workers on every exit path, also after a failed REQUIRE or an exception.
+    const auto release_workers = on_out_of_scope([&] {
+        {
+            const auto lock = std::scoped_lock(watchdog_mutex);
+            watchdog_stopped = true;
+        }
+        watchdog_wake.notify_one();
+        watchdog.join();
+        std::ranges::for_each(blockers, [](const auto& blocker) { blocker.wait(); });
+    });
+    for (auto i = 0; i < workers; ++i) {
+        blockers.push_back(pool.submit_returning([&] {
+            started.count_down();
+            release.wait();
+        }));
+    }
+    started.wait();
+
+    auto ts = tileset();
+    tileset_loader(ts, get_sdl_renderer()).load("hoder", /*precheck=*/false, /*pump_events=*/false);
+
+    const auto fired = [&] {
+        const auto lock = std::scoped_lock(watchdog_mutex);
+        return watchdog_fired;
+    }();
+    CHECK_FALSE(fired);
+    CHECK(ts.get_tile_ids().size() > 100);
 }
 
 /// Benchmark for many distinct tinted sprites. Loads UltimateCataclysm on the renderer named by

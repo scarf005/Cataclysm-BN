@@ -28,11 +28,11 @@ public:
 
 using atlas_texture = std::pair<SDL_Texture_SharedPtr, SDL_Rect>;
 
-/// Renderer properties that decide the sheet size and the texture access of a dynamic_atlas.
+/// Renderer properties for the sheet size and the texture access of a dynamic_atlas.
 /// Read them on the main thread with read_renderer_facts, then pass them to other threads.
 struct renderer_facts {
-    /// The software renderer gets one sheet per sprite: it stores textures as RLE surfaces, so
-    /// reading a part out of the middle of a big one is slow.
+    /// One sheet per sprite on the software renderer: textures are stored as RLE surfaces
+    /// there, so reading a part out of the middle of a big one is slow.
     bool software = false;
     /// SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0 when the renderer does not report it.
     int max_texture_size = 0;
@@ -61,7 +61,7 @@ public:
     };
 
     struct sprite_sheet {
-        /// Empty until the main thread creates it, see place_sprite.
+        /// Empty until created on the main thread, see place_sprite.
         SDL_Texture_SharedPtr texture;
         /// CPU copy of the whole sheet: atlas_width x atlas_height pixels in
         /// sdl_color_pixel_format, 64 MiB for a 4096 x 4096 sheet. create_sprite writes every
@@ -90,9 +90,9 @@ public:
         -> atlas_texture;
     auto get_or_create_sprite(int w, int h, const std::optional<size_t>& id, const sprite_callback&)
         -> atlas_texture;
-    /// Like create_sprite, but writes only the CPU copy and makes no renderer call, so it is safe
-    /// on any thread that owns the atlas. Use it inside a batch: end_batch creates the textures of
-    /// new sheets and uploads the sprites.
+    /// Like create_sprite, but writes only the CPU copy and makes no renderer call: safe on a
+    /// worker thread while no other thread uses the atlas. Use it inside a batch: the textures of
+    /// new sheets are created and the sprites uploaded in end_batch.
     auto place_sprite(int w, int h, const std::optional<size_t>& id, const sprite_callback&)
         -> atlas_sprite;
     /// place_sprite, or the sprite already placed with @p id.
