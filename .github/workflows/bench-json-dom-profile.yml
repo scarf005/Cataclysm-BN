@@ -7,10 +7,10 @@ on:
 permissions: { contents: read, actions: read }
 
 # Measurement only, never merged: a sampled CPU profile of the main thread during the JSON read phase of the game
-# data load of the bench/json-dom prototype, in DOM mode with every stage 3 step (CATA_JSON_DOM_STAGE3=abc) and in
-# text mode (CATA_JSON_DOM=0). The game samples its main thread itself (src/utils/load_trace.cpp, CATA_LOAD_SAMPLE:
-# a SIGPROF timer on the main thread's CPU time, 250 us, backtrace() into memory), the job symbolizes the addresses
-# with llvm-symbolizer and cuts the window between the tracer marks packs:lua_preload_done and packs:json_read_done
+# data load of the bench/json-dom prototype, in DOM mode with every stage 3 step (dom, CATA_JSON_DOM_STAGE3=abc), with
+# step a (dom-a), with none (dom-s2) and in text mode (text, CATA_JSON_DOM=0). The game samples its main thread
+# itself (src/utils/load_trace.cpp, CATA_LOAD_SAMPLE: a SIGPROF timer on the main thread's CPU time, 250 us,
+# backtrace() into memory), the job symbolizes the addresses with llvm-symbolizer and cuts the window between the tracer marks packs:lua_preload_done and packs:json_read_done
 # (.github/workflows/bench-json-dom-profile.py).
 jobs:
   build:
@@ -83,14 +83,16 @@ jobs:
           mkdir -p "$OUT"
           { echo "nproc $(nproc)"; lscpu | grep -E 'Model name|^CPU\(s\)|Thread'; } | tee "$OUT/cpu.txt"
           export SDL_AUDIODRIVER=dummy
-          # Rounds interleave the four variants: sampled and plain runs of both modes, each with a fresh profile.
+          # Rounds interleave the variants: sampled runs of each, plain runs of dom and text, each with a fresh profile.
           for r in 1 2 3; do
-            for v in dom text dom-plain text-plain; do
+            for v in dom dom-a dom-s2 text dom-plain text-plain; do
               dir="$PWD/$OUT/$v/$r"
               mkdir -p "$dir/profile/config"
               (
                 if [[ $v == text* ]]; then export CATA_JSON_DOM=0; fi
-                if [[ $v == dom* ]]; then export CATA_JSON_DOM_STAGE3=abc; fi
+                if [[ $v == dom || $v == dom-plain ]]; then export CATA_JSON_DOM_STAGE3=abc; fi
+                if [[ $v == dom-a ]]; then export CATA_JSON_DOM_STAGE3=a; fi
+                if [[ $v == dom-s2 ]]; then export CATA_JSON_DOM_STAGE3=0; fi
                 if [[ $v != *-plain ]]; then export CATA_LOAD_SAMPLE="$dir/samples.txt"; fi
                 CATA_BENCH_LOAD_EXIT=1 CATA_LOAD_TRACE="$dir/trace.tsv" timeout 300 \
                   xvfb-run -a -s '-screen 0 1920x1080x24' "$bin" \

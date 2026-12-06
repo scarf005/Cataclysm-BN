@@ -380,7 +380,7 @@ def main() -> None:
         folded_dir.mkdir(parents=True, exist_ok=True)
     symbolizer = Symbolizer()
     sampled, plain = {}, {}
-    for mode in ("dom", "text"):
+    for mode in sorted(p.name for p in root.iterdir() if p.is_dir() and (p / "1").is_dir() and not p.name.endswith("-plain")):
         if not (root / mode).is_dir():
             continue
         runs = []
