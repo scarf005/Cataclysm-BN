@@ -1,4 +1,5 @@
 #include "units_temperature.h"
+#include "utils/load_trace.h"
 #if defined(TILES)
 #    include "action.h"
 #    include "avatar.h"
@@ -1966,8 +1967,13 @@ auto decode_images_ahead( const std::vector<std::string> &paths ) -> void
     for( const auto &path : paths ) {
         if( !pending.images.contains( path ) ) {
             auto claimed = std::make_shared<std::atomic_flag>();
-            auto decoded = pool.submit_returning( [path, claimed]() {
-                return claimed->test_and_set() ? SDL_Surface_Ptr() : load_image( path.c_str() );
+            auto decoded = pool.submit_returning( [path, claimed]() -> SDL_Surface_Ptr {
+                if( claimed->test_and_set() )
+                {
+                    return SDL_Surface_Ptr();
+                }
+                const auto lt = load_trace::scope( "worker:decode_image" );
+                return load_image( path.c_str() );
             } );
             pending.images.emplace( path, pending_image{ .claimed = std::move( claimed ), .decoded = std::move( decoded ) } );
         }
@@ -1999,8 +2005,10 @@ auto take_image( const std::string &path ) -> SDL_Surface_Ptr
         return pending_images().images.extract( path );
     };
     if( auto pending = extract_pending(); pending && pending.mapped().claimed->test_and_set() ) {
+        const auto lt = load_trace::acc( "tileset:take_image_wait" );
         return pending.mapped().decoded.get();
     }
+    const auto lt = load_trace::acc( "tileset:take_image_decode_now" );
     return load_image( path.c_str() );
 }
 
@@ -2008,6 +2016,7 @@ auto take_image( const std::string &path ) -> SDL_Surface_Ptr
 
 void tileset_loader::load_tileset( const std::string &img_path, const bool pump_events )
 {
+    const auto lt_sheet = load_trace::acc( "tileset:load_tileset(sheet)" );
     const SDL_Surface_Ptr tile_atlas = take_image( img_path );
     assert( tile_atlas );
     tile_atlas_width = tile_atlas->w;
@@ -2346,6 +2355,8 @@ std::optional<tile_search_result> cata_tiles::tile_type_search( const tile_searc
 void tileset_loader::load( const std::string &tileset_id, const bool precheck,
                            const bool pump_events )
 {
+    const auto lt_total = load_trace::scope( precheck ? "tileset_loader::load(precheck)" :
+                          "tileset_loader::load" );
     load_base( tileset_id, precheck, pump_events );
     if( !precheck ) {
         finish_load( pump_events );
@@ -2355,6 +2366,8 @@ void tileset_loader::load( const std::string &tileset_id, const bool precheck,
 auto tileset_loader::load_base( const std::string &tileset_id, const bool precheck,
                                 const bool pump_events ) -> void
 {
+    const auto lt_base = load_trace::scope( precheck ? "tileset:load_base(precheck)" :
+                                            "tileset:load_base" );
     std::string json_conf;
     std::string tileset_path;
     std::string tileset_root;
@@ -2380,10 +2393,12 @@ auto tileset_loader::load_base( const std::string &tileset_id, const bool preche
         throw std::runtime_error( std::string( "Failed to open tile info json: " ) + json_path );
     }
     // Tile configs are big; reading from memory lets the JSON parser scan them directly.
+    auto lt_cfg = std::optional<load_trace::scope>( std::in_place, "tileset:read_and_parse_config" );
     memory_istream config_file( read_entire_file( json_path ) );
 
     JsonIn config_json( config_file );
     JsonObject config = config_json.get_object();
+    lt_cfg.reset();
 
     // "tile_info" section must exist.
     if( !config.has_member( "tile_info" ) ) {
@@ -2420,11 +2435,13 @@ auto tileset_loader::load_base( const std::string &tileset_id, const bool preche
 #endif
     // Load tile information if available.
     offset = 0;
+    const auto lt = load_trace::scope( "tileset:load_internal(base)" );
     load_internal( config, tileset_root, base_img_path, pump_events );
 }
 
 auto tileset_loader::finish_load( const bool pump_events ) -> void
 {
+    const auto lt_rest = load_trace::scope( "tileset:finish_load" );
     // Load mod tilesets if available
     for( const mod_tileset &mts : all_mod_tilesets ) {
         // Set sprite_id offset to separate from other tilesets.
@@ -2498,6 +2515,7 @@ auto tileset_loader::finish_load( const bool pump_events ) -> void
     ensure_default_item_highlight();
 
 #if defined(DYNAMIC_ATLAS)
+    const auto lt_batch = load_trace::scope( "tileset:atlas_end_batch" );
     ts.tileset_atlas->end_batch();
     for( const auto &[index, sprite] : sprites ) {
         auto [tex, rect] = ts.tileset_atlas->sprite_texture( sprite );
@@ -2552,13 +2570,18 @@ auto decode_tileset_images_ahead( const cata_tiles *const context,
 
 auto tileset_loading::start_ahead() -> void
 {
+    const auto lt = load_trace::scope( "tileset_loading::start_ahead" );
     if( !tilecontext || !use_tiles ) {
         return;
     }
     const auto tileset_id = get_option<std::string>( "TILES" );
 #if defined(DYNAMIC_ATLAS)
+    // Benchmark only: the same binary measures the load without the base phase ahead.
+    const auto bench_no_ahead = std::getenv( "CATA_BENCH_NO_TILESET_AHEAD" ) != nullptr;
     // Images of the base config are decoded from within the base phase.
-    const auto base_phase_started = start_base_phase_ahead( *tilecontext, tileset_id );
+    const auto base_phase_started = !bench_no_ahead &&
+                                    start_base_phase_ahead( *tilecontext, tileset_id );
+    load_trace::mark( base_phase_started ? "tileset:ahead_started" : "tileset:ahead_not_started" );
 #else
     const auto base_phase_started = false;
 #endif
@@ -2582,6 +2605,7 @@ auto tileset_loading::discard_ahead() -> void
 
 auto tileset_loading::load_for_active_world() -> void
 {
+    const auto lt = load_trace::scope( "tileset_loading::load_for_active_world" );
     if( !tilecontext || !use_tiles ) {
         return;
     }
@@ -2641,7 +2665,10 @@ void tileset_loader::load_internal( const JsonObject &config, const std::string 
             // First load the tileset image to get the number of available tiles.
             dbg( DL::Info ) << "Attempting to Load Tileset file " << tileset_image_path;
             load_tileset( tileset_image_path, pump_events );
-            load_tilejson_from_file( tile_part_def );
+            {
+                const auto lt_json = load_trace::acc( "tileset:load_tilejson_from_file" );
+                load_tilejson_from_file( tile_part_def );
+            }
             if( tile_part_def.has_member( "ascii" ) ) {
                 load_ascii( tile_part_def );
             }

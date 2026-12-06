@@ -37,6 +37,7 @@
 #include "runtime_handlers.h"
 #include "utils/string_formatter.h"
 #include "main_menu.h"
+#include "utils/load_trace.h"
 #include "utils/mapsharing.h"
 #include "options.h"
 #include "output.h"
@@ -65,6 +66,12 @@ class ui_adaptor;
 #   endif
 #   include <SDL3/SDL_main.h>
 #   include "sdl/sdl_wrappers.h"
+#   include "cached_options.h"
+#   include "cata_tiles.h"
+#   include "mod_manager.h"
+#   include "sdltiles.h"
+#   include "thread_pool.h"
+#   include "worldfactory.h"
 #endif
 #include "preload_config.h"
 #include "sdlsound.h"
@@ -208,6 +215,39 @@ auto init_sdl_platform( bool init_audio ) -> bool
 }
 #endif
 
+#if defined(TILES)
+/// Benchmark only (CATA_BENCH_LOAD_EXIT): loads the game data of a new world with the default
+/// mods the way starting a world does, writes the load trace and ends the process.
+[[noreturn]] auto bench_load_world_and_exit() -> void
+{
+    world_generator->set_active_world( nullptr );
+    world_generator->init();
+    auto *const bench_world = world_generator->make_new_world(
+                                  world_generator->get_mod_manager().get_default_mods() );
+    if( !bench_world ) {
+        std::cerr << "bench: failed to make a world\n";
+        std::exit( 1 );
+    }
+    world_generator->set_active_world( bench_world );
+    auto *const renderer = get_sdl_renderer().get();
+    std::printf( "bench: renderer=%s use_tiles=%d pool_workers=%u main_tid=%d mods=%zu\n",
+                 renderer ? SDL_GetRendererName( renderer ) : "none",
+                 use_tiles ? 1 : 0, get_thread_pool().num_workers(), load_trace::tid(),
+                 world_generator->active_world->info->active_mod_order.size() );
+    std::fflush( stdout );
+    {
+        auto ui = loading_ui( true );
+        init::load_world_modfiles( ui, world_generator->active_world.get(), SAVE_ARTIFACTS );
+    }
+    load_trace::mark( "bench:load_done" );
+    const auto *const ts = tilecontext ? tilecontext->current_tileset() : nullptr;
+    std::printf( "bench: tileset=%s\n", ts ? ts->get_tileset_id().c_str() : "none" );
+    std::fflush( stdout );
+    load_trace::dump_accs();
+    _exit( 0 );
+}
+#endif
+
 void printHelpMessage( const arg_handler *first_pass_arguments, size_t num_first_pass_arguments,
                        const arg_handler *second_pass_arguments, size_t num_second_pass_arguments );
 }  // namespace
@@ -223,6 +263,7 @@ extern "C" int SDL_main( int argc, char **argv ) {
 #else
 int main( int argc, char *argv[] )
 {
+    load_trace::mark( "main:entry" );
 #endif
     init_crash_handlers();
     int seed = time( nullptr );
@@ -688,6 +729,7 @@ int main( int argc, char *argv[] )
         }
     }
 
+    load_trace::mark( "main:args_parsed" );
     preload_config::load();
 
     std::string current_path = std::filesystem::current_path().string();
@@ -754,6 +796,7 @@ int main( int argc, char *argv[] )
     check_dir_good( PATH_INFO::config_dir() );
     check_dir_good( PATH_INFO::savedir() );
 
+    load_trace::mark( "main:dirs_checked" );
     setupDebug( DebugOutput::file );
 
     if( !init_language_system() ) {
@@ -800,6 +843,7 @@ int main( int argc, char *argv[] )
     }
 #endif
 
+    load_trace::mark( "main:lang_system_ready" );
     // in test mode don't initialize curses to avoid escape sequences being inserted into output stream
     if( !test_mode ) {
         try {
@@ -820,6 +864,7 @@ int main( int argc, char *argv[] )
 #endif
     }
 
+    load_trace::mark( "main:init_interface_done" );
 #if defined(CATA_SDL)
     if( lua_doc_output_path.empty() && lua_types_output_path.empty() ) {
         cata_gpu::init();
@@ -835,13 +880,16 @@ int main( int argc, char *argv[] )
     set_language();
 #endif
 
+    load_trace::mark( "main:gpu_init_and_language_done" );
     rng_set_engine_seed( seed );
 
     g = std::make_unique<game>();
     // First load and initialize everything that does not
     // depend on the mods.
     try {
+        load_trace::mark( "main:game_constructed" );
         g->load_static_data();
+        load_trace::mark( "main:static_data_loaded" );
         if( verifyexit ) {
             exit_handler( 0 );
         }
@@ -892,11 +940,19 @@ int main( int argc, char *argv[] )
         return 0;
     }
 
+    load_trace::mark( "main:lua_startup_test_done" );
     // Now we do the actual game.
 
     game_ui::init_ui();
 
+    load_trace::mark( "main:init_ui_done" );
     catacurses::curs_set( 0 ); // Invisible cursor here, because MAPBUFFER.load() is crash-prone
+
+#if defined(TILES)
+    if( std::getenv( "CATA_BENCH_LOAD_EXIT" ) ) {
+        bench_load_world_and_exit();
+    }
+#endif
 
 #if !defined(_WIN32)
     struct sigaction sigIntHandler;
@@ -911,9 +967,11 @@ int main( int argc, char *argv[] )
 
     while( true ) {
         if( !world.empty() ) {
+            load_trace::mark( "main:before_game_load_world" );
             if( !g->load( world ) ) {
                 break;
             }
+            load_trace::mark( "main:game_load_world_done" );
             world.clear(); // ensure quit returns to opening screen
 
         } else {

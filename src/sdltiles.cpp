@@ -79,6 +79,7 @@
 #   include <cstdlib> // getenv()/setenv()
 #endif
 
+#include "utils/load_trace.h"
 #if defined(_WIN32)
 #   if 1 // HACK: Hack to prevent reordering of #include "platform_win.h" by IWYU
 #       include "platform_win.h"
@@ -3724,11 +3725,14 @@ void catacurses::init_interface()
     last_input = input_event();
     inputdelay = -1;
 
+    load_trace::mark( "iface:start" );
     InitSDL();
+    load_trace::mark( "iface:InitSDL_done" );
 
     get_options().init();
     get_options().load();
     get_options().save();
+    load_trace::mark( "iface:options_loaded_saved" );
 
     font_loader fl;
     fl.load();
@@ -3747,7 +3751,9 @@ void catacurses::init_interface()
 
     init_term_size_and_scaling_factor();
 
+    load_trace::mark( "iface:fonts_cfg_term_size_done" );
     WinCreate();
+    load_trace::mark( "iface:WinCreate_done" );
 
     dbg( DL::Info ) << "Initializing SDL Tiles context";
     tilecontext = std::make_shared<cata_tiles>( renderer, geometry );
@@ -3790,11 +3796,14 @@ void catacurses::init_interface()
             use_tiles = false;
         }
     }
+    load_trace::mark( "iface:tileset_precheck_done" );
     color_loader<SDL_Color>().load( windowsPalette );
     init_colors();
+    load_trace::mark( "iface:colors_done" );
 
     // initialize sound set
     load_soundset();
+    load_trace::mark( "iface:soundset_done" );
 
     try {
         font = std::make_unique<FontFallbackList>( renderer, format, fl.fontwidth, fl.fontheight,
@@ -3812,6 +3821,7 @@ void catacurses::init_interface()
         throw;
     }
 
+    load_trace::mark( "iface:fonts_done" );
     stdscr = newwin( get_terminal_height(), get_terminal_width(), point_zero );
     //newwin calls `new WINDOW`, and that will throw, but not return nullptr.
 
@@ -3837,9 +3847,12 @@ void load_tileset()
         /*force=*/false,
         /*pump_events=*/true
     );
-    tilecontext->do_tile_loading_report( []( const std::string & str ) {
-        DebugLog( DL::Info, DC::Main ) << str;
-    } );
+    {
+        const auto lt = load_trace::scope( "tileset:do_tile_loading_report" );
+        tilecontext->do_tile_loading_report( []( const std::string & str ) {
+            DebugLog( DL::Info, DC::Main ) << str;
+        } );
+    }
 
     if( tilesName == omTilesName ) {
         overmap_tilecontext = tilecontext;

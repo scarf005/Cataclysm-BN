@@ -1,4 +1,5 @@
 #include "init.h"
+#include "utils/load_trace.h"
 
 #include "event/achievement.h"
 #include "activity_type.h"
@@ -210,6 +211,7 @@ shared_ptr_fast<std::istream> DynamicDataLoader::get_cached_stream( const std::s
 
 void DynamicDataLoader::load_deferred( deferred_json &data )
 {
+    const auto lt = load_trace::acc( "phase:load_deferred" );
     while( !data.empty() ) {
         const size_t n = data.size();
         for( size_t idx = 0; idx != n; ++idx ) {
@@ -547,6 +549,8 @@ void DynamicDataLoader::load_data_from_path( const std::string &path, const std:
     // the first loaded mode might provide a vehicle that uses that frame
     // But not the other way round.
 
+    const auto lt_path = load_trace::scope( "load_data_from_path " + src + ( mod_interactions ?
+                                            " (interactions)" : "" ) );
     // get a list of all files in the directory
     str_vec files;
     if( mod_interactions ) {
@@ -623,6 +627,7 @@ void DynamicDataLoader::load_all_from_json( JsonIn &jsin, const std::string &src
 
 void DynamicDataLoader::unload_data()
 {
+    const auto lt = load_trace::scope( "unload_data" );
     finalized = false;
     loaded_data_files().clear();
     get_options().external_overrides.clear();
@@ -745,6 +750,7 @@ void DynamicDataLoader::unload_data()
 
 void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
 {
+    const auto lt_total = load_trace::scope( "finalize_loaded_data" );
     assert( !finalized && "Can't finalize the data twice." );
     assert( !stream_cache && "Expected stream cache to be null before finalization" );
 
@@ -843,13 +849,17 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
 
     ui.show();
     for( const named_entry &e : entries ) {
-        e.second();
+        {
+            const auto lt = load_trace::scope( "finalize: " + e.first );
+            e.second();
+        }
         ui.proceed();
     }
 }
 
 void DynamicDataLoader::check_consistency( loading_ui &ui )
 {
+    const auto lt_total = load_trace::scope( "check_consistency" );
     ui.new_context( _( "Verifying" ) );
 
     using named_entry = std::pair<std::string, std::function<void()>>;
@@ -951,7 +961,10 @@ void DynamicDataLoader::check_consistency( loading_ui &ui )
 
     ui.show();
     for( const named_entry &e : entries ) {
-        e.second();
+        {
+            const auto lt = load_trace::scope( "check: " + e.first );
+            e.second();
+        }
         ui.proceed();
     }
 
@@ -967,6 +980,8 @@ void DynamicDataLoader::check_consistency( loading_ui &ui )
 static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
                                      const std::vector<mod_id> &packs )
 {
+    const auto lt_total = load_trace::scope( "load_and_finalize_packs" );
+    load_trace::mark( "packs:start" );
     ui.new_context( msg );
     std::vector<mod_id> missing;
     std::vector<mod_id> available;
@@ -993,10 +1008,12 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
     const auto discard_tileset_ahead = on_out_of_scope( &tileset_loading::discard_ahead );
 #endif
 
+    load_trace::mark( "packs:decode_ahead_started" );
     cata::lua_sidebar_widgets::clear_widgets();
     loader.lua = cata::make_wrapped_state();
 
     cata::init_global_state_tables( *loader.lua, available );
+    load_trace::mark( "packs:lua_state_made" );
 
     ui.show();
     for( const mod_id &mod : available ) {
@@ -1015,6 +1032,7 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
     }
 
     cata::reg_lua_icallback_actors( *loader.lua, *item_controller );
+    load_trace::mark( "packs:lua_preload_done" );
 
     for( const mod_id &mod : available ) {
         loader.load_data_from_path( mod->path, mod.str(), ui, false );
@@ -1030,7 +1048,9 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
         ui.proceed();
     }
 
+    load_trace::mark( "packs:json_read_done" );
     loader.finalize_loaded_data( ui );
+    load_trace::mark( "packs:finalize_done" );
 
     cata::resolve_extra_lua_callbacks();
 
@@ -1041,7 +1061,9 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
         }
     }
 
+    load_trace::mark( "packs:lua_finalize_done" );
     loader.check_consistency( ui );
+    load_trace::mark( "packs:check_done" );
 
     init::load_main_lua_scripts( *loader.lua, packs );
     cata::clear_mod_being_loaded( *loader.lua );
@@ -1049,6 +1071,7 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
     // deferred mapgen postprocess hooks (avoids lock + allocation overhead per omt
     // when no on_mapgen_postprocess hooks are registered).
     refresh_mapgen_postprocess_hook_presence( *loader.lua );
+    load_trace::mark( "packs:lua_main_done" );
 }
 
 auto init::load_main_lua_scripts( cata::lua_state &state, const std::vector<mod_id> &packs ) -> int
@@ -1121,6 +1144,7 @@ void init::load_world_modfiles( loading_ui &ui, const world *world,
     mods = normalize_mod_load_order( mods );
 
     // TODO: get rid of artifacts
+    load_trace::mark( "world_modfiles:data_cleared" );
     load_artifacts( world, artifacts_file );
 
     // this code does not care about mod dependencies,
