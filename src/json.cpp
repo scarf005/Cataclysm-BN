@@ -632,6 +632,97 @@ struct json_dom_access {
         in.dom_eof = false;
         return in.dom->text.substr( from, std::max( to - from, 0 ) );
     }
+
+    static auto key_view( const json_dom_doc &doc, const uint32_t key ) -> std::string_view {
+        const auto *const k = val( doc, key );
+        return { unsafe_yyjson_get_str( k ), unsafe_yyjson_get_len( k ) };
+    }
+
+    /// The key index of the first member whose name an earlier member has, in document order.
+    static auto first_duplicate( const json_dom_doc &doc, const uint32_t object,
+                                 const size_t count ) -> std::optional<uint32_t> {
+        // Most objects are small: compare each pair of names, without an allocation.
+        constexpr auto small = size_t{ 32 };
+        if( count <= small ) {
+            auto names = std::array<std::string_view, small> {};
+            auto key = object + 1;
+            for( size_t j = 0; j < count; ++j ) {
+                names[j] = key_view( doc, key );
+                if( std::ranges::find( names.begin(), names.begin() + j, names[j] ) != names.begin() + j ) {
+                    return key;
+                }
+                key = subtree_end( doc, key + 1 );
+            }
+            return std::nullopt;
+        }
+        auto keys = std::vector<uint32_t> {};
+        keys.reserve( count );
+        for( auto key = object + 1; keys.size() < count; key = subtree_end( doc, key + 1 ) ) {
+            keys.push_back( key );
+        }
+        // Keys with the same name stay in document order, so the earliest repeat is the smallest key
+        // that follows an equal one.
+        std::ranges::stable_sort( keys, std::less<>(), [&]( const uint32_t key ) {
+            return key_view( doc, key );
+        } );
+        auto first = std::optional<uint32_t> {};
+        for( size_t i = 1; i < keys.size(); ++i ) {
+            if( key_view( doc, keys[i] ) == key_view( doc, keys[i - 1] ) ) {
+                first = std::min( first.value_or( keys[i] ), keys[i] );
+            }
+        }
+        return first;
+    }
+
+    /// JsonObject( JsonIn & ) in DOM mode: checks the members without copying their names.
+    static auto read_object( JsonObject &jo ) -> void {
+        auto &in = *jo.jsin;
+        const auto *const v = value_here( in );
+        if( v == nullptr || !unsafe_yyjson_is_obj( v ) ) {
+            replay( in, []( JsonIn & twin ) {
+                twin.start_object();
+            } );
+        }
+        const auto &doc = *in.dom;
+        const auto idx = index_of( in.dom_pos );
+        jo.dom_object = idx;
+        jo.member_count = unsafe_yyjson_get_len( v );
+        jo.positions_ready = jo.member_count == 0;
+        if( const auto dup = first_duplicate( doc, idx, jo.member_count ) ) {
+            // Where text mode is when it finds the duplicate: after the name.
+            in.dom_pos = make( *dup + 1, before );
+            in.ate_separator = true;
+            in.error( "duplicate entry in json object" );
+        }
+        advance_past( in, idx );
+    }
+
+    static auto find_member( const JsonObject &jo, const std::string_view name ) ->
+    std::optional<json_member_ref> {
+        const auto &doc = *jo.jsin->dom;
+        auto key = jo.dom_object + 1;
+        for( size_t slot = 0; slot < jo.member_count; ++slot ) {
+            if( key_view( doc, key ) == name ) {
+                return json_member_ref{ .offset = make( key + 1, before ), .slot = slot };
+            }
+            key = subtree_end( doc, key + 1 );
+        }
+        return std::nullopt;
+    }
+
+    /// The members of `jo` sorted by name, as text mode keeps them.
+    static auto fill_positions( const JsonObject &jo ) -> void {
+        const auto &doc = *jo.jsin->dom;
+        jo.positions.clear();
+        jo.positions.reserve( jo.member_count );
+        auto key = jo.dom_object + 1;
+        for( size_t slot = 0; slot < jo.member_count; ++slot ) {
+            jo.positions.push_back( { .name = std::string( key_view( doc, key ) ), .offset = make( key + 1, before ), .slot = slot } );
+            key = subtree_end( doc, key + 1 );
+        }
+        std::ranges::sort( jo.positions, std::less<>(), &json_member_position::name );
+        jo.positions_ready = true;
+    }
 };
 
 JsonIn::JsonIn( std::shared_ptr<const json_dom_doc> doc, const std::string &path )
@@ -659,35 +750,53 @@ JsonObject::JsonObject( JsonIn &j )
 {
     jsin = &j;
     start = jsin->tell();
-    // cache the position of the value for each member
-    jsin->start_object();
-    while( !jsin->end_object() ) {
-        auto n = jsin->get_member_name();
-        const auto p = jsin->tell();
-        const auto iter = std::ranges::lower_bound( positions, n, std::less<>(),
-                          &json_member_position::name );
-        if( iter != positions.end() && iter->name == n ) {
-            j.error( "duplicate entry in json object" );
+    if( j.is_dom() ) {
+        json_dom_access::read_object( *this );
+    } else {
+        // cache the position of the value for each member
+        jsin->start_object();
+        while( !jsin->end_object() ) {
+            auto n = jsin->get_member_name();
+            const auto p = jsin->tell();
+            const auto iter = std::ranges::lower_bound( positions, n, std::less<>(),
+                              &json_member_position::name );
+            if( iter != positions.end() && iter->name == n ) {
+                j.error( "duplicate entry in json object" );
+            }
+            positions.insert( iter, json_member_position{ .name = std::move( n ), .offset = p } );
+            jsin->skip_value();
         }
-        positions.insert( iter, json_member_position{ .name = std::move( n ), .offset = p } );
-        jsin->skip_value();
+        for( size_t i = 0; i < positions.size(); ++i ) {
+            positions[i].slot = i;
+        }
+        member_count = positions.size();
     }
 #ifndef CATA_IN_TOOL
-    visited_members.assign( positions.size(), false );
+    visited_members.assign( member_count, false );
 #endif
     end_ = jsin->tell();
     final_separator = jsin->get_ate_separator();
 }
 
-auto JsonObject::find_member( const std::string &name ) const ->
-std::vector<json_member_position>::const_iterator
+auto JsonObject::find_member( const std::string &name ) const -> std::optional<json_member_ref>
 {
+    if( !positions_ready ) {
+        return json_dom_access::find_member( *this, name );
+    }
     const auto iter = std::ranges::lower_bound( positions, name, std::less<>(),
                       &json_member_position::name );
     if( iter != positions.end() && iter->name == name ) {
-        return iter;
+        return json_member_ref{ .offset = iter->offset, .slot = iter->slot };
     }
-    return positions.end();
+    return std::nullopt;
+}
+
+auto JsonObject::sorted_positions() const -> const std::vector<json_member_position> & // *NOPAD*
+{
+    if( !positions_ready ) {
+        json_dom_access::fill_positions( *this );
+    }
+    return positions;
 }
 
 void JsonObject::mark_visited_at( const size_t index ) const
@@ -703,9 +812,8 @@ void JsonObject::mark_visited_at( const size_t index ) const
 
 void JsonObject::mark_visited( const std::string &name ) const
 {
-    const auto iter = find_member( name );
-    if( iter != positions.end() ) {
-        mark_visited_at( static_cast<size_t>( iter - positions.begin() ) );
+    if( const auto member = find_member( name ) ) {
+        mark_visited_at( member->slot );
     }
 }
 
@@ -719,9 +827,12 @@ void JsonObject::report_unvisited() const
         && !std::uncaught_exceptions()
     ) {
         reported_unvisited_members = true;
-        for( size_t i = 0; i < positions.size(); ++i ) {
-            const std::string &name = positions[i].name;
-            if( !visited_members[i] && !name.starts_with( "//" ) ) {
+        if( std::ranges::all_of( visited_members, std::identity() ) ) {
+            return;
+        }
+        for( const auto &member : sorted_positions() ) {
+            const auto &name = member.name;
+            if( !visited_members[member.slot] && !name.starts_with( "//" ) ) {
                 try {
                     throw_error( string_format( "Invalid or misplaced field name \"%s\" in JSON data", name ), name );
                 } catch( const JsonError &e ) {
@@ -744,11 +855,11 @@ void JsonObject::finish()
 
 size_t JsonObject::size() const
 {
-    return positions.size();
+    return member_count;
 }
 bool JsonObject::empty() const
 {
-    return positions.empty();
+    return member_count == 0;
 }
 
 void JsonObject::allow_omitted_members() const
@@ -769,8 +880,8 @@ int JsonObject::verify_position( const std::string &name,
         // so it will never indicate a valid member position
         return 0;
     }
-    const auto iter = find_member( name );
-    if( iter == positions.end() ) {
+    const auto member = find_member( name );
+    if( !member ) {
         if( throw_exception ) {
             jsin->seek( start );
             jsin->error( "member not found: " + name );
@@ -779,12 +890,12 @@ int JsonObject::verify_position( const std::string &name,
         // so it will never indicate a valid member position
         return 0;
     }
-    return iter->offset;
+    return member->offset;
 }
 
 bool JsonObject::has_member( const std::string &name ) const
 {
-    return find_member( name ) != positions.end();
+    return find_member( name ).has_value();
 }
 
 std::string JsonObject::line_number() const
@@ -3287,10 +3398,10 @@ JsonIn &JsonValue::seek() const
 
 JsonValue JsonObject::get_member( const std::string &name ) const
 {
-    const auto iter = find_member( name );
-    if( !jsin || iter == positions.end() ) {
+    const auto member = find_member( name );
+    if( !jsin || !member ) {
         throw_error( "missing required field \"" + name + "\" in object: " + str() );
     }
-    mark_visited_at( static_cast<size_t>( iter - positions.begin() ) );
-    return JsonValue( *jsin, iter->offset );
+    mark_visited_at( member->slot );
+    return JsonValue( *jsin, member->offset );
 }

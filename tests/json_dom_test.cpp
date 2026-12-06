@@ -250,12 +250,25 @@ TEST_CASE("json_dom_reads_every_data_file_like_text_mode", "[json]") {
 }
 
 /// Checks DOM mode on small texts with edge cases: numbers whose double or integer parsing is
-/// easy to get wrong, escapes, comments, empty containers and a single value at the root. Each
-/// one is walked in step with text mode like a data file.
+/// easy to get wrong, escapes, comments, empty containers, a single value at the root and large
+/// objects with repeated names. Each one is walked in step with text mode like a data file.
 TEST_CASE("json_dom_reads_edge_cases_like_text_mode", "[json]") {
     auto restore_error_log_format = restore_on_out_of_scope<error_log_format_t>(error_log_format);
     error_log_format = error_log_format_t::human_readable;
+    // Objects with more members than DOM mode compares pair by pair, without and with repeats.
+    auto big = std::string("{");
+    auto big_repeats = std::string("{");
+    for (auto i = 39; i >= 0; --i) {
+        big += std::format(R"("m{:02}": {}, )", i, i);
+        big_repeats += std::format(R"("m{:02}": {}, )", i, i);
+        if (i == 20) { big_repeats += R"("m05": 0, )"; }
+        if (i == 10) { big_repeats += R"("m30": 0, )"; }
+    }
+    big += R"("end": 0 })";
+    big_repeats += R"("end": 0 })";
     const auto texts = std::vector<std::string>{
+        big,
+        big_repeats,
         R"([ 0, -0, 1, -1, 0.1, 1.5e-3, 1E5, 2e+2, 123456789012345678901234567890, 9223372036854775807,
              9223372036854775808, 18446744073709551616, -2147483649, 2147483648, 4294967296,
              4.9e-324, 1.7976931348623157e308, 1e400, -1e-400, 0.30000000000000004, 1.0000000000000002 ])",

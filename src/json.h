@@ -973,27 +973,41 @@ class JsonOut
 struct json_member_position {
     std::string name;
     int offset = 0;
+    /// Index into JsonObject::visited_members.
+    size_t slot = 0;
+};
+
+/// A member found by name: the position of its value and its index into visited_members.
+struct json_member_ref {
+    int offset = 0;
+    size_t slot = 0;
 };
 
 class JsonObject
 {
     private:
         /// Members sorted by name, matching the iteration order of the former std::map.
-        std::vector<json_member_position> positions;
+        /// DOM mode fills it only when iterating or reporting unvisited members.
+        mutable std::vector<json_member_position> positions;
+        mutable bool positions_ready = true;
+        size_t member_count = 0;
+        /// DOM mode: the index of the object in the document. Lookups walk its keys there.
+        uint32_t dom_object = 0;
         int start;
         int end_;
         bool final_separator = false;
 #ifndef CATA_IN_TOOL
-        /// Parallel to `positions`.
+        /// By `slot`: sorted order in text mode, document order in DOM mode.
         mutable std::vector<bool> visited_members;
         mutable bool report_unvisited_members = true;
         mutable bool reported_unvisited_members = false;
 #endif
+        friend struct json_dom_access;
         void mark_visited( const std::string &name ) const;
         void mark_visited_at( size_t index ) const;
         void report_unvisited() const;
-        auto find_member( const std::string &name ) const ->
-        std::vector<json_member_position>::const_iterator;
+        auto find_member( const std::string &name ) const -> std::optional<json_member_ref>;
+        auto sorted_positions() const -> const std::vector<json_member_position> &; // *NOPAD*
 
         JsonIn *jsin;
         int verify_position( const std::string &name,
@@ -1466,7 +1480,7 @@ class JsonObject::const_iterator
             return *this;
         }
         JsonMember operator*() const {
-            object_.mark_visited_at( static_cast<size_t>( iter_ - object_.positions.begin() ) );
+            object_.mark_visited_at( iter_->slot );
             return JsonMember( iter_->name, JsonValue( *object_.jsin, iter_->offset ) );
         }
 
@@ -1480,12 +1494,12 @@ class JsonObject::const_iterator
 
 inline JsonObject::const_iterator JsonObject::begin() const
 {
-    return const_iterator( *this, positions.begin() );
+    return const_iterator( *this, sorted_positions().begin() );
 }
 
 inline JsonObject::const_iterator JsonObject::end() const
 {
-    return const_iterator( *this, positions.end() );
+    return const_iterator( *this, sorted_positions().end() );
 }
 
 template <typename T, typename Res>
