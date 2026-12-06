@@ -1,0 +1,230 @@
+name: bench-json-dom
+
+on:
+  push:
+    branches: ["bench/json-dom"]
+  workflow_dispatch:
+    inputs:
+      full_tests:
+        description: "Run the full tiles test suite"
+        type: boolean
+        default: false
+
+permissions: { contents: read, actions: read }
+
+# Prototype, never merged: the game data load with JSON read from a yyjson DOM parsed on pool workers (dom, the
+# default) and with the text parser (text, CATA_JSON_DOM=0). The build job builds cataclysm-bn-tiles and
+# cata_test-tiles once. The check job runs the [json] tests in both modes, including the DOM equivalence test over
+# every data file, and compares the data errors of three broken mods in both modes. The load jobs run the game with
+# CATA_BENCH_LOAD_EXIT, which makes a world with the default mods, loads its data, writes the load tracer
+# (src/utils/load_trace.h) output and exits. GitHub hands out runners with different CPUs, so each load job runs
+# both variants on one runner, 5 rounds with the variants interleaved, and the jobs only repeat that on other runners.
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 300
+    defaults: { run: { shell: bash } }
+    env:
+      ZSTD_CLEVEL: 3
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        with:
+          key: bench-json-dom
+          restore-keys: |
+            bench-json-dom
+            bench-tileset-load-ahead
+            linux-clang-main
+            linux-clang-
+          max-size: 3G
+          evict-old-files: job
+
+      # Same configuration as the Linux CI build, so that its ccache hits.
+      - name: build
+        run: |
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF \
+            -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          cmake --build build --target cataclysm-bn-tiles cata_test-tiles -j 4
+          bin=$(find build -name cataclysm-bn-tiles -type f | head -n 1)
+          echo "$bin" > bin-path
+          ldd "$bin"
+          # Keep the build paths of the shared libraries for the RUNPATHs into build/.
+          { find build -name '*.so*'; echo "$bin"; echo build/tests/cata_test-tiles; echo bin-path; } > bin-files
+          tar --zstd -cf bins.tar.zst -T bin-files
+
+      - uses: actions/upload-artifact@v4
+        with: { name: bins, path: bins.tar.zst, if-no-files-found: error, compression-level: 0 }
+
+  check:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { name: bins }
+      - name: "[json] tests in both modes, data errors in both modes"
+        run: |
+          tar --zstd -xf bins.tar.zst
+          mkdir -p lang/mo
+          command -v xvfb-run > /dev/null || { apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth; }
+          export SDL_AUDIODRIVER=dummy
+          t() { xvfb-run -a -s '-screen 0 1280x1024x24' build/tests/cata_test-tiles --gpu-backend=software "$@"; }
+          status=0
+          echo "== [json] with DOM mode"
+          t -w NoTests --rng-seed 1 --user-dir=json-dom/ '[json]' -d yes 2>&1 | tee json-dom.log || status=1
+          echo "== [json] with text mode"
+          CATA_JSON_DOM=0 t -w NoTests --rng-seed 1 --user-dir=json-text/ '[json]' 2>&1 | tee json-text.log || status=1
+          mod() {
+            mkdir -p "data/mods/$1"
+            printf '[ { "type": "MOD_INFO", "id": "%s", "name": "%s", "authors": [ "x" ], "description": "x", "category": "content", "dependencies": [ "bn" ] } ]\n' "$1" "$1" > "data/mods/$1/modinfo.json"
+            printf '[\n  { "type": "GENERIC", "id": "%s_a", "name": { "str": "a" }, "description": "x", "weight": "1 g", "volume": "1 ml" },\n  %s\n]\n' "$1" "$2" > "data/mods/$1/items.json"
+          }
+          mod zz_json_err_member '{ "type": "GENERIC", "id": "zz_thing", "name": { "str": "thing" }, "description": "x", "weight": "1 g", "volume": "1 ml", "bogus_member": 1 }'
+          mod zz_json_err_type '{ "type": 5, "id": "zz_thing2" }'
+          mod zz_json_err_nested '{ "type": "GENERIC", "id": "zz_thing3", "name": { "str": "thing" }, "description": "x", "weight": "1 g", "volume": "1 ml", "explosion": { "distance_factor": 0.5 } }'
+          mods="zz_json_err_member zz_json_err_type zz_json_err_nested"
+          for v in dom text; do
+            for m in $mods; do
+              (
+                if [[ $v == text ]]; then export CATA_JSON_DOM=0; fi
+                t -w NoTests --rng-seed 1 "--user-dir=err-$v/" --mods=$m '~*' > "err-$m-$v.log" 2>&1
+              ) || true
+            done
+          done
+          grep -q 'bogus_member' err-zz_json_err_member-text.log || { echo "no unknown-member error"; status=1; }
+          grep -q 'zz_json_err_type/items.json' err-zz_json_err_type-text.log || { echo "no wrong-type error"; status=1; }
+          grep -q 'power' err-zz_json_err_nested-text.log || { echo "no missing-member error"; status=1; }
+          for m in $mods; do
+            echo "== $m (text)"; grep -E -A3 'Json error|JSON|json' "err-$m-text.log" | head -n 20
+          done
+          python3 .github/workflows/bench-json-dom-compare.py . $mods || status=1
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check-logs
+          path: |
+            json-*.log
+            err-*.log
+
+  load:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3]
+    env:
+      OUT: load-${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { name: bins }
+      - name: install the virtual display
+        run: |
+          command -v xvfb-run > /dev/null || { apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth; }
+      - name: load
+        run: |
+          tar --zstd -xf bins.tar.zst
+          bin=$(cat bin-path)
+          mkdir -p "$OUT"
+          { echo "nproc $(nproc)"; lscpu | grep -E 'Model name|^CPU\(s\)|Thread'; } | tee "$OUT/cpu.txt"
+          export SDL_AUDIODRIVER=dummy
+          # Fresh profile, so the renderer is the default (the first SDL render driver).
+          for r in 1 2 3 4 5; do
+            for v in dom text; do
+              dir="$PWD/$OUT/$v/$r"
+              mkdir -p "$dir/profile/config"
+              (
+                if [[ $v == text ]]; then export CATA_JSON_DOM=0; fi
+                CATA_BENCH_LOAD_EXIT=1 CATA_LOAD_TRACE="$dir/trace.tsv" timeout 300 \
+                  xvfb-run -a -s '-screen 0 1920x1080x24' "$bin" \
+                  --userdir "$dir/profile/" --configdir "$dir/profile/config/" > "$dir/stdout.log" 2>&1
+              ) || echo "$v round $r exit $?"
+              cp "$dir/profile/config/debug.log" "$dir/debug.log" || true
+              cat "$dir/stdout.log"
+              if ! grep -q 'MARK packs:lua_main_done' "$dir/trace.tsv" 2> /dev/null; then
+                tail -n 60 "$dir/debug.log" || true
+                exit 1
+              fi
+            done
+          done
+          python3 .github/workflows/bench-json-dom-summary.py "$OUT" | tee "$OUT/summary.md"
+          cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ env.OUT }}
+          path: |
+            ${{ env.OUT }}/cpu.txt
+            ${{ env.OUT }}/summary.md
+            ${{ env.OUT }}/*/*/trace.tsv
+            ${{ env.OUT }}/*/*/stdout.log
+            ${{ env.OUT }}/*/*/debug.log
+
+  summary:
+    needs: load
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { pattern: load-* }
+      - name: summary of all runners
+        run: |
+          python3 .github/workflows/bench-json-dom-summary.py load-* | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The Linux test suite of the tiles test binary in DOM mode, split like the Linux CI tests.
+  tests:
+    needs: build
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_tests }}
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1/2, 2/2]
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { name: bins }
+      - name: generate shaders
+        run: bash build-scripts/generate-shaders.sh
+      - name: add problem matcher
+        run: |
+          echo "::add-matcher::build-scripts/problem-matchers/catch2.json"
+          echo "::add-matcher::build-scripts/problem-matchers/debugmsg.json"
+      - name: run tests
+        run: |
+          tar --zstd -xf bins.tar.zst
+          mkdir -p lang/mo
+          Xvfb :99 -screen 0 1280x1024x24 &
+          xvfb_pid=$!
+          trap 'kill "$xvfb_pid" 2>/dev/null || true' EXIT
+          export DISPLAY=:99
+          export LP_NUM_THREADS=2
+          build-scripts/run-linux-test-shards.ts --mode file-tags --jobs 4 --non-slow-shards 16 \
+            --shard-group "${{ matrix.group }}" build/tests/cata_test-tiles -- \
+            --min-duration 20 \
+            --use-colour yes \
+            --rng-seed time \
+            --error-format=github-action \
+            --gpu-backend=software

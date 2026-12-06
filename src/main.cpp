@@ -21,6 +21,7 @@
 #   include "platform_win.h"
 #else
 #   include <csignal>
+#   include <sys/resource.h>
 #endif
 #include "catalua.h"
 #include "color.h"
@@ -246,6 +247,11 @@ auto init_sdl_platform( bool init_audio ) -> bool
     load_trace::mark( "bench:load_done" );
     const auto *const ts = tilecontext ? tilecontext->current_tileset() : nullptr;
     std::printf( "bench: tileset=%s\n", ts ? ts->get_tileset_id().c_str() : "none" );
+#if !defined(_WIN32)
+    auto usage = rusage {};
+    getrusage( RUSAGE_SELF, &usage );
+    std::printf( "bench: maxrss_kb=%ld\n", usage.ru_maxrss );
+#endif
     std::fflush( stdout );
     load_trace::dump_accs();
     flush_debug_log();
