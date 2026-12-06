@@ -446,11 +446,13 @@ struct json_dom_access {
         auto stream = memory_istream( in.dom->text );
         auto twin = JsonIn( stream );
         place_twin( in, twin );
-        // Text mode moves to the end of the file after an error, or keeps a stream that is not good.
+        // Text mode moves to the end of the file after an error, or keeps a stream that is not good,
+        // with the separator state of what it read.
         const auto after_error = [&]() {
             in.dom_pos = end_pos( in );
             in.dom_eof = twin.stream->eof();
             in.dom_fail = twin.stream->fail();
+            in.ate_separator = twin.ate_separator;
         };
         try {
             op( twin );
