@@ -19,6 +19,7 @@
 #include <bitset>
 #include <cassert>
 #include <set>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -133,6 +134,9 @@ public:
      * Returns whether the factory has been finalized.
      */
     bool is_finalized() const { return _is_finalized; }
+    static void reset_all() {
+        for (generic_factory_base* base : factories) { base->reset(); }
+    }
     static void assert_all_finalized() {
         for (generic_factory_base* base : factories) {
             if (!base->is_finalized()) {
@@ -445,7 +449,10 @@ public:
 
     /** Finalize all entries (derived classes should chain to this method) */
     virtual void finalize() override {
-        constexpr bool has_finalize = requires(T& t) { t.finalize(); };
+        constexpr auto has_finalize = requires(T& t) {
+            t.finalize();
+            requires std::is_member_function_pointer_v<decltype(&T::finalize)>;
+        };
 
         if (_is_finalized) {
             debugmsg("Attempted to finalize %s factory multiple times.", type_name);

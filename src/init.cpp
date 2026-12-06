@@ -291,7 +291,6 @@ void DynamicDataLoader::initialize()
     add( "speech", &load_speech );
     add( "ammunition_type", &ammunition_type::load_ammunition_type );
     add( "SCENARIO_BLACKLIST", &scen_blacklist::load_scen_blacklist );
-    add( "skill_boost", &skill_boost::load_boost );
     add( "hit_range", &Creature::load_hit_range );
 
     // json/colors.json would be listed here, but it's loaded before the others (see init_colors())
@@ -531,6 +530,7 @@ void DynamicDataLoader::unload_data()
     vehicle_prototype::reset();
     cleanup_arenas();
 
+    generic_factory_base::reset_all();
     activity_type::reset();
     ammunition_type::reset();
     behavior::reset();
@@ -644,7 +644,6 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
             { _( "Monster groups" ), &MonsterGroup::finalize_all },
             { _( "Monster factions" ), &monfactions::finalize },
             { _( "Factions" ), &npc_factions::finalize },
-            { _( "Constructions" ), &constructions::finalize },
             { _( "Crafting recipes" ), &recipe_dictionary::finalize },
             { _( "Missions" ), &mission_type::finalize_all },
             { _( "Behaviors" ), &behavior::finalize },
@@ -673,6 +672,8 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
         func();
         ui.proceed();
     }
+    // Needs construction::finalize() from the generic loop above to merge `using` requirements
+    constructions::finalize();
     // Make sure every generic factory is finalized
     generic_factory_base::assert_all_finalized();
 }

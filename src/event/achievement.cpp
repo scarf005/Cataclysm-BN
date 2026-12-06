@@ -57,6 +57,10 @@ generic_factory<achievement> achievement_factory("Achievements", "achievement");
 
 } // namespace
 
+void achievement::finalize() {
+    for (achievement_requirement& req : requirements_) { req.finalize(); }
+}
+
 IMPLEMENT_STRING_AND_INT_IDS(achievement, achievement_factory);
 
 namespace io {

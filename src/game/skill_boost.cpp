@@ -9,7 +9,7 @@
 #include <set>
 
 namespace {
-generic_factory<skill_boost> all_skill_boosts("skill boost", "stat");
+auto all_skill_boosts = generic_factory<skill_boost>("skill boost", "skill_boost", "stat");
 } // namespace
 
 IMPLEMENT_STRING_AND_INT_IDS(skill_boost, all_skill_boosts);
