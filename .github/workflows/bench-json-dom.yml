@@ -71,6 +71,9 @@ jobs:
         with: { persist-credentials: false, fetch-depth: 1 }
       - uses: actions/download-artifact@v4
         with: { name: bins }
+      # Without the shaders the test teardown logs GPU pipeline errors and cata_test exits with 1.
+      - name: generate shaders
+        run: bash build-scripts/generate-shaders.sh
       - name: "[json] tests in both modes, data errors in both modes"
         run: |
           tar --zstd -xf bins.tar.zst
