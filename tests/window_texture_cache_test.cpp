@@ -114,4 +114,75 @@ TEST_CASE("window_texture_cache_repaints_only_changed_cells", "[tiles]") {
     CHECK(glyphs_drawn(line_paint) == 12);
 }
 
+/// Checks that a scrolled window moves its rows and paints only the new row.
+/// Draws a 4x3 window of letters through the cache, scrolls the text up by one row with a new
+/// bottom row, and draws again: only the 4 glyphs of the new row are painted, and the screen
+/// holds the same pixels as a direct draw of every cell. Scrolling back down by one row then
+/// paints the 4 glyphs of the new top row. A draw of other text paints all 12 glyphs.
+TEST_CASE("window_texture_cache_moves_scrolled_rows", "[tiles]") {
+    if (!SDL_WasInit(SDL_INIT_VIDEO)) {
+        WARN("skipped: SDL video is not initialized");
+        return;
+    }
+    const auto window = SDL_Window_Ptr(
+        SDL_CreateWindow("window_texture_cache_test", 64, 64, SDL_WINDOW_HIDDEN));
+    REQUIRE(window);
+    const auto renderer = SDL_Renderer_Ptr(SDL_CreateRenderer(window.get(), "software"));
+    REQUIRE(renderer);
+    const auto geometry = GeometryRenderer_Ptr(std::make_unique<DefaultGeometryRenderer>());
+    const auto palette = make_palette();
+    auto font = block_font(palette);
+    const auto make_screen = [&] {
+        auto screen = SDL_Texture_Ptr(SDL_CreateTexture(
+            renderer.get(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, 32, 32));
+        SDL_SetRenderTarget(renderer.get(), screen.get());
+        SDL_SetRenderDrawColor(renderer.get(), 0, 0, 0, 255);
+        SDL_RenderClear(renderer.get());
+        return screen;
+    };
+    const auto w = catacurses::newwin(3, 4, point(1, 1));
+    auto& win = *w.get<cata_cursesport::WINDOW>();
+    const auto print_rows = [&](const std::array<std::string, 3>& rows) {
+        werase(w);
+        for (int y = 0; y < 3; ++y) { mvwprintw(w, point(0, y), rows[y]); }
+    };
+    const auto dest = point(4, 6);
+    const auto paint = curses_paint{.renderer = renderer, .geometry = geometry, .font = font};
+    const auto cached_screen = make_screen();
+    auto cache = window_texture_cache();
+    const auto glyphs_drawn = [&] {
+        font.glyphs = 0;
+        cache.draw(paint, win, dest);
+        return font.glyphs;
+    };
+    const auto matches_direct_draw = [&] {
+        const auto cached = texture_pixels(renderer.get(), cached_screen.get());
+        const auto direct_screen = make_screen();
+        for (int y = 0; y < win.height; ++y) {
+            for (int x = 0; x < win.width; ++x) {
+                draw_curses_cell(
+                    paint, win.line[y].chars[x], dest + point(x * font.width, y * font.height));
+            }
+        }
+        const auto direct = texture_pixels(renderer.get(), direct_screen.get());
+        SDL_SetRenderTarget(renderer.get(), cached_screen.get());
+        return same_pixels(cached.get(), direct.get());
+    };
+
+    print_rows({"abcd", "efgh", "ijkl"});
+    CHECK(glyphs_drawn() == 12);
+    print_rows({"efgh", "ijkl", "mnop"});
+    CHECK(glyphs_drawn() == 4);
+    CHECK(matches_direct_draw());
+    print_rows({"ijkl", "mnop", "qrst"});
+    CHECK(glyphs_drawn() == 4);
+    CHECK(matches_direct_draw());
+    print_rows({"efgh", "ijkl", "mnop"});
+    CHECK(glyphs_drawn() == 4);
+    CHECK(matches_direct_draw());
+    print_rows({"uvwx", "yzAB", "CDEF"});
+    CHECK(glyphs_drawn() == 12);
+    CHECK(matches_direct_draw());
+}
+
 #endif // TILES

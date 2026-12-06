@@ -29,7 +29,8 @@ auto draw_curses_cell(const curses_paint& paint, const cata_cursesport::cursecel
 
 /// Keeps the pixels of windows in one texture per window rectangle.
 /// A draw paints only the cells that differ from the last draw at the same rectangle,
-/// then copies the texture to the current render target at @p dest.
+/// after moving the rows that scrolled by a few lines (a message log), then copies the texture to
+/// the current render target at @p dest.
 class window_texture_cache {
 public:
     auto draw(const curses_paint& paint, const cata_cursesport::WINDOW& win, point dest) -> void;
@@ -39,6 +40,8 @@ public:
 private:
     struct entry {
         SDL_Texture_Ptr texture;
+        /// Second texture to move the rows of a scrolled window into, then swapped with texture.
+        SDL_Texture_Ptr spare;
         std::vector<cata_cursesport::curseline> lines;
         /// Font, font size and ascii_lines of the last draw.
         std::tuple<const Font*, point, bool> style;
