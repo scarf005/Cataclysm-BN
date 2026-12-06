@@ -1,7 +1,12 @@
 #include "load_trace.h"
 
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <csignal>
 #include <cstdlib>
 #include <ctime>
+#include <execinfo.h>
 #include <map>
 #include <mutex>
 #include <sys/syscall.h>
@@ -26,6 +31,25 @@ struct acc_entry {
 
 auto acc_mutex = std::mutex{};
 auto accs = std::map<std::string, acc_entry>{};
+
+struct sample {
+    int64_t realtime_ns = 0;
+    int depth = 0;
+    void* pc[128] = {};
+};
+
+constexpr auto sample_cap = size_t{40000};
+auto samples = std::atomic<sample*>{nullptr};
+auto sample_count = std::atomic<size_t>{0};
+auto sample_timer = timer_t{};
+
+auto on_sigprof(const int /*sig*/) -> void {
+    const auto i = sample_count.fetch_add(1);
+    if (i >= sample_cap) { return; }
+    auto& s = samples.load()[i];
+    s.realtime_ns = clock_ns(CLOCK_REALTIME);
+    s.depth = backtrace(s.pc, static_cast<int>(std::size(s.pc)));
+}
 
 } // namespace
 
@@ -94,6 +118,57 @@ auto dump_accs() -> void {
     }
     accs.clear();
     std::fflush(out());
+}
+
+auto start_sampling() -> void {
+    if (std::getenv("CATA_LOAD_SAMPLE") == nullptr) { return; }
+    const auto* const us = std::getenv("CATA_LOAD_SAMPLE_US");
+    const auto interval_ns = (us == nullptr ? 250 : std::max(1, std::atoi(us))) * 1000L;
+    // The first backtrace() loads the unwinder, which must not happen in the signal handler.
+    void* prime[4];
+    backtrace(prime, static_cast<int>(std::size(prime)));
+    samples = new sample[sample_cap];
+    struct sigaction sa = {};
+    sa.sa_handler = on_sigprof;
+    sa.sa_flags = SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGPROF, &sa, nullptr);
+    auto sev = sigevent{};
+    sev.sigev_notify = SIGEV_THREAD_ID;
+    sev.sigev_signo = SIGPROF;
+    sev._sigev_un._tid = tid();
+    timer_create(CLOCK_THREAD_CPUTIME_ID, &sev, &sample_timer);
+    auto its = itimerspec{};
+    its.it_interval.tv_nsec = interval_ns;
+    its.it_value.tv_nsec = interval_ns;
+    timer_settime(sample_timer, 0, &its, nullptr);
+}
+
+auto dump_samples() -> void {
+    const auto* const path = std::getenv("CATA_LOAD_SAMPLE");
+    if (path == nullptr || samples.load() == nullptr) { return; }
+    timer_delete(sample_timer);
+    std::signal(SIGPROF, SIG_IGN);
+    if (auto* const f = std::fopen(path, "w")) {
+        const auto n = std::min(sample_count.load(), sample_cap);
+        for (auto i = size_t{0}; i < n; ++i) {
+            const auto& s = samples.load()[i];
+            std::fprintf(f, "%lld", static_cast<long long>(s.realtime_ns));
+            for (auto k = 0; k < s.depth; ++k) { std::fprintf(f, " %p", s.pc[k]); }
+            std::fputc('\n', f);
+        }
+        std::fclose(f);
+    }
+    // The memory map, so that addresses can be symbolized offline.
+    auto* const in = std::fopen("/proc/self/maps", "r");
+    auto* const maps = std::fopen((std::string(path) + ".maps").c_str(), "w");
+    auto line = std::array<char, 4096>{};
+    while (in != nullptr && maps != nullptr
+           && std::fgets(line.data(), static_cast<int>(line.size()), in) != nullptr) {
+        std::fputs(line.data(), maps);
+    }
+    if (in != nullptr) { std::fclose(in); }
+    if (maps != nullptr) { std::fclose(maps); }
 }
 
 } // namespace load_trace

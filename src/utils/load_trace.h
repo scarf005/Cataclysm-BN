@@ -52,4 +52,12 @@ auto mark(std::string_view name) -> void;
 /// Writes and clears the accumulators, then flushes the trace file.
 auto dump_accs() -> void;
 
+/// CATA_LOAD_SAMPLE=<file>: samples the stack of the calling thread every CATA_LOAD_SAMPLE_US
+/// (default 250) microseconds of its CPU time into memory, until dump_samples().
+auto start_sampling() -> void;
+
+/// Writes the samples to the CATA_LOAD_SAMPLE file, one line per sample: realtime_ns and the return
+/// addresses, innermost first. Writes the memory map of the process to <file>.maps.
+auto dump_samples() -> void;
+
 } // namespace load_trace
