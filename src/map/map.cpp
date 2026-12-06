@@ -7636,7 +7636,6 @@ void map::shift(const point_rel_sm& sp) {
     auto float_shift_scratch = std::vector<float>{};
     auto char_shift_scratch = std::vector<char>{};
     auto short_shift_scratch = std::vector<short>{};
-    auto bool_shift_scratch = std::vector<bool>{};
 
     auto const shift_submap_dirty_bits = [&](cata_dynamic_bitset& dirty_bits, level_cache& gc) {
         const auto old_dirty = dirty_bits;
@@ -7774,7 +7773,7 @@ void map::shift(const point_rel_sm& sp) {
                 auto& gc = get_cache(gridz);
                 shift_flat_cache(gc.absorption_cache, short_shift_scratch, gc,
                                  static_cast<short>(SOUND_ABSORPTION_OPEN_FIELD));
-                shift_flat_cache(gc.sound_wall_cache, bool_shift_scratch, gc, false);
+                shift_flat_cache(gc.sound_wall_cache, char_shift_scratch, gc, '\0');
                 shift_submap_dirty_bits(gc.absorption_cache_dirty, gc);
             }
             // Iterate in shift-direction order so copy_grid never reads an

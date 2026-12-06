@@ -457,8 +457,9 @@ struct level_cache {
     // and we dont want to regenerate this for every single sound.
     std::vector<short> absorption_cache;
     // sound_wall_cache is set alongside the absorption cache, and is used during the process for
-    // floodfilling sounds.
-    std::vector<bool> sound_wall_cache;
+    // floodfilling sounds. One char for each tile instead of std::vector<bool>, to copy whole
+    // rows in map::shift without a bit by bit loop.
+    std::vector<char> sound_wall_cache;
 };
 
 // Use the vector sounds_caches for most purposes when working with sounds in
