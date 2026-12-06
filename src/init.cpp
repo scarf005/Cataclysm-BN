@@ -363,6 +363,11 @@ void DynamicDataLoader::load_object( const JsonObject &jo, const std::string &sr
     if( it == type_function_map.end() ) {
         jo.throw_error( "unrecognized JSON object", "type" );
     }
+    // Benchmark only: loader time per type.
+    auto lt = std::optional<load_trace::acc> {};
+    if( load_trace::out() != nullptr ) {
+        lt.emplace( "type:" + type );
+    }
     it->second( jo, src, base_path, full_path );
 }
 

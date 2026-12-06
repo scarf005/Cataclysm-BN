@@ -30,9 +30,12 @@ def read_run(path: Path) -> dict | None:
     trace = path / "trace.tsv"
     if not trace.exists():
         return None
-    marks, scopes, stats, fallbacks = {}, {}, {}, []
+    marks, scopes, stats, fallbacks, types = {}, {}, {}, [], {}
     for line in trace.read_text().splitlines():
         parts = line.split("\t")
+        if len(parts) == 4 and parts[0] == "ACC" and parts[3].startswith("type:"):
+            types[parts[3][5:]] = (int(parts[2]) / 1e6, int(parts[1]))
+            continue
         if len(parts) != 6:
             continue
         tid, _, start, wall, cpu, name = parts
@@ -56,6 +59,8 @@ def read_run(path: Path) -> dict | None:
     run |= {k: stats.get(k, math.nan) for k in STATS}
     run["mode"] = "dom" if "json_dom:mode dom" in marks else "text" if "json_dom:mode text" in marks else "?"
     run["fallbacks"] = fallbacks
+    run["types"] = types
+    run["types_total"] = sum(ms for ms, _ in types.values())
     run["proof"] = f"mode={run['mode']} renderer={bench.get('renderer', '?')} pool_workers={bench.get('pool_workers', '?')}"
     return run
 
@@ -92,7 +97,7 @@ def summarize(load_dir: Path) -> bool:
     print(f"- dom round 1: {len(fallbacks)} files read by the text parser")
     for f in fallbacks:
         print(f"  - {f}")
-    keys = [*SPANS, "json_main_cpu", *SCOPES, "maxrss_mb", *STATS]
+    keys = [*SPANS, "json_main_cpu", "types_total", *SCOPES, "maxrss_mb", *STATS]
     n = len(runs["dom"])
     print(f"\nms (MB, count) over {n} rounds: median [min-max]; diff = median of dom minus text per round\n")
     print("| measure | dom | text | diff |")
@@ -102,6 +107,16 @@ def summarize(load_dir: Path) -> bool:
         diffs = [x - y for x, y in zip(d, t) if not (math.isnan(x) or math.isnan(y))]
         diff = f"{statistics.median(diffs):+.1f} [{min(diffs):+.1f} to {max(diffs):+.1f}]" if diffs else "-"
         print(f"| {k} | {cell(d)} | {cell(t)} | {diff} |")
+    print()
+    # Loader time per JSON type (DynamicDataLoader::load_object), the 25 largest in text mode.
+    names = {n for v in VARIANTS for r in runs[v] for n in r["types"]}
+    med = lambda v, n: statistics.median(r["types"].get(n, (0.0, 0))[0] for r in runs[v])
+    top = sorted(names, key=lambda n: -med("text", n))[:25]
+    print("| type (objects) | dom ms | text ms | dom - text |")
+    print("| --- | --- | --- | --- |")
+    for n in top:
+        count = runs["text"][0]["types"].get(n, (0.0, 0))[1]
+        print(f"| {n} ({count}) | {med('dom', n):.1f} | {med('text', n):.1f} | {med('dom', n) - med('text', n):+.1f} |")
     print()
     return ok
 
