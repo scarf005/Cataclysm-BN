@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <unordered_map>
 
@@ -205,6 +206,27 @@ auto json_dom_first_duplicate(const json_dom_doc& doc, const uint32_t object, co
     return first;
 }
 
+namespace {
+
+/// json_dom_first_duplicate with the member index: names are compared only when their hashes are
+/// equal. The first repeated key in document order is the same one.
+auto first_duplicate_by_hash(const json_dom_doc& doc, const uint32_t object, const size_t count)
+    -> std::optional<uint32_t> {
+    if (count > 32) { return json_dom_first_duplicate(doc, object, count); }
+    const auto members = std::span(doc.members).subspan(doc.member_block[object], count);
+    for (size_t j = 1; j < count; ++j) {
+        for (size_t i = 0; i < j; ++i) {
+            if (members[i].hash == members[j].hash
+                && key_view(doc, members[i].key) == key_view(doc, members[j].key)) {
+                return members[j].key;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
 json_dom_doc::~json_dom_doc() { yyjson_doc_free(doc); }
 
 auto json_dom_doc::offsets() const -> const source_offsets& {
@@ -276,16 +298,23 @@ auto parse_json_dom(std::string text) -> json_dom_file {
                 result->member_block[i] = static_cast<uint32_t>(first_member);
                 result->members.resize(first_member + unsafe_yyjson_get_len(v));
             }
-            if (result->duplicates_known && unsafe_yyjson_is_obj(v)) {
-                const auto dup = json_dom_first_duplicate(*result, i, unsafe_yyjson_get_len(v));
-                if (dup) { result->duplicates.push_back({.object = i, .key = *dup}); }
-            }
             open.push_back(frame{
                 .idx = i,
                 .end = i + static_cast<uint32_t>(v->uni.ofs / sizeof(yyjson_val)),
                 .object = unsafe_yyjson_is_obj(v),
                 .next_is_key = true,
                 .next_member = first_member});
+        }
+    }
+    if (result->duplicates_known) {
+        for (auto i = uint32_t{0}; i < result->count; ++i) {
+            const auto* const v = result->root + i;
+            if (!unsafe_yyjson_is_obj(v)) { continue; }
+            const auto n = unsafe_yyjson_get_len(v);
+            const auto dup =
+                index ? first_duplicate_by_hash(*result, i, n)
+                      : json_dom_first_duplicate(*result, i, n);
+            if (dup) { result->duplicates.push_back({.object = i, .key = *dup}); }
         }
     }
     result->text = std::move(text);
