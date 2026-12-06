@@ -79,10 +79,12 @@ jobs:
           export SDL_AUDIODRIVER=dummy
           t() { xvfb-run -a -s '-screen 0 1280x1024x24' build/tests/cata_test-tiles --gpu-backend=software "$@"; }
           status=0
+          # Hidden [.] tests are left out like in the Linux CI tests: the translation style checks there
+          # fail since #6816 turned the rule off.
           echo "== [json] with DOM mode"
-          t -w NoTests --rng-seed 1 --user-dir=json-dom/ '[json]' -d yes 2>&1 | tee json-dom.log || status=1
+          t -w NoTests --rng-seed 1 --user-dir=json-dom/ '[json]~[.]' -d yes 2>&1 | tee json-dom.log || status=1
           echo "== [json] with text mode"
-          CATA_JSON_DOM=0 t -w NoTests --rng-seed 1 --user-dir=json-text/ '[json]' 2>&1 | tee json-text.log || status=1
+          CATA_JSON_DOM=0 t -w NoTests --rng-seed 1 --user-dir=json-text/ '[json]~[.]' 2>&1 | tee json-text.log || status=1
           mod() {
             mkdir -p "data/mods/$1"
             printf '[ { "type": "MOD_INFO", "id": "%s", "name": "%s", "authors": [ "x" ], "description": "x", "category": "content", "dependencies": [ "bn" ] } ]\n' "$1" "$1" > "data/mods/$1/modinfo.json"
