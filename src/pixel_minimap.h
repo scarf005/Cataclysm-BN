@@ -44,6 +44,9 @@ class pixel_minimap
         bool has_animated_elements() const;
         void reset();
 
+        /// Number of submap recomputes since construction, to test that unchanged submaps are skipped.
+        auto recomputed_submaps() const -> int { return submaps_recomputed_count; }
+
         /// Color of the auto-travel route line.
         static constexpr SDL_Color route_color{ .r = 0x40, .g = 0x80, .b = 0xFF, .a = 0xFF };
 
@@ -84,6 +87,7 @@ class pixel_minimap
         dimension_id cached_dimension_id;
         // track presence of animated beacons to determine whether the minimap needs to be animated
         bool cached_has_animated_beacons = true;
+        int submaps_recomputed_count = 0;
 
         SDL_Rect screen_rect;
         SDL_Rect main_tex_clip_rect;

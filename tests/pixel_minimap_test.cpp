@@ -7,6 +7,8 @@
 #    include "calendar.h"
 #    include "cata_utility.h"
 #    include "coordinates.h"
+#    include "map/map.h"
+#    include "map/mapdata.h"
 #    include "map_helpers.h"
 #    include "monster.h"
 #    include "pixel_minimap.h"
@@ -118,6 +120,80 @@ TEST_CASE("draws a beacon for a seen monster on pixel minimap", "[minimap][tiles
     CHECK(frame() != empty);
     clear_creatures();
     CHECK(frame() == empty);
+}
+
+/// Check that the pixel minimap skips submaps whose inputs did not change.
+/// At noon, draw a 240x240 minimap twice with nothing changed: expect no submap recompute on the
+/// second draw. Then change a terrain tile, a furniture tile and the lighting (night vision
+/// goggles flag): each change must recompute and give a different frame.
+TEST_CASE("skips unchanged submaps on pixel minimap", "[minimap][tiles]") {
+    clear_all_state();
+    const auto fixture = tile_context_fixture(/*alias_overmap_context=*/true);
+    if (!fixture.valid()) {
+        WARN("skipped: this environment cannot set up a headless tile context");
+        return;
+    }
+    auto& you = get_avatar();
+    get_weather().weather_id = weather_type_id("clear");
+    you.recalc_sight_limits();
+    const auto restore_palette = restore_on_out_of_scope(windowsPalette);
+    for (auto i = 0; i < std::ssize(windowsPalette); i++) {
+        windowsPalette[i] = SDL_Color{.r = 0xFF, .g = static_cast<Uint8>(8 * i), .b = 0, .a = 0xFF};
+    }
+    set_time(calendar::turn_zero + 12_hours);
+    set_time(calendar::turn_zero + 12_hours);
+    const auto geometry = GeometryRenderer_Ptr(std::make_unique<DefaultGeometryRenderer>());
+    auto minimap = pixel_minimap(get_sdl_renderer(), geometry);
+    const auto rect = SDL_Rect{.x = 0, .y = 0, .w = 240, .h = 240};
+    const auto frame = [&] {
+        SDL_SetRenderDrawColor(get_sdl_renderer().get(), 0, 0, 0, 0xFF);
+        SDL_RenderClear(get_sdl_renderer().get());
+        minimap.draw(rect, you.bub_pos());
+        const auto surface = SDL_Surface_Ptr(SDL_RenderReadPixels(get_sdl_renderer().get(), &rect));
+        REQUIRE(surface);
+        auto pixels = std::vector<Uint32>{};
+        for (int y = 0; y < surface->h; y++) {
+            for (int x = 0; x < surface->w; x++) {
+                auto c = SDL_Color{};
+                SDL_ReadSurfacePixel(surface.get(), x, y, &c.r, &c.g, &c.b, &c.a);
+                pixels.push_back(c.r << 16 | c.g << 8 | c.b);
+            }
+        }
+        return pixels;
+    };
+
+    const auto base = frame();
+    REQUIRE(std::ranges::max(base) > 0);
+    auto recomputed = minimap.recomputed_submaps();
+    CHECK(frame() == base);
+    CHECK(minimap.recomputed_submaps() == recomputed);
+
+    auto& here = get_map();
+    const auto spot = you.bub_pos() + tripoint_rel_ms{3, 0, 0};
+    const auto old_ter = here.ter(spot);
+    here.ter_set(spot, old_ter == t_floor ? t_grass : t_floor);
+    const auto with_ter = frame();
+    CHECK(minimap.recomputed_submaps() > recomputed);
+    CHECK(with_ter != base);
+    recomputed = minimap.recomputed_submaps();
+
+    here.furn_set(spot, f_table);
+    const auto with_furn = frame();
+    CHECK(minimap.recomputed_submaps() > recomputed);
+    CHECK(with_furn != with_ter);
+    recomputed = minimap.recomputed_submaps();
+
+    here.furn_set(spot, f_null);
+    CHECK(frame() == with_ter);
+    recomputed = minimap.recomputed_submaps();
+    CHECK(frame() == with_ter);
+    CHECK(minimap.recomputed_submaps() == recomputed);
+
+    // midnight: the visibility of every submap changes
+    set_time(calendar::turn_zero + 0_hours);
+    set_time(calendar::turn_zero + 0_hours);
+    CHECK(frame() != with_ter);
+    CHECK(minimap.recomputed_submaps() > recomputed);
 }
 
 #endif

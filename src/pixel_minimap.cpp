@@ -37,6 +37,7 @@
 #    include <memory>
 #    include <optional>
 #    include <ranges>
+#    include <span>
 #    include <utility>
 #    include <vector>
 
@@ -184,6 +185,14 @@ class pixel_minimap::shared_texture_pool
 };
 
 struct pixel_minimap::submap_cache {
+    //the inputs of the last recompute, valid when has_inputs is set
+    //indexed x * SEEY + y, like the terrain array of the submap
+    std::array<lit_level, SEEX *SEEY> light = {};
+    std::array<ter_id, SEEX *SEEY> ter = {};
+    std::array<furn_id, SEEX *SEEY> furn = {};
+    bool has_inputs = false;
+    //vision mode of the last recompute: 0 none, 1 night vision or environment goggles
+    bool goggles = false;
     //the color stored for each submap tile
     std::array<SDL_Color, SEEX *SEEY> minimap_colors = {};
     //checks if the submap has been looked at by the minimap routine
@@ -354,6 +363,47 @@ void pixel_minimap::update_cache_at( const tripoint_bub_sm &pos )
     };
 
     cache_item.touched = true;
+    if( view ) {
+        // Skip the recompute when no input changed. A vehicle part color can change without
+        // any of the inputs, so a submap with a vehicle tile always recomputes.
+        const auto &sm = view->get_submap();
+        const auto goggles = nv_goggle || env_goggle;
+        const auto first = access_cache.idx( pos.x() * SEEX, pos.y() * SEEY );
+        auto same = cache_item.has_inputs && cache_item.goggles == goggles;
+        auto has_vehicle = false;
+        // the visibility cache is contiguous along y: one run of SEEY tiles for each x
+        for( int x = 0; x < SEEX; ++x ) {
+            const auto run = first + x * access_cache.cache_y;
+            const auto light = std::span( &access_cache.visibility_cache[run], SEEY );
+            same = same && std::ranges::equal( light, std::span( &cache_item.light[x * SEEY], SEEY ) );
+            has_vehicle = has_vehicle || std::ranges::any_of( std::views::iota( run, run + SEEY ),
+            [&]( const int i ) {
+                return access_cache.veh_exists_at[i];
+            } );
+        }
+        const auto terrain_same = [&] {
+            return std::ranges::all_of( submap_tiles(), [&]( const point_sm_ms & p )
+            {
+                const auto i = p.x() * SEEY + p.y();
+                return sm.get_ter( p ) == cache_item.ter[i] && sm.get_furn( p ) == cache_item.furn[i];
+            } );
+        };
+        if( same && !has_vehicle && terrain_same() ) {
+            return;
+        }
+        for( int x = 0; x < SEEX; ++x ) {
+            std::ranges::copy_n( &access_cache.visibility_cache[first + x * access_cache.cache_y], SEEY,
+                                 &cache_item.light[x * SEEY] );
+        }
+        for( const auto p : submap_tiles() ) {
+            const auto i = p.x() * SEEY + p.y();
+            cache_item.ter[i] = sm.get_ter( p );
+            cache_item.furn[i] = sm.get_furn( p );
+        }
+        cache_item.goggles = goggles;
+        cache_item.has_inputs = !has_vehicle;
+    }
+    ++submaps_recomputed_count;
     for( const auto sm_ms : submap_tiles() ) {
         const auto ms_pos = project_combine( pos, sm_ms );
         const auto lighting = access_cache.visibility_cache[access_cache.idx( ms_pos.x(), ms_pos.y() )];
