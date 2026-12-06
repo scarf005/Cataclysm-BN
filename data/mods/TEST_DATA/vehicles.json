@@ -4787,5 +4787,13 @@
       { "x": 0, "y": 1, "parts": [ "inflatable_section", "inflatable_airbag" ] }
     ],
     "items": [  ]
+  },
+  {
+    "id": "test_cargo_cart",
+    "type": "vehicle",
+    "name": "TEST cargo cart",
+    "blueprint": [ "#" ],
+    "parts": [ { "x": 0, "y": 0, "parts": [ "frame_vertical", "box" ] } ],
+    "items": [  ]
   }
 ]

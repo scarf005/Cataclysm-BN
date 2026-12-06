@@ -1114,5 +1114,11 @@
     "name": { "str": "TEST bionic" },
     "description": "A bionic that has no effect.",
     "occupied_bodyparts": [ [ "torso", 1 ] ]
+  },
+  {
+    "id": "test_find_item_gold",
+    "type": "AMMO",
+    "copy-from": "gold_small",
+    "name": { "str_sp": "TEST find-item gold" }
   }
 ]

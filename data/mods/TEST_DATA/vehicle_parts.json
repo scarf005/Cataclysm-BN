@@ -25,5 +25,17 @@
     "copy-from": "cargo_space",
     "name": { "str": "TEST small cargo space" },
     "size": "75 L"
+  },
+  {
+    "id": "test_bike_rack",
+    "type": "vehicle_part",
+    "copy-from": "bike_rack",
+    "name": { "str": "TEST bike rack" }
+  },
+  {
+    "id": "test_nocollide_balloon",
+    "type": "vehicle_part",
+    "copy-from": "airship_balloon_external",
+    "name": "TEST NOCOLLIDE balloon"
   }
 ]

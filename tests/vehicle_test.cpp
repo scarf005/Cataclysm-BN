@@ -6,6 +6,7 @@
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
+#include "clzones.h"
 #include "coordinates.h"
 #include "creature_tracker.h"
 #include "debug.h"
@@ -821,4 +822,125 @@ TEST_CASE("plows_dirt_mounds_without_clanging", "[vehicle]") {
     CHECK(sounds_from_plowing("t_dirtmound") == 0);
     CHECK(here.ter(origin) == ter_str_id("t_dirtmound"));
     CHECK(sounds_from_plowing("t_pavement") == 1);
+}
+
+namespace {
+
+/// Spawns a one-tile vehicle with a bike rack at `pos`. The vehicle faces east, so mount (0, 1)
+/// is the tile south of `pos`.
+auto spawn_bike_rack_carrier(const tripoint_bub_ms& pos) -> vehicle& {
+    auto* veh = get_map().add_vehicle(vproto_id("none"), pos, 0_degrees, 0, 0);
+    REQUIRE(veh != nullptr);
+    REQUIRE(veh->install_part(tripoint_mnt_veh::zero(), vpart_id("frame_vertical"), true) >= 0);
+    REQUIRE(veh->install_part(tripoint_mnt_veh::zero(), vpart_id("test_bike_rack"), true) >= 0);
+    return *veh;
+}
+
+auto bike_rack_part(const vehicle& veh) -> int {
+    return veh.part_with_feature(tripoint_mnt_veh::zero(), "BIKE_RACK_VEH", false);
+}
+
+} // namespace
+
+/// Checks that loading a vehicle with a loot zone on a bike rack moves the zone without an error.
+/// Puts a cargo cart with an unsorted loot zone on its box south of a bike rack. Marks the
+/// cart zones dirty, as dragging the cart does. Then loads it on the rack.
+/// Expects no debug message, and one loot zone on the carrier at the moved box.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/4808
+TEST_CASE("moves_loot_zone_with_vehicle_loaded_on_bike_rack", "[vehicle][zones]") {
+    clear_all_state();
+    // Reset the zone manager at the end of the test. Its added_vzones holds pointers to zones in
+    // the vehicles of this test. After clear_all_state frees the vehicles, load_zones() reads them.
+    const auto reset_zones = on_out_of_scope([] { zone_manager::reset_manager(); });
+    auto& here = get_map();
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    auto& carrier = spawn_bike_rack_carrier(origin);
+    auto* chair = here.add_vehicle(
+        vproto_id("test_cargo_cart"), origin + tripoint_rel_ms::south(), 0_degrees, 0, 0);
+    REQUIRE(chair != nullptr);
+    const auto basket = chair->part_with_feature(tripoint_mnt_veh::zero(), "CARGO", false);
+    REQUIRE(basket >= 0);
+    const auto basket_pos = chair->abs_part_location(basket);
+    auto zone = zone_data(
+        "unsorted", zone_type_id("LOOT_UNSORTED"), faction_id("your_followers"), false, true,
+        basket_pos, basket_pos);
+    zone_manager::get_manager().create_vehicle_loot_zone(*chair, tripoint_mnt_veh::zero(), zone);
+    chair->zones_dirty = true;
+
+    const auto messages = capture_debugmsg_during([&] {
+        carrier.use_bike_rack(bike_rack_part(carrier));
+    });
+
+    CHECK(messages.empty());
+    REQUIRE(carrier.loot_zones.size() == 1);
+    CHECK(carrier.part_with_feature(carrier.loot_zones.begin()->first, "CARGO", false) >= 0);
+}
+
+/// Checks that unloading a bike rack leaves a NOCOLLIDE part of the carrier on the carrier.
+/// The carrier has a TEST NOCOLLIDE balloon on the tile south of its bike rack.
+/// A cargo cart stands on the balloon tile. Loads the cart on the rack, then unloads it.
+/// Expects the balloon on the carrier, and the unloaded cart without a balloon.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/8318
+TEST_CASE("keeps_carrier_nocollide_part_when_unloading_bike_rack", "[vehicle]") {
+    clear_all_state();
+    auto& here = get_map();
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    const auto chair_pos = origin + tripoint_rel_ms::south();
+    const auto balloon_mount = tripoint_mnt_veh(0, 1, 0);
+    auto& carrier = spawn_bike_rack_carrier(origin);
+    REQUIRE(here.add_vehicle(vproto_id("test_cargo_cart"), chair_pos, 0_degrees, 0, 0) != nullptr);
+    REQUIRE(carrier.install_part(balloon_mount, vpart_id("test_nocollide_balloon")) >= 0);
+
+    carrier.use_bike_rack(bike_rack_part(carrier));
+    REQUIRE(veh_pointer_or_null(here.veh_at(chair_pos)) == &carrier);
+    carrier.use_bike_rack(bike_rack_part(carrier));
+
+    CHECK(carrier.part_with_feature(balloon_mount, "BALLOON", false) >= 0);
+    auto* unloaded = veh_pointer_or_null(here.veh_at(chair_pos));
+    REQUIRE(unloaded != nullptr);
+    REQUIRE(unloaded != &carrier);
+    CHECK(unloaded->part_with_feature(tripoint_mnt_veh::zero(), "BALLOON", false) == -1);
+}
+
+/// Checks that autodrive does not plan a route over a pit.
+/// A car faces east, and the next overmap tile east is the destination. A column of t_pit
+/// crosses the whole map 8 tiles east of the car. The driver sees the pits, but does not know
+/// their traps.
+/// Expects autodrive to abort, because each route to the destination crosses a pit.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/7490
+TEST_CASE("refuses_autodrive_route_across_pit", "[vehicle][autodrive]") {
+    clear_all_state();
+    set_time(calendar::turn_zero + 12_hours);
+
+    auto& here = get_map();
+    auto& you = get_avatar();
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    you.setpos(origin);
+    you.clear_map_memory();
+    you.set_moves(1000);
+
+    auto* veh_ptr =
+        here.add_vehicle(vproto_id("car"), origin, 0_degrees, 100, 0, true, false, true);
+    REQUIRE(veh_ptr != nullptr);
+    here.board_vehicle(origin, &you);
+    veh_ptr->start_engines(true, true);
+    veh_ptr->engine_on = true;
+    REQUIRE(veh_ptr->player_in_control(you));
+
+    using namespace std::views;
+    for (const auto y : iota(0, SEEY * MAPSIZE)) {
+        here.ter_set(tripoint_bub_ms(origin.x() + 8, y, 0), ter_id("t_pit"));
+    }
+    const auto current_omt = project_to<coords::omt>(veh_ptr->abs_ms_location());
+    const auto memory_origin = project_to<coords::ms>(current_omt);
+    constexpr auto omt_size = coords::map_squares_per(coords::omt);
+    for (const auto x : iota(0, omt_size * 2)) {
+        for (const auto y : iota(0, omt_size)) {
+            you.memorize_tile(memory_origin + tripoint_rel_ms(x, y, 0), "t_grass", 0, 0);
+        }
+    }
+    you.omt_path = {current_omt + tripoint_rel_omt(1, 0, 0)};
+    veh_ptr->is_autodriving = true;
+
+    CHECK(veh_ptr->do_autodrive(you) == autodrive_result::abort);
 }
