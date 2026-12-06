@@ -1,5 +1,7 @@
 #include "utils/json_dom.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -13,6 +15,19 @@ namespace {
 
 /// Value indices must fit the JsonIn positions (4 per value) in an int.
 constexpr auto max_values = uint32_t{1} << 29;
+
+auto key_view(const json_dom_doc& doc, const uint32_t key) -> std::string_view {
+    const auto* const k = doc.root + key;
+    return {unsafe_yyjson_get_str(k), unsafe_yyjson_get_len(k)};
+}
+
+/// The index after the value and everything in it.
+auto subtree_end(const json_dom_doc& doc, const uint32_t idx) -> uint32_t {
+    const auto* const v = doc.root + idx;
+    return unsafe_yyjson_is_ctn(v)
+             ? idx + static_cast<uint32_t>(v->uni.ofs / sizeof(yyjson_val))
+             : idx + 1;
+}
 
 auto hex_value(const char c) -> int {
     if (c >= '0' && c <= '9') { return c - '0'; }
@@ -172,6 +187,42 @@ auto json_dom_key_hash(const std::string_view name) -> uint32_t {
     return static_cast<uint32_t>(h);
 }
 
+auto json_dom_first_duplicate(const json_dom_doc& doc, const uint32_t object, const size_t count)
+    -> std::optional<uint32_t> {
+    // Most objects are small: compare each pair of names, without an allocation.
+    constexpr auto small = size_t{32};
+    if (count <= small) {
+        auto names = std::array<std::string_view, small>{};
+        auto key = object + 1;
+        for (size_t j = 0; j < count; ++j) {
+            names[j] = key_view(doc, key);
+            if (std::ranges::find(names.begin(), names.begin() + j, names[j])
+                != names.begin() + j) {
+                return key;
+            }
+            key = subtree_end(doc, key + 1);
+        }
+        return std::nullopt;
+    }
+    auto keys = std::vector<uint32_t>{};
+    keys.reserve(count);
+    for (auto key = object + 1; keys.size() < count; key = subtree_end(doc, key + 1)) {
+        keys.push_back(key);
+    }
+    // Keys with the same name stay in document order, so the earliest repeat is the smallest key
+    // that follows an equal one.
+    std::ranges::stable_sort(keys, std::less<>(), [&](const uint32_t key) {
+        return key_view(doc, key);
+    });
+    auto first = std::optional<uint32_t>{};
+    for (size_t i = 1; i < keys.size(); ++i) {
+        if (key_view(doc, keys[i]) == key_view(doc, keys[i - 1])) {
+            first = std::min(first.value_or(keys[i]), keys[i]);
+        }
+    }
+    return first;
+}
+
 json_dom_doc::~json_dom_doc() { yyjson_doc_free(doc); }
 
 auto json_dom_doc::offsets() const -> const source_offsets& {
@@ -211,6 +262,7 @@ auto parse_json_dom(std::string text) -> json_dom_file {
     result->parent.resize(count);
     const auto index = json_dom_stage3().lookup;
     if (index) { result->member_block.resize(count); }
+    result->duplicates_known = json_dom_stage3().object;
     struct frame {
         uint32_t idx = 0;
         uint32_t end = 0;
@@ -242,6 +294,10 @@ auto parse_json_dom(std::string text) -> json_dom_file {
                 result->member_block[i] = static_cast<uint32_t>(first_member);
                 result->members.resize(first_member + unsafe_yyjson_get_len(v));
             }
+            if (result->duplicates_known && unsafe_yyjson_is_obj(v)) {
+                const auto dup = json_dom_first_duplicate(*result, i, unsafe_yyjson_get_len(v));
+                if (dup) { result->duplicates.push_back({.object = i, .key = *dup}); }
+            }
             open.push_back(frame{
                 .idx = i,
                 .end = i + static_cast<uint32_t>(v->uni.ofs / sizeof(yyjson_val)),
@@ -267,7 +323,7 @@ auto json_dom_stage3() -> const json_dom_steps& {
         const auto* const value = std::getenv("CATA_JSON_DOM_STAGE3");
         if (value == nullptr) { return json_dom_steps{}; }
         const auto has = [&](const char step) { return std::strchr(value, step) != nullptr; };
-        return json_dom_steps{.lookup = has('a')};
+        return json_dom_steps{.lookup = has('a'), .object = has('b')};
     }();
     return steps;
 }

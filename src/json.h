@@ -984,6 +984,32 @@ struct json_member_ref {
     size_t slot = 0;
 };
 
+/// Which members of a JsonObject were visited, by slot. Up to 64 marks fit in place of a heap
+/// allocation (stage 3 step b of DOM mode). Like the std::vector<bool> it stands for, a set that
+/// was moved from has no marks, so a JsonObject that was moved from reports no members.
+class json_visited_marks
+{
+    public:
+        json_visited_marks() = default;
+        /// `count` unset marks, in place when `in_place` allows it and they fit.
+        json_visited_marks( size_t count, bool in_place );
+        json_visited_marks( const json_visited_marks & ) = default;
+        json_visited_marks( json_visited_marks &&other ) noexcept;
+        auto operator=( const json_visited_marks & ) -> json_visited_marks & = default; // *NOPAD*
+        auto operator=( json_visited_marks &&other ) noexcept -> json_visited_marks &; // *NOPAD*
+
+        auto set( size_t slot ) -> void;
+        auto test( size_t slot ) const -> bool;
+        /// Whether every member was visited.
+        auto all() const -> bool;
+
+    private:
+        size_t count_ = 0;
+        /// The marks when `heap_` is empty.
+        uint64_t bits_ = 0;
+        std::vector<bool> heap_;
+};
+
 class JsonObject
 {
     private:
@@ -1003,7 +1029,7 @@ class JsonObject
         bool final_separator = false;
 #ifndef CATA_IN_TOOL
         /// By `slot`: sorted order in text mode, document order in DOM mode.
-        mutable std::vector<bool> visited_members;
+        mutable json_visited_marks visited_members;
         mutable bool report_unvisited_members = true;
         mutable bool reported_unvisited_members = false;
 #endif

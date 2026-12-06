@@ -336,9 +336,24 @@ TEST_CASE("json_dom_reads_edge_cases_like_text_mode", "[json]") {
     }
     big += R"("end": 0 })";
     big_repeats += R"("end": 0 })";
+    // Objects around the 64 visited marks that a JsonObject keeps in place, and one past it with a
+    // repeated name in a nested object.
+    const auto numbered = [](const int count, const std::string& last) {
+        auto text = std::string("{");
+        for (auto i = 0; i < count; ++i) { text += std::format(R"("k{}": {}, )", i, i); }
+        return text + last + " }";
+    };
     const auto texts = std::vector<std::string>{
         big,
         big_repeats,
+        numbered(62, R"("end": 0)"),
+        numbered(63, R"("end": 0)"),
+        numbered(64, R"("end": 0)"),
+        numbered(69, R"("end": 0)"),
+        numbered(69, R"("k68": 0)"),
+        numbered(69, R"("end": { "k1": 1, "x": 2, "k1": 3 })"),
+        R"([ { "a": 1, "b": { "a": 1, "b": 2 }, "c": 3, "b": 4 } ])",
+        R"([ { "x": { "y": 1, "z": [ { "y": 1 } ], "y": 2 } } ])",
         R"([ 0, -0, 1, -1, 0.1, 1.5e-3, 1E5, 2e+2, 123456789012345678901234567890, 9223372036854775807,
              9223372036854775808, 18446744073709551616, -2147483649, 2147483648, 4294967296,
              4.9e-324, 1.7976931348623157e308, 1e400, -1e-400, 0.30000000000000004, 1.0000000000000002 ])",
@@ -543,10 +558,60 @@ TEST_CASE("json_dom_member_lookups_match_text_mode", "[json]") {
     const auto d = attempt([&] { return lookups(dom_in); });
     CHECK(t.error.empty());
     CHECK(t == d);
-    CHECK(t.value.find("\"left\"") != std::string::npos);
-    CHECK(t.value.find("\"also_left\"") != std::string::npos);
-    CHECK(t.value.find("\"abcdefgh\"") != std::string::npos);
-    CHECK(t.value.find("\"abcdefgi\"") == std::string::npos);
+    CHECK(t.value.find("name \"left\"") != std::string::npos);
+    CHECK(t.value.find("name \"also_left\"") != std::string::npos);
+    CHECK(t.value.find("name \"abcdefgh\"") != std::string::npos);
+    CHECK(t.value.find("name \"abcdefgi\"") == std::string::npos);
+}
+
+/// Checks the visited marks around the 64 members that a JsonObject keeps without a heap allocation
+/// in DOM mode. For 63, 64 and 65 members: reading every member reports nothing, reading all but
+/// the last one reports that one, and an object that was moved from reports nothing while the
+/// object it was moved to reports what is left unread. Text mode keeps its marks in a
+/// std::vector<bool>, so its reports show what DOM mode must give.
+TEST_CASE("json_dom_visited_marks_match_text_mode", "[json]") {
+    auto restore_error_log_format = restore_on_out_of_scope<error_log_format_t>(error_log_format);
+    error_log_format = error_log_format_t::human_readable;
+    for (const auto count : {63, 64, 65}) {
+        auto text = std::string("{ \"k0\": 0");
+        for (auto i = 1; i < count; ++i) { text += std::format(R"(, "k{}": {})", i, i); }
+        text += " }";
+        const auto doc = dom_of(text);
+        REQUIRE(doc);
+        for (const auto unread : {0, 1}) {
+            CAPTURE(count, unread);
+            const auto report = [&](JsonIn& j) {
+                return capture_debugmsg_during([&] {
+                    const auto jo = j.get_object();
+                    for (auto i = 0; i < count - unread; ++i) {
+                        static_cast<void>(jo.get_int(std::format("k{}", i)));
+                    }
+                });
+            };
+            auto stream = memory_istream(text);
+            auto text_in = JsonIn(stream, std::string("marks.json"));
+            auto dom_in = JsonIn(doc, std::string("marks.json"));
+            const auto t = report(text_in);
+            CHECK(t == report(dom_in));
+            CHECK((t.find(std::format("name \"k{}\"", count - 1)) != std::string::npos)
+                  == (unread == 1));
+        }
+        const auto moved = [&](JsonIn& j) {
+            return capture_debugmsg_during([&] {
+                auto from = j.get_object();
+                static_cast<void>(from.get_int("k0"));
+                const auto to = std::move(from);
+                static_cast<void>(to.get_int("k1"));
+            });
+        };
+        auto stream = memory_istream(text);
+        auto text_in = JsonIn(stream, std::string("marks.json"));
+        auto dom_in = JsonIn(doc, std::string("marks.json"));
+        const auto t = moved(text_in);
+        CHECK(t == moved(dom_in));
+        CHECK(t.find("name \"k2\"") != std::string::npos);
+        CHECK(t.find("name \"k1\"") == std::string::npos);
+    }
 }
 
 /// Checks that a JsonObject's saved source location reads the same object again in DOM mode,
