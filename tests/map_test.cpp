@@ -40,7 +40,9 @@
 #include "state_helpers.h"
 #include "type_id.h"
 #include "units.h"
+#include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
+#include "vehicle/vehicle_part.h"
 
 #include <algorithm>
 #include <memory>
@@ -1638,6 +1640,48 @@ TEST_CASE("binding_dimensions_rebuilds_vehicle_caches", "[map][vehicle][dimensio
     CHECK_FALSE(here.get_vehicles().empty());
     here.bind_dimension(original_dim);
     CHECK(here.get_cache_ref(0).vehicle_list.contains(veh));
+}
+
+/// Check when vehicle::damage marks the vehicle caches dirty, because of the map relight
+/// after each mark. Typical caller: monsters that bash a car each turn, mostly with damage below
+/// the threshold of the part. Inputs of the caches: broken, removed and open state of the parts.
+/// Damage a seat: expect a clean flag after damage below the threshold and after damage that
+/// leaves the seat whole, and a dirty flag after the break of the seat and after its removal.
+TEST_CASE("marks_vehicle_cache_dirty_only_for_a_broken_or_removed_part", "[map][vehicle]") {
+    clear_all_state();
+    auto& here = get_map();
+    const auto cleanup = on_out_of_scope([]() { clear_vehicles(); });
+    const auto pos = tripoint_bub_ms(60, 60, 0);
+    here.ter_set(pos, ter_id("t_floor"));
+    auto* const veh = here.add_vehicle(vproto_id("none"), pos, 0_degrees, 0, 0);
+    REQUIRE(veh != nullptr);
+    REQUIRE(veh->install_part(tripoint_mnt_veh::zero(), vpart_id("frame_vertical")) >= 0);
+    const auto seat = veh->install_part(tripoint_mnt_veh::zero(), vpart_id("seat"));
+    REQUIRE(seat >= 0);
+    here.add_vehicle_to_cache(veh);
+    const auto& info = veh->part_info(seat);
+    const auto threshold = std::min(20, info.durability / 10);
+    const auto resist = static_cast<int>(info.damage_reduction.type_resist(DT_BASH));
+    REQUIRE(threshold > 1);
+    REQUIRE(threshold < info.durability);
+    const auto dirty_after_damage = [&](const int dmg) {
+        here.access_cache(pos.z()).vehicle_caches_dirty = false;
+        veh->damage(seat, dmg, DT_BASH, true, false);
+        return here.get_cache_ref(pos.z()).vehicle_caches_dirty;
+    };
+
+    CHECK_FALSE(dirty_after_damage(threshold - 1));
+    CHECK(veh->part(seat).hp() == info.durability);
+
+    CHECK_FALSE(dirty_after_damage(threshold + resist));
+    CHECK(veh->part(seat).hp() < info.durability);
+    CHECK_FALSE(veh->part(seat).is_broken());
+
+    CHECK(dirty_after_damage(info.durability + resist));
+    CHECK(veh->part(seat).is_broken());
+
+    CHECK(dirty_after_damage(info.durability + resist));
+    CHECK(veh->part(seat).removed);
 }
 
 TEST_CASE("placed_monsters_inherit_bound_dimension") {

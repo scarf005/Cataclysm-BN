@@ -6967,6 +6967,7 @@ auto vehicle::break_off(int p, int dmg) -> int {
      * Chance increases with damage, and decreases with part max durability
      * (so lights, etc are easily removed; frames and plating not so much) */
     if (rng(0, part_info(p).durability / 10) >= dmg) { return dmg; }
+    get_map().set_vehicle_cache_dirty(abs_sm_pos.z());
     const auto pos = bub_part_location(p);
     const auto scatter_parts = [&](const vehicle_part& pt) {
         for (detached_ptr<item>& piece : pt.pieces_for_broken_part()) {
@@ -7118,7 +7119,6 @@ auto vehicle::damage_direct(int p, int dmg, damage_type type) -> int {
     // If auto-driving and damage happens, bail out
     if (is_autodriving) { stop_autodriving(); }
     here.set_memory_seen_cache_dirty(bub_part_location(p));
-    here.set_vehicle_cache_dirty(abs_sm_pos.z());
     if (parts[p].is_broken()) { return break_off(p, dmg); }
 
     int tsh = std::min(20, part_info(p).durability / 10);
@@ -7147,6 +7147,9 @@ auto vehicle::damage_direct(int p, int dmg, damage_type type) -> int {
         // refresh cache in case the broken part has changed the status
         refresh();
     }
+    // Inputs of the vehicle caches: broken, removed and open state of the parts. No rebuild after
+    // damage that leaves the part whole.
+    if (parts[p].is_broken()) { here.set_vehicle_cache_dirty(abs_sm_pos.z()); }
     // A broken opaque part no longer blocks sight. Damage equal to the remaining hp breaks the part
     // although mod_hp() returns false.
     if (parts[p].is_broken() && part_flag(p, VPFLAG_OPAQUE)) {
