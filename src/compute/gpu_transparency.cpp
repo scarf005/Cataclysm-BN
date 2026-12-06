@@ -316,13 +316,23 @@ auto prepare_transparency_inputs(
         rec.cache_offset_x = ref.offset_x;
         rec.cache_offset_y = ref.offset_y;
         rec.output_offset = ref.output_offset;
+        std::ranges::transform(
+            std::span(&sm->outside_cache[0][0], SEEX * SEEY), std::begin(rec.outside_flags),
+            [](const bool outside) { return outside ? 1u : 0u; });
+
+        // Every tile of a uniform submap without fields has the first tile's terrain and furniture.
+        if (sm->is_uniform && sm->field_count == 0) {
+            std::ranges::fill(rec.ter_ids, static_cast<uint32_t>(sm->get_ter({0, 0}).to_i()));
+            std::ranges::fill(rec.furn_ids, static_cast<uint32_t>(sm->get_furn({0, 0}).to_i()));
+            std::ranges::fill(rec.field_opacity, 1.0f);
+            continue;
+        }
 
         for (const auto p : submap_tiles()) {
             auto const tile = static_cast<std::size_t>(p.x() * SEEY + p.y());
 
             rec.ter_ids[tile] = static_cast<uint32_t>(sm->get_ter(p).to_i());
             rec.furn_ids[tile] = static_cast<uint32_t>(sm->get_furn(p).to_i());
-            rec.outside_flags[tile] = sm->outside_cache[p.x()][p.y()] ? 1u : 0u;
 
             auto opacity = 1.0f;
             for (auto const& [ftype, fentry] : sm->get_field(p)) {

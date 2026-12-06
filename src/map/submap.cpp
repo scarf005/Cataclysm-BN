@@ -424,37 +424,34 @@ auto submap::rebuild_outside_cache(const level_cache* above, const tripoint_bub_
         outside_dirty = false;
         return;
     }
-    const auto abs_p = project_to<coords::ms>(grid_pos).xy();
-    for (const auto& p : submap_tiles()) {
-        // A tile is outside if any tile in the 3×3 at z+1 satisfies:
-        // (outside at z+1) AND (no floor at z+1 blocking the path).
-        // Out-of-bounds neighbours (edge of loaded map) are treated as inside.
-        const auto ap = abs_p + p.raw(); // avoid projection cost of project_combine
-        bool result = false;
-        for (int dx = -1; dx <= 1 && !result; ++dx) {
-            for (int dy = -1; dy <= 1 && !result; ++dy) {
-                const auto nb = ap + point{dx, dy};
-                if (!above->inbounds(nb)) {
-                    continue; // out of bounds = inside
-                }
-                const int idx = above->idx(nb.x(), nb.y());
-                if (above->outside_cache[idx] && !above->floor_cache[idx]) { result = true; }
-            }
+    // A tile is outside if any tile in the 3×3 at z+1 is outside and has no floor, and sheltered if
+    // any of them has a floor or is sheltered (coverage propagates downward with a 1-tile
+    // overhang). Out-of-bounds neighbours (edge of loaded map) count as neither. Read both
+    // conditions for the submap and a 1-tile border once, then OR them over 3 columns and over 3
+    // rows.
+    auto open = std::array<std::array<bool, SEEY + 2>, SEEX + 2>{};
+    auto cover = std::array<std::array<bool, SEEY + 2>, SEEX + 2>{};
+    const auto origin = project_to<coords::ms>(grid_pos).xy() + point{-1, -1};
+    for (const auto x : std::views::iota(0, SEEX + 2)) {
+        for (const auto y : std::views::iota(0, SEEY + 2)) {
+            const auto nb = origin + point{x, y};
+            if (!above->inbounds(nb)) { continue; }
+            const auto idx = above->idx(nb.x(), nb.y());
+            open[x][y] = above->outside_cache[idx] && !above->floor_cache[idx];
+            cover[x][y] = above->floor_cache[idx] || above->sheltered_cache[idx];
         }
-        outside_cache[p.x()][p.y()] = result;
-        // A tile is sheltered if any tile in the 3×3 at z+1 has a floor,
-        // or is itself sheltered (coverage propagates downward with a 1-tile overhang).
-        // Out-of-bounds neighbours are treated as sheltered (edge of loaded map).
-        result = false;
-        for (int dx = -1; dx <= 1 && !result; ++dx) {
-            for (int dy = -1; dy <= 1 && !result; ++dy) {
-                const auto nb = ap + point{dx, dy};
-                if (!above->inbounds(nb)) { continue; }
-                const int idx = above->idx(nb.x(), nb.y());
-                if (above->floor_cache[idx] || above->sheltered_cache[idx]) { result = true; }
-            }
+    }
+    for (const auto x : std::views::iota(0, SEEX)) {
+        auto open_x = std::array<bool, SEEY + 2>{};
+        auto cover_x = std::array<bool, SEEY + 2>{};
+        for (const auto y : std::views::iota(0, SEEY + 2)) {
+            open_x[y] = open[x][y] || open[x + 1][y] || open[x + 2][y];
+            cover_x[y] = cover[x][y] || cover[x + 1][y] || cover[x + 2][y];
         }
-        sheltered_cache[p.x()][p.y()] = result;
+        for (const auto y : std::views::iota(0, SEEY)) {
+            outside_cache[x][y] = open_x[y] || open_x[y + 1] || open_x[y + 2];
+            sheltered_cache[x][y] = cover_x[y] || cover_x[y + 1] || cover_x[y + 2];
+        }
     }
     outside_dirty = false;
 }
@@ -471,13 +468,18 @@ auto submap::rebuild_floor_cache(const map& m, const tripoint_bub_sm& grid_pos) 
             : m.get_mapbuffer().lookup_submap_in_memory(
                   map_local_to_abs(m, grid_pos - tripoint_rel_sm(0, 0, 1)));
 
-    for (const auto& sp : submap_tiles()) {
+    // Every tile of a uniform submap over a uniform or missing one gets the result of the first.
+    const auto same_tiles = is_uniform && (below == nullptr || below->is_uniform);
+    for (const auto& sp : submap_tiles() | std::views::take(same_tiles ? 1 : SEEX * SEEY)) {
         const auto& ter_obj = get_ter(sp).obj();
         if (ter_obj.has_flag(TFLAG_NO_FLOOR) || ter_obj.has_flag(TFLAG_Z_TRANSPARENT)) {
             if (!below || !below->get_furn(sp).obj().has_flag(TFLAG_SUN_ROOF_ABOVE)) {
                 floor_cache[sp.x()][sp.y()] = '\0';
             }
         }
+    }
+    if (same_tiles) {
+        std::ranges::fill(std::span(&floor_cache[0][0], SEEX * SEEY), floor_cache[0][0]);
     }
     floor_dirty = false;
 }
