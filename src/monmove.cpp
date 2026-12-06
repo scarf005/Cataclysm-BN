@@ -511,9 +511,7 @@ monster_plan_t monster::compute_plan( const monster::compute_plan_context &ctx )
 
     bool smart_planning = has_flag( MF_PRIORITIZE_TARGETS );
     Creature *target = nullptr;
-    // A nemesis targets the player across the reality bubble.
-    const auto max_sight_range = is_nemesis() ? g_max_view_distance :
-                                 std::max( type->vision_day, type->vision_night );
+    const auto max_sight_range = std::max( type->vision_day, type->vision_night );
     float dist = !smart_planning ? max_sight_range : 8.6f;
     bool fleeing = false;
     bool docile  = local_friendly != 0 && has_effect( effect_docile );
@@ -2529,8 +2527,7 @@ bool monster::move_to( const tripoint_bub_ms &p, bool force, bool step_on_critte
             return false;
         }
         const auto attitude_to_critter = attitude_to( *critter );
-        if( attitude_to_critter == Attitude::A_HOSTILE ||
-            ( critter->is_monster() && has_flag( MF_ATTACKMON ) ) ) {
+        if( attitude_to_critter == Attitude::A_HOSTILE || has_flag( MF_ATTACKMON ) ) {
             return attack_at( destination );
         }
     }
