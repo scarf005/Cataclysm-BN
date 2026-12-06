@@ -52,6 +52,9 @@ struct reader_pair {
     int mismatch_count = 0;
     int error_probes = 0;
     int str_probes = 0;
+    /// Containers entered so far. JsonArray::str() of the root array throws std::length_error
+    /// in text mode (its end is -1 at the end of the file), so str() is compared below the root.
+    int depth = 0;
 
     auto mismatch(const std::string& what) -> void {
         ++mismatch_count;
@@ -102,7 +105,7 @@ struct reader_pair {
 
     /// The JsonObject or JsonArray made at this place: members, sizes and text.
     auto compare_views(const bool object) -> void {
-        const auto with_str = str_probes++ < max_str_probes;
+        const auto with_str = depth > 0 && str_probes++ < max_str_probes;
         both_and_back(object ? "JsonObject" : "JsonArray", [&](JsonIn& j) {
             auto out = std::string{};
             if (object) {
@@ -167,6 +170,7 @@ struct reader_pair {
                 object ? j.start_object() : j.start_array();
                 return std::string{};
             });
+            ++depth;
             while (mismatch_count == 0) {
                 const auto end = both("end", [&](JsonIn& j) {
                     return flag(object ? j.end_object() : j.end_array());
@@ -177,6 +181,7 @@ struct reader_pair {
                 }
                 walk_value();
             }
+            --depth;
         } else if (k[2] == '1') {
             if (error_probes < max_error_probes) {
                 both_and_back("string_error", [](JsonIn& j) -> std::string {
@@ -332,6 +337,7 @@ TEST_CASE("json_dom_errors_match_text_mode", "[json]") {
     error_log_format = error_log_format_t::human_readable;
     const auto text = std::string(R"([
   { "type": "GENERIC", "id": "a", "weight": "1 g",
+    "one": [ { "x": 1 } ],
     "nested": { "inner": 5 }, "list": [ 1, "two", 3 ] },
   { "type": 5, "dup": 1, "dup": 2 }
 ])");
@@ -361,6 +367,28 @@ TEST_CASE("json_dom_errors_match_text_mode", "[json]") {
         auto jo = ja.next_object();
         jo.allow_omitted_members();
         return jo.get_string("type");
+    });
+    // The text of an object that is the last member of its parent, and of an object that is the
+    // only element of an array: their ends are the closing bracket of the parent.
+    run([](JsonIn& j) -> std::string {
+        auto ja = j.get_array();
+        auto jo = ja.next_object();
+        jo.allow_omitted_members();
+        const auto nested = jo.get_object("nested");
+        nested.allow_omitted_members();
+        auto& one = *jo.get_raw("one");
+        one.start_array();
+        const auto only = one.get_object();
+        only.allow_omitted_members();
+        throw JsonError(nested.str() + "|" + only.str() + "|" + jo.get_array("list").str());
+    });
+    run([](JsonIn& j) -> std::string {
+        j.start_array();
+        auto first = j.get_object();
+        first.allow_omitted_members();
+        auto second = j.get_object();
+        second.allow_omitted_members();
+        throw JsonError(first.str() + "|" + second.str());
     });
     // A missing member inside a nested object.
     run([](JsonIn& j) {

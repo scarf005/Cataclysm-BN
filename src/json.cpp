@@ -633,6 +633,19 @@ struct json_dom_access {
         return in.dom->text.substr( from, std::max( to - from, 0 ) );
     }
 
+    /// The text from position `from` to position `to`, for JsonObject::str() and JsonArray::str().
+    /// DOM positions do not grow with the byte offset (the end of a last member is the closing
+    /// bracket of its parent, which has a smaller index), so substr() with a length does not fit.
+    static auto text_between( JsonIn &in, const int from, const int to ) -> std::string {
+        const auto first = byte_offset( in, from );
+        const auto last = byte_offset( in, to );
+        // Text mode leaves the stream after what it read.
+        in.dom_pos = to < 0 ? end_pos( in ) : to;
+        in.dom_eof = false;
+        in.dom_fail = false;
+        return in.dom->text.substr( first, std::max( last - first, 0 ) );
+    }
+
     static auto key_view( const json_dom_doc &doc, const uint32_t key ) -> std::string_view {
         const auto *const k = val( doc, key );
         return { unsafe_yyjson_get_str( k ), unsafe_yyjson_get_len( k ) };
@@ -940,7 +953,11 @@ std::string JsonObject::str() const
     // complain about unvisited members.
     allow_omitted_members();
 
-    if( jsin && end_ >= start ) {
+    // DOM positions do not grow with the byte offset: the end of a last member is the closing
+    // bracket of its parent, which has a smaller index. `end_` is -1 only at the end of the file.
+    if( jsin && jsin->is_dom() && end_ >= 0 ) {
+        return json_dom_access::text_between( *jsin, start, end_ );
+    } else if( jsin && !jsin->is_dom() && end_ >= start ) {
         return jsin->substr( start, end_ - start );
     } else {
         return "{}";
@@ -1358,7 +1375,9 @@ auto JsonArray::position( const size_t i ) const -> int
 
 std::string JsonArray::str()
 {
-    if( jsin ) {
+    if( jsin && jsin->is_dom() ) {
+        return json_dom_access::text_between( *jsin, start, end_ );
+    } else if( jsin ) {
         return jsin->substr( start, end_ - start );
     } else {
         return "[]";
