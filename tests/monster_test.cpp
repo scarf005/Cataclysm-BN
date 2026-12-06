@@ -763,3 +763,39 @@ TEST_CASE("final_evolution_monsters_do_not_upgrade", "[monster]") {
     CAPTURE(id);
     CHECK_FALSE(mtype_id(id).obj().upgrades);
 }
+
+/// Checks that a hostile monster on a moving vehicle still attacks, and a pet stays put.
+/// A zombie sits on the seat of a moving vehicle, next to the player.
+/// A hostile zombie must plan an attack, and the attack must not use all of its 1000 moves.
+/// A pet zombie with a goal 3 tiles west must plan idle.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/2935
+TEST_CASE("lets_hostile_monsters_attack_from_moving_vehicles", "[monster][vehicle]") {
+    clear_all_state();
+    clear_map();
+    auto& here = get_map();
+    const auto seat_pos = tripoint_bub_ms{60, 60, 0};
+    get_avatar().setpos(seat_pos + point_east);
+    auto* veh = here.add_vehicle(vproto_id("none"), seat_pos, 0_degrees, 0, 0);
+    REQUIRE(veh != nullptr);
+    veh->install_part(tripoint_mnt_veh::zero(), vpart_id("frame_vertical"));
+    veh->install_part(tripoint_mnt_veh::zero(), vpart_id("seat"));
+    here.add_vehicle_to_cache(veh);
+    veh->velocity = 100;
+
+    auto& zombie = spawn_test_monster("mon_zombie", seat_pos);
+    zombie.set_dest(get_avatar().bub_pos());
+    zombie.moves = 1000;
+
+    SECTION("hostile") {
+        const auto action = zombie.decide_action();
+        CHECK(action.kind == monster_action_kind::attack);
+        zombie.execute_action(action);
+        CHECK(zombie.moves > 0);
+        CHECK(zombie.moves < 1000);
+    }
+    SECTION("pet") {
+        zombie.friendly = -1;
+        zombie.set_dest(seat_pos + point(-3, 0));
+        CHECK(zombie.decide_action().kind == monster_action_kind::idle);
+    }
+}

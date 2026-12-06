@@ -553,6 +553,31 @@ TEST_CASE("npc_can_target_player") {
     CHECK(hostile.current_target() != static_cast<Creature*>(&player_character));
 }
 
+/// Checks that a follower does not shoot through an invisible player.
+/// The follower with a Glock 19 stands 2 tiles south of the player and aims 2 tiles north of the
+/// player. The player is in the line of fire, so wont_hit_friend must be false. Then the player
+/// gets the DEBUG_CLOAK trait and is invisible. wont_hit_friend must stay false.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/3773
+TEST_CASE("npc_follower_avoids_shooting_invisible_player", "[npc]") {
+    clear_all_state();
+    build_test_map(ter_id("t_floor"));
+    g->faction_manager_ptr->create_if_needed();
+    auto& you = get_avatar();
+    g->place_player(tripoint_bub_ms(60, 60, 0));
+    auto& follower = spawn_npc(you.bub_pos() + point(0, 2), "thug");
+    follower.set_attitude(NPCATT_FOLLOW);
+    arm_character(follower, "glock_19");
+    const auto target = you.bub_pos() + point(0, -2);
+    set_time(calendar::turn_zero + 12_hours);
+
+    follower.regen_ai_cache();
+    REQUIRE_FALSE(follower.wont_hit_friend(target, follower.primary_weapon(), false));
+
+    you.set_mutation(trait_id("DEBUG_CLOAK"));
+    follower.regen_ai_cache();
+    CHECK_FALSE(follower.wont_hit_friend(target, follower.primary_weapon(), false));
+}
+
 TEST_CASE("npc_move_through_vehicle_holes") {
     clear_all_state();
     map& here = get_map();
