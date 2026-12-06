@@ -37,6 +37,8 @@ using mutation = std::pair<const trait_id, char_trait_data>;
 class monster;
 class JsonObject;
 class pixel_minimap;
+class retained_tile_frame;
+struct tile_blit;
 class dynamic_atlas;
 class field;
 class item;
@@ -209,6 +211,9 @@ class texture
         int get_color_mod( uint8_t *r, uint8_t *g, uint8_t *b ) const {
             return SDL_GetTextureColorMod( sdl_texture_ptr.get(), r, g, b );
         }
+
+        /// What render_copy_ex() with these arguments would draw, with the current mods.
+        auto as_blit( const SDL_Rect &dstrect, int angle, SDL_FlipMode flip ) const -> tile_blit;
 };
 
 enum class tint_blend_mode : uint8_t {
@@ -727,6 +732,11 @@ class cata_tiles
         bool minimap_requires_animation() const;
         void reset_minimap();
 
+        /// Makes the next draw() repaint the whole map area; call when render targets lose their pixels.
+        auto clear_retained_frame() -> void;
+        /// false makes draw() paint every tile straight to the render target, as before the retained frame.
+        bool retain_frames = true;
+
     protected:
         /** How many rows and columns of tiles fit into given dimensions **/
         void get_window_tile_counts( int width, int height, int &columns, int &rows ) const;
@@ -1222,6 +1232,8 @@ class cata_tiles
         size_t active_warp_hash = TILESET_NO_WARP;
 
         pimpl<pixel_minimap> minimap;
+        /// Map image of the last draw(); the map layers record into it instead of drawing.
+        pimpl<retained_tile_frame> retained_frame;
 
     public:
         std::string memory_map_mode = "color_pixel_sepia";

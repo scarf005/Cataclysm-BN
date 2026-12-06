@@ -3556,6 +3556,10 @@ static void CheckMessages()
         restore_on_out_of_scope<input_event> prev_last_input( last_input );
         needupdate = resized = handle_resize( resize_dims.value().x, resize_dims.value().y );
     }
+    // render targets lost their pixels, the kept map image too
+    if( render_target_reset && tilecontext ) {
+        tilecontext->clear_retained_frame();
+    }
     // resizing already reinitializes the render target
     if( !resized && render_target_reset ) {
         throwErrorIf( !SetupRenderTarget(), "SetupRenderTarget failed" );

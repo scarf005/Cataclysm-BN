@@ -58,6 +58,7 @@
 #    include "profile.h"
 #    include "rect_range.h"
 #    include "scent_map.h"
+#    include "sdl/retained_tile_frame.h"
 #    include "sdl_utils.h"
 #    include "sdl_wrappers.h"
 #    include "sdltiles.h"
@@ -405,6 +406,27 @@ cata_tiles::cata_tiles( const SDL_Renderer_Ptr &renderer, const GeometryRenderer
 
 cata_tiles::~cata_tiles() = default;
 
+auto texture::as_blit( const SDL_Rect &dstrect, const int angle,
+                       const SDL_FlipMode flip ) const -> tile_blit
+{
+    auto blit = tile_blit{
+        .texture = sdl_texture_ptr.get(),
+        .src = { srcrect.x, srcrect.y, srcrect.w, srcrect.h },
+        .dst = { dstrect.x, dstrect.y, dstrect.w, dstrect.h },
+        .angle = angle,
+        .flip = flip,
+    };
+    get_color_mod( &blit.mod[0], &blit.mod[1], &blit.mod[2] );
+    get_alpha_mod( &blit.mod[3] );
+    get_blend_mode( &blit.blend );
+    return blit;
+}
+
+auto cata_tiles::clear_retained_frame() -> void
+{
+    retained_frame->clear();
+}
+
 void cata_tiles::on_options_changed()
 {
     memory_map_mode = get_option <std::string>( "MEMORY_MAP_MODE" );
@@ -509,6 +531,8 @@ void cata_tiles::load_tileset(
     tileset_loader loader( *new_tileset_ptr, renderer );
     loader.load( tileset_id, precheck, /*pump_events=*/pump_events );
     tileset_ptr = std::move( new_tileset_ptr );
+    // textures of the old tileset are gone, and new ones may reuse their addresses
+    retained_frame->clear();
     tileset_mod_list_stamp = mod_list;
     tile_iso = tileset_ptr->is_iso();
     if( tilecontext.get() == this ) {
@@ -3278,6 +3302,20 @@ void cata_tiles::draw( point dest, const tripoint_bub_ms &center, int width, int
     screentile_width = divide_round_up( width, tile_width );
     screentile_height = divide_round_up( height, tile_height );
 
+    // The map layers go to the retained frame, which repaints only the cells that changed.
+    // It does not record the rectangles of zone overlays.
+    if( retain_frames && !iso_mode && !show_zones_overlay && !has_selected_zone ) {
+        retained_frame->begin( {
+            .area = SDL_Rect{ dest.x, dest.y, width, height },
+            .cells = s,
+            .cell_size = point( tile_width, tile_height ),
+            // absolute, so a map shift without a view move keeps the image in place
+            .origin = bub_to_abs( o ).raw(),
+        } );
+    } else {
+        retained_frame->clear();
+    }
+
     const int min_col = 0;
     const int max_col = s.x;
     const int min_row = 0;
@@ -3887,6 +3925,8 @@ void cata_tiles::draw( point dest, const tripoint_bub_ms &center, int width, int
         ZoneScopedN( "cata_tiles_draw_queued_points" );
         if( !draw_points.empty() ) {
             for( const auto z : std::views::iota( min_z, center.z() + 1 ) ) {
+                // the three passes of a z-level, in drawing order
+                const auto z_stage = ( z + OVERMAP_DEPTH ) * 3 + 1;
                 auto row_begin = draw_points.begin();
                 while( row_begin != draw_points.end() ) {
                     const auto row = row_begin->screen_row;
@@ -3895,12 +3935,14 @@ void cata_tiles::draw( point dest, const tripoint_bub_ms &center, int width, int
                         return info.screen_row == row;
                     } );
                     const auto row_points = std::ranges::subrange( row_begin, row_end );
+                    retained_frame->stage = z_stage;
                     for( tile_render_info &p : row_points ) {
                         if( p.pos.z() == z ) {
                             draw_terrain( p.pos, p.ll, p.height_3d, p.invisible, center.z() - p.pos.z() );
                             draw_zone_overlay_for( p );
                         }
                     }
+                    retained_frame->stage = z_stage + 1;
                     for( tile_render_info &p : row_points ) {
                         if( p.pos.z() == z ) {
                             for( const auto f : base_drawing_layers ) {
@@ -3909,6 +3951,7 @@ void cata_tiles::draw( point dest, const tripoint_bub_ms &center, int width, int
                         }
                     }
                     const auto &ch = here.access_cache( z );
+                    retained_frame->stage = z_stage + 2;
                     for( tile_render_info &p : row_points ) {
                         if( p.pos.z() > z ) {
                             continue;
@@ -3935,6 +3978,7 @@ void cata_tiles::draw( point dest, const tripoint_bub_ms &center, int width, int
 
     {
         ZoneScopedN( "cata_tiles_draw_final_layers" );
+        retained_frame->stage = ( OVERMAP_HEIGHT + OVERMAP_DEPTH + 1 ) * 3 + 1;
         for( tile_render_info &p : draw_points ) {
             for( const auto f : final_drawing_layers ) {
                 ( this->*f )( p.pos, p.ll, p.height_3d, p.invisible, 0 );
@@ -3957,6 +4001,9 @@ void cata_tiles::draw( point dest, const tripoint_bub_ms &center, int width, int
                 }
             }
         }
+    }
+    if( retained_frame->recording() ) {
+        retained_frame->finish( renderer.get() );
     }
     // tile overrides are already drawn in the previous code
     void_radiation_override();
@@ -5069,6 +5116,15 @@ bool cata_tiles::draw_sprite_at( const tile_type &tile, point_bub_ms p,
                                          ( fx_type == tileset_fx_type::none ||
                                            fx_type == tileset_fx_type::shadow );
 
+    // while the retained frame records, hand it the blit instead of drawing
+    const auto put = [&]( const texture & tex, const int rotation, const SDL_FlipMode flip ) {
+        if( !retained_frame->recording() ) {
+            return tex.render_copy_ex( renderer, &destination, rotation, nullptr, flip );
+        }
+        retained_frame->record( tex.as_blit( destination, rotation, flip ), p.raw() );
+        return true;
+    };
+
     auto render_dynamic_light_tint = [&]( const int rotation, const SDL_FlipMode flip ) {
         uint8_t old_r = 255;
         uint8_t old_g = 255;
@@ -5082,7 +5138,7 @@ bool cata_tiles::draw_sprite_at( const tile_type &tile, point_bub_ms p,
         sprite_tex->set_blend_mode( SDL_BLENDMODE_ADD );
         sprite_tex->set_color_mod( light_tint.color.r, light_tint.color.g, light_tint.color.b );
         sprite_tex->set_alpha_mod( light_tint.alpha );
-        const auto ret = sprite_tex->render_copy_ex( renderer, &destination, rotation, nullptr, flip );
+        const auto ret = put( *sprite_tex, rotation, flip );
 
         sprite_tex->set_color_mod( old_r, old_g, old_b );
         sprite_tex->set_alpha_mod( old_alpha );
@@ -5095,7 +5151,7 @@ bool cata_tiles::draw_sprite_at( const tile_type &tile, point_bub_ms p,
 
         // UV warping is now handled in get_or_default, so we just render normally
         sprite_tex->set_alpha_mod( 255 );
-        ret = sprite_tex->render_copy_ex( renderer, &destination, rotation, nullptr, flip );
+        ret = put( *sprite_tex, rotation, flip );
         if( should_apply_light_tint && !render_dynamic_light_tint( rotation, flip ) ) {
             ret = 0;
         }
@@ -5107,7 +5163,7 @@ bool cata_tiles::draw_sprite_at( const tile_type &tile, point_bub_ms p,
                     effective_warp_hash, tile_offset );
             if( overlay_tex ) {
                 overlay_tex->set_alpha_mod( std::min( 192, overlay_count ) );
-                overlay_tex->render_copy_ex( renderer, &destination, rotation, nullptr, flip );
+                put( *overlay_tex, rotation, flip );
                 overlay_tex->set_alpha_mod( 255 );
             }
         }
