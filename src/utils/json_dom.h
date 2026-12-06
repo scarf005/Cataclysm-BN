@@ -97,12 +97,12 @@ auto json_dom_enabled() -> bool;
 
 /// The steps of stage 3 of DOM mode in use (bench switch). The environment variable
 /// CATA_JSON_DOM_STAGE3 turns on the steps whose letters it has: "0" none, "a" the member index,
-/// "ab" also the object steps. Unset, it leaves them at their defaults. Text mode never uses them.
+/// "ab" also the object steps. Unset, every step is on. Text mode never uses them.
 struct json_dom_steps {
     /// a: lookups by name through the member index, and one lookup per read.
-    bool lookup = false;
+    bool lookup = true;
     /// b: JsonObject without its own repeated name check and without heap visited marks.
-    bool object = false;
+    bool object = true;
 };
 auto json_dom_stage3() -> const json_dom_steps&;
 
