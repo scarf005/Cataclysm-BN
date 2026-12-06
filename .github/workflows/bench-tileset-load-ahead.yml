@@ -1,0 +1,142 @@
+name: bench-tileset-load-ahead
+
+on:
+  push:
+    branches: ["bench/tileset-load-ahead"]
+  workflow_dispatch:
+
+permissions: { contents: read, actions: read }
+
+# Benchmark only, never merged: the game data load of the tiles game with the tileset base phase loaded ahead on a
+# pool worker (tileset_loading::start_ahead) and without it (CATA_BENCH_NO_TILESET_AHEAD). The build job builds
+# cataclysm-bn-tiles once. With CATA_BENCH_LOAD_EXIT the game makes a new world with the default mods right after
+# startup, loads its data as a world start does, writes the load tracer (src/load_trace.h) output and exits.
+# GitHub hands out runners with different CPUs, so each load job runs both variants on one runner, 5 rounds with the
+# variants interleaved, and the jobs only repeat that on other runners.
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 240
+    defaults: { run: { shell: bash } }
+    env:
+      ZSTD_CLEVEL: 3
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        with:
+          key: bench-tileset-load-ahead
+          restore-keys: |
+            bench-tileset-load-ahead
+            linux-clang-main
+            linux-clang-
+          max-size: 3G
+          evict-old-files: job
+
+      # Same configuration as the Linux CI build, so that its ccache hits.
+      - name: build
+        run: |
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF \
+            -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          grep -E '^(CMAKE_BUILD_TYPE|TILES|DYNAMIC_ATLAS|SOUND|CMAKE_CXX_COMPILER):' build/CMakeCache.txt
+          cmake --build build --target cataclysm-bn-tiles -j 4
+          bin=$(find build -name cataclysm-bn-tiles -type f | head -n 1)
+          echo "$bin" > bin-path
+          ldd "$bin"
+          # Keep the build paths of the shared libraries for the RUNPATHs into build/.
+          { find build -name '*.so*'; echo "$bin"; echo bin-path; } > bin-files
+          tar --zstd -cf bins.tar.zst -T bin-files
+
+      - uses: actions/upload-artifact@v4
+        with: { name: bins, path: bins.tar.zst, if-no-files-found: error, compression-level: 0 }
+
+  load:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3]
+    env:
+      OUT: load-${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { name: bins }
+      - name: install the virtual display and software Vulkan
+        run: |
+          missing=()
+          command -v xvfb-run > /dev/null || missing+=(xvfb xauth)
+          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null || missing+=(mesa-vulkan-drivers)
+          ldconfig -p | grep -q 'libvulkan.so.1 ' || missing+=(libvulkan1)
+          command -v vulkaninfo > /dev/null || missing+=(vulkan-tools)
+          if (( ${#missing[@]} )); then
+            echo "installing ${missing[*]}"
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
+          fi
+          ls /usr/share/vulkan/icd.d/
+      - name: load
+        run: |
+          tar --zstd -xf bins.tar.zst
+          bin=$(cat bin-path)
+          mkdir -p "$OUT"
+          { echo "nproc $(nproc)"; lscpu | grep -E 'Model name|^CPU\(s\)|Thread'; } | tee "$OUT/cpu.txt"
+          export SDL_AUDIODRIVER=dummy
+          lvp=$(compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' | head -n 1)
+          export VK_DRIVER_FILES="$lvp" VK_ICD_FILENAMES="$lvp"
+          xvfb-run -a -s '-screen 0 1920x1080x24' vulkaninfo --summary 2>&1 | tail -n 25 || true
+          for r in 1 2 3 4 5; do
+            for v in ahead no-ahead; do
+              dir="$PWD/$OUT/$v/$r"
+              mkdir -p "$dir"
+              (
+                if [[ $v == no-ahead ]]; then export CATA_BENCH_NO_TILESET_AHEAD=1; fi
+                CATA_BENCH_LOAD_EXIT=1 CATA_LOAD_TRACE="$dir/trace.tsv" timeout 600 \
+                  xvfb-run -a -s '-screen 0 1920x1080x24' "$bin" \
+                  --userdir "$dir/profile/" --configdir "$dir/profile/config/" > "$dir/stdout.log" 2>&1
+              ) || echo "$v round $r exit $?"
+              cp "$dir/profile/config/debug.log" "$dir/debug.log" || true
+              cat "$dir/stdout.log"
+              if ! grep -q 'MARK packs:lua_main_done' "$dir/trace.tsv"; then
+                tail -n 60 "$dir/debug.log" || true
+                exit 1
+              fi
+            done
+          done
+          echo "renderer lines of ahead round 1:"
+          grep -E 'Render driver|Active renderer|Renderer|renderer|SDL_GPU' "$OUT/ahead/1/debug.log" || true
+          python3 .github/workflows/bench-tileset-load-ahead-summary.py "$OUT" | tee "$OUT/summary.md"
+          cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ env.OUT }}
+          path: |
+            ${{ env.OUT }}/cpu.txt
+            ${{ env.OUT }}/summary.md
+            ${{ env.OUT }}/*/*/trace.tsv
+            ${{ env.OUT }}/*/*/stdout.log
+            ${{ env.OUT }}/*/*/debug.log
+
+  summary:
+    needs: load
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { pattern: load-* }
+      - name: summary of all runners
+        run: |
+          python3 .github/workflows/bench-tileset-load-ahead-summary.py load-* | tee -a "$GITHUB_STEP_SUMMARY"
