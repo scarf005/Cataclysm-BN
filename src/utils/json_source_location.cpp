@@ -2,9 +2,19 @@
 
 #include "debug.h"
 #include "init.h"
+#include "utils/json_dom.h"
 
 void throw_error_at_json_loc(const json_source_location& loc, const std::string& message) {
     if (!loc.path) { throw JsonError(string_format("Json error: (unknown pos): %s", message)); }
+    if (loc.dom) {
+        auto doc = find_json_dom(*loc.path);
+        if (!doc) {
+            throw JsonError(
+                string_format("Json error: (%s:%d): %s", *loc.path, loc.offset, message));
+        }
+        auto jsin = JsonIn(std::move(doc), loc);
+        jsin.error(message);
+    }
     shared_ptr_fast<std::istream> stream = DynamicDataLoader::get_instance().get_cached_stream(
         *loc.path);
     if (!stream) {

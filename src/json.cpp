@@ -23,6 +23,7 @@
 #include "cached_options.h"
 #include "cata_utility.h"
 #include "debug.h"
+#include "utils/json_dom.h"
 #include "utils/memory_stream.h"
 #include "utils/string_formatter.h"
 #include "utils/string_utils.h"
@@ -233,6 +234,421 @@ static std::string utf16_to_utf8( uint32_t ch )
     }
     out[utf8Bytes] = '\0';
     return out;
+}
+
+namespace
+{
+
+/// JsonIn::get_any_number on the text of a number that yyjson accepted. The same steps as text
+/// mode give the same double bits and integer overflow. yyjson rejects the inputs for which text
+/// mode reports errors, and a separator always follows a number in text mode.
+auto number_from_text( const std::string_view text ) -> number_sci_notation
+{
+    auto ret = number_sci_notation{};
+    auto next = size_t{ 0 };
+    const auto read = [&]( char &ch ) {
+        ch = next < text.size() ? text[next] : ',';
+        ++next;
+        return true;
+    };
+    auto ch = '\0';
+    auto mod_e = 0;
+    read( ch );
+    ret.negative = ch == '-';
+    if( ret.negative ) {
+        read( ch );
+    }
+    if( ch == '0' ) {
+        read( ch );
+    }
+    while( ch >= '0' && ch <= '9' ) {
+        ret.integral *= 10;
+        ret.integral += ( ch - '0' );
+        read( ch );
+    }
+    if( ch == '.' ) {
+        while( read( ch ) && ch >= '0' && ch <= '9' ) {
+            ret.fract *= 10;
+            ret.fract += ( ch - '0' );
+            mod_e -= 1;
+        }
+    }
+    if( ch == 'e' || ch == 'E' ) {
+        read( ch );
+        const auto neg = ch == '-';
+        if( neg || ch == '+' ) {
+            read( ch );
+        }
+        while( ch >= '0' && ch <= '9' ) {
+            ret.integral_exp *= 10;
+            ret.integral_exp += ( ch - '0' );
+            read( ch );
+        }
+        if( neg ) {
+            ret.integral_exp *= -1;
+        }
+    }
+    ret.fract_exp += ret.integral_exp + mod_e;
+    return ret;
+}
+
+/// The first character of `v` in the source text.
+auto first_char( const yyjson_val *const v ) -> char
+{
+    switch( unsafe_yyjson_get_type( v ) ) {
+        case YYJSON_TYPE_OBJ:
+            return '{';
+        case YYJSON_TYPE_ARR:
+            return '[';
+        case YYJSON_TYPE_STR:
+            return '"';
+        case YYJSON_TYPE_NULL:
+            return 'n';
+        case YYJSON_TYPE_BOOL:
+            return unsafe_yyjson_get_bool( v ) ? 't' : 'f';
+        case YYJSON_TYPE_RAW:
+            return unsafe_yyjson_get_raw( v )[0];
+        default:
+            return '?';
+    }
+}
+
+} // namespace
+
+/// JsonIn in DOM mode, see json.h.
+struct json_dom_access {
+    static constexpr auto before = 0;
+    static constexpr auto at = 1;
+    static constexpr auto open = 2;
+    static constexpr auto close = 3;
+
+    static auto make( const uint32_t idx, const int kind ) -> int {
+        return static_cast<int>( idx * 4 ) + kind;
+    }
+    static auto index_of( const int pos ) -> uint32_t {
+        return static_cast<uint32_t>( pos ) >> 2;
+    }
+    static auto kind_of( const int pos ) -> int {
+        return pos & 3;
+    }
+    static auto end_pos( const JsonIn &in ) -> int {
+        return make( in.dom->count, before );
+    }
+    static auto any_value( const void * /*val*/ ) -> bool {
+        return true;
+    }
+
+    static auto val( const json_dom_doc &doc, const uint32_t idx ) -> const yyjson_val * { // *NOPAD*
+        return doc.root + idx;
+    }
+    /// The index after the value and everything in it.
+    static auto subtree_end( const json_dom_doc &doc, const uint32_t idx ) -> uint32_t {
+        const auto *const v = val( doc, idx );
+        return unsafe_yyjson_is_ctn( v ) ? idx + static_cast<uint32_t>( v->uni.ofs / sizeof(
+                    yyjson_val ) ) :
+               idx + 1;
+    }
+    static auto parent_of( const json_dom_doc &doc, const uint32_t idx ) -> uint32_t {
+        return doc.parent[idx] & ~json_dom_doc::key_bit;
+    }
+    static auto is_key( const json_dom_doc &doc, const uint32_t idx ) -> bool {
+        return ( doc.parent[idx] & json_dom_doc::key_bit ) != 0;
+    }
+
+    /// Whether the position is past the root, setting the eof bit like a text-mode peek there.
+    static auto at_end( JsonIn &in ) -> bool {
+        if( in.dom_fail ) {
+            return true;
+        }
+        if( in.dom_pos >= end_pos( in ) ) {
+            in.dom_eof = true;
+            return true;
+        }
+        return false;
+    }
+
+    static auto eat_whitespace( JsonIn &in ) -> void {
+        if( at_end( in ) ) {
+            return;
+        }
+        const auto kind = kind_of( in.dom_pos );
+        if( kind == before || kind == open ) {
+            ++in.dom_pos;
+        }
+    }
+
+    /// The value at the position after whitespace, or nullptr at a closing bracket or the end.
+    static auto value_here( JsonIn &in ) -> const yyjson_val * { // *NOPAD*
+        eat_whitespace( in );
+        if( in.dom_eof || in.dom_fail || kind_of( in.dom_pos ) != at ) {
+            return nullptr;
+        }
+        return val( *in.dom, index_of( in.dom_pos ) );
+    }
+
+    /// Moves past value `idx` and the comma after it, like JsonIn::end_value in text mode.
+    static auto advance_past( JsonIn &in, const uint32_t idx ) -> void {
+        const auto &doc = *in.dom;
+        const auto parent = parent_of( doc, idx );
+        if( parent == json_dom_doc::no_parent ) {
+            in.dom_pos = end_pos( in );
+            in.dom_eof = true;
+            in.ate_separator = false;
+            return;
+        }
+        const auto next = subtree_end( doc, idx );
+        if( next < subtree_end( doc, parent ) ) {
+            in.dom_pos = make( next, before );
+            in.ate_separator = true;
+        } else {
+            in.dom_pos = make( parent, close );
+            in.ate_separator = false;
+        }
+    }
+
+    static auto byte_offset( const JsonIn &in, const int pos ) -> int {
+        const auto &doc = *in.dom;
+        if( pos < 0 || pos >= end_pos( in ) ) {
+            return static_cast<int>( doc.text.size() );
+        }
+        const auto &offsets = doc.offsets();
+        const auto idx = index_of( pos );
+        switch( kind_of( pos ) ) {
+            case before:
+                return offsets.before[idx];
+            case at:
+                return offsets.at[idx];
+            case open:
+                return offsets.at[idx] + 1;
+            default:
+                return offsets.close[idx];
+        }
+    }
+
+    /// Puts `twin`, a text-mode reader of the document's text, where `in` is.
+    static auto place_twin( const JsonIn &in, JsonIn &twin ) -> void {
+        twin.path = in.path;
+        if( in.dom_eof ) {
+            twin.seek( static_cast<int>( in.dom->text.size() ) );
+            twin.stream->peek();
+        } else {
+            twin.seek( byte_offset( in, in.dom_pos ) );
+        }
+        if( in.dom_fail ) {
+            twin.stream->setstate( std::ios_base::failbit );
+        }
+        twin.ate_separator = in.ate_separator;
+    }
+
+    /// Runs `op` on a text-mode reader at the same place, which throws the error of text mode.
+    template<typename Op>
+    [[noreturn]] static auto replay( JsonIn &in, Op &&op ) -> void {
+        auto stream = memory_istream( in.dom->text );
+        auto twin = JsonIn( stream );
+        place_twin( in, twin );
+        // Text mode moves to the end of the file after an error, or keeps a stream that is not good.
+        const auto after_error = [&]() {
+            in.dom_pos = end_pos( in );
+            in.dom_eof = twin.stream->eof();
+            in.dom_fail = twin.stream->fail();
+        };
+        try {
+            op( twin );
+        } catch( const JsonError & ) {
+            after_error();
+            throw;
+        }
+        after_error();
+        throw JsonError( "JsonIn DOM mode found no error that text mode reports at " +
+                         twin.line_number() );
+    }
+
+    static auto line_number( JsonIn &in, const int offset_modifier ) -> std::string {
+        auto stream = memory_istream( in.dom->text );
+        auto twin = JsonIn( stream );
+        place_twin( in, twin );
+        return twin.line_number( offset_modifier );
+    }
+
+    static auto tell( JsonIn &in ) -> int {
+        if( in.dom_eof || in.dom_fail ) {
+            in.dom_fail = true;
+            return -1;
+        }
+        return in.dom_pos;
+    }
+
+    static auto seek( JsonIn &in, const int pos ) -> void {
+        in.dom_eof = false;
+        in.dom_fail = false;
+        in.ate_separator = false;
+        if( pos < 0 || pos > end_pos( in ) ) {
+            in.dom_fail = true;
+            return;
+        }
+        in.dom_pos = pos;
+    }
+
+    static auto peek( JsonIn &in ) -> char {
+        if( at_end( in ) ) {
+            return static_cast<char>( EOF );
+        }
+        const auto idx = index_of( in.dom_pos );
+        const auto *const v = val( *in.dom, idx );
+        const auto kind = kind_of( in.dom_pos );
+        if( kind == open || kind == close ) {
+            return unsafe_yyjson_is_obj( v ) ? '}' : ']';
+        }
+        return first_char( v );
+    }
+
+    static auto uneat_whitespace( JsonIn &in ) -> void {
+        if( in.dom_eof || in.dom_fail || in.dom_pos >= end_pos( in ) ) {
+            return;
+        }
+        const auto idx = index_of( in.dom_pos );
+        const auto kind = kind_of( in.dom_pos );
+        if( kind == at ) {
+            in.dom_pos = make( idx, before );
+        } else if( kind == close && unsafe_yyjson_get_len( val( *in.dom, idx ) ) == 0 ) {
+            in.dom_pos = make( idx, open );
+        }
+    }
+
+    /// start_array or start_object. False when the value is not of that type.
+    static auto start_container( JsonIn &in, const bool object ) -> bool {
+        const auto *const v = value_here( in );
+        if( v == nullptr || ( object ? !unsafe_yyjson_is_obj( v ) : !unsafe_yyjson_is_arr( v ) ) ) {
+            return false;
+        }
+        const auto idx = index_of( in.dom_pos );
+        in.dom_pos = unsafe_yyjson_get_len( v ) == 0 ? make( idx, open ) : make( idx + 1, before );
+        in.ate_separator = false;
+        return true;
+    }
+
+    /// end_array or end_object.
+    static auto end_container( JsonIn &in, const bool object ) -> bool {
+        eat_whitespace( in );
+        if( in.dom_eof || in.dom_fail || kind_of( in.dom_pos ) != close ) {
+            return false;
+        }
+        const auto idx = index_of( in.dom_pos );
+        if( unsafe_yyjson_is_obj( val( *in.dom, idx ) ) != object ) {
+            return false;
+        }
+        advance_past( in, idx );
+        return true;
+    }
+
+    /// The value here if `pred` holds for it, after which the caller moves past it.
+    template<typename Pred>
+    static auto value_if( JsonIn &in, Pred pred ) -> const yyjson_val * { // *NOPAD*
+        const auto *const v = value_here( in );
+        return v != nullptr && pred( v ) ? v : nullptr;
+    }
+
+    static auto get_string( JsonIn &in ) -> std::string {
+        const auto *const v = value_if( in, unsafe_yyjson_is_str );
+        if( v == nullptr ) {
+            replay( in, []( JsonIn & twin ) {
+                twin.get_string();
+            } );
+        }
+        auto s = std::string( unsafe_yyjson_get_str( v ), unsafe_yyjson_get_len( v ) );
+        advance_past( in, index_of( in.dom_pos ) );
+        return s;
+    }
+
+    static auto get_member_name( JsonIn &in ) -> std::string {
+        const auto *const v = value_here( in );
+        const auto idx = index_of( in.dom_pos );
+        if( v == nullptr || !is_key( *in.dom, idx ) ) {
+            replay( in, []( JsonIn & twin ) {
+                twin.get_member_name();
+            } );
+        }
+        auto s = std::string( unsafe_yyjson_get_str( v ), unsafe_yyjson_get_len( v ) );
+        in.dom_pos = make( idx + 1, before );
+        in.ate_separator = true;
+        return s;
+    }
+
+    static auto get_bool( JsonIn &in ) -> bool {
+        const auto *const v = value_if( in, unsafe_yyjson_is_bool );
+        if( v == nullptr ) {
+            replay( in, []( JsonIn & twin ) {
+                twin.get_bool();
+            } );
+        }
+        advance_past( in, index_of( in.dom_pos ) );
+        return unsafe_yyjson_get_bool( v );
+    }
+
+    static auto get_any_number( JsonIn &in ) -> number_sci_notation {
+        const auto *const v = value_if( in, unsafe_yyjson_is_raw );
+        if( v == nullptr ) {
+            replay( in, []( JsonIn & twin ) {
+                twin.get_any_number();
+            } );
+        }
+        const auto n = number_from_text( { unsafe_yyjson_get_raw( v ), unsafe_yyjson_get_len( v ) } );
+        advance_past( in, index_of( in.dom_pos ) );
+        return n;
+    }
+
+    template<typename Pred>
+    static auto test( JsonIn &in, Pred pred ) -> bool {
+        return value_if( in, pred ) != nullptr;
+    }
+
+    /// Moves past the value here if `pred` holds for it, else throws the error of `op` in text mode.
+    template<typename Pred, typename Op>
+    static auto skip_if( JsonIn &in, Pred pred, Op &&op ) -> void {
+        if( value_if( in, pred ) == nullptr ) {
+            replay( in, op );
+        }
+        advance_past( in, index_of( in.dom_pos ) );
+    }
+
+    static auto skip_member( JsonIn &in ) -> void {
+        const auto *const v = value_here( in );
+        const auto idx = index_of( in.dom_pos );
+        if( v == nullptr || !is_key( *in.dom, idx ) ) {
+            replay( in, []( JsonIn & twin ) {
+                twin.skip_member();
+            } );
+        }
+        advance_past( in, idx + 1 );
+    }
+
+    static auto substr( JsonIn &in, const size_t pos, const size_t len ) -> std::string {
+        const auto end = len == std::string::npos ? end_pos( in ) :
+                         static_cast<int>( std::min<size_t>( pos + len, end_pos( in ) ) );
+        const auto from = byte_offset( in, static_cast<int>( pos ) );
+        const auto to = byte_offset( in, end );
+        // Text mode leaves the stream after what it read.
+        in.dom_pos = end;
+        in.dom_eof = false;
+        return in.dom->text.substr( from, std::max( to - from, 0 ) );
+    }
+};
+
+JsonIn::JsonIn( std::shared_ptr<const json_dom_doc> doc, const std::string &path )
+    : stream( nullptr ), path( make_shared_fast<std::string>( path ) ), dom( std::move( doc ) )
+{
+}
+
+JsonIn::JsonIn( std::shared_ptr<const json_dom_doc> doc, const json_source_location &loc )
+    : stream( nullptr ), path( loc.path ), dom( std::move( doc ) )
+{
+    seek( loc.offset );
+}
+
+auto JsonIn::source_offset() -> int
+{
+    const auto pos = tell();
+    return dom && pos >= 0 ? json_dom_access::byte_offset( *this, pos ) : pos;
 }
 
 /* class JsonObject
@@ -521,7 +937,7 @@ auto JsonObject::get_member_source_location( const std::string &name ) const -> 
 {
     const auto pos = verify_position( name );
     mark_visited( name );
-    auto loc = json_source_location{ .path = jsin->get_path(), .offset = pos };
+    auto loc = json_source_location{ .path = jsin->get_path(), .offset = pos, .dom = jsin->is_dom() };
     if( !loc.path ) {
         jsin->seek( pos );
         jsin->error( "JsonObject::get_member_source_location called but the path is unknown" );
@@ -536,6 +952,7 @@ json_source_location JsonObject::get_source_location() const
     }
     json_source_location loc;
     loc.path = jsin->get_path();
+    loc.dom = jsin->is_dom();
     if( !loc.path ) {
         jsin->seek( start );
         jsin->error( "JsonObject::get_source_location called but the path is unknown" );
@@ -1017,6 +1434,9 @@ void add_array_to_set( std::unordered_set<std::string> &s, const JsonObject &jso
 
 int JsonIn::tell()
 {
+    if( dom ) {
+        return json_dom_access::tell( *this );
+    }
     if( stream->good() ) {
         return static_cast<int>( stream->rdbuf()->pubseekoff( 0, std::ios_base::cur, std::ios_base::in ) );
     }
@@ -1024,6 +1444,9 @@ int JsonIn::tell()
 }
 char JsonIn::peek()
 {
+    if( dom ) {
+        return json_dom_access::peek( *this );
+    }
     if( stream->good() ) {
         const auto c = stream->rdbuf()->sgetc();
         if( c != std::char_traits<char>::eof() ) {
@@ -1034,11 +1457,18 @@ char JsonIn::peek()
 }
 bool JsonIn::good()
 {
+    if( dom ) {
+        return !dom_eof && !dom_fail;
+    }
     return stream->good();
 }
 
 void JsonIn::seek( int pos )
 {
+    if( dom ) {
+        json_dom_access::seek( *this, pos );
+        return;
+    }
     stream->clear();
     stream->seekg( pos );
     ate_separator = false;
@@ -1046,6 +1476,10 @@ void JsonIn::seek( int pos )
 
 void JsonIn::eat_whitespace()
 {
+    if( dom ) {
+        json_dom_access::eat_whitespace( *this );
+        return;
+    }
     if( auto *const mem = stream->good() ? memory_buffer( *stream ) : nullptr ) {
         // The '\0' after the unread bytes stops this scan, so it needs no bounds check.
         const auto *const begin = mem->unread().data();
@@ -1083,6 +1517,10 @@ void JsonIn::eat_whitespace()
 
 void JsonIn::uneat_whitespace()
 {
+    if( dom ) {
+        json_dom_access::uneat_whitespace( *this );
+        return;
+    }
     while( tell() > 0 ) {
         stream->seekg( -1, std::istream::cur );
         if( !is_whitespace( peek() ) ) {
@@ -1099,6 +1537,10 @@ void JsonIn::end_value()
 
 void JsonIn::skip_member()
 {
+    if( dom ) {
+        json_dom_access::skip_member( *this );
+        return;
+    }
     skip_string();
     skip_pair_separator();
     skip_value();
@@ -1154,6 +1596,12 @@ void JsonIn::skip_pair_separator()
 
 void JsonIn::skip_string()
 {
+    if( dom ) {
+        json_dom_access::skip_if( *this, unsafe_yyjson_is_str, []( JsonIn & twin ) {
+            twin.skip_string();
+        } );
+        return;
+    }
     char ch;
     eat_whitespace();
     read_char( *stream, ch );
@@ -1193,6 +1641,12 @@ void JsonIn::skip_string()
 
 void JsonIn::skip_value()
 {
+    if( dom ) {
+        json_dom_access::skip_if( *this, json_dom_access::any_value, []( JsonIn & twin ) {
+            twin.skip_value();
+        } );
+        return;
+    }
     eat_whitespace();
     char ch = peek();
     if( ( ch == '{' || ch == '[' ) && stream->good() ) {
@@ -1256,6 +1710,12 @@ void JsonIn::skip_value()
 
 void JsonIn::skip_object()
 {
+    if( dom ) {
+        json_dom_access::skip_if( *this, unsafe_yyjson_is_obj, []( JsonIn & twin ) {
+            twin.skip_object();
+        } );
+        return;
+    }
     start_object();
     while( !end_object() ) {
         skip_member();
@@ -1265,6 +1725,12 @@ void JsonIn::skip_object()
 
 void JsonIn::skip_array()
 {
+    if( dom ) {
+        json_dom_access::skip_if( *this, unsafe_yyjson_is_arr, []( JsonIn & twin ) {
+            twin.skip_array();
+        } );
+        return;
+    }
     start_array();
     while( !end_array() ) {
         skip_value();
@@ -1274,6 +1740,12 @@ void JsonIn::skip_array()
 
 void JsonIn::skip_true()
 {
+    if( dom ) {
+        json_dom_access::skip_if( *this, unsafe_yyjson_is_true, []( JsonIn & twin ) {
+            twin.skip_true();
+        } );
+        return;
+    }
     char text[5];
     eat_whitespace();
     stream->get( text, 5 );
@@ -1287,6 +1759,12 @@ void JsonIn::skip_true()
 
 void JsonIn::skip_false()
 {
+    if( dom ) {
+        json_dom_access::skip_if( *this, unsafe_yyjson_is_false, []( JsonIn & twin ) {
+            twin.skip_false();
+        } );
+        return;
+    }
     char text[6];
     eat_whitespace();
     stream->get( text, 6 );
@@ -1300,6 +1778,12 @@ void JsonIn::skip_false()
 
 void JsonIn::skip_null()
 {
+    if( dom ) {
+        json_dom_access::skip_if( *this, unsafe_yyjson_is_null, []( JsonIn & twin ) {
+            twin.skip_null();
+        } );
+        return;
+    }
     char text[5];
     eat_whitespace();
     stream->get( text, 5 );
@@ -1313,6 +1797,12 @@ void JsonIn::skip_null()
 
 void JsonIn::skip_number()
 {
+    if( dom ) {
+        json_dom_access::skip_if( *this, unsafe_yyjson_is_raw, []( JsonIn & twin ) {
+            twin.skip_number();
+        } );
+        return;
+    }
     eat_whitespace();
     // skip all of (+-0123456789.eE)
     const auto is_number_char = []( const int c ) {
@@ -1333,6 +1823,9 @@ void JsonIn::skip_number()
 
 std::string JsonIn::get_member_name()
 {
+    if( dom ) {
+        return json_dom_access::get_member_name( *this );
+    }
     std::string s = get_string();
     skip_pair_separator();
     return s;
@@ -1474,6 +1967,9 @@ static bool get_escaped_or_unicode( std::istream &stream, std::string &s, std::s
 
 std::string JsonIn::get_string()
 {
+    if( dom ) {
+        return json_dom_access::get_string( *this );
+    }
     eat_whitespace();
     std::string s;
     char ch;
@@ -1719,6 +2215,9 @@ double JsonIn::get_float()
 
 number_sci_notation JsonIn::get_any_number()
 {
+    if( dom ) {
+        return json_dom_access::get_any_number( *this );
+    }
     // this could maybe be prettier?
     number_sci_notation ret;
     if( !stream ) {
@@ -1795,6 +2294,9 @@ number_sci_notation JsonIn::get_any_number()
 
 bool JsonIn::get_bool()
 {
+    if( dom ) {
+        return json_dom_access::get_bool( *this );
+    }
     char ch;
     char text[5];
     std::stringstream err;
@@ -1837,6 +2339,14 @@ JsonArray JsonIn::get_array()
 
 void JsonIn::start_array()
 {
+    if( dom ) {
+        if( !json_dom_access::start_container( *this, false ) ) {
+            json_dom_access::replay( *this, []( JsonIn & twin ) {
+                twin.start_array();
+            } );
+        }
+        return;
+    }
     eat_whitespace();
     if( peek() == '[' ) {
         consume_char( *stream );
@@ -1853,6 +2363,9 @@ void JsonIn::start_array()
 
 bool JsonIn::end_array()
 {
+    if( dom ) {
+        return json_dom_access::end_container( *this, false );
+    }
     eat_whitespace();
     if( peek() == ']' ) {
         consume_char( *stream );
@@ -1866,6 +2379,14 @@ bool JsonIn::end_array()
 
 void JsonIn::start_object()
 {
+    if( dom ) {
+        if( !json_dom_access::start_container( *this, true ) ) {
+            json_dom_access::replay( *this, []( JsonIn & twin ) {
+                twin.start_object();
+            } );
+        }
+        return;
+    }
     eat_whitespace();
     if( peek() == '{' ) {
         consume_char( *stream );
@@ -1882,6 +2403,9 @@ void JsonIn::start_object()
 
 bool JsonIn::end_object()
 {
+    if( dom ) {
+        return json_dom_access::end_container( *this, true );
+    }
     eat_whitespace();
     if( peek() == '}' ) {
         consume_char( *stream );
@@ -1895,12 +2419,18 @@ bool JsonIn::end_object()
 
 bool JsonIn::test_null()
 {
+    if( dom ) {
+        return json_dom_access::test( *this, unsafe_yyjson_is_null );
+    }
     eat_whitespace();
     return peek() == 'n';
 }
 
 bool JsonIn::test_bool()
 {
+    if( dom ) {
+        return json_dom_access::test( *this, unsafe_yyjson_is_bool );
+    }
     eat_whitespace();
     const char ch = peek();
     return ch == 't' || ch == 'f';
@@ -1908,6 +2438,9 @@ bool JsonIn::test_bool()
 
 bool JsonIn::test_number()
 {
+    if( dom ) {
+        return json_dom_access::test( *this, unsafe_yyjson_is_raw );
+    }
     eat_whitespace();
     const char ch = peek();
     return ch == '-' || ch == '+' || ch == '.' || ( ch >= '0' && ch <= '9' );
@@ -1915,24 +2448,36 @@ bool JsonIn::test_number()
 
 bool JsonIn::test_string()
 {
+    if( dom ) {
+        return json_dom_access::test( *this, unsafe_yyjson_is_str );
+    }
     eat_whitespace();
     return peek() == '"';
 }
 
 bool JsonIn::test_bitset()
 {
+    if( dom ) {
+        return json_dom_access::test( *this, unsafe_yyjson_is_str );
+    }
     eat_whitespace();
     return peek() == '"';
 }
 
 bool JsonIn::test_array()
 {
+    if( dom ) {
+        return json_dom_access::test( *this, unsafe_yyjson_is_arr );
+    }
     eat_whitespace();
     return peek() == '[';
 }
 
 bool JsonIn::test_object()
 {
+    if( dom ) {
+        return json_dom_access::test( *this, unsafe_yyjson_is_obj );
+    }
     eat_whitespace();
     return peek() == '{';
 }
@@ -1943,6 +2488,10 @@ bool JsonIn::read_null( bool throw_on_error )
 {
     if( !test_null() ) {
         return error_or_false( throw_on_error, "Expected null" );
+    }
+    if( dom ) {
+        skip_null();
+        return true;
     }
     char text[5];
     if( !stream->get( text, 5 ) ) {
@@ -2219,6 +2768,9 @@ static std::string escape_data( std::string str )
 // WARNING: for occasional use only.
 std::string JsonIn::line_number( int offset_modifier )
 {
+    if( dom ) {
+        return json_dom_access::line_number( *this, offset_modifier );
+    }
     const std::string &name = escape_property( path ? normalize_relative_path( *path )
                               : "<unknown source file>" );
     if( stream && stream->eof() ) {
@@ -2291,6 +2843,11 @@ void JsonIn::warn( const std::string &message, int offset, bool debug )
 
 void JsonIn::error( const std::string &message, int offset )
 {
+    if( dom ) {
+        json_dom_access::replay( *this, [&]( JsonIn & twin ) {
+            twin.error( message, offset );
+        } );
+    }
     std::ostringstream err_header;
     switch( error_log_format ) {
         case error_log_format_t::human_readable:
@@ -2386,6 +2943,11 @@ void JsonIn::error( const std::string &message, int offset )
 
 void JsonIn::string_error( const std::string &message, const int offset )
 {
+    if( dom ) {
+        json_dom_access::replay( *this, [&]( JsonIn & twin ) {
+            twin.string_error( message, offset );
+        } );
+    }
     if( test_string() ) {
         // skip quote mark
         stream->ignore();
@@ -2410,6 +2972,12 @@ bool JsonIn::error_or_false( bool throw_, const std::string &message, int offset
 
 void JsonIn::rewind( int max_lines, int max_chars )
 {
+    if( dom ) {
+        if( max_lines < 0 && max_chars < 0 ) {
+            seek( 0 );
+        }
+        return;
+    }
     if( max_lines < 0 && max_chars < 0 ) {
         // just rewind to the beginning i guess
         seek( 0 );
@@ -2455,6 +3023,9 @@ void JsonIn::rewind( int max_lines, int max_chars )
 
 std::string JsonIn::substr( size_t pos, size_t len )
 {
+    if( dom ) {
+        return json_dom_access::substr( *this, pos, len );
+    }
     std::string ret;
     if( len == std::string::npos ) {
         stream->seekg( 0, std::istream::end );

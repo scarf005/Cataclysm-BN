@@ -7,6 +7,9 @@
 struct json_source_location {
     shared_ptr_fast<std::string> path;
     int offset = 0;
+    /// The offset is a JsonIn DOM position in the file's yyjson document (utils/json_dom.h),
+    /// not a byte offset.
+    bool dom = false;
 };
 
 /** Throw error at given JSON location. */

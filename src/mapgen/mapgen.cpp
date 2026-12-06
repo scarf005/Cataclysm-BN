@@ -73,6 +73,7 @@
 #include "units/units_utility.h"
 #include "utils/assign.h"
 #include "utils/generic_factory.h"
+#include "utils/json_source_reader.h"
 #include "utils/string_formatter.h"
 #include "utils/string_id.h"
 #include "utils/string_utils.h"
@@ -3579,9 +3580,8 @@ void mapgen_function_json_base::setup_common() {
         debugmsg("null json source location path");
         return;
     }
-    shared_ptr_fast<std::istream> stream = DynamicDataLoader::get_instance().get_cached_stream(
-        *jsrcloc->path);
-    JsonIn jsin(*stream, *jsrcloc);
+    auto reader = json_source_reader(*jsrcloc);
+    auto& jsin = reader.jsin();
     JsonObject jo = jsin.get_object();
     mapgen_defer::defer = false;
     if (!setup_common(jo)) { jsin.error("format: no terrain map"); }

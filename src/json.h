@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -41,6 +42,7 @@
  */
 
 class JsonArray;
+struct json_dom_doc;
 class JsonDeserializer;
 class JsonObject;
 class JsonSerializer;
@@ -168,6 +170,18 @@ struct number_sci_notation {
  *
  * If an if;else if;... is missing the "else", it /will/ cause bugs,
  * so preindexing as a JsonObject is safer, as well as tidier.
+ *
+ * DOM mode (prototype)
+ * --------------------
+ *
+ * A JsonIn made from a json_dom_doc (utils/json_dom.h) reads that yyjson document instead of
+ * a stream, with the same results. A position then names a value by its index `i` in the
+ * document: 4*i is right after the token before the value, 4*i+1 is at the value, 4*i+2 is
+ * right after the opening bracket of an empty array or object `i`, 4*i+3 is at the closing
+ * bracket of array or object `i`, and 4*(value count) is the end of the file. Each one stands
+ * for the byte offset where text mode would be at that point, so tell() and seek() work as in
+ * text mode. Errors, line numbers and substr() go through a text-mode reader at that byte
+ * offset, so their output is the same as in text mode.
  */
 class JsonIn
 {
@@ -184,6 +198,13 @@ class JsonIn
         /// Objects and arrays skipped so far, keyed by start offset. Indexing a nested JsonObject
         /// skips values its parent already skipped, so this avoids rescanning them.
         std::unordered_map<int, skipped_value> skipped_values;
+        /// DOM mode: the document read instead of `stream`, and the position in it.
+        std::shared_ptr<const json_dom_doc> dom;
+        int dom_pos = 0;
+        /// DOM mode: the eof and fail bits that the stream of text mode would have.
+        bool dom_eof = false;
+        bool dom_fail = false;
+        friend struct json_dom_access;
 
         void skip_separator();
         void skip_pair_separator();
@@ -197,12 +218,20 @@ class JsonIn
             : stream( &s ), path( loc.path ) {
             seek( loc.offset );
         }
+        /// DOM mode, see above.
+        JsonIn( std::shared_ptr<const json_dom_doc> doc, const std::string &path );
+        JsonIn( std::shared_ptr<const json_dom_doc> doc, const json_source_location &loc );
         JsonIn( const JsonIn & ) = delete;
         JsonIn &operator=( const JsonIn & ) = delete;
 
         shared_ptr_fast<std::string> get_path() const {
             return path;
         }
+        auto is_dom() const -> bool {
+            return dom != nullptr;
+        }
+        /// The byte offset in the source text of the current position, -1 like tell() at the end.
+        auto source_offset() -> int;
 
         bool get_ate_separator() {
             return ate_separator;
@@ -367,8 +396,12 @@ class JsonIn
                 try {
                     val = io::string_to_enum<T>( s );
                 } catch( const io::InvalidEnumString &err ) {
-                    int curr_pos = tell();
-                    return error_or_false( throw_on_error, err.what(), s_pos - curr_pos );
+                    // Positions are not byte offsets in DOM mode, so seek instead of an offset.
+                    if( throw_on_error ) {
+                        seek( s_pos );
+                        error( err.what() );
+                    }
+                    return false;
                 }
                 return true;
             }
