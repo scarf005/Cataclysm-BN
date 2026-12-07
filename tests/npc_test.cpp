@@ -694,3 +694,19 @@ TEST_CASE("npc_climbs_fence_without_roof", "[npc]") {
     }
     CHECK((npc_.bub_pos() == fence) == !roofed);
 }
+
+/// Checks that an NPC stops taking painkillers before the dose becomes lethal.
+/// A painkiller level above 240 kills a character. An NPC with no painkiller effect
+/// and a level of 119 can take more. At a level of 120 the NPC counts as dosed.
+/// See https://github.com/cataclysmbn/Cataclysm-BN/issues/10429
+TEST_CASE("npc treats a high painkiller level as already dosed", "[npc]") {
+    auto guy = npc{};
+    guy.set_fake(true);
+    clear_character(guy);
+
+    guy.set_painkiller(119);
+    CHECK_FALSE(guy.took_painkiller());
+
+    guy.set_painkiller(120);
+    CHECK(guy.took_painkiller());
+}
