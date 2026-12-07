@@ -1,5 +1,16 @@
 [
   {
+    "type": "GENERIC",
+    "id": "test_batch9_glass_bead",
+    "symbol": "o",
+    "color": "light_cyan",
+    "name": "TEST glass bead",
+    "description": "A glass bead that shatters, for explosion tests.",
+    "material": [ "glass" ],
+    "weight": "10 g",
+    "volume": "10 ml"
+  },
+  {
     "type": "construction_group",
     "id": "batch9_branch",
     "name": "Build Test Branch"
@@ -179,5 +190,17 @@
     "required_skills": [ [ "fabrication", 0 ] ],
     "time": "1 m",
     "post_terrain": "t_batch9_fence_posts"
+  },
+  {
+    "type": "furniture",
+    "id": "f_batch9_sealed_planter",
+    "name": "test sealed planter",
+    "description": "A sealed container furniture for explosion tests.  It holds its items inside, like a planted seed.",
+    "symbol": "^",
+    "color": "green",
+    "move_cost_mod": 0,
+    "required_str": -1,
+    "flags": [ "SEALED", "CONTAINER", "NOITEM", "TRANSPARENT" ],
+    "bash": { "str_min": 10000, "str_max": 10000, "sound": "crunch.", "sound_fail": "whish." }
   }
 ]
