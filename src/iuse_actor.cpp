@@ -2949,6 +2949,11 @@ int cast_spell_actor::use( player &p, item &it, bool, const tripoint_bub_ms & ) 
             p.add_msg_if_player( m_info, _( "You lack the energy to cast %s." ), casting.name() );
             return 0;
         }
+        // The cast also uses the spell components when it ends, so the player must have them.
+        if( !casting.can_cast( p ) ) {
+            p.add_msg_if_player( m_info, _( "You lack the components to cast %s." ), casting.name() );
+            return 0;
+        }
     } else {
         // [2]
         cast_spell->values.emplace_back( 0 );
