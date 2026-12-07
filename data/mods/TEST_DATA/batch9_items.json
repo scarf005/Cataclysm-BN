@@ -14,5 +14,50 @@
     "color": "light_blue",
     "comestible_type": "DRINK",
     "flags": [ "EATEN_COLD" ]
+  },
+  {
+    "id": "test_craft_part",
+    "type": "GENERIC",
+    "name": { "str": "TEST craft part" },
+    "description": "A part for a test recipe.",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "material": [ "plastic" ],
+    "symbol": ",",
+    "color": "light_gray"
+  },
+  {
+    "id": "test_quality_craft_result",
+    "type": "GENERIC",
+    "name": { "str": "TEST quality craft result" },
+    "description": "The result of a test recipe that needs a cutting tool.",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "material": [ "plastic" ],
+    "symbol": ",",
+    "color": "light_gray"
+  },
+  {
+    "id": "test_cutting_tool",
+    "type": "GENERIC",
+    "name": { "str": "TEST cutting tool" },
+    "description": "A tool that cuts.",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "material": [ "steel" ],
+    "symbol": ";",
+    "color": "light_gray",
+    "qualities": [ [ "CUT", 1 ] ]
+  },
+  {
+    "type": "recipe",
+    "result": "test_quality_craft_result",
+    "category": "CC_OTHER",
+    "subcategory": "CSC_OTHER_MATERIALS",
+    "skill_used": "fabrication",
+    "time": "10 m",
+    "autolearn": true,
+    "qualities": [ { "id": "CUT", "level": 1 } ],
+    "components": [ [ [ "test_craft_part", 1 ] ] ]
   }
 ]
