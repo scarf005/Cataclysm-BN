@@ -15,6 +15,7 @@
 #include "character_martial_arts.h"
 #include "clzones.h"
 #include "game/damage.h"
+#include "game/painkiller.h"
 #include "debug.h"
 #include "utils/detached_ptr.h"
 #include "effect.h"
@@ -2215,8 +2216,10 @@ bool npc::has_painkiller()
 
 bool npc::took_painkiller() const
 {
+    constexpr auto safe_painkiller_level = lethal_painkiller_level / 2;
     return ( has_effect( effect_pkill1 ) || has_effect( effect_pkill2 ) ||
-             has_effect( effect_pkill3 ) || has_effect( effect_pkill_l ) );
+             has_effect( effect_pkill3 ) || has_effect( effect_pkill_l ) ||
+             get_painkiller() >= safe_painkiller_level );
 }
 
 int npc::get_faction_ver() const
