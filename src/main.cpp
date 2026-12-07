@@ -231,7 +231,7 @@ auto init_sdl_platform( bool init_audio ) -> bool
 }
 #endif
 
-#if defined(TILES)
+#if defined(TILES) && defined(__linux__)
 /// Benchmark only (CATA_BENCH_DIGEST=<file>): writes the finalized data that the load-time work
 /// may change, so that two loads can be compared: item types, vehicle prototypes, recipes and book
 /// recipes, and the tile ids and sprites of the tileset. Collections of ids are written sorted by
@@ -1186,7 +1186,7 @@ int main( int argc, char *argv[] )
 
     catacurses::curs_set( 0 ); // Invisible cursor here, because MAPBUFFER.load() is crash-prone
 
-#if defined(TILES)
+#if defined(TILES) && defined(__linux__)
     if( std::getenv( "CATA_BENCH_LOAD_EXIT" ) ) {
         bench_load_world_and_exit();
     }
