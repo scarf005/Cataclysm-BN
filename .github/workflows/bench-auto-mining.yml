@@ -1,0 +1,112 @@
+name: bench-auto-mining
+
+on:
+  push:
+    branches: ["bench/auto-mining"]
+  workflow_dispatch:
+
+permissions: { contents: read, actions: read }
+
+# Benchmark only, never merged: real time to auto mine for 30 minutes of game time, before and after
+# #10325. Both commits carry the auto_mining mode of the "activity skip wait timing" test.
+# GitHub hands out runners with different CPUs, so each measure job runs both binaries on one runner,
+# 5 rounds with the binaries interleaved, and the jobs repeat that on other runners.
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 240
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: before, sha: 2904690f7ab9c1a620cf0bd54f0b5ec933cf1c7f }
+          - { name: after, sha: a373357093e6afa7a9732dcd6710b3cfa5906e6a }
+    env:
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1, ref: "${{ matrix.sha }}" }
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        with:
+          key: bench-auto-mining-${{ matrix.name }}
+          restore-keys: |
+            bench-auto-mining-
+            linux-clang-main
+            linux-clang-
+          max-size: 3G
+          evict-old-files: job
+
+      - name: build
+        run: |
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF \
+            -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          cmake --build build --target cata_test -j 4
+          mkdir -p pkg/lib
+          cp build/tests/cata_test pkg/
+          find build -name '*.so*' -not -path '*/CMakeFiles/*' -exec cp -a {} pkg/lib/ \;
+          tar --zstd -cf test-${{ matrix.name }}.tar.zst -C pkg .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-${{ matrix.name }}
+          path: test-${{ matrix.name }}.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+
+  measure:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 240
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3]
+    env:
+      OUT: mining-${{ matrix.runner }}
+      PROFILE_WAIT_ACTIVITY: auto_mining
+      PROFILE_WAIT_SCENE: field
+      PROFILE_WAIT_MINUTES: "30"
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { pattern: test-*, merge-multiple: true }
+      - name: measure
+        run: |
+          mkdir -p "$OUT"
+          { echo "nproc $(nproc)"; lscpu | grep -E 'Model name|^CPU\(s\)'; } | tee "$OUT/cpu.txt"
+          for b in before after; do
+            mkdir -p "tests-$b"
+            tar --zstd -xf "test-$b.tar.zst" -C "tests-$b"
+          done
+          for r in 1 2 3 4 5; do
+            for b in before after; do
+              echo "== round $r $b"
+              LD_LIBRARY_PATH="tests-$b/lib" "tests-$b/cata_test" -w NoTests --user-dir="user-$b" \
+                "activity skip wait timing" 2>&1 | tee "$OUT/$b-$r.log" | grep '^PROFILE' \
+                | sed "s/^/$b /" | tee -a "$OUT/results.txt"
+            done
+          done
+          python3 - "$OUT/results.txt" <<'EOF' | tee "$OUT/summary.md"
+          import re, statistics, sys
+          ms = {"before": [], "after": []}
+          for line in open(sys.argv[1]):
+              side = line.split()[0]
+              ms[side].append(float(re.search(r"total_ms=([0-9.]+)", line).group(1)))
+          b, a = statistics.median(ms["before"]), statistics.median(ms["after"])
+          print("| auto mining 30 min | before (ms) | after (ms) | speedup |")
+          print("| --- | --- | --- | --- |")
+          print(f"| median of {len(ms['before'])} | {b:.0f} | {a:.0f} | {b / a:.2f}x ({(a - b) / b * 100:+.0f}%) |")
+          EOF
+          cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ env.OUT }}
+          path: ${{ env.OUT }}/
