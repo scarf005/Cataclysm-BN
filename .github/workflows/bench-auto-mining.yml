@@ -72,6 +72,8 @@ jobs:
       PROFILE_WAIT_ACTIVITY: auto_mining
       PROFILE_WAIT_SCENE: field
       PROFILE_WAIT_MINUTES: "30"
+      # A runner has no GPU and no compiled shaders: use the CPU compute path.
+      CATA_TEST_COMPUTE_ACCELERATION: cpu
     steps:
       - uses: actions/checkout@v5
         with: { persist-credentials: false, fetch-depth: 1 }
