@@ -165,7 +165,7 @@ static const trait_id trait_MARLOSS( "MARLOSS" );
 static const trait_id trait_MARLOSS_BLUE( "MARLOSS_BLUE" );
 static const trait_id trait_PARAIMMUNE( "PARAIMMUNE" );
 static const trait_id trait_PROF_CHURL( "PROF_CHURL" );
-static const trait_id trait_PROF_CYBERCO( "PROF_CYBERCO" );
+static const auto trait_PROF_CYBERCOP = trait_id( "PROF_CYBERCOP" );
 static const trait_id trait_PROF_FED( "PROF_FED" );
 static const trait_id trait_PROF_PD_DET( "PROF_PD_DET" );
 static const trait_id trait_PROF_POLICE( "PROF_POLICE" );
@@ -3500,7 +3500,7 @@ bool mattack::photograph( monster *z )
                     return true;
                 }
             }
-        } else if( g->u.has_trait( trait_PROF_CYBERCO ) ) {
+        } else if( g->u.has_trait( trait_PROF_CYBERCOP ) ) {
             // And you're wearing your badge
             if( g->u.is_wearing( itype_badge_cybercop ) ) {
                 if( one_in( 3 ) ) {
