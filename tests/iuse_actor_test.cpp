@@ -5,6 +5,7 @@
 #include "item.h"
 #include "itype.h"
 #include "iuse.h"
+#include "magic/magic.h"
 #include "map_helpers.h"
 #include "math/line.h"
 #include "monster.h"
@@ -12,6 +13,7 @@
 #include "npc.h"
 #include "options_helpers.h"
 #include "player.h"
+#include "player_activity.h"
 #include "player_helpers.h"
 #include "state_helpers.h"
 #include "type_id.h"
@@ -116,4 +118,29 @@ TEST_CASE("thrown_place_npc_item_spawns_npc_at_landing_tile", "[iuse_actor][npc]
     auto npcs = g->all_npcs();
     REQUIRE(std::distance(npcs.begin(), npcs.end()) == 1);
     CHECK(square_dist((*npcs.begin()).bub_pos(), landing) <= 1);
+}
+
+/// Checks that an item that casts a spell with the user's energy also needs the spell components.
+/// With USE_PLAYER_ENERGY the cast uses the normal mana and component cost when it ends, so a
+/// cast without components gave a debug message and the spell went off anyway.
+/// How: an avatar with full mana and no test_rock uses test_spell_rock_wand, which casts
+/// test_spell_rock_pew (needs 1 test_rock). Expected: no casting activity starts. With one
+/// test_rock in the inventory, the casting activity starts.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/6747
+TEST_CASE("player_energy_spell_item_needs_spell_components", "[iuse_actor][magic]") {
+    clear_all_state();
+    clear_map();
+    clear_avatar();
+    auto& you = get_avatar();
+    you.magic->set_mana(you.magic->max_mana(you));
+    auto& wand = you.i_add(item::spawn("test_spell_rock_wand"));
+    const auto spellcasting = activity_id("ACT_SPELLCASTING");
+
+    wand.type->invoke(you, wand, you.bub_pos());
+    CHECK(you.activity->id() != spellcasting);
+
+    you.i_add(item::spawn("test_rock"));
+    you.invalidate_crafting_inventory();
+    wand.type->invoke(you, wand, you.bub_pos());
+    CHECK(you.activity->id() == spellcasting);
 }
