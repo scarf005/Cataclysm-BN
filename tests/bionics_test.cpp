@@ -1,6 +1,7 @@
 #include "avatar.h"
 #include "bionics.h"
 #include "calendar.h"
+#include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "examine_item_menu.h"
 #include "input.h"
@@ -379,4 +380,55 @@ TEST_CASE("free_bionic_letter_skips_bionic_menu_keys", "[bionics]") {
 
     bionics.emplace_back(bionic_id("bio_flashlight"), 'r');
     CHECK(get_free_invlet(bionics) == 't');
+}
+
+/// Checks which NPCs keep the Active Defense System on when a fight ends (#10424).
+/// The ADS needs many turns to charge its shield and uses no power once charged.
+/// A follower that turns it off after each fight starts the next fight without a shield.
+/// The test gives an NPC the ADS and power, turns its combat CBMs on, then turns them off.
+/// It expects a follower to keep the ADS on and a non-ally NPC to turn it off.
+TEST_CASE("keeps_follower_active_defense_system_on_after_combat", "[bionics][npc]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+    const auto ads = bionic_id("bio_ads");
+    auto& person = spawn_npc(get_avatar().bub_pos() + tripoint_east, "test_talker");
+    person.add_bionic(ads);
+    person.set_max_power_level(1000_kJ);
+    person.set_power_level(1000_kJ);
+
+    const auto follower = GENERATE(true, false);
+    CAPTURE(follower);
+    if (follower) {
+        person.set_fac(faction_id("your_followers"));
+        person.set_attitude(NPCATT_FOLLOW);
+    }
+    REQUIRE(person.is_player_ally() == follower);
+    person.activate_combat_cbms();
+    REQUIRE(person.get_bionic_state(ads).powered);
+    person.deactivate_combat_cbms();
+    CHECK(person.get_bionic_state(ads).powered == follower);
+}
+
+/// Checks that the ADS keeps the last bionic power it takes.
+/// With less power than one recharge step, the ADS takes all the power.
+/// The test turns on the ADS of a character with 3 kJ of power and an empty shield,
+/// then runs one bionic tick. It expects 3 kJ in the shield and 0 kJ of power.
+TEST_CASE("stores_the_last_power_in_the_active_defense_system", "[bionics]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+    const auto ads = bionic_id("bio_ads");
+    auto& you = get_avatar();
+    you.add_bionic(ads);
+    you.set_max_power_level(1000_kJ);
+    auto& bio = you.get_bionic_state(ads);
+    bio.powered = true;
+    // A running ADS keeps its charge timer at 2, so it pays no upkeep cost this tick.
+    bio.charge_timer = 2;
+    bio.energy_stored = 0_kJ;
+    you.set_power_level(3_kJ);
+
+    you.process_bionic(bio);
+
+    CHECK(bio.energy_stored == 3_kJ);
+    CHECK(you.get_power_level() == 0_kJ);
 }

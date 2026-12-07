@@ -1977,8 +1977,8 @@ void Character::process_bionic( bionic &bio )
                 mod_power_level( - ads_recharge );
                 bio.energy_stored += ads_recharge;
             } else if( get_power_level() != 0_kJ ) {
-                mod_power_level( - get_power_level() );
                 bio.energy_stored += get_power_level();
+                set_power_level( 0_kJ );
             }
             if( bio.energy_stored == 150_kJ ) {
                 add_msg_if_player( m_good, _( "Your %s quietens to a satisfied thrum." ), bio.info().name );
