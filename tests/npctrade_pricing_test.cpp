@@ -84,3 +84,29 @@ TEST_CASE("lists_shared_vehicle_cargo_only_on_your_side", "[npc][trade]") {
     CHECK(lists_pane(state.yours) == 1);
     CHECK(lists_pane(state.theirs) == 0);
 }
+
+/// Checks that you own every item you buy from a stack (#5012).
+/// A trader gives each bought item to you. If one of them keeps the trader as owner,
+/// the trader later calls it stolen. The test gives a trader 3 test glass panes that the trader
+/// owns, buys all 3 and expects you to own each pane.
+TEST_CASE("makes_every_bought_item_of_a_stack_yours", "[npc][trade]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+    auto& you = get_avatar();
+    auto& trader = spawn_npc(you.bub_pos() + tripoint_east, "test_talker");
+    auto panes = std::vector<item*>{};
+    for (auto i = 0; i < 3; i++) {
+        auto pane = item::spawn("test_glass_pane", calendar::turn);
+        pane->set_owner(trader);
+        panes.push_back(&trader.i_add(std::move(pane)));
+    }
+    const auto owned_by_you = [&](const item* it) { return it->is_owned_by(you); };
+    REQUIRE(std::ranges::none_of(panes, owned_by_you));
+
+    auto stuff = std::vector{item_pricing{panes, 100, 3}};
+    stuff.front().selected = true;
+    stuff.front().u_has = 3;
+    npc_trading::transfer_items(stuff, trader, you, true);
+
+    CHECK(std::ranges::count_if(panes, owned_by_you) == 3);
+}
