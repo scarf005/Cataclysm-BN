@@ -752,3 +752,26 @@ TEST_CASE("spell_duration_accepts_time_units", "[magic][spell][duration]") {
     CHECK(type.max_duration == 25000);
     CHECK(spell_duration_string(type.id, 1) == "1 minute and 50 seconds");
 }
+
+/// Checks that area_push moves an adjacent monster one tile straight away from the caster on every
+/// side. A push spell must give the same result on all sides of the caster.
+/// Input: test_spell_area_push (radius 3) cast once, monster in each of the 8 adjacent tiles.
+/// Expected: the monster at center + offset moves to center + 2 * offset.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/7239
+TEST_CASE("area_push_moves_monsters_away_from_every_side", "[magic][spell][effect]") {
+    clear_all_state();
+    clear_avatar();
+    clear_map();
+    auto& you = get_avatar();
+    const auto center = tripoint_bub_ms(60, 60, 0);
+    you.setpos(center);
+    const auto push = spell(spell_id("test_spell_area_push"));
+
+    for (const auto& offset : eight_adjacent_offsets) {
+        clear_creatures();
+        auto& mon = spawn_test_monster("mon_test_bash", center + point_rel_ms(offset));
+        INFO("monster offset " << offset.x << ", " << offset.y);
+        push.cast_all_effects(you, center);
+        CHECK(mon.bub_pos() == center + point_rel_ms(offset) * 2);
+    }
+}
