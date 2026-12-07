@@ -748,10 +748,13 @@ void ExplosionProcess::blast_tile( const tripoint_bub_ms position, const int rl_
             const std::string cause = _( "force of the explosion" );
             const int smash_force = blast_power * item_blast_percentage( blast_radius, rl_distance );
             here.smash_trap( position, smash_force, string_format( _( "The %1$s" ), cause ) );
-            here.smash_items( position, smash_force, cause, true );
-            // Don't forget to mark them as explosion smashed already
-            for( auto &item : here.i_at( position ) ) {
-                item->set_flag( flag_EXPLOSION_SMASHED );
+            // Items in sealed furniture, for example a planted seed, are safe inside it.
+            if( !here.has_flag( TFLAG_SEALED, position ) ) {
+                here.smash_items( position, smash_force, cause, true );
+                // Don't forget to mark them as explosion smashed already
+                for( auto &item : here.i_at( position ) ) {
+                    item->set_flag( flag_EXPLOSION_SMASHED );
+                }
             }
         }
 
@@ -864,7 +867,9 @@ void ExplosionProcess::blast_tile( const tripoint_bub_ms position, const int rl_
                     true
                 };
                 // Despite what you might expect, this is NOT the same as smash_items
-                here.bash_items( position, bash );
+                if( !here.has_flag( TFLAG_SEALED, position ) ) {
+                    here.bash_items( position, bash );
+                }
                 here.bash_field( position, bash );
                 here.bash_vehicle( position, bash );
                 here.bash_ter_furn( position, bash );
@@ -872,7 +877,9 @@ void ExplosionProcess::blast_tile( const tripoint_bub_ms position, const int rl_
             }
         }
 
-        {
+        // Keep the items in sealed furniture that the blast did not break.
+        const auto sealed = here.has_flag( TFLAG_SEALED, position );
+        if( !sealed ) {
             // Split items here into stacks
 
             for( auto &it : here.i_clear( position ) ) {
@@ -896,7 +903,7 @@ void ExplosionProcess::blast_tile( const tripoint_bub_ms position, const int rl_
         // Now give items velocity
         for( auto &it : here.i_at( position ) ) {
             // If the item is already propelled, ignore it
-            if( it->has_flag( flag_EXPLOSION_PROPELLED ) ) {
+            if( sealed || it->has_flag( flag_EXPLOSION_PROPELLED ) ) {
                 continue;
             };
 
@@ -1554,7 +1561,9 @@ static std::map<const Creature *, int> legacy_blast( const tripoint_bub_ms &p, c
             continue;
         }
 
-        here.smash_items( pt, force, _( "force of the explosion" ), true );
+        if( !here.has_flag( TFLAG_SEALED, pt ) ) {
+            here.smash_items( pt, force, _( "force of the explosion" ), true );
+        }
 
         if( fire ) {
             int intensity = 1 + ( force > 10.0f ) + ( force > 30.0f );
