@@ -3,6 +3,7 @@
 #include "../src/map/map.h"
 #include "../src/map/mapdata.h"
 #include "../src/map/submap.h"
+#include "../src/overmap/overmap.h"
 #include "../src/overmap/overmapbuffer.h"
 #include "avatar.h"
 #include "calendar.h"
@@ -130,6 +131,27 @@ void clear_overmap() {
     ACTIVE_OVERMAP_BUFFER.clear();
 }
 
+namespace {
+
+/// Removes the overmap electric grid links of every OMT under the map. If world generation links
+/// two OMTs, furniture that a test puts in two grids is in one grid.
+auto clear_grid_connections() -> void {
+    const auto& here = get_map();
+    const auto first = project_to<coords::omt>(here.get_abs_sub());
+    const auto last = project_to<coords::omt>(
+        here.get_abs_sub() + point_rel_sm(here.getmapsize() - 1, here.getmapsize() - 1));
+    for (auto z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z) {
+        for (auto x = first.x(); x <= last.x(); ++x) {
+            for (auto y = first.y(); y <= last.y(); ++y) {
+                const auto om = ACTIVE_OVERMAP_BUFFER.get_om_global(tripoint_abs_omt(x, y, z));
+                om.om->set_electric_grid_connections(om.local, {});
+            }
+        }
+    }
+}
+
+} // namespace
+
 void clear_map() {
     // Fields can spread between z-levels and affect later tests' lighting.
     for (auto z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z) { clear_fields(z); }
@@ -152,6 +174,7 @@ void clear_map() {
     // Reset the distribution grid tracker so that stale grids from a previous
     // test's Catch2 WHEN section do not bleed into the next run.  The tracker
     // is a global singleton; grid_at() rebuilds on demand, so clearing here is safe.
+    clear_grid_connections();
     get_distribution_grid_tracker().clear();
 }
 
