@@ -2832,11 +2832,7 @@ bool game::handle_action()
             case ACTION_IGNORE_ENEMY:
                 if( safe_mode == SAFE_MODE_STOP ) {
                     add_msg( m_info, _( "Ignoring enemy!" ) );
-                    for( auto &elem : u.get_mon_visible().new_seen_mon ) {
-                        monster &critter = *elem;
-                        critter.ignoring = rl_dist( u.bub_pos(), critter.bub_pos() );
-                    }
-                    set_safe_mode( SAFE_MODE_ON );
+                    ignore_new_enemies();
                 } else if( u.has_effect( effect_laserlocked ) ) {
                     if( u.has_trait( trait_PROF_CHURL ) ) {
                         add_msg( m_warning, _( "You make the sign of the cross." ) );

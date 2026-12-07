@@ -12766,6 +12766,16 @@ void game::set_safe_mode( safe_mode_type mode )
     safe_mode_warning_logged = false;
 }
 
+auto game::ignore_new_enemies() -> void
+{
+    for( auto &critter : u.get_mon_visible().new_seen_mon ) {
+        critter->ignoring = rl_dist( u.bub_pos(), critter->bub_pos() );
+        // The remember time starts now, also for a monster that leaves sight before the next update.
+        critter->lastseen_turn = calendar::turn;
+    }
+    set_safe_mode( SAFE_MODE_ON );
+}
+
 bool game::is_dangerous_tile( const tripoint_bub_ms &dest_loc ) const
 {
     return !( get_dangerous_tile( dest_loc ).empty() );
