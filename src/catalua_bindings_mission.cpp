@@ -1,3 +1,4 @@
+#include <optional>
 #include <string>
 
 #include "catalua_bindings.h"
@@ -40,10 +41,10 @@ void cata::detail::reg_mission( sol::state &lua )
         SET_FX_T( get_description, std::string() const );
         DOC( "Returns true if the mission has a target." );
         SET_FX( has_target );
-        DOC( "Returns the target of the mission as absolute overmap terrain coordinates." );
+        DOC( "Returns the target of the mission as absolute overmap terrain coordinates, or nil if the mission has no target." );
         luna::set_fx( ut, "get_target_point",
-        []( const mission & m ) -> tripoint_abs_omt {
-            return m.get_target();
+        []( const mission & m ) -> std::optional<tripoint_abs_omt> {
+            return m.has_target() ? std::optional( m.get_target() ) : std::nullopt;
         } );
         // as far as i can tell, there's no reason to include the base mission_type. we already MissionTypeIdRaw and Mission covers the rest
         DOC( "Returns the mission type of the target (pointer to mission_type)." );

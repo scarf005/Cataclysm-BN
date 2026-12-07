@@ -29,6 +29,7 @@
 #include "fstream_utils.h"
 #include "game.h"
 #include "game/bodypart.h"
+#include "game/mission.h"
 #include "game_constants.h"
 #include "iexamine.h"
 #include "init.h"
@@ -3748,4 +3749,34 @@ TEST_CASE("lua_trait_tick_cache_follows_mutation_changes", "[lua][morale]") {
     CHECK_FALSE(call("needs_trait_tick"));
     you.add_effect(efftype_id("depressants"), 10_turns);
     CHECK(call("needs_trait_tick"));
+}
+
+/// Checks the result of Mission:get_target_point() for a mission without a target.
+/// MISSION_GET_RECORD_WEATHER starts without a target if the map has no radio station.
+/// In that case Lua must get nil, not the invalid sentinel point.
+/// Input: a mission without a target (expect nil) and a mission with target (10, 20, 0)
+/// (expect that point).
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/9236
+TEST_CASE("lua_mission_target_point_is_nil_without_target", "[lua][mission]") {
+    auto lua = make_lua_state();
+    auto test_data = lua.create_table();
+    lua.globals()["test_data"] = test_data;
+
+    auto no_target = mission();
+    auto with_target = mission();
+    with_target.set_target(tripoint_abs_omt(10, 20, 0));
+    test_data["no_target"] = &no_target;
+    test_data["with_target"] = &with_target;
+
+    const auto script_res = lua.safe_script(
+        R"(
+test_data["no_target_type"] = type(test_data["no_target"]:get_target_point())
+test_data["target"] = test_data["with_target"]:get_target_point()
+)",
+        sol::script_pass_on_error);
+    REQUIRE(script_res.valid());
+
+    CHECK_FALSE(no_target.has_target());
+    CHECK(test_data.get<std::string>("no_target_type") == "nil");
+    CHECK(test_data.get<tripoint_abs_omt>("target") == tripoint_abs_omt(10, 20, 0));
 }
