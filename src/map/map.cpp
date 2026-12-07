@@ -8114,7 +8114,8 @@ void map::spawn_monsters_submap_group(
     for (auto& tmp : group.monsters) {
         for (int tries = 0; tries < 10 && !locations.empty(); tries++) {
             const auto p = random_entry_removed(locations);
-            if (!tmp.can_move_to(p)) {
+            // For a STATIONARY monster, can_move_to returns false on every other tile
+            if (!tmp.can_reach_to(p) || !tmp.will_move_to(p)) {
                 continue; // target can not contain the monster
             }
             if (group.horde) {
@@ -8172,7 +8173,8 @@ void map::spawn_monsters_submap(const tripoint_bub_sm& gp, bool ignore_sight) {
             const auto valid_location = [&](const tripoint_bub_ms& p) {
                 // Checking for creatures via g is only meaningful if this is the main game map.
                 // If it's some local map instance, the coordinates will most likely not even match.
-                return (!g || &get_map() != this || !g->critter_at(p)) && tmp.can_move_to(p);
+                return (!g || &get_map() != this || !g->critter_at(p)) && tmp.can_reach_to(p)
+                    && tmp.will_move_to(p);
             };
 
             const auto place_it = [&](const tripoint_bub_ms& p) {
