@@ -8,6 +8,7 @@
 #include "magic/spell_targeting.h"
 #include "map_helpers.h"
 #include "monster.h"
+#include "npc.h"
 #include "player_helpers.h"
 #include "ranged.h"
 #include "state_helpers.h"
@@ -773,5 +774,62 @@ TEST_CASE("area_push_moves_monsters_away_from_every_side", "[magic][spell][effec
         INFO("monster offset " << offset.x << ", " << offset.y);
         push.cast_all_effects(you, center);
         CHECK(mon.bub_pos() == center + point_rel_ms(offset) * 2);
+    }
+}
+
+/// Checks who gets the item from a spawn_item spell.
+/// A spell that can target other tiles gives the item to the character on the target tile.
+/// With no character there, the item goes on the ground at the target.
+/// A self-only spell gives the item to the caster, whatever the target tile is.
+/// Each spell makes one item, and each section casts once:
+/// 1. An NPC casts test_spell_conjure_rock on itself: the NPC gets the rock, the player does not.
+/// 2. The player casts test_spell_conjure_rock on an empty tile 2 tiles east: the rock lies there.
+/// 3. The player casts test_spell_conjure_rock_self on an NPC: the player gets the rock.
+/// 4. The player casts test_spell_conjure_water on an NPC: the water goes on the NPC's tile.
+/// 5. The player casts test_spell_conjure_rock on an armed NPC with no storage: the rock goes on
+///    the NPC's tile.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/5782
+TEST_CASE("spawn_item_spell_gives_item_to_target", "[magic][spell][effect]") {
+    clear_all_state();
+    auto& here = get_map();
+    auto& you = get_avatar();
+    const auto center = tripoint_bub_ms(60, 60, 0);
+    you.setpos(center);
+    const auto rock = itype_id("test_rock");
+    const auto conjure = spell(spell_id("test_spell_conjure_rock"));
+
+    SECTION("an NPC casts it on itself") {
+        auto& guy = spawn_npc(center + tripoint_north * 3, "test_talker");
+        conjure.cast_all_effects(guy, guy.bub_pos());
+        CHECK(guy.has_amount(rock, 1));
+        CHECK_FALSE(you.has_amount(rock, 1));
+    }
+    SECTION("the player casts it on an empty tile") {
+        const auto target = center + tripoint_east * 2;
+        conjure.cast_all_effects(you, target);
+        CHECK(here.has_items(target));
+        CHECK_FALSE(you.has_amount(rock, 1));
+    }
+    SECTION("the player casts a self-only spell on an NPC") {
+        auto& guy = spawn_npc(center + tripoint_east * 2, "test_talker");
+        spell(spell_id("test_spell_conjure_rock_self")).cast_all_effects(you, guy.bub_pos());
+        CHECK(you.has_amount(rock, 1));
+        CHECK_FALSE(guy.has_amount(rock, 1));
+    }
+    SECTION("the player gives water to an NPC") {
+        auto& guy = spawn_npc(center + tripoint_east * 2, "test_talker");
+        spell(spell_id("test_spell_conjure_water")).cast_all_effects(you, guy.bub_pos());
+        CHECK_FALSE(guy.has_charges(itype_id("test_item_group_water"), 1));
+        CHECK(here.has_items(guy.bub_pos()));
+    }
+    SECTION("the player gives a rock to an armed NPC with no storage") {
+        auto& guy = spawn_npc(center + tripoint_east * 2, "test_talker");
+        clear_character(guy, false);
+        // clear_character moves the NPC, so put it back.
+        guy.setpos(center + tripoint_east * 2);
+        guy.set_primary_weapon(item::spawn(itype_id("test_2x4")));
+        conjure.cast_all_effects(you, guy.bub_pos());
+        CHECK_FALSE(guy.has_amount(rock, 1));
+        CHECK(here.has_items(guy.bub_pos()));
     }
 }
