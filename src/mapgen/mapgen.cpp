@@ -934,6 +934,12 @@ void mapgen_function_json_base::setup_setmap(const JsonArray& parray) {
     std::map<std::string, jmapgen_setmap_op>::iterator sm_it;
     jmapgen_setmap_op tmpop;
     int setmap_optype = 0;
+    /// Moves a coordinate from the grid of the whole multi-tile mapgen to the grid of this tile.
+    const auto to_tile = [](jmapgen_int v, const int offset) {
+        v.val -= offset;
+        v.valmax -= offset;
+        return v;
+    };
 
     for (const JsonObject pjo : parray) {
         if (pjo.read("point", tmpval)) {
@@ -964,15 +970,15 @@ void mapgen_function_json_base::setup_setmap(const JsonArray& parray) {
         int tmp_fuel = -1;
         int tmp_status = -1;
 
-        const jmapgen_int tmp_x(pjo, "x");
-        const jmapgen_int tmp_y(pjo, "y");
+        const auto tmp_x = to_tile(jmapgen_int(pjo, "x"), m_offset.x());
+        const auto tmp_y = to_tile(jmapgen_int(pjo, "y"), m_offset.y());
         if (!check_inbounds(tmp_x, tmp_y, pjo)) {
             pjo.allow_omitted_members();
             continue;
         }
         if (setmap_optype != JMAPGEN_SETMAP_OPTYPE_POINT) {
-            tmp_x2 = jmapgen_int(pjo, "x2");
-            tmp_y2 = jmapgen_int(pjo, "y2");
+            tmp_x2 = to_tile(jmapgen_int(pjo, "x2"), m_offset.x());
+            tmp_y2 = to_tile(jmapgen_int(pjo, "y2"), m_offset.y());
             if (!check_inbounds(tmp_x2, tmp_y2, pjo)) {
                 pjo.allow_omitted_members();
                 continue;

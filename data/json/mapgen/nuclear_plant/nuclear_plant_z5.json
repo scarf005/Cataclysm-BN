@@ -57,7 +57,12 @@
       ],
       "terrain": {  },
       "furniture": {  },
-      "set": [ { "square": "radiation", "amount": [ 0, 10 ], "x": 0, "y": 0, "x2": 23, "y2": 23 } ],
+      "set": [
+        { "square": "radiation", "amount": [ 0, 10 ], "x": 0, "y": 0, "x2": 23, "y2": 23 },
+        { "square": "radiation", "amount": [ 0, 10 ], "x": 24, "y": 0, "x2": 47, "y2": 23 },
+        { "square": "radiation", "amount": [ 0, 10 ], "x": 0, "y": 24, "x2": 23, "y2": 47 },
+        { "square": "radiation", "amount": [ 0, 10 ], "x": 24, "y": 24, "x2": 47, "y2": 47 }
+      ],
       "palettes": [ "nuclear_plant_palette" ]
     }
   }
