@@ -1421,3 +1421,90 @@ TEST_CASE("conjured_non_food_stacks_with_found_items", "[crafting]") {
             craft_conjured("test_spread_conjured", "test_spread").has_flag(flag_NUTRIENT_OVERRIDE));
     }
 }
+
+/// Takes 10 flour from a 1-charge stack made from grain and a 9-charge plain stack.
+/// Expects 2 stacks back: 1 charge with the grain component and 9 plain charges.
+/// Before the fix, `consume_items` added all 10 charges to the grain stack,
+/// so the crafted food got the calories of grain flour for all 10 charges.
+TEST_CASE("takes_mixed_flour_stacks_as_separate_components", "[crafting][issue_770]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    clear_character(you);
+    auto grain_flour = item::spawn(itype_id("test_flour"), calendar::turn, 1);
+    grain_flour->add_component(item::spawn(itype_id("test_grain"), calendar::turn, 1));
+    you.i_add(std::move(grain_flour));
+    you.i_add(item::spawn(itype_id("test_flour"), calendar::turn, 9));
+
+    const auto selection =
+        comp_selection<item_comp>(usage_from::player, item_comp(itype_id("test_flour"), 10));
+    const auto used = you.consume_items(selection, 1, return_true<item>);
+
+    REQUIRE(used.size() == 2);
+    const auto has_grain = [](const auto& it) { return !it->get_components().empty(); };
+    const auto grain = std::ranges::find_if(used, has_grain);
+    const auto plain = std::ranges::find_if_not(used, has_grain);
+    REQUIRE(grain != used.end());
+    REQUIRE(plain != used.end());
+    CHECK((*grain)->charges == 1);
+    CHECK((*plain)->charges == 9);
+}
+
+/// Takes 10 flour from a 4-charge stack on the ground and a 6-charge stack in the inventory.
+/// Expects 1 stack of 10 charges back, because the two stacks are equal.
+TEST_CASE("merges_equal_flour_stacks_from_ground_and_inventory", "[crafting][issue_770]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    clear_character(you);
+    get_map().add_item(you.bub_pos(), item::spawn(itype_id("test_flour"), calendar::turn, 4));
+    you.i_add(item::spawn(itype_id("test_flour"), calendar::turn, 6));
+
+    const auto selection =
+        comp_selection<item_comp>(usage_from::both, item_comp(itype_id("test_flour"), 10));
+    const auto used = you.consume_items(selection, 1, return_true<item>);
+
+    REQUIRE(used.size() == 1);
+    CHECK(used.front()->charges == 10);
+}
+
+/// Takes 10 flour from a 4-charge favorite stack and a 6-charge plain stack.
+/// Expects 1 stack of 10 charges back, because both stacks have the same components.
+/// A split on the favorite mark would make batch crafting drop small stacks.
+TEST_CASE("merges_flour_stacks_that_differ_only_in_favorite_mark", "[crafting][issue_770]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    clear_character(you);
+    auto favorite = item::spawn(itype_id("test_flour"), calendar::turn, 4);
+    favorite->set_favorite(true);
+    you.i_add(std::move(favorite));
+    you.i_add(item::spawn(itype_id("test_flour"), calendar::turn, 6));
+
+    const auto selection =
+        comp_selection<item_comp>(usage_from::player, item_comp(itype_id("test_flour"), 10));
+    const auto used = you.consume_items(selection, 1, return_true<item>);
+
+    REQUIRE(used.size() == 1);
+    CHECK(used.front()->charges == 10);
+}
+
+/// Splits a 1-charge grain flour stack and a 19-charge plain stack over a batch of 2 results.
+/// Expects the 2 results to get 20 flour charges in total, with the grain charge on 1 result.
+/// Integer division gave each result 0 grain and 9 plain charges, so 2 charges were lost.
+TEST_CASE("keeps_every_charge_when_splitting_components_over_a_batch", "[crafting][issue_770]") {
+    auto grain_flour = item::spawn(itype_id("test_flour"), calendar::turn, 1);
+    grain_flour->add_component(item::spawn(itype_id("test_grain"), calendar::turn, 1));
+    auto plain = item::spawn(itype_id("test_flour"), calendar::turn, 19);
+    const auto used = std::vector<item*>{&*grain_flour, &*plain};
+
+    auto total = 0;
+    auto grain = 0;
+    for (auto offset = size_t{0}; offset < 2; ++offset) {
+        auto result = item::spawn(itype_id("test_flour"), calendar::turn, 1);
+        set_components(*result, used, 2, offset);
+        for (const auto* comp : result->get_components()) {
+            total += comp->charges;
+            grain += comp->get_components().empty() ? 0 : comp->charges;
+        }
+    }
+    CHECK(total == 20);
+    CHECK(grain == 1);
+}

@@ -1,0 +1,30 @@
+[
+  {
+    "id": "test_flour",
+    "type": "COMESTIBLE",
+    "comestible_type": "FOOD",
+    "name": { "str_sp": "TEST flour" },
+    "description": "Flour for tests that mix stacks with different ingredients.",
+    "weight": "10 g",
+    "volume": "10 ml",
+    "calories": 30,
+    "charges": 1,
+    "stack_size": 20,
+    "material": [ "wheat" ],
+    "symbol": "%",
+    "color": "white"
+  },
+  {
+    "id": "test_grain",
+    "type": "COMESTIBLE",
+    "comestible_type": "FOOD",
+    "name": { "str_sp": "TEST grain" },
+    "description": "Grain that marks a TEST flour stack as made from it.",
+    "weight": "10 g",
+    "volume": "10 ml",
+    "calories": 40,
+    "material": [ "wheat" ],
+    "symbol": "%",
+    "color": "brown"
+  }
+]
