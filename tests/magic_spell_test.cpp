@@ -738,3 +738,17 @@ TEST_CASE("spell effect - recover_energy", "[magic][spell][effect][recover_energ
         CHECK(dummy.get_pain() == 2);
     }
 }
+
+/// Checks that spell duration fields accept time strings.
+/// Other JSON durations use strings such as "100 s", so modders write them for spells too.
+/// Input: test_spell_duration_units with "100 s", "10 s" and "250 s".
+/// Expected: 10000, 1000 and 25000 moves, and "1 minute and 50 seconds" at level 1.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/6407
+TEST_CASE("spell_duration_accepts_time_units", "[magic][spell][duration]") {
+    const auto& type = spell_id("test_spell_duration_units").obj();
+
+    CHECK(type.min_duration == 10000);
+    CHECK(type.duration_increment == 1000);
+    CHECK(type.max_duration == 25000);
+    CHECK(spell_duration_string(type.id, 1) == "1 minute and 50 seconds");
+}
