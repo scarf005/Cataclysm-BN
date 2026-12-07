@@ -390,3 +390,39 @@ TEST_CASE("npc_muscle_engine_broken_limbs", "[.][vehicle][muscle][npc][injury]")
         }
     }
 }
+
+/// Checks when an electric bicycle uses the stamina of the rider.
+/// The rider sits on the pedals of bicycle_electric_test. The electric motor is on, the battery
+/// is full, and the bicycle does not move. Ten idle turns keep the rider's stamina at 500.
+/// One turn of thrust then uses stamina, because the rider pedals. Thrust also runs at cruise
+/// speed. See https://github.com/cataclysmbn/Cataclysm-BN/issues/5373
+TEST_CASE(
+    "uses rider stamina under thrust but not while the electric bicycle idles",
+    "[vehicle][muscle][engine]") {
+    clear_all_state();
+    build_test_map(ter_id("t_pavement"));
+    auto& here = get_map();
+    auto& you = get_avatar();
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    auto* veh_ptr = here.add_vehicle(vproto_id("bicycle_electric_test"), origin, 0_degrees, 0, 0);
+    REQUIRE(veh_ptr != nullptr);
+    const auto pedals = veh_ptr->get_avail_parts("MUSCLE_LEGS");
+    REQUIRE(pedals.begin() != pedals.end());
+    const auto seat = (*pedals.begin()).pos();
+    you.setpos(seat);
+    here.board_vehicle(seat, &you);
+    veh_ptr->charge_battery(10000);
+    for (const auto e : veh_ptr->engines) { veh_ptr->part(e).enabled = true; }
+    veh_ptr->engine_on = true;
+    veh_ptr->velocity = 0;
+    REQUIRE(veh_ptr->fuel_left(fuel_type_muscle) > 0);
+    REQUIRE(veh_ptr->current_acceleration() > 0);
+
+    you.set_stamina(500);
+    for (auto i = 0; i < 10; i++) { veh_ptr->idle(true); }
+    CHECK(you.get_stamina() == 500);
+
+    veh_ptr->cruise_on = false;
+    veh_ptr->thrust(1);
+    CHECK(you.get_stamina() < 500);
+}
