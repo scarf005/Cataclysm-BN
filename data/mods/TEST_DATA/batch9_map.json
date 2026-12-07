@@ -1,5 +1,83 @@
 [
   {
+    "type": "construction_group",
+    "id": "batch9_branch",
+    "name": "Build Test Branch"
+  },
+  {
+    "type": "terrain",
+    "id": "t_batch9_branch_1",
+    "name": "test branch stage 1",
+    "description": "A terrain for construction order tests.",
+    "symbol": "#",
+    "color": "white",
+    "move_cost": 2,
+    "flags": [ "TRANSPARENT" ]
+  },
+  {
+    "type": "terrain",
+    "id": "t_batch9_branch_2",
+    "name": "test branch stage 2",
+    "description": "A terrain for construction order tests.",
+    "symbol": "#",
+    "color": "white",
+    "move_cost": 2,
+    "flags": [ "TRANSPARENT" ]
+  },
+  {
+    "type": "terrain",
+    "id": "t_batch9_branch_3",
+    "name": "test branch stage 3",
+    "description": "A terrain for construction order tests.",
+    "symbol": "#",
+    "color": "white",
+    "move_cost": 2,
+    "flags": [ "TRANSPARENT" ]
+  },
+  {
+    "type": "construction",
+    "id": "constr_batch9_branch_a",
+    "group": "batch9_branch",
+    "//": "Undoes step 2.  It loads before step 1, so a first match picks it as the step before step 2.",
+    "category": "CONSTRUCT",
+    "required_skills": [ [ "fabrication", 0 ] ],
+    "time": "1 m",
+    "pre_terrain": "t_batch9_branch_2",
+    "post_terrain": "t_batch9_branch_1"
+  },
+  {
+    "type": "construction",
+    "id": "constr_batch9_branch_z",
+    "group": "batch9_branch",
+    "//": "Step 1.",
+    "category": "CONSTRUCT",
+    "required_skills": [ [ "fabrication", 0 ] ],
+    "time": "1 m",
+    "post_terrain": "t_batch9_branch_1"
+  },
+  {
+    "type": "construction",
+    "id": "constr_batch9_branch_y",
+    "group": "batch9_branch",
+    "//": "Step 2.",
+    "category": "CONSTRUCT",
+    "required_skills": [ [ "fabrication", 0 ] ],
+    "time": "1 m",
+    "pre_terrain": "t_batch9_branch_1",
+    "post_terrain": "t_batch9_branch_2"
+  },
+  {
+    "type": "construction",
+    "id": "constr_batch9_branch_b",
+    "group": "batch9_branch",
+    "//": "Step 3.",
+    "category": "CONSTRUCT",
+    "required_skills": [ [ "fabrication", 0 ] ],
+    "time": "1 m",
+    "pre_terrain": "t_batch9_branch_2",
+    "post_terrain": "t_batch9_branch_3"
+  },
+  {
     "type": "terrain",
     "id": "t_batch9_bedrock",
     "name": "test bedrock",
@@ -45,5 +123,51 @@
     "required_skills": [ [ "fabrication", 0 ] ],
     "time": "1 m",
     "post_terrain": "t_batch9_quarry_hole"
+  },
+  {
+    "type": "construction_group",
+    "id": "batch9_fence",
+    "name": "Build Test Fence"
+  },
+  {
+    "type": "terrain",
+    "id": "t_batch9_fence_posts",
+    "name": "test fence posts",
+    "description": "Fence posts for construction stage tests.",
+    "symbol": "#",
+    "color": "white",
+    "move_cost": 2,
+    "flags": [ "TRANSPARENT" ]
+  },
+  {
+    "type": "terrain",
+    "id": "t_batch9_fence",
+    "name": "test fence",
+    "description": "A fence for construction stage tests.",
+    "symbol": "#",
+    "color": "white",
+    "move_cost": 0,
+    "flags": [ "TRANSPARENT" ]
+  },
+  {
+    "type": "construction",
+    "id": "constr_batch9_fence",
+    "group": "batch9_fence",
+    "//": "Step 2.  Its id sorts before the id of step 1.",
+    "category": "CONSTRUCT",
+    "required_skills": [ [ "fabrication", 0 ] ],
+    "time": "1 m",
+    "pre_terrain": "t_batch9_fence_posts",
+    "post_terrain": "t_batch9_fence"
+  },
+  {
+    "type": "construction",
+    "id": "constr_batch9_fence_posts",
+    "group": "batch9_fence",
+    "//": "Step 1.",
+    "category": "CONSTRUCT",
+    "required_skills": [ [ "fabrication", 0 ] ],
+    "time": "1 m",
+    "post_terrain": "t_batch9_fence_posts"
   }
 ]

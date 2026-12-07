@@ -64,7 +64,10 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <deque>
 #include <iterator>
+#include <limits>
+#include <map>
 #include <memory>
 #include <numeric>
 #include <ranges>
@@ -222,18 +225,58 @@ namespace constructions
 
 void finalize()
 {
-    constructions_sorted.resize( all_constructions.get_all().size() );
-    for( const construction &c : all_constructions.get_all() ) {
-        if( c.is_blacklisted() ) {
-            continue;
-        }
-        constructions_sorted.push_back( c.id.id() );
-    }
-    std::ranges::sort( constructions_sorted,
-    [&]( const construction_id & l, const construction_id & r ) -> bool {
-        lexicographic<construction> cmp;
-        return cmp( l->id, r->id );
+    namespace ranges = std::ranges;
+    using namespace std::views;
+    const auto &all = all_constructions.get_all();
+    constructions_sorted = all
+    | filter( []( const construction & c ) { return !c.is_blacklisted(); } )
+    | transform( []( const construction & c ) { return c.id.id(); } )
+    | ranges::to<std::vector>();
+    ranges::sort( constructions_sorted, lexicographic<construction>(), []( const construction_id & c ) {
+        return c->id;
     } );
+    // Order the stages of each group by build order, in the places of that group in the list.
+    auto places = std::map<construction_group_str_id, std::vector<size_t>>();
+    for( auto i = size_t{ 0 }; i < constructions_sorted.size(); i++ ) {
+        places[constructions_sorted[i]->group].push_back( i );
+    }
+    // `from` leads to `to` if it makes all of the pre_terrain and pre_furniture of `to`.
+    const auto leads_to = []( const construction & from, const construction & to ) {
+        return from.id != to.id && ( !to.pre_terrain.is_empty() || !to.pre_furniture.is_empty() ) &&
+               ( to.pre_terrain.is_empty() || from.post_terrain == to.pre_terrain ) &&
+               ( to.pre_furniture.is_empty() || from.post_furniture == to.pre_furniture );
+    };
+    // The stage of a construction is its shortest build path from a construction of its group that
+    // no other construction of the group leads to. A construction in a loop without such a start
+    // comes last.
+    auto stages = std::vector<int>( all.size(), std::numeric_limits<int>::max() );
+    for( const auto &[group, group_places] : places ) {
+        auto members = group_places
+        | transform( [&]( size_t i ) { return constructions_sorted[i]; } )
+        | ranges::to<std::vector>();
+        auto next = std::deque<construction_id>();
+        for( const auto &c : members ) {
+            if( ranges::none_of( members, [&]( const construction_id & o ) { return leads_to( *o, *c ); } ) ) {
+                stages[c.to_i()] = 0;
+                next.push_back( c );
+            }
+        }
+        for( ; !next.empty(); next.pop_front() ) {
+            const auto &from = next.front();
+            for( const auto &c : members ) {
+                if( stages[c.to_i()] == std::numeric_limits<int>::max() && leads_to( *from, *c ) ) {
+                    stages[c.to_i()] = stages[from.to_i()] + 1;
+                    next.push_back( c );
+                }
+            }
+        }
+        ranges::stable_sort( members, {}, [&]( const construction_id & c ) {
+            return stages[c.to_i()];
+        } );
+        for( auto i = size_t{ 0 }; i < members.size(); i++ ) {
+            constructions_sorted[group_places[i]] = members[i];
+        }
+    }
 }
 
 const std::vector<construction_id> &get_all_sorted()
