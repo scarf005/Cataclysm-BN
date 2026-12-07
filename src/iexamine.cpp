@@ -68,6 +68,7 @@
 #include "inventory.h"
 #include "item.h"
 #include "item_contents.h"
+#include "item_factory.h"
 #include "item/item_stack.h"
 #include "iuse.h"
 #include "iuse_actor.h"
@@ -5064,9 +5065,17 @@ std::vector<itype> furn_t::crafting_ammo_item_types() const
     std::vector<itype> pseudo_ammo_list;
     if( !pseudo_list.empty() ) {
         for( const itype &pseudo : pseudo_list ) {
-            if( pseudo.tool && !pseudo.tool->ammo_id.empty() ) {
-                const itype_id &iid = ammotype( *pseudo.tool->ammo_id.begin() )->default_ammotype();
-                pseudo_ammo_list.push_back( *iid );
+            if( !pseudo.tool ) {
+                continue;
+            }
+            for( const auto &ammo : pseudo.tool->ammo_id ) {
+                pseudo_ammo_list.push_back( *ammo->default_ammotype() );
+                // Also list other items of the ammo type, such as coal for a charcoal forge.
+                for( const itype *other : item_controller->find( [&]( const itype & t ) {
+                return t.ammo && t.ammo->type == ammo && t.get_id() != ammo->default_ammotype();
+                } ) ) {
+                    pseudo_ammo_list.push_back( *other );
+                }
             }
         }
     }
@@ -5091,6 +5100,19 @@ const units::volume MAX_FOOD_VOLUME_MILLING = units::from_liter( 100 );
 const units::volume MAX_FOOD_VOLUME = units::from_liter( 20 );
 const units::volume MAX_FOOD_VOLUME_PORTABLE = units::from_liter( 15 );
 } // namespace sm_rack
+
+auto iexamine::reload_furniture_capacity( const tripoint_bub_ms &examp, const itype &ammo ) -> int
+{
+    auto &here = get_map();
+    // Count every fuel of the ammo type, such as charcoal when loading coal.
+    auto fuel_volume = 0_ml;
+    for( const item *it : here.i_at( examp ) ) {
+        if( ammo.ammo && it->is_ammo() && it->ammo_type() == ammo.ammo->type ) {
+            fuel_volume += it->volume();
+        }
+    }
+    return ammo.charges_per_volume( std::max( here.furn( examp )->max_volume - fuel_volume, 0_ml ) );
+}
 
 void iexamine::reload_furniture( player &p, const tripoint_bub_ms &examp )
 {
@@ -5149,22 +5171,20 @@ void iexamine::reload_furniture( player &p, const tripoint_bub_ms &examp )
         }
     }
 
-    // Note that this can lead to hammerspace as each ammo type doesn't take other items on the tile into account.
-    const int max_amount_in_furn = cur_ammo->charges_per_volume( f.max_volume );
-    const int max_reload_amount = max_amount_in_furn - amount_in_furn;
+    const auto max_reload_amount = reload_furniture_capacity( examp, *cur_ammo );
     if( max_reload_amount <= 0 ) {
         return;
     }
 
-    // Check for charcoal to load around the rack as if crafting
+    // Check for charcoal or other items of its ammo type to load around the rack as if crafting
     int amount_nearby = 0;
-    if( cur_ammo->get_id() == itype_charcoal ) {
+    if( cur_ammo->ammo && cur_ammo->ammo->type == itype_charcoal->ammo->type ) {
         for( const tripoint_bub_ms &pt : here.points_in_radius( examp, PICKUP_RANGE ) ) {
             if( pt == examp ) {
                 continue;
             }
             for( const item *it : here.i_at( pt ) ) {
-                if( it->typeId() == itype_charcoal ) {
+                if( it->type == cur_ammo ) {
                     amount_nearby += it->charges;
                 }
             }
@@ -5227,7 +5247,7 @@ void iexamine::reload_furniture( player &p, const tripoint_bub_ms &examp )
             auto ground_items = here.i_at( pt );
             for( auto iter = ground_items.begin(); iter != ground_items.end() && remaining > 0; ) {
                 item *it = *iter;
-                if( it->typeId() == itype_charcoal ) {
+                if( it->type == cur_ammo ) {
                     const int to_take = std::min( remaining, it->charges );
                     if( to_take >= it->charges ) {
                         detached_ptr<item> det;
@@ -5330,7 +5350,12 @@ void iexamine::use_furn_fake_item( player &p, const tripoint_bub_ms &examp )
         fake_item.charges = grid.get_resource();
         charge_type = charges_type::grid;
     } else if( ammo != itype_id::NULL_ID() ) {
-        fake_item.charges = count_charges_in_list( &*ammo, m.i_at( examp ) );
+        // Count every item of the ammo type, such as coal in a charcoal forge.
+        for( const item *fuel : m.i_at( examp ) ) {
+            if( fuel->is_ammo() && fake_item.ammo_types().contains( fuel->ammo_type() ) ) {
+                fake_item.charges += fuel->charges;
+            }
+        }
         charge_type = charges_type::ammo_from_map;
     }
 
@@ -5359,7 +5384,7 @@ void iexamine::use_furn_fake_item( player &p, const tripoint_bub_ms &examp )
         }
         case charges_type::ammo_from_map: {
             int by_ref = discharged_ammo;
-            m.use_charges( examp, 0, ammo->get_id(), by_ref );
+            m.use_charges( examp, 0, cur_tool.get_id(), by_ref );
             if( by_ref != 0 ) {
                 debugmsg( "Discharged fake item %s more ammo than %s has at %s.",
                           cur_tool.get_id().c_str(),

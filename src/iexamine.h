@@ -99,6 +99,8 @@ void fvat_empty( player &p, const tripoint_bub_ms &examp );
 void fvat_full( player &p, const tripoint_bub_ms &examp );
 void keg( player &p, const tripoint_bub_ms &examp );
 void reload_furniture( player &p, const tripoint_bub_ms &examp );
+/// Returns how many charges of `ammo` fit into the furniture at `examp`.
+auto reload_furniture_capacity( const tripoint_bub_ms &examp, const itype &ammo ) -> int;
 void use_furn_fake_item( player &p, const tripoint_bub_ms &examp );
 void curtains( player &p, const tripoint_bub_ms &examp );
 void sign( player &p, const tripoint_bub_ms &examp );
