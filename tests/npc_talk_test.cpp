@@ -20,6 +20,7 @@
 #include "npc.h"
 #include "npc_favor.h"
 #include "npctalk.h"
+#include "output.h"
 #include "pimpl.h"
 #include "player.h"
 #include "player_helpers.h"
@@ -1094,4 +1095,67 @@ TEST_CASE("u_has_item_category_counts_rounds", "[npc_talk]") {
 
     CHECK(condition(R"({ "u_has_item_category": "ammo", "count": 50 })")(d));
     CHECK_FALSE(condition(R"({ "u_has_item_category": "ammo", "count": 51 })")(d));
+}
+
+/// Checks "Delivering <item>" with 3 kits (issue #9351). A kit is a whole item without charges,
+/// like a first aid kit. Expects a price line for 3 kits, and expects all 3 kits to move to the
+/// NPC.
+TEST_CASE("npc_talk_bulk_donate_counts_whole_items", "[npc_talk]") {
+    clear_all_state();
+    dialogue d;
+    auto& talker_npc = prep_test(d);
+    auto& you = get_avatar();
+    you.wear_item(item::spawn("backpack"), false);
+    const auto kit = itype_id("test_bulk_trade_kit");
+    auto deliver = talk_effect_fun_t();
+    deliver.set_bulk_trade_accept(false);
+
+    for (auto i = 0; i < 3; i++) { you.i_add(item::spawn(kit)); }
+    REQUIRE(you.amount_of(kit) == 3);
+    const auto npc_kits = talker_npc.amount_of(kit);
+    auto line = std::string("<topic_item_your_total_price>");
+    parse_tags(line, you, talker_npc, kit);
+    CHECK(line == format_money(3 * item::spawn_temporary(kit)->price(true)));
+
+    d.cur_item = kit;
+    deliver(d);
+
+    CHECK(you.amount_of(kit) == 0);
+    CHECK(talker_npc.amount_of(kit) == npc_kits + 3);
+    clear_all_state();
+}
+
+/// Checks "Delivering <item>" with 5 waterskins. Expects a price line for the 2 empty waterskins in
+/// the backpack, and expects only those 2 to move to the NPC. Expects you to keep the filled, worn
+/// and wielded waterskins, and the food in the filled one.
+TEST_CASE("npc_talk_bulk_donate_skips_filled_worn_and_wielded", "[npc_talk]") {
+    clear_all_state();
+    dialogue d;
+    auto& talker_npc = prep_test(d);
+    auto& you = get_avatar();
+    const auto skin = itype_id("test_waterskin");
+    you.wear_item(item::spawn("test_backpack"), false);
+    you.wear_item(item::spawn(skin), false);
+    you.set_primary_weapon(item::spawn(skin));
+    auto filled = item::spawn(skin);
+    filled->put_in(item::spawn("test_rot_food"));
+    you.i_add(std::move(filled));
+    for (auto i = 0; i < 2; i++) { you.i_add(item::spawn(skin)); }
+    REQUIRE(you.amount_of(skin) == 5);
+    const auto npc_skins = talker_npc.amount_of(skin);
+    auto line = std::string("<topic_item_your_total_price>");
+    parse_tags(line, you, talker_npc, skin);
+    CHECK(line == format_money(2 * item::spawn_temporary(skin)->price(true)));
+
+    auto deliver = talk_effect_fun_t();
+    deliver.set_bulk_trade_accept(false);
+    d.cur_item = skin;
+    deliver(d);
+
+    CHECK(you.amount_of(skin) == 3);
+    CHECK(you.amount_of(itype_id("test_rot_food")) == 1);
+    CHECK(you.is_wearing(skin));
+    CHECK(you.primary_weapon().typeId() == skin);
+    CHECK(talker_npc.amount_of(skin) == npc_skins + 2);
+    clear_all_state();
 }

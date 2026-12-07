@@ -1,0 +1,15 @@
+[
+  {
+    "id": "test_bulk_trade_kit",
+    "type": "GENERIC",
+    "name": { "str": "TEST bulk trade kit" },
+    "description": "A whole item without charges for bulk trade tests.",
+    "weight": "200 g",
+    "volume": "500 ml",
+    "price": "30 USD",
+    "price_postapoc": "30 USD",
+    "material": [ "plastic" ],
+    "symbol": "+",
+    "color": "white"
+  }
+]
