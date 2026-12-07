@@ -62,5 +62,43 @@
     "description": "A test item that places an NPC where it lands when thrown.",
     "use_action": [ { "type": "place_npc", "npc_class_id": "test_npc_summoned", "summon_msg": "An NPC appears." } ],
     "extend": { "flags": [ "ACT_ON_RANGED_HIT" ] }
+  },
+  {
+    "type": "requirement",
+    "id": "test_spell_rock_req",
+    "components": [ [ [ "test_rock", 1 ] ] ]
+  },
+  {
+    "id": "test_spell_rock_pew",
+    "type": "SPELL",
+    "name": "TEST rock pew",
+    "description": "Needs one test rock to cast.",
+    "effect": "target_attack",
+    "damage_type": "true",
+    "valid_targets": [ "hostile" ],
+    "max_level": 1,
+    "min_damage": 1,
+    "max_damage": 1,
+    "min_range": 5,
+    "max_range": 5,
+    "spell_class": "NONE",
+    "difficulty": 1,
+    "base_casting_time": 100,
+    "base_energy_cost": 10,
+    "energy_source": "MANA",
+    "components": "test_spell_rock_req"
+  },
+  {
+    "id": "test_spell_rock_wand",
+    "type": "TOOL",
+    "name": { "str": "TEST rock wand" },
+    "description": "Casts TEST rock pew with the user's mana.",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "material": [ "wood" ],
+    "symbol": "/",
+    "color": "brown",
+    "flags": [ "USE_PLAYER_ENERGY" ],
+    "use_action": { "type": "cast_spell", "spell_id": "test_spell_rock_pew", "no_fail": true, "level": 1 }
   }
 ]
