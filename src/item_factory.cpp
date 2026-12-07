@@ -8,6 +8,7 @@
 #include <iuse.h>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <stdexcept>
 #include <type_traits>
 #include <unordered_map>
@@ -57,6 +58,7 @@ class player;
 #include "utils/string_id.h"
 #include "utils/string_utils.h"
 #include "text_snippets.h"
+#include "thread_pool.h"
 #include "translations.h"
 #include "ui.h"
 #include "units.h"
@@ -243,7 +245,7 @@ auto defmode_name( itype &obj )
 
 } //namespace
 
-void Item_factory::finalize_pre( itype &obj )
+void Item_factory::finalize_pre( itype &obj, const bool no_vitamins )
 {
     // TODO: separate repairing from reinforcing/enhancement
     if( obj.damage_max() == obj.damage_min() ) {
@@ -266,28 +268,6 @@ void Item_factory::finalize_pre( itype &obj )
         }
 
         obj.attacks["DEFAULT"] = att;
-    }
-
-    // add usage methods (with default values) based upon qualities
-    // if a method was already set the specific values remain unchanged
-    for( const auto &q : obj.qualities ) {
-        for( const auto &u : q.first.obj().usages ) {
-            if( q.second >= u.first ) {
-                emplace_usage( obj.use_methods, u.second );
-            }
-        }
-    }
-
-    if( obj.mod ) {
-        std::string func = obj.gunmod ? "GUNMOD_ATTACH" : "TOOLMOD_ATTACH";
-        emplace_usage( obj.use_methods, func );
-    } else if( obj.gun ) {
-        const std::string func = "detach_gunmods";
-        emplace_usage( obj.use_methods, func );
-    }
-
-    if( get_option<bool>( "NO_FAULTS" ) ) {
-        obj.faults.clear();
     }
 
     // If no category was forced via JSON automatically calculate one now
@@ -560,17 +540,14 @@ void Item_factory::finalize_pre( itype &obj )
                 obj.gun->handling = burst_only ? 25 : 15;
             }
         }
-
-        obj.gun->reload_noise = _( obj.gun->reload_noise );
     }
 
     set_allergy_flags( obj );
     hflesh_to_flesh( obj );
-    npc_implied_flags( obj );
 
     if( obj.comestible ) {
         std::map<vitamin_id, int> &vitamins = obj.comestible->default_nutrition.vitamins;
-        if( get_option<bool>( "NO_VITAMINS" ) ) {
+        if( no_vitamins ) {
             for( auto &vit : vitamins ) {
                 if( vit.first->type() == vitamin_type::VITAMIN ) {
                     vit.second = 0;
@@ -597,6 +574,34 @@ void Item_factory::finalize_pre( itype &obj )
             }
         }
     }
+}
+
+void Item_factory::finalize_pre_shared( itype &obj )
+{
+    // add usage methods (with default values) based upon qualities
+    // if a method was already set the specific values remain unchanged
+    for( const auto &q : obj.qualities ) {
+        for( const auto &u : q.first.obj().usages ) {
+            if( q.second >= u.first ) {
+                emplace_usage( obj.use_methods, u.second );
+            }
+        }
+    }
+
+    if( obj.mod ) {
+        emplace_usage( obj.use_methods, obj.gunmod ? "GUNMOD_ATTACH" : "TOOLMOD_ATTACH" );
+    } else if( obj.gun ) {
+        emplace_usage( obj.use_methods, "detach_gunmods" );
+    }
+
+    if( get_option<bool>( "NO_FAULTS" ) ) {
+        obj.faults.clear();
+    }
+
+    if( obj.gun ) {
+        obj.gun->reload_noise = _( obj.gun->reload_noise );
+    }
+    npc_implied_flags( obj );
 
     if( obj.tool ) {
         if( !obj.tool->subtype.is_empty() && has_template( obj.tool->subtype ) ) {
@@ -720,9 +725,8 @@ void Item_factory::finalize_post( itype &obj )
     if( !obj.magazines.empty() ) {
         for( const auto [ammotype, mags] : obj.magazines ) {
             for( const auto &mag : mags ) {
-                if( magazines_like.contains( mag ) ) {
-                    const auto &mags_like = magazines_like[mag];
-                    obj.magazines[ammotype].insert( mags_like.begin(), mags_like.end() );
+                if( const auto mags_like = magazines_like.find( mag ); mags_like != magazines_like.end() ) {
+                    obj.magazines[ammotype].insert( mags_like->second.begin(), mags_like->second.end() );
                 }
             }
         }
@@ -739,7 +743,7 @@ void Item_factory::finalize_post( itype &obj )
 
         // check if item can be repaired with any of the actions?
         for( const auto &act : repair_actions ) {
-            const use_function *func = m_templates[tool].get_use( act );
+            const auto *func = m_templates.at( tool ).get_use( act );
             if( func == nullptr ) {
                 continue;
             }
@@ -785,19 +789,34 @@ void Item_factory::finalize()
     // we can no longer add or adjust static item templates
     frozen = true;
 
-    for( auto &e : m_templates ) {
-        finalize_pre( e.second );
-        register_cached_uses( e.second );
+    const auto no_vitamins = get_option<bool>( "NO_VITAMINS" );
+    const auto types = m_templates | std::views::values | std::views::transform( []( itype & t ) {
+        return &t;
+    } ) | std::ranges::to<std::vector>();
+    // finalize_pre and finalize_post change only their own item type, so run them on pool
+    // workers. Use small tasks: then a worker that is busy with other work delays only a few items.
+    const auto on_workers = [&types]( const auto & f ) {
+        parallel_for_chunked( 0, static_cast<int>( types.size() ), 64, [&]( const int i ) {
+            f( *types[i] );
+        } );
+    };
+    on_workers( [&]( itype & obj ) {
+        finalize_pre( obj, no_vitamins );
+    } );
+    for( itype *const obj : types ) {
+        finalize_pre_shared( *obj );
+        register_cached_uses( *obj );
     }
-
-    for( auto &e : m_templates ) {
-        finalize_post( e.second );
-    }
+    on_workers( [this]( itype & obj ) {
+        finalize_post( obj );
+    } );
+    drain_worker_thread_debugmsgs();
 
     // We may actually have some runtimes here - ones loaded from saved game
     // TODO: support for runtimes that repair
     for( auto &e : m_runtimes ) {
-        finalize_pre( *e.second );
+        finalize_pre( *e.second, no_vitamins );
+        finalize_pre_shared( *e.second );
         finalize_post( *e.second );
     }
 
@@ -1030,7 +1049,8 @@ void Item_factory::add_item_type( const itype &def )
     auto &new_item_ptr = m_runtimes[ def.id ];
     new_item_ptr = std::make_unique<itype>( def );
     if( frozen ) {
-        finalize_pre( *new_item_ptr );
+        finalize_pre( *new_item_ptr, get_option<bool>( "NO_VITAMINS" ) );
+        finalize_pre_shared( *new_item_ptr );
         finalize_post( *new_item_ptr );
     }
 }

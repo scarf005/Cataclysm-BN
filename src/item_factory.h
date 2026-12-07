@@ -357,8 +357,14 @@ class Item_factory
 
         void finalize_item_blacklist();
 
-        /** Applies part of finalization that don't depend on other items. */
-        void finalize_pre( itype &obj );
+        /// Apply the part of finalization that does not depend on other items. It changes only
+        /// `obj`, so call it for several items at once on pool workers. `no_vitamins` is the value
+        /// of the NO_VITAMINS option.
+        void finalize_pre( itype &obj, bool no_vitamins );
+        /// Apply the rest of finalize_pre on the main thread, one item at a time. This part changes
+        /// data shared by all items, or calls code that is not safe on pool workers: use actors,
+        /// Lua, translations and options.
+        void finalize_pre_shared( itype &obj );
         /** Registers the item as having repair actions (if it has any). */
         void register_cached_uses( const itype &obj );
         /** Applies part of finalization that depends on other items. */
