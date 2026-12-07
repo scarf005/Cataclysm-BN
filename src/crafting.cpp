@@ -1391,23 +1391,48 @@ bool Character::can_continue_craft( item &craft )
         }
     }
 
-    if( !craft.has_tools_to_continue() ) {
+    // Adjust the charges of a tool for the next 5% progress of all batches
+    const auto for_next_step = [&craft]( tool_comp tool ) {
+        if( tool.count > 0 ) {
+            tool.count = std::max( crafting::charges_for_continuing( tool.count * craft.charges ), 1 );
+        }
+        return tool;
+    };
 
-        const std::vector<std::vector<tool_comp>> &tool_reqs = rec.simple_requirements().get_tools();
+    // Select the tools again if a cached tool is gone, for example a fire that went out.
+    // A fully prepaid craft paid all of its charges at the start.
+    const auto prepaid = craft.get_var( "craft_tools_fully_prepaid", 0 ) == 1;
+    const auto has_cached_tool = [&]( const comp_selection<tool_comp> &sel ) {
+        return ( prepaid && sel.comp.count > 0 ) ||
+        requirement_data( { { for_next_step( sel.comp ) } }, {}, {} ).can_make_with_inventory(
+            crafting_inventory(), return_true<item> );
+    };
+    auto kept_tools = craft.get_cached_tool_selections();
+    if( craft.has_tools_to_continue() && !std::ranges::all_of( kept_tools, has_cached_tool ) ) {
+        craft.set_tools_to_continue( false );
+    }
+
+    if( !craft.has_tools_to_continue() ) {
+        std::erase_if( kept_tools, std::not_fn( has_cached_tool ) );
+
+        // Select tools only for the groups without a kept tool
+        std::vector<std::vector<tool_comp>> tool_reqs;
+        for( const std::vector<tool_comp> &alternatives : rec.simple_requirements().get_tools() ) {
+            if( std::ranges::none_of( kept_tools, [&]( const comp_selection<tool_comp> &sel ) {
+            return std::ranges::any_of( alternatives, [&]( const tool_comp & tool ) {
+                return tool.type == sel.comp.type;
+            } );
+            } ) ) {
+                tool_reqs.push_back( alternatives );
+            }
+        }
         const int batch_size = craft.charges;
 
         std::vector<std::vector<tool_comp>> adjusted_tool_reqs;
         for( const std::vector<tool_comp> &alternatives : tool_reqs ) {
             std::vector<tool_comp> adjusted_alternatives;
             for( const tool_comp &alternative : alternatives ) {
-                tool_comp adjusted_alternative = alternative;
-                if( adjusted_alternative.count > 0 ) {
-                    adjusted_alternative.count *= batch_size;
-                    // Only for the next 5% progress
-                    adjusted_alternative.count = std::max(
-                                                     crafting::charges_for_continuing( adjusted_alternative.count ), 1 );
-                }
-                adjusted_alternatives.push_back( adjusted_alternative );
+                adjusted_alternatives.push_back( for_next_step( alternative ) );
             }
             adjusted_tool_reqs.push_back( adjusted_alternatives );
         }
@@ -1442,6 +1467,16 @@ bool Character::can_continue_craft( item &craft )
             new_tool_selections.push_back( selection );
         }
 
+        // Charge a new charged tool each step. Keep the prepaid tools at 0 charges.
+        if( prepaid && std::ranges::any_of( new_tool_selections, []( const auto & sel ) {
+        return sel.comp.count > 0;
+    } ) ) {
+            for( comp_selection<tool_comp> &sel : kept_tools ) {
+                sel.comp.count = std::min( sel.comp.count, 0 );
+            }
+            craft.set_var( "craft_tools_fully_prepaid", 0 );
+        }
+        new_tool_selections.insert( new_tool_selections.begin(), kept_tools.begin(), kept_tools.end() );
         craft.set_cached_tool_selections( new_tool_selections );
         craft.set_tools_to_continue( true );
     }
