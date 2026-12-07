@@ -6867,51 +6867,7 @@ void iexamine::autodoc( player &p, const tripoint_bub_ms &examp )
                 return;
             }
 
-            int broken_limbs_count = 0;
-            for( const bodypart_id &part : patient.get_all_body_parts( true ) ) {
-                const bool broken = patient.is_limb_broken( part );
-                if( !broken ) {
-                    continue;
-                }
-                broken_limbs_count++;
-                patient.moves -= 500;
-                // TODO: fail here if unable to perform the action, i.e. can't wear more, trait mismatch.
-                int quantity = 1;
-                if( part == bodypart_id( "arm_l" ) || part == bodypart_id( "arm_r" ) ) {
-                    if( !arm_splints.empty() ) {
-                        for( detached_ptr<item> &it : get_map().use_amount( examp, 1, itype_arm_splint, quantity ) ) {
-                            patient.wear_item( std::move( it ), false );
-                        }
-                    } else {
-                        popup( _( "Internal supply of arm splints exhausted.  Splinting broken arms impossible.  Exiting." ) );
-                        continue;
-                    }
-                } else if( part == bodypart_id( "leg_l" ) || part == bodypart_id( "leg_r" ) ) {
-                    if( !leg_splints.empty() ) {
-                        for( detached_ptr<item> &it : get_map().use_amount( examp, 1, itype_leg_splint, quantity ) ) {
-                            patient.wear_item( std::move( it ), false );
-                        }
-                    } else {
-                        popup( _( "Internal supply of leg splints exhausted.  Splinting broken legs impossible.  Exiting." ) );
-                        continue;
-                    }
-                }
-
-                if( patient.worn_with_flag( flag_SPLINT, part ) ) {
-                    patient.add_msg_player_or_npc( m_good, _( "The machine rapidly sets and splints your broken %s." ),
-                                                   _( "The machine rapidly sets and splints <npcname>'s broken %s." ),
-                                                   body_part_name( part ) );
-                    // TODO: Prevent exploits with hp draining stuff?
-                    int heal_amt = patient.get_part_hp_max( part ) / 2 - patient.get_part_hp_cur( part );
-                    if( heal_amt > 0 ) {
-                        patient.heal( part, heal_amt );
-                    }
-                }
-            }
-            if( broken_limbs_count == 0 ) {
-                popup_player_or_npc( patient, _( "You have no limbs that require splinting." ),
-                                     _( "<npcname> doesn't have limbs that require splinting." ) );
-            }
+            autodoc_splint_limbs( patient, examp );
             break;
         }
 
@@ -7008,6 +6964,58 @@ void iexamine::autodoc( player &p, const tripoint_bub_ms &examp )
 
         default:
             return;
+    }
+}
+
+auto iexamine::autodoc_splint_limbs( player &patient, const tripoint_bub_ms &examp ) -> void
+{
+    auto broken_limbs_count = 0;
+    for( const bodypart_id &part : patient.get_all_body_parts( true ) ) {
+        if( !patient.is_limb_broken( part ) ) {
+            continue;
+        }
+        broken_limbs_count++;
+        patient.moves -= 500;
+        auto quantity = 1;
+        const auto arm = part == bodypart_id( "arm_l" ) || part == bodypart_id( "arm_r" );
+        const auto leg = part == bodypart_id( "leg_l" ) || part == bodypart_id( "leg_r" );
+        // Skip limbs that already wear a splint. A splint put on one arm can end up on the other.
+        if( ( arm || leg ) && !patient.worn_with_flag( flag_SPLINT, part ) ) {
+            const auto &splint_type = arm ? itype_arm_splint : itype_leg_splint;
+            // Check whether the patient can wear the splint before you take it from the supply.
+            const auto wearable = patient.can_wear( *item::spawn_temporary( splint_type ) );
+            if( !wearable.success() ) {
+                popup( wearable.str() );
+            } else {
+                auto splints = get_map().use_amount( examp, 1, splint_type, quantity );
+                if( splints.empty() ) {
+                    popup( arm
+                           ? _( "Internal supply of arm splints exhausted.  Splinting broken arms impossible.  Exiting." )
+                           : _( "Internal supply of leg splints exhausted.  Splinting broken legs impossible.  Exiting." ) );
+                }
+                for( auto &it : splints ) {
+                    // Put back a splint that the patient did not wear.
+                    if( auto rejected = patient.wear_item( std::move( it ), false ) ) {
+                        get_map().add_item_or_charges( examp, std::move( rejected ) );
+                    }
+                }
+            }
+        }
+
+        if( patient.worn_with_flag( flag_SPLINT, part ) ) {
+            patient.add_msg_player_or_npc( m_good, _( "The machine rapidly sets and splints your broken %s." ),
+                                           _( "The machine rapidly sets and splints <npcname>'s broken %s." ),
+                                           body_part_name( part ) );
+            // TODO: Prevent exploits with hp draining stuff?
+            const auto heal_amt = patient.get_part_hp_max( part ) / 2 - patient.get_part_hp_cur( part );
+            if( heal_amt > 0 ) {
+                patient.heal( part, heal_amt );
+            }
+        }
+    }
+    if( broken_limbs_count == 0 ) {
+        popup_player_or_npc( patient, _( "You have no limbs that require splinting." ),
+                             _( "<npcname> doesn't have limbs that require splinting." ) );
     }
 }
 
