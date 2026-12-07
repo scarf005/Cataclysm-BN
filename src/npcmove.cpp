@@ -2063,7 +2063,9 @@ void npc::activate_combat_cbms()
 void npc::deactivate_combat_cbms()
 {
     for( bionic &bio : get_bionic_collection() ) {
-        if( bio.info().has_flag( flag_COMBAT_NPC_USE ) ) {
+        // Keep a follower's ADS on. A charged shield uses no power.
+        // An empty shield needs many turns to charge.
+        if( bio.info().has_flag( flag_COMBAT_NPC_USE ) && !( bio.id == bio_ads && is_player_ally() ) ) {
             deactivate_bionic( bio );
         }
     }
