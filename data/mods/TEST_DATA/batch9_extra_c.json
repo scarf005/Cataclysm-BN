@@ -6,5 +6,30 @@
     "name": { "str": "stationary test monster" },
     "description": "This monster exists only for testing purposes.",
     "extend": { "flags": [ "STATIONARY" ] }
+  },
+  {
+    "type": "overmap_terrain",
+    "id": "test_set_offset_west",
+    "name": "set offset test west",
+    "sym": ".",
+    "color": "white",
+    "flags": [ "NO_ROTATE" ]
+  },
+  {
+    "type": "overmap_terrain",
+    "id": "test_set_offset_east",
+    "name": "set offset test east",
+    "sym": ".",
+    "color": "white",
+    "flags": [ "NO_ROTATE" ]
+  },
+  {
+    "type": "mapgen",
+    "method": "json",
+    "om_terrain": [ [ "test_set_offset_west", "test_set_offset_east" ] ],
+    "object": {
+      "fill_ter": "t_floor",
+      "set": [ { "point": "terrain", "id": "t_dirt", "x": 3, "y": 5 }, { "point": "terrain", "id": "t_dirt", "x": 30, "y": 5 } ]
+    }
   }
 ]
