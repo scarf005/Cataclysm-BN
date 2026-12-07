@@ -93,3 +93,27 @@ TEST_CASE("place_npc_randomly_spawns_an_adjacent_npc", "[iuse_actor][npc]") {
     REQUIRE(std::distance(npcs.begin(), npcs.end()) == 1);
     CHECK(square_dist((*npcs.begin()).bub_pos(), you.bub_pos()) == 1);
 }
+
+/// Checks that a thrown place_npc item with ACT_ON_RANGED_HIT places the NPC where it lands.
+/// A throw activates the item, and the landing tile runs its use action with that position.
+/// How: process an active test_npc_summon_grenade at a tile 5 tiles east of the avatar, the same
+/// call the projectile code makes. Expected: the item is used up and one NPC stands on or next to
+/// the landing tile.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/8911
+TEST_CASE("thrown_place_npc_item_spawns_npc_at_landing_tile", "[iuse_actor][npc]") {
+    clear_all_state();
+    clear_map();
+    clear_avatar();
+    const auto static_npcs = override_option("STATIC_NPC", "true");
+    const auto landing = get_avatar().bub_pos() + point_rel_ms(5, 0);
+    auto grenade = item::spawn("test_npc_summon_grenade");
+    grenade->activate();
+
+    const auto left = item::process(std::move(grenade), nullptr, landing, true, 1);
+    g->load_npcs();
+
+    CHECK_FALSE(left);
+    auto npcs = g->all_npcs();
+    REQUIRE(std::distance(npcs.begin(), npcs.end()) == 1);
+    CHECK(square_dist((*npcs.begin()).bub_pos(), landing) <= 1);
+}

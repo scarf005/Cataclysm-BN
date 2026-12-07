@@ -1414,12 +1414,15 @@ void place_npc_iuse::load( const JsonObject &obj )
     obj.read( "place_randomly", place_randomly );
 }
 
-int place_npc_iuse::use( player &p, item &, bool, const tripoint_bub_ms & ) const
+auto place_npc_iuse::use( player &p, item &it, bool, const tripoint_bub_ms &pos ) const -> int
 {
     map &here = get_map();
+    // A thrown ACT_ON_RANGED_HIT item is active: place the npc on or next to its landing tile.
+    const auto thrown = it.is_active();
     std::optional<tripoint_bub_ms> target_pos;
-    if( place_randomly ) {
-        const tripoint_range<tripoint_bub_ms> target_range = points_in_radius( p.bub_pos(), 1 );
+    if( place_randomly || thrown ) {
+        const auto target_range = points_in_radius( thrown ? pos :
+                                  p.bub_pos(), 1 );
         target_pos = random_point( target_range, []( const tripoint_bub_ms & t ) {
             return get_map().passable( t ) && g->critter_at( t ) == nullptr;
         } );
@@ -1427,16 +1430,20 @@ int place_npc_iuse::use( player &p, item &, bool, const tripoint_bub_ms & ) cons
         const std::string query = _( "Place npc where?" );
         target_pos = choose_adjacent( _( "Place npc where?" ) );
     }
-    if( !target_pos ) {
+    if( !target_pos && !thrown ) {
         return 0;
     }
-    if( !here.passable( target_pos.value() ) ) {
+    if( !target_pos || !here.passable( target_pos.value() ) ) {
         p.add_msg_if_player( m_info, _( "There is no square to spawn npc in!" ) );
+        // Deactivate a thrown item, so it does not try again every turn.
+        it.deactivate();
         return 0;
     }
 
     here.place_npc( target_pos.value(), npc_class_id );
-    p.mod_moves( -moves );
+    if( !thrown ) {
+        p.mod_moves( -moves );
+    }
     p.add_msg_if_player( m_info, "%s", _( summon_msg ) );
     return 1;
 }
