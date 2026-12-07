@@ -13,5 +13,19 @@
     "spell_class": "NONE",
     "base_energy_cost": 0,
     "energy_source": "MANA"
+  },
+  {
+    "id": "test_spell_area_push",
+    "type": "SPELL",
+    "name": "Area Push",
+    "description": "A test spell that pushes hostile creatures away from the caster.",
+    "effect": "area_push",
+    "effect_filter": [ "hostile" ],
+    "valid_targets": [ "self", "hostile", "ground" ],
+    "min_aoe": 3,
+    "max_aoe": 3,
+    "spell_class": "NONE",
+    "base_energy_cost": 0,
+    "energy_source": "MANA"
   }
 ]

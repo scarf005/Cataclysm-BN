@@ -538,7 +538,7 @@ void spell_effect::line_attack(const spell& sp, Creature& caster, const tripoint
     if (sp.has_flag(spell_flag::DAMAGE_TERRAIN)) { bash_area(sp, caster, affected); }
 }
 
-area_expander::area_expander(): frontier(area_node_comparator(area)) {}
+area_expander::area_expander() = default;
 
 // Check whether we have already visited this node.
 auto area_expander::contains(const tripoint_bub_ms& pt) const -> int {
@@ -555,12 +555,17 @@ auto area_expander::enqueue(const tripoint_bub_ms& from, const tripoint_bub_ms& 
         if (cost < node.cost) {
             node.from = from;
             node.cost = cost;
+            frontier.emplace(cost, index);
+        } else if (cost == node.cost) {
+            // On a tie keep the later parent, which is the farther one. A push then moves a
+            // creature from (1, 0) to (2, 0), and the diagonal parent (1, 1) takes (2, 1).
+            node.from = from;
         }
         return false;
     }
     int index = area.size();
     area.push_back({to, from, cost});
-    frontier.push(index);
+    frontier.emplace(cost, index);
     area_search[to] = index;
     return true;
 }
@@ -578,9 +583,11 @@ auto area_expander::run(const tripoint_bub_ms& center) -> int {
     map& here = get_map();
 
     while (!frontier.empty()) {
-        int best_index = frontier.top();
+        const auto [best_cost, best_index] = frontier.top();
         frontier.pop();
-        node& best = area[best_index];
+        if (best_cost > area[best_index].cost) { continue; }
+        // Copy the node: enqueue() can grow `area` and move its elements.
+        const auto best = area[best_index];
 
         for (size_t i = 0; i < 8; i++) {
             auto pt = best.position + point(x_offset[i], y_offset[i]);
