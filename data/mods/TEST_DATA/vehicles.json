@@ -4824,5 +4824,13 @@
         ]
       }
     ]
+  },
+  {
+    "id": "test_seat_tile",
+    "type": "vehicle",
+    "name": "TEST seat tile",
+    "blueprint": [ "#" ],
+    "parts": [ { "x": 0, "y": 0, "parts": [ "frame_vertical", "seat" ] } ],
+    "items": [  ]
   }
 ]
