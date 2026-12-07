@@ -863,6 +863,8 @@ class game : public submap_load_listener
          */
         bool check_safe_mode_allowed( bool repeat_safe_mode_warnings = true );
         void set_safe_mode( safe_mode_type mode );
+        /// Ignore the monsters that stopped safe mode, and turn safe mode back on.
+        auto ignore_new_enemies() -> void;
 
         /** open vehicle interaction screen */
         void exam_vehicle( vehicle &veh, tripoint_mnt_veh cp = tripoint_mnt_veh::zero() );

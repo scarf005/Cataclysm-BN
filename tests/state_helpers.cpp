@@ -3,6 +3,7 @@
 #include "../src/map/map.h"
 #include "calendar.h"
 #include "cata_arena.h"
+#include "game.h"
 #include "map_helpers.h"
 #include "name.h"
 #include "player_helpers.h"
@@ -40,7 +41,12 @@ auto clear_states(const enum_bitset<test_state>& states) -> void {
         weather.clear_temp_cache();
     }
 
-    if (normalized_states.test(state::avatar)) { clear_avatar(); }
+    if (normalized_states.test(state::avatar)) {
+        clear_avatar();
+        // Safe mode stops avatar moves, so reset what a test left behind.
+        g->safe_mode = SAFE_MODE_ON;
+        g->mostseen = 0;
+    }
 
     if (normalized_states.test(state::map)) {
         clear_map();
