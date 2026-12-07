@@ -211,6 +211,13 @@ auto npc_trading::setup_trade_state( trade_state &state, int cost, npc &np ) -> 
     // Trading is not linear - starving NPC may pay $100 for 3 jerky, but not $100000 for 300 jerky
     state.theirs = npc_trading::init_buying( g->u, np, true );
     state.yours = npc_trading::init_buying( np, g->u, false );
+    // Items owned by your faction in vehicle cargo next to both of you appear in both lists.
+    // Keep them on your side only.
+    std::erase_if( state.theirs, [&]( const item_pricing & theirs ) {
+        return std::ranges::any_of( state.yours, [&]( const item_pricing & yours ) {
+            return yours.locs.front() == theirs.locs.front();
+        } );
+    } );
 
     if( np.will_exchange_items_freely() ) {
         state.your_balance = 0;
