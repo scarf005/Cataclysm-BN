@@ -4163,58 +4163,45 @@ void activity_handlers::chop_tree_finish( player_activity *act, player *p )
     map &here = get_map();
     const auto pos = abs_to_bub( act->placement );
 
-    tripoint_rel_ms direction;
-    if( !p->is_npc() ) {
-        if( p->backlog.empty() || p->backlog.front()->id() != ACT_MULTIPLE_CHOP_TREES ) {
-            while( true ) {
-                if( const auto dir = choose_direction(
-                                         _( "Select a direction for the tree to fall in." ) ) ) {
-                    direction = *dir;
-                    break;
-                }
-                // try again
+    // The tree falls about 3 tiles in a direction, on a line with a random end and slope.
+    const auto fall_line = [&]( const tripoint_rel_ms & direction ) {
+        const auto to = pos + 3 * direction.xy() + point( rng( -1, 1 ), rng( -1, 1 ) );
+        return line_to( pos, to, rng( 1, 8 ) );
+    };
+    auto tree = std::vector<tripoint_bub_ms>();
+    const auto from_zone = !p->backlog.empty() &&
+                           p->backlog.front()->id() == ACT_MULTIPLE_CHOP_TREES;
+    if( !p->is_npc() && !from_zone ) {
+        while( true ) {
+            if( const auto dir = choose_direction(
+                                     _( "Select a direction for the tree to fall in." ) ) ) {
+                tree = fall_line( *dir );
+                break;
             }
+            // try again
         }
     } else {
-        // Try to safely fell tree
-        std::vector<tripoint_rel_ms> valid_directions;
-
+        // Try to safely fell tree: open ground such as grass is fine
+        const auto is_safe = [&]( const tripoint_bub_ms & elem ) {
+            const auto &furn = here.furn( elem ).obj();
+            return elem == pos || ( !g->critter_at( elem ) && here.ter( elem )->movecost != 0 &&
+                                    !( furn.id && furn.bash.str_max != -1 ) &&
+                                    !veh_pointer_or_null( here.veh_at( elem ) ) );
+        };
+        auto safe_lines = std::vector<std::vector<tripoint_bub_ms>>();
         for( const auto &elem : here.points_in_radius( pos, 1 ) ) {
-            bool cantuse = false;
-            auto direc = elem - pos;
-            auto proposed_to = pos + point_rel_ms( 3 * direction.x(), 3 * direction.y() );
-            std::vector<tripoint_bub_ms> rough_tree_line = line_to( pos, proposed_to );
-            for( const auto &elem : rough_tree_line ) {
-                // Try not to drop onto a critter
-                if( g->critter_at( elem ) ) {
-                    cantuse = true;
-                    break;
-                }
-
-                ter_t ter = here.ter( elem ).obj();
-                furn_t furn = here.furn( elem ).obj();
-                // Furniture / Terrain test
-                if( elem != pos && ( ter.bash.str_max != -1 || ( furn.id && furn.bash.str_max != -1 ) ) ) {
-                    cantuse = true;
-                    break;
-                }
-                // Vehicle check
-                if( veh_pointer_or_null( here.veh_at( elem ) ) ) {
-                    cantuse = true;
-                    break;
-                }
+            if( elem == pos ) {
+                continue;
             }
-            if( !cantuse ) {
-                // Passed all tests for safe direction, add to the possible routes
-                valid_directions.push_back( direc );
+            auto line = fall_line( elem - pos );
+            if( std::ranges::all_of( line, is_safe ) ) {
+                safe_lines.push_back( std::move( line ) );
             }
         }
-        // Select a random valid direction, or none if empty
-        direction = random_entry( valid_directions, direction );
+        // Select a random safe line, or let the tree fall in place if there is none
+        tree = safe_lines.empty() ? fall_line( tripoint_rel_ms() ) : random_entry( safe_lines );
     }
 
-    const auto to = pos + 3 * direction.xy() + point( rng( -1, 1 ), rng( -1, 1 ) );
-    std::vector<tripoint_bub_ms> tree = line_to( pos, to, rng( 1, 8 ) );
     for( const auto &elem : tree ) {
         here.batter( elem, 300, 5 );
         here.ter_set( elem, t_trunk );
