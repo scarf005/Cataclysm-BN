@@ -1734,6 +1734,20 @@ void complete_construction( Character &who, tripoint_abs_ms &where )
         if( new_ter->roof && here.ter( above ) == t_open_air ) {
             here.ter_set( above, new_ter->roof );
         }
+        // Break impassable terrain below a new tile without a floor, as a bash from above does.
+        // Change only the terrain below, so that the new tile and other things stay.
+        const auto below = local + tripoint_below;
+        for( auto tries = 10; tries > 0 && local.z() > -OVERMAP_DEPTH && !here.has_floor( local ) &&
+             here.ter( below )->movecost == 0; tries-- ) {
+            const auto &bash = here.ter( below )->bash;
+            const auto dug = bash.ter_set_bashed_from_above ? bash.ter_set_bashed_from_above :
+                             bash.ter_set;
+            if( !dug || dug == here.ter( below ).id() ) {
+                break;
+            }
+            here.spawn_items( below, item_group::items_from( bash.drop_group, calendar::turn ) );
+            here.ter_set( below, dug );
+        }
     }
     if( !built.post_furniture.is_empty() ) {
         here.furn_set( local, built.post_furniture );
