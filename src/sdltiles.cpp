@@ -47,6 +47,7 @@
 #    include "sdl_utils.h"
 #    include "sdl/sdl_wrappers.h"
 #    include "sdlsound.h"
+#    include "thread_pool.h"
 #    include "utils/string_formatter.h"
 #    include "ui_manager.h"
 #    include "uistate.h"
@@ -3890,7 +3891,8 @@ void input_manager::set_timeout( const int t )
 
 void input_manager::pump_events()
 {
-    if( test_mode ) {
+    // Do nothing on pool workers: some finalization steps that call this run there.
+    if( test_mode || is_pool_worker_thread() ) {
         return;
     }
 

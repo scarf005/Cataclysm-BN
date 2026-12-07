@@ -64,6 +64,7 @@
 #include "craft/recipe_dictionary.h"
 #include "regional_settings.h"
 #include "requirements.h"
+#include "rng.h"
 #include "sdl/rotatable_symbols.h"
 #include "scenario.h"
 #include "sdltiles.h"
@@ -634,8 +635,15 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
 
     ui.new_context( _( "Finalizing" ) );
 
-    using named_entry = std::pair<std::string, std::function<void()>>;
-    const std::vector<named_entry> entries = {{
+    struct finalize_entry {
+        std::string name;
+        std::function<void()> run;
+        /// Run the step on a pool worker and wait for it before "Localization". Set this only
+        /// for a step that changes only its own data and reads no data that the steps before
+        /// "Localization" change.
+        bool on_worker = false;
+    };
+    const auto entries = std::vector<finalize_entry> {{
             { _( "Emissions" ), &emit::finalize },
             {
                 _( "Items" ), []()
@@ -656,7 +664,11 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
             { _( "Furniture" ), &finalize_furn },
             { _( "Overmap terrain" ), &overmap_terrains::finalize },
             { _( "Zone manager" ), &zone_manager::reset_manager },
-            { _( "Vehicle prototypes" ), &vehicle_prototype::finalize },
+            // Wait for this step before "Localization": the vehicle names must be translated
+            // before the mod catalogues are loaded.
+            { _( "Vehicle prototypes" ), &vehicle_prototype::finalize, true },
+            // Recipes need the final items, requirements and overmap terrain.
+            { _( "Crafting recipes" ), &recipe_dictionary::finalize, true },
             {
                 _( "Mapgen weights" ), []()
                 {
@@ -672,28 +684,56 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
             { _( "Monster groups" ), &MonsterGroup::finalize_all },
             { _( "Monster factions" ), &monfactions::finalize },
             { _( "Factions" ), &npc_factions::finalize },
-            { _( "Crafting recipes" ), &recipe_dictionary::finalize },
             { _( "Missions" ), &mission_type::finalize_all },
             { _( "Behaviors" ), &behavior::finalize },
             { _( "Harvest lists" ), &harvest_list::finalize_all },
             { _( "Mutations" ), &mutation_branch::finalize_all },
             { _( "Localization" ), &l10n_data::load_mod_catalogues },
+            { _( "Vehicle item spawns" ), &vehicle_prototype::check_item_spawns },
 #if defined(TILES)
             { _( "Tileset" ), &load_tileset },
 #endif
         }
     };
 
-    for( const named_entry &e : entries ) {
-        ui.add_entry( e.first );
+    for( const finalize_entry &e : entries ) {
+        ui.add_entry( e.name );
     }
     for( const auto &[name, func] : generic_factory_base::get_all_finalizers() ) {
         ui.add_entry( name );
     }
 
+    auto on_workers = std::vector<std::future<void>> {};
+    // Wait for the worker steps also after an exception, because the game data that they use
+    // is unloaded then.
+    const auto wait_for_workers = on_out_of_scope( [&on_workers]() {
+        for( auto &done : on_workers ) {
+            if( done.valid() ) {
+                done.wait();
+            }
+        }
+    } );
     ui.show();
-    for( const named_entry &e : entries ) {
-        e.second();
+    for( const finalize_entry &e : entries ) {
+        if( e.name == _( "Localization" ) ) {
+            for( auto &done : on_workers ) {
+                done.get();
+            }
+            drain_worker_thread_debugmsgs();
+        }
+        if( e.on_worker ) {
+            // Seed the worker engine with one draw of the main engine, so that the same
+            // --rng-seed gives the same game.
+            const auto seed = static_cast<unsigned int>( rng_get_engine()() );
+            on_workers.emplace_back( get_thread_pool().submit_returning( [&e, seed]() {
+                if( is_pool_worker_thread() ) {
+                    rng_set_worker_seed( seed );
+                }
+                e.run();
+            } ) );
+        } else {
+            e.run();
+        }
         ui.proceed();
     }
     for( const auto &[name, func] : generic_factory_base::get_all_finalizers() ) {

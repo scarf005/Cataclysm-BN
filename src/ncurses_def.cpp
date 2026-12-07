@@ -3,6 +3,7 @@
 // input.h must be include *before* the ncurses header. The latter has some macro
 // defines that clash with the constants defined in input.h (e.g. KEY_UP).
 #include "input.h"
+#include "thread_pool.h"
 
 // ncurses can define some functions as macros, but we need those identifiers
 // to be unchanged by the preprocessor, as we use them as function names.
@@ -333,7 +334,8 @@ void catacurses::init_interface()
 
 void input_manager::pump_events()
 {
-    if( test_mode ) {
+    // Do nothing on pool workers: some finalization steps that call this run there.
+    if( test_mode || is_pool_worker_thread() ) {
         return;
     }
 

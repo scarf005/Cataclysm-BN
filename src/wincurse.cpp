@@ -16,6 +16,7 @@
 #include "get_version.h"
 #include "init.h"
 #include "input.h"
+#include "thread_pool.h"
 #include "runtime_handlers.h"
 #include "utils/path_info.h"
 #include "filesystem.h"
@@ -665,7 +666,8 @@ static uint64_t GetPerfCount()
 
 void input_manager::pump_events()
 {
-    if( test_mode ) {
+    // Do nothing on pool workers: some finalization steps that call this run there.
+    if( test_mode || is_pool_worker_thread() ) {
         return;
     }
 
