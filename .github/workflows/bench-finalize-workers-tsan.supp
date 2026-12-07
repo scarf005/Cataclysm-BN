@@ -1,0 +1,2 @@
+# ThreadSanitizer suppressions of the bench-finalize-workers tsan job: only races outside the work on pool workers,
+# each with the reason.
