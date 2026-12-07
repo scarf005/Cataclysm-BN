@@ -75,3 +75,20 @@ TEST_CASE("Save+load creates poly_serialized with correct type and value", "[pol
         test_serialization(ptr, R"(["has_float",{"b":0.000000}])");
     }
 }
+
+/// A save can hold an empty `poly_serialized`, such as active furniture without data, as `[null]`.
+/// Read `[[null],["has_int",{"a":0}]]` into two values. Expect the first value to be empty and the
+/// second value to have the type `has_int`.
+TEST_CASE("loads_empty_poly_serialized_followed_by_another_value", "[polymorphism]") {
+    auto is = std::istringstream(R"([[null],["has_int",{"a":0}]])");
+    auto jsin = JsonIn(is);
+    auto empty = cata::poly_serialized<has_type>();
+    auto filled = cata::poly_serialized<has_type>();
+    jsin.start_array();
+    jsin.read(empty, true);
+    jsin.read(filled, true);
+    CHECK(jsin.end_array());
+    CHECK_FALSE(empty);
+    REQUIRE(filled);
+    CHECK(filled->get_type() == "has_int");
+}

@@ -4920,6 +4920,10 @@ void submap::load( JsonIn &jsin, const std::string &member_name, int version,
             jsin.read( p );
             auto &atd = active_furniture[p];
             atd.deserialize( jsin );
+            if( !atd ) {
+                active_furniture.erase( p );
+                continue;
+            }
             // Saves before version 30 store wind turbines as `steady_consumer`.
             // Replace such data with the furniture's current `active` type.
             const auto &def = get_furn( p ).obj().active;

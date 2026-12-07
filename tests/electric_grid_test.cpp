@@ -600,6 +600,26 @@ TEST_CASE("migrates_saved_wind_turbine_to_wind_tile", "[grids]") {
     CHECK(turbine->get_last_updated() == saved_time);
 }
 
+/// A save can hold active furniture without data as `[null]`. A kept empty entry makes the grid
+/// update stop with "No active furniture". Load `[[5,5],[null]]` into a submap. Expect no
+/// active furniture entry at (5, 5).
+TEST_CASE("drops_empty_active_furniture_on_load", "[grids]") {
+    clear_all_state();
+    const auto sm_pos = project_to<coords::sm>(g->u.abs_pos());
+    auto* const sm = MAPBUFFER.lookup_submap(sm_pos);
+    REQUIRE(sm);
+    const auto local = point_sm_ms(5, 5);
+    REQUIRE_FALSE(sm->active_furniture.contains(local));
+    const auto cleanup = on_out_of_scope([&] { sm->active_furniture.erase(local); });
+
+    auto stream = std::istringstream(R"([[5,5],[null]])");
+    auto jsin = JsonIn(stream);
+    sm->load(jsin, "active_furniture", 30, project_to<coords::ms>(sm_pos),
+             get_map().get_bound_dimension());
+
+    CHECK_FALSE(sm->active_furniture.contains(local));
+}
+
 /// Checks that every wind turbine furniture uses the wind-driven `wind` tile and a rating
 /// that grows with turbine size: small < XL < wind farm rotor.
 /// The wind farm rotor once made a fixed power too, so this guards against such a regression.
