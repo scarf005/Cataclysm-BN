@@ -57,6 +57,7 @@
 #include "map/map_selector.h"
 #include "map/mapdata.h"
 #include "map_memory.h"
+#include "utils/load_trace.h"
 #include "utils/mapsharing.h"
 #include "messages.h"
 #include "monster.h"
@@ -506,6 +507,7 @@ input_context game::get_player_input( std::string &action )
             {
                 ZoneScopedN( "get_player_input_redraw_invalidated" );
                 ui_manager::redraw_invalidated();
+                load_trace::ready();
             }
             auto keep_waiting = false;
             {
@@ -529,6 +531,7 @@ input_context game::get_player_input( std::string &action )
             ZoneScopedN( "get_player_input_noanim_redraw" );
             invalidate_main_ui_adaptor();
             ui_manager::redraw_invalidated();
+            load_trace::ready();
         }
         SCT.vSCT.clear();
 
