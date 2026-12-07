@@ -1,0 +1,88 @@
+name: bench-save-profile
+
+on:
+  push:
+    branches: ["bench/save-profile"]
+  workflow_dispatch:
+
+permissions: { contents: read, actions: read }
+
+# Benchmark only, never merged: time each part of game::save() on worlds with 1, 4, 9 and 16
+# explored overmaps. GitHub hands out runners with different CPUs, so 3 measure jobs repeat the
+# run on other runners.
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 240
+    defaults: { run: { shell: bash } }
+    env:
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        with:
+          key: bench-save-profile
+          restore-keys: |
+            bench-auto-mining-
+            linux-clang-main
+            linux-clang-
+          max-size: 3G
+          evict-old-files: job
+
+      - name: build
+        run: |
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF \
+            -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          cmake --build build --target cata_test -j 4
+          mkdir -p pkg/lib
+          cp build/tests/cata_test pkg/
+          find build -name '*.so*' -not -path '*/CMakeFiles/*' -exec cp -a {} pkg/lib/ \;
+          tar --zstd -cf test.tar.zst -C pkg .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test
+          path: test.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+
+  measure:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 240
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3]
+    env:
+      OUT: save-${{ matrix.runner }}
+      SAVE_PROFILE_MAX_SIDE: "4"
+      SAVE_PROFILE_ROUNDS: "5"
+      # A runner has no GPU and no compiled shaders: use the CPU compute path.
+      CATA_TEST_COMPUTE_ACCELERATION: cpu
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { name: test }
+      - name: measure
+        run: |
+          mkdir -p "$OUT" tests-bin
+          { echo "nproc $(nproc)"; lscpu | grep -E 'Model name|^CPU\(s\)'; df -h .; } | tee "$OUT/cpu.txt"
+          tar --zstd -xf test.tar.zst -C tests-bin
+          LD_LIBRARY_PATH=tests-bin/lib tests-bin/cata_test -w NoTests --user-dir=user \
+            "save profile" 2>&1 | tee "$OUT/run.log" | grep '^PROFILE' | tee "$OUT/results.txt"
+          find user -name '*.sqlite3*' -exec du -b {} + | tee -a "$OUT/cpu.txt"
+          python3 .github/workflows/bench-save-profile-summary.py "$OUT/results.txt" | tee "$OUT/summary.md"
+          cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ env.OUT }}
+          path: ${{ env.OUT }}/
