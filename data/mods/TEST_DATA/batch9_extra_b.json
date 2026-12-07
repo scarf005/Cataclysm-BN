@@ -1,0 +1,18 @@
+[
+  {
+    "id": "mon_test_digger",
+    "copy-from": "debug_mon",
+    "type": "MONSTER",
+    "name": { "str": "burrowing test monster" },
+    "description": "This monster exists only for testing purposes.",
+    "extend": { "flags": [ "DIGS" ] }
+  },
+  {
+    "id": "test_seat_tile",
+    "type": "vehicle",
+    "name": "TEST seat tile",
+    "blueprint": [ "#" ],
+    "parts": [ { "x": 0, "y": 0, "parts": [ "frame_vertical", "seat" ] } ],
+    "items": [  ]
+  }
+]
