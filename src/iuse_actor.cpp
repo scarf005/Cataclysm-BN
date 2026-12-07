@@ -1423,7 +1423,7 @@ int place_npc_iuse::use( player &p, item &, bool, const tripoint_bub_ms & ) cons
     if( place_randomly ) {
         const tripoint_range<tripoint_bub_ms> target_range = points_in_radius( p.bub_pos(), 1 );
         target_pos = random_point( target_range, []( const tripoint_bub_ms & t ) {
-            return !get_map().passable( t );
+            return get_map().passable( t ) && g->critter_at( t ) == nullptr;
         } );
     } else {
         const std::string query = _( "Place npc where?" );

@@ -5,8 +5,12 @@
 #include "item.h"
 #include "itype.h"
 #include "iuse.h"
+#include "map_helpers.h"
+#include "math/line.h"
 #include "monster.h"
 #include "mtype.h"
+#include "npc.h"
+#include "options_helpers.h"
 #include "player.h"
 #include "player_helpers.h"
 #include "state_helpers.h"
@@ -14,6 +18,7 @@
 #include "utils/string_id.h"
 
 #include <climits>
+#include <iterator>
 #include <memory>
 
 static auto find_adjacent_monster(const tripoint_bub_ms& pos) -> monster* {
@@ -65,4 +70,26 @@ TEST_CASE("deploying_a_filled_kiln_is_refused", "[iuse_actor]") {
     CHECK(deploy->can_use(you, held, false, you.bub_pos()).success());
     held.put_in(item::spawn("water", calendar::turn, 10));
     CHECK_FALSE(deploy->can_use(you, held, false, you.bub_pos()).success());
+}
+
+/// Checks that a place_npc item with "place_randomly" puts the NPC on a free adjacent tile.
+/// On open ground with free adjacent tiles, the item must place an NPC.
+/// How: use test_npc_summon_token on a clear map. Expected: the item reports success and one NPC
+/// stands next to the avatar.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/8910
+TEST_CASE("place_npc_randomly_spawns_an_adjacent_npc", "[iuse_actor][npc]") {
+    clear_all_state();
+    clear_map();
+    clear_avatar();
+    const auto static_npcs = override_option("STATIC_NPC", "true");
+    auto& you = get_avatar();
+    auto& token = you.i_add(item::spawn("test_npc_summon_token"));
+
+    const auto used = token.type->get_use("place_npc")->call(you, token, false, you.bub_pos());
+    g->load_npcs();
+
+    CHECK(used == 1);
+    auto npcs = g->all_npcs();
+    REQUIRE(std::distance(npcs.begin(), npcs.end()) == 1);
+    CHECK(square_dist((*npcs.begin()).bub_pos(), you.bub_pos()) == 1);
 }

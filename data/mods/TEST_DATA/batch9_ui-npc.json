@@ -27,5 +27,31 @@
     "spell_class": "NONE",
     "base_energy_cost": 0,
     "energy_source": "MANA"
+  },
+  {
+    "type": "npc",
+    "id": "test_npc_summoned",
+    "//": "NPC placed by test_npc_summon_token.",
+    "name_suffix": "Summoned",
+    "class": "NC_NONE",
+    "attitude": 0,
+    "mission": 0,
+    "chat": "TALK_DONE",
+    "faction": "no_faction"
+  },
+  {
+    "id": "test_npc_summon_token",
+    "type": "TOOL",
+    "name": "TEST NPC summon token",
+    "description": "A test item that places an NPC next to the user.",
+    "weight": "10 g",
+    "volume": "250 ml",
+    "price": "0 USD",
+    "material": "plastic",
+    "symbol": ",",
+    "color": "white",
+    "use_action": [
+      { "type": "place_npc", "npc_class_id": "test_npc_summoned", "summon_msg": "An NPC appears.", "place_randomly": true }
+    ]
   }
 ]
