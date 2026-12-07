@@ -4,10 +4,8 @@
 // in this translation unit only.
 #include "overmap.h"
 #include "overmapbuffer.h"
-#include "thread_pool.h"
 
 #include <functional>
-#include <future>
 #include <map>
 #include <memory>
 #include <ranges>
@@ -94,18 +92,9 @@ dimension_id g_active_dimension_id; // default "" = overworld (primary)
 auto get_active_overmapbuffer() -> overmapbuffer& { return registry().get(g_active_dimension_id); }
 
 auto save_all_overmapbuffers() -> void {
-    // Each dimension writes to a distinct subdirectory, so concurrent saves
-    // have no file-level contention.  Each overmapbuffer::save() holds its own
-    // read-lock; no cross-dimension mutex contention.  No global state is read
-    // at worker-thread execution time.
-    std::vector<std::future<void>> futures;
-    futures.reserve(8); // most games have at most a handful of dimensions
-
-    for_each_overmapbuffer([&futures](const dimension_id& dim_id, overmapbuffer& buf) {
-        futures.push_back(get_thread_pool().submit_returning([dim_id, &buf]() {
-            buf.save(dim_id);
-        }));
+    // Save the dimensions one by one on the calling thread. overmapbuffer::save() saves the
+    // overmaps of one dimension in parallel, and parallel_for on a pool worker runs serially.
+    for_each_overmapbuffer([](const dimension_id& dim_id, overmapbuffer& buf) {
+        buf.save(dim_id);
     });
-
-    std::ranges::for_each(futures, [](auto& f) { f.get(); });
 }
