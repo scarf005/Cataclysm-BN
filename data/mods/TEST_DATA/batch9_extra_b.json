@@ -43,5 +43,13 @@
     "min_damage": 1,
     "max_damage": 1,
     "flags": [ "PERMANENT" ]
+  },
+  {
+    "id": "mon_test_digger",
+    "copy-from": "debug_mon",
+    "type": "MONSTER",
+    "name": { "str": "burrowing test monster" },
+    "description": "This monster exists only for testing purposes.",
+    "extend": { "flags": [ "DIGS" ] }
   }
 ]

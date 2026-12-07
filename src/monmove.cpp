@@ -219,6 +219,11 @@ bool monster::will_move_to( const tripoint_bub_ms &p ) const
         return false;
     }
 
+    // Keep burrowing monsters out of vehicle tiles.
+    if( digs() && g->m.veh_at( p ) ) {
+        return false;
+    }
+
     if( has_flag( MF_AQUATIC ) && ( !g->m.has_flag( "SWIMMABLE", p ) ||
                                     g->m.veh_at( p ).part_with_feature( "BOARDABLE", true ) ) ) {
         return false;
