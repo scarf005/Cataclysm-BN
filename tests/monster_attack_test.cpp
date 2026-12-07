@@ -355,3 +355,24 @@ TEST_CASE("screecher dazes unprotected targets", "[monster][sound]") {
 
     CHECK(setup.target.has_effect(effect_dazed));
 }
+
+/// Checks that a police eyebot does not photograph a Cybercop who wears the badge (#7867).
+/// The test gives you the Cybercop trait and badge, puts an eyebot 3 tiles east of you
+/// and runs its photo attack. A photo costs the eyebot 150 moves. The eyebot must instead
+/// depart or watch you, so it keeps all of its moves.
+TEST_CASE("skips_the_eyebot_photo_for_a_badged_cybercop", "[monster][special_attack]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+    set_time(calendar::turn_zero + 12_hours);
+    get_map().build_map_cache(0);
+    auto& you = get_avatar();
+    you.toggle_trait(trait_id("PROF_CYBERCOP"));
+    REQUIRE(!you.wear_item(item::spawn("badge_cybercop"), false));
+    auto& eyebot = spawn_test_monster("mon_eyebot", you.bub_pos() + tripoint_rel_ms(3, 0, 0));
+    REQUIRE(eyebot.sees(you));
+    const auto moves = eyebot.moves;
+
+    mattack::photograph(&eyebot);
+
+    CHECK(eyebot.moves == moves);
+}
