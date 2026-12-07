@@ -2,6 +2,7 @@
 #include "../src/overmap/overmap.h"
 #include "../src/overmap/overmapbuffer.h"
 #include "calendar.h"
+#include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "enums.h"
@@ -11,6 +12,7 @@
 #include "math/point.h"
 #include "overmap/omdata.h"
 #include "state_helpers.h"
+#include "trap.h"
 #include "type_id.h"
 #include "utils/string_id.h"
 
@@ -113,4 +115,27 @@ TEST_CASE("debug_menu_lists_valid_map_extra_ids", "[map_extra]") {
         CAPTURE(name);
         CHECK(string_id<map_extra>(name).is_valid());
     }
+}
+
+/// Checks that mx_portal places its portal when every tile is a rebar cage. mx_portal bashes the
+/// portal tile and its neighbours into rubble. A bashed rebar cage turns into a pit with its own
+/// trap, and the portal was lost. The test fills the map with rebar cages and expects one
+/// tr_portal on the map.
+TEST_CASE("places_mx_portal_among_walls_that_collapse_into_pits", "[map_extra]") {
+    clear_all_state();
+    auto& buffer = MAPBUFFER_REGISTRY.get(mapbuffer_registry::primary_dimension_id());
+    const auto omt = tripoint_abs_omt(50, 50, 0);
+    const auto cleanup = on_out_of_scope([&] { buffer.unload_omt(omt, false); });
+    auto tm = mapgen_constructor(buffer);
+    REQUIRE(tm.load(omt));
+    const auto all_points = tm.points_in_rectangle({0, 0}, {SEEX * 2 - 1, SEEY * 2 - 1});
+    for (const auto& p : all_points) { tm.ter_set(p, ter_id("t_reb_cage")); }
+
+    const auto mx_func = MapExtras::get_function("mx_portal");
+    CHECK(mx_func(tm, tm.get_abs_omt()));
+    const auto portals = std::ranges::count_if(all_points, [&](const auto& p) {
+        return tm.tr_at(p).id == trap_str_id("tr_portal");
+    });
+    CHECK(portals == 1);
+    clear_all_state();
 }
