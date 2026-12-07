@@ -555,6 +555,25 @@ TEST_CASE("climbing_monster_climbs_fence_without_roof", "[monster]") {
     CHECK(cat.move_to(fence, false, false, 0.0f) == !roofed);
 }
 
+/// Burrowing monsters must not surface inside a vehicle.
+/// A digger stands on dirt north of a bicycle seat.
+/// It must be able to move onto plain dirt. It must not move onto the vehicle tile.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/6856
+TEST_CASE("burrowing_monster_cannot_enter_vehicle", "[monster]") {
+    clear_all_state();
+    move_player_out_of_the_way();
+    auto& here = get_map();
+    build_test_map(ter_id("t_dirt"));
+    const auto seat = tripoint_bub_ms(60, 60, 0);
+    REQUIRE(here.add_vehicle(vproto_id("bicycle_test"), seat, 0_degrees, 0, 0) != nullptr);
+    here.build_map_cache(0);
+
+    auto& digger = spawn_test_monster("mon_test_digger", seat + tripoint_north);
+    REQUIRE(digger.digs());
+    CHECK(digger.will_move_to(seat + tripoint_north_west));
+    CHECK_FALSE(digger.will_move_to(seat));
+}
+
 TEST_CASE("monster_vertical_melee_respects_floors", "[monster][z-level]") {
     clear_all_state();
     clear_map();
