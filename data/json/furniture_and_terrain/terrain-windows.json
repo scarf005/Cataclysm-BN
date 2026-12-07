@@ -1046,7 +1046,7 @@
       "duration": "9 seconds",
       "byproducts": [ { "item": "pipe", "count": [ 1, 12 ] }, { "item": "sheet_metal", "count": 4 } ]
     },
-    "open": "t_metal_grate_window_with_curtain_open",
+    "open": "t_metal_grate_window_with_curtain_open_noglass",
     "deconstruct": {
       "ter_set": "t_window_reinforced",
       "items": [ { "item": "pipe", "count": 12 }, { "item": "sheet_metal_small", "count": 40 } ]
@@ -1100,7 +1100,7 @@
     },
     "curtain_transform": "t_metal_grate_window_noglass",
     "examine_action": "curtains",
-    "close": "t_metal_grate_window_with_curtain",
+    "close": "t_metal_grate_window_with_curtain_noglass",
     "deconstruct": {
       "ter_set": "t_window_reinforced",
       "items": [ { "item": "pipe", "count": 12 }, { "item": "sheet_metal_small", "count": 40 } ]
@@ -1548,7 +1548,7 @@
     ],
     "curtain_transform": "t_reinforced_plastic_window",
     "examine_action": "curtains",
-    "close": "t_reinforced_plastic_window_with_curtain",
+    "close": "t_reinforced_plastic_window_with_curtain_open_window_closed",
     "deconstruct": {
       "ter_set": "t_window_empty",
       "items": [
