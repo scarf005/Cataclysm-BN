@@ -644,8 +644,12 @@ bool unload_item( avatar &you, item &loc )
     if( !query_consume_ownership( it, you ) ) {
         return false;
     }
+    // Unload the ammo of an empty holster that holds ammo, such as a relic that recharges.
+    const auto empty_holster_with_ammo = it.type->can_use( "holster" ) && it.contents.empty() &&
+                                         it.ammo_remaining() > 0;
     // Unload a container consuming moves per item successfully removed
-    if( it.is_container() || it.is_bandolier() || it.type->can_use( "holster" ) ) {
+    if( ( it.is_container() || it.is_bandolier() || it.type->can_use( "holster" ) ) &&
+        !empty_holster_with_ammo ) {
         if( it.contents.empty() ) {
             add_msg( m_info, _( "The %s is already empty!" ), it.tname() );
             return false;
