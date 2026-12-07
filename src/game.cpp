@@ -1,4 +1,5 @@
 #include "game.h"
+#include "utils/save_profile.h"
 
 #include "event/achievement.h"
 #include "action.h"
@@ -4512,10 +4513,14 @@ bool game::save_maps()
         // Drain any in-flight load-manager tasks before save so save_omt workers
         // do not race with background workers calling add_submap().
         submap_loader.drain_lazy_loads();
-        save_all_overmapbuffers(); // can throw — saves every loaded dimension's overmapbuffer
+        {
+            const auto phase = save_profile::scoped_phase{ .name = "maps.overmaps" };
+            save_all_overmapbuffers(); // can throw — saves every loaded dimension's overmapbuffer
+        }
         // Save mapbuffers for all registered dimensions (active + any kept/non-active).
         // save_all() dispatches dimension saves in parallel; each slot uses
         // notify_tracker=is_primary and show_progress=false (worker-thread safe).
+        const auto phase = save_profile::scoped_phase{ .name = "maps.mapbuffer" };
         MAPBUFFER_REGISTRY.save_all(); // can throw
         return true;
     } catch( const std::exception &err ) {
@@ -4530,7 +4535,9 @@ bool game::save_player_data()
     const bool saved_data = world->write_to_player_file( SAVE_EXTENSION, [&]( std::ostream & fout ) {
         serialize( fout );
     }, _( "player data" ) );
+    const auto mm_start = save_profile::now_ns();
     const bool saved_map_memory = u.save_map_memory();
+    save_profile::add_phase( "player_data.map_memory", save_profile::now_ns() - mm_start );
     const bool saved_log = world->write_to_player_file( SAVE_EXTENSION_LOG, [&](
     std::ostream & fout ) {
         fout << memorial().dump();
@@ -4595,17 +4602,22 @@ bool game::save( bool quitting )
     world->start_save_tx();
 
     try {
-        cata::run_on_game_save_hooks( *DynamicDataLoader::get_instance().lua );
-        reset_save_ids( time( nullptr ), quitting );
-        if( !save_factions_missions_npcs() ||
-            !save_artifacts() ||
-            !save_maps() ||
-            !save_player_data() ||
-            !get_auto_pickup().save_character() ||
-            !get_auto_notes_settings().save() ||
-            !get_safemode().save_character() ||
-            !cata::save_world_lua_state( get_active_world(), "lua_state.json" ) ||
-            !save_uistate_data()
+        const auto timed = []( const char *name, auto &&fn ) -> bool {
+            const auto phase = save_profile::scoped_phase{ .name = name };
+            return fn();
+        };
+        timed( "lua_hooks", [&] { cata::run_on_game_save_hooks( *DynamicDataLoader::get_instance().lua ); return true; } );
+        timed( "reset_save_ids", [&] { reset_save_ids( time( nullptr ), quitting ); return true; } );
+        if( !timed( "master", [&] { return save_factions_missions_npcs(); } ) ||
+            !timed( "artifacts", [&] { return save_artifacts(); } ) ||
+            !timed( "maps", [&] { return save_maps(); } ) ||
+            !timed( "player_data", [&] { return save_player_data(); } ) ||
+            !timed( "auto_pickup", [&] { return get_auto_pickup().save_character(); } ) ||
+            !timed( "auto_notes", [&] { return get_auto_notes_settings().save(); } ) ||
+            !timed( "safemode", [&] { return get_safemode().save_character(); } ) ||
+            !timed( "lua_state", [&] { return cata::save_world_lua_state( get_active_world(), "lua_state.json" ); } )
+            ||
+            !timed( "uistate", [&] { return save_uistate_data(); } )
           ) {
             world->rollback_save_tx();
             return false;
@@ -4615,7 +4627,9 @@ bool game::save( bool quitting )
             world_generator->save_last_world_info();
             world_generator->active_world->info->add_save( save_t::from_save_id( u.get_save_id() ) );
 
+            const auto commit_start = save_profile::now_ns();
             auto duration = world->commit_save_tx();
+            save_profile::add_phase( "commit", save_profile::now_ns() - commit_start );
             add_msg( m_info, _( "World Saved (took %dms)." ), duration );
             return true;
         }

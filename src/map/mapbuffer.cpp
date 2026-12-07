@@ -2,6 +2,7 @@
 
 #include "../overmap/omdata.h"
 #include "../overmap/overmapbuffer.h"
+#include "../utils/save_profile.h"
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_utility.h"
@@ -3143,6 +3144,7 @@ void mapbuffer::save(bool delete_after_save, bool notify_tracker, bool show_prog
     std::list<tripoint_abs_sm> submaps_to_delete;
     std::mutex delete_mutex;
 
+    const auto resident_start = save_profile::now_ns();
     parallel_for(0, static_cast<int>(omts_to_process.size()), [&](int i) {
         std::list<tripoint_abs_sm> local_delete;
         save_omt(omts_to_process[i].omt_addr, local_delete, omts_to_process[i].delete_after);
@@ -3152,6 +3154,7 @@ void mapbuffer::save(bool delete_after_save, bool notify_tracker, bool show_prog
         }
     });
 
+    save_profile::add_phase("mapbuffer.resident_omts", save_profile::now_ns() - resident_start);
     // Evict submaps from memory. std::unordered_map mutation is not thread-safe,
     // so this is done serially after the parallel write phase completes.
     for (const auto& pos : submaps_to_delete) { remove_submap(pos); }
@@ -3180,6 +3183,7 @@ void mapbuffer::save(bool delete_after_save, bool notify_tracker, bool show_prog
         }
         pending_snapshot = std::move(pending_writes_);
     }
+    const auto pending_phase = save_profile::scoped_phase{.name = "mapbuffer.pending_flush"};
     std::ranges::for_each(pending_snapshot, [&](auto& entry) {
         const auto& [omt_addr, data] = entry;
         const auto base = project_to<coords::sm>(omt_addr);

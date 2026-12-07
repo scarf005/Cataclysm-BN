@@ -4,6 +4,7 @@
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "utils/compress.h"
+#include "utils/save_profile.h"
 #include "debug.h"
 #include "filesystem.h"
 #include "game.h"
@@ -355,12 +356,21 @@ struct db_write_payload {
 auto make_db_write_payload( const std::string &path,
                             file_write_fn writer ) -> db_write_payload
 {
+    auto &prof = save_profile::kinds[static_cast<int>( save_profile::kind_of( path ) )];
+    const auto t0 = save_profile::now_ns();
     std::ostringstream oss;
     writer( oss );
     auto data = oss.str();
+    const auto t1 = save_profile::now_ns();
 
     std::vector<std::byte> compressed_data;
     zlib_compress( data, compressed_data );
+    const auto t2 = save_profile::now_ns();
+    prof.writes += 1;
+    prof.serialize_ns += t1 - t0;
+    prof.compress_ns += t2 - t1;
+    prof.raw_bytes += static_cast<int64_t>( data.size() );
+    prof.stored_bytes += static_cast<int64_t>( compressed_data.size() );
 
     const auto base_pos = path.find_last_of( "/\\" );
     auto parent = ( base_pos == std::string::npos ) ? "" : path.substr( 0, base_pos );
@@ -409,7 +419,10 @@ auto write_payload_to_db( sqlite3 *db, const db_write_payload &payload ) -> void
 
 auto write_to_db( sqlite3 *db, const std::string &path, file_write_fn writer ) -> void
 {
-    write_payload_to_db( db, make_db_write_payload( path, writer ) );
+    const auto payload = make_db_write_payload( path, writer );
+    const auto t0 = save_profile::now_ns();
+    write_payload_to_db( db, payload );
+    save_profile::player_db.insert_ns += save_profile::now_ns() - t0;
 }
 
 auto lexicographic_prefix_end( std::string prefix ) -> std::string
@@ -617,8 +630,12 @@ auto sqlite_map_db::rollback_transaction() -> void
 auto sqlite_map_db::write( const std::string &path, file_write_fn writer ) -> void
 {
     const auto payload = make_db_write_payload( path, writer );
+    const auto t0 = save_profile::now_ns();
     const auto lock = std::lock_guard<std::mutex>( write_mutex_ );
+    const auto t1 = save_profile::now_ns();
     write_payload_to_db( writer_db_, payload );
+    save_profile::map_db.lock_wait_ns += t1 - t0;
+    save_profile::map_db.insert_ns += save_profile::now_ns() - t1;
 }
 
 auto sqlite_map_db::delete_prefix( const std::string &path_prefix ) -> void
@@ -728,12 +745,16 @@ int64_t world::commit_save_tx()
     }
 
     try {
+        const auto t0 = save_profile::now_ns();
         if( map_db ) {
             map_db->commit_transaction();
         }
+        const auto t1 = save_profile::now_ns();
         if( save_db ) {
             exec_sql( save_db, "COMMIT" );
         }
+        save_profile::map_db.commit_ns += t1 - t0;
+        save_profile::player_db.commit_ns += save_profile::now_ns() - t1;
     } catch( ... ) {
         // A database already committed is durable; roll back the remaining transaction and
         // retain pending map payloads so a subsequent save can finish the other database.
