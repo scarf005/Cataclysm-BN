@@ -1,0 +1,17 @@
+[
+  {
+    "id": "test_spell_duration_units",
+    "type": "SPELL",
+    "name": "Duration Units",
+    "description": "A test spell with durations in time units.",
+    "effect": "target_attack",
+    "valid_targets": [ "hostile" ],
+    "max_level": 10,
+    "min_duration": "100 s",
+    "duration_increment": "10 s",
+    "max_duration": "250 s",
+    "spell_class": "NONE",
+    "base_energy_cost": 0,
+    "energy_source": "MANA"
+  }
+]

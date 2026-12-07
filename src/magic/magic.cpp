@@ -54,6 +54,7 @@
 #include <ranges>
 #include <set>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 
 static const trait_id trait_NONE("NONE");
@@ -355,9 +356,19 @@ void spell_type::load(const JsonObject& jo, const std::string&) {
     optional(jo, was_loaded, "dot_increment", dot_increment, 0.0f);
     optional(jo, was_loaded, "max_dot", max_dot, 0);
 
-    optional(jo, was_loaded, "min_duration", min_duration, 0);
-    optional(jo, was_loaded, "duration_increment", duration_increment, 0.0f);
-    optional(jo, was_loaded, "max_duration", max_duration, 0);
+    // Read durations in moves, or as a time duration string such as "10 s".
+    const auto read_duration = [&](const std::string& name, auto& value) {
+        using value_type = std::remove_cvref_t<decltype(value)>;
+        if (jo.has_string(name)) {
+            value = to_moves<value_type>(
+                read_from_json_string<time_duration>(*jo.get_raw(name), time_duration::units));
+        } else {
+            optional(jo, was_loaded, name, value, value_type{});
+        }
+    };
+    read_duration("min_duration", min_duration);
+    read_duration("duration_increment", duration_increment);
+    read_duration("max_duration", max_duration);
 
     optional(jo, was_loaded, "min_pierce", min_pierce, 0);
     optional(jo, was_loaded, "pierce_increment", pierce_increment, 0.0f);
