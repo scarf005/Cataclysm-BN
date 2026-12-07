@@ -1,0 +1,338 @@
+name: bench-finalize-workers
+
+on:
+  push:
+    branches: ["bench/finalize-workers"]
+  workflow_dispatch:
+
+permissions: { contents: read, actions: read }
+
+# Never merged: the game data load of the branch head against its measurement base, the newest "(bench only)"
+# commit, which has the load tracer (src/utils/load_trace.h) and the finalized data digest (src/main.cpp) on top of
+# upstream. The build jobs build cataclysm-bn-tiles and cata_test-tiles of each side. The check job runs the [json]
+# tests of the head, compares the data errors of broken mods between base and head, and compares the finalized
+# data (CATA_BENCH_DIGEST) of base, head and a second head load. The load jobs run base and head 5 rounds
+# interleaved, each on one runner. The tests job runs the tiles test suite of the head. The tsan job loads the data
+# of the head built with ThreadSanitizer.
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [base, head]
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 300
+    defaults: { run: { shell: bash } }
+    env:
+      ZSTD_CLEVEL: 3
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 30 }
+
+      - name: check out the base
+        if: matrix.side == 'base'
+        run: |
+          git config --global --add safe.directory "$PWD"
+          base=$(git log --format=%H -1 -E --grep='\(bench only\)$')
+          git log --oneline -1 "$base"
+          git checkout --detach "$base"
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        with:
+          key: bench-finalize-workers-${{ matrix.side }}
+          restore-keys: |
+            bench-finalize-workers-${{ matrix.side }}
+            bench-finalize-workers
+            linux-clang-main
+            linux-clang-
+          max-size: 3G
+          evict-old-files: job
+
+      # Same configuration as the Linux CI build, so that its ccache hits.
+      - name: build
+        run: |
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF \
+            -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          cmake --build build --target cataclysm-bn-tiles cata_test-tiles -j 4
+          bin=$(find build -name cataclysm-bn-tiles -type f | head -n 1)
+          echo "$bin" > bin-path
+          # Keep the build paths of the shared libraries for the RUNPATHs into build/.
+          { find build -name '*.so*'; echo "$bin"; echo build/tests/cata_test-tiles; echo bin-path; } > bin-files
+          tar --zstd -cf bins.tar.zst -T bin-files
+
+      - uses: actions/upload-artifact@v4
+        with: {
+          name: "bins-${{ matrix.side }}",
+          path: bins.tar.zst,
+          if-no-files-found: error,
+          compression-level: 0,
+        }
+
+  check:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { pattern: bins-*, path: bins }
+      # Without the shaders the test teardown logs GPU pipeline errors and cata_test exits with 1.
+      - name: generate shaders
+        run: bash build-scripts/generate-shaders.sh
+      - name: "[json] tests, data errors and finalized data of base and head"
+        run: |
+          for side in base head; do mkdir -p "$side"; tar --zstd -xf "bins/bins-$side/bins.tar.zst" -C "$side"; done
+          # The RUNPATHs point into the build directory of the build job, so give each side its own libraries.
+          libs() { find "$PWD/$1/build" -name '*.so*' -printf '%h\n' | sort -u | paste -sd: -; }
+          mkdir -p lang/mo
+          command -v xvfb-run > /dev/null || { apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth; }
+          export SDL_AUDIODRIVER=dummy
+          t() { local side=$1; shift; LD_LIBRARY_PATH=$(libs "$side") xvfb-run -a -s '-screen 0 1280x1024x24' "$side/build/tests/cata_test-tiles" --gpu-backend=software "$@"; }
+          status=0
+          # Hidden [.] tests are left out like in the Linux CI tests.
+          t head -w NoTests --rng-seed 1 --user-dir=json-head/ '[json]~[.]' -d yes 2>&1 | tee json-head.log || status=1
+          mod() {
+            mkdir -p "data/mods/$1"
+            printf '[ { "type": "MOD_INFO", "id": "%s", "name": "%s", "authors": [ "x" ], "description": "x", "category": "content", "dependencies": [ "bn" ] } ]\n' "$1" "$1" > "data/mods/$1/modinfo.json"
+            printf '[\n  { "type": "GENERIC", "id": "%s_a", "name": { "str": "a" }, "description": "x", "weight": "1 g", "volume": "1 ml" },\n  %s\n]\n' "$1" "$2" > "data/mods/$1/items.json"
+          }
+          mod zz_json_err_member '{ "type": "GENERIC", "id": "zz_thing", "name": { "str": "thing" }, "description": "x", "weight": "1 g", "volume": "1 ml", "bogus_member": 1 }'
+          mod zz_json_err_type '{ "type": 5, "id": "zz_thing2" }'
+          mod zz_json_err_nested '{ "type": "GENERIC", "id": "zz_thing3", "name": { "str": "thing" }, "description": "x", "weight": "1 g", "volume": "1 ml", "explosion": { "distance_factor": 0.5 } }'
+          # Errors of the finalize steps that run on workers.
+          mod zz_finalize_err_vehicle '{ "id": "zz_cart", "type": "vehicle", "name": "ZZ Cart", "blueprint": [ "o" ], "parts": [ { "x": 0, "y": 0, "parts": [ "xlframe_vertical_2" ] } ], "items": [ { "x": 0, "y": 0, "chance": 50, "items": [ "zz_no_such_item" ] } ] }'
+          mod zz_finalize_err_recipe '{ "type": "recipe", "result": "zz_no_such_result", "category": "CC_OTHER", "subcategory": "CSC_OTHER_OTHER", "skill_used": "fabrication", "time": "1 m", "autolearn": false, "components": [ [ [ "rock", 1 ] ] ] }'
+          mod zz_finalize_err_item '{ "type": "GENERIC", "id": "zz_flagged", "name": { "str": "flagged" }, "description": "x", "weight": "1 g", "volume": "1 ml", "flags": [ "ZZ_NO_SUCH_FLAG" ] }, { "type": "AMMO", "id": "zz_ammo", "name": { "str": "zz ammo" }, "description": "x", "weight": "1 g", "volume": "1 ml", "ammo_type": "components", "count": 1, "stack_size": 500 }'
+          mods="zz_json_err_member zz_json_err_type zz_json_err_nested zz_finalize_err_vehicle zz_finalize_err_recipe zz_finalize_err_item"
+          for side in base head; do
+            for m in $mods; do
+              t "$side" -w NoTests --rng-seed 1 "--user-dir=err-$side/" --mods=$m '~*' > "err-$m-$side.log" 2>&1 || true
+            done
+          done
+          grep -q 'bogus_member' err-zz_json_err_member-base.log || { echo "no unknown-member error"; status=1; }
+          grep -q 'zz_json_err_type/items.json' err-zz_json_err_type-base.log || { echo "no wrong-type error"; status=1; }
+          grep -q 'power' err-zz_json_err_nested-base.log || { echo "no missing-member error"; status=1; }
+          grep -q 'no CARGO vpart' err-zz_finalize_err_vehicle-base.log || { echo "no vehicle prototype error"; status=1; }
+          grep -q 'zz_no_such_result' err-zz_finalize_err_recipe-base.log || { echo "no recipe error"; status=1; }
+          grep -q 'ZZ_NO_SUCH_FLAG' err-zz_finalize_err_item-base.log || { echo "no item flag error"; status=1; }
+          grep -q 'stack size is too large' err-zz_finalize_err_item-base.log || { echo "no item stack size error"; status=1; }
+          for m in $mods; do
+            echo "== $m (base)"; grep -E -A3 'Json error|JSON|json|DEBUG' "err-$m-base.log" | head -n 20
+          done
+          python3 .github/workflows/bench-finalize-workers-errors.py . $mods || status=1
+          # The finalized data. head2 is a second head load, to tell nondeterminism apart. The base orders book recipes
+          # by recipe address, so book_order lines are compared between the head loads only.
+          for v in base head head2; do
+            side=${v%2}
+            dir="$PWD/digest-$v"
+            mkdir -p "$dir/profile/config"
+            LD_LIBRARY_PATH=$(libs "$side") CATA_BENCH_LOAD_EXIT=1 CATA_BENCH_DIGEST="$dir/digest.txt" CATA_LOAD_TRACE="$dir/trace.tsv" timeout 300 \
+              xvfb-run -a -s '-screen 0 1920x1080x24' "$side/$(cat "$side/bin-path")" \
+              --userdir "$dir/profile/" --configdir "$dir/profile/config/" > "$dir/stdout.log" 2>&1 \
+              || { echo "digest $v exit $?"; status=1; }
+            wc -l "$dir/digest.txt" || status=1
+            for kind in itype vproto recipe book tile sprite; do echo "$kind $(grep -c "^$kind " "$dir/digest.txt")"; done
+          done
+          grep -v '^book_order ' digest-base/digest.txt > digest-base.txt
+          grep -v '^book_order ' digest-head/digest.txt > digest-head.txt
+          if cmp -s digest-base.txt digest-head.txt; then echo "digest: base and head are the same"; else
+            echo "digest: base and head differ"; status=1; diff digest-base.txt digest-head.txt | head -n 60 || true; fi
+          if cmp -s digest-head/digest.txt digest-head2/digest.txt; then echo "digest: head and head2 are the same"; else
+            echo "digest: head and head2 differ"; status=1; diff digest-head/digest.txt digest-head2/digest.txt | head -n 60 || true; fi
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check-logs
+          path: |
+            json-*.log
+            err-*.log
+            digest-*/digest.txt
+            digest-*/stdout.log
+            digest-*/trace.tsv
+
+  load:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3]
+    env:
+      OUT: load-${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { pattern: bins-*, path: bins }
+      - name: install the virtual display
+        run: |
+          command -v xvfb-run > /dev/null || { apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth; }
+      - name: load
+        run: |
+          for side in base head; do mkdir -p "$side"; tar --zstd -xf "bins/bins-$side/bins.tar.zst" -C "$side"; done
+          # The RUNPATHs point into the build directory of the build job, so give each side its own libraries.
+          libs() { find "$PWD/$1/build" -name '*.so*' -printf '%h\n' | sort -u | paste -sd: -; }
+          mkdir -p "$OUT"
+          { echo "nproc $(nproc)"; lscpu | grep -E 'Model name|^CPU\(s\)|Thread'; } | tee "$OUT/cpu.txt"
+          export SDL_AUDIODRIVER=dummy
+          # Fresh profile, so the renderer is the default (the first SDL render driver).
+          for r in 1 2 3 4 5; do
+            for side in base head; do
+              dir="$PWD/$OUT/$side/$r"
+              mkdir -p "$dir/profile/config"
+              LD_LIBRARY_PATH=$(libs "$side") CATA_BENCH_LOAD_EXIT=1 CATA_LOAD_TRACE="$dir/trace.tsv" timeout 300 \
+                xvfb-run -a -s '-screen 0 1920x1080x24' "$side/$(cat "$side/bin-path")" \
+                --userdir "$dir/profile/" --configdir "$dir/profile/config/" > "$dir/stdout.log" 2>&1 \
+                || echo "$side round $r exit $?"
+              cp "$dir/profile/config/debug.log" "$dir/debug.log" || true
+              cat "$dir/stdout.log"
+              if ! grep -q 'MARK packs:lua_main_done' "$dir/trace.tsv" 2> /dev/null; then
+                tail -n 60 "$dir/debug.log" || true
+                exit 1
+              fi
+            done
+          done
+          python3 .github/workflows/bench-finalize-workers-summary.py "$OUT" | tee "$OUT/summary.md"
+          cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ env.OUT }}
+          path: |
+            ${{ env.OUT }}/cpu.txt
+            ${{ env.OUT }}/summary.md
+            ${{ env.OUT }}/*/*/trace.tsv
+            ${{ env.OUT }}/*/*/stdout.log
+            ${{ env.OUT }}/*/*/debug.log
+
+  summary:
+    needs: load
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { pattern: load-* }
+      - name: summary of all runners
+        run: |
+          python3 .github/workflows/bench-finalize-workers-summary.py load-* | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The Linux test suite of the head's tiles test binary, split like the Linux CI tests.
+  tests:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1/2, 2/2]
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { name: bins-head }
+      - name: generate shaders
+        run: bash build-scripts/generate-shaders.sh
+      - name: add problem matcher
+        run: |
+          echo "::add-matcher::build-scripts/problem-matchers/catch2.json"
+          echo "::add-matcher::build-scripts/problem-matchers/debugmsg.json"
+      - name: run tests
+        run: |
+          tar --zstd -xf bins.tar.zst
+          mkdir -p lang/mo
+          Xvfb :99 -screen 0 1280x1024x24 &
+          xvfb_pid=$!
+          trap 'kill "$xvfb_pid" 2>/dev/null || true' EXIT
+          export DISPLAY=:99
+          export LP_NUM_THREADS=2
+          build-scripts/run-linux-test-shards.ts --mode file-tags --jobs 4 --non-slow-shards 16 \
+            --shard-group "${{ matrix.group }}" build/tests/cata_test-tiles -- \
+            --min-duration 20 \
+            --use-colour yes \
+            --rng-seed time \
+            --error-format=github-action \
+            --gpu-backend=software
+
+  # The data load of the head under ThreadSanitizer. No compiler flag preset exists for it, so the flags go through
+  # the CMake configure. Reports that involve the work on pool workers fail the job.
+  tsan:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 330
+    defaults: { run: { shell: bash } }
+    env:
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        with:
+          key: bench-finalize-workers-tsan
+          restore-keys: bench-finalize-workers-tsan
+          max-size: 3G
+          evict-old-files: job
+      - name: build
+        run: |
+          # The image has no ThreadSanitizer runtime of its clang.
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "libclang-rt-$(clang -dumpversion | cut -d. -f1)-dev"
+          rt=$(dirname "$(find / -xdev -name 'libclang_rt.tsan-x86_64.so' 2> /dev/null | head -n 1)")
+          # The shared runtime, since SDL builds as a shared library linked with --no-undefined.
+          flags="-fsanitize=thread -shared-libsan -fno-omit-frame-pointer"
+          ldflags="$flags -Wl,-rpath,$rt"
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF -DCURSES=OFF -DTESTS=OFF \
+            -DLOCALIZE=OFF -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link \
+            -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" \
+            -DCMAKE_C_FLAGS_RELWITHDEBINFO="-O1 -gline-tables-only -DNDEBUG" \
+            -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O1 -gline-tables-only -DNDEBUG" \
+            -DCMAKE_EXE_LINKER_FLAGS="$ldflags" -DCMAKE_SHARED_LINKER_FLAGS="$ldflags"
+          # The build runs the game for the Lua docs; its reports do not count.
+          TSAN_OPTIONS=report_bugs=0 cmake --build build --target cataclysm-bn-tiles -j 4
+      - name: load under ThreadSanitizer
+        run: |
+          command -v xvfb-run > /dev/null || { apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth; }
+          bin=$(find build -name cataclysm-bn-tiles -type f | head -n 1)
+          export SDL_AUDIODRIVER=dummy
+          ldd "$bin" | grep -E 'tsan|SDL'
+          status=0
+          dir="$PWD/tsan/head"
+          mkdir -p "$dir/profile/config"
+          export TSAN_OPTIONS="log_path=$dir/tsan halt_on_error=0 history_size=4 ignore_noninstrumented_modules=1 suppressions=$PWD/.github/workflows/bench-finalize-workers-tsan.supp"
+          CATA_BENCH_LOAD_EXIT=1 CATA_LOAD_TRACE="$dir/trace.tsv" timeout 1800 \
+            xvfb-run -a -s '-screen 0 1920x1080x24' "$bin" \
+            --userdir "$dir/profile/" --configdir "$dir/profile/config/" > "$dir/stdout.log" 2>&1 || echo "exit $?"
+          cat "$dir/stdout.log"
+          if grep -q 'MARK packs:lua_main_done' "$dir/trace.tsv" 2> /dev/null; then
+            touch "$dir/ran"
+          else
+            echo "the load did not finish"; status=1
+            tail -n 60 "$dir/profile/config/debug.log" || true
+          fi
+          python3 .github/workflows/bench-finalize-workers-tsan.py tsan head | tee tsan/summary.txt || status=1
+          head -n 40 tsan/summary.txt >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tsan
+          path: |
+            tsan/summary.txt
+            tsan/*/tsan.*
+            tsan/*/stdout.log
+            tsan/*/trace.tsv
