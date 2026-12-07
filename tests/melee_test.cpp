@@ -6,6 +6,7 @@
 #include "character_martial_arts.h"
 #include "coordinates.h"
 #include "creature.h"
+#include "debug.h"
 #include "game.h"
 #include "game/damage.h"
 #include "game_constants.h"
@@ -149,6 +150,35 @@ TEST_CASE("manual combat mode controls melee action suppression", "[melee]") {
     });
     CHECK(!suppressed_during_callback);
     CHECK(!melee::is_technique_prompt_suppressed());
+}
+
+/// Checks that the attack nearest hostile key (Tab) shows the technique menu in manual combat mode.
+/// The player knows a test style with one kick technique and stands next to a hostile monster.
+/// The technique menu opens only on a hit. Dexterity 100 makes a miss about 1 in 10^10.
+/// Opening a menu in test mode logs "Tried to open UI in test mode". The test checks that line.
+/// With manual combat mode on, the menu must open. With it off, no menu may open.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/9607
+TEST_CASE("autoattack_shows_technique_menu_in_manual_combat_mode", "[melee]") {
+    const auto manual = GENERATE(true, false);
+    CAPTURE(manual);
+    clear_all_state();
+    set_time(calendar::turn_zero + 12_hours);
+    auto& you = get_avatar();
+    you.setpos(dude_pos);
+    you.dex_max = 100;
+    you.reset_stats();
+    const auto style = matype_id("test_style_kicks");
+    you.martial_arts_data->add_martialart(style);
+    you.martial_arts_data->set_style(style);
+    spawn_test_monster("mon_test_bash", dude_pos + tripoint_east);
+    g->manual_combat_mode = manual;
+
+    const auto debug_msg = capture_debugmsg_during([&]() {
+        avatar_action::autoattack(you, get_map());
+    });
+    g->manual_combat_mode = false;
+
+    CHECK((debug_msg.find("Tried to open UI in test mode") != std::string::npos) == manual);
 }
 
 TEST_CASE("manual technique queries include counter techniques", "[melee]") {
