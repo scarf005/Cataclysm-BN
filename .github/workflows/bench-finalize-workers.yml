@@ -9,11 +9,14 @@ permissions: { contents: read, actions: read }
 
 # Never merged: the game data load of the branch head against its measurement base, the newest "(bench only)"
 # commit, which has the load tracer (src/utils/load_trace.h) and the finalized data digest (src/main.cpp) on top of
-# upstream. The build jobs build cataclysm-bn-tiles and cata_test-tiles of each side. The check job runs the [json]
-# tests of the head, compares the data errors of broken mods between base and head, and compares the finalized
-# data (CATA_BENCH_DIGEST) of base, head and a second head load. The load jobs run base and head 5 rounds
-# interleaved, each on one runner. The tests job runs the tiles test suite of the head. The tsan job loads the data
-# of the head built with ThreadSanitizer.
+# upstream. The build jobs build cataclysm-bn-tiles, cata_test-tiles and json_formatter of each side. The check job
+# runs the [json] tests of the head, compares the data errors of broken mods between base and head, compares the
+# finalized data (CATA_BENCH_DIGEST) of base, head and a second head load, compares the json_formatter output of
+# base and head for every data file, compares two new games of the head with the same RNG seed, and loads the save
+# of each side with both sides (tests/bench_json_test.cpp).
+# The load jobs run base and head 5 rounds interleaved, each on one runner, and then the small JSON parse benchmark
+# (tests/bench_json_test.cpp) 5 rounds interleaved. The tests job runs the tiles test suite of the head. The tsan
+# job loads the data of the head built with ThreadSanitizer.
 jobs:
   build:
     strategy:
@@ -54,13 +57,14 @@ jobs:
       # Same configuration as the Linux CI build, so that its ccache hits.
       - name: build
         run: |
-          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF \
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF -DJSON_FORMAT=ON \
             -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
-          cmake --build build --target cataclysm-bn-tiles cata_test-tiles -j 4
+          cmake --build build --target cataclysm-bn-tiles cata_test-tiles json_formatter -j 4
           bin=$(find build -name cataclysm-bn-tiles -type f | head -n 1)
           echo "$bin" > bin-path
+          find build -name json_formatter -type f | head -n 1 > formatter-path
           # Keep the build paths of the shared libraries for the RUNPATHs into build/.
-          { find build -name '*.so*'; echo "$bin"; echo build/tests/cata_test-tiles; echo bin-path; } > bin-files
+          { find build -name '*.so*'; echo "$bin"; cat formatter-path; echo build/tests/cata_test-tiles; echo bin-path; echo formatter-path; } > bin-files
           tar --zstd -cf bins.tar.zst -T bin-files
 
       - uses: actions/upload-artifact@v4
@@ -145,6 +149,57 @@ jobs:
             echo "digest: base and head differ"; status=1; diff digest-base.txt digest-head.txt | head -n 60 || true; fi
           if cmp -s digest-head/digest.txt digest-head2/digest.txt; then echo "digest: head and head2 are the same"; else
             echo "digest: head and head2 differ"; status=1; diff digest-head/digest.txt digest-head2/digest.txt | head -n 60 || true; fi
+          # The formatted text and exit status of every data file, read from stdin.
+          files=0; differ=0
+          while IFS= read -r -d '' f; do
+            files=$((files + 1))
+            a=$("base/$(cat base/formatter-path)" < "$f" 2>&1; echo "exit $?")
+            b=$("head/$(cat head/formatter-path)" < "$f" 2>&1; echo "exit $?")
+            [ "$a" = "$b" ] || { differ=$((differ + 1)); echo "formatter differs: $f"; }
+          done < <(find data -name '*.json' -print0)
+          echo "formatter: $files files, $differ differ"
+          [ "$files" -gt 1000 ] && [ "$differ" = 0 ] || status=1
+          # save-A: a new game saved by A. save-A-B: save-A loaded and saved again by B.
+          save() {
+            ( [ -n "$3" ] && export CATA_BENCH_SAVE_IN="$PWD/$3"
+              CATA_BENCH_SAVE_OUT="$PWD/$2" t "$1" -w NoTests --rng-seed 1 "--user-dir=user-$2/" '[bench_save]' ) > "$2.log" 2>&1 \
+              || { echo "$2 failed"; tail -n 40 "$2.log"; status=1; }
+          }
+          save base save-base; save base save-base2; save head save-head; save head save-head2
+          # Two new games of the head with the same RNG seed must be the same. The finalize steps on pool workers draw
+          # random numbers, so the head must seed the worker engines from the main engine. monster::staircount has no
+          # initial value, so two new games of the head saved a different "stairscount" (run 47963547272). Set it to 0
+          # before the comparison. base:base2 and base:head are only reported.
+          grep -o '"stairscount": [-0-9]*' save-{base,base2,head,head2}/*.sav || true
+          for d in save-base save-base2 save-head save-head2; do
+            cp -r "$d" "$d-n"; find "$d-n" -type f -exec sed -i -E 's/"stairscount": -?[0-9]+/"stairscount": 0/' {} +
+          done
+          for p in base:base2 head:head2 base:head; do
+            if diff -r "save-${p%:*}-n" "save-${p#*:}-n" > "save-new-${p/:/-}.diff"; then echo "new games: $p are the same"; else
+              echo "new games: $p differ"; head -n 40 "save-new-${p/:/-}.diff"; [ "$p" != head:head2 ] || status=1; fi
+          done
+          # save-A-A2 is a second load of save-A by A. Files that differ between save-A-A and save-A-A2 differ without
+          # a change of the reader, so only the other files count.
+          for from in base head; do
+            save base "save-$from-base" "save-$from"; save head "save-$from-head" "save-$from"; save "$from" "save-$from-${from}2" "save-$from"
+            echo "save-$from: $(find "save-$from" -type f | wc -l) files, $(du -sk "save-$from" | cut -f1) KiB"
+            # A load by base and a load by head can save different discovered map extras in the auto notes (run
+            # 47935137729). Check that the saved ones are kept, then leave the list out of the comparison.
+            for d in "save-$from-base" "save-$from-head" "save-$from-${from}2"; do
+              f=$(echo "$d"/*.ano.json); i="save-$from/${f##*/}"
+              echo "$d discovered: $(jq -c .discovered "$i") -> $(jq -c .discovered "$f")"
+              jq -e --slurpfile i "$i" '$i[0].discovered - .discovered == []' "$f" > /dev/null || { echo "$d lost discovered auto notes"; status=1; }
+              jq 'del(.discovered)' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+            done
+            diff -r "save-$from-$from" "save-$from-${from}2" > "save-$from-control.diff" || true
+            diff -r "save-$from-base" "save-$from-head" > "save-$from.diff" || true
+            diff -rq "save-$from-$from" "save-$from-${from}2" | sed "s#save-$from-${from}2#B#g; s#save-$from-$from#A#g" | sort > control-files || true
+            diff -rq "save-$from-$from" "save-$from-$( [ "$from" = base ] && echo head || echo base )" \
+              | sed "s#save-$from-$from#A#g; s#save-$from-[a-z]*#B#g" | sort > cross-files || true
+            echo "save of $from: base and head save $(wc -l < cross-files) different files, two loads by $from $(wc -l < control-files)"
+            cat control-files
+            if comm -23 cross-files control-files | grep .; then echo "save of $from: base and head differ in the files above"; status=1; head -n 60 "save-$from.diff"; fi
+          done
           exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -153,6 +208,8 @@ jobs:
           path: |
             json-*.log
             err-*.log
+            save-*.log
+            save-*.diff
             digest-*/digest.txt
             digest-*/stdout.log
             digest-*/trace.tsv
@@ -202,7 +259,18 @@ jobs:
               fi
             done
           done
+          # Without shaders cata_test exits with 1 at the end, so check its output instead.
+          mkdir -p lang/mo
+          for r in 1 2 3 4 5; do
+            for side in base head; do
+              CATA_BENCH_PARSE_OUT="$PWD/$OUT/parse-$side.txt" LD_LIBRARY_PATH=$(libs "$side") \
+                xvfb-run -a -s '-screen 0 1280x1024x24' "$side/build/tests/cata_test-tiles" --gpu-backend=software \
+                -w NoTests --rng-seed 1 "--user-dir=$OUT/parse-user-$side/" '[bench_json_parse]' > "$OUT/parse-$side-$r.log" 2>&1 || true
+              [ "$(wc -l < "$OUT/parse-$side.txt")" = $((r * 3)) ] || { tail -n 60 "$OUT/parse-$side-$r.log"; exit 1; }
+            done
+          done
           python3 .github/workflows/bench-finalize-workers-summary.py "$OUT" | tee "$OUT/summary.md"
+          python3 .github/workflows/bench-finalize-workers-parse.py "$OUT" | tee -a "$OUT/summary.md"
           cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -211,6 +279,7 @@ jobs:
           path: |
             ${{ env.OUT }}/cpu.txt
             ${{ env.OUT }}/summary.md
+            ${{ env.OUT }}/parse-*
             ${{ env.OUT }}/*/*/trace.tsv
             ${{ env.OUT }}/*/*/stdout.log
             ${{ env.OUT }}/*/*/debug.log
@@ -228,6 +297,7 @@ jobs:
       - name: summary of all runners
         run: |
           python3 .github/workflows/bench-finalize-workers-summary.py load-* | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 .github/workflows/bench-finalize-workers-parse.py load-* | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The Linux test suite of the head's tiles test binary, split like the Linux CI tests.
   tests:
