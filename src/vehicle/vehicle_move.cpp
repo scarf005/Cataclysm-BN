@@ -2,6 +2,7 @@
 
 #include "action_time_scale.h"
 #include "avatar.h"
+#include "bionics.h"
 #include "character.h"
 #include "creature.h"
 #include "debug.h"
@@ -48,6 +49,7 @@
 #include <set>
 #include <vector>
 static const itype_id fuel_type_muscle("muscle");
+static const auto bio_jointservo = bionic_id("bio_jointservo");
 static const itype_id fuel_type_animal("animal");
 static const itype_id fuel_type_battery("battery");
 
@@ -248,6 +250,61 @@ void vehicle::thrust(int thd, int z) {
             // make noise and consume fuel
             noise_and_smoke(load);
             consume_fuel(load, 1);
+            // Take stamina from riders who pedal. Do this under thrust, not while idle.
+            if (load > 0 && fuel_left(fuel_type_muscle) > 0) {
+                // do this as a function of current load
+                //  But only if the player is actually there!
+                const auto eff_load = load / 10;
+                auto mod = static_cast<int>(4 * strain()); // strain
+                const auto regen = get_option<float>("PLAYER_BASE_STAMINA_REGEN_RATE");
+                const auto base_burn = std::max(eff_load / 3, static_cast<int>(regen) - 3);
+
+                // Check if player is contributing muscle power
+                const auto npc_needs_enabled = !get_option<bool>("NO_NPC_FOOD");
+                for (vpart_reference vp : get_enabled_parts(VPFLAG_ENGINE)) {
+                    if (vp.info().fuel_type == fuel_type_muscle) {
+                        auto* p = get_passenger(vp.part_index());
+                        if (p
+                            && ((vp.info().has_flag("MUSCLE_LEGS")
+                                 && (p->get_working_leg_count() >= 2))
+                                || (vp.info().has_flag("MUSCLE_ARMS")
+                                    && (p->get_working_arm_count() >= 2)))) {
+                            const auto& muscle = *item::spawn_temporary("muscle");
+                            for (const bionic_id& bid : p->get_bionic_fueled_with(muscle)) {
+                                if (p->has_active_bionic(bid)) { // active power gen
+                                    // more pedaling = more power
+                                    p->mod_power_level(
+                                        units::from_kilojoule(muscle.fuel_energy())
+                                        * bid->fuel_efficiency * (load / 1000.0f));
+                                    mod += eff_load / 5;
+                                } else { // passive power gen
+                                    p->mod_power_level(
+                                        units::from_kilojoule(muscle.fuel_energy())
+                                        * bid->passive_fuel_efficiency * (load / 1000.0f));
+                                    mod += eff_load / 10;
+                                }
+                            }
+                            // decreased stamina burn scalable with load
+                            if (p->has_active_bionic(bio_jointservo)) {
+                                p->mod_power_level(
+                                    -bio_jointservo->power_trigger * std::max(eff_load / 20, 1));
+                                mod -= std::max(eff_load / 5, 5);
+                            }
+                            if (p->is_player() || npc_needs_enabled) {
+                                if (one_in(1000 / load) && one_in(10)) {
+                                    p->mod_stored_kcal(-10);
+                                    p->mod_thirst(1);
+                                    p->mod_fatigue(1);
+                                }
+                                p->mod_stamina(-(base_burn + mod));
+                                add_msg(m_debug, "Load: %d", load);
+                                add_msg(m_debug, "Mod: %d", mod);
+                                add_msg(m_debug, "Burn: %d", -(base_burn + mod));
+                            }
+                        }
+                    }
+                }
+            }
             // break the engines a bit, if going too fast.
             int strn = static_cast<int>(strain() * strain() * 100);
             for (size_t e = 0; e < engines.size(); e++) { do_engine_damage(e, strn); }
