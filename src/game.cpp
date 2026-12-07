@@ -106,6 +106,7 @@
 #include "map_item_stack.h"
 #include "map_iterator.h"
 #include "map_memory.h"
+#include "utils/load_trace.h"
 #include "utils/mapsharing.h"
 #include "event/memorial_logger.h"
 #include "memory_fast.h"
@@ -4281,6 +4282,7 @@ bool game::load( const std::string &world )
 
 bool game::load( const save_t &name )
 {
+    load_trace::mark( "save:start" );
     auto background = std::unique_ptr<background_pane>();
     auto popup = std::unique_ptr<static_popup>();
     if( !test_mode ) {
@@ -4448,6 +4450,7 @@ bool game::load( const save_t &name )
     m.build_map_cache( get_levz() );
     m.update_visibility_cache( get_levz() );
     m.invalidate_map_cache( get_levz() );
+    load_trace::mark( "save:map_cache_built" );
 
     saving_blocked_by_failed_load = false;
     return true;
