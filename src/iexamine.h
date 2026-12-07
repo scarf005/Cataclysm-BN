@@ -110,6 +110,8 @@ auto can_start_jump_over_tile( const player &p ) -> bool;
 auto can_jump_over_tile( const player &p, const tripoint_bub_ms &examp ) -> bool;
 auto jump_over_tile( player &p, const tripoint_bub_ms &examp ) -> bool;
 void autodoc( player &p, const tripoint_bub_ms &examp );
+/// Splints every broken limb of `patient` with splints taken from around the autodoc at `examp`.
+auto autodoc_splint_limbs( player &patient, const tripoint_bub_ms &examp ) -> void;
 void translocator( player &p, const tripoint_bub_ms &examp );
 void on_smoke_out( const tripoint_bub_ms &examp,
                    const time_point &start_time ); //activates end of smoking effects
