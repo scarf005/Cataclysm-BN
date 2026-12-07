@@ -5,6 +5,7 @@
 #include "catch/catch.hpp"
 #include "enums.h"
 #include "flag.h"
+#include "game/bodypart.h"
 #include "item.h"
 #include "item/ammo_effect.h"
 #include "itype.h"
@@ -580,5 +581,47 @@ TEST_CASE("unseals_a_container_when_crafting_uses_its_charges", "[item][containe
         CHECK(carried.typeId() == itype_id("jar_glass"));
         CHECK(carried.contents.empty() == (left == 0));
         CHECK(untouched.typeId() == itype_id("jar_glass_sealed"));
+    }
+}
+
+/// Loads TEST_DATA copies of a shield that covers one arm and one hand.
+/// Expects a copy that covers only the torso to lose the "either side" mark,
+/// and a copy that covers one arm and one leg to keep it.
+/// Before the fix, the loader only added the mark, so a torso item copied from a shield
+/// said it "can be worn on either side of the body".
+TEST_CASE("reads_sides_from_own_covers_for_copied_armor", "[item][armor][issue_2939]") {
+    const auto& parent = *item::spawn_temporary("test_sided_shield");
+    REQUIRE(parent.is_sided());
+
+    SECTION("legacy covers on the torso only") {
+        const auto& it = *item::spawn_temporary("test_torso_from_sided");
+        CHECK_FALSE(it.is_sided());
+        CHECK(it.covers(bodypart_id("torso")));
+        CHECK_FALSE(it.covers(bodypart_id("hand_l")));
+    }
+    SECTION("armor portions on the torso only") {
+        const auto& it = *item::spawn_temporary("test_portions_from_sided");
+        CHECK_FALSE(it.is_sided());
+        CHECK(it.covers(bodypart_id("torso")));
+        CHECK_FALSE(it.covers(bodypart_id("arm_l")));
+    }
+    SECTION("sided arm and leg covers") {
+        const auto& it = *item::spawn_temporary("test_arm_leg_from_sided");
+        CHECK(it.is_sided());
+        CHECK(it.covers(bodypart_id("leg_l")));
+        CHECK_FALSE(it.covers(bodypart_id("hand_l")));
+    }
+    SECTION("covers inherited without an override") {
+        CHECK(item::spawn_temporary("test_inherit_from_sided")->is_sided());
+    }
+    SECTION("empty covers") {
+        const auto& it = *item::spawn_temporary("test_no_covers_from_sided");
+        CHECK_FALSE(it.is_sided());
+        CHECK_FALSE(it.covers(bodypart_id("hand_l")));
+    }
+    SECTION("legacy covers over a parent with a sided armor portion") {
+        const auto& it = *item::spawn_temporary("test_head_from_sided_portions");
+        CHECK(it.is_sided());
+        CHECK(it.covers(bodypart_id("arm_l")));
     }
 }
