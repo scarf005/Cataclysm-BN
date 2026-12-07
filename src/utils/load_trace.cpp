@@ -2,8 +2,11 @@
 
 #include <cstdlib>
 #include <ctime>
-#include <sys/syscall.h>
-#include <unistd.h>
+
+// The trace uses Linux thread ids and clocks. Other platforms write no trace.
+#if defined(__linux__)
+#    include <sys/syscall.h>
+#    include <unistd.h>
 
 namespace load_trace {
 namespace {
@@ -69,3 +72,18 @@ auto ready() -> void {
 }
 
 } // namespace load_trace
+
+#else
+
+namespace load_trace {
+
+auto out() -> FILE* { return nullptr; }
+auto tid() -> int { return 0; }
+scope::scope(const std::string_view /*name*/) {}
+scope::~scope() = default;
+auto mark(const std::string_view /*name*/) -> void {}
+auto ready() -> void {}
+
+} // namespace load_trace
+
+#endif
