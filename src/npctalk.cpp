@@ -1971,6 +1971,39 @@ int topic_category( const talk_topic &the_topic )
     return -1; // Not grouped with other topics
 }
 
+namespace
+{
+
+/// Returns a filter for the whole items of @p who to hand over in a bulk trade: empty items that
+/// @p who does not wear or wield.
+auto bulk_tradeable( const Character &who ) -> std::function < auto( const item & ) -> bool >
+{
+    return [&who]( const item & it ) {
+        return it.is_container_empty() && !who.is_worn( it ) && !who.is_wielding( it );
+    };
+}
+
+/// Counts @p what for a bulk trade: charges for items counted by charges, whole items otherwise.
+auto bulk_trade_count( const Character &who, const itype_id &what ) -> int
+{
+    return item::count_by_charges( what ) ? who.charges_of( what ) :
+           who.amount_of( what, false, INT_MAX, bulk_tradeable( who ) );
+}
+
+/// Returns the price of all @p what that @p who carries.
+auto bulk_trade_price( const Character &who, const itype_id &what ) -> int
+{
+    auto *tmp = item::spawn_temporary( what );
+    const auto count = bulk_trade_count( who, what );
+    if( !tmp->count_by_charges() ) {
+        return tmp->price( true ) * count;
+    }
+    tmp->charges = count;
+    return tmp->price( true );
+}
+
+} // namespace
+
 void parse_tags( std::string &phrase, const Character &u, const Character &me,
                  const itype_id &item_type )
 {
@@ -2061,13 +2094,9 @@ void parse_tags( std::string &phrase, const Character &u, const Character &me,
             item *tmp = item::spawn_temporary( item_type );
             phrase.replace( fa, l, format_money( tmp->price( true ) ) );
         } else if( tag == "<topic_item_my_total_price>" ) {
-            item *tmp = item::spawn_temporary( item_type );
-            tmp->charges = me.charges_of( item_type );
-            phrase.replace( fa, l, format_money( tmp->price( true ) ) );
+            phrase.replace( fa, l, format_money( bulk_trade_price( me, item_type ) ) );
         } else if( tag == "<topic_item_your_total_price>" ) {
-            item *tmp = item::spawn_temporary( item_type );
-            tmp->charges = u.charges_of( item_type );
-            phrase.replace( fa, l, format_money( tmp->price( true ) ) );
+            phrase.replace( fa, l, format_money( bulk_trade_price( u, item_type ) ) );
         } else if( tag == "<interval>" ) {
             npc *npc_ = const_cast<npc *>( me.as_npc() ); // remove const-ness from pointer
             time_duration const restock_remaining = npc_->restock - calendar::turn;
@@ -2805,12 +2834,10 @@ void talk_effect_fun_t::set_bulk_trade_accept( bool is_trade, bool is_npc )
             seller = dynamic_cast<player *>( d.beta );
             buyer = d.alpha;
         }
-        int seller_has = seller->charges_of( d.cur_item );
-        //TODO!: check this, I don't think we should be spawning here, just moving
-        detached_ptr<item> tmp = item::spawn( d.cur_item );
-        tmp->charges = seller_has;
+        const auto seller_has = bulk_trade_count( *seller, d.cur_item );
         if( is_trade ) {
-            int price = tmp->price( true ) * ( is_npc ? -1 : 1 ) + d.beta->op_of_u.owed;
+            auto price = bulk_trade_price( *seller, d.cur_item ) * ( is_npc ? -1 : 1 ) +
+                         d.beta->op_of_u.owed;
             if( d.beta->get_faction() && !d.beta->get_faction()->currency.is_empty() ) {
                 const itype_id &pay_in = d.beta->get_faction()->currency;
                 item *pay = item::spawn_temporary( pay_in );
@@ -2839,6 +2866,15 @@ void talk_effect_fun_t::set_bulk_trade_accept( bool is_trade, bool is_npc )
                 d.beta->op_of_u.owed = price;
             }
         }
+        if( !item::count_by_charges( d.cur_item ) ) {
+            for( auto &it : seller->use_amount( d.cur_item, seller_has, bulk_tradeable( *seller ) ) ) {
+                buyer->i_add( std::move( it ) );
+            }
+            return;
+        }
+        //TODO!: check this, I don't think we should be spawning here, just moving
+        auto tmp = item::spawn( d.cur_item );
+        tmp->charges = seller_has;
         seller->use_charges( d.cur_item, seller_has );
         buyer->i_add( std::move( tmp ) );
     };
