@@ -11,6 +11,7 @@
 #include "inventory.h"
 #include "item.h"
 #include "map_helpers.h"
+#include "npc.h"
 #include "player_activity.h"
 #include "player_helpers.h"
 #include "requirements.h"
@@ -177,4 +178,52 @@ TEST_CASE("does_not_board_player_again_when_installing_boardable_part", "[vehicl
 
     CHECK(dmsg.empty());
     CHECK(you.in_vehicle);
+}
+
+/// Checks that an NPC who removes a vehicle part removes that part after someone else removed a
+/// part with a lower index. Removing a part shifts the index of every later part, and the activity
+/// keeps the old index. The test starts the NPC's removal of the bicycle horn, removes the front
+/// wheel first, then finishes the removal. It expects the horn to be gone and the next part on the
+/// horn's tile to stay.
+TEST_CASE(
+    "removes_the_chosen_vehicle_part_after_another_part_is_removed", "[vehicle][veh_interact]") {
+    clear_all_state();
+    auto& here = get_map();
+    const auto vehicle_origin = tripoint_bub_ms(60, 60, 0);
+    auto& worker = spawn_npc(vehicle_origin + point_south, "test_talker");
+    worker.i_add(item::spawn("test_sonic_screwdriver"));
+    auto* veh_ptr = here.add_vehicle(vproto_id("bicycle_test"), vehicle_origin, 0_degrees, 0, 0);
+    REQUIRE(veh_ptr != nullptr);
+
+    const auto index_of = [&](const std::string& id) {
+        for (const auto& vp : veh_ptr->get_all_parts()) {
+            if (vp.info().get_id() == vpart_id(id)) { return static_cast<int>(vp.part_index()); }
+        }
+        return -1;
+    };
+    const auto horn_index = index_of("horn_bicycle");
+    const auto horn_mount = veh_ptr->part(horn_index).mount;
+    const auto front_parts = veh_ptr->parts_at_relative(tripoint_mnt_veh(1, 0, 0), false);
+    REQUIRE_FALSE(front_parts.empty());
+    const auto wheel_index = front_parts.back();
+    REQUIRE(wheel_index < horn_index);
+    const auto horn_neighbor = veh_ptr->part(horn_index + 1).info().get_id();
+    REQUIRE(veh_ptr->part(horn_index + 1).mount == horn_mount);
+
+    const auto horn_pos = map_local_to_abs(here, veh_ptr->bub_part_location(horn_index));
+    worker.assign_activity(ACT_VEHICLE, 1, static_cast<int>('o'));
+    worker.activity->values =
+        {horn_pos.x(),   horn_pos.y(),   horn_pos.z(), horn_mount.x(),
+         horn_mount.y(), horn_mount.z(), horn_index};
+    worker.activity->str_values.push_back("horn_bicycle");
+    for (const auto& p : veh_ptr->get_points(true)) { worker.activity->coord_set.insert(p); }
+
+    veh_ptr->remove_part(wheel_index);
+    veh_ptr->part_removal_cleanup();
+
+    veh_interact::complete_vehicle(worker);
+
+    CHECK(index_of("horn_bicycle") == -1);
+    CHECK(index_of(horn_neighbor.str()) != -1);
+    clear_all_state();
 }
