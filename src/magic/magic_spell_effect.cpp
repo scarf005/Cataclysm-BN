@@ -817,29 +817,46 @@ void spell_effect::directed_push(const spell& sp, Creature& caster, const tripoi
 }
 
 
-void spell_effect::spawn_ethereal_item(const spell& sp, Creature& caster, const tripoint_bub_ms&) {
+void spell_effect::spawn_ethereal_item(
+    const spell& sp, Creature& caster, const tripoint_bub_ms& target) {
     detached_ptr<item> granted = item::spawn(sp.effect_data(), calendar::turn);
-    item& as_item = *granted;
     if (!granted->is_comestible() && !(sp.has_flag(spell_flag::PERMANENT))) {
         granted->set_var("ethereal", to_turns<int>(sp.duration_turns()));
         granted->set_flag(flag_id("ETHEREAL_ITEM"));
         granted->set_flag(flag_id("NO_SALVAGE"));
     }
     if (granted->count_by_charges() && sp.damage() > 0) { granted->charges = sp.damage(); }
-    avatar& you = get_avatar();
-    if (granted->made_of(LIQUID)) {
+    // Spells that can target other tiles give the item to the character there.
+    // Self-only spells give it to the caster.
+    const auto targets_others =
+        sp.is_valid_target(target_ally) || sp.is_valid_target(target_hostile)
+        || sp.is_valid_target(target_ground);
+    auto* const recipient =
+        targets_others ? g->critter_at<Character>(target) : caster.as_character();
+    const auto drop_pos = targets_others ? target : caster.bub_pos();
+    // Put the item on the ground if no character stands there. Otherwise use i_add_or_drop, which
+    // puts liquids and items that the character cannot carry on the ground.
+    const auto give = [&](detached_ptr<item>&& it) {
+        if (recipient == nullptr) {
+            get_map().add_item_or_charges(drop_pos, std::move(it));
+        } else {
+            recipient->i_add_or_drop(std::move(it));
+        }
+    };
+    if (!granted->count_by_charges()) {
+        for (int i = 1; i < sp.damage(); i++) { give(item::spawn(*granted)); }
+    }
+    if (recipient != nullptr && recipient->is_avatar() && granted->made_of(LIQUID)) {
         liquid_handler::consume_liquid(std::move(granted), 1);
-    } else if (you.can_wear(*granted).success()) {
+    } else if (recipient != nullptr && recipient->can_wear(*granted).success()) {
         granted->set_flag(flag_id("FIT"));
-        you.wear_item(std::move(granted), false);
-    } else if (!you.is_armed() && !you.martial_arts_data->keep_hands_free) {
-        you.set_primary_weapon(std::move(granted));
-    } else {
-        you.i_add(std::move(granted));
+        granted = recipient->wear_item(std::move(granted), false);
+    } else if (recipient != nullptr && !recipient->is_armed()
+               && !recipient->martial_arts_data->keep_hands_free
+               && recipient->can_wield(*granted).success()) {
+        recipient->set_primary_weapon(std::move(granted));
     }
-    if (!as_item.count_by_charges()) {
-        for (int i = 1; i < sp.damage(); i++) { you.i_add(item::spawn(as_item)); }
-    }
+    if (granted) { give(std::move(granted)); }
     sp.make_sound(caster.bub_pos(), caster);
 }
 
