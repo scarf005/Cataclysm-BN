@@ -1,0 +1,36 @@
+[
+  {
+    "id": "zz_local_reactor_light",
+    "type": "vehicle",
+    "name": "local reactor light",
+    "parts": [ { "x": 0, "y": 0, "parts": [ "frame_vertical", "minireactor", "headlight" ] } ]
+  },
+  {
+    "id": "zz_local_spell_max1",
+    "type": "SPELL",
+    "name": "local max level 1 spell",
+    "description": "Local-only batch-7 test spell.",
+    "valid_targets": [ "hostile" ],
+    "effect": "target_attack",
+    "min_damage": 1,
+    "max_damage": 10,
+    "damage_increment": 1,
+    "max_level": 1
+  },
+  {
+    "type": "mutation",
+    "id": "ZZ_LOCAL_SPELL_TRAIT",
+    "name": { "str": "Local spell trait" },
+    "points": 0,
+    "description": "Local-only batch-7 test trait.",
+    "spells_learned": [ [ "zz_local_spell_max1", 3 ] ]
+  },
+  {
+    "type": "mutation",
+    "id": "ZZ_LOCAL_SPELL_TRAIT_LOW",
+    "name": { "str": "Local spell trait low" },
+    "points": 0,
+    "description": "Local-only batch-7 test trait.",
+    "spells_learned": [ [ "test_spell_pew", 2 ] ]
+  }
+]
