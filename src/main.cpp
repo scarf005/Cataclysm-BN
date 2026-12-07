@@ -21,6 +21,7 @@
 #   include "platform_win.h"
 #else
 #   include <csignal>
+#   include <sys/resource.h>
 #endif
 #include "catalua.h"
 #include "color.h"
@@ -37,6 +38,7 @@
 #include "runtime_handlers.h"
 #include "utils/string_formatter.h"
 #include "main_menu.h"
+#include "utils/load_trace.h"
 #include "utils/mapsharing.h"
 #include "options.h"
 #include "output.h"
@@ -65,6 +67,27 @@ class ui_adaptor;
 #   endif
 #   include <SDL3/SDL_main.h>
 #   include "sdl/sdl_wrappers.h"
+#   include <algorithm>
+#   include <fstream>
+#   include <ranges>
+#   include "cached_options.h"
+#   include "cata_tiles.h"
+#   include "craft/recipe_dictionary.h"
+#   include "item.h"
+#   include "item_factory.h"
+#   include "itype.h"
+#   include "mod_manager.h"
+#   include "recipe.h"
+#   include "requirements.h"
+#   include "sdl/overlay_ordering.h"
+#   include "sdltiles.h"
+#   include "thread_pool.h"
+#   include "vehicle/veh_type.h"
+#   include "vehicle/vehicle.h"
+#   include "vehicle/vehicle_part.h"
+#   include "vehicle/vpart_position.h"
+#   include "vehicle/vpart_range.h"
+#   include "worldfactory.h"
 #endif
 #include "preload_config.h"
 #include "sdlsound.h"
@@ -205,6 +228,271 @@ auto init_sdl_platform( bool init_audio ) -> bool
 
     atexit( SDL_Quit );
     return true;
+}
+#endif
+
+#if defined(TILES)
+/// Benchmark only (CATA_BENCH_DIGEST=<file>): writes the finalized data that the load-time work
+/// may change, so that two loads can be compared: item types, vehicle prototypes, recipes and book
+/// recipes, and the tile ids and sprites of the tileset. Collections of ids are written sorted by
+/// id, since string id order follows the order in which the ids were made.
+auto write_finalize_digest( const char *const path ) -> void
+{
+    namespace ranges = std::ranges;
+    using namespace std::views;
+    auto out = std::ofstream( path );
+    const auto ids = []( const auto & set ) {
+        auto strs = set | transform( []( const auto & id ) {
+            return id.str();
+        } ) | ranges::to<std::vector>();
+        ranges::sort( strs );
+        auto s = std::string{};
+        for( const auto &id : strs ) {
+            s += id + ' ';
+        }
+        return s;
+    };
+    const auto id_map = [&ids]( const auto & map ) {
+        auto entries = map | transform( [&ids]( const auto & kv ) {
+            return kv.first.str() + ':' + ids( kv.second );
+        } ) | ranges::to<std::vector>();
+        ranges::sort( entries );
+        auto s = std::string{};
+        for( const auto &e : entries ) {
+            s += e + "; ";
+        }
+        return s;
+    };
+    auto types = item_controller->all();
+    ranges::sort( types, {}, []( const itype * t ) {
+        return t->get_id().str();
+    } );
+    for( const auto *const t : types ) {
+        out << "itype " << t->get_id().str() << " tags=" << ids( t->item_tags ) << "materials=";
+        for( const auto &m : t->materials ) {
+            out << m.str() << ' ';
+        }
+        out << "uses=";
+        for( const auto &[name, use] : t->use_methods ) {
+            out << name << ' ';
+        }
+        out << "faults=" << ids( t->faults ) << "category=" << t->category_force.str()
+            << " price_post=" << t->price_post.value() << " integral=" << t->integral_volume.value()
+            << ',' << t->integral_weight.value() << " volume=" << t->volume.value() << " stack="
+            << t->stack_size << " light=" << t->light_emission << " layer=" << static_cast<int>( t->layer )
+            << " repair=" << ids( t->repair ) << "recipes=" << ids( t->recipes ) << "magazines="
+            << id_map( t->magazines ) << "attacks=";
+        for( const auto &[name, att] : t->attacks ) {
+            out << name << ':' << att.to_hit << ':' << att.damage.total_damage() << ' ';
+        }
+        for( const auto &[ammo, mag] : t->magazine_default ) {
+            out << " default_mag=" << ammo.str() << ':' << mag.str();
+        }
+        out << " subtypes=";
+        for( const auto &id : item_controller->subtype_replacement( t->get_id() ) ) {
+            out << id.str() << ' ';
+        }
+        if( t->armor ) {
+            out << "armor_slots=";
+            for( const auto &[flag, n] : t->armor->consumes_slot ) {
+                out << flag.str() << ':' << n << ' ';
+            }
+            for( const auto &[dt, r] : t->armor->resistance.flat ) {
+                out << "resist" << static_cast<int>( dt ) << '=' << r << ' ';
+            }
+        }
+        if( t->ammo ) {
+            out << "ammo=" << t->ammo->loudness << ',' << t->ammo->cookoff << ','
+                << t->ammo->special_cookoff << ',' << t->ammo->dont_recover_one_in << ','
+                << ids( t->ammo->ammo_effects );
+        }
+        if( t->gun ) {
+            out << "gun=" << ids( t->gun->ammo ) << t->gun->handling << ',' << t->gun->reload_noise
+                << ',' << ids( t->gun->ammo_effects ) << "modes=";
+            for( const auto &[id, mode] : t->gun->modes ) {
+                out << id.str() << ':' << mode.name() << ':' << mode.qty() << ' ';
+            }
+        }
+        if( t->gunmod ) {
+            out << "gunmod=" << ids( t->gunmod->ammo_effects );
+        }
+        if( t->magazine ) {
+            out << "magazine=" << t->magazine->default_ammo.str() << ',' << ids( t->magazine->type );
+        }
+        if( t->mod ) {
+            out << "mod=" << ids( t->mod->acceptable_ammo ) << ',' << ids( t->mod->ammo_modifier ) << ','
+                << id_map( t->mod->magazine_adaptor );
+        }
+        if( t->comestible ) {
+            out << "vitamins=";
+            for( const auto &[vit, n] : t->comestible->default_nutrition.vitamins ) {
+                out << vit.str() << ':' << n << ' ';
+            }
+        }
+        if( t->book ) {
+            out << "martial_art=" << t->book->martial_art.str();
+        }
+        out << '\n';
+    }
+    auto vprotos = vehicle_prototype::get_all();
+    ranges::sort( vprotos, {}, &vproto_id::str );
+    for( const auto &id : vprotos ) {
+        const auto &proto = id.obj();
+        out << "vproto " << id.str() << " name=" << proto.blueprint->name << '\n';
+        for( const auto &[part, color] : proto.color_match ) {
+            out << " color " << part << '=' << color << '\n';
+        }
+        for( const auto &pt : proto.parts ) {
+            out << " def " << pt.part.str() << ' ' << pt.pos.x() << ',' << pt.pos.y() << ',' << pt.pos.z()
+                << " ammo_types=" << ids( pt.ammo_types ) << '\n';
+        }
+        for( const auto &vp : proto.blueprint->get_all_parts() ) {
+            const auto &part = vp.part();
+            const auto &base = part.get_base();
+            out << " part " << part.info().get_id().str() << ' ' << part.mount.x() << ','
+                << part.mount.y() << ',' << part.mount.z() << " enabled=" << part.enabled << " base="
+                << base.typeId().str() << " charges=" << base.charges << " ammo="
+                << base.ammo_current().str() << ':' << base.ammo_remaining() << " flags="
+                << ids( base.get_flags() ) << '\n';
+            for( const auto *const it : base.contents.all_items_top() ) {
+                out << "  content " << it->typeId().str() << ':' << it->charges << '\n';
+            }
+            for( const auto *const it : part.get_items() ) {
+                out << "  cargo " << it->typeId().str() << ':' << it->charges << '\n';
+            }
+        }
+    }
+    const auto write_recipe = [&out]( const std::string & kind, const recipe & r ) {
+        out << kind << ' ' << r.ident().str() << " result=" << r.result().str() << " time=" << r.time
+            << " difficulty=" << r.difficulty << " alternatives="
+            << r.deduped_requirements().alternatives().size() << '\n'
+            << r.simple_requirements().list_all() << '\n';
+    };
+    auto recipes = recipe_dict | values | transform( []( const recipe & r ) {
+        return &r;
+    } ) | ranges::to<std::vector>();
+    ranges::sort( recipes, {}, []( const recipe * r ) {
+        return r->ident().str();
+    } );
+    for( const auto *const r : recipes ) {
+        write_recipe( "recipe", *r );
+    }
+    auto autolearn = recipe_dict.all_autolearn() | transform( []( const recipe * r ) {
+        return r->ident().str();
+    } ) | ranges::to<std::vector>();
+    ranges::sort( autolearn );
+    for( const auto &id : autolearn ) {
+        out << "autolearn " << id << '\n';
+    }
+    for( const auto *const t : types ) {
+        if( const auto &un = recipe_dictionary::get_uncraft( t->get_id() ); !un.ident().is_null() ) {
+            write_recipe( "uncraft", un );
+        }
+        if( recipe_dict.is_item_on_loop( t->get_id() ) ) {
+            out << "on_loop " << t->get_id().str() << '\n';
+        }
+        if( t->book ) {
+            out << "book_order " << t->get_id().str();
+            for( const auto &br : t->book->recipes ) {
+                out << ' ' << br.recipe->ident().str();
+            }
+            out << '\n';
+            auto books = t->book->recipes | transform( []( const book_recipe & br ) {
+                return br.recipe->ident().str() + ' ' + std::to_string( br.skill_level ) + ' ' +
+                       br.name.translated() + ' ' + std::to_string( br.hidden );
+            } ) | ranges::to<std::vector>();
+            ranges::sort( books );
+            for( const auto &b : books ) {
+                out << "book " << t->get_id().str() << ' ' << b << '\n';
+            }
+        }
+    }
+    const auto *const ts = tilecontext ? tilecontext->current_tileset() : nullptr;
+    if( ts == nullptr ) {
+        return;
+    }
+    auto max_sprite = -1;
+    const auto sprites = [&max_sprite]( const tile_type::sprite_list & list ) {
+        auto s = std::string{};
+        for( const auto &w : list ) {
+            s += std::to_string( w.weight ) + ':';
+            for( const auto i : w.obj ) {
+                max_sprite = std::max( max_sprite, i );
+                s += std::to_string( i ) + ',';
+            }
+            s += ' ';
+        }
+        return s;
+    };
+    auto tile_ids = ts->get_tile_ids() | keys | ranges::to<std::vector>();
+    ranges::sort( tile_ids );
+    for( const auto &id : tile_ids ) {
+        const auto &t = ts->get_tile_ids().at( id );
+        out << "tile " << id << " fg=" << sprites( t.sprite.fg ) << "bg=" << sprites( t.sprite.bg )
+            << "tint=" << sprites( t.masks.tint.fg ) << sprites( t.masks.tint.bg ) << "multitile="
+            << t.multitile << " rotates=" << t.rotates << " animated=" << t.animated << " offset="
+            << t.offset.x << ',' << t.offset.y << " subtiles=" << t.available_subtiles.size() << '\n';
+    }
+    for( const auto &[mutation, order] : tileset_mutation_overlay_ordering ) {
+        out << "overlay_order " << mutation << '=' << order << '\n';
+    }
+#if defined(DYNAMIC_ATLAS)
+    // An FNV-1a hash of each sprite's pixels.
+    for( auto i = 0; i <= max_sprite; ++i ) {
+        const auto [found, sheet, rect] = ts->get_sprite_surface( i );
+        if( !found ) {
+            out << "sprite " << i << " none\n";
+            continue;
+        }
+        const auto bpp = SDL_BYTESPERPIXEL( sheet->format );
+        auto hash = uint64_t{ 14695981039346656037ULL };
+        for( auto y = rect.y; y < rect.y + rect.h; ++y ) {
+            const auto *const row = static_cast<const uint8_t *>( sheet->pixels ) + y * sheet->pitch +
+                                    rect.x * bpp;
+            for( auto b = 0; b < rect.w * bpp; ++b ) {
+                hash = ( hash ^ row[b] ) * 1099511628211ULL;
+            }
+        }
+        out << "sprite " << i << ' ' << rect.w << 'x' << rect.h << " pixels=" << hash << '\n';
+    }
+#endif
+}
+
+/// Benchmark only (CATA_BENCH_LOAD_EXIT): loads the game data of a new world with the default
+/// mods the way starting a world does, writes the load trace and ends the process.
+[[noreturn]] auto bench_load_world_and_exit() -> void
+{
+    world_generator->set_active_world( nullptr );
+    world_generator->init();
+    auto *const bench_world = world_generator->make_new_world(
+                                  world_generator->get_mod_manager().get_default_mods() );
+    if( !bench_world ) {
+        std::cerr << "bench: failed to make a world\n";
+        std::exit( 1 );
+    }
+    world_generator->set_active_world( bench_world );
+    auto *const renderer = get_sdl_renderer().get();
+    std::printf( "bench: renderer=%s use_tiles=%d pool_workers=%u main_tid=%d mods=%zu\n",
+                 renderer ? SDL_GetRendererName( renderer ) : "none",
+                 use_tiles ? 1 : 0, get_thread_pool().num_workers(), load_trace::tid(),
+                 world_generator->active_world->info->active_mod_order.size() );
+    {
+        auto ui = loading_ui( true );
+        init::load_world_modfiles( ui, world_generator->active_world.get(), SAVE_ARTIFACTS );
+    }
+    load_trace::mark( "bench:load_done" );
+    auto usage = rusage {};
+    getrusage( RUSAGE_SELF, &usage );
+    std::printf( "bench: maxrss_kb=%ld\n", usage.ru_maxrss );
+    if( const auto *const digest = std::getenv( "CATA_BENCH_DIGEST" ) ) {
+        write_finalize_digest( digest );
+    }
+    std::fflush( stdout );
+    if( load_trace::out() != nullptr ) {
+        std::fflush( load_trace::out() );
+    }
+    flush_debug_log();
+    _exit( 0 );
 }
 #endif
 
@@ -898,6 +1186,12 @@ int main( int argc, char *argv[] )
 
     catacurses::curs_set( 0 ); // Invisible cursor here, because MAPBUFFER.load() is crash-prone
 
+#if defined(TILES)
+    if( std::getenv( "CATA_BENCH_LOAD_EXIT" ) ) {
+        bench_load_world_and_exit();
+    }
+#endif
+
 #if !defined(_WIN32)
     struct sigaction sigIntHandler;
     sigIntHandler.sa_handler = signal_handler;
@@ -911,6 +1205,7 @@ int main( int argc, char *argv[] )
 
     while( true ) {
         if( !world.empty() ) {
+            load_trace::mark( "main:before_game_load_world" );
             if( !g->load( world ) ) {
                 break;
             }
