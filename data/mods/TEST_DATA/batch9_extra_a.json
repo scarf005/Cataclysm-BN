@@ -96,5 +96,54 @@
     "type": "ARMOR",
     "name": { "str": "TEST hood with one sleeve" },
     "covers": [ "head" ]
+  },
+  {
+    "type": "furniture",
+    "id": "test_f_small_stove",
+    "name": "TEST small stove",
+    "description": "A stove that holds a small fire.",
+    "symbol": "#",
+    "color": "red",
+    "move_cost_mod": -1,
+    "required_str": -1,
+    "max_volume": "10 L",
+    "flags": [ "TRANSPARENT", "CONTAINER", "FIRE_CONTAINER", "PLACE_ITEM" ]
+  },
+  {
+    "id": "test_big_log",
+    "type": "GENERIC",
+    "category": "spare_parts",
+    "name": { "str": "TEST big log" },
+    "description": "A log too big for a small stove.",
+    "weight": "10 kg",
+    "volume": "20 L",
+    "material": [ "wood" ],
+    "symbol": "/",
+    "color": "brown"
+  },
+  {
+    "id": "test_small_stick",
+    "type": "GENERIC",
+    "category": "spare_parts",
+    "name": { "str": "TEST small stick" },
+    "description": "A stick that fits in a small stove.",
+    "weight": "500 g",
+    "volume": "1 L",
+    "material": [ "wood" ],
+    "symbol": "/",
+    "color": "brown"
+  },
+  {
+    "id": "test_stackable_plank",
+    "type": "GENERIC",
+    "category": "spare_parts",
+    "name": { "str": "TEST stackable plank" },
+    "description": "A plank too big for a small stove, stored by count.",
+    "weight": "1 kg",
+    "volume": "4 L",
+    "stackable": true,
+    "material": [ "wood" ],
+    "symbol": "/",
+    "color": "brown"
   }
 ]

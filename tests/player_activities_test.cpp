@@ -1034,6 +1034,51 @@ TEST_CASE("try_fuel_fire_feeds_a_fire_on_the_next_submap", "[activity][fire]") {
     CHECK(g->m.i_at(pos + point_west).size() == 1);
 }
 
+/// Puts a 20 minute old fire in a TEST stove that holds 10 L, 1 tile west of the avatar.
+/// The firewood source 1 tile east holds a 20 L TEST log and a 1 L TEST stick.
+/// Expects the stick to go into the stove and the log to stay on the firewood source.
+/// Before the fix, the avatar took the log, which did not fit, so it landed next to the stove.
+TEST_CASE(
+    "try_fuel_fire_skips_fuel_too_big_for_the_fire_container", "[activity][fire][issue_542]") {
+    const auto pos = put_avatar_on_submap_corner();
+    const auto stove = pos + point_west;
+    const auto source = pos + point_east;
+    g->m.furn_set(stove, furn_str_id("test_f_small_stove"));
+    g->m.trap_set(source, trap_str_id("tr_firewood_source").id());
+    g->m.add_item(source, item::spawn(itype_id("test_big_log")));
+    g->m.add_item(source, item::spawn(itype_id("test_small_stick")));
+    REQUIRE(g->m.add_field(stove, fd_fire, 1, 20_minutes));
+    auto act = player_activity(activity_id("ACT_WAIT"));
+    try_fuel_fire(act, g->u);
+
+    REQUIRE(g->m.i_at(stove).size() == 1);
+    CHECK(g->m.i_at(stove).only_item().typeId() == itype_id("test_small_stick"));
+    REQUIRE(g->m.i_at(source).size() == 1);
+    CHECK(g->m.i_at(source).only_item().typeId() == itype_id("test_big_log"));
+}
+
+/// Puts a 20 minute old fire in a 10 L TEST stove that holds 7 L of TEST rocks, 1 tile west.
+/// The firewood source 1 tile east holds 3 TEST planks of 4 L each, stored by count.
+/// Expects the planks to stay on the firewood source, because 1 plank does not fit.
+TEST_CASE(
+    "try_fuel_fire_skips_stacked_fuel_too_big_for_the_fire_container",
+    "[activity][fire][issue_542]") {
+    const auto pos = put_avatar_on_submap_corner();
+    const auto stove = pos + point_west;
+    const auto source = pos + point_east;
+    g->m.furn_set(stove, furn_str_id("test_f_small_stove"));
+    g->m.add_item(stove, item::spawn(itype_id("test_rock"), calendar::turn, 28));
+    REQUIRE(g->m.free_volume(stove) == 3_liter);
+    g->m.trap_set(source, trap_str_id("tr_firewood_source").id());
+    g->m.add_item(source, item::spawn(itype_id("test_stackable_plank"), calendar::turn, 3));
+    REQUIRE(g->m.add_field(stove, fd_fire, 1, 20_minutes));
+    auto act = player_activity(activity_id("ACT_WAIT"));
+    try_fuel_fire(act, g->u);
+
+    REQUIRE(g->m.i_at(source).size() == 1);
+    CHECK(g->m.i_at(source).only_item().charges == 3);
+}
+
 TEST_CASE("search_surroundings_spots_a_trap_on_the_next_submap", "[activity][trap]") {
     // tr_pit has visibility 0, so the 8 perception of the avatar spots it on every roll.
     const auto trap_pos = put_avatar_on_submap_corner() + point(-2, 0);
