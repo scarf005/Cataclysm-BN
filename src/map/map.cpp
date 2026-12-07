@@ -80,6 +80,7 @@
 #include "options.h"
 #include "output.h"
 #include "player.h"
+#include "player_activity.h"
 #include "point_float.h"
 #include "profile.h"
 #include "projectile.h"
@@ -2980,6 +2981,23 @@ void map::process_falling() {
         std::set<tripoint_bub_ms> last_cache = std::move(support_cache_dirty);
         support_cache_dirty.clear();
         for (const tripoint_bub_ms& p : last_cache) { drop_everything(p); }
+        // Let creatures on a lost floor fall down a ledge. The avatar falls last, because its fall
+        // can move the map and so change the positions in the list.
+        const auto on_lost_ledge = [&](const tripoint_bub_ms& p) {
+            return last_cache.contains(p) && !has_floor(p) && tr_at(p).loadid == tr_ledge;
+        };
+        for (const tripoint_bub_ms& p : last_cache) {
+            auto* const critter = g->critter_at(p);
+            if (critter != nullptr && !critter->is_avatar() && on_lost_ledge(p)) {
+                creature_on_trap(*critter, false);
+            }
+        }
+        auto& u = get_avatar();
+        if (!u.is_mounted() && on_lost_ledge(u.bub_pos())) {
+            // A fall stops auto-travel, so that safe mode cannot stop the fall.
+            u.clear_destination();
+            creature_on_trap(u, false);
+        }
     }
 }
 
