@@ -1926,6 +1926,26 @@ void iexamine::notify( player &, const tripoint_bub_ms &pos )
     }
 }
 
+namespace
+{
+
+/// Transforms the furniture at `pos`. Updates the grid of the tile at once, so a switched on
+/// grid furniture, for example a lamp, reacts in the same turn.
+auto switch_furniture( const tripoint_bub_ms &pos ) -> void
+{
+    g->m.furn_set( pos, g->m.get_furn_transforms_into( pos ) );
+    if( g->m.furn( pos ).obj().active ) {
+        auto &tracker = get_distribution_grid_tracker();
+        auto &grid = tracker.grid_at( bub_to_abs( pos ) );
+        grid.update( calendar::turn );
+        auto &queue = tracker.get_transform_queue();
+        queue.apply( grid.get_mapbuffer(), tracker, get_player_character(), g->m );
+        queue.clear();
+    }
+}
+
+} // namespace
+
 /**
 * Transform the examined object into the object specified by its transforms_into property. If the new object has a message property,
 * it is displayed as if the notify examine_action was used.
@@ -1973,7 +1993,7 @@ void iexamine::transform( player &p, const tripoint_bub_ms &pos )
                     add_msg( _( message ) );
                 }
                 if( g->m.has_furn( pos ) ) {
-                    g->m.furn_set( pos, g->m.get_furn_transforms_into( pos ) );
+                    switch_furniture( pos );
                 } else {
                     g->m.ter_set( pos, g->m.get_ter_transforms_into( pos ) );
                 }
@@ -1999,7 +2019,7 @@ void iexamine::transform( player &p, const tripoint_bub_ms &pos )
             add_msg( _( message ) );
         }
         if( g->m.has_furn( pos ) ) {
-            g->m.furn_set( pos, g->m.get_furn_transforms_into( pos ) );
+            switch_furniture( pos );
         } else {
             g->m.ter_set( pos, g->m.get_ter_transforms_into( pos ) );
         }

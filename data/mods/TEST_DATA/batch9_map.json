@@ -202,5 +202,47 @@
     "required_str": -1,
     "flags": [ "SEALED", "CONTAINER", "NOITEM", "TRANSPARENT" ],
     "bash": { "str_min": 10000, "str_max": 10000, "sound": "crunch.", "sound_fail": "whish." }
+  },
+  {
+    "type": "furniture",
+    "id": "f_batch9_lamp_off",
+    "name": "test lamp (off)",
+    "description": "A grid lamp for switch tests.",
+    "symbol": "T",
+    "color": "light_gray",
+    "move_cost_mod": 2,
+    "required_str": -1,
+    "flags": [ "TRANSPARENT" ],
+    "examine_action": "transform",
+    "transforms_into": "f_batch9_lamp",
+    "message": "You switch on the test lamp."
+  },
+  {
+    "type": "furniture",
+    "id": "f_batch9_lamp",
+    "name": "test lamp (no power)",
+    "description": "A switched on grid lamp that waits for power.  It needs no stored power, so it lights up on any grid.",
+    "symbol": "T",
+    "color": "light_gray",
+    "move_cost_mod": 2,
+    "required_str": -1,
+    "flags": [ "TRANSPARENT" ],
+    "examine_action": "transform",
+    "transforms_into": "f_batch9_lamp_off",
+    "active": [ "charge_watcher", { "min_power": 0, "transform": { "id": "f_batch9_lamp_on", "msg": "The test lamp lights up." } } ]
+  },
+  {
+    "type": "furniture",
+    "id": "f_batch9_lamp_on",
+    "name": "test lamp (on)",
+    "description": "A lit grid lamp for switch tests.",
+    "symbol": "T",
+    "color": "yellow",
+    "move_cost_mod": 2,
+    "required_str": -1,
+    "flags": [ "TRANSPARENT" ],
+    "light_emitted": 160,
+    "examine_action": "transform",
+    "transforms_into": "f_batch9_lamp_off"
   }
 ]
