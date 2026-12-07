@@ -693,15 +693,10 @@ struct area_expander {
     // Maps coordinate to expanded node.
     std::map<tripoint_bub_ms, int> area_search;
 
-    struct area_node_comparator {
-        area_node_comparator(std::vector<area_expander::node>& area): area(area) {}
-
-        auto operator()(int a, int b) const -> bool { return area[a].cost < area[b].cost; }
-
-        std::vector<area_expander::node>& area;
-    };
-
-    std::priority_queue<int, std::vector<int>, area_node_comparator> frontier;
+    // Pairs of cost and index into `area`, lowest cost first, so each node gets the shortest path
+    // from the center. An entry is stale when its cost is above the node cost.
+    std::priority_queue<std::pair<float, int>, std::vector<std::pair<float, int>>, std::greater<>>
+        frontier;
 
     area_expander();
     // Check whether we have already visited this node.
