@@ -4943,7 +4943,8 @@ void activity_handlers::spellcasting_finish( player_activity *act, player *p )
     }
     if( !act->targets.empty() && act->targets.front() ) {
         item &it = *act->targets.front();
-        if( !it.has_flag( flag_USE_PLAYER_ENERGY ) ) {
+        // Skip comestibles: cast_spell_actor::use returned their charge to eat().
+        if( !it.has_flag( flag_USE_PLAYER_ENERGY ) && !it.is_comestible() ) {
             p->consume_charges( it, it.type->charges_to_use() );
         }
     }

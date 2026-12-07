@@ -2948,7 +2948,8 @@ int cast_spell_actor::use( player &p, item &it, bool, const tripoint_bub_ms & ) 
     }
     p.assign_activity( std::move( cast_spell ), false );
     p.activity->targets.emplace_back( &it );
-    return 0;
+    // Return the charge of a comestible so that eat() applies its nutrition and uses the charge.
+    return it.is_comestible() ? it.type->charges_to_use() : 0;
 }
 
 std::unique_ptr<iuse_actor> holster_actor::clone() const
