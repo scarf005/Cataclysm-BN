@@ -72,9 +72,6 @@ class DynamicDataLoader
     private:
         bool finalized = false;
 
-        struct cached_streams;
-        std::unique_ptr<cached_streams> stream_cache;
-
         /**
          * Maps the type string (coming from json) to the
          * functor that loads that kind of object from json.
@@ -176,14 +173,6 @@ class DynamicDataLoader
         bool is_data_finalized() const {
             return finalized;
         }
-
-        /**
-         * Get a possibly cached stream for deferred data loading. If the cached
-         * stream is still in use by outside code, this returns a new stream to
-         * avoid conflict of stream cursor. The stream cursor is not reset if a
-         * cached stream is returned.
-         */
-        shared_ptr_fast<std::istream> get_cached_stream( const std::string &path );
 };
 
 namespace init

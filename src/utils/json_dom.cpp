@@ -1,0 +1,208 @@
+#include "utils/json_dom.h"
+
+#include <algorithm>
+#include <fstream>
+#include <sstream>
+#include <string_view>
+#include <unordered_map>
+
+namespace {
+
+/// Value indices must fit the JsonIn positions (4 per value) in an int.
+constexpr auto max_values = uint32_t{1} << 29;
+
+auto is_whitespace(const char c) -> bool { return c == ' ' || c == '\n' || c == '\t' || c == '\r'; }
+
+/// Walks a text that yyjson accepted, numbering values in pool order.
+struct offset_walker {
+    std::string_view text;
+    json_dom_doc::source_offsets& out;
+    size_t pos = 0;
+    uint32_t next = 0;
+
+    auto ch() const -> char { return pos < text.size() ? text[pos] : '\0'; }
+
+    /// Skips whitespace and comments like yyjson.
+    auto skip_whitespace() -> void {
+        while (true) {
+            while (is_whitespace(ch())) { ++pos; }
+            if (ch() != '/' || pos + 1 >= text.size()) { return; }
+            if (text[pos + 1] == '/') {
+                pos = std::min(text.find_first_of("\r\n", pos + 2), text.size());
+            } else if (text[pos + 1] == '*') {
+                const auto end = text.find("*/", pos + 2);
+                pos = end == std::string_view::npos ? text.size() : end + 2;
+            } else {
+                return;
+            }
+        }
+    }
+
+    /// Walks the array or object `idx` from its opening bracket at `pos`.
+    auto container(const uint32_t idx, const char close) -> void {
+        ++pos;
+        auto before = static_cast<int>(pos);
+        while (true) {
+            skip_whitespace();
+            if (ch() == close) { break; }
+            value(before);
+            if (close == '}') {
+                skip_whitespace();
+                ++pos; // ':'
+                value(static_cast<int>(pos));
+            }
+            skip_whitespace();
+            if (ch() != ',') { break; }
+            ++pos;
+            before = static_cast<int>(pos);
+        }
+        skip_whitespace();
+        out.close[idx] = static_cast<int>(pos);
+        ++pos;
+    }
+
+    auto value(const int before) -> void {
+        const auto idx = next++;
+        if (idx >= out.before.size()) { return; }
+        out.before[idx] = before;
+        skip_whitespace();
+        out.at[idx] = static_cast<int>(pos);
+        switch (ch()) {
+            case '{':
+                container(idx, '}');
+                return;
+            case '[':
+                container(idx, ']');
+                return;
+            case '"':
+                for (++pos; pos < text.size() && text[pos] != '"'; ++pos) {
+                    if (text[pos] == '\\') { ++pos; }
+                }
+                ++pos;
+                return;
+            case 't':
+            case 'n':
+                pos += 4;
+                return;
+            case 'f':
+                pos += 5;
+                return;
+            default:
+                // A number ends at whitespace, a comment or the next token.
+                pos = std::min(text.find_first_of(" \t\r\n/,]}", pos), text.size());
+                return;
+        }
+    }
+};
+
+struct dom_registry {
+    std::mutex mutex;
+    std::unordered_map<std::string, std::shared_ptr<const json_dom_doc>> docs;
+};
+
+auto registry() -> dom_registry& {
+    static auto instance = dom_registry{};
+    return instance;
+}
+
+} // namespace
+
+json_dom_doc::~json_dom_doc() { yyjson_doc_free(doc); }
+
+auto json_dom_doc::offsets() const -> const source_offsets& {
+    std::call_once(offsets_once_, [this] {
+        offsets_.before.assign(count, 0);
+        offsets_.at.assign(count, 0);
+        offsets_.close.assign(count, 0);
+        auto walker = offset_walker{.text = text, .out = offsets_, .pos = start};
+        walker.value(static_cast<int>(start));
+    });
+    return offsets_;
+}
+
+auto parse_json_dom(std::string text, const size_t start) -> std::shared_ptr<const json_dom_doc> {
+    auto result = std::make_shared<json_dom_doc>();
+    constexpr auto flags =
+        YYJSON_READ_ALLOW_COMMENTS | YYJSON_READ_ALLOW_TRAILING_COMMAS
+        | YYJSON_READ_ALLOW_EXT_NUMBER | YYJSON_READ_NUMBER_AS_RAW | YYJSON_READ_STOP_WHEN_DONE;
+    auto err = yyjson_read_err{};
+    auto* const doc =
+        yyjson_read_opts(text.data() + start, text.size() - start, flags, nullptr, &err);
+    result->text = std::move(text);
+    result->start = start;
+    const auto count = doc == nullptr ? 0 : yyjson_doc_get_val_count(doc);
+    if (count >= max_values) {
+        yyjson_doc_free(doc);
+        result->error = "too many values";
+        return result;
+    }
+    if (doc == nullptr) {
+        // An empty text reads as the end of a stream, like before the first value.
+        if (start < result->text.size() && err.code != YYJSON_READ_ERROR_EMPTY_CONTENT) {
+            result->error = err.msg;
+            result->error_offset = start + err.pos;
+        }
+        return result;
+    }
+    result->doc = doc;
+    result->root = yyjson_doc_get_root(doc);
+    result->count = static_cast<uint32_t>(count);
+    result->parent.resize(count);
+    struct frame {
+        uint32_t idx = 0;
+        uint32_t end = 0;
+        bool object = false;
+        bool next_is_key = false;
+    };
+    auto open = std::vector<frame>{};
+    for (auto i = uint32_t{0}; i < result->count; ++i) {
+        while (!open.empty() && i >= open.back().end) { open.pop_back(); }
+        const auto* const v = result->root + i;
+        if (open.empty()) {
+            result->parent[i] = json_dom_doc::no_parent;
+        } else {
+            auto& f = open.back();
+            const auto key = f.object && f.next_is_key;
+            result->parent[i] = f.idx | (key ? json_dom_doc::key_bit : 0);
+            f.next_is_key = f.object && !f.next_is_key;
+        }
+        if (unsafe_yyjson_is_ctn(v)) {
+            open.push_back(frame{
+                .idx = i,
+                .end = i + static_cast<uint32_t>(v->uni.ofs / sizeof(yyjson_val)),
+                .object = unsafe_yyjson_is_obj(v),
+                .next_is_key = true});
+        }
+    }
+    return result;
+}
+
+auto parse_json_dom(std::istream& stream) -> std::shared_ptr<const json_dom_doc> {
+    const auto start = std::max<std::streamoff>(stream.tellg(), 0);
+    stream.seekg(0);
+    auto text = std::ostringstream();
+    text << stream.rdbuf();
+    return parse_json_dom(std::move(text).str(), static_cast<size_t>(start));
+}
+
+auto register_json_dom(const std::string& path, std::shared_ptr<const json_dom_doc> doc) -> void {
+    auto& r = registry();
+    const auto lock = std::scoped_lock(r.mutex);
+    r.docs.insert_or_assign(path, std::move(doc));
+}
+
+auto find_json_dom(const std::string& path) -> std::shared_ptr<const json_dom_doc> {
+    auto& r = registry();
+    {
+        const auto lock = std::scoped_lock(r.mutex);
+        if (const auto found = r.docs.find(path); found != r.docs.end()) { return found->second; }
+    }
+    auto file = std::ifstream(path, std::ios::binary);
+    return parse_json_dom(file);
+}
+
+auto clear_json_dom_registry() -> void {
+    auto& r = registry();
+    const auto lock = std::scoped_lock(r.mutex);
+    r.docs.clear();
+}
