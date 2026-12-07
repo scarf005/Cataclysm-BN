@@ -3910,3 +3910,12 @@ namespace melee
 {
 melee_statistic_data melee_stats;
 } // namespace melee
+
+// LOCAL-ONLY test hook for batch-7, never commit.
+auto local_technique_unavailable_reason( Character &self, Creature &target,
+        const ma_technique &tec ) -> std::string
+{
+    return technique_unavailable_reason( self, target, {
+        .target = target, .weapon = self.primary_weapon(), .critical_hit = true, .use_weighting = false,
+    }, tec );
+}
