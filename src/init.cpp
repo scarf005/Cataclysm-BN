@@ -44,6 +44,7 @@
 #include "utils/generic_factory.h"
 #include "utils/json_dom.h"
 #include "utils/json_files.h"
+#include "utils/load_trace.h"
 #include "game/mission.h"
 #include "mod_manager.h"
 #include "game/monfaction.h"
@@ -534,6 +535,7 @@ void DynamicDataLoader::unload_data()
 
 void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
 {
+    const auto lt_total = load_trace::scope( "finalize_loaded_data" );
     assert( !finalized && "Can't finalize the data twice." );
     const auto clear_docs = on_out_of_scope( &clear_json_dom_registry );
 
@@ -598,11 +600,17 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
 
     ui.show();
     for( const named_entry &e : entries ) {
-        e.second();
+        {
+            const auto lt = load_trace::scope( "finalize: " + e.first );
+            e.second();
+        }
         ui.proceed();
     }
     for( const auto &[name, func] : generic_factory_base::get_all_finalizers() ) {
-        func();
+        {
+            const auto lt = load_trace::scope( "finalize: " + name );
+            func();
+        }
         ui.proceed();
     }
     // Make sure every generic factory is finalized
@@ -628,6 +636,7 @@ void DynamicDataLoader::load_all_deferred( loading_ui &ui )
 
 void DynamicDataLoader::check_consistency( loading_ui &ui )
 {
+    const auto lt_total = load_trace::scope( "check_consistency" );
     ui.new_context( _( "Verifying" ) );
 
     using named_entry = std::pair<std::string, std::function<void()>>;
@@ -689,11 +698,17 @@ void DynamicDataLoader::check_consistency( loading_ui &ui )
 
     ui.show();
     for( const named_entry &e : entries ) {
-        e.second();
+        {
+            const auto lt = load_trace::scope( "check: " + e.first );
+            e.second();
+        }
         ui.proceed();
     }
     for( const auto &[name, func] : generic_factory_base::get_all_checkers() ) {
-        func();
+        {
+            const auto lt = load_trace::scope( "check: " + name );
+            func();
+        }
         ui.proceed();
     }
 
@@ -709,6 +724,8 @@ void DynamicDataLoader::check_consistency( loading_ui &ui )
 static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
                                      const std::vector<mod_id> &packs )
 {
+    const auto lt_total = load_trace::scope( "load_and_finalize_packs" );
+    load_trace::mark( "packs:start" );
     ui.new_context( msg );
     std::vector<mod_id> missing;
     std::vector<mod_id> available;
@@ -757,6 +774,7 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
     }
 
     cata::reg_lua_icallback_actors( *loader.lua, *item_controller );
+    load_trace::mark( "packs:lua_preload_done" );
 
     for( const mod_id &mod : available ) {
         loader.load_data_from_path( mod->path, mod.str(), ui, false );
@@ -772,8 +790,13 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
         ui.proceed();
     }
 
-    loader.load_all_deferred( ui );
+    load_trace::mark( "packs:json_read_done" );
+    {
+        const auto lt = load_trace::scope( "load_all_deferred" );
+        loader.load_all_deferred( ui );
+    }
     loader.finalize_loaded_data( ui );
+    load_trace::mark( "packs:finalize_done" );
 
     cata::resolve_extra_lua_callbacks();
 
@@ -784,7 +807,9 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
         }
     }
 
+    load_trace::mark( "packs:lua_finalize_done" );
     loader.check_consistency( ui );
+    load_trace::mark( "packs:check_done" );
 
     init::load_main_lua_scripts( *loader.lua, packs );
     cata::clear_mod_being_loaded( *loader.lua );
@@ -792,6 +817,7 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
     // deferred mapgen postprocess hooks (avoids lock + allocation overhead per omt
     // when no on_mapgen_postprocess hooks are registered).
     refresh_mapgen_postprocess_hook_presence( *loader.lua );
+    load_trace::mark( "packs:lua_main_done" );
 }
 
 auto init::load_main_lua_scripts( cata::lua_state &state, const std::vector<mod_id> &packs ) -> int
