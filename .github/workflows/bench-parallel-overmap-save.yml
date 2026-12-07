@@ -1,0 +1,125 @@
+name: bench-parallel-overmap-save
+
+on:
+  push:
+    branches: ["bench/parallel-overmap-save"]
+  workflow_dispatch:
+
+permissions: { contents: read, actions: read }
+
+# Benchmark only, never merged: save time before and after saving overmaps in parallel.
+# Both commits carry the "save profile" test and its timers.
+# GitHub hands out runners with different CPUs, so each measure job runs both binaries on one
+# runner, 5 rounds with the binaries interleaved, and the jobs repeat that on other runners.
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 240
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: before, sha: 3518567d92c2bce53cc3c7ca740dff9901761f35 }
+          - { name: after, sha: c685631d9de7be1f5ad30ac42edc702ef850086f }
+    env:
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1, ref: "${{ matrix.sha }}" }
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        with:
+          key: bench-parallel-overmap-save-${{ matrix.name }}
+          restore-keys: |
+            bench-save-profile
+            bench-auto-mining-
+            linux-clang-main
+            linux-clang-
+          max-size: 3G
+          evict-old-files: job
+
+      - name: build
+        run: |
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF \
+            -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          cmake --build build --target cata_test -j 4
+          mkdir -p pkg/lib
+          cp build/tests/cata_test pkg/
+          find build -name '*.so*' -not -path '*/CMakeFiles/*' -exec cp -a {} pkg/lib/ \;
+          tar --zstd -cf test-${{ matrix.name }}.tar.zst -C pkg .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-${{ matrix.name }}
+          path: test-${{ matrix.name }}.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+
+  tests:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    env:
+      CATA_TEST_COMPUTE_ACCELERATION: cpu
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { name: test-after }
+      - name: save and overmap tests on the after binary
+        run: |
+          mkdir -p tests-after
+          tar --zstd -xf test-after.tar.zst -C tests-after
+          LD_LIBRARY_PATH=tests-after/lib tests-after/cata_test --user-dir=user-tests \
+            "[save],[load],[overmap],[overmapbuffer],[dimension]"
+
+  measure:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 240
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3]
+    env:
+      OUT: overmap-save-${{ matrix.runner }}
+      SAVE_PROFILE_MAX_SIDE: "4"
+      SAVE_PROFILE_ROUNDS: "3"
+      # A runner has no GPU and no compiled shaders: use the CPU compute path.
+      CATA_TEST_COMPUTE_ACCELERATION: cpu
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: { pattern: test-*, merge-multiple: true }
+      - name: measure
+        run: |
+          mkdir -p "$OUT"
+          { echo "nproc $(nproc)"; lscpu | grep -E 'Model name|^CPU\(s\)'; } | tee "$OUT/cpu.txt"
+          for b in before after; do
+            mkdir -p "tests-$b"
+            tar --zstd -xf "test-$b.tar.zst" -C "tests-$b"
+          done
+          for r in 1 2 3 4 5; do
+            for b in before after; do
+              echo "== round $r $b"
+              LD_LIBRARY_PATH="tests-$b/lib" "tests-$b/cata_test" -w NoTests --user-dir="user-$b-$r" \
+                "save profile" 2>&1 | tee "$OUT/$b-$r.log" | grep '^PROFILE' \
+                | sed "s/^/$b /" | tee -a "$OUT/results.txt"
+            done
+          done
+          python3 .github/workflows/bench-parallel-overmap-save-summary.py "$OUT/results.txt" \
+            | tee "$OUT/summary.md"
+          cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ env.OUT }}
+          path: ${{ env.OUT }}/
