@@ -4920,11 +4920,15 @@ void submap::load( JsonIn &jsin, const std::string &member_name, int version,
             jsin.read( p );
             auto &atd = active_furniture[p];
             atd.deserialize( jsin );
-            // Saves before version 30 store wind turbines as `steady_consumer`.
-            // Replace such data with the furniture's current `active` type.
             const auto &def = get_furn( p ).obj().active;
-            if( version < 30 && def && atd && atd->get_type() != def->get_type() ) {
-                const auto last_updated = atd->get_last_updated();
+            if( !atd && !def ) {
+                active_furniture.erase( p );
+                continue;
+            }
+            // Saves before version 30 have wind turbines as `steady_consumer`. Some saves have active
+            // furniture without data. Replace such data with the `active` type of the furniture.
+            if( def && ( !atd || ( version < 30 && atd->get_type() != def->get_type() ) ) ) {
+                const auto last_updated = atd ? atd->get_last_updated() : calendar::turn;
                 atd.reset( def->clone() );
                 atd->set_last_updated( last_updated );
             }

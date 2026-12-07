@@ -38,7 +38,7 @@ public:
 
     template <typename Stream = JsonIn> void deserialize(Stream& jsin) {
         jsin.start_array();
-        if (jsin.test_null()) {
+        if (jsin.read_null()) {
             this->reset();
         } else {
             std::decay_t<decltype(this->get()->get_type())> read_type;

@@ -600,6 +600,37 @@ TEST_CASE("migrates_saved_wind_turbine_to_wind_tile", "[grids]") {
     CHECK(turbine->get_last_updated() == saved_time);
 }
 
+/// A save can hold active furniture without data as `[null]`. If the loader does not read past the
+/// null, the rest of the submap fails to load. If the loader keeps the empty entry, the grid update
+/// stops with "No active furniture". If the loader erases the entry of a battery, the battery
+/// leaves its grid. Load `[[5,5],[null]]` into a submap. Expect no entry over plain floor, and new
+/// battery data over a battery.
+TEST_CASE("replaces_empty_active_furniture_on_load", "[grids]") {
+    clear_all_state();
+    const auto sm_pos = project_to<coords::sm>(g->u.abs_pos());
+    auto* const sm = MAPBUFFER.lookup_submap(sm_pos);
+    REQUIRE(sm);
+    const auto local = point_sm_ms(5, 5);
+    REQUIRE_FALSE(sm->active_furniture.contains(local));
+    const auto cleanup = on_out_of_scope([&] {
+        sm->active_furniture.erase(local);
+        sm->set_furn(local, f_null);
+    });
+    const auto battery = GENERATE(false, true);
+    sm->set_furn(local, battery ? f_battery.id() : f_null);
+
+    auto stream = std::istringstream(R"([[5,5],[null]])");
+    auto jsin = JsonIn(stream);
+    sm->load(jsin, "active_furniture", 30, project_to<coords::ms>(sm_pos),
+             get_map().get_bound_dimension());
+
+    REQUIRE(sm->active_furniture.contains(local) == battery);
+    if (battery) {
+        CHECK(sm->active_furniture[local]->get_type() == f_battery->active->get_type());
+        CHECK(sm->active_furniture[local]->get_last_updated() == calendar::turn);
+    }
+}
+
 /// Checks that every wind turbine furniture uses the wind-driven `wind` tile and a rating
 /// that grows with turbine size: small < XL < wind farm rotor.
 /// The wind farm rotor once made a fixed power too, so this guards against such a regression.
