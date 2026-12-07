@@ -955,6 +955,9 @@ static auto mx_portal(mapgen_constructor& m, const tripoint_abs_omt& /*abs_offse
         if (!m.has_flag_ter(TFLAG_NO_FLOOR, p)) { m.make_rubble(p, f_rubble_rock); }
     }
 
+    // trap_set does nothing on terrain that has its own trap, such as the pit that a bashed rebar
+    // cage leaves.
+    if (m.ter(*portal_pos).obj().trap != tr_null) { m.ter_set(*portal_pos, ter_dirt); }
     m.trap_set(*portal_pos, tr_portal);
 
     // We'll make between 0 and 4 attempts to spawn monsters here.
