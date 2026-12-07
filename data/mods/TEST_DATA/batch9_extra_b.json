@@ -14,5 +14,20 @@
     "blueprint": [ "#" ],
     "parts": [ { "x": 0, "y": 0, "parts": [ "frame_vertical", "seat" ] } ],
     "items": [  ]
+  },
+  {
+    "type": "technique",
+    "id": "test_tec_jab",
+    "name": "TEST jab",
+    "messages": [ "You jab %s", "<npcname> jabs %s" ],
+    "unarmed_allowed": true
+  },
+  {
+    "type": "martial_art",
+    "id": "test_style_jab",
+    "name": { "str": "TEST jab style" },
+    "description": "A test style with one unarmed technique.",
+    "initiate": [ "You get ready to jab.", "%s gets ready to jab." ],
+    "techniques": [ "test_tec_jab" ]
   }
 ]
