@@ -73,5 +73,73 @@
     "ammo": "battery",
     "max_charges": 100,
     "use_action": { "type": "holster", "max_volume": "500 ml", "draw_cost": 50 }
+  },
+  {
+    "id": "test_craft_tool",
+    "type": "TOOL",
+    "name": { "str": "TEST craft tool" },
+    "description": "A tool that a test recipe needs.",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "material": [ "steel" ],
+    "symbol": ";",
+    "color": "light_gray"
+  },
+  {
+    "id": "test_tool_craft_result",
+    "type": "GENERIC",
+    "name": { "str": "TEST tool craft result" },
+    "description": "The result of a test recipe that needs a tool.",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "material": [ "plastic" ],
+    "symbol": ",",
+    "color": "light_gray"
+  },
+  {
+    "type": "recipe",
+    "result": "test_tool_craft_result",
+    "category": "CC_OTHER",
+    "subcategory": "CSC_OTHER_MATERIALS",
+    "skill_used": "fabrication",
+    "time": "10 m",
+    "autolearn": true,
+    "tools": [ [ [ "test_craft_tool", -1 ] ] ],
+    "components": [ [ [ "test_craft_part", 1 ] ] ]
+  },
+  {
+    "id": "test_charged_craft_tool",
+    "type": "TOOL",
+    "name": { "str": "TEST charged craft tool" },
+    "description": "A tool with charges that a test recipe needs.",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "material": [ "steel" ],
+    "symbol": ";",
+    "color": "light_gray",
+    "ammo": "battery",
+    "max_charges": 100
+  },
+  {
+    "id": "test_charged_craft_result",
+    "type": "GENERIC",
+    "name": { "str": "TEST charged craft result" },
+    "description": "The result of a test recipe that needs a tool with charges.",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "material": [ "plastic" ],
+    "symbol": ",",
+    "color": "light_gray"
+  },
+  {
+    "type": "recipe",
+    "result": "test_charged_craft_result",
+    "category": "CC_OTHER",
+    "subcategory": "CSC_OTHER_MATERIALS",
+    "skill_used": "fabrication",
+    "time": "10 m",
+    "autolearn": true,
+    "tools": [ [ [ "test_charged_craft_tool", 10 ] ] ],
+    "components": [ [ [ "test_craft_part", 1 ] ] ]
   }
 ]

@@ -1391,6 +1391,29 @@ bool Character::can_continue_craft( item &craft )
         }
     }
 
+    // Adjust the charges of a tool for the next 5% progress of all batches
+    const auto for_next_step = [&craft]( tool_comp tool ) {
+        if( tool.count > 0 ) {
+            tool.count = std::max( crafting::charges_for_continuing( tool.count * craft.charges ), 1 );
+        }
+        return tool;
+    };
+
+    // Select the tools again if a cached tool is gone, for example a fire that went out.
+    // A fully prepaid craft paid all of its charges at the start.
+    const auto prepaid = craft.get_var( "craft_tools_fully_prepaid", 0 ) == 1;
+    auto cached_tool_reqs = std::vector<std::vector<tool_comp>> {};
+    for( const auto &sel : craft.get_cached_tool_selections() ) {
+        if( !prepaid || sel.comp.count <= 0 ) {
+            cached_tool_reqs.push_back( { for_next_step( sel.comp ) } );
+        }
+    }
+    if( craft.has_tools_to_continue() &&
+        !requirement_data( cached_tool_reqs, {}, {} ).can_make_with_inventory( crafting_inventory(),
+                return_true<item> ) ) {
+        craft.set_tools_to_continue( false );
+    }
+
     if( !craft.has_tools_to_continue() ) {
 
         const std::vector<std::vector<tool_comp>> &tool_reqs = rec.simple_requirements().get_tools();
@@ -1400,14 +1423,7 @@ bool Character::can_continue_craft( item &craft )
         for( const std::vector<tool_comp> &alternatives : tool_reqs ) {
             std::vector<tool_comp> adjusted_alternatives;
             for( const tool_comp &alternative : alternatives ) {
-                tool_comp adjusted_alternative = alternative;
-                if( adjusted_alternative.count > 0 ) {
-                    adjusted_alternative.count *= batch_size;
-                    // Only for the next 5% progress
-                    adjusted_alternative.count = std::max(
-                                                     crafting::charges_for_continuing( adjusted_alternative.count ), 1 );
-                }
-                adjusted_alternatives.push_back( adjusted_alternative );
+                adjusted_alternatives.push_back( for_next_step( alternative ) );
             }
             adjusted_tool_reqs.push_back( adjusted_alternatives );
         }
