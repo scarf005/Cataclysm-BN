@@ -244,5 +244,16 @@
     "light_emitted": 160,
     "examine_action": "transform",
     "transforms_into": "f_batch9_lamp_off"
+  },
+  {
+    "type": "terrain",
+    "id": "t_batch9_grass",
+    "name": "test grass",
+    "description": "Open ground that a bash can change, like grass, for tree falling tests.",
+    "symbol": ".",
+    "color": "green",
+    "move_cost": 2,
+    "flags": [ "TRANSPARENT", "FLAT" ],
+    "bash": { "str_min": 50, "str_max": 100, "sound": "thump", "ter_set": "t_batch9_dug_floor" }
   }
 ]
