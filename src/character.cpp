@@ -32,6 +32,7 @@
 #include "debug.h"
 #include "utils/detached_ptr.h"
 #include "game/disease.h"
+#include "game/painkiller.h"
 #include "effect.h"
 #include "enchantments/enchantment.h"
 #include "event/event.h"
@@ -6128,7 +6129,7 @@ void Character::check_needs_extremes()
         add_msg_if_player( m_bad, _( "You have a sudden heart attack!" ) );
         g->events().send<event_type::dies_from_drug_overdose>( getID(), efftype_id() );
         set_part_hp_cur( bodypart_id( "torso" ), 0 );
-    } else if( get_stim() < -200 || get_painkiller() > 240 ) {
+    } else if( get_stim() < -200 || get_painkiller() > lethal_painkiller_level ) {
         add_msg_if_player( m_bad, _( "Your breathing stops completely." ) );
         g->events().send<event_type::dies_from_drug_overdose>( getID(), efftype_id() );
         set_part_hp_cur( bodypart_id( "torso" ), 0 );
