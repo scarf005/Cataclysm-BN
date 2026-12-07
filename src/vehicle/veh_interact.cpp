@@ -3186,8 +3186,19 @@ void veh_interact::complete_vehicle(Character& who) {
 
         case 'o': {
             const inventory& inv = who.crafting_inventory();
-            if (vehicle_part >= veh->part_count()) {
-                vehicle_part = veh->get_next_shifted_index(vehicle_part, who);
+            // Removing a part shifts the index of every later part. Find the part again by its
+            // type on its tile if another worker removed a part during this activity.
+            const auto is_chosen_part = [&](const int p) {
+                return !veh->part(p).removed && veh->part(p).info().get_id() == part_id
+                    && veh->part(p).mount == vp->mount();
+            };
+            if (vehicle_part >= veh->part_count() || !is_chosen_part(vehicle_part)) {
+                const auto parts_here = veh->parts_at_relative(vp->mount(), false);
+                const auto found = std::ranges::find_if(parts_here, is_chosen_part);
+                vehicle_part =
+                    found != parts_here.end()
+                        ? *found
+                        : veh->get_next_shifted_index(vehicle_part, who);
                 if (vehicle_part == -1) {
                     who.add_msg_if_player(
                         m_info, _("The %s has already been removed by someone else."),
