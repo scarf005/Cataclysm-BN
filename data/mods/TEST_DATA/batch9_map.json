@@ -1,0 +1,58 @@
+[
+  {
+    "type": "terrain",
+    "id": "t_batch9_bedrock",
+    "name": "test bedrock",
+    "description": "Solid rock for construction tests.  It opens into a floor when it is dug out from above.",
+    "symbol": "#",
+    "color": "white",
+    "move_cost": 0,
+    "flags": [ "NOITEM", "SUPPORTS_ROOF", "WALL" ],
+    "bash": {
+      "str_min": 100,
+      "str_max": 400,
+      "sound": "crash!",
+      "sound_fail": "whump!",
+      "ter_set": "t_batch9_dug_floor",
+      "ter_set_bashed_from_above": "t_batch9_dug_floor"
+    }
+  },
+  {
+    "type": "terrain",
+    "id": "t_batch9_dug_floor",
+    "name": "test dug floor",
+    "description": "A floor left after test bedrock is dug out.",
+    "symbol": ".",
+    "color": "white",
+    "move_cost": 2,
+    "flags": [ "TRANSPARENT", "FLAT" ]
+  },
+  {
+    "type": "terrain",
+    "id": "t_batch9_quarry_hole",
+    "name": "test quarry hole",
+    "description": "A braced hole without a floor for construction tests.",
+    "symbol": " ",
+    "color": "i_cyan",
+    "move_cost": 2,
+    "flags": [ "TRANSPARENT", "NO_FLOOR" ]
+  },
+  {
+    "type": "construction",
+    "id": "constr_batch9_quarry",
+    "group": "quarry_ground",
+    "category": "DIG",
+    "required_skills": [ [ "fabrication", 0 ] ],
+    "time": "1 m",
+    "post_terrain": "t_batch9_quarry_hole"
+  },
+  {
+    "type": "construction",
+    "id": "constr_batch9_open_roof",
+    "group": "quarry_roof",
+    "category": "OTHER",
+    "required_skills": [ [ "fabrication", 0 ] ],
+    "time": "1 m",
+    "post_terrain": "t_batch9_quarry_hole"
+  }
+]

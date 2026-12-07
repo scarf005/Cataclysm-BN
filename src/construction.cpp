@@ -1734,6 +1734,14 @@ void complete_construction( Character &who, tripoint_abs_ms &where )
         if( new_ter->roof && here.ter( above ) == t_open_air ) {
             here.ter_set( above, new_ter->roof );
         }
+        // Dig out impassable terrain below a new quarry hole, as a bash from above does.
+        const auto below = local + tripoint_below;
+        const auto &bash = here.ter( below )->bash;
+        if( built.group == construction_group_str_id( "quarry_ground" ) && !here.has_floor( local ) &&
+            here.ter( below )->movecost == 0 && bash.ter_set_bashed_from_above ) {
+            here.spawn_items( below, item_group::items_from( bash.drop_group, calendar::turn ) );
+            here.ter_set( below, bash.ter_set_bashed_from_above );
+        }
     }
     if( !built.post_furniture.is_empty() ) {
         here.furn_set( local, built.post_furniture );
