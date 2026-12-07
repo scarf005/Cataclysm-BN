@@ -1,0 +1,47 @@
+[
+  {
+    "id": "test_spell_conjure_rock",
+    "type": "SPELL",
+    "name": "TEST conjure rock",
+    "description": "Puts a test rock on the target tile, or gives it to the person there.",
+    "effect": "spawn_item",
+    "effect_str": "test_rock",
+    "valid_targets": [ "self", "ground" ],
+    "max_level": 1,
+    "min_range": 5,
+    "max_range": 5,
+    "min_damage": 1,
+    "max_damage": 1,
+    "flags": [ "PERMANENT" ]
+  },
+  {
+    "id": "test_spell_conjure_rock_self",
+    "type": "SPELL",
+    "name": "TEST conjure rock for self",
+    "description": "Gives a test rock to the caster.",
+    "effect": "spawn_item",
+    "effect_str": "test_rock",
+    "valid_targets": [ "self" ],
+    "max_level": 1,
+    "min_range": 5,
+    "max_range": 5,
+    "min_damage": 1,
+    "max_damage": 1,
+    "flags": [ "PERMANENT" ]
+  },
+  {
+    "id": "test_spell_conjure_water",
+    "type": "SPELL",
+    "name": "TEST conjure water",
+    "description": "Gives test water to the person on the target tile.",
+    "effect": "spawn_item",
+    "effect_str": "test_item_group_water",
+    "valid_targets": [ "self", "ally" ],
+    "max_level": 1,
+    "min_range": 5,
+    "max_range": 5,
+    "min_damage": 1,
+    "max_damage": 1,
+    "flags": [ "PERMANENT" ]
+  }
+]
