@@ -288,7 +288,7 @@ end
 local function broadcast_local_pos(broadcast, here)
   local abs_pos = pos_from_table(broadcast.pos)
   if not abs_pos then return nil end
-  return here:get_local_ms(abs_pos)
+  return here:abs_to_bub(TripointAbsMs.new(abs_pos.x, abs_pos.y, abs_pos.z))
 end
 
 local function is_in_bounds(here, pt)
@@ -420,7 +420,7 @@ local function spawn_audience(entry, broadcast)
           local cluster_pos = cluster_points[cluster_idx]
           if is_in_bounds(here, cluster_pos) and not gapi.get_creature_at(cluster_pos, true) then
             local template = templates[gapi.rng(1, #templates)]
-            local npc = here:place_npc(Point.new(cluster_pos.x, cluster_pos.y), template)
+            local npc = here:place_npc(cluster_pos, template)
             if npc then
               npc:set_faction_id(FactionId.new(entry.faction_id))
               if entry.make_angry then npc:make_angry() end
