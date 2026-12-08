@@ -99,8 +99,8 @@ constexpr auto flags =
     YYJSON_READ_ALLOW_COMMENTS | YYJSON_READ_ALLOW_TRAILING_COMMAS | YYJSON_READ_ALLOW_EXT_NUMBER
     | YYJSON_READ_NUMBER_AS_RAW;
 
-/// Fills `string_errors` of `d`, read with YYJSON_READ_ALLOW_INVALID_UNICODE, with each string
-/// that yyjson rejects by itself. A raw line break in any string rejects the whole text.
+/// Fills `string_errors` of `d`, read with the lenient flags, with each string that yyjson rejects
+/// by itself. A raw line break in any string rejects the whole text.
 auto find_string_errors(json_dom_doc& d) -> void {
     const auto& at = d.offsets().at;
     for (auto i = uint32_t{0}; i < d.count; ++i) {
@@ -162,13 +162,16 @@ auto parse_json_dom(std::string text, const size_t start) -> std::shared_ptr<con
     auto result = std::make_shared<json_dom_doc>();
     auto err = yyjson_read_err{};
     auto* doc = yyjson_read_opts(text.data() + start, text.size() - start, flags, nullptr, &err);
-    // yyjson rejects the whole text for a raw control character or invalid UTF-8 in any string.
-    // Read the text again with them, and give the error only for a string that is read.
+    // yyjson rejects the whole text for a raw control character, invalid UTF-8 or an invalid escape
+    // in any string. Read the text again and allow them, and give the error only for a string that
+    // is read. "\x" without hex digits, "\1" to "\9", a bad "\u" escape and a lone surrogate still
+    // reject the whole text.
     const auto lenient = doc == nullptr && err.code == YYJSON_READ_ERROR_INVALID_STRING;
     if (lenient) {
         doc = yyjson_read_opts(
-            text.data() + start, text.size() - start, flags | YYJSON_READ_ALLOW_INVALID_UNICODE,
-            nullptr, &err);
+            text.data() + start, text.size() - start,
+            flags | YYJSON_READ_ALLOW_INVALID_UNICODE | YYJSON_READ_ALLOW_EXT_ESCAPE, nullptr,
+            &err);
     }
     result->text = std::move(text);
     result->start = start;

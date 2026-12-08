@@ -976,14 +976,14 @@ TEST_CASE("rejects_text_after_the_root_value", "[json]") {
     CHECK_NOTHROW(skip("[1] // note"));
 }
 
-/// Checks strings with a raw control character or invalid UTF-8. yyjson rejects a whole text with
-/// such a string, but JsonIn must give the error only for a string that it reads, like the reader
-/// before yyjson: data files have such bytes in "//" comment members, which are never read. Reads
-/// an object with a TAB and an invalid UTF-8 byte in "//" members and in a skipped object, then
-/// reads such a string as a member value and as a member name. Only the reads must fail, at the
-/// bad byte. A raw line break in any string is still an error for the whole text.
-TEST_CASE(
-    "rejects_raw_control_characters_and_invalid_utf8_only_in_strings_that_are_read", "[json]") {
+/// Checks strings with a raw control character, invalid UTF-8 or an invalid escape. yyjson rejects
+/// a whole text with such a string, but JsonIn must give the error only for a string that it
+/// reads. The reader before yyjson skipped such strings when they were not read, so third-party
+/// mods and old saves can have them in "//" comment members. Reads an object with such strings in
+/// "//" members and in a skipped object, then reads such a string as a member value and as a
+/// member name. Only the reads must fail, at the bad byte. A raw line break in any string is still
+/// an error for the whole text.
+TEST_CASE("rejects_invalid_strings_only_when_they_are_read", "[json]") {
     {
         auto stream = memory_istream(
             "{ \"//\": \"a\tb\", \"//2\": \"c\x80\", \"//3\": { \"d\x80\": 1 }, \"id\": \"x\" }");
@@ -1005,6 +1005,9 @@ TEST_CASE(
     CHECK_THROWS_WITH(
         read_id("{ \"i\x80\": 1, \"id\": \"x\" }"),
         Catch::Contains("1:5: invalid utf-8 encoding in string", Catch::CaseSensitive::No));
+    CHECK(read_id(R"({ "//": "data\json\items", "id": "ok" })") == "ok");
+    CHECK_THROWS_WITH(read_id(R"({ "id": "data\json\items" })"),
+                      Catch::Contains("1:14: invalid escaped sequence in string"));
     CHECK_THROWS_WITH(read_id("{ \"//\": \"a\nb\", \"id\": \"x\" }"),
                       Catch::Contains("1:11: unexpected control character in string"));
 }

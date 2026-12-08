@@ -56,9 +56,9 @@ struct json_dom_doc {
         std::string message;
         size_t offset = 0;
     };
-    /// Strings with a raw control character or invalid UTF-8, by value index. Reading such a
-    /// string with JsonIn gives an error. A skipped string, such as a "//" comment member, can
-    /// have them.
+    /// Strings with a raw control character, invalid UTF-8 or an invalid escape, by value index.
+    /// Reading such a string with JsonIn gives an error. A skipped string, such as a "//" comment
+    /// member, can have them.
     std::unordered_map<uint32_t, string_error> string_errors;
 
     /// Walks `text` once on first use. Thread-safe.
@@ -71,8 +71,8 @@ private:
 
 /// Parses `text` from byte `start`. Comments, trailing commas and numbers such as "1." and ".5"
 /// are allowed. Text after the first value other than whitespace and comments is an error. A raw
-/// line break in a string is an error. Other raw control characters and invalid UTF-8 go to
-/// `string_errors`.
+/// line break in a string is an error. Other raw control characters, invalid UTF-8 and most
+/// invalid escapes go to `string_errors`.
 auto parse_json_dom(std::string text, size_t start = 0) -> std::shared_ptr<const json_dom_doc>;
 /// Parses the rest of `stream`. Byte offsets count from the start of the stream.
 auto parse_json_dom(std::istream& stream) -> std::shared_ptr<const json_dom_doc>;
