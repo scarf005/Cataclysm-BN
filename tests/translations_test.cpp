@@ -2,6 +2,7 @@
 #include "language.h"
 #include "options.h"
 #include "options_helpers.h"
+#include "thread_pool.h"
 #include "translations.h"
 #include "utils/string_formatter.h"
 
@@ -66,6 +67,17 @@ TEST_CASE("translations_macro_char_address", "[translations][i18n]") {
         CHECK(translate(test_string2.c_str()) == test_string2.c_str());
         CHECK(translate(test_string1.c_str()) == test_string1.c_str());
     }
+}
+
+/// Checks that _() and translation::translated() give the main thread result in a pool task.
+/// On a pool worker both skip their caches, and _() must still return the address of its
+/// argument when the string has no translation, like the cached path does.
+TEST_CASE("translations_in_pool_task_match_main_thread", "[translations][i18n]") {
+    const auto* test_string = "__untranslated_string1__";
+    const auto tr = to_translation("__untranslated_string1__");
+    auto& pool = get_thread_pool();
+    CHECK(pool.submit_returning([&] { return TRANSLATE_MACRO(test_string); }).get() == test_string);
+    CHECK(pool.submit_returning([&] { return tr.translated(); }).get() == tr.translated());
 }
 
 TEST_CASE("translations_add_context", "[translations][i18n]") {
