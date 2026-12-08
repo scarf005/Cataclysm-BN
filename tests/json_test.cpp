@@ -373,8 +373,10 @@ TEST_CASE("jsonin_get_string", "[json]") {
     test_get_string("\xe2\x80\xa6", R"("…")");
     test_get_string("\u00A0", R"("\u00A0")");
     test_get_string("\u00A0", R"("\u00a0")");
-    // read escaped unicode
+    // read escaped unicode: a surrogate pair is one 4-byte UTF-8 character, "\u0000" a NUL byte
     test_get_string("…", R"("\u2026")");
+    test_get_string("\xF0\x9F\x98\x80", R"("\ud83d\ude00")");
+    test_get_string(std::string("a\0b", 3), R"("a\u0000b")");
     // read utf8 sequence
     test_get_string("…", "\"\xe2\x80\xa6\"");
     // read newline
@@ -454,6 +456,24 @@ TEST_CASE("jsonin_get_string", "[json]") {
             R"(")"
             "\n"),
         "\"a\n\"");
+    const auto bad_strings = std::vector<std::pair<std::string, std::string>>{
+        {R"(")", "1:2: unexpected end of data"},
+        {R"("\)", "1:3: unexpected end of data"},
+        {R"("\u12)", "1:6: unexpected end of data"},
+        {R"("\uDEFG")", "1:2: invalid escaped sequence in string"},
+        {R"("\ud800")", "1:2: no low surrogate in string"},
+        {"\"\xFC\x80\"", "1:2: invalid UTF-8 encoding in string"},
+        {"\"\xFD\x80\x80\x80\x80\x80\"", "1:2: invalid UTF-8 encoding in string"},
+        {"\"\xFC\x80\x80\x80\x80\xC0\"", "1:2: invalid UTF-8 encoding in string"},
+        {"\"b\r\"", "1:3: unexpected control character in string"}, // NOLINT(cata-text-style)
+    };
+    for (const auto& [json, error] : bad_strings) {
+        CAPTURE(json);
+        auto iss = std::istringstream(json);
+        auto jsin = JsonIn(iss);
+        CHECK_THROWS_WITH(
+            jsin.get_string(), Catch::StartsWith("Json error: <unknown source file>:" + error));
+    }
 
     // test throwing error after the given number of unicode characters
     // ascii
