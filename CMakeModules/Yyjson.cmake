@@ -1,22 +1,18 @@
-# JsonIn reads JSON parsed with yyjson 0.13.0 (MIT), see src/utils/json_dom.h. Download the pinned
-# release files unless CATA_YYJSON_DIR has them already. For an offline build, put the files there.
-set(CATA_YYJSON_DIR ${CMAKE_BINARY_DIR}/yyjson-0.13.0 CACHE PATH "Directory with yyjson.h and yyjson.c of yyjson 0.13.0")
-foreach (yyjson_file IN ITEMS
-        "yyjson.h|ef803cda5c06b8962face6dfa39c3284b3bcf3e73f4d7317664690cc779679ca"
-        "yyjson.c|d2d58ef0a3b2267862dc363832c4f3185fd375aea933d5d3419d1a940d6ece2e")
-    string(REPLACE "|" ";" parts "${yyjson_file}")
-    list(GET parts 0 name)
-    list(GET parts 1 hash)
-    set(have "")
-    if (EXISTS ${CATA_YYJSON_DIR}/${name})
-        file(SHA256 ${CATA_YYJSON_DIR}/${name} have)
-    endif ()
-    if (NOT have STREQUAL hash)
-        file(DOWNLOAD https://raw.githubusercontent.com/ibireme/yyjson/0.13.0/src/${name}
-            ${CATA_YYJSON_DIR}/${name} EXPECTED_HASH SHA256=${hash} TLS_VERIFY ON)
-    endif ()
-endforeach ()
-add_library(cata-yyjson STATIC ${CATA_YYJSON_DIR}/yyjson.c)
-target_include_directories(cata-yyjson SYSTEM PUBLIC ${CATA_YYJSON_DIR})
-target_compile_options(cata-yyjson PRIVATE -w)
-set_target_properties(cata-yyjson PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+# JsonIn reads JSON parsed with yyjson 0.13.0, see src/utils/json_dom.h. yyjson installs no package
+# version file, so json_dom.h checks the version of an installed yyjson when it compiles.
+find_package(yyjson CONFIG QUIET)
+if (yyjson_FOUND)
+    # The game, the tests and json_formatter link yyjson from different directories.
+    set_target_properties(yyjson::yyjson PROPERTIES IMPORTED_GLOBAL TRUE)
+else ()
+    message(STATUS "Installing yyjson from Source")
+    include(FetchContent)
+    set(YYJSON_INSTALL OFF)
+    FetchContent_Declare(yyjson
+        URL https://github.com/ibireme/yyjson/archive/refs/tags/0.13.0.tar.gz
+        URL_HASH SHA256=34e0f62a2bc11ab20d601e8ca1cc2b2079503aa45119a19133d89d19b94a0fae)
+    FetchContent_MakeAvailable(yyjson)
+    # Include yyjson.h as a system header, so the game's warning flags skip it.
+    target_include_directories(yyjson SYSTEM INTERFACE ${yyjson_SOURCE_DIR}/src)
+    add_library(yyjson::yyjson ALIAS yyjson)
+endif ()

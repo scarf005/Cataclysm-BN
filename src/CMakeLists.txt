@@ -170,7 +170,7 @@ if (TILES OR CURSES)
             ${CATACLYSM_BN_SHARED_SOURCES}
             ${CATACLYSM_BN_HEADERS})
     target_include_directories(cataclysm-bn-game PUBLIC ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(cataclysm-bn-game PUBLIC cata-yyjson)
+    target_link_libraries(cataclysm-bn-game PUBLIC yyjson::yyjson)
     setup_common_target_properties(cataclysm-bn-game)
     cata_guard_shared_sources(cataclysm-bn-game)
     if (CATA_SDL)

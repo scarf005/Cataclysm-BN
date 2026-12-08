@@ -2,7 +2,7 @@ include(ExternalProject)
 
 add_executable(json_formatter format.cpp ${CMAKE_SOURCE_DIR}/src/json.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/json_dom.cpp)
-target_link_libraries(json_formatter PRIVATE cata-yyjson)
+target_link_libraries(json_formatter PRIVATE yyjson::yyjson)
 
 add_definitions(-DCATA_IN_TOOL)
 

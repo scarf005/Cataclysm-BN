@@ -110,7 +110,7 @@ target_link_libraries(main PRIVATE
     SDL3_mixer
     SDL3_ttf
     sqlite3
-    cata-yyjson
+    yyjson::yyjson
     GLESv1_CM
     GLESv2
     dl
