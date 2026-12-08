@@ -204,8 +204,14 @@ class JsonIn
         /// The value at the position after whitespace, or nullptr.
         auto value_here() -> const yyjson_val *; // *NOPAD*
         /// Moves past value `idx` and the comma after it.
-        void advance_past( uint32_t idx );
-        [[noreturn]] void error_at_byte( const std::string &message, int byte );
+        auto advance_past( uint32_t idx ) -> void;
+        [[noreturn]] auto error_at_byte( const std::string &message, int byte ) -> void;
+        /// Moves past the whitespace before a value, or before the closing bracket of an empty
+        /// array or object.
+        auto eat_whitespace() -> void;
+        /// Reads an object and returns its members in document order.
+        auto get_members() -> std::vector<json_member_position>;
+        friend class JsonObject;
 
     public:
         /// Reads the whole stream.
@@ -232,9 +238,6 @@ class JsonIn
         void seek( int pos ); // seek to specified stream position
         char peek(); // what's the next char gonna be?
         bool good(); // whether stream is ok
-
-        // advance seek head to the next non-whitespace character
-        void eat_whitespace();
 
         // quick skipping for when values don't have to be parsed
         void skip_value();
@@ -269,8 +272,6 @@ class JsonIn
         bool end_array(); // returns false if it's not the end
         void start_object();
         bool end_object(); // returns false if it's not the end
-        /// Reads an object and returns its members in document order.
-        auto get_members() -> std::vector<json_member_position>;
 
         // type testing
         bool test_null();

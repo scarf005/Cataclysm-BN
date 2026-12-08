@@ -1,7 +1,6 @@
 #include "json.h"
 
 #include <algorithm>
-#include <array>
 #include <bitset>
 #include <cmath> // pow
 #include <cstdint>
@@ -976,7 +975,7 @@ void JsonIn::seek( const int position )
     ate_separator = false;
 }
 
-void JsonIn::eat_whitespace()
+auto JsonIn::eat_whitespace() -> void
 {
     if( fail ) {
         return;
@@ -994,7 +993,7 @@ auto JsonIn::value_here() -> const yyjson_val * // *NOPAD*
     return eof || fail || kind_of( pos ) != pos_at ? nullptr : value_at( *doc, index_of( pos ) );
 }
 
-void JsonIn::advance_past( const uint32_t idx )
+auto JsonIn::advance_past( const uint32_t idx ) -> void
 {
     const auto parent = doc->parent[idx] & ~json_dom_doc::key_bit;
     if( parent == json_dom_doc::no_parent ) {
@@ -1633,12 +1632,6 @@ static std::string escape_data( std::string str )
 namespace
 {
 
-/// The whitespace characters allowed by RFC 4627.
-auto is_whitespace( const char ch ) -> bool
-{
-    return ch == ' ' || ch == '\n' || ch == '\t' || ch == '\r';
-}
-
 auto source_name( const shared_ptr_fast<std::string> &path ) -> std::string
 {
     return escape_property( path ? normalize_relative_path( *path ) : "<unknown source file>" );
@@ -1744,7 +1737,7 @@ auto error_context( const std::string &message, const std::string_view text,
             err += text[it];
         }
     }
-    if( p < text.size() && !is_whitespace( text[p] ) ) {
+    if( p < text.size() && !is_json_whitespace( text[p] ) ) {
         err += text[p];
     }
     // display a pointer to the position
@@ -1834,7 +1827,7 @@ void JsonIn::error( const std::string &message, int offset )
     error_at_byte( message, byte_offset( *doc, pos ) + offset );
 }
 
-void JsonIn::error_at_byte( const std::string &message, const int byte )
+auto JsonIn::error_at_byte( const std::string &message, const int byte ) -> void
 {
     // Move to the end, so that reading does not continue from the incorrect location. The calling
     // code of json error methods is supposed to restore the location if it wishes to recover from

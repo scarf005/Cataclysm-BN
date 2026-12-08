@@ -76,6 +76,9 @@ private:
     mutable source_offsets offsets_;
 };
 
+/// Whether `c` is a whitespace character of JSON.
+auto is_json_whitespace(char c) -> bool;
+
 /// Parses `text` from byte `start`. Comments, trailing commas and numbers such as "1." and ".5"
 /// are allowed. Text after the first value other than whitespace and comments is an error. A raw
 /// line break in a string is an error. Other raw control characters, invalid UTF-8 and most

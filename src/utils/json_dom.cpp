@@ -10,8 +10,6 @@ namespace {
 /// Value indices must fit the JsonIn positions (4 per value) in an int.
 constexpr auto max_values = uint32_t{1} << 29;
 
-auto is_whitespace(const char c) -> bool { return c == ' ' || c == '\n' || c == '\t' || c == '\r'; }
-
 /// Walks a text that yyjson accepted, numbering values in pool order.
 struct offset_walker {
     std::string_view text;
@@ -24,7 +22,7 @@ struct offset_walker {
     /// Skips whitespace and comments like yyjson.
     auto skip_whitespace() -> void {
         while (true) {
-            while (is_whitespace(ch())) { ++pos; }
+            while (is_json_whitespace(ch())) { ++pos; }
             if (ch() != '/' || pos + 1 >= text.size()) { return; }
             if (text[pos + 1] == '/') {
                 pos = std::min(text.find_first_of("\r\n", pos + 2), text.size());
@@ -143,6 +141,10 @@ auto registry() -> dom_registry& {
 }
 
 } // namespace
+
+auto is_json_whitespace(const char c) -> bool {
+    return c == ' ' || c == '\n' || c == '\t' || c == '\r';
+}
 
 json_dom_doc::~json_dom_doc() { yyjson_doc_free(doc); }
 
