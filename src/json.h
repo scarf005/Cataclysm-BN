@@ -93,7 +93,7 @@ struct number_sci_notation {
     bool negative = false;
 };
 
-/// Name and stream offset of a JSON object member value. The name is a view of the key in the parsed document.
+/// Name and JsonIn position of a JSON object member value. The name is a view of the key in the parsed document.
 struct json_member_position {
     std::string_view name;
     int offset = 0;

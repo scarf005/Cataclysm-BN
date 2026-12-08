@@ -189,8 +189,6 @@ JsonObject::JsonObject( JsonIn &j )
 auto JsonObject::find_member( const std::string &name ) const ->
 std::vector<json_member_position>::const_iterator
 {
-    // Scan the list in order. Most names that loaders ask for are missing, and most member names
-    // differ from them in length, so this is faster than a binary search.
     return std::ranges::find( positions, std::string_view( name ), &json_member_position::name );
 }
 
