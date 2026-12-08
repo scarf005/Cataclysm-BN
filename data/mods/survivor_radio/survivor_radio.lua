@@ -487,6 +487,7 @@ local function schedule_spawn(storage, signal_id, audience_index, broadcast)
   debug_log(
     string.format("scheduled spawn signal=%s audience=%d delay_hours=%d", signal_id, audience_index, delay_hours)
   )
+  return delay_hours
 end
 
 survivor_radio.debug_spawn_party = function()
@@ -696,14 +697,14 @@ function survivor_radio.register(mod)
       local roll = gapi.rng(1, 100)
       debug_log(string.format("spawn roll=%d chance=%d audience=%s", roll, spawn_chance, entry.faction_id or "unknown"))
       if roll <= spawn_chance then
-        schedule_spawn(storage, def.id, idx, broadcast)
+        local delay_hours = schedule_spawn(storage, def.id, idx, broadcast)
         local audience_name = get_audience_name(entry)
         gapi.add_msg(
           MsgType.info,
           string.format(
             locale.gettext("%s responded to your broadcast and will arrive in %d hours."),
             audience_name,
-            math.ceil((broadcast.next_tick - now) / TimeDuration.from_hours(1):to_turns())
+            delay_hours
           )
         )
         storage.survivor_radio = nil
