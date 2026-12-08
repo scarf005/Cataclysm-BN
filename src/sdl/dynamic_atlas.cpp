@@ -349,12 +349,4 @@ void dynamic_atlas::readback_dump(const std::string& s) {
     }
 }
 
-
-void dynamic_atlas::clear() {
-    sheets.clear();
-    sheet_indices.clear();
-    first_open_sheet = 0;
-    first_sheet_without_texture = 0;
-}
-
 #endif

@@ -83,7 +83,6 @@ public:
         -> atlas_sprite;
     /// The texture and rectangle of @p sprite. The texture is empty until its sheet has one.
     auto sprite_texture(const atlas_sprite& sprite) const -> atlas_texture;
-    void clear();
 
     /// Finds the CPU copy of @p tex, to read its pixels without a GPU readback.
     /// For a sprite of this atlas, returns true, the surface of its whole sheet, and the
