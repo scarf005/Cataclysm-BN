@@ -3,10 +3,12 @@
 #    include "cata_tiles.h"
 #    include "cata_utility.h"
 #    include "catch/catch.hpp"
+#    include "debug_log_capture.h"
 #    include "hsv_color.h"
 #    include "json.h"
 #    include "options.h"
 #    include "sdl/dynamic_atlas.h"
+#    include "sdl/overlay_ordering.h"
 #    include "sdl/sdl_wrappers.h"
 #    include "sdl_utils.h"
 #    include "sdltiles.h"
@@ -30,6 +32,7 @@
 #    include <sstream>
 #    include <string>
 #    include <thread>
+#    include <utility>
 #    include <vector>
 
 namespace {
@@ -430,6 +433,28 @@ TEST_CASE("tileset_load_on_the_main_thread_finishes_while_every_pool_worker_is_b
     }();
     CHECK_FALSE(fired);
     CHECK(ts.get_tile_ids().size() > 100);
+}
+
+/// Checks that a failed tileset load keeps the mutation overlay ordering. The tileset loaded before
+/// stays in use after a failed load, so its ordering must stay too. Sets the ordering to
+/// {"test_overlay": 7}, then force-loads the missing tileset "test_missing_tileset" into the main
+/// tile context. The load throws, and the ordering is unchanged.
+TEST_CASE("failed_tileset_load_keeps_the_mutation_overlay_ordering", "[tiles]") {
+    const auto renderer = renderer_scope("software");
+    const auto fixture = tile_context_fixture(/*alias_overmap_context=*/true);
+    if (!renderer.valid() || !fixture.valid()) {
+        WARN("skipped: this environment cannot set up a headless software tile context");
+        return;
+    }
+    const auto ordering = std::map<std::string, int>{{"test_overlay", 7}};
+    const auto saved = std::exchange(tileset_mutation_overlay_ordering, ordering);
+    const auto restore = on_out_of_scope([&] { tileset_mutation_overlay_ordering = saved; });
+    // The load logs an error about the missing tileset, which would fail the run.
+    capture_debug_errors_during([] {
+        CHECK_THROWS(tilecontext->load_tileset(
+            "test_missing_tileset", {}, /*precheck=*/false, /*force=*/true));
+    });
+    CHECK(tileset_mutation_overlay_ordering == ordering);
 }
 
 /// Checks the default tint of tiles in a base tileset config. The base phase of a tileset load
