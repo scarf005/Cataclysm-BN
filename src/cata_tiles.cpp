@@ -1950,9 +1950,9 @@ auto decode_images_ahead( const std::vector<std::string> &paths ) -> void
     for( const auto &path : paths ) {
         if( !pending.images.contains( path ) ) {
             const auto &image = pending.images[path] =
-            std::make_shared<claimable_task<SDL_Surface_Ptr>>( [path]() {
+            std::make_shared<claimable_task<SDL_Surface_Ptr>>( std::packaged_task( [path]() {
                 return load_image( path.c_str() );
-            } );
+            } ) );
             pool.submit( [image = std::weak_ptr( image )]() {
                 if( const auto task = image.lock() ) {
                     task->run();

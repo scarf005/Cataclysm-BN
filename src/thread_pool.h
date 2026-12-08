@@ -125,28 +125,22 @@ bool is_pool_worker_thread();
 /// Work to run on a pool task or on the thread that needs its result, whichever claims it first.
 /// With it, that thread does not wait for work that is still queued behind other pool tasks.
 template<typename T>
-class claimable_task
-{
-    public:
-        template<typename F>
-        explicit claimable_task( F &&f ) : work( std::forward<F>( f ) ) {}
+struct claimable_task {
+    std::packaged_task < auto() -> T > work;
+    std::atomic_flag claimed;
+    std::future<T> result = work.get_future();
 
-        /// Runs the work unless it is claimed already.
-        auto run() -> void {
-            if( !claimed.test_and_set() ) {
-                work();
-            }
+    /// Runs the work unless it is claimed already.
+    auto run() -> void {
+        if( !claimed.test_and_set() ) {
+            work();
         }
-        /// Runs the work unless it is claimed already, then waits for its result or exception.
-        auto take() -> T {
-            run();
-            return result.get();
-        }
-
-    private:
-        std::packaged_task < auto() -> T > work;
-        std::atomic_flag claimed;
-        std::future<T> result = work.get_future();
+    }
+    /// Runs the work unless it is claimed already, then waits for its result or exception.
+    auto take() -> T {
+        run();
+        return result.get();
+    }
 };
 
 /**
