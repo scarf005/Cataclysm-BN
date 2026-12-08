@@ -191,13 +191,7 @@ TEST_CASE("atlas_cpu_copy_matches_gpu_for_sprites_made_inside_and_outside_a_batc
         WARN("skipped: this environment cannot make a headless " << kind << " renderer");
         return;
     }
-    auto atlas = dynamic_atlas({
-        .max_width = 64,
-        .max_height = 64,
-        .hint_sprite_width = 16,
-        .hint_sprite_height = 16,
-        .renderer = read_renderer_facts(get_sdl_renderer()),
-    });
+    auto atlas = dynamic_atlas(64, 64, 16, 16);
     auto made = std::vector<texture>{};
     const auto make = [&](const int count) {
         for (auto i = 0; i < count; ++i) {
@@ -257,13 +251,7 @@ TEST_CASE(
         WARN("skipped: this environment cannot make a headless " << kind << " renderer");
         return;
     }
-    auto atlas = dynamic_atlas({
-        .max_width = 64,
-        .max_height = 64,
-        .hint_sprite_width = 16,
-        .hint_sprite_height = 16,
-        .renderer = read_renderer_facts(get_sdl_renderer()),
-    });
+    auto atlas = dynamic_atlas(64, 64, 16, 16);
     atlas.start_batch();
     auto placed = std::vector<atlas_sprite>{};
     for (auto i = 0; i < 20; ++i) {

@@ -21,11 +21,13 @@ template <typename T> static auto round_up(T n, T m) -> T {
     return ((n + m - 1) / m) * m;
 }
 
-static auto use_texture_streaming(const std::string_view renderer) -> bool {
+static auto use_texture_streaming() -> bool {
     static const auto auto_values = std::unordered_map<std::string_view, bool>{
         {SDL_SOFTWARE_RENDERER, false},
         {SDL_GPU_RENDERER, true},
     };
+    const auto& r = get_sdl_renderer();
+    const auto renderer = SDL_GetRendererName(r.get());
     switch (preload_config::get_texture_streaming()) {
         default:
         case preload_config::tristate::auto_select: {
@@ -40,18 +42,6 @@ static auto use_texture_streaming(const std::string_view renderer) -> bool {
             return false;
         }
     }
-}
-
-auto read_renderer_facts(const SDL_Renderer_Ptr& r) -> renderer_facts {
-    if (!r) { return {}; }
-    const auto name = std::string_view(SDL_GetRendererName(r.get()));
-    const auto props = SDL_GetRendererProperties(r.get());
-    return {
-        .software = name == SDL_SOFTWARE_RENDERER,
-        .max_texture_size = static_cast<int>(
-            SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0)),
-        .streaming = use_texture_streaming(name),
-    };
 }
 
 struct stripe_texture_packer final: detail::texture_packer {
@@ -246,7 +236,7 @@ auto dynamic_atlas::create_sprite(
     auto& [tex, dstRect] = atl_tex;
 
     const auto tmpRect = SDL_Rect(0, 0, w, h);
-    if (renderer.streaming) {
+    if (use_texture_streaming()) {
         SDL_Surface* tmpSurf{};
         if (SDL_LockTextureToSurface(tex.get(), &dstRect, &tmpSurf)) {
             blitFn(tmpSurf, &tmpRect);
@@ -297,16 +287,20 @@ auto dynamic_atlas::allocate_sprite_internal(const int w, const int h) -> atlas_
         }
     }
 
+    const auto& r = get_sdl_renderer();
+    const auto is_software = std::string_view(SDL_GetRendererName(r.get())) == "software";
     int tex_width;
     int tex_height;
 
     std::unique_ptr<detail::texture_packer> packer;
-    if (renderer.software) {
+    if (is_software) {
         tex_width = w;
         tex_height = h;
         packer = std::make_unique<null_texture_packer>(SDL_Rect{0, 0, tex_width, tex_height});
     } else {
-        const auto max_tex = renderer.max_texture_size == 0 ? 4096 : renderer.max_texture_size;
+        const auto props = SDL_GetRendererProperties(r.get());
+        const auto max_tex = static_cast<int>(
+            SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 4096));
         tex_width = std::min(max_atlas_width, max_tex);
         tex_height = std::min(max_atlas_height, max_tex);
         packer = std::make_unique<
@@ -332,7 +326,8 @@ auto dynamic_atlas::allocate_sprite_internal(const int w, const int h) -> atlas_
 
 auto dynamic_atlas::create_textures() -> void {
     const auto& r = get_sdl_renderer();
-    const auto access = renderer.streaming ? SDL_TEXTUREACCESS_STREAMING : SDL_TEXTUREACCESS_TARGET;
+    const auto access =
+        use_texture_streaming() ? SDL_TEXTUREACCESS_STREAMING : SDL_TEXTUREACCESS_TARGET;
     for (; first_sheet_without_texture < sheets.size(); ++first_sheet_without_texture) {
         auto& s = sheets[first_sheet_without_texture];
         const auto tex = SDL_CreateTexture(

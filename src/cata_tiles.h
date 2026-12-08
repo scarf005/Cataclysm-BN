@@ -527,8 +527,6 @@ class tileset_loader
     private:
         tileset &ts;
         const SDL_Renderer_Ptr &renderer;
-        /// Read in the constructor, to keep renderer calls out of the base phase.
-        renderer_facts facts;
 
         /// Image of the base config, also used by mod configs with a single "tiles" array.
         std::string base_img_path;
@@ -621,8 +619,7 @@ class tileset_loader
         void load_internal( const JsonObject &config, const std::string &tileset_root,
                             const std::string &img_path, bool pump_events );
     public:
-        tileset_loader( tileset &ts, const SDL_Renderer_Ptr &r ) : ts( ts ), renderer( r ),
-            facts( read_renderer_facts( r ) ) {
+        tileset_loader( tileset &ts, const SDL_Renderer_Ptr &r ) : ts( ts ), renderer( r ) {
         }
         /**
          * load_base, then finish_load unless @p precheck.
@@ -635,8 +632,8 @@ class tileset_loader
          */
         void load( const std::string &tileset_id, bool precheck, bool pump_events = false );
         /// Loads the tile info and the base config with its sprites. With DYNAMIC_ATLAS and
-        /// without @p pump_events, no renderer call is made and no global is written: safe on a
-        /// pool worker while the game data is read on the main thread.
+        /// without @p pump_events, it reads no game data and calls only renderer functions that
+        /// SDL allows on any thread: safe on a pool worker while the main thread reads the game data.
         /// @throw std::exception On any error.
         auto load_base( const std::string &tileset_id, bool precheck, bool pump_events ) -> void;
         /// Loads the mod tilesets, which need the game data, then creates the textures.

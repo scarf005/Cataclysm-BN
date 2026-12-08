@@ -2020,17 +2020,22 @@ void tileset_loader::load_tileset( const std::string &img_path, const bool pump_
         throwErrorIf( !SDL_SetSurfaceRLE( tile_atlas.get(), true ), "SDL_SetSurfaceRLE failed" );
     }
 
+    const auto is_software_renderer =
+        std::string_view( SDL_GetRendererName( renderer.get() ) ) == "software";
     // Software rendering stores textures as surfaces with run-length encoding, which makes extracting a part
     // in the middle of the texture slow. Therefore this "simulates" that the renderer only supports one tile
     // per texture. Each tile will go on its own texture object.
     int max_texture_width;
     int max_texture_height;
-    if( facts.software ) {
+    if( is_software_renderer ) {
         max_texture_width = sprite_width;
         max_texture_height = sprite_height;
     } else {
-        max_texture_width = facts.max_texture_size;
-        max_texture_height = facts.max_texture_size;
+        const auto props = SDL_GetRendererProperties( renderer.get() );
+        const auto max_tex = static_cast<int>(
+                                 SDL_GetNumberProperty( props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0 ) );
+        max_texture_width = max_tex;
+        max_texture_height = max_tex;
     }
     // for debugging only: force a very small maximal texture size, as to trigger
     // splitting the tile atlas.
@@ -2410,13 +2415,7 @@ auto tileset_loader::load_base( const std::string &tileset_id, const bool preche
     }
     ts.tileset_id = tileset_id;
 #if defined(DYNAMIC_ATLAS)
-    ts.tileset_atlas = std::make_unique<dynamic_atlas>( dynamic_atlas::options {
-        .max_width = 4096,
-        .max_height = 4096,
-        .hint_sprite_width = ts.tile_width,
-        .hint_sprite_height = ts.tile_height,
-        .renderer = facts,
-    } );
+    ts.tileset_atlas = std::make_unique<dynamic_atlas>( 4096, 4096, ts.tile_width, ts.tile_height );
     ts.tileset_atlas->start_batch();
 #endif
     // Load tile information if available.
