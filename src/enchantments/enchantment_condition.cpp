@@ -244,12 +244,12 @@ auto enchantment_condition_lua::check_item_character_condition(
     }
     try {
         sol::state_view lua(item_character_func.lua_state());
-        auto params = lua.create_table();
-        params["you"] = &you;
-        params["guy"] = &you; // DEPRECATED: use `you` instead
-        params["item"] = &it;
-        params["condition_parameters"] = params;
-        sol::protected_function_result res = item_character_func(params);
+        auto lua_params = lua.create_table();
+        lua_params["you"] = &you;
+        lua_params["guy"] = &you; // DEPRECATED: use `you` instead
+        lua_params["item"] = &it;
+        lua_params["condition_parameters"] = params;
+        sol::protected_function_result res = item_character_func(lua_params);
         check_func_result(res);
         bool ret = res;
         return ret;
@@ -269,10 +269,10 @@ auto enchantment_condition_lua::check_item_condition(
     }
     try {
         sol::state_view lua(item_func.lua_state());
-        auto params = lua.create_table();
-        params["item"] = &it;
-        params["condition_parameters"] = params;
-        sol::protected_function_result res = item_func(params);
+        auto lua_params = lua.create_table();
+        lua_params["item"] = &it;
+        lua_params["condition_parameters"] = params;
+        sol::protected_function_result res = item_func(lua_params);
         check_func_result(res);
         bool ret = res;
         return ret;
@@ -291,12 +291,12 @@ auto enchantment_condition_lua::check_character_condition(
     }
     try {
         sol::state_view lua(character_func.lua_state());
-        auto params = lua.create_table();
-        params["you"] = &you;
-        params["guy"] = &you; // DEPRECATED: use `you` instead
-        params["active"] = active;
-        params["condition_parameters"] = params;
-        sol::protected_function_result res = character_func(params);
+        auto lua_params = lua.create_table();
+        lua_params["you"] = &you;
+        lua_params["guy"] = &you; // DEPRECATED: use `you` instead
+        lua_params["active"] = active;
+        lua_params["condition_parameters"] = params;
+        sol::protected_function_result res = character_func(lua_params);
         check_func_result(res);
         bool ret = res;
         return ret;
@@ -315,10 +315,10 @@ auto enchantment_condition_lua::check_generic_condition(
     }
     try {
         sol::state_view lua(generic_func.lua_state());
-        auto params = lua.create_table();
-        params["active"] = active;
-        params["condition_parameters"] = params;
-        sol::protected_function_result res = generic_func(params);
+        auto lua_params = lua.create_table();
+        lua_params["active"] = active;
+        lua_params["condition_parameters"] = params;
+        sol::protected_function_result res = generic_func(lua_params);
         check_func_result(res);
         bool ret = res;
         return ret;
