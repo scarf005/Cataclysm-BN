@@ -200,6 +200,7 @@ end
 
 local is_active_npc
 local request_departure
+local cleanup_npc_id
 
 survivor_radio.is_tracked_npc = function(npc_id)
   local storage = resolve_storage()
@@ -223,7 +224,7 @@ local function queue_erase_npc_id(npc_id)
   storage.survivor_radio_pending_erase = pending
 end
 
-local function cleanup_npc_id(npc_id)
+cleanup_npc_id = function(npc_id)
   if not npc_id then return false end
   local was_tracked = survivor_radio.is_tracked_npc(npc_id)
   local id = CharacterId.new(npc_id)
