@@ -506,30 +506,17 @@ auto pending_ahead_load() -> std::optional<ahead_load> & // *NOPAD*
     return pending;
 }
 
-/// Waits for the base phase of the pending ahead load and drops it. The loader and the
-/// pending images are in use until the end of the base phase.
-auto drop_ahead_load() -> void
-{
-    if( auto &ahead = pending_ahead_load() ) {
-        ahead->base_loaded.wait();
-        ahead.reset();
-    }
-}
-
-/// Waits for the pending ahead load and takes it when it is a load of `tileset_id` for
-/// `mod_list`. Drops any other one. Rethrows the exception of a taken base phase.
+/// Takes the pending ahead load after its base phase when it is a load of `tileset_id` for
+/// `mod_list`, and rethrows the exception of that base phase. Leaves any other one to
+/// @ref tileset_loading::discard_ahead.
 auto take_ahead_load( const std::string &tileset_id,
                       const std::vector<mod_id> &mod_list ) -> std::optional<ahead_load>
 {
-    const auto &pending = pending_ahead_load();
-    if( !pending ) {
+    auto &pending = pending_ahead_load();
+    if( !pending || pending->tileset_id != tileset_id || pending->mod_list != mod_list ) {
         return std::nullopt;
     }
-    if( pending->tileset_id != tileset_id || pending->mod_list != mod_list ) {
-        drop_ahead_load();
-        return std::nullopt;
-    }
-    auto ahead = std::exchange( pending_ahead_load(), std::nullopt );
+    auto ahead = std::exchange( pending, std::nullopt );
     ahead->base_loaded.get();
     return ahead;
 }
@@ -548,7 +535,8 @@ auto start_base_phase_ahead( const cata_tiles &context, const std::string &tiles
     if( !context.needs_tileset_load( tileset_id, mod_list ) ) {
         return false;
     }
-    drop_ahead_load();
+    // discard_ahead ran at the end of the previous data load.
+    assert( !pending_ahead_load() );
     auto ts = std::make_unique<tileset>();
     auto loader = std::make_unique<tileset_loader>( *ts, get_sdl_renderer() );
     auto base_loaded = pool.submit_returning( [loader = loader.get(), tileset_id]() {
@@ -2581,7 +2569,10 @@ auto tileset_loading::start_ahead() -> void
 auto tileset_loading::discard_ahead() -> void
 {
 #if defined(DYNAMIC_ATLAS)
-    drop_ahead_load();
+    if( auto &ahead = pending_ahead_load() ) {
+        ahead->base_loaded.wait();
+        ahead.reset();
+    }
 #endif
     const auto lock = std::scoped_lock( pending_images().mutex );
     pending_images().images.clear();
