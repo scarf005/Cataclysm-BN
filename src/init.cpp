@@ -700,7 +700,6 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
                 .name = _( "Localization" ), .run = &l10n_data::load_mod_catalogues,
                 .after_workers = true
             },
-            { _( "Vehicle item spawns" ), &vehicle_prototype::check_item_spawns },
 #if defined(TILES)
             { _( "Tileset" ), &load_tileset },
 #endif
@@ -794,6 +793,7 @@ void DynamicDataLoader::check_consistency( loading_ui &ui )
             },
             { _( "Engine faults" ), &fault::check_consistency },
             { _( "Vehicle groups" ), &VehicleGroup::check },
+            { _( "Vehicle prototypes" ), &vehicle_prototype::check_item_spawns },
             { _( "Mapgen definitions" ), &check_mapgen_definitions },
             { _( "Mapgen palettes" ), &mapgen_palette::check_definitions },
             {

@@ -1283,7 +1283,7 @@ void vehicle_prototype::finalize() {
     }
 }
 
-void vehicle_prototype::check_item_spawns() {
+auto vehicle_prototype::check_item_spawns() -> void {
     for (const auto& [id, proto] : vtypes) {
         for (const auto& i : proto.item_spawns) {
             for (const auto& j : i.item_ids) {
