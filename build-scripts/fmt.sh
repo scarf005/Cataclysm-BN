@@ -56,7 +56,7 @@ if [[ "$mode" == stdin ]]; then
         cd "$copy"
         deno fmt -q --permit-no-files
         if [[ "$file" == *.lua ]]; then
-            deno task -q dprint fmt
+            deno task -q dprint fmt --allow-no-files
         fi
     ) >&2
     if [[ "$file" == *.json ]]; then
