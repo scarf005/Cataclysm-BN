@@ -204,17 +204,19 @@ auto dynamic_atlas::get_or_create_sprite(
     return create_sprite(w, h, id, cb);
 }
 
-auto dynamic_atlas::get_or_place_sprite(
-    const int w, const int h, const std::optional<size_t>& id, const sprite_callback& cb)
-    -> atlas_sprite {
-    const auto existing = id.has_value() ? sprite_ids.find(id.value()) : sprite_ids.end();
+auto dynamic_atlas::place_sprite(const sprite_options& opts) -> atlas_sprite {
+    assert(is_batching);
+    const auto existing = opts.id.has_value() ? sprite_ids.find(*opts.id) : sprite_ids.end();
     if (existing != sprite_ids.end()) { return existing->second; }
-    return place_sprite(w, h, id, cb);
+    const auto sprite = allocate_sprite_internal(opts.width, opts.height);
+    if (opts.id.has_value()) { sprite_ids.emplace(*opts.id, sprite); }
+    opts.blit(sheets[sprite.sheet].surface.get(), &sprite.rect);
+    return sprite;
 }
 
-auto dynamic_atlas::place_sprite(
+auto dynamic_atlas::create_sprite(
     const int w, const int h, const std::optional<size_t>& id, const sprite_callback& blitFn)
-    -> atlas_sprite {
+    -> atlas_texture {
     // TODO: Update sprite instead of allocating a new one if ID already exists?
     const auto sprite = allocate_sprite_internal(w, h);
     if (id.has_value() && !sprite_ids.emplace(id.value(), sprite).second) {
@@ -223,13 +225,6 @@ auto dynamic_atlas::place_sprite(
     // Keep the CPU copy of the sheet current, so get_or_default reads sprites without a GPU
     // readback.
     blitFn(sheets[sprite.sheet].surface.get(), &sprite.rect);
-    return sprite;
-}
-
-auto dynamic_atlas::create_sprite(
-    const int w, const int h, const std::optional<size_t>& id, const sprite_callback& blitFn)
-    -> atlas_texture {
-    const auto sprite = place_sprite(w, h, id, blitFn);
     create_textures();
     auto atl_tex = sprite_texture(sprite);
     if (is_batching) { return atl_tex; }

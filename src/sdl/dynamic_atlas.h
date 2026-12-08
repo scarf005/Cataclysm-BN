@@ -38,7 +38,7 @@ struct atlas_sprite {
 class dynamic_atlas {
 public:
     struct sprite_sheet {
-        /// Empty until created on the main thread, see place_sprite.
+        /// Empty until end_batch or create_sprite makes it on the main thread.
         SDL_Texture_SharedPtr texture;
         /// CPU copy of the whole sheet: atlas_width x atlas_height pixels in
         /// sdl_color_pixel_format, 64 MiB for a 4096 x 4096 sheet. create_sprite writes every
@@ -53,6 +53,14 @@ public:
         bool dirty;
     };
     using sprite_callback = std::function<void(SDL_Surface*, const SDL_Rect*)>;
+    struct sprite_options {
+        int width;
+        int height;
+        /// Key for find_sprite.
+        std::optional<size_t> id = std::nullopt;
+        /// Draws the sprite into the given rectangle of the given surface.
+        sprite_callback blit;
+    };
 
     dynamic_atlas()
         : max_atlas_width(0),
@@ -72,15 +80,11 @@ public:
         -> atlas_texture;
     auto get_or_create_sprite(int w, int h, const std::optional<size_t>& id, const sprite_callback&)
         -> atlas_texture;
-    /// Like create_sprite, but writes only the CPU copy and calls only renderer functions that SDL
-    /// allows on any thread: safe on a worker thread while no other thread uses the atlas. Use it
-    /// inside a batch: the textures of new sheets are created and the sprites uploaded in
-    /// end_batch.
-    auto place_sprite(int w, int h, const std::optional<size_t>& id, const sprite_callback&)
-        -> atlas_sprite;
-    /// place_sprite, or the sprite already placed with @p id.
-    auto get_or_place_sprite(int w, int h, const std::optional<size_t>& id, const sprite_callback&)
-        -> atlas_sprite;
+    /// Like get_or_create_sprite, but writes only the CPU copy and calls only renderer functions
+    /// that SDL allows on any thread: safe on a worker thread while no other thread uses the
+    /// atlas. Inside a batch only: end_batch makes the textures of new sheets and uploads the
+    /// sprites.
+    auto place_sprite(const sprite_options& opts) -> atlas_sprite;
     /// The texture and rectangle of @p sprite. The texture is empty until its sheet has one.
     auto sprite_texture(const atlas_sprite& sprite) const -> atlas_texture;
 

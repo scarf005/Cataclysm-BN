@@ -552,7 +552,7 @@ auto start_base_phase_ahead( const cata_tiles &context, const std::string &tiles
     auto ts = std::make_unique<tileset>();
     auto loader = std::make_unique<tileset_loader>( *ts, get_sdl_renderer() );
     auto base_loaded = pool.submit_returning( [loader = loader.get(), tileset_id]() {
-        loader->load_base( tileset_id, /*precheck=*/false, /*pump_events=*/false );
+        loader->load_base( { .tileset_id = tileset_id } );
     } );
     pending_ahead_load() = ahead_load{
         .tileset_id = tileset_id,
@@ -1298,11 +1298,16 @@ bool tileset_loader::copy_surface_to_dynamic_atlas(
 
         const auto surf_hash = get_surface_hash( st_surf, &st_sub_rect );
 
-        const auto sprite = ts.tileset_atlas->get_or_place_sprite( sprite_width, sprite_height,
-        surf_hash, [&]( SDL_Surface * dstSurf, const SDL_Rect * dstRect ) {
-            SDL_BlitSurface( st_surf, &st_sub_rect, dstSurf, dstRect );
+        const auto sprite = ts.tileset_atlas->place_sprite( {
+            .width = sprite_width,
+            .height = sprite_height,
+            .id = surf_hash,
+            .blit = [&]( SDL_Surface * dstSurf, const SDL_Rect * dstRect )
+            {
+                SDL_BlitSurface( st_surf, &st_sub_rect, dstSurf, dstRect );
+            },
         } );
-        sprites.push_back( { .index = index, .sprite = sprite } );
+        placed_sprites.push_back( { .index = index, .sprite = sprite } );
     }
 
     return true;
@@ -2346,15 +2351,15 @@ std::optional<tile_search_result> cata_tiles::tile_type_search( const tile_searc
 void tileset_loader::load( const std::string &tileset_id, const bool precheck,
                            const bool pump_events )
 {
-    load_base( tileset_id, precheck, pump_events );
+    load_base( { .tileset_id = tileset_id, .precheck = precheck, .pump_events = pump_events } );
     if( !precheck ) {
         finish_load( pump_events );
     }
 }
 
-auto tileset_loader::load_base( const std::string &tileset_id, const bool precheck,
-                                const bool pump_events ) -> void
+auto tileset_loader::load_base( const base_options &opts ) -> void
 {
+    const auto &[tileset_id, precheck, pump_events] = opts;
     std::string json_conf;
     std::string tileset_path;
     std::string tileset_root;
@@ -2501,7 +2506,7 @@ auto tileset_loader::finish_load( const bool pump_events ) -> void
 
 #if defined(DYNAMIC_ATLAS)
     ts.tileset_atlas->end_batch();
-    for( const auto &[index, sprite] : sprites ) {
+    for( const auto &[index, sprite] : placed_sprites ) {
         auto [tex, rect] = ts.tileset_atlas->sprite_texture( sprite );
         const auto key = tileset_lookup_key{ index, TILESET_NO_MASK, tileset_fx_type::none, TILESET_NO_COLOR, TILESET_NO_WARP, point_zero };
         const auto [_, ok] = ts.tile_lookup.emplace( key, tileset::tile_lookup_entry{ texture( std::move( tex ), rect ), point_zero } );
@@ -6912,17 +6917,20 @@ void tileset_loader::ensure_default_item_highlight()
 
     int index = offset;
 
-    const auto sprite = ts.tileset_atlas->place_sprite(
-                            ts.tile_width, ts.tile_height, std::nullopt, [&]( SDL_Surface * dstSurf,
-    const SDL_Rect * dstRect ) {
-        const auto col = SDL_MapRGBA(
-                             SDL_GetPixelFormatDetails( sdl_color_pixel_format ), nullptr, 0, 0, 127,
-                             highlight_alpha );
-        SDL_FillSurfaceRect( dstSurf, dstRect, col );
+    const auto sprite = ts.tileset_atlas->place_sprite( {
+        .width = ts.tile_width,
+        .height = ts.tile_height,
+        .blit = [&]( SDL_Surface * dstSurf, const SDL_Rect * dstRect )
+        {
+            const auto col = SDL_MapRGBA(
+                SDL_GetPixelFormatDetails( sdl_color_pixel_format ), nullptr, 0, 0, 127,
+                highlight_alpha );
+            SDL_FillSurfaceRect( dstSurf, dstRect, col );
+        },
     } );
 
     ts.tile_ids[ITEM_HIGHLIGHT].sprite.fg.add( std::vector<int>( {index} ), 1 );
-    sprites.push_back( { .index = index, .sprite = sprite } );
+    placed_sprites.push_back( { .index = index, .sprite = sprite } );
 #else
     const Uint8 highlight_alpha = 127;
 

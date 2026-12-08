@@ -259,10 +259,14 @@ TEST_CASE(
     auto placed = std::vector<atlas_sprite>{};
     for (auto i = 0; i < 20; ++i) {
         const auto n = static_cast<Uint8>(i);
-        placed.push_back(atlas.place_sprite(
-            16, 16, std::nullopt, [&](SDL_Surface* const surf, const SDL_Rect* const dst) {
-                SDL_FillSurfaceRect(surf, dst, SDL_MapSurfaceRGBA(surf, n, 255 - n, n * 7, 255));
-            }));
+        placed.push_back(atlas.place_sprite({
+            .width = 16,
+            .height = 16,
+            .blit =
+                [&](SDL_Surface* const surf, const SDL_Rect* const dst) {
+                    SDL_FillSurfaceRect(surf, dst, SDL_MapSurfaceRGBA(surf, n, 255 - n, n * 7, 255));
+                },
+        }));
     }
     CHECK(std::ranges::none_of(atlas, [](const auto& s) { return s.texture != nullptr; }));
     atlas.end_batch();
@@ -318,10 +322,7 @@ TEST_CASE("tileset_with_its_base_phase_on_a_worker_equals_the_main_thread_load",
     const auto id = std::string("hoder");
     auto ahead = tileset();
     auto ahead_loader = tileset_loader(ahead, get_sdl_renderer());
-    pool.submit_returning([&] {
-            ahead_loader.load_base(id, /*precheck=*/false, /*pump_events=*/false);
-        })
-        .get();
+    pool.submit_returning([&] { ahead_loader.load_base({.tileset_id = id}); }).get();
     ahead_loader.finish_load(/*pump_events=*/false);
     auto sync = tileset();
     tileset_loader(sync, get_sdl_renderer()).load(id, /*precheck=*/false, /*pump_events=*/false);
@@ -470,7 +471,7 @@ TEST_CASE("tileset_looks_up_named_default_tints_after_its_base_phase", "[tiles]"
 
     auto ts = tileset();
     auto loader = tileset_loader(ts, get_sdl_renderer());
-    loader.load_base(id, /*precheck=*/false, /*pump_events=*/false);
+    loader.load_base({.tileset_id = id});
     add_named_color("Test named tint", RGBColor(12, 34, 56, 255));
     loader.finish_load(/*pump_events=*/false);
 

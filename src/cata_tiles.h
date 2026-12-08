@@ -546,7 +546,7 @@ class tileset_loader
         };
         /// Sprites placed in the atlas, added to the tile lookup in finish_load once their
         /// sheets have textures.
-        std::vector<loaded_sprite> sprites;
+        std::vector<loaded_sprite> placed_sprites;
 #endif
 
         point sprite_offset;
@@ -635,11 +635,17 @@ class tileset_loader
          *        executing if you set it to true.
          */
         void load( const std::string &tileset_id, bool precheck, bool pump_events = false );
+        /// Arguments of @ref load_base, see @ref load.
+        struct base_options {
+            std::string tileset_id;
+            bool precheck = false;
+            bool pump_events = false;
+        };
         /// Loads the tile info and the base config with its sprites. With DYNAMIC_ATLAS and
-        /// without @p pump_events, it reads no game data and calls only renderer functions that
+        /// without `pump_events`, it reads no game data and calls only renderer functions that
         /// SDL allows on any thread: safe on a pool worker while the main thread reads the game data.
         /// @throw std::exception On any error.
-        auto load_base( const std::string &tileset_id, bool precheck, bool pump_events ) -> void;
+        auto load_base( const base_options &opts ) -> void;
         /// Loads the mod tilesets, which need the game data, then creates the textures.
         /// Main thread only, after load_base.
         /// @throw std::exception On any error.
