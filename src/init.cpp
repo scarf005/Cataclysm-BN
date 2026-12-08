@@ -637,11 +637,13 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
 
     struct finalize_entry {
         std::string name;
-        std::function<void()> run;
-        /// Run the step on a pool worker and wait for it before "Localization". Set this only
-        /// for a step that changes only its own data and reads no data that the steps before
-        /// "Localization" change.
+        std::function < auto() -> void > run;
+        /// Run the step on a pool worker. Until the join, the step must not write data that the
+        /// main thread steps or the other pool tasks (mapgen setup) use, and must not read data
+        /// that they write. An exception of the step is thrown at the join.
         bool on_worker = false;
+        /// Wait for the worker steps before this step.
+        bool after_workers = false;
     };
     const auto entries = std::vector<finalize_entry> {{
             { _( "Emissions" ), &emit::finalize },
@@ -664,11 +666,15 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
             { _( "Furniture" ), &finalize_furn },
             { _( "Overmap terrain" ), &overmap_terrains::finalize },
             { _( "Zone manager" ), &zone_manager::reset_manager },
-            // Wait for this step before "Localization": the vehicle names must be translated
-            // before the mod catalogues are loaded.
-            { _( "Vehicle prototypes" ), &vehicle_prototype::finalize, true },
+            {
+                .name = _( "Vehicle prototypes" ), .run = &vehicle_prototype::finalize,
+                .on_worker = true
+            },
             // Recipes need the final items, requirements and overmap terrain.
-            { _( "Crafting recipes" ), &recipe_dictionary::finalize, true },
+            {
+                .name = _( "Crafting recipes" ), .run = &recipe_dictionary::finalize,
+                .on_worker = true
+            },
             {
                 _( "Mapgen weights" ), []()
                 {
@@ -688,7 +694,12 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
             { _( "Behaviors" ), &behavior::finalize },
             { _( "Harvest lists" ), &harvest_list::finalize_all },
             { _( "Mutations" ), &mutation_branch::finalize_all },
-            { _( "Localization" ), &l10n_data::load_mod_catalogues },
+            {
+                // Wait for the worker steps: they read the translation library, and loading the
+                // mod catalogues replaces it.
+                .name = _( "Localization" ), .run = &l10n_data::load_mod_catalogues,
+                .after_workers = true
+            },
             { _( "Vehicle item spawns" ), &vehicle_prototype::check_item_spawns },
 #if defined(TILES)
             { _( "Tileset" ), &load_tileset },
@@ -715,7 +726,7 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
     } );
     ui.show();
     for( const finalize_entry &e : entries ) {
-        if( e.name == _( "Localization" ) ) {
+        if( e.after_workers ) {
             for( auto &done : on_workers ) {
                 done.get();
             }
