@@ -539,8 +539,6 @@ void DynamicDataLoader::load_all_from_json( JsonIn &jsin, const std::string &src
         JsonObject jo = jsin.get_object();
         load_object( jo, src, base_path, full_path );
         jo.finish();
-        // if there's anything else in the file, it's an error.
-        jsin.expect_single_value();
     } else if( jsin.test_array() ) {
         jsin.start_array();
         // find type and dispatch each object until array close

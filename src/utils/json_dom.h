@@ -9,7 +9,6 @@
 #include <istream>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -46,8 +45,6 @@ struct json_dom_doc {
     /// Why yyjson rejects the text, at byte `error_offset`.
     std::string error;
     size_t error_offset = 0;
-    /// The byte offset of the first text after the first value that is not whitespace or a comment.
-    std::optional<size_t> after_value;
     const yyjson_val* root = nullptr;
     uint32_t count = 0;
     /// Per value: the index of its array or object, or `no_parent`, with `key_bit` for object keys.
@@ -73,8 +70,9 @@ private:
 };
 
 /// Parses `text` from byte `start`. Comments, trailing commas and numbers such as "1." and ".5"
-/// are allowed, and the text after the first value is ignored. A raw line break in a string is an
-/// error. Other raw control characters and invalid UTF-8 go to `string_errors`.
+/// are allowed. Text after the first value other than whitespace and comments is an error. A raw
+/// line break in a string is an error. Other raw control characters and invalid UTF-8 go to
+/// `string_errors`.
 auto parse_json_dom(std::string text, size_t start = 0) -> std::shared_ptr<const json_dom_doc>;
 /// Parses the rest of `stream`. Byte offsets count from the start of the stream.
 auto parse_json_dom(std::istream& stream) -> std::shared_ptr<const json_dom_doc>;

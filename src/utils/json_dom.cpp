@@ -97,7 +97,7 @@ struct offset_walker {
 
 constexpr auto flags =
     YYJSON_READ_ALLOW_COMMENTS | YYJSON_READ_ALLOW_TRAILING_COMMAS | YYJSON_READ_ALLOW_EXT_NUMBER
-    | YYJSON_READ_NUMBER_AS_RAW | YYJSON_READ_STOP_WHEN_DONE;
+    | YYJSON_READ_NUMBER_AS_RAW;
 
 /// Fills `string_errors` of `d`, read with YYJSON_READ_ALLOW_INVALID_UNICODE, with each string
 /// that yyjson rejects by itself. A raw line break in any string rejects the whole text.
@@ -119,7 +119,6 @@ auto find_string_errors(json_dom_doc& d) -> void {
             d.root = nullptr;
             d.count = 0;
             d.parent.clear();
-            d.after_value.reset();
             d.string_errors.clear();
             d.error = "unexpected control character in string";
             d.error_offset = first + line_break;
@@ -188,11 +187,6 @@ auto parse_json_dom(std::string text, const size_t start) -> std::shared_ptr<con
         return result;
     }
     result->doc = doc;
-    auto unused = json_dom_doc::source_offsets{};
-    auto rest = offset_walker{
-        .text = result->text, .out = unused, .pos = start + yyjson_doc_get_read_size(doc)};
-    rest.skip_whitespace();
-    if (rest.pos < result->text.size()) { result->after_value = rest.pos; }
     result->root = yyjson_doc_get_root(doc);
     result->count = static_cast<uint32_t>(count);
     result->parent.resize(count);

@@ -957,21 +957,23 @@ TEST_CASE("json_object_rejects_duplicate_members", "[json]") {
     CHECK_THROWS_WITH(jsin.get_object(), Catch::Contains("duplicate entry in json object"));
 }
 
-/// Checks the error for text after the object of a single-object data file. yyjson reads only the
-/// first value of a text, so JsonIn must look for more text itself. The test reads two objects and
-/// expects an error at the second "{". Then it reads one object with a comment and spaces after
-/// it and expects no error.
-TEST_CASE("rejects_text_after_the_object_of_a_single_object_file", "[json]") {
-    auto two = memory_istream(R"({ "id": "a" } { "id": "b" })");
-    auto jsin = JsonIn(two);
-    jsin.get_object().allow_omitted_members();
-    CHECK_THROWS_WITH(
-        jsin.expect_single_value(), Catch::Contains("expected single-object file but found '{'"));
-
-    auto one = memory_istream("{ \"id\": \"a\" }\n// note\n/* end */ \n");
-    auto jsin_one = JsonIn(one);
-    jsin_one.get_object().allow_omitted_members();
-    CHECK_NOTHROW(jsin_one.expect_single_value());
+/// Checks that text after the root value is an error. json_formatter writes back only the root
+/// value, so it would delete such text. The test skips an object and an array with "x" or a
+/// second array after them and expects an error at that text. Then it skips values with a
+/// comment and spaces after them and expects no error.
+TEST_CASE("rejects_text_after_the_root_value", "[json]") {
+    const auto restore_format = restore_on_out_of_scope<error_log_format_t>(error_log_format);
+    error_log_format = error_log_format_t::human_readable;
+    const auto skip = [](const std::string& text) {
+        auto stream = std::istringstream(text);
+        auto jsin = JsonIn(stream);
+        jsin.skip_value();
+    };
+    CHECK_THROWS_WITH(skip(R"({ "id": "a" } x)"), Catch::Contains("1:15: unexpected content"));
+    CHECK_THROWS_WITH(skip("[1] x"), Catch::Contains("1:5: unexpected content"));
+    CHECK_THROWS_WITH(skip("[1]\n[2]"), Catch::Contains("2:1: unexpected content"));
+    CHECK_NOTHROW(skip("{ \"id\": \"a\" }\n// note\n/* end */ \n"));
+    CHECK_NOTHROW(skip("[1] // note"));
 }
 
 /// Checks strings with a raw control character or invalid UTF-8. yyjson rejects a whole text with

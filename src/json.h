@@ -214,8 +214,6 @@ class JsonIn
         JsonIn( std::shared_ptr<const json_dom_doc> doc, const std::string &path );
         JsonIn( std::shared_ptr<const json_dom_doc> doc, const json_source_location &loc );
 
-        /// Throw an error if the text has more than whitespace and comments after the first value.
-        void expect_single_value();
         JsonIn( const JsonIn & ) = delete;
         JsonIn &operator=( const JsonIn & ) = delete;
 

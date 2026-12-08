@@ -941,14 +941,6 @@ JsonIn::JsonIn( std::shared_ptr<const json_dom_doc> doc, const json_source_locat
     seek( loc.offset );
 }
 
-void JsonIn::expect_single_value()
-{
-    if( const auto at = doc->after_value ) {
-        error_at_byte( "expected single-object file but found '" + std::string( 1, doc->text[*at] ) + "'",
-                       static_cast<int>( *at ) );
-    }
-}
-
 auto JsonIn::tell() -> int
 {
     if( eof || fail ) {
