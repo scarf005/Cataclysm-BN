@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <fstream>
-#include <sstream>
 #include <string_view>
 #include <unordered_map>
 
@@ -225,10 +224,13 @@ auto parse_json_dom(std::string text, const size_t start) -> std::shared_ptr<con
 
 auto parse_json_dom(std::istream& stream) -> std::shared_ptr<const json_dom_doc> {
     const auto start = std::max<std::streamoff>(stream.tellg(), 0);
+    stream.seekg(0, std::ios::end);
+    auto text = std::string(static_cast<size_t>(std::max<std::streamoff>(stream.tellg(), 0)), '\0');
     stream.seekg(0);
-    auto text = std::ostringstream();
-    text << stream.rdbuf();
-    return parse_json_dom(std::move(text).str(), static_cast<size_t>(start));
+    stream.read(text.data(), static_cast<std::streamsize>(text.size()));
+    // A text mode stream on Windows reads fewer characters than its size.
+    text.resize(static_cast<size_t>(stream.gcount()));
+    return parse_json_dom(std::move(text), static_cast<size_t>(start));
 }
 
 auto register_json_dom(const std::string& path, std::shared_ptr<const json_dom_doc> doc) -> void {
