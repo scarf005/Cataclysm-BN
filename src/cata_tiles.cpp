@@ -84,7 +84,6 @@
 
 #    include <algorithm>
 #    include <array>
-#    include <atomic>
 #    include <bitset>
 #    include <cassert>
 #    include <cmath>
@@ -1933,19 +1932,13 @@ static void extend_vector_by( std::vector<T> &vec, const size_t additional_size 
 namespace
 {
 
-/// A tilesheet image to decode on a worker thread ahead of its use. The worker task and
-/// @ref take_image both claim it, and only the side that claims it first decodes it.
-struct pending_image {
-    std::shared_ptr<std::atomic_flag> claimed;
-    std::future<SDL_Surface_Ptr> decoded;
-};
-
-/// Tilesheet images being decoded on worker threads ahead of their use, by path.
+/// Tilesheet images being decoded on worker threads ahead of their use, by path. A pool task
+/// holds only a weak reference to its image, so it skips an image dropped from here.
 /// Used by the main thread and by a base phase on a pool worker, so `mutex` is locked for
 /// every access.
 struct pending_image_map {
     std::mutex mutex;
-    std::unordered_map<std::string, pending_image> images;
+    std::unordered_map<std::string, std::shared_ptr<claimable_task<SDL_Surface_Ptr>>> images;
 };
 
 auto pending_images() -> pending_image_map & // *NOPAD*
@@ -1966,11 +1959,15 @@ auto decode_images_ahead( const std::vector<std::string> &paths ) -> void
     const auto lock = std::scoped_lock( pending.mutex );
     for( const auto &path : paths ) {
         if( !pending.images.contains( path ) ) {
-            auto claimed = std::make_shared<std::atomic_flag>();
-            auto decoded = pool.submit_returning( [path, claimed]() {
-                return claimed->test_and_set() ? SDL_Surface_Ptr() : load_image( path.c_str() );
+            const auto &image = pending.images[path] =
+            std::make_shared<claimable_task<SDL_Surface_Ptr>>( [path]() {
+                return load_image( path.c_str() );
             } );
-            pending.images.emplace( path, pending_image{ .claimed = std::move( claimed ), .decoded = std::move( decoded ) } );
+            pool.submit( [image = std::weak_ptr( image )]() {
+                if( const auto task = image.lock() ) {
+                    task->run();
+                }
+            } );
         }
     }
 }
@@ -1999,8 +1996,8 @@ auto take_image( const std::string &path ) -> SDL_Surface_Ptr
         const auto lock = std::scoped_lock( pending_images().mutex );
         return pending_images().images.extract( path );
     };
-    if( auto pending = extract_pending(); pending && pending.mapped().claimed->test_and_set() ) {
-        return pending.mapped().decoded.get();
+    if( auto pending = extract_pending() ) {
+        return pending.mapped()->take();
     }
     return load_image( path.c_str() );
 }
