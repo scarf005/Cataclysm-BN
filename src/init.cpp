@@ -88,6 +88,7 @@
 #include <atomic>
 #include <cassert>
 #include <cstddef>
+#include <deque>
 #include <exception>
 #include <fstream>
 #include <future>
@@ -139,37 +140,26 @@ auto data_files_of( const std::string &path,
 /// order. The main thread parses a file that no worker has started when it needs it, so it never
 /// waits behind queued files.
 struct json_dom_prefetch {
-    struct slot {
-        std::string path;
-        std::atomic_flag claimed;
-        std::promise<std::shared_ptr<const json_dom_doc>> promise;
-        std::future<std::shared_ptr<const json_dom_doc>> result = promise.get_future();
-    };
-
-    explicit json_dom_prefetch( const std::vector<std::string> &paths ) : slots( paths.size() ) {
-        for( size_t i = 0; i < paths.size(); ++i ) {
-            slots[i].path = paths[i];
+    explicit json_dom_prefetch( const std::vector<std::string> &paths ) : paths( paths ) {
+        for( const auto &path : paths ) {
+            files.emplace_back( [path]() {
+                return parse_json_dom( read_entire_file( path ) );
+            } );
         }
     }
 
-    std::vector<slot> slots;
+    std::vector<std::string> paths;
+    /// The parsed files of `paths`, in the same order.
+    std::deque<claimable_task<std::shared_ptr<const json_dom_doc>>> files;
     std::atomic<size_t> next_for_workers = 0;
     std::atomic<bool> stopped = false;
     /// Main thread only.
     size_t next_for_main = 0;
 
     auto work() -> void {
-        for( auto i = next_for_workers.fetch_add( 1 ); i < slots.size() && !stopped;
+        for( auto i = next_for_workers.fetch_add( 1 ); i < files.size() && !stopped;
              i = next_for_workers.fetch_add( 1 ) ) {
-            auto &s = slots[i];
-            if( s.claimed.test_and_set() ) {
-                continue;
-            }
-            try {
-                s.promise.set_value( parse_json_dom( read_entire_file( s.path ) ) );
-            } catch( ... ) {
-                s.promise.set_exception( std::current_exception() );
-            }
+            files[i].run();
         }
     }
 };
@@ -214,11 +204,8 @@ auto stop_json_dom_prefetch() -> void
 auto take_json_dom_file( const std::string &path ) -> std::shared_ptr<const json_dom_doc>
 {
     if( const auto &state = active_json_dom_prefetch(); state &&
-        state->next_for_main < state->slots.size() && state->slots[state->next_for_main].path == path ) {
-        auto &s = state->slots[state->next_for_main++];
-        if( s.claimed.test_and_set() ) {
-            return s.result.get();
-        }
+        state->next_for_main < state->paths.size() && state->paths[state->next_for_main] == path ) {
+        return state->files[state->next_for_main++].take();
     }
     return parse_json_dom( read_entire_file( path ) );
 }
