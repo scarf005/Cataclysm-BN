@@ -373,8 +373,10 @@ TEST_CASE("jsonin_get_string", "[json]") {
     test_get_string("\xe2\x80\xa6", R"("…")");
     test_get_string("\u00A0", R"("\u00A0")");
     test_get_string("\u00A0", R"("\u00a0")");
-    // read escaped unicode
+    // read escaped unicode: a surrogate pair is one 4-byte UTF-8 character, "\u0000" a NUL byte
     test_get_string("…", R"("\u2026")");
+    test_get_string("\xF0\x9F\x98\x80", R"("\ud83d\ude00")");
+    test_get_string(std::string("a\0b", 3), R"("a\u0000b")");
     // read utf8 sequence
     test_get_string("…", "\"\xe2\x80\xa6\"");
     // read newline
@@ -454,6 +456,24 @@ TEST_CASE("jsonin_get_string", "[json]") {
             R"(")"
             "\n"),
         "\"a\n\"");
+    const auto bad_strings = std::vector<std::pair<std::string, std::string>>{
+        {R"(")", "1:2: unexpected end of data"},
+        {R"("\)", "1:3: unexpected end of data"},
+        {R"("\u12)", "1:6: unexpected end of data"},
+        {R"("\uDEFG")", "1:2: invalid escaped sequence in string"},
+        {R"("\ud800")", "1:2: no low surrogate in string"},
+        {"\"\xFC\x80\"", "1:2: invalid UTF-8 encoding in string"},
+        {"\"\xFD\x80\x80\x80\x80\x80\"", "1:2: invalid UTF-8 encoding in string"},
+        {"\"\xFC\x80\x80\x80\x80\xC0\"", "1:2: invalid UTF-8 encoding in string"},
+        {"\"b\r\"", "1:3: unexpected control character in string"}, // NOLINT(cata-text-style)
+    };
+    for (const auto& [json, error] : bad_strings) {
+        CAPTURE(json);
+        auto iss = std::istringstream(json);
+        auto jsin = JsonIn(iss);
+        CHECK_THROWS_WITH(
+            jsin.get_string(), Catch::StartsWith("Json error: <unknown source file>:" + error));
+    }
 
     // test throwing error after the given number of unicode characters
     // ascii
@@ -957,31 +977,33 @@ TEST_CASE("json_object_rejects_duplicate_members", "[json]") {
     CHECK_THROWS_WITH(jsin.get_object(), Catch::Contains("duplicate entry in json object"));
 }
 
-/// Checks the error for text after the object of a single-object data file. yyjson reads only the
-/// first value of a text, so JsonIn must look for more text itself. The test reads two objects and
-/// expects an error at the second "{". Then it reads one object with a comment and spaces after
-/// it and expects no error.
-TEST_CASE("rejects_text_after_the_object_of_a_single_object_file", "[json]") {
-    auto two = memory_istream(R"({ "id": "a" } { "id": "b" })");
-    auto jsin = JsonIn(two);
-    jsin.get_object().allow_omitted_members();
-    CHECK_THROWS_WITH(
-        jsin.expect_single_value(), Catch::Contains("expected single-object file but found '{'"));
-
-    auto one = memory_istream("{ \"id\": \"a\" }\n// note\n/* end */ \n");
-    auto jsin_one = JsonIn(one);
-    jsin_one.get_object().allow_omitted_members();
-    CHECK_NOTHROW(jsin_one.expect_single_value());
+/// Checks that text after the root value is an error. json_formatter writes back only the root
+/// value, so it would delete such text. The test skips an object and an array with "x" or a
+/// second array after them and expects an error at that text. Then it skips values with a
+/// comment and spaces after them and expects no error.
+TEST_CASE("rejects_text_after_the_root_value", "[json]") {
+    const auto restore_format = restore_on_out_of_scope<error_log_format_t>(error_log_format);
+    error_log_format = error_log_format_t::human_readable;
+    const auto skip = [](const std::string& text) {
+        auto stream = std::istringstream(text);
+        auto jsin = JsonIn(stream);
+        jsin.skip_value();
+    };
+    CHECK_THROWS_WITH(skip(R"({ "id": "a" } x)"), Catch::Contains("1:15: unexpected content"));
+    CHECK_THROWS_WITH(skip("[1] x"), Catch::Contains("1:5: unexpected content"));
+    CHECK_THROWS_WITH(skip("[1]\n[2]"), Catch::Contains("2:1: unexpected content"));
+    CHECK_NOTHROW(skip("{ \"id\": \"a\" }\n// note\n/* end */ \n"));
+    CHECK_NOTHROW(skip("[1] // note"));
 }
 
-/// Checks strings with a raw control character or invalid UTF-8. yyjson rejects a whole text with
-/// such a string, but JsonIn must give the error only for a string that it reads, like the reader
-/// before yyjson: data files have such bytes in "//" comment members, which are never read. Reads
-/// an object with a TAB and an invalid UTF-8 byte in "//" members and in a skipped object, then
-/// reads such a string as a member value and as a member name. Only the reads must fail, at the
-/// bad byte. A raw line break in any string is still an error for the whole text.
-TEST_CASE(
-    "rejects_raw_control_characters_and_invalid_utf8_only_in_strings_that_are_read", "[json]") {
+/// Checks strings with a raw control character, invalid UTF-8 or an invalid escape. yyjson rejects
+/// a whole text with such a string, but JsonIn must give the error only for a string that it
+/// reads. The reader before yyjson skipped such strings when they were not read, so third-party
+/// mods and old saves can have them in "//" comment members. Reads an object with such strings in
+/// "//" members and in a skipped object, then reads such a string as a member value and as a
+/// member name. Only the reads must fail, at the bad byte. A raw line break in any string is still
+/// an error for the whole text.
+TEST_CASE("rejects_invalid_strings_only_when_they_are_read", "[json]") {
     {
         auto stream = memory_istream(
             "{ \"//\": \"a\tb\", \"//2\": \"c\x80\", \"//3\": { \"d\x80\": 1 }, \"id\": \"x\" }");
@@ -1003,6 +1025,9 @@ TEST_CASE(
     CHECK_THROWS_WITH(
         read_id("{ \"i\x80\": 1, \"id\": \"x\" }"),
         Catch::Contains("1:5: invalid utf-8 encoding in string", Catch::CaseSensitive::No));
+    CHECK(read_id(R"({ "//": "data\json\items", "id": "ok" })") == "ok");
+    CHECK_THROWS_WITH(read_id(R"({ "id": "data\json\items" })"),
+                      Catch::Contains("1:14: invalid escaped sequence in string"));
     CHECK_THROWS_WITH(read_id("{ \"//\": \"a\nb\", \"id\": \"x\" }"),
                       Catch::Contains("1:11: unexpected control character in string"));
 }
