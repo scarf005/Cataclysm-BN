@@ -1,0 +1,12 @@
+[
+  {
+    "type": "recipe",
+    "result": "test_soldering_iron",
+    "id_suffix": "verify_closable_c_welder",
+    "category": "CC_ELECTRONIC",
+    "subcategory": "CSC_ELECTRONIC_TOOLS",
+    "skill_used": "electronics",
+    "time": "1 m",
+    "tools": [ [ [ "welder", 10 ] ] ]
+  }
+]

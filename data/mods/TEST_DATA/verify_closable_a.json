@@ -1,0 +1,20 @@
+[
+  {
+    "id": "test_vc_door_tile",
+    "type": "vehicle",
+    "name": "Verify closable door tile",
+    "parts": [ { "x": 0, "y": 0, "parts": [ "frame_vertical", "door" ] } ]
+  },
+  {
+    "id": "test_vc_windshield_tile",
+    "type": "vehicle",
+    "name": "Verify closable windshield tile",
+    "parts": [ { "x": 0, "y": 0, "parts": [ "frame_vertical", "windshield" ] } ]
+  },
+  {
+    "id": "test_vc_board_tile",
+    "type": "vehicle",
+    "name": "Verify closable board tile",
+    "parts": [ { "x": 0, "y": 0, "parts": [ "frame_vertical", "board_vertical" ] } ]
+  }
+]
