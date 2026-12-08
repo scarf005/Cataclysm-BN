@@ -732,13 +732,13 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
             drain_worker_thread_debugmsgs();
         }
         if( e.on_worker ) {
-            // Seed the worker engine with one draw of the main engine, so that the same
-            // --rng-seed gives the same game.
-            const auto seed = static_cast<unsigned int>( rng_get_engine()() );
+            // Draw one seed from the main engine for each step, and seed the engine of the thread
+            // that runs the step with it until the step ends. Then the draws of these steps do not
+            // depend on the number of workers or on scheduling.
+            const auto seed = rng_get_engine()();
             on_workers.emplace_back( get_thread_pool().submit_returning( [&e, seed]() {
-                if( is_pool_worker_thread() ) {
-                    rng_set_worker_seed( seed );
-                }
+                const auto restore_rng = restore_on_out_of_scope( rng_get_engine() );
+                rng_get_engine().seed( seed );
                 e.run();
             } ) );
         } else {
