@@ -213,7 +213,7 @@ auto parse_json_dom(std::string text, const size_t start) -> std::shared_ptr<con
         if (unsafe_yyjson_is_ctn(v)) {
             open.push_back(frame{
                 .idx = i,
-                .end = i + static_cast<uint32_t>(v->uni.ofs / sizeof(yyjson_val)),
+                .end = static_cast<uint32_t>(unsafe_yyjson_get_next(v) - result->root),
                 .object = unsafe_yyjson_is_obj(v),
                 .next_is_key = true});
         }

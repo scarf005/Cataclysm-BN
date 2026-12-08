@@ -14,6 +14,13 @@
 #include <vector>
 #include <yyjson.h>
 
+// Value `i` of a document is `root + i` in the value pool of yyjson 0.13.0. Other versions can
+// store values in another order.
+static_assert(
+    YYJSON_VERSION_HEX == 0x000D00,
+    "JsonIn needs yyjson 0.13.0. Configure with -DCMAKE_DISABLE_FIND_PACKAGE_yyjson=ON to build it "
+    "from source.");
+
 /// A JSON text parsed with yyjson.
 struct json_dom_doc {
     /// Marks object keys in `parent`.

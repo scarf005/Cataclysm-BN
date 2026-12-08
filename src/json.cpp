@@ -91,9 +91,7 @@ auto value_at( const json_dom_doc &doc, const uint32_t idx ) -> const yyjson_val
 /// The index after value `idx` and everything in it.
 auto subtree_end( const json_dom_doc &doc, const uint32_t idx ) -> uint32_t
 {
-    const auto *const v = value_at( doc, idx );
-    const auto size = unsafe_yyjson_is_ctn( v ) ? v->uni.ofs / sizeof( yyjson_val ) : 1;
-    return idx + static_cast<uint32_t>( size );
+    return static_cast<uint32_t>( unsafe_yyjson_get_next( value_at( doc, idx ) ) - doc.root );
 }
 
 /// The position right inside array or object `idx`.
