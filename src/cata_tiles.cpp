@@ -2919,6 +2919,7 @@ void tileset_loader::add_ascii_subtile( tile_type &curr_tile, const std::string 
     curr_subtile.pixelscale = sprite_pixelscale;
     curr_subtile.rotates = true;
     curr_tile.available_subtiles.push_back( s_id );
+    tint_names.erase( m_id );
     ts.create_tile_type( m_id, std::move( curr_subtile ) );
 }
 
@@ -3040,6 +3041,7 @@ void tileset_loader::load_ascii_set( const JsonObject &entry )
             add_ascii_subtile( curr_tile, id, 210 + base_offset, "end_piece" );
             add_ascii_subtile( curr_tile, id, 219 + base_offset, "unconnected" );
         }
+        tint_names.erase( id );
         ts.create_tile_type( id, std::move( curr_tile ) );
     }
 }
