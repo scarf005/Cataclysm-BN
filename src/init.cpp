@@ -142,9 +142,9 @@ auto data_files_of( const std::string &path,
 struct json_dom_prefetch {
     explicit json_dom_prefetch( const std::vector<std::string> &paths ) : paths( paths ) {
         for( const auto &path : paths ) {
-            files.emplace_back( [path]() {
+            files.emplace_back( std::packaged_task( [path]() {
                 return parse_json_dom( read_entire_file( path ) );
-            } );
+            } ) );
         }
     }
 
