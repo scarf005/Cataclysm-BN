@@ -314,7 +314,7 @@ local function random_omt_offset(min_dist, max_dist)
 end
 
 request_departure = function(npc)
-  local pos_abs_omt, _ = coords.ms_to_omt(npc:get_pos_ms())
+  local pos_abs_omt = coords.project_to_omt(npc:abs_pos())
   local dx, dy = random_omt_offset(5, 9)
   npc:set_omt_destination(Tripoint.new(pos_abs_omt.x + dx, pos_abs_omt.y + dy, pos_abs_omt.z))
   npc:set_attitude(NpcAttitude.NPCATT_FLEE_TEMP)
