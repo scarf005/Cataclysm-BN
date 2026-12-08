@@ -311,7 +311,7 @@ jobs:
   cache-warm-windows:
     needs: [skip-duplicates, shader-artifacts]
     permissions: { actions: write, contents: read }
-    if: ${{ !cancelled() && needs.shader-artifacts.result != 'failure' && github.event_name == 'push' && needs.skip-duplicates.outputs.should_skip_platform != 'true' }}
+    if: ${{ github.repository_owner == 'cataclysmbn' && !cancelled() && needs.shader-artifacts.result != 'failure' && github.event_name == 'push' && needs.skip-duplicates.outputs.should_skip_platform != 'true' }}
     uses: ./.github/workflows/build.yml
     with:
       version-label: experimental
@@ -332,7 +332,7 @@ jobs:
   cache-warm-builds:
     needs: [skip-duplicates, shader-artifacts]
     permissions: { actions: write, contents: read }
-    if: ${{ !cancelled() && needs.shader-artifacts.result != 'failure' && github.event_name == 'push' && needs.skip-duplicates.outputs.should_skip_platform != 'true' }}
+    if: ${{ github.repository_owner == 'cataclysmbn' && !cancelled() && needs.shader-artifacts.result != 'failure' && github.event_name == 'push' && needs.skip-duplicates.outputs.should_skip_platform != 'true' }}
     uses: ./.github/workflows/build.yml
     with:
       version-label: experimental
@@ -353,7 +353,7 @@ jobs:
 
   windows-builds:
     needs: [skip-duplicates, shader-artifacts]
-    if: ${{ !cancelled() && needs.shader-artifacts.result != 'failure' && github.event_name != 'push' && needs.skip-duplicates.outputs.should_skip_platform != 'true' && needs.skip-duplicates.outputs.code != 'false' }}
+    if: ${{ github.repository_owner == 'cataclysmbn' && !cancelled() && needs.shader-artifacts.result != 'failure' && github.event_name != 'push' && needs.skip-duplicates.outputs.should_skip_platform != 'true' && needs.skip-duplicates.outputs.code != 'false' }}
     uses: ./.github/workflows/build.yml
     with:
       version-label: experimental
@@ -375,7 +375,7 @@ jobs:
 
   builds:
     needs: [skip-duplicates, shader-artifacts]
-    if: ${{ !cancelled() && needs.shader-artifacts.result != 'failure' && github.event_name != 'push' && needs.skip-duplicates.outputs.should_skip_platform != 'true' && needs.skip-duplicates.outputs.code != 'false' }}
+    if: ${{ github.repository_owner == 'cataclysmbn' && !cancelled() && needs.shader-artifacts.result != 'failure' && github.event_name != 'push' && needs.skip-duplicates.outputs.should_skip_platform != 'true' && needs.skip-duplicates.outputs.code != 'false' }}
     uses: ./.github/workflows/build.yml
     with:
       version-label: experimental
