@@ -7,7 +7,7 @@ on:
 
 permissions: { contents: read }
 
-env: { LLVM_VERSION: "22", UPSTREAM: "https://github.com/cataclysmbn/Cataclysm-BN.git" }
+env: { LLVM_VERSION: "22", UPSTREAM: "https://github.com/scarf005/Cataclysm-BN.git" }
 
 jobs:
   capture:
@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: load2, before: 43fe1b20c0264e18ae99ce0bfe81169712780a5b, after: 015e79560b5d917883085f5aaedcf4a8ad5ae138 }
+          - { name: load3, before: efb9e4a907915e30c895913203450cdf86d1e902, after: 45fc726dec96f87eeb7f2e701be385ae3d00fb1c }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 1 }
