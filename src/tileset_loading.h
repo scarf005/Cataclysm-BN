@@ -10,7 +10,8 @@ namespace tileset_loading
 /// loaded on a worker; otherwise only the tilesheet images are decoded there. That work is picked
 /// up by the tileset load.
 auto start_ahead() -> void;
-/// Waits for the work started ahead and drops what no tileset picked up.
+/// Drops the work started ahead that no tileset picked up. A base phase that still runs uses
+/// the dropped loader, so this waits for its end.
 auto discard_ahead() -> void;
 /// Loads the tileset for the active world. load_tileset() then finds it loaded.
 auto load_for_active_world() -> void;

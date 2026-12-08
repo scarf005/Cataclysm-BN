@@ -858,8 +858,8 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
     start_json_dom_prefetch( available );
     const auto stop_prefetch = on_out_of_scope( &stop_json_dom_prefetch );
 #if defined(TILES)
-    // Loading the tileset comes last, but the part of it without game data and renderer calls
-    // is started now on idle threads.
+    // Loading the tileset comes last. Its part without game data and main thread renderer calls
+    // is queued now, behind the prefetch tasks.
     tileset_loading::start_ahead();
 #endif
 
