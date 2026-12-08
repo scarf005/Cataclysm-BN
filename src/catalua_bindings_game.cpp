@@ -975,6 +975,10 @@ void cata::detail::reg_game_api( sol::state &lua )
         return g->find_npc( id );
     } );
     luna::set_fx( lib, "remove_npc_by_id", []( const character_id & id ) -> bool {
+        if( npc *active = g->critter_by_id<npc>( id ) ) {
+            active->erase();
+            return true;
+        }
         g->remove_npc_follower( id );
         auto removed = get_active_overmapbuffer().remove_npc( id );
         return static_cast<bool>( removed );
