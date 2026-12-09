@@ -1,0 +1,84 @@
+name: boomer-repro
+
+# Reruns the shard where keeps_boomer_bile_out_of_nbc_sealed_vehicles failed, with the same seed, on base and head.
+# Test only: never merge.
+on:
+  push:
+    branches: ["bench/boomer-repro"]
+
+permissions: { contents: read, actions: read }
+
+env:
+  FILTER: "~[slow] ~[.] [#book_scanning_test],~[slow] ~[.] [#simulation_test],~[slow] ~[.] [#reload_magazine_test],~[slow] ~[.] [#reloading_test],~[slow] ~[.] [#activity_skip_assistants_test],~[slow] ~[.] [#calendar_test],~[slow] ~[.] [#creature_in_field_test],~[slow] ~[.] [#event_test],~[slow] ~[.] [#generic_factory_test],~[slow] ~[.] [#itemname_test],~[slow] ~[.] [#map_item_stack_test],~[slow] ~[.] [#mondefense_test],~[slow] ~[.] [#nested_recipe_test],[slow] ~starting_items [#player_test],~[slow] ~[.] [#rng_test],~[slow] ~[.] [#string_formatter_test],~[slow] ~[.] [#value_ptr_test],~[slow] ~[.] [#wheel_dimensions_test]"
+
+jobs:
+  repro:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: base, ref: 453e41a7e0a8bef545fe1e928cd6ecb8a6dd333d }
+          - { variant: head, ref: 5ccf08eaa94ea9c697da4e2c5c51197eb9070cdb }
+    name: repro ${{ matrix.variant }}
+    defaults: { run: { shell: bash } }
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    env:
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+      CATA_TEST_COMPUTE_ACCELERATION: cpu
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: "${{ matrix.ref }}", persist-credentials: false, fetch-depth: 1 }
+
+      - name: generate shaders
+        run: bash build-scripts/generate-shaders.sh
+
+      - name: download the head test binary of matrix run 48308690250
+        if: matrix.variant == 'head'
+        uses: actions/download-artifact@v7
+        with: { name: cata_test, run-id: 48308690250, github-token: "${{ github.token }}" }
+
+      - name: unpack the head test binary
+        if: matrix.variant == 'head'
+        run: tar --zstd -xf cata-test.tar.zst
+
+      - name: Setup ccache
+        if: matrix.variant == 'base'
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        with:
+          key: linux-clang-boomer-repro
+          restore-keys: |
+            linux-clang-main
+            linux-clang-
+          max-size: 3G
+          save: false
+
+      - name: build the base test binary
+        if: matrix.variant == 'base'
+        run: |
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          cmake --build build --target cata_test -j 4
+
+      - name: rerun the failed shard with seed 1796823858
+        run: |
+          set +e
+          build/tests/cata_test -w NoTests --filenames-as-tags --min-duration 20 --rng-seed 1796823858 --user-dir=shard "$FILTER" > shard.log 2>&1
+          status=$?
+          grep -E -A6 'FAILED|test cases' shard.log
+          echo "${{ matrix.variant }}: failed shard rerun exit $status" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: run creature_in_field_test alone with 20 seeds
+        run: |
+          fails=0
+          for seed in 1796823858 $(seq 1 19); do
+            if ! build/tests/cata_test -w NoTests --filenames-as-tags --rng-seed "$seed" --user-dir=alone "[#creature_in_field_test]" > "alone-$seed.log" 2>&1; then
+              fails=$((fails + 1)); echo "seed $seed failed"; grep -A6 FAILED "alone-$seed.log" || true
+            fi
+          done
+          echo "${{ matrix.variant }}: creature_in_field_test alone failed $fails of 20 seeds" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: boomer-repro-${{ matrix.variant }}
+          path: "*.log"
