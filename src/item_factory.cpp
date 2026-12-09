@@ -1813,31 +1813,31 @@ const itype *Item_factory::find_template( const itype_id &id ) const
         return &found->second;
     }
 
-    auto rt = m_runtimes.find( id );
-    if( rt != m_runtimes.end() ) {
-        return rt->second.get();
+    {
+        const auto lock = std::lock_guard( m_runtimes_mutex );
+        const auto rt = m_runtimes.find( id );
+        if( rt != m_runtimes.end() ) {
+            return rt->second.get();
+        }
     }
 
+    auto def = std::make_unique<itype>();
+    def->id = id;
     //If we didn't find the item maybe it is a building instead!
     const recipe_id &making_id = recipe_id( id.c_str() );
     if( oter_str_id( id.c_str() ).is_valid() ) {
-        itype *def = new itype();
-        def->id = id;
         def->name = no_translation( string_format( "DEBUG: %s", id.c_str() ) );
         def->description = making_id.obj().description;
-        m_runtimes[ id ].reset( def );
-        return def;
+    } else {
+        // Call debugmsg without the lock: on the main thread it redraws the UI, which can look up
+        // items.
+        debugmsg( "Missing item definition: %s", id.c_str() );
+        def->name = no_translation( string_format( "undefined-%s", id.c_str() ) );
+        def->description = no_translation( string_format( "Missing item definition for %s.", id.c_str() ) );
     }
-
-    debugmsg( "Missing item definition: %s", id.c_str() );
-
-    itype *def = new itype();
-    def->id = id;
-    def->name = no_translation( string_format( "undefined-%s", id.c_str() ) );
-    def->description = no_translation( string_format( "Missing item definition for %s.", id.c_str() ) );
-
-    m_runtimes[ id ].reset( def );
-    return def;
+    // Keep the entry of another thread that added the same id meanwhile, because it can be in use.
+    const auto lock = std::lock_guard( m_runtimes_mutex );
+    return m_runtimes.try_emplace( id, std::move( def ) ).first->second.get();
 }
 
 Item_spawn_data *Item_factory::get_group( const item_group_id &item_group_id )
@@ -3935,7 +3935,11 @@ void item_group::debug_spawn()
 
 bool Item_factory::has_template( const itype_id &id ) const
 {
-    return m_templates.contains( id ) || m_runtimes.contains( id );
+    if( m_templates.contains( id ) ) {
+        return true;
+    }
+    const auto lock = std::lock_guard( m_runtimes_mutex );
+    return m_runtimes.contains( id );
 }
 
 std::vector<const itype *> Item_factory::all() const
@@ -3945,6 +3949,7 @@ std::vector<const itype *> Item_factory::all() const
         assert( frozen );
     }
 
+    const auto lock = std::lock_guard( m_runtimes_mutex );
     std::vector<const itype *> res;
     res.reserve( m_templates.size() + m_runtimes.size() );
 
