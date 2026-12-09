@@ -202,7 +202,7 @@ def walk(s: Session, moves: int) -> dict:
     keys(s.name, "!")  # safe mode off, or spotting a monster blocks movement
     s.wait(r"Safe *: *Off", 10)
     time.sleep(1)
-    a = pick_axis(s)
+    a = s.g.get("walk_axis") or pick_axis(s)  # walk_axis: fixed first step, such as l
     b = BACK[a]
     c0 = clock(s.screen())
     t0 = time.monotonic()
@@ -284,6 +284,8 @@ def run(games: list, a: argparse.Namespace) -> None:
             (p / "gfx" / "stub" / "tileset.txt").write_text("NAME: stub\nVIEW: stub\nJSON: tile_config.json\n")
         if "preload" in g:  # BN startup settings, such as compute_acceleration
             (p / "config" / "preload.json").write_text(json.dumps(g["preload"]))
+        if "user_mod" in g:  # a mod directory to copy into the profile and enable in the world
+            shutil.copytree(g["user_mod"], p / "mods" / Path(g["user_mod"]).name)
         if "options" in g:  # BN rewrites preload.json from these at startup
             (p / "config" / "options.json").write_text(json.dumps([{"name": k, "value": v} for k, v in g["options"].items()]))
         if "save_from" in g:  # same world and character as another entry, to isolate a setting
@@ -291,6 +293,9 @@ def run(games: list, a: argparse.Namespace) -> None:
             res[g["name"]] = {"version": g.get("version"), "new": None, "load": []}
         else:
             res[g["name"]] = {"version": g.get("version"), "new": new_game(g, a.out), "load": []}
+        if "user_mod" in g:
+            for f in (p / "save").glob("*/mods.json"):
+                f.write_text(json.dumps(json.loads(f.read_text()) + [Path(g["user_mod"]).name]))
     for i in range(a.runs):
         for g in games:
             res[g["name"]]["load"].append(load_run(g, a.out, i, a.moves))

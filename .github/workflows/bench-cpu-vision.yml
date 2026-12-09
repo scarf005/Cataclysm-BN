@@ -42,7 +42,7 @@ jobs:
   walk:
     needs: [build-base, build-head]
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -53,7 +53,7 @@ jobs:
       NCURSES_NO_UTF8_ACS: "1"
     steps:
       - uses: actions/checkout@v5
-        with: { sparse-checkout: .github/bench-cpu-vision }
+        with: { sparse-checkout: ".github/bench-cpu-vision\ntests/bench_shift" }
 
       - name: install tmux, asciinema and perf
         run: |
@@ -80,16 +80,21 @@ jobs:
           done
           sudo perf probe -l
 
-      - name: walk two worlds, base and head alternating on each save
+      - name: walk two worlds, base and head alternating on each save, in place and across a submap border
         run: |
           set -euo pipefail
           for w in 1 2; do
             world="s${{ matrix.shard }}w$w"
-            jq -n --arg t "$RUNNER_TEMP" '
+            # base and head walk in place first. The border entries load the same save with a mod that puts the
+            # player on the east edge of the center submap, so each step crosses a submap border.
+            jq -n --arg t "$RUNNER_TEMP" --arg mod "$GITHUB_WORKSPACE/tests/bench_shift" '
               {cmd: "env LD_LIBRARY_PATH=lib ./cataclysm-bn", preload: {compute_acceleration: "cpu"},
                options: {COMPUTE_ACCELERATION: "cpu"}} as $g
+              | {user_mod: $mod, walk_axis: "l", save_from: "base"} as $border
               | [$g + {name: "base", cwd: "\($t)/base", probe: "base:base_shift"},
-                 $g + {name: "head", cwd: "\($t)/head", probe: "head:head_shift", save_from: "base"}]
+                 $g + {name: "head", cwd: "\($t)/head", probe: "head:head_shift", save_from: "base"},
+                 $g + $border + {name: "base-border", cwd: "\($t)/base", probe: "base:base_shift"},
+                 $g + $border + {name: "head-border", cwd: "\($t)/head", probe: "head:head_shift"}]
             ' > "$RUNNER_TEMP/games.json"
             python3 -I .github/bench-cpu-vision/drive.py "$RUNNER_TEMP/games.json" "$RUNNER_TEMP/out/$world" --runs 3 --moves 300 || echo "::warning::$world failed"
           done
@@ -103,10 +108,9 @@ jobs:
             w=$(basename "$d")
             mkdir -p "out/$w"
             cp "$d"/results.json "$d"/drive.log "$d"/*.cast "$d"/*-probe.csv "out/$w/" 2>/dev/null || true
-            [ -f "$d/results.json" ] && jq -r --arg w "$w" '
-              "\($w): base \(.base.median.walk_ms_per_key) ms/key, head \(.head.median.walk_ms_per_key) ms/key, "
-              + "shifts per walk base \([.base.load[].probe_count]) head \([.head.load[].probe_count])"' "$d/results.json" \
-              | tee -a "$GITHUB_STEP_SUMMARY"
+            [ -f "$d/results.json" ] && jq -r --arg w "$w" 'to_entries[] |
+              "\($w) \(.key): \(.value.median.walk_ms_per_key) ms/key, shifts per walk \([.value.load[].probe_count])"' \
+              "$d/results.json" | tee -a "$GITHUB_STEP_SUMMARY"
           done
 
       - uses: actions/upload-artifact@v6
