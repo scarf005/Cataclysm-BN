@@ -327,6 +327,7 @@ function door_key.set_lock(who, item, pos)
   -- Confirm with player
   local confirm =
     ui.query_yn(string.format("%s\n%s\n%s", replacement_string, reqs:list_all(), locale.gettext("Are you sure?")))
+  if not confirm then return 0 end
 
   if confirm then
     -- Consume items and tools
