@@ -303,5 +303,26 @@
     "color": "blue",
     "move_cost": 4,
     "flags": [ "NOITEM" ]
+  },
+  {
+    "type": "terrain",
+    "id": "t_test_door",
+    "name": "test door",
+    "description": "A test-only door.  Bash it to get a broken test door.",
+    "symbol": "+",
+    "color": "brown",
+    "move_cost": 0,
+    "deconstruct": { "ter_set": "t_floor", "items": [ { "item": "test_2x4", "count": 1 } ] },
+    "bash": { "str_min": 1, "str_max": 1, "sound": "crash!", "sound_fail": "whump!", "ter_set": "t_test_door_broken" }
+  },
+  {
+    "type": "terrain",
+    "id": "t_test_door_broken",
+    "name": "broken test door",
+    "description": "A test-only broken door.  You can deconstruct it too.",
+    "symbol": "&",
+    "color": "brown",
+    "move_cost": 2,
+    "deconstruct": { "ter_set": "t_floor", "items": [ { "item": "test_rock", "count": 1 } ] }
   }
 ]

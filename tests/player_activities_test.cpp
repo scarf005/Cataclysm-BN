@@ -7,6 +7,7 @@
 #include "catch/catch.hpp"
 #include "character.h"
 #include "character_turn.h"
+#include "construction_partial.h"
 #include "coordinates.h"
 #include "enums.h"
 #include "game.h"
@@ -1083,4 +1084,30 @@ TEST_CASE(
     CHECK_FALSE(you.activity);
     REQUIRE(you.backlog.size() == 1);
     CHECK_FALSE(you.backlog.front()->auto_resume);
+}
+
+/// Checks that bashing a door cancels the unfinished deconstruction of that door.
+/// The avatar starts to deconstruct "t_test_door" 1 tile east. Bashing the door leaves
+/// "t_test_door_broken". You can deconstruct that too, so finishing the old work would take apart
+/// a different object. Expected: no unfinished construction or trap on the tile, the activity
+/// stops, and the broken door stays.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/2536
+TEST_CASE("cancels_deconstruction_when_a_bash_changes_the_door", "[activity][construction]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    const auto door = you.bub_pos() + tripoint_rel_ms::east();
+    g->m.ter_set(door, ter_str_id("t_test_door"));
+    auto pc = std::make_unique<partial_con>(door, g->m.get_bound_dimension());
+    pc->id = construction_str_id("constr_deconstruct").id();
+    g->m.trap_set(door, trap_str_id("tr_unfinished_construction").id());
+    g->m.partial_con_set(door, std::move(pc));
+    you.assign_activity(std::make_unique<player_activity>(
+        std::make_unique<construction_activity_actor>(bub_to_abs(door))));
+
+    g->m.bash(door, 1000);
+    process_activity(you);
+
+    CHECK(g->m.ter(door) == ter_str_id("t_test_door_broken"));
+    CHECK(g->m.partial_con_at(door) == nullptr);
+    CHECK(g->m.tr_at(door).is_null());
 }
