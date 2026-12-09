@@ -1,6 +1,5 @@
-# Use only yyjson 0.13.0, because other versions can store the values of a document in another
-# order. yyjson installs no package version file, so read the version of an installed yyjson from
-# its header.
+# JsonIn reads JSON parsed with yyjson 0.13.0, see src/utils/json_dom.h. yyjson installs no package
+# version file, so read the version of an installed yyjson from its header, and use only 0.13.0.
 find_file(YYJSON_HEADER yyjson.h)
 if (YYJSON_HEADER)
     file(STRINGS "${YYJSON_HEADER}" yyjson_version_line REGEX "^#define YYJSON_VERSION_STRING ")
