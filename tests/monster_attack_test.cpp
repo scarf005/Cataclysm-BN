@@ -376,3 +376,24 @@ TEST_CASE("skips_the_eyebot_photo_for_a_badged_cybercop", "[monster][special_att
 
     CHECK(eyebot.moves == moves);
 }
+
+/// Checks that the triffid queen attack GROWPLANTS leaves the level below intact.
+/// On about a third of the soil tiles within 3 tiles, the queen clears the tile and
+/// puts a dirt mound there. Destroying grass bashed it into a pit and then into the rock below,
+/// so the queen left holes and fell to z = -1.
+/// The test runs the attack 50 times on grass over rock and expects rock under every tile in range.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/1911
+TEST_CASE("keeps_the_level_below_when_growing_plants", "[monster][special_attack]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+    auto& here = get_map();
+    const auto pos = tripoint_bub_ms(60, 60, 0);
+    get_avatar().setpos(map_local_to_abs(here, tripoint_bub_ms(70, 60, 0)));
+    auto& queen = spawn_test_monster("mon_test_special_attack", pos);
+    for (auto i = 0; i < 50; ++i) { mattack::growplants(&queen); }
+    CHECK(queen.bub_pos() == pos);
+    for (const auto& p : here.points_in_radius(pos, 3)) {
+        CAPTURE(p);
+        CHECK(here.ter(p + tripoint_below) == ter_id("t_rock"));
+    }
+}
