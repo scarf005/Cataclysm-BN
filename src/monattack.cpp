@@ -1543,8 +1543,8 @@ bool mattack::growplants( monster *z )
         }
 
         if( g->m.is_bashable( p ) && one_in( 3 ) ) {
-            // Destroy everything
-            g->m.destroy( p );
+            // Destroy only the furniture. Destroying the ground digs into the level below.
+            g->m.destroy_furn( p );
             // And then make the ground fertile
             g->m.ter_set( p, t_dirtmound );
             continue;
