@@ -3,6 +3,7 @@
 
 usage: prof.py GAMES_JSON OUT MOVES
 Writes OUT/<name>-perf.data and OUT/<name>-walk.json for each game.
+A game's "perf" list, if given, replaces the default perf record command (before -o and -p).
 """
 import json
 import shutil
@@ -39,8 +40,8 @@ try:
         s.settle()
         pid = subprocess.run(["pgrep", "-f", rf"^\./cataclysm[-a-z]* --userdir {s.profile}/"],
                              capture_output=True, text=True).stdout.split()[0]
-        perf = subprocess.Popen(["perf", "record", "-F", "199", "--call-graph", "dwarf,16384",
-                                 "-o", str(out / f"{g['name']}-perf.data"), "-p", pid])
+        cmd = g.get("perf") or ["perf", "record", "-F", "199", "--call-graph", "dwarf,16384"]
+        perf = subprocess.Popen([*cmd, "-o", str(out / f"{g['name']}-perf.data"), "-p", pid])
         time.sleep(1)
         r = drive.walk(s, moves)
         perf.send_signal(signal.SIGINT)

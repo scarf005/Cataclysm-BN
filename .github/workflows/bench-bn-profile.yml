@@ -1,6 +1,6 @@
 name: bench-bn-profile
 
-# Profiles the latest BN and DDA curses nightlies with perf while they walk, on a GPU-less runner.
+# Counts lighting and visibility calls per step in the latest BN and DDA curses nightlies with uprobes, on a GPU-less runner.
 on:
   push:
     branches: ["bench/bn-cpu-profile"]
@@ -43,27 +43,48 @@ jobs:
           tar xzf "$RUNNER_TEMP/dda.tgz" -C "$RUNNER_TEMP/dda" --strip-components=1
           cat "$RUNNER_TEMP/bn/VERSION.txt" "$RUNNER_TEMP/dda/VERSION.txt"
           jq -n --arg t "$RUNNER_TEMP" --arg bn "$bn" --arg dda "$dda" '[
-            {name: "bn", cwd: "\($t)/bn", cmd: "env LD_LIBRARY_PATH=lib ./cataclysm-bn", version: $bn},
-            {name: "dda", cwd: "\($t)/dda", cmd: "./cataclysm", version: $dda, tileset_stub: true}
+            {name: "bn", cwd: "\($t)/bn", cmd: "env LD_LIBRARY_PATH=lib ./cataclysm-bn", version: $bn,
+             perf: ["sudo", "perf", "record", "-e", "bn:*"]},
+            {name: "dda", cwd: "\($t)/dda", cmd: "./cataclysm", version: $dda, tileset_stub: true,
+             perf: ["sudo", "perf", "record", "-e", "dda:*"]}
           ]' > "$RUNNER_TEMP/games.json"
 
-      - name: profile
-        run: python3 -I .github/bench-bn-vs-dda/prof.py "$RUNNER_TEMP/games.json" "$RUNNER_TEMP/out" 600
+      # uprobes on function entries: zlev is the first int argument (%si after this), ret is the return address
+      - name: add uprobes
+        run: |
+          set -euo pipefail
+          bn="$RUNNER_TEMP/bn/cataclysm-bn"
+          dda="$RUNNER_TEMP/dda/cataclysm"
+          probe() { sudo perf probe --no-demangle -x "$1" -a "$2"; }
+          probe "$bn" 'bn:bmc=_ZN3map15build_map_cacheEib zlev=%si:s32'
+          probe "$bn" 'bn:lmw=_ZN3map24generate_lightmap_workerEi zlev=%si:s32'
+          probe "$bn" 'bn:lm=_ZN3map17generate_lightmapEi zlev=%si:s32'
+          probe "$bn" 'bn:sun=_ZN3map20build_sunlight_cacheEi zlev=%si:s32'
+          probe "$bn" 'bn:inv=_ZN3map26invalidate_lightmap_cachesEv ret=+0(%sp):x64'
+          probe "$bn" 'bn:vis=_ZN3map23update_visibility_cacheEiRKSt8functionIFvvEE zlev=%si:s32'
+          probe "$bn" 'bn:seen=_ZN3map16build_seen_cacheERKN6coords11coord_pointI8tripointLNS0_6originE2ELNS0_5scaleE0EEEi zlev=%dx:s32'
+          probe "$dda" 'dda:bmc=_ZN3map15build_map_cacheEib zlev=%si:s32'
+          probe "$dda" 'dda:lm=_ZN3map17generate_lightmapEi zlev=%si:s32'
+          probe "$dda" 'dda:sun=_ZN3map20build_sunlight_cacheEv'
+          probe "$dda" 'dda:vis=_ZN3map23update_visibility_cacheEi zlev=%si:s32'
+          probe "$dda" 'dda:rvl=_ZN3map21refresh_vision_levelsEv'
+          sudo perf probe -l
+
+      - name: walk with uprobes
+        run: python3 -I .github/bench-bn-vs-dda/prof.py "$RUNNER_TEMP/games.json" "$RUNNER_TEMP/out" 300
 
       - name: reports
         if: always()
         run: |
           mkdir -p out
           cp "$RUNNER_TEMP/host.txt" "$RUNNER_TEMP/out"/*.json "$RUNNER_TEMP/out/drive.log" out/ || true
-          for g in bn dda; do
-            d="$RUNNER_TEMP/out/$g-perf.data"
-            [ -f "$d" ] || continue
-            dir="$RUNNER_TEMP/$g"
-            perf report -i "$d" --no-children --sort dso,symbol --stdio -g none --percent-limit 0.3 > "out/$g-self.txt" 2> /dev/null
-            perf report -i "$d" --children --sort symbol --stdio -g none --percent-limit 1 > "out/$g-children.txt" 2> /dev/null
-            perf report -i "$d" --no-children --sort symbol --stdio -g caller,0.5,callee,function,percent --percent-limit 2 > "out/$g-callers.txt" 2> /dev/null
-            head -60 "out/$g-self.txt"
-          done
+          summarize() {
+            sudo perf script -i "$RUNNER_TEMP/out/$1-perf.data" \
+              | python3 -I .github/bench-bn-vs-dda/probes.py "$2" "$(jq .walk_keys "$RUNNER_TEMP/out/$1-walk.json")" "${@:3}" \
+              | tee "out/$1-probes.txt"
+          }
+          summarize bn "$RUNNER_TEMP/bn/cataclysm-bn" bn:inv=_ZN3map26invalidate_lightmap_cachesEv || true
+          summarize dda "$RUNNER_TEMP/dda/cataclysm" || true
           ls -la out
 
       - uses: actions/upload-artifact@v4
