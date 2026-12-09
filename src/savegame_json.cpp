@@ -4573,6 +4573,7 @@ void submap::store( JsonOut &jsout ) const
         jsout.write( elem.mission_id );
         jsout.write( elem.is_friendly() );
         jsout.write( elem.name );
+        jsout.write( elem.disposition == spawn_disposition::SpawnDisp_Pet );
         jsout.end_array();
     }
     jsout.end_array();
@@ -4862,10 +4863,15 @@ void submap::load( JsonIn &jsin, const std::string &member_name, int version,
             int mission_id = jsin.get_int();
             bool friendly = jsin.get_bool();
             std::string name = jsin.get_string();
-            jsin.end_array();
-            spawn_point tmp( type, count, p, faction_id, mission_id,
-                             spawn_point::friendly_to_spawn_disposition( friendly ), name );
-            spawns.push_back( tmp );
+            auto disposition = spawn_point::friendly_to_spawn_disposition( friendly );
+            // Older saves have no pet flag and end the array here.
+            if( !jsin.end_array() ) {
+                if( jsin.get_bool() ) {
+                    disposition = spawn_disposition::SpawnDisp_Pet;
+                }
+                jsin.end_array();
+            }
+            spawns.emplace_back( type, count, p, faction_id, mission_id, disposition, name );
         }
     } else if( member_name == "vehicles" ) {
         jsin.start_array();
