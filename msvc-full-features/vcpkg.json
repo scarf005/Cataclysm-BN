@@ -8,6 +8,7 @@
     "sdl3-shadercross",
     "sdl3-ttf",
     "sqlite3",
+    { "name": "yyjson", "version>=": "0.13.0" },
     "zlib"
   ],
   "builtin-baseline": "a8f78d257ade3c2e7999c1129a6d29971ae32006"
