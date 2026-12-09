@@ -2346,9 +2346,7 @@ bool crafting::disassemble_all( avatar &you, bool recursively )
 {
     std::vector<iuse_location> targets;
 
-    auto pos = you.bub_pos();
-
-    for( item * const &itm : get_map().i_at( pos ) ) {
+    for( item *const itm : items_on_ground_or_in_cargo( you.bub_pos() ) ) {
         disass_prompt_result res = prompt_disassemble_in_seq( you, *itm, false, true );
         if( res.success ) {
             iuse_location loc;

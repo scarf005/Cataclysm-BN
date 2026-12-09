@@ -9,6 +9,7 @@
 #include "item_factory.h"
 #include "itype.h"
 #include "json.h"
+#include "map/cargo_or_ground.h"
 #include "map/map.h"
 #include "item/material.h"
 #include "messages.h"
@@ -389,13 +390,12 @@ bool salvage_single( Character &who, item &target )
 
 bool salvage_all( Character &who )
 {
-    map &here = get_map();
     auto pos = who.bub_pos();
     std::vector<iuse_location> targets;
     //yes this should NOT be a reference
     quality_cache cache = who.crafting_inventory().get_quality_cache();
 
-    for( auto target : here.i_at( pos ) ) {
+    for( auto target : items_on_ground_or_in_cargo( pos ) ) {
         if( target && try_salvage( *target, cache ).success() ) {
             iuse_location loc;
             loc.loc = target;

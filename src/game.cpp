@@ -94,6 +94,7 @@
 #include "map/field.h"
 #include "map/field_type.h"
 #include "map/auto_forage.h"
+#include "map/cargo_or_ground.h"
 #include "map/lightmap.h"
 #include "map/map.h"
 #include "map/map_selector.h"
@@ -12468,7 +12469,7 @@ void game::butcher()
     std::vector<item *> disassembles;
     std::vector<item *> salvageables;
     std::vector<item *> unloadables;
-    map_stack items = m.i_at( u.bub_pos() );
+    const auto items = items_on_ground_or_in_cargo( u.bub_pos() );
     const inventory &crafting_inv = u.crafting_inventory();
     auto q_cache = u.crafting_inventory().get_quality_cache();
 

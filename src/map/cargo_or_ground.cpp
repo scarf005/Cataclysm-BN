@@ -31,3 +31,14 @@ auto put_in_cargo_or_ground(const tripoint_bub_ms& pos, detached_ptr<item>&& it)
     if (lost) { debugmsg("Could not place %s near %s", lost->tname(), pos.to_string()); }
     return {.in_cargo = in_cargo, .on_ground = count - in_cargo - (lost ? lost->count() : 0)};
 }
+
+auto items_on_ground_or_in_cargo(const tripoint_bub_ms& pos) -> std::vector<item*> {
+    auto& here = get_map();
+    auto ground = here.i_at(pos);
+    auto items = std::vector<item*>(ground.begin(), ground.end());
+    if (const auto vp = here.veh_at(pos).part_with_feature(VPFLAG_CARGO, false)) {
+        auto cargo = vp->vehicle().get_items(vp->part_index());
+        items.insert(items.end(), cargo.begin(), cargo.end());
+    }
+    return items;
+}
