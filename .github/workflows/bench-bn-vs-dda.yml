@@ -46,6 +46,8 @@ jobs:
           cat "$RUNNER_TEMP/bn/VERSION.txt" "$RUNNER_TEMP/dda/VERSION.txt"
           jq -n --arg t "$RUNNER_TEMP" --arg bn "$bn" --arg dda "$dda" '[
             {name: "bn", cwd: "\($t)/bn", cmd: "env LD_LIBRARY_PATH=lib ./cataclysm-bn", version: $bn},
+            {name: "bn-cpu", cwd: "\($t)/bn", cmd: "env LD_LIBRARY_PATH=lib ./cataclysm-bn", version: $bn,
+             preload: {compute_acceleration: "cpu"}, options: {COMPUTE_ACCELERATION: "cpu"}, save_from: "bn"},
             {name: "dda", cwd: "\($t)/dda", cmd: "./cataclysm", version: $dda, tileset_stub: true}
           ]' > "$RUNNER_TEMP/games.json"
 

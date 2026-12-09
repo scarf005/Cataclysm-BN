@@ -219,7 +219,7 @@ def walk(s: Session, moves: int) -> dict:
     turns = (prev - c0) if (prev is not None and c0 is not None) else None
     wall = last_change - t0
     return {"walk_keys": moves, "walk_axis": a + b, "walk_turns": turns, "walk_s": wall,
-            "walk_ms_per_key": wall * 1000 / moves, "walk_ms_per_turn": wall * 1000 / turns if turns else None}
+            "walk_ms_per_key": wall * 1000 / moves if turns else None, "walk_ms_per_turn": wall * 1000 / turns if turns else None}
 
 
 def load_run(g: dict, out: Path, i: int, moves: int) -> dict:
@@ -269,7 +269,15 @@ def run(games: list, a: argparse.Namespace) -> None:
         if g.get("tileset_stub"):  # DDA terminal-only build ships no gfx and asserts a tileset exists
             (p / "gfx" / "stub").mkdir(parents=True)
             (p / "gfx" / "stub" / "tileset.txt").write_text("NAME: stub\nVIEW: stub\nJSON: tile_config.json\n")
-        res[g["name"]] = {"version": g.get("version"), "new": new_game(g, a.out), "load": []}
+        if "preload" in g:  # BN startup settings, such as compute_acceleration
+            (p / "config" / "preload.json").write_text(json.dumps(g["preload"]))
+        if "options" in g:  # BN rewrites preload.json from these at startup
+            (p / "config" / "options.json").write_text(json.dumps([{"name": k, "value": v} for k, v in g["options"].items()]))
+        if "save_from" in g:  # same world and character as another entry, to isolate a setting
+            shutil.copytree(a.out / "profiles" / g["save_from"] / "save", p / "save")
+            res[g["name"]] = {"version": g.get("version"), "new": None, "load": []}
+        else:
+            res[g["name"]] = {"version": g.get("version"), "new": new_game(g, a.out), "load": []}
     for i in range(a.runs):
         for g in games:
             res[g["name"]]["load"].append(load_run(g, a.out, i, a.moves))
@@ -281,9 +289,9 @@ def run(games: list, a: argparse.Namespace) -> None:
     rows = ["| game | nightly | world create to chargen (s) | chargen to map (s) | startup (s) | save load (s) "
             "| walk (ms/key) | walk (ms/turn) | debugmsgs (load runs) |", "|---|---|" + "---:|" * 7]
     for name, r in res.items():
-        m, n = r["median"], r["new"]
+        m, n = r["median"], r["new"] or {}
         f = lambda v, d=2: "n/a" if v is None else f"{v:.{d}f}"
-        rows.append(f"| {name} | {r['version']} | {f(n['world_create_to_chargen_s'])} | {f(n['chargen_to_map_s'])} "
+        rows.append(f"| {name} | {r['version']} | {f(n.get('world_create_to_chargen_s'))} | {f(n.get('chargen_to_map_s'))} "
                     f"| {f(m.get('startup_s'))} | {f(m.get('load_save_s'))} | {f(m.get('walk_ms_per_key'), 1)} "
                     f"| {f(m.get('walk_ms_per_turn'), 1)} | {sum(x['debugmsgs'] for x in r['load'])} |")
     rows.append(f"\nMedians of {a.runs} interleaved load runs; walk = {a.moves} alternating steps in the evac shelter.")
