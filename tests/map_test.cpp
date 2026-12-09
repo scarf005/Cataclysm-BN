@@ -10,6 +10,7 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "computer.h"
+#include "construction.h"
 #include "construction_partial.h"
 #include "coordinates.h"
 #include "data_vars.h"
@@ -1988,6 +1989,29 @@ TEST_CASE("items_left_in_the_air_by_mapgen_fall_on_load", "[map][item]") {
     m.process_falling();
     CHECK(m.i_at(air).empty());
     CHECK(m.i_at(ground).size() == 1);
+}
+
+/// Checks that building wooden stairs puts a roof over the top of the stairwell.
+/// Building the stairs also places stairs down on the level above. The player could not build a
+/// roof over those stairs, so the stairwell stayed open to the sky.
+/// The test finishes the stairs at z = 0 and expects the stairs down at z = 1 and their roof at
+/// z = 2.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/5353
+TEST_CASE("puts_a_roof_over_built_wooden_stairs", "[map][construction]") {
+    clear_all_state();
+    auto& here = get_map();
+    const auto pos = tripoint_bub_ms(50, 50, 0);
+    auto where = map_local_to_abs(here, pos);
+    auto con = std::make_unique<partial_con>(pos, here.get_bound_dimension());
+    con->id = construction_str_id("test_constr_wood_stairs_up").id();
+    here.partial_con_set(pos, std::move(con));
+    complete_construction(get_avatar(), where);
+    CHECK(here.ter(pos) == ter_id("t_wood_stairs_up"));
+    const auto top = pos + tripoint_above;
+    CHECK(here.ter(top) == ter_id("t_wood_stairs_down"));
+    const auto roof = here.ter(top)->roof;
+    REQUIRE(roof);
+    CHECK(here.ter(top + tripoint_above) == roof.id());
 }
 
 /// Checks that items left in the air fall when a map shift loads their submap.
