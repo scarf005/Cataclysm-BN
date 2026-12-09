@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <exception>
@@ -120,6 +121,47 @@ cata_thread_pool &get_thread_pool();
  * from worker threads.  Set via a thread_local flag in worker_loop().
  */
 bool is_pool_worker_thread();
+
+/// Work to run on a pool task or on the thread that needs its result, whichever claims it first.
+/// With it, that thread does not wait for work that is still queued behind other pool tasks.
+template<typename T>
+struct claimable_task {
+    std::packaged_task < auto() -> T > work;
+    std::atomic_flag claimed;
+    std::future<T> result = work.get_future();
+
+    /// Runs the work unless it is claimed already.
+    auto run() -> void {
+        if( !claimed.test_and_set() ) {
+            work();
+        }
+    }
+    /// Runs the work unless it is claimed already, then waits for its result or exception.
+    auto take() -> T {
+        run();
+        return result.get();
+    }
+};
+
+/// Queues `work` on the pool. The pool task holds only a weak reference to the returned task, so
+/// it skips work whose task is dropped. Queues nothing when the pool has no workers: take() then
+/// runs the work on the calling thread.
+template<typename F>
+auto submit_claimable( F work ) -> std::shared_ptr<claimable_task<std::invoke_result_t<F>>>
+{
+    auto task = std::make_shared<claimable_task<std::invoke_result_t<F>>>( std::packaged_task(
+                    std::move( work ) ) );
+    auto &pool = get_thread_pool();
+    if( pool.num_workers() == 0 ) {
+        return task;
+    }
+    pool.submit( [weak = std::weak_ptr( task )]() {
+        if( const auto locked = weak.lock() ) {
+            locked->run();
+        }
+    } );
+    return task;
+}
 
 /**
  * Submit a range of work items and block until all complete.
