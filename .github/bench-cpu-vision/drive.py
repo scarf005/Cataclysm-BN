@@ -236,14 +236,20 @@ def load_run(g: dict, out: Path, i: int, moves: int) -> dict:
     time.sleep(1)
     s.settle()
     r["debugmsgs_after_load"] = s.debugmsgs
-    stat = None
+    stat = prof = None
+    pid = subprocess.run(["pgrep", "-f", rf"^\./cataclysm[-a-z]* --userdir {s.profile}/"],
+                         capture_output=True, text=True).stdout.split()[0]
     if "probe" in g:  # count a uprobe event (such as base:base_shift) while walking
-        pid = subprocess.run(["pgrep", "-f", rf"^\./cataclysm[-a-z]* --userdir {s.profile}/"],
-                             capture_output=True, text=True).stdout.split()[0]
         csv = out.resolve() / f"{s.name}-probe.csv"
         stat = subprocess.Popen(["sudo", "perf", "stat", "-x,", "-e", g["probe"], "-o", str(csv), "-p", pid])
         time.sleep(1)
+    if "perf" in g:  # a profiler command that takes -o FILE -p PID and stops on SIGINT
+        prof = subprocess.Popen([*g["perf"], "-o", str(out.resolve() / f"{s.name}-perf.data"), "-p", pid])
+        time.sleep(2)
     r |= walk(s, moves)
+    if prof:
+        prof.send_signal(signal.SIGINT)
+        prof.wait(300)
     if stat:
         stat.send_signal(signal.SIGINT)
         stat.wait(60)
