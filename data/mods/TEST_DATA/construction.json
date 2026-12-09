@@ -1,0 +1,30 @@
+[
+  {
+    "type": "construction_group",
+    "id": "test_dig_deep_pit",
+    "name": "TEST Dig a Deep Pit"
+  },
+  {
+    "type": "construction_group",
+    "id": "test_build_rebar_cage",
+    "name": "TEST Build Rebar Cage"
+  },
+  {
+    "type": "construction",
+    "id": "test_constr_deep_pit",
+    "group": "test_dig_deep_pit",
+    "category": "CONSTRUCT",
+    "time": "1 m",
+    "pre_flags": [ "FLAT" ],
+    "post_terrain": "t_pit"
+  },
+  {
+    "type": "construction",
+    "id": "test_constr_rebar_cage",
+    "group": "test_build_rebar_cage",
+    "category": "CONSTRUCT",
+    "time": "1 m",
+    "pre_flags": [ "PIT_DEEP" ],
+    "post_terrain": "t_reb_cage"
+  }
+]
