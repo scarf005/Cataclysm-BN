@@ -1,0 +1,67 @@
+name: hang-loop
+
+on:
+  push:
+    branches: ["ci/11220-hang*"]
+  workflow_dispatch:
+    inputs:
+      run-id: { description: "matrix run whose cata_test artifact to test", default: "48211448588" }
+      shards: { description: "regex of shard names to run", default: "^07-cpu$" }
+      seeds: { description: "seeds to cycle through", default: "1796785683 time" }
+      jobs: { description: "JSON list of job indices", default: "[1, 2, 3, 4, 5]" }
+      duration: { description: "minutes to start new runs", default: "45" }
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  loop:
+    strategy:
+      fail-fast: false
+      matrix:
+        index: ${{ fromJSON(inputs.jobs || '[1, 2, 3, 4, 5]') }}
+    name: loop ${{ matrix.index }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+      options: --cap-add=SYS_PTRACE --security-opt seccomp=unconfined
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Download test executable and shaders
+        uses: actions/download-artifact@v7
+        with:
+          run-id: ${{ inputs.run-id || '48211448588' }}
+          github-token: ${{ github.token }}
+          pattern: "{cata_test,generated-shaders-ci}"
+
+      - name: install gdb
+        run: apt-get update -q && apt-get install -y -q --no-install-recommends gdb
+
+      - name: loop tests
+        env:
+          SHARDS: ${{ inputs.shards || '^07-cpu$' }}
+          SEEDS: ${{ inputs.seeds || '1796785683 time' }}
+          DURATION_MIN: ${{ inputs.duration || '45' }}
+          JOB_INDEX: ${{ matrix.index }}
+          LOG_DIR: hang-logs
+        run: |
+          mkdir -p data/shaders
+          cp -r generated-shaders-ci/. data/shaders/
+          tar --zstd -xf cata_test/cata-test.tar.zst
+          Xvfb :99 -screen 0 1280x1024x24 &
+          export DISPLAY=:99
+          export LP_NUM_THREADS=2
+          sleep 1
+          bash .github/hang-loop.sh
+
+      - name: upload logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: hang-logs-${{ matrix.index }}
+          path: hang-logs/
