@@ -1,4 +1,5 @@
 #include "../src/map/map.h"
+#include "../src/map/submap.h"
 #include "../src/overmap/omdata.h"
 #include "../src/overmap/overmapbuffer.h"
 #include "avatar.h"
@@ -6,8 +7,12 @@
 #include "computer.h"
 #include "coordinates.h"
 #include "game/mission.h"
+#include "npc.h"
+#include "player_helpers.h"
 #include "state_helpers.h"
 #include "type_id.h"
+
+#include <algorithm>
 
 namespace {
 
@@ -51,4 +56,26 @@ TEST_CASE("lab_console_mission_places_consoles_underground", "[mission]") {
     compmap.load(project_to<coords::sm>(lab.xy()), false);
     CHECK(count_computers(compmap, -1) > 0);
     CHECK(count_computers(compmap, 0) == 0);
+}
+
+/// Checks that the "Find Lost Dog" mission spawns its dog as a pet (#5695). A friendly dog without
+/// pet status follows the player, but the player cannot put dog armor on it. The test runs
+/// place_dog, loads the house map, and reads the dog spawn point. place_dog spawns mon_dog, so the
+/// test uses core mission and monster ids.
+TEST_CASE("lost_dog_mission_spawns_a_pet_dog", "[mission]") {
+    clear_all_state();
+    const auto& owner = spawn_npc(get_avatar().bub_pos() + point(2, 0), "test_talker");
+    auto* const miss = mission::reserve_new(mission_type_id("MISSION_RESCUE_DOG"), owner.getID());
+    REQUIRE(miss != nullptr);
+    mission_start::place_dog(miss);
+
+    const auto house = miss->get_target();
+    auto doghouse = map(2);
+    doghouse.load(project_to<coords::sm>(house.xy()), false);
+    auto offset = point_sm_ms{};
+    const auto* const sm = doghouse.get_submap_at(tripoint_bub_ms(SEEX, SEEY, house.z()), offset);
+    REQUIRE(sm != nullptr);
+    const auto dog = std::ranges::find(sm->spawns, mtype_id("mon_dog"), &spawn_point::type);
+    REQUIRE(dog != sm->spawns.end());
+    CHECK(dog->disposition == spawn_disposition::SpawnDisp_Pet);
 }

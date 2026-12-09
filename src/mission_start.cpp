@@ -8,6 +8,7 @@
 #include "math/line.h"
 #include "map/map.h"
 #include "map/mapdata.h"
+#include "map/submap.h"
 #include "map_iterator.h"
 #include "messages.h"
 #include "game/mission.h" // IWYU pragma: associated
@@ -66,7 +67,8 @@ void mission_start::place_dog( mission *miss )
 
     map doghouse( 2 );
     doghouse.load( project_to<coords::sm>( house.xy() ), false );
-    doghouse.add_spawn( mon_dog, 1, { SEEX, SEEY, house.z() }, true, -1, miss->uid );
+    doghouse.add_spawn( mon_dog, 1, { SEEX, SEEY, house.z() }, spawn_disposition::SpawnDisp_Pet, -1,
+                        miss->uid );
 }
 
 void mission_start::place_zombie_mom( mission *miss )

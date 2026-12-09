@@ -10,6 +10,7 @@
 #include "type_id.h"
 
 #include <sstream>
+#include <vector>
 
 TEST_CASE("const furniture variables are separate from terrain variables", "[submap]") {
     auto sm = submap(tripoint_abs_sm::zero(), {});
@@ -150,4 +151,34 @@ TEST_CASE("whole_submap_fills_list_every_trap_tile_in_trap_cache", "[submap][tra
     CHECK(sm.trap_cache.size() == SEEX * SEEY);
     sm.set_all_ter(ter_str_id("t_dirt").id());
     CHECK(sm.trap_cache.empty());
+}
+
+/// Checks that a pet spawn point is still a pet spawn after the submap is saved and loaded (#5695).
+/// Without a saved pet flag, a pet spawn loads as a friendly spawn and the monster gets no pet
+/// menu. The test stores pet, friendly and hostile spawns, loads the "spawns" member into a new
+/// submap, and compares each disposition.
+TEST_CASE("pet_spawn_points_survive_submap_serialization", "[submap][save]") {
+    auto original = submap(tripoint_abs_sm::zero(), {});
+    const auto mon = mtype_id("mon_test_bash");
+    const auto dispositions = std::vector{
+        spawn_disposition::SpawnDisp_Pet, spawn_disposition::SpawnDisp_Friendly,
+        spawn_disposition::SpawnDisp_Default};
+    for (const auto disposition : dispositions) {
+        original.spawns.emplace_back(mon, 1, point_sm_ms(1, 1), -1, -1, disposition);
+    }
+    auto output = std::ostringstream{};
+    auto writer = JsonOut(output);
+    writer.start_object();
+    original.store(writer);
+    writer.end_object();
+    auto input = std::istringstream(output.str());
+    auto reader = JsonIn(input);
+    const auto data = reader.get_object();
+    data.allow_omitted_members();
+    auto restored = submap(tripoint_abs_sm::zero(), {});
+    restored.load(*data.get_raw("spawns"), "spawns", 0, tripoint_abs_ms::zero(), {});
+    REQUIRE(restored.spawns.size() == dispositions.size());
+    for (auto i = size_t{0}; i < dispositions.size(); ++i) {
+        CHECK(restored.spawns[i].disposition == dispositions[i]);
+    }
 }
