@@ -1082,3 +1082,28 @@ TEST_CASE("clears_floating_trash_with_a_shovel", "[activity][rubble]") {
     CHECK(g->m.furn(pos) == f_null);
     CHECK(g->m.ter(pos) == deep_water);
 }
+
+/// Checks that "catching breath" stops when stamina does not come back.
+/// The game starts this wait when stamina is low during an activity, then resumes that activity.
+/// In smoke, stamina can drain as fast as rest restores it. The test runs the wait with
+/// process_activity, which does not restore stamina, so stamina stays at 100.
+/// Expected: no debug error, and the paused ACT_WAIT stays in the backlog with auto_resume off.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/746
+TEST_CASE(
+    "stops_catching_breath_without_error_when_stamina_does_not_return", "[activity][stamina]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    you.set_stamina(100);
+    you.backlog.push_front(std::make_unique<player_activity>(activity_id("ACT_WAIT"), 100));
+    you.backlog.front()->auto_resume = true;
+    auto act = std::make_unique<player_activity>(activity_id("ACT_WAIT_STAMINA"), 100);
+    act->values.push_back(you.get_stamina_max());
+    you.assign_activity(std::move(act));
+
+    const auto message = capture_debugmsg_during([&]() { process_activity(you); });
+
+    CHECK(message.empty());
+    CHECK_FALSE(you.activity);
+    REQUIRE(you.backlog.size() == 1);
+    CHECK_FALSE(you.backlog.front()->auto_resume);
+}
