@@ -3538,6 +3538,9 @@ void target_ui::update_target_list()
 
     if( mode == TargetMode::TurretManual ) {
         targets = ranged::targetable_creatures( *you, range, *turret );
+    } else if( mode == TargetMode::Turrets ) {
+        // Ignore parts of the turrets' own vehicle in the line of fire, as manual turret aim does.
+        targets = ranged::targetable_creatures( *you, range, veh->turret_query( *vturrets->front() ) );
     } else {
         targets = ranged::targetable_creatures( *you, range );
     }
