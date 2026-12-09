@@ -10,7 +10,7 @@ permissions: { contents: read }
 jobs:
   profile:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 80
     env:
       GH_TOKEN: ${{ github.token }}
       LANG: en_US.UTF-8
@@ -47,7 +47,7 @@ jobs:
              perf: ["sudo", "perf", "record", "-e", "bn:*"]} as $b
             | {cwd: "\($t)/dda", cmd: "./cataclysm", version: $dda, tileset_stub: true,
                perf: ["sudo", "perf", "record", "-e", "dda:*"]} as $d
-            | [$b + {name: "bn1"}, $d + {name: "dda1"}, $b + {name: "bn2"}, $d + {name: "dda2"}, $b + {name: "bn3"}]
+            | [range(1; 5) as $i | $b + {name: "bn\($i)"}, $d + {name: "dda\($i)"}]
           ' > "$RUNNER_TEMP/games.json"
 
       # uprobes on function entries: zlev is the first int argument (%si after this), ret is the return address
@@ -63,10 +63,13 @@ jobs:
           probe "$bn" 'bn:sun=_ZN3map20build_sunlight_cacheEi zlev=%si:s32'
           probe "$bn" 'bn:inv=_ZN3map26invalidate_lightmap_cachesEv ret=+0(%sp):x64'
           probe "$bn" 'bn:vis=_ZN3map23update_visibility_cacheEiRKSt8functionIFvvEE zlev=%si:s32'
+          probe "$bn" 'bn:shift=_ZN3map5shiftERKN6coords11coord_pointI5pointLNS0_6originE0ELNS0_5scaleE2EEE ret=+0(%sp):x64'
+          probe "$bn" 'bn:visd=_ZN3map27mark_visibility_cache_dirtyEi zlev=%si:s32'
           probe "$bn" 'bn:seen=_ZN3map16build_seen_cacheERKN6coords11coord_pointI8tripointLNS0_6originE2ELNS0_5scaleE0EEEi zlev=%dx:s32'
           probe "$dda" 'dda:d_bmc=_ZN3map15build_map_cacheEib zlev=%si:s32'
           probe "$dda" 'dda:d_lm=_ZN3map17generate_lightmapEi zlev=%si:s32'
           probe "$dda" 'dda:d_vis=_ZN3map23update_visibility_cacheEi zlev=%si:s32'
+          probe "$dda" 'dda:d_shift=_ZN3map5shiftERKN6coords14coord_point_obI5pointLNS0_6originE0ELNS0_5scaleE1EEE ret=+0(%sp):x64'
           probe "$dda" 'dda:d_rvl=_ZN3map21refresh_vision_levelsEv ret=+0(%sp):x64'
           sudo perf probe -l
 
@@ -83,8 +86,8 @@ jobs:
               | python3 -I .github/bench-bn-vs-dda/probes.py "$2" "$(jq .walk_keys "$RUNNER_TEMP/out/$1-walk.json")" "${@:3}" \
               | tee "out/$1-probes.txt"
           }
-          for g in bn1 bn2 bn3; do summarize $g "$RUNNER_TEMP/bn/cataclysm-bn" bn:inv=_ZN3map26invalidate_lightmap_cachesEv || true; done
-          for g in dda1 dda2; do summarize $g "$RUNNER_TEMP/dda/cataclysm" || true; done
+          for g in bn1 bn2 bn3 bn4; do summarize $g "$RUNNER_TEMP/bn/cataclysm-bn" bn:inv=_ZN3map26invalidate_lightmap_cachesEv || true; done
+          for g in dda1 dda2 dda3 dda4; do summarize $g "$RUNNER_TEMP/dda/cataclysm" || true; done
           ls -la out
 
       - uses: actions/upload-artifact@v4
