@@ -1,0 +1,97 @@
+name: bench bn-json formatter
+
+on:
+  push:
+    branches: [bench/dprint-bn-json]
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build json_formatter
+        run: |
+          TIMEFORMAT='json_formatter build: %3R s'
+          time {
+            cmake -S . -B out/jf -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_C_COMPILER=clang-22 -DCMAKE_CXX_COMPILER=clang++-22 \
+              -DJSON_FORMAT=ON -DCATA_FORMAT_TARGETS=OFF -DTESTS=OFF -DTILES=OFF -DCURSES=OFF \
+              -DSOUND=OFF -DLANGUAGES=none -DLUA_DOCS_ON_BUILD=OFF > /dev/null
+            cmake --build out/jf --target json_formatter > /dev/null
+          }
+          mkdir -p bin && cp out/jf/tools/format/json_formatter bin/
+      - name: Build dprint plugin
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --target wasm32-unknown-unknown
+          . "$HOME/.cargo/env"
+          TIMEFORMAT='plugin build: %3R s'
+          time cargo build -q --release --target wasm32-unknown-unknown --features wasm \
+            --manifest-path tools/dprint-plugin-bn-json/Cargo.toml
+          cp tools/dprint-plugin-bn-json/target/wasm32-unknown-unknown/release/dprint_plugin_bn_json.wasm bin/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin
+          path: bin/
+
+  bench:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3]
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: bin
+      - name: Install dprint
+        run: |
+          curl -sSfL -o /tmp/dprint.zip https://github.com/dprint/dprint/releases/download/0.66.3/dprint-x86_64-unknown-linux-gnu.zip
+          unzip -q -o /tmp/dprint.zip -d /usr/local/bin
+          chmod +x bin/json_formatter
+          dprint --version
+      - name: Compare and time
+        env:
+          RUNNER_ID: ${{ matrix.runner }}
+        run: bench/bn-json.sh bin/json_formatter bin/dprint_plugin_bn_json.wasm 1 2 3 4 5 | tee results.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.runner }}
+          path: results.txt
+
+  summary:
+    needs: bench
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          merge-multiple: false
+      - name: Median per set and variant
+        run: |
+          cat results-*/results.txt | grep -E '^(IDENTICAL|MISMATCH|files=)' | sort | uniq -c
+          grep -h '^RESULT' results-*/results.txt | awk '
+            { for (i = 2; i <= 5; i++) { split($i, kv, "="); f[kv[1]] = kv[2] }
+              key = f["set"] " " f["variant"]; n[key]++
+              real[key, n[key]] = $6; cpu[key, n[key]] = $7 + $8 }
+            function median(a, k, c,   i, j, t, v) {
+              for (i = 1; i <= c; i++) v[i] = a[k, i]
+              for (i = 1; i <= c; i++) for (j = i + 1; j <= c; j++) if (v[j] < v[i]) { t = v[i]; v[i] = v[j]; v[j] = t }
+              return c % 2 ? v[(c + 1) / 2] : (v[c / 2] + v[c / 2 + 1]) / 2 }
+            END {
+              print "| set | variant | runs | median wall (s) | median CPU (s) | wall vs jf_seq |"
+              print "| --- | --- | --- | --- | --- | --- |"
+              for (key in n) { split(key, p, " "); m[key] = median(real, key, n[key]) }
+              for (key in n) { split(key, p, " "); base = m[p[1] " jf_seq"]
+                printf "| %s | %s | %d | %.3f | %.3f | %s |\n", p[1], p[2], n[key], m[key], median(cpu, key, n[key]),
+                  base ? sprintf("%.2fx", base / m[key]) : "-" }
+            }' | tee -a "$GITHUB_STEP_SUMMARY"
