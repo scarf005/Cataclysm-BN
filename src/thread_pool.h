@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <exception>
@@ -120,6 +121,27 @@ cata_thread_pool &get_thread_pool();
  * from worker threads.  Set via a thread_local flag in worker_loop().
  */
 bool is_pool_worker_thread();
+
+/// Work to run on a pool task or on the thread that needs its result, whichever claims it first.
+/// With it, that thread does not wait for work that is still queued behind other pool tasks.
+template<typename T>
+struct claimable_task {
+    std::packaged_task < auto() -> T > work;
+    std::atomic_flag claimed;
+    std::future<T> result = work.get_future();
+
+    /// Runs the work unless it is claimed already.
+    auto run() -> void {
+        if( !claimed.test_and_set() ) {
+            work();
+        }
+    }
+    /// Runs the work unless it is claimed already, then waits for its result or exception.
+    auto take() -> T {
+        run();
+        return result.get();
+    }
+};
 
 /**
  * Submit a range of work items and block until all complete.
