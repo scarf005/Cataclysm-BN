@@ -1,0 +1,70 @@
+name: bench-bn-vs-dda
+
+# Times the latest BN and DDA curses nightlies on one runner and records each run with asciinema.
+on:
+  push:
+    branches: ["bench/bn-vs-dda"]
+  workflow_dispatch:
+    inputs:
+      runs: { description: "load and walk runs per game", default: "5" }
+      moves: { description: "walk key presses per run", default: "300" }
+
+permissions: { contents: read }
+
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install tmux and asciinema
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y tmux asciinema libncursesw6
+          sudo locale-gen en_US.UTF-8
+          printf 'set -g default-terminal "xterm-256color"\n' > ~/.tmux.conf
+          { nproc; lscpu | sed -n '/Model name/p'; free -m | sed -n 2p; asciinema --version; } | tee "$RUNNER_TEMP/host.txt"
+
+      - name: download latest nightlies
+        run: |
+          set -euo pipefail
+          bn=$(gh release list --repo cataclysmbn/Cataclysm-BN --limit 20 --json tagName,isPrerelease \
+            --jq '[.[] | select(.isPrerelease)][0].tagName')
+          dda=$(gh release list --repo CleverRaven/Cataclysm-DDA --limit 20 --json tagName \
+            --jq '[.[] | select(.tagName | startswith("cdda-experimental-"))][0].tagName')
+          mkdir -p "$RUNNER_TEMP/bn" "$RUNNER_TEMP/dda"
+          gh release download "$bn" --repo cataclysmbn/Cataclysm-BN -p 'cbn-linux-curses-x64-*' -O "$RUNNER_TEMP/bn.tgz"
+          gh release download "$dda" --repo CleverRaven/Cataclysm-DDA -p 'cdda-linux-terminal-only-x64-*' -O "$RUNNER_TEMP/dda.tgz"
+          tar xzf "$RUNNER_TEMP/bn.tgz" -C "$RUNNER_TEMP/bn" --strip-components=1
+          tar xzf "$RUNNER_TEMP/dda.tgz" -C "$RUNNER_TEMP/dda" --strip-components=1
+          cat "$RUNNER_TEMP/bn/VERSION.txt" "$RUNNER_TEMP/dda/VERSION.txt"
+          jq -n --arg t "$RUNNER_TEMP" --arg bn "$bn" --arg dda "$dda" '[
+            {name: "bn", cwd: "\($t)/bn", cmd: "env LD_LIBRARY_PATH=lib ./cataclysm-bn", version: $bn},
+            {name: "dda", cwd: "\($t)/dda", cmd: "./cataclysm", version: $dda, tileset_stub: true}
+          ]' > "$RUNNER_TEMP/games.json"
+
+      - name: run
+        run: |
+          python3 -I .github/bench-bn-vs-dda/drive.py "$RUNNER_TEMP/games.json" "$RUNNER_TEMP/out" \
+            --runs "${{ inputs.runs || 5 }}" --moves "${{ inputs.moves || 300 }}"
+
+      - name: collect
+        if: always()
+        run: |
+          mkdir -p out
+          cp "$RUNNER_TEMP/host.txt" out/
+          cp "$RUNNER_TEMP/bn/VERSION.txt" out/bn-VERSION.txt; cp "$RUNNER_TEMP/dda/VERSION.txt" out/dda-VERSION.txt
+          find "$RUNNER_TEMP/out" -maxdepth 1 -type f -exec cp {} out/ \;
+          find "$RUNNER_TEMP/out/profiles" -name debug.log -exec sh -c 'cp "$1" "out/$(basename "$(dirname "$(dirname "$1")")")-debug.log"' _ {} \;
+          { cat out/host.txt | sed 's/^/    /'; echo; cat out/summary.md 2> /dev/null; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-bn-vs-dda
+          path: out
