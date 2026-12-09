@@ -3,6 +3,8 @@
 #include "coordinates.h"
 #include "utils/detached_ptr.h"
 
+#include <vector>
+
 class item;
 
 /// Item counts from `put_in_cargo_or_ground` for cargo and ground.
@@ -21,3 +23,7 @@ struct cargo_or_ground_result {
 /// `{ .in_cargo = 300, .on_ground = 100 }`.
 auto put_in_cargo_or_ground(const tripoint_bub_ms& pos, detached_ptr<item>&& it)
     -> cargo_or_ground_result;
+
+/// Get the items a character can work on at `pos`: items on the ground, then items in the
+/// vehicle cargo part at `pos`.
+auto items_on_ground_or_in_cargo(const tripoint_bub_ms& pos) -> std::vector<item*>;
