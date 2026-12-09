@@ -460,9 +460,6 @@ class tileset
         const std::string &get_tileset_id() const {
             return tileset_id;
         }
-        auto get_tile_ids() const -> const std::unordered_map<std::string, tile_type> & { // *NOPAD*
-            return tile_ids;
-        }
 
         texture_result get_or_default( const int sprite_index, const int mask_index,
                                        const tileset_fx_type &type,
