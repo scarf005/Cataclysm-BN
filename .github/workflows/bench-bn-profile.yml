@@ -65,9 +65,8 @@ jobs:
           probe "$bn" 'bn:seen=_ZN3map16build_seen_cacheERKN6coords11coord_pointI8tripointLNS0_6originE2ELNS0_5scaleE0EEEi zlev=%dx:s32'
           probe "$dda" 'dda:d_bmc=_ZN3map15build_map_cacheEib zlev=%si:s32'
           probe "$dda" 'dda:d_lm=_ZN3map17generate_lightmapEi zlev=%si:s32'
-          probe "$dda" 'dda:d_sun=_ZN3map20build_sunlight_cacheEv'
           probe "$dda" 'dda:d_vis=_ZN3map23update_visibility_cacheEi zlev=%si:s32'
-          probe "$dda" 'dda:d_rvl=_ZN3map21refresh_vision_levelsEv'
+          probe "$dda" 'dda:d_rvl=_ZN3map21refresh_vision_levelsEv ret=+0(%sp):x64'
           sudo perf probe -l
 
       - name: walk with uprobes
