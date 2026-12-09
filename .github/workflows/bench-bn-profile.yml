@@ -1,0 +1,73 @@
+name: bench-bn-profile
+
+# Profiles the latest BN and DDA curses nightlies with perf while they walk, on a GPU-less runner.
+on:
+  push:
+    branches: ["bench/bn-cpu-profile"]
+
+permissions: { contents: read }
+
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      NCURSES_NO_UTF8_ACS: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install tmux, asciinema and perf
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y tmux asciinema linux-tools-common "linux-tools-$(uname -r)" \
+            || sudo apt-get -o Acquire::Retries=5 install -y tmux asciinema linux-tools-common linux-tools-azure
+          sudo locale-gen en_US.UTF-8
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          printf 'set -g default-terminal "xterm-256color"\n' > ~/.tmux.conf
+          { nproc; lscpu | sed -n '/Model name/p'; perf --version; } | tee "$RUNNER_TEMP/host.txt"
+
+      - name: download latest nightlies
+        run: |
+          set -euo pipefail
+          bn=$(gh release list --repo cataclysmbn/Cataclysm-BN --limit 20 --json tagName,isPrerelease \
+            --jq '[.[] | select(.isPrerelease)][0].tagName')
+          dda=$(gh release list --repo CleverRaven/Cataclysm-DDA --limit 20 --json tagName \
+            --jq '[.[] | select(.tagName | startswith("cdda-experimental-"))][0].tagName')
+          mkdir -p "$RUNNER_TEMP/bn" "$RUNNER_TEMP/dda"
+          gh release download "$bn" --repo cataclysmbn/Cataclysm-BN -p 'cbn-linux-curses-x64-*' -O "$RUNNER_TEMP/bn.tgz"
+          gh release download "$dda" --repo CleverRaven/Cataclysm-DDA -p 'cdda-linux-terminal-only-x64-*' -O "$RUNNER_TEMP/dda.tgz"
+          tar xzf "$RUNNER_TEMP/bn.tgz" -C "$RUNNER_TEMP/bn" --strip-components=1
+          tar xzf "$RUNNER_TEMP/dda.tgz" -C "$RUNNER_TEMP/dda" --strip-components=1
+          cat "$RUNNER_TEMP/bn/VERSION.txt" "$RUNNER_TEMP/dda/VERSION.txt"
+          jq -n --arg t "$RUNNER_TEMP" --arg bn "$bn" --arg dda "$dda" '[
+            {name: "bn", cwd: "\($t)/bn", cmd: "env LD_LIBRARY_PATH=lib ./cataclysm-bn", version: $bn},
+            {name: "dda", cwd: "\($t)/dda", cmd: "./cataclysm", version: $dda, tileset_stub: true}
+          ]' > "$RUNNER_TEMP/games.json"
+
+      - name: profile
+        run: python3 -I .github/bench-bn-vs-dda/prof.py "$RUNNER_TEMP/games.json" "$RUNNER_TEMP/out" 600
+
+      - name: reports
+        if: always()
+        run: |
+          mkdir -p out
+          cp "$RUNNER_TEMP/host.txt" "$RUNNER_TEMP/out"/*.json "$RUNNER_TEMP/out/drive.log" out/ || true
+          for g in bn dda; do
+            d="$RUNNER_TEMP/out/$g-perf.data"
+            [ -f "$d" ] || continue
+            dir="$RUNNER_TEMP/$g"
+            perf report -i "$d" --no-children --sort dso,symbol --stdio -g none --percent-limit 0.3 > "out/$g-self.txt" 2> /dev/null
+            perf report -i "$d" --children --sort symbol --stdio -g none --percent-limit 1 > "out/$g-children.txt" 2> /dev/null
+            perf report -i "$d" --no-children --sort symbol --stdio -g caller,0.5,callee,function,percent --percent-limit 2 > "out/$g-callers.txt" 2> /dev/null
+            head -60 "out/$g-self.txt"
+          done
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-bn-profile
+          path: out
