@@ -174,6 +174,7 @@ TEST_CASE("clairvoyance_reaches_a_clean_level_below", "[vision][zlevel]") {
     here.update_visibility_cache(player_pos.z());
 
     CHECK(below_cache.visibility_cache[below_idx] == lit_level::BRIGHT);
+    g->u.remove_effect(efftype_id("test_clairvoyance"));
 }
 
 TEST_CASE("map_cache_build_clears_seen_cache_dirty", "[vision][zlevel]") {
