@@ -1516,8 +1516,7 @@ static std::optional<tripoint_range<tripoint_bub_ms>> select_area()
 
 void debug()
 {
-    bool debug_menu_has_hotkey = hotkey_for_action( ACTION_DEBUG, false ) != -1;
-    int action = debug_menu_uilist( debug_menu_has_hotkey );
+    const auto action = debug_menu_uilist();
     avatar &u = g->u;
     map &m = g->m;
     switch( action ) {
