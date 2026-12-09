@@ -1,0 +1,10 @@
+[
+  {
+    "type": "mutation",
+    "id": "TEST_PREDATOR",
+    "name": { "str": "TEST predator" },
+    "points": 0,
+    "description": "Test trait with the PRED4 flag, for skill rust tests.",
+    "flags": [ "PRED4" ]
+  }
+]

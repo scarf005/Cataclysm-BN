@@ -4604,7 +4604,9 @@ void Character::do_skill_rust( const time_duration &duration )
                               has_trait_flag( trait_flag_PRED3 ) ? calendar::ticks_between( duration, 4_hours ) :
                               has_trait_flag( trait_flag_PRED4 ) ? calendar::ticks_between( duration, 3_hours ) : 0;
 
-        if( aSkill.is_combat_skill() && pred_tick > 0 ) {
+        const auto is_predator = has_trait_flag( trait_flag_PRED2 ) ||
+                                 has_trait_flag( trait_flag_PRED3 ) || has_trait_flag( trait_flag_PRED4 );
+        if( aSkill.is_combat_skill() && is_predator ) {
             // Their brain is optimized to remember this
             int tries = 0;
             for( int i = 0; i < pred_tick; i++ ) {
