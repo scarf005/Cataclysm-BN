@@ -4,11 +4,15 @@
 #    include "cata_utility.h"
 #    include "catch/catch.hpp"
 #    include "debug_log_capture.h"
+#    include "hsv_color.h"
+#    include "json.h"
+#    include "options.h"
 #    include "sdl/dynamic_atlas.h"
 #    include "sdl/overlay_ordering.h"
 #    include "sdl/sdl_wrappers.h"
 #    include "sdl_utils.h"
 #    include "sdltiles.h"
+#    include "thread_pool.h"
 #    include "tile_helpers.h"
 
 #    include <SDL3/SDL.h>
@@ -18,9 +22,12 @@
 #    include <cstdio>
 #    include <cstdlib>
 #    include <cstring>
+#    include <future>
+#    include <latch>
 #    include <map>
 #    include <ranges>
 #    include <set>
+#    include <sstream>
 #    include <string>
 #    include <utility>
 #    include <vector>
@@ -46,7 +53,7 @@ auto distinct_colors(dynamic_atlas& atlas, const texture& tex) -> size_t {
 }
 
 /// View of the pixels of RGBA32 surface @p surf inside @p rect, without a copy.
-auto pixels_in(const SDL_Surface_Ptr& surf, const SDL_Rect& rect) -> SDL_Surface_Ptr {
+auto pixels_in(SDL_Surface* const surf, const SDL_Rect& rect) -> SDL_Surface_Ptr {
     auto* const first =
         static_cast<std::uint8_t*>(surf->pixels) + rect.y * surf->pitch + rect.x * 4;
     return SDL_Surface_Ptr(
@@ -70,8 +77,35 @@ auto check_cpu_copy_equals_gpu(dynamic_atlas& atlas, const std::vector<const tex
             cpu = to_rgba(sheet);
             gpu = texture_pixels(get_sdl_renderer().get(), it->texture.get());
         }
-        CHECK(same_pixels(pixels_in(cpu, rect).get(), pixels_in(gpu, rect).get()));
+        CHECK(same_pixels(pixels_in(cpu.get(), rect).get(), pixels_in(gpu.get(), rect).get()));
     }
+}
+
+/// One variant of a tile sprite list: its weight and its sprite indices.
+struct sprite_variant {
+    int weight;
+    std::vector<int> sprites;
+    auto operator<=>(const sprite_variant&) const = default;
+};
+
+auto variants(const tile_type::sprite_list& list) -> std::vector<sprite_variant> {
+    return list | std::views::transform([](const auto& v) {
+               return sprite_variant{.weight = v.weight, .sprites = v.obj};
+           })
+         | std::ranges::to<std::vector>();
+}
+
+/// Adds the named color @p name, like a "named_color" object of the game data.
+auto add_named_color(const std::string& name, const RGBColor& color) -> void {
+    auto os = std::ostringstream();
+    auto jsout = JsonOut(os);
+    jsout.start_object();
+    jsout.member("name", name);
+    jsout.member("value", color);
+    jsout.end_object();
+    auto is = std::istringstream(os.str());
+    auto jsin = JsonIn(is);
+    RGBColor::load_named_color(jsin.get_object(), "test");
 }
 
 /// Installs the SDL renderer named @p kind ("software", "opengl", ...) on a hidden window as the
@@ -103,6 +137,38 @@ public:
 private:
     SDL_Window_Ptr window_;
     bool installed_ = false;
+};
+
+/// Keeps @p count pool workers busy until release(), or for 60 s at most. Code under test that
+/// waits for a busy worker then finishes late instead of hanging, and release() reports it.
+class busy_workers {
+public:
+    explicit busy_workers(const unsigned int count): started_(count) {
+        for (auto i = 0U; i < count; ++i) {
+            timed_out_.push_back(get_thread_pool().submit_returning([this, released = released_] {
+                started_.count_down();
+                return released.wait_for(std::chrono::seconds(60)) == std::future_status::timeout;
+            }));
+        }
+        started_.wait();
+    }
+    ~busy_workers() { release(); }
+    busy_workers(const busy_workers&) = delete;
+    auto operator=(const busy_workers&) -> busy_workers& = delete;
+
+    /// Releases the workers. Returns true when one of them waited the full 60 s.
+    auto release() -> bool {
+        if (timed_out_.empty()) { return false; }
+        release_.set_value();
+        return std::ranges::count_if(std::exchange(timed_out_, {}), [](auto& f) { return f.get(); })
+             > 0;
+    }
+
+private:
+    std::latch started_;
+    std::promise<void> release_;
+    std::shared_future<void> released_ = release_.get_future().share();
+    std::vector<std::future<bool>> timed_out_;
 };
 
 } // namespace
@@ -263,6 +329,67 @@ TEST_CASE(
         }) | std::ranges::to<std::vector>());
 }
 
+/// Checks that a tileset loaded with its base phase on a pool worker equals one loaded on the main
+/// thread. Loads "hoder" both ways. Every other worker is busy, so the base phase must decode its
+/// images itself and not wait for a worker. Both tilesets have the same tiles and sprite pixels,
+/// and the GPU sheets of the worker-loaded tileset have the pixels of its CPU copy.
+TEST_CASE("tileset_with_its_base_phase_on_a_worker_equals_the_main_thread_load", "[tiles]") {
+    const auto kind = GENERATE(as<std::string>{}, "software", "gpu");
+    const auto renderer = renderer_scope(kind);
+    if (!renderer.valid()) {
+        WARN("skipped: this environment cannot make a headless " << kind << " renderer");
+        return;
+    }
+    auto& pool = get_thread_pool();
+    if (pool.num_workers() == 0) {
+        WARN("skipped: the pool has no workers to run the base phase on");
+        return;
+    }
+    const auto id = std::string("hoder");
+    auto ahead = tileset();
+    auto ahead_loader = tileset_loader(ahead, get_sdl_renderer());
+    auto busy = busy_workers(pool.num_workers() - 1);
+    pool.submit_returning([&] { ahead_loader.load_base({.tileset_id = id}); }).get();
+    CHECK_FALSE(busy.release());
+    ahead_loader.finish_load(/*pump_events=*/false);
+    auto sync = tileset();
+    tileset_loader(sync, get_sdl_renderer()).load(id, /*precheck=*/false, /*pump_events=*/false);
+
+    CHECK(ahead.get_tileset_id() == id);
+    const auto& ahead_tiles = ahead.get_tile_ids();
+    const auto& sync_tiles = sync.get_tile_ids();
+    REQUIRE(sync_tiles.size() > 100);
+    CHECK(ahead_tiles.size() == sync_tiles.size());
+    auto differing_tiles = std::vector<std::string>{};
+    for (const auto& [tile_id, tile] : sync_tiles) {
+        const auto it = ahead_tiles.find(tile_id);
+        if (it == ahead_tiles.end() || variants(it->second.sprite.fg) != variants(tile.sprite.fg)
+            || variants(it->second.sprite.bg) != variants(tile.sprite.bg)) {
+            differing_tiles.push_back(tile_id);
+        }
+    }
+    CHECK(differing_tiles.empty());
+
+    auto differing_sprites = std::vector<int>{};
+    auto ahead_sprites = std::vector<const texture*>{};
+    for (auto i = 0; i < 65536; ++i) {
+        const auto [ahead_found, ahead_sheet, ahead_rect] = ahead.get_sprite_surface(i);
+        const auto [sync_found, sync_sheet, sync_rect] = sync.get_sprite_surface(i);
+        if (!ahead_found && !sync_found) { continue; }
+        if (ahead_found != sync_found
+            || !same_pixels(
+                pixels_in(ahead_sheet, ahead_rect).get(), pixels_in(sync_sheet, sync_rect).get())) {
+            differing_sprites.push_back(i);
+            continue;
+        }
+        ahead_sprites.push_back(
+            ahead.get_or_default(i, TILESET_NO_MASK, tileset_fx_type::none).tex);
+    }
+    CHECK(differing_sprites.empty());
+    REQUIRE(ahead_sprites.size() > 100);
+    check_cpu_copy_equals_gpu(*ahead.texture_atlas(), ahead_sprites);
+}
+
 /// Checks that a failed tileset load keeps the mutation overlay ordering. The tileset loaded before
 /// stays in use after a failed load, so its ordering must stay too. Sets the ordering to
 /// {"test_overlay": 7}, then force-loads the missing tileset "test_missing_tileset" into the main
@@ -283,6 +410,44 @@ TEST_CASE("failed_tileset_load_keeps_the_mutation_overlay_ordering", "[tiles]") 
             "test_missing_tileset", {}, /*precheck=*/false, /*force=*/true));
     });
     CHECK(tileset_mutation_overlay_ordering == ordering);
+}
+
+/// Checks that a tileset looks up a named "default_tint" in its finish phase, after the game data
+/// has the named colors. Loads the base phase of tests/data/tileset_named_tint before any color has
+/// the name "Test named tint", then gives a color that name and finishes the load. The tiles tinted
+/// by that name, by a hex string and by an array have those colors.
+TEST_CASE("tileset_looks_up_named_default_tints_after_its_base_phase", "[tiles]") {
+    const auto renderer = renderer_scope("software");
+    if (!renderer.valid()) {
+        WARN("skipped: this environment cannot make a headless software renderer");
+        return;
+    }
+    const auto id = std::string("test_named_tint");
+    const auto named_colors = RGBColor::get_all_named_colors();
+    REQUIRE_FALSE(named_colors.empty());
+    const auto [color, name] = *named_colors.begin();
+    // Rename the color back: random color picks depend on the order of the named colors.
+    const auto restore = on_out_of_scope([&] {
+        add_named_color(name, color);
+        TILESETS.erase(id);
+    });
+    TILESETS[id] = "tests/data/tileset_named_tint";
+
+    auto ts = tileset();
+    auto loader = tileset_loader(ts, get_sdl_renderer());
+    loader.load_base({.tileset_id = id});
+    add_named_color("Test named tint", color);
+    loader.finish_load(/*pump_events=*/false);
+
+    const auto tint = [&](const std::string& tile_id) {
+        const auto* const tile = ts.find_tile_type(tile_id);
+        REQUIRE(tile != nullptr);
+        REQUIRE(tile->default_tint.has_value());
+        return RGBColor(*tile->default_tint);
+    };
+    CHECK(tint("test_named_tint") == color);
+    CHECK(tint("test_hex_tint") == RGBColor(0x10, 0x20, 0x30, 255));
+    CHECK(tint("test_array_tint") == RGBColor(1, 2, 3, 255));
 }
 
 /// Benchmark for many distinct tinted sprites. Loads UltimateCataclysm on the renderer named by
