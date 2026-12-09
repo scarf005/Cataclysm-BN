@@ -248,19 +248,22 @@ void aim_activity_actor::do_turn( player_activity &act, Character &who )
     // Precise: keep steadying across turns until recoil reaches 0, then fire.
     // Safety: if no moves were available at all, fire anyway (cannot stall).
     if( practice_shots_remaining > 0 && practice_target.has_value() ) {
-        const double target_recoil = practice_aim_mode == 2 ? 0.0
-                                     : practice_aim_mode == 1 ? you.recoil / 2.0
-                                     : you.recoil;
-        const double need = you.recoil - target_recoil;
-        const bool can_aim = need > 0.01 && you.moves > 0;
-        if( can_aim ) {
-            const int spend = std::min( you.moves,
-                                        std::max( 1, static_cast<int>( std::ceil( need ) ) ) );
-            you.moves -= spend;
-            you.recoil = std::max( target_recoil, you.recoil - spend );
+        const double min_recoil = ranged::calculate_aim_cap( you, *practice_target );
+        const double target_recoil = std::max( min_recoil, practice_aim_mode == 2 ? 0.0
+                                               : practice_aim_mode == 1 ? you.recoil / 2.0
+                                               : you.recoil );
+        bool can_aim = false;
+        while( you.moves > 0 && you.recoil > target_recoil + 0.01 ) {
+            const double aim_amount = ranged::aim_per_move( you, *weapon, you.recoil );
+            if( aim_amount <= 0 ) {
+                break;
+            }
+            can_aim = true;
+            you.mod_moves( -1 );
+            you.recoil = std::max( target_recoil, you.recoil - aim_amount );
         }
         // Precise holds the shot until fully steady; regular/careful fire anyway.
-        if( can_aim && practice_aim_mode == 2 && you.recoil > 0.01 ) {
+        if( can_aim && practice_aim_mode == 2 && you.recoil > target_recoil + 0.01 ) {
             act.interruptable_with_kb = true;
             return;
         }
