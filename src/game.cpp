@@ -9135,10 +9135,15 @@ void game::peek()
     }
 
     const auto current_pos = u.bub_pos();
-    const auto peek_pos = current_pos + *p;
+    auto peek_pos = current_pos + *p;
     if( p->z() != 0 ) {
         const auto can_fly = character_funcs::can_fly( u );
-        if( !m.valid_move( current_pos, peek_pos, false, can_fly ) ) {
+        // Peek from the stairs that walking uses. They can be off the tile right above or below.
+        const auto stairs = terrain_leads_to_zlevel( m, current_pos, p->z() )
+                            ? find_stairs( m, peek_pos.z(), true ) : std::nullopt;
+        if( stairs ) {
+            peek_pos = *stairs;
+        } else if( !m.valid_move( current_pos, peek_pos, false, can_fly ) ) {
             return;
         }
     }
@@ -9148,7 +9153,7 @@ void game::peek()
         return;
     }
 
-    peek( *p );
+    peek( peek_pos - current_pos );
 }
 
 void game::peek( const tripoint_rel_ms &p )
