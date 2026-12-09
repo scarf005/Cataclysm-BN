@@ -1,8 +1,14 @@
 #if defined(TILES) && defined(DYNAMIC_ATLAS)
 
 #    include "cata_tiles.h"
+#    include "cata_utility.h"
 #    include "catch/catch.hpp"
+#    include "debug_log_capture.h"
+#    include "hsv_color.h"
+#    include "json.h"
+#    include "options.h"
 #    include "sdl/dynamic_atlas.h"
+#    include "sdl/overlay_ordering.h"
 #    include "sdl/sdl_wrappers.h"
 #    include "sdl_utils.h"
 #    include "sdltiles.h"
@@ -18,7 +24,9 @@
 #    include <map>
 #    include <ranges>
 #    include <set>
+#    include <sstream>
 #    include <string>
+#    include <utility>
 #    include <vector>
 
 namespace {
@@ -68,6 +76,19 @@ auto check_cpu_copy_equals_gpu(dynamic_atlas& atlas, const std::vector<const tex
         }
         CHECK(same_pixels(pixels_in(cpu, rect).get(), pixels_in(gpu, rect).get()));
     }
+}
+
+/// Adds the named color @p name, like a "named_color" object of the game data.
+auto add_named_color(const std::string& name, const RGBColor& color) -> void {
+    auto os = std::ostringstream();
+    auto jsout = JsonOut(os);
+    jsout.start_object();
+    jsout.member("name", name);
+    jsout.member("value", color);
+    jsout.end_object();
+    auto is = std::istringstream(os.str());
+    auto jsin = JsonIn(is);
+    RGBColor::load_named_color(jsin.get_object(), "test");
 }
 
 /// Installs the SDL renderer named @p kind ("software", "opengl", ...) on a hidden window as the
@@ -257,6 +278,66 @@ TEST_CASE(
         made | std::views::transform([](const auto& t) {
             return &t;
         }) | std::ranges::to<std::vector>());
+}
+
+/// Checks that a failed tileset load keeps the mutation overlay ordering. The tileset loaded before
+/// stays in use after a failed load, so its ordering must stay too. Sets the ordering to
+/// {"test_overlay": 7}, then force-loads the missing tileset "test_missing_tileset" into the main
+/// tile context. The load throws, and the ordering is unchanged.
+TEST_CASE("failed_tileset_load_keeps_the_mutation_overlay_ordering", "[tiles]") {
+    const auto renderer = renderer_scope("software");
+    const auto fixture = tile_context_fixture(/*alias_overmap_context=*/true);
+    if (!renderer.valid() || !fixture.valid()) {
+        WARN("skipped: this environment cannot set up a headless software tile context");
+        return;
+    }
+    const auto ordering = std::map<std::string, int>{{"test_overlay", 7}};
+    const auto saved = std::exchange(tileset_mutation_overlay_ordering, ordering);
+    const auto restore = on_out_of_scope([&] { tileset_mutation_overlay_ordering = saved; });
+    // The load logs an error about the missing tileset, which would fail the run.
+    capture_debug_errors_during([] {
+        CHECK_THROWS(tilecontext->load_tileset(
+            "test_missing_tileset", {}, /*precheck=*/false, /*force=*/true));
+    });
+    CHECK(tileset_mutation_overlay_ordering == ordering);
+}
+
+/// Checks that a tileset looks up a named "default_tint" in its finish phase, after the game data
+/// has the named colors. Loads the base phase of tests/data/tileset_named_tint before any color has
+/// the name "Test named tint", then gives a color that name and finishes the load. The tiles tinted
+/// by that name, by a hex string and by an array have those colors.
+TEST_CASE("tileset_looks_up_named_default_tints_after_its_base_phase", "[tiles]") {
+    const auto renderer = renderer_scope("software");
+    if (!renderer.valid()) {
+        WARN("skipped: this environment cannot make a headless software renderer");
+        return;
+    }
+    const auto id = std::string("test_named_tint");
+    const auto named_colors = RGBColor::get_all_named_colors();
+    REQUIRE_FALSE(named_colors.empty());
+    const auto [color, name] = *named_colors.begin();
+    // Rename the color back: random color picks depend on the order of the named colors.
+    const auto restore = on_out_of_scope([&] {
+        add_named_color(name, color);
+        TILESETS.erase(id);
+    });
+    TILESETS[id] = "tests/data/tileset_named_tint";
+
+    auto ts = tileset();
+    auto loader = tileset_loader(ts, get_sdl_renderer());
+    loader.load_base({.tileset_id = id});
+    add_named_color("Test named tint", color);
+    loader.finish_load(/*pump_events=*/false);
+
+    const auto tint = [&](const std::string& tile_id) {
+        const auto* const tile = ts.find_tile_type(tile_id);
+        REQUIRE(tile != nullptr);
+        REQUIRE(tile->default_tint.has_value());
+        return RGBColor(*tile->default_tint);
+    };
+    CHECK(tint("test_named_tint") == color);
+    CHECK(tint("test_hex_tint") == RGBColor(0x10, 0x20, 0x30, 255));
+    CHECK(tint("test_array_tint") == RGBColor(1, 2, 3, 255));
 }
 
 /// Benchmark for many distinct tinted sprites. Loads UltimateCataclysm on the renderer named by
