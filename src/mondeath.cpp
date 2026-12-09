@@ -667,25 +667,28 @@ void mdeath::explode( monster &z )
 
 void mdeath::focused_beam( monster &z )
 {
+    // Read the beam aim from the first dropped settings item.
+    // monster::die drops the inventory before it calls this function.
+    std::optional<point_rel_ms> spot;
     map_stack items = g->m.i_at( z.bub_pos() );
     for( map_stack::iterator it = items.begin(); it != items.end(); ) {
         if( ( *it )->typeId() == itype_processor ) {
+            if( !spot ) {
+                spot = point_rel_ms( ( *it )->get_var( "SL_SPOT_X", 0 ), ( *it )->get_var( "SL_SPOT_Y", 0 ) );
+            }
             it = items.erase( it );
         } else {
             ++it;
         }
     }
 
-    if( !z.get_items().empty() ) {
+    if( spot ) {
 
         if( g->u.sees( z ) ) {
             add_msg( m_warning, _( "As the final light is destroyed, it erupts in a blinding flare!" ) );
         }
 
-        item &settings = *z.get_items()[0];
-
-        const auto p = z.bub_pos() + point_rel_ms( settings.get_var( "SL_SPOT_X", 0 ),
-                       settings.get_var( "SL_SPOT_Y", 0 ) );
+        const auto p = z.bub_pos() + *spot;
 
         std::vector <tripoint_bub_ms> traj = line_to( z.bub_pos(), p, 0, 0 );
         auto last_point = z.bub_pos();
@@ -697,8 +700,6 @@ void mdeath::focused_beam( monster &z )
             last_point = elem;
         }
     }
-
-    z.clear_items();
 
     // Roughly 20 damage
     explosion_handler::explosion( z.bub_pos(), &z, 150 );
