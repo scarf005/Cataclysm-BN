@@ -64,8 +64,9 @@ build-scripts/format-json.sh
 ```
 
 The script builds `json_formatter` in `out/build/json-format` and formats JSON files. It does not
-require a configured game build or a CMake preset. Override the helper build directory with
-`CATA_JSON_FORMAT_BUILD_DIR` if needed.
+require a configured game build or a CMake preset. The first build downloads yyjson unless yyjson
+0.13.0 is installed, see [CMake prerequisites](building/cmake.md#prerequisites). Override the helper
+build directory with `CATA_JSON_FORMAT_BUILD_DIR` if needed.
 
 > [!NOTE]
 > The `data/names/` directory is excluded from formatting because name files have special formatting

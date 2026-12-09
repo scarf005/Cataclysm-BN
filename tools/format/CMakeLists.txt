@@ -1,6 +1,7 @@
 include(ExternalProject)
 
 add_executable(json_formatter format.cpp ${CMAKE_SOURCE_DIR}/src/json.cpp)
+target_link_libraries(json_formatter PRIVATE yyjson::yyjson)
 
 add_definitions(-DCATA_IN_TOOL)
 
