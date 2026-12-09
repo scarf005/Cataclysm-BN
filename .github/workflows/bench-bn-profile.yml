@@ -44,9 +44,9 @@ jobs:
           cat "$RUNNER_TEMP/bn/VERSION.txt" "$RUNNER_TEMP/dda/VERSION.txt"
           jq -n --arg t "$RUNNER_TEMP" --arg bn "$bn" --arg dda "$dda" '
             {cwd: "\($t)/bn", cmd: "env LD_LIBRARY_PATH=lib ./cataclysm-bn", version: $bn,
-             perf: ["sudo", "perf", "record", "-e", "bn:*"]} as $b
+             perf: ["bash", ".github/bench-bn-vs-dda/perfboth.sh", "bn"]} as $b
             | {cwd: "\($t)/dda", cmd: "./cataclysm", version: $dda, tileset_stub: true,
-               perf: ["sudo", "perf", "record", "-e", "dda:*"]} as $d
+               perf: ["bash", ".github/bench-bn-vs-dda/perfboth.sh", "dda"]} as $d
             | [range(1; 5) as $i | $b + {name: "bn\($i)"}, $d + {name: "dda\($i)"}]
           ' > "$RUNNER_TEMP/games.json"
 
@@ -81,13 +81,13 @@ jobs:
         run: |
           mkdir -p out
           cp "$RUNNER_TEMP/host.txt" "$RUNNER_TEMP/out"/*.json "$RUNNER_TEMP/out"/*.cast "$RUNNER_TEMP/out/drive.log" out/ || true
-          summarize() {
-            sudo perf script -i "$RUNNER_TEMP/out/$1-perf.data" \
-              | python3 -I .github/bench-bn-vs-dda/probes.py "$2" "$(jq .walk_keys "$RUNNER_TEMP/out/$1-walk.json")" "${@:3}" \
-              | tee "out/$1-probes.txt"
-          }
-          for g in bn1 bn2 bn3 bn4; do summarize $g "$RUNNER_TEMP/bn/cataclysm-bn" bn:inv=_ZN3map26invalidate_lightmap_cachesEv || true; done
-          for g in dda1 dda2 dda3 dda4; do summarize $g "$RUNNER_TEMP/dda/cataclysm" || true; done
+          for g in bn1 bn2 bn3 bn4 dda1 dda2 dda3 dda4; do
+            d="$RUNNER_TEMP/out/$g-perf.data"
+            [ -f "$d" ] || continue
+            cp "$d.stat" "out/$g-stat.csv" || true
+            perf report -i "$d" --no-children --sort dso,symbol --stdio --percent-limit 0.3 > "out/$g-self.txt" 2> /dev/null || true
+            echo "== $g $(cat "$RUNNER_TEMP/out/$g-walk.json")"; cat "out/$g-stat.csv"; sed '/^#/d;/^$/d' "out/$g-self.txt" | head -25 | cut -c1-160
+          done
           ls -la out
 
       - uses: actions/upload-artifact@v4
