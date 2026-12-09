@@ -1,0 +1,64 @@
+name: bench-11220-repro
+
+on:
+  push:
+    branches: ["bench/11220-repro2"]
+
+permissions: { contents: read, actions: read }
+
+# Never merged. Runs the test shard that crashed in data_reload_clears_factory_side_caches (run 48203368109, tests
+# 1/2, shard 07) 12 times with the base and the head binaries of that run, 4 processes at a time like the shard
+# runner, and counts the crashes of each side.
+jobs:
+  repro:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [base, head]
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@v4
+        with: {
+          name: "bins-${{ matrix.side }}",
+          run-id: 48203368109,
+          github-token: "${{ github.token }}",
+        }
+      - name: generate shaders
+        run: bash build-scripts/generate-shaders.sh
+      - name: run the shard 12 times
+        run: |
+          tar --zstd -xf bins.tar.zst
+          mkdir -p lang/mo out
+          Xvfb :99 -screen 0 1280x1024x24 &
+          xvfb_pid=$!
+          trap 'kill "$xvfb_pid" 2>/dev/null || true' EXIT
+          export DISPLAY=:99 LP_NUM_THREADS=2
+          filter='~[slow] ~[.] [#crafting_test],~[slow] ~[.] [#monster_attack_test],~[slow] ~[.] [#sound_mechanics_test],~[slow] ~[.] [#activity_skip_equivalence_test],~[slow] ~[.] [#cata_libintl_test],~[slow] ~[.] [#creature_test],~[slow] ~[.] [#event_test],~[slow] ~[.] [#generic_factory_test],~[slow] ~[.] [#iterator_safety_test],~[slow] ~[.] [#map_iterator_test],~[slow] ~[.] [#mondefense_test],~[slow] ~[.] [#nested_recipe_test],~[slow] ~[.] [#player_test],~[slow] ~[.] [#requirements_test],~[slow] ~[.] [#stomach_contents_test],~[slow] ~[.] [#travel_destination_test],~[slow] ~[.] [#visitable_test]'
+          for batch in 1 2 3; do
+            pids=""
+            for j in 1 2 3 4; do
+              i=$(( (batch - 1) * 4 + j ))
+              build/tests/cata_test-tiles --use-colour no --rng-seed time --gpu-backend=software \
+                --user-dir="out/user-$i/" "$filter" > "out/run-$i.log" 2>&1 &
+              pids="$pids $!"
+            done
+            for p in $pids; do wait "$p" || true; done
+          done
+          crashes=0
+          for i in $(seq 1 12); do
+            r=$(grep -E '^test cases:|All tests passed' "out/run-$i.log" | tail -n 1)
+            echo "run $i: $r"
+            if grep -q 'SIGSEGV\|fatal error condition' "out/run-$i.log"; then
+              crashes=$((crashes + 1))
+              grep -E 'Failed test case|^data_reload|oter_type_t|start_lazy_omt_job' "out/run-$i.log" | head -n 5
+            fi
+          done
+          echo "${{ matrix.side }}: $crashes of 12 runs crashed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "repro-${{ matrix.side }}", path: out/run-*.log }
