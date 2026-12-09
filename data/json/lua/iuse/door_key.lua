@@ -293,7 +293,8 @@ function door_key.set_lock(who, item, pos)
   closed_ter_str = ter_str
   local closed_ter_id = nil
   if string.sub(ter_str, -2) == "_o" or string.sub(ter_str, -7) == "_o_peep" then
-    closed_ter_id, closed_ter_str = get_closed_ter_id(ter_str)
+    local closed_id, closed_str = get_closed_ter_id(ter_str)
+    if closed_id ~= nil then closed_ter_id, closed_ter_str = closed_id, closed_str end
     closed_from_open = closed_ter_id ~= nil
   end
 
