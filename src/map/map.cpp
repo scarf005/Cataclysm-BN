@@ -7631,6 +7631,8 @@ void map::shift(const point_rel_sm& sp) {
     const half_open_rectangle<point_bub_ms>
         boundaries_2d(point_bub_ms::zero(), point_bub_ms(g_mapsize_x, g_mapsize_y));
     const point_rel_ms shift_offset_pt(-sp.x() * SEEX, -sp.y() * SEEY);
+    // Shift the set before loadn() adds points of new submaps in shifted coordinates
+    shift_tripoint_set(support_cache_dirty, shift_offset_pt, boundaries_2d);
 
     auto const shift_flat_cache =
         [&](auto& cache, auto& scratch, level_cache& gc, const auto fill_value) {
@@ -7872,9 +7874,6 @@ void map::shift(const point_rel_sm& sp) {
 
     g->setremoteveh(remoteveh);
 
-    if (!support_cache_dirty.empty()) {
-        shift_tripoint_set(support_cache_dirty, shift_offset_pt, boundaries_2d);
-    }
     sounds::shift_sound_positions(shift_offset_pt);
 
     refresh_active_submap_view();
@@ -7998,6 +7997,12 @@ void map::loadn(const tripoint_bub_sm& grid, const bool update_vehicles, const b
     }
     get_mapbuffer()
         .refresh_active_item_submap_index(tripoint_abs_sm(grid_abs_sub), resident_item_lookup());
+    // Map generation can put items in the air, e.g. map extras on roofs. Let them fall.
+    for (const auto p : submap_tiles()) {
+        if (!tmpsub->get_items(p).empty() && tmpsub->get_ter(p).obj().has_flag(TFLAG_NO_FLOOR)) {
+            support_dirty(project_combine(grid, p));
+        }
+    }
     // field_cache removed — field_count is queried directly on each submap
     // Destroy bugged no-part vehicles
     {

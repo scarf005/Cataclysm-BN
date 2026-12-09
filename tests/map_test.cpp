@@ -1963,3 +1963,51 @@ TEST_CASE("displays_fire_then_toxic_gas_over_smoke", "[map][field]") {
     REQUIRE(fields.remove_field(fd_fire));
     CHECK(fields.displayed_field_type() == fd_toxic_gas);
 }
+
+/// Checks that items left in the air by map generation fall when their submap loads.
+/// Map extras can spawn on roof levels and put corpses on open air beside the roof. Items fall
+/// only after something changes on their tile, so these corpses floated.
+/// The test puts a rock on open air at z = 1 without a support check, reloads the map and expects
+/// the rock on the grass at z = 0.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/9810
+TEST_CASE("items_left_in_the_air_by_mapgen_fall_on_load", "[map][item]") {
+    clear_all_state();
+    auto& m = get_map();
+    const auto air = tripoint_bub_ms(60, 60, 1);
+    const auto ground = tripoint_bub_ms(60, 60, 0);
+    m.build_floor_caches();
+    REQUIRE_FALSE(m.has_floor(air));
+    REQUIRE(m.has_floor(ground));
+    m.process_falling();
+    m.add_item(air, item::spawn(itype_id("rock")));
+    m.process_falling();
+    REQUIRE(m.i_at(air).size() == 1);
+
+    m.load(m.get_abs_sub(), false);
+    m.build_floor_caches();
+    m.process_falling();
+    CHECK(m.i_at(air).empty());
+    CHECK(m.i_at(ground).size() == 1);
+}
+
+/// Checks that items left in the air fall when a map shift loads their submap.
+/// Before the fix, map::shift moved the points of newly loaded submaps by one submap, and items on
+/// those tiles did not fall. Puts a rock on open air at z = 1 in the left submap column, shifts the
+/// map 1 submap east and back, and expects the rock on the grass at z = 0.
+TEST_CASE("items_left_in_the_air_fall_when_a_map_shift_loads_them", "[map][item]") {
+    clear_all_state();
+    auto& m = get_map();
+    const auto air = tripoint_bub_ms(5, 60, 1);
+    const auto ground = tripoint_bub_ms(5, 60, 0);
+    m.build_floor_caches();
+    REQUIRE_FALSE(m.has_floor(air));
+    m.add_item(air, item::spawn(itype_id("rock")));
+
+    m.shift(point_rel_sm(1, 0));
+    m.shift(point_rel_sm(-1, 0));
+    REQUIRE(m.i_at(air).size() == 1);
+    m.build_floor_caches();
+    m.process_falling();
+    CHECK(m.i_at(air).empty());
+    CHECK(m.i_at(ground).size() == 1);
+}
