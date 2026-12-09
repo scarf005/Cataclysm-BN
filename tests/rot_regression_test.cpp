@@ -20,8 +20,10 @@
 #include <ranges>
 #include <vector>
 
-TEST_CASE(
-    "Decayed zombie corpses leave no zombie pheromone", "[rot][open_issue][corpse][issue_5296]") {
+/// When a zombie dies, the game hides its zombie pheromone in the corpse as a component (mondeath).
+/// Pheromone is flesh that never spoils. Add a flesh item that never spoils as a component the
+/// same way, decay 40 corpses, and check that the item is gone.
+TEST_CASE("Decayed zombie corpses leave no zombie pheromone", "[rot][corpse][issue_5296]") {
     const auto state = rot_test_state(1_hours);
     calendar::turn = calendar::start_of_cataclysm + 91_days;
     auto&& monsters = MonsterGenerator::generator().get_all_mtypes();
@@ -46,13 +48,14 @@ TEST_CASE(
         for (const auto ignored : std::views::iota(0, 40)) {
             static_cast<void>(ignored);
             auto corpse = item::make_corpse(id, calendar::turn);
+            corpse->add_component(item::spawn(itype_id("test_rot_nonperishable"), calendar::turn));
             corpse->set_relative_rot(11.0);
             here.add_item(pos, std::move(corpse));
         }
         sm->last_touched = calendar::turn - 1_turns;
         buffer.actualize_submap(sm_pos);
         CHECK(std::ranges::none_of(here.i_at(pos), [](const item* it) {
-            return it->typeId() == itype_id("pheromone");
+            return it->typeId() == itype_id("test_rot_nonperishable");
         }));
         here.i_clear(pos);
     }

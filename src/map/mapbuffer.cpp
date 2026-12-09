@@ -18,6 +18,7 @@
 #include "iexamine.h"
 #include "item.h"
 #include "item/harvest.h"
+#include "item/material.h"
 #include "itype.h"
 #include "json.h"
 #include "map.h"
@@ -227,7 +228,8 @@ auto handle_decayed_corpse(const actualize_tile_options& options, const item& co
             continue;
         }
 
-        if (one_in(10)) {
+        // Drop parts made of rotting materials, such as zombie pheromone, with the corpse.
+        if (!comp->made_of_any(materials::get_rotting()) && one_in(10)) {
             if (comp->has_fault(fault_bionic_nonsterile)) {
                 comp->faults.erase(fault_bionic_nonsterile);
             }
