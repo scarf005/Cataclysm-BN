@@ -6,6 +6,7 @@
 #include "type_id.h"
 #include "vehicle/veh_type.h"
 
+#include <algorithm>
 #include <array>
 
 TEST_CASE("verify_copy_from_gets_damage_reduction", "[vehicle]") {
@@ -85,5 +86,23 @@ TEST_CASE("vehicle_work_scaling_option", "[vehicle]") {
         skillless.install_moves = 0;
         const auto opt = override_option("VEHICLE_WORK_SCALING", "0");
         CHECK(skillless.install_time(you) == 0);
+    }
+}
+
+/// Checks that no wheel rolls over a crop before a reaper harvests it (issue #8754).
+/// A plant breaks when a wheel drives over it. So in each vehicle, a wheel in the same row as a
+/// reaper must not be in front of the reaper (larger mount x).
+TEST_CASE("puts_no_wheel_in_front_of_a_reaper", "[vehicle]") {
+    for (const auto& id : vehicle_prototype::get_all()) {
+        const auto& parts = id->parts;
+        for (const auto& reaper : parts) {
+            if (!reaper.part->has_flag("REAPER")) { continue; }
+            const auto wheel_in_front = std::ranges::any_of(parts, [&](const auto& p) {
+                return p.part->has_flag("WHEEL") && p.pos.y() == reaper.pos.y()
+                    && p.pos.x() > reaper.pos.x();
+            });
+            CAPTURE(id.str(), reaper.pos.x(), reaper.pos.y());
+            CHECK_FALSE(wheel_in_front);
+        }
     }
 }

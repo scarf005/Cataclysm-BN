@@ -446,11 +446,9 @@
       { "x": 0, "y": 2, "parts": [ "frame_horizontal", "tread1" ] },
       { "x": 1, "y": 2, "parts": [ "frame_horizontal", "tread1" ] },
       { "x": 2, "y": 2, "parts": [ "wing_mirror" ] },
-      { "x": -3, "y": -2, "parts": [ "reaper" ] },
-      { "x": -3, "y": -1, "parts": [ "frame_horizontal" ] },
+      { "x": -3, "y": -1, "parts": [ "reaper" ] },
       { "x": -3, "y": 0, "parts": [ "reaper" ] },
-      { "x": -3, "y": 1, "parts": [ "frame_horizontal" ] },
-      { "x": -3, "y": 2, "parts": [ "reaper" ] }
+      { "x": -3, "y": 1, "parts": [ "reaper" ] }
     ],
     "items": [ { "x": -1, "y": 0, "chance": 15, "item_groups": "farming_tools" } ]
   }
