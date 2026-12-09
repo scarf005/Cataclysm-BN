@@ -97,5 +97,26 @@
     "time": "1 s",
     "flags": [ "NUTRIENT_OVERRIDE" ],
     "components": [ [ [ "test_bread_light", 1 ] ] ]
+  },
+  {
+    "type": "recipe",
+    "result": "test_pipe",
+    "category": "CC_OTHER",
+    "subcategory": "CSC_OTHER_OTHER",
+    "skill_used": "fabrication",
+    "time": "1 m",
+    "reversible": true,
+    "components": [ [ [ "test_sheet_metal_small", 4 ] ] ]
+  },
+  {
+    "type": "recipe",
+    "result": "test_pipe",
+    "id_suffix": "from_rock",
+    "category": "CC_OTHER",
+    "subcategory": "CSC_OTHER_OTHER",
+    "skill_used": "fabrication",
+    "time": "1 m",
+    "reversible": true,
+    "components": [ [ [ "test_rock", 2 ] ] ]
   }
 ]

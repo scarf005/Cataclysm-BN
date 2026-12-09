@@ -48,6 +48,7 @@
 #include "math/point.h"
 #include "recipe.h"
 #include "craft/recipe_dictionary.h"
+#include "craft/uncraft.h"
 #include "requirements.h"
 #include "ret_val.h"
 #include "rng.h"
@@ -2258,7 +2259,7 @@ static disass_prompt_result prompt_disassemble_in_seq( avatar &you, const item &
         std::string msg;
         msg += string_format( _( "Disassembling the %s may yield:\n" ),
                               colorize( obj.tname(), obj.color_in_inventory() ) );
-        const std::vector<item_comp> components = obj.get_uncraft_components();
+        const auto components = uncraft_yield( obj );
         for( const item_comp &component : components ) {
             msg += "- " + component.to_string() + "\n";
         }
@@ -2433,12 +2434,12 @@ void crafting::complete_disassemble( Character &who, const iuse_location &target
         who.as_player()->practice( dis.skill_used, ( dis.difficulty ) * 2, dis.difficulty );
     }
 
-    // If the components aren't empty, we want items exactly identical to them
-    // Even if the best-fit recipe does not involve those items
+    // Give back the stored components when the uncraft recipe names all of them
     location_vector<item> &components = dis_item.get_components();
 
-    // If the components are empty, item is the default kind and made of default components
-    if( components.empty() ) {
+    // Otherwise give the components of the uncraft recipe
+    if( !uncrafts_into_stored_components( dis_item ) ) {
+        components.clear();
         const bool uncraft_liquids_contained = dis.has_flag( flag_UNCRAFT_LIQUIDS_CONTAINED );
         for( const auto &altercomps : dis_requirements.get_components() ) {
             const item_comp &comp = altercomps.front();
