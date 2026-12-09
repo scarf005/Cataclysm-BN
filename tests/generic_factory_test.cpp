@@ -436,6 +436,10 @@ TEST_CASE("data_reload_clears_factory_side_caches", "[generic_factory][data_relo
     const auto restore_lazy_border = restore_on_out_of_scope(lazy_border_enabled);
     lazy_border_enabled = true;
     g->place_player_overmap(tripoint_abs_omt::zero());
+    // Wait for the pre-load border loads that place_player_overmap() started on worker threads.
+    // The test frees the submaps, overmaps and game data that these loads read.
+    // No later call in this test starts a new load.
+    submap_loader.drain_lazy_loads();
 
     const auto mods_before = clothing_mods::get_all_with(clothing_mod_type_warmth).size();
     REQUIRE(mods_before > 0);
