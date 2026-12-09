@@ -37,13 +37,15 @@ jobs:
           Xvfb :99 -screen 0 1280x1024x24 &
           xvfb_pid=$!
           trap 'kill "$xvfb_pid" 2>/dev/null || true' EXIT
-          export DISPLAY=:99 LP_NUM_THREADS=2
+          export DISPLAY=:99 LP_NUM_THREADS=2 CATA_TEST_COMPUTE_ACCELERATION=cpu
           filter='~[slow] ~[.] [#crafting_test],~[slow] ~[.] [#monster_attack_test],~[slow] ~[.] [#sound_mechanics_test],~[slow] ~[.] [#activity_skip_equivalence_test],~[slow] ~[.] [#cata_libintl_test],~[slow] ~[.] [#creature_test],~[slow] ~[.] [#event_test],~[slow] ~[.] [#generic_factory_test],~[slow] ~[.] [#iterator_safety_test],~[slow] ~[.] [#map_iterator_test],~[slow] ~[.] [#mondefense_test],~[slow] ~[.] [#nested_recipe_test],~[slow] ~[.] [#player_test],~[slow] ~[.] [#requirements_test],~[slow] ~[.] [#stomach_contents_test],~[slow] ~[.] [#travel_destination_test],~[slow] ~[.] [#visitable_test]'
           for batch in 1 2 3; do
             pids=""
             for j in 1 2 3 4; do
               i=$(( (batch - 1) * 4 + j ))
-              build/tests/cata_test-tiles --use-colour no --rng-seed time --gpu-backend=software \
+              # The first batch uses the seed of the crashed shard.
+              seed=$([ "$batch" = 1 ] && echo 1796781045 || echo time)
+              build/tests/cata_test-tiles --filenames-as-tags --use-colour no --rng-seed "$seed" --gpu-backend=software \
                 --user-dir="out/user-$i/" "$filter" > "out/run-$i.log" 2>&1 &
               pids="$pids $!"
             done
@@ -51,11 +53,11 @@ jobs:
           done
           crashes=0
           for i in $(seq 1 12); do
-            r=$(grep -E '^test cases:|All tests passed' "out/run-$i.log" | tail -n 1)
+            r=$(grep -E '^test cases:|All tests passed|No tests ran' "out/run-$i.log" | tail -n 1 || true)
             echo "run $i: $r"
             if grep -q 'SIGSEGV\|fatal error condition' "out/run-$i.log"; then
               crashes=$((crashes + 1))
-              grep -E 'Failed test case|^data_reload|oter_type_t|start_lazy_omt_job' "out/run-$i.log" | head -n 5
+              grep -E 'Failed test case|^data_reload|oter_type_t|start_lazy_omt_job' "out/run-$i.log" | head -n 5 || true
             fi
           done
           echo "${{ matrix.side }}: $crashes of 12 runs crashed"
