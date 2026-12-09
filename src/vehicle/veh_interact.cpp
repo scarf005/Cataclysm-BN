@@ -407,6 +407,12 @@ auto veh_interact::create_or_get_ui_adaptor() -> shared_ptr_fast<ui_adaptor> {
 void veh_interact::hide_ui(const bool hide) {
     if (hide != ui_hidden) {
         ui_hidden = hide;
+        // Restore the game camera offset and zoom while the UI is hidden, because the game view
+        // shows then.
+        get_avatar().view_offset = hide ? stored_view_offset : tripoint_rel_ms::zero();
+#if defined(TILES)
+        if (hide && tile_preview) { tile_preview->clear(); }
+#endif
         create_or_get_ui_adaptor()->mark_resize();
     }
 }
