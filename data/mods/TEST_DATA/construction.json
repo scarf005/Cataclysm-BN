@@ -26,5 +26,14 @@
     "time": "1 m",
     "pre_flags": [ "PIT_DEEP" ],
     "post_terrain": "t_reb_cage"
+  },
+  {
+    "type": "construction",
+    "id": "test_constr_wood_stairs_up",
+    "group": "build_wooden_staircase",
+    "category": "CONSTRUCT",
+    "time": "1 m",
+    "post_terrain": "t_wood_stairs_up",
+    "post_special": "done_wood_stairs"
   }
 ]

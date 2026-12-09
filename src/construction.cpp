@@ -178,6 +178,17 @@ class construction_factory : public generic_factory<construction>
         }
 };
 construction_factory all_constructions( "construction", "construction" );
+
+/// Sets the terrain and puts its roof on the open air above it.
+auto set_ter_with_roof( map &here, const tripoint_bub_ms &p, const ter_id &new_ter ) -> void
+{
+    here.ter_set( p, new_ter );
+    const auto above = p + tripoint_above;
+    // TODO: What to do if tile above has no floor, but isn't open air?
+    if( new_ter->roof && here.ter( above ) == t_open_air ) {
+        here.ter_set( above, new_ter->roof );
+    }
+}
 } // namespace
 
 IMPLEMENT_STRING_AND_INT_IDS( construction, all_constructions )
@@ -1771,13 +1782,7 @@ void complete_construction( Character &who, tripoint_abs_ms &where )
     }
     // Make the terrain change
     if( !built.post_terrain.is_empty() ) {
-        const ter_id new_ter = built.post_terrain;
-        here.ter_set( local, new_ter );
-        const auto above = local + tripoint_above;
-        // TODO: What to do if tile above has no floor, but isn't open air?
-        if( new_ter->roof && here.ter( above ) == t_open_air ) {
-            here.ter_set( above, new_ter->roof );
-        }
+        set_ter_with_roof( here, local, built.post_terrain );
         // Dig out impassable terrain below a new quarry hole, as a bash from above does.
         const auto below = local + tripoint_below;
         const auto &bash = here.ter( below )->bash;
@@ -2201,8 +2206,7 @@ void construct::done_mine_upstair( const tripoint_bub_ms &p )
 void construct::done_wood_stairs( const tripoint_bub_ms &p )
 {
     const tripoint_bub_ms top = p + tripoint_rel_ms::above();
-    // TODO: Add roof above
-    get_map().ter_set( top, ter_id( "t_wood_stairs_down" ) );
+    set_ter_with_roof( get_map(), top, ter_id( "t_wood_stairs_down" ) );
 }
 
 void construct::done_window_curtains( const tripoint_bub_ms & )
