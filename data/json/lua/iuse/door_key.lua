@@ -264,6 +264,12 @@ function door_key.set_lock(who, item, pos)
 
   local furn_str = get_target_str(map, chosen, "furn")
   if furn_str ~= nil and is_safe_furn(furn_str) then
+    local safe_reqs = get_requirement("replace_door_or_safe_locks")
+    if not safe_reqs or not (safe_reqs * 1):can_make_with_inventory(who:crafting_inventory()) then
+      gapi.add_msg(locale.gettext("You lack the tools or parts to replace this lock."))
+      return 0
+    end
+
     target_type = "furn"
     closed_ter_str = safe_variants.closed
     locked_ter_str = safe_variants.locked
