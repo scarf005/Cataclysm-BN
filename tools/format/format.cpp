@@ -89,7 +89,7 @@ static void format(JsonIn& jsin, JsonOut& jsout, int depth, bool force_wrap) {
         const int start_pos = jsin.tell();
         jsin.get_string();
         const int end_pos = jsin.tell();
-        std::string str = jsin.substr(start_pos, end_pos - start_pos);
+        auto str = jsin.substr(start_pos, end_pos);
         str = str.substr(str.find('"'));
         str = str.substr(0, str.rfind('"') + 1);
         jsout.write_separator();
@@ -101,7 +101,7 @@ static void format(JsonIn& jsin, JsonOut& jsout, int depth, bool force_wrap) {
         const int start_pos = jsin.tell();
         jsin.skip_number();
         const int end_pos = jsin.tell();
-        std::string str_form = jsin.substr(start_pos, end_pos - start_pos);
+        auto str_form = jsin.substr(start_pos, end_pos);
         jsin.seek(start_pos);
         if (str_form.find('.') == std::string::npos) {
             if (str_form.find('-') == std::string::npos) {
@@ -135,11 +135,7 @@ static void format(JsonIn& jsin, JsonOut& jsout, int depth, bool force_wrap) {
         const int start_pos = jsin.tell();
         jsin.skip_value();
         const int end_pos = jsin.tell();
-        for (int i = start_pos; i < end_pos; ++i) {
-            jsin.seek(i);
-            std::cerr << jsin.peek();
-        }
-        std::cerr << "\"" << '\n';
+        std::cerr << jsin.substr(start_pos, end_pos) << "\"" << '\n';
     }
 }
 
