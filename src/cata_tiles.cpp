@@ -94,6 +94,8 @@
 #    include <future>
 #    include <iterator>
 #    include <limits>
+#    include <memory>
+#    include <mutex>
 #    include <optional>
 #    include <ranges>
 #    include <set>
@@ -1846,8 +1848,13 @@ static void extend_vector_by( std::vector<T> &vec, const size_t additional_size 
 namespace
 {
 
-/// Tilesheet images being decoded on worker threads ahead of their use, by path.
-using pending_image_map = std::unordered_map<std::string, std::future<SDL_Surface_Ptr>>;
+/// Tilesheet images being decoded on worker threads ahead of their use, by path. A pool task
+/// holds only a weak reference to its image, so it skips an image dropped from here.
+/// Lock `mutex` for every access, so that a tileset can load on a pool worker.
+struct pending_image_map {
+    std::mutex mutex;
+    std::unordered_map<std::string, std::shared_ptr<claimable_task<SDL_Surface_Ptr>>> images;
+};
 
 auto pending_images() -> pending_image_map & // *NOPAD*
 {
@@ -1863,9 +1870,19 @@ auto decode_images_ahead( const std::vector<std::string> &paths ) -> void
     if( pool.num_workers() == 0 ) {
         return;
     }
+    auto &pending = pending_images();
+    const auto lock = std::scoped_lock( pending.mutex );
     for( const auto &path : paths ) {
-        if( !pending_images().contains( path ) ) {
-            pending_images().emplace( path, pool.submit_returning( [path]() { return load_image( path.c_str() ); } ) );
+        if( !pending.images.contains( path ) ) {
+            const auto &image = pending.images[path] =
+            std::make_shared<claimable_task<SDL_Surface_Ptr>>( std::packaged_task( [path]() {
+                return load_image( path.c_str() );
+            } ) );
+            pool.submit( [image = std::weak_ptr( image )]() {
+                if( const auto task = image.lock() ) {
+                    task->run();
+                }
+            } );
         }
     }
 }
@@ -1886,10 +1903,16 @@ auto tilesheet_image_paths( const JsonObject &config,
 }
 
 /// The decoded image at `path`, either from @ref decode_images_ahead or decoded right now.
+/// A pending image that no worker has started yet is decoded right now, so the caller does
+/// not wait behind other tasks of the pool.
 auto take_image( const std::string &path ) -> SDL_Surface_Ptr
 {
-    if( auto pending = pending_images().extract( path ) ) {
-        return pending.mapped().get();
+    const auto extract_pending = [&path]() {
+        const auto lock = std::scoped_lock( pending_images().mutex );
+        return pending_images().images.extract( path );
+    };
+    if( auto pending = extract_pending() ) {
+        return pending.mapped()->take();
     }
     return load_image( path.c_str() );
 }
@@ -2432,7 +2455,8 @@ auto tileset_loading::decode_images_ahead() -> void
 
 auto tileset_loading::discard_images_decoded_ahead() -> void
 {
-    pending_images().clear();
+    const auto lock = std::scoped_lock( pending_images().mutex );
+    pending_images().images.clear();
 }
 
 auto tileset_loading::load_for_active_world() -> void
@@ -2457,8 +2481,9 @@ void tileset_loader::load_internal( const JsonObject &config, const std::string 
     // Images of this config not used after all (a tile definition failed to load) are dropped
     // here. Images decoded ahead for another tileset stay.
     const auto drop_pending_images = on_out_of_scope( [&image_paths]() {
+        const auto lock = std::scoped_lock( pending_images().mutex );
         for( const auto &path : image_paths ) {
-            pending_images().erase( path );
+            pending_images().images.erase( path );
         }
     } );
     if( config.has_array( "tiles-new" ) ) {
