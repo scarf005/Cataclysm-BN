@@ -387,7 +387,8 @@ static nc_color construction_color( const construction_group_str_id &group, bool
         std::vector<const construction *> cons = constructions_by_group( group );
         const inventory &total_inv = player_character.crafting_inventory();
         for( const construction *con : cons ) {
-            if( con->requirements->can_make_with_inventory( total_inv, is_crafting_component ) ) {
+            if( can_construct( *con ) &&
+                con->requirements->can_make_with_inventory( total_inv, is_crafting_component ) ) {
                 con_first = con;
                 break;
             }
