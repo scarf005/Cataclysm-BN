@@ -64,6 +64,7 @@
 #include "craft/recipe_dictionary.h"
 #include "regional_settings.h"
 #include "requirements.h"
+#include "rng.h"
 #include "sdl/rotatable_symbols.h"
 #include "scenario.h"
 #include "sdltiles.h"
@@ -619,8 +620,17 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
 
     ui.new_context( _( "Finalizing" ) );
 
-    using named_entry = std::pair<std::string, std::function<void()>>;
-    const std::vector<named_entry> entries = {{
+    struct finalize_entry {
+        std::string name;
+        std::function < auto() -> void > run;
+        /// Run the step on a pool worker. Until the join, the step must not write data that the
+        /// main thread steps or the other pool tasks (mapgen setup) use, and must not read data
+        /// that they write. An exception of the step is thrown at the join.
+        bool on_worker = false;
+        /// Wait for the worker steps before this step.
+        bool after_workers = false;
+    };
+    const auto entries = std::vector<finalize_entry> {{
             { _( "Emissions" ), &emit::finalize },
             {
                 _( "Items" ), []()
@@ -641,7 +651,16 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
             { _( "Furniture" ), &finalize_furn },
             { _( "Overmap terrain" ), &overmap_terrains::finalize },
             { _( "Zone manager" ), &zone_manager::reset_manager },
-            { _( "Vehicle prototypes" ), &vehicle_prototype::finalize },
+            {
+                .name = _( "Vehicle prototypes" ), .run = &vehicle_prototype::finalize,
+                .on_worker = true
+            },
+            // Recipes need the final items, requirements and overmap terrain.
+            { _( "Crafting recipes" ), &recipe_dictionary::load_deferred },
+            {
+                .name = _( "Crafting recipes" ), .run = &recipe_dictionary::finalize,
+                .on_worker = true
+            },
             {
                 _( "Mapgen weights" ), []()
                 {
@@ -657,28 +676,60 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
             { _( "Monster groups" ), &MonsterGroup::finalize_all },
             { _( "Monster factions" ), &monfactions::finalize },
             { _( "Factions" ), &npc_factions::finalize },
-            { _( "Crafting recipes" ), &recipe_dictionary::finalize },
             { _( "Missions" ), &mission_type::finalize_all },
             { _( "Behaviors" ), &behavior::finalize },
             { _( "Harvest lists" ), &harvest_list::finalize_all },
             { _( "Mutations" ), &mutation_branch::finalize_all },
-            { _( "Localization" ), &l10n_data::load_mod_catalogues },
+            {
+                // Wait for the worker steps: they read the translation library, and loading the
+                // mod catalogues replaces it.
+                .name = _( "Localization" ), .run = &l10n_data::load_mod_catalogues,
+                .after_workers = true
+            },
 #if defined(TILES)
             { _( "Tileset" ), &load_tileset },
 #endif
         }
     };
 
-    for( const named_entry &e : entries ) {
-        ui.add_entry( e.first );
+    for( const finalize_entry &e : entries ) {
+        ui.add_entry( e.name );
     }
     for( const auto &[name, func] : generic_factory_base::get_all_finalizers() ) {
         ui.add_entry( name );
     }
 
+    auto on_workers = std::vector<std::future<void>> {};
+    // Wait for the worker steps also after an exception, because the game data that they use
+    // is unloaded then.
+    const auto wait_for_workers = on_out_of_scope( [&on_workers]() {
+        for( auto &done : on_workers ) {
+            if( done.valid() ) {
+                done.wait();
+            }
+        }
+    } );
     ui.show();
-    for( const named_entry &e : entries ) {
-        e.second();
+    for( const finalize_entry &e : entries ) {
+        if( e.after_workers ) {
+            for( auto &done : on_workers ) {
+                done.get();
+            }
+            drain_worker_thread_debugmsgs();
+        }
+        if( e.on_worker ) {
+            // Draw one seed from the main engine for each step, and seed the engine of the thread
+            // that runs the step with it until the step ends. Then the draws of these steps do not
+            // depend on the number of workers or on scheduling.
+            const auto seed = rng_get_engine()();
+            on_workers.emplace_back( get_thread_pool().submit_returning( [&e, seed]() {
+                const auto restore_rng = restore_on_out_of_scope( rng_get_engine() );
+                rng_get_engine().seed( seed );
+                e.run();
+            } ) );
+        } else {
+            e.run();
+        }
         ui.proceed();
     }
     for( const auto &[name, func] : generic_factory_base::get_all_finalizers() ) {
@@ -728,6 +779,7 @@ void DynamicDataLoader::check_consistency( loading_ui &ui )
             },
             { _( "Engine faults" ), &fault::check_consistency },
             { _( "Vehicle groups" ), &VehicleGroup::check },
+            { _( "Vehicle prototypes" ), &vehicle_prototype::check_item_spawns },
             { _( "Mapgen definitions" ), &check_mapgen_definitions },
             { _( "Mapgen palettes" ), &mapgen_palette::check_definitions },
             {
