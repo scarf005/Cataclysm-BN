@@ -11,6 +11,7 @@
 #include "character_martial_arts.h"
 #include "color.h"
 #include "crafting.h"
+#include "craft/uncraft.h"
 #include "cursesdef.h"
 #include "game/damage.h"
 #include "debug.h"
@@ -488,7 +489,7 @@ class disassemble_inventory_preset : public pickup_inventory_preset
                     return std::string();
                 }
                 const item *i = loc;
-                const auto components = i->get_uncraft_components();
+                const auto components = uncraft_yield( *i );
                 return enumerate_as_string( components.begin(), components.end(),
                 []( const decltype( components )::value_type & comps ) {
                     return comps.to_string();
