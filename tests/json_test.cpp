@@ -1004,6 +1004,8 @@ TEST_CASE("rejects_text_after_the_root_value", "[json]") {
 /// member name. Only the reads must fail, at the bad byte. A raw line break in any string is still
 /// an error for the whole text.
 TEST_CASE("rejects_invalid_strings_only_when_they_are_read", "[json]") {
+    const auto restore_format = restore_on_out_of_scope<error_log_format_t>(error_log_format);
+    error_log_format = error_log_format_t::human_readable;
     {
         auto stream = memory_istream(
             "{ \"//\": \"a\tb\", \"//2\": \"c\x80\", \"//3\": { \"d\x80\": 1 }, \"id\": \"x\" }");
