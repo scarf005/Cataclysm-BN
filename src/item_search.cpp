@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "cata_utility.h"
+#include "craft/uncraft.h"
 #include "item.h"
 #include "item_category.h"
 #include "item_factory.h"
@@ -63,7 +64,7 @@ std::function<bool( const item & )> basic_item_filter( std::string filter )
         // disassembled components
         case 'd':
             return [filter]( const item & i ) {
-                const auto &components = i.get_uncraft_components();
+                const auto components = uncraft_yield( i );
                 for( auto &component : components ) {
                     if( lcmatch( component.to_string(), filter ) ) {
                         return true;
@@ -233,7 +234,7 @@ std::function<bool( const item & )> wildcard_item_filter( std::string filter )
         // disassembled components
         case 'd':
             return [filter]( const item & i ) {
-                const auto &components = i.get_uncraft_components();
+                const auto components = uncraft_yield( i );
                 for( auto &component : components ) {
                     if( wildcard_match( component.to_string(), filter ) ) {
                         return true;
