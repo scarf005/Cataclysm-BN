@@ -503,10 +503,6 @@ void cata_tiles::load_tileset(
       ) {
         return;
     }
-    // TODO: move into clear or somewhere else.
-    // reset the overlay ordering from the previous loaded tileset
-    tileset_mutation_overlay_ordering.clear();
-
     // Load the tileset into a separate instance and only set this->tileset_ptr
     // when the loading has succeeded.
     std::unique_ptr<tileset> new_tileset_ptr = std::make_unique<tileset>();
@@ -517,6 +513,7 @@ void cata_tiles::load_tileset(
     tile_iso = tileset_ptr->is_iso();
     if( tilecontext.get() == this ) {
         ::tile_iso = tile_iso;
+        tileset_mutation_overlay_ordering = tileset_ptr->get_mutation_overlay_ordering();
     }
 
     set_draw_scale( 16 );
@@ -1181,12 +1178,15 @@ bool tileset_loader::copy_surface_to_dynamic_atlas(
         point( surf->w / sprite_width, surf->h / sprite_height )
     );
 
-    auto [_, st_surf, st_sub_rect] =
-        ts.texture_atlas()->get_staging_area( sprite_width, sprite_height );
+    // Stage each sprite on a plain surface, because the staging area of the atlas creates a
+    // texture, and a pool worker must not.
+    const auto staging = create_surface_32( sprite_width, sprite_height );
+    auto *const st_surf = staging.get();
+    const auto st_sub_rect = SDL_Rect{ 0, 0, sprite_width, sprite_height };
+    SDL_SetSurfaceBlendMode( st_surf, SDL_BLENDMODE_NONE );
 
     SDL_SetSurfaceBlendMode( surf.get(), SDL_BLENDMODE_NONE );
 
-    auto state = sdl_save_render_state( renderer.get() );
     for( const SDL_Rect src_rect : input_range ) {
         assert( offset.x % sprite_width == 0 );
         assert( offset.y % sprite_height == 0 );
@@ -1199,8 +1199,6 @@ bool tileset_loader::copy_surface_to_dynamic_atlas(
             this->offset + ( pos.x / sprite_width ) +
             ( pos.y / sprite_height ) * ( tile_atlas_width / sprite_width );
 
-        // The staging surface only ever grows, so stick to the part this sprite uses: after a
-        // sheet of big sprites, clearing and hashing all of it costs many times the sprite.
         SDL_FillSurfaceRect( st_surf, &st_sub_rect,
                              SDL_MapRGBA( SDL_GetPixelFormatDetails( st_surf->format ),
                                           nullptr, 255, 255, 255, 0 ) );
@@ -1208,21 +1206,17 @@ bool tileset_loader::copy_surface_to_dynamic_atlas(
 
         const auto surf_hash = get_surface_hash( st_surf, &st_sub_rect );
 
-        auto atl_tex = ts.tileset_atlas->get_or_create_sprite( sprite_width, sprite_height,
-        surf_hash, [&]( SDL_Surface * dstSurf, const SDL_Rect * dstRect ) {
-            const SDL_Rect srcRect{ ( st_sub_rect.x ), ( st_sub_rect.y ), ( st_sub_rect.w ), ( st_sub_rect.h ) };
-            SDL_BlitSurface( st_surf, &srcRect, dstSurf, dstRect );
+        const auto sprite = ts.tileset_atlas->place_sprite( {
+            .width = sprite_width,
+            .height = sprite_height,
+            .id = surf_hash,
+            .blit = [&]( SDL_Surface * dstSurf, const SDL_Rect * dstRect )
+            {
+                SDL_BlitSurface( st_surf, &st_sub_rect, dstSurf, dstRect );
+            },
         } );
-
-        const auto tex_key = tileset_lookup_key{ index, TILESET_NO_MASK, tileset_fx_type::none, TILESET_NO_COLOR, TILESET_NO_WARP, point_zero };
-        auto &[at_tex, at_rect] = atl_tex;
-        auto [it, ok] = ts.tile_lookup.emplace( tex_key, tileset::tile_lookup_entry{ texture( std::move( at_tex ), at_rect ), point_zero } );
-        if( !ok ) {
-            dbg( DL::Error ) << "dynamic atlas hash collision, you will likely see minor graphical issues" <<
-                             std::endl;
-        }
+        placed_sprites.push_back( { .index = index, .sprite = sprite } );
     }
-    sdl_restore_render_state( renderer.get(), state );
 
     return true;
 #endif
@@ -2255,6 +2249,15 @@ std::optional<tile_search_result> cata_tiles::tile_type_search( const tile_searc
 void tileset_loader::load( const std::string &tileset_id, const bool precheck,
                            const bool pump_events )
 {
+    load_base( { .tileset_id = tileset_id, .precheck = precheck, .pump_events = pump_events } );
+    if( !precheck ) {
+        finish_load( pump_events );
+    }
+}
+
+auto tileset_loader::load_base( const base_options &opts ) -> void
+{
+    const auto &[tileset_id, precheck, pump_events] = opts;
     std::string json_conf;
     std::string tileset_path;
     std::string tileset_root;
@@ -2273,7 +2276,7 @@ void tileset_loader::load( const std::string &tileset_id, const bool precheck,
     }
 
     std::string json_path = tileset_root + '/' + json_conf;
-    std::string img_path = tileset_root + '/' + tileset_path;
+    base_img_path = tileset_root + '/' + tileset_path;
 
     dbg( DL::Info ) << "Attempting to Load JSON file " << json_path;
     if( !file_exist( json_path ) ) {
@@ -2307,22 +2310,26 @@ void tileset_loader::load( const std::string &tileset_id, const bool precheck,
         config.allow_omitted_members();
         return;
     }
+    ts.tileset_id = tileset_id;
 #if defined(DYNAMIC_ATLAS)
     ts.tileset_atlas = std::make_unique<dynamic_atlas>( 4096, 4096, ts.tile_width, ts.tile_height );
     ts.tileset_atlas->start_batch();
 #endif
     // Load tile information if available.
     offset = 0;
-    load_internal( config, tileset_root, img_path, pump_events );
+    load_internal( config, tileset_root, base_img_path, pump_events );
+}
 
+auto tileset_loader::finish_load( const bool pump_events ) -> void
+{
     // Load mod tilesets if available
     for( const mod_tileset &mts : all_mod_tilesets ) {
         // Set sprite_id offset to separate from other tilesets.
         sprite_id_offset = offset;
-        tileset_root = mts.get_base_path();
-        json_path = mts.get_full_path();
+        const auto &tileset_root = mts.get_base_path();
+        const auto &json_path = mts.get_full_path();
 
-        if( !mts.is_compatible( tileset_id ) ) {
+        if( !mts.is_compatible( ts.tileset_id ) ) {
             dbg( DL::Info ) << "Mod tileset in \"" << json_path << "\" is not compatible.";
             continue;
         }
@@ -2345,7 +2352,7 @@ void tileset_loader::load( const std::string &tileset_id, const bool precheck,
                 if( mod_config.get_string( "type" ) == "mod_tileset" ) {
                     if( num_in_file == mts.num_in_file() ) {
                         mark_visited( mod_config );
-                        load_internal( mod_config, tileset_root, img_path, pump_events );
+                        load_internal( mod_config, tileset_root, base_img_path, pump_events );
                         break;
                     }
                     num_in_file++;
@@ -2355,7 +2362,16 @@ void tileset_loader::load( const std::string &tileset_id, const bool precheck,
         } else {
             JsonObject mod_config = mod_config_json.get_object();
             mark_visited( mod_config );
-            load_internal( mod_config, tileset_root, img_path, pump_events );
+            load_internal( mod_config, tileset_root, base_img_path, pump_events );
+        }
+    }
+    for( const auto &[tile_id, name] : tint_names ) {
+        if( const auto tile = ts.tile_ids.find( tile_id ); tile != ts.tile_ids.end() ) {
+            const auto color = RGBColor::try_parse( name );
+            if( !color ) {
+                debugmsg( "Unknown color value: %s", name );
+            }
+            tile->second.default_tint = color.value_or( RGBColor{} );
         }
     }
 
@@ -2386,9 +2402,17 @@ void tileset_loader::load( const std::string &tileset_id, const bool precheck,
     }
     ensure_default_item_highlight();
 
-    ts.tileset_id = tileset_id;
 #if defined(DYNAMIC_ATLAS)
     ts.tileset_atlas->end_batch();
+    for( const auto &[index, sprite] : placed_sprites ) {
+        auto [tex, rect] = ts.tileset_atlas->sprite_texture( sprite );
+        const auto key = tileset_lookup_key{ index, TILESET_NO_MASK, tileset_fx_type::none, TILESET_NO_COLOR, TILESET_NO_WARP, point_zero };
+        const auto [_, ok] = ts.tile_lookup.emplace( key, tileset::tile_lookup_entry{ texture( std::move( tex ), rect ), point_zero } );
+        if( !ok ) {
+            dbg( DL::Error ) << "dynamic atlas hash collision, you will likely see minor graphical issues" <<
+                             std::endl;
+        }
+    }
 #endif
 }
 
@@ -2559,7 +2583,7 @@ void tileset_loader::load_internal( const JsonObject &config, const std::string 
 
     // allows a tileset to override the order of mutation images being applied to a character
     if( config.has_array( "overlay_ordering" ) ) {
-        load_overlay_ordering_into_array( config, tileset_mutation_overlay_ordering );
+        load_overlay_ordering_into_array( config, ts.mutation_overlay_ordering );
     }
 
     // offset should be the total number of sprites loaded from every tileset image
@@ -2782,6 +2806,7 @@ void tileset_loader::add_ascii_subtile( tile_type &curr_tile, const std::string 
     curr_subtile.pixelscale = sprite_pixelscale;
     curr_subtile.rotates = true;
     curr_tile.available_subtiles.push_back( s_id );
+    tint_names.erase( m_id );
     ts.create_tile_type( m_id, std::move( curr_subtile ) );
 }
 
@@ -2903,6 +2928,7 @@ void tileset_loader::load_ascii_set( const JsonObject &entry )
             add_ascii_subtile( curr_tile, id, 210 + base_offset, "end_piece" );
             add_ascii_subtile( curr_tile, id, 219 + base_offset, "unconnected" );
         }
+        tint_names.erase( id );
         ts.create_tile_type( id, std::move( curr_tile ) );
     }
 }
@@ -2930,7 +2956,19 @@ void tileset_loader::load_tilejson_from_file( const JsonObject &config )
             const int t_h3d = entry.get_int( "height_3d", 0 );
             const auto t_flags = entry.get_tags<flag_id>( "flags" );
             std::optional<RGBColor> t_tint;
-            entry.read( "default_tint", t_tint );
+            std::optional<std::string> t_tint_name;
+            if( entry.has_string( "default_tint" ) ) {
+                t_tint_name = entry.get_string( "default_tint" );
+            } else {
+                entry.read( "default_tint", t_tint );
+            }
+            const auto set_tint_name = [&]( const std::string & tile_id ) {
+                if( t_tint_name ) {
+                    tint_names.insert_or_assign( tile_id, *t_tint_name );
+                } else {
+                    tint_names.erase( tile_id );
+                }
+            };
 
             if( t_multi ) {
                 // fetch additional tiles
@@ -2947,6 +2985,7 @@ void tileset_loader::load_tilejson_from_file( const JsonObject &config )
                     curr_subtile.height_3d = t_h3d;
                     curr_subtile.animated = subentry.get_bool( "animated", false );
                     curr_subtile.default_tint = t_tint;
+                    set_tint_name( m_id );
                     curr_subtile.flags = t_flags;
                     curr_tile.available_subtiles.push_back( s_id );
                 }
@@ -2959,6 +2998,7 @@ void tileset_loader::load_tilejson_from_file( const JsonObject &config )
             curr_tile.rotates = t_rota;
             curr_tile.height_3d = t_h3d;
             curr_tile.default_tint = t_tint;
+            set_tint_name( t_id );
             curr_tile.flags = t_flags;
             curr_tile.is_multitile_subtile = false;
             curr_tile.animated = entry.get_bool( "animated", false );
@@ -6794,24 +6834,20 @@ void tileset_loader::ensure_default_item_highlight()
 
     int index = offset;
 
-    auto [tex, rect] = ts.tileset_atlas->create_sprite(
-                           ts.tile_width, ts.tile_height, std::nullopt, [&]( SDL_Surface * dstSurf,
-    const SDL_Rect * dstRect ) {
-        const auto col = SDL_MapRGBA(
-                             SDL_GetPixelFormatDetails( sdl_color_pixel_format ), nullptr, 0, 0, 127,
-                             highlight_alpha );
-        SDL_FillSurfaceRect( dstSurf, dstRect, col );
+    const auto sprite = ts.tileset_atlas->place_sprite( {
+        .width = ts.tile_width,
+        .height = ts.tile_height,
+        .blit = [&]( SDL_Surface * dstSurf, const SDL_Rect * dstRect )
+        {
+            const auto col = SDL_MapRGBA(
+                SDL_GetPixelFormatDetails( sdl_color_pixel_format ), nullptr, 0, 0, 127,
+                highlight_alpha );
+            SDL_FillSurfaceRect( dstSurf, dstRect, col );
+        },
     } );
 
     ts.tile_ids[ITEM_HIGHLIGHT].sprite.fg.add( std::vector<int>( {index} ), 1 );
-    ts.tile_lookup.emplace( tileset_lookup_key{
-        index,
-        TILESET_NO_MASK,
-        tileset_fx_type::none,
-        TILESET_NO_COLOR,
-        TILESET_NO_WARP,
-        point_zero
-    }, tileset::tile_lookup_entry{ texture( tex, rect ), point_zero } );
+    placed_sprites.push_back( { .index = index, .sprite = sprite } );
 #else
     const Uint8 highlight_alpha = 127;
 
