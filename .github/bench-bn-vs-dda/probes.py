@@ -41,7 +41,7 @@ for l in sys.stdin:
     ev, ip, rest = m.group(1), int(m.group(2), 16), m.group(3)
     count[ev] += 1
     for k, v in re.findall(r"(\w+)=(\S+)", rest):
-        if k == "ret":
+        if k == "ret" and ev in probed:
             v = caller(int(v, 16) - (ip - addr_of[probed[ev]]))
         values[(ev, k)][v] += 1
 

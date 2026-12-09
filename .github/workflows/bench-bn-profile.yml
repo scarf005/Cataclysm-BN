@@ -42,12 +42,13 @@ jobs:
           tar xzf "$RUNNER_TEMP/bn.tgz" -C "$RUNNER_TEMP/bn" --strip-components=1
           tar xzf "$RUNNER_TEMP/dda.tgz" -C "$RUNNER_TEMP/dda" --strip-components=1
           cat "$RUNNER_TEMP/bn/VERSION.txt" "$RUNNER_TEMP/dda/VERSION.txt"
-          jq -n --arg t "$RUNNER_TEMP" --arg bn "$bn" --arg dda "$dda" '[
-            {name: "bn", cwd: "\($t)/bn", cmd: "env LD_LIBRARY_PATH=lib ./cataclysm-bn", version: $bn,
-             perf: ["sudo", "perf", "record", "-e", "bn:*"]},
-            {name: "dda", cwd: "\($t)/dda", cmd: "./cataclysm", version: $dda, tileset_stub: true,
-             perf: ["sudo", "perf", "record", "-e", "dda:*"]}
-          ]' > "$RUNNER_TEMP/games.json"
+          jq -n --arg t "$RUNNER_TEMP" --arg bn "$bn" --arg dda "$dda" '
+            {cwd: "\($t)/bn", cmd: "env LD_LIBRARY_PATH=lib ./cataclysm-bn", version: $bn,
+             perf: ["sudo", "perf", "record", "-e", "bn:*"]} as $b
+            | {cwd: "\($t)/dda", cmd: "./cataclysm", version: $dda, tileset_stub: true,
+               perf: ["sudo", "perf", "record", "-e", "dda:*"]} as $d
+            | [$b + {name: "bn1"}, $d + {name: "dda1"}, $b + {name: "bn2"}, $d + {name: "dda2"}, $b + {name: "bn3"}]
+          ' > "$RUNNER_TEMP/games.json"
 
       # uprobes on function entries: zlev is the first int argument (%si after this), ret is the return address
       - name: add uprobes
@@ -76,14 +77,14 @@ jobs:
         if: always()
         run: |
           mkdir -p out
-          cp "$RUNNER_TEMP/host.txt" "$RUNNER_TEMP/out"/*.json "$RUNNER_TEMP/out/drive.log" out/ || true
+          cp "$RUNNER_TEMP/host.txt" "$RUNNER_TEMP/out"/*.json "$RUNNER_TEMP/out"/*.cast "$RUNNER_TEMP/out/drive.log" out/ || true
           summarize() {
             sudo perf script -i "$RUNNER_TEMP/out/$1-perf.data" \
               | python3 -I .github/bench-bn-vs-dda/probes.py "$2" "$(jq .walk_keys "$RUNNER_TEMP/out/$1-walk.json")" "${@:3}" \
               | tee "out/$1-probes.txt"
           }
-          summarize bn "$RUNNER_TEMP/bn/cataclysm-bn" bn:inv=_ZN3map26invalidate_lightmap_cachesEv || true
-          summarize dda "$RUNNER_TEMP/dda/cataclysm" || true
+          for g in bn1 bn2 bn3; do summarize $g "$RUNNER_TEMP/bn/cataclysm-bn" bn:inv=_ZN3map26invalidate_lightmap_cachesEv || true; done
+          for g in dda1 dda2; do summarize $g "$RUNNER_TEMP/dda/cataclysm" || true; done
           ls -la out
 
       - uses: actions/upload-artifact@v4
