@@ -1265,6 +1265,29 @@ static activity_reason_info find_base_construction(
             reason_result = activity_reason_info::build( do_activity_reason::NO_COMPONENTS, false, con );
         }
 
+        // Add the constructions that give the missing terrain flags, like a deep pit for a rebar cage.
+        const auto missing_flags = con->pre_flags | std::views::filter( [&]( const auto & flag ) {
+            return furn == f_null ? !ter->has_flag( flag ) : !furn->has_flag( flag );
+        } ) | std::ranges::to<std::vector>();
+        const auto gives_missing_flags = [&]( const ter_str_id & post ) {
+            return !post.is_empty() && std::ranges::all_of( missing_flags, [&]( const auto & flag ) {
+                return post->has_flag( flag );
+            } );
+        };
+        if( con->pre_terrain.is_empty() && !missing_flags.empty() ) {
+            for( const auto &[post, nexts] : post_ter ) {
+                if( !gives_missing_flags( post ) ) {
+                    continue;
+                }
+                for( const auto &next : nexts ) {
+                    if( is_disassembly( con ) && !is_disassembly( next ) ) {
+                        continue;
+                    }
+                    pq.push( { cur.time + to_turns<int>( next->time ), next } );
+                }
+            }
+        }
+
         // there are no pre-requisites.
         // so we need to potentially fetch components
         if( con_build.pre_terrain.is_empty() && con_build.pre_furniture.is_empty() &&
