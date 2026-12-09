@@ -1,0 +1,138 @@
+name: bench-head2-vs-dda
+
+# Walks main, the 3-optimization head, the 5-optimization head and the latest DDA nightly on the same runner.
+# Benchmark only: never merge.
+on:
+  push:
+    branches: ["bench/head2-vs-dda"]
+
+permissions: { actions: write, contents: read }
+
+jobs:
+  build-head2:
+    uses: ./.github/workflows/build.yml
+    with:
+      version-label: head2
+      mode: ci
+      artifact-label: head2
+      checkout-ref: 2cb7441c18ebf762d7b7fac6dd95769091899db0
+      matrix-json: |
+        [ { "name": "Linux Curses head2", "platform": "linux", "artifact": "linux-curses-x64-head2", "os": "ubuntu-24.04", "tiles": false, "sound": false, "ext": "tar.gz", "content-type": "application/gzip", "upload-artifact": true } ]
+      download-translations: false
+      bundle-tilesets: false
+      bundle-registry-mods: false
+      package-artifacts: true
+      upload-artifacts: true
+
+  walk:
+    needs: [build-head2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      NCURSES_NO_UTF8_ACS: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with: { sparse-checkout: ".github/bench-cpu-vision\ntests/bench_shift" }
+
+      - name: install tmux, asciinema and perf
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y tmux asciinema linux-tools-common "linux-tools-$(uname -r)" \
+            || sudo apt-get -o Acquire::Retries=5 install -y tmux asciinema linux-tools-common linux-tools-azure
+          sudo locale-gen en_US.UTF-8
+          sudo sysctl -w kernel.perf_event_paranoid=-1
+          printf 'set -g default-terminal "xterm-256color"\n' > ~/.tmux.conf
+          { nproc; lscpu | sed -n '/Model name/p'; } | tee "$RUNNER_TEMP/host.txt"
+
+      # base = 453e41a7e0 and head = 5ccf08eaa9, built by bench-cpu-vision run 48313307015 the same way
+      - uses: actions/download-artifact@v7
+        with: {
+          name: linux-curses-x64-base-base,
+          path: "${{ runner.temp }}/art",
+          run-id: 48313307015,
+          github-token: "${{ github.token }}",
+        }
+      - uses: actions/download-artifact@v7
+        with: {
+          name: linux-curses-x64-head-head,
+          path: "${{ runner.temp }}/art",
+          run-id: 48313307015,
+          github-token: "${{ github.token }}",
+        }
+      - uses: actions/download-artifact@v7
+        with: { name: linux-curses-x64-head2-head2, path: "${{ runner.temp }}/art" }
+
+      - name: unpack builds, download the latest DDA nightly and add map shift uprobes
+        run: |
+          set -euo pipefail
+          for r in base head head2; do
+            mkdir -p "$RUNNER_TEMP/$r"
+            tar xzf "$RUNNER_TEMP/art/cbn-linux-curses-x64-$r-$r.tar.gz" -C "$RUNNER_TEMP/$r" --strip-components=1
+            cat "$RUNNER_TEMP/$r/VERSION.txt"
+            sudo perf probe --no-demangle -x "$RUNNER_TEMP/$r/cataclysm-bn" \
+              -a "$r:${r}_shift=_ZN3map5shiftERKN6coords11coord_pointI5pointLNS0_6originE0ELNS0_5scaleE2EEE ret=+0(%sp):x64"
+          done
+          dda=$(gh release list --repo CleverRaven/Cataclysm-DDA --limit 20 --json tagName \
+            --jq '[.[] | select(.tagName | startswith("cdda-experimental-"))][0].tagName')
+          mkdir -p "$RUNNER_TEMP/dda"
+          gh release download "$dda" --repo CleverRaven/Cataclysm-DDA -p 'cdda-linux-terminal-only-x64-*' -O "$RUNNER_TEMP/dda.tgz"
+          tar xzf "$RUNNER_TEMP/dda.tgz" -C "$RUNNER_TEMP/dda" --strip-components=1
+          cat "$RUNNER_TEMP/dda/VERSION.txt" | tee -a "$RUNNER_TEMP/host.txt"
+          sudo perf probe --no-demangle -x "$RUNNER_TEMP/dda/cataclysm" \
+            -a 'dda:dda_shift=_ZN3map5shiftERKN6coords14coord_point_obI5pointLNS0_6originE0ELNS0_5scaleE1EEE ret=+0(%sp):x64'
+          echo "DDA_TAG=$dda" >> "$GITHUB_ENV"
+          sudo perf probe -l
+
+      - name: walk two worlds
+        run: |
+          set -euo pipefail
+          for w in 1 2; do
+            world="s${{ matrix.shard }}w$w"
+            # BN builds walk on one save, in place and with a mod that puts the player on the east edge of the
+            # center submap so each step crosses a submap border. DDA walks each axis on its own save;
+            # the shift probe count tells which axes crossed a border.
+            jq -n --arg t "$RUNNER_TEMP" --arg mod "$GITHUB_WORKSPACE/tests/bench_shift" --arg dda "$DDA_TAG" '
+              {cmd: "env LD_LIBRARY_PATH=lib ./cataclysm-bn", preload: {compute_acceleration: "cpu"},
+               options: {COMPUTE_ACCELERATION: "cpu"}} as $g
+              | {user_mod: $mod, walk_axis: "l", save_from: "base"} as $border
+              | {cwd: "\($t)/dda", cmd: "./cataclysm", version: $dda, tileset_stub: true, probe: "dda:dda_shift"} as $d
+              | [$g + {name: "base", cwd: "\($t)/base", probe: "base:base_shift"},
+                 $g + {name: "head", cwd: "\($t)/head", probe: "head:head_shift", save_from: "base"},
+                 $g + {name: "head2", cwd: "\($t)/head2", probe: "head2:head2_shift", save_from: "base"},
+                 $g + $border + {name: "base-border", cwd: "\($t)/base", probe: "base:base_shift"},
+                 $g + $border + {name: "head-border", cwd: "\($t)/head", probe: "head:head_shift"},
+                 $g + $border + {name: "head2-border", cwd: "\($t)/head2", probe: "head2:head2_shift"},
+                 $d + {name: "dda-h", walk_axis: "h"},
+                 $d + {name: "dda-j", walk_axis: "j", save_from: "dda-h"},
+                 $d + {name: "dda-k", walk_axis: "k", save_from: "dda-h"},
+                 $d + {name: "dda-l", walk_axis: "l", save_from: "dda-h"}]
+            ' > "$RUNNER_TEMP/games.json"
+            python3 -I .github/bench-cpu-vision/drive.py "$RUNNER_TEMP/games.json" "$RUNNER_TEMP/out/$world" --runs 3 --moves 300 || echo "::warning::$world failed"
+          done
+
+      - name: collect
+        if: always()
+        run: |
+          mkdir -p out
+          cp "$RUNNER_TEMP/host.txt" out/ || true
+          for d in "$RUNNER_TEMP"/out/*/; do
+            w=$(basename "$d")
+            mkdir -p "out/$w"
+            cp "$d"/results.json "$d"/drive.log "$d"/*.cast "$d"/*-probe.csv "out/$w/" 2>/dev/null || true
+            [ -f "$d/results.json" ] && jq -r --arg w "$w" 'to_entries[] |
+              "\($w) \(.key): \(.value.median.walk_ms_per_key) ms/key, shifts per walk \([.value.load[].probe_count])"' \
+              "$d/results.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: bench-head2-vs-dda-${{ matrix.shard }}
+          path: out
