@@ -19,6 +19,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
+      NCURSES_NO_UTF8_ACS: "1" # draw boxes as UTF-8 so the driver reads the same text locally and on CI
     steps:
       - uses: actions/checkout@v4
 
@@ -61,7 +62,7 @@ jobs:
           cp "$RUNNER_TEMP/bn/VERSION.txt" out/bn-VERSION.txt; cp "$RUNNER_TEMP/dda/VERSION.txt" out/dda-VERSION.txt
           find "$RUNNER_TEMP/out" -maxdepth 1 -type f -exec cp {} out/ \;
           find "$RUNNER_TEMP/out/profiles" -name debug.log -exec sh -c 'cp "$1" "out/$(basename "$(dirname "$(dirname "$1")")")-debug.log"' _ {} \;
-          { cat out/host.txt | sed 's/^/    /'; echo; cat out/summary.md 2> /dev/null; } >> "$GITHUB_STEP_SUMMARY"
+          { cat out/host.txt | sed 's/^/    /'; echo; cat out/summary.md 2> /dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         if: always()

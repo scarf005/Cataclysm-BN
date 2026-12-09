@@ -21,7 +21,7 @@ POLL = 0.02
 
 
 def tmux(*args: str) -> str:
-    return subprocess.run(["tmux", "-L", SOCK, *args], capture_output=True, text=True).stdout
+    return subprocess.run(["tmux", "-u", "-L", SOCK, *args], capture_output=True, text=True).stdout
 
 
 def pane(s: str) -> str:
@@ -118,7 +118,7 @@ def new_game(g: dict, out: Path) -> dict:
     s.wait(r"World Mods|Create World", 120)
     time.sleep(1)
     if "Create World" not in pane(s.name):
-        s.press_until("Tab", r"<│Finalize World│>", 4)
+        s.press_until("Tab", r"<.Finalize World.>", 4)
     s.press_until("f" if "Create World" in pane(s.name) else "Tab", r"finished", 3)
     keys(s.name, "Y")
     t = time.monotonic()
@@ -151,7 +151,7 @@ def new_game(g: dict, out: Path) -> dict:
 def pick_evacuee(s: Session) -> None:
     """Quick start picks a random scenario in both games; switch to Evacuee (evac shelter) so both start alike."""
     if "OVERVIEW" in pane(s.name):  # BN: scenario tab has a filter
-        s.press_until("BTab", r"<│SCENARIO│>", 8)
+        s.press_until("BTab", r"<.SCENARIO.>", 8)
         keys(s.name, "/")
         time.sleep(0.5)
         tmux("send-keys", "-t", s.name, "-l", "Evacuee")
