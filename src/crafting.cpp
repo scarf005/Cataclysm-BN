@@ -48,6 +48,7 @@
 #include "math/point.h"
 #include "recipe.h"
 #include "craft/recipe_dictionary.h"
+#include "craft/requirement_choice.h"
 #include "craft/uncraft.h"
 #include "requirements.h"
 #include "ret_val.h"
@@ -1500,12 +1501,7 @@ const requirement_data *Character::select_requirements(
     uilist menu;
 
     for( const requirement_data *req : alternatives ) {
-        // Write with a large width and then just re-join the lines, because
-        // uilist does its own wrapping and we want to rely on that.
-        std::vector<std::string> component_lines =
-            req->get_folded_components_list( TERMX - 4, c_light_gray, inv, filter, batch, "",
-                                             requirement_display_flags::no_unavailable );
-        menu.addentry_desc( "", join( component_lines, "\n" ) );
+        menu.entries.push_back( requirement_choice_entry( *req, { .inv = inv, .filter = filter, .batch = batch } ) );
     }
 
     menu.allow_cancel = true;
