@@ -11,6 +11,7 @@
 #include "game/bodypart.h"
 #include "item.h"
 #include "itype.h"
+#include "iuse.h"
 #include "map_helpers.h"
 #include "monster.h"
 #include "morale_types.h"
@@ -1323,4 +1324,24 @@ TEST_CASE("adds_captured_monster_bag_to_carrier_weight", "[iuse][monster]") {
     carrier.contain_monster(mon.bub_pos());
 
     CHECK(carrier.weight() == empty_weight + mon_weight);
+}
+
+/// Checks that a dog whistle switches a pet tamed with dog food between docile and ready to attack
+/// (#5873). Pet data lists dog food in "petfood" and has no DOGFOOD flag. The test blows the
+/// whistle twice next to a tame test monster. The first blow makes it docile, the second removes
+/// docile.
+TEST_CASE("toggles_docile_on_pets_tamed_with_dog_food", "[iuse][dog_whistle]") {
+    clear_map();
+    clear_avatar();
+    auto& you = get_avatar();
+    auto& pet = spawn_test_monster("mon_test_dogfood_pet", you.bub_pos() + point_east);
+    pet.friendly = -1;
+    const auto docile = efftype_id("docile");
+    auto whistle = item::spawn("test_boltcutter");
+
+    iuse::dog_whistle(&you, &*whistle, false, you.bub_pos());
+    CHECK(pet.has_effect(docile));
+
+    iuse::dog_whistle(&you, &*whistle, false, you.bub_pos());
+    CHECK_FALSE(pet.has_effect(docile));
 }
