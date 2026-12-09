@@ -2,6 +2,7 @@
 #include "language.h"
 #include "options.h"
 #include "options_helpers.h"
+#include "thread_pool.h"
 #include "translations.h"
 #include "utils/string_formatter.h"
 
@@ -66,6 +67,35 @@ TEST_CASE("translations_macro_char_address", "[translations][i18n]") {
         CHECK(translate(test_string2.c_str()) == test_string2.c_str());
         CHECK(translate(test_string1.c_str()) == test_string1.c_str());
     }
+}
+
+/// Checks that _() and translation::translated() give the main thread result on a pool worker.
+/// Runs both in a pool task. The task runs on a worker, _() returns the address of its
+/// untranslated argument, and translated() returns the text that it returns on the main thread.
+TEST_CASE("translations_in_pool_task_match_main_thread", "[translations][i18n]") {
+    auto& pool = get_thread_pool();
+    if (pool.num_workers() == 0) {
+        WARN("skipped: the pool has no workers to run the task on");
+        return;
+    }
+    const auto* test_string = "__untranslated_string1__";
+    const auto tr = to_translation("__untranslated_string1__");
+    struct task_result {
+        bool on_worker;
+        const char* macro;
+        std::string translated;
+    };
+    const auto task = [&] {
+        return task_result{
+            .on_worker = is_pool_worker_thread(),
+            .macro = TRANSLATE_MACRO(test_string),
+            .translated = tr.translated(),
+        };
+    };
+    const auto result = pool.submit_returning(task).get();
+    CHECK(result.on_worker);
+    CHECK(result.macro == test_string);
+    CHECK(result.translated == tr.translated());
 }
 
 TEST_CASE("translations_add_context", "[translations][i18n]") {
