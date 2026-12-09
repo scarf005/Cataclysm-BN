@@ -259,5 +259,13 @@
     "name": { "str": "searchlight test monster" },
     "description": "This monster exists only for testing purposes.",
     "death_function": [ "FOCUSEDBEAM" ]
+  },
+  {
+    "id": "mon_test_dogfood_pet",
+    "copy-from": "debug_mon",
+    "type": "MONSTER",
+    "name": { "str": "dog food pet test monster" },
+    "description": "This monster exists only for testing purposes.",
+    "petfood": { "food": [ "DOGFOOD" ], "feed": "The %s likes you.", "pet": "The %s wags." }
   }
 ]
