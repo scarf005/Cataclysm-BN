@@ -74,6 +74,7 @@
 #include "start_location.h"
 #include "utils/string_formatter.h"
 #include "text_snippets.h"
+#include "thread_pool.h"
 #include "translations.h"
 #include "trap.h"
 #include "type_id.h"
@@ -91,6 +92,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <ranges>
 #include <set>
 #include <sstream> // for throwing errors
@@ -130,6 +132,98 @@ auto clear_json_dom_registry() -> void
 {
     const auto lock = std::scoped_lock( json_dom_registry().mutex );
     json_dom_registry().docs.clear();
+}
+
+/// The JSON files of a content pack or of its mod interactions, in load order.
+auto data_files_of( const std::string &path,
+                    const bool mod_interactions ) -> std::vector<std::string>
+{
+    // get a list of all files in the directory
+    auto files = std::vector<std::string> {};
+    if( mod_interactions ) {
+        const auto general_mod_interact_path = path + "/mod_interactions";
+        if( dir_exist( general_mod_interact_path ) ) {
+            auto &mods = world_generator->active_world->info->active_mod_order;
+            for( mod_id mod_info_id : mods ) {
+                const auto mod_interact_path = general_mod_interact_path + "/" + mod_info_id.str();
+                if( dir_exist( mod_interact_path ) ) {
+                    std::ranges::copy( get_json_files( mod_interact_path ), std::back_inserter( files ) );
+                }
+            }
+        }
+        if( files.empty() ) {
+            return files;
+        }
+    } else {
+        files = get_files_from_path_exclude( ".json", "mod_interactions", path, true )
+                | std::views::filter( is_json_file ) | std::ranges::to<std::vector>();
+    }
+
+    if( files.empty() ) {
+        const auto tmp = std::ifstream( path.c_str(), std::ios::in );
+        if( tmp ) {
+            // path is actually a file, don't checking the extension,
+            // assume we want to load this file anyway
+            files.push_back( path );
+        }
+    }
+    return files;
+}
+
+/// Data files read and parsed with yyjson on pool workers ahead of the main thread, in load
+/// order. Each file is a pool task of its own. The main thread parses a file that no worker has
+/// started when it needs it, so it never waits behind queued files.
+struct json_dom_prefetch {
+    std::vector<std::string> paths;
+    /// The parsed files of `paths`, in the same order.
+    std::vector<std::shared_ptr<claimable_task<std::shared_ptr<const json_dom_doc>>>> files;
+    size_t next_for_main = 0;
+};
+
+/// Main thread only.
+auto active_json_dom_prefetch() -> std::optional<json_dom_prefetch> & // *NOPAD*
+{
+    static auto active = std::optional<json_dom_prefetch> {};
+    return active;
+}
+
+/// Starts parsing the data files of `packs` on the thread pool, for take_json_dom_file.
+auto start_json_dom_prefetch( const std::vector<mod_id> &packs ) -> void
+{
+    // Without workers, the main thread parses each file anyway. Skip listing the files twice.
+    if( get_thread_pool().num_workers() == 0 ) {
+        return;
+    }
+    auto paths = std::vector<std::string> {};
+    for( const auto mod_interactions : { false, true } ) {
+        for( const mod_id &mod : packs ) {
+            std::ranges::copy( data_files_of( mod->path, mod_interactions ), std::back_inserter( paths ) );
+        }
+    }
+    auto files = paths | std::views::transform( []( const std::string & path ) {
+        return submit_claimable( [path]() { return parse_json_dom( read_entire_file( path ) ); } );
+    } ) | std::ranges::to<std::vector>();
+    active_json_dom_prefetch() = json_dom_prefetch{
+        .paths = std::move( paths ),
+        .files = std::move( files ),
+    };
+}
+
+/// Drops the prefetch. The queued pool task of a file that no worker has started then skips the
+/// file, and a parse in progress finishes.
+auto stop_json_dom_prefetch() -> void
+{
+    active_json_dom_prefetch().reset();
+}
+
+/// The data file at `path` parsed, by a pool worker or now.
+auto take_json_dom_file( const std::string &path ) -> std::shared_ptr<const json_dom_doc>
+{
+    if( auto &state = active_json_dom_prefetch(); state &&
+        state->next_for_main < state->paths.size() && state->paths[state->next_for_main] == path ) {
+        return state->files[state->next_for_main++]->take();
+    }
+    return parse_json_dom( read_entire_file( path ) );
 }
 
 } // namespace
@@ -437,39 +531,9 @@ void DynamicDataLoader::load_data_from_path( const std::string &path, const std:
     // the first loaded mode might provide a vehicle that uses that frame
     // But not the other way round.
 
-    // get a list of all files in the directory
-    str_vec files;
-    if( mod_interactions ) {
-        std::string general_mod_interact_path = path + "/mod_interactions";
-        if( dir_exist( general_mod_interact_path ) ) {
-            auto &mods = world_generator->active_world->info->active_mod_order;
-            for( mod_id mod_info_id : mods ) {
-                std::string mod_interact_path = general_mod_interact_path + "/" + mod_info_id.str();
-                if( dir_exist( mod_interact_path ) ) {
-                    std::ranges::copy( get_json_files( mod_interact_path ), std::back_inserter( files ) );
-                }
-            }
-        }
-        if( files.empty() ) {
-            return;
-        }
-    } else {
-        files = get_files_from_path_exclude( ".json", "mod_interactions", path, true )
-                | std::views::filter( is_json_file ) | std::ranges::to<std::vector>();
-    }
-
-    if( files.empty() ) {
-        std::ifstream tmp( path.c_str(), std::ios::in );
-        if( tmp ) {
-            // path is actually a file, don't checking the extension,
-            // assume we want to load this file anyway
-            files.push_back( path );
-        }
-    }
     // iterate over each file
-    for( auto &files_i : files ) {
-        const std::string &file = files_i;
-        auto doc = parse_json_dom( read_entire_file( file ) );
+    for( const auto &file : data_files_of( path, mod_interactions ) ) {
+        auto doc = take_json_dom_file( file );
         register_json_dom( file, doc );
         try {
             // parse it
@@ -789,10 +853,17 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
 
     DynamicDataLoader &loader = DynamicDataLoader::get_instance();
 
+    const auto stop_ahead_loads = on_out_of_scope( []() {
+        // Stop the prefetch first: the base phase of the tileset can wait in the pool behind it.
+        stop_json_dom_prefetch();
 #if defined(TILES)
-    const auto discard_tileset_ahead = on_out_of_scope( &tileset_loading::discard_ahead );
+        tileset_loading::discard_ahead();
+#endif
+    } );
+    start_json_dom_prefetch( available );
+#if defined(TILES)
     // Loading the tileset comes last. Queue its base phase, which needs no game data and no main
-    // thread renderer calls, on the thread pool now.
+    // thread renderer calls, on the thread pool now, behind the prefetch tasks.
     tileset_loading::start_ahead();
 #endif
 
