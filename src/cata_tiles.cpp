@@ -488,6 +488,84 @@ tile_type &tileset::create_tile_type( const std::string &id, tile_type &&new_til
     return inserted_tile;
 }
 
+#if defined(DYNAMIC_ATLAS)
+namespace
+{
+
+/// A tileset loading with its base phase on a pool worker, see @ref tileset_loading::start_ahead.
+struct ahead_load {
+    std::string tileset_id;
+    std::vector<mod_id> mod_list;
+    std::unique_ptr<tileset> ts;
+    std::unique_ptr<tileset_loader> loader;
+    std::future<void> base_loaded;
+};
+
+auto pending_ahead_load() -> std::optional<ahead_load> & // *NOPAD*
+{
+    static auto pending = std::optional<ahead_load> {};
+    return pending;
+}
+
+/// Takes the pending ahead load after its base phase when it is a load of `tileset_id` for
+/// `mod_list`, and rethrows the exception of that base phase. Leaves any other one to
+/// @ref tileset_loading::discard_ahead.
+auto take_ahead_load( const std::string &tileset_id,
+                      const std::vector<mod_id> &mod_list ) -> std::optional<ahead_load>
+{
+    auto &pending = pending_ahead_load();
+    if( !pending || pending->tileset_id != tileset_id || pending->mod_list != mod_list ) {
+        return std::nullopt;
+    }
+    auto ahead = std::exchange( pending, std::nullopt );
+    ahead->base_loaded.get();
+    return ahead;
+}
+
+/// Starts the base phase of loading `tileset_id` for the active world on a pool worker, when
+/// `context` needs that load. Returns true when the base phase is started.
+auto start_base_phase_ahead( const cata_tiles &context, const std::string &tileset_id ) -> bool
+{
+    auto &pool = get_thread_pool();
+    // Without workers, the pool would run the base phase right here.
+    if( pool.num_workers() == 0 || !world_generator || !world_generator->active_world ) {
+        return false;
+    }
+    auto mod_list = world_generator->active_world->info->active_mod_order;
+    if( !context.needs_tileset_load( tileset_id, mod_list ) ) {
+        return false;
+    }
+    // discard_ahead ran at the end of the previous data load.
+    assert( !pending_ahead_load() );
+    auto ts = std::make_unique<tileset>();
+    auto loader = std::make_unique<tileset_loader>( *ts, get_sdl_renderer() );
+    // The base phase never waits for a worker: take_image decodes an image that no worker has
+    // started.
+    auto base_loaded = pool.submit_returning( [loader = loader.get(), tileset_id]() {
+        loader->load_base( { .tileset_id = tileset_id } );
+    } );
+    pending_ahead_load() = ahead_load{
+        .tileset_id = tileset_id,
+        .mod_list = std::move( mod_list ),
+        .ts = std::move( ts ),
+        .loader = std::move( loader ),
+        .base_loaded = std::move( base_loaded ),
+    };
+    return true;
+}
+
+} // namespace
+#endif
+
+auto cata_tiles::needs_tileset_load( const std::string &tileset_id,
+                                     const std::vector<mod_id> &mod_list ) const -> bool
+{
+    return !tileset_ptr ||
+           get_option<bool>( "FORCE_TILESET_RELOAD" ) ||
+           tileset_ptr->get_tileset_id() != tileset_id ||
+           tileset_mod_list_stamp != mod_list;
+}
+
 void cata_tiles::load_tileset(
     const std::string &tileset_id,
     const std::vector<mod_id> &mod_list,
@@ -496,18 +574,23 @@ void cata_tiles::load_tileset(
     const bool pump_events
 )
 {
-    if( !force && tileset_ptr &&
-        !get_option<bool>( "FORCE_TILESET_RELOAD" ) &&
-        tileset_ptr->get_tileset_id() == tileset_id &&
-        tileset_mod_list_stamp == mod_list
-      ) {
+    if( !force && !needs_tileset_load( tileset_id, mod_list ) ) {
         return;
     }
     // Load the tileset into a separate instance and only set this->tileset_ptr
     // when the loading has succeeded.
-    std::unique_ptr<tileset> new_tileset_ptr = std::make_unique<tileset>();
-    tileset_loader loader( *new_tileset_ptr, renderer );
-    loader.load( tileset_id, precheck, /*pump_events=*/pump_events );
+    std::unique_ptr<tileset> new_tileset_ptr;
+#if defined(DYNAMIC_ATLAS)
+    // After a precheck, keep the ahead load for the full load.
+    if( auto ahead = precheck ? std::nullopt : take_ahead_load( tileset_id, mod_list ) ) {
+        ahead->loader->finish_load( pump_events );
+        new_tileset_ptr = std::move( ahead->ts );
+    }
+#endif
+    if( !new_tileset_ptr ) {
+        new_tileset_ptr = std::make_unique<tileset>();
+        tileset_loader( *new_tileset_ptr, renderer ).load( tileset_id, precheck, pump_events );
+    }
     tileset_ptr = std::move( new_tileset_ptr );
     tileset_mod_list_stamp = mod_list;
     tile_iso = tileset_ptr->is_iso();
@@ -2464,21 +2547,35 @@ auto decode_tileset_images_ahead( const cata_tiles *const context,
 
 } // namespace
 
-auto tileset_loading::decode_images_ahead() -> void
+auto tileset_loading::start_ahead() -> void
 {
     if( !tilecontext || !use_tiles ) {
         return;
     }
     const auto tileset_id = get_option<std::string>( "TILES" );
-    decode_tileset_images_ahead( tilecontext.get(), tileset_id );
+#if defined(DYNAMIC_ATLAS)
+    // Images of the base config are decoded from within the base phase.
+    const auto base_phase_started = start_base_phase_ahead( *tilecontext, tileset_id );
+#else
+    const auto base_phase_started = false;
+#endif
+    if( !base_phase_started ) {
+        decode_tileset_images_ahead( tilecontext.get(), tileset_id );
+    }
     const auto overmap_tileset_id = get_option<std::string>( "OVERMAP_TILES" );
     if( use_tiles_overmap && overmap_tileset_id != tileset_id ) {
         decode_tileset_images_ahead( overmap_tilecontext.get(), overmap_tileset_id );
     }
 }
 
-auto tileset_loading::discard_images_decoded_ahead() -> void
+auto tileset_loading::discard_ahead() -> void
 {
+#if defined(DYNAMIC_ATLAS)
+    if( auto &ahead = pending_ahead_load() ) {
+        ahead->base_loaded.wait();
+        ahead.reset();
+    }
+#endif
     const auto lock = std::scoped_lock( pending_images().mutex );
     pending_images().images.clear();
 }

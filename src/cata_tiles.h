@@ -441,6 +441,9 @@ class tileset
         float get_tile_pixelscale() const {
             return tile_pixelscale;
         }
+        auto get_tile_ids() const -> const std::unordered_map<std::string, tile_type> & { // *NOPAD*
+            return tile_ids;
+        }
         auto get_zlevel_height() const -> int {
             return zlevel_height;
         }
@@ -1116,6 +1119,9 @@ class cata_tiles
             bool force = false,
             bool pump_events = false
         );
+        /// False when the loaded tileset is kept by @ref load_tileset without force.
+        auto needs_tileset_load( const std::string &tileset_id,
+                                 const std::vector<mod_id> &mod_list ) const -> bool;
         /**
          * Reinitializes the current tileset, like @ref init, but using the original screen information.
          * @throw std::exception On any error.
