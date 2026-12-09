@@ -15,6 +15,7 @@
 #include "clzones.h"
 #include "color.h"
 #include "construction.h"
+#include "construction_partial.h"
 #include "coordinates.h"
 #include "creature.h"
 #include "cursesdef.h"
@@ -203,6 +204,18 @@ auto horde_should_avoid_vehicle_tile(
 
     const auto& veh = vp->vehicle();
     return veh.is_owned_by(get_avatar());
+}
+
+const auto tr_unfinished_construction = trap_str_id("tr_unfinished_construction");
+
+/// Removes the unfinished construction at @p p and drops its components there.
+/// Call this after a bash changes the tile, so no one finishes work on a different object.
+auto cancel_partial_construction(map& here, const tripoint_bub_ms& p) -> void {
+    auto* const pc = here.partial_con_at(p);
+    if (pc == nullptr) { return; }
+    for (auto& it : pc->components.clear()) { here.add_item_or_charges(p, std::move(it)); }
+    if (here.tr_at(p).loadid == tr_unfinished_construction) { here.remove_trap(p); }
+    here.partial_con_remove(p);
 }
 
 auto quantized_light_signature_value(const float value) -> int {
@@ -4051,6 +4064,8 @@ auto map::bash_ter_furn(const tripoint_bub_ms& p, const bash_params& params) -> 
     std::string soundfxvariant;
     const auto& ter_obj = ter(p).obj();
     const auto& furn_obj = furn(p).obj();
+    const auto old_ter = ter(p);
+    const auto old_furn = furn(p);
     bool smash_ter = false;
     const map_bash_info* bash = nullptr;
 
@@ -4201,6 +4216,7 @@ auto map::bash_ter_furn(const tripoint_bub_ms& p, const bash_params& params) -> 
             result |= bash_furn_success(p, params);
         }
     }
+    if (ter(p) != old_ter || furn(p) != old_furn) { cancel_partial_construction(*this, p); }
 
     return result;
 }

@@ -2543,12 +2543,8 @@ std::unique_ptr<activity_actor> craft_activity_actor::deserialize( JsonIn &jsin 
 
 inline void construction_activity_actor::calc_all_moves( player_activity &act, Character &who )
 {
-    // Check if pc was lost for some reason, but actually still exists on map, e.g. save/load
-    if( !pc ) {
-        map &here = get_map();
-        auto local = abs_to_bub( target );
-        pc = here.partial_con_at( tripoint_bub_ms( local ) );
-    }
+    // Look up the construction each turn. Bashing the tile or another worker can remove it.
+    pc = get_map().partial_con_at( abs_to_bub( target ) );
     //if something goes terribly wrong we don't CTD
     if( !pc ) {
         act.set_to_null();
@@ -2595,12 +2591,8 @@ void construction_activity_actor::start( player_activity &/*act*/, Character &/*
 
 void construction_activity_actor::do_turn( player_activity &act, Character &who )
 {
-    // Check if pc was lost for some reason, but actually still exists on map, e.g. save/load
-    if( !pc ) {
-        map &here = get_map();
-        auto local = abs_to_bub( target );
-        pc = here.partial_con_at( tripoint_bub_ms( local ) );
-    }
+    // Look up the construction each turn. Bashing the tile or another worker can remove it.
+    pc = get_map().partial_con_at( abs_to_bub( target ) );
 
     // Maybe the player and the NPC are working on the same construction at the same time or toubles during load
     if( !pc ) {

@@ -7,6 +7,7 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "catch/catch.hpp"
+#include "construction_partial.h"
 #include "coordinates.h"
 #include "distribution_grid.h"
 #include "game.h"
@@ -118,6 +119,26 @@ static auto clear_simulated_fields() -> void {
     });
 }
 
+namespace {
+
+/// Remove unfinished constructions from the loaded map. If a test sets a construction on a tile
+/// that still has one from an earlier test, the game shows a debug message.
+auto clear_partial_constructions() -> void {
+    auto& here = get_map();
+    const auto mapsize = here.getmapsize();
+    for (auto z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z) {
+        for (auto x = 0; x < mapsize; ++x) {
+            for (auto y = 0; y < mapsize; ++y) {
+                auto* const sm = here.get_mapbuffer().lookup_submap_in_memory(
+                    map_local_to_abs(here, tripoint_bub_sm(x, y, z)));
+                if (sm != nullptr) { sm->partial_constructions.clear(); }
+            }
+        }
+    }
+}
+
+} // namespace
+
 void clear_items(const int zlevel) {
     const int mapsize = g->m.getmapsize() * SEEX;
     for (int x = 0; x < mapsize; ++x) {
@@ -138,6 +159,7 @@ void clear_map() {
     clear_npcs();
     clear_creatures();
     g->m.clear_traps();
+    clear_partial_constructions();
     // Limit the slower item cleanup to the levels used by most tests.
     for (int z = -2; z <= 0; ++z) { clear_items(z); }
     // Tests that call map::load move the bubble but not its load region. Outside the region, items
