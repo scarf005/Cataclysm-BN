@@ -8,6 +8,9 @@
 #include "item.h"
 #include "itype.h"
 #include "json.h"
+#include "map/map.h"
+#include "map_helpers.h"
+#include "monster.h"
 #include "npc.h"
 #include "pimpl.h"
 #include "player.h"
@@ -431,4 +434,30 @@ TEST_CASE("stores_the_last_power_in_the_active_defense_system", "[bionics]") {
 
     CHECK(bio.energy_stored == 3_kJ);
     CHECK(you.get_power_level() == 0_kJ);
+}
+
+/// Checks that the Electromagnetic Unit can pull a steel pipe through a monster without a crash.
+/// The pipe is 4 tiles east of the player. The monster is 2 tiles east, on the pipe's path.
+/// The game rolls a random chance for the pipe to hit the monster.
+/// So the test pulls a new pipe until one hits, up to 50 times.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/9354
+TEST_CASE("pulls_item_through_monster_with_electromagnetic_unit", "[bionics]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    auto& here = get_map();
+    clear_bionics(you);
+    you.set_max_power_level(100_kJ);
+    you.add_bionic(bionic_id("bio_magnet"));
+    auto& magnet = you.get_bionic_state(bionic_id("bio_magnet"));
+    const auto origin = you.bub_pos();
+    const auto& target = spawn_test_monster("mon_test_stab", origin + tripoint(2, 0, 0));
+
+    for (auto i = 0; i < 50 && target.get_hp() == target.get_hp_max(); ++i) {
+        here.add_item(origin + tripoint(4, 0, 0), item::spawn("test_pipe"));
+        you.set_power_level(100_kJ);
+        REQUIRE(you.activate_bionic(magnet));
+    }
+
+    CHECK(target.get_hp() < target.get_hp_max());
+    CHECK(here.i_at(origin + tripoint(4, 0, 0)).empty());
 }
