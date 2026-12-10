@@ -1,5 +1,12 @@
 [
   {
+    "id": "test_fd_acid",
+    "type": "field_type",
+    "intensity_levels": [ { "name": "test acid splatter", "sym": "5", "color": "light_green", "dangerous": true } ],
+    "has_acid": true,
+    "half_life": "0 turns"
+  },
+  {
     "id": "test_fd_flammable",
     "type": "field_type",
     "flammable": true,

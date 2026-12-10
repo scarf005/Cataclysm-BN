@@ -165,3 +165,21 @@ TEST_CASE("keeps_boomer_bile_out_of_nbc_sealed_vehicles", "[field][vehicle]") {
 
     CHECK(get_avatar().has_effect(efftype_id("boomered")) == !sealed);
 }
+
+/// Checks that acid-proof boots let a character stand in acid (issue #7185). A standing
+/// character gets acid only on the feet, but the immunity check also asked for acid-proof legs.
+/// So followers in acid-proof boots refused to step into an acid splatter. Socks give no immunity.
+TEST_CASE("acid_proof_boots_make_a_standing_character_immune_to_acid", "[avatar],[field]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    const auto acid = field_type_id("test_fd_acid");
+
+    SECTION("cotton socks give no immunity") {
+        REQUIRE_FALSE(you.wear_item(item::spawn("test_socks"), false));
+        CHECK_FALSE(you.is_immune_field(acid));
+    }
+    SECTION("acid boots give immunity") {
+        REQUIRE_FALSE(you.wear_item(item::spawn("test_acid_boots"), false));
+        CHECK(you.is_immune_field(acid));
+    }
+}

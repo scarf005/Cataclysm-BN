@@ -7545,14 +7545,11 @@ bool Character::is_immune_field( const field_type_id &fid ) const
         return has_enchantment_flag( ench_flag_FIRE_FIELD_IMMUNE );
     }
     if( ft.has_acid ) {
+        // Acid burns only the feet of a character who stands (see map::player_in_field)
         return !is_on_ground() && get_env_resist( bodypart_id( "foot_l" ) ) >= 15 &&
                get_env_resist( bodypart_id( "foot_r" ) ) >= 15 &&
-               get_env_resist( bodypart_id( "leg_l" ) ) >= 15 &&
-               get_env_resist( bodypart_id( "leg_r" ) ) >= 15 &&
                get_armor_type( DT_ACID, bodypart_id( "foot_l" ) ) >= 5 &&
-               get_armor_type( DT_ACID, bodypart_id( "foot_r" ) ) >= 5 &&
-               get_armor_type( DT_ACID, bodypart_id( "leg_l" ) ) >= 5 &&
-               get_armor_type( DT_ACID, bodypart_id( "leg_r" ) ) >= 5;
+               get_armor_type( DT_ACID, bodypart_id( "foot_r" ) ) >= 5;
     }
     // Check for if field has downed effect which means slipping
     static const auto flag_NOSLIP = flag_id( "NOSLIP" );
