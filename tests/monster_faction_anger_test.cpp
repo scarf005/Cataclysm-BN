@@ -274,3 +274,21 @@ TEST_CASE("monster_faction_memory_friend_attacked", "[monster][faction][anger]")
     // Tank2's global anger should remain 0
     CHECK(tank2.anger == 0);
 }
+
+/// Checks that fungus befriended by a Marloss or Mycus survivor leaves wild fungus alone (issue
+/// #4181). A fungal hedgerow befriends a THRESH_MARLOSS survivor, but the fungal tower it guards
+/// stays wild, so the hedgerow attacked the tower.
+TEST_CASE("befriended_fungus_leaves_wild_fungus_alone", "[monster][faction]") {
+    clear_all_state();
+    move_player_out_of_the_way();
+    const auto threshold = trait_id(GENERATE("THRESH_MARLOSS", "THRESH_MYCUS"));
+    CAPTURE(threshold);
+    get_avatar().set_mutation(threshold);
+    auto& tame = spawn_test_monster("mon_test_fungus", tripoint_bub_ms(5, 5, 0));
+    auto& wild = spawn_test_monster("mon_test_fungus", tripoint_bub_ms(6, 5, 0));
+    tame.friendly = 1;
+    wild.friendly = 0;
+
+    CHECK(tame.attitude_to(wild) == Attitude::A_FRIENDLY);
+    CHECK(wild.attitude_to(tame) == Attitude::A_FRIENDLY);
+}

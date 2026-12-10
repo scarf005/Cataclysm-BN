@@ -324,6 +324,7 @@ auto get_lua_monster_attitude( const monster &mon,
 }
 
 } // namespace
+static const auto trait_THRESH_MARLOSS = trait_id( "THRESH_MARLOSS" );
 static const trait_id trait_THRESH_MYCUS( "THRESH_MYCUS" );
 
 struct pathfinding_settings;
@@ -1944,10 +1945,10 @@ Attitude monster::attitude_to( const Creature &other ) const
             // Zombies ignoring a feral survivor aren't quite the same as friendly
             // Ignore actually-friendly zombies/ferals but not other friendlies like reprogramed bots
             return Attitude::A_FRIENDLY;
-        } else if( g->u.has_trait( trait_THRESH_MYCUS ) &&
+        } else if( ( g->u.has_trait( trait_THRESH_MYCUS ) || g->u.has_trait( trait_THRESH_MARLOSS ) ) &&
                    ( ( friendly != 0 && m->type->in_species( FUNGUS ) ) ||
                      ( m->friendly != 0 && type->in_species( FUNGUS ) ) ) ) {
-            // A mycus survivor's pets are accepted by wild fungus, and vice versa
+            // Wild fungus and the pets of a Marloss or Mycus survivor accept each other
             return Attitude::A_FRIENDLY;
         } else if( ( friendly == 0 && m->friendly == 0 && faction_att == MFA_HATE ) ) {
             // Stuff that hates a specific faction will always attack that faction

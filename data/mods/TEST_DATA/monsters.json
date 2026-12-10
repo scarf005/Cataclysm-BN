@@ -267,5 +267,14 @@
     "name": { "str": "dog food pet test monster" },
     "description": "This monster exists only for testing purposes.",
     "petfood": { "food": [ "DOGFOOD" ], "feed": "The %s likes you.", "pet": "The %s wags." }
+  },
+  {
+    "id": "mon_test_fungus",
+    "copy-from": "debug_mon",
+    "type": "MONSTER",
+    "name": { "str": "fungus test monster" },
+    "description": "This monster exists only for testing purposes.",
+    "default_faction": "fungus",
+    "species": [ "FUNGUS" ]
   }
 ]
