@@ -1,0 +1,10 @@
+[
+  {
+    "id": "MISSION_TEST_LAB_CONSOLE",
+    "type": "mission_definition",
+    "name": { "str": "Test Lab Console" },
+    "goal": "MGOAL_FIND_ANY_ITEM",
+    "difficulty": 1,
+    "value": 0
+  }
+]

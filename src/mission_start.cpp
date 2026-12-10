@@ -431,6 +431,9 @@ void static create_lab_consoles(
     for( int i = 0; i < 4; ++i ) {
         tripoint_abs_omt om_place = mission_util::target_om_ter_random(
                                         otype, -1, miss, false, 4, place );
+        if( om_place == overmap::invalid_tripoint ) {
+            return;
+        }
 
         map compmap( 2 );
         compmap.load( project_to<coords::sm>( om_place.xy() ), false );
@@ -478,6 +481,9 @@ void mission_start::create_hidden_lab_console( mission *miss )
     loc.z() = -1;
     tripoint_abs_omt place =
         mission_util::target_om_ter_random( "basement_hidden_lab_stairs", -1, miss, false, 0, loc );
+    if( place == overmap::invalid_tripoint ) {
+        return;
+    }
     place.z() = -2;  // then go down 1 z-level to place consoles.
 
     create_lab_consoles( miss, place, "lab", 3, translate_marker( "Workstation" ),

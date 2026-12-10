@@ -79,3 +79,30 @@ TEST_CASE("lost_dog_mission_spawns_a_pet_dog", "[mission]") {
     REQUIRE(dog != sm->spawns.end());
     CHECK(dog->disposition == spawn_disposition::SpawnDisp_Pet);
 }
+
+/// Checks that a lab console mission places no console when no lab is in range (issue #9369). The
+/// lab search fell back to the avatar's own overmap tile, so a workstation appeared in the refugee
+/// center. The test removes every hidden lab the mission could pick.
+TEST_CASE("lab_console_mission_without_a_lab_places_no_console", "[mission]") {
+    clear_all_state();
+    const auto& u = get_avatar();
+    REQUIRE(u.abs_omt_pos().z() == 0);
+
+    auto find_params = omt_find_params{};
+    find_params.types.emplace_back("basement_hidden_lab_stairs", ot_match_type::type);
+    find_params.search_range = {0, 0};
+    find_params.search_layers = std::nullopt;
+    const auto below = tripoint_abs_omt(u.abs_omt_pos().xy(), -1);
+    for (const tripoint_abs_omt& p : ACTIVE_OVERMAP_BUFFER.find_all(below, find_params)) {
+        ACTIVE_OVERMAP_BUFFER.ter_set(p, oter_id("empty_rock"));
+    }
+
+    auto* const miss =
+        mission::reserve_new(mission_type_id("MISSION_TEST_LAB_CONSOLE"), character_id());
+    REQUIRE(miss != nullptr);
+    mission_start::create_hidden_lab_console(miss);
+
+    auto compmap = map(2);
+    compmap.load(project_to<coords::sm>(u.abs_omt_pos().xy()), false);
+    CHECK(count_computers(compmap, 0) == 0);
+}
