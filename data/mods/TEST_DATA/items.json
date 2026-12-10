@@ -1142,6 +1142,15 @@
     "name": "TEST ammo box"
   },
   {
+    "type": "ARMOR",
+    "id": "test_acid_boots",
+    "copy-from": "test_noslip_boots",
+    "name": { "str": "TEST pair of acid boots", "str_pl": "TEST pairs of acid boots" },
+    "material": [ "rubber" ],
+    "material_thickness": 3,
+    "environmental_protection": 20
+  },
+  {
     "type": "CONTAINER",
     "id": "test_can_open",
     "copy-from": "can_medium_unsealed",
