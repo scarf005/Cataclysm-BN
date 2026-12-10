@@ -387,9 +387,6 @@ tripoint_abs_omt mission_util::target_om_ter_random( const std::string &omter, i
     find_params.seen = must_see ? std::make_optional( true ) : std::nullopt;
 
     auto places = omb.find_all( loc, find_params );
-    if( places.empty() ) {
-        return g->u.abs_omt_pos();
-    }
     const overmap *loc_om = omb.get_existing_om_global( loc ).om;
     assert( loc_om );
 
@@ -398,6 +395,9 @@ tripoint_abs_omt mission_util::target_om_ter_random( const std::string &omter, i
         if( loc_om == omb.get_existing_om_global( i ).om ) {
             places_om.push_back( i );
         }
+    }
+    if( places_om.empty() ) {
+        return overmap::invalid_tripoint;
     }
 
     const tripoint_abs_omt place = random_entry( places_om );
