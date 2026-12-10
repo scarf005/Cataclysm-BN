@@ -534,7 +534,7 @@ void player_activity::do_turn( player &p )
             // npc might be operating at the edge of the reality bubble.
             // or just now reloaded back into it, and their activity target might
             // be still unloaded, can cause infinite loops.
-            set_to_null();
+            // Do not null this activity. It is the stashed activity now, and npc::move resumes it.
             p.drop_invalid_inventory();
             return;
         }
