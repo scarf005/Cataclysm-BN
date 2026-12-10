@@ -1,0 +1,115 @@
+name: bench-head3-profile
+
+# Profiles head2 and the deferred-lightmap head3 while walking in place, on the same runner.
+# Benchmark only: never merge.
+on:
+  push:
+    branches: ["bench/head3-profile"]
+
+permissions: { actions: read, contents: read }
+
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        world: [1, 2]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      NCURSES_NO_UTF8_ACS: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with: { sparse-checkout: ".github/bench-cpu-vision\ntests/bench_shift" }
+
+      - name: install tmux, asciinema and perf
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y tmux asciinema linux-tools-common "linux-tools-$(uname -r)" \
+            || sudo apt-get -o Acquire::Retries=5 install -y tmux asciinema linux-tools-common linux-tools-azure
+          sudo locale-gen en_US.UTF-8
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          printf 'set -g default-terminal "xterm-256color"\n' > ~/.tmux.conf
+          { nproc; lscpu | sed -n '/Model name/p'; perf --version; } | tee "$RUNNER_TEMP/host.txt"
+
+      # head2 = 2cb7441c18 from run 48351041942, head3 = 4f830820d6 from run 48433270928, built the same way
+      - uses: actions/download-artifact@v7
+        with:
+          name: linux-curses-x64-head2-head2
+          path: ${{ runner.temp }}/art
+          run-id: 48351041942
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: linux-curses-x64-head3-head3
+          path: ${{ runner.temp }}/art
+          run-id: 48433270928
+          github-token: ${{ github.token }}
+
+      - name: unpack head2 and head3
+        run: |
+          set -euo pipefail
+          for r in head2 head3; do
+            mkdir -p "$RUNNER_TEMP/$r"
+            tar xzf "$RUNNER_TEMP/art/cbn-linux-curses-x64-$r-$r.tar.gz" -C "$RUNNER_TEMP/$r" --strip-components=1
+            cat "$RUNNER_TEMP/$r/VERSION.txt" | tee -a "$RUNNER_TEMP/host.txt"
+          done
+
+      # zlev is the first int argument (%si after this); ret is the return address
+      - name: add uprobes
+        run: |
+          set -uo pipefail
+          probe() { sudo perf probe --no-demangle -x "$1" -a "$2" || echo "::warning::probe $2 failed"; }
+          for r in head2 head3; do
+            bn="$RUNNER_TEMP/$r/cataclysm-bn"
+            probe "$bn" "$r:bmc=_ZN3map15build_map_cacheEib zlev=%si:s32"
+            probe "$bn" "$r:lmw=_ZN3map24generate_lightmap_workerEi zlev=%si:s32"
+            probe "$bn" "$r:lm=_ZN3map17generate_lightmapEi zlev=%si:s32"
+            probe "$bn" "$r:lms=_ZN3map18generate_lightmapsERKNS_22lightmap_build_optionsE ret=+0(%sp):x64"
+            probe "$bn" "$r:inv=_ZN3map26invalidate_lightmap_cachesEv ret=+0(%sp):x64"
+            probe "$bn" "$r:vis=_ZN3map23update_visibility_cacheEiRKSt8functionIFvvEE zlev=%si:s32"
+            probe "$bn" "$r:shift=_ZN3map5shiftERKN6coords11coord_pointI5pointLNS0_6originE0ELNS0_5scaleE2EEE ret=+0(%sp):x64"
+            probe "$bn" "$r:seen=_ZN3map16build_seen_cacheERKN6coords11coord_pointI8tripointLNS0_6originE2ELNS0_5scaleE0EEEi zlev=%dx:s32"
+          done
+          sudo perf probe -l
+
+      - name: walk and profile head2 and head3 in place
+        run: |
+          set -euo pipefail
+          jq -n --arg t "$RUNNER_TEMP" --arg sh "$GITHUB_WORKSPACE/.github/bench-cpu-vision/profile.sh" '
+            {cmd: "env LD_LIBRARY_PATH=lib ./cataclysm-bn",
+             preload: {compute_acceleration: "cpu"}, options: {COMPUTE_ACCELERATION: "cpu"}} as $g
+            | [$g + {name: "head2", cwd: "\($t)/head2", version: "head2", perf: ["bash", $sh, "head2"]},
+               $g + {name: "head3", cwd: "\($t)/head3", version: "head3", perf: ["bash", $sh, "head3"],
+                     save_from: "head2"}]
+          ' > "$RUNNER_TEMP/games.json"
+          python3 -I .github/bench-cpu-vision/drive.py "$RUNNER_TEMP/games.json" "$RUNNER_TEMP/out" --runs 1 --moves 600
+
+      - name: reports
+        if: always()
+        run: |
+          mkdir -p out
+          cp "$RUNNER_TEMP/host.txt" "$RUNNER_TEMP/out"/results.json "$RUNNER_TEMP/out"/drive.log "$RUNNER_TEMP/out"/*.cast out/ || true
+          for d in "$RUNNER_TEMP"/out/*-perf.data; do
+            [ -f "$d" ] || continue
+            g=$(basename "$d" -perf.data)
+            main=$(cat "$d.pid")
+            cp "$d.stat" "out/$g-probes.csv" || true
+            perf report -i "$d" --no-children --sort dso,symbol --stdio --percent-limit 0.3 -g none > "out/$g-self.txt" 2> /dev/null || true
+            perf report -i "$d" --children --sort symbol --stdio --percent-limit 1 -g none > "out/$g-children.txt" 2> /dev/null || true
+            perf report -i "$d" --tid "$main" --children --sort symbol --stdio --percent-limit 1 -g none > "out/$g-main-children.txt" 2> /dev/null || true
+            perf report -i "$d" --sort tid --stdio -g none > "out/$g-threads.txt" 2> /dev/null || true
+            echo "== $g"; cat "out/$g-probes.csv"; sed '/^#/d;/^$/d' "out/$g-main-children.txt" | head -40 | cut -c1-200
+          done
+          [ -f out/results.json ] && jq -r 'to_entries[] | "\(.key): \(.value.median.walk_ms_per_key) ms/key"' out/results.json \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          ls -la out
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: bench-head3-profile-${{ matrix.world }}
+          path: out
