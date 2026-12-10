@@ -3918,7 +3918,8 @@ bool npc::do_player_activity()
         moves -= 1;
     }
     /* if the activity is finished, grab any backlog or change the mission */
-    if( !has_destination() && ( !activity || !*activity ) ) {
+    /* a stashed activity is not finished: npc::move resumes it when its target loads */
+    if( !has_destination() && !has_stashed_activity() && ( !activity || !*activity ) ) {
         if( !backlog.empty() ) {
             activity = std::move( backlog.front() );
             backlog.pop_front();

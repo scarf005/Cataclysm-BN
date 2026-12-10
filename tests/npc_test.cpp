@@ -24,6 +24,7 @@
 #include "npc_class.h"
 #include "numeric_interval.h"
 #include "pimpl.h"
+#include "player_activity.h"
 #include "player_helpers.h"
 #include "recipe.h"
 #include "state_helpers.h"
@@ -799,4 +800,28 @@ TEST_CASE("npc_sets_down_an_opened_can_with_the_rest_of_the_soup", "[npc]") {
     const auto& left = ground.only_item();
     REQUIRE(left.typeId() == itype_id("test_can_open"));
     CHECK(left.contents.front().charges == 1);
+}
+
+/// Checks that an NPC keeps its farming job when the farm plot is outside the loaded map.
+/// The plot is 2000 tiles east of the NPC, so the game cannot load it.
+/// The NPC puts the job aside and waits. When the game loads the plot, the NPC resumes the job.
+/// https://github.com/cataclysmbn/Cataclysm-BN/issues/8971
+TEST_CASE("npc_resumes_a_job_whose_target_was_not_loaded", "[npc][activity]") {
+    clear_all_state();
+    auto& person = spawn_npc(tripoint_bub_ms(60, 60, 0), "test_talker");
+    person.set_fac(faction_id("your_followers"));
+    person.set_attitude(NPCATT_FOLLOW);
+    const auto farm = activity_id("ACT_MULTIPLE_FARM");
+    person.assign_activity(farm);
+    person.activity->placement = person.abs_pos() + tripoint(2000, 0, 0);
+
+    person.set_moves(100);
+    person.move();
+    REQUIRE(person.has_stashed_activity());
+    CHECK(person.get_attitude() == NPCATT_ACTIVITY);
+
+    person.get_stashed_activity().placement = person.abs_pos();
+    person.set_moves(100);
+    person.move();
+    CHECK(person.activity->id() == farm);
 }
