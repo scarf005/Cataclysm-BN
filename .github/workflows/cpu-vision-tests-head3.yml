@@ -4,7 +4,7 @@ name: cpu-vision-tests-head3
 # Test only: never merge.
 on:
   push:
-    branches: ["bench/head3-vs-dda"]
+    branches: ["bench/head3-tests"]
 
 permissions: { contents: read }
 
@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { variant: head3, ref: 4f830820d6fcac86f45f32f17e70c4de3a698f90 }
+          - { variant: head3, ref: 8069eb4791c667598d7344c615212bfd8667e3d4 }
     name: cpu tests ${{ matrix.variant }}
     defaults: { run: { shell: bash } }
     runs-on: ubuntu-24.04
