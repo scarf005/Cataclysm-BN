@@ -1437,7 +1437,8 @@ detached_ptr<item> pickup::handle_spillable_contents( Character &c, detached_ptr
     if( it->is_bucket_nonempty() ) {
         const item &it_cont = it->contents.front();
         int num_charges = it_cont.charges;
-        while( !it->spill_contents( c ) ) {
+        // NPCs get no liquid menu, so skip the spill and set the container down below
+        while( !c.is_npc() && !it->spill_contents( c ) ) {
             if( num_charges > it_cont.charges ) {
                 num_charges = it_cont.charges;
             } else {
