@@ -58,5 +58,13 @@
     "name": { "str": "test pneumatic shotgun" },
     "description": "A test shotgun that uses compressed air.",
     "weapon_category": [ "PNEUMATIC" ]
+  },
+  {
+    "id": "test_burst_glock",
+    "copy-from": "glock_19",
+    "type": "GUN",
+    "name": { "str": "test burst Glock" },
+    "description": "A test pistol with a 3-round burst mode.",
+    "modes": [ [ "DEFAULT", "semi-auto", 1 ], [ "AUTO", "burst", 3 ] ]
   }
 ]
