@@ -188,3 +188,40 @@ TEST_CASE("cooked_veggies_get_correct_calorie_prediction", "[recipe]") {
     CHECK(default_nutrition.kcal == predicted_nutrition.first.kcal);
     CHECK(default_nutrition.kcal == predicted_nutrition.second.kcal);
 }
+
+/// Checks that a "from powder" recipe does not take the ingredients of the plain recipe for the
+/// same item plus only some liquid (issue #10462). A "from powder" omelette took fresh eggs or
+/// powdered eggs, plus water. So the player saw two omelette recipes for fresh eggs, and one of
+/// them used up water for nothing. The "from powder" recipe repeats the plain one when each
+/// ingredient choice of the plain recipe is also a choice in it, and each other ingredient is a
+/// liquid.
+TEST_CASE("from_powder_recipe_does_not_repeat_the_plain_recipe_plus_a_liquid", "[recipe]") {
+    namespace ranges = std::ranges;
+    clear_all_state();
+    const auto covers = [](const auto& wide, const auto& narrow) {
+        return ranges::all_of(narrow, [&](const item_comp& n) {
+            return ranges::any_of(wide, [&](const item_comp& w) { return w.type == n.type; });
+        });
+    };
+    const auto is_liquid = [](const item_comp& c) { return c.type->phase == LIQUID; };
+    auto checked = 0;
+    for (const auto& [id, powder] : recipe_dict) {
+        const auto plain = recipe_id(powder.result().str());
+        if (!id.str().ends_with("_from_powder") || !plain.is_valid()) { continue; }
+        ++checked;
+        const auto pc = plain->simple_requirements().get_components();
+        const auto fc = powder.simple_requirements().get_components();
+        const auto in_plain = [&](const auto& h) {
+            return ranges::any_of(pc, [&](const auto& g) { return covers(h, g); });
+        };
+        const auto has_all_of_plain = ranges::all_of(pc, [&](const auto& g) {
+            return ranges::any_of(fc, [&](const auto& h) { return covers(h, g); });
+        });
+        const auto rest_is_liquid = ranges::all_of(fc, [&](const auto& h) {
+            return in_plain(h) || ranges::all_of(h, is_liquid);
+        });
+        CAPTURE(id.str());
+        CHECK_FALSE((fc.size() > pc.size() && has_all_of_plain && rest_is_liquid));
+    }
+    CHECK(checked > 0);
+}
