@@ -1140,5 +1140,25 @@
     "id": "test_ammo_box",
     "copy-from": "box_small",
     "name": "TEST ammo box"
+  },
+  {
+    "type": "CONTAINER",
+    "id": "test_can_open",
+    "copy-from": "can_medium_unsealed",
+    "name": "TEST opened can"
+  },
+  {
+    "type": "CONTAINER",
+    "id": "test_can",
+    "copy-from": "can_medium",
+    "name": "TEST can",
+    "unseals_into": "test_can_open"
+  },
+  {
+    "type": "COMESTIBLE",
+    "id": "test_soup",
+    "copy-from": "soup_veggy",
+    "name": "TEST soup",
+    "container": "test_can"
   }
 ]

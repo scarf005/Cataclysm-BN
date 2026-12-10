@@ -779,3 +779,24 @@ TEST_CASE("npc_fires_the_last_round_of_a_burst_gun", "[npc]") {
     }
     CHECK(gun.ammo_remaining() != 1);
 }
+
+/// Checks that an NPC who drinks 1 of 2 portions of TEST soup leaves the opened can on its tile
+/// with 1 portion inside (issue #10423). A player gets a menu for the rest of the liquid. An NPC
+/// gets no menu, so it must set the can down and keep the soup in it.
+TEST_CASE("npc_sets_down_an_opened_can_with_the_rest_of_the_soup", "[npc]") {
+    clear_all_state();
+    build_test_map(ter_id("t_floor"));
+    auto& person = spawn_npc(tripoint_bub_ms(60, 60, 0), "test_talker");
+    clear_character(person);
+    person.set_thirst(500);
+    person.set_stored_kcal(1000);
+    auto& can = person.i_add(item::in_its_container(item::spawn(itype_id("test_soup"))));
+    REQUIRE(can.contents.front().charges == 2);
+
+    person.consume(can);
+    auto ground = get_map().i_at(person.bub_pos());
+    REQUIRE(ground.size() == 1);
+    const auto& left = ground.only_item();
+    REQUIRE(left.typeId() == itype_id("test_can_open"));
+    CHECK(left.contents.front().charges == 1);
+}
