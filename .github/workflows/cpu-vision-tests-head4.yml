@@ -1,0 +1,65 @@
+name: cpu-vision-tests-head4
+
+# Runs cata_test with CPU compute on the deferred-lightmap head.
+# Test only: never merge.
+on:
+  push:
+    branches: ["bench/head4-vs-dda"]
+
+permissions: { contents: read }
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: head4, ref: b8b0de83741672ce1a4f33c9384330302835369f }
+    name: cpu tests ${{ matrix.variant }}
+    defaults: { run: { shell: bash } }
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    env:
+      ZSTD_CLEVEL: 3
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+      CATA_TEST_COMPUTE_ACCELERATION: cpu
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: "${{ matrix.ref }}", persist-credentials: false, fetch-depth: 1 }
+
+      - name: generate shaders
+        run: bash build-scripts/generate-shaders.sh
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        with:
+          key: linux-clang-cpu-vision-${{ matrix.variant }}
+          restore-keys: |
+            linux-clang-main
+            linux-clang-
+          max-size: 3G
+          save: false
+
+      - name: build cata_test
+        run: |
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          cmake --build build --target cata_test -j 4
+
+      - name: all tests with CPU compute
+        timeout-minutes: 75
+        run: |
+          echo "::add-matcher::build-scripts/problem-matchers/catch2.json"
+          Xvfb :99 -screen 0 1280x1024x24 &
+          xvfb_pid=$!
+          trap 'kill "$xvfb_pid" 2>/dev/null || true' EXIT
+          export DISPLAY=:99
+          sleep 1
+          build-scripts/run-linux-test-shards.ts --mode file-tags --jobs 4 --non-slow-shards 16 build/tests/cata_test -- \
+            --min-duration 20 --use-colour yes --rng-seed time --error-format=github-action 2>&1 | tee test.log
+          exit "${PIPESTATUS[0]}"
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: cpu-tests-${{ matrix.variant }}
+          path: test.log
