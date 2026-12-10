@@ -1320,7 +1320,7 @@ auto is_sheltered(const map& m, const tripoint_bub_ms& p) -> bool {
 auto is_in_sunlight(const map& m, const tripoint_bub_ms& p, const weather_type_id& weather)
     -> bool {
     // TODO: Remove that game reference and include light in weather data
-    return m.is_outside(p) && g->light_level(p.z()) >= 40 && !is_night(calendar::turn)
+    return !is_sheltered(m, p) && g->light_level(p.z()) >= 40 && !is_night(calendar::turn)
         && weather->sun_intensity >= sun_intensity_type::light;
 }
 

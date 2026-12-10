@@ -12,6 +12,9 @@
 #include "state_helpers.h"
 #include "type_id.h"
 #include "utils/generic_factory.h"
+#include "vehicle/vehicle.h"
+#include "vehicle/vpart_position.h"
+#include "vehicle/vpart_range.h"
 #include "weather/weather.h"
 #include "weather/weather_gen.h"
 #include "weather/wind_noise.h"
@@ -19,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <vector>
 
@@ -567,4 +571,27 @@ TEST_CASE("describes wind by Beaufort force in km/h", "[weather]") {
 TEST_CASE("gives wind noise of 2.24 dB per m/s up to 150 dB", "[weather]") {
     CHECK(wind_noise_db(units::from_kmh(36)) == 22);
     CHECK(wind_noise_db(units::from_kmh(360)) == 150);
+}
+
+/// Checks that a character under a closed vehicle roof is out of the sun (issue #10298).
+/// A sunlight-sensitive character in an RV took sun damage, because the sunlight check looked
+/// only at the terrain above, and the road under a car has open sky. The test parks a car at noon
+/// in sunny weather, then checks a roofed tile inside the car and an open tile 10 tiles away.
+TEST_CASE("roofed_vehicle_tile_is_out_of_the_sun", "[weather][vehicle]") {
+    clear_all_state();
+    set_time(calendar::turn_zero + 12_hours);
+    get_weather().weather_override = weather_type_id("test_weather_basic");
+    get_weather().weather_id = weather_type_id("test_weather_basic");
+    auto& here = get_map();
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    auto* const veh = here.add_vehicle(vproto_id("car_test"), origin, 0_degrees, 0, 0);
+    REQUIRE(veh != nullptr);
+    auto roofed = std::optional<tripoint_bub_ms>{};
+    for (const vpart_reference& vp : veh->get_all_parts()) {
+        if (vp.is_inside()) { roofed = vp.pos(); }
+    }
+    REQUIRE(roofed);
+
+    REQUIRE(g->is_in_sunlight(origin + tripoint_rel_ms(0, 10, 0)));
+    CHECK_FALSE(g->is_in_sunlight(*roofed));
 }
