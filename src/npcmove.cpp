@@ -1528,7 +1528,7 @@ void npc::act_shoot()
 
     aim();
     if( is_hallucination() ) {
-        pretend_fire( this, mode.qty, *mode );
+        pretend_fire( this, std::min( mode.qty, item_funcs::shots_remaining( *this, *mode ) ), *mode );
     } else {
         add_msg( m_debug, "%s recoil on firing: %s", name, recoil );
         ranged::fire_gun( *this, tar, mode.qty, *mode, nullptr );
@@ -1860,7 +1860,7 @@ npc_action npc::method_of_attack()
                       cbm_fake_active->gun_current_mode();
     if( !can_use_gun || dist == 0 ||
         ( g_mode && ( ( use_silent && !g_mode->is_silent() ) ||
-                      ( item_funcs::shots_remaining( *this, *g_mode ) < g_mode.qty ) ) ) ) {
+                      ( item_funcs::shots_remaining( *this, *g_mode ) == 0 ) ) ) ) {
         g_mode = gun_mode();
     }
 

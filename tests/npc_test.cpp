@@ -743,3 +743,39 @@ TEST_CASE("follower_finishes_pulping_a_corpse_away_from_the_player", "[npc]") {
     CAPTURE(follower.bub_pos());
     CHECK_FALSE(corpse.can_revive());
 }
+
+/// Checks that an NPC fights on with a burst gun that holds less than a burst (issue #7091). The
+/// NPC kept the burst mode because its spare magazine holds enough rounds, then dropped the mode at
+/// the attack because the gun could not fire a whole burst. It did not reload either, because the
+/// gun still had a round, so it stood still. The pistol holds 1 round and fires bursts of 3, and
+/// the target stands 3 tiles away. The NPC gets 10 turns to aim and fire, or to reload. A
+/// hallucinated NPC fakes the shots, and must not fake more shots than the gun holds.
+TEST_CASE("npc_fires_the_last_round_of_a_burst_gun", "[npc]") {
+    clear_all_state();
+    build_test_map(ter_id("t_floor"));
+    g->faction_manager_ptr->create_if_needed();
+    set_time(calendar::turn_zero + 12_hours);
+    move_player_out_of_the_way();
+    auto& npc_ = spawn_npc(tripoint_bub_ms(60, 60, 0), "test_talker");
+    clear_character(npc_);
+    npc_.set_attitude(NPCATT_NULL);
+    npc_.set_skill_level(skill_id("gun"), 10);
+    npc_.set_skill_level(skill_id("pistol"), 10);
+    npc_.hallucination = GENERATE(false, true);
+    CAPTURE(npc_.hallucination);
+    arm_character(npc_, "test_burst_glock");
+    auto& gun = npc_.primary_weapon();
+    REQUIRE(gun.gun_set_mode(gun_mode_id("AUTO")));
+    gun.ammo_consume(gun.ammo_remaining() - 1, npc_.bub_pos());
+    REQUIRE(gun.ammo_remaining() == 1);
+    auto& spare = npc_.i_add(item::spawn("glockmag_test"));
+    spare.ammo_set(spare.ammo_default());
+    spawn_test_monster("mon_test_npc_target", npc_.bub_pos() + point(3, 0));
+    g->m.build_map_cache(0);
+
+    for (auto turn = 0; turn < 10 && gun.ammo_remaining() == 1; ++turn) {
+        npc_.set_moves(100);
+        npc_.move();
+    }
+    CHECK(gun.ammo_remaining() != 1);
+}

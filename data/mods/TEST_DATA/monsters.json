@@ -276,5 +276,14 @@
     "description": "This monster exists only for testing purposes.",
     "default_faction": "fungus",
     "species": [ "FUNGUS" ]
+  },
+  {
+    "id": "mon_test_npc_target",
+    "copy-from": "debug_mon",
+    "type": "MONSTER",
+    "name": { "str": "NPC target test monster" },
+    "description": "This monster exists only for testing purposes.",
+    "default_faction": "zombie",
+    "diff": 10
   }
 ]
