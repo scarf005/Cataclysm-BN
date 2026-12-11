@@ -1,0 +1,29 @@
+name: Port credit
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: port-credit-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  port-credit:
+    runs-on: ubuntu-slim
+    steps:
+      # Check out the base branch, never the pull request, because this job has a write token.
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts/port_credit.ts
+          sparse-checkout-cone-mode: false
+
+      - uses: denoland/setup-deno@v2
+
+      - name: Request changes on ports without credit
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+        run: deno run --allow-net=api.github.com --allow-env --allow-read scripts/port_credit.ts
