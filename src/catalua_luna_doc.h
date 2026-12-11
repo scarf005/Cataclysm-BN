@@ -36,6 +36,8 @@ enum art_effect_passive : int;
 enum vitamin_type : int;
 enum class ot_match_type : int;
 enum moon_phase : int;
+enum class precip_class : int;
+enum class sun_intensity_type : int;
 
 namespace sfx
 {
@@ -46,6 +48,7 @@ class avatar;
 class Character;
 class character_id;
 class Creature;
+class computer_session;
 struct power_stat;
 class distribution_grid;
 class distribution_grid_tracker;
@@ -98,6 +101,8 @@ struct omt_find_params;
 struct oter_t;
 struct species_type;
 struct trap;
+struct weather_type;
+struct weather_state;
 class MonsterGroup;
 struct uilist_entry;
 struct book_recipe;
@@ -196,6 +201,7 @@ LUNA_VAL( Character, "Character" );
 LUNA_VAL( character_id, "CharacterId" );
 LUNA_VAL( color_id, "Color" );
 LUNA_VAL( Creature, "Creature" );
+LUNA_VAL( weather_state, "WeatherState" );
 LUNA_VAL( damage_instance, "DamageInstance" );
 LUNA_VAL( damage_unit, "DamageUnit" );
 LUNA_VAL( dealt_damage_instance, "DealtDamageInstance" );
@@ -222,6 +228,7 @@ LUNA_VAL( player, "Player" );
 LUNA_VAL( point, "Point" );
 LUNA_VAL( string_input_popup, "PopupInputStr" );
 LUNA_VAL( query_popup, "QueryPopup" );
+LUNA_VAL( computer_session, "ComputerSession" );
 LUNA_VAL( SkillLevelMap, "SkillLevelMap" );
 LUNA_VAL( SkillLevel, "SkillLevel" );
 LUNA_VAL( fake_spell, "SpellSimple" )
@@ -285,6 +292,7 @@ LUNA_ID( species_type, "SpeciesType" )
 LUNA_ID( spell_type, "SpellType" )
 LUNA_ID( ter_t, "Ter" )
 LUNA_ID( trap, "Trap" )
+LUNA_ID( weather_type, "Weather" )
 LUNA_ID( MonsterGroup, "MonsterGroup" )
 LUNA_ID( perk, "Perk" )
 LUNA_ID( weapon_category, "WeaponCategory" )
@@ -319,6 +327,8 @@ LUNA_ENUM( art_effect_passive, "ArtifactEffectActive" )
 LUNA_ENUM( phase_id, "Phase" )
 LUNA_ENUM( vitamin_type, "VitaminType" )
 LUNA_ENUM( moon_phase, "MoonPhase" );
+LUNA_ENUM( precip_class, "PrecipClass" )
+LUNA_ENUM( sun_intensity_type, "SunIntensity" )
 
 // ISlot
 LUNA_VAL( islot_container, "IslotContainer" );

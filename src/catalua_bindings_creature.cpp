@@ -45,6 +45,7 @@
 #include "skill.h"
 #include "trap.h"
 #include "type_id.h"
+#include "utils/sprite_override.h"
 
 #include <climits>
 #include <iterator>
@@ -308,6 +309,24 @@ void cata::detail::reg_creature( sol::state &lua )
 
         DOC( "Sets an arbitrary key : value pair for the creature.NPC dialogue system uses this, with the format(\"npctalk_var\" + \"_\" + type_var + \"_\" + var_context + \"_\" + var_base_name) used for the key, skipping type or context if empty." );
         SET_FX_T( set_value, void( const std::string &, const std::string & ) );
+        DOC( "Draws the creature with another tile, such as a monster id or a tile added with `mod_tileset`. It only changes the picture, and is saved with the creature.  " );
+        DOC( "An empty id removes the override. A tile id without a sprite in the active tileset is ignored." );
+        luna::set_fx( ut, "set_sprite_override", []( Creature & cr, const std::string & tile_id )
+        {
+            if( tile_id.empty() ) {
+                cr.remove_value( sprite_override_key );
+            } else {
+                cr.set_value( sprite_override_key, tile_id );
+            }
+        } );
+        DOC( "Draws the creature with its own sprite again." );
+        luna::set_fx( ut, "clear_sprite_override", []( Creature & cr ) { cr.remove_value( sprite_override_key ); } );
+        DOC( "Returns the tile id set by `set_sprite_override`, or nil." );
+        luna::set_fx( ut, "get_sprite_override", []( const Creature & cr ) -> sol::optional<std::string> {
+            const auto tile_id = cr.get_value( sprite_override_key );
+            if( tile_id.empty() ) { return sol::nullopt; }
+            return tile_id;
+        } );
         DOC( "Removes an arbitrary entry using the same key format as set_value." );
         SET_FX_T( remove_value, void( const std::string & ) );
         DOC( "Retrieves an arbitrary entry using the same key format as set_value." );
@@ -422,6 +441,9 @@ void cata::detail::reg_creature( sol::state &lua )
         SET_FX_T( has_grab_break_tec, bool() const );
 
         luna::set_fx( ut, "get_weight_capacity", []( UT_CLASS & cr ) -> std::int64_t { return cr.weight_capacity().value(); } );
+
+        DOC( "Kills the creature. `killer` gets credit for the kill." );
+        luna::set_fx( ut, "die", []( UT_CLASS & cr, sol::optional<Creature *> killer ) { cr.die( killer.value_or( nullptr ) ); } );
     }
 #undef UT_CLASS // #define UT_CLASS Creature
 }
@@ -456,6 +478,10 @@ void cata::detail::reg_monster( sol::state &lua )
         SET_FX_T( hasten_upgrade, void() );
         SET_FX_T( get_upgrade_time, int() const );
         SET_FX_T( try_upgrade, void( bool ) );
+        DOC( "Sets the day on which the next upgrade is due, as counted by `gapi.get_evolution_day`. Types with `age_grow` count calendar days instead. A negative day rolls a new date counted from today." );
+        SET_FX_T( set_upgrade_time, void( int ) );
+        DOC( "Freezes (false) or unfreezes (true) upgrades of this monster. Types without an upgrade path stay frozen." );
+        SET_FX_T( set_upgrades_enabled, void( bool ) );
         SET_FX_T( try_reproduce, void() );
         SET_FX_T( refill_udders, void() );
         DOC( "Whether this monster's current type and runtime state contain the exact attack ID." );
@@ -1456,6 +1482,10 @@ void cata::detail::reg_character( sol::state &lua )
             return c.use_charges( what, qty, [&filter]( const item & it ) { return filter( it ); } );
         } ) );
         SET_FX( use_charges_if_avail );
+        DOC( "Returns true if the character carries at least `quantity` items of a type" );
+        luna::set_fx( ut, "has_amount", []( const UT_CLASS & c, const itype_id & what, int quantity ) { return c.has_amount( what, quantity ); } );
+        DOC( "Removes `quantity` items of a type from the character and returns them" );
+        luna::set_fx( ut, "use_amount", []( UT_CLASS & c, const itype_id & what, int quantity ) -> std::vector<detached_ptr<item>> { return c.use_amount( what, quantity ); } );
 
         DOC( "Returns the crafting inventory for this character (includes nearby items)" );
         luna::set_fx( ut, "crafting_inventory", []( UT_CLASS & ch ) -> const inventory & {

@@ -1,4 +1,5 @@
 #include "action_time_scale.h"
+#include "catalua/consume_callbacks.h"
 #include "item/active_item_cache.h"
 #include "activity_handlers.h"
 #include "avatar.h"
@@ -591,10 +592,10 @@ void npc::assess_danger()
     // Find our Character friends and enemies.
     // NPC friends are cached across turns; only rebuild when faction membership or active NPC
     // list changes (tracked via g_npc_friends_dirty_version).
-    std::vector<weak_ptr_fast<Creature>> hostile_guys;
+    std::vector<weak_ptr_fast<Creature>> hostiles;
     auto friend_positions = std::vector<tripoint_bub_ms> {};
-    const auto remember_friend_position = [&]( const weak_ptr_fast<Creature> &guy ) {
-        if( auto ally = guy.lock() ) {
+    const auto remember_friend_position = [&]( const weak_ptr_fast<Creature> &npc_ ) {
+        if( auto ally = npc_.lock() ) {
             friend_positions.push_back( ally->bub_pos() );
         }
     };
@@ -606,24 +607,24 @@ void npc::assess_danger()
             ai_cache.cached_npc_friends.clear();
         }
         for( const shared_ptr_fast<npc> &npc_ptr : g->raw_npcs() ) {
-            const npc &guy = *npc_ptr;
-            if( &guy == this || guy.is_dead() ) {
+            const npc &npc_ = *npc_ptr;
+            if( &npc_ == this || npc_.is_dead() ) {
                 continue;
             }
-            if( has_faction_relationship( guy, npc_factions::watch_your_back ) ) {
+            if( has_faction_relationship( npc_, npc_factions::watch_your_back ) ) {
                 if( friends_dirty ) {
-                    ai_cache.cached_npc_friends.emplace_back( g->shared_from( guy ) );
+                    ai_cache.cached_npc_friends.emplace_back( g->shared_from( npc_ ) );
                 }
-            } else if( attitude_to( guy ) != Attitude::A_NEUTRAL && sees( guy ) ) {
-                hostile_guys.emplace_back( g->shared_from( guy ) );
+            } else if( attitude_to( npc_ ) != Attitude::A_NEUTRAL && sees( npc_ ) ) {
+                hostiles.emplace_back( g->shared_from( npc_ ) );
             }
         }
         if( friends_dirty ) {
             ai_cache.npc_friends_version = current_version;
         }
-        for( const weak_ptr_fast<Creature> &guy : ai_cache.cached_npc_friends ) {
-            ai_cache.friends.emplace_back( guy );
-            remember_friend_position( guy );
+        for( const weak_ptr_fast<Creature> &npc_ : ai_cache.cached_npc_friends ) {
+            ai_cache.friends.emplace_back( npc_ );
+            remember_friend_position( npc_ );
         }
     }
     // Followers must keep an invisible player in their friendly-fire checks.
@@ -631,7 +632,7 @@ void npc::assess_danger()
                              sees( player_character.bub_pos() );
     if( sees_player ) {
         if( is_enemy() ) {
-            hostile_guys.emplace_back( g->shared_from( player_character ) );
+            hostiles.emplace_back( g->shared_from( player_character ) );
         } else if( is_friendly( player_character ) ) {
             auto player_ref = g->shared_from( player_character );
             friend_positions.push_back( player_character.bub_pos() );
@@ -730,7 +731,7 @@ void npc::assess_danger()
         }
     } // assess_all_monsters
 
-    if( assessment == 0.0 && hostile_guys.empty() ) {
+    if( assessment == 0.0 && hostiles.empty() ) {
         ai_cache.danger_assessment = assessment;
         return;
     }
@@ -751,11 +752,11 @@ void npc::assess_danger()
             return 0.0f;
         }
         bool is_too_close = dist <= def_radius;
-        for( const weak_ptr_fast<Creature> &guy : ai_cache.friends ) {
+        for( const weak_ptr_fast<Creature> &npc_ : ai_cache.friends ) {
             if( self_defense_only ) {
                 break;
             }
-            if( auto ally = guy.lock() ) {
+            if( auto ally = npc_.lock() ) {
                 is_too_close |= too_close( foe.bub_pos(), ally->bub_pos(), def_radius );
                 if( is_too_close ) {
                     break;
@@ -778,21 +779,21 @@ void npc::assess_danger()
         return foe_threat;
     };
 
-    for( const weak_ptr_fast<Creature> &guy : hostile_guys ) {
-        player *foe = dynamic_cast<player *>( guy.lock().get() );
+    for( const weak_ptr_fast<Creature> &npc_ : hostiles ) {
+        player *foe = dynamic_cast<player *>( npc_.lock().get() );
         if( foe && foe->is_npc() ) {
             assessment += handle_hostile( *foe, evaluate_enemy( *foe ), "bandit", "kill_npc" );
         }
     }
 
-    for( const weak_ptr_fast<Creature> &guy : ai_cache.friends ) {
-        player *ally = dynamic_cast<player *>( guy.lock().get() );
+    for( const weak_ptr_fast<Creature> &npc_ : ai_cache.friends ) {
+        player *ally = dynamic_cast<player *>( npc_.lock().get() );
         if( !( ally && ally->is_npc() ) ) {
             continue;
         }
-        float guy_threat = evaluate_enemy( *ally );
+        float ally_threat = evaluate_enemy( *ally );
         float min_danger = assessment >= NPC_DANGER_VERY_LOW ? NPC_DANGER_VERY_LOW : -10.0f;
-        assessment = std::max( min_danger, assessment - guy_threat * 0.5f );
+        assessment = std::max( min_danger, assessment - ally_threat * 0.5f );
     }
 
     if( sees_player ) {
@@ -2294,15 +2295,16 @@ npc_action npc::address_needs( float danger )
                     }
                 }
             }
-            for( const npc &guy : g->all_npcs() ) {
-                if( &guy == this || !guy.is_ally( *this ) || guy.bub_pos().z() != bub_pos().z() || !sees( guy ) ) {
+            for( const npc &npc_ : g->all_npcs() ) {
+                if( &npc_ == this || !npc_.is_ally( *this ) || npc_.bub_pos().z() != bub_pos().z() ||
+                    !sees( npc_ ) ) {
                     continue;
                 }
-                healing_options try_to_fix_other = patient_assessment( guy );
+                healing_options try_to_fix_other = patient_assessment( npc_ );
                 if( try_to_fix_other.any_true() ) {
                     ai_cache.can_heal = has_healing_options( try_to_fix_other );
                     if( ai_cache.can_heal.any_true() ) {
-                        ai_cache.ally = g->shared_from( guy );
+                        ai_cache.ally = g->shared_from( npc_ );
                         return npc_heal_player;
                     }
                 }
@@ -4370,8 +4372,21 @@ void npc::use_painkiller()
 // Not be unhealthy
 // Not have side effects
 // Be eaten before it rots (favor soon-to-rot perishables)
-static float rate_food( const item &it, int want_nutr, int want_quench )
+namespace
 {
+
+struct food_rating_options {
+    int want_nutr;
+    int want_quench;
+    /// Values set by Lua; they replace the item's own in the rating.
+    consume_overrides overrides;
+};
+
+} // namespace
+
+static float rate_food( const item &it, const food_rating_options &opts )
+{
+    const auto &[want_nutr, want_quench, overrides] = opts;
     const auto &food = it.get_comestible();
     if( !food ) {
         return 0.0f;
@@ -4381,8 +4396,11 @@ static float rate_food( const item &it, int want_nutr, int want_quench )
         return 0.0;
     }
 
-    int nutr = food->get_default_nutr();
-    int quench = food->quench;
+    const int nutr = overrides.kcal
+                     ? static_cast<int>( *overrides.kcal / islot_comestible::kcal_per_nutr )
+                     : food->get_default_nutr();
+    const int quench = overrides.thirst.value_or( food->quench );
+    const int fun = overrides.fun.value_or( it.get_comestible_fun() );
 
     if( nutr <= 0 && quench <= 0 ) {
         // Not food - may be salt, drugs etc.
@@ -4414,9 +4432,9 @@ static float rate_food( const item &it, int want_nutr, int want_quench )
     }
 
     float weight = std::max( 1.0, 10.0 * relative_rot );
-    if( it.get_comestible_fun() < 0 ) {
+    if( fun < 0 ) {
         // This helps to avoid eating stuff like flour
-        weight /= ( -it.get_comestible_fun() ) + 1;
+        weight /= ( -fun ) + 1;
     }
 
     if( food->healthy < 0 ) {
@@ -4465,9 +4483,14 @@ bool npc::consume_food()
     for( size_t i = 0; i < slice.size(); i++ ) {
         const item &it = *slice[i]->front();
         if( const item *food_item = it.get_food() ) {
-            float cur_weight = rate_food( *food_item, want_hunger, want_quench );
+            const auto overrides = query_consume_overrides( *this, *food_item );
+            float cur_weight = rate_food( *food_item, {
+                .want_nutr = want_hunger,
+                .want_quench = want_quench,
+                .overrides = overrides
+            } );
             // Note: will_eat is expensive, avoid calling it if possible
-            if( cur_weight > best_weight && will_eat( *food_item ).success() ) {
+            if( cur_weight > best_weight && will_eat( *food_item, false, overrides ).success() ) {
                 best_weight = cur_weight;
                 index = i;
             }

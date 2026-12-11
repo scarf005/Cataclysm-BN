@@ -58,11 +58,11 @@ auto print_button( const catacurses::window &w, const button_options &opts ) -> 
 ## Workflow
 
 1. Issue link: fetch it with `gh`, then `git gtr new <type>/<issue-id>/<slug>` (`feat`, `fix`, `refactor`, `chore`, `build`, `ci`).
-2. Format touched files before building or testing (`just fmt-cpp <files>`, `just fmt-json <files>`, `deno fmt`, `deno task dprint fmt`). If only a broad target fits (`cmake --build build --target format` / `style-json-parallel`), revert unrelated formatter changes.
+2. Format touched files before building or testing (`just fmt <files>`). If only a broad target fits (`cmake --build build --target format`), revert unrelated formatter changes.
 3. Build the game and tests: `just build [tiles|curses|all] [--no-sound]`. Run with `just run [tiles|curses] [game args...]` (builds if missing).
 4. Add/update Catch2 tests in `tests/` and run checks:
    ```sh
-   ./out/build/linux-full/tests/cata_test-tiles "[optional-filter]"
+   just test tiles "[optional-filter]"  # builds the tests if missing
    ./build-scripts/lint-json.sh
    just run tiles --check-mods
    deno task docs:gen  # when lua_annotations.lua or docs/en/mod/lua/reference/lua.md conflict
@@ -84,4 +84,4 @@ If a mistake is found during a task, update AGENTS.md or the skill and fix the c
 
 - Digital files keep at least 1 ml volume; zero-volume items are rejected, including scanned books.
 - When generated or pulled files stop being tracked, verify ignore rules (`git status --ignored` or run the generator) and that every CI and release consumer still gets them.
-- References: [Code Style](./docs/en/dev/explanation/code_style.md), [Building](./docs/en/dev/guides/building/cmake.md), [Formatting](./docs/en/dev/guides/formatting.md), [Dev Index](./docs/en/dev/), [LLM Review Guide](./.github/llm_review_guide.md). Use `_( "text" )` for L10n.
+- References: [Code Style](./docs/en/dev/code/code_style.md), [Building](./docs/en/dev/building/cmake.md), [Formatting](./docs/en/dev/workflow/formatting.md), [Dev Index](./docs/en/dev/), [LLM Review Guide](./.github/llm_review_guide.md). Use `_( "text" )` for L10n.
