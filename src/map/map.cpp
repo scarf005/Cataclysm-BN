@@ -1728,9 +1728,22 @@ auto map::vehicle_vehicle_collision(
         veh2.damage_all(dmg2_part / 2, dmg2_part, DT_BASH, tripoint_mnt_veh(epicenter2.raw()));
     }
 
-    if (dmg_veh1 > 800) { veh.skidding = true; }
-
-    if (dmg_veh2 > 800) { veh2.skidding = true; }
+    // Skid when the collision changes the speed of a vehicle by more than 5.3 m/s, the old limit of
+    // 800 damage for a 1500 kg car. A heavy vehicle that hits a light one keeps its course.
+    const auto skids = [&](const vehicle& v, const float dmg, const float impulse) {
+        constexpr auto skid_delta_v_mps = 5.3f;
+        if (vertical) { return dmg > 800; }
+        return dmg > 0 && impulse / to_kilogram(v.total_mass()) > skid_delta_v_mps;
+    };
+    if (skids(veh, dmg_veh1, veh1_impulse)) { veh.skidding = true; }
+    if (skids(veh2, dmg_veh2, veh2_impulse)) { veh2.skidding = true; }
+    // A skidding vehicle moves along `move`, which points along its new velocity. A negative speed
+    // would move it back into the other vehicle.
+    if (!vertical) {
+        for (auto* const v : {&veh, &veh2}) {
+            if (v->skidding) { v->velocity = std::abs(v->velocity); }
+        }
+    }
 
     // Return the impulse of the collision
     return dmg_veh1;

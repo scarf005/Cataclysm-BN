@@ -114,3 +114,105 @@ TEST_CASE("vehicle_collision_with_hallucination_terminates", "[vehicle]") {
     CHECK(hallucination.is_dead());
     CHECK(veh_ptr->velocity == 5000);
 }
+
+namespace {
+
+struct ram_result {
+    int velocity;
+    bool skidding;
+};
+
+/// Drive a vehicle east from (30, 60) until it stops or hits another vehicle.
+auto drive_east(vehicle* veh, const int velocity) -> ram_result {
+    auto& here = get_map();
+    veh->velocity = velocity;
+    for (auto step = 0; step < 20 && veh->velocity != 0; ++step) {
+        auto* moved = here.move_vehicle(*veh, tripoint_rel_ms(1, 0, 0), veh->face);
+        // move_vehicle returns nullptr after a vehicle collision. The rammer still exists.
+        if (moved == nullptr) { break; }
+        veh = moved;
+    }
+    return {.velocity = veh->velocity, .skidding = veh->skidding};
+}
+
+auto spawn_eastbound(const char* proto) -> vehicle* {
+    clear_all_state();
+    build_test_map(ter_id("t_pavement"));
+    clear_vehicles();
+    auto* veh =
+        get_map().add_vehicle(vproto_id(proto), tripoint_bub_ms(30, 60, 0), 0_degrees, 0, 0);
+    REQUIRE(veh != nullptr);
+    return veh;
+}
+
+} // namespace
+
+/// A test wall with bash strength 100 in the way of a 6.9 t semi truck and a 1 t car, both at
+/// 5 m/s. Breaking the wall costs 30 kJ. The truck carries 86 kJ and drives through. The car
+/// carries 13 kJ and stops.
+TEST_CASE("heavy_vehicle_breaks_wall_that_stops_light_vehicle", "[vehicle]") {
+    const auto wall_pos = tripoint_bub_ms(40, 60, 0);
+    const auto ram = [&](const char* proto) {
+        auto* veh = spawn_eastbound(proto);
+        get_map().ter_set(wall_pos, ter_id("t_wall_ram_test"));
+        get_map().build_map_cache(0, true);
+        return drive_east(veh, 500);
+    };
+
+    SECTION("semi truck") {
+        const auto result = ram("semi_truck_test");
+        CHECK(get_map().ter(wall_pos) != ter_id("t_wall_ram_test"));
+        CHECK(result.velocity > 0);
+    }
+    SECTION("car") {
+        const auto result = ram("car_test");
+        CHECK(get_map().ter(wall_pos) == ter_id("t_wall_ram_test"));
+        CHECK(result.velocity == 0);
+    }
+}
+
+/// A parked car (engine off, brake hold on) that got hit at 15 m/s keeps rolling for a turn.
+/// The same car at 5 m/s stops in one turn.
+TEST_CASE("parked_car_rolls_after_hard_hit", "[vehicle]") {
+    auto* car = spawn_eastbound("car_test");
+    REQUIRE(car->brake_hold);
+    REQUIRE(!car->engine_on);
+
+    car->velocity = 1500;
+    car->gain_moves();
+    CHECK(car->velocity > 0);
+
+    car->velocity = 500;
+    car->gain_moves();
+    CHECK(car->velocity == 0);
+}
+
+/// A 6.9 t semi truck at 10 m/s rams the side of a parked car at x 44. In the next turn the car
+/// moves on to the east, away from the truck. It does not stay in front of the truck.
+TEST_CASE("rammed_car_moves_away_from_rammer", "[vehicle]") {
+    auto* truck = spawn_eastbound("semi_truck_test");
+    auto* car =
+        get_map().add_vehicle(vproto_id("car_test"), tripoint_bub_ms(44, 60, 0), 90_degrees, 0, 0);
+    REQUIRE(car != nullptr);
+    get_map().build_map_cache(0, true);
+    drive_east(truck, 1000);
+    REQUIRE(car->velocity != 0);
+
+    get_map().vehmove();
+    CHECK(car->bub_ms_location().x() > 44);
+}
+
+/// A 6.9 t semi truck at 10 m/s rams a parked 1 t car and keeps its course.
+/// A 1 t car at 20 m/s that rams the same parked car skids.
+TEST_CASE("only_large_speed_change_makes_rammer_skid", "[vehicle]") {
+    const auto ram = [](const char* proto, const int velocity) {
+        auto* veh = spawn_eastbound(proto);
+        REQUIRE(get_map().add_vehicle(
+            vproto_id("car_test"), tripoint_bub_ms(44, 60, 0), 90_degrees, 0, 0));
+        get_map().build_map_cache(0, true);
+        return drive_east(veh, velocity);
+    };
+
+    SECTION("semi truck") { CHECK(!ram("semi_truck_test", 1000).skidding); }
+    SECTION("car") { CHECK(ram("car_test", 2000).skidding); }
+}
