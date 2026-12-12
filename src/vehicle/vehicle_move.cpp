@@ -515,8 +515,8 @@ struct terrain_smash_result {
 };
 
 /// Break the terrain at `pos` with the kinetic energy of the vehicle.
-/// Each break costs energy and the vehicle continues with what is left.
-/// The vehicle stops when it cannot pay for the next break or the tile stays impassable.
+/// Each break costs energy for the resistance that `map::bash` rolled, and the vehicle continues
+/// with what is left. The vehicle stops when a bash fails or the tile stays impassable.
 auto smash_terrain(const terrain_smash_options& o) -> terrain_smash_result {
     auto energy = 0.5f * o.mass * o.velocity * o.velocity;
     auto smashed = false;
@@ -524,24 +524,20 @@ auto smash_terrain(const terrain_smash_options& o) -> terrain_smash_result {
          i < max_terrain_smashes && o.here.is_bashable_ter_furn(o.pos, false)
          && (i == 0 || o.here.impassable_ter_furn(o.pos));
          ++i) {
-        const auto roll = static_cast<float>(rng_float(0, 1));
-        const auto smin = o.here.bash_resistance(o.pos);
-        const auto resistance = smin + roll * (o.here.bash_strength(o.pos) - smin);
-        const auto cost =
-            std::max(1.0f, terrain_bash_joules_per_resistance_sq * resistance * resistance);
-        if (energy < cost) { return {.smashed = smashed, .velocity = 0}; }
         const auto params = bash_params{
-            .strength = static_cast<int>(std::ceil(resistance)),
+            .strength = static_cast<int>(std::sqrt(energy / terrain_bash_joules_per_resistance_sq)),
             .silent = false,
             .destroy = false,
             .bash_floor = false,
-            .roll = roll,
+            .roll = static_cast<float>(rng_float(0, 1)),
             .bashing_from_above = false,
         };
-        if (!o.here.bash(o.pos, params, o.veh).success) {
-            return {.smashed = smashed, .velocity = 0};
-        }
-        energy -= cost;
+        const auto result = o.here.bash(o.pos, params, o.veh);
+        if (!result.success) { return {.smashed = smashed, .velocity = 0}; }
+        const auto cost =
+            terrain_bash_joules_per_resistance_sq
+            * static_cast<float>(result.resistance * result.resistance);
+        energy = std::max(0.0f, energy - std::max(1.0f, cost));
         smashed = true;
     }
     if (o.here.impassable_ter_furn(o.pos)) { return {.smashed = smashed, .velocity = 0}; }
@@ -764,8 +760,10 @@ auto vehicle::part_collision(const vehicle_part_collision_options& options) -> v
                 .veh = this,
             });
             smashed = result.smashed;
-            const auto lost_momentum = mass * std::abs(vel1 - result.velocity);
-            impulse_veh = std::min(lost_momentum, damage_to_impulse(bash_max / dmg_mod));
+            // Part damage uses the impulse of an impact with the terrain mass, as for other
+            // collisions. It grows with speed, also when the vehicle breaks through.
+            const auto impact = mass * mass2 / (mass + mass2) * (1 + e) * std::abs(vel1);
+            impulse_veh = std::min(impact, damage_to_impulse(bash_max / dmg_mod));
             part_dmg = impulse_to_damage(impulse_veh);
             coll_velocity = mps_to_cmps(result.velocity);
             add_msg(m_debug, "%s hit %s at %.2f m/s and left at %.2f m/s", name, ret.target_name,

@@ -171,6 +171,21 @@ TEST_CASE("heavy_vehicle_breaks_wall_that_stops_light_vehicle", "[vehicle]") {
     }
 }
 
+/// A test door with bash strength 30, or 60 with door blocking furniture next to it, in the way of
+/// a 6.9 t semi truck at 5 m/s. The truck carries 86 kJ, enough for strength 169. It breaks the
+/// blocked door, which needs 60, and drives on.
+TEST_CASE("heavy_vehicle_breaks_blocked_door", "[vehicle]") {
+    auto* truck = spawn_eastbound("semi_truck_test");
+    const auto door_pos = tripoint_bub_ms(40, 60, 0);
+    get_map().ter_set(door_pos, ter_id("t_door_ram_test"));
+    get_map().furn_set(tripoint_bub_ms(40, 59, 0), furn_str_id("f_door_block_test"));
+    get_map().build_map_cache(0, true);
+
+    const auto result = drive_east(truck, 500);
+    CHECK(get_map().ter(door_pos) != ter_id("t_door_ram_test"));
+    CHECK(result.velocity > 0);
+}
+
 /// A parked car (engine off, brake hold on) that got hit at 15 m/s keeps rolling for a turn.
 /// The same car at 5 m/s stops in one turn.
 TEST_CASE("parked_car_rolls_after_hard_hit", "[vehicle]") {
@@ -187,8 +202,9 @@ TEST_CASE("parked_car_rolls_after_hard_hit", "[vehicle]") {
     CHECK(car->velocity == 0);
 }
 
-/// A 6.9 t semi truck at 10 m/s rams the side of a parked car at x 44. In the next turn the car
-/// moves on to the east, away from the truck. It does not stay in front of the truck.
+/// A 6.9 t semi truck at 10 m/s rams the side of a parked car at x 44. The push points a little
+/// against the way the car faces, so the car gets a negative speed. In the next turn the car moves
+/// on to the east, away from the truck. It does not move back in front of the truck.
 TEST_CASE("rammed_car_moves_away_from_rammer", "[vehicle]") {
     auto* truck = spawn_eastbound("semi_truck_test");
     auto* car =
@@ -196,7 +212,7 @@ TEST_CASE("rammed_car_moves_away_from_rammer", "[vehicle]") {
     REQUIRE(car != nullptr);
     get_map().build_map_cache(0, true);
     drive_east(truck, 1000);
-    REQUIRE(car->velocity != 0);
+    REQUIRE(car->velocity < 0);
 
     get_map().vehmove();
     CHECK(car->bub_ms_location().x() > 44);

@@ -380,4 +380,23 @@
     "flags": ["NOITEM", "WALL"],
     "bash": { "str_min": 100, "str_max": 100, "sound": "crash!", "sound_fail": "bash!", "ter_set": "t_null" },
   },
+  {
+    "type": "terrain",
+    "id": "t_door_ram_test",
+    "name": "ramming test door",
+    "description": "A closed door with fixed bash strengths: 30, or 60 when furniture blocks it.",
+    "symbol": "+",
+    "color": "brown",
+    "move_cost": 0,
+    "flags": ["NOITEM", "DOOR"],
+    "bash": {
+      "str_min": 30,
+      "str_max": 30,
+      "str_min_blocked": 60,
+      "str_max_blocked": 60,
+      "sound": "crash!",
+      "sound_fail": "bash!",
+      "ter_set": "t_null",
+    },
+  },
 ]
