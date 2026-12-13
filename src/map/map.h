@@ -2144,6 +2144,26 @@ protected:
     // fills lm with sunlight. pzlev is current player's zlevel. Writes only the lm of @p levels
     // (bit z + OVERMAP_DEPTH). The other levels keep their lightmaps.
     void build_sunlight_cache(int pzlev, const std::bitset<OVERMAP_LAYERS>& levels);
+    /// Scalars that the sunlight of level `zlev` reads besides the caches of the levels above.
+    struct sunlight_inputs {
+        int zlev = 0;
+        int zlev_max = 0;
+        bool angled_shadows = false;
+        bool direct_sun = false;
+        float sun_dx_per_z = 0.0f;
+        float sun_dy_per_z = 0.0f;
+        float outside_light = 0.0f;
+        float sight_penalty = 0.0f;
+        auto operator<=>(const sunlight_inputs&) const = default;
+    };
+    /// Sunlight of the player's level from the last build_sunlight_cache that built it. Reused
+    /// while that level is the only level built with equal inputs. Reset by every rebuild of a
+    /// floor, outside, transparency or vehicle cache, by resize and by invalidate_lightmap_caches.
+    struct sunlight_snapshot {
+        sunlight_inputs inputs;
+        std::vector<float> lm;
+    };
+    std::optional<sunlight_snapshot> m_sunlight_snapshot;
     // Recomputes sun direction and scatter factor from the current game time.
     void update_solar_params();
     enum class direct_sunlight_state : int { none, shadow, direct };

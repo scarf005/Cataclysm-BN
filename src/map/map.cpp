@@ -481,6 +481,7 @@ auto map::operator=(map&&) noexcept -> map& = default;
 
 auto map::resize(int new_mapsize) -> void {
     my_MAPSIZE = new_mapsize;
+    m_sunlight_snapshot.reset();
     for (auto& ptr : caches) {
         ptr = std::make_unique<level_cache>(SEEX * new_mapsize, SEEY * new_mapsize);
     }
@@ -7552,6 +7553,8 @@ void map::shift(const point_rel_sm& sp) {
     if (sp == point_rel_sm::zero()) {
         return; // Skip this?
     }
+    // Shifts the floor, outside and transparency caches that the reused sunlight read.
+    m_sunlight_snapshot.reset();
 
     if (std::abs(sp.x()) > 1 || std::abs(sp.y()) > 1) {
         debugmsg("map::shift called with a shift of more than one submap");
@@ -8271,6 +8274,7 @@ void map::build_outside_cache(const int zlev) {
     ZoneScopedN("build_outside_cache");
     auto& ch = get_cache(zlev);
     if (ch.outside_cache_dirty.none()) { return; }
+    m_sunlight_snapshot.reset();
 
     if (zlev >= OVERMAP_HEIGHT) {
         // Base case: open sky at the top — every tile is outside, nothing above.
@@ -8387,6 +8391,7 @@ auto map::build_floor_cache(const int zlev) -> bool {
     ZoneScopedN("build_floor_cache");
     auto& ch = get_cache(zlev);
     if (ch.floor_cache_dirty.none()) { return false; }
+    m_sunlight_snapshot.reset();
 
     auto& floor_cache = ch.floor_cache;
     const bool rebuild_all = ch.floor_cache_dirty.all();
@@ -8566,6 +8571,7 @@ static void vehicle_caching_internal_above(
 }
 
 void map::do_vehicle_caching(int z) {
+    m_sunlight_snapshot.reset();
     level_cache& ch = get_cache(z);
     if (ch.vehicle_list.empty() && inbounds_z(z + 1)) {
         get_cache(z + 1).vehicle_floor_cache_dirty = false;
@@ -8687,6 +8693,7 @@ void map::build_map_cache(const int zlev, bool skip_lightmap) {
 
             if (ch.vehicle_floor_cache_dirty) {
                 ZoneScopedN("fill_veh_caches_zabove");
+                m_sunlight_snapshot.reset();
                 std::fill(ch.vehicle_floor_cache.begin(), ch.vehicle_floor_cache.end(), '\0');
                 ch.has_any_vehicle_floor = false;
                 add_gpu_dirty_level(gpu_vehicle_floor_dirty_levels, z);
@@ -9558,6 +9565,7 @@ void map::invalidate_map_cache(const int zlev) {
 }
 
 void map::invalidate_lightmap_caches() {
+    m_sunlight_snapshot.reset();
     std::ranges::for_each(std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1), [this](int z) {
         auto& cache = get_cache(z);
         cache.lightmap_dirty = true;
