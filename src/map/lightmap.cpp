@@ -479,6 +479,7 @@ auto map::build_transparency_cache(const int zlev) -> bool {
     auto& transparency_cache = map_cache.transparency_cache;
 
     if (map_cache.transparency_cache_dirty.none()) { return false; }
+    m_sunlight_snapshot.reset();
 
     // if true, all submaps are invalid (can use batch init)
     const bool rebuild_all = map_cache.transparency_cache_dirty.all();
@@ -740,6 +741,7 @@ auto map::build_transparency_caches(const int minz, const int maxz) -> std::vect
 
             if (map_cache.transparency_cache_dirty.none()) { continue; }
 
+            m_sunlight_snapshot.reset();
             dirty_levels.push_back(zlev);
             const auto rebuild_all = map_cache.transparency_cache_dirty.all();
             if (rebuild_all) {
@@ -1160,6 +1162,32 @@ void map::build_sunlight_cache(int pzlev, const std::bitset<OVERMAP_LAYERS>& lev
     auto lowest = -OVERMAP_DEPTH;
     while (lowest <= OVERMAP_HEIGHT && !builds(lowest)) { ++lowest; }
 
+    // The sunlight of a level reads the scalars below and the floor, outside, transparency and
+    // vehicle floor caches of the level and the levels above it. Every rebuild of those caches
+    // resets the snapshot. Keep the sunlight of the player's level, and copy it when that level is
+    // built alone with equal scalars, e.g. after only a light source of that level changed.
+    const auto player_z = get_player_character().bub_pos().z();
+    const auto inputs = sunlight_inputs{
+        .zlev = player_z,
+        .zlev_max = zlev_max,
+        .angled_shadows = angled_sunlight_shadows,
+        .direct_sun = m_solar.direct_active,
+        .sun_dx_per_z = m_solar.dx_per_z,
+        .sun_dy_per_z = m_solar.dy_per_z,
+        .outside_light = g->natural_light_level(0),
+        .sight_penalty = get_weather().weather_id->sight_penalty,
+    };
+    const auto keeps_player_level = inbounds_z(player_z) && builds(player_z);
+    const auto reuses =
+        keeps_player_level && levels.count() == 1 && m_sunlight_snapshot
+        && m_sunlight_snapshot->inputs == inputs
+        && m_sunlight_snapshot->lm.size() == get_cache_ref(player_z).lm.size();
+    TracyPlot("Sunlight Snapshot Reused", reuses ? int64_t{1} : int64_t{0});
+    if (reuses) {
+        std::ranges::copy(m_sunlight_snapshot->lm, get_cache(player_z).lm.begin());
+        return;
+    }
+
     // Iterate top to bottom because sunlight cache needs to construct in that order.
     for (int zlev = zlev_max; zlev >= lowest; zlev--) {
         level_cache& map_cache = get_cache(zlev);
@@ -1306,6 +1334,9 @@ void map::build_sunlight_cache(int pzlev, const std::bitset<OVERMAP_LAYERS>& lev
             }
             daylight = std::move(next);
         }
+    }
+    if (keeps_player_level) {
+        m_sunlight_snapshot = sunlight_snapshot{.inputs = inputs, .lm = get_cache_ref(player_z).lm};
     }
 }
 
