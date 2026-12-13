@@ -164,8 +164,24 @@ jobs:
           # before the comparison. base:base2 and base:head are only reported.
           grep -o '"stairscount": [-0-9]*' save-{base,base2,head,head2}/*.sav || true
           for d in save-base save-base2 save-head save-head2; do
-            cp -r "$d" "$d-n"; find "$d-n" -type f -exec sed -i -E 's/"stairscount": -?[0-9]+/"stairscount": 0/' {} +
+            cp -r "$d" "$d-n"; find "$d-n" -type f -name '*.sav' -exec sed -i -E 's/"stairscount": -?[0-9]+/"stairscount": 0/' {} +
           done
+          # These directories are copies of a running game. Check each DB and checkpoint its WAL
+          # before comparing files so SQLite closes its shared memory index in the copies.
+          python3 - save-{base,base2,head,head2}-n <<'PYTHON'
+          from contextlib import closing
+          from pathlib import Path
+          import sqlite3
+          import sys
+
+          for folder in sys.argv[1:]:
+              for db in Path(folder).rglob("*.sqlite3"):
+                  with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=rw", uri=True)) as connection:
+                      assert connection.execute("PRAGMA integrity_check").fetchall() == [("ok",)], db
+                      assert connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0, db
+                  assert not Path(str(db) + "-shm").exists(), db
+                  print(f"{db}: integrity ok, closed")
+          PYTHON
           for p in base:base2 head:head2 base:head; do
             if diff -r "save-${p%:*}-n" "save-${p#*:}-n" > "save-new-${p/:/-}.diff"; then echo "new games: $p are the same"; else
               echo "new games: $p differ"; head -n 40 "save-new-${p/:/-}.diff"; [ "$p" != head:head2 ] || status=1; fi
