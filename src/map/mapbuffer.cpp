@@ -1184,9 +1184,7 @@ void mapbuffer::transfer_all_to(mapbuffer& dest) {
         }
         dest.register_submap_vehicles(kv.first, *kv.second);
         if (!kv.second->active_items.empty()) { dest.submaps_with_active_items_.insert(kv.first); }
-        if (std::ranges::any_of(submap_tiles(), [&](const point_sm_ms& pos) {
-                return kv.second->get_lum(pos) != 0;
-            })) {
+        if (kv.second->has_luminous_item_tiles()) {
             dest.submaps_with_luminous_items_.insert(kv.first);
         }
         dest.submaps.emplace(kv.first, std::move(kv.second));
@@ -2699,9 +2697,7 @@ auto mapbuffer::refresh_luminous_item_submap_index(
         return false;
     }
 
-    if (std::ranges::any_of(submap_tiles(), [&](const point_sm_ms& pos) {
-            return sm->get_lum(pos) != 0;
-        })) {
+    if (sm->has_luminous_item_tiles()) {
         submaps_with_luminous_items_.insert(p);
     } else {
         submaps_with_luminous_items_.erase(p);

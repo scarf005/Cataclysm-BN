@@ -63,6 +63,7 @@ void submap::swap(submap& first, submap& second) {
     std::swap(first.ter, second.ter);
     std::swap(first.frn, second.frn);
     std::swap(first.lum, second.lum);
+    std::swap(first.lum_tiles_, second.lum_tiles_);
     std::swap(first.fld, second.fld);
     std::swap(first.trp, second.trp);
     std::swap(first.rad, second.rad);
@@ -132,7 +133,7 @@ void submap::update_lum_rem(const point_sm_ms& p, const item& i) {
     if (!i.is_emissive()) {
         return;
     } else if (lum[p.x()][p.y()] && lum[p.x()][p.y()] < 255) {
-        lum[p.x()][p.y()]--;
+        write_lum(p, lum[p.x()][p.y()] - 1);
         return;
     }
 
@@ -143,7 +144,20 @@ void submap::update_lum_rem(const point_sm_ms& p, const item& i) {
         if (it->is_emissive()) { count++; }
     }
 
-    if (count <= 256) { lum[p.x()][p.y()] = static_cast<uint8_t>(count - 1); }
+    if (count <= 256) { write_lum(p, count - 1); }
+}
+
+auto submap::write_lum(const point_sm_ms& p, const int luminance) -> void {
+    lum[p.x()][p.y()] = static_cast<uint8_t>(luminance);
+    const auto index = static_cast<std::size_t>(p.y() * SEEX + p.x());
+    const auto bit = std::uint64_t{1} << (index % 64);
+    auto& word = lum_tiles_[index / 64];
+    word = lum[p.x()][p.y()] != 0 ? word | bit : word & ~bit;
+}
+
+auto submap::rebuild_lum_tiles() -> void {
+    lum_tiles_ = {};
+    for (const auto p : submap_tiles()) { write_lum(p, lum[p.x()][p.y()]); }
 }
 
 void submap::insert_cosmetic(
@@ -394,6 +408,7 @@ void submap::rotate(int turns) {
     // Tile data was moved in-place by swap_soa_tile, bypassing set_trap/set_furn.
     // Rebuild position caches from scratch now that all arrays are in their final state.
     rebuild_trap_cache();
+    rebuild_lum_tiles();
     field_cache.clear();
     emitter_cache = std::nullopt;
     std::ranges::for_each(

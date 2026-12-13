@@ -9661,9 +9661,9 @@ auto map::current_lightmap_source_signature() -> lightmap_source_signature {
     }
 
     for (const auto& view : active_submap_views()) {
-        const auto grid = abs_to_bub(view.abs_pos());
         const submap& sm = view.get_submap();
-        if (sm.is_uniform) { continue; }
+        if (sm.is_uniform || sm.field_cache.empty()) { continue; }
+        const auto grid = abs_to_bub(view.abs_pos());
         for (const auto local : sm.field_cache) {
             const auto& curfield = sm.get_field(local);
             if (curfield.field_count() == 0) { continue; }
@@ -9692,13 +9692,12 @@ auto map::current_lightmap_source_signature() -> lightmap_source_signature {
         const submap* const sm_ptr = get_mapbuffer().lookup_submap_in_memory(abs_pos);
         if (sm_ptr == nullptr) { continue; }
         const submap& sm = *sm_ptr;
-        for (const auto sm_ms : submap_tiles()) {
-            if (sm.get_lum(sm_ms) == 0) { continue; }
+        sm.for_each_luminous_item_tile([&](const point_sm_ms sm_ms) {
             const auto pos = abs_to_map_local(*this, project_combine(abs_pos, sm_ms));
             for (const item* const itm : sm.get_items(sm_ms)) {
                 if (itm != nullptr) { hash_light_item(level_seed(pos), pos, *itm); }
             }
-        }
+        });
     }
 
     const auto odd_turn = calendar::once_every(2_turns);

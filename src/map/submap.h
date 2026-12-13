@@ -16,6 +16,8 @@
 #include "utils/poly_serialized.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -182,12 +184,27 @@ public:
 
     void set_lum(const point_sm_ms& p, uint8_t luminance) {
         is_uniform = false;
-        lum[p.x()][p.y()] = luminance;
+        write_lum(p, luminance);
     }
 
     void update_lum_add(const point_sm_ms& p, const item& i) {
         is_uniform = false;
-        if (i.is_emissive() && lum[p.x()][p.y()] < 255) { lum[p.x()][p.y()]++; }
+        if (i.is_emissive() && lum[p.x()][p.y()] < 255) { write_lum(p, lum[p.x()][p.y()] + 1); }
+    }
+
+    /// True when any tile has a non-zero lum count.
+    auto has_luminous_item_tiles() const -> bool {
+        return std::ranges::any_of(lum_tiles_, [](const auto word) { return word != 0; });
+    }
+
+    /// Calls `fn` for each tile with a non-zero lum count, in submap_tiles() order.
+    template <typename Fn> auto for_each_luminous_item_tile(Fn&& fn) const -> void {
+        for (auto word = std::size_t{0}; word < lum_tiles_.size(); ++word) {
+            for (auto bits = lum_tiles_[word]; bits != 0; bits &= bits - 1) {
+                const auto index = static_cast<int>(word * 64) + std::countr_zero(bits);
+                fn(point_sm_ms(index % SEEX, index / SEEX));
+            }
+        }
     }
 
     void update_lum_rem(const point_sm_ms& p, const item& i);
@@ -370,6 +387,11 @@ private:
     void update_legacy_computer();
 
     static constexpr size_t elements = SEEX * SEEY;
+
+    /// Bit `y * SEEX + x` mirrors `lum[x][y] != 0`. Every lum write goes through write_lum().
+    std::array<std::uint64_t, (elements + 63) / 64> lum_tiles_ = {};
+    auto write_lum(const point_sm_ms& p, int luminance) -> void;
+    auto rebuild_lum_tiles() -> void;
 };
 
 /**
