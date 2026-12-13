@@ -8790,7 +8790,7 @@ void map::build_map_cache(const int zlev, bool skip_lightmap) {
 
         // Only include levels whose lightmap is actually stale this redraw.
         // lightmap_dirty is set by explicit cache invalidation or dynamic light
-        // source changes, then cleared after generate_lightmap runs.
+        // source changes, then cleared after generate_lightmaps runs.
         std::ranges::sort(dirty_lightmap_levels);
         dirty_lightmap_levels
             .erase(std::ranges::unique(dirty_lightmap_levels).begin(), dirty_lightmap_levels.end());
@@ -8894,6 +8894,23 @@ void map::build_map_cache(const int zlev, bool skip_lightmap) {
         // seen_cache changed (or will be updated by GPU pass); mark visibility stale.
         mark_visibility_cache_dirty(zlev);
     }
+    // Levels with creatures need current lightmaps: monsters read the light on worker threads,
+    // where ensure_lightmap does not build. Only the CPU path defers lightmaps.
+    auto creature_levels = std::bitset<OVERMAP_LAYERS>{};
+    const auto add_creature_level = [&](const Creature& critter) {
+        const auto z = critter.bub_pos().z();
+        if (!inbounds_z(z) || creature_levels.test(z + OVERMAP_DEPTH)) { return; }
+        creature_levels.set(z + OVERMAP_DEPTH);
+        if (skip_lightmap) { ensure_lightmap(z); }
+    };
+#if defined(CATA_SDL)
+    if (!use_sdl_gpu_compute)
+#endif
+    {
+        add_creature_level(g->u);
+        for (const npc& npc_ : g->all_npcs()) { add_creature_level(npc_); }
+        for (const monster& critter : g->all_monsters()) { add_creature_level(critter); }
+    }
     if (!skip_lightmap) {
 #if defined(CATA_SDL)
         if (use_sdl_gpu_compute) {
@@ -8921,18 +8938,12 @@ void map::build_map_cache(const int zlev, bool skip_lightmap) {
 #endif
         {
             // Build now the lightmaps that are read before the next invalidation: the requested
-            // level, the player's level, levels with characters and levels the player sees.
-            // Defer the others: ensure_lightmap builds a deferred level on its first read.
-            auto character_levels = std::bitset<OVERMAP_LAYERS>{};
-            character_levels.set(p.z() + OVERMAP_DEPTH);
-            for (const npc& npc_ : g->all_npcs()) {
-                if (inbounds_z(npc_.bub_pos().z())) {
-                    character_levels.set(npc_.bub_pos().z() + OVERMAP_DEPTH);
-                }
-            }
+            // level, levels with creatures and levels the player sees. Defer the others:
+            // ensure_lightmap builds a deferred level on its first read. Colored light goes to
+            // other levels, so build all levels with colored lighting.
             auto levels = std::bitset<OVERMAP_LAYERS>{};
             for (const int z : dirty_lightmap_levels) {
-                if (z == zlev || character_levels.test(z + OVERMAP_DEPTH)
+                if (colored_lighting || z == zlev || creature_levels.test(z + OVERMAP_DEPTH)
                     || has_seen_tile(get_cache_ref(z))) {
                     levels.set(z + OVERMAP_DEPTH);
                 } else {

@@ -1381,7 +1381,9 @@ auto map::generate_lightmaps(const lightmap_build_options& opts) -> void {
 }
 
 auto map::ensure_lightmap(const int zlev) const -> void {
-    if (!inbounds_z(zlev) || !get_cache_ref(zlev).lightmap_deferred || is_pool_worker_thread()) {
+    // Rebuilding one level would clear the tint cast by other levels.
+    if (colored_lighting || !inbounds_z(zlev) || !get_cache_ref(zlev).lightmap_deferred
+        || is_pool_worker_thread()) {
         return;
     }
 #if defined(CATA_SDL)
@@ -1399,10 +1401,11 @@ auto map::ensure_lightmap(const int zlev) const -> void {
     if (std::ranges::any_of(std::views::iota(zlev, OVERMAP_HEIGHT + 1), caches_dirty)) { return; }
     auto levels = std::bitset<OVERMAP_LAYERS>{};
     levels.set(zlev + OVERMAP_DEPTH);
-    // Readers are const, but the deferred lightmap is part of the map state they read. Do not
-    // refresh character effects here: a reader can run while a character iterates its effects.
-    const_cast<map*>(this)->generate_lightmaps(
-        {.levels = levels, .pzlev = g->u.bub_pos().z(), .refresh_effects = false});
+    // Only build_map_cache can defer a level. Light sources may have moved since then.
+    // Keep other levels dirty in that case and leave character effects alone during a read.
+    auto& here = *const_cast<map*>(this);
+    here.invalidate_lightmap_caches_if_light_state_changed();
+    here.generate_lightmaps({.levels = levels, .pzlev = zlev, .refresh_effects = false});
 }
 
 void map::generate_lightmap_worker(const int zlev) {
@@ -1509,9 +1512,6 @@ void map::generate_lightmap_worker(const int zlev) {
                     auto direct_light_neighbour = [&](const auto& neighbour) {
                         return inbounds_light_neighbour(neighbour) && direct_sky(neighbour);
                     };
-                    auto open_sky_neighbour = [&](const auto& neighbour) {
-                        return inbounds_light_neighbour(neighbour) && direct_sky(neighbour);
-                    };
 
                     if (lit_through_opening(cur_idx)) {
                         // Apply light sources for external/internal divide.
@@ -1528,7 +1528,7 @@ void map::generate_lightmap_worker(const int zlev) {
                             const bool nb_has_open_sky_neighbour =
                                 std::ranges::any_of(std::views::iota(0, 4), [&](int j) {
                                     const auto cn = neighbour + point(dir_x[j], dir_y[j]);
-                                    return cn != p.xy() && open_sky_neighbour(cn);
+                                    return cn != p.xy() && direct_light_neighbour(cn);
                                 });
                             if (!nb_has_open_sky_neighbour) { continue; }
                             const float source_light = std::
@@ -2021,6 +2021,7 @@ auto map::make_visibility_variables(const int zlev) const -> visibility_variable
     const auto player_pos = g->u.bub_pos();
     variables.variables_set = true;
     variables.g_light_level = static_cast<int>(g->light_level(zlev));
+    ensure_lightmap(player_pos.z());
     const auto& plr_ch = get_cache_ref(player_pos.z());
     variables.vision_threshold = g->u.get_vision_threshold(
         plr_ch.lm[plr_ch.idx(player_pos.x(), player_pos.y())]);
