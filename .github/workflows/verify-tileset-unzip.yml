@@ -1,0 +1,17 @@
+name: "Verify tileset bundling (temporary)"
+
+on:
+  push:
+    branches: [verify/tileset-unzip]
+
+jobs:
+  builds:
+    uses: ./.github/workflows/build.yml
+    with:
+      version-label: verify
+      mode: ci
+      download-translations: false
+      bundle-registry-mods: false
+      matrix-json: |
+        [{ "name": "Windows MSVC", "platform": "windows", "artifact": "windows-tiles-x64-msvc", "os": "windows-2022", "arch": "x64", "tiles": true, "sound": true, "ext": "zip", "content-type": "application/zip" }]
+    secrets: inherit
