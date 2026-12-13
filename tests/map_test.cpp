@@ -1695,6 +1695,32 @@ TEST_CASE("avatar_setpos_updates_map_from_absolute_position") {
     CHECK(g->update_map(you) == point_rel_sm::zero());
 }
 
+/// Checks that a map shift spawns only the submaps that just entered the bubble.
+/// After an east shift the east column is new and the rest was loaded before,
+/// so a static spawn on the east column is placed and one near the player waits.
+TEST_CASE("spawn_monsters_new_submaps_spawns_only_entering_submaps") {
+    clear_all_state();
+
+    auto& here = get_map();
+    const auto entering = tripoint_bub_ms(here.getmapsize() * SEEX - SEEX / 2, g_half_mapsize_y, 0);
+    const auto loaded = tripoint_bub_ms(g_half_mapsize_x + 5, g_half_mapsize_y, 0);
+    here.add_spawn(mtype_id("mon_test_bash"), 1, entering);
+    here.add_spawn(mtype_id("mon_test_bash"), 1, loaded);
+    const auto* fresh = here.get_submap_at(entering);
+    const auto* retained = here.get_submap_at(loaded);
+    REQUIRE(fresh != nullptr);
+    REQUIRE(retained != nullptr);
+    REQUIRE(fresh->spawns.size() == 1);
+    REQUIRE(retained->spawns.size() == 1);
+
+    here.spawn_monsters_new_submaps(point_rel_sm(1, 0));
+
+    CHECK(fresh->spawns.empty());
+    CHECK(retained->spawns.size() == 1);
+    here.clear_spawns();
+    clear_all_state();
+}
+
 TEST_CASE("monster_tracker_uses_absolute_positions") {
     clear_all_state();
 

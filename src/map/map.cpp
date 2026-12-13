@@ -8174,8 +8174,9 @@ auto map::spawn_monsters_new_submaps(const point_rel_sm& shift_amount) -> void {
         spawn_monsters(false);
         return;
     }
+    // gp + shift_amount is the pre-shift local position; outside the old bubble means newly loaded.
     for (const auto gp : bubble_submaps()) {
-        if (inbounds(gp + shift_amount)) { spawn_monsters_submap(gp, false); }
+        if (!inbounds(gp + shift_amount)) { spawn_monsters_submap(gp, false); }
     }
 }
 
