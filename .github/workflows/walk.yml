@@ -1,0 +1,60 @@
+name: Compare walking and CPU visibility
+
+on:
+  push:
+    branches: ["bench/fov-walking"]
+
+permissions: { contents: read }
+
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 180
+    defaults: { run: { shell: bash } }
+    env:
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 12 }
+      - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168
+        with:
+          key: bench-walking
+          restore-keys: |
+            linux-clang-main
+            linux-clang-
+          max-size: 3G
+          evict-old-files: job
+      - name: Build all three versions with the same tests and timers
+        run: |
+          git config --global --add safe.directory "$PWD"
+          for side in base cast head; do
+            case "$side" in
+              base) rev=f0127d6fb7346adb309f52bf59d1d246354d0423 ;;
+              cast) rev=2a0a22855563b2b7eb4ec933e7d2d1e0edbf780d ;;
+              head) rev=dfc423da6fb9ee2cb2f3da707bcf1866fdbace2c ;;
+            esac
+            git show "$rev":src/map/lightmap.cpp > src/map/lightmap.cpp
+            git show "$rev":src/math/shadowcasting.cpp > src/math/shadowcasting.cpp
+            python3 .github/fov/instrument.py
+            cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF -DJSON_FORMAT=ON \
+              -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+            cmake --build build --target cata_test-tiles -j 4
+            cp build/tests/cata_test-tiles "build/tests/$side-test"
+          done
+      - name: Verify full cache dumps and time each walking scenario
+        run: |
+          lscpu
+          apt-get update
+          apt-get install -y --no-install-recommends ripgrep
+          bash build-scripts/generate-shaders.sh
+          mkdir -p lang/mo out
+          libs=$(find "$PWD/build" -name '*.so*' -printf '%h\n' | sort -u | paste -sd: -)
+          export LD_LIBRARY_PATH="$libs"
+          bash .github/fov/run.sh "$PWD/build/tests" "$PWD/out" "base cast head" 6
+          python3 .github/fov/summarize.py out 6 base cast head | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walking-samples
+          path: out/*/test.log
