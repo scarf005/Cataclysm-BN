@@ -404,6 +404,9 @@ private:
     point_rel_ms total_size;
 };
 
+/// "rows" of the multi-OMT mapgen objects in one file, by object offset.
+using mapgen_rows_cache = std::unordered_map<int, std::vector<std::string>>;
+
 class mapgen_function_json_base {
 public:
     void merge_non_nest_parameters_into(mapgen_parameters&, const std::string& outer_context) const;
@@ -416,6 +419,9 @@ public:
     auto source_path() const -> const std::string*;
     /// Parses the definition unless that was done already. Throws on malformed JSON.
     void setup_common();
+    /// Same, but multi-OMT functions of one object read their rows once into `rows_cache`,
+    /// which must only be shared by functions of the same file.
+    void setup_common(mapgen_rows_cache* rows_cache);
 
 private:
     pimpl<json_source_location> jsrcloc;
@@ -424,7 +430,7 @@ protected:
     explicit mapgen_function_json_base(const json_source_location& jsrcloc);
     virtual ~mapgen_function_json_base();
 
-    auto setup_common(const JsonObject& jo) -> bool;
+    auto setup_common(const JsonObject& jo, mapgen_rows_cache* rows_cache = nullptr) -> bool;
     void setup_setmap(const JsonArray& parray);
     // Returns true if the mapgen qualifies at this point already
     virtual auto setup_internal(const JsonObject& jo) -> bool = 0;
