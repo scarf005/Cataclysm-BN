@@ -9621,10 +9621,15 @@ auto map::mark_visibility_caches_clean() -> void {
 
 auto map::visibility_caches_dirty() const -> bool { return visibility_caches_dirty_; }
 
-auto map::current_lightmap_source_signature() -> std::size_t {
+auto map::current_lightmap_source_signature() -> lightmap_source_signature {
     ZoneScopedN("lightmap_source_signature");
 
-    auto seed = std::size_t{0};
+    auto signature = lightmap_source_signature{};
+    auto& seed = signature.global;
+    // A source lights only its own level. Hash it into the signature of that level.
+    const auto level_seed = [&](const tripoint_bub_ms& pos) -> std::size_t& {
+        return inbounds_z(pos.z()) ? signature.levels[pos.z() + OVERMAP_DEPTH] : signature.global;
+    };
 
     cata::hash_combine(seed, to_hours<int>(calendar::turn - calendar::turn_zero));
     update_solar_params();
@@ -9639,16 +9644,20 @@ auto map::current_lightmap_source_signature() -> std::size_t {
         cata::hash_combine(seed, quantized_light_signature_value(g->natural_light_level(z)));
     });
 
-    hash_character_light_state(seed, get_player_character());
-    for (npc& npc_ : g->all_npcs()) { hash_character_light_state(seed, npc_); }
+    auto& player_character = get_player_character();
+    hash_character_light_state(level_seed(player_character.bub_pos()), player_character);
+    for (npc& npc_ : g->all_npcs()) {
+        hash_character_light_state(level_seed(npc_.bub_pos()), npc_);
+    }
     for (monster& critter : g->all_monsters()) {
         if (critter.is_hallucination()) { continue; }
         const auto has_fire_light = critter.has_effect(effect_onfire);
         const auto luminance = critter.type->luminance;
         if (!has_fire_light && luminance <= 0.0f) { continue; }
-        cata::hash_combine(seed, critter.bub_pos());
-        cata::hash_combine(seed, has_fire_light);
-        cata::hash_combine(seed, quantized_light_signature_value(luminance));
+        auto& critter_seed = level_seed(critter.bub_pos());
+        cata::hash_combine(critter_seed, critter.bub_pos());
+        cata::hash_combine(critter_seed, has_fire_light);
+        cata::hash_combine(critter_seed, quantized_light_signature_value(luminance));
     }
 
     for (const auto& view : active_submap_views()) {
@@ -9664,12 +9673,13 @@ auto map::current_lightmap_source_signature() -> std::size_t {
                 const auto emitted = entry.light_emitted();
                 const auto override = entry.local_light_override();
                 if (emitted <= 0 && override < 0.0f) { continue; }
-                cata::hash_combine(seed, pos);
-                cata::hash_combine(seed, field_pair.first);
-                cata::hash_combine(seed, entry.get_field_intensity());
+                auto& field_seed = level_seed(pos);
+                cata::hash_combine(field_seed, pos);
+                cata::hash_combine(field_seed, field_pair.first);
+                cata::hash_combine(field_seed, entry.get_field_intensity());
                 cata::hash_combine(
-                    seed, quantized_light_signature_value(static_cast<float>(emitted)));
-                cata::hash_combine(seed, quantized_light_signature_value(override));
+                    field_seed, quantized_light_signature_value(static_cast<float>(emitted)));
+                cata::hash_combine(field_seed, quantized_light_signature_value(override));
             }
         }
     }
@@ -9686,7 +9696,7 @@ auto map::current_lightmap_source_signature() -> std::size_t {
             if (sm.get_lum(sm_ms) == 0) { continue; }
             const auto pos = abs_to_map_local(*this, project_combine(abs_pos, sm_ms));
             for (const item* const itm : sm.get_items(sm_ms)) {
-                if (itm != nullptr) { hash_light_item(seed, pos, *itm); }
+                if (itm != nullptr) { hash_light_item(level_seed(pos), pos, *itm); }
             }
         }
     }
@@ -9711,33 +9721,35 @@ auto map::current_lightmap_source_signature() -> std::size_t {
             const auto& vp = pt->info();
             const auto src = veh->bub_part_location(*pt);
             if (!inbounds(src)) { continue; }
-            cata::hash_combine(seed, src);
-            cata::hash_combine(seed, quantized_light_signature_value(static_cast<float>(vp.bonus)));
-            cata::hash_combine(seed, quantized_light_signature_value(veh_luminance));
+            auto& part_seed = level_seed(src);
+            cata::hash_combine(part_seed, src);
             cata::hash_combine(
-                seed, quantized_angle_signature_value(veh->face.dir() + pt->direction));
-            cata::hash_combine(seed, vp.has_flag(VPFLAG_CONE_LIGHT));
-            cata::hash_combine(seed, vp.has_flag(VPFLAG_WIDE_CONE_LIGHT));
-            cata::hash_combine(seed, vp.has_flag(VPFLAG_HALF_CIRCLE_LIGHT));
-            cata::hash_combine(seed, vp.has_flag(VPFLAG_CIRCLE_LIGHT));
-            cata::hash_combine(seed, vp.rotating_light.has_value());
+                part_seed, quantized_light_signature_value(static_cast<float>(vp.bonus)));
+            cata::hash_combine(part_seed, quantized_light_signature_value(veh_luminance));
+            cata::hash_combine(
+                part_seed, quantized_angle_signature_value(veh->face.dir() + pt->direction));
+            cata::hash_combine(part_seed, vp.has_flag(VPFLAG_CONE_LIGHT));
+            cata::hash_combine(part_seed, vp.has_flag(VPFLAG_WIDE_CONE_LIGHT));
+            cata::hash_combine(part_seed, vp.has_flag(VPFLAG_HALF_CIRCLE_LIGHT));
+            cata::hash_combine(part_seed, vp.has_flag(VPFLAG_CIRCLE_LIGHT));
+            cata::hash_combine(part_seed, vp.rotating_light.has_value());
             if (vp.rotating_light) {
                 const auto base_direction = veh->face.dir() + pt->direction;
                 const auto active_direction =
                     vp.rotating_light->direction_at(base_direction, calendar::turn);
                 cata::hash_combine(
-                    seed, quantized_angle_signature_value(vp.rotating_light->arc_width()));
-                cata::hash_combine(seed, vp.rotating_light->beam_count());
+                    part_seed, quantized_angle_signature_value(vp.rotating_light->arc_width()));
+                cata::hash_combine(part_seed, vp.rotating_light->beam_count());
                 cata::hash_combine(
-                    seed, quantized_angle_signature_value(vp.rotating_light->beam_spacing()));
-                cata::hash_combine(seed, quantized_angle_signature_value(active_direction));
-                cata::hash_combine(seed, to_turns<int>(vp.rotating_light->period));
+                    part_seed, quantized_angle_signature_value(vp.rotating_light->beam_spacing()));
+                cata::hash_combine(part_seed, quantized_angle_signature_value(active_direction));
+                cata::hash_combine(part_seed, to_turns<int>(vp.rotating_light->period));
             }
             const auto uses_flash_gated_light =
                 !vp.rotating_light && vp.has_flag(VPFLAG_CIRCLE_LIGHT)
                 && (vp.has_flag(VPFLAG_ODDTURN) || vp.has_flag(VPFLAG_EVENTURN));
-            cata::hash_combine(seed, uses_flash_gated_light);
-            if (uses_flash_gated_light) { cata::hash_combine(seed, odd_turn); }
+            cata::hash_combine(part_seed, uses_flash_gated_light);
+            if (uses_flash_gated_light) { cata::hash_combine(part_seed, odd_turn); }
         }
 
         for (const vpart_reference& vp : veh->get_all_parts()) {
@@ -9746,24 +9758,40 @@ auto map::current_lightmap_source_signature() -> std::size_t {
             const auto pos = vp.pos();
             if (!inbounds(pos)) { continue; }
             for (item* const& itm : veh->get_items(part_index)) {
-                if (itm != nullptr) { hash_light_item(seed, pos, *itm); }
+                if (itm != nullptr) { hash_light_item(level_seed(pos), pos, *itm); }
             }
         }
     }
 
-    return seed;
+    return signature;
 }
 
 void map::invalidate_lightmap_caches_if_light_state_changed() {
     const auto signature = current_lightmap_source_signature();
-    if (m_last_lightmap_source_signature_valid && signature == m_last_lightmap_source_signature) {
+    const auto last = std::exchange(m_last_lightmap_source_signature, signature);
+    if (last == signature) {
         TracyPlot("Light Source Signature Changed", int64_t{0});
         return;
     }
     TracyPlot("Light Source Signature Changed", int64_t{1});
-    m_last_lightmap_source_signature = signature;
-    m_last_lightmap_source_signature_valid = true;
-    invalidate_lightmap_caches();
+    // Colored light and the GPU lightmap cast light into other levels.
+    auto level_local = !colored_lighting && last && last->global == signature.global;
+#if defined(CATA_SDL)
+    level_local = level_local && !cata_compute::uses_sdl_gpu_compute();
+#endif
+    if (!level_local) {
+        invalidate_lightmap_caches();
+        return;
+    }
+    for (const auto z : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
+        const auto i = z + OVERMAP_DEPTH;
+        if (last->levels[i] == signature.levels[i]) { continue; }
+        auto& cache = get_cache(z);
+        cache.lightmap_dirty = true;
+        cache.lm_cpu_cache_valid = false;
+        ++cache.lm_cpu_cache_generation;
+        mark_visibility_cache_dirty(z);
+    }
 }
 
 void map::invalidate_visibility_caches() {

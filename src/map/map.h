@@ -2150,7 +2150,18 @@ protected:
     // Distinguishes roofed tiles, angled-sun shadow, and full direct sun.
     auto direct_sunlight_state_at(point_bub_ms p, int zlev) const -> direct_sunlight_state;
     auto has_direct_sunlight_at(point_bub_ms p, int zlev) const -> bool;
-    auto current_lightmap_source_signature() -> std::size_t;
+    /// Hashes of the light inputs of the CPU lightmaps. A change of `global` (time, sun, natural
+    /// light, sources off the z range) affects every level. A source changes only
+    /// `levels[z + OVERMAP_DEPTH]` of its own level z.
+    struct lightmap_source_signature {
+        std::size_t global = 0;
+        std::array<std::size_t, OVERMAP_LAYERS> levels{};
+        auto operator<=>(const lightmap_source_signature&) const = default;
+    };
+    auto current_lightmap_source_signature() -> lightmap_source_signature;
+    /// Marks the lightmaps dirty whose light inputs changed since the last call. Marks only the
+    /// levels of changed sources on the CPU path without colored lighting: there a light source
+    /// lights only its own level. Else marks every level.
     void invalidate_lightmap_caches_if_light_state_changed();
 
 public:
@@ -2253,8 +2264,7 @@ protected:
     // forces a seen_cache rebuild regardless of whether the player moved.
     tripoint_bub_ms m_last_seen_cache_origin = tripoint_bub_ms(tripoint_min);
     bool visibility_caches_dirty_ = true;
-    std::size_t m_last_lightmap_source_signature = 0;
-    bool m_last_lightmap_source_signature_valid = false;
+    std::optional<lightmap_source_signature> m_last_lightmap_source_signature;
 
     // State for the directional sunlight system.  Rebuilt by update_solar_params().
     struct solar_params {
