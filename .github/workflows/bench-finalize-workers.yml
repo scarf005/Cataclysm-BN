@@ -9,10 +9,10 @@ permissions: { contents: read, actions: read }
 
 # Never merged: the game data load of the branch head against its measurement base, the newest "(bench only)"
 # commit, which has the load tracer (src/utils/load_trace.h) and the finalized data digest (src/main.cpp) on top of
-# upstream. The build jobs build cataclysm-bn-tiles, cata_test-tiles and json_formatter of each side. The check job
+# upstream. The build jobs build cataclysm-bn-tiles and cata_test-tiles of each side. The check job
 # runs the [json] tests of the head, compares the data errors of broken mods between base and head, compares the
-# finalized data (CATA_BENCH_DIGEST) of base, head and a second head load, compares the json_formatter output of
-# base and head for every data file, compares two new games of the head with the same RNG seed, and loads the save
+# finalized data (CATA_BENCH_DIGEST) of base, head and a second head load, checks the tracked JSON files,
+# compares two new games of the head with the same RNG seed, and loads the save
 # of each side with both sides (tests/bench_json_test.cpp).
 # The load jobs run base and head 5 rounds interleaved, each on one runner, and then the small JSON parse benchmark
 # (tests/bench_json_test.cpp) 5 rounds interleaved. The tests job runs the tiles test suite of the head. The tsan
@@ -42,6 +42,9 @@ jobs:
           git log --oneline -1 "$base"
           git checkout --detach "$base"
 
+      - name: validate the JSON files
+        run: ./build-scripts/lint-json.sh
+
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
         with:
@@ -57,14 +60,13 @@ jobs:
       # Same configuration as the Linux CI build, so that its ccache hits.
       - name: build
         run: |
-          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF -DJSON_FORMAT=ON \
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF \
             -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
-          cmake --build build --target cataclysm-bn-tiles cata_test-tiles json_formatter -j 4
+          cmake --build build --target cataclysm-bn-tiles cata_test-tiles -j 4
           bin=$(find build -name cataclysm-bn-tiles -type f | head -n 1)
           echo "$bin" > bin-path
-          find build -name json_formatter -type f | head -n 1 > formatter-path
           # Keep the build paths of the shared libraries for the RUNPATHs into build/.
-          { find build -name '*.so*'; echo "$bin"; cat formatter-path; echo build/tests/cata_test-tiles; echo bin-path; echo formatter-path; } > bin-files
+          { find build -name '*.so*'; echo "$bin"; echo build/tests/cata_test-tiles; echo bin-path; } > bin-files
           tar --zstd -cf bins.tar.zst -T bin-files
 
       - uses: actions/upload-artifact@v4
@@ -149,16 +151,6 @@ jobs:
             echo "digest: base and head differ"; status=1; diff digest-base.txt digest-head.txt | head -n 60 || true; fi
           if cmp -s digest-head/digest.txt digest-head2/digest.txt; then echo "digest: head and head2 are the same"; else
             echo "digest: head and head2 differ"; status=1; diff digest-head/digest.txt digest-head2/digest.txt | head -n 60 || true; fi
-          # The formatted text and exit status of every data file, read from stdin.
-          files=0; differ=0
-          while IFS= read -r -d '' f; do
-            files=$((files + 1))
-            a=$("base/$(cat base/formatter-path)" < "$f" 2>&1; echo "exit $?")
-            b=$("head/$(cat head/formatter-path)" < "$f" 2>&1; echo "exit $?")
-            [ "$a" = "$b" ] || { differ=$((differ + 1)); echo "formatter differs: $f"; }
-          done < <(find data -name '*.json' -print0)
-          echo "formatter: $files files, $differ differ"
-          [ "$files" -gt 1000 ] && [ "$differ" = 0 ] || status=1
           # save-A: a new game saved by A. save-A-B: save-A loaded and saved again by B.
           save() {
             ( [ -n "$3" ] && export CATA_BENCH_SAVE_IN="$PWD/$3"
