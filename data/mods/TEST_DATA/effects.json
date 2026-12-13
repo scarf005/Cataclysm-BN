@@ -82,5 +82,10 @@
     "desc": [ "A lack of the test vitamin." ],
     "rating": "bad",
     "permanent": true
+  },
+  {
+    "type": "effect_type",
+    "id": "test_clairvoyance",
+    "flags": [ "EFFECT_CLAIRVOYANCE_PLUS" ]
   }
 ]

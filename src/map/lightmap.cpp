@@ -998,7 +998,7 @@ auto map::vision_transparency_block_mask() const -> uint32_t {
     return mask;
 }
 
-void map::apply_character_light(Character& p) {
+void map::apply_character_light(Character& p, const bool refresh_effect) {
     if (p.has_effect(effect_onfire)) {
         apply_light_source(p.bub_pos(), 8);
     } else if (p.has_effect(effect_haslight)) {
@@ -1016,7 +1016,8 @@ void map::apply_character_light(Character& p) {
         apply_light_source(p.bub_pos(), held_luminance);
     }
 
-    if (held_luminance >= 4 && held_luminance > ambient_light_at(p.bub_pos()) - 0.5f) {
+    if (refresh_effect && held_luminance >= 4
+        && held_luminance > ambient_light_at(p.bub_pos()) - 0.5f) {
         p.add_effect(effect_haslight, 1_turns);
     }
 }
@@ -1122,7 +1123,7 @@ auto map::has_direct_sunlight_at(const point_bub_ms p, const int zlev) const -> 
 // toward the lower limit. Since it's sunlight, the rays are parallel.
 // Each layer consults the next layer up to determine the intensity of the light that reaches it.
 // Once this is complete, additional operations add more dynamic lighting.
-void map::build_sunlight_cache(int pzlev) {
+void map::build_sunlight_cache(int pzlev, const std::bitset<OVERMAP_LAYERS>& levels) {
     // Start at the topmost populated zlevel to avoid unnecessary raycasting
     // Plus one zlevel to prevent clipping inside structures
     const int zlev_max =
@@ -1144,12 +1145,25 @@ void map::build_sunlight_cache(int pzlev) {
 
     update_solar_params();
     auto daylight_seeds = std::vector<std::vector<float>>(OVERMAP_LAYERS);
+    const auto builds = [&](const int z) { return levels.test(z + OVERMAP_DEPTH); };
+    // Sunlight of a level depends on the sunlight of the level above. Cascade through levels that
+    // are not built in scratch buffers, so that their lightmaps stay unchanged.
+    auto scratch = std::vector<std::vector<float>>(OVERMAP_LAYERS);
+    const auto sunlight = [&](const int z) -> std::vector<float>& {
+        auto& cache = get_cache(z);
+        if (builds(z)) { return cache.lm; }
+        auto& buffer = scratch[z + OVERMAP_DEPTH];
+        buffer.resize(cache.lm.size());
+        return buffer;
+    };
+    // Levels below the lowest built level do not affect the built levels.
+    auto lowest = -OVERMAP_DEPTH;
+    while (lowest <= OVERMAP_HEIGHT && !builds(lowest)) { ++lowest; }
 
     // Iterate top to bottom because sunlight cache needs to construct in that order.
-    for (int zlev = zlev_max; zlev >= -OVERMAP_DEPTH; zlev--) {
-
+    for (int zlev = zlev_max; zlev >= lowest; zlev--) {
         level_cache& map_cache = get_cache(zlev);
-        auto& lm = map_cache.lm;
+        auto& lm = sunlight(zlev);
         // Grab illumination at ground level.
         const float outside_light_level = g->natural_light_level(0);
         // TODO: if zlev < 0 is open to sunlight, this won't calculate correct light, but neither
@@ -1198,7 +1212,7 @@ void map::build_sunlight_cache(int pzlev) {
         // The cascade here provides indoor bleed and scatter propagation.
         const point offset = point_zero;
         const level_cache& prev_map_cache = get_cache_ref(zlev + 1);
-        const auto& prev_lm = prev_map_cache.lm;
+        const auto& prev_lm = sunlight(zlev + 1);
         const auto& prev_transparency_cache = prev_map_cache.transparency_cache;
         const auto& outside_cache = map_cache.outside_cache;
         const float sight_penalty = get_weather().weather_id->sight_penalty;
@@ -1268,7 +1282,9 @@ void map::build_sunlight_cache(int pzlev) {
     // After the cascade, spread daylight into covered tiles above ground, as the GPU does.
     for (const auto z : std::views::iota(0, OVERMAP_HEIGHT + 1)) {
         const auto& seeds = daylight_seeds[z + OVERMAP_DEPTH];
-        if (std::ranges::none_of(seeds, [](auto v) { return v > 0.0f; })) { continue; }
+        if (!builds(z) || std::ranges::none_of(seeds, [](auto v) { return v > 0.0f; })) {
+            continue;
+        }
         auto& map_cache = get_cache(z);
         const auto cy = map_cache.cache_y;
         const auto& transparency = map_cache.transparency_cache;
@@ -1293,39 +1309,104 @@ void map::build_sunlight_cache(int pzlev) {
     }
 }
 
-void map::generate_lightmap(const int zlev) {
-    auto& map_cache = get_cache(zlev);
-    auto& lm = map_cache.lm;
-    auto& sm = map_cache.sm;
-    auto& light_source_buffer = map_cache.light_source_buffer;
-    auto& colored_light_source_buffer = map_cache.colored_light_source_buffer;
-    auto& light_source_color_buffer = map_cache.light_source_color_buffer;
-    auto& light_source_points = map_cache.light_source_points;
-
-    std::ranges::fill(lm, 0.0f);
-    std::fill(sm.begin(), sm.end(), 0.0f);
-    std::fill(light_source_buffer.begin(), light_source_buffer.end(), 0.0f);
-    std::fill(colored_light_source_buffer.begin(), colored_light_source_buffer.end(), 0.0f);
-    std::fill(light_source_color_buffer.begin(), light_source_color_buffer.end(), 0u);
-    light_source_points.clear();
-
-    build_sunlight_cache(zlev);
-
-    apply_character_light(get_player_character());
-    for (npc& npc_ : g->all_npcs()) { apply_character_light(npc_); }
-    for (monster& critter : g->all_monsters()) {
-        if (critter.is_hallucination()) { continue; }
-        const auto& mp = critter.bub_pos();
-        if (inbounds(mp)) {
-            if (critter.has_effect(effect_onfire)) { apply_light_source(mp, 8); }
-            // TODO: [lightmap] Attach natural light brightness to creatures
-            // TODO: [lightmap] Allow creatures to have light attacks (i.e.: eyebot)
-            // TODO: [lightmap] Allow creatures to have facing and arc lights
-            if (critter.type->luminance > 0) { apply_light_source(mp, critter.type->luminance); }
-        }
+auto map::generate_lightmaps(const lightmap_build_options& opts) -> void {
+    const auto& levels = opts.levels;
+    const auto zs =
+        std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)
+        | std::views::filter([&](const int z) { return levels.test(z + OVERMAP_DEPTH); })
+        | std::ranges::to<std::vector>();
+    if (zs.empty()) { return; }
+    for (const auto z : zs) {
+        auto& c = get_cache(z);
+        // Clear the flag first: ensure_lightmap must not build this level again while it is built.
+        c.lightmap_deferred = false;
+        std::ranges::fill(c.lm, 0.0f);
+        std::ranges::fill(c.sm, 0.0f);
+        std::ranges::fill(c.light_source_buffer, 0.0f);
+        std::ranges::fill(c.colored_light_source_buffer, 0.0f);
+        std::ranges::fill(c.light_source_color_buffer, 0u);
+        c.light_source_points.clear();
+        std::ranges::fill(c.colored_light_cache, 0u);
+        c.colored_light_cache_active = false;
+        c.lm_cpu_cache_valid = false;
+        ++c.lm_cpu_cache_generation;
     }
 
-    generate_lightmap_worker(zlev);
+    build_sunlight_cache(opts.pzlev, levels);
+    // A creature lights only its own level. Skip creatures on levels that keep their lightmaps.
+    const auto on_built_level = [&](const tripoint_bub_ms& pos) {
+        return inbounds(pos) && levels.test(pos.z() + OVERMAP_DEPTH);
+    };
+    auto& player_character = get_player_character();
+    if (on_built_level(player_character.bub_pos())) {
+        apply_character_light(player_character, opts.refresh_effects);
+    }
+    for (npc& npc_ : g->all_npcs()) {
+        if (on_built_level(npc_.bub_pos())) { apply_character_light(npc_, opts.refresh_effects); }
+    }
+    // Apply monster lights serially (all_monsters() uses non-atomic weak_ptr_fast refcounts, so
+    // iterating from worker threads would be a data race).
+    for (monster& critter : g->all_monsters()) {
+        if (critter.is_hallucination() || !on_built_level(critter.bub_pos())) { continue; }
+        const auto& mp = critter.bub_pos();
+        if (critter.has_effect(effect_onfire)) { apply_light_source(mp, 8); }
+        // TODO: [lightmap] Attach natural light brightness to creatures
+        // TODO: [lightmap] Allow creatures to have light attacks (i.e.: eyebot)
+        // TODO: [lightmap] Allow creatures to have facing and arc lights
+        if (critter.type->luminance > 0) { apply_light_source(mp, critter.type->luminance); }
+    }
+
+    // Pre-warm the vehicle list cache serially to avoid heap corruption from concurrent writes to
+    // last_full_vehicle_list.
+    get_vehicles();
+    if (parallel_enabled && parallel_map_cache) {
+        parallel_for(0, static_cast<int>(zs.size()), [&](int i) {
+            generate_lightmap_worker(zs[i]);
+        });
+    } else {
+        std::ranges::for_each(zs, [this](const int z) { generate_lightmap_worker(z); });
+    }
+
+    for (const auto z : zs) {
+        auto& c = get_cache(z);
+        c.colored_light_cache_active =
+            colored_lighting
+            && std::ranges::any_of(c.colored_light_cache, [](const auto packed) -> bool {
+                   return packed != 0u;
+               });
+        c.lightmap_dirty = false;
+        c.lm_cpu_cache_valid = true;
+        mark_visibility_cache_dirty(z);
+    }
+}
+
+auto map::ensure_lightmap(const int zlev) -> void {
+    // A lightmap built alone clears the colored tint that other levels cast on its level.
+    if (colored_lighting || !inbounds_z(zlev) || !get_cache_ref(zlev).lightmap_deferred
+        || is_pool_worker_thread()) {
+        return;
+    }
+#if defined(CATA_SDL)
+    // build_map_cache defers lightmaps only on the CPU path.
+    if (cata_compute::uses_sdl_gpu_compute()) { return; }
+#endif
+    // The lightmap of a level reads the caches of the level and of the levels above it. Until
+    // build_map_cache rebuilds them, read the old lightmap, as for any other level.
+    const auto caches_dirty = [this](const int z) {
+        const auto& c = get_cache_ref(z);
+        return c.floor_cache_dirty.any() || c.outside_cache_dirty.any()
+            || c.transparency_cache_dirty.any() || c.vehicle_caches_dirty
+            || c.vehicle_floor_cache_dirty;
+    };
+    if (std::ranges::any_of(std::views::iota(zlev, OVERMAP_HEIGHT + 1), caches_dirty)) { return; }
+    // The light sources can have changed since build_map_cache. Invalidate the other lightmaps
+    // then, so that the next build_map_cache does not keep light that this build sees.
+    invalidate_lightmap_caches_if_light_state_changed();
+    auto levels = std::bitset<OVERMAP_LAYERS>{};
+    levels.set(zlev + OVERMAP_DEPTH);
+    // Start the sunlight at this level or above, so that build_sunlight_cache fills it. Do not
+    // refresh character effects here: a reader can run while a character iterates its effects.
+    generate_lightmaps({.levels = levels, .pzlev = zlev, .refresh_effects = false});
 }
 
 void map::generate_lightmap_worker(const int zlev) {
@@ -1384,6 +1465,29 @@ void map::generate_lightmap_worker(const int zlev) {
         };
         std::vector<smx_acc> smx_accs(my_MAPSIZE);
 
+        // The loop below checks the sky of up to 20 tiles for each tile under a roof or floor.
+        // Look up the sky of each tile once, before that loop.
+        auto lit_through_opening = [&](int idx) {
+            return !outside_cache[idx]
+                || (!top_floor
+                    && (prev_map_cache.floor_cache[idx] || prev_map_cache.vehicle_floor_cache[idx]));
+        };
+        auto sky = std::vector<char>{};
+        const auto cells = map_cache.cache_x * map_cache.cache_y;
+        if (!top_floor && std::ranges::any_of(std::views::iota(0, cells), lit_through_opening)) {
+            sky.resize(cells);
+            const auto fill_sky_column = [&](int x) {
+                for (const auto y : std::views::iota(0, map_cache.cache_y)) {
+                    sky[map_cache.idx(x, y)] = has_direct_sunlight_at(point_bub_ms{x, y}, zlev);
+                }
+            };
+            if (parallel_enabled && parallel_map_cache && !is_pool_worker_thread()) {
+                parallel_for(0, map_cache.cache_x, fill_sky_column);
+            } else {
+                for (int x = 0; x < map_cache.cache_x; ++x) { fill_sky_column(x); }
+            }
+        }
+
         auto process_smx = [&](int smx) {
             auto& local = smx_accs[smx];
             for (int smy = 0; smy < my_MAPSIZE; ++smy) {
@@ -1394,13 +1498,9 @@ void map::generate_lightmap_worker(const int zlev) {
                 for (const auto sm_ms : submap_tiles()) {
                     const auto p = project_combine(sm_pos, sm_ms);
                     // Project light into any openings into buildings.
-                    auto has_floor_above = [&](int idx) {
-                        return prev_map_cache.floor_cache[idx]
-                            || prev_map_cache.vehicle_floor_cache[idx];
-                    };
                     const int cur_idx = map_cache.idx(p.x(), p.y());
                     auto direct_sky = [&](const point_bub_ms& tile) {
-                        return top_floor || has_direct_sunlight_at(tile, zlev);
+                        return top_floor || sky[map_cache.idx(tile.x(), tile.y())] != 0;
                     };
                     auto inbounds_light_neighbour = [&](const auto& neighbour) {
                         if (neighbour.x() < 0 || neighbour.y() < 0
@@ -1413,11 +1513,8 @@ void map::generate_lightmap_worker(const int zlev) {
                     auto direct_light_neighbour = [&](const auto& neighbour) {
                         return inbounds_light_neighbour(neighbour) && direct_sky(neighbour);
                     };
-                    auto open_sky_neighbour = [&](const auto& neighbour) {
-                        return inbounds_light_neighbour(neighbour) && direct_sky(neighbour);
-                    };
 
-                    if (!outside_cache[cur_idx] || (!top_floor && has_floor_above(cur_idx))) {
+                    if (lit_through_opening(cur_idx)) {
                         // Apply light sources for external/internal divide.
                         // Skip outdoor tiles (outside_cache=true) unless they have a ceiling above
                         // without this guard every z=10 tile (all outside) enters the loop.
@@ -1432,7 +1529,7 @@ void map::generate_lightmap_worker(const int zlev) {
                             const bool nb_has_open_sky_neighbour =
                                 std::ranges::any_of(std::views::iota(0, 4), [&](int j) {
                                     const auto cn = neighbour + point(dir_x[j], dir_y[j]);
-                                    return cn != p.xy() && open_sky_neighbour(cn);
+                                    return cn != p.xy() && direct_light_neighbour(cn);
                                 });
                             if (!nb_has_open_sky_neighbour) { continue; }
                             const float source_light = std::
@@ -1478,6 +1575,7 @@ void map::generate_lightmap_worker(const int zlev) {
                             map_data_light_color(furniture.obj()).value_or(0u));
                     }
 
+                    if (cur_submap->field_count == 0) { continue; }
                     std::ranges::for_each(cur_submap->get_field(sm_ms), [&](auto& fld) {
                         if (!fld.first.is_valid()) {
                             debugmsg(
@@ -1747,11 +1845,12 @@ void map::add_light_source(const tripoint_bub_ms& p, float luminance, uint32_t c
 
 // Tile light/transparency: 3D
 
-auto map::light_at(const tripoint_bub_ms& p) const -> lit_level {
+auto map::light_at(const tripoint_bub_ms& p) -> lit_level {
     if (!inbounds(p)) {
         return lit_level::DARK; // Out of bounds
     }
 
+    ensure_lightmap(p.z());
     const auto& map_cache = get_cache_ref(p.z());
     record_cpu_lm_read(
         map_cache.lm_cpu_cache_valid, cpu_lm_light_reads_valid, cpu_lm_light_reads_stale);
@@ -1767,10 +1866,10 @@ auto map::light_at(const tripoint_bub_ms& p) const -> lit_level {
     return lit_level::DARK;
 }
 
-auto map::ambient_light_at(const tripoint_bub_ms& p, const std::source_location location) const
-    -> float {
+auto map::ambient_light_at(const tripoint_bub_ms& p, const std::source_location location) -> float {
     if (!inbounds(p)) { return 0.0f; }
 
+    ensure_lightmap(p.z());
     const auto& map_cache = get_cache_ref(p.z());
     if (map_cache.lm_cpu_cache_valid) {
         const auto key = ambient_cache_key{
@@ -1917,11 +2016,12 @@ static auto visibility_scale_factor_from_range(const float visibility_range) -> 
     return 60.0f / std::max(1.0f, visibility_range);
 }
 
-auto map::make_visibility_variables(const int zlev) const -> visibility_variables {
+auto map::make_visibility_variables(const int zlev) -> visibility_variables {
     auto variables = visibility_variables{};
     const auto player_pos = g->u.bub_pos();
     variables.variables_set = true;
     variables.g_light_level = static_cast<int>(g->light_level(zlev));
+    ensure_lightmap(player_pos.z());
     const auto& plr_ch = get_cache_ref(player_pos.z());
     variables.vision_threshold = g->u.get_vision_threshold(
         plr_ch.lm[plr_ch.idx(player_pos.x(), player_pos.y())]);
@@ -1943,6 +2043,8 @@ auto map::apparent_light_helper(
     const float vis = std::
         max(map_cache.seen_cache[map_cache.idx(p.x(), p.y())],
             map_cache.camera_cache[map_cache.idx(p.x(), p.y())]);
+    // Return early when no ray reaches the tile: its scaled visibility and apparent light are 0.
+    if (vis <= LIGHT_TRANSPARENCY_SOLID) { return {.obstructed = true, .apparent_light = 0.0f}; }
     // Use the hard view cutoff so the visible area remains circular inside the loaded square.
     const bool obstructed = vis <= LIGHT_TRANSPARENCY_SOLID + g_visible_threshold;
 
@@ -1997,8 +2099,9 @@ auto map::apparent_light_helper(
     return {obstructed, apparent_light};
 }
 
-auto map::apparent_light_at(const tripoint_bub_ms& p, const visibility_variables& cache) const
+auto map::apparent_light_at(const tripoint_bub_ms& p, const visibility_variables& cache)
     -> lit_level {
+    ensure_lightmap(p.z());
     return apparent_light_at(p, cache, rl_dist(g->u.bub_pos(), p));
 }
 
@@ -2061,7 +2164,7 @@ auto map::apparent_light_at(
     }
 }
 
-auto map::pl_sees(const tripoint_bub_ms& t, const int max_range) const -> bool {
+auto map::pl_sees(const tripoint_bub_ms& t, const int max_range) -> bool {
     if (!inbounds(t)) { return false; }
 
     if (max_range >= 0 && square_dist(t, g->u.bub_pos()) > max_range) {
@@ -2205,6 +2308,7 @@ void map::build_seen_cache(const tripoint_bub_ms& origin, const int target_z) {
 
     std::fill(target_cache.camera_cache.begin(), target_cache.camera_cache.end(),
               light_transparency_solid);
+    target_cache.camera_cache_lit = false;
 
     float vision_restore_cache[9] = {0};
     bool blocked_restore_cache[8] = {false};
@@ -2240,9 +2344,11 @@ void map::build_seen_cache(const tripoint_bub_ms& origin, const int target_z) {
             std::fill(cur_cache.seen_cache.begin(), cur_cache.seen_cache.end(),
                       light_transparency_solid);
             cur_cache.seen_cache_dirty = false;
+            cur_cache.seen_cache_lit = false;
         }
 
         auto& new_origin_cache = get_cache(new_origin.z());
+        new_origin_cache.seen_cache_lit = true;
         static constexpr bool use_3d_shadowcasting = true;
 
         if (use_3d_shadowcasting) {
@@ -2399,6 +2505,16 @@ void map::build_seen_cache(const tripoint_bub_ms& origin, const int target_z) {
             // Process one z-level using the current vert_blocked state.
             const auto process_z_level = [&](int z) {
                 auto& zc = get_cache(z);
+
+                // Skip a level where cast_zlight lit no tile and no tile has an open vertical path
+                // to a seen tile on the origin level. Such a level stays dark.
+                const auto can_change =
+                    std::ranges::any_of(std::views::iota(0, cache_sz), [&](int idx) {
+                        return zc.seen_cache[idx] > 0.0f
+                            || (!vert_blocked[idx] && new_origin_seen[idx] > 0.0f);
+                    });
+                zc.seen_cache_lit = can_change;
+                if (!can_change) { return; }
 
                 // Accurate path: 2D cast at the target level gates both the DDA check
                 // and the blind-spot fill; only tiles reachable at their own level are kept.
@@ -2583,6 +2699,7 @@ void map::apply_vehicle_optics(
     vehicle* const veh = &vp->vehicle();
 
     auto& target_cache = get_cache(target_z);
+    target_cache.camera_cache_lit = true;
 
     // We're inside a vehicle. Do mirror calculations.
     std::vector<int> mirrors;

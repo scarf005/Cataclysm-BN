@@ -5948,6 +5948,7 @@ bool cata_tiles::draw_vpart( const tripoint_bub_ms &p, lit_level ll, int &height
                 }
             };
             const auto sample_level = [&]( const int z, const int x, const int y ) {
+                here.ensure_lightmap( z );
                 const auto &cache = here.access_cache( z );
                 if( cache.inbounds( { x, y } ) ) {
                     use_if_brighter( lit_level_for_light( cache.lm[cache.idx( x, y )] ) );
