@@ -571,6 +571,7 @@ auto run_on_all_threads(const size_t count, Task&& task, const std::function<voi
 /// Parses the JSON of every mapgen function that is about to be set up, on all threads.
 /// That is nearly all the work of setting them up: the regular pass that follows finds
 /// them ready. Functions are grouped by file, as each file is read through one stream.
+/// The functions of one multi-OMT definition share the rows read for the first of them.
 auto setup_json_mapgens_in_parallel(const std::function<void()>& meanwhile) -> void {
     using functions = std::vector<mapgen_function_json_base*>;
     auto by_file = std::unordered_map<std::string_view, functions>{};
@@ -594,7 +595,8 @@ auto setup_json_mapgens_in_parallel(const std::function<void()>& meanwhile) -> v
     run_on_all_threads(
         files.size(),
         [&](const size_t i) {
-            for (auto* const func : files[i]) { func->setup_common(); }
+            auto rows_cache = mapgen_rows_cache{};
+            for (auto* const func : files[i]) { func->setup_common(&rows_cache); }
         },
         meanwhile);
     drain_worker_thread_debugmsgs();
@@ -3581,7 +3583,9 @@ void update_mapgen_function_json::finalize_parameters() { finalize_parameters_co
  * Parse json, pre-calculating values for stuff, then cheerfully throw json away. Faster than
  * regular mapf, in theory
  */
-void mapgen_function_json_base::setup_common() {
+void mapgen_function_json_base::setup_common() { setup_common(nullptr); }
+
+void mapgen_function_json_base::setup_common(mapgen_rows_cache* const rows_cache) {
     if (is_ready) { return; }
     if (!jsrcloc->path) {
         debugmsg("null json source location path");
@@ -3590,7 +3594,7 @@ void mapgen_function_json_base::setup_common() {
     auto jsin = JsonIn(find_json_dom(*jsrcloc->path), *jsrcloc);
     JsonObject jo = jsin.get_object();
     mapgen_defer::defer = false;
-    if (!setup_common(jo)) { jsin.error("format: no terrain map"); }
+    if (!setup_common(jo, rows_cache)) { jsin.error("format: no terrain map"); }
     if (mapgen_defer::defer) {
         mapgen_defer::jsi.throw_error(mapgen_defer::message, mapgen_defer::member);
     } else {
@@ -3598,7 +3602,8 @@ void mapgen_function_json_base::setup_common() {
     }
 }
 
-auto mapgen_function_json_base::setup_common(const JsonObject& jo) -> bool {
+auto mapgen_function_json_base::setup_common(
+    const JsonObject& jo, mapgen_rows_cache* const rows_cache) -> bool {
     bool fallback_terrain_exists = setup_internal(jo);
     JsonArray parray;
     JsonArray sparray;
@@ -3627,12 +3632,24 @@ auto mapgen_function_json_base::setup_common(const JsonObject& jo) -> bool {
         assert(expected_dim.y() >= 0);
 
         // Read rows in one pass; the indexed array is only needed to report errors.
-        auto rows = std::vector<std::string>{};
-        {
-            JsonIn& rows_in = *jo.get_raw("rows");
+        // get_raw also marks "rows" as visited when another OMT of this object read them.
+        auto& rows_in = *jo.get_raw("rows");
+        const auto read_rows = [&]() {
+            auto rows = std::vector<std::string>{};
             rows_in.start_array();
             while (!rows_in.end_array()) { rows.push_back(rows_in.get_string()); }
-        }
+            return rows;
+        };
+        auto own_rows = std::vector<std::string>{};
+        // Only the OMTs of one multi-OMT object share rows. A read that throws stores nothing.
+        const auto& rows = [&]() -> const std::vector<std::string>& {
+            if (rows_cache == nullptr || total_size == mapgensize) {
+                return own_rows = read_rows();
+            }
+            const auto found = rows_cache->find(jsrcloc->offset);
+            if (found != rows_cache->end()) { return found->second; }
+            return rows_cache->try_emplace(jsrcloc->offset, read_rows()).first->second;
+        }();
         const auto rows_array = [&]() -> JsonArray& {
             if (parray.empty()) { parray = jo.get_array("rows"); }
             return parray;
