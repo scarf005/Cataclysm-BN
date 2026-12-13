@@ -1,0 +1,91 @@
+name: Compare five performance changes
+
+on:
+  push:
+    branches: ["bench/five-ef990c"]
+
+permissions: { contents: read }
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [base, intermediate, head]
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 180
+    defaults: { run: { shell: bash } }
+    env:
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 40 }
+      - name: Select source and add identical timers to each build
+        run: |
+          git config --global --add safe.directory "$PWD"
+          cp -r .github/five "$RUNNER_TEMP/fixture"
+          case "${{ matrix.side }}" in
+            base) git checkout --detach b533abc6c52d78a4e43683746f3a17212167a113 ;;
+            intermediate) git checkout --detach cc3374b291734e48282196b052ed105dc9be8873 ;;
+          esac
+          git apply "$RUNNER_TEMP/fixture/time.patch"
+          cp "$RUNNER_TEMP/fixture/five_timing_test.cpp" tests/
+      - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168
+        with:
+          key: bench-five-${{ matrix.side }}
+          restore-keys: |
+            bench-finalize-workers-head
+            linux-clang-main
+            linux-clang-
+          max-size: 3G
+          evict-old-files: job
+      - name: Build the test binary
+        run: |
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF -DJSON_FORMAT=ON \
+            -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          cmake --build build --target cata_test-tiles -j 4
+          { find build -name '*.so*'; echo build/tests/cata_test-tiles; } > bins
+          tar --zstd -cf bins.tar.zst -T bins
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bins-${{ matrix.side }}
+          path: bins.tar.zst
+          compression-level: 0
+          retention-days: 3
+
+  measure:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { pattern: bins-*, path: bins }
+      - name: Compare CPU timings on one runner
+        run: |
+          lscpu
+          apt-get update
+          apt-get install -y --no-install-recommends time ripgrep
+          bash build-scripts/generate-shaders.sh
+          for side in base intermediate head; do
+            mkdir -p "$side"
+            tar --zstd -xf "bins/bins-$side/bins.tar.zst" -C "$side"
+            libs=$(find "$PWD/$side/build" -name '*.so*' -printf '%h\n' | sort -u | paste -sd: -)
+            printf '#!/bin/bash\nexport LD_LIBRARY_PATH=%q\nexec %q "$@"\n' "$libs" "$PWD/$side/build/tests/cata_test-tiles" > "$side/run"
+            chmod +x "$side/run"
+          done
+          mkdir -p lang/mo out
+          bash .github/five/compare.sh "$PWD/base/run" "$PWD/head/run" "$PWD/out" "$PWD/intermediate/run" | tee compare.log
+          sed -n '/^| Metric/,$p' compare.log >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: five-samples
+          path: |
+            out/*/test.log
+            out/*/rss
+            compare.log

@@ -1,0 +1,40 @@
+--- a/src/init.cpp
++++ b/src/init.cpp
+@@ -85,6 +85,8 @@
+
+ #include <algorithm>
+ #include <cassert>
++#include <chrono>
++#include <cstdio>
+ #include <cstddef>
+ #include <exception>
+ #include <fstream>
+@@ -671,6 +673,7 @@
+             {
+                 _( "Mapgen weights" ), []()
+                 {
++                    const auto start = std::chrono::steady_clock::now();
+ #if defined(TILES)
+                     // Loading the tileset needs this thread, but none of the game data that
+                     // the worker threads are busy with, so it fills the wait for them.
+@@ -678,6 +681,9 @@
+ #else
+                     calculate_mapgen_weights();
+ #endif
++                    const auto elapsed = std::chrono::steady_clock::now() - start;
++                    std::printf( "FIVE mapgen %.6f 1\n",
++                                 std::chrono::duration<double, std::milli>( elapsed ).count() );
+                 }
+             },
+             { _( "Monster groups" ), &MonsterGroup::finalize_all },
+@@ -978,7 +984,10 @@
+     // are resolved during the creation of the world.
+     // That means world->active_mod_order contains a list
+     // of mods in the correct order.
++    const auto start = std::chrono::steady_clock::now();
+     load_and_finalize_packs( ui, _( "Loading files" ), mods );
++    const auto elapsed = std::chrono::steady_clock::now() - start;
++    std::printf( "FIVE load %.6f 1\n", std::chrono::duration<double, std::milli>( elapsed ).count() );
+ }
+
+ auto init::check_mods_for_errors( loading_ui &ui, const std::vector<mod_id> &opts,
