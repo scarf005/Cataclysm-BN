@@ -2552,10 +2552,11 @@ void map::build_seen_cache(const tripoint_bub_ms& origin, const int target_z) {
                 // Skip a level where cast_zlight lit no tile and no tile has an open vertical path
                 // to a seen tile on the origin level. Such a level stays dark.
                 const auto can_change =
-                    std::ranges::any_of(std::views::iota(0, cache_sz), [&](int idx) {
-                        return zc.seen_cache[idx] > 0.0f
-                            || (!vert_blocked[idx] && new_origin_seen[idx] > 0.0f);
-                    });
+                    path.floors_clear
+                    || std::ranges::any_of(std::views::iota(0, cache_sz), [&](int idx) {
+                           return zc.seen_cache[idx] > 0.0f
+                               || (!vert_blocked[idx] && new_origin_seen[idx] > 0.0f);
+                       });
                 zc.seen_cache_lit = can_change;
                 if (!can_change) { return; }
 
@@ -2575,8 +2576,17 @@ void map::build_seen_cache(const tripoint_bub_ms& origin, const int target_z) {
                         0, VISIBILITY_FULL, k_sight_model, &weather_lookup_);
                 }
 
-                for (int x = 0; x < zc.cache_x; ++x) {
-                    for (int y = 0; y < zc.cache_y; ++y) {
+                // A clear interval cannot reject a lit tile. Only the steep blind spot
+                // around the origin can change before the seam pass.
+                const auto height = Z_LEVEL_SCALE * std::abs(z - new_origin.z());
+                const auto radius =
+                    use_3d_shadowcasting && path.dda_clear
+                        ? static_cast<int>(std::ceil(height)) - 1
+                        : std::max(zc.cache_x, zc.cache_y);
+                const auto x_end = std::min(zc.cache_x, new_origin.x() + radius + 1);
+                const auto y_end = std::min(zc.cache_y, new_origin.y() + radius + 1);
+                for (auto x = std::max(0, new_origin.x() - radius); x < x_end; ++x) {
+                    for (auto y = std::max(0, new_origin.y() - radius); y < y_end; ++y) {
                         const int tile_idx = zc.idx(x, y);
                         float& sc = zc.seen_cache[tile_idx];
                         if (sc > 0.0f) {
@@ -2608,11 +2618,9 @@ void map::build_seen_cache(const tripoint_bub_ms& origin, const int target_z) {
                         const float new_origin_vis = new_origin_seen[tile_idx];
                         if (!vert_blocked[tile_idx] && new_origin_vis > 0.0f) {
                             if (use_3d_shadowcasting) {
-                                const float fdz = static_cast<float>(std::abs(z - new_origin.z()));
                                 const float fdh = static_cast<float>(std::max(
                                     std::abs(x - new_origin.x()), std::abs(y - new_origin.y())));
-                                if (fdz * Z_LEVEL_SCALE > fdh
-                                    && (path.dda_clear || is_3d_clear(x, y, z))) {
+                                if (height > fdh && (path.dda_clear || is_3d_clear(x, y, z))) {
                                     sc = new_origin_vis;
                                 }
                             } else {
