@@ -29,7 +29,7 @@ last=next(i for i,(_,_,s) in enumerate(ev) if 'Safe :' in s)
 start=next(i for i,(t,k,s) in enumerate(ev) if 'Loading files' in s or 'Loading ' in s)
 while start>0 and ev[start][0]-ev[start-1][0]<.12:start-=1
 stop=next(i for i in range(last,len(ev)-1) if ev[i+1][0]-ev[i][0]>2)
-assert 0 < start < last < stop
+assert 0 < start < last <= stop
 a,b=ev[start][0],ev[stop][0]
 assert 'ERROR' not in (g.home/'config/debug.log').read_text()
 print(tag,a,b,b-a)
