@@ -21,6 +21,10 @@ run_revision() {
     ccache -s
     env -u DISPLAY -u WAYLAND_DISPLAY xvfb-run -a build/tests/cata_test-tiles "$TEST_CASE" \
         -w NoTests -r xml -o "$report" --gpu-backend=software || status=$?
+    if [[ ! -s $report ]]; then
+        echo "$phase did not produce a Catch2 report (exit $status)" >&2
+        return 1
+    fi
     python3 - "$phase" "$report" "$status" <<'PY'
 import os
 import sys
