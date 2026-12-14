@@ -60,7 +60,7 @@ jobs:
       CATA_TEST_COMPUTE_ACCELERATION: cpu
     steps:
       - uses: actions/checkout@v5
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 10 }
       - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168
         with:
           key: walking-terminal-tests
@@ -72,8 +72,19 @@ jobs:
           evict-old-files: job
       - name: Build the terminal tests
         run: |
+          git config --global --add safe.directory "$PWD"
+          git restore --source=c84db6db7b4f9fcbb3606a5bc0c1fbf36f270dc0 -- src/map/map.cpp
           cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF -DCURSES=ON \
             -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          cmake --build build --target cata_test -j 4
+      - name: Reproduce row wrap before the bounds check
+        run: |
+          set -o pipefail
+          build/tests/cata_test -w NoTests --rng-seed 1 --use-colour no --user-dir=before/ \
+            'map_memory_ignores_changes_past_the_edge' 2>&1 | tee before.log || status=$?
+          test "${status:-0}" -gt 0
+          python3 -c 'import re; assert re.search(r"assertions: +3 .*2 failed", open("before.log").read())'
+          git restore --source=HEAD -- src/map/map.cpp
           cmake --build build --target cata_test -j 4
       - name: Check the walking and driving cases and then the full suite
         run: |
