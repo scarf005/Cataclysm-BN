@@ -50,6 +50,15 @@ TEST_CASE("queued_walking_remembers_a_glimpse", "[walking][map_memory]") {
     REQUIRE(you.get_memorized_symbol(pos) == 0);
     REQUIRE(visit(side));
     REQUIRE_FALSE(visit(start));
+    const auto original = here.ter(target)->symbol();
+    CHECK(you.get_memorized_symbol(pos) == original);
+
+    // A change in cover stays hidden until the cached side view sees it again.
+    REQUIRE(here.ter_set(target, ter_id("t_pavement_y")));
+    REQUIRE(here.ter(target)->symbol() != original);
+    REQUIRE_FALSE(visit(start));
+    CHECK(you.get_memorized_symbol(pos) == original);
+    REQUIRE(visit(side));
     CHECK(you.get_memorized_symbol(pos) == here.ter(target)->symbol());
 }
 #endif
