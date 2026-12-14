@@ -39,6 +39,7 @@
 #include "color.h"
 #include "construction.h"
 #include "craft/construction_group.h"
+#include "craft/multicooker_job.h"
 #include "construction_partial.h"
 #include "craft_command.h"
 #include "item/cultivated_harvest.h"
@@ -55,12 +56,12 @@
 #include "event/event_bus.h"
 #include "flag.h"
 #include "flat_set.h"
-#include "flood_fill.h"
 #include "fluid_grid.h"
 #include "fungal_effects.h"
 #include "game.h"
 #include "game_constants.h"
 #include "game_inventory.h"
+#include "gates.h"
 #include "handle_liquid.h"
 #include "item/harvest.h"
 #include "input.h"
@@ -157,6 +158,7 @@ static const itype_id itype_cash_card( "cash_card" );
 static const itype_id itype_money_bundle( "money_bundle" );
 static const itype_id itype_charcoal( "charcoal" );
 static const itype_id itype_chem_carbide( "chem_carbide" );
+static const itype_id itype_coal_lump( "coal_lump" );
 static const itype_id itype_water( "water" );
 static const itype_id itype_water_clean( "water_clean" );
 static const itype_id itype_corpse( "corpse" );
@@ -1216,24 +1218,13 @@ static bool try_start_hacking( player &p, const tripoint_bub_ms &examp )
  */
 void iexamine::cardreader( player &p, const tripoint_bub_ms &examp )
 {
-    bool open = false;
     map &here = get_map();
     itype_id card_type = ( here.ter( examp ) == t_card_science ? itype_id_science :
                            here.ter( examp ) == t_card_military ? itype_id_military :
                            itype_id_industrial );
     if( p.has_amount( card_type, 1 ) && query_yn( _( "Swipe your ID card?" ) ) ) {
         p.mod_moves( -to_turns<int>( 1_seconds ) );
-        for( const tripoint_bub_ms &tmp : here.points_in_radius( examp, 3 ) ) {
-            if( here.ter( tmp ) == t_door_metal_locked ) {
-                const auto is_door = [&here]( const tripoint_bub_ms & pos ) -> bool { return here.ter( pos ) == t_door_metal_locked; };
-
-                std::unordered_set<tripoint_bub_ms> visited;
-                for( const tripoint_bub_ms &tmp2 : ff::point_flood_fill_4_connected( tmp, visited, is_door ) ) {
-                    here.ter_set( tmp2, t_door_metal_c );
-                    open = true;
-                }
-            }
-        }
+        const auto open = doors::open_locked_door_rows( here, examp );
         for( monster &critter : g->all_monsters() ) {
             // Check 1) same overmap coords, 2) turret, 3) hostile
             if( project_to<coords::omt>( critter.abs_pos() ) == project_to<coords::omt>(
@@ -1335,8 +1326,9 @@ void iexamine::cardreader_foodplace( player &p, const tripoint_bub_ms &examp )
 
 void iexamine::intercom( player &p, const tripoint_bub_ms &examp )
 {
-    const std::vector<npc *> intercom_npcs = g->get_npcs_if( [examp]( const npc & guy ) {
-        return guy.myclass == npc_class_id( "NC_ROBOFAC_INTERCOM" ) && rl_dist( guy.bub_pos(), examp ) < 10;
+    const std::vector<npc *> intercom_npcs = g->get_npcs_if( [examp]( const npc & npc_ ) {
+        return npc_.myclass == npc_class_id( "NC_ROBOFAC_INTERCOM" ) &&
+               rl_dist( npc_.bub_pos(), examp ) < 10;
     } );
     if( intercom_npcs.empty() ) {
         p.add_msg_if_player( m_info, _( "No one responds." ) );
@@ -3267,7 +3259,7 @@ void iexamine::autoclave_empty( player &p, const tripoint_bub_ms & )
 {
     item *bionic = game_menus::inv::sterilize_cbm( p );
     if( bionic ) {
-        avatar_funcs::mend_item( *p.as_avatar(), *bionic );
+        avatar_funcs::mend_item( *p.as_avatar(), *bionic, false );
     } else {
         add_msg( _( "Never mind." ) );
     }
@@ -5074,9 +5066,11 @@ std::vector<itype> furn_t::crafting_ammo_item_types() const
     std::vector<itype> pseudo_ammo_list;
     if( !pseudo_list.empty() ) {
         for( const itype &pseudo : pseudo_list ) {
-            if( pseudo.tool && !pseudo.tool->ammo_id.empty() ) {
-                const itype_id &iid = ammotype( *pseudo.tool->ammo_id.begin() )->default_ammotype();
-                pseudo_ammo_list.push_back( *iid );
+            if( !pseudo.tool ) {
+                continue;
+            }
+            for( const auto &ammo : pseudo.tool->ammo_id ) {
+                pseudo_ammo_list.push_back( *ammo->default_ammotype() );
             }
         }
     }
@@ -5159,22 +5153,22 @@ void iexamine::reload_furniture( player &p, const tripoint_bub_ms &examp )
         }
     }
 
-    // Note that this can lead to hammerspace as each ammo type doesn't take other items on the tile into account.
-    const int max_amount_in_furn = cur_ammo->charges_per_volume( f.max_volume );
-    const int max_reload_amount = max_amount_in_furn - amount_in_furn;
+    // Count every fuel in the furniture, such as charcoal when loading coal.
+    const auto max_reload_amount = cur_ammo->charges_per_volume( std::max( here.free_volume( examp ),
+                                   0_ml ) );
     if( max_reload_amount <= 0 ) {
         return;
     }
 
-    // Check for charcoal to load around the rack as if crafting
+    // Check for charcoal or coal to load around the rack as if crafting
     int amount_nearby = 0;
-    if( cur_ammo->get_id() == itype_charcoal ) {
+    if( cur_ammo->get_id() == itype_charcoal || cur_ammo->get_id() == itype_coal_lump ) {
         for( const tripoint_bub_ms &pt : here.points_in_radius( examp, PICKUP_RANGE ) ) {
             if( pt == examp ) {
                 continue;
             }
             for( const item *it : here.i_at( pt ) ) {
-                if( it->typeId() == itype_charcoal ) {
+                if( it->type == cur_ammo ) {
                     amount_nearby += it->charges;
                 }
             }
@@ -5237,7 +5231,7 @@ void iexamine::reload_furniture( player &p, const tripoint_bub_ms &examp )
             auto ground_items = here.i_at( pt );
             for( auto iter = ground_items.begin(); iter != ground_items.end() && remaining > 0; ) {
                 item *it = *iter;
-                if( it->typeId() == itype_charcoal ) {
+                if( it->type == cur_ammo ) {
                     const int to_take = std::min( remaining, it->charges );
                     if( to_take >= it->charges ) {
                         detached_ptr<item> det;
@@ -5267,8 +5261,7 @@ void iexamine::reload_furniture( player &p, const tripoint_bub_ms &examp )
         here.add_item( examp, item::spawn( cur_ammo->get_id(), calendar::turn, amount ) );
     }
 
-    const int amount_in_furn_after_placing = count_charges_in_list( &ammo_types.at( ammo_index ),
-            items );
+    const int amount_in_furn_after_placing = count_charges_in_list( cur_ammo, items );
     //~ %1$s - furniture, %2$d - number, %3$s items.
     add_msg( _( "The %1$s contains %2$d %3$s." ), f.name(), amount_in_furn_after_placing,
              cur_ammo->nname( amount_in_furn_after_placing ) );
@@ -5340,7 +5333,12 @@ void iexamine::use_furn_fake_item( player &p, const tripoint_bub_ms &examp )
         fake_item.charges = grid.get_resource();
         charge_type = charges_type::grid;
     } else if( ammo != itype_id::NULL_ID() ) {
-        fake_item.charges = count_charges_in_list( &*ammo, m.i_at( examp ) );
+        // Count every item of the ammo type, such as coal in a charcoal forge.
+        for( const item *fuel : m.i_at( examp ) ) {
+            if( fuel->is_ammo() && fake_item.ammo_types().contains( fuel->ammo_type() ) ) {
+                fake_item.charges += fuel->charges;
+            }
+        }
         charge_type = charges_type::ammo_from_map;
     }
 
@@ -5369,7 +5367,7 @@ void iexamine::use_furn_fake_item( player &p, const tripoint_bub_ms &examp )
         }
         case charges_type::ammo_from_map: {
             int by_ref = discharged_ammo;
-            m.use_charges( examp, 0, ammo->get_id(), by_ref );
+            m.use_charges( examp, 0, cur_tool.get_id(), by_ref );
             if( by_ref != 0 ) {
                 debugmsg( "Discharged fake item %s more ammo than %s has at %s.",
                           cur_tool.get_id().c_str(),
@@ -8599,8 +8597,10 @@ void iexamine::multicooker( player &p, const tripoint_bub_ms &pos )
     map &here = get_map();
     const furn_id furniture = here.furn( pos );
     data_vars::data_set *vars = here.furn_vars( pos );
+    // Add the JSON variables that furniture from older saves does not have.
+    vars->merge( furniture->default_vars, true );
     const tripoint_abs_ms abspos( bub_to_abs( pos ) );
-    auto grid = get_distribution_grid_tracker().grid_at( abspos );
+    auto &grid = get_distribution_grid_tracker().grid_at( abspos );
     int battery = grid.get_resource();
     enum {
         mc_start, mc_stop, mc_take, mc_upgrade
@@ -8633,12 +8633,7 @@ void iexamine::multicooker( player &p, const tripoint_bub_ms &pos )
 
     if( mc_stop == choice ) {
         if( query_yn( _( "Really stop?" ) ) ) {
-            vars->erase( "RESULT" );
-            vars->erase( "ACTIVE" );
-            vars->erase( "STARTTIME" );
-            vars->erase( "COOKTIME" );
-            vars->erase( "BATCHCOUNT" );
-            vars->erase( "RECIPE" );
+            multicooker::end_job( *vars, grid );
         }
         return;
     }
@@ -8660,14 +8655,7 @@ void iexamine::multicooker( player &p, const tripoint_bub_ms &pos )
             p.i_add( std::move( dish ) );
         }
 
-        grid.mod_resource( vars->get( "COOKTIME", 0 ) * vars->get( "CRAFTSPEEDMULT",
-                           1.0 ) / 6000 * vars->get( "CHARGE_PER_MIN", 0.0 ) + vars->get( "CHARGE_START", 0.0 ) );
-        vars->erase( "RESULT" );
-        vars->erase( "ACTIVE" );
-        vars->erase( "STARTTIME" );
-        vars->erase( "COOKTIME" );
-        vars->erase( "BATCHCOUNT" );
-        vars->erase( "RECIPE" );
+        multicooker::end_job( *vars, grid );
         p.add_msg_if_player( m_good, _( "You got the %s from the %s." ),
                              dish_name, furniture->name() );
 
@@ -8696,9 +8684,9 @@ void iexamine::multicooker( player &p, const tripoint_bub_ms &pos )
                 dishes.push_back( r );
                 const bool can_make = r->deduped_requirements().can_make_with_inventory(
                                           crafting_inv, r->get_component_filter() );
+                const auto cost = multicooker::calculate_job_cost( *vars, *r, 1 );
                 dmenu.addentry( counter++, can_make, -1, string_format( _( "%s (%1.f charges)" ), r->result_name(),
-                                r->time * vars->get( "CRAFTSPEEDMULT", 1.0 ) / 6000 * vars->get( "CHARGE_PER_MIN",
-                                        0.0 ) + vars->get( "CHARGE_START", 0.0 ) ) );
+                                static_cast<double>( cost.charges ) ) );
             }
         }
 
@@ -8724,9 +8712,9 @@ void iexamine::multicooker( player &p, const tripoint_bub_ms &pos )
             for( int i = 1; i < 51; i++ ) {
                 const bool can_make = meal->deduped_requirements().can_make_with_inventory(
                                           crafting_inv, meal->get_component_filter(), i );
+                const auto cost = multicooker::calculate_job_cost( *vars, *meal, i );
                 batchmenu.addentry( counter++, can_make, -1, string_format( _( "%s batches (%1.f charges)" ), i,
-                                    meal->batch_time( i, 1, 0 ) * vars->get( "CRAFTSPEEDMULT",
-                                            1.0 ) / 6000 * vars->get( "CHARGE_PER_MIN", 0.0 ) + vars->get( "CHARGE_START", 0.0 ) ) );
+                                    static_cast<double>( cost.charges ) ) );
             }
 
             batchmenu.query();
@@ -8738,11 +8726,7 @@ void iexamine::multicooker( player &p, const tripoint_bub_ms &pos )
             }
             batchcount++;
 
-            // Seems to be divided by 100;
-            // See the CHARGE_PER_MIN calc being 6000 instead of 60
-            int mealtime = meal->batch_time( batchcount, 1, 0 ) * vars->get( "CRAFTSPEEDMULT", 1.0 ) / 100;
-            int all_charges = mealtime / 6000 * vars->get( "CHARGE_PER_MIN", 0.0 ) + vars->get( "CHARGE_START",
-                              0.0 );
+            const auto all_charges = multicooker::calculate_job_cost( *vars, *meal, batchcount ).charges;
 
             if( battery < all_charges ) {
 
@@ -8763,12 +8747,8 @@ void iexamine::multicooker( player &p, const tripoint_bub_ms &pos )
                 p.consume_items( component, batchcount, filter );
             }
 
-            vars->set( "ACTIVE", true );
-            vars->set( "RECIPE", meal->ident().str() );
-            vars->set( "RESULT", meal->result().str() );
-            vars->set( "STARTTIME", to_turn<int>( calendar::turn ) );
-            vars->set( "COOKTIME", mealtime );
-            vars->set( "BATCHCOUNT", meal->makes_amount() * batchcount );
+            // The energy check above ran before the components were used, so this cannot fail.
+            multicooker::start_job( *vars, grid, *meal, batchcount );
 
             p.add_msg_if_player( m_good, _( "The %s begins to hum." ), furniture->name() );
 

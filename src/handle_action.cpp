@@ -74,6 +74,8 @@
 #include "popup.h"
 #include "profile.h"
 #include "ranged.h"
+#include "math/rng_scope.h"
+#include "replay/replay.h"
 #include "rng.h"
 #include "safemode_ui.h"
 #include "salvage.h"
@@ -212,14 +214,14 @@ auto grab_creature( avatar &you, Creature &target ) -> void
         return;
     }
 
-    if( npc *const guy = target.as_npc(); guy != nullptr && !confirm_grab_npc( *guy ) ) {
+    if( npc *const npc_ = target.as_npc(); npc_ != nullptr && !confirm_grab_npc( *npc_ ) ) {
         return;
     }
 
     if( monster *const mon = target.as_monster() ) {
         mon->on_hit( &you, body_part_torso.id(), nullptr, false );
-    } else if( npc *const guy = target.as_npc(); guy != nullptr && !guy->is_enemy() ) {
-        guy->make_angry();
+    } else if( npc *const npc_ = target.as_npc(); npc_ != nullptr && !npc_->is_enemy() ) {
+        npc_->make_angry();
     }
 
     const auto grab_strength = std::clamp( you.get_str() / 2, 1, 15 );
@@ -277,7 +279,7 @@ class user_turn
             auto now = std::chrono::steady_clock::now();
             std::chrono::milliseconds elapsed_ms =
                 std::chrono::duration_cast<std::chrono::milliseconds>( now - user_turn_start );
-            return elapsed_ms.count() / ( 10.0 * turn_duration );
+            return replay::value( elapsed_ms.count() / ( 10.0 * turn_duration ) );
         }
 
 };
@@ -296,6 +298,8 @@ static bool init_weather_anim( const weather_type_id &wtype, weather_printable &
 
 static void generate_weather_anim_frame( const weather_type_id &wtype, weather_printable &wPrint )
 {
+    // The number of drops depends on the size of the terrain window in the client.
+    const auto scope = rng_scope( rng_gfx_engine() );
     map &m = get_map();
     avatar &u = get_avatar();
 
@@ -992,6 +996,8 @@ static void smash()
                 rng( 0, vol + 3 ) < vol ) {
                 add_msg( m_bad, _( "Your %s shatters!" ), weapon.tname() );
                 weapon.spill_contents( u.bub_pos() );
+                // Destroy it before the cuts, which can make the player drop it.
+                u.remove_primary_weapon();
                 sound_event se;
                 se.origin = u.bub_pos();
                 se.volume = 70;
@@ -1007,7 +1013,6 @@ static void smash()
                     u.deal_damage( nullptr, bodypart_id( "hand_l" ), damage_instance( DT_CUT, rng( 0,
                                    static_cast<int>( vol * .5 ) ) ) );
                 }
-                u.remove_primary_weapon();
                 u.check_dead_state();
             }
         }

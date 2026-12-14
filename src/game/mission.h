@@ -137,7 +137,7 @@ struct mission_target_params {
     bool create_if_necessary = true;
     int search_range = OMAPX * 14;
     std::optional<int> z;
-    npc* guy = nullptr;
+    npc* npc_ = nullptr;
 };
 
 namespace mission_util {
@@ -372,6 +372,7 @@ public:
     /*@{*/
     void set_target(const tripoint_abs_omt& p);
     void set_target_npc_id(const character_id& npc_id);
+    auto set_assigned_player_id(const character_id& id) -> void { player_id = id; }
     /*@}*/
 
     /** Assigns the mission to the player. */

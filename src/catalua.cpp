@@ -18,6 +18,7 @@
 #include "monstergenerator.h"
 #include "craft/recipe_dictionary.h"
 #include "sol/sol.hpp"
+#include "math/rng_scope.h"
 #include "trap.h"
 #include "type_id.h"
 
@@ -192,18 +193,18 @@ auto get_lua_callback( lua_state &state, const std::string table_name,
 }
 
 auto run_lua_callback( const std::string table_name, const std::string &callback_id,
-                       const std::function<void( sol::table & )> &fill_params ) -> void
+                       const std::function<void( sol::table & )> &fill_params ) -> bool
 {
     lua_state *state = get_active_lua_state();
     if( state == nullptr ) {
         debugmsg( "Lua callback '%s' requested before Lua state was initialized", callback_id );
-        return;
+        return false;
     }
 
     sol::protected_function callback = get_lua_callback( *state, table_name, callback_id );
     if( callback == sol::lua_nil ) {
         debugmsg( "Lua callback '%s' was not found in game.%s", callback_id, table_name );
-        return;
+        return false;
     }
 
     try {
@@ -215,6 +216,7 @@ auto run_lua_callback( const std::string table_name, const std::string &callback
         debugmsg( "Failed to run Lua callback '%s' from game.%s: %s", callback_id, table_name,
                   e.what() );
     }
+    return true;
 }
 
 auto make_lua_activity_data_table( sol::state &lua, const player_activity &act ) -> sol::table
@@ -349,6 +351,8 @@ void init_global_state_tables( lua_state &state, const std::vector<mod_id> &modl
     gt["addiction_functions"] = lua.create_table();
     gt["examine_functions"] = lua.create_table();
     gt["harvest_functions"] = lua.create_table();
+    gt["computer_functions"] = lua.create_table();
+    gt["computer_failure_functions"] = lua.create_table();
     gt["activity_functions"] = lua.create_table();
 
     gt["recipe_functions"] = lua.create_table();
@@ -997,10 +1001,12 @@ void reg_lua_icallback_actors( lua_state &state, Item_factory &ifactory )
                 const auto tbl = ref.second.as<sol::table>();
                 auto on_try_consume = tbl.get_or<sol::function>( "on_try_consume", sol::lua_nil );
                 auto on_consume = tbl.get_or<sol::function>( "on_consume", sol::lua_nil );
+                auto on_get_values = tbl.get_or<sol::function>( "on_get_consume_values", sol::lua_nil );
                 ifactory.add_iconsume_actor(
                     itype_id( key ),
                     std::make_unique<lua_iconsume_actor>(
-                        key, std::move( on_try_consume ), std::move( on_consume ) ) );
+                        key, std::move( on_try_consume ), std::move( on_consume ),
+                        std::move( on_get_values ) ) );
             } catch( std::runtime_error &e ) {
                 debugmsg( "Failed to extract iconsume_functions k='%s': %s", key, e.what() );
                 break;
@@ -1408,6 +1414,7 @@ void run_on_mapgen_postprocess_hooks_batch( lua_state &state, mapgen_constructor
     params["map"] = &constructor;
 
     std::ranges::for_each( items, [&]( const mapgen_hook_batch_item & item ) {
+        const auto scope = rng_scope( item.seed );
         constructor.bind_omt_for_hook( item.omt_pos );
         params["prev"] = sol::lua_nil;
         params["omt"]  = cata::detail::lua_coords::to_lua( item.omt_pos );

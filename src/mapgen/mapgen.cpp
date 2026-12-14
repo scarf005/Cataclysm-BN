@@ -25,6 +25,7 @@
 #include "game/mission.h"
 #include "game_constants.h"
 #include "hsv_color.h"
+#include "init.h"
 #include "input.h"
 #include "int_id.h"
 #include "item.h"
@@ -49,6 +50,7 @@
 #include "mapgenformat.h"
 #include "math/line.h"
 #include "math/point.h"
+#include "math/rng_scope.h"
 #include "math/tileray.h"
 #include "memory_fast.h"
 #include "mod_manager.h"
@@ -260,6 +262,13 @@ auto mapgen_constructor::generate(
         if (is_pool_worker_thread() || draw_options.defer_postprocess_hooks) {
             push_deferred_mapgen_hook({get_bound_dimension(), omt_pos, when});
         } else {
+            // The same seed as a deferred run, so that the path that makes the tile does not
+            // matter.
+            const auto scope = rng_scope(mapgen_rng_seed({
+                .dim = get_bound_dimension(),
+                .omt = omt_pos,
+                .use = mapgen_rng_use::hooks,
+            }));
             cata::run_on_mapgen_postprocess_hooks(
                 *DynamicDataLoader::get_instance().lua, *this, omt_pos, when);
         }
@@ -2615,6 +2624,19 @@ public:
 
         // The default access denied message is defined in computer's constructor
         if (!access_denied.empty()) { cpu->set_access_denied_msg(access_denied.translated()); }
+    }
+    auto check(const std::string& oter_name, const mapgen_parameters&) const -> void override {
+        auto& state = *DynamicDataLoader::get_instance().lua;
+        const auto check_callback = [&](const std::string& table, const std::string& action) {
+            if (action != "null" && cata::get_lua_callback(state, table, action) == sol::lua_nil) {
+                debugmsg("mapgen '%s' uses computer action '%s' that is not in game.%s", oter_name,
+                         action, table);
+            }
+        };
+        for (const auto& opt : options) { check_callback("computer_functions", opt.action); }
+        for (const auto& fail : failures) {
+            check_callback("computer_failure_functions", fail.action);
+        }
     }
     auto has_vehicle_collision(const mapgendata& dat, const point_rel_ms& p) const
         -> bool override {
@@ -6441,6 +6463,16 @@ auto run_mapgen_func(const std::string& mapgen_id, mapgendata& dat) -> bool {
 auto pick_mapgen_func(const std::string& mapgen_id) -> std::shared_ptr<mapgen_function> {
     ZoneScopedN("pick_mapgen_func");
     return oter_mapgen.pick(mapgen_id);
+}
+
+auto pick_mapgen_func_at(const dimension_id& dim, const tripoint_abs_omt& omt)
+    -> std::shared_ptr<mapgen_function> {
+    const auto scope = rng_scope(mapgen_rng_seed({
+        .dim = dim,
+        .omt = omt,
+        .use = mapgen_rng_use::pick,
+    }));
+    return pick_mapgen_func(get_overmapbuffer(dim).ter(omt)->get_mapgen_id());
 }
 
 auto mapgen_function_needs_main_thread(const std::shared_ptr<mapgen_function>& func) -> bool {

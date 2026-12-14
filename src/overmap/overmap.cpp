@@ -25,6 +25,8 @@
 #include "mapgen/mapgen_constructor.h"
 #include "mapgen/mapgen_functions.h"
 #include "math/line.h"
+#include "math/rng_scope.h"
+#include "math/rng_seed.h"
 #include "math_defines.h"
 #include "messages.h"
 #include "mongroup.h"
@@ -1568,6 +1570,36 @@ struct mutable_overmap_placement_rule {
     }
 };
 
+namespace {
+
+auto normalize_overmap_origin_range(inclusive_cuboid<tripoint_om_omt> range)
+    -> inclusive_cuboid<tripoint_om_omt> {
+    if (range.p_min.x() > range.p_max.x()) { std::swap(range.p_min.x(), range.p_max.x()); }
+    if (range.p_min.y() > range.p_max.y()) { std::swap(range.p_min.y(), range.p_max.y()); }
+    if (range.p_min.z() > range.p_max.z()) { std::swap(range.p_min.z(), range.p_max.z()); }
+    return range;
+}
+
+auto load_overmap_origin_range(const JsonValue& value) -> inclusive_cuboid<tripoint_om_omt> {
+    if (value.test_array()) {
+        auto point = tripoint_om_omt();
+        value.read(point, true);
+        return inclusive_cuboid<tripoint_om_omt>(point, point);
+    }
+    if (value.test_object()) {
+        auto jo = value.get_object();
+        auto range = inclusive_cuboid<tripoint_om_omt>();
+        mandatory(jo, false, "from", range.p_min);
+        mandatory(jo, false, "to", range.p_max);
+        return normalize_overmap_origin_range(range);
+    }
+
+    value.throw_error(
+        R"(overmap_origin must be a point [x, y, z] or an object with "from" and "to")");
+}
+
+} // namespace
+
 struct mutable_overmap_placement_rule_remainder {
     const mutable_overmap_placement_rule* parent;
     int max = INT_MAX;
@@ -2558,6 +2590,12 @@ void overmap_special::load(const JsonObject& jo, const std::string& src) {
 
         assign(jo, "city_sizes", constraints_.city_size, strict);
         assign(jo, "city_distance", constraints_.city_distance, strict);
+        if (jo.has_member("overmap_origin")) {
+            constraints_.overmap_origin = load_overmap_origin_range(
+                jo.get_member("overmap_origin"));
+        } else if (!was_loaded) {
+            constraints_.overmap_origin.reset();
+        }
     }
 
     assign(jo, "spawns", monster_spawns_, strict);
@@ -2704,6 +2742,13 @@ overmap::~overmap() = default;
 
 auto overmap::populate(const dimension_id& dim_id, overmap_special_batch& enabled_specials)
     -> void {
+    // Overmaps can generate on any thread in any order. Seed each one from its location.
+    const auto scope = rng_scope(rng_seed({
+        .seed = g->get_seed(),
+        .attempt = g->get_map_rerolls(),
+        .dimension = dim_id.str(),
+        .pos = tripoint(loc.raw(), 0),
+    }));
     try {
         open(dim_id, enabled_specials);
     } catch (const std::exception& err) {
@@ -5390,15 +5435,17 @@ auto overmap::build_connection(
     const pf::directed_node<point_om_omt> start = path.nodes.front();
     const pf::directed_node<point_om_omt> end = path.nodes.back();
 
-    // Clear the cache before laying a road so that roads are consistent and new road types
-    // are randomly chosen per road, not per load / game
-    connection.clear_subtype_cache();
+    // Pick the subtype for each ground once per road, so that one road uses one subtype on the
+    // same ground, and another road picks again.
+    auto road_subtypes = std::unordered_map<oter_id, const overmap_connection::subtype*>{};
 
     for (const auto& node : path.nodes) {
         const tripoint_om_omt pos(node.pos, z);
         const oter_id& ter_id = ter(pos);
         const om_direction::type new_dir = node.dir;
-        const overmap_connection::subtype* subtype = connection.pick_subtype_for(ter_id);
+        const auto [picked, is_new] = road_subtypes.try_emplace(ter_id, nullptr);
+        if (is_new) { picked->second = connection.pick_subtype_for(ter_id, rng_bits()); }
+        const auto* subtype = picked->second;
 
         if (!subtype) {
             debugmsg("No suitable subtype of connection \"%s\" found for \"%s\".",
@@ -6041,7 +6088,7 @@ void overmap::spawn_ores(const tripoint_abs_omt& p) {
         add_note(local_pos, string_format("Signs of %s ore nearby.", note_text));
         if (!(MAPBUFFER_REGISTRY.get(dimension_id_).lookup_submap(target_sub))) {
             // No overmap to replace, set the terrain and bail.
-            ter_set(local_pos, oter_id("omt_ore_vein_" + chosen + directions[rand() % 4]));
+            ter_set(local_pos, oter_id("omt_ore_vein_" + chosen + directions[rng(0, 3)]));
             return;
         }
         /* Theres already overmap there, crap, hacky replace time!
@@ -6049,7 +6096,7 @@ void overmap::spawn_ores(const tripoint_abs_omt& p) {
          * function, if there is one, I couldnt find it. Bascially "regenerates" an OM tile.
          */
         map& here = get_map();
-        owning_omb.ter_set(p, oter_id("omt_ore_vein_" + chosen + directions[rand() % 4]));
+        owning_omb.ter_set(p, oter_id("omt_ore_vein_" + chosen + directions[rng(0, 3)]));
         mapbuffer generated_buffer;
         generated_buffer.set_dimension_id(dimension_id_);
         mapgen_constructor generated_map(generated_buffer);
@@ -6169,6 +6216,11 @@ auto overmap::place_special_attempt(
 
     int placed = 0;
     for (auto p = points.begin(); p != points.end();) {
+        if (!special.get_constraints().allows_origin(*p)) {
+            ++p;
+            continue;
+        }
+
         const city& nearest_city = get_nearest_city(*p);
 
         // City check is the fastest => it goes first.
@@ -6618,16 +6670,16 @@ void overmap::add_mon_group(const mongroup& group) {
 }
 
 void overmap::for_each_npc(const std::function<void(npc&)>& callback) {
-    for (auto& guy : npcs) { callback(*guy); }
+    for (auto& npc_ : npcs) { callback(*npc_); }
 }
 
 void overmap::for_each_npc(const std::function<void(const npc&)>& callback) const {
-    for (auto& guy : npcs) { callback(*guy); }
+    for (auto& npc_ : npcs) { callback(*npc_); }
 }
 
 auto overmap::find_npc(const character_id& id) const -> shared_ptr_fast<npc> {
-    for (const auto& guy : npcs) {
-        if (guy->getID() == id) { return guy; }
+    for (const auto& npc_ : npcs) {
+        if (npc_->getID() == id) { return npc_; }
     }
     return nullptr;
 }

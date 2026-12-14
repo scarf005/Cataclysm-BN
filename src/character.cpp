@@ -630,6 +630,16 @@ void Character::move_operator_common( Character &&source ) noexcept
     bio_soporific_powered_at_last_sleep_check = source.bio_soporific_powered_at_last_sleep_check ;
     my_traits = std::move( source.my_traits );
     cached_mutations = std::move( source.cached_mutations );
+    mutation_category_level = std::move( source.mutation_category_level );
+    thresh_category = source.thresh_category;
+    thresh_tier = source.thresh_tier;
+    bio_portal_tap_dim_id = source.bio_portal_tap_dim_id;
+    bio_portal_tap_pos = source.bio_portal_tap_pos;
+    bio_portal_tap_linked = source.bio_portal_tap_linked;
+    worn_weight_cache = source.worn_weight_cache;
+    worn_weight_cache_dirty = source.worn_weight_cache_dirty;
+    wielded_weight_cache = source.wielded_weight_cache;
+    wielded_weight_cache_drity = source.wielded_weight_cache_drity;
     _skills = std::move( source._skills );
     autolearn_skills_stamp = std::move( source.autolearn_skills_stamp );
     learned_recipes = std::move( source.learned_recipes );
@@ -683,6 +693,7 @@ void Character::move_operator_common( Character &&source ) noexcept
 
 
     enchantment_cache = std::move( source.enchantment_cache );
+    enchantment_sources = std::move( source.enchantment_sources );
 
     overmap_time = std::move( source.overmap_time );
 
@@ -1392,8 +1403,8 @@ void Character::mount_creature( monster &z )
         }
         g->place_player( pnt );
     } else {
-        npc &guy = dynamic_cast<npc &>( *this );
-        guy.setpos( pnt );
+        npc &npc_ = dynamic_cast<npc &>( *this );
+        npc_.setpos( pnt );
     }
     z.facing = facing;
     // Make sure something didn't interrupt this process and knock the player off partway through!
@@ -1495,6 +1506,13 @@ bool Character::check_mount_is_spooked()
 bool Character::is_mounted() const
 {
     return has_effect( effect_riding ) && mounted_creature;
+}
+
+auto Character::in_moving_vehicle() const -> bool
+{
+    const vehicle *const veh = in_vehicle ? veh_pointer_or_null( get_map().veh_at( bub_pos() ) ) :
+                               nullptr;
+    return veh != nullptr && ( veh->velocity != 0 || veh->vertical_velocity != 0 );
 }
 
 void Character::forced_dismount()
@@ -5835,7 +5853,12 @@ void Character::update_body( const time_duration &duration, const bool regen_sta
         update_health( has_trait( trait_RADIOGENIC ) ? 0 : -get_rad() );
     }
 
+    // Skip vitamin use for NO_NPC_FOOD NPCs. They absorb no vitamins from food.
+    const auto npc_no_food = is_npc() && get_option<bool>( "NO_NPC_FOOD" );
     for( const auto &v : vitamin::all() ) {
+        if( npc_no_food && v.type() == vitamin_type::VITAMIN ) {
+            continue;
+        }
         const time_duration rate = vitamin_rate( v.id );
         if( rate > 0_turns ) {
             int qty = calendar::ticks_between( duration, rate );
@@ -9686,19 +9709,19 @@ static void destroyed_armor_msg( Character &who, const std::string &pre_damage_n
 }
 
 static void item_armor_enchantment_adjust(
-    const Character &guy, damage_unit &du, const item &armor
+    const Character &you, damage_unit &du, const item &armor
 )
 {
-    du.amount += armor.bonus_from_enchantments( guy, du.amount,
+    du.amount += armor.bonus_from_enchantments( you, du.amount,
                  enchantment_value_id( "ITEM_ARMOR_" + du.get_internal_name() ) );
     du.amount = std::max( 0.0f, du.amount );
 }
 
 // adjusts damage unit depending on type by enchantments.
 // the ITEM_ enchantments only affect the damage resistance for that one item, while the others affect all of them
-static void armor_enchantment_adjust( const Character &guy, damage_unit &du )
+static void armor_enchantment_adjust( const Character &you, damage_unit &du )
 {
-    du.amount += guy.bonus_from_enchantments( du.amount,
+    du.amount += you.bonus_from_enchantments( du.amount,
                  enchantment_value_id( "ARMOR_" + du.get_internal_name() ) );
     du.amount = std::max( 0.0f, du.amount );
 }
@@ -11049,11 +11072,11 @@ void Character::assign_activity( std::unique_ptr<player_activity> act, bool allo
 
     if( is_npc() ) {
         cancel_stashed_activity();
-        npc *guy = dynamic_cast<npc *>( this );
-        guy->current_activity_id = activity->id();
+        npc *npc_ = dynamic_cast<npc *>( this );
+        npc_->current_activity_id = activity->id();
         if( activity->id() != ACT_ASSIST ) {
-            guy->set_attitude( NPCATT_ACTIVITY );
-            guy->set_mission( NPC_MISSION_ACTIVITY );
+            npc_->set_attitude( NPCATT_ACTIVITY );
+            npc_->set_mission( NPC_MISSION_ACTIVITY );
         }
     }
 }
@@ -11979,9 +12002,9 @@ int Character::adjust_for_focus( int amount ) const
 std::set<tripoint_bub_ms> Character::get_legacy_path_avoid() const
 {
     std::set<tripoint_bub_ms> ret;
-    for( npc &guy : g->all_npcs() ) {
-        if( sees( guy ) ) {
-            ret.insert( guy.bub_pos() );
+    for( npc &npc_ : g->all_npcs() ) {
+        if( sees( npc_ ) ) {
+            ret.insert( npc_.bub_pos() );
         }
     }
 
@@ -12173,8 +12196,9 @@ int Character::run_cost( int base_cost, bool diag ) const
         movecost += bonus_from_enchantments( movecost, enchantment_value_id( "MOVE_COST" ) );
         movecost /= running_move_cost_modifier();
 
-        if( movecost < 20.0 ) {
-            movecost = 20.0;
+        const float min_movecost = static_cast<float>( std::max( 1, get_option<int>( "MIN_MOVE_COST" ) ) );
+        if( movecost < min_movecost ) {
+            movecost = min_movecost;
         }
     }
 

@@ -1,5 +1,6 @@
 #include "../src/map/map.h"
 #include "../src/map/mapdata.h"
+#include "../src/utils/sprite_override.h"
 #include "avatar.h"
 #include "bionics.h"
 #include "calendar.h"
@@ -21,6 +22,7 @@
 #include "debug_log_capture.h"
 #include "dimension_info.h"
 #include "effect.h"
+#include "event/kill_tracker.h"
 #include "faction.h"
 #include "filesystem.h"
 #include "flag.h"
@@ -36,6 +38,7 @@
 #include "map/submap_load_manager.h"
 #include "map_helpers.h"
 #include "mapgen/mapgen_constructor.h"
+#include "math/rng_scope.h"
 #include "monster.h"
 #include "npc.h"
 #include "options.h"
@@ -506,6 +509,39 @@ test_data["weather_after"] = tostring(gapi.get_omt_weather_override(test_data["c
     CHECK_FALSE(get_weather().has_omt_weather_override(center));
 }
 
+/// Checks `gapi.get_weather()`. The returned `WeatherState` must match the weather manager at the
+/// moment of the call, even when no weather update or change happened in between, and its `type`
+/// must be the loaded JSON weather type.
+TEST_CASE("lua_get_weather_returns_current_weather", "[lua][weather]") {
+    clear_all_state();
+    sol::state lua = make_lua_state();
+    auto& wm = get_weather();
+    const auto restore_id = restore_on_out_of_scope<weather_type_id>(wm.weather_id);
+    const auto restore_temp = restore_on_out_of_scope<units::temperature>(wm.temperature);
+
+    for (const auto* id : {"clear", "rain"}) {
+        wm.weather_id = weather_type_id(id);
+        wm.temperature = units::from_celsius(7);
+        const auto expected = wm.get_state();
+        const sol::table w = lua.safe_script(
+            R"(local w = gapi.get_weather()
+return { id = w.weather_id:str(), temp = w.temperature, temp_f = w.temperature_f, wind = w.windspeed,
+  dir = w.winddirection, hum = w.humidity, pres = w.pressure, shelter = w.is_sheltered,
+  type_name = w.type:name(), rains = w.type.rains, sight = w.type.sight_penalty })");
+        CHECK(w.get<std::string>("id") == id);
+        CHECK(w.get<double>("temp") == Approx(7.0));
+        CHECK(w.get<double>("temp_f") == Approx(expected.temperature_f));
+        CHECK(w.get<int>("wind") == expected.windspeed);
+        CHECK(w.get<int>("dir") == expected.winddirection);
+        CHECK(w.get<double>("hum") == Approx(expected.humidity));
+        CHECK(w.get<double>("pres") == Approx(expected.pressure));
+        CHECK(w.get<bool>("shelter") == expected.is_sheltered);
+        CHECK(w.get<std::string>("type_name") == wm.weather_id->name.translated());
+        CHECK(w.get<bool>("rains") == wm.weather_id->rains);
+        CHECK(w.get<float>("sight") == Approx(wm.weather_id->sight_penalty));
+    }
+}
+
 TEST_CASE("lua_map_create_item_at_places_without_returning_owned_item", "[lua][map]") {
     clear_all_state();
     auto lua = make_lua_state();
@@ -531,6 +567,35 @@ test_data["item_count"] = #map:get_items_at(test_data["pos"])
     CHECK(test_data.get<int>("item_count") == 1);
 
     here.i_clear(pos);
+}
+
+/// Lua code may keep a point from map:points_in_radius or coords.submap_tiles after it drops
+/// the list. The script keeps the first point of the 3x3 list around (60, 60, 0) and the last
+/// submap tile, drops both lists, runs a full garbage collection and builds two other lists.
+/// The kept points must still equal the first point of the 3x3 list and the last submap tile.
+/// With MALLOC_PERTURB_=85, a point that points into a freed list reads overwritten memory.
+TEST_CASE("lua_coord_list_point_outlives_its_list", "[lua][map]") {
+    auto lua = make_lua_state();
+    const auto center = tripoint_bub_ms(60, 60, 0);
+    lua["center"] = center;
+    const auto result = lua.safe_script(
+        R"(
+local here = gapi.get_map()
+local kept = here:points_in_radius(center, 1)[1]
+local tiles = coords.submap_tiles()
+local kept_tile = tiles[#tiles]
+tiles = nil
+collectgarbage("collect")
+collectgarbage("collect")
+local other = here:points_in_radius(TripointBubMs.new(10, 20, 0), 1)
+local other_tiles = coords.overmap_terrain_tiles()
+return kept, kept_tile.x, kept_tile.y, #other + #other_tiles
+)",
+        sol::script_pass_on_error);
+    REQUIRE(result.valid());
+    CHECK(result.get<tripoint_bub_ms>(0) == *get_map().points_in_radius(center, 1).begin());
+    CHECK(result.get<int>(1) == SEEX - 1);
+    CHECK(result.get<int>(2) == SEEY - 1);
 }
 
 TEST_CASE("lua_field_ids_expose_moppable_fields_on_real_map", "[lua][map][fluid_regression]") {
@@ -918,6 +983,53 @@ TEST_CASE("lua_gapi_get_items_if_filters_map_items", "[lua][item][map]") {
 
     here.i_clear(pos);
     here.i_clear(far_pos);
+}
+
+/// Runs the examples from the gapi.get_kill_count documentation and checks the documented results.
+/// Setup: 2 mon_zombie kills (species ZOMBIE and HUMAN) and 1 mon_dog kill.
+/// Sums: { zombie } gives 2, and { ZOMBIE, HUMAN } gives 4 because each zombie kill matches both
+/// species. A missing or non-Character `who` and a `mon_ids` or `species_ids` value that is not a
+/// list of ids give a Lua error with the key name. A misspelled key (`mon_id`) adds nothing and
+/// gives a debug message.
+TEST_CASE("lua_gapi_get_kill_count_sums_kills", "[lua]") {
+    clear_all_state();
+    auto& tracker = g->get_kill_tracker();
+    const auto cleanup = on_out_of_scope([&tracker]() {
+        tracker.clear();
+        clear_all_state();
+    });
+    auto lua = make_lua_state();
+
+    auto test_data = lua.create_table();
+    lua.globals()["test_data"] = test_data;
+
+    tracker.clear();
+    tracker.add_monster(mtype_id("mon_zombie"));
+    tracker.add_monster(mtype_id("mon_zombie"));
+    tracker.add_monster(mtype_id("mon_dog"));
+
+    const auto dmsg = capture_debugmsg_during([&]() {
+        run_lua_test_script(lua, "gapi_get_kill_count_test.lua");
+    });
+    CHECK_THAT(dmsg, Catch::Contains("unknown key mon_id"));
+
+    CHECK(test_data.get<int>("zombie") == 2);
+    CHECK(test_data.get<int>("zombie_and_dog") == 3);
+    CHECK(test_data.get<int>("zombie_species") == 2);
+    CHECK(test_data.get<int>("zombie_and_human_species") == 4);
+    CHECK(test_data.get<int>("zombie_both_lists") == 4);
+    CHECK(test_data.get<int>("zombie_listed_twice") == 4);
+    CHECK(test_data.get<int>("no_ids") == 0);
+    CHECK(test_data.get<int>("misspelled_key") == 0);
+    const auto who_error = "`who` must be a Character";
+    CHECK_THAT(test_data.get<std::string>("error_without_who"), Catch::Contains(who_error));
+    CHECK_THAT(test_data.get<std::string>("error_with_number_who"), Catch::Contains(who_error));
+    CHECK_THAT(test_data.get<std::string>("error_with_single_id"),
+               Catch::Contains("`mon_ids` must be a list of ids"));
+    CHECK_THAT(test_data.get<std::string>("error_with_number_ids"),
+               Catch::Contains("`species_ids` must be a list of ids"));
+    CHECK_THAT(test_data.get<std::string>("error_with_string_ids"),
+               Catch::Contains("`mon_ids` must be a list of ids"));
 }
 
 TEST_CASE("lua_get_items_if_addiction_type_and_material_filters", "[lua][item]") {
@@ -1848,7 +1960,12 @@ TEST_CASE("lua_pocket_dimension_api", "[lua]") {
     REQUIRE(active_world->write_map_omt(
         unloaded_reset_dimension_id, unloaded_reset_omt, write_empty_array));
 
+    // The script resets 2 dimensions and deletes 2. Each of them adds one to the map reroll count,
+    // so that the dimension generates again with other seeds. The calls that the script expects to
+    // fail return before they save, and add nothing.
+    const auto map_rerolls = g->get_map_rerolls();
     run_lua_test_script(lua, "pocket_dimension_api_test.lua");
+    CHECK(g->get_map_rerolls() == map_rerolls + 4);
 
     CHECK_FALSE(active_world->read_map_omt(
         unloaded_delete_dimension_id, unloaded_delete_omt, read_empty_array));
@@ -2420,6 +2537,39 @@ TEST_CASE("lua_map_tile_vars", "[lua][map]") {
     CHECK(here.furn_vars(pos)->get("lua_key") == "furn_value");
     CHECK_FALSE(here.furn_vars(pos)->contains("cpp_key"));
     CHECK_FALSE(here.ter_vars(pos)->contains("lua_key"));
+}
+
+/// A tileset can have seasonal variants of a sprite, but a lookup only accepts the base name. An
+/// override must hand the base name to the renderer, or the variant is not found. Checks the helper
+/// that removes the suffix.
+TEST_CASE("sprite_override_season_suffix", "[sprite_override]") {
+    CHECK(without_season_suffix("mon_hare_season_spring") == "mon_hare");
+    CHECK(without_season_suffix("mon_hare_season_summer") == "mon_hare");
+    CHECK(without_season_suffix("mon_hare_season_autumn") == "mon_hare");
+    CHECK(without_season_suffix("mon_hare_season_winter") == "mon_hare");
+    CHECK(without_season_suffix("mon_hare") == "mon_hare");
+    CHECK(without_season_suffix("mon_season_winter_wolf") == "mon_season_winter_wolf");
+}
+
+/// A sprite override only changes how a creature is drawn. Sets, reads and clears it from Lua on
+/// a real character, and checks that it is kept as a creature value, which is what gets saved.
+TEST_CASE("lua_creature_sprite_override", "[lua][sprite_override]") {
+    clear_all_state();
+    auto& you = get_avatar();
+
+    auto lua = make_lua_state();
+    auto test_data = lua.create_table();
+    test_data["target"] = static_cast<Creature*>(&you);
+    lua.globals()["test_data"] = test_data;
+
+    run_lua_test_script(lua, "sprite_override_test.lua");
+
+    CHECK(test_data.get<bool>("none_before"));
+    CHECK(test_data.get<std::string>("after_set") == "mon_zombie_dog");
+    CHECK(test_data.get<std::string>("value_after_set") == "mon_zombie_dog");
+    CHECK(test_data.get<bool>("none_after_clear"));
+    CHECK(test_data.get<bool>("none_after_empty"));
+    CHECK(you.get_value("sprite_override").empty());
 }
 
 TEST_CASE("lua_mapgen_tile_vars", "[lua][mapgen]") {
@@ -3196,6 +3346,39 @@ static auto init_test_lua_hook_state(cata::lua_state& state) -> void {
     lua.globals()["cata"] = cata_tbl;
 }
 
+/// Checks the params of the weather hooks. The flat keys mods already use must stay as they were
+/// (string ids, whole-degree temperature), and `params.weather` is the same `WeatherState` that
+/// `gapi.get_weather()` returns. Runs the production params filler through a test hook list.
+TEST_CASE("lua_weather_hook_params_carry_weather_state", "[lua][weather]") {
+    clear_all_state();
+    cata::lua_state state;
+    init_test_lua_hook_state(state);
+    sol::state& lua = state.lua;
+    auto& wm = get_weather();
+    const auto restore_id = restore_on_out_of_scope<weather_type_id>(wm.weather_id);
+    wm.weather_id = weather_type_id("rain");
+
+    lua.globals()["game"]["hooks"]["on_weather_updated"] = lua.create_table();
+    lua.safe_script(R"(game.add_hook("on_weather_updated", function(params)
+  game.cata_internal.seen = params.weather_id .. ":" .. params.weather.type:name() .. ":"
+    .. params.weather.weather_id:str() .. ":" .. (params.old_weather_id or "none")
+    .. ":" .. math.type(params.temperature)
+end))");
+    cata::run_hooks("on_weather_updated", [&](sol::table& params) { wm.fill_lua_params(params); },
+                    {.state = &state});
+    CHECK(lua.globals()["game"]["cata_internal"]["seen"].get<std::string>()
+          == "rain:" + weather_type_id("rain")->name.translated() + ":rain:none:integer");
+
+    // `on_weather_changed` also gets the previous weather id.
+    cata::run_hooks(
+        "on_weather_updated",
+        [&](sol::table& params) { wm.fill_lua_params(params, weather_type_id("clear")); },
+        {.state = &state});
+
+    CHECK(lua.globals()["game"]["cata_internal"]["seen"].get<std::string>()
+          == "rain:" + weather_type_id("rain")->name.translated() + ":rain:clear:integer");
+}
+
 TEST_CASE("lua_has_hooks_tracks_registered_entries", "[lua]") {
     cata::lua_state state;
     init_test_lua_hook_state(state);
@@ -3434,7 +3617,7 @@ TEST_CASE("lua_hook_wiring_npc_loaded", "[lua]") {
     CHECK(*cre_ptr == static_cast<Creature*>(&spawned));
 }
 
-// ── Easy with test data (requires test_lua_effect in TEST_DATA/effects.json) ─
+// ── Easy with test data (requires test_lua_effect in TEST_DATA/effects.jsonc) ─
 
 TEST_CASE("lua_hook_wiring_character_effect_added", "[lua]") {
     clear_all_state();
@@ -3600,4 +3783,116 @@ TEST_CASE("lua_trait_tick_cache_follows_mutation_changes", "[lua][morale]") {
     CHECK_FALSE(call("needs_trait_tick"));
     you.add_effect(efftype_id("depressants"), 10_turns);
     CHECK(call("needs_trait_tick"));
+}
+
+/// Draws math.random(1, 1000000000) in two scopes with seed 42, and checks that both draws are
+/// equal. Without cata_lua_rand(), Lua draws from the C library and gives two different numbers.
+TEST_CASE("lua_math_random_draws_from_the_game_rng", "[lua]") {
+    auto lua = make_lua_state();
+    const auto draw = [&lua] {
+        const auto scope = rng_scope(42);
+        return lua.script("return math.random(1, 1000000000)").get<int>();
+    };
+    CHECK(draw() == draw());
+}
+
+/// Fills a table with the same 50 string keys in two Lua states that live at the same time, and
+/// checks that `pairs` gives the keys in the same order. Without seed 0 for string hashes, each
+/// state mixes its own address into the seed, so the orders differ.
+TEST_CASE("lua_iterates_string_keys_in_the_same_order_in_every_state", "[lua]") {
+    const auto order = [](sol::state& lua) {
+        return lua
+            .script(R"(
+                local t = {}
+                for i = 1, 50 do t["key" .. i] = i end
+                local order = {}
+                for k in pairs(t) do order[#order + 1] = k end
+                return table.concat(order, ",")
+            )")
+            .get<std::string>();
+    };
+    auto first = make_lua_state();
+    auto second = make_lua_state();
+    CHECK(order(first) == order(second));
+}
+
+/// Checks the gun bindings that let Lua aim, fire and reload without the aiming UI.
+/// Steps: fire one round of a loaded test shotgun at an empty tile, expect 0 shots from a melee
+/// weapon and from the emptied shotgun, then start a reload with spare shells in the inventory.
+/// Then run the reload activity to the end and expect a full shotgun.
+TEST_CASE("lua_fire_and_reload_gun", "[lua][ranged]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+    auto& you = get_avatar();
+    arm_character(you, "test_shotgun", {}, "test_birdshot");
+    auto& gun = you.primary_weapon();
+    REQUIRE(gun.ammo_remaining() == gun.ammo_capacity());
+    you.i_add(item::spawn(itype_id("test_birdshot"), calendar::turn, gun.ammo_capacity()));
+
+    auto lua = make_lua_state();
+    auto test_data = lua.create_table();
+    lua.globals()["test_data"] = test_data;
+    test_data["you"] = &you;
+    test_data["club"] = &you.i_add(item::spawn(itype_id("test_weapon1")));
+    test_data["target"] = you.bub_pos() + point(5, 0);
+
+    run_lua_test_script(lua, "gun_bindings_test.lua");
+
+    CHECK(test_data.get<double>("recoil_written") == 600);
+    CHECK(test_data.get<double>("aim_per_move") > 0);
+    CHECK(test_data.get<bool>("can_fire"));
+    CHECK(test_data.get<int>("shots_fired") == 1);
+    CHECK(test_data.get<int>("ammo_used") == 1);
+    CHECK(test_data.get<int>("moves_spent") > 0);
+    CHECK(test_data.get<int>("non_gun_shots") == 0);
+    CHECK_FALSE(test_data.get<bool>("empty_sufficient"));
+    CHECK(test_data.get<int>("empty_shots") == 0);
+    process_activity(you);
+    CHECK(gun.ammo_remaining() == gun.ammo_capacity());
+}
+
+/// Checks that `fire_gun` returns 0 without side effects for requests it cannot satisfy.
+/// Steps: ask a loaded test shotgun for 0 and -1 shots, and a loaded test UPS shotgun for one shot
+/// while the character carries no UPS. Expect 0 shots fired, no ammo used and no moves spent.
+/// A VEHICLE gun uses vehicle power, so the same UPS shotgun with that flag fires 1 shot.
+TEST_CASE("lua_fire_gun_rejects_invalid_requests", "[lua][ranged]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+    auto& you = get_avatar();
+
+    const auto fire = [&](const int shots, const int expected) {
+        auto lua = make_lua_state();
+        auto test_data = lua.create_table();
+        lua.globals()["test_data"] = test_data;
+        test_data["you"] = &you;
+        test_data["target"] = you.bub_pos() + point(5, 0);
+        test_data["shots"] = shots;
+        run_lua_test_script(lua, "fire_gun_request_test.lua");
+        CHECK(test_data.get<int>("fired") == expected);
+        CHECK(test_data.get<int>("ammo_used") == expected);
+        CHECK((test_data.get<int>("moves_spent") > 0) == (expected > 0));
+    };
+
+    SECTION("shots below one") {
+        arm_character(you, "test_shotgun", {}, "test_birdshot");
+        REQUIRE(you.primary_weapon().ammo_sufficient());
+        fire(0, 0);
+        fire(-1, 0);
+    }
+
+    SECTION("UPS gun without UPS") {
+        arm_character(you, "test_ups_shotgun", {}, "test_birdshot");
+        const auto& gun = you.primary_weapon();
+        REQUIRE(gun.ammo_sufficient());
+        REQUIRE(gun.get_gun_ups_drain() > 0);
+        REQUIRE(you.charges_of(itype_id("UPS")) == 0);
+        fire(1, 0);
+    }
+
+    SECTION("VEHICLE gun without UPS") {
+        arm_character(you, "test_ups_shotgun", {}, "test_birdshot");
+        you.primary_weapon().set_flag(flag_VEHICLE);
+        REQUIRE(you.charges_of(itype_id("UPS")) == 0);
+        fire(1, 1);
+    }
 }
