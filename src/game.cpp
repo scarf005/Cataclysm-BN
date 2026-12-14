@@ -3974,8 +3974,18 @@ bool game::try_get_right_click_action( action_id &act, const tripoint_bub_ms &mo
         return false;
     }
 
-    destination_preview = m.route( u.bub_pos(), mouse_target, u.get_legacy_pathfinding_settings(),
-                                   u.get_legacy_path_avoid() );
+    destination_preview.clear();
+    for( const auto &dest : m.points_in_radius( mouse_target, 1, 0 ) ) {
+        if( contextual_actions_at( mouse_target, true, dest ).empty() ) {
+            continue;
+        }
+        auto route = m.route( u.bub_pos(), dest, u.get_legacy_pathfinding_settings(),
+                              u.get_legacy_path_avoid() );
+        if( !route.empty() && ( destination_preview.empty() ||
+                                route.size() < destination_preview.size() ) ) {
+            destination_preview = std::move( route );
+        }
+    }
     if( destination_preview.empty() ) {
         add_msg( _( "Nothing relevant here." ) );
         return false;
