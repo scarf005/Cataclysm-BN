@@ -25,7 +25,7 @@ jobs:
         if: matrix.side == 'main'
         run: |
           git config --global --add safe.directory "$PWD"
-          git restore --source=f0be7035851e772c6287a332cd3e7ab9b3e47ab6 -- src
+          git checkout --detach f0be7035851e772c6287a332cd3e7ab9b3e47ab6
       - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168
         with:
           key: walking-terminal-${{ matrix.side }}
@@ -50,23 +50,37 @@ jobs:
           path: client.tar.zst
           compression-level: 0
 
+  tests:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    env:
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+      CATA_TEST_COMPUTE_ACCELERATION: cpu
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168
+        with:
+          key: walking-terminal-tests
+          restore-keys: |
+            walking-terminal-head
+            walking-terminal-main
+            linux-clang-main
+          max-size: 3G
+          evict-old-files: job
       - name: Build the terminal tests
-        run: cmake --build build --target cata_test -j 4
-      - name: Check the same edge and memory cases on both clients
-        env:
-          CATA_TEST_COMPUTE_ACCELERATION: cpu
+        run: |
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF -DCURSES=ON \
+            -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          cmake --build build --target cata_test -j 4
+      - name: Check the walking and driving cases and then the full suite
         run: |
           mkdir -p lang/mo
-          set -o pipefail
-          build/tests/cata_test -w NoTests --rng-seed 1 --use-colour no \
-            '*at_a_deferred_submap_edge,queued_walking_remembers_a_glimpse' 2>&1 | tee cases.log || status=$?
-          if [[ "${{ matrix.side }}" == main ]]; then
-            test "${status:-0}" -gt 0
-            python3 -c 'import re; assert re.search(r"test cases: +3 .*3 failed", open("cases.log").read())'
-          else
-            test "${status:-0}" -eq 0
-            build/tests/cata_test -w NoTests --rng-seed 1 --use-colour no '[walking],[map_memory],[save][load],[pet][activity]'
-          fi
+          build/tests/cata_test -w NoTests --rng-seed 1 --use-colour no --user-dir=focused/ \
+            '[walking],[map_memory],[save][load],[pet][activity],[vehicle][autodrive]'
+          build/tests/cata_test -w NoTests --rng-seed 1 --use-colour no --user-dir=full/
 
   walk:
     needs: build
