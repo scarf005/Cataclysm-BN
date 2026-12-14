@@ -7,15 +7,14 @@ on:
       - src/**
       - android/**
       - CMakeLists.txt
-      - build-scripts/portable/desktop.sh
-      - build-scripts/portable/setup.sh
+      - CMakePresets.json
   workflow_dispatch:
     inputs:
       layout:
         description: "Runner layout or focused regression check"
         type: choice
         default: one
-        options: [one, two, three, review]
+        options: [one, two, three, review, cross]
       red:
         description: "Review only, full failing commit SHA"
         type: string
@@ -95,6 +94,17 @@ jobs:
           name: portable-shaders
           path: data/shaders/
           if-no-files-found: error
+      - name: Check platform-specific game sources
+        shell: bash
+        if: inputs.layout == 'cross'
+        run: |
+          mkdir -p out/artifacts
+          result=0
+          for os in windows macos; do
+            (bash build-scripts/portable/setup.sh "$os" && bash build-scripts/portable/desktop.sh "$os" check) \
+              2>&1 | tee "out/artifacts/$os.log" || result=1
+          done
+          exit "$result"
       - name: Build macOS arm64 with the Open SDK
         if: ${{ !cancelled() && steps.shaders.outcome == 'success' && (inputs.layout == 'one' || !inputs.layout) }}
         run: |
@@ -106,7 +116,7 @@ jobs:
           bash build-scripts/portable/setup.sh windows
           bash build-scripts/portable/desktop.sh windows
       - name: Build Linux x64
-        if: ${{ !cancelled() && steps.shaders.outcome == 'success' && inputs.layout != 'review' }}
+        if: ${{ !cancelled() && steps.shaders.outcome == 'success' && inputs.layout != 'review' && inputs.layout != 'cross' }}
         run: bash build-scripts/portable/linux.sh ${{ inputs.layout == 'three' && 'ON' || 'OFF' }}
       - name: Check formatting and data
         if: ${{ !cancelled() && inputs.layout == 'three' }}
@@ -116,12 +126,12 @@ jobs:
           build-scripts/lint-json.sh
           tools/dialogue_validator.py data/json/npcs/* data/json/npcs/*/* data/json/npcs/*/*/*
       - uses: actions/setup-java@v5
-        if: ${{ !cancelled() && steps.shaders.outcome == 'success' && inputs.layout != 'review' }}
+        if: ${{ !cancelled() && steps.shaders.outcome == 'success' && inputs.layout != 'review' && inputs.layout != 'cross' }}
         with:
           distribution: temurin
           java-version: "11"
       - name: Build Android arm64
-        if: ${{ !cancelled() && steps.shaders.outcome == 'success' && inputs.layout != 'review' }}
+        if: ${{ !cancelled() && steps.shaders.outcome == 'success' && inputs.layout != 'review' && inputs.layout != 'cross' }}
         working-directory: android
         env:
           NDK_CCACHE: ccache
@@ -133,7 +143,7 @@ jobs:
           cp app/build/outputs/apk/experimental/release/*.apk ../out/artifacts/android-arm64.apk
           unzip -Z1 ../out/artifacts/android-arm64.apk | rg '^lib/arm64-v8a/libmain.so$'
       - name: Verify Linux runner output
-        if: ${{ !cancelled() && inputs.layout != 'review' }}
+        if: ${{ !cancelled() && inputs.layout != 'review' && inputs.layout != 'cross' }}
         env:
           LAYOUT: ${{ inputs.layout || 'one' }}
         run: |

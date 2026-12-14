@@ -38,6 +38,15 @@ case $platform in
     *) exit 2 ;;
 esac
 cmake -S . -B "$build" "${opts[@]}"
+if [[ ${2:-} == check ]]; then
+    # Compile platform branches before spending time on the rest of the game.
+    mapfile -t objects < <(ninja -C "$build" -t targets all |
+        rg '/(main|language|debug|crash|game_info|path_info|filesystem|url|sdltiles|output|char_validity_check)\.cpp\.(obj|o):' |
+        cut -d: -f1)
+    (( ${#objects[@]} >= 10 ))
+    ninja -C "$build" -j4 -k0 "${objects[@]}"
+    exit
+fi
 cmake --build "$build" --parallel 4 --target "$target"
 if [[ $platform == macos ]]; then
     exe=Cataclysm.app/Contents/Resources/cataclysm-bn-tiles
