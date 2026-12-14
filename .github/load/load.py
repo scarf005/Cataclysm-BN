@@ -24,7 +24,7 @@ g.send('Y')
 g.wait(r'\[New Game\]|Load Game')
 try:g.exit()
 except EOFError: print("exit", os.waitpid(g.pid,0))
-ev=[json.loads(x) for x in Path(tag+'.cast').read_text().splitlines()[1:]]
+ev=[json.loads(x) for x in Path(D,tag+'.cast').read_text().splitlines()[1:]]
 last=next(i for i,(_,_,s) in enumerate(ev) if 'Safe :' in s)
 start=next(i for i,(t,k,s) in enumerate(ev) if 'Loading files' in s or 'Loading ' in s)
 while start>0 and ev[start][0]-ev[start-1][0]<.12:start-=1
