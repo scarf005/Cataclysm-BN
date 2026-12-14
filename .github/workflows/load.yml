@@ -23,17 +23,18 @@ jobs:
             linux-clang-main
           max-size: 3G
           evict-old-files: job
-      - name: Build the original PR and the validation change
+      - name: Compare the loader alone with both performance PRs together
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3-pyte asciinema libmimalloc-dev
           d="$PWD/.github/load"
           git config --global --add safe.directory "$PWD"
+          git checkout --detach HEAD^1
           cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF -DCURSES=ON \
             -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
           cmake --build build --target cataclysm-bn -j 4
           cp build/src/cataclysm-bn "$d/base-bn"
-          git apply "$d/validation.patch"
+          git checkout --detach "$GITHUB_SHA"
           cmake --build build --target cataclysm-bn -j 4
           cp build/src/cataclysm-bn "$d/head-bn"
           cmake -S . -B build -DCMAKE_EXE_LINKER_FLAGS="-Wl,--no-as-needed -lmimalloc -Wl,--as-needed"

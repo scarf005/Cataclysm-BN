@@ -331,12 +331,20 @@ void catacurses::init_interface()
     init_colors();
 }
 
+namespace
+{
+std::optional<int> queued_keyboard_key;
+}
+
+auto ncurses::queued_key() -> std::optional<int> { return queued_keyboard_key; }
+
 void input_manager::pump_events()
 {
     if( test_mode ) {
         return;
     }
 
+    queued_keyboard_key.reset();
     // Handle all events, but ignore any keypress
     int key = ERR;
     bool resize = false;
@@ -356,12 +364,12 @@ void input_manager::pump_events()
     previously_pressed_key = 0;
 }
 
-input_event input_manager::get_input_event()
+auto input_manager::read_input_event() -> input_event
 {
     int key = ERR;
     input_event rval;
     do {
-        previously_pressed_key = 0;
+        queued_keyboard_key.reset();
         // flush any output
         catacurses::doupdate();
         key = getch();
@@ -375,8 +383,12 @@ input_event input_manager::get_input_event()
             } while( newch != ERR && newch == key );
             set_timeout( prev_timeout );
             // If we read a different character than the one we're going to act on, re-queue it.
-            if( newch != ERR && newch != key ) {
-                ungetch( newch );
+            if( newch != ERR && newch != key && ungetch( newch ) != ERR ) {
+                // UTF-8 continuation bytes are consumed below. A mouse or resize event
+                // must always see the latest layout.
+                if( key >= 0 && key < 127 && newch >= 0 && newch < 127 ) {
+                    queued_keyboard_key = newch;
+                }
             }
         }
         rval = input_event();
@@ -412,7 +424,6 @@ input_event input_manager::get_input_event()
             }
         } else {
             if( key == 127 ) { // == Unicode DELETE
-                previously_pressed_key = KEY_BACKSPACE;
                 return input_event( KEY_BACKSPACE, input_event_t::keyboard );
             }
             rval.type = input_event_t::keyboard;
@@ -432,7 +443,6 @@ input_event input_manager::get_input_event()
             } else {
                 // Other control character, etc. - no text at all, return an event
                 // without the text property
-                previously_pressed_key = key;
                 return input_event( key, input_event_t::keyboard );
             }
             // Now we have loaded an UTF-8 sequence (possibly several bytes)
@@ -441,10 +451,8 @@ input_event input_manager::get_input_event()
             if( cp == UNKNOWN_UNICODE ) {
                 // Invalid UTF-8 sequence, this should never happen, what now?
                 // Maybe return any error instead?
-                previously_pressed_key = key;
                 return input_event( key, input_event_t::keyboard );
             }
-            previously_pressed_key = cp;
             // for compatibility only add the first byte, not the code point
             // as it would  conflict with the special keys defined by ncurses
             rval.add_input( key );
