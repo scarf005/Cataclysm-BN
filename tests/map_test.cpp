@@ -1739,6 +1739,37 @@ TEST_CASE("walking_across_a_submap_edge_holds_one_tile", "[map][walking]") {
     CHECK(map_local_to_abs(here, you.bub_pos()) == you.abs_pos());
 }
 
+/// Shrink the bubble one step east of center. Both navigation targets must still
+/// point to the same world tiles after the unequal horizontal and vertical shifts.
+TEST_CASE("resizing_at_a_deferred_submap_edge", "[map][walking]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    const auto old_size = g_reality_bubble_size;
+    const auto old_pos = you.abs_pos();
+    const auto cleanup = on_out_of_scope([&] {
+        clear_creatures();
+        you.setpos(old_pos);
+        g->resize_reality_bubble_to(old_size);
+        clear_all_state();
+    });
+    g->resize_reality_bubble_to(6);
+    const auto edge = tripoint_bub_ms(g_half_mapsize_x + SEEX - 1, g_half_mapsize_y, 0);
+    you.setpos(edge);
+    const auto origin = get_map().get_abs_sub();
+    you.setpos(edge + tripoint_rel_ms::east());
+    REQUIRE(get_map().get_abs_sub() == origin);
+    auto& mon = spawn_test_monster("mon_dog", edge);
+    mon.set_dest(edge + tripoint_rel_ms::north());
+    mon.wander_to(edge + tripoint_rel_ms::south(), 10);
+    const auto target = bub_to_abs(mon.move_target());
+    const auto wander = bub_to_abs(mon.wander_pos);
+
+    g->resize_reality_bubble_to(4);
+    CHECK(get_map().get_abs_sub() == origin + point_rel_sm(3, 2));
+    CHECK(bub_to_abs(mon.move_target()) == target);
+    CHECK(bub_to_abs(mon.wander_pos) == wander);
+}
+
 TEST_CASE("monster_tracker_uses_absolute_positions") {
     clear_all_state();
 

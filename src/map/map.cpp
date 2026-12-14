@@ -4,6 +4,7 @@
 #include "active_tile_data.h"
 #include "artifact.h"
 #include "avatar.h"
+#include "bubble_origin.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_cartesian_product.h"
@@ -285,17 +286,19 @@ auto reality_bubble_center_from_origin(const tripoint_abs_sm& origin, const int 
     return origin + tripoint_rel_sm(half_mapsize, half_mapsize, 0);
 }
 
+auto player_fits_bubble_origin(const tripoint_abs_ms& pos, const point_abs_sm& origin) -> bool {
+    const auto local = pos.xy() - project_to<coords::ms>(origin);
+    return local.x() >= g_half_mapsize_x - 1 && local.x() <= g_half_mapsize_x + SEEX
+        && local.y() >= g_half_mapsize_y - 1 && local.y() <= g_half_mapsize_y + SEEY;
+}
+
 auto player_reality_bubble_origin() -> tripoint_abs_sm {
     const auto pos = get_avatar().abs_pos();
     // While walking along a submap edge the loaded grid can lag by one tile.
     // Teleports and detached maps still use the origin derived from the player.
     if (g && g->m.has_active_load_region()) {
         const auto origin = g->m.get_abs_sub();
-        const auto local = pos.xy() - project_to<coords::ms>(origin);
-        if (local.x() >= g_half_mapsize_x - 1 && local.x() <= g_half_mapsize_x + SEEX
-            && local.y() >= g_half_mapsize_y - 1 && local.y() <= g_half_mapsize_y + SEEY) {
-            return tripoint_abs_sm(origin, pos.z());
-        }
+        if (player_fits_bubble_origin(pos, origin)) { return tripoint_abs_sm(origin, pos.z()); }
     }
     return reality_bubble_origin_from_player(pos, g_reality_bubble_size);
 }
@@ -6399,6 +6402,33 @@ auto map::update_visibility_cache(const int zlev, const std::function<void()>& w
 #endif
     visibility_variables_cache = make_visibility_variables(zlev);
 
+    // Terminal movement can skip a redraw. Remember visible symbols as soon as the
+    // view is complete, while wall connections can read all four neighbours.
+    const auto memorize_visible_symbols = [&]([[maybe_unused]] const bool reused) {
+#if !defined(TILES) && !defined(_WIN32)
+        if (this != &g->m || zlev != player_pos.z()) { return; }
+        auto& level = get_cache(zlev);
+        const auto params = drawsq_params().memorize(true).output(false).show_items(false);
+        const auto remember = [&](const tripoint_bub_ms& p) {
+            const auto light = level.visibility_cache[level.idx(p.x(), p.y())];
+            if (get_visibility(light, visibility_variables_cache) != VIS_CLEAR) { return false; }
+            if (check_seen_cache(p)) { draw_maptile({}, p, maptile_at_internal(p), params); }
+            return true;
+        };
+        // A cached view already recorded its clear squares. Keep hidden changes
+        // pending until a view that sees them comes back.
+        std::erase_if(level.map_memory_seen_cache_dirty_points, remember);
+        if (reused && !level.map_memory_seen_cache_dirty_all) { return; }
+        for (auto x = 0; x < level.cache_x; ++x) {
+            for (auto y = 0; y < level.cache_y; ++y) { remember({x, y, zlev}); }
+        }
+        if (level.map_memory_seen_cache_dirty_all) {
+            for (auto& view : level.recent_views) { view.key.reset(); }
+            mark_memory_seen_cache_dirty_all_clean(zlev);
+        }
+#endif
+    };
+
 #if defined(CATA_SDL)
     if (cata_compute::uses_sdl_gpu_compute()) {
         SDL_GPUDevice* const gpu_device = cata_gpu::get_device();
@@ -6439,11 +6469,13 @@ auto map::update_visibility_cache(const int zlev, const std::function<void()>& w
         }
         mark_visibility_caches_clean();
         mark_overmap_seen_from_visibility(get_cache_ref(zlev));
+        memorize_visible_symbols(false);
         return;
     }
 #endif
 
     (void)while_gpu_pending;
+    auto reused_view = false;
 
     auto sm_squares_seen = std::vector<int>(static_cast<size_t>(my_MAPSIZE) * my_MAPSIZE, 0);
 
@@ -6494,6 +6526,7 @@ auto map::update_visibility_cache(const int zlev, const std::function<void()>& w
                 std::swap(vc_cache.current_view, view.key);
             }
             reuse = vc_cache.current_view == key;
+            if (z == zlev) { reused_view = reuse; }
             vc_cache.current_view = key;
         } else {
             vc_cache.current_view.reset();
@@ -6562,6 +6595,7 @@ auto map::update_visibility_cache(const int zlev, const std::function<void()>& w
     // Mark all z-levels touched by this run as clean so subsequent draws within
     // the same turn can skip the rebuild entirely.
     mark_visibility_caches_clean();
+    memorize_visible_symbols(reused_view);
 }
 
 auto map::mark_overmap_seen(const std::vector<int>& sm_squares_seen) -> void {
@@ -6717,6 +6751,9 @@ void map::draw(const catacurses::window& w, const tripoint_bub_ms& center) {
         }
     }
 
+#if !defined(TILES) && !defined(_WIN32)
+    if (center.z() == g->u.bub_pos().z()) { return; }
+#endif
     // Memorize off-screen tiles
     half_open_rectangle<point_bub_ms> display(offs.xy(), offs.xy() + point_rel_ms(wnd_w, wnd_h));
     drawsq_params mm_params = drawsq_params().memorize(true).output(false);
