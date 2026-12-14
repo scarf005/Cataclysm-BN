@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <string>
@@ -13,6 +14,7 @@
 #include <list>
 #endif
 
+#include "game_client/client_interaction_data.h"
 #include "coordinates.h"
 #include "translations.h"
 
@@ -98,7 +100,8 @@ enum class input_event_t : int  {
     timeout,
     keyboard,
     gamepad,
-    mouse
+    mouse,
+    interaction
 };
 
 /**
@@ -126,6 +129,9 @@ struct input_event {
     std::string text;
     std::string edit;
     bool edit_refresh;
+    /// A registered action to run by id, as the action menu does for actions without a key binding.
+    std::string action;
+    std::optional<game_client::interaction_event> interaction;
 
 #if defined(__ANDROID__)
     // Used exclusively by the quick shortcuts to determine how stale a shortcut is
@@ -154,41 +160,12 @@ struct input_event {
 
 #if defined(__ANDROID__)
     input_event( const input_event &other ) = default;
-    input_event &operator=( const input_event &other ) {
-        type = other.type;
-        modifiers = other.modifiers;
-        sequence = other.sequence;
-        mouse_pos = other.mouse_pos;
-        text = other.text;
-        shortcut_last_used_action_counter = other.shortcut_last_used_action_counter;
-        return *this;
-    }
+    input_event &operator=( const input_event &other ) = default;
 #endif
 
     bool operator==( const input_event &other ) const {
-        if( type != other.type ) {
-            return false;
-        }
-
-        if( sequence.size() != other.sequence.size() ) {
-            return false;
-        }
-        for( size_t i = 0; i < sequence.size(); ++i ) {
-            if( sequence[i] != other.sequence[i] ) {
-                return false;
-            }
-        }
-
-        if( modifiers.size() != other.modifiers.size() ) {
-            return false;
-        }
-        for( size_t i = 0; i < modifiers.size(); ++i ) {
-            if( modifiers[i] != other.modifiers[i] ) {
-                return false;
-            }
-        }
-
-        return true;
+        return type == other.type && sequence == other.sequence && modifiers == other.modifiers &&
+               action == other.action && interaction == other.interaction;
     }
 };
 
@@ -675,6 +652,13 @@ class input_context
          * Get the human-readable name for an action.
          */
         std::string get_action_name( const std::string &action_id ) const;
+        auto get_category() const -> const std::string & { return category; } // *NOPAD*
+        /// Tells this context from an earlier one at the same address. A copy keeps it.
+        auto instance() const -> std::uint64_t { return instance_; }
+    private:
+        inline static auto last_instance = std::uint64_t { 0 };
+        std::uint64_t instance_ = ++last_instance;
+    public:
 
         /* For the future, something like this might be nice:
          * const std::string register_action(const std::string& action_descriptor, x, y, width, height);

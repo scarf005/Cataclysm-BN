@@ -3,6 +3,7 @@
 #include "calendar.h"
 #include "cursesport.h"
 #include "debug.h"
+#include "engine_client/protocol_engine.h"
 #include "get_version.h"
 #include "input.h"
 #include "json.h"
@@ -36,7 +37,7 @@ namespace {
 #if defined(TILES)
 constexpr auto client = "tiles";
 #else
-constexpr auto client = "curses";
+const auto client = protocol_engine() ? "mcp" : "curses";
 #endif
 
 enum class mode { off, recording, playing };
@@ -119,6 +120,108 @@ auto same_size() -> bool {
     return false;
 }
 
+auto read_position(JsonObject position) -> game_client::interaction_position {
+    const auto result = game_client::interaction_position{
+        .x = position.get_int("x"),
+        .y = position.get_int("y"),
+        .z = position.get_int("z"),
+    };
+    position.finish();
+    return result;
+}
+
+auto write_position(JsonOut& json, const game_client::interaction_position& position) -> void {
+    json.member("position");
+    json.start_object();
+    json.member("x", position.x);
+    json.member("y", position.y);
+    json.member("z", position.z);
+    json.end_object();
+}
+
+auto read_invoke_arguments(JsonObject object) -> game_client::interaction_arguments {
+    auto result = game_client::interaction_arguments{};
+    if (object.has_member("row")) { result.row = object.get_string("row"); }
+    if (object.has_member("count")) { result.count = object.get_member("count").get_int64(); }
+    if (object.has_member("text")) { result.text = object.get_string("text"); }
+    if (object.has_member("position")) {
+        result.position = read_position(object.get_object("position"));
+    }
+    if (object.has_member("pane")) { result.pane = object.get_string("pane"); }
+    object.finish();
+    return result;
+}
+
+auto write_invoke_arguments(JsonOut& json, const game_client::interaction_arguments& arguments)
+    -> void {
+    json.member("arguments");
+    json.start_object();
+    if (arguments.row) { json.member("row", *arguments.row); }
+    if (arguments.count) { json.member("count", *arguments.count); }
+    if (arguments.text) { json.member("text", *arguments.text); }
+    if (arguments.position) { write_position(json, *arguments.position); }
+    if (arguments.pane) { json.member("pane", *arguments.pane); }
+    json.end_object();
+}
+
+auto read_interaction(JsonObject semantic) -> game_client::interaction_event {
+    const auto operation = game_client::parse_interaction_operation(
+        semantic.get_string("operation"));
+    if (!operation) { semantic.throw_error("Unknown semantic interaction operation"); }
+    using game_client::interaction_operation;
+    auto payload = game_client::interaction_event{
+        .operation = *operation,
+        .schema_id = semantic.get_string("schema_id", ""),
+        .target_id = semantic.get_string("target_id", ""),
+        .value = semantic.get_string("value", ""),
+    };
+    if (*operation != interaction_operation::invoke && payload.schema_id.empty()) {
+        semantic.throw_error("schema_id must not be empty");
+    }
+    if (*operation == interaction_operation::fill) {
+        if (!semantic.has_member("submit")) {
+            semantic.throw_error("fill requires explicit submit");
+        }
+        payload.submit = semantic.get_bool("submit");
+    } else if (*operation == interaction_operation::set_count) {
+        const auto count = semantic.get_member("count").get_int64();
+        if (count < 0) { semantic.throw_error("count must not be negative"); }
+        payload.count = static_cast<std::uint64_t>(count);
+    } else if (*operation == interaction_operation::set_target) {
+        payload.position = read_position(semantic.get_object("position"));
+    } else if (*operation == interaction_operation::invoke) {
+        if (!semantic.has_member("arguments")) {
+            semantic.throw_error("invoke requires arguments");
+        }
+        payload.arguments = read_invoke_arguments(semantic.get_object("arguments"));
+    }
+    semantic.finish();
+    const auto needs_target =
+        *operation == interaction_operation::choose || *operation == interaction_operation::fill
+        || *operation == interaction_operation::set_count
+        || *operation == interaction_operation::invoke;
+    const auto takes_value = *operation == interaction_operation::fill;
+    const auto invalid_shape =
+        (needs_target && payload.target_id.empty()) || (!takes_value && !payload.value.empty())
+        || (*operation == interaction_operation::cancel && !payload.target_id.empty());
+    if (invalid_shape) { semantic.throw_error("Invalid semantic interaction payload"); }
+    return payload;
+}
+
+auto write_interaction(JsonOut& json, const game_client::interaction_event& interaction) -> void {
+    json.member("interaction");
+    json.start_object();
+    json.member("operation", game_client::interaction_operation_name(interaction.operation));
+    json.member("schema_id", interaction.schema_id);
+    json.member("target_id", interaction.target_id);
+    json.member("value", interaction.value);
+    if (interaction.submit) { json.member("submit", *interaction.submit); }
+    if (interaction.count) { json.member("count", *interaction.count); }
+    if (interaction.position) { write_position(json, *interaction.position); }
+    if (interaction.arguments) { write_invoke_arguments(json, *interaction.arguments); }
+    json.end_object();
+}
+
 /// The next record during playback. Nothing when playback is off, has ended or stopped at a
 /// malformed line.
 auto next() -> std::optional<record> {
@@ -145,6 +248,10 @@ auto next() -> std::optional<record> {
         result.event.text = json.get_string("text");
         result.event.edit = json.get_string("edit");
         result.event.edit_refresh = json.get_bool("edit_refresh");
+        result.event.action = json.get_string("action", "");
+        if (result.event.type == input_event_t::interaction) {
+            result.event.interaction = read_interaction(json.get_object("interaction"));
+        }
         return result;
     } catch (const JsonError& err) {
         fail(err.what());
@@ -292,6 +399,8 @@ auto paused(const std::function<auto()->void>& ask) -> void {
     state.active = active;
 }
 
+auto is_playing() -> bool { return state.active == mode::playing; }
+
 auto active() -> bool { return state.active != mode::off; }
 
 auto input(const std::function<auto()->input_event>& read_client) -> input_event {
@@ -328,6 +437,8 @@ auto input(const std::function<auto()->input_event>& read_client) -> input_event
             json.member("text", event.text);
             json.member("edit", event.edit);
             json.member("edit_refresh", event.edit_refresh);
+            if (!event.action.empty()) { json.member("action", event.action); }
+            if (event.interaction) { write_interaction(json, *event.interaction); }
         });
         return event;
     }

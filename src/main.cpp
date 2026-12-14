@@ -38,10 +38,14 @@
 #include "input.h"
 #include "language.h"
 #include "loading_ui.h"
+#include "mcp/mcp_session.h"
 #include "runtime_handlers.h"
 #include "utils/string_formatter.h"
 #include "main_menu.h"
 #include "utils/mapsharing.h"
+#include "engine_client/engine_client_session.h"
+#include "engine_client/game_session.h"
+#include "engine_client/protocol_engine.h"
 #include "options.h"
 #include "output.h"
 #include "utils/path_info.h"
@@ -255,6 +259,7 @@ int main( int argc, char *argv[] )
 #endif
     init_crash_handlers();
     int seed = time( nullptr );
+    auto contract_record_path = std::filesystem::path{};
     bool verifyexit = false;
     bool check_mods = false;
     auto check_mods_mode = init::check_mods_mode::default_mods;
@@ -311,7 +316,7 @@ int main( int argc, char *argv[] )
         const char *section_default = nullptr;
         const char *section_map_sharing = "Map sharing";
         const char *section_user_directory = "User directories";
-        const auto first_pass_arguments = std::array<arg_handler, 19> {{
+        const auto first_pass_arguments = std::array<arg_handler, 20> {{
                 {
                     "--seed", "<string of letters and or numbers>",
                     "Sets the random number generator's seed value",
@@ -325,6 +330,12 @@ int main( int argc, char *argv[] )
                         seed = djb2_hash( hash_input );
                         return 1;
                     }
+                },
+                {
+                    "--contract-record", "<jsonl path>",
+                    "Write every publication of the client contract, its events and the snapshot it leaves, to a new file",
+                    section_default,
+                    set_dir( contract_record_path ),
                 },
                 {
                     "--jsonverify", nullptr,
@@ -764,6 +775,7 @@ int main( int argc, char *argv[] )
     }
     world = *started;
 
+    if( !test_mode ) { bn::mcp::start_session(); }
     preload_config::load();
 
     std::string current_path = std::filesystem::current_path().string();
@@ -865,7 +877,7 @@ int main( int argc, char *argv[] )
         case offscreen_sdl_hint_result::skipped:
             break;
     }
-    if( !init_sdl_platform( !test_mode ) ) {
+    if( !init_sdl_platform( !test_mode && !protocol_engine() ) ) {
         return 1;
     }
 #endif
@@ -912,6 +924,7 @@ int main( int argc, char *argv[] )
 #endif
 
     rng_set_engine_seed( seed );
+    if( !contract_record_path.empty() ) { engine_client::process_session().record_to( contract_record_path.string() ); }
 
     g = std::make_unique<game>();
     // First load and initialize everything that does not
@@ -975,19 +988,24 @@ int main( int argc, char *argv[] )
     catacurses::curs_set( 0 ); // Invisible cursor here, because MAPBUFFER.load() is crash-prone
 
 #if !defined(_WIN32)
-    struct sigaction sigIntHandler;
-    sigIntHandler.sa_handler = signal_handler;
-    sigemptyset( &sigIntHandler.sa_mask );
-    sigIntHandler.sa_flags = 0;
-    sigaction( SIGINT, &sigIntHandler, nullptr );
+    // The headless protocol engine has no player at a terminal to ask.
+    if( !protocol_engine() ) {
+        struct sigaction sigIntHandler;
+        sigIntHandler.sa_handler = signal_handler;
+        sigemptyset( &sigIntHandler.sa_mask );
+        sigIntHandler.sa_flags = 0;
+        sigaction( SIGINT, &sigIntHandler, nullptr );
+    }
 #endif
 
     prompt_select_lang_on_startup();
     replay_buffered_debugmsg_prompts();
 
     while( true ) {
+        game_session::set_running( false );
         if( !world.empty() ) {
             replay::start();
+            game_session::set_phase( "loading" );
             if( !g->load( world ) ) {
                 break;
             }
@@ -1002,10 +1020,14 @@ int main( int argc, char *argv[] )
 
         shared_ptr_fast<ui_adaptor> ui = g->create_or_get_main_ui_adaptor();
         options_manager::cache_balance_options();
+        game_session::set_running( true );
         while( !g->do_turn() );
         replay::stop();
+        game_session::set_running( false );
     }
 
+    game_session::set_phase( "shutting_down" );
+    if( protocol_engine() ) { engine_client::process_session().interrupt( engine_client::error::not_ready ); }
     exit_handler( -999 );
     return 0;
 }

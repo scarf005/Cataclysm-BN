@@ -23,6 +23,7 @@ endif()
 
 file(GLOB_RECURSE CATACLYSM_BN_SOURCES CONFIGURE_DEPENDS "${CATA_SRC_DIR}/*.cpp")
 list(FILTER CATACLYSM_BN_SOURCES EXCLUDE REGEX "/src/(lua|sol|third-party)/")
+list(FILTER CATACLYSM_BN_SOURCES EXCLUDE REGEX "/src/headless/")
 file(GLOB LUA_SOURCES CONFIGURE_DEPENDS "${CATA_SRC_DIR}/lua/*.c")
 file(GLOB SQLITE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sqlite3/sqlite3.c")
 file(GLOB CATALUA_BINDINGS_SOURCES CONFIGURE_DEPENDS "${CATA_SRC_DIR}/catalua_bindings*.cpp")
@@ -76,6 +77,8 @@ auto_import_prebuilt_library(SDL3_image "SDL3_image" "libSDL3_image.so")
 auto_import_prebuilt_library(SDL3_mixer "SDL3_mixer" "libSDL3_mixer.so")
 auto_import_prebuilt_library(SDL3_ttf "SDL3_ttf" "libSDL3_ttf.so")
 
+include("${CATA_SOURCE_DIR}/build-scripts/EngineClientJson.cmake")
+
 add_library(main SHARED ${CATACLYSM_BN_SOURCES} ${LUA_SOURCES})
 
 target_include_directories(main PUBLIC
@@ -103,6 +106,7 @@ target_compile_options(main PRIVATE
 target_link_options(main PRIVATE -fuse-ld=lld)
 target_link_libraries(main PRIVATE
     hidapi
+    nlohmann_json::nlohmann_json
     SDL3
     SDL3_image
     SDL3_mixer

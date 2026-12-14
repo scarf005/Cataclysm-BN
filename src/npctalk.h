@@ -100,3 +100,7 @@ int calc_skill_training_cost( const npc &p, const skill_id &skill );
 time_duration calc_ma_style_training_time( const npc &, const matype_id & /* id */ );
 int calc_ma_style_training_cost( const npc &p, const matype_id & /* id */ );
 
+/// Whether @p you can talk to @p target now, as the chat menu lists the people it offers to talk to.
+auto can_chat_with( const Character &you, const npc &target ) -> bool;
+/// Says so and returns true when @p you has no face to speak with, as the chat menu refuses.
+auto refuse_faceless_speech( Character &you ) -> bool;

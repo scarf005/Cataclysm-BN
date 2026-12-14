@@ -35,6 +35,8 @@ auto stop() -> void;
 auto paused(const std::function<auto()->void>& ask) -> void;
 /// Whether a session is being recorded or played.
 auto active() -> bool;
+/// True while input comes from a recording.
+auto is_playing() -> bool;
 /// Records the input that `read_client` gives, or gives the recorded input.
 auto input(const std::function<auto()->input_event>& read_client) -> input_event;
 /// Records a value the game read from outside its state, or gives the recorded value. Call it at

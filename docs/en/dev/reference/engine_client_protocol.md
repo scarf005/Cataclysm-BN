@@ -1,0 +1,98 @@
+---
+title: Engine/client protocol 0.3
+---
+
+An external client plays the game over newline-delimited JSON-RPC 2.0 on the stdio of `cataclysm-bn-mcp`. The engine describes each screen and what can be done on it, so a client needs no game rules.
+
+## A session
+
+```text
+-> {"jsonrpc":"2.0","id":1,"method":"bn.hello","params":{"versions":["0.3"],"client":{"name":"my-client","version":"1"}}}
+<- {"jsonrpc":"2.0","id":1,"result":{"version":"0.3","epoch":"epoch:e7f3",...}}
+-> {"jsonrpc":"2.0","id":2,"method":"bn.subscribe","params":{}}
+<- {"jsonrpc":"2.0","id":2,"result":{"at":{"epoch":"epoch:e7f3","sequence":"40","revision":"31"},"interaction":{...},"entities":[],"parts":1}}
+<- {"jsonrpc":"2.0","method":"bn.snapshot.part","params":{"epoch":"epoch:e7f3","at":{...},"index":0,"last":true,"cells":[...]}}
+-> {"jsonrpc":"2.0","id":3,"method":"bn.command.submit","params":{"epoch":"epoch:e7f3","expect":{"revision":"31","boundary_id":"boundary:90"},"operation":{"kind":"action","action_id":"RIGHT"}}}
+<- {"jsonrpc":"2.0","id":3,"result":{"epoch":"epoch:e7f3","command_id":"c:5","stage":"received"}}
+<- {"jsonrpc":"2.0","method":"bn.events","params":{"epoch":"epoch:e7f3","events":[{"sequence":"41","revision":"32","type":"interaction.changed","command":"c:5","changes":{...}}]}}
+<- {"jsonrpc":"2.0","method":"bn.command","params":{"epoch":"epoch:e7f3","command_id":"c:5","stage":"completed","at":{"epoch":"epoch:e7f3","sequence":"41","revision":"32"}}}
+```
+
+Collect the `parts` snapshot parts, then apply `bn.events` in order. A gap, an epoch mismatch or `bn.resync` means: call `bn.subscribe` again.
+
+## Methods
+
+| Method                   | Params                                                    | Result                                                                         |
+| ------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `bn.hello`               | `versions`, `client`, `locale?`, `capabilities?`          | `version`, `epoch`, `engine`, `limits`, `delivery?`, `locale`, `engine_locale` |
+| `bn.viewport`            | `cols`, `rows`                                            | none                                                                           |
+| `bn.interrupt`           | none                                                      | none                                                                           |
+| `bn.hold`                | `epoch`, `screen_id`, `affordance_id`                     | none                                                                           |
+| `bn.release`             | none                                                      | none                                                                           |
+| `bn.subscribe`           | none                                                      | snapshot header; parts and events follow                                       |
+| `bn.interaction.choices` | `epoch`, `boundary_id`, `component_id`, `offset`, `limit` | `boundary_id`, `component_id`, `total`, `rows` (reads only)                    |
+| `bn.world.describe`      | `epoch`, `boundary_id`, `pos`                             | `parts`, `actions` (reads only)                                                |
+| `bn.overmap.cells`       | `epoch`, `min`, `max`                                     | `overmap` squares of an overmap level (reads only)                             |
+| `bn.command.submit`      | `epoch`, `expect`, `operation`                            | `command_id`, `stage: "received"`                                              |
+| `bn.command.result`      | `epoch`, `command_id`                                     | latest stage, for recovering a lost notification                               |
+| `bn.credit`              | `frames`                                                  | `credits` held after the grant                                                 |
+
+`capabilities` is `{viewport?, tiles?, tint_ids?, delivery?}`. The engine also reads these four members directly from the `bn.hello` params.
+
+Notifications from the engine:
+
+- `bn.snapshot.part`: `epoch`, `at`, `index`, `last`, `cells`.
+- `bn.events`: `epoch`, `events`. An event has `sequence`, `revision`, `type`, `changes`, `cause?`, `command?`, `data?` and `display?`.
+- `bn.command`: the `bn.command.result` value at each new stage.
+- `bn.resync`: `epoch`, `reason`, `lost_after`. The reason is `world_replaced`, `overflow`, `state_removed` or `backpressure`.
+- `bn.loading`: `epoch`, `title`, `entries`, `index`, `image?`. The last one is `epoch`, `done`.
+- `bn.progress`: `epoch`, every 2 seconds while an activity runs.
+
+Errors use code `1000` with `error.data = {kind, message, action?, at?}`; `action` says what to do next (`hello`, `subscribe`, `retry`).
+
+## Screens
+
+Every boundary carries `stack`, the open screens, outermost first. Only the last screen has affordances. While the map (role `map`) is last, no other screen takes input. To act, send `bn.command.submit` with `operation: {kind: "invoke", affordance_id, args?}` and the affordance's `expect` scope:
+
+- `screen`: `{screen_id}`, valid while that screen is on top, else `stale_screen`. While a command runs, up to `limits.screen_queue` such submits wait for it.
+- `boundary`: `{boundary_id, revision}`. While a command runs the submit fails with `command_busy`.
+
+A screen without a description of its own is role `screen`, kind the lower-cased name of its input context, with the terminal cells as a `canvas`. `avatar.sidebar` is the native sidebar in the same cell form.
+
+## Commands
+
+Every other `operation.kind` expects `{boundary_id, revision}`. A stale `expect` is rejected, so a client never acts on a screen it has not seen.
+
+| `kind`                | Members                                  | Use                                                                                  |
+| --------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------ |
+| `invoke`              | `affordance_id`, `args?`                 | Run an affordance of the top screen. `args` is `{row?, count?, text?, pos?, pane?}`. |
+| `action`              | `action_id`                              | Run a registered action.                                                             |
+| `travel`, `context`   | `pos`                                    | Click a map square with the left or the right button.                                |
+| `tile_action`         | `action_id`, `pos`                       | Run an action that `bn.world.describe` lists for the square.                         |
+| `set_mode`            | `mode`, `value`                          | Set a mode of `avatar.modes`.                                                        |
+| `pickup`, `drop`      | `item_id`, `count`                       | Pick up from `avatar.ground` or drop from `avatar.inventory`.                        |
+| `choose`, `set_count` | `choice_id`, and `count` for `set_count` | Run the native command of a row.                                                     |
+| `fill`                | `field_id`, `value`, `submit`            | Run the native command of a text field.                                              |
+| `set_target`          | `pos`, `candidate_id?`                   | Move the cursor of a target screen.                                                  |
+| `cancel`              | none                                     | Cancel the top screen.                                                               |
+
+Stages: `received`, `validated`, `executing`, `completed`; or `rejected`; or `interrupted`. A failed stage has `error` and `error_text`. Every stage has `stage_text`.
+
+## Delivery credits
+
+Opt in with `bn.hello` `delivery = {credits, max_hz?}`. A pushed `bn.events` or `bn.command` frame costs one credit. With none left the engine holds frames until `bn.credit`. Past the hold bounds it sends `bn.resync` with reason `backpressure`.
+
+## Framing
+
+A frame is one JSON value on one line, at most `limits.frame_bytes` long. A line that is not JSON is answered with `-32700`, JSON of the wrong shape with `-32600`, an unknown `bn.` method with `-32601` and bad params with `-32602`. An oversized or cut-off frame ends the engine with exit code 1.
+
+## One clock
+
+- `epoch` changes when the process starts or the world is replaced.
+- `sequence` counts published events (decimal string, contiguous). `revision` counts events that change state. `at = {epoch, sequence, revision}` means "includes every event up to sequence".
+
+## Values
+
+- `pos = {dim, x, y, z}` is an absolute map square; `dim` is the game dimension, `""` for the primary one.
+- `look = {kind, id, glyph, color, name}` carries appearance from game data, so text clients need no tileset.
+- Event `changes` apply in this order: `coverage`, `view`, `cells`, `forgotten`, `entities`, `gone`, then `avatar`, `environment`, `route` and `interaction` replace.

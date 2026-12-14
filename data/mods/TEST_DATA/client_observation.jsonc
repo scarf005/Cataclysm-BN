@@ -1,0 +1,28 @@
+[
+  { "type": "vehicle_part", "id": "test_horn", "copy-from": "horn_car" },
+  { "type": "terrain", "id": "t_test_glass_roof", "copy-from": "t_glass_roof" },
+  { "type": "weather_type", "id": "test_heavy_snow", "copy-from": "test_weather_basic", "precip": "heavy" },
+  { "type": "field_type", "id": "fd_test_tinted", "copy-from": "fd_acid_water", "intensity_levels": [] },
+  { "type": "mutation", "id": "test_hair", "copy-from": "test_preview_trait", "types": ["hair_color"] },
+  { "type": "mutation", "id": "test_eyes", "copy-from": "test_preview_trait", "types": ["eye_color"] },
+  { "type": "mutation", "id": "test_metabolism", "copy-from": "test_preview_trait", "types": ["METABOLISM"] },
+  {
+    "type": "bionic",
+    "id": "test_bio_storage",
+    "copy-from": "bio_power_storage",
+    "included": true,
+    "starting_bionic": false,
+  },
+  {
+    "type": "bionic",
+    "id": "test_bio_cable",
+    "copy-from": "bio_cable",
+    "included": true,
+    "starting_bionic": false,
+    "available_upgrades": [],
+  },
+  { "type": "TOOL", "id": "test_jumper_cable", "copy-from": "jumper_cable", "name": "TEST jumper cable" },
+  { "type": "vehicle_part", "id": "test_jumper_cable", "copy-from": "jumper_cable", "item": "test_jumper_cable" },
+  { "type": "furniture", "id": "f_test_connector", "copy-from": "f_cable_connector" },
+  { "type": "furniture", "id": "f_test_battery", "copy-from": "f_battery" },
+]

@@ -34,6 +34,8 @@ In order to compile localization files, you'll also need `gettext` package.
 
 ## Build Environment
 
+Configure with `-DMCP=ON` to build the [headless protocol engine](../code/engine_clients.md).
+
 You can obtain the source code tarball for the latest version from
 [git](https://github.com/cataclysmbn/Cataclysm-BN).
 

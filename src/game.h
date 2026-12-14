@@ -953,6 +953,9 @@ class game : public submap_load_listener
         bool grabbed_veh_move( const tripoint_rel_ms &dp );
         auto grabbed_furn_move( const tripoint_rel_ms &dp ) -> bool;
 
+        /// Aims the next shot at @p target from scratch, as firing at it from the creature list does;
+        /// false when it is beyond the range of the wielded gun.
+        auto choose_fire_target( const Creature &target ) -> bool;
         void examine( const tripoint_bub_ms &p ); // Examine nearby terrain  'e'
         void examine();
 
@@ -967,7 +970,8 @@ class game : public submap_load_listener
         void butcher(); // Butcher a corpse  'B'
         void dissect(); // dissect a corpse
     public:
-        void control_vehicle(); // Use vehicle controls  '^'
+        /// Uses vehicle controls  '^'; @p where picks the adjacent controls the native prompt would ask for.
+        auto control_vehicle( const std::optional<tripoint_bub_ms> &where = std::nullopt ) -> void;
         // Places the player at the specified point; hurts feet, lists items etc.
         auto place_player( const tripoint_bub_ms &dest ) -> point_rel_sm;
         void place_player_overmap( const tripoint_abs_omt &om_dest );
@@ -1067,13 +1071,30 @@ class game : public submap_load_listener
         auto has_activity_skip_relevant_vehicle() -> bool;
         auto run_activity_skip_batch_turns( int skipped_turns,
                                             const activity_skip_fire_submap_list &fire_submaps ) -> void;
+    public:
         auto handle_wait_activity_redraw( bool force = false ) -> void;
+    private:
         auto run_activity_cadence_boundary() -> void;
         void handle_key_blocking_activity(); // Abort reading etc.
         void open_consume_item_menu(); // Custom menu for consuming specific group of items
         bool handle_action();
         bool try_get_right_click_action( action_id &act, const tripoint_bub_ms &mouse_target );
+    public:
         bool try_get_left_click_action( action_id &act, const tripoint_bub_ms &mouse_target );
+        /// The route a first click planned, nearest square first, ending at the clicked square.
+        auto get_destination_preview() const -> const std::vector<tripoint_bub_ms>& { // *NOPAD*
+            return destination_preview;
+        }
+        /// The square the terrain window is centered on: the one the last draw centered it on while looking,
+        /// else where the next draw will center it, since the avatar moves and the map shifts between draws.
+        auto terrain_view_center() const -> point_bub_ms;
+        /// The squares of the current level the terrain window shows, so a click can select them.
+        auto click_window() const -> std::optional<half_open_rectangle<point_bub_ms>>;
+        /// The terrain window cell whose click selects `target`; nullopt when it is not shown.
+        auto click_cell_of( const tripoint_bub_ms &target ) const -> std::optional<point>;
+        auto debug_hour_timer_enabled() const -> bool { return debug_hour_timer.is_enabled(); }
+        auto reset_safe_mode_warning() -> void { safe_mode_warning_logged = false; }
+    private:
 
         void item_action_menu(); // Displays item action menu
 
@@ -1127,6 +1148,7 @@ class game : public submap_load_listener
                 using IRLTimeMs = std::chrono::time_point<std::chrono::system_clock, std::chrono::milliseconds>;
                 void toggle();
                 void print_time();
+                auto is_enabled() const -> bool { return enabled; }
             private:
                 bool enabled = false;
                 std::optional<IRLTimeMs> start_time = std::nullopt;

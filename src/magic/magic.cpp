@@ -12,6 +12,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "enchantments/enchantment.h"
+#include "engine_client/protocol_engine.h"
 #include "enums.h"
 #include "event/event.h"
 #include "faction.h"
@@ -53,7 +54,6 @@
 #include <memory>
 #include <ranges>
 #include <set>
-#include <tuple>
 #include <utility>
 
 static const trait_id trait_NONE("NONE");
@@ -1805,7 +1805,10 @@ private:
     const std::string popup_distractions_hint;
     const std::string assign_hotkey_hint;
     const int assign_hotkey_hint_width;
-    int info_scroll;
+    const std::vector<uilist_key> key_rows;
+    static constexpr int no_fold_width = 4096;
+    int info_scroll = 0;
+    auto spell_info_text(const spell& sp, int info_width) const -> std::string;
     auto draw_spell_info(const spell& sp, const uilist* menu) -> void;
     auto update_categories(
         uilist* menu, const spell_selector_category_id& requested_category, bool rebuild_topology)
@@ -1823,6 +1826,7 @@ public:
         const std::set<int>& reserved_invlets;
         std::string distraction_action_hint;
         std::string assign_hotkey_action_hint;
+        std::vector<uilist_key> key_rows;
         bool casting_ignore = false;
     };
 
@@ -1839,7 +1843,38 @@ public:
               string_format("[%s] %s", opts.distraction_action_hint, _("Popup Distractions"))),
           assign_hotkey_hint(string_format(_("Assign Hotkey [%s]"), opts.assign_hotkey_action_hint)),
           assign_hotkey_hint_width(utf8_width(assign_hotkey_hint)),
+          key_rows(std::move(opts.key_rows)),
           casting_ignore(opts.casting_ignore) {}
+    auto keys() const -> std::vector<uilist_key> override { return key_rows; }
+    auto row_details(const uilist& /*menu*/, const int entry_index) const
+        -> uilist_row_details override {
+        const auto index = static_cast<std::size_t>(entry_index);
+        if (entry_index < 0 || index >= known_spells.size() || index >= categories.spells.size()) {
+            return {};
+        }
+        const auto& sp = *known_spells[index];
+        auto columns = std::vector<uilist_detail_column>{
+            {.key = "spell_level",
+             .label = _("Spell Level"),
+             .value = std::to_string(sp.get_level())},
+            {.key = "failure_chance",
+             .label = _("Failure Chance"),
+             .value = remove_color_tags(sp.colorized_fail_percent(you))},
+            {.key = "casting_cost",
+             .label = _("Casting Cost"),
+             .value = string_format("%s %s", sp.energy_cost_string(you), sp.energy_string())},
+            {.key = "casting_time",
+             .label = _("Casting Time"),
+             .value = moves_to_string(sp.casting_time(you))},
+            {.key = "range",
+             .label = _("Range"),
+             .value = sp.range() <= 0 ? _("self") : std::to_string(sp.range())},
+        };
+        return {.description = spell_info_text(sp, no_fold_width),
+                .columns = std::move(columns),
+                .favorite = categories.spells[index].favorite,
+                .identity = "spell:" + sp.id().str()};
+    }
     auto key(const input_context& ctxt, const input_event& event, int entnum, uilist* menu)
         -> bool override {
         const auto& action = ctxt.input_to_action(event);
@@ -2039,13 +2074,8 @@ static auto enumerate_traits(const std::set<trait_id> st) -> std::string {
 }
 
 
-auto spellcasting_callback::draw_spell_info(const spell& sp, const uilist* menu) -> void {
-    const int h_offset = menu->w_width - menu->pad_right + 1;
-    // includes spaces on either side for readability
-    const int info_width = menu->pad_right - 4;
-    const int win_height = menu->w_height;
-    const int h_col1 = h_offset + 1;
-    const catacurses::window w_menu = menu->window;
+auto spellcasting_callback::spell_info_text(const spell& sp, const int info_width) const
+    -> std::string {
     // various pieces of spell data mean different things depending on the effect of the spell
     const std::string fx = sp.effect();
     nc_color gray = c_light_gray;
@@ -2133,13 +2163,16 @@ auto spellcasting_callback::draw_spell_info(const spell& sp, const uilist* menu)
             string_format(_("Only affects the monsters: %s"), target_ids));
     }
 
-    const int damage = sp.damage_as_character(you);
+    // A random-damage spell rolls on every call. The headless protocol engine shows its range, so
+    // that the text is the same between reads.
+    const auto random_damage = protocol_engine() && sp.has_flag(spell_flag::RANDOM_DAMAGE);
+    const auto damage = random_damage ? 0 : sp.damage_as_character(you);
     std::string damage_string;
     std::string aoe_string;
     // if it's any type of attack spell, the stats are normal.
     if (fx == "target_attack" || fx == "projectile_attack" || fx == "cone_attack"
         || fx == "line_attack") {
-        if (damage > 0) {
+        if (damage > 0 || random_damage) {
             damage_string = string_format(
                 "%s: %s %s", _("Damage"), colorize(sp.damage_string(you), sp.damage_type_color()),
                 colorize(sp.damage_type_string(), sp.damage_type_color()));
@@ -2161,12 +2194,16 @@ auto spellcasting_callback::draw_spell_info(const spell& sp, const uilist* menu)
     } else if (fx == "teleport_random") {
         if (sp.aoe() > 0) { aoe_string = string_format("%s: %d", _("Variance"), sp.aoe()); }
     } else if (fx == "spawn_item") {
-        damage_string = string_format(
-            "%s %d %s", _("Spawn"), sp.damage(),
-            item::nname(itype_id(sp.effect_data()), sp.damage()));
+        damage_string =
+            random_damage
+                ? string_format("%s %s %s", _("Spawn"), sp.damage_string(you),
+                                item::nname(itype_id(sp.effect_data()), 2))
+                : string_format("%s %d %s", _("Spawn"), sp.damage(),
+                                item::nname(itype_id(sp.effect_data()), sp.damage()));
     } else if (fx == "summon") {
         damage_string = string_format(
-            "%s %d %s", _("Summon"), sp.damage(),
+            "%s %s %s", _("Summon"),
+            random_damage ? sp.damage_string(you) : std::to_string(sp.damage()),
             _(monster(mtype_id(sp.effect_data())).get_name()));
         aoe_string = string_format("%s: %d", _("Spell Radius"), sp.aoe());
     } else if (fx == "ter_transform") {
@@ -2205,13 +2242,24 @@ auto spellcasting_callback::draw_spell_info(const spell& sp, const uilist* menu)
         }
     }
 
-    std::vector<std::string> to_print_list = foldstring(oss.str(), info_width - 1);
+    return oss.str();
+}
+
+auto spellcasting_callback::draw_spell_info(const spell& sp, const uilist* menu) -> void {
+    const auto h_offset = menu->w_width - menu->pad_right + 1;
+    // includes spaces on either side for readability
+    const auto info_width = menu->pad_right - 4;
+    const auto win_height = menu->w_height;
+    const auto h_col1 = h_offset + 1;
+    const auto w_menu = menu->window;
+    std::vector<std::string> to_print_list =
+        foldstring(spell_info_text(sp, info_width), info_width - 1);
 
     const int total_lines = to_print_list.size();
     if (info_scroll > total_lines - win_height + 3) {
         info_scroll = 0;
     } else if (info_scroll < 0) {
-        info_scroll = total_lines - win_height + 3;
+        info_scroll = std::max(0, total_lines - win_height + 3);
     }
     int info_scroll_max;
     info_scroll_max = std::min(total_lines, info_scroll + win_height - 3);
@@ -2302,6 +2350,15 @@ auto known_magic::select_spell(Character& you) -> int {
     const auto reserved_invlets = spell_selector_reserved_invlets(spell_input_context);
     auto used_invlets = sanitize_invlets(reserved_invlets);
 
+    auto key_rows = std::vector<uilist_key>{};
+    const auto add_key_row = [&](const std::string& action, std::string name) {
+        const auto keys = spell_input_context.keys_bound_to(action);
+        if (!keys.empty()) { key_rows.push_back({.key = keys.front(), .name = std::move(name)}); }
+    };
+    add_key_row(toggle_favorite_action, _("Toggle favorite"));
+    add_key_row(toggle_distractions_action, _("Toggle casting distractions"));
+    add_key_row(assign_spell_hotkey_action, _("Assign spell hotkey"));
+
     auto cb = spellcasting_callback({
         .magic = *this,
         .you = you,
@@ -2311,6 +2368,7 @@ auto known_magic::select_spell(Character& you) -> int {
         .reserved_invlets = reserved_invlets,
         .distraction_action_hint = spell_input_context.get_desc(toggle_distractions_action, 1),
         .assign_hotkey_action_hint = spell_input_context.get_desc(assign_spell_hotkey_action, 1),
+        .key_rows = key_rows,
         .casting_ignore = casting_ignore,
     });
 
@@ -2409,18 +2467,97 @@ static auto color_number(const float num) -> std::string {
     }
 }
 
-static void draw_spellbook_info(const spell_type& sp, uilist* menu) {
-    const int width = menu->pad_left - 4;
-    const int start_x = 2;
-    int line = 1;
-    const catacurses::window w = menu->window;
-    nc_color gray = c_light_gray;
-    nc_color yellow = c_yellow;
-    const spell fake_spell(sp.id);
+namespace {
 
-    const std::string spell_name = colorize(sp.name, c_light_green);
-    const std::string spell_class =
-        sp.spell_class == trait_NONE ? _("Classless") : sp.spell_class->name();
+struct spellbook_stat_row {
+    std::string label;
+    int base;
+    float increment;
+    int final_value;
+};
+
+struct spellbook_stats {
+    /// The colored damage type, empty when the spell has none to show.
+    std::string damage_type;
+    std::vector<spellbook_stat_row> rows;
+};
+
+auto spellbook_stats_of(const spell_type& sp) -> spellbook_stats {
+    const auto& fx = sp.effect_name;
+    std::string damage_string;
+    std::string aoe_string;
+    auto stats = spellbook_stats{};
+    if (fx == "target_attack" || fx == "projectile_attack" || fx == "cone_attack"
+        || fx == "line_attack") {
+        damage_string = _("Damage");
+        aoe_string = _("AoE");
+        if (sp.min_damage > 0 && sp.max_damage > 0) {
+            const auto fake_spell = spell(sp.id);
+            stats.damage_type =
+                colorize(fake_spell.damage_type_string(), fake_spell.damage_type_color());
+        }
+    } else if (fx == "spawn_item" || fx == "summon_monster") {
+        damage_string = _("Spawned");
+    } else if (fx == "recover_energy") {
+        damage_string = _("Recover");
+    } else if (fx == "teleport_random") {
+        aoe_string = _("Variance");
+    } else if (fx == "area_pull" || fx == "area_push" || fx == "ter_transform") {
+        aoe_string = _("AoE");
+    }
+
+    auto& rows = stats.rows;
+    if (sp.max_damage != 0 && sp.min_damage != 0 && !damage_string.empty()) {
+        rows.emplace_back(damage_string, sp.min_damage, sp.damage_increment, sp.max_damage);
+    }
+    if (sp.max_range != 0 && sp.min_range != 0) {
+        rows.emplace_back(_("Range"), sp.min_range, sp.range_increment, sp.max_range);
+    }
+    if (sp.min_aoe != 0 && sp.max_aoe != 0 && !aoe_string.empty()) {
+        rows.emplace_back(aoe_string, sp.min_aoe, sp.aoe_increment, sp.max_aoe);
+    }
+    if (sp.min_duration != 0 && sp.max_duration != 0) {
+        rows.emplace_back(_("Duration"), sp.min_duration, static_cast<float>(sp.duration_increment),
+                          sp.max_duration);
+    }
+    rows.emplace_back(
+        _("Cast Cost"), sp.base_energy_cost, sp.energy_increment, sp.final_energy_cost);
+    rows.emplace_back(
+        _("Cast Time"), sp.base_casting_time, sp.casting_time_increment, sp.final_casting_time);
+    return stats;
+}
+
+auto spellbook_class_name(const spell_type& sp) -> std::string {
+    return sp.spell_class == trait_NONE ? _("Classless") : sp.spell_class->name();
+}
+
+/// The spellbook panel as text for clients that cannot see the menu's window.
+auto spellbook_info_text(const spell_type& sp) -> std::string {
+    const auto stats = spellbook_stats_of(sp);
+    auto text = string_format(
+        "%s (%s)\n%s\n%s: %d %s: %d", colorize(sp.name, c_light_green), spellbook_class_name(sp),
+        sp.description, _("Difficulty"), sp.difficulty, _("Max Level"), sp.max_level);
+    if (!stats.damage_type.empty()) {
+        text += string_format("\n%s: %s", _("Damage Type"), stats.damage_type);
+    }
+    for (const auto& row : stats.rows) {
+        text += string_format(
+            "\n%s: %s %s %s", row.label, color_number(row.base), color_number(row.increment),
+            color_number(row.final_value));
+    }
+    return text;
+}
+
+auto draw_spellbook_info(const spell_type& sp, uilist* menu) -> void {
+    const auto width = menu->pad_left - 4;
+    const auto start_x = 2;
+    auto line = 1;
+    const auto w = menu->window;
+    auto gray = c_light_gray;
+    auto yellow = c_yellow;
+    const auto stats = spellbook_stats_of(sp);
+    const auto spell_name = colorize(sp.name, c_light_green);
+    const auto spell_class = spellbook_class_name(sp);
     print_colored_text(w, point(start_x, line), gray, gray, spell_name);
     print_colored_text(
         w, point(menu->pad_left - utf8_width(spell_class) - 1, line++), yellow, yellow,
@@ -2434,31 +2571,10 @@ static void draw_spellbook_info(const spell_type& sp, uilist* menu) {
     mvwprintz(w, point(start_x + width / 2, line++), c_light_gray,
               string_format("%s: %d", _("Max Level"), sp.max_level));
 
-    const std::string fx = sp.effect_name;
-    std::string damage_string;
-    std::string aoe_string;
-    bool has_damage_type = false;
-    if (fx == "target_attack" || fx == "projectile_attack" || fx == "cone_attack"
-        || fx == "line_attack") {
-        damage_string = _("Damage");
-        aoe_string = _("AoE");
-        has_damage_type = sp.min_damage > 0 && sp.max_damage > 0;
-    } else if (fx == "spawn_item" || fx == "summon_monster") {
-        damage_string = _("Spawned");
-    } else if (fx == "recover_energy") {
-        damage_string = _("Recover");
-    } else if (fx == "teleport_random") {
-        aoe_string = _("Variance");
-    } else if (fx == "area_pull" || fx == "area_push" || fx == "ter_transform") {
-        aoe_string = _("AoE");
-    }
-
-    if (has_damage_type) {
+    if (!stats.damage_type.empty()) {
         print_colored_text(
             w, point(start_x, line++), gray, gray,
-            string_format(
-                "%s: %s", _("Damage Type"),
-                colorize(fake_spell.damage_type_string(), fake_spell.damage_type_color())));
+            string_format("%s: %s", _("Damage Type"), stats.damage_type));
     }
     line++;
 
@@ -2474,37 +2590,21 @@ static void draw_spellbook_info(const spell_type& sp, uilist* menu) {
             left_justify(_("per lvl"), 7),
             //~ translation should not exceed 7 console cells
             left_justify(_("max lvl"), 7)));
-    std::vector<std::tuple<std::string, int, float, int>> rows;
-
-    if (sp.max_damage != 0 && sp.min_damage != 0 && !damage_string.empty()) {
-        rows.emplace_back(damage_string, sp.min_damage, sp.damage_increment, sp.max_damage);
-    }
-
-    if (sp.max_range != 0 && sp.min_range != 0) {
-        rows.emplace_back(_("Range"), sp.min_range, sp.range_increment, sp.max_range);
-    }
-
-    if (sp.min_aoe != 0 && sp.max_aoe != 0 && !aoe_string.empty()) {
-        rows.emplace_back(aoe_string, sp.min_aoe, sp.aoe_increment, sp.max_aoe);
-    }
-
-    if (sp.min_duration != 0 && sp.max_duration != 0) {
-        rows.emplace_back(_("Duration"), sp.min_duration, static_cast<float>(sp.duration_increment),
-                          sp.max_duration);
-    }
-
-    rows.emplace_back(
-        _("Cast Cost"), sp.base_energy_cost, sp.energy_increment, sp.final_energy_cost);
-    rows.emplace_back(
-        _("Cast Time"), sp.base_casting_time, sp.casting_time_increment, sp.final_casting_time);
-
-    for (std::tuple<std::string, int, float, int>& row : rows) {
-        mvwprintz(w, point(start_x, line), c_light_gray, std::get<0>(row));
-        print_colored_text(w, point(start_x + 11, line), gray, gray, color_number(std::get<1>(row)));
-        print_colored_text(w, point(start_x + 19, line), gray, gray, color_number(std::get<2>(row)));
-        print_colored_text(w, point(start_x + 27, line), gray, gray, color_number(std::get<3>(row)));
+    for (const auto& row : stats.rows) {
+        mvwprintz(w, point(start_x, line), c_light_gray, row.label);
+        print_colored_text(w, point(start_x + 11, line), gray, gray, color_number(row.base));
+        print_colored_text(w, point(start_x + 19, line), gray, gray, color_number(row.increment));
+        print_colored_text(w, point(start_x + 27, line), gray, gray, color_number(row.final_value));
         line++;
     }
+}
+
+} // namespace
+
+auto spellbook_callback::row_details(const uilist& /*menu*/, const int entry_index) const
+    -> uilist_row_details {
+    if (entry_index < 0 || static_cast<size_t>(entry_index) >= spells.size()) { return {}; }
+    return {.description = spellbook_info_text(spells[entry_index])};
 }
 
 void spellbook_callback::refresh(uilist* menu) {

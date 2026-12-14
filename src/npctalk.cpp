@@ -13,6 +13,7 @@
 #include "character_effects.h"
 #include "character_functions.h"
 #include "character_id.h"
+#include "game_client/client_input.h"
 #include "clzones.h"
 #include "color.h"
 #include "game/condition.h"
@@ -424,6 +425,23 @@ static bool handle_emote( player &u, efftype_id effect, int emote_choice )
         u.add_effect( effect, 30_seconds, bodypart_str_id::NULL_ID() );
     }
     u.last_emote = effect;
+    return true;
+}
+
+auto can_chat_with( const Character &you, const npc &target ) -> bool
+{
+    // TODO: Get rid of the z-level check when z-level vision gets "better"
+    return you.bub_pos().z() == target.bub_pos().z() && you.sees( target.bub_pos() ) &&
+           rl_dist( you.bub_pos(), target.bub_pos() ) <= SEEX * 2;
+}
+
+auto refuse_faceless_speech( Character &you ) -> bool
+{
+    if( !you.has_trait( trait_PROF_FOODP ) || you.is_wearing( itype_id( "foodperson_mask" ) ) ||
+        you.is_wearing( itype_id( "foodperson_mask_on" ) ) ) {
+        return false;
+    }
+    you.add_msg_if_player( m_warning, to_translation( "You can't speak without your face!" ) );
     return true;
 }
 
@@ -2202,8 +2220,8 @@ talk_topic dialogue::opt( dialogue_window &d_win, const std::string &npc_name,
     }
     auto selected_response = size_t{ 0 };
 
-#if defined(__ANDROID__)
     input_context ctxt( "DIALOGUE_CHOOSE_RESPONSE" );
+#if defined(__ANDROID__)
     for( size_t i = 0; i < responses.size(); i++ ) {
         ctxt.register_manual_key( 'a' + i );
     }
@@ -2231,6 +2249,8 @@ talk_topic dialogue::opt( dialogue_window &d_win, const std::string &npc_name,
         d_win.refresh_response_display();
         do {
             ui_manager::redraw();
+            const auto reading = game_client::input_context_scope( ctxt, ctxt.get_category(),
+                                 inp_mngr.get_timeout() );
             ch = inp_mngr.get_input_event().get_first_input();
             if( ch == KEY_UP ) {
                 if( selected_response > 0 ) {

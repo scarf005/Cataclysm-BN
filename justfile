@@ -5,7 +5,7 @@ preset := if os() == "macos" { "osx-arm-slim" } else { "linux-full" }
 default:
     @just --list
 
-# Build the game, or its tests with --tests: just build [tiles|curses|all] [--tests] [--no-sound].
+# Build the game, or its tests with --tests: just build [tiles|curses|mcp|all] [--tests] [--no-sound].
 [positional-arguments]
 build *args:
     #!/usr/bin/env bash
@@ -13,20 +13,21 @@ build *args:
     frontend=tiles sound=ON tests=false dir=out/build/{{preset}}
     for arg in "$@"; do
         case $arg in
-            tiles | curses | all) frontend=$arg ;;
+            tiles | curses | mcp | all) frontend=$arg ;;
             --tests) tests=true ;;
             --no-sound) sound=OFF ;;
             # For just run and just test: reuse the sound setting of the last build to avoid a full rebuild.
             --keep-sound) sound=keep ;;
-            *) echo "usage: just build [tiles|curses|all] [--tests] [--no-sound]" >&2; exit 2 ;;
+            *) echo "usage: just build [tiles|curses|mcp|all] [--tests] [--no-sound]" >&2; exit 2 ;;
         esac
     done
-    tiles=cataclysm-bn-tiles curses=cataclysm-bn
-    if $tests; then tiles=cata_test-tiles curses=cata_test; fi
+    tiles=cataclysm-bn-tiles curses=cataclysm-bn mcp=cataclysm-bn-mcp
+    if $tests; then tiles=cata_test-tiles curses=cata_test mcp="cata_test-mcp cata_test-mcp-messages"; fi
     case $frontend in
         tiles) targets=$tiles ;;
         curses) targets=$curses ;;
-        all) targets="$tiles $curses" ;;
+        mcp) targets=$mcp ;;
+        all) targets="$tiles $curses $mcp" ;;
     esac
     # Drop ccache masquerade dirs so clang resolves to one path in every shell. The preset's ccache launcher still
     # wraps the compiler.
@@ -36,14 +37,14 @@ build *args:
         cached=$( (sed -n 's/^SOUND:BOOL=//p' "$cache" 2>/dev/null || true) | tr a-z A-Z)
         [[ $cached =~ ^(OFF|FALSE|NO|N|0)$ ]] && sound=OFF || sound=ON
     fi
-    configure() { cmake --preset {{preset}} -B "$dir" -DTILES=ON -DCURSES=ON -DSOUND="$sound" > /dev/null; }
+    configure() { cmake --preset {{preset}} -B "$dir" -DTILES=ON -DCURSES=ON -DMCP=ON -DSOUND="$sound" > /dev/null; }
     configure
     # When the compiler path changes, CMake deletes the cache and configures without the preset values.
     [[ -f $cache && $(< "$cache") == *TILES:BOOL=ON* ]] || configure
     cmake --build "$dir" --target $targets
     echo "binaries: $dir/$($tests && echo tests || echo src)"
 
-# Build and run this checkout's game: just run [tiles|curses] [game args...].
+# Build and run this checkout's game: just run [tiles|curses|mcp] [game args...].
 [positional-arguments]
 run frontend="tiles" *args:
     #!/usr/bin/env bash
@@ -51,14 +52,15 @@ run frontend="tiles" *args:
     case $1 in
         tiles) bin=cataclysm-bn-tiles ;;
         curses) bin=cataclysm-bn ;;
-        *) echo "usage: just run [tiles|curses] [game args...]" >&2; exit 2 ;;
+        mcp) bin=cataclysm-bn-mcp ;;
+        *) echo "usage: just run [tiles|curses|mcp] [game args...]" >&2; exit 2 ;;
     esac
     {{ quote(just_executable()) }} build "$1" --keep-sound
     bin=out/build/{{preset}}/src/$bin
     shift
     exec "$bin" "$@"
 
-# Build and run this checkout's tests off-screen: just test [tiles|curses] [Catch2 args...].
+# Build and run this checkout's tests off-screen: just test [tiles|curses|mcp] [Catch2 args...].
 [positional-arguments]
 test frontend="tiles" *args:
     #!/usr/bin/env bash
@@ -66,7 +68,8 @@ test frontend="tiles" *args:
     case $1 in
         tiles) bin=cata_test-tiles ;;
         curses) bin=cata_test ;;
-        *) echo "usage: just test [tiles|curses] [Catch2 args...]" >&2; exit 2 ;;
+        mcp) bin=cata_test-mcp ;;
+        *) echo "usage: just test [tiles|curses|mcp] [Catch2 args...]" >&2; exit 2 ;;
     esac
     {{ quote(just_executable()) }} build "$1" --tests --keep-sound
     bin=out/build/{{preset}}/tests/$bin

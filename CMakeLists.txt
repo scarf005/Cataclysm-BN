@@ -35,6 +35,7 @@ if (TILES)
 else ()
     option(CURSES "Build curses version." "ON")
 endif ()
+option(MCP "Build the headless protocol engine cataclysm-bn-mcp." "OFF")
 option(SOUND "Support for in-game sounds & music." "OFF")
 option(BACKTRACE "Support for printing stack backtraces on crash" "ON")
 option(LIBBACKTRACE "Print backtrace with libbacktrace." "OFF")
@@ -203,6 +204,10 @@ else ()
     endif ()
 endif ()
 
+# A seed plays the same game with every libstdc++: version 16 changed std::generate_canonical, and with it every
+# random float, unless this keeps the earlier definition.
+add_definitions(-D_GLIBCXX_USE_OLD_GENERATE_CANONICAL)
+
 if (TILES OR CURSES OR SOUND)
     set(CATA_SDL ON CACHE BOOL
         "Link SDL3 core for GPU platform services used by existing game targets." FORCE)
@@ -258,6 +263,7 @@ message(STATUS "DYNAMIC_LINKING               : ${DYNAMIC_LINKING}")
 message(STATUS "TILES                         : ${TILES}")
 message(STATUS "DYNAMIC_ATLAS                 : ${DYNAMIC_ATLAS}")
 message(STATUS "CURSES                        : ${CURSES}")
+message(STATUS "MCP                           : ${MCP}")
 message(STATUS "SOUND                         : ${SOUND}")
 message(STATUS "BACKTRACE                     : ${BACKTRACE}")
 message(STATUS "LIBBACKTRACE                  : ${LIBBACKTRACE}")
@@ -787,6 +793,8 @@ if (CCACHE_FOUND AND CATA_CCACHE)
     set(CMAKE_C_LINKER_LAUNCHER     ${CATA_CCACHE_CMD})
     set(CMAKE_CXX_LINKER_LAUNCHER   ${CATA_CCACHE_CMD})
 endif ()
+
+include(build-scripts/EngineClientJson.cmake)
 
 add_subdirectory(src)
 add_subdirectory(data)

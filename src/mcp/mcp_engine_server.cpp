@@ -1,0 +1,617 @@
+#include "mcp/mcp_engine_server.h"
+
+#include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_wire.h"
+#include "engine_client/engine_client_world.h"
+#include "game_client/client_input.h"
+#include "game_client/client_memory.h"
+#include "game_client/loading_ui_client.h"
+#include "game_constants.h"
+#include "game_ui.h"
+#include "input.h"
+#include "overmap/overmap_ui.h"
+
+#include <algorithm>
+#include <chrono>
+#include <functional>
+#include <limits>
+#include <ranges>
+#include <utility>
+
+namespace bn::mcp {
+namespace {
+
+namespace rpc = jsonrpc;
+
+constexpr auto engine_tools = R"json(,
+{"name":"bn.state","description":"Capture the world state the engine publishes to its clients: what the avatar sees and knows. The header counts the parts that hold the map cells; part reads one of them.",
+ "inputSchema":{"type":"object","properties":{"part":{"type":"integer","minimum":0}}}},
+{"name":"bn.interaction","description":"Describe the top screen at the current input boundary: its components and the affordances bn.interact invokes.",
+ "inputSchema":{"type":"object"}},
+{"name":"bn.interact","description":"Invoke one affordance of the top screen, as bn.command.submit does, and return the next top screen.",
+ "inputSchema":{"type":"object","required":["affordance_id"],"properties":{
+  "affordance_id":{"type":"string"},
+  "args":{"type":"object","description":"The arguments the affordance states: row, count, text, pos, or pane."}}}})json";
+
+constexpr auto engine_resources = R"json(,
+{"uri":"bn://state","name":"state","description":"The header of the world state the engine publishes to its clients.","mimeType":"application/json"})json";
+
+using outcome = std::expected<tool_result, engine_client::error>;
+
+/// What a tool shows: `value`, or the text of the error that kept the engine from reading it.
+/// Pass `error` when the tool failed and `value` is the screen it left.
+auto shown(const outcome& value, const std::string& error = {}) -> tool_result {
+    if (!value) { return {.error = engine_client::error_text(value.error())}; }
+    auto result = *value;
+    result.error = error;
+    return result;
+}
+
+/// The top screen of the published boundary, as the `stack` of the contract holds it.
+auto top_screen_of(const engine_client::session& authority) -> outcome {
+    const auto state = authority.boundary();
+    if (!state) { return std::unexpected(state.error()); }
+    const auto boundary = nlohmann::ordered_json::parse(engine_client::serialize_boundary(*state));
+    return tool_result{.json = engine_client::to_wire(boundary.at("stack").back())};
+}
+
+/// The published world state: its header, or with `part` the part of that index.
+auto world_of(const engine_client::session& authority, const std::optional<std::int64_t> part)
+    -> outcome {
+    const auto current = authority.current();
+    if (!current) { return std::unexpected(current.error()); }
+    const auto wire = engine_client::serialize_snapshot(*current);
+    if (!wire) { return std::unexpected(wire.error()); }
+    if (!part) { return tool_result{.json = wire->header}; }
+    if (*part >= static_cast<std::int64_t>(wire->parts.size())) {
+        return std::unexpected(engine_client::error::invalid_arguments);
+    }
+    return tool_result{.json = wire->parts[*part]};
+}
+
+} // namespace
+
+engine_server::engine_server(mcp_host host, engine_options options)
+    : server(std::move(host)),
+      options_(std::move(options)),
+      session_(options_.authority ? *options_.authority : engine_client::process_session()) {
+    tools_ += engine_tools;
+    resources_ += engine_resources;
+    instructions_ =
+        "Read the screen with bn.observe and play with bn.press, or read bn.interaction and play with bn.interact.";
+}
+
+auto engine_server::begin_boundary(std::ostream& out) -> bool { return publish_boundary(out); }
+
+auto engine_server::between_frames(std::ostream& out) -> bool {
+    // A direct command is not queued until its complete bounded receipt frame is written.
+    if (session_.has_received()) {
+        // A rejected command hands over to the one that waited behind it: go on until one is
+        // queued or none is left, for no request may arrive to move the queue.
+        auto queued = false;
+        while (!queued && session_.has_received()) { queued = deliver_input().has_value(); }
+        if (!flush_push(out)) { return false; }
+    }
+    if (walk_ && !host_.has_input()) { step_walk(); }
+    return true;
+}
+
+auto engine_server::connection_failed() -> void {
+    session_.interrupt(engine_client::error::not_ready);
+}
+
+auto engine_server::delivered(input_event event) -> input_event {
+    return session_.delivered(std::move(event));
+}
+
+auto engine_server::publish_step(std::ostream& out) -> bool {
+    if (failed_ || eof_) { return false; }
+    // The walk goes on after this step: its command completes at the boundary where input is
+    // awaited.
+    if (!publish_boundary(out, false)) {
+        failed_ = true;
+        eof_ = true;
+        return false;
+    }
+    return true;
+}
+
+auto engine_server::publish_activity(std::ostream& out) -> bool {
+    if (failed_ || eof_) { return false; }
+    if (!credits_) { return true; }
+    const auto now = options_.now ? options_.now : []() {
+        return std::chrono::steady_clock::now();
+    };
+    const auto began = now();
+    if (began < next_activity_publish_) { return true; }
+    if (!publish_boundary(out, false)) {
+        failed_ = true;
+        eof_ = true;
+        return false;
+    }
+    // Publishing may take a fifth of the activity's time, so a long one costs a client little more
+    // than none; a client that capped its frame rate gets no more than that, whichever is sparser.
+    const auto ended = now();
+    next_activity_publish_ = std::max(ended + 4 * (ended - began), began + activity_period_);
+    return true;
+}
+
+auto engine_server::finish(std::ostream& out) -> bool {
+    session_.interrupt(engine_client::error::not_ready);
+    return flush_push(out);
+}
+
+auto engine_server::notify_loading(const game_client::loading_progress& progress, std::ostream& out)
+    -> void {
+    if (!hello_ || failed_) { return; }
+    notifications_.push_back(rpc::make_notification(
+        "bn.loading", engine_client::serialize_loading(session_.epoch(), progress)));
+    if (!after_response(out)) { failed_ = true; }
+}
+
+auto engine_server::heartbeat(std::ostream& out) -> void {
+    if (!hello_ || failed_) { return; }
+    notifications_.push_back(
+        rpc::make_notification("bn.progress", nlohmann::json{{"epoch", session_.epoch()}}.dump()));
+    if (!after_response(out)) { failed_ = true; }
+}
+
+auto engine_server::held_frames() const -> std::size_t { return held_.size(); }
+
+auto engine_server::held_bytes() const -> std::size_t { return held_bytes_; }
+
+auto engine_server::reject_pending(std::string error) -> void {
+    session_.interrupt(engine_client::error::validation_failed);
+    server::reject_pending(std::move(error));
+}
+
+auto engine_server::publish_boundary(std::ostream& out, const bool settles) -> bool {
+    if (!session_.publish_boundary(settles)) {
+        session_.interrupt(engine_client::error::not_ready);
+        return false;
+    }
+    return flush_push(out);
+}
+
+auto engine_server::after_response(std::ostream& out) -> bool {
+    for (const auto& frame : std::exchange(notifications_, {})) {
+        if (!rpc::write_frame(out, frame)) { return false; }
+    }
+    if (!write_held(out)) { return false; }
+    if (held_.size() <= engine_client::maximum_held_frames
+        && held_bytes_ <= engine_client::maximum_held_bytes) {
+        return true;
+    }
+    // A client without credits does not get an ever longer queue: it starts over from a snapshot.
+    auto resync = rpc::make_notification(
+        "bn.resync",
+        engine_client::serialize_resync(session_.epoch(), "backpressure", delivered_through_));
+    drop_held_events();
+    // Only a client that left more stages unpaid than the bounds hold loses the oldest of them.
+    while (
+        !held_.empty()
+        && (held_.size() >= engine_client::maximum_held_frames
+            || held_bytes_ + resync.size() > engine_client::maximum_held_bytes)) {
+        held_bytes_ -= held_.front().bytes.size();
+        held_.pop_front();
+    }
+    subscribed_ = false;
+    held_bytes_ += resync.size();
+    // The resync costs nothing, so it goes ahead of the stages that wait for credits.
+    held_.push_front({.bytes = std::move(resync), .credited = false});
+    return write_held(out);
+}
+
+auto engine_server::write_held(std::ostream& out) -> bool {
+    while (!held_.empty() && (!held_.front().credited || credits_.value_or(0) > 0)) {
+        const auto& next = held_.front();
+        if (!rpc::write_frame(out, next.bytes)) { return false; }
+        if (next.credited) { --*credits_; }
+        delivered_through_ = std::max(delivered_through_, next.through);
+        held_bytes_ -= next.bytes.size();
+        held_.pop_front();
+    }
+    return true;
+}
+
+auto engine_server::drop_held_events() -> void {
+    using namespace std::views;
+    std::erase_if(held_, [](const auto& frame) { return !frame.command; });
+    const auto size = [](const auto& frame) { return frame.bytes.size(); };
+    held_bytes_ = std::ranges::fold_left(held_ | transform(size), std::size_t{0}, std::plus<>{});
+}
+
+auto engine_server::flush_push(std::ostream& out) -> bool {
+    queue_push();
+    return after_response(out);
+}
+
+auto engine_server::queue_push() -> void {
+    using namespace engine_client;
+    // Without credit delivery a frame is written at once; with it, when the client can be paid.
+    const auto notify =
+        [this](const std::string_view method, const std::string& params, const counter through = 0) {
+            auto frame = rpc::make_notification(method, params);
+            if (!credits_) {
+                notifications_.push_back(std::move(frame));
+                return;
+            }
+            held_bytes_ += frame.size();
+            held_.push_back(
+                {.bytes = std::move(frame),
+                 .credited = method != "bn.resync",
+                 .command = method == "bn.command",
+                 .through = through});
+        };
+    auto batch = event_batch{};
+    auto batch_bytes = std::size_t{0};
+    /// The params of the batch's first event, which are the whole batch's while it holds no other.
+    auto first_params = std::string{};
+    const auto flush_batch = [&]() {
+        if (batch.events.empty()) { return; }
+        const auto through = batch.events.back().value().sequence;
+        notify("bn.events", batch.events.size() == 1 ? first_params : serialize_events(batch),
+               through);
+        batch.events.clear();
+        first_params.clear();
+        batch_bytes = 0;
+    };
+    // A resync ends the events that follow it, not the command stages: no snapshot carries them.
+    for (auto& item : push_.take()) {
+        if (!(std::holds_alternative<command_result>(item) ? commands_ : subscribed_)) { continue; }
+        if (const auto* pushed = std::get_if<event_push>(&item)) {
+            // Cheap for an event the stream sealed: its serialized value is taken as it is.
+            // The event is copied once: an initializer list would copy it twice.
+            auto single = event_batch{.epoch = pushed->epoch};
+            single.events.push_back(pushed->event);
+            auto params = serialize_events(single);
+            const auto bytes = params.size();
+            if (batch.epoch != pushed->epoch || batch_bytes + bytes > maximum_inline_bytes) {
+                flush_batch();
+            }
+            batch.epoch = pushed->epoch;
+            if (batch.events.empty()) { first_params = std::move(params); }
+            batch.events.push_back(std::move(single.events.front()));
+            batch_bytes += bytes;
+            continue;
+        }
+        flush_batch();
+        if (const auto* command = std::get_if<command_result>(&item)) {
+            notify("bn.command", serialize_command_result(*command));
+        } else {
+            const auto& notice = std::get<resync_notice>(item);
+            notify("bn.resync", serialize_resync(notice.epoch, notice.reason, notice.lost_after));
+            subscribed_ = false;
+        }
+    }
+    flush_batch();
+}
+
+auto engine_server::step_walk() -> bool {
+    const auto state = session_.boundary();
+    if (!state || engine_client::top_screen(*state).screen_id != walk_->screen_id) {
+        walk_.reset();
+        return false;
+    }
+    if (walk_->taken && (walk_->released || *walk_->taken == session_.standing())) {
+        walk_.reset();
+        return false;
+    }
+    // A request the client has already sent is read before the next step: it may be the release.
+    if (walk_->taken && host_.wait_input && host_.wait_input(0)) { return false; }
+    walk_->taken = session_.standing();
+    if (host_.submit(
+            {key_event{.action = walk_->action, .input_id = game_client::current_input_id()}})) {
+        return true;
+    }
+    walk_.reset();
+    return false;
+}
+
+auto engine_server::deliver_input() -> std::expected<void, engine_client::error> {
+    const auto input = session_.prepare_input(game_client::memory::screen_size());
+    if (!input) { return std::unexpected(input.error()); }
+    if (!host_.submit({*input})) {
+        session_.interrupt(engine_client::error::not_ready);
+        return std::unexpected(engine_client::error::not_ready);
+    }
+    return {};
+}
+auto engine_server::call_method(const rpc::request& request) -> reply {
+    using namespace engine_client;
+    // The `bn.` namespace is the engine contract.
+    if (!request.method.starts_with("bn.")) { return server::call_method(request); }
+    const auto fail = [&](const error reason) {
+        auto data = application_error{.kind = reason, .at = session_.at()};
+        switch (reason) {
+            case error::negotiation_failed:
+                data.action = required_action::hello;
+                break;
+            case error::stale_epoch:
+            case error::stale_revision:
+            case error::stale_boundary:
+            case error::resync_required:
+                data.action = required_action::subscribe;
+                break;
+            case error::not_ready:
+                data.action = required_action::retry;
+                break;
+            default:
+                break;
+        }
+        const auto encoded = serialize_application_error(data);
+        if (!encoded) { return rpc::make_error({.id = request.id}); }
+        return rpc::make_error(
+            {.id = request.id, .code = rpc::error_code::application_error, .data = *encoded});
+    };
+    const auto invalid = [&]() {
+        return rpc::make_error({.id = request.id, .code = rpc::error_code::invalid_params});
+    };
+    const auto params = request.params ? std::string_view{*request.params} : std::string_view{};
+    if (request.method == "bn.hello") {
+        const auto decoded = decode_hello_request(params);
+        if (!decoded) { return invalid(); }
+        if (!std::ranges::contains(decoded->versions, contract_version)) {
+            return fail(error::negotiation_failed);
+        }
+        // Input still waiting for native delivery or its deferred MCP response cannot transfer
+        // authority mid-flight.
+        if (pending_response_ || host_.has_input()) { return fail(error::command_busy); }
+        hello_ = true;
+        walk_.reset();
+        credits_ = decoded->credits;
+        // A new negotiation drops what was held for the old one, so its stream restarts at a
+        // snapshot.
+        subscribed_ = false;
+        commands_ = false;
+        activity_period_ =
+            decoded->max_hz
+                ? std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                      std::chrono::nanoseconds{std::chrono::seconds{1}}
+                      / static_cast<std::int64_t>(*decoded->max_hz))
+                : std::chrono::steady_clock::duration{};
+        held_.clear();
+        held_bytes_ = 0;
+        // The controller decides how the game is drawn for everyone.
+        game_client::set_overmap_tiles(decoded->tiles);
+        engine_client::world::set_tint_ids({decoded->tint_ids.begin(), decoded->tint_ids.end()});
+        if (decoded->view && options_.resize_viewport) {
+            options_.resize_viewport(decoded->view->cols, decoded->view->rows);
+        }
+        const auto grant =
+            credits_
+                ? std::optional{delivery_grant{.credits = *credits_, .max_hz = decoded->max_hz}}
+                : std::nullopt;
+        auto reply =
+            hello_reply{.epoch = session_.epoch(), .engine = describe_engine(), .delivery = grant};
+        // The engine words all its text in its own language, whatever the hello asked for.
+        reply.identity = {.locale = reply.engine.locale, .engine_locale = reply.engine.locale};
+        return rpc::make_result(request, serialize_hello(reply));
+    }
+    if (!hello_) { return fail(error::negotiation_failed); }
+    if (request.method == "bn.viewport") {
+        const auto decoded = decode_viewport_request(params);
+        if (!decoded) { return invalid(); }
+        if (options_.resize_viewport) { options_.resize_viewport(decoded->cols, decoded->rows); }
+        // The new view is part of what the client reads, so it is published like any other change.
+        // A running activity is no boundary: its command is not settled by a resize.
+        if (const auto published = session_.publish_boundary(!polling_); !published) {
+            return fail(published.error());
+        }
+        queue_push();
+        return rpc::make_result(request, "{}");
+    }
+    if (request.method == "bn.interrupt") {
+        if (!decode_empty_request(params)) { return invalid(); }
+        // Only an activity that is running can be interrupted; otherwise input is awaited and the
+        // client answers it with a command.
+        if (!polling_) { return fail(error::not_ready); }
+        // The native interrupt key; the activity asks for confirmation as in Tiles.
+        auto key = game_client::input_command{};
+        key.action = "pause";
+        if (!host_.submit({key})) { return fail(error::not_ready); }
+        return rpc::make_result(request, "{}");
+    }
+    if (request.method == "bn.subscribe") {
+        if (!decode_empty_request(params)) { return invalid(); }
+        const auto current = session_.current();
+        if (!current) { return fail(current.error()); }
+        const auto wire = serialize_snapshot(*current);
+        if (!wire) { return fail(wire.error()); }
+        // The parts follow the response frame, before any event after `current->at`.
+        for (const auto& part : wire->parts) {
+            notifications_.push_back(rpc::make_notification("bn.snapshot.part", part));
+        }
+        // The snapshot supersedes the events still waiting for credits, not the command stages.
+        drop_held_events();
+        delivered_through_ = current->at.sequence;
+        subscribed_ = true;
+        commands_ = true;
+        return rpc::make_result(request, wire->header);
+    }
+    if (request.method == "bn.credit") {
+        const auto decoded = decode_credit_request(params);
+        if (!decoded) { return invalid(); }
+        if (!credits_) { return fail(error::negotiation_failed); }
+        // The held frames follow the response, in the order they were published.
+        credits_ = std::min(*credits_ + decoded->frames, maximum_credits);
+        return rpc::make_result(request, nlohmann::json{{"credits", *credits_}}.dump());
+    }
+    if (request.method == "bn.interaction.choices") {
+        const auto decoded = decode_choices_request(params);
+        if (!decoded) { return invalid(); }
+        // The rows of a list of the top screen are read from the live screen, so the boundary must
+        // be the live one.
+        if (decoded->boundary_id != live_boundary_of(session_.epoch())) {
+            return fail(error::stale_boundary);
+        }
+        const auto state = session_.boundary();
+        if (!state) { return fail(state.error()); }
+        const auto rows = read_rows(*decoded, *state);
+        if (!rows) { return fail(rows.error()); }
+        // A page that cannot be sent is recoverable: the client asks for fewer rows.
+        auto wire = serialize_rows(*rows);
+        if (wire.size() > maximum_inline_bytes) { return fail(error::resource_limit); }
+        return rpc::make_result(request, wire);
+    }
+    if (request.method == "bn.world.describe") {
+        const auto decoded = decode_describe_request(params);
+        if (!decoded) { return invalid(); }
+        const auto text = describe_tile(*decoded, session_.epoch());
+        if (!text) { return fail(text.error()); }
+        return rpc::make_result(request, serialize_description(*text));
+    }
+    if (request.method == "bn.overmap.cells") {
+        const auto decoded = decode_cells_request(params);
+        if (!decoded) { return invalid(); }
+        const auto current = session_.current();
+        if (!current) { return fail(current.error()); }
+        if (decoded->epoch != current->at.epoch) { return fail(error::stale_epoch); }
+        // The read names its own area; the controller's cursor is not what it reads.
+        constexpr auto bound = 1 << 24;
+        const auto& low = decoded->min;
+        const auto& high = decoded->max;
+        const auto inside = [&](const position& at) {
+            return at.x >= -bound && at.x <= bound && at.y >= -bound && at.y <= bound
+                && at.z >= -OVERMAP_DEPTH && at.z <= OVERMAP_HEIGHT;
+        };
+        if (!low.dim.empty() || !high.dim.empty() || low.z != high.z || low.x > high.x
+            || low.y > high.y || !inside(low) || !inside(high)) {
+            return fail(error::validation_failed);
+        }
+        const auto squares =
+            (std::int64_t{high.x} - low.x + 1) * (std::int64_t{high.y} - low.y + 1);
+        if (squares > static_cast<std::int64_t>(cells_per_query)) {
+            return fail(error::resource_limit);
+        }
+        const auto wire = serialize_overmap(overmap_ui::known_squares(
+            tripoint_abs_omt(low.x, low.y, low.z), tripoint_abs_omt(high.x, high.y, high.z),
+            game_client::overmap_tiles()));
+        if (wire.size() > maximum_inline_bytes) { return fail(error::resource_limit); }
+        return rpc::make_result(request, wire);
+    }
+    if (request.method == "bn.command.submit") {
+        const auto decoded = decode_command_request(params);
+        if (!decoded) { return invalid(); }
+        if (!pump_mode_) { return fail(error::not_ready); }
+        if (decoded->epoch != session_.epoch()) { return fail(error::stale_epoch); }
+        const auto received = session_.submit(*decoded);
+        if (!received) { return fail(received.error()); }
+        const auto encoded = serialize_receipt(*received);
+        if (!encoded) {
+            session_.interrupt(engine_client::error::not_ready);
+            return fail(encoded.error());
+        }
+        return rpc::make_result(request, *encoded);
+    }
+    if (request.method == "bn.hold") {
+        const auto decoded = decode_hold_request(params);
+        if (!decoded) { return invalid(); }
+        if (!pump_mode_) { return fail(error::not_ready); }
+        if (decoded->epoch != session_.epoch()) { return fail(error::stale_epoch); }
+        const auto state = session_.boundary();
+        if (!state) { return fail(state.error()); }
+        const auto top = top_screen(*state);
+        if (decoded->screen_id != top.screen_id) { return fail(error::stale_screen); }
+        const auto found =
+            std::ranges::find(top.affordances, decoded->affordance_id, &affordance::id);
+        if (found == top.affordances.end()) { return fail(error::unknown_affordance); }
+        if (!found->holdable) { return fail(error::invalid_arguments); }
+        walk_ = held_walk{.screen_id = top.screen_id, .action = found->target};
+        return rpc::make_result(request, "{}");
+    }
+    if (request.method == "bn.release") {
+        if (!decode_empty_request(params)) { return invalid(); }
+        if (walk_) { walk_->released = true; }
+        return rpc::make_result(request, "{}");
+    }
+    if (request.method == "bn.command.result") {
+        const auto decoded = decode_result_request(params);
+        if (!decoded) { return invalid(); }
+        const auto current = session_.result(*decoded);
+        if (!current) { return fail(current.error()); }
+        return rpc::make_result(request, serialize_command_result(*current));
+    }
+    return server::call_method(request);
+}
+
+auto engine_server::read_resource(const std::string& uri) -> std::optional<tool_result> {
+    return uri == "bn://state"
+             ? shown(world_of(session_, std::nullopt))
+             : server::read_resource(uri);
+}
+
+auto engine_server::call_tool(const tool_call& call) -> reply {
+    using namespace engine_client;
+    const auto& [request, name, arguments] = call;
+    if (name == "bn.interaction") {
+        rpc::members(arguments, {});
+        return tool_response(request, shown(top_screen_of(session_)));
+    }
+    if (name == "bn.state") {
+        rpc::members(arguments, {}, {"part"});
+        const auto part =
+            arguments.contains("part")
+                ? std::optional{rpc::integer(
+                      arguments, "part",
+                      {.low = 0, .high = std::numeric_limits<std::int32_t>::max()})}
+                : std::nullopt;
+        return tool_response(request, shown(world_of(session_, part)));
+    }
+    if (name != "bn.press" && name != "bn.interact") { return server::call_tool(call); }
+    // A client of the engine contract owns the input.
+    if (hello_) {
+        const auto data = serialize_application_error({.kind = error::invalid_lifecycle});
+        if (!data) { return std::unexpected(rpc::output_error::invalid_value); }
+        return rpc::make_error(
+            {.id = request.id, .code = rpc::error_code::application_error, .data = *data});
+    }
+    if (name == "bn.press") { return server::call_tool(call); }
+    const auto tool = [&](const outcome& value, const std::string& error = {}) {
+        return tool_response(request, shown(value, error));
+    };
+    // One input at a time: a rejected key could not tell which waiting call it belongs to.
+    if (pending_response_) { return tool(std::unexpected(error::command_busy)); }
+    rpc::members(arguments, {"affordance_id"}, {"args"});
+    const auto state = session_.boundary();
+    const auto at = session_.at();
+    if (!pump_mode_ || !state || !at) { return tool(std::unexpected(error::not_ready)); }
+    const auto& affordances = top_screen(*state).affordances;
+    const auto found = std::ranges::
+        find(affordances, arguments.at("affordance_id").get<std::string>(), &affordance::id);
+    const auto expect =
+        found != affordances.end() && scope_of(*found) == expect_scope::boundary
+            ? nlohmann::json{{"boundary_id", state->id}, {"revision", std::to_string(at->revision)}}
+            : nlohmann::json{{"screen_id", top_screen(*state).screen_id}};
+    auto operation = arguments;
+    operation["kind"] = "invoke";
+    const auto command = decode_command_request(
+        nlohmann::json{{"epoch", session_.epoch()}, {"expect", expect}, {"operation", operation}}
+            .dump());
+    if (!command) { throw rpc::params_error{}; }
+    const auto received = session_.submit(*command);
+    if (!received) { return tool(top_screen_of(session_), error_text(received.error())); }
+    const auto queued = deliver_input();
+    if (!queued) { return tool(top_screen_of(session_), error_text(queued.error())); }
+    // The answer is the top screen at the next input boundary.
+    const auto answer =
+        [this, sent = result_request{received->epoch, received->command_id}](std::string failure) {
+            // A command that was rejected or interrupted on its way to this boundary says why.
+            if (const auto ended = session_.result(sent);
+                failure.empty() && (!ended || ended->failure)) {
+                failure = error_text(ended ? *ended->failure : ended.error());
+                if (ended && !ended->message.empty()) { failure += ": " + ended->message; }
+            }
+            return shown(top_screen_of(session_), failure);
+        };
+    return defer(request, {.answer = answer});
+}
+
+auto make_server(mcp_host host) -> std::unique_ptr<server> {
+    auto options = engine_options{.resize_viewport = [](const int cols, const int rows) {
+        game_ui::resize_terrain_window({cols, rows});
+    }};
+    return std::make_unique<engine_server>(std::move(host), std::move(options));
+}
+
+} // namespace bn::mcp

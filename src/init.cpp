@@ -11,6 +11,9 @@
 #include "cata_utility.h"
 #include "catalua.h"
 #include "catalua/catalua_impl.h"
+#include "engine_client/protocol_engine.h"
+#include "game_client/client_render_hooks.h"
+#include "game_client/client_shortcut.h"
 #include "clzones.h"
 #include "construction.h"
 #include "crafting_gui.h"
@@ -290,6 +293,12 @@ void DynamicDataLoader::initialize()
     add( "ammunition_type", &ammunition_type::load_ammunition_type );
     add( "SCENARIO_BLACKLIST", &scen_blacklist::load_scen_blacklist );
     add( "hit_range", &Creature::load_hit_range );
+    // Only the headless protocol engine has clients that take shortcuts.
+    if( protocol_engine() ) {
+        add( "client_shortcut", &client_shortcuts::load );
+    } else {
+        add( "client_shortcut", &load_ignored_type );
+    }
 
     // json/colors.json would be listed here, but it's loaded before the others (see init_colors())
     // Non Static Function Access
@@ -426,8 +435,15 @@ void DynamicDataLoader::initialize()
 #if defined(TILES)
     add( "mod_tileset", &load_mod_tileset );
 #else
-    // No TILES - no tilesets
-    add( "mod_tileset", &load_ignored_type );
+    // No TILES - no tilesets, but the headless protocol engine lists them for its clients
+    if( protocol_engine() ) {
+        add( "mod_tileset", []( const JsonObject & jo, const std::string & /*src*/,
+        const std::string & base_path, const std::string & full_path ) {
+            game_client::load_mod_tileset( jo, base_path, full_path );
+        } );
+    } else {
+        add( "mod_tileset", &load_ignored_type );
+    }
 #endif
     for( const auto &[json_type, func] : generic_factory_base::get_all_loaders() ) {
         add( json_type, func );
@@ -534,6 +550,8 @@ void DynamicDataLoader::unload_data()
     behavior::reset();
     bionic_data::reset();
     charge_removal_blacklist::reset();
+    client_shortcuts::reset();
+    game_client::reset_mod_tileset();
     Creature::reset_hit_range();
     dreams::clear();
     emit::reset();

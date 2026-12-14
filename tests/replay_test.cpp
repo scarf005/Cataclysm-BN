@@ -5,8 +5,11 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "debug.h"
+#include "engine_client/engine_client_mode.h"
+#include "engine_client/protocol_engine.h"
 #include "filesystem.h"
 #include "game.h"
+#include "game_client/client_memory.h"
 #include "game_constants.h"
 #include "get_version.h"
 #include "input.h"
@@ -585,4 +588,76 @@ TEST_CASE("records_the_files_of_optionfile_and_autopickupfile", "[replay]") {
     const auto dir = record(scope.root);
     CHECK(read_entire_file((dir / "config" / "options.json").string()) == "[]");
     CHECK(read_entire_file((dir / "config" / "auto_pickup.json").string()) == "[1]");
+}
+
+/// A client can send a registered action without a key binding or invoke a screen control.
+/// Record each through the normal input gateway and check that playback keeps its arguments.
+TEST_CASE("replay_preserves_client_commands", "[replay][interaction]") {
+    const auto scope = replay_scope{};
+    const auto dir = scope.root / "replay";
+    auto event = input_event{};
+    SECTION("registered action") {
+        event.type = input_event_t::keyboard;
+        event.action = "RIGHT";
+    }
+    SECTION("mode") {
+        event = engine_client::mode_operation_event({.mode = "safe_mode", .value = "off"});
+    }
+    SECTION("cancel") {
+        event.type = input_event_t::interaction;
+        event.interaction = game_client::interaction_event{
+            .operation = game_client::interaction_operation::cancel, .schema_id = "GAME"};
+    }
+    SECTION("invoke") {
+        event.type = input_event_t::interaction;
+        event.interaction = game_client::interaction_event{
+            .operation = game_client::interaction_operation::invoke,
+            .schema_id = "ADVANCED_INVENTORY",
+            .target_id = "aim:move",
+            .arguments = game_client::interaction_arguments{
+                .row = "item:1",
+                .count = -3,
+                .text = "rock",
+                .position = game_client::interaction_position{.x = 1, .y = -2, .z = 0},
+                .pane = "pane:right"}};
+    }
+    REQUIRE(replay::record_to(dir, "w"));
+    replay::start();
+    replay::input([&] { return event; });
+    replay::stop();
+    REQUIRE(replay::play_from(dir));
+    replay::start();
+    // A recorded input must never consume a pending command from the controller.
+    const auto clear_provider = on_out_of_scope([] {
+        if (protocol_engine()) { game_client::memory::set_input_provider({}); }
+    });
+    if (protocol_engine()) {
+        game_client::memory::set_input_provider([](int) {
+            FAIL("Playback read live input");
+            return input_event{};
+        });
+    }
+    const auto played = inp_mngr.get_input_event();
+    CHECK(played.type == event.type);
+    CHECK(played.action == event.action);
+    CHECK(played.interaction == event.interaction);
+}
+
+/// A malformed invocation must stop playback before it can act on the current screen.
+/// Replace a recorded key with each invalid payload and verify that live input resumes.
+TEST_CASE("replay_stops_at_invalid_client_commands", "[replay][interaction]") {
+    const auto scope = replay_scope{};
+    const auto dir = record(scope.root);
+    const auto payload =
+        GENERATE(R"("target_id":"aim:move")", R"("target_id":"","arguments":{})",
+                 R"("target_id":"aim:move","value":"text","arguments":{})");
+    const auto header = string_format(
+        R"("type":%d,"interaction":{"operation":"invoke",%s})",
+        static_cast<int>(input_event_t::interaction), payload);
+    rewrite_line(dir, 1, std::regex_replace(lines(dir).at(1), std::regex(R"("type":\d+)"), header));
+    REQUIRE(replay::play_from(dir));
+    replay::start();
+    const auto error = capture_debugmsg_during([] { CHECK(read_key('x') == 'x'); });
+    CHECK_THAT(error, Catch::Contains("Replay stopped at line 2 of replay.jsonl"));
+    CHECK_FALSE(replay::active());
 }

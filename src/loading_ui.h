@@ -54,6 +54,10 @@ class loading_ui
         std::unique_ptr<ui_adaptor> ui;
         std::unique_ptr<loading_image_splash> ui_splash;
         loading_image_selection_state loading_image_selection;
+        bool loading_image_selected = false;
+        bool reported = false;
+        /// Tells the loading observer of the headless protocol engine this step.
+        void report();
 
         void init();
     public:

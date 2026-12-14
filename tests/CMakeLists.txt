@@ -1,4 +1,4 @@
-if (BUILD_TESTING AND (TILES OR CURSES))
+if (BUILD_TESTING AND (TILES OR CURSES OR MCP))
     file(GLOB CATACLYSM_BN_TEST_SOURCES
             ${CMAKE_SOURCE_DIR}/tests/*.cpp)
 
@@ -49,7 +49,7 @@ if (BUILD_TESTING AND (TILES OR CURSES))
 
     if (CURSES)
         add_executable(cata_test ${CATACLYSM_BN_TEST_FRONTEND_SOURCES})
-        target_link_libraries(cata_test PRIVATE cataclysm-bn-common cataclysm-bn-game cata_test-common)
+        target_link_libraries(cata_test PRIVATE cataclysm-bn-curses cataclysm-bn-common cataclysm-bn-game cata_test-common)
         target_compile_options(cata_test PRIVATE ${CATCH2_COMPILE_OPTIONS})
 
         add_test(
@@ -60,5 +60,32 @@ if (BUILD_TESTING AND (TILES OR CURSES))
         if (COMMAND cata_copy_windows_lavapipe_runtime)
             cata_copy_windows_lavapipe_runtime(cata_test)
         endif()
+    endif ()
+
+    if (MCP)
+        file(GLOB CATACLYSM_BN_TEST_MCP_SOURCES CONFIGURE_DEPENDS mcp/*.cpp)
+        # These tests need the real message log. The main suite links fake_messages.cpp.
+        file(GLOB CATA_TEST_REAL_MESSAGES CONFIGURE_DEPENDS mcp/messages/*.cpp)
+        add_executable(cata_test-mcp-messages test_main.cpp map_helpers.cpp player_helpers.cpp
+            state_helpers.cpp options_helpers.cpp tile_helpers.cpp ${CATA_TEST_REAL_MESSAGES}
+            ${CMAKE_SOURCE_DIR}/src/messages.cpp)
+        target_include_directories(cata_test-mcp-messages PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_link_libraries(cata_test-mcp-messages PRIVATE cataclysm-bn-mcp-common cataclysm-bn-common cataclysm-bn-game)
+        target_compile_options(cata_test-mcp-messages PRIVATE ${CATCH2_COMPILE_OPTIONS})
+        add_test(
+            NAME test-mcp-messages
+            COMMAND sh -c "$<TARGET_FILE:cata_test-mcp-messages> --rng-seed 424242"
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+        add_executable(cata_test-mcp ${CATACLYSM_BN_TEST_FRONTEND_SOURCES} ${CATACLYSM_BN_TEST_MCP_SOURCES})
+        target_include_directories(cata_test-mcp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_link_libraries(cata_test-mcp PRIVATE
+            cataclysm-bn-mcp-common cataclysm-bn-common cataclysm-bn-game cata_test-common)
+        target_compile_options(cata_test-mcp PRIVATE ${CATCH2_COMPILE_OPTIONS})
+
+        add_test(
+            NAME test-mcp
+            COMMAND sh -c "$<TARGET_FILE:cata_test-mcp> --rng-seed time"
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     endif ()
 endif ()

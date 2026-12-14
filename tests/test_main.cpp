@@ -18,6 +18,7 @@
 #endif
 #define CATCH_CONFIG_RUNNER
 #include "../src/map/map.h"
+#include "../src/map/submap_load_manager.h"
 #include "../src/overmap/overmap.h"
 #include "../src/overmap/overmapbuffer.h"
 #include "action_time_scale.h"
@@ -30,13 +31,16 @@
 #include "distribution_grid.h"
 #include "filesystem.h"
 #include "game.h"
+#include "game_constants.h"
 #include "init.h"
 #include "language.h"
 #include "loading_ui.h"
+#include "map_helpers.h"
 #include "mod_manager.h"
 #include "options.h"
 #include "output.h"
 #include "overmap/overmap_special.h"
+#include "overmap/overmapbuffer_registry.h"
 #include "pldata.h"
 #include "rng.h"
 #include "state_helpers.h"
@@ -55,7 +59,9 @@
 #include <cstring>
 #include <ctime>
 #include <exception>
+#include <map>
 #include <memory>
+#include <optional>
 #include <ostream>
 #include <stdexcept>
 #include <string>
@@ -309,15 +315,85 @@ static auto extract_user_dir(std::vector<const char*>& arg_vec) -> std::string {
     return option_user_dir;
 }
 
+namespace {
+
+/// Global state a test case must leave as it found it, else later tests fail depending on order.
+using global_snapshot = std::map<std::string, std::string>;
+
+auto take_global_snapshot() -> global_snapshot {
+    const auto& here = get_map();
+    const auto* world = g->get_active_world();
+    auto state = global_snapshot{
+        {"g_reality_bubble_size", std::to_string(g_reality_bubble_size)},
+        {"get_map().getmapsize()", std::to_string(here.getmapsize())},
+        {"submap_loader.is_simulated(get_map().get_abs_sub())",
+         std::to_string(submap_loader.is_simulated(here.get_bound_dimension(), here.get_abs_sub()))},
+        {"get_avatar().get_dimension()", get_avatar().get_dimension().str()},
+        {"g_active_dimension_id", g_active_dimension_id.str()},
+        {"is_save_tx_active()", std::to_string(world && world->is_save_tx_active())},
+        {"submap_loader.request_count()", std::to_string(submap_loader.request_count())},
+        {"get_avatar().name", get_avatar().name},
+    };
+    for (const auto& [name, opt] : get_options().get_world_defaults()) {
+        state.emplace("option " + name, opt.getValue(true));
+    }
+    return state;
+}
+
+auto describe_leaks(const global_snapshot& before, const global_snapshot& after) -> std::string {
+    auto out = std::string{};
+    for (const auto& [name, now] : after) {
+        const auto was = before.find(name);
+        if (was == before.end() || was->second != now) {
+            out += string_format(
+                "\n  %s: '%s' -> '%s'", name, was == before.end() ? "<unset>" : was->second, now);
+        }
+    }
+    for (const auto& [name, was] : before) {
+        if (!after.contains(name)) { out += string_format("\n  %s: '%s' -> <unset>", name, was); }
+    }
+    return out;
+}
+
+} // namespace
+
 struct CataListener: Catch::TestEventListenerBase {
     using TestEventListenerBase::TestEventListenerBase;
 
+    void testRunStarting(Catch::TestRunInfo const& runInfo) override {
+        TestEventListenerBase::testRunStarting(runInfo);
+        baseline = take_global_snapshot();
+        start_turn = calendar::turn;
+        start_origin = get_map().get_abs_sub();
+    }
+
+    // Catch runs a test case once per leaf section, and each run opens and closes the case's
+    // root section. The root section ends after the run but before the case is tallied, so a
+    // failure reported here is attributed to the leaking test case itself.
+    void sectionEnded(Catch::SectionStats const& sectionStats) override {
+        TestEventListenerBase::sectionEnded(sectionStats);
+        if (--section_depth != 0 || !before) { return; }
+        // A test that begins dirty and ends at the baseline cleaned up after an earlier leaker.
+        const auto after = take_global_snapshot();
+        const auto leaks = after == baseline ? std::string{} : describe_leaks(*before, after);
+        before.reset();
+        if (leaks.empty()) { return; }
+        const auto message = "test case leaked global state:" + leaks;
+        auto reaction = Catch::AssertionReaction{};
+        Catch::getResultCapture().handleMessage(
+            Catch::AssertionInfo{"LEAK_CHECK", sectionStats.sectionInfo.lineInfo, "",
+                                 Catch::ResultDisposition::ContinueOnFailure},
+            Catch::ResultWas::ExplicitFailure, message, reaction);
+    }
+
     void sectionStarting(Catch::SectionInfo const& sectionInfo) override {
         TestEventListenerBase::sectionStarting(sectionInfo);
+
         // Initialize the cata RNG with the Catch seed for reproducible tests
         rng_set_engine_seed(m_config->rngSeed());
         // Catch starts the root section once per run through a test case, one run per leaf section.
-        if (sectionInfo.lineInfo == currentTestCaseInfo->lineInfo) {
+        if (section_depth++ == 0) {
+            start_run();
             // A wait at TIME_ACTION_SCALE below 100 leaves a tick length above 1 for the next test
             action_time_scale::set_calendar_turns_this_tick(1);
         }
@@ -355,6 +431,26 @@ struct CataListener: Catch::TestEventListenerBase {
     }
 
     bool error_seen_before_case = false;
+
+private:
+    auto start_run() -> void {
+        // Game time is harness-owned: every run starts at the same turn, whatever earlier runs
+        // did.
+        if (calendar::turn != start_turn) { set_time(start_turn); }
+        // So is the activity skip state timed by it: a check time an earlier run left ahead of
+        // this run's clock would hold back its skip.
+        g->reset_activity_fixed_window();
+        // So is where the map lies: a run that moved it would run the next at other world
+        // coordinates.
+        if (get_map().get_abs_sub() != start_origin) { get_map().load(start_origin, false); }
+        before = take_global_snapshot();
+    }
+
+    int section_depth = 0;
+    global_snapshot baseline;
+    time_point start_turn;
+    point_abs_sm start_origin;
+    std::optional<global_snapshot> before;
 };
 
 CATCH_REGISTER_LISTENER(CataListener)

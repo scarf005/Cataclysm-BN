@@ -12,6 +12,7 @@
 #include "options.h"
 #include "output.h"
 #include "color.h"
+#include "engine_client/protocol_engine.h"
 #include "catacharset.h"
 #include "get_version.h"
 #include "init.h"
@@ -589,6 +590,8 @@ int get_terminal_height()
 //***********************************
 //Pseudo-Curses Functions           *
 //***********************************
+
+auto protocol_engine() -> bool { return false; }
 
 // Basic Init, create the font, backbuffer, etc
 void catacurses::init_interface()

@@ -17,10 +17,15 @@
 #include "cursesdef.h"
 #include "cursesport.h"
 #include "distribution_grid.h"
+#include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_contract.h"
+#include "engine_client/overmap_screen.h"
+#include "engine_client/protocol_engine.h"
 #include "enums.h"
 #include "game.h"
 #include "game/mission.h"
 #include "game/world_type.h"
+#include "game_client/client_interaction.h"
 #include "game_constants.h"
 #include "game_ui.h"
 #include "hash_utils.h"
@@ -32,6 +37,7 @@
 #include "math/line.h"
 #include "messages.h"
 #include "mongroup.h"
+#include "ncurses_def.h"
 #include "note_label_utils.h"
 #include "npc.h"
 #include "omdata.h"
@@ -82,6 +88,7 @@
 #include <utility>
 #include <vector>
 
+namespace ec = engine_client;
 
 static const activity_id ACT_TRAVELLING("ACT_TRAVELLING");
 
@@ -359,7 +366,7 @@ auto get_weather_at_point(const point_abs_omt& pos) -> weather_type_id {
     return iter->second;
 }
 
-static auto get_scent_glyph(const tripoint_abs_omt& pos, nc_color& ter_color, std::string& ter_sym)
+auto get_scent_glyph(const tripoint_abs_omt& pos, nc_color& ter_color, std::string& ter_sym)
     -> bool {
     auto possible_scent = ACTIVE_OVERMAP_BUFFER.scent_at(pos);
     if (possible_scent.creation_time != calendar::before_time_starts) {
@@ -384,7 +391,7 @@ static auto get_scent_glyph(const tripoint_abs_omt& pos, nc_color& ter_color, st
     return false;
 }
 
-static auto has_player_label(const tripoint_abs_omt& pos) -> bool {
+auto has_player_label(const tripoint_abs_omt& pos) -> bool {
     const auto player_label = overmap_label_note::extract_label(ACTIVE_OVERMAP_BUFFER.note(pos));
     return player_label.has_value() && !player_label->empty();
 }
@@ -425,7 +432,7 @@ static void draw_city_labels(const catacurses::window& w, const tripoint_abs_omt
     }
 }
 
-static auto get_map_label_text(const tripoint_abs_omt& pos) -> std::optional<std::string> {
+auto get_map_label_text(const tripoint_abs_omt& pos) -> std::optional<std::string> {
     if (const auto player_label = overmap_label_note::extract_label(
             ACTIVE_OVERMAP_BUFFER.note(pos));
         player_label.has_value() && !player_label->empty()) {
@@ -1739,6 +1746,29 @@ static auto search(const ui_adaptor& om_ui, tripoint_abs_omt& curs, const tripoi
         wnoutrefresh(w_search);
     });
 
+    const auto screen = ec::screen_scope(
+        ctxt, "overmap_search",
+        {
+            .view =
+                [&](const ec::boundary_state&) {
+                    const auto at = tripoint_abs_omt(locations[i], orig.z());
+                    auto stats = std::vector<ec::panel_stat>{
+                        {.key = "search", .label = _("Search:"), .value = term},
+                        {.key = "result",
+                         .label = locations.size() == 1 ? _("Result:") : _("Results:"),
+                         .value = std::to_string(i + 1),
+                         .max = std::to_string(locations.size())},
+                        {.key = "direction",
+                         .label = _("Direction:"),
+                         .value = string_format(
+                             "%d %s", static_cast<int>(trig_dist(orig, at)),
+                             trim(direction_name_short(direction_from(orig, at))))},
+                    };
+                    return ec::screen_view{
+                        .root = ec::panel({.id = "overmap:search", .stats = std::move(stats)})};
+                },
+        });
+
     std::string action;
     do {
         curs.x() = locations[i].x();
@@ -1861,6 +1891,34 @@ static void place_ter_or_special(
             mvwprintz(w_editor, point(1, 13), c_white, _("[ESCAPE/Q] Cancel"));
             wnoutrefresh(w_editor);
         });
+
+        const auto screen = ec::screen_scope(
+            ctxt, "overmap_editor", {.view = [&](const ec::boundary_state&) {
+                const auto& rotation = om_direction::name(uistate.omedit_rotation);
+                auto stats = std::vector<ec::panel_stat>{
+                    {.key = "place",
+                     .label = terrain ? _("Place overmap terrain:") : _("Place overmap special:"),
+                     .value = terrain ? uistate.place_terrain->id.str()
+                                      : uistate.place_special->id.str()},
+                    // The native lines, so that they read as translated.
+                    {.key = "rotation",
+                     .label = trim(string_format(
+                         _("Rotation: %s %s"), rotation, can_rotate ? "" : _("(fixed)")))},
+                    {.key = "warning",
+                     .label = join(
+                         std::vector<std::string>{
+                             _("Areas highlighted in red"), _("already have map content"),
+                             // NOLINTNEXTLINE(cata-text-style): the native line
+                             _("generated. Their overmap"), _("id will change, but not"),
+                             _("their contents.")},
+                         " "),
+                     .tone = "bad"},
+                };
+                return ec::screen_view{
+                    .title = terrain ? _("Place overmap terrain:") : _("Place overmap special:"),
+                    .root = ec::panel({.id = "overmap_editor", .stats = std::move(stats)}),
+                };
+            }});
 
         std::string action;
         do {
@@ -1990,6 +2048,21 @@ static auto get_overmap_path_to(const tripoint_abs_omt dest, bool driving)
     }
 }
 
+auto curses_indexes(const nc_color& color) -> curses_indexes_pair {
+#if defined(TILES) || defined(_WIN32)
+    const auto& pair = cata_cursesport::colorpairs[color.to_color_pair_index()];
+#else
+    const auto pair = ncurses::color_pair(color);
+#endif
+    return {.foreground = static_cast<int>(pair.FG) + (color.is_bold() ? 8 : 0),
+            .background = static_cast<int>(pair.BG) + (color.is_blink() ? 8 : 0)};
+}
+
+auto grid_glyph(grids_draw_data& grids, const tripoint_abs_omt& omp, const bool active)
+    -> std::optional<char> {
+    return active ? grids.get_active(omp) : grids.get_inactive(omp);
+}
+
 static auto display(const tripoint_abs_omt& orig, const draw_data_t& data = draw_data_t())
     -> tripoint_abs_omt {
     // the overmap context may be shared with the main view's; each view re-asserts zoom on takeover
@@ -2078,11 +2151,42 @@ static auto display(const tripoint_abs_omt& orig, const draw_data_t& data = draw
         std::chrono::steady_clock::now();
     grids_draw_data grids_data;
     if (uistate.overmap_default_0) { curs.z() = 0; }
+    // A client cannot blink the overlays (player, notes, paths) on and off, so it sees them
+    // steadily.
+    const auto was_blinking = uistate.overmap_blinking;
+    const auto were_overlays = uistate.overmap_show_overlays;
+    const auto restore_blinking = on_out_of_scope([&]() {
+        if (!protocol_engine()) { return; }
+        uistate.overmap_blinking = was_blinking;
+        uistate.overmap_show_overlays = were_overlays;
+    });
+    if (protocol_engine()) {
+        uistate.overmap_blinking = false;
+        uistate.overmap_show_overlays = true;
+    }
 
     ui.on_redraw([&](ui_adaptor& ui) {
         draw(ui, curs, orig, uistate.overmap_show_overlays, show_explored, fast_scroll, &ictxt,
              data, grids_data);
     });
+
+    const auto screen = ec::screen_scope(
+        ictxt, "overmap",
+        {
+            .role = "screen",
+            .view =
+                [&](const ec::boundary_state&) {
+                    return screen_of({
+                        .center = curs,
+                        .orig = orig,
+                        .show_explored = show_explored,
+                        .fast_scroll = fast_scroll,
+                        .data = data,
+                        .grids = grids_data,
+                        .ictxt = ictxt,
+                    });
+                },
+        });
 
     do {
 
@@ -2096,6 +2200,13 @@ static auto display(const tripoint_abs_omt& orig, const draw_data_t& data = draw
 #else
         action = ictxt.handle_input(get_option<int>("BLINK_SPEED"));
 #endif
+        // A client moves the cursor to a square; leaving is the registered QUIT.
+        if (const auto picked = ec::invoked(ictxt.get_raw_input());
+            picked && picked->affordance_id == cursor_id && picked->args.position) {
+            curs = tripoint_abs_omt(
+                picked->args.position->x, picked->args.position->y, picked->args.position->z);
+            continue;
+        }
         if (const std::optional<tripoint_rel_ms> vec = ictxt.get_direction(action)) {
             int scroll_d = fast_scroll ? fast_scroll_offset : 1;
             curs += vec->xy().raw() * scroll_d;
