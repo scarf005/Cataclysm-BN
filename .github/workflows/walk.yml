@@ -1,4 +1,4 @@
-name: Time 300 steps on main and the CPU walking branch
+name: Compare 300 steps before and after the walking fixes
 
 on:
   push:
@@ -9,6 +9,7 @@ permissions: { contents: read }
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         side: [main, head]
     runs-on: ubuntu-24.04
@@ -24,11 +25,12 @@ jobs:
         if: matrix.side == 'main'
         run: |
           git config --global --add safe.directory "$PWD"
-          git checkout --detach fec97ed923c3cc6d7ebb8dbca597617906e52c56
+          git restore --source=f0be7035851e772c6287a332cd3e7ab9b3e47ab6 -- src
       - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168
         with:
           key: walking-terminal-${{ matrix.side }}
           restore-keys: |
+            walking-terminal-head
             bench-walking
             linux-clang-main
             linux-clang-
@@ -48,8 +50,27 @@ jobs:
           path: client.tar.zst
           compression-level: 0
 
+      - name: Build the terminal tests
+        run: cmake --build build --target cata_test -j 4
+      - name: Check the same edge and memory cases on both clients
+        env:
+          CATA_TEST_COMPUTE_ACCELERATION: cpu
+        run: |
+          mkdir -p lang/mo
+          set -o pipefail
+          build/tests/cata_test -w NoTests --rng-seed 1 --use-colour no \
+            '*at_a_deferred_submap_edge,queued_walking_remembers_a_glimpse' 2>&1 | tee cases.log || status=$?
+          if [[ "${{ matrix.side }}" == main ]]; then
+            test "${status:-0}" -gt 0
+            python3 -c 'import re; assert re.search(r"test cases: +3 .*3 failed", open("cases.log").read())'
+          else
+            test "${status:-0}" -eq 0
+            build/tests/cata_test -w NoTests --rng-seed 1 --use-colour no '[walking],[map_memory],[save][load],[pet][activity]'
+          fi
+
   walk:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
     timeout-minutes: 90
