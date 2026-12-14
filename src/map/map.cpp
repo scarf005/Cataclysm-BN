@@ -4,6 +4,7 @@
 #include "active_tile_data.h"
 #include "artifact.h"
 #include "avatar.h"
+#include "bubble_origin.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_cartesian_product.h"
@@ -285,17 +286,19 @@ auto reality_bubble_center_from_origin(const tripoint_abs_sm& origin, const int 
     return origin + tripoint_rel_sm(half_mapsize, half_mapsize, 0);
 }
 
+auto player_fits_bubble_origin(const tripoint_abs_ms& pos, const point_abs_sm& origin) -> bool {
+    const auto local = pos.xy() - project_to<coords::ms>(origin);
+    return local.x() >= g_half_mapsize_x - 1 && local.x() <= g_half_mapsize_x + SEEX
+        && local.y() >= g_half_mapsize_y - 1 && local.y() <= g_half_mapsize_y + SEEY;
+}
+
 auto player_reality_bubble_origin() -> tripoint_abs_sm {
     const auto pos = get_avatar().abs_pos();
     // While walking along a submap edge the loaded grid can lag by one tile.
     // Teleports and detached maps still use the origin derived from the player.
     if (g && g->m.has_active_load_region()) {
         const auto origin = g->m.get_abs_sub();
-        const auto local = pos.xy() - project_to<coords::ms>(origin);
-        if (local.x() >= g_half_mapsize_x - 1 && local.x() <= g_half_mapsize_x + SEEX
-            && local.y() >= g_half_mapsize_y - 1 && local.y() <= g_half_mapsize_y + SEEY) {
-            return tripoint_abs_sm(origin, pos.z());
-        }
+        if (player_fits_bubble_origin(pos, origin)) { return tripoint_abs_sm(origin, pos.z()); }
     }
     return reality_bubble_origin_from_player(pos, g_reality_bubble_size);
 }
