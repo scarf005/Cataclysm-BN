@@ -32,7 +32,7 @@ elif [[ $1 == windows ]]; then
     fetch "$mingw.tar.xz" "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/$mingw.tar.xz"
     tar xf "$mingw.tar.xz"
     fetch sqlite.zip https://sqlite.org/2025/sqlite-amalgamation-3500400.zip
-    fetch zlib.tar.gz https://zlib.net/fossils/zlib-1.3.1.tar.gz
+    fetch zlib.tar.gz https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
     unzip -oq sqlite.zip
     tar xf zlib.tar.gz
     mkdir -p win/{lib,include}

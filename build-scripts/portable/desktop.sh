@@ -13,7 +13,9 @@ opts=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DRELEASE=ON -DCMAKE_CXX_SCAN_FOR_MODU
 case $platform in
     macos)
         sdk="$d/MacOSX26.5.sdk"
-        opts+=(-DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR=arm64
+        # Use the same libc++ release for headers and link stubs, even on hosts with LLVM libc++.
+        opts+=("-DCMAKE_CXX_FLAGS=-nostdinc++ -isystem $sdk/usr/include/c++/v1"
+            -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR=arm64
             -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
             -DCMAKE_C_COMPILER_TARGET=arm64-apple-macos15 -DCMAKE_CXX_COMPILER_TARGET=arm64-apple-macos15

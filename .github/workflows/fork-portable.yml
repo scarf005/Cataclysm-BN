@@ -129,6 +129,7 @@ jobs:
         if: ${{ !cancelled() && steps.shaders.outcome == 'success' && inputs.layout != 'review' && inputs.layout != 'cross' }}
         with:
           distribution: temurin
+          cache: gradle
           java-version: "11"
       - name: Build Android arm64
         if: ${{ !cancelled() && steps.shaders.outcome == 'success' && inputs.layout != 'review' && inputs.layout != 'cross' }}
@@ -139,7 +140,16 @@ jobs:
           mkdir -p ../lang/mo ../out/artifacts
           printf '%s\n' storeFile=pr-debug.keystore storePassword=android keyAlias=cbn-pr-debug keyPassword=android > keystore.properties
           export UPSTREAM_BUILD_NUMBER=$((2037 + GITHUB_RUN_NUMBER))
-          bash gradlew -Pj=4 -Pabi_arm_32=false -Plocalize=false assembleExperimentalRelease
+          # GitHub runner IPs sometimes hit Maven Central's request limit.
+          cat > "$RUNNER_TEMP/mirrors.gradle" <<'EOF'
+          allprojects {
+              [buildscript.repositories, repositories].each { repos ->
+                  repos.google()
+                  repos.maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+              }
+          }
+          EOF
+          bash gradlew --init-script "$RUNNER_TEMP/mirrors.gradle" -Pj=4 -Pabi_arm_32=false -Plocalize=false assembleExperimentalRelease
           cp app/build/outputs/apk/experimental/release/*.apk ../out/artifacts/android-arm64.apk
           unzip -Z1 ../out/artifacts/android-arm64.apk | rg '^lib/arm64-v8a/libmain.so$'
       - name: Verify Linux runner output
