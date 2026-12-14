@@ -1,0 +1,69 @@
+name: Measure opening an existing save in the terminal
+on:
+  push:
+    branches: [bench/11220-under-second]
+permissions: { contents: read }
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    env:
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 30 }
+      - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168
+        with:
+          key: load-terminal-11220
+          restore-keys: |
+            bench-finalize-workers-head
+            walking-terminal-head
+            linux-clang-main
+          max-size: 3G
+          evict-old-files: job
+      - name: Build the same client with two allocators
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3-pyte asciinema libmimalloc-dev
+          d="$PWD/.github/load"
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF -DCURSES=ON \
+            -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          cmake --build build --target cataclysm-bn -j 4
+          cp build/src/cataclysm-bn "$d/base-bn"
+          cmake -S . -B build -DCMAKE_EXE_LINKER_FLAGS="-Wl,--no-as-needed -lmimalloc -Wl,--as-needed"
+          cmake --build build --target cataclysm-bn -j 4
+          cp build/src/cataclysm-bn "$d/head-bn"
+          ldd "$d/head-bn" | grep mimalloc
+      - name: Alternate the two clients on copies of the same Evacuee save
+        run: |
+          d="$PWD/.github/load"
+          lscpu
+          mkdir -p lang/mo
+          export TERM=xterm-256color LANG=C.UTF-8 NCURSES_NO_UTF8_ACS=1 SHELL=/bin/bash
+          export SDL_AUDIODRIVER=dummy
+          unset DISPLAY WAYLAND_DISPLAY
+          /usr/bin/python3 "$d/record.py" base-evac > "$d/create.log" 2>&1
+          for i in 1 2 3 4 5; do
+            order=(base head)
+            if (( i % 2 == 0 )); then order=(head base); fi
+            for side in "${order[@]}"; do
+              tag="$side-load-$i"
+              /usr/bin/python3 "$d/load.py" "$tag" > "$d/$tag.log" 2>&1
+              touch "$d/$tag.done"
+              tail -n 2 "$d/$tag.log"
+            done
+          done
+          cd "$d"
+          /usr/bin/python3 result.py | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: saved-world-timing
+          include-hidden-files: true
+          path: |
+            .github/load/*.log
+            .github/load/*.csv
+            .github/load/*.cast
+            .github/load/*/window.json
