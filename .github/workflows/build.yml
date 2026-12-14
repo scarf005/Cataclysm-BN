@@ -65,6 +65,10 @@ on:
         required: false
         type: boolean
         default: false
+      inline-windows-tests:
+        description: Run the Windows test suite in the build job
+        type: boolean
+        default: false
       windows-test-groups:
         description: "Run Windows tests in one job per group, as JSON: [\"1/3\", \"2/3\", \"3/3\"]. Needs run-tests and a Windows-only matrix-json."
         required: false
@@ -981,6 +985,21 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
+
+      - uses: denoland/setup-deno@v2
+        if: runner.os == 'Windows' && inputs.run-tests && inputs.inline-windows-tests
+        with:
+          cache: true
+
+      - name: Run tests in the Windows build job
+        if: runner.os == 'Windows' && inputs.run-tests && inputs.inline-windows-tests
+        shell: pwsh
+        run: |
+          deno run --allow-read --allow-write --allow-run --allow-env `
+            build-scripts/run-linux-test-shards.ts `
+            --mode file-tags --jobs 4 --non-slow-shards 12 --shard-group 1/1 `
+            out/build/windows-tiles-sounds-x64-msvc/tests/cata_test-tiles.exe `
+            -- --min-duration 20 --rng-seed time --error-format=github-action
 
       - name: Upload test executable (windows msvc)
         if: runner.os == 'Windows' && inputs.run-tests && inputs.windows-test-groups != '[]'
