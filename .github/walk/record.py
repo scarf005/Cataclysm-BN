@@ -14,7 +14,7 @@ class Game:
     self.screen=pyte.Screen(100,32)
     self.stream=pyte.ByteStream(self.screen)
  def launch(self):
-    command=f'timeout -k 10s 600 {self.bin} --seed walking-test --userdir {self.home}/ --configdir {self.home}/config/'
+    command=f'timeout --foreground -k 10s 600 {self.bin} --seed walking-test --userdir {self.home}/ --configdir {self.home}/config/'
     self.pid,self.fd=pty.fork()
     if not self.pid:
         os.chdir(ROOT)
@@ -39,11 +39,13 @@ class Game:
         if now()>deadline:raise TimeoutError(self.text())
     self.save()
  def wait(self,rx):
-    end=now()+100
+    end=now()+55
     while not re.search(rx,self.text()):
         if "Select your language" in self.text():self.send("1");self.quiet();continue
         self.save()
-        if now()>end or not self.receive(end-now()):raise TimeoutError(self.text())
+        if now()>end or not self.receive(end-now()):
+            subprocess.run(["ps","-eo","pid,ppid,stat,wchan,comm"])
+            raise TimeoutError(self.text())
     self.quiet()
     print(round(now()-self.t0,2),rx,flush=True)
  def save(self):
