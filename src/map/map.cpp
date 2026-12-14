@@ -9860,17 +9860,12 @@ void map::invalidate_visibility_caches() {
 }
 
 void map::set_memory_seen_cache_dirty(const tripoint_bub_ms& p) {
-    level_cache& ch = get_cache(p.z());
-    const int offset = p.x() + p.y() * ch.cache_x;
-    if (offset >= 0 && offset < ch.cache_x * ch.cache_y) {
-        const auto bit = static_cast<size_t>(offset);
-        if (ch.map_memory_seen_cache[bit]) {
-            ch.map_memory_seen_cache.reset(bit);
-            if (!ch.map_memory_seen_cache_dirty_all) {
-                ch.map_memory_seen_cache_dirty_points.push_back(p);
-            }
-        }
-    }
+    if (!inbounds(p)) { return; }
+    auto& ch = get_cache(p.z());
+    const auto bit = static_cast<std::size_t>(p.x() + p.y() * ch.cache_x);
+    if (!ch.map_memory_seen_cache[bit]) { return; }
+    ch.map_memory_seen_cache.reset(bit);
+    if (!ch.map_memory_seen_cache_dirty_all) { ch.map_memory_seen_cache_dirty_points.push_back(p); }
 }
 
 auto map::set_memory_seen_cache_dirty(const int zlev) -> void {
