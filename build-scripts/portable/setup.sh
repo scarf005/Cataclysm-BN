@@ -18,7 +18,10 @@ fetch() {
 
 if [[ $1 == cosmo ]]; then
     fetch cosmocc-5.0.0.zip https://github.com/jart/cosmopolitan/releases/download/5.0.0/cosmocc-5.0.0.zip
+    fetch SDL3-3.4.8.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.4.8/SDL3-3.4.8.tar.gz
     unzip -oq cosmocc-5.0.0.zip -d cosmo
+    tar xf SDL3-3.4.8.tar.gz
+    git -C ../.. apply --directory=out/portable/SDL3-3.4.8 build-scripts/portable/sdl-cosmo.patch
     exit
 fi
 

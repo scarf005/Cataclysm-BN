@@ -1,0 +1,19 @@
+--- a/src/thread/pthread/SDL_systhread.c
++++ b/src/thread/pthread/SDL_systhread.c
+@@ -21,3 +21,4 @@
+ #include "SDL_internal.h"
++#include <sched.h>
+
+ #include <pthread.h>
+--- a/src/core/unix/SDL_gtk.c
++++ b/src/core/unix/SDL_gtk.c
+@@ -163,2 +163,5 @@
+     if (progress_get_type || misc_get_type) {
++#ifndef RTLD_NOLOAD
++        return SDL_SetError("Cannot check the loaded GTK version");
++#else
+         void *libgtk3 = dlopen(GTK3_LIB, RTLD_NOLOAD | RTLD_LAZY);
+@@ -170,2 +173,3 @@
+         dlclose(libgtk3);
++#endif
+     }
