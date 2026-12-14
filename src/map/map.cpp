@@ -6486,10 +6486,12 @@ auto map::update_visibility_cache(const int zlev, const std::function<void()>& w
                 .variables = vars,
                 .light_generation = vc_cache.lm_cpu_cache_generation,
                 .circular = trigdist};
-            if (vc_cache.current_view && vc_cache.current_view->origin != player_pos) {
-                vc_cache.previous_visibility.resize(visibility_cache.size());
-                vc_cache.previous_visibility.swap(visibility_cache);
-                std::swap(vc_cache.current_view, vc_cache.previous_view);
+            if (vc_cache.current_view && vc_cache.current_view->origin != player_pos
+                && view_slot < vc_cache.recent_views.size()) {
+                auto& view = vc_cache.recent_views[view_slot];
+                view.brightness.resize(visibility_cache.size());
+                view.brightness.swap(visibility_cache);
+                std::swap(vc_cache.current_view, view.key);
             }
             reuse = vc_cache.current_view == key;
             vc_cache.current_view = key;
@@ -8917,8 +8919,8 @@ void map::build_map_cache(const int zlev, bool skip_lightmap) {
     const auto need_seen_rebuild =
         seen_cache_dirty || force_seen_rebuild_for_gpu_residency || m_last_seen_cache_origin != p;
     TracyPlot("Map Need Seen Rebuild", need_seen_rebuild ? int64_t{1} : int64_t{0});
-    // A terrain or vehicle change can affect rays from either origin, even if only
-    // one tile changed. Cameras and remote vehicles have their own view origins.
+    // A terrain or vehicle change can affect rays from every saved origin.
+    // Cameras and remote vehicles have their own view origins.
     if (sees_inputs_changed || gpu_vehicle_floor_dirty || force_seen_rebuild_for_gpu_residency
         || m_last_seen_cache_origin == tripoint_bub_ms(tripoint_min)
 #if defined(CATA_SDL)
@@ -8926,7 +8928,7 @@ void map::build_map_cache(const int zlev, bool skip_lightmap) {
 #endif
     ) {
         reusable_sight = false;
-        previous_seen_origin.reset();
+        recent_origins.clear();
     }
     if (need_seen_rebuild) {
         const auto rebuild_cpu_sight = [&] {
@@ -8934,19 +8936,41 @@ void map::build_map_cache(const int zlev, bool skip_lightmap) {
                 zlev == p.z() && inbounds(p) && !g->remoteveh() && !veh_at(p)
                 && !g->u.movement_mode_is(CMM_CROUCH) && !g->u.movement_mode_is(CMM_PRONE);
             const auto keep = ordinary && reusable_sight && m_last_seen_cache_origin.z() == p.z();
-            const auto reuse = keep && previous_seen_origin == p;
+            auto reuse = false;
+            if (keep) {
+                // Allow 16 MiB for recent CPU grids, keeping at least one step back even
+                // with the largest bubble. Evict in rotation without copying any tiles.
+                constexpr auto budget = std::size_t{16} * 1024 * 1024;
+                const auto cells = get_cache_ref(zlev).seen_cache.size() * OVERMAP_LAYERS;
+                const auto bytes = cells * (sizeof(float) + sizeof(lit_level));
+                const auto capacity = std::clamp<std::size_t>(budget / bytes, 1, 8);
+                recent_origins.resize(capacity, tripoint_bub_ms(tripoint_min));
+                const auto found = std::ranges::find(recent_origins, p);
+                reuse = found != recent_origins.end();
+                if (reuse) {
+                    view_slot = static_cast<std::size_t>(found - recent_origins.begin());
+                } else {
+                    view_slot = next_view_slot % capacity;
+                    next_view_slot = (view_slot + 1) % capacity;
+                }
+                recent_origins[view_slot] = m_last_seen_cache_origin;
+            } else {
+                recent_origins.clear();
+                next_view_slot = 0;
+            }
             for (auto z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z) {
                 auto& c = get_cache(z);
                 if (keep) {
-                    c.previous_seen.resize(c.seen_cache.size());
-                    c.previous_seen.swap(c.seen_cache);
-                    std::swap(c.previous_seen_lit, c.seen_cache_lit);
+                    c.recent_views.resize(recent_origins.size());
+                    auto& view = c.recent_views[view_slot];
+                    view.seen.resize(c.seen_cache.size());
+                    view.seen.swap(c.seen_cache);
+                    std::swap(view.lit, c.seen_cache_lit);
                 } else {
                     c.current_view.reset();
-                    c.previous_view.reset();
+                    for (auto& view : c.recent_views) { view.key.reset(); }
                 }
             }
-            previous_seen_origin = keep ? std::optional(m_last_seen_cache_origin) : std::nullopt;
             if (!reuse) { build_seen_cache(p, zlev); }
             reusable_sight = ordinary && !get_cache_ref(zlev).camera_cache_lit;
             m_last_seen_cache_origin = p;
