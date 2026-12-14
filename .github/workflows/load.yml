@@ -23,19 +23,23 @@ jobs:
             linux-clang-main
           max-size: 3G
           evict-old-files: job
-      - name: Build the same client with two allocators
+      - name: Build the original PR and the validation change
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3-pyte asciinema libmimalloc-dev
           d="$PWD/.github/load"
+          git config --global --add safe.directory "$PWD"
           cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF -DCURSES=ON \
             -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
           cmake --build build --target cataclysm-bn -j 4
           cp build/src/cataclysm-bn "$d/base-bn"
-          cmake -S . -B build -DCMAKE_EXE_LINKER_FLAGS="-Wl,--no-as-needed -lmimalloc -Wl,--as-needed"
+          git apply "$d/validation.patch"
           cmake --build build --target cataclysm-bn -j 4
           cp build/src/cataclysm-bn "$d/head-bn"
-          ldd "$d/head-bn" | grep mimalloc
+          cmake -S . -B build -DCMAKE_EXE_LINKER_FLAGS="-Wl,--no-as-needed -lmimalloc -Wl,--as-needed"
+          cmake --build build --target cataclysm-bn -j 4
+          cp build/src/cataclysm-bn "$d/combined-bn"
+          ldd "$d/combined-bn" | grep mimalloc
       - name: Alternate the two clients on copies of the same Evacuee save
         run: |
           d="$PWD/.github/load"
@@ -46,8 +50,8 @@ jobs:
           unset DISPLAY WAYLAND_DISPLAY
           /usr/bin/python3 "$d/record.py" base-evac > "$d/create.log" 2>&1
           for i in 1 2 3 4 5; do
-            order=(base head)
-            if (( i % 2 == 0 )); then order=(head base); fi
+            order=(base head combined)
+            if (( i % 2 == 0 )); then order=(combined head base); fi
             for side in "${order[@]}"; do
               tag="$side-load-$i"
               /usr/bin/python3 "$d/load.py" "$tag" > "$d/$tag.log" 2>&1

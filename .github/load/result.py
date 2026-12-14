@@ -5,7 +5,7 @@ positions=set()
 with open('timings.csv','w',newline='') as f:
  w=csv.writer(f,lineterminator='\n')
  w.writerow(['round','version','elapsed_s','turn','x','y','z'])
- for side in ['base','head']:
+ for side in ['base','head','combined']:
   ds=[]
   for i in range(1,6):
    tag=f'{side}-load-{i}'

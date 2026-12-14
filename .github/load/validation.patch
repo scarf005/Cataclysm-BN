@@ -1,0 +1,66 @@
+diff --git a/src/item_factory.cpp b/src/item_factory.cpp
+index aab17f06b47..4b12d8d2ac2 100644
+--- a/src/item_factory.cpp
++++ b/src/item_factory.cpp
+@@ -1273,29 +1273,22 @@ void Item_factory::init()
+               0 );
+ }
+
+-bool Item_factory::check_ammo_type( std::string &msg, const ammotype &ammo ) const
++void Item_factory::check_definitions() const
+ {
+-    if( ammo.is_null() ) {
+-        return false;
+-    }
+-
+-    if( !ammo.is_valid() ) {
+-        msg += string_format( "ammo type %s is not known\n", ammo.c_str() );
+-        return false;
+-    }
+-
+-    if( std::none_of( m_templates.begin(),
+-    m_templates.end(), [&ammo]( const decltype( m_templates )::value_type & e ) {
+-    return e.second.ammo && e.second.ammo->type == ammo;
+-} ) ) {
+-        msg += string_format( "there is no actual ammo of type %s defined\n", ammo.c_str() );
+-        return false;
++    // Many templates refer to the same type. Index the definitions once per validation pass.
++    auto defined_ammo = std::unordered_set<ammotype> {};
++    for( const auto &type : m_templates | std::views::values ) {
++        if( type.ammo ) { defined_ammo.insert( type.ammo->type ); }
+     }
+-    return true;
+-}
++    const auto check_ammo_type = [&]( std::string & msg, const ammotype & ammo ) {
++        if( ammo.is_null() ) { return; }
++        if( !ammo.is_valid() ) {
++            msg += string_format( "ammo type %s is not known\n", ammo.c_str() );
++        } else if( !defined_ammo.contains( ammo ) ) {
++            msg += string_format( "there is no actual ammo of type %s defined\n", ammo.c_str() );
++        }
++    };
+
+-void Item_factory::check_definitions() const
+-{
+     for( const auto &elem : m_templates ) {
+         std::string msg;
+         const itype *type = &elem.second;
+diff --git a/src/item_factory.h b/src/item_factory.h
+index 4b14285c8e1..2fcde861d37 100644
+--- a/src/item_factory.h
++++ b/src/item_factory.h
+@@ -268,14 +268,6 @@ class Item_factory
+         std::unordered_map<itype_id, ammotype> migrated_ammo;
+         std::unordered_map<itype_id, itype_id> migrated_magazines;
+
+-        /** Checks that ammo is listed in ammunition_type::name().
+-         * At least one instance of this ammo type should be defined.
+-         * If any of checks fails, prints a message to the msg stream.
+-         * @param msg Stream in which all error messages are printed.
+-         * @param ammo Ammo type to check.
+-         */
+-        bool check_ammo_type( std::string &msg, const ammotype &ammo ) const;
+-
+         /**
+          * Called before creating a new template and handles inheritance via copy-from
+          * May defer instantiation of the template if depends on other objects not as-yet loaded
