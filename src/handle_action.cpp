@@ -545,7 +545,12 @@ input_context game::get_player_input( std::string &action )
                 redraw = get_delta_from_movement_action( look_up_action( next ), iso_rotate::no ) ==
                          point_rel_ms::zero();
             }
-            if( redraw ) { last_frame = now; }
+            if( redraw ) {
+                last_frame = now;
+            } else {
+                // A second move within one turn can precede the normal visibility refresh.
+                refresh_player_visibility_cache_if_needed();
+            }
 #endif
             if( redraw ) {
                 invalidate_main_ui_adaptor();
