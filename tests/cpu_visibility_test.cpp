@@ -111,6 +111,10 @@ TEST_CASE("backtracking_sees_current_light_and_obstacles", "[vision][walking]") 
     refresh(start);
     refresh(side);
     SECTION("unchanged") {}
+    SECTION("return around a square") {
+        refresh(side + tripoint_rel_ms::south());
+        refresh(start + tripoint_rel_ms::south());
+    }
     SECTION("new wall") { here.ter_set(side, ter_id("t_wall")); }
     SECTION("new light") { here.add_item(side, item::spawn("test_lamp")); }
     refresh(start);

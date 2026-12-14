@@ -4,10 +4,52 @@ on:
   push:
     branches: ["bench/walking-recent-ci"]
 
-permissions: { contents: read, actions: read }
+permissions: { contents: read }
 
 jobs:
+  build:
+    strategy:
+      matrix:
+        side: [main, head]
+    runs-on: ubuntu-24.04
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    env:
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false, fetch-depth: 30 }
+      - name: Check out the comparison target
+        if: matrix.side == 'main'
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git checkout --detach fec97ed923c3cc6d7ebb8dbca597617906e52c56
+      - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168
+        with:
+          key: walking-terminal-${{ matrix.side }}
+          restore-keys: |
+            bench-walking
+            linux-clang-main
+            linux-clang-
+          max-size: 3G
+          evict-old-files: job
+      - name: Build the terminal client
+        run: |
+          cmake --preset ci -DUSE_PREFIX_DATA_DIR=OFF -DCATA_FORMAT_TARGETS=OFF -DCURSES=ON \
+            -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
+          cmake --build build --target cataclysm-bn -j 4
+          test -x build/src/cataclysm-bn
+          { find build -name '*.so*'; echo build/src/cataclysm-bn; } > bins
+          tar --zstd -cf client.tar.zst -T bins
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-${{ matrix.side }}
+          path: client.tar.zst
+          compression-level: 0
+
   walk:
+    needs: build
     runs-on: ubuntu-24.04
     container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
     timeout-minutes: 90
@@ -16,11 +58,7 @@ jobs:
       - uses: actions/checkout@v5
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v4
-        with:
-          pattern: client-*
-          path: clients
-          run-id: 49189150630
-          github-token: ${{ github.token }}
+        with: { pattern: client-*, path: clients }
       - name: Create a fresh Evacuee game and alternate both builds on this runner
         run: |
           apt-get update
@@ -32,13 +70,11 @@ jobs:
             ln -s "$PWD/$side/build/src/cataclysm-bn" "$d/$side-bn"
           done
           lscpu
-          trap 'tail -n 18 "$d/create.log" || true; tail -n 15 "$d/main-evac/config/debug.log" || true' ERR
           mkdir -p lang/mo
           export TERM=xterm-256color LANG=C.UTF-8 NCURSES_NO_UTF8_ACS=1 SHELL=/bin/bash
           export SDL_AUDIODRIVER=dummy
           unset WAYLAND_DISPLAY DISPLAY
           libs() { find "$PWD/$1/build" -name '*.so*' -printf '%h\n' | sort -u | paste -sd: -; }
-          LD_LIBRARY_PATH=$(libs main) ldd "$d/main-bn"
           LD_LIBRARY_PATH=$(libs main) /usr/bin/python3 "$d/record.py" main-evac > "$d/create.log" 2>&1
           for round in 1 2 3 4 5; do
             order=(main head)
@@ -59,7 +95,6 @@ jobs:
           include-hidden-files: true
           path: |
             .github/walk/*.log
-            .github/walk/main-evac/config/debug.log
             .github/walk/*.csv
             .github/walk/*.cast
             .github/walk/*/window.json
