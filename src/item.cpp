@@ -9840,7 +9840,7 @@ detached_ptr<item> item::fill_with( detached_ptr<item> &&liquid, int amount )
         }
         ammo_set( liquid->typeId(), ammo_remaining() + amount );
         liquid->mod_charges( -amount );
-    } else if( is_food_container() ) {
+    } else if( is_food_container() && contents.front().typeId() == liquid->typeId() ) {
         item &cts = contents.front();
 
         cts.set_rot( weighted_averaged_rot( &cts, &*liquid ) );
