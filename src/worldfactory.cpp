@@ -1351,8 +1351,14 @@ int worldfactory::show_worldgen_tab_confirm( const catacurses::window &win, WORL
     do {
         ui_manager::redraw();
 
+        const auto previous_name = worldname;
         worldname = spopup.query_string( false, false, true );
-        const std::string action = ctxt.input_to_action( ctxt.get_raw_input() );
+        auto action = ctxt.input_to_action( ctxt.get_raw_input() );
+        if( spopup.canceled() ) {
+            // A canceled popup returns no text. Keep the name in case the player stays.
+            worldname = previous_name;
+            action = "QUIT";
+        }
         if( action == "NEXT_TAB" ) {
             if( worldname.empty() ) {
                 noname = true;

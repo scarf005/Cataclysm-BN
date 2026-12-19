@@ -2001,10 +2001,13 @@ bool inventory_selector::has_available_choices() const
 
 inventory_input inventory_selector::get_input()
 {
-    inventory_input res;
-
-    res.action = ctxt.handle_input();
-    res.ch = ctxt.get_raw_input().get_first_input();
+    auto res = inventory_input{ .action = ctxt.handle_input(), .ch = 0, .entry = nullptr };
+    const auto event = ctxt.get_raw_input();
+    if( !event.action.empty() ) {
+        // The key of an action a client names is no typed item letter or count.
+        return res;
+    }
+    res.ch = event.get_first_input();
     res.entry = find_entry_by_invlet( res.ch );
 
     if( res.entry != nullptr && !res.entry->is_selectable() ) {

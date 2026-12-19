@@ -692,6 +692,18 @@ const std::string TIMEOUT = "TIMEOUT";
 
 const std::string &input_context::input_to_action( const input_event &inp ) const
 {
+    const auto registered = [this]( const std::string & id ) -> const std::string & { // *NOPAD*
+        const auto found = std::ranges::find( registered_actions, id );
+        return found != registered_actions.end() ? *found : CATA_ERROR;
+    };
+    // A client's cancel is the screen's QUIT; its other interactions stand for no action.
+    if( inp.interaction ) {
+        return inp.interaction->operation == game_client::interaction_operation::cancel
+               ? registered( "QUIT" ) : CATA_ERROR;
+    }
+    if( !inp.action.empty() ) {
+        return registered( inp.action );
+    }
     for( auto &elem : registered_actions ) {
         const std::string &action = elem;
         const std::vector<input_event> &check_inp = inp_mngr.get_input_for_action( action, category );
@@ -803,7 +815,8 @@ std::string input_context::get_available_single_char_hotkeys( std::string reques
 
 const input_context::input_event_filter input_context::disallow_lower_case =
 []( const input_event &evt ) -> bool {
-    return evt.type != input_event_t::keyboard ||
+    // An action named by its id is no typed key, whatever key is bound to it.
+    return !evt.action.empty() || evt.type != input_event_t::keyboard ||
     // std::lower from <cctype> is undefined outside unsigned char range
     // and std::lower from <locale> may throw bad_cast for some locales
     evt.get_first_input() < 'a' || evt.get_first_input() > 'z';
@@ -976,11 +989,6 @@ const std::string &input_context::handle_input( const int timeout )
 
         const auto &action = [&]() -> const std::string & {
             ZoneScopedN( "input_context_input_to_action" );
-            if( !next_action.action.empty() )
-            {
-                const auto found = std::ranges::find( registered_actions, next_action.action );
-                return found != registered_actions.end() ? *found : CATA_ERROR;
-            }
             return input_to_action( next_action );
         }();
 

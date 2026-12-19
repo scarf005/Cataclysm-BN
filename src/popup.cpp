@@ -388,8 +388,9 @@ query_popup::result query_popup::query_once()
     } while(
         // Always ignore mouse movement
         ( res.evt.type == input_event_t::mouse && res.evt.get_first_input() == MOUSE_MOVE ) ||
-        // Ignore window losing focus in SDL
-        ( res.evt.type == input_event_t::keyboard && res.evt.sequence.empty() )
+        // Ignore window losing focus in SDL, but not a named action that has no key
+        ( res.evt.type == input_event_t::keyboard && res.evt.sequence.empty() &&
+          res.evt.action.empty() )
     );
 
     if( apply_interaction( res ) ) { return res; }
