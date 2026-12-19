@@ -204,9 +204,11 @@ else ()
     endif ()
 endif ()
 
-# A seed plays the same game with every libstdc++: version 16 changed std::generate_canonical, and with it every
-# random float, unless this keeps the earlier definition.
-add_definitions(-D_GLIBCXX_USE_OLD_GENERATE_CANONICAL)
+option(USE_OLD_GENERATE_CANONICAL
+    "Keep pre-GCC-16 std::generate_canonical for older libstdc++ release parity" OFF)
+if (USE_OLD_GENERATE_CANONICAL)
+    add_definitions(-D_GLIBCXX_USE_OLD_GENERATE_CANONICAL)
+endif ()
 
 if (TILES OR CURSES OR SOUND)
     set(CATA_SDL ON CACHE BOOL
