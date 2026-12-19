@@ -33,6 +33,14 @@ struct provider_entry {
 thread_local auto providers = std::vector<provider_entry>{};
 thread_local auto next_provider_token = std::size_t{0};
 
+struct key_filter_entry {
+    const input_context* context;
+    key_filter filter;
+    std::size_t token;
+};
+
+thread_local auto key_filters = std::vector<key_filter_entry>{};
+
 constexpr auto maximum_page_size = std::size_t{200};
 auto wire_overmap_tiles = false;
 
@@ -383,6 +391,22 @@ interaction_scope::interaction_scope(const input_context& context, interaction_p
 interaction_scope::~interaction_scope() {
     const auto entry = std::ranges::find(providers, token_, &provider_entry::token);
     if (entry != providers.end()) { providers.erase(entry); }
+}
+
+key_filter_scope::key_filter_scope(const input_context& context, key_filter filter)
+    : token_(++next_provider_token) {
+    key_filters.push_back({.context = &context, .filter = std::move(filter), .token = token_});
+}
+
+key_filter_scope::~key_filter_scope() {
+    std::erase_if(key_filters, [this](const auto& entry) { return entry.token == token_; });
+}
+
+auto takes_key(const std::string& action, const input_event& event) -> bool {
+    const auto* const context = active_input_context().context;
+    return std::ranges::all_of(key_filters, [&](const auto& entry) {
+        return entry.context != context || entry.filter(action, event);
+    });
 }
 
 namespace {

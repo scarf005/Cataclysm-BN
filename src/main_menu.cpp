@@ -753,6 +753,7 @@ bool main_menu::opening_screen()
         if( action == "QUIT" ) {
             ui_manager::redraw();
             if( query_yn( _( "Really quit?" ) ) ) {
+                quit_by_player_ = true;
                 return false;
             }
         } else if( action == "LEFT" || action == "PREV_TAB" ) {
@@ -832,6 +833,7 @@ bool main_menu::opening_screen()
                     get_help().display_help();
                     break;
                 case main_menu_opts::QUIT:
+                    quit_by_player_ = true;
                     return false;
                 case main_menu_opts::SETTINGS:
                     if( sel2 == 0 ) {        /// Options

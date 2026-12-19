@@ -2,6 +2,10 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
+#include "computer.h"
+#include "computer_session.h"
+#include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_contract.h"
 #include "game.h"
 #include "game_client/client_interaction.h"
 #include "game_client/client_memory.h"
@@ -17,6 +21,7 @@
 #include "utils/path_info.h"
 #include "worldfactory.h"
 
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -111,6 +116,67 @@ auto answer_abort(const std::string& id) -> step {
         CHECK(snapshot.message.contains("abort World Generation"));
         return choose(snapshot, id);
     };
+}
+
+namespace ec = engine_client;
+
+/// The boundary a client reads while the screen waits for input.
+auto boundary_now() -> ec::boundary_state {
+    const auto state = ec::capture_boundary(
+        {.epoch = "epoch:test",
+         .ready = {.phase = "waiting_for_input",
+                   .accepts_interaction_commands = true,
+                   .accepts_registered_actions = true}});
+    REQUIRE(state.has_value());
+    return *state;
+}
+
+/// Sends the protocol's `choose` with the row id `id`, as a client does, unlike `choose`, which
+/// hands the screen its own native id.
+auto submit_choose(const std::string& id) -> std::expected<input_event, ec::error> {
+    class authority final: public ec::command_authority {
+    public:
+        auto current_permissions() const -> ec::command_permissions override {
+            return {.accepts_interaction_commands = true, .accepts_registered_actions = true};
+        }
+    };
+    const auto state = boundary_now();
+    const auto owner = authority{};
+    auto lifecycle = ec::command_lifecycle{"epoch:test", owner};
+    REQUIRE(
+        lifecycle
+            .submit(
+                {.epoch = "epoch:test",
+                 .expect = {.revision = 1, .boundary_id = state.id},
+                 .operation =
+                     ec::semantic_operation{
+                         .command = {.operation = interaction_operation::choose, .target_id = id}}})
+            .has_value());
+    return lifecycle
+        .validate({.epoch = "epoch:test", .sequence = 1, .revision = 1}, state, point{80, 24});
+}
+
+/// The id the screen shows for the only row of its list with the text `label`.
+auto shown_id(const std::string& label) -> std::string {
+    const auto top = ec::top_screen(boundary_now());
+    REQUIRE(top.root);
+    const auto* const list = ec::find_component(*top.root, "list:choices");
+    REQUIRE(list != nullptr);
+    const auto& rows = std::get<ec::list_body>(list->body).rows;
+    REQUIRE(std::ranges::count(rows, label, &ec::row::label) == 1);
+    return std::ranges::find(rows, label, &ec::row::label)->id;
+}
+
+/// The keys a client reads for the registered action `id`, on the action and on its button.
+auto offered_keys(const std::string& id) -> std::vector<std::string> {
+    const auto state = boundary_now();
+    const auto entry = std::ranges::find(state.actions, id, &ec::action::id);
+    REQUIRE(entry != state.actions.end());
+    const auto top = ec::top_screen(state);
+    const auto button = std::ranges::find(top.affordances, id, &ec::affordance::id);
+    REQUIRE(button != top.affordances.end());
+    CHECK(button->keys == entry->keys);
+    return entry->keys;
 }
 
 constexpr auto yes_row = "option:0";
@@ -223,6 +289,99 @@ TEST_CASE("a case-sensitive prompt takes an answer by name", "[client][popup][mc
         run_steps(ask, {[](const auto&) { return run_action("YES"); }});
         CHECK(answer);
     }
+}
+
+/// A client sends the keys a button lists. A case-sensitive prompt refuses `y` and `n`, so it must
+/// not list them; any other prompt takes and lists both cases.
+TEST_CASE("a case-sensitive prompt offers no lower-case keys", "[client][popup][mcp]") {
+    using keys = std::vector<std::string>;
+    const auto guard = screen_guard{};
+    const auto forced = GENERATE(true, false);
+    CAPTURE(forced);
+    const auto force = override_option("FORCE_CAPITAL_YN", forced ? "true" : "false");
+    run_steps([] { query_yn("Continue?"); }, {[&](const auto&) {
+                  CHECK(offered_keys("YES") == (forced ? keys{"Y"} : keys{"Y", "y"}));
+                  CHECK(offered_keys("NO") == (forced ? keys{"N", "ESC"} : keys{"N", "n", "ESC"}));
+                  return run_action("NO");
+              }});
+    // The filter ends with its prompt.
+    auto ctxt = input_context("YESNO");
+    ctxt.register_action("YES");
+    run_steps([&] { ctxt.handle_input(); }, {[](const auto&) {
+                  const auto state = boundary_now();
+                  const auto yes = std::ranges::find(state.actions, "YES", &ec::action::id);
+                  REQUIRE(yes != state.actions.end());
+                  CHECK(yes->keys == keys{"Y", "y"});
+                  return run_action("YES");
+              }});
+}
+
+/// The terminal of a computer asks with its own loop instead of a popup, and refuses the same keys.
+/// A locked computer asks before the hack; naming an action still answers it.
+TEST_CASE("a computer offers no lower-case keys on a case-sensitive prompt", "[client][mcp]") {
+    using keys = std::vector<std::string>;
+    const auto guard = screen_guard{};
+    const auto forced = GENERATE(true, false);
+    CAPTURE(forced);
+    const auto force = override_option("FORCE_CAPITAL_YN", forced ? "true" : "false");
+    auto locked = computer{"Test", 3};
+    auto terminal = computer_session{locked};
+    run_steps([&] { terminal.use(); }, {[&](const auto&) {
+                  CHECK(offered_keys("YES") == (forced ? keys{"Y"} : keys{"Y", "y"}));
+                  CHECK(offered_keys("NO") == (forced ? keys{"N"} : keys{"N", "n"}));
+                  return run_action("QUIT");
+              }});
+}
+
+/// A popup shows its answers as `option:YES` and `option:NO` while its loop counts them. Choosing
+/// the shown id must give that answer.
+TEST_CASE("a prompt takes the answer id it shows", "[client][popup][mcp]") {
+    const auto guard = screen_guard{};
+    const auto yes = GENERATE(true, false);
+    auto answer = !yes;
+    run_steps([&] { answer = query_yn("Continue?"); }, {[&](const auto&) {
+                  const auto id = std::string{yes ? "option:YES" : "option:NO"};
+                  // The count is never shown, so it names no row.
+                  CHECK(submit_choose("option:1").error() == ec::error::validation_failed);
+                  const auto event = submit_choose(id);
+                  REQUIRE(event.has_value());
+                  return *event;
+              }});
+    CHECK(answer == yes);
+}
+
+/// A list shows a row by its entry's return value, while its loop counts the entries. Where a
+/// heading or a filter makes the two differ, the shown id of one row is the count of another:
+/// choosing "Talk" used to run "Yell". Every shown row must run itself.
+TEST_CASE("a list runs the row whose shown id is chosen", "[client][uilist][mcp]") {
+    const auto guard = screen_guard{};
+    const auto filtered = GENERATE(false, true);
+    const auto label = GENERATE(as<std::string>{}, "Talk", "Yell", "Order");
+    CAPTURE(filtered, label);
+    auto menu = uilist{};
+    menu.text = "List";
+    menu.addentry(-1, false, -1, "Heading");
+    menu.addentry(2, true, 't', "Talk");
+    menu.addentry(1, true, 'y', "Yell");
+    menu.addentry(4, false, 'b', "Blocked");
+    menu.addentry(3, true, 'o', "Order");
+    if (filtered) {
+        menu.filtering = true;
+        menu.set_filter(label);
+        REQUIRE(menu.get_filtered().size() == 1);
+    }
+    run_steps([&] { menu.query(); }, {[&](const auto&) {
+                  if (!filtered) {
+                      const auto blocked = submit_choose(shown_id("Blocked"));
+                      CHECK(blocked.error() == ec::error::validation_failed);
+                  }
+                  // No row shows this id.
+                  CHECK(submit_choose("entry:0").error() == ec::error::validation_failed);
+                  const auto event = submit_choose(shown_id(label));
+                  REQUIRE(event.has_value());
+                  return *event;
+              }});
+    CHECK(menu.ret == (label == "Talk" ? 2 : label == "Yell" ? 1 : 3));
 }
 
 /// While the filter prompt of a list is open, the list still scrolls. DOWN named by a client must

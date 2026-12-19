@@ -1001,6 +1001,7 @@ int main( int argc, char *argv[] )
     prompt_select_lang_on_startup();
     replay_buffered_debugmsg_prompts();
 
+    auto exit_status = -999;
     while( true ) {
         game_session::set_running( false );
         if( !world.empty() ) {
@@ -1014,6 +1015,8 @@ int main( int argc, char *argv[] )
         } else {
             main_menu menu;
             if( !menu.opening_screen() ) {
+                // The program that runs the headless engine takes any other status for a crash.
+                if( protocol_engine() && menu.quit_by_player() ) { exit_status = 0; }
                 break;
             }
         }
@@ -1028,7 +1031,7 @@ int main( int argc, char *argv[] )
 
     game_session::set_phase( "shutting_down" );
     if( protocol_engine() ) { engine_client::process_session().interrupt( engine_client::error::not_ready ); }
-    exit_handler( -999 );
+    exit_handler( exit_status );
     return 0;
 }
 

@@ -71,7 +71,7 @@ Every other `operation.kind` expects `{boundary_id, revision}`. A stale `expect`
 | `tile_action`         | `action_id`, `pos`                       | Run an action that `bn.world.describe` lists for the square.                         |
 | `set_mode`            | `mode`, `value`                          | Set a mode of `avatar.modes`.                                                        |
 | `pickup`, `drop`      | `item_id`, `count`                       | Pick up from `avatar.ground` or drop from `avatar.inventory`.                        |
-| `choose`, `set_count` | `choice_id`, and `count` for `set_count` | Run the native command of a row.                                                     |
+| `choose`, `set_count` | `choice_id`, and `count` for `set_count` | Run a row of the top screen's list. `choice_id` is the `id` that the row shows.      |
 | `fill`                | `field_id`, `value`, `submit`            | Run the native command of a text field.                                              |
 | `set_target`          | `pos`, `candidate_id?`                   | Move the cursor of a target screen.                                                  |
 | `cancel`              | none                                     | Cancel the top screen.                                                               |

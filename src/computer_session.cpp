@@ -11,6 +11,7 @@
 #include "explosion.h"
 #include "flag.h"
 #include "game.h"
+#include "game_client/client_interaction.h"
 #include "game_constants.h"
 #include "game_inventory.h"
 #include "input.h"
@@ -1588,6 +1589,10 @@ computer_session::ynq computer_session::query_ynq( const std::string &text, Args
     ctxt.register_action( "NO" );
     ctxt.register_action( "QUIT" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
+    const auto keys = game_client::key_filter_scope( ctxt, [&allow_key]( const std::string & action,
+    const input_event & evt ) {
+        return action == "HELP_KEYBINDINGS" || allow_key( evt );
+    } );
     print_indented_line( 0, width, force_uc
                          //~ 1st: query string, 2nd-4th: keybinding descriptions
                          ? pgettext( "query_ynq", "%s %s, %s, %s (Case sensitive)" )

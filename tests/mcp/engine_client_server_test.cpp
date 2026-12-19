@@ -334,6 +334,45 @@ TEST_CASE("a command streams its stages around its events", "[engine_client_serv
     CHECK(contains(out, R"("at":{"epoch":")" + now->epoch + R"(","sequence":"1","revision":"1"})"));
 }
 
+/// A list may show a row by another id than its loop uses: one the loop does not know, or one that
+/// is the loop's id of another row. The server resolves a command twice, to accept it and to wake
+/// the native read, and the shown id must reach the game as the native id of its own row both
+/// times.
+TEST_CASE("a row is chosen by its shown id through the server", "[engine_client_server]") {
+    auto context = input_context{"YESNO"};
+    const auto input = game_client::input_context_scope{context, "YESNO"};
+    const auto choice = [](const std::string& id, const std::string& shown) {
+        return game_client::
+            interaction_choice{.id = id, .label = shown, .available_count = 5, .identity = shown};
+    };
+    const auto interaction = game_client::interaction_scope{
+        context, [&] {
+            return game_client::interaction_snapshot{
+                .kind = game_client::interaction_kind::choices,
+                .allow_set_count = true,
+                .choices = {choice("entry:0", "entry:1"), choice("entry:1", "entry:0"),
+                            choice("entry:2", "option:NO")}};
+        }};
+    game_client::begin_input_boundary();
+    auto test = fixture{};
+    REQUIRE(test.authority.publish_boundary());
+    const auto [shown, native_id] = GENERATE(
+        table<std::string, std::string>({{"entry:0", "entry:1"}, {"option:NO", "entry:2"}}));
+    const auto operation = GENERATE(
+        as<std::string>{}, R"({"kind":"choose","choice_id":")",
+        R"({"kind":"set_count","count":2,"choice_id":")",
+        R"({"kind":"invoke","affordance_id":"bn:choose:list:choices","args":{"row":")");
+    CAPTURE(operation, shown);
+    const auto end = operation.contains("args") ? "\"}}" : "\"}";
+    REQUIRE(test.pump(hello + test.submit_text(operation + shown + end)));
+    REQUIRE(test.queued.size() == 1);
+    const auto native = game_client::resolve_input_command(test.queued.front(), point{80, 24});
+    REQUIRE(native);
+    const auto event = test.authority.delivered(*native);
+    REQUIRE(event.interaction);
+    CHECK(event.interaction->target_id == native_id);
+}
+
 TEST_CASE(
     "a stale submit is rejected with its reason and delivers nothing", "[engine_client_server]") {
     auto boundary = input_boundary{};

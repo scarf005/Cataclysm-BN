@@ -387,7 +387,12 @@ auto capture_boundary(const capture_options& options) -> std::expected<boundary_
     result.epoch = options.epoch;
     result.frame = current_bubble_frame();
     for (const auto& entry : game_client::available_input_actions()) {
-        auto keys = key_names(entry.bindings);
+        // A key the screen would refuse is not offered, so a client does not send it.
+        auto keys = key_names(
+            entry.bindings | std::views::filter([&](const auto& event) {
+                return game_client::takes_key(entry.id, event);
+            })
+            | std::ranges::to<std::vector>());
         result.actions.push_back({.id = entry.id, .name = entry.name, .keys = std::move(keys)});
     }
     const auto open_screens = [&]() {
@@ -677,7 +682,7 @@ auto native_row(const screen_view& top, const std::string& component_id, const s
     const auto* const body = found ? std::get_if<list_body>(&found->body) : nullptr;
     if (body == nullptr) { return row_id; }
     const auto entry = std::ranges::find(body->rows, row_id, &row::id);
-    if (entry == body->rows.end()) { return native_row_id(row_id).value_or(row_id); }
+    if (entry == body->rows.end()) { return shown_row_native_id(row_id).value_or(row_id); }
     return entry->native_id.empty() ? row_id : entry->native_id;
 }
 auto resolve_affordance(const resolve_options& opts) -> std::expected<command_operation, error> {
@@ -923,6 +928,14 @@ auto command_lifecycle::validate(
         }
         auto command = semantic->command;
         command.input_id = game_client::current_input_id();
+        // A client names a row by the id the screen shows. An invoke has already resolved it.
+        if (!top
+            && (command.operation == game_client::interaction_operation::choose
+                || command.operation == game_client::interaction_operation::set_count)) {
+            auto native = shown_row_native_id(command.target_id);
+            if (!native) { return reject(error::validation_failed); }
+            command.target_id = std::move(*native);
+        }
         if (semantic->target) {
             // Absolute target to the live bubble; the native bounds and range still decide.
             command.position = to_bubble(*semantic->target, current_bubble_frame());

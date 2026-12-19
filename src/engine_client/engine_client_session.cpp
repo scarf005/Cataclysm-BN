@@ -280,6 +280,8 @@ auto session::prepare_input(const point screen_size)
         native.input_id.reset();
         native.interaction = semantic->command;
         native.interaction->input_id = game_client::current_input_id();
+        // The validation has translated the row id the screen shows to the native one.
+        native.interaction->target_id = validated->interaction->target_id;
         if (semantic->target) {
             native.interaction->position = to_bubble(*semantic->target, current_bubble_frame());
         }

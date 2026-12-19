@@ -19,7 +19,12 @@ class main_menu
         // Shows the main menu and returns whether a game was started or not
         bool opening_screen();
 
+        /// Whether @ref opening_screen returned false because the player quit, not for an error.
+        auto quit_by_player() const -> bool { return quit_by_player_; }
+
     private:
+        bool quit_by_player_ = false;
+
         // ASCII art that says "Cataclysm Dark Days Ahead"
         std::vector<std::string> mmenu_title;
         std::string mmenu_motd;

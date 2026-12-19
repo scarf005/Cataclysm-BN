@@ -13,6 +13,7 @@
 #include <vector>
 
 class input_context;
+struct input_event;
 
 namespace game_client {
 
@@ -302,6 +303,26 @@ public:
 private:
     std::size_t token_ = 0;
 };
+
+/// Whether a screen takes the typed key `event` for the registered `action`.
+using key_filter = std::function<auto(const std::string& action, const input_event& event)->bool>;
+
+/// Declares which bound keys the screen that reads `context` takes, for a screen that tests them
+/// itself: a case-sensitive prompt refuses the lower-case ones. Without one every bound key is
+/// taken. Naming an action is no key, so it is never refused.
+class key_filter_scope {
+public:
+    key_filter_scope(const input_context& context, key_filter filter);
+    ~key_filter_scope();
+    key_filter_scope(const key_filter_scope&) = delete;
+    auto operator=(const key_filter_scope&) -> key_filter_scope& = delete;
+
+private:
+    std::size_t token_ = 0;
+};
+
+/// Whether the screen that reads input now takes the typed key `event` for `action`.
+auto takes_key(const std::string& action, const input_event& event) -> bool;
 
 /// Whether the connected client renders tiles, so the overmap carries tile ids (set by `bn.hello`).
 auto overmap_tiles() -> bool;

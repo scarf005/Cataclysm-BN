@@ -378,6 +378,17 @@ query_popup::result query_popup::query_once()
     }
 
     const auto screen = engine_client::screen_scope( ctxt, "popup" );
+    const auto keys = game_client::key_filter_scope( ctxt, [this]( const std::string & action,
+    const input_event & evt ) {
+        // The filters the loop below tests: an action that is no option has none.
+        const auto runs = [&]( const query_option & opt ) {
+            return opt.action == action;
+        };
+        return std::ranges::none_of( options, runs ) ||
+        std::ranges::any_of( options, [&]( const query_option & opt ) {
+            return runs( opt ) && opt.filter( evt );
+        } );
+    } );
     result res;
     // Assign outside construction of `res` to ensure execution order
     res.wait_input = !anykey;
