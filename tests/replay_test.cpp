@@ -661,3 +661,34 @@ TEST_CASE("replay_stops_at_invalid_client_commands", "[replay][interaction]") {
     CHECK_THAT(error, Catch::Contains("Replay stopped at line 2 of replay.jsonl"));
     CHECK_FALSE(replay::active());
 }
+
+TEST_CASE("replay_rejects_semantic_interaction_on_classic_event_types", "[replay][interaction]") {
+    const auto scope = replay_scope{};
+    const auto dir = record(scope.root);
+    const auto classic_with_interaction =
+        R"("type":2,"interaction":{"operation":"cancel","schema_id":"GAME"})";
+    rewrite_line(
+        dir, 1,
+        std::regex_replace(lines(dir).at(1), std::regex(R"("type":\d+)"), classic_with_interaction));
+    REQUIRE(replay::play_from(dir));
+    replay::start();
+    const auto error = capture_debugmsg_during([] { CHECK(read_key('x') == 'x'); });
+    CHECK_THAT(error, Catch::Contains("Replay stopped at line 2 of replay.jsonl"));
+    CHECK_FALSE(replay::active());
+}
+
+TEST_CASE("replay_preserves_smaller_recorded_terminal_size_in_headless_mode", "[replay]") {
+    const auto scope = replay_scope{};
+    const auto dir = record(scope.root);
+    rewrite_line(
+        dir, 0,
+        std::regex_replace(lines(dir).at(0), std::regex(R"("width":\d+,"height":\d+)"),
+                           R"("width":114,"height":35)"));
+    REQUIRE(replay::play_from(dir));
+    CHECK(replay::is_playback_requested());
+    replay::apply_terminal_size();
+    CHECK(get_option<int>("TERMINAL_X") == 114);
+    CHECK(get_option<int>("TERMINAL_Y") == 35);
+    replay::stop();
+    CHECK_FALSE(replay::is_playback_requested());
+}

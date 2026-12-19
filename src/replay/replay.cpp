@@ -51,6 +51,7 @@ struct header {
     int width = 0;
     int height = 0;
     std::string client;
+    std::string format;
     std::string version;
     std::string language;
 };
@@ -241,7 +242,12 @@ auto next() -> std::optional<record> {
         if (json.has_member("value")) { return record{.value = json.get_int("value")}; }
         auto result = record{
             .turn = json.get_int("turn"), .rng = json.get_int("rng"), .ms = json.get_int("ms")};
-        result.event.type = static_cast<input_event_t>(json.get_int("type"));
+        const auto raw_type = json.get_int("type");
+        if (raw_type < static_cast<int>(input_event_t::error)
+            || raw_type > static_cast<int>(input_event_t::interaction)) {
+            json.throw_error("Unknown input event type");
+        }
+        result.event.type = static_cast<input_event_t>(raw_type);
         result.event.modifiers = json.get_int_array("modifiers");
         result.event.sequence = json.get_int_array("sequence");
         result.event.mouse_pos = point(json.get_int("x"), json.get_int("y"));
@@ -251,6 +257,8 @@ auto next() -> std::optional<record> {
         result.event.action = json.get_string("action", "");
         if (result.event.type == input_event_t::interaction) {
             result.event.interaction = read_interaction(json.get_object("interaction"));
+        } else if (json.has_member("interaction")) {
+            json.throw_error("Classic input event must not carry semantic interaction");
         }
         return result;
     } catch (const JsonError& err) {
@@ -316,6 +324,7 @@ auto play_from(const fs::path& dir) -> std::expected<std::string, std::string> {
             .width = head.get_int("width"),
             .height = head.get_int("height"),
             .client = head.get_string("client"),
+            .format = head.get_string("format", ""),
             .version = head.get_string("version", ""),
             .language = head.get_string("language", ""),
         };
@@ -353,6 +362,7 @@ auto start() -> void {
         state.head.width = TERMX;
         state.head.height = TERMY;
         state.head.client = client;
+        state.head.format = protocol_engine() ? "mcp-semantic" : "";
         state.head.version = getVersionString();
         state.head.language = language();
         write([](JsonOut& json) {
@@ -361,6 +371,7 @@ auto start() -> void {
             json.member("width", state.head.width);
             json.member("height", state.head.height);
             json.member("client", state.head.client);
+            if (!state.head.format.empty()) { json.member("format", state.head.format); }
             json.member("version", state.head.version);
             json.member("language", state.head.language);
         });
@@ -398,6 +409,8 @@ auto paused(const std::function<auto()->void>& ask) -> void {
     ask();
     state.active = active;
 }
+
+auto is_playback_requested() -> bool { return state.requested == mode::playing; }
 
 auto is_playing() -> bool { return state.active == mode::playing; }
 
@@ -438,7 +451,9 @@ auto input(const std::function<auto()->input_event>& read_client) -> input_event
             json.member("edit", event.edit);
             json.member("edit_refresh", event.edit_refresh);
             if (!event.action.empty()) { json.member("action", event.action); }
-            if (event.interaction) { write_interaction(json, *event.interaction); }
+            if (event.type == input_event_t::interaction && event.interaction) {
+                write_interaction(json, *event.interaction);
+            }
         });
         return event;
     }

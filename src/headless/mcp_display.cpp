@@ -34,10 +34,13 @@ auto check_encoding() -> void {}
 auto ensure_term_size() -> void {}
 
 auto catacurses::init_interface() -> void {
-    const auto width = std::max(
-        {FULL_SCREEN_WIDTH, memory::minimum_terminal.x, get_option<int>("TERMINAL_X")});
-    const auto height = std::max(
-        {FULL_SCREEN_HEIGHT, memory::minimum_terminal.y, get_option<int>("TERMINAL_Y")});
+    replay::apply_terminal_size();
+    const auto minimum =
+        replay::is_playback_requested()
+            ? point(FULL_SCREEN_WIDTH, FULL_SCREEN_HEIGHT)
+            : memory::minimum_terminal;
+    const auto width = std::max({FULL_SCREEN_WIDTH, minimum.x, get_option<int>("TERMINAL_X")});
+    const auto height = std::max({FULL_SCREEN_HEIGHT, minimum.y, get_option<int>("TERMINAL_Y")});
     auto palette = std::array<RGBColor, color_loader<RGBColor>::COLOR_NAMES_COUNT>{};
     color_loader<RGBColor>().load(palette);
     memory::initialize(width, height);

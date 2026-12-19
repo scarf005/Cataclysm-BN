@@ -35,6 +35,8 @@ auto stop() -> void;
 auto paused(const std::function<auto()->void>& ask) -> void;
 /// Whether a session is being recorded or played.
 auto active() -> bool;
+/// True after `play_from()` has prepared a playback session, before or after `start()`.
+auto is_playback_requested() -> bool;
 /// True while input comes from a recording.
 auto is_playing() -> bool;
 /// Records the input that `read_client` gives, or gives the recorded input.

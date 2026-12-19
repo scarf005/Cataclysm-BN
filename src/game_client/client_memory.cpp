@@ -7,6 +7,7 @@
 #include "hsv_color.h"
 #include "output.h"
 #include "panels.h"
+#include "replay/replay.h"
 #include "ui_manager.h"
 
 #include <algorithm>
@@ -210,6 +211,7 @@ auto read_input() -> input_event {
 } // namespace game_client::memory
 
 auto game_ui::resize_terrain_window(const point cells) -> void {
+    if (replay::is_playing() || replay::is_playback_requested()) { return; }
     namespace memory = game_client::memory;
     auto& panels = panel_manager::get_manager();
     memory::resize(

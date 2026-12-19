@@ -3959,6 +3959,7 @@ int sfx::set_channel_volume( channel, int )
 {
     return 0;
 }
+void sfx::set_channel_3d_position( channel, units::angle, int ) { }
 bool sfx::has_variant_sound( const std::string &, const std::string & )
 {
     return false;
