@@ -53,6 +53,19 @@ struct vehicle_appearance {
     auto operator==(const vehicle_appearance&) const -> bool = default;
 };
 
+/// The effective traps of one submap by `trap_index`; `tr_null` where a square has none.
+using submap_traps = std::array<trap_id, static_cast<size_t>(SEEX* SEEY)>;
+
+auto trap_index(const point_sm_ms& p) -> size_t {
+    return static_cast<size_t>(p.x() * SEEY + p.y());
+}
+
+auto no_traps() -> submap_traps {
+    auto result = submap_traps{};
+    result.fill(tr_null);
+    return result;
+}
+
 /// This game-thread cache owns no submap/vehicle pointers or authoritative world work.
 struct acquisition_state {
     const map* owner = nullptr;
@@ -70,7 +83,8 @@ struct acquisition_state {
     std::vector<std::vector<uint8_t>> clear;
     std::set<tripoint_bub_ms> dirty;
     std::map<tripoint_bub_ms, field_appearance> fields;
-    std::map<tripoint_bub_ms, trap_id> traps;
+    // By submap, only those with a trap: every square of open air is one, the ledge.
+    std::map<tripoint_abs_sm, submap_traps> traps;
     std::map<tripoint_bub_ms, vehicle_appearance> vehicles;
 };
 
@@ -95,6 +109,30 @@ auto update_sparse(const map& here, Snapshot& previous, Snapshot current) -> voi
     }
     for (const auto& [p, value] : previous) {
         if (!current.contains(p)) { invalidate_cell(here, p); }
+    }
+    previous = std::move(current);
+}
+
+/// Like `update_sparse`, for the traps of whole submaps.
+auto update_traps(
+    const map& here, decltype(acquisition_state::traps)& previous,
+    decltype(acquisition_state::traps) current) -> void {
+    const auto none = no_traps();
+    const auto compare =
+        [&](const tripoint_abs_sm& sm, const submap_traps& before, const submap_traps& after) {
+            if (before == after) { return; }
+            for (const auto& local : submap_tiles()) {
+                if (before[trap_index(local)] != after[trap_index(local)]) {
+                    invalidate_cell(here, abs_to_map_local(here, project_combine(sm, local)));
+                }
+            }
+        };
+    for (const auto& [sm, traps] : current) {
+        const auto old = previous.find(sm);
+        compare(sm, old == previous.end() ? none : old->second, traps);
+    }
+    for (const auto& [sm, traps] : previous) {
+        if (!current.contains(sm)) { compare(sm, traps, none); }
     }
     previous = std::move(current);
 }
@@ -535,6 +573,8 @@ auto invalidate_all(const map& here) -> void {
 
 auto invalidate_cell(const map& here, const tripoint_bub_ms& p) -> void {
     if (state.owner != &here || state.committing || !here.inbounds(p)) { return; }
+    // The next acquisition has no scan to compare with and looks at every column anyway.
+    if (state.full_pending && state.clear.empty()) { return; }
     state.dirty.insert(p);
     for (const auto& delta : neighbors) {
         if (here.inbounds(p + delta)) { state.dirty.insert(p + delta); }
@@ -673,35 +713,38 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
         ZoneScopedN("map_perception_acquire_sparse");
         auto fields = decltype(state.fields){};
         auto traps = decltype(state.traps){};
-        for (const auto& submap_view : here.active_submap_views()) {
-            ++counts.submaps_checked;
-            const auto& sm = submap_view.get_submap();
-            for (const auto& local : sm.trap_cache) {
-                ++counts.traps_checked;
-                const auto trap = sm.get_effective_trap(local);
-                if (trap != tr_null) {
-                    traps.emplace(
-                        abs_to_map_local(here, project_combine(submap_view.abs_pos(), local)),
-                        trap);
+        // Only surfaces up to the avatar's level are acquired, and a change of level looks at every
+        // column again, so what lies above cannot change the knowledge.
+        for (const auto z : std::views::iota(-OVERMAP_DEPTH, zlev + 1)) {
+            for (const auto& submap_view : here.active_submap_views(z)) {
+                ++counts.submaps_checked;
+                const auto& sm = submap_view.get_submap();
+                if (!sm.trap_cache.empty()) {
+                    auto found = no_traps();
+                    for (const auto& local : sm.trap_cache) {
+                        ++counts.traps_checked;
+                        found[trap_index(local)] = sm.get_effective_trap(local);
+                    }
+                    traps.emplace(submap_view.abs_pos(), found);
                 }
-            }
-            for (const auto& local : sm.field_cache) {
-                ++counts.fields_checked;
-                const auto p =
-                    abs_to_map_local(here, project_combine(submap_view.abs_pos(), local));
-                const auto& field = sm.get_field(local);
-                if (field.field_count()) {
-                    fields.emplace(
-                        p,
-                        field_appearance{
-                            .field = field.displayed_field_type(),
-                            .terrain = sm.get_ter(local),
-                            .furniture = sm.get_furn(local)});
+                for (const auto& local : sm.field_cache) {
+                    ++counts.fields_checked;
+                    const auto p =
+                        abs_to_map_local(here, project_combine(submap_view.abs_pos(), local));
+                    const auto& field = sm.get_field(local);
+                    if (field.field_count()) {
+                        fields.emplace(
+                            p,
+                            field_appearance{
+                                .field = field.displayed_field_type(),
+                                .terrain = sm.get_ter(local),
+                                .furniture = sm.get_furn(local)});
+                    }
                 }
             }
         }
         update_sparse(here, state.fields, std::move(fields));
-        update_sparse(here, state.traps, std::move(traps));
+        update_traps(here, state.traps, std::move(traps));
         auto vehicles = decltype(state.vehicles){};
         for (const auto& wrapped : here.get_vehicles()) {
             for (const auto& abs : wrapped.v->get_points()) {
@@ -737,7 +780,7 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
         ++counts.full_rescans;
         auto seen = std::vector<int>(static_cast<size_t>(here.getmapsize()) * here.getmapsize(), 0);
         // Squares whose sight did not change keep what the last scan made of them. The avatar's
-        // surroundings, traps, vehicles and invalidated squares depend on more than sight.
+        // surroundings, hidden traps, vehicles and invalidated squares depend on more than sight.
         auto clear = clear_squares(here, zlev);
         // Clairvoyance depends on the avatar's position, so every column is looked at again.
         auto columns =
@@ -747,7 +790,15 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
         const auto mark = [&](const tripoint_bub_ms& p) { mark_column(columns, cache, p.xy()); };
         mark(you.bub_pos());
         mark(abs_to_map_local(here, previous_position));
-        std::ranges::for_each(state.traps | std::views::keys, mark);
+        for (const auto& [sm, traps] : state.traps) {
+            for (const auto& local : submap_tiles()) {
+                // A trap that is always visible, such as the ledge of open air, is like terrain.
+                const auto trap = traps[trap_index(local)];
+                if (trap != tr_null && trap->get_visibility() >= 0) {
+                    mark(abs_to_map_local(here, project_combine(sm, local)));
+                }
+            }
+        }
         std::ranges::for_each(state.vehicles | std::views::keys, mark);
         std::ranges::for_each(state.dirty, mark);
         state.clear = std::move(clear);
