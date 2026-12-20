@@ -15,6 +15,7 @@
 #include "vehicle/vpart_position.h"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -645,10 +646,13 @@ public:
      * Thread-safe: may be called from background worker threads (under gen_mutex).
      */
     auto lookup_submap_in_memory(const tripoint_abs_sm& p) -> submap* {
-        ZoneScoped;
-        std::lock_guard<std::recursive_mutex> lk(submaps_mutex_);
-        const auto iter = submaps.find(p);
-        return iter != submaps.end() ? iter->second.get() : nullptr;
+        if (recent_lookups_ != nullptr) {
+            const auto& recent = recent_lookups_[recent_lookup_index(p)];
+            if (recent.stamp == lookup_stamp_.load(std::memory_order_relaxed) && recent.pos == p) {
+                return recent.sm;
+            }
+        }
+        return find_submap_in_memory(p);
     }
 
     /**
@@ -748,6 +752,30 @@ public:
 
 private:
     using submap_map_t = std::unordered_map<tripoint_abs_sm, std::unique_ptr<submap>>;
+
+    /// A submap this thread found before, so that finding it again takes neither the mutex nor the
+    /// hash map. Holds while `stamp` is the one of the buffer it was found in.
+    struct recent_lookup {
+        tripoint_abs_sm pos;
+        std::uint64_t stamp = 0;
+        submap* sm = nullptr;
+    };
+    /// Each submap of a 16 x 16 window with every z-level has its own index.
+    static constexpr auto recent_lookup_index(const tripoint_abs_sm& p) -> std::size_t {
+        return static_cast<std::size_t>(
+            ((p.z() + OVERMAP_DEPTH) & 31) | (p.x() & 15) << 5 | (p.y() & 15) << 9);
+    }
+    static constexpr auto recent_lookup_count = std::size_t{1 << 13};
+    /// The lookups of this thread in every buffer, null before its first one.
+    static constinit thread_local recent_lookup* recent_lookups_;
+    /// A value no buffer has had yet.
+    static auto next_lookup_stamp() -> std::uint64_t;
+    /// Differs between buffers and changes whenever this one loses a submap.
+    std::atomic<std::uint64_t> lookup_stamp_{next_lookup_stamp()};
+    /// Must be called, with `submaps_mutex_` held, once submaps have left this buffer.
+    auto forget_recent_lookups() -> void { lookup_stamp_ = next_lookup_stamp(); }
+    auto find_submap_in_memory(const tripoint_abs_sm& p) -> submap*;
+
     struct vehicle_footprint_entry {
         vehicle* veh = nullptr;
         std::size_t part_index = 0;

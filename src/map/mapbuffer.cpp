@@ -60,6 +60,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -1107,6 +1108,33 @@ auto mapbuffer::indexed_vehicle_part_at_unlocked(const tripoint_abs_ms& p)
 mapbuffer::mapbuffer() = default;
 mapbuffer::~mapbuffer() = default;
 
+constinit thread_local mapbuffer::recent_lookup* mapbuffer::recent_lookups_ = nullptr;
+
+auto mapbuffer::next_lookup_stamp() -> std::uint64_t {
+    static auto last = std::atomic<std::uint64_t>{0};
+    return ++last;
+}
+
+auto mapbuffer::find_submap_in_memory(const tripoint_abs_sm& p) -> submap* {
+    ZoneScoped;
+    auto lk = std::lock_guard<std::recursive_mutex>(submaps_mutex_);
+    const auto iter = submaps.find(p);
+    if (iter == submaps.end() || !iter->second) { return nullptr; }
+    // On the heap, because thread-local storage is taken from the stack of the thread, which can be
+    // smaller than this. None again once the thread ends, as the buffers outlive the main one.
+    struct lookup_storage {
+        std::vector<recent_lookup> lookups = std::vector<recent_lookup>(recent_lookup_count);
+        lookup_storage() { recent_lookups_ = lookups.data(); }
+        ~lookup_storage() { recent_lookups_ = nullptr; }
+    };
+    static thread_local const auto storage = lookup_storage{};
+    if (recent_lookups_ != nullptr) {
+        recent_lookups_[recent_lookup_index(p)] =
+            {.pos = p, .stamp = lookup_stamp_, .sm = iter->second.get()};
+    }
+    return iter->second.get();
+}
+
 auto mapbuffer::get_boundary_terrain() const -> ter_id {
     if (pocket_info_ && pocket_info_->bounds.boundary_terrain.is_valid()) {
         return pocket_info_->bounds.boundary_terrain.id();
@@ -1126,6 +1154,7 @@ void mapbuffer::clear() {
         submaps_with_active_items_.clear();
         submaps_with_luminous_items_.clear();
         submaps.clear();
+        forget_recent_lookups();
         pocket_info_.reset();
     }
     std::lock_guard<std::mutex> pw_lk(pending_writes_mutex_);
@@ -1171,6 +1200,7 @@ void mapbuffer::remove_submap(tripoint_abs_sm addr) {
     submaps_with_active_items_.erase(addr);
     submaps_with_luminous_items_.erase(addr);
     submaps.erase(m_target);
+    forget_recent_lookups();
 }
 
 void mapbuffer::transfer_all_to(mapbuffer& dest) {
@@ -1199,6 +1229,7 @@ void mapbuffer::transfer_all_to(mapbuffer& dest) {
     submaps_with_active_items_.clear();
     submaps_with_luminous_items_.clear();
     submaps.clear();
+    forget_recent_lookups();
 }
 
 auto mapbuffer::load_submap(const tripoint_abs_sm& pos) -> submap* {
@@ -1293,6 +1324,7 @@ void mapbuffer::unload_omt(const tripoint_abs_omt& omt_addr, bool save) {
         submaps_with_active_items_.erase(p);
         submaps.erase(p);
     }
+    forget_recent_lookups();
 }
 
 auto mapbuffer::lookup_submap(const tripoint_abs_sm& p) -> submap* {
