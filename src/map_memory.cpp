@@ -162,7 +162,7 @@ bool map_memory::prepare_region( const tripoint_abs_ms &p1, const tripoint_abs_m
     assert( p1.z() == p2.z() );
     assert( p1.x() <= p2.x() && p1.y() <= p2.y() );
 
-    const auto sm_p1 = project_to<coords::sm>( p1 ) + point_south_west;
+    const auto sm_p1 = project_to<coords::sm>( p1 ) + point_north_west;
     const auto sm_p2 = project_to<coords::sm>( p2 ) + point_south_east;
 
     const auto sm_size = sm_p2.xy() - sm_p1.xy();
