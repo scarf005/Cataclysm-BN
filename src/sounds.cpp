@@ -1278,6 +1278,56 @@ void map::batch_flood_fill_sounds()
 
 }
 
+namespace
+{
+
+// The checkvars of submap::rebuild_absorption_cache that depend on the terrain and furniture of the
+// tile alone: all but 2 and 3.
+auto absorption_checkvars( const ter_t &ter, const furn_t &furn ) -> std::bitset<8>
+{
+    auto cv = std::bitset<8> {};
+    // Rather common for tents, standalone curtains, and other such oddities to have one of these. These will count for adjacency purposes, so long as they are not permeable.
+    cv[7] = furn.has_flag( TFLAG_NO_SCENT ) || furn.has_flag( TFLAG_BLOCK_WIND );
+    // There are something like 5 pieces of furniture with the reduce scent flag, and most of them are cardboard walls that are also permeable. Fine to not check that.
+    cv[4] = ter.has_flag( TFLAG_PERMEABLE ) || ter.has_flag( TFLAG_REDUCE_SCENT ) ||
+            furn.has_flag( TFLAG_PERMEABLE );
+    cv[5] = ter.has_flag( TFLAG_NO_SCENT );
+    // For whatever reason some terrain has both blocks wind and permeable, or reduce scent and block wind.
+    cv[6] = ter.has_flag( TFLAG_BLOCK_WIND );
+    // If the tile has furniture that blocks wind/scent, it cant also have valid terrain that does the same.
+    if( cv[7] ) {
+        return cv;
+    }
+    const auto wall = ter.has_flag( TFLAG_WALL );
+    const auto connect = ter.has_flag( TFLAG_CONNECT_TO_WALL );
+    // We can now check if there is a wall, a connect to wall, a block wind, or no scent in the tile.
+    if( cv[5] || cv[6] || wall || connect ) {
+        // This is the only real way we can distinguish open doors from closed ones as in many cases both will have blocks wind.
+        const auto ter_road = ter.has_flag( TFLAG_ROAD );
+        const auto move_cost = ter.movecost;
+        // We only have a full wall if its not permeable, not reduce_scent, not a road, and does not have a move cost >0.
+        // The terrain in question needs to be a proper wall.
+        if( !ter_road && move_cost == 0 && !cv[4] && wall ) {
+            // Full wall absorption is case 3, cv0 && cv1
+            cv[0] = true;
+            cv[1] = true;
+        } else if( ter_road || move_cost != 0 ) {
+            // If ter road is set we most likely have an open door. If the move cost is not zero, we can walk through it
+            // If we can walk through it, it will not meaningfully limit sound propagation.
+            // Tweak this later if passable sound forcefields or something are desired.
+            // This tile counts for adjacency, but will not limit sound to simulate an open door or something.
+            cv[0] = true;
+        } else if( wall || connect ) {
+            // Needs to be a wall or connect to wall to count as a thick barrier.
+            // We later check against permeability to see if it actually only counts as a barrier.
+            cv[1] = true;
+        }
+    }
+    return cv;
+}
+
+} // namespace
+
 // Rebuild the sound absorption cache of a given submap
 // This will also build out the sound wall cache of the given submap.
 auto submap::rebuild_absorption_cache( const map &m, const tripoint_bub_sm &grid_pos ) -> void
@@ -1362,128 +1412,74 @@ auto submap::rebuild_absorption_cache( const map &m, const tripoint_bub_sm &grid
         return v == 0 ? 0 : v == max ? 2 : 1;
     };
 
-    for( uint8_t x = 0; x < checkvars_envelope_max_x; x++ ) {
-        for( uint8_t y = 0; y < checkvars_envelope_max_y; y++ ) {
-            auto &cv = checkvars[x][y];
-            if( outside_submap( x, y ) ) {
-                // We are not in our submap, so we have to check tripoints and queary map.
-                // This is also where we can potentially grap out of bounds points.
-                const auto tile = cv_abs_trip + point{x, y};
-                if( !m.inbounds( tile ) ) {
-                    // If we are not inbounds, set all bits to true and move on. Dont test anything else.
-                    cv.set();
-                    continue;
-                } else {
-                    const auto &tidx = lev_cache.idx( tile.x(), tile.y() );
-                    // Read terrain, furniture and outside like map::ter, map::furn and map::is_outside.
-                    const auto pocket_edge = mb.is_outside_pocket_dimension_bounds( map_local_to_abs( m, tile ) );
-                    const auto l = point_sm_ms( ( x + SEEX - 1 ) % SEEX, ( y + SEEY - 1 ) % SEEY );
-                    const submap *const nsm = neighbors[side( x, checkvars_boundary_max_x )][side( y,
-                                              checkvars_boundary_max_y )];
-                    const auto ter = pocket_edge ? mb.get_boundary_terrain() :
-                                     nsm != nullptr ? nsm->get_ter( l ) : t_null;
-                    const auto furn = pocket_edge || nsm == nullptr ? f_null : nsm->get_furn( l );
-                    // Rather common for tents, standalone curtains, and other such oddities to have one of these. These will count for adjacency purposes, so long as they are not permeable.
-                    cv[7] = furn->has_flag( TFLAG_NO_SCENT ) || furn->has_flag( TFLAG_BLOCK_WIND );
-                    cv[2] = nsm == nullptr || nsm->outside_dirty ? m.is_outside( tile ) :
-                            nsm->outside_cache[l.x()][l.y()];
-                    cv[3] = ( !at_max_zlev ) ? above->floor_cache[tidx] > 0 : false;
-                    // There are something like 5 pieces of furniture with the reduce scent flag, and most of them are cardboard walls that are also permeable. Fine to not check that.
-                    cv[4] = ter->has_flag( TFLAG_PERMEABLE ) || ter->has_flag( TFLAG_REDUCE_SCENT ) ||
-                            furn->has_flag( TFLAG_PERMEABLE );
-                    cv[5] = ter->has_flag( TFLAG_NO_SCENT );
-                    // For whatever reason some terrain has both blocks wind and permeable, or reduce scent and block wind.
-                    cv[6] = ter->has_flag( TFLAG_BLOCK_WIND );
-                    // If the tile has furniture that blocks wind/scent, it cant also have valid terrain that does the same.
-                    if( !cv[7] ) {
-                        // Better for us to poll these once and store it then repeatedly poll map for them
-                        const bool wall = ter->has_flag( TFLAG_WALL );
-                        const bool connect = ter->has_flag( TFLAG_CONNECT_TO_WALL );
-                        // We can now check if there is a wall, a connect to wall, a block wind, or no scent in the tile.
-                        if( cv[5] || cv[6] || wall || connect ) {
-                            const bool ter_road = ter->has_flag(
-                                                      TFLAG_ROAD ); // This is the only real way we can distinguish open doors from closed ones as in many cases both will have blocks wind.
-                            const uint8_t move_cost = ter->movecost;
-                            // We only have a full wall if its not permeable, not reduce_scent, not a road, and does not have a move cost >0.
-                            // The terrain in question needs to be a proper wall.
-                            if( !ter_road && move_cost == 0 && !cv[4] && wall ) {
-                                // Full wall absorption is case 3, cv0 && cv1
-                                cv[0] = true;
-                                cv[1] = true;
-                            } else if( ter_road || move_cost != 0 ) {
-                                // If ter road is set we most likely have an open door. If the move cost is not zero, we can walk through it
-                                // If we can walk through it, it will not meaningfully limit sound propagation.
-                                // Tweak this later if passable sound forcefields or something are desired.
-                                // This tile counts for adjacency, but will not limit sound to simulate an open door or something.
-                                cv[0] = true;
-                            } else {
-                                if( wall || connect ) {
-                                    // Needs to be a wall or connect to wall to count as a thick barrier
-                                    cv[1] = true;
-                                }
-
-                            }
-
-                        }
-
+    const auto uniform_vars = absorption_checkvars( get_ter( point_sm_ms::zero() ).obj(),
+                              get_furn( point_sm_ms::zero() ).obj() );
+    // Deep inside solid ground every tile has walls, or the edge of the map, on all four sides.
+    const auto same_ground_around = [&]() -> bool {
+        for( const auto dx : std::views::iota( -1, 2 ) )
+        {
+            for( const auto dy : std::views::iota( -1, 2 ) ) {
+                const submap *const nsm = neighbors[dx + 1][dy + 1];
+                if( nsm == nullptr ) {
+                    if( m.inbounds( grid_pos + point{ dx, dy } ) ) {
+                        return false;
                     }
-
+                } else if( !nsm->is_uniform || nsm->get_furn( point_sm_ms::zero() ) != f_null ||
+                           nsm->get_ter( point_sm_ms::zero() ) != get_ter( point_sm_ms::zero() ) ) {
+                    return false;
                 }
-            } else {
-                // We are inside our submap We know we are inbounds, and can poll freely.
-                const point_sm_ms sm_tile = point_sm_ms{x - 1, y - 1};
-                const auto tile = cv_abs_trip + point{x, y};
-                const auto tidx = lev_cache.idx( tile.x(), tile.y() );
-                const auto &ter = get_ter( sm_tile ).obj();
-                const auto &furn = get_furn( sm_tile ).obj();
-                // Rather common for tents, standalone curtains, and other such oddities to have one of these. These will count for adjacency purposes, so long as they are not permeable.
-                cv[7] = furn.has_flag( TFLAG_NO_SCENT ) || furn.has_flag( TFLAG_BLOCK_WIND );
-                cv[2] = outside_cache[sm_tile.x()][sm_tile.y()];
-                cv[3] = ( !at_max_zlev ) ? ( above->floor_cache[tidx] != 0 ) : false;
-                // There are something like 5 pieces of furniture with the reduce scent flag, and most of them are cardboard walls that are also permeable. Fine to not check that.
-                cv[4] = ter.has_flag( TFLAG_PERMEABLE ) || ter.has_flag( TFLAG_REDUCE_SCENT ) ||
-                        furn.has_flag( TFLAG_PERMEABLE );
-                cv[5] = ter.has_flag( TFLAG_NO_SCENT );
-                // For whatever reason some terrain has both blocks wind and permeable, or reduce scent and block wind.
-                cv[6] = ter.has_flag( TFLAG_BLOCK_WIND );
-                // If the tile has furniture that blocks wind/scent, it cant also have valid terrain that does the same.
-                if( !cv[7] ) {
-                    // Better for us to poll these once and store it then repeatedly poll map for them
-                    const bool wall = ter.has_flag( TFLAG_WALL );
-                    const bool connect = ter.has_flag( TFLAG_CONNECT_TO_WALL );
-                    // We can now check if there is a wall, a connect to wall, a block wind, or no scent in the tile.
-                    if( cv[5] || cv[6] || wall || connect ) {
-                        const bool ter_road = ter.has_flag(
-                                                  TFLAG_ROAD ); // This is the only real way we can distinguish open doors from closed ones as in many cases both will have blocks wind.
-                        const uint8_t move_cost = ter.movecost;
-                        // We only have a full wall if its not permeable, not reduce_scent, not a road, and does not have a move cost >0.
-                        // The terrain in question needs to be a proper wall.
-                        if( !ter_road && move_cost == 0 && !cv[4] && wall ) {
-                            // Full wall absorption is case 3, cv0 && cv1
-                            cv[0] = true;
-                            cv[1] = true;
-                        } else if( ter_road || move_cost != 0 ) {
-                            // If ter road is set we most likely have an open door. If the move cost is not zero, we can walk through it
-                            // If we can walk through it, it will not meaningfully limit sound propagation.
-                            // Tweak this later if passable sound forcefields or something are desired.
-                            // This tile counts for adjacency, but will not limit sound to simulate an open door or something.
-                            cv[0] = true;
-                        } else {
-                            if( wall || connect ) {
-                                // Needs to be a wall, connect to wall, or block wind/scent to potentially be a thick barrier.
-                                cv[1] = true;
-                                // We later check against permeability to see if it actually only counts as a barrier.
-                            }
-
-                        }
-
-                    }
-
-                }
-
             }
         }
+        return true;
+    };
+    if( is_uniform && uniform_vars[1] && !lev_cache.veh_in_active_range && !mb.has_dimension_bounds() &&
+        same_ground_around() ) {
+        const auto full = uniform_vars[0] || ( ( uniform_vars[5] || uniform_vars[6] ) && !uniform_vars[4] );
+        std::ranges::fill( std::span( &absorption_cache[0][0], SEEX * SEEY ),
+                           full ? SOUND_ABSORPTION_WALL : SOUND_ABSORPTION_THICK_BARRIER );
+        std::ranges::fill( std::span( &sound_wall_cache[0][0], SEEX * SEEY ), true );
+        absorption_dirty = false;
+        return;
+    }
 
+    // Only a tile with a wall or a connect to wall looks at the tiles around it.
+    auto needs_adjacent = false;
+    for( const auto &sm_tile : submap_tiles() ) {
+        auto &cv = checkvars[sm_tile.x() + 1][sm_tile.y() + 1];
+        cv = is_uniform ? uniform_vars : absorption_checkvars( get_ter( sm_tile ).obj(),
+                get_furn( sm_tile ).obj() );
+        const auto tile = abs_trip + sm_tile.raw();
+        cv[2] = outside_cache[sm_tile.x()][sm_tile.y()];
+        cv[3] = !at_max_zlev && above->floor_cache[lev_cache.idx( tile.x(), tile.y() )] != 0;
+        needs_adjacent = needs_adjacent || cv[1];
+    }
+    for( uint8_t x = 0; needs_adjacent && x < checkvars_envelope_max_x; x++ ) {
+        for( uint8_t y = 0; y < checkvars_envelope_max_y; y++ ) {
+            if( !outside_submap( x, y ) ) {
+                continue;
+            }
+            // We are not in our submap, so we have to check tripoints and queary map.
+            // This is also where we can potentially grap out of bounds points.
+            auto &cv = checkvars[x][y];
+            const auto tile = cv_abs_trip + point{x, y};
+            if( !m.inbounds( tile ) ) {
+                // If we are not inbounds, set all bits to true and move on. Dont test anything else.
+                cv.set();
+                continue;
+            }
+            // Read terrain, furniture and outside like map::ter, map::furn and map::is_outside.
+            const auto pocket_edge = mb.is_outside_pocket_dimension_bounds( map_local_to_abs( m, tile ) );
+            const auto l = point_sm_ms( ( x + SEEX - 1 ) % SEEX, ( y + SEEY - 1 ) % SEEY );
+            const submap *const nsm = neighbors[side( x, checkvars_boundary_max_x )][side( y,
+                                      checkvars_boundary_max_y )];
+            const auto ter = pocket_edge ? mb.get_boundary_terrain() :
+                             nsm != nullptr ? nsm->get_ter( l ) : t_null;
+            const auto furn = pocket_edge || nsm == nullptr ? f_null : nsm->get_furn( l );
+            cv = absorption_checkvars( ter.obj(), furn.obj() );
+            cv[2] = nsm == nullptr || nsm->outside_dirty ? m.is_outside( tile ) :
+                    nsm->outside_cache[l.x()][l.y()];
+            cv[3] = !at_max_zlev && above->floor_cache[lev_cache.idx( tile.x(), tile.y() )] > 0;
+        }
     }
     std::array<point_sm_ms, 8> points_to_check;
     std::array<bool, 8> point_valid = { {false, false, false, false, false, false, false, false} };
@@ -1524,7 +1520,9 @@ auto submap::rebuild_absorption_cache( const map &m, const tripoint_bub_sm &grid
         // See if there is a vehicle in our given tripoint.
         // If there is, if there is a full board, a closed door, or a window, return thick barrier sound absorption.
         // We could technically run through checking adjacent tiles as we do below, but vehicles are dynamic and rechecking all of the vehicles tiles every turn would not provide enough benifit.
-        if( const auto &vp = m.veh_at( btri ) ) {
+        const auto vp = lev_cache.veh_in_active_range ? m.veh_at( btri ) : optional_vpart_position(
+                            std::nullopt );
+        if( vp ) {
             if( vp.part_with_feature( "FULL_BOARD", true ) || ( vp.obstacle_at_part() &&
                     ( vp.part_with_feature( VPFLAG_OPENABLE, true ) ||
                       vp->part_with_feature( VPFLAG_WINDOW, true ) ) ) ) {
@@ -1752,6 +1750,11 @@ bool map::build_absorption_cache( const int zlev )
     for( int smx = 0; smx < my_MAPSIZE; ++smx ) {
         for( int smy = 0; smy < my_MAPSIZE; ++smy ) {
 
+            if( !rebuild_all && !map_cache.absorption_cache_dirty.test(
+                    static_cast<size_t>( map_cache.bidx( smx, smy ) ) ) ) {
+                continue;
+            }
+
             const auto sm_pos = tripoint_bub_sm( smx, smy, zlev );
             auto *cur_submap = get_mapbuffer().lookup_submap_in_memory(
                                    map_local_to_abs( *this, sm_pos ) );
@@ -1769,10 +1772,6 @@ bool map::build_absorption_cache( const int zlev )
                 continue;
             }
 
-            if( !rebuild_all && !map_cache.absorption_cache_dirty.test(
-                    static_cast<size_t>( map_cache.bidx( smx, smy ) ) ) ) {
-                continue;
-            }
             cur_submap->absorption_dirty = true;
             cur_submap->rebuild_absorption_cache( *this, tripoint_bub_sm( smx, smy, zlev ) );
 
@@ -1789,20 +1788,13 @@ bool map::build_absorption_cache( const int zlev )
                 }
             } else {
                 for( int sx = 0; sx < SEEX; ++sx ) {
-                    const int x = sx + sm_offset.x();
-                    for( int sy = 0; sy < SEEY; ++sy ) {
-                        const int y = sy + sm_offset.y();
-                        absorption_cache[map_cache.idx( x, y )] = cur_submap->absorption_cache[sx][sy];
-                        //if( absorption_cache[map_cache.idx( x, y )] >= SOUND_ABSORPTION_THICK_BARRIER ) {
-                        //    map_cache.sound_wall_cache[map_cache.idx( x, y )] = true;
-                        //}
-                    }
+                    std::ranges::copy( cur_submap->absorption_cache[sx],
+                                       absorption_cache.begin() + map_cache.idx( sm_offset.x() + sx, sm_offset.y() ) );
                 }
             }
-            for( const auto sm_ms : submap_tiles() ) {
-                const auto ms_pos = project_combine( sm_pos, sm_ms );
-                sound_wall_cache[static_cast<size_t>( map_cache.idx( ms_pos.x(), ms_pos.y() ) )] =
-                    cur_submap->sound_wall_cache[sm_ms.x()][sm_ms.y()];
+            for( int sx = 0; sx < SEEX; ++sx ) {
+                std::ranges::copy( cur_submap->sound_wall_cache[sx],
+                                   sound_wall_cache.begin() + map_cache.idx( sm_offset.x() + sx, sm_offset.y() ) );
             }
         }
     }
