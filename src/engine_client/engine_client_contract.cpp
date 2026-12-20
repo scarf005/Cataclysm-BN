@@ -379,6 +379,28 @@ auto key_names(const std::vector<input_event>& bindings) -> std::vector<std::str
          | std::ranges::to<std::vector>();
 }
 
+/// `key_names` of the actions of the last boundary, by their place. Most boundaries offer what the
+/// one before did.
+class offered_keys {
+public:
+    auto names(const std::size_t place, const std::vector<input_event>& bindings)
+        -> const std::vector<std::string>& {
+        if (place >= offers_.size()) { offers_.resize(place + 1); }
+        auto& offer = offers_[place];
+        if (offer.bindings != bindings) {
+            offer = {.bindings = bindings, .names = key_names(bindings)};
+        }
+        return offer.names;
+    }
+
+private:
+    struct offer {
+        std::vector<input_event> bindings = {};
+        std::vector<std::string> names = {};
+    };
+    std::vector<offer> offers_;
+};
+
 auto capture_boundary(const capture_options& options) -> std::expected<boundary_state, error> {
     if (options.epoch.empty()) { return std::unexpected(error::resource_limit); }
     auto result = boundary_state{};
@@ -386,16 +408,20 @@ auto capture_boundary(const capture_options& options) -> std::expected<boundary_
     result.id = live_boundary_id(options.epoch);
     result.epoch = options.epoch;
     result.frame = current_bubble_frame();
-    for (auto& entry : game_client::available_input_actions()) {
+    static auto offered = offered_keys{};
+    game_client::for_each_input_action([&](game_client::input_action_view entry) {
         // A key the screen would refuse is not offered, so a client does not send it.
-        std::erase_if(entry.bindings, [&](const auto& event) {
-            return !game_client::takes_key(entry.id, event);
-        });
+        const auto taken = [&](const auto& event) {
+            return game_client::takes_key(entry.id, event);
+        };
+        auto keys =
+            std::ranges::all_of(entry.bindings, taken)
+                ? offered.names(result.actions.size(), entry.bindings)
+                : key_names(
+                      entry.bindings | std::views::filter(taken) | std::ranges::to<std::vector>());
         result.actions.push_back(
-            {.id = std::move(entry.id),
-             .name = std::move(entry.name),
-             .keys = key_names(entry.bindings)});
-    }
+            {.id = std::move(entry.id), .name = std::move(entry.name), .keys = std::move(keys)});
+    });
     const auto open_screens = [&]() {
         return std::make_shared<const std::vector<screen_view>>(interaction_stack(result));
     };

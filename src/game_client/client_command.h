@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -35,6 +36,14 @@ struct input_action {
 auto begin_input_boundary() -> void;
 auto current_input_id() -> std::uint64_t;
 auto available_input_actions() -> std::vector<input_action>;
+/// An action of the active context whose bindings stay with the input manager.
+struct input_action_view {
+    std::string id;
+    std::string name;
+    const std::vector<input_event>& bindings;
+};
+/// Passes `each` what `available_input_actions` lists, in that order.
+auto for_each_input_action(const std::function<auto(input_action_view)->void>& each) -> void;
 auto resolve_input_command(const input_command& command, point screen_size)
     -> std::expected<input_event, std::string>;
 

@@ -30,16 +30,23 @@ auto begin_input_boundary() -> void { ++input_id; }
 auto current_input_id() -> std::uint64_t { return input_id; }
 
 auto available_input_actions() -> std::vector<input_action> {
-    const auto active = active_input_context();
     auto result = std::vector<input_action>{};
-    if (active.context == nullptr) { return result; }
-    for (const auto& action : active.context->get_registered_actions_copy()) {
+    for_each_input_action([&](input_action_view entry) {
         result.push_back(
-            {.id = action,
-             .name = active.context->get_action_name(action),
-             .bindings = inp_mngr.get_input_for_action(action, std::string(active.category))});
-    }
+            {.id = std::move(entry.id), .name = std::move(entry.name), .bindings = entry.bindings});
+    });
     return result;
+}
+
+auto for_each_input_action(const std::function<auto(input_action_view)->void>& each) -> void {
+    const auto active = active_input_context();
+    if (active.context == nullptr) { return; }
+    const auto category = std::string(active.category);
+    for (auto& action : active.context->get_registered_actions_copy()) {
+        auto name = active.context->get_action_name(action);
+        const auto& bindings = inp_mngr.get_input_for_action(action, category);
+        each({.id = std::move(action), .name = std::move(name), .bindings = bindings});
+    }
 }
 
 auto resolve_input_command(const input_command& command, const point screen_size)

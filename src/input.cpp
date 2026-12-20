@@ -565,9 +565,10 @@ const action_attributes &input_manager::get_action_attributes(
         // A new action is created in the event that the requested action is
         // not in the keybindings configuration e.g. the entry is missing.
         default_action_context[action_id].name = get_default_action_name( action_id );
+        return default_action_context[action_id];
     }
 
-    return default_action_context[action_id];
+    return default_action->second;
 }
 
 translation input_manager::get_default_action_name( const std::string &action_id ) const
