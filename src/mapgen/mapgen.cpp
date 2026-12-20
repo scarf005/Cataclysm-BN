@@ -2957,10 +2957,14 @@ private:
 public:
     weighted_int_list<std::string> entries;
     weighted_int_list<std::string> else_entries;
-    mutable nested_mapgen_ref_list resolved_entries;
-    mutable nested_mapgen_ref_list resolved_else_entries;
-    mutable bool resolved_entries_valid = false;
-    mutable bool resolved_else_entries_valid = false;
+    /// The functions the names of a list stand for. Several threads generate maps at once, and the
+    /// first that needs the functions looks them up.
+    struct resolved_list {
+        nested_mapgen_ref_list functions;
+        std::atomic<bool> valid = false;
+    };
+    mutable resolved_list resolved_entries;
+    mutable resolved_list resolved_else_entries;
     neighbor_oter_check neighbor_oters;
     neighbor_join_check neighbor_joins;
     neighbor_connection_check neighbor_connections;
@@ -2989,22 +2993,19 @@ public:
     auto get_resolved_entries(const mapgendata& dat) const -> const nested_mapgen_ref_list& {
         if (neighbor_oters.test(dat) && neighbor_joins.test(dat)
             && neighbor_connections.test(dat)) {
-            ensure_resolved(entries, resolved_entries, resolved_entries_valid);
-            return resolved_entries;
+            return resolved(entries, resolved_entries);
         } else {
-            ensure_resolved(else_entries, resolved_else_entries, resolved_else_entries_valid);
-            return resolved_else_entries;
+            return resolved(else_entries, resolved_else_entries);
         }
     }
     auto phase() const -> mapgen_phase override { return mapgen_phase::nested_mapgen; }
     auto finalize() const -> void override {
         // Palettes share this piece between mapgen functions set up on different threads.
-        static auto mutex = std::mutex{};
-        const auto lock = std::lock_guard(mutex);
-        resolved_entries.clear();
-        resolved_else_entries.clear();
-        resolved_entries_valid = false;
-        resolved_else_entries_valid = false;
+        const auto lock = std::lock_guard(resolving);
+        for (auto* const list : {&resolved_entries, &resolved_else_entries}) {
+            list->valid = false;
+            list->functions.clear();
+        }
     }
     void merge_parameters_into(
         mapgen_parameters& params, const std::string& outer_context) const override {
@@ -3070,12 +3071,18 @@ public:
     }
 
 private:
-    static auto ensure_resolved(
-        const weighted_int_list<std::string>& source, nested_mapgen_ref_list& resolved, bool& valid)
-        -> void {
-        if (valid) { return; }
-        resolved = resolve_entries(source);
-        valid = true;
+    inline static auto resolving = std::mutex{};
+
+    static auto resolved(const weighted_int_list<std::string>& source, resolved_list& list)
+        -> const nested_mapgen_ref_list& {
+        if (!list.valid) {
+            const auto lock = std::lock_guard(resolving);
+            if (!list.valid) {
+                list.functions = resolve_entries(source);
+                list.valid = true;
+            }
+        }
+        return list.functions;
     }
 
     static auto resolve_entries(const weighted_int_list<std::string>& source)
