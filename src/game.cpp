@@ -5589,7 +5589,8 @@ float game::natural_light_level( const int zlev ) const
     // Cap everything to our minimum light level
     ret = std::max<float>( LIGHT_AMBIENT_MINIMAL, ret );
 
-    latest_lightlevels[zlev] = ret;
+    // None of this depends on the level.
+    latest_lightlevels.fill( ret );
 
     return ret;
 }
