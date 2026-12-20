@@ -462,8 +462,9 @@ auto map_view(const boundary_state& state) -> screen_view {
 /// label and keys are the map context's own, so a covered map still shows them; the button runs
 /// only while the map is on top.
 auto shortcuts_of(const boundary_state& state, const bool top) -> std::vector<shortcut> {
-    const auto context = get_default_mode_input_context();
-    const auto registered = context.get_registered_actions_copy();
+    // The actions and names the map registers are the same for the whole run.
+    static const auto context = get_default_mode_input_context();
+    static const auto registered = context.get_registered_actions_copy();
     const auto runnable = [&](const std::string& id) {
         return top && state.ready.accepts_registered_actions
             && std::ranges::any_of(state.actions, [&](const action& entry) {

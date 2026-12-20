@@ -386,14 +386,15 @@ auto capture_boundary(const capture_options& options) -> std::expected<boundary_
     result.id = live_boundary_id(options.epoch);
     result.epoch = options.epoch;
     result.frame = current_bubble_frame();
-    for (const auto& entry : game_client::available_input_actions()) {
+    for (auto& entry : game_client::available_input_actions()) {
         // A key the screen would refuse is not offered, so a client does not send it.
-        auto keys = key_names(
-            entry.bindings | std::views::filter([&](const auto& event) {
-                return game_client::takes_key(entry.id, event);
-            })
-            | std::ranges::to<std::vector>());
-        result.actions.push_back({.id = entry.id, .name = entry.name, .keys = std::move(keys)});
+        std::erase_if(entry.bindings, [&](const auto& event) {
+            return !game_client::takes_key(entry.id, event);
+        });
+        result.actions.push_back(
+            {.id = std::move(entry.id),
+             .name = std::move(entry.name),
+             .keys = key_names(entry.bindings)});
     }
     const auto open_screens = [&]() {
         return std::make_shared<const std::vector<screen_view>>(interaction_stack(result));
@@ -410,6 +411,8 @@ auto capture_boundary(const capture_options& options) -> std::expected<boundary_
         }
         result.interaction = std::move(interaction);
         result.stack = open_screens();
+        result.written = std::make_shared<const written_screens>(
+            written_screens{.of = result.stack, .text = serialize_screens(result)});
         if (serialize_boundary(result).size() <= maximum_inline_bytes) { break; }
         if (limit == 1) { return std::unexpected(error::resource_limit); }
     }
@@ -878,9 +881,14 @@ auto command_lifecycle::validate(
     const auto& expect = request.expect;
     // The native operation to run: the request's own, or the one an invoke resolves to.
     auto operation = request.operation;
-    auto top = std::optional<screen_view>{};
+    auto top = static_cast<const screen_view*>(nullptr);
+    auto read_top = std::optional<screen_view>{};
     if (const auto invoke = std::get_if<invoke_operation>(&request.operation)) {
-        top = top_screen(current);
+        // The published screens are the live ones until the next input.
+        const auto live =
+            current.stack && !current.stack->empty() && current.id == live_boundary_id(epoch_);
+        if (!live) { read_top = top_screen(current); }
+        top = live ? &current.stack->back() : &*read_top;
         const auto found =
             std::ranges::find(top->affordances, invoke->affordance_id, &affordance::id);
         // A screen expectation holds while its screen is on top, however the boundary has moved

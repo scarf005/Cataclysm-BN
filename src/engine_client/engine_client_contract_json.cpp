@@ -1028,21 +1028,28 @@ struct boundary_options {
     /// The receiver keeps the actions it has (`changes::actions_unchanged`).
     bool actions_unchanged = false;
 };
+auto write_screens(json_writer& out, const boundary_state& state) -> void {
+    if (state.written && state.written->of == state.stack) {
+        out.raw(state.written->text);
+        return;
+    }
+    // What was captured with the boundary; a state that was not captured reads the live screens.
+    const auto live = state.stack ? std::vector<screen_view>{} : interaction_stack(state);
+    out.array([&] {
+        for (const auto& screen : state.stack ? *state.stack : live) {
+            write_screen(out, screen, state.frame);
+        }
+    });
+}
 /// The boundary with the `stack` of its screens.
 auto write_boundary(
     json_writer& out, const boundary_state& state, const boundary_options& options = {}) -> void {
-    // What was captured with the boundary; a state that was not captured reads the live screens.
-    const auto live = state.stack ? std::vector<screen_view>{} : interaction_stack(state);
     out.object([&] {
         member(out, "boundary_id", state.id);
         member(out, "readiness", state.ready);
         if (!options.actions_unchanged) { member(out, "actions", state.actions); }
         out.key("stack");
-        out.array([&] {
-            for (const auto& screen : state.stack ? *state.stack : live) {
-                write_screen(out, screen, state.frame);
-            }
-        });
+        write_screens(out, state);
     });
 }
 auto write(json_writer& out, const changes& delta) -> void {
@@ -1218,6 +1225,11 @@ auto serialize_clock(const clock_point& at) -> std::string {
 auto serialize_boundary(const boundary_state& state) -> std::string {
     auto out = json_writer{};
     write_boundary(out, state);
+    return out.take();
+}
+auto serialize_screens(const boundary_state& state) -> std::string {
+    auto out = json_writer{};
+    write_screens(out, state);
     return out.take();
 }
 auto serialize_overmap(const game_client::interaction_overmap& squares) -> std::string {

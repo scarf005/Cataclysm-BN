@@ -112,6 +112,11 @@ auto to_bubble(const position& target, const bubble_frame& frame)
     -> std::optional<game_client::interaction_position>;
 
 struct screen_view;
+/// The wire text of the screens `of`.
+struct written_screens {
+    std::shared_ptr<const std::vector<screen_view>> of = nullptr;
+    std::string text = {};
+};
 /// What the player may do at one native input boundary. The numeric native input_id stays internal.
 struct boundary_state {
     std::string id = {};
@@ -124,6 +129,8 @@ struct boundary_state {
     /// The open screens as `capture_boundary` found them, so that what is published stays what the
     /// client saw. Null for a state not captured: serialization then reads the live screens.
     std::shared_ptr<const std::vector<screen_view>> stack = nullptr;
+    /// The text `capture_boundary` measured, written again as it is while it is that of `stack`.
+    std::shared_ptr<const written_screens> written = nullptr;
 };
 struct capture_options {
     std::string epoch = {};
@@ -363,6 +370,8 @@ auto to_wire(const nlohmann::ordered_json& value) -> std::string;
 auto serialize_clock(const clock_point& at) -> std::string;
 /// The boundary with the `stack` of its screens.
 auto serialize_boundary(const boundary_state& state) -> std::string;
+/// The `stack` member of `serialize_boundary`.
+auto serialize_screens(const boundary_state& state) -> std::string;
 /// The `overmap` value of the 0.2 schema: the squares, with the positions absolute.
 auto serialize_overmap(const game_client::interaction_overmap& squares) -> std::string;
 /// Params of `bn.command` and result of `bn.command.result`.

@@ -102,20 +102,22 @@ auto resolve_input_command(const input_command& command, const point screen_size
         return result;
     }
     if (!command.action.empty()) {
-        const auto actions = available_input_actions();
-        const auto action = ranges::find(actions, command.action, &input_action::id);
-        if (action == actions.end()) {
+        const auto active = active_input_context();
+        if (active.context == nullptr
+            || !ranges::contains(active.context->get_registered_actions_copy(), command.action)) {
             return std::unexpected("Action is not registered in the active context");
         }
-        const auto binding = ranges::find_if(action->bindings, [](const auto& event) {
+        const auto& bindings =
+            inp_mngr.get_input_for_action(command.action, std::string(active.category));
+        const auto binding = ranges::find_if(bindings, [](const auto& event) {
             return event.type == input_event_t::keyboard && !event.sequence.empty();
         });
         // Like the action menu, run the action by its id: two actions may share one key, and some
         // have no key at all.
         auto result =
-            binding != action->bindings.end() ? *binding : input_event(0, input_event_t::keyboard);
-        if (binding == action->bindings.end()) { result.sequence.clear(); }
-        result.action = action->id;
+            binding != bindings.end() ? *binding : input_event(0, input_event_t::keyboard);
+        if (binding == bindings.end()) { result.sequence.clear(); }
+        result.action = command.action;
         return result;
     }
     if (command.key.empty()) {
