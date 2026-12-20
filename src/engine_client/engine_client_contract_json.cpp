@@ -6,6 +6,8 @@
 #include "utils/string_formatter.h"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -108,11 +110,19 @@ auto write(json_writer& out, const clock_point& at) -> void {
     });
 }
 auto write(json_writer& out, const position& value) -> void {
+    // An event can name thousands of squares, so the numbers go in as one piece.
+    auto numbers = std::array<char, 64>{};
+    auto* end = numbers.begin();
+    const auto put = [&](const std::string_view name, const int number) {
+        end = std::ranges::copy(name, end).out;
+        end = std::to_chars(end, numbers.end(), number).ptr;
+    };
+    put(R"("x":)", value.x);
+    put(R"(,"y":)", value.y);
+    put(R"(,"z":)", value.z);
     out.object([&] {
         member(out, "dim", value.dim);
-        member(out, "x", value.x);
-        member(out, "y", value.y);
-        member(out, "z", value.z);
+        out.raw({numbers.begin(), end});
     });
 }
 /// Native interaction positions are bubble-relative; the wire is absolute.
@@ -238,45 +248,72 @@ auto known_name(const knowledge value) -> std::string_view {
     }
     return "sensed";
 }
+/// The members of a cell but its place.
+auto write_facts(json_writer& out, const cell_facts& value) -> void {
+    member(out, "known", known_name(value.known));
+    const auto layer =
+        [&](const std::string_view name, const std::string_view of,
+            const shared_value<look>& shown) {
+            if (shown) { write_layer(out, {.name = name, .layer = of, .value = *shown}); }
+        };
+    layer("terrain", "terrain", value.terrain);
+    layer("furniture", "furniture", value.furniture);
+    member_if(out, "fields", value.fields);
+    member_if(out, "reviving", value.reviving);
+    member_if(out, "cargo", value.cargo);
+    member_if(out, "roofed", value.roofed);
+    write_layers(out, {.name = "traps", .layer = "trap", .values = value.traps});
+    write_layers(out, {.name = "items", .layer = "item", .values = value.items});
+    layer("vehicle", "vehicle_part", value.vehicle);
+    member_if(out, "light", value.light);
+    if (value.glow) {
+        out.key("glow");
+        out.object([&] {
+            member(out, "color", value.glow->color);
+            member(out, "strength", value.glow->strength);
+        });
+    }
+    member_if(out, "below", value.below);
+    if (value.memory) {
+        out.key("memory");
+        out.object([&] {
+            layer("terrain", "terrain", value.memory->terrain);
+            layer("overlay", "", value.memory->overlay);
+        });
+    }
+}
+/// The texts of the facts that cells share, each written out once. It keeps the facts it knows, so
+/// that an address stands for one of them.
+class facts_texts {
+public:
+    auto of(const shared_value<cell_facts>& facts) -> const std::string& {
+        if (const auto known = texts_.find(&*facts); known != texts_.end()) {
+            return known->second.text;
+        }
+        if (texts_.size() >= most) { texts_.clear(); }
+        auto written = json_writer{};
+        write_facts(written, *facts);
+        return texts_.emplace(&*facts, entry{.kept = facts, .text = written.take()})
+            .first->second.text;
+    }
+
+private:
+    static constexpr auto most = std::size_t{4096};
+    struct entry {
+        shared_value<cell_facts> kept;
+        std::string text;
+    };
+    std::unordered_map<const cell_facts*, entry> texts_;
+};
+/// The next event finds them written.
+auto shared_texts() -> facts_texts& {
+    static auto texts = facts_texts{};
+    return texts;
+}
 auto write(json_writer& out, const cell& value) -> void {
     out.object([&] {
         member(out, "at", value.at);
-        member(out, "known", known_name(value.known));
-        if (value.terrain) {
-            write_layer(out, {.name = "terrain", .layer = "terrain", .value = *value.terrain});
-        }
-        if (value.furniture) {
-            write_layer(out, {.name = "furniture", .layer = "furniture", .value = *value.furniture});
-        }
-        member_if(out, "fields", value.fields);
-        member_if(out, "reviving", value.reviving);
-        member_if(out, "cargo", value.cargo);
-        member_if(out, "roofed", value.roofed);
-        write_layers(out, {.name = "traps", .layer = "trap", .values = value.traps});
-        write_layers(out, {.name = "items", .layer = "item", .values = value.items});
-        if (value.vehicle) {
-            write_layer(out, {.name = "vehicle", .layer = "vehicle_part", .value = *value.vehicle});
-        }
-        member_if(out, "light", value.light);
-        if (value.glow) {
-            out.key("glow");
-            out.object([&] {
-                member(out, "color", value.glow->color);
-                member(out, "strength", value.glow->strength);
-            });
-        }
-        member_if(out, "below", value.below);
-        if (value.memory) {
-            out.key("memory");
-            out.object([&] {
-                write_layer(
-                    out, {.name = "terrain", .layer = "terrain", .value = value.memory->terrain});
-                if (value.memory->overlay) {
-                    write_layer(out,
-                                {.name = "overlay", .layer = "", .value = *value.memory->overlay});
-                }
-            });
-        }
+        out.raw(shared_texts().of(value.facts));
     });
 }
 auto write(json_writer& out, const entity& value) -> void {
@@ -1260,6 +1297,13 @@ auto serialize_command_result(const command_result& value) -> std::string {
         member_if(out, "at", value.at);
     });
 }
+auto least_bytes(const std::vector<cell>& cells) -> std::size_t {
+    constexpr auto around = std::string_view(R"({"at":{"dim":"","x":0,"y":0,"z":0},},)").size();
+    return std::ranges::
+        fold_left(cells, std::size_t{0}, [](const std::size_t sum, const cell& value) {
+            return sum + around + shared_texts().of(value.facts).size();
+        });
+}
 auto serialize_cells(const cells_page& page) -> std::string {
     return object_text([&](json_writer& out) {
         member(out, "at", page.at);
@@ -1267,22 +1311,30 @@ auto serialize_cells(const cells_page& page) -> std::string {
         member(out, "forgotten", page.forgotten);
     });
 }
+auto serialize_event(json_writer& out, const event_value& value) -> void { write(out, value); }
 auto serialize_event(const event_value& value) -> std::string {
     auto out = json_writer{};
     write(out, value);
     return out.take();
 }
+/// A boundary without a captured stack shows the screens open now.
+auto reads_open_screens(const public_event& event) -> bool {
+    const auto& interaction = event.value().delta.interaction;
+    return interaction && !interaction->stack;
+}
+auto written_batch(const public_event& event) -> std::string_view {
+    return reads_open_screens(event) ? std::string_view{} : event.wire();
+}
 auto serialize_events(const event_batch& batch) -> std::string {
-    // A sealed event goes in as the stream serialized it; one that no stream sealed, or whose
-    // boundary has no captured stack and so shows the screens open now, is serialized now.
+    // A sealed event goes in as the stream serialized it; one that no stream sealed, or that shows
+    // the screens open now, is serialized now.
     return object_text([&](json_writer& out) {
         member(out, "epoch", batch.epoch);
         out.key("events");
         out.array([&] {
             for (const auto& event : batch.events) {
-                const auto& interaction = event.value().delta.interaction;
-                const auto reads_live = interaction && !interaction->stack;
-                if (const auto sealed = event.element(); !sealed.empty() && !reads_live) {
+                if (const auto sealed = event.element();
+                    !sealed.empty() && !reads_open_screens(event)) {
                     out.raw(sealed);
                 } else {
                     write(out, event.value());

@@ -334,7 +334,8 @@ void avatar::memorize_terrain_tile( const tripoint_abs_ms &pos, const std::strin
     map_perception::memory_changed( *this, pos );
 }
 
-memorized_terrain_tile avatar::get_terrain_tile( const tripoint_abs_ms &pos ) const
+auto avatar::get_terrain_tile( const tripoint_abs_ms &pos ) const -> const memorized_terrain_tile
+& // *NOPAD*
 {
     return player_map_memory->get_terrain_tile( pos );
 }
@@ -356,6 +357,11 @@ void avatar::clear_memorized_tile( const tripoint_abs_ms &pos )
 auto avatar::memorized_positions() const -> std::vector<tripoint_abs_ms>
 {
     return player_map_memory->memorized_positions();
+}
+
+auto avatar::remembers_submap( const tripoint_abs_sm &p ) const -> bool
+{
+    return player_map_memory->remembers_submap( p );
 }
 
 auto avatar::map_memory_revision() const -> memory_revision

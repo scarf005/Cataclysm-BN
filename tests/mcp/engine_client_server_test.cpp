@@ -77,9 +77,10 @@ auto hello_with(const std::string& delivery) -> std::string {
 }
 
 auto world_cell(const int x) -> cell {
-    return {.at = {.x = x},
-            .known = knowledge::visible,
-            .terrain = look{.kind = "terrain", .id = "t_dirt", .glyph = ".", .color = "brown"}};
+    return {
+        .at = {.x = x},
+        .facts = cell_facts{
+            .terrain = look{.kind = "terrain", .id = "t_dirt", .glyph = ".", .color = "brown"}}};
 }
 auto known_cells = std::vector<int>{1, 2};
 auto declared_viewport = std::vector<std::pair<int, int>>{};

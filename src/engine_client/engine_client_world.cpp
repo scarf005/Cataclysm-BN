@@ -13,6 +13,7 @@
 #include "engine_client/map_perception.h"
 #include "engine_client_event.h"
 #include "engine_client_mode.h"
+#include "exp_grid.h"
 #include "game.h"
 #include "game/panels_utility.h"
 #include "game_client/client_render_hooks.h"
@@ -60,6 +61,8 @@
 #include <ranges>
 #include <set>
 #include <tuple>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 static const auto itype_corpse = itype_id("corpse");
@@ -238,9 +241,13 @@ auto furniture_form(const furn_t& furn) -> std::string {
 }
 
 /// A look with the tint variables of a square, when it has any.
-auto with_tint_vars(look value, const data_vars::data_set* vars) -> look {
-    if (vars != nullptr) { value.tint_vars = tint_vars_of(*vars); }
-    return value;
+auto with_tint_vars(const shared_value<look>& value, const data_vars::data_set* vars)
+    -> shared_value<look> {
+    auto tint = vars != nullptr ? tint_vars_of(*vars) : std::nullopt;
+    if (!tint) { return value; }
+    auto tinted = *value;
+    tinted.tint_vars = std::move(tint);
+    return tinted;
 }
 
 auto terrain_look(const ter_id& id, const int symbol, const map_perception::orientation& shape)
@@ -276,26 +283,74 @@ auto furniture_look(const furn_id& id, const map_perception::orientation& shape)
     return with_shape(std::move(result), shape);
 }
 
-/// The looks of terrain and furniture one capture has made. Hundreds of its squares hold the same
-/// few kinds, and a look is the same for all of them but for its shape. A cache must not outlive
-/// its capture: the season, the language and the tints change looks.
+auto overlay_look(const std::string& overlay, bool male) -> look;
+class look_cache;
+auto remembered_look(const memorized_terrain_tile& stored, bool overlay, look_cache& looks)
+    -> shared_value<look>;
+
+/// The looks of terrain and furniture that captures have made, which their cells share: hundreds
+/// of squares hold the same few. Those of the overlays of creatures as well, whose sprite names
+/// take a walk through the game data. What else a look depends on is in `look_conditions`.
 class look_cache {
 public:
     auto terrain(const ter_id& id, const int symbol, const map_perception::orientation& shape)
-        -> look {
-        const auto [found, added] = terrain_.try_emplace(std::pair(id.to_i(), symbol));
-        if (added) { found->second = terrain_look(id, symbol, {}); }
-        return with_shape(found->second, shape);
+        -> const shared_value<look>& {
+        auto& found = terrain_[std::tuple(id.to_i(), symbol, shape.subtile, shape.rotation)];
+        if (!found) { found = terrain_look(id, symbol, shape); }
+        return found;
     }
-    auto furniture(const furn_id& id, const map_perception::orientation& shape) -> look {
-        const auto [found, added] = furniture_.try_emplace(id.to_i());
-        if (added) { found->second = furniture_look(id, {}); }
-        return with_shape(found->second, shape);
+    auto furniture(const furn_id& id, const map_perception::orientation& shape)
+        -> const shared_value<look>& {
+        auto& found = furniture_[std::tuple(id.to_i(), shape.subtile, shape.rotation)];
+        if (!found) { found = furniture_look(id, shape); }
+        return found;
+    }
+    /// What the avatar's map memory holds of a square, whose looks are stored by name.
+    auto remembered(const memorized_terrain_tile& stored, const bool over)
+        -> const shared_value<look>& {
+        auto& found = remembered_[over][stored.tile][std::pair(stored.subtile, stored.rotation)];
+        if (!found) { found = remembered_look(stored, over, *this); }
+        return found;
+    }
+    /// The facts of every square the avatar remembers as these two looks, which this cache gave.
+    auto memory(const memory_layers& layers) -> const shared_value<cell_facts>& {
+        const auto* const overlay = layers.overlay ? &*layers.overlay : nullptr;
+        auto& found = memories_[std::pair(&*layers.terrain, overlay)];
+        if (!found) { found = cell_facts{.known = knowledge::remembered, .memory = layers}; }
+        return found;
+    }
+    /// The facts of the squares with a `plain_key`, for `capture_plain` to fill; they hold none
+    /// where such a square has no cell.
+    auto plain(const std::uint64_t key) -> std::optional<shared_value<cell_facts>>& {
+        return plain_[key];
+    }
+    auto overlay(const std::string& id, const bool male) -> const look& {
+        auto& found = overlays_[male];
+        const auto known = found.find(id);
+        return known != found.end()
+                 ? known->second
+                 : found.emplace(id, overlay_look(id, male)).first->second;
     }
 
 private:
-    std::map<std::pair<int, int>, look> terrain_;
-    std::map<int, look> furniture_;
+    std::map<std::tuple<int, int, int, int>, shared_value<look>> terrain_;
+    std::map<std::tuple<int, int, int>, shared_value<look>> furniture_;
+    std::array<
+        std::unordered_map<std::string, std::map<std::pair<int, int>, shared_value<look>>>, 2>
+        remembered_;
+    std::map<std::pair<const look*, const look*>, shared_value<cell_facts>> memories_;
+    std::unordered_map<std::uint64_t, std::optional<shared_value<cell_facts>>> plain_;
+    std::array<std::map<std::string, look>, 2> overlays_;
+};
+
+/// What changes the look of the same terrain or furniture: the game data, of which an epoch has
+/// one, the season, the language and the tints.
+struct look_conditions {
+    std::string epoch = {};
+    season_type season = season_type::NUM_SEASONS;
+    std::string language = {};
+    std::size_t tints = 0;
+    auto operator==(const look_conditions&) const -> bool = default;
 };
 
 auto trap_look(const trap& tr, const map_perception::orientation& shape) -> look {
@@ -347,7 +402,7 @@ auto item_look(const item& thing) -> look {
 /// Stored memory names data ids only; an id the data no longer knows keeps its id with an empty
 /// appearance.
 auto remembered_look(const memorized_terrain_tile& stored, const bool overlay, look_cache& looks)
-    -> look {
+    -> shared_value<look> {
     const auto& tile = stored.tile;
     const auto shape =
         map_perception::orientation{.subtile = stored.subtile, .rotation = stored.rotation};
@@ -380,22 +435,24 @@ auto remembered_look(const memorized_terrain_tile& stored, const bool overlay, l
                 : id->symbol(),
             shape);
     }
-    return {.kind = overlay ? "furniture" : "terrain", .id = tile};
+    return look{.kind = overlay ? "furniture" : "terrain", .id = tile};
 }
 
+/// The facts of a square the avatar does not see and that shows no vehicle; none when it remembers
+/// nothing there.
 auto memory_at(const avatar& you, const tripoint_abs_ms& abs, look_cache& looks)
-    -> std::optional<memory_layers> {
-    const auto terrain = you.get_terrain_tile(abs);
+    -> shared_value<cell_facts> {
+    const auto& terrain = you.get_terrain_tile(abs);
     const auto& overlay = you.get_memorized_tile(abs);
     if (terrain.tile.empty() && overlay.tile.empty()) { return std::nullopt; }
+    const auto over = overlay.tile.empty() ? std::nullopt : looks.remembered(overlay, true);
+    if (!terrain.tile.empty()) {
+        return looks.memory({.terrain = looks.remembered(terrain, false), .overlay = over});
+    }
     // Without a terrain layer only the stored glyph is known.
-    auto result = memory_layers{
-        .terrain =
-            terrain.tile.empty()
-                ? look{.kind = "terrain", .glyph = glyph_of(you.get_memorized_symbol(abs))}
-                : remembered_look(terrain, false, looks)};
-    if (!overlay.tile.empty()) { result.overlay = remembered_look(overlay, true, looks); }
-    return result;
+    const auto glyph = look{.kind = "terrain", .glyph = glyph_of(you.get_memorized_symbol(abs))};
+    return cell_facts{
+        .known = knowledge::remembered, .memory = memory_layers{.terrain = glyph, .overlay = over}};
 }
 
 auto hex_of(const RGBColor& color) -> std::string {
@@ -435,7 +492,7 @@ auto part_look(const vehicle& veh, const int index, const bool roof) -> look {
 }
 
 auto vehicle_part_at(const map& here, const tripoint_bub_ms& p, const avatar& you)
-    -> std::optional<look> {
+    -> shared_value<look> {
     const auto vp = here.veh_at(p);
     if (!vp) { return std::nullopt; }
     const auto& veh = vp->vehicle();
@@ -480,6 +537,13 @@ auto remembers(const avatar& you, const tripoint_abs_ms& abs) -> bool {
     return !you.get_terrain_tile(abs).tile.empty() || !you.get_memorized_tile(abs).tile.empty();
 }
 
+struct drawn_depth_options {
+    map& here;
+    const tripoint_bub_ms& p;
+    const avatar& you;
+    const map_perception::sight& view;
+};
+
 /// How many levels down the native view draws a square in sight that it looks through, as the level
 /// loop of `cata_tiles::draw` decides: it looks down to the first square with a floor, or a
 /// remembered one with something on it, and draws that square when it is in sight, remembered or a
@@ -487,7 +551,8 @@ auto remembers(const avatar& you, const tripoint_abs_ms& abs) -> bool {
 /// down. Where there is none, that floor is ground the avatar neither sees nor remembers, which the
 /// native view leaves dark and which is only the depth here, with no cell of its own. None when it
 /// draws nothing.
-auto drawn_depth(map& here, const tripoint_bub_ms& p, const avatar& you) -> std::optional<int> {
+auto drawn_depth(const drawn_depth_options& opts) -> std::optional<int> {
+    const auto& [here, p, you, view] = opts;
     // The square is in sight, so one with a floor is drawn as itself.
     if (here.dont_draw_lower_floor(p)) { return std::nullopt; }
     auto lowest_seen = std::optional<int>{};
@@ -495,7 +560,7 @@ auto drawn_depth(map& here, const tripoint_bub_ms& p, const avatar& you) -> std:
     for (auto z = p.z(); z >= -OVERMAP_DEPTH; --z) {
         const auto at = tripoint_bub_ms(p.xy(), z);
         const auto open_air = here.ter(at) == t_open_air;
-        const auto seen = map_perception::visible_at(here, at);
+        const auto seen = map_perception::visible_at(here, at, view);
         if (seen && !open_air) { lowest_seen = z; }
         seen_open_air = seen_open_air || (seen && open_air);
         auto memory = std::optional<bool>{};
@@ -547,12 +612,14 @@ struct capture_scope {
     const std::string& dimension;
     const map_perception::sight& view;
     look_cache& looks;
+    /// `shown_level`.
+    int level = shown_level(you);
 };
 
 /// Fill the facts of a currently visible cell that is not bare. False when it is plain terrain the
 /// engine never memorizes.
-auto fill_visible(const capture_scope& scope, const tripoint_bub_ms& p, cell& out) -> bool {
-    const auto& [here, you, dimension, view, looks] = scope;
+auto fill_visible(const capture_scope& scope, const tripoint_bub_ms& p, cell_facts& out) -> bool {
+    const auto& [here, you, dimension, view, looks, level] = scope;
     const auto shapes = map_perception::visible_orientations(here, p, view);
     if (here.furn(p) != f_null) {
         out.furniture =
@@ -645,7 +712,7 @@ auto fill_visible(const capture_scope& scope, const tripoint_bub_ms& p, cell& ou
 /// What the avatar's map memory shows of a square, which depends on nothing but that memory.
 struct remembered_square {
     tripoint_abs_ms abs;
-    std::optional<memory_layers> memory;
+    shared_value<cell_facts> memory;
 };
 
 /// Every memorized square with its memory, rebuilt only when the avatar's map memory has changed: a
@@ -674,8 +741,12 @@ auto cells_built = std::size_t{};
 /// Marks a key, so that none is nothing.
 constexpr auto plain_mark = std::uint64_t{1} << 63;
 
+/// The `plain_key` of a square that has no cell: terrain the engine never memorizes, as the air is,
+/// on a level where the native view does not look through it.
+constexpr auto air_key = std::uint64_t{1};
+
 /// What the cell of a visible square that holds nothing but its terrain is a function of, packed,
-/// or none when something else is on the square (furniture, a field, a trap, an item, a vehicle,
+/// or 0 when something else is on the square (furniture, a field, a trap, an item, a vehicle,
 /// variables of the terrain, colored light), which a cell is then built for every time. Such a cell
 /// is built from the terrain, the shape the squares around it the avatar knows give it (and its
 /// symbol, for a wall), its light, what the native view draws below it, the season (symbol and
@@ -683,22 +754,27 @@ constexpr auto plain_mark = std::uint64_t{1} << 63;
 /// not the square's. So two captures that find the same key at a square would build the same cell
 /// there, and the second need not build it.
 auto plain_key(const capture_scope& scope, const tripoint_bub_ms& p) -> std::uint64_t {
-    const auto& [here, you, dimension, view, looks] = scope;
-    const auto tile = here.maptile_at(p);
-    const auto* const vars = ter_vars_at(here, p);
-    if (tile.get_furn() != f_null || !tile.get_trap_t().is_null() || tile.get_item_count() != 0
-        || tile.get_field().field_count() != 0 || here.veh_at(p)
-        || (vars != nullptr && !vars->empty()) || glow_at(here, p, you)) {
+    const auto& [here, you, dimension, view, looks, level] = scope;
+    auto offset = point_sm_ms{};
+    const auto* const sm = here.get_submap_at(p, offset);
+    if (sm == nullptr || sm->get_furn(offset) != f_null || !sm->get_trap(offset).obj().is_null()
+        || !sm->get_items(offset).empty() || sm->get_field(offset).field_count() != 0
+        || here.veh_at(p) || !sm->get_ter_vars(offset).empty() || glow_at(here, p, you)) {
         return 0;
     }
+    const auto terrain = sm->get_ter(offset);
+    if (p.z() != level && terrain->has_flag(TFLAG_NO_MEMORY)) { return air_key; }
     const auto shape = map_perception::terrain_orientation(here, p, view);
-    const auto below = p.z() == shown_level(you) ? drawn_depth(here, p, you) : std::nullopt;
+    const auto below =
+        p.z() == level
+            ? drawn_depth({.here = here, .p = p, .you = you, .view = view})
+            : std::nullopt;
     const auto& cache = here.access_cache(p.z());
     auto key = plain_mark;
     const auto put = [&](const auto value, const int shift) {
         key |= static_cast<std::uint64_t>(value) << shift;
     };
-    put(tile.get_ter().to_i(), 0);
+    put(terrain.to_i(), 0);
     put(shape.subtile, 20);
     put(shape.rotation, 24);
     put(cache.visibility_cache[cache.idx(p.x(), p.y())], 28);
@@ -711,39 +787,54 @@ auto plain_key(const capture_scope& scope, const tripoint_bub_ms& p) -> std::uin
 /// The cell of a square the avatar sees now, none when it is plain terrain the engine never
 /// memorizes.
 auto visible_cell(const capture_scope& scope, const tripoint_bub_ms& p) -> std::optional<cell> {
-    const auto& [here, you, dimension, view, looks] = scope;
+    const auto& [here, you, dimension, view, looks, level] = scope;
     ++cells_built;
     // A square on the shown level without a floor shows what the native view draws through it.
-    const auto below = p.z() == shown_level(you) ? drawn_depth(here, p, you) : std::nullopt;
+    const auto below =
+        p.z() == level
+            ? drawn_depth({.here = here, .p = p, .you = you, .view = view})
+            : std::nullopt;
     // Bare open air elsewhere, or showing nothing, is unknown, and most of what the avatar sees
     // outdoors: it must not cost a cell.
     const auto bare = bare_unmemorized(here, p, you);
     if (bare && !below) { return std::nullopt; }
-    auto out =
-        cell{.at = position_of(here, p, dimension), .roofed = !here.is_outside(p), .below = below};
-    if (!bare && !fill_visible(scope, p, out)) { return std::nullopt; }
-    return out;
+    auto facts = cell_facts{.roofed = !here.is_outside(p), .below = below};
+    if (!bare && !fill_visible(scope, p, facts)) { return std::nullopt; }
+    return cell{.at = position_of(here, p, dimension), .facts = std::move(facts)};
+}
+
+/// `visible_cell` of a square with this `plain_key`, built once for all the squares that have it.
+auto capture_plain(const capture_scope& scope, const tripoint_bub_ms& p, const std::uint64_t key)
+    -> std::optional<cell> {
+    const auto& [here, you, dimension, view, looks, level] = scope;
+    // Some terrain is a trap itself, which the avatar may not notice.
+    if (key == 0 || !here.tr_at(p).is_null()) { return visible_cell(scope, p); }
+    auto& facts = looks.plain(key);
+    if (!facts) {
+        const auto built = visible_cell(scope, p);
+        facts = built ? built->facts : std::nullopt;
+    }
+    if (!*facts) { return std::nullopt; }
+    return cell{.at = position_of(here, p, dimension), .facts = *facts};
 }
 
 /// The cell of a square the avatar does not see: what it memorized, or a vehicle it is entitled to
 /// know about. `memory` is what `memory_at` gives for the square when the caller already has it.
 auto remembered_cell(
     const capture_scope& scope, const tripoint_bub_ms& p,
-    const std::optional<std::optional<memory_layers>>& memory) -> std::optional<cell> {
-    const auto& [here, you, dimension, view, looks] = scope;
-    if (!here.inbounds(p) || map_perception::visible_at(here, p)) { return std::nullopt; }
-    auto out = cell{
-        .at = position_of(here, p, dimension),
-        .known = knowledge::remembered,
-        .memory = memory ? *memory : memory_at(you, map_local_to_abs(here, p), looks)};
+    const std::optional<shared_value<cell_facts>>& memory) -> std::optional<cell> {
+    const auto& [here, you, dimension, view, looks, level] = scope;
+    if (!here.inbounds(p) || map_perception::visible_at(here, p, view)) { return std::nullopt; }
+    auto facts = memory ? *memory : memory_at(you, map_local_to_abs(here, p), looks);
     // A vehicle the avatar is entitled to know about is perceived live, so its square is a visible
     // one; the ground beneath it is not perceived.
-    if (map_perception::detailed_at(here, p)) {
-        out.vehicle = vehicle_part_at(here, p, you);
-        if (out.vehicle) { out.known = knowledge::visible; }
+    if (map_perception::detailed_at(here, p, view)) {
+        if (const auto vehicle = vehicle_part_at(here, p, you)) {
+            facts = cell_facts{.vehicle = vehicle, .memory = facts ? facts->memory : std::nullopt};
+        }
     }
-    if (!out.memory && !out.vehicle) { return std::nullopt; }
-    return out;
+    if (!facts) { return std::nullopt; }
+    return cell{.at = position_of(here, p, dimension), .facts = std::move(facts)};
 }
 
 /// The squares of the parts of every vehicle in the reality bubble.
@@ -755,49 +846,87 @@ auto vehicle_squares(map& here) -> std::set<tripoint_bub_ms> {
     return squares;
 }
 
-/// `bare_submap` for the squares of one capture, asked once per run of squares in a submap. Squares
-/// on the shown level are never bare here: one without a floor shows what the native view draws
-/// below it.
+/// An answer for each submap of the map, asked when one of its squares first comes up: captures go
+/// over the many squares in sight, most of which are air.
+class submap_answers {
+public:
+    explicit submap_answers(const map& here)
+        : size_(here.getmapsize()),
+          given_(static_cast<std::size_t>(size_ * size_ * OVERMAP_LAYERS), answer::none) {}
+    template <std::predicate Ask> auto of(const tripoint_bub_ms& p, Ask&& ask) -> bool {
+        const auto level = p.z() + OVERMAP_DEPTH;
+        auto& given = given_[(level * size_ + p.x() / SEEX) * size_ + p.y() / SEEY];
+        if (given == answer::none) { given = ask() ? answer::yes : answer::no; }
+        return given == answer::yes;
+    }
+
+private:
+    enum class answer : std::uint8_t { none, no, yes };
+    int size_;
+    std::vector<answer> given_;
+};
+
+/// `bare_submap` for the squares of one capture. Squares on the shown level are never bare here:
+/// one without a floor shows what the native view draws below it.
 class bare_scan {
 public:
     bare_scan(map& here, const avatar& you)
         : here_(here),
           level_(shown_level(you)),
-          vehicles_(vehicle_submaps(here)) {}
+          vehicles_(vehicle_submaps(here)),
+          answers_(here) {}
     auto operator()(const tripoint_bub_ms& p) -> bool {
-        if (p.z() == level_) { return false; }
-        const auto at = project_to<coords::sm>(p);
-        if (last_ != at) {
-            last_ = at;
-            bare_ = bare_submap(here_, p, vehicles_);
-        }
-        return bare_;
+        return p.z() != level_ && answers_.of(p, [&] { return bare_submap(here_, p, vehicles_); });
     }
 
 private:
     const map& here_;
     int level_;
     std::set<tripoint_bub_sm> vehicles_;
-    std::optional<tripoint_bub_sm> last_;
-    bool bare_ = false;
+    submap_answers answers_;
+};
+
+/// Whether a square the avatar does not see can have a cell, told by its submap: it can when the
+/// submap is one of `with_more` or the avatar may remember a square of it. Most squares that come
+/// into sight or leave it are air, where neither is so.
+class known_scan {
+public:
+    known_scan(const map& here, const avatar& you, std::set<tripoint_bub_sm> with_more)
+        : here_(here),
+          you_(you),
+          with_more_(std::move(with_more)),
+          answers_(here) {}
+    auto operator()(const tripoint_bub_ms& p) -> bool {
+        return answers_.of(p, [&] {
+            return with_more_.contains(project_to<coords::sm>(p))
+                || you_.remembers_submap(project_to<coords::sm>(map_local_to_abs(here_, p)));
+        });
+    }
+
+private:
+    const map& here_;
+    const avatar& you_;
+    std::set<tripoint_bub_sm> with_more_;
+    submap_answers answers_;
 };
 
 /// Cells the avatar knows by memory or by a vehicle it is entitled to perceive; nothing else costs
 /// time.
 auto capture_known(const capture_scope& scope, std::map<position, cell>& cells) -> void {
     ZoneScopedN("engine_client_capture_known");
-    const auto& [here, you, dimension, view, looks] = scope;
+    const auto& [here, you, dimension, view, looks, level] = scope;
     {
         ZoneScopedN("engine_client_capture_visible");
         auto bare = bare_scan(here, you);
-        for (const auto& p : map_perception::visible_cells(here)) {
+        const auto visible = map_perception::shared_visible_cells(here);
+        for (const auto& p : *visible) {
             if (bare(p)) { continue; }
             if (auto out = visible_cell(scope, p)) { cells.emplace(out->at, std::move(*out)); }
         }
     }
     ZoneNamedN(remembered_zone, "engine_client_capture_remembered", true);
     const auto remember =
-        [&](const tripoint_bub_ms& p, const std::optional<std::optional<memory_layers>>& memory) {
+        [&](const tripoint_bub_ms& p, const std::optional<shared_value<cell_facts>>& memory) {
             if (cells.contains(position_of(here, p, dimension))) { return; }
             if (auto out = remembered_cell(scope, p, memory)) {
                 cells.emplace(out->at, std::move(*out));
@@ -900,11 +1029,11 @@ auto overlay_look(const std::string& overlay, const bool male) -> look {
     return result;
 }
 
-auto overlays_of(const Creature& critter) -> std::vector<look> {
+auto overlays_of(const Creature& critter, look_cache& looks) -> std::vector<look> {
     const auto* character = critter.as_character();
     if (character == nullptr) { return {}; }
     return character->get_overlay_ids() | std::views::transform([&](const auto& entry) {
-               auto result = overlay_look(entry.id, character->male);
+               auto result = looks.overlay(entry.id, character->male);
                if (const auto* const mut = std::get_if<const mutation*>(&entry.entry)) {
                    const auto& branch = (*mut)->first.obj();
                    result.mutation = look_mutation{
@@ -976,8 +1105,16 @@ auto disclosed_look(const Creature& critter) -> look {
     return appearance;
 }
 
-auto capture_entities(const map& here, const avatar& you, const std::string& dimension)
-    -> std::map<std::string, entity> {
+/// What the sections of the world are captured from.
+struct capture_source {
+    map& here;
+    const avatar& you;
+    const std::string& dimension;
+    look_cache& looks;
+};
+
+auto capture_entities(const capture_source& source) -> std::map<std::string, entity> {
+    const auto& [here, you, dimension, looks] = source;
     auto entities = std::map<std::string, entity>{};
     ids.forget_expired();
     for (const auto* critter : disclosed_creatures(you)) {
@@ -989,7 +1126,7 @@ auto capture_entities(const map& here, const avatar& you, const std::string& dim
                 .at = position_of(here, critter->bub_pos(), dimension),
                 .appearance = disclosed_look(*critter),
                 .name = critter->get_name(),
-                .overlays = overlays_of(*critter),
+                .overlays = overlays_of(*critter, looks),
                 .traits = traits_of(*critter),
                 .attitude = Creature::attitude_raw_string(critter->attitude_to(you)),
                 .aware = critter->sees(you) && !you.has_trait(trait_INATTENTIVE),
@@ -1095,13 +1232,14 @@ auto capture_activity(const avatar& you) -> std::optional<activity_value> {
     return result;
 }
 
-auto capture_avatar(map& here, const avatar& you, const std::string& dimension) -> avatar_value {
+auto capture_avatar(const capture_source& source) -> avatar_value {
+    const auto& [here, you, dimension, looks] = source;
     auto result = avatar_value{
         .id = "e:avatar",
         .at = position_of(here, you.bub_pos(), dimension),
         .name = you.name,
         .appearance = creature_look(you, "avatar", "avatar"),
-        .overlays = overlays_of(you),
+        .overlays = overlays_of(you, looks),
         .traits = traits_of(you),
         .stats =
             {{"strength", _("Strength"), std::to_string(you.get_str()),
@@ -1274,7 +1412,9 @@ auto capture_environment() -> environment_value {
 }
 
 /// Every section of the world but its cells.
-auto capture_sections(map& here, const avatar& you, const std::string& dimension) -> world_state {
+auto capture_sections(const capture_source& source) -> world_state {
+    const auto& [here, you, dimension, looks] = source;
+    ZoneScopedN("engine_client_capture_sections");
     const auto size = here.getmapsize();
     auto state = world_state{
         .coverage =
@@ -1282,8 +1422,8 @@ auto capture_sections(map& here, const avatar& you, const std::string& dimension
                    .max = position_of(
                        here, tripoint_bub_ms(size * SEEX - 1, size * SEEY - 1, OVERMAP_HEIGHT),
                        dimension)},
-        .entities = capture_entities(here, you, dimension),
-        .avatar = capture_avatar(here, you, dimension),
+        .entities = capture_entities(source),
+        .avatar = capture_avatar(source),
         .environment = capture_environment()};
     // The terrain window moves with the view, not the world: its squares are where a click lands,
     // on the level the native view draws.
@@ -1315,16 +1455,20 @@ struct patch_basis {
     std::string language = {};
     /// The squares the avatar saw, in the order of `by_level`. Where they are in the map of that
     /// patch.
-    std::vector<tripoint_bub_ms> visible = {};
+    std::shared_ptr<const std::vector<tripoint_bub_ms>> visible = {};
     /// The seen squares that made a cell, in the same order.
     std::vector<tripoint_bub_ms> live = {};
-    /// `plain_key` of each of those, as of the last patch.
+    /// The `plain_key` of each of those, as of the last patch.
     std::vector<std::uint64_t> keys = {};
     std::set<tripoint_bub_ms> vehicles = {};
 };
 /// The order `map_perception::visible_cells` lists squares in, so that two lists merge in one pass.
 auto by_level(const tripoint_bub_ms& a, const tripoint_bub_ms& b) -> bool {
-    return std::tuple(a.z(), a.x(), a.y()) < std::tuple(b.z(), b.x(), b.y());
+    // Squares of one map, which compare as one number.
+    const auto rank = [](const tripoint_bub_ms& p) {
+        return (std::int64_t{p.z()} << 40) + (std::int64_t{p.x()} << 20) + p.y();
+    };
+    return rank(a) < rank(b);
 }
 
 /// How far the map moved, in squares, between two coverages that keep the size and dimension of the
@@ -1341,10 +1485,6 @@ auto shift_between(const bounds& before, const bounds& after) -> std::optional<p
 auto shifted(patch_basis from, const map& here, const point& by) -> patch_basis {
     const auto translate = [&](const tripoint_bub_ms& p) { return p + tripoint(by, 0); };
     const auto kept = [&](const tripoint_bub_ms& p) { return here.inbounds(p); };
-    const auto moved = [&](const auto& squares) {
-        return squares | std::views::transform(translate) | std::views::filter(kept)
-             | std::ranges::to<std::vector>();
-    };
     auto live = std::vector<tripoint_bub_ms>{};
     auto keys = std::vector<std::uint64_t>{};
     for (const auto i : std::views::iota(std::size_t{}, from.live.size())) {
@@ -1353,7 +1493,9 @@ auto shifted(patch_basis from, const map& here, const point& by) -> patch_basis 
             keys.push_back(from.keys[i]);
         }
     }
-    from.visible = moved(from.visible);
+    from.visible = std::make_shared<const std::vector<tripoint_bub_ms>>(
+        *from.visible | std::views::transform(translate) | std::views::filter(kept)
+        | std::ranges::to<std::vector>());
     from.live = std::move(live);
     from.keys = std::move(keys);
     from.vehicles =
@@ -1389,9 +1531,10 @@ auto capture_world() -> world_state {
     auto& here = get_map();
     const auto& you = get_avatar();
     const auto dimension = here.get_bound_dimension().str();
-    auto state = capture_sections(here, you, dimension);
-    const auto view = map_perception::current_sight();
     auto looks = look_cache{};
+    auto state = capture_sections(
+        {.here = here, .you = you, .dimension = dimension, .looks = looks});
+    const auto view = map_perception::current_sight();
     capture_known({.here = here, .you = you, .dimension = dimension, .view = view, .looks = looks},
                   state.cells);
     return state;
@@ -1406,7 +1549,22 @@ auto capture_patch(const snapshot& previous, const bool consecutive) -> world_pa
     auto& here = get_map();
     const auto& you = get_avatar();
     const auto dimension = here.get_bound_dimension().str();
-    auto patch = world_patch{.world = capture_sections(here, you, dimension)};
+    // Looks are shared with the cells of the patches before, which then compare by address.
+    static auto looks = look_cache{};
+    static auto looks_under = look_conditions{};
+    if (auto now =
+            look_conditions{
+                .epoch = previous.at.epoch,
+                .season = season_of_year(calendar::turn),
+                .language = get_language().id,
+                .tints = tint_generation()};
+        now != looks_under) {
+        looks = look_cache{};
+        looks_under = std::move(now);
+    }
+    auto patch = world_patch{
+        .world = capture_sections(
+            {.here = here, .you = you, .dimension = dimension, .looks = looks})};
     // Taken at every patch, so that what it holds is what changed since the last one.
     const auto changes = map_perception::take_memory_changes();
     const auto memory_owner = you.map_memory_revision().owner;
@@ -1421,19 +1579,19 @@ auto capture_patch(const snapshot& previous, const bool consecutive) -> world_pa
         && basis.memory_owner == memory_owner && basis.tints == tint_generation()
         && basis.language == get_language().id;
     const auto view = map_perception::current_sight();
-    auto looks = look_cache{};
     const auto scope = capture_scope{
         .here = here, .you = you, .dimension = dimension, .view = view, .looks = looks};
-    auto visible = map_perception::visible_cells(here);
+    auto listed = map_perception::shared_visible_cells(here);
+    const auto& visible = *listed;
     auto vehicles = vehicle_squares(here);
     auto live = std::vector<tripoint_bub_ms>{};
     auto keys = std::vector<std::uint64_t>{};
     if (!continues) {
-        capture_known(scope, patch.cells);
+        capture_known(scope, patch.world.cells);
         patch.exhaustive = true;
         auto bare = bare_scan(here, you);
         std::ranges::copy_if(visible, std::back_inserter(live), [&](const auto& p) {
-            return !bare(p) && patch.cells.contains(position_of(here, p, dimension));
+            return !bare(p) && patch.world.cells.contains(position_of(here, p, dimension));
         });
         std::ranges::transform(live, std::back_inserter(keys), [&](const auto& p) {
             return plain_key(scope, p);
@@ -1441,34 +1599,40 @@ auto capture_patch(const snapshot& previous, const bool consecutive) -> world_pa
     } else {
         const auto& known = previous.value.world.cells;
         if (*moved != point_zero) { basis = shifted(std::move(basis), here, *moved); }
+        ZoneNamedN(visible_zone, "engine_client_patch_visible", true);
         // A square seen now is named once, by what the avatar knows of it, and not at all when that
         // is what the last patch said. A plain one that has the key it had then is not even built.
         auto bare = bare_scan(here, you);
         auto last = std::size_t{};
+        // The named cells, in no order.
+        static auto named = std::vector<cell>{};
+        named.clear();
+        // Differs from the cell before, or is the first one of its square.
+        const auto differs = [&](const cell& value) {
+            const auto before = known.find(value.at);
+            return before == known.end() || before->second.facts != value.facts;
+        };
         for (const auto& p : visible) {
             if (bare(p)) { continue; }
             while (last < basis.live.size() && by_level(basis.live[last], p)) { ++last; }
             const auto key = plain_key(scope, p);
-            if (key != 0 && last < basis.live.size() && basis.live[last] == p
-                && basis.keys[last] == key) {
+            if (key == air_key) { continue; }
+            const auto lived = last < basis.live.size() && basis.live[last] == p;
+            if (key != 0 && lived && basis.keys[last] == key) {
                 live.push_back(p);
                 keys.push_back(key);
                 continue;
             }
-            if (auto out = visible_cell(scope, p)) {
+            if (auto out = capture_plain(scope, p, key)) {
                 live.push_back(p);
                 keys.push_back(key);
-                const auto before = known.find(out->at);
-                if (before == known.end() || before->second != *out) {
-                    patch.cells.emplace(out->at, std::move(*out));
-                }
+                // A square that was not seen had a cell of memory, if any.
+                if (!lived || differs(*out)) { named.push_back(std::move(*out)); }
             }
         }
+        ZoneNamedN(rest_zone, "engine_client_patch_rest", true);
         const auto seen = [&](const tripoint_bub_ms& p) {
-            return std::ranges::binary_search(visible, p, by_level);
-        };
-        const auto lived = [&](const tripoint_bub_ms& p) {
-            return std::ranges::binary_search(live, p, by_level);
+            return map_perception::visible_at(here, p, view);
         };
         const auto unknown = [&](const tripoint_bub_ms& p) {
             patch.unknown.insert(position_of(here, p, dimension));
@@ -1478,30 +1642,72 @@ auto capture_patch(const snapshot& previous, const bool consecutive) -> world_pa
         auto gone = std::vector<tripoint_bub_ms>{};
         std::ranges::set_difference(basis.live, live, std::back_inserter(gone), by_level);
         for (const auto& p : gone | std::views::filter(seen)) { unknown(p); }
-        // A square that comes into sight without a cell may have been remembered with one.
+        // Where a vehicle is or was, and where the avatar forgot something since.
+        auto with_more = std::set<tripoint_bub_sm>{};
+        const auto submap_of = [](const tripoint_bub_ms& p) { return project_to<coords::sm>(p); };
+        std::ranges::transform(vehicles, std::inserter(with_more, with_more.end()), submap_of);
+        std::ranges::
+            transform(basis.vehicles, std::inserter(with_more, with_more.end()), submap_of);
+        for (const auto& abs : *changes) {
+            with_more.insert(submap_of(abs_to_map_local(here, abs)));
+        }
+        auto can_be_known = known_scan(here, you, std::move(with_more));
+        auto left = std::vector<tripoint_bub_ms>{};
         auto arrived = std::vector<tripoint_bub_ms>{};
-        std::ranges::set_difference(visible, basis.visible, std::back_inserter(arrived), by_level);
-        for (const auto& p : arrived) {
-            if (!lived(p) && known.contains(position_of(here, p, dimension))) { unknown(p); }
+        if (listed != basis.visible) {
+            using map_perception::as_squares;
+            auto left_count = basis.visible->size();
+            auto arrived_count = visible.size();
+            left.resize(left_count);
+            arrived.resize(arrived_count);
+            exp_grid_split_changes(
+                as_squares(basis.visible->data()), as_squares(visible.data()),
+                as_squares(left.data()), &left_count, as_squares(arrived.data()), &arrived_count);
+            left.resize(left_count);
+            arrived.resize(arrived_count);
+        }
+        // A square that comes into sight without a cell may have been remembered with one.
+        for (auto next = live.begin(); const auto& p : arrived) {
+            while (next != live.end() && by_level(*next, p)) { ++next; }
+            if ((next == live.end() || *next != p) && can_be_known(p)
+                && known.contains(position_of(here, p, dimension))) {
+                unknown(p);
+            }
         }
         // The rest is named by what the avatar remembers of it.
+        const auto name_unseen =
+            [&](const tripoint_bub_ms& p, const bool lived,
+                const std::optional<shared_value<cell_facts>>& memory) {
+                if (auto out = remembered_cell(scope, p, memory)) {
+                    // The cell of a seen square says so.
+                    if ((lived && out->facts->known == knowledge::remembered) || differs(*out)) {
+                        named.push_back(std::move(*out));
+                    }
+                } else if (const auto at = position_of(here, p, dimension); known.contains(at)) {
+                    patch.unknown.insert(at);
+                }
+            };
+        // The squares that left sight and are named for it, in the order of `by_level`.
+        auto left_named = std::vector<tripoint_bub_ms>{};
+        auto others_named = std::unordered_set<tripoint_bub_ms>{};
         const auto name = [&](const tripoint_bub_ms& p) {
-            const auto at = position_of(here, p, dimension);
-            if (seen(p) || patch.cells.contains(at) || patch.unknown.contains(at)) { return; }
-            if (auto out = remembered_cell(scope, p, std::nullopt)) {
-                patch.cells.emplace(at, std::move(*out));
-            } else if (known.contains(at)) {
-                patch.unknown.insert(at);
+            if (!seen(p) && !std::ranges::binary_search(left_named, p, by_level)
+                && others_named.insert(p).second) {
+                name_unseen(p, false, std::nullopt);
             }
         };
-        auto left = std::vector<tripoint_bub_ms>{};
-        std::ranges::set_difference(basis.visible, visible, std::back_inserter(left), by_level);
-        for (const auto& p : left) {
-            // Most of what leaves sight is air: it had no cell while it was seen, and neither
-            // memory nor a vehicle gives it one now.
-            if (std::ranges::binary_search(basis.live, p, by_level)
-                || remembers(you, map_local_to_abs(here, p)) || here.veh_at(p)) {
-                name(p);
+        for (auto lived_last = std::size_t{}; const auto& p : left) {
+            while (lived_last < basis.live.size() && by_level(basis.live[lived_last], p)) {
+                ++lived_last;
+            }
+            // Air had no cell while it was seen and has none now. Every vehicle square is named
+            // below.
+            const auto lived = lived_last < basis.live.size() && basis.live[lived_last] == p;
+            if (!lived && !can_be_known(p)) { continue; }
+            const auto memory = memory_at(you, map_local_to_abs(here, p), looks);
+            if (lived || memory) {
+                name_unseen(p, lived, memory);
+                left_named.push_back(p);
             }
         }
         std::ranges::for_each(vehicles, name);
@@ -1517,6 +1723,23 @@ auto capture_patch(const snapshot& previous, const bool consecutive) -> world_pa
                 }
             }
         }
+        // They are of one dimension, so the order of their positions is that of the places in the
+        // map, which take the upper half of a number and the index of the cell the lower.
+        const auto& corner = patch.world.coverage->min;
+        auto ordered = std::vector<std::uint64_t>{};
+        ordered.reserve(named.size());
+        for (const auto& value : named) {
+            const auto place =
+                (static_cast<std::uint64_t>(value.at.x - corner.x) << 20)
+                + (static_cast<std::uint64_t>(value.at.y - corner.y) << 8)
+                + static_cast<std::uint64_t>(value.at.z - corner.z);
+            ordered.push_back((place << 32) + ordered.size());
+        }
+        exp_grid_sort_packed(ordered.data(), ordered.size());
+        patch.cells.reserve(ordered.size());
+        for (const auto entry : ordered) {
+            patch.cells.push_back(std::move(named[entry & 0xffffffffu]));
+        }
     }
     basis = {
         .valid = true,
@@ -1525,7 +1748,7 @@ auto capture_patch(const snapshot& previous, const bool consecutive) -> world_pa
         .memory_owner = memory_owner,
         .tints = tint_generation(),
         .language = get_language().id,
-        .visible = std::move(visible),
+        .visible = std::move(listed),
         .live = std::move(live),
         .keys = std::move(keys),
         .vehicles = std::move(vehicles)};

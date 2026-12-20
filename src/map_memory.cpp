@@ -49,7 +49,11 @@ map_memory::map_memory()
 }
 
 auto map_memory::revision() const -> memory_revision { return { .owner = owner, .edits = mm_submap::edits() }; }
-auto map_memory::replaced() -> void { owner = ++owner_count; }
+auto map_memory::replaced() -> void
+{
+    owner = ++owner_count;
+    last = nullptr;
+}
 
 const memorized_terrain_tile &map_memory::get_tile( const tripoint_abs_ms &pos )
 {
@@ -104,7 +108,8 @@ void map_memory::memorize_terrain_tile( const tripoint_abs_ms &pos, const std::s
     sm.set_terrain_tile( p.remainder, memorized_terrain_tile{ ter, subtile, rotation } );
 }
 
-memorized_terrain_tile map_memory::get_terrain_tile( const tripoint_abs_ms &pos )
+auto map_memory::get_terrain_tile( const tripoint_abs_ms &pos ) -> const memorized_terrain_tile
+& // *NOPAD*
 {
     const auto p = project_remain<coords::sm>( pos );
     mm_submap &sm = get_submap( p.quotient_tripoint );
@@ -126,6 +131,11 @@ void map_memory::clear_memorized_tile( const tripoint_abs_ms &pos )
     sm.set_symbol( p.remainder, mm_submap::default_symbol );
     sm.set_tile( p.remainder, mm_submap::default_tile );
     sm.set_terrain_tile( p.remainder, mm_submap::default_tile );
+}
+
+auto map_memory::remembers_submap( const tripoint_abs_sm &pos ) -> bool
+{
+    return !get_submap( pos ).is_empty();
 }
 
 auto map_memory::memorized_positions() const -> std::vector<tripoint_abs_ms>
@@ -287,6 +297,15 @@ shared_ptr_fast<mm_submap> map_memory::load_submap( const tripoint_abs_sm &sm_po
 }
 
 mm_submap &map_memory::get_submap( const tripoint_abs_sm &sm_pos )
+{
+    if( last == nullptr || last_pos != sm_pos ) {
+        last = &look_up_submap( sm_pos );
+        last_pos = sm_pos;
+    }
+    return *last;
+}
+
+auto map_memory::look_up_submap( const tripoint_abs_sm &sm_pos ) -> mm_submap & // *NOPAD*
 {
     // First, try fetching from cache.
     // If it's not in cache (or cache is absent), go the long way.

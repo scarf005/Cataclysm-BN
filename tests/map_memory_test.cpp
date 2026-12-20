@@ -233,6 +233,18 @@ TEST_CASE("map_memory_revision_changes_on_every_way_memory_changes", "[map_memor
     CHECK(map_memory{}.revision() != map_memory{}.revision());
 }
 
+TEST_CASE("map_memory_remembers_submap_until_memory_is_replaced", "[map_memory]") {
+    map_memory memory;
+    const auto submap = project_to<coords::sm>(p2);
+    CHECK_FALSE(memory.remembers_submap(submap));
+    memory.memorize_symbol(p2, 'x');
+    CHECK(memory.remembers_submap(submap));
+    CHECK_FALSE(memory.remembers_submap(project_to<coords::sm>(p3)));
+    memory.clear();
+    CHECK_FALSE(memory.remembers_submap(submap));
+    CHECK(memory.get_symbol(p2) == 0);
+}
+
 TEST_CASE("map_memory_revision_ignores_reads", "[map_memory][revision]") {
     map_memory memory;
     memory.memorize_tile(p2, "f_bench", 0, 0);

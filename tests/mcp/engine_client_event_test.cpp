@@ -25,11 +25,20 @@ auto area(const int low, const int high) -> bounds {
     return {.min = pos(low, -5), .max = pos(high, 5)};
 }
 auto visible_cell(const int x) -> cell {
-    return {.at = pos(x), .known = knowledge::visible, .terrain = dirt()};
+    return {.at = pos(x), .facts = cell_facts{.terrain = dirt()}};
+}
+/// `of` after `change` of its facts.
+auto with_facts(cell of, const std::function<auto(cell_facts&)->void>& change) -> cell {
+    auto facts = *of.facts;
+    change(facts);
+    of.facts = std::move(facts);
+    return of;
 }
 auto remembered_cell(const int x) -> cell {
     return {
-        .at = pos(x), .known = knowledge::remembered, .memory = memory_layers{.terrain = dirt()}};
+        .at = pos(x),
+        .facts =
+            cell_facts{.known = knowledge::remembered, .memory = memory_layers{.terrain = dirt()}}};
 }
 auto monster(const std::string& id, const int x) -> entity {
     return {.id = id, .at = pos(x), .known = knowledge::visible, .appearance = zombie()};
@@ -45,7 +54,7 @@ auto world_of(const std::vector<cell>& cells, const std::vector<entity>& entitie
 auto any_visible(const state_value& value) -> bool {
     return std::ranges::any_of(
                value.world.cells,
-               [](const auto& entry) { return entry.second.known == knowledge::visible; })
+               [](const auto& entry) { return entry.second->known == knowledge::visible; })
         || std::ranges::any_of(value.world.entities, [](const auto& entry) {
                return entry.second.known == knowledge::visible;
            });
@@ -139,7 +148,7 @@ TEST_CASE("sight loss leaves no visible fact behind", "[engine_client_event]") {
     REQUIRE(apply_batch(receiver, {.epoch = "epoch:a", .events = {event}}));
     CHECK_FALSE(any_visible(receiver.value));
     CHECK(receiver.value.world.cells.size() == 1);
-    CHECK(receiver.value.world.cells.at(pos(1)).known == knowledge::remembered);
+    CHECK(receiver.value.world.cells.at(pos(1))->known == knowledge::remembered);
 }
 
 TEST_CASE("stream numbering and receiver continuity", "[engine_client_event]") {
@@ -239,17 +248,24 @@ TEST_CASE("events serialize with ids as decimal strings", "[engine_client_event]
 
 TEST_CASE(
     "a cell layer leaves out the kind and the default shape it implies", "[engine_client_event]") {
-    auto plain = visible_cell(1);
-    plain.terrain->subtile = "center";
-    plain.terrain->rotation = 0;
-    auto shaped = visible_cell(2);
-    shaped.terrain->subtile = "corner";
-    shaped.terrain->rotation = 3;
-    shaped.items = {look{.kind = "item", .id = "rock", .glyph = "*", .color = "gray"}};
-    shaped.furniture = look{.kind = "terrain", .id = "f_odd", .glyph = "x", .color = "gray"};
-    auto remembered = remembered_cell(3);
-    remembered.memory->overlay =
-        look{.kind = "trap", .id = "tr_x", .glyph = "^", .color = "red", .subtile = "center"};
+    const auto shaped_dirt = [](const std::string& subtile, const int rotation) {
+        auto result = dirt();
+        result.subtile = subtile;
+        result.rotation = rotation;
+        return result;
+    };
+    const auto plain = with_facts(visible_cell(1), [&](auto& facts) {
+        facts.terrain = shaped_dirt("center", 0);
+    });
+    const auto shaped = with_facts(visible_cell(2), [&](auto& facts) {
+        facts.terrain = shaped_dirt("corner", 3);
+        facts.items = {look{.kind = "item", .id = "rock", .glyph = "*", .color = "gray"}};
+        facts.furniture = look{.kind = "terrain", .id = "f_odd", .glyph = "x", .color = "gray"};
+    });
+    const auto remembered = with_facts(remembered_cell(3), [](auto& facts) {
+        facts.memory->overlay =
+            look{.kind = "trap", .id = "tr_x", .glyph = "^", .color = "red", .subtile = "center"};
+    });
     const auto wire = nlohmann::json::parse(
         serialize_snapshot(stream_of(world_of({plain, shaped, remembered})).current())
             ->parts.front());
@@ -294,17 +310,19 @@ TEST_CASE(
     "an event names the avatar members it kept instead of resending them",
     "[engine_client_event]") {
     auto first = world_of({});
-    first.world.avatar = avatar_value{
+    auto ada = avatar_value{
         .id = "e:avatar",
         .at = pos(1),
         .name = "Ada",
-        .stats = {{.id = "strength", .label = "Strength", .value = "8"}}};
-    first.world.avatar->sidebar.width = 100;
-    first.world.avatar->inventory = {{.appearance = dirt(), .name = "rock"}};
+        .stats = {{.id = "strength", .label = "Strength", .value = "8"}},
+        .inventory = {{.appearance = dirt(), .name = "rock"}}};
+    ada.sidebar.width = 100;
+    first.world.avatar = ada;
     auto stream = stream_of(first);
 
     auto walked = first;
-    walked.world.avatar->at = pos(2);
+    ada.at = pos(2);
+    walked.world.avatar = ada;
     const auto step = publish(stream, walked);
     const auto step_wire = nlohmann::json::parse(
         serialize_events({.epoch = "epoch:a", .events = {step}}));
@@ -317,8 +335,9 @@ TEST_CASE(
     CHECK(step_avatar["keep"] == nlohmann::json::parse(R"(["stats","inventory","sidebar"])"));
 
     auto hurt = walked;
-    hurt.world.avatar->sidebar.width = 90;
-    hurt.world.avatar->inventory.clear();
+    ada.sidebar.width = 90;
+    ada.inventory.clear();
+    hurt.world.avatar = ada;
     const auto next = publish(stream, hurt);
     const auto next_wire = nlohmann::json::parse(
         serialize_events({.epoch = "epoch:a", .events = {next}}));
@@ -342,10 +361,10 @@ TEST_CASE(
     value.world.coverage = bounds{.min = pos(0, -5), .max = pos(1000, 5)};
     // Cells with heavy item lists force byte-based splitting well before the cell-count cap.
     for (auto x = 0; x < 300; ++x) {
-        auto heavy = visible_cell(x);
-        heavy.items = std::vector<
-            look>(200, look{.kind = "item", .id = "rock", .glyph = "*", .color = "gray"});
-        value.world.cells[pos(x)] = heavy;
+        value.world.cells[pos(x)] = with_facts(visible_cell(x), [](auto& facts) {
+            facts.items = std::vector<
+                look>(200, look{.kind = "item", .id = "rock", .glyph = "*", .color = "gray"});
+        });
     }
     const auto stream = stream_of(value);
     const auto wire = serialize_snapshot(stream.current());
@@ -377,16 +396,20 @@ TEST_CASE("a snapshot without cells has no parts", "[engine_client_event]") {
 
 TEST_CASE(
     "a value that cannot fit one frame is a recoverable resource limit", "[engine_client_event]") {
-    auto huge = visible_cell(1);
-    huge.items =
-        std::vector<look>(20000, look{.kind = "item", .id = "rock", .glyph = "*", .color = "gray"});
+    const auto huge = with_facts(visible_cell(1), [](auto& facts) {
+        facts.items = std::vector<
+            look>(20000, look{.kind = "item", .id = "rock", .glyph = "*", .color = "gray"});
+    });
     const auto big_cell = serialize_snapshot(stream_of(world_of({huge})).current());
     REQUIRE_FALSE(big_cell);
     CHECK(big_cell.error() == error::resource_limit);
     auto crowded = world_of({});
-    crowded.world.avatar = avatar_value{.id = "e:avatar", .at = pos(1), .name = "Ada"};
-    crowded.world.avatar->inventory = std::vector<inventory_entry>(
-        6000, inventory_entry{.appearance = zombie(), .name = std::string(40, 'n')});
+    crowded.world.avatar = avatar_value{
+        .id = "e:avatar",
+        .at = pos(1),
+        .name = "Ada",
+        .inventory = std::vector<inventory_entry>(
+            6000, inventory_entry{.appearance = zombie(), .name = std::string(40, 'n')})};
     const auto big_header = serialize_snapshot(stream_of(crowded).current());
     REQUIRE_FALSE(big_header);
     CHECK(big_header.error() == error::resource_limit);
@@ -413,10 +436,10 @@ TEST_CASE(
     "resource limit",
     "[engine_client_event]") {
     const auto heavy = [](const int x, const int items) {
-        auto result = visible_cell(x);
-        result.items = std::vector<
-            look>(items, look{.kind = "item", .id = "rock", .glyph = "*", .color = "gray"});
-        return result;
+        return with_facts(visible_cell(x), [&](auto& facts) {
+            facts.items = std::vector<
+                look>(items, look{.kind = "item", .id = "rock", .glyph = "*", .color = "gray"});
+        });
     };
     auto first = world_of({});
     first.world.coverage = area(0, 100);
@@ -461,8 +484,8 @@ TEST_CASE(
     known.world.coverage = area(0, 3999);
     for (const auto x : std::views::iota(0, 4000)) {
         for (const auto y : std::views::iota(-5, 6)) {
-            known.world.cells[pos(x, y)] =
-                {.at = pos(x, y), .known = knowledge::visible, .terrain = dirt()};
+            known.world
+                .cells[pos(x, y)] = {.at = pos(x, y), .facts = cell_facts{.terrain = dirt()}};
         }
     }
     auto stream = stream_of(known);
@@ -492,8 +515,8 @@ TEST_CASE(
             next.world.coverage.reset();
             next.world.cells.clear();
         }
-        if (what == 1) { next.world.avatar.reset(); }
-        if (what == 2) { next.world.environment.reset(); }
+        if (what == 1) { next.world.avatar = std::nullopt; }
+        if (what == 2) { next.world.environment = std::nullopt; }
         const auto before = stream.current().at;
         const auto published = stream.publish({.next = next});
         REQUIRE_FALSE(published);
@@ -511,14 +534,17 @@ TEST_CASE("knowledge limits what a value may disclose", "[engine_client_event]")
         REQUIRE_FALSE(created);
         CHECK(created.error() == error::validation_failed);
     };
-    auto remembered_with_terrain = remembered_cell(1);
-    remembered_with_terrain.terrain = dirt();
+    const auto remembered_with_terrain = with_facts(remembered_cell(1), [](auto& facts) {
+        facts.terrain = dirt();
+    });
     rejects(world_of({remembered_with_terrain}));
-    auto remembered_without_memory = remembered_cell(1);
-    remembered_without_memory.memory.reset();
+    const auto remembered_without_memory = with_facts(remembered_cell(1), [](auto& facts) {
+        facts.memory.reset();
+    });
     rejects(world_of({remembered_without_memory}));
-    auto sensed_cell = cell{.at = pos(1), .known = knowledge::sensed, .terrain = dirt()};
-    rejects(world_of({sensed_cell}));
+    rejects(world_of(
+        {{.at = pos(1), .facts = cell_facts{.known = knowledge::sensed, .terrain = dirt()}}}));
+    rejects(world_of({{.at = pos(1)}}));
     auto sensed_looks = monster("e:1", 1);
     sensed_looks.known = knowledge::sensed;
     rejects(world_of({}, {sensed_looks}));

@@ -6,12 +6,14 @@
 
 #include <expected>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace engine_client {
+class json_writer;
 
 /// Everything a client reconstructs: the current boundary plus what the avatar knows.
 struct state_value {
@@ -34,8 +36,8 @@ struct changes {
     std::vector<position> forgotten = {};
     std::vector<entity> entities = {};
     std::vector<gone_entity> gone = {};
-    std::optional<avatar_value> avatar = std::nullopt;
-    std::optional<environment_value> environment = std::nullopt;
+    shared_value<avatar_value> avatar = std::nullopt;
+    shared_value<environment_value> environment = std::nullopt;
     /// Replaces the whole route; empty clears it.
     std::optional<std::vector<position>> route = std::nullopt;
     std::optional<boundary_state> interaction = std::nullopt;
@@ -90,7 +92,7 @@ struct event_value {
     /// `combat_text.shown`), which change no state.
     std::optional<presentation_value> presentation = std::nullopt;
 };
-/// Owned value with read-only access after construction.
+/// A value with read-only access after construction, which the copies of the event share.
 class public_event {
 public:
     explicit public_event(event_value value);
@@ -108,10 +110,14 @@ private:
     /// connection reads. Only an interaction change differs between forms: 0.2 adds the screen
     /// stack.
     auto seal(const std::string& epoch) -> bool;
-    event_value value_;
-    std::string wire_;
-    /// Where the event's value begins in `wire_`.
-    std::size_t element_at_ = 0;
+    struct body {
+        event_value value;
+        std::string wire = {};
+        /// Where the event's value begins in `wire`.
+        std::size_t element_at = 0;
+    };
+    /// Only the stream that makes the event writes it, before anyone else holds it.
+    std::shared_ptr<body> body_;
 };
 struct event_batch {
     std::string epoch = {};
@@ -208,11 +214,17 @@ struct cells_page {
     std::vector<position> forgotten = {};
 };
 auto serialize_cells(const cells_page& page) -> std::string;
+/// The least bytes `cells` take in an event, found without writing them.
+auto least_bytes(const std::vector<cell>& cells) -> std::size_t;
 
 /// Params of `bn.events`, with the `stack` of each boundary an event carries.
 auto serialize_events(const event_batch& batch) -> std::string;
+/// `serialize_events` of a batch of `event` alone, when its stream wrote it already and nothing in
+/// it is read from the open screens; empty otherwise.
+auto written_batch(const public_event& event) -> std::string_view;
 /// One event as it stands among the `events` of a batch.
 auto serialize_event(const event_value& value) -> std::string;
+auto serialize_event(json_writer& out, const event_value& value) -> void;
 /// A snapshot as it goes on the wire: the `bn.subscribe` result, then one `bn.snapshot.part`
 /// params value per part. Every piece fits maximum_inline_bytes; parts hold at most
 /// cells_per_part cells and are split by size, so none is empty.

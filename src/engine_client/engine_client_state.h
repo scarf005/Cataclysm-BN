@@ -6,12 +6,44 @@
 #include <compare>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace engine_client {
+
+/// An optional value that its copies share and nobody changes. Hundreds of cells hold one of a few
+/// looks, so a cell costs a pointer for it, and two that share it compare without reading it. The
+/// published state and the event that carries a change of it share its avatar and environment.
+/// Assign a changed copy to change it.
+template <typename Value> class shared_value {
+public:
+    shared_value() = default;
+    shared_value(std::nullopt_t /*none*/) {}
+    shared_value(Value value): held_(std::make_shared<const Value>(std::move(value))) {}
+    explicit operator bool() const { return held_ != nullptr; }
+    auto has_value() const -> bool;
+    auto operator*() const -> const Value& { return *held_; }
+    auto operator->() const -> const Value* { return held_.get(); }
+    auto operator==(const shared_value& other) const -> bool {
+        return held_ == other.held_ || (held_ && other.held_ && *held_ == *other.held_);
+    }
+    auto operator<=>(const shared_value& other) const -> std::compare_three_way_result_t<Value> {
+        if (held_ && other.held_) { return *held_ <=> *other.held_; }
+        return (held_ != nullptr) <=> (other.held_ != nullptr);
+    }
+
+private:
+    std::shared_ptr<const Value> held_;
+};
+
+template <typename Value> auto shared_value<Value>::has_value() const -> bool {
+    return held_ != nullptr;
+}
 
 /// Absolute map square. `dim` is the game dimension_id; "" is the primary dimension.
 struct position {
@@ -19,7 +51,16 @@ struct position {
     int x = 0;
     int y = 0;
     int z = 0;
-    auto operator<=>(const position&) const = default;
+    auto operator==(const position&) const -> bool = default;
+    /// By place before dimension: places of one dimension, as in every map of cells, compare as
+    /// numbers.
+    auto operator<=>(const position& other) const -> std::strong_ordering {
+        if (const auto order = std::tie(x, y, z) <=> std::tie(other.x, other.y, other.z);
+            order != 0) {
+            return order;
+        }
+        return dim <=> other.dim;
+    }
 };
 struct bounds {
     position min;
@@ -124,15 +165,15 @@ struct light_glow {
 };
 /// The two layers the avatar memorized for a cell.
 struct memory_layers {
-    look terrain;
-    std::optional<look> overlay = std::nullopt;
+    shared_value<look> terrain;
+    shared_value<look> overlay = std::nullopt;
     auto operator<=>(const memory_layers&) const = default;
 };
-struct cell {
-    position at;
+/// What the avatar knows of a square, whichever square it is.
+struct cell_facts {
     knowledge known = knowledge::visible;
-    std::optional<look> terrain = std::nullopt;
-    std::optional<look> furniture = std::nullopt;
+    shared_value<look> terrain = std::nullopt;
+    shared_value<look> furniture = std::nullopt;
     std::vector<field_entry> fields = {};
     /// A corpse on the square can rise; the native view marks it.
     bool reviving = false;
@@ -143,13 +184,20 @@ struct cell {
     bool roofed = false;
     std::vector<look> traps = {};
     std::vector<look> items = {};
-    std::optional<look> vehicle = std::nullopt;
+    shared_value<look> vehicle = std::nullopt;
     std::optional<int> light = std::nullopt;
     std::optional<light_glow> glow = std::nullopt;
     /// A square in sight on the avatar's level that the native view looks through: how many levels
     /// down the square is that it draws here. Bare open air has nothing else.
     std::optional<int> below = std::nullopt;
     std::optional<memory_layers> memory = std::nullopt;
+    auto operator<=>(const cell_facts&) const = default;
+};
+/// A square the avatar knows. Thousands of squares have the same few dozen facts, which they share.
+struct cell {
+    position at;
+    shared_value<cell_facts> facts = std::nullopt;
+    auto operator->() const -> const cell_facts* { return &*facts; }
     auto operator<=>(const cell&) const = default;
 };
 /// A direction the native game names: a stable id (`north`, `southwest_above`, `center`, `above`)
@@ -305,8 +353,8 @@ struct world_state {
     std::optional<bounds> view = std::nullopt;
     std::map<position, cell> cells = {};
     std::map<std::string, entity> entities = {};
-    std::optional<avatar_value> avatar = std::nullopt;
-    std::optional<environment_value> environment = std::nullopt;
+    shared_value<avatar_value> avatar = std::nullopt;
+    shared_value<environment_value> environment = std::nullopt;
     /// The native auto-move route a map click planned and not yet confirmed, nearest square first.
     std::vector<position> route = {};
     auto operator==(const world_state&) const -> bool = default;

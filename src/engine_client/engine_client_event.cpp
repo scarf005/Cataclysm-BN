@@ -38,7 +38,9 @@ auto valid_event(const event_value& value) -> bool {
 }
 /// Knowledge decides which facts a value may carry (design 3.3): remembered cells only their
 /// memory, sensed cells and entities no appearance. A capture that violates it never publishes.
-auto valid_cell(const cell& value) -> bool {
+auto valid_cell(const cell& of) -> bool {
+    if (!of.facts) { return false; }
+    const auto& value = *of.facts;
     const auto live =
         value.terrain || value.furniture || !value.fields.empty() || !value.traps.empty()
         || !value.items.empty() || value.vehicle || value.light || value.glow || value.reviving
@@ -236,14 +238,16 @@ auto remember(std::vector<message_value>& log, const message_value& line) -> voi
     if (log.size() > maximum_log_lines) { log.erase(log.begin()); }
 }
 
-public_event::public_event(event_value value): value_(std::move(value)) {}
-auto public_event::value() const -> const event_value& { return value_; }
-auto public_event::wire() const -> const std::string& { return wire_; }
+public_event::public_event(event_value value)
+    : body_(std::make_shared<body>(body{.value = std::move(value)})) {}
+auto public_event::value() const -> const event_value& { return body_->value; }
+auto public_event::wire() const -> const std::string& { return body_->wire; }
 auto public_event::element() const -> std::string_view {
     // The wire is the event inside `{"epoch":...,"events":[` and `]}`.
-    return wire_.empty()
+    const auto& [value, wire, element_at] = *body_;
+    return wire.empty()
              ? std::string_view{}
-             : std::string_view(wire_).substr(element_at_, wire_.size() - element_at_ - 2);
+             : std::string_view(wire).substr(element_at, wire.size() - element_at - 2);
 }
 
 event_stream::event_stream(snapshot initial): current_(std::move(initial)) {}
@@ -271,12 +275,12 @@ auto public_event::seal(const std::string& epoch) -> bool {
         out.value(epoch);
         out.key("events");
         out.array([&] {
-            element_at_ = out.size();
-            out.raw(serialize_event(value_));
+            body_->element_at = out.size();
+            serialize_event(out, body_->value);
         });
     });
-    wire_ = out.take();
-    return wire_.size() <= maximum_event_bytes;
+    body_->wire = out.take();
+    return body_->wire.size() <= maximum_event_bytes;
 }
 
 auto event_stream::issue(
@@ -297,7 +301,11 @@ auto event_stream::issue(
         .delta = std::move(delta),
     }};
     if (!valid_event(event.value())) { return std::unexpected(error::validation_failed); }
-    if (event.seal(current_.at.epoch)) {
+    // Many cells are counted first: an event that cannot hold them is not worth writing.
+    constexpr auto many = std::size_t{1024};
+    const auto& cells = event.value().delta.cells;
+    const auto fits = cells.size() < many || least_bytes(cells) <= maximum_event_bytes;
+    if (fits && event.seal(current_.at.epoch)) {
         current_.at.sequence = event.value().sequence;
         current_.at.revision = event.value().revision;
         return std::vector{std::move(event)};
@@ -305,7 +313,7 @@ auto event_stream::issue(
     // A delta too large for one event goes out as two, the latter half of its cells (or, with too
     // few cells, of its forgotten squares) after the rest, so a receiver applies the change without
     // a snapshot.
-    auto whole = std::move(event.value_.delta);
+    auto whole = std::move(event.body_->value.delta);
     const auto latter_half = [](auto& squares) {
         const auto half = squares.size() / 2;
         auto latter =

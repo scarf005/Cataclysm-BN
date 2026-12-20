@@ -192,7 +192,7 @@ class map_memory
          * Returns memorized base terrain tile.
          * @param pos tile position, in global ms coords.
          */
-        memorized_terrain_tile get_terrain_tile( const tripoint_abs_ms &pos );
+        auto get_terrain_tile( const tripoint_abs_ms &pos ) -> const memorized_terrain_tile &; // *NOPAD*
 
         /**
          * For autodrive use only.
@@ -212,6 +212,9 @@ class map_memory
          * @param pos tile position, in global ms coords.
          */
         int get_symbol( const tripoint_abs_ms &pos );
+
+        /// Whether a square of the submap may hold anything; none does where this is false.
+        auto remembers_submap( const tripoint_abs_sm &pos ) -> bool;
 
         /// Every position with a stored tile, terrain or symbol. Reads existing submaps only and
         /// allocates or loads none, so the cost follows what is known, not the size of the world.
@@ -255,8 +258,14 @@ class map_memory
          * @returns the submap.
          */
         mm_submap &get_submap( const tripoint_abs_sm &sm_pos );
+        auto look_up_submap( const tripoint_abs_sm &sm_pos ) -> mm_submap &; // *NOPAD*
 
         void clear_cache();
+
+        /// The submap `get_submap` gave last: callers go over squares in order, most of which lie in
+        /// the submap of the one before. Forgotten when submaps are replaced.
+        tripoint_abs_sm last_pos;
+        mm_submap *last = nullptr;
 };
 
 

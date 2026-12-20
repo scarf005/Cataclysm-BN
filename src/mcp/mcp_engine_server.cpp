@@ -231,7 +231,8 @@ auto engine_server::queue_push() -> void {
     using namespace engine_client;
     // Without credit delivery a frame is written at once; with it, when the client can be paid.
     const auto notify =
-        [this](const std::string_view method, const std::string& params, const counter through = 0) {
+        [this](const std::string_view method, const std::string_view params,
+               const counter through = 0) {
             auto frame = rpc::make_notification(method, params);
             if (!credits_) {
                 notifications_.push_back(std::move(frame));
@@ -246,13 +247,21 @@ auto engine_server::queue_push() -> void {
         };
     auto batch = event_batch{};
     auto batch_bytes = std::size_t{0};
-    /// The params of the batch's first event, which are the whole batch's while it holds no other.
+    /// The params of the batch's first event, which are the whole batch's while it holds no other;
+    /// empty when the stream wrote them.
     auto first_params = std::string{};
     const auto flush_batch = [&]() {
         if (batch.events.empty()) { return; }
         const auto through = batch.events.back().value().sequence;
-        notify("bn.events", batch.events.size() == 1 ? first_params : serialize_events(batch),
-               through);
+        if (batch.events.size() > 1) {
+            notify("bn.events", serialize_events(batch), through);
+        } else {
+            notify("bn.events",
+                   first_params.empty()
+                       ? written_batch(batch.events.front())
+                       : std::string_view(first_params),
+                   through);
+        }
         batch.events.clear();
         first_params.clear();
         batch_bytes = 0;
@@ -261,18 +270,18 @@ auto engine_server::queue_push() -> void {
     for (auto& item : push_.take()) {
         if (!(std::holds_alternative<command_result>(item) ? commands_ : subscribed_)) { continue; }
         if (const auto* pushed = std::get_if<event_push>(&item)) {
-            // Cheap for an event the stream sealed: its serialized value is taken as it is.
-            // The event is copied once: an initializer list would copy it twice.
-            auto single = event_batch{.epoch = pushed->epoch};
-            single.events.push_back(pushed->event);
-            auto params = serialize_events(single);
-            const auto bytes = params.size();
+            const auto written = written_batch(pushed->event);
+            auto params =
+                written.empty()
+                    ? serialize_events({.epoch = pushed->epoch, .events = {pushed->event}})
+                    : std::string{};
+            const auto bytes = written.size() + params.size();
             if (batch.epoch != pushed->epoch || batch_bytes + bytes > maximum_inline_bytes) {
                 flush_batch();
             }
             batch.epoch = pushed->epoch;
             if (batch.events.empty()) { first_params = std::move(params); }
-            batch.events.push_back(std::move(single.events.front()));
+            batch.events.push_back(pushed->event);
             batch_bytes += bytes;
             continue;
         }

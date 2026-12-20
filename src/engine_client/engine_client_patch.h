@@ -2,7 +2,6 @@
 
 #include "engine_client/engine_client_session.h"
 
-#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -16,14 +15,15 @@ namespace engine_client {
 /// every cell, so that publishing it costs what changed. A cell the patch does not name equals the
 /// previous one.
 struct world_patch {
-    /// Every section but the cells, which stay empty.
+    /// Every section. Its cells stay empty, unless the patch is exhaustive.
     world_state world;
-    /// The named cells the avatar knows now.
-    std::map<position, cell> cells = {};
+    /// The named cells the avatar knows now, in the order of their positions. Each differs from the
+    /// previous state.
+    std::vector<cell> cells = {};
     /// The named cells the avatar knows nothing about now; it leaves out those the previous state
     /// did not hold.
     std::set<position> unknown = {};
-    /// `cells` is every cell the avatar knows: a previous cell it does not hold is forgotten.
+    /// `world` is whole and names no cell apart: a previous cell it does not hold is forgotten.
     bool exhaustive = false;
 };
 /// The capture of `world_capture_fn` as a patch over `previous`, the state published last, naming

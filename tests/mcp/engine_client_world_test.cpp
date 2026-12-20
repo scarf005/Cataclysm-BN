@@ -100,9 +100,15 @@ auto at(const tripoint_bub_ms& p) -> ec::position {
     return {.dim = "", .x = abs.x(), .y = abs.y(), .z = abs.z()};
 }
 
-auto find_cell(const ec::world_state& state, const ec::position& p) -> const ec::cell* {
+auto find_cell(const ec::world_state& state, const ec::position& p) -> const ec::cell_facts* {
     const auto found = state.cells.find(p);
-    return found == state.cells.end() ? nullptr : &found->second;
+    return found == state.cells.end() ? nullptr : &*found->second.facts;
+}
+/// The `cells` of the wire form of squares with these facts.
+auto wire_cells(const std::vector<ec::cell_facts>& facts) -> nlohmann::json {
+    auto page = ec::cells_page{};
+    for (const auto& each : facts) { page.cells.push_back({.facts = each}); }
+    return nlohmann::json::parse(ec::serialize_cells(page))["cells"];
 }
 
 /// Independent oracle: ordinary sight and raw stored memory at z 0, no capture code involved.
@@ -126,13 +132,14 @@ auto oracle() -> std::map<ec::position, std::string> {
 
 /// A cell without the connection shape of its terrain, which also changes when a neighbour becomes
 /// known.
-auto without_shape(ec::cell value) -> ec::cell {
-    const auto strip = [](ec::look& look) {
+auto without_shape(ec::cell_facts value) -> ec::cell_facts {
+    const auto stripped = [](ec::look look) {
         look.subtile.reset();
         look.rotation.reset();
+        return look;
     };
-    if (value.terrain) { strip(*value.terrain); }
-    if (value.memory) { strip(value.memory->terrain); }
+    if (value.terrain) { value.terrain = stripped(*value.terrain); }
+    if (value.memory) { value.memory->terrain = stripped(*value.memory->terrain); }
     return value;
 }
 
@@ -246,8 +253,8 @@ TEST_CASE(
     for (const auto& [p, cell] : state.cells) {
         const auto found = expected.find(p);
         REQUIRE(found != expected.end());
-        const auto known = cell.known == ec::knowledge::visible ? "visible:" : "remembered:";
-        const auto id = cell.terrain ? cell.terrain->id : cell.memory->terrain.id;
+        const auto known = cell->known == ec::knowledge::visible ? "visible:" : "remembered:";
+        const auto id = cell->terrain ? cell->terrain->id : cell->memory->terrain->id;
         CHECK(found->second == known + id.value_or(""));
     }
 }
@@ -275,7 +282,8 @@ TEST_CASE(
     auto changed = std::set<ec::position>{};
     for (const auto& [p, cell] : after.cells) {
         const auto old = before.cells.find(p);
-        if (old == before.cells.end() || without_shape(old->second) != without_shape(cell)) {
+        if (old == before.cells.end()
+            || without_shape(*old->second.facts) != without_shape(*cell.facts)) {
             changed.insert(p);
         }
     }
@@ -300,8 +308,8 @@ TEST_CASE("world capture of a remembered cell carries only memory", "[engine_cli
     CHECK(cell->known == ec::knowledge::remembered);
     CHECK_FALSE(cell->terrain);
     REQUIRE(cell->memory);
-    CHECK(cell->memory->terrain.id == "t_floor");
-    CHECK_FALSE(cell->memory->terrain.glyph.empty());
+    CHECK(cell->memory->terrain->id == "t_floor");
+    CHECK_FALSE(cell->memory->terrain->glyph.empty());
 }
 
 TEST_CASE(
@@ -315,7 +323,7 @@ TEST_CASE(
         find_cell(state, {.dim = "", .x = below.x(), .y = below.y(), .z = below.z()});
     REQUIRE(cell != nullptr);
     CHECK(cell->known == ec::knowledge::remembered);
-    CHECK(cell->memory->terrain.id == "t_floor");
+    CHECK(cell->memory->terrain->id == "t_floor");
     CHECK(std::ranges::none_of(state.cells, [&](const auto& entry) {
         return entry.first.z == below.z() && entry.first.x == below.x() + 1;
     }));
@@ -667,7 +675,7 @@ TEST_CASE(
     REQUIRE(remembered != nullptr);
     REQUIRE(remembered->known == ec::knowledge::remembered);
     REQUIRE(remembered->memory);
-    CHECK(remembered->memory->terrain.glyph == LINE_XOXO_S);
+    CHECK(remembered->memory->terrain->glyph == LINE_XOXO_S);
 
     // A corner joins the walls to its east and south.
     for (const auto& p : {tripoint(-3, 4, 0), tripoint(-2, 4, 0), tripoint(-3, 5, 0)}) {
@@ -754,8 +762,8 @@ TEST_CASE(
     REQUIRE(remembered != nullptr);
     REQUIRE(remembered->known == ec::knowledge::remembered);
     CHECK_FALSE(remembered->light);
-    CHECK(remembered->memory->terrain.subtile == "edge");
-    CHECK(remembered->memory->terrain.rotation == 0);
+    CHECK(remembered->memory->terrain->subtile == "edge");
+    CHECK(remembered->memory->terrain->rotation == 0);
 }
 
 TEST_CASE(
@@ -839,7 +847,7 @@ TEST_CASE(
         state, {.dim = "", .x = remembered.x(), .y = remembered.y(), .z = remembered.z()});
     REQUIRE(cell != nullptr);
     REQUIRE(cell->memory);
-    CHECK(cell->memory->terrain.name == ter_id("t_floor")->name());
+    CHECK(cell->memory->terrain->name == ter_id("t_floor")->name());
 }
 
 TEST_CASE(
@@ -1297,11 +1305,11 @@ TEST_CASE(
     // A remembered square carries its memory only; what is perceived live is a visible square.
     for (const auto& [position, entry] : state.cells) {
         CAPTURE(position.x, position.y, position.z);
-        if (entry.known == ec::knowledge::remembered) {
-            CHECK(entry.memory);
-            CHECK_FALSE(entry.vehicle);
+        if (entry->known == ec::knowledge::remembered) {
+            CHECK(entry->memory);
+            CHECK_FALSE(entry->vehicle);
         }
-        if (entry.vehicle && !entry.light) { CHECK(entry.known == ec::knowledge::visible); }
+        if (entry->vehicle && !entry->light) { CHECK(entry->known == ec::knowledge::visible); }
     }
 }
 
@@ -1505,9 +1513,9 @@ auto memory_now(const remembered_wall& wall) -> std::optional<ec::memory_layers>
 TEST_CASE(
     "a remembered terrain changed in memory shows in the next capture", "[engine_client_world]") {
     const auto wall = remember_wall();
-    CHECK(memory_now(wall)->terrain.id == "t_wall");
+    CHECK(memory_now(wall)->terrain->id == "t_wall");
     get_avatar().memorize_terrain_tile(wall.abs, "t_floor", 0, 0);
-    CHECK(memory_now(wall)->terrain.id == "t_floor");
+    CHECK(memory_now(wall)->terrain->id == "t_floor");
 }
 
 TEST_CASE(
@@ -1530,9 +1538,9 @@ TEST_CASE(
     get_avatar().memorize_tile(wall.abs, "f_bench", 0, 0);
     get_avatar().memorize_symbol(wall.abs, 'B');
     REQUIRE(memory_now(wall));
-    CHECK(memory_now(wall)->terrain.glyph == "B");
+    CHECK(memory_now(wall)->terrain->glyph == "B");
     get_avatar().memorize_symbol(wall.abs, 'C');
-    CHECK(memory_now(wall)->terrain.glyph == "C");
+    CHECK(memory_now(wall)->terrain->glyph == "C");
 }
 
 TEST_CASE(
@@ -1643,8 +1651,7 @@ TEST_CASE(
     REQUIRE(remembered != nullptr);
     REQUIRE(wall->terrain->id == "t_wall");
     // The wire form: a wall terrain says so, other terrain leaves it out.
-    const auto cells = nlohmann::json::parse(
-        ec::serialize_cells({.cells = {*wall, *floor, *remembered}}))["cells"];
+    const auto cells = wire_cells({*wall, *floor, *remembered});
     REQUIRE(cells.size() == 3);
     CHECK(cells[0]["terrain"].value("wall", false));
     CHECK_FALSE(cells[1]["terrain"].contains("wall"));
@@ -1697,8 +1704,7 @@ TEST_CASE(
     REQUIRE(tabled != nullptr);
     REQUIRE(shrubbed != nullptr);
     REQUIRE(floor != nullptr);
-    const auto cells = nlohmann::json::parse(
-        ec::serialize_cells({.cells = {*tabled, *shrubbed, *floor}}))["cells"];
+    const auto cells = wire_cells({*tabled, *shrubbed, *floor});
     REQUIRE(cells.size() == 3);
     CHECK(cells[0]["furniture"].value("coverage", 0) == furn_id("f_table")->coverage);
     CHECK(cells[1]["terrain"].value("coverage", 0) == ter_id("t_shrub")->coverage);
@@ -1728,7 +1734,7 @@ TEST_CASE(
     const auto cell_at = [&](const int x, const int y) {
         const auto* cell = find_cell(state, at(square(x, y)));
         REQUIRE(cell != nullptr);
-        return nlohmann::json::parse(ec::serialize_cells({.cells = {*cell}}))["cells"][0];
+        return wire_cells({*cell})[0];
     };
     const auto terrain_form = [&](const int x, const int y) {
         return cell_at(x, y)["terrain"].value("form", std::string{});
@@ -1770,8 +1776,7 @@ TEST_CASE(
     REQUIRE(glazed != nullptr);
     REQUIRE(closed != nullptr);
     REQUIRE(wall != nullptr);
-    const auto cells = nlohmann::json::parse(
-        ec::serialize_cells({.cells = {*glazed, *closed, *wall}}))["cells"];
+    const auto cells = wire_cells({*glazed, *closed, *wall});
     REQUIRE(cells.size() == 3);
     // A window still stands in the wall's line, and says it is a window.
     CHECK(cells[0]["terrain"].value("wall", false));

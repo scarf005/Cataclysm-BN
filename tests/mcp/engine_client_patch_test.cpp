@@ -139,9 +139,9 @@ TEST_CASE(
         for (const auto y : std::views::iota(-5, 6)) {
             known.world.cells[square(x, y)] =
                 {.at = square(x, y),
-                 .known = ec::knowledge::visible,
-                 .terrain =
-                     ec::look{.kind = "terrain", .id = "t_dirt", .glyph = ".", .color = "brown"}};
+                 .facts = ec::cell_facts{
+                     .terrain = ec::
+                         look{.kind = "terrain", .id = "t_dirt", .glyph = ".", .color = "brown"}}};
         }
     }
     auto stream = ec::event_stream::create("epoch:a", known);
@@ -297,7 +297,7 @@ TEST_CASE(
     const auto patch = ec::world::capture_patch(*current, true);
     CHECK_FALSE(patch.exhaustive);
     const auto seen = std::ranges::count_if(current->value.world.cells, [](const auto& entry) {
-        return entry.second.known == ec::knowledge::visible;
+        return entry.second->known == ec::knowledge::visible;
     });
     CHECK(patch.cells.size() + patch.unknown.size() <= static_cast<std::size_t>(seen) + 8);
     CHECK(patch.cells.size() + patch.unknown.size() < current->value.world.cells.size() / 2);
@@ -404,7 +404,7 @@ TEST_CASE(
     const auto& current = watched.authority.current();
     REQUIRE(current);
     const auto seen = std::ranges::count_if(current->value.world.cells, [](const auto& entry) {
-        return entry.second.known == ec::knowledge::visible;
+        return entry.second->known == ec::knowledge::visible;
     });
     REQUIRE(seen > 10000);
     SECTION("a turn in place") {
@@ -433,7 +433,7 @@ TEST_CASE(
     REQUIRE(current);
     const auto seen = static_cast<
         std::size_t>(std::ranges::count_if(current->value.world.cells, [](const auto& entry) {
-        return entry.second.known == ec::knowledge::visible;
+        return entry.second->known == ec::knowledge::visible;
     }));
     REQUIRE(seen > 10000);
     const auto built_by = [&] {

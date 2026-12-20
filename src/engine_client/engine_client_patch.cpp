@@ -6,37 +6,50 @@
 #include <cstdlib>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <ranges>
 #include <utility>
 
 namespace engine_client {
 
 namespace {
-/// The changes that turn `from` into the state that `patch` captures. `next` is that state without
-/// its cells. The result is `diff` of the whole state, found by comparing only the named cells.
-auto diff_patch(const state_value& from, const state_value& next, const world_patch& patch)
-    -> changes {
+/// The changes that turn `from` into the state that `patch` captures. `next` is that state, without
+/// its cells unless the patch is exhaustive. The result is `diff` of the whole state, found from
+/// only the named cells, which it takes out of the patch.
+auto diff_patch(const state_value& from, const state_value& next, world_patch& patch) -> changes {
     ZoneScopedN("engine_client_diff");
+    if (patch.exhaustive) { return diff(from, next); }
     auto result = diff_sections(from, next);
+    result.cells = std::move(patch.cells);
     // Cells outside a new coverage are dropped by the coverage itself.
     const auto survives = [&](const position& at) {
         return !result.coverage || inside(*result.coverage, at);
     };
-    const auto& known = from.world.cells;
-    for (const auto& [at, value] : patch.cells) {
-        const auto old = known.find(at);
-        if (old == known.end() || old->second != value) { result.cells.push_back(value); }
-    }
-    if (patch.exhaustive) {
-        for (const auto& [at, value] : known) {
-            if (survives(at) && !patch.cells.contains(at)) { result.forgotten.push_back(at); }
-        }
-    } else {
-        for (const auto& at : patch.unknown) {
-            if (known.contains(at) && survives(at)) { result.forgotten.push_back(at); }
-        }
+    for (const auto& at : patch.unknown) {
+        if (from.world.cells.contains(at) && survives(at)) { result.forgotten.push_back(at); }
     }
     return result;
+}
+
+/// What `apply` does to the cells of a state. The changed ones are in the order of the state, where
+/// most follow the one before.
+auto adopt_cells(std::map<position, cell>& cells, const changes& delta) -> void {
+    if (delta.coverage) {
+        std::erase_if(cells, [&](const auto& entry) {
+            return !inside(*delta.coverage, entry.first);
+        });
+    }
+    for (const auto& at : delta.forgotten) { cells.erase(at); }
+    auto next = cells.begin();
+    for (const auto& value : delta.cells) {
+        if (next != cells.end() && next->first < value.at) { next = cells.lower_bound(value.at); }
+        if (next != cells.end() && next->first == value.at) {
+            next->second = value;
+        } else {
+            next = cells.emplace_hint(next, value.at, value);
+        }
+        ++next;
+    }
 }
 } // namespace
 
@@ -74,23 +87,12 @@ auto patch_publisher::publish(event_stream& stream, const publish_request& bound
         {.delta = diff_patch(current, next, patch),
          .command = boundary.command,
          .adopt = [&](state_value& value, const std::vector<public_event>& events) {
-             auto cells = std::move(value.world.cells);
              if (patch.exhaustive) {
-                 cells = std::move(patch.cells);
-             } else {
-                 for (const auto& event : events) {
-                     const auto& changed = event.value().delta;
-                     if (changed.coverage) {
-                         std::erase_if(cells, [&](const auto& entry) {
-                             return !inside(*changed.coverage, entry.first);
-                         });
-                     }
-                     for (const auto& at : changed.forgotten) { cells.erase(at); }
-                     for (const auto& entry : changed.cells) {
-                         cells.insert_or_assign(entry.at, std::move(patch.cells.at(entry.at)));
-                     }
-                 }
+                 value = std::move(next);
+                 return;
              }
+             auto cells = std::move(value.world.cells);
+             for (const auto& event : events) { adopt_cells(cells, event.value().delta); }
              value = std::move(next);
              value.world.cells = std::move(cells);
          }});
