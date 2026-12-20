@@ -464,6 +464,8 @@ auto validate_boundary(const boundary_state& state) -> std::expected<void, error
     return {};
 }
 auto same_boundary(const boundary_state& left, const boundary_state& right) -> bool {
+    // Every input has its own boundary, so most differ here without writing out both screens.
+    if (left.id != right.id) { return false; }
     // The open screens are part of what a client reads: a change of theirs alone is a change.
     return serialize_boundary(left) == serialize_boundary(right);
 }
