@@ -1162,12 +1162,23 @@ auto season_name() -> std::string {
     }
 }
 
+struct label_options {
+    const std::vector<item*>& items;
+    /// The `display_name` of the first of the items.
+    const std::string& name;
+    const std::optional<std::string>& slot;
+};
+
 /// The row text of a stack: the first cell the native inventory list prints for these items, then
 /// where a wielded or worn one is.
-auto stack_label(const std::vector<item*>& items, const std::optional<std::string>& slot)
-    -> std::string {
+auto stack_label(const label_options& options) -> std::string {
+    const auto& [items, name, slot] = options;
     static const auto preset = inventory_selector_preset{};
-    const auto caption = preset.get_cell_text(::inventory_entry{items}, 0);
+    // The list shows one item by its name, except for money.
+    const auto caption =
+        items.size() == 1 && !items.front()->is_money()
+            ? replace_colors(name)
+            : preset.get_cell_text(::inventory_entry{items}, 0);
     if (slot == "wielded") { return string_format(_("%s (wielded)"), caption); }
     if (slot == "worn") { return string_format(_("%s (worn)"), caption); }
     return caption;
@@ -1195,7 +1206,7 @@ auto stack_entry(const std::vector<item*>& items, std::optional<std::string> slo
         .count = static_cast<std::uint64_t>(count),
         .slot = slot,
         .durability = std::move(durability),
-        .label = stack_label(items, slot)};
+        .label = stack_label({.items = items, .name = name, .slot = slot})};
 }
 
 /// Gives each row its place in the list, `item:@<list>:<n>`: the same state gives the same ids in
