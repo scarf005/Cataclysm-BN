@@ -1014,8 +1014,9 @@ auto stack_entry(const std::vector<item*>& items, std::optional<std::string> slo
     const auto& thing = *items.front();
     // display_name() leads with the colored marker exactly when the native lists show one.
     const auto marker = colorize(thing.damage_symbol() + "\u00A0", thing.damage_color());
+    const auto name = thing.display_name();
     auto durability =
-        thing.display_name().starts_with(marker)
+        name.starts_with(marker)
             ? std::optional{item_durability{
                   .symbol = thing.damage_symbol(), .color = color_of(thing.damage_color())}}
             : std::nullopt;
@@ -1025,7 +1026,7 @@ auto stack_entry(const std::vector<item*>& items, std::optional<std::string> slo
         std::ranges::fold_left(items | std::views::transform(&item::count), 0, std::plus<>{});
     return {
         .appearance = item_look(thing),
-        .name = remove_color_tags(thing.display_name()),
+        .name = remove_color_tags(name),
         .count = static_cast<std::uint64_t>(count),
         .slot = slot,
         .durability = std::move(durability),
