@@ -32,9 +32,10 @@ auto set_present_callback(std::function<auto(const screen_snapshot&)->void> call
 /// Returns the most recent complete composed screen.
 auto snapshot() -> screen_snapshot;
 
-/// The most recent screen as the game itself drew it: a cell a window above the game drew over
-/// keeps what the game last drew there, also after the window closed.
-auto snapshot_below() -> screen_snapshot;
+/// The cells of the most recent screen as the game itself drew it, row-major: a cell a window above
+/// the game drew over keeps what the game last drew there, also after the window closed. The
+/// reference holds until the next draw or resize.
+auto cells_below() -> const std::vector<screen_cell>&;
 
 /// Returns the current logical terminal size in cells.
 auto screen_size() -> point;

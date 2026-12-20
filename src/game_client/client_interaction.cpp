@@ -477,14 +477,15 @@ auto composed_canvas() -> interaction_canvas {
 auto terminal_canvas(const rectangle<point>& area) -> interaction_canvas {
     // What a window above the game drew in the area is its own, so the area shows what the game
     // drew.
-    const auto screen = memory::snapshot_below();
-    const auto height = screen.width > 0 ? static_cast<int>(screen.cells.size()) / screen.width : 0;
+    const auto& screen = memory::cells_below();
+    const auto width = memory::screen_size().x;
+    const auto height = width > 0 ? static_cast<int>(screen.size()) / width : 0;
     const auto from = point(std::max(area.p_min.x, 0), std::max(area.p_min.y, 0));
-    const auto to = point(std::min(area.p_max.x, screen.width), std::min(area.p_max.y, height));
+    const auto to = point(std::min(area.p_max.x, width), std::min(area.p_max.y, height));
     auto cells = std::vector<screen_cell>{};
     for (const auto y : std::views::iota(from.y, to.y)) {
         for (const auto x : std::views::iota(from.x, to.x)) {
-            cells.push_back(screen.cells[y * screen.width + x]);
+            cells.push_back(screen[y * width + x]);
         }
     }
     return canvas_of(cells, std::max(to.x - from.x, 0));

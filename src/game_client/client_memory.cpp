@@ -128,11 +128,7 @@ auto snapshot() -> screen_snapshot {
     return result;
 }
 
-auto snapshot_below() -> screen_snapshot {
-    auto result = snapshot();
-    result.cells = state().below;
-    return result;
-}
+auto cells_below() -> const std::vector<screen_cell>& { return state().below; }
 
 auto screen_size() -> point {
     const auto& memory = state();
