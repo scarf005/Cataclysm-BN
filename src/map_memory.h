@@ -255,17 +255,12 @@ class map_memory
         /**
          * Find, load or allocate a submap.
          * Uses cache made by @ref prepare_region to speed up the lookup.
+         * Several threads may call it at once while none writes, saves or prepares a region.
          * @returns the submap.
          */
         mm_submap &get_submap( const tripoint_abs_sm &sm_pos );
-        auto look_up_submap( const tripoint_abs_sm &sm_pos ) -> mm_submap &; // *NOPAD*
 
         void clear_cache();
-
-        /// The submap `get_submap` gave last: callers go over squares in order, most of which lie in
-        /// the submap of the one before. Forgotten when submaps are replaced.
-        tripoint_abs_sm last_pos;
-        mm_submap *last = nullptr;
 };
 
 

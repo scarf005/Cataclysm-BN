@@ -10,6 +10,9 @@
 #include "map/map.h"
 #include "translations.h"
 #include "world.h"
+
+#include <mutex>
+
 const memorized_terrain_tile mm_submap::default_tile { "", 0, 0 };
 const int mm_submap::default_symbol = 0;
 
@@ -49,11 +52,7 @@ map_memory::map_memory()
 }
 
 auto map_memory::revision() const -> memory_revision { return { .owner = owner, .edits = mm_submap::edits() }; }
-auto map_memory::replaced() -> void
-{
-    owner = ++owner_count;
-    last = nullptr;
-}
+auto map_memory::replaced() -> void { owner = ++owner_count; }
 
 const memorized_terrain_tile &map_memory::get_tile( const tripoint_abs_ms &pos )
 {
@@ -298,15 +297,6 @@ shared_ptr_fast<mm_submap> map_memory::load_submap( const tripoint_abs_sm &sm_po
 
 mm_submap &map_memory::get_submap( const tripoint_abs_sm &sm_pos )
 {
-    if( last == nullptr || last_pos != sm_pos ) {
-        last = &look_up_submap( sm_pos );
-        last_pos = sm_pos;
-    }
-    return *last;
-}
-
-auto map_memory::look_up_submap( const tripoint_abs_sm &sm_pos ) -> mm_submap & // *NOPAD*
-{
     // First, try fetching from cache.
     // If it's not in cache (or cache is absent), go the long way.
     if( cache_pos != tripoint_abs_sm::zero() ) {
@@ -316,6 +306,10 @@ auto map_memory::look_up_submap( const tripoint_abs_sm &sm_pos ) -> mm_submap & 
             return *cached[idx.y() * cache_size.x() + idx.x() + zoffset];
         }
     }
+    // The submaps count their owners without care for threads, so several threads may look one up
+    // only one after the other. The submap itself stays where it is.
+    static auto lookups = std::mutex {};
+    const auto lock = std::lock_guard( lookups );
     return *fetch_submap( sm_pos );
 }
 

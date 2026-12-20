@@ -8,9 +8,13 @@
 #include "utils/lru_cache.h"
 #include "utils/string_formatter.h"
 
+#include <array>
+#include <atomic>
 #include <cstdio>
+#include <ranges>
 #include <sstream>
 #include <string>
+#include <thread>
 
 static constexpr tripoint_abs_ms p1{-SEEX - 2, -SEEY - 3, -1};
 static constexpr tripoint_abs_ms p2{5, 7, -1};
@@ -243,6 +247,30 @@ TEST_CASE("map_memory_remembers_submap_until_memory_is_replaced", "[map_memory]"
     memory.clear();
     CHECK_FALSE(memory.remembers_submap(submap));
     CHECK(memory.get_symbol(p2) == 0);
+}
+
+TEST_CASE("map_memory_is_read_by_several_threads", "[map_memory]") {
+    map_memory memory;
+    // Squares in and out of the prepared region, whose submaps are found in different ways.
+    const auto squares = std::array{p1, p2, p3, p4};
+    for (const auto& p : squares) { memory.memorize_terrain_tile(p, "t_floor", 0, 0); }
+    memory.prepare_region(p1, p2);
+    auto wrong = std::atomic<int>{0};
+    {
+        auto readers = std::array<std::jthread, 4>{};
+        for (auto& reader : readers) {
+            reader = std::jthread([&] {
+                for (const auto i : std::views::iota(0, 20000)) {
+                    const auto& p = squares[i % squares.size()];
+                    if (memory.get_terrain_tile(p).tile != "t_floor") { ++wrong; }
+                }
+            });
+        }
+    }
+    CHECK(wrong == 0);
+    // The submaps still have the owners they had, so replacing them frees each once.
+    memory.clear();
+    for (const auto& p : squares) { CHECK(memory.get_terrain_tile(p).tile.empty()); }
 }
 
 TEST_CASE("map_memory_revision_ignores_reads", "[map_memory][revision]") {
