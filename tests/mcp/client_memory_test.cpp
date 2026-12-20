@@ -190,6 +190,50 @@ TEST_CASE("generic memory client keeps source and virtual cursors separate", "[c
     CHECK(virtual_screen->cursor == point(3, 1));
 }
 
+TEST_CASE("an owed drawing waits until the screen is read or the wait ends", "[client][mcp]") {
+    auto guard = memory_screen_guard{};
+    TERMX = 8;
+    TERMY = 4;
+    game_client::memory::resize(TERMX, TERMY);
+    catacurses::stdscr = catacurses::newwin(TERMY, TERMX, point_zero);
+    catacurses::newscr = catacurses::newwin(TERMY, TERMX, point_zero);
+    catacurses::wmove(catacurses::newscr, point(3, 2));
+    auto drawn = 0;
+    const auto owe = [&]() {
+        game_client::memory::owe_drawing([&]() {
+            ++drawn;
+            catacurses::mvwprintw(catacurses::stdscr, point_zero, "map");
+            catacurses::wrefresh(catacurses::stdscr);
+        });
+    };
+
+    SECTION("without an input source it is drawn at once") {
+        owe();
+        CHECK(drawn == 1);
+        game_client::memory::draw_owed();
+        CHECK(drawn == 1);
+    }
+    SECTION("with one it waits, and the cursor stays where it was") {
+        game_client::memory::set_input_provider([](const int /*timeout*/) {
+            return input_event('x', input_event_t::keyboard);
+        });
+        owe();
+        CHECK(drawn == 0);
+        SECTION("until the boundary has been sent") { game_client::memory::draw_owed(); }
+        SECTION("until the screen is read") {
+            CHECK(game_client::memory::snapshot().cells[0].text == "m");
+        }
+        SECTION("until the input wait ends") {
+            CHECK(game_client::memory::read_input().get_first_input() == 'x');
+        }
+        CHECK(drawn == 1);
+        const auto screen = game_client::memory::snapshot();
+        CHECK(drawn == 1);
+        CHECK(screen.cells[0].text == "m");
+        CHECK(screen.cursor == point(3, 2));
+    }
+}
+
 TEST_CASE("generic memory client projects offset coordinate input", "[client][mcp][input]") {
     auto guard = memory_screen_guard{};
     REQUIRE(g != nullptr);

@@ -60,6 +60,7 @@
 #include "engine_client/tile_parts.h"
 #include "game_client/client_choice.h"
 #include "game_client/client_interaction.h"
+#include "game_client/client_memory.h"
 #include "enums.h"
 #include "event/event.h"
 #include "event/event_bus.h"
@@ -5102,31 +5103,43 @@ void game::draw( ui_adaptor &ui )
 #endif
     }
 
-    werase( w_terrain );
-    {
+    const auto draw_terrain = [this]() {
         ZoneScopedN( "game_draw_terrain" );
+        werase( w_terrain );
         draw_ter();
-    }
+    };
+    const auto refresh_terrain = [this]() {
+        {
+            ZoneScopedN( "game_draw_callbacks" );
+            for( auto it = draw_callbacks.begin(); it != draw_callbacks.end(); ) {
+                const auto cb = it->lock();
+                if( cb ) {
+                    ( *cb )();
+                    ++it;
+                } else {
+                    it = draw_callbacks.erase( it );
+                }
+            }
+        }
+        ZoneScopedN( "game_draw_wrefresh" );
+        wnoutrefresh( w_terrain );
+    };
+    // A boundary at the map carries the sidebar and no terrain text, unless a window covers them.
+    const auto terrain_waits = protocol_engine() && drawing_for_input &&
+                               ui_adaptor::layer_areas().empty();
+    if( !terrain_waits ) { draw_terrain(); }
     if( ( mon_info_cache_dirty || player_visibility_was_dirty ) &&
         player_visibility_cache_current() ) {
         ZoneScopedN( "game_draw_mon_info_update" );
         mon_info_update();
     }
-    {
-        ZoneScopedN( "game_draw_callbacks" );
-        for( auto it = draw_callbacks.begin(); it != draw_callbacks.end(); ) {
-            shared_ptr_fast<draw_callback_t> cb = it->lock();
-            if( cb ) {
-                ( *cb )();
-                ++it;
-            } else {
-                it = draw_callbacks.erase( it );
-            }
-        }
-    }
-    {
-        ZoneScopedN( "game_draw_wrefresh" );
-        wnoutrefresh( w_terrain );
+    if( terrain_waits ) {
+        game_client::memory::owe_drawing( [draw_terrain, refresh_terrain]() {
+            draw_terrain();
+            refresh_terrain();
+        } );
+    } else {
+        refresh_terrain();
     }
 
     draw_panels( true );

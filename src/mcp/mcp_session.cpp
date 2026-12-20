@@ -284,6 +284,7 @@ auto start_session() -> void {
                 return state().hub->wait_controller_ready(wait_ms);
 #endif
             },
+        .boundary_sent = game_client::memory::draw_owed,
     };
 #if defined(_WIN32)
     session.output_buffer = make_fd_output(protocol_fd);

@@ -70,7 +70,10 @@ auto resize_term(const int cell_w, const int cell_h) -> void { memory::resize(ce
 
 auto input_manager::read_input_event() -> input_event {
     // Playback waits by polling native clients. A protocol read would consume the next command.
-    if (replay::is_playing()) { return {}; }
+    if (replay::is_playing()) {
+        memory::draw_owed();
+        return {};
+    }
     memory::set_timeout(get_timeout());
     return memory::read_input();
 }

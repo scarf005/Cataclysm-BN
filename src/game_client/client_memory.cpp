@@ -29,6 +29,7 @@ struct memory_state {
     std::function<auto(const game_client::screen_snapshot&)->void> present;
     /// A window other than stdscr has been drawn since stdscr last was.
     bool overlaid = false;
+    std::function<auto()->void> owed;
 };
 
 auto state() -> memory_state& {
@@ -103,7 +104,22 @@ auto set_present_callback(std::function<auto(const screen_snapshot&)->void> call
     state().present = std::move(callback);
 }
 
+auto owe_drawing(std::function<auto()->void> draw) -> void {
+    state().owed = std::move(draw);
+    if (!state().input) { draw_owed(); }
+}
+
+auto draw_owed() -> void {
+    const auto draw = std::exchange(state().owed, {});
+    if (!draw) { return; }
+    auto* const newscr = catacurses::newscr.get<cata_cursesport::WINDOW>();
+    const auto cursor = newscr != nullptr ? newscr->cursor : point_zero;
+    draw();
+    if (newscr != nullptr) { newscr->cursor = cursor; }
+}
+
 auto snapshot() -> screen_snapshot {
+    draw_owed();
     auto& memory = state();
     auto result = screen_snapshot{
         .width = memory.width,
@@ -198,7 +214,11 @@ auto read_input() -> input_event {
     // The base window drawn after the windows on top of it would blank them.
     if (stdscr != nullptr && stdscr->draw && !state().overlaid) { draw_window(catacurses::stdscr); }
     present();
-    if (const auto provider = state().input) { return provider(state().timeout); }
+    if (const auto provider = state().input) {
+        auto event = provider(state().timeout);
+        draw_owed();
+        return event;
+    }
     auto result = input_event{};
     result.type = state().timeout > 0 ? input_event_t::timeout : input_event_t::error;
     return result;

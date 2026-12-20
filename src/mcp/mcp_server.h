@@ -37,6 +37,9 @@ struct mcp_host {
     /// Waits up to this many milliseconds for a request frame; false when none arrived.
     /// Optional. Set it to answer requests while an activity runs.
     std::function<auto(int)->bool> wait_input;
+    /// Called when the client has been sent an input boundary and its requests are waited for.
+    /// Optional.
+    std::function<auto()->void> boundary_sent;
 };
 
 using reply = std::expected<std::optional<jsonrpc::response>, jsonrpc::output_error>;

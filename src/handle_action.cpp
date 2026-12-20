@@ -516,7 +516,9 @@ input_context game::get_player_input( std::string &action )
 
             {
                 ZoneScopedN( "get_player_input_redraw_invalidated" );
+                drawing_for_input = true;
                 ui_manager::redraw_invalidated();
+                drawing_for_input = false;
             }
             auto keep_waiting = false;
             {
@@ -539,7 +541,9 @@ input_context game::get_player_input( std::string &action )
         {
             ZoneScopedN( "get_player_input_noanim_redraw" );
             invalidate_main_ui_adaptor();
+            drawing_for_input = true;
             ui_manager::redraw_invalidated();
+            drawing_for_input = false;
         }
         SCT.vSCT.clear();
 

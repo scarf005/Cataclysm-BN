@@ -1018,6 +1018,9 @@ class game : public submap_load_listener
                                   int &line, int last_line );
 
         input_context get_player_input( std::string &action );
+        /// Whether the next draw is the one before the wait for input at the map, with nothing run in
+        /// between. The protocol engine then sends the boundary before it draws the terrain.
+        bool drawing_for_input = false;
 
         // Map updating and monster spawning
         void replace_stair_monsters();

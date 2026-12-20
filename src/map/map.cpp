@@ -6589,19 +6589,6 @@ auto map::get_visibility(const lit_level ll, const visibility_variables& cache) 
     return VIS_HIDDEN;
 }
 
-static auto has_memory_at(const tripoint_bub_ms& p) -> bool {
-    if (g->u.should_show_map_memory()) {
-        int t = g->u.get_memorized_symbol(bub_to_abs(p));
-        return t != 0;
-    }
-    return false;
-}
-
-static auto get_memory_at(const tripoint_bub_ms& p) -> int {
-    if (g->u.should_show_map_memory()) { return g->u.get_memorized_symbol(bub_to_abs(p)); }
-    return ' ';
-}
-
 void map::draw(const catacurses::window& w, const tripoint_bub_ms& center) {
     // We only need to draw anything if we're not in tiles mode.
     if (is_draw_tiles_mode()) { return; }
@@ -6632,11 +6619,13 @@ void map::draw(const catacurses::window& w, const tripoint_bub_ms& center) {
         map_local_to_abs(*this, tripoint_bub_ms(min_mm_reg, center.z())),
         map_local_to_abs(*this, tripoint_bub_ms(max_mm_reg, center.z())));
 
+    const auto has_memory = g->u.should_show_map_memory();
     const auto draw_background = [&](const tripoint_bub_ms& p) {
         int sym = ' ';
         nc_color col = c_black;
-        if (has_memory_at(p)) {
-            sym = get_memory_at(p);
+        if (const auto remembered = has_memory ? g->u.get_memorized_symbol(bub_to_abs(p)) : 0;
+            remembered != 0) {
+            sym = remembered;
             col = c_brown;
         }
         wputch(w, col, sym);

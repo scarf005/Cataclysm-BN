@@ -236,6 +236,7 @@ auto server::pump_until_input(const pump_options& pump) -> bool {
     }
     pump_mode_ = true;
     finish_pending(out, err);
+    if (host_.boundary_sent) { host_.boundary_sent(); }
     while (!failed_) {
         if (pending_requests_ && !pending_response_ && !process_requests(out, err)) {
             failed_ = true;

@@ -29,6 +29,14 @@ auto set_input_provider(input_provider provider) -> void;
 /// Installs the callback invoked after the composed screen is flushed.
 auto set_present_callback(std::function<auto(const screen_snapshot&)->void> callback) -> void;
 
+/// Leaves a drawing the next input boundary does not show to a client, the text of the map, until
+/// that boundary has been sent: the client need not wait for it. `draw` runs once, at the first
+/// `draw_owed`, `snapshot` or end of an input wait. The game must not change before that, and
+/// `cells_below` does not hold the drawing until then. Without an input source it runs at once.
+auto owe_drawing(std::function<auto()->void> draw) -> void;
+/// Draws what is owed; the cursor stays where it is.
+auto draw_owed() -> void;
+
 /// Returns the most recent complete composed screen.
 auto snapshot() -> screen_snapshot;
 
