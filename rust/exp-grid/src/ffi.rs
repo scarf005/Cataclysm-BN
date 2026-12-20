@@ -86,6 +86,14 @@ pub unsafe extern "C" fn exp_grid_list_marked(
 }
 
 /// # Safety
+/// `keys` and `order` each point to `count` values, and do not overlap.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exp_grid_group_equal(keys: *const u64, count: usize, order: *mut u32) {
+    let (keys, order) = unsafe { (list(keys, count), list_mut(order, count)) };
+    crate::group_equal(keys, order);
+}
+
+/// # Safety
 /// `before` and `left` each point to `*left_count` values, `after` and `arrived` to
 /// `*arrived_count`, and no two of them overlap.
 #[unsafe(no_mangle)]

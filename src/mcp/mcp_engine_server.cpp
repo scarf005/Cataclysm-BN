@@ -384,6 +384,8 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         held_bytes_ = 0;
         // The controller decides how the game is drawn for everyone.
         game_client::set_overmap_tiles(decoded->tiles);
+        const auto alike_cells = std::ranges::contains(decoded->versions, alike_cells_version);
+        engine_client::set_alike_cells(alike_cells);
         engine_client::world::set_tint_ids({decoded->tint_ids.begin(), decoded->tint_ids.end()});
         if (decoded->view && options_.resize_viewport) {
             options_.resize_viewport(decoded->view->cols, decoded->view->rows);
@@ -394,6 +396,7 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
                 : std::nullopt;
         auto reply =
             hello_reply{.epoch = session_.epoch(), .engine = describe_engine(), .delivery = grant};
+        if (alike_cells) { reply.version = alike_cells_version; }
         // The engine words all its text in its own language, whatever the hello asked for.
         reply.identity = {.locale = reply.engine.locale, .engine_locale = reply.engine.locale};
         return rpc::make_result(request, serialize_hello(reply));

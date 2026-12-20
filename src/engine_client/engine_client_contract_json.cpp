@@ -2,6 +2,7 @@
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_event.h"
 #include "engine_client/engine_client_json_writer.h"
+#include "exp_grid.h"
 #include "translations.h"
 #include "utils/string_formatter.h"
 
@@ -9,6 +10,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <ranges>
@@ -314,6 +316,48 @@ auto write(json_writer& out, const cell& value) -> void {
     out.object([&] {
         member(out, "at", value.at);
         out.raw(shared_texts().of(value.facts));
+    });
+}
+/// Whether cells of the same facts go out as one, with the further squares in `also`.
+auto alike_cells = false;
+/// The cells of an event. A step that shows much of the map names thousands of squares, which have
+/// a hundred facts or so.
+auto write_event_cells(json_writer& out, const std::vector<cell>& cells) -> void {
+    if (!alike_cells) {
+        write(out, cells);
+        return;
+    }
+    const auto keys =
+        cells | std::views::transform([](const auto& value) {
+            return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&*value.facts));
+        })
+        | std::ranges::to<std::vector>();
+    auto order = std::vector<std::uint32_t>(keys.size());
+    exp_grid_group_equal(keys.data(), keys.size(), order.data());
+    const auto alike = [&](const std::uint32_t one, const std::uint32_t other) {
+        return keys[one] == keys[other] && cells[one].at.dim == cells[other].at.dim;
+    };
+    out.array([&] {
+        for (const auto group : order | std::views::chunk_by(alike)) {
+            const auto& first = cells[group.front()];
+            out.object([&] {
+                member(out, "at", first.at);
+                if (group.size() > 1) {
+                    out.key("also");
+                    out.array([&] {
+                        for (const auto index : group | std::views::drop(1)) {
+                            const auto& at = cells[index].at;
+                            out.array([&] {
+                                out.value(at.x);
+                                out.value(at.y);
+                                out.value(at.z);
+                            });
+                        }
+                    });
+                }
+                out.raw(shared_texts().of(first.facts));
+            });
+        }
     });
 }
 auto write(json_writer& out, const entity& value) -> void {
@@ -1093,7 +1137,10 @@ auto write(json_writer& out, const changes& delta) -> void {
     out.object([&] {
         member_if(out, "coverage", delta.coverage);
         member_if(out, "view", delta.view);
-        member_if(out, "cells", delta.cells);
+        if (!delta.cells.empty()) {
+            out.key("cells");
+            write_event_cells(out, delta.cells);
+        }
         member_if(out, "forgotten", delta.forgotten);
         member_if(out, "entities", delta.entities);
         member_if(out, "gone", delta.gone);
@@ -1297,7 +1344,9 @@ auto serialize_command_result(const command_result& value) -> std::string {
         member_if(out, "at", value.at);
     });
 }
+auto set_alike_cells(const bool joined) -> void { alike_cells = joined; }
 auto least_bytes(const std::vector<cell>& cells) -> std::size_t {
+    if (alike_cells) { return cells.size() * std::string_view("[0,0,0],").size(); }
     constexpr auto around = std::string_view(R"({"at":{"dim":"","x":0,"y":0,"z":0},},)").size();
     return std::ranges::
         fold_left(cells, std::size_t{0}, [](const std::size_t sum, const cell& value) {

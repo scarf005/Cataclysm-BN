@@ -4,6 +4,8 @@
 pub mod ffi;
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 /// Marks with 1 the squares whose light level is one of `clear`, a bit set of levels below 32, and
 /// the rest with 0.
@@ -145,6 +147,53 @@ pub fn split_changes(
     (gone + last_gone.len(), come + last_come.len())
 }
 
+/// Lists the indexes of `keys` with those of equal keys together: the groups in the order their keys
+/// first come in, and each group in its own order. `order` has room for as many as there are keys.
+pub fn group_equal(keys: &[u64], order: &mut [u32]) {
+    let mut groups = HashMap::with_hasher(BuildHasherDefault::<KeyHasher>::default());
+    // Where the next index of each group goes, which first counts the keys of the group.
+    let mut starts: Vec<u32> = Vec::new();
+    let group_of: Vec<u32> = keys
+        .iter()
+        .map(|&key| {
+            let group = *groups.entry(key).or_insert_with(|| {
+                starts.push(0);
+                starts.len() as u32 - 1
+            });
+            starts[group as usize] += 1;
+            group
+        })
+        .collect();
+    let mut first = 0;
+    for start in &mut starts {
+        first += std::mem::replace(start, first);
+    }
+    for (index, group) in group_of.into_iter().enumerate() {
+        let at = &mut starts[group as usize];
+        order[*at as usize] = index as u32;
+        *at += 1;
+    }
+}
+
+/// Mixes one number, such as an address, whose lowest bits are often all the same.
+#[derive(Default)]
+struct KeyHasher(u64);
+
+impl Hasher for KeyHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(u64::from(byte));
+        }
+    }
+    fn write_u64(&mut self, key: u64) {
+        let mixed = (self.0 ^ key).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = mixed ^ mixed >> 32;
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
 /// Sorts squares that are packed as numbers: the rank of the square, then whatever the caller keeps
 /// with it, such as its index in a list.
 pub fn sort_packed(squares: &mut [u64]) {
@@ -204,6 +253,14 @@ mod tests {
         assert_eq!(list_marked(&grid, 10, -2, &mut squares), 5);
         let listed = [[0, 0, -2], [0, 9, -2], [1, 0, -2], [1, 9, -2], [3, 9, -2]];
         assert_eq!(squares[..5], listed);
+    }
+
+    #[test]
+    fn groups_equal_keys_in_the_order_they_first_come_in() {
+        let mut order = [9; 7];
+        group_equal(&[64, 0, 64, 1 << 40, 0, 64, 8], &mut order);
+        assert_eq!(order, [0, 2, 5, 1, 4, 3, 6]);
+        group_equal(&[], &mut []);
     }
 
     #[test]

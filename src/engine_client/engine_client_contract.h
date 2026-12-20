@@ -18,8 +18,11 @@
 
 namespace engine_client {
 
-/// The one version a hello may negotiate; it names the schema and the boundaries carry the `stack`.
+/// The version a hello may negotiate; it names the schema and the boundaries carry the `stack`.
 inline constexpr auto contract_version = "0.3";
+/// The same, but that a cell of an event may stand for several squares, which a client offers
+/// beside it.
+inline constexpr auto alike_cells_version = "0.3.1";
 /// Screen-scoped invokes a controller may have waiting behind the running command.
 inline constexpr auto maximum_queued_commands = std::size_t{8};
 inline constexpr auto maximum_rows = std::size_t{200};

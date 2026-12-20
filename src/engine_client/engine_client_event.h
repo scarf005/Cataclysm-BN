@@ -214,6 +214,10 @@ struct cells_page {
     std::vector<position> forgotten = {};
 };
 auto serialize_cells(const cells_page& page) -> std::string;
+/// Whether the events written from now on name squares of the same facts as one cell. The
+/// controller decides it for everyone, and begins a subscription with a snapshot, which names every
+/// square.
+auto set_alike_cells(bool joined) -> void;
 /// The least bytes `cells` take in an event, found without writing them.
 auto least_bytes(const std::vector<cell>& cells) -> std::size_t;
 

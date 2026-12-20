@@ -37,6 +37,8 @@ Collect the `parts` snapshot parts, then apply `bn.events` in order. A gap, an e
 | `bn.command.result`      | `epoch`, `command_id`                                     | latest stage, for recovering a lost notification                               |
 | `bn.credit`              | `frames`                                                  | `credits` held after the grant                                                 |
 
+`versions` has to name `"0.3"`. A client that also offers `"0.3.1"` gets that version, in which a cell of an event may have `also`: the `[x, y, z]` of further squares in the dimension of `at` that the cell describes as well. Snapshot parts still name every square as a cell of its own.
+
 `capabilities` is `{viewport?, tiles?, tint_ids?, delivery?}`. The engine also reads these four members directly from the `bn.hello` params.
 
 Notifications from the engine:

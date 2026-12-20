@@ -1,4 +1,5 @@
 #include "avatar.h"
+#include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_session.h"
@@ -487,6 +488,18 @@ TEST_CASE("a hello is answered with the locale", "[engine_client_server]") {
             "1"));
         CHECK(contains(test.output.str(), R"("version":"0.3")"));
         CHECK_FALSE(contains(test.output.str(), R"("schema")"));
+    }
+    SECTION("a client that also offers 0.3.1 gets it") {
+        const auto cleanup = on_out_of_scope([]() { set_alike_cells(false); });
+        test.pump(
+            rpc("bn.hello", R"({"versions":["0.3.1","0.3"],"client":{"name":"t","version":"1"}})",
+                "1"));
+        CHECK(contains(test.output.str(), R"("version":"0.3.1")"));
+    }
+    SECTION("0.3.1 alone is refused") {
+        test.pump(
+            rpc("bn.hello", R"({"versions":["0.3.1"],"client":{"name":"t","version":"1"}})", "1"));
+        CHECK(contains(test.output.str(), R"("kind":"negotiation_failed")"));
     }
     SECTION("capabilities carry what the loose members do") {
         test.pump(rpc(

@@ -114,6 +114,7 @@ struct hello_reply {
     engine_info engine = {};
     std::optional<delivery_grant> delivery = std::nullopt;
     hello_identity identity = {};
+    std::string version = contract_version;
 };
 auto serialize_hello(const hello_reply& reply) -> std::string;
 auto serialize_receipt(const receipt& value) -> std::expected<std::string, error>;

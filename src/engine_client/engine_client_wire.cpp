@@ -338,9 +338,9 @@ auto decode_result_request(std::string_view input) -> std::expected<result_reque
 
 auto serialize_hello(const hello_reply& reply) -> std::string {
     using ordered = nlohmann::ordered_json;
-    const auto& [epoch, engine, delivery, identity] = reply;
+    const auto& [epoch, engine, delivery, identity, version] = reply;
     auto result = ordered{
-        {"version", contract_version},
+        {"version", version},
         {"epoch", epoch},
         {"engine",
          {{"build", engine.build},

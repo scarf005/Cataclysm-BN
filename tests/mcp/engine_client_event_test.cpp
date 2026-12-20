@@ -1,8 +1,10 @@
+#include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_event.h"
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <numeric>
@@ -697,6 +699,53 @@ TEST_CASE("a published event carries its own wire form", "[engine_client_event]"
     REQUIRE(message);
     CHECK(message->wire()
           == serialize_events({.epoch = "epoch:wire", .events = {public_event{message->value()}}}));
+}
+
+TEST_CASE(
+    "an event names squares that are alike as one cell when asked to", "[engine_client_event]") {
+    using json = nlohmann::json;
+    const auto cleanup = on_out_of_scope([]() { set_alike_cells(false); });
+    const auto floor = visible_cell(1);
+    const auto rubble = with_facts(visible_cell(2), [](auto& facts) {
+        facts.items = {look{.kind = "item", .id = "rock", .glyph = "*", .color = "gray"}};
+    });
+    const auto like = [](cell of, const position& at) {
+        of.at = at;
+        return of;
+    };
+    auto elsewhere = pos(6);
+    elsewhere.dim = "pocket";
+    const auto delta = changes{
+        .cells = {floor, rubble, like(floor, pos(3, 1)), remembered_cell(4), like(rubble, pos(5)),
+                  like(floor, pos(-7)), like(floor, elsewhere)}};
+    const auto cells_of = [&]() {
+        return json::parse(serialize_event({.delta = delta}))["changes"]["cells"];
+    };
+    const auto apart = cells_of();
+    REQUIRE(apart.size() == delta.cells.size());
+    set_alike_cells(true);
+    const auto joined = cells_of();
+    REQUIRE(joined.size() == 4);
+    CHECK(joined[0]["also"] == json::parse("[[3,1,0],[-7,0,0]]"));
+    CHECK(joined[1]["at"]["dim"] == "pocket");
+    CHECK_FALSE(joined[1].contains("also"));
+    CHECK(joined[2]["also"] == json::parse("[[5,0,0]]"));
+
+    // Taken apart again, the cells are the same.
+    auto squares = std::map<json, json>{};
+    for (auto cell : joined) {
+        const auto also = cell.contains("also") ? cell["also"] : json::array();
+        cell.erase("also");
+        squares[cell["at"]] = cell;
+        for (const auto& at : also) {
+            cell["at"]["x"] = at[0];
+            cell["at"]["y"] = at[1];
+            cell["at"]["z"] = at[2];
+            CHECK(squares.emplace(cell["at"], cell).second);
+        }
+    }
+    CHECK(squares.size() == apart.size());
+    for (const auto& cell : apart) { CHECK(squares[cell["at"]] == cell); }
 }
 
 TEST_CASE("a batch holds every event as it was sealed", "[engine_client_event]") {

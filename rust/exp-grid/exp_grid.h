@@ -33,6 +33,9 @@ auto exp_grid_list_marked(const exp_grid_level* level, exp_grid_square* squares,
 void exp_grid_split_changes(
     const exp_grid_square* before, const exp_grid_square* after, exp_grid_square* left,
     std::size_t* left_count, exp_grid_square* arrived, std::size_t* arrived_count);
+/// Lists in `order` the indexes of the keys with those of equal keys together: the groups in the
+/// order their keys first come in, and each group in its own order.
+void exp_grid_group_equal(const std::uint64_t* keys, std::size_t count, std::uint32_t* order);
 /// Sorts squares that are packed as numbers, the rank of the square in the upper bits.
 void exp_grid_sort_packed(std::uint64_t* squares, std::size_t count);
 }
