@@ -44,6 +44,16 @@ public:
     auto value(std::string_view text) -> void;
     /// One value, or several with commas between them, that is JSON already.
     auto raw(std::string_view json) -> void;
+    /// `raw` of what `write` puts at the place it is given, which has `room` bytes, and whose size
+    /// it returns.
+    template <std::invocable<char*> Write>
+    auto raw_of(const std::size_t room, Write&& write) -> void {
+        separate();
+        const auto before = text_.size();
+        text_.resize_and_overwrite(before + room, [&](char* const text, std::size_t) {
+            return before + std::forward<Write>(write)(text + before);
+        });
+    }
 
     auto size() const -> std::size_t;
     /// Takes back all but the first `size` bytes, which end in a value.

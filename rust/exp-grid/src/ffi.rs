@@ -121,3 +121,20 @@ pub unsafe extern "C" fn exp_grid_split_changes(
 pub unsafe extern "C" fn exp_grid_sort_packed(squares: *mut u64, count: usize) {
     crate::sort_packed(unsafe { list_mut(squares, count) });
 }
+
+/// # Safety
+/// `squares` points to `count` values and `text` to `count * crate::SQUARE_TEXT` others.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exp_grid_write_squares(
+    squares: *const Square,
+    count: usize,
+    text: *mut u8,
+) -> usize {
+    let (squares, text) = unsafe {
+        (
+            list(squares, count),
+            list_mut(text, count * crate::SQUARE_TEXT),
+        )
+    };
+    crate::write_squares(squares, text)
+}

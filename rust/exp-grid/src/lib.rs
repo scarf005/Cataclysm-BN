@@ -200,6 +200,44 @@ pub fn sort_packed(squares: &mut [u64]) {
     squares.sort_unstable();
 }
 
+/// The most bytes `write_squares` writes for a square.
+pub const SQUARE_TEXT: usize = "[-2147483648,-2147483648,-2147483648],".len();
+
+/// Writes the squares as JSON arrays with commas between them and returns how many bytes they take.
+/// `text` has room for `SQUARE_TEXT` bytes a square.
+pub fn write_squares(squares: &[Square], text: &mut [u8]) -> usize {
+    assert!(text.len() >= squares.len() * SQUARE_TEXT);
+    let mut at = 0;
+    for (index, square) in squares.iter().enumerate() {
+        if index > 0 {
+            text[at] = b',';
+            at += 1;
+        }
+        for (part, &number) in square.iter().enumerate() {
+            text[at] = if part == 0 { b'[' } else { b',' };
+            at = write_number(number, text, at + 1);
+        }
+        text[at] = b']';
+        at += 1;
+    }
+    at
+}
+
+/// Writes the digits of a number from `at` on and returns where they end.
+fn write_number(number: i32, text: &mut [u8], mut at: usize) -> usize {
+    if number < 0 {
+        text[at] = b'-';
+        at += 1;
+    }
+    let mut rest = number.unsigned_abs();
+    let end = at + rest.checked_ilog10().unwrap_or(0) as usize + 1;
+    for digit in text[at..end].iter_mut().rev() {
+        *digit = b'0' + (rest % 10) as u8;
+        rest /= 10;
+    }
+    end
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,6 +314,21 @@ mod tests {
         assert_eq!(
             split_changes(&before, &before, &mut left, &mut arrived),
             (0, 0)
+        );
+    }
+
+    #[test]
+    fn writes_squares_as_json() {
+        let write = |squares: &[Square]| {
+            let mut text = vec![0; squares.len() * SQUARE_TEXT];
+            let bytes = write_squares(squares, &mut text);
+            String::from_utf8(text[..bytes].to_vec()).unwrap()
+        };
+        assert_eq!(write(&[]), "");
+        assert_eq!(write(&[[0, -1, 10]]), "[0,-1,10]");
+        assert_eq!(
+            write(&[[i32::MIN; 3], [i32::MAX, 99, 100]]),
+            "[-2147483648,-2147483648,-2147483648],[2147483647,99,100]"
         );
     }
 

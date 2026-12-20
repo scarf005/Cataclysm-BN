@@ -38,4 +38,10 @@ void exp_grid_split_changes(
 void exp_grid_group_equal(const std::uint64_t* keys, std::size_t count, std::uint32_t* order);
 /// Sorts squares that are packed as numbers, the rank of the square in the upper bits.
 void exp_grid_sort_packed(std::uint64_t* squares, std::size_t count);
+/// The most bytes `exp_grid_write_squares` writes for a square.
+inline constexpr auto exp_grid_square_text = std::size_t{38};
+/// Writes the squares as JSON arrays with commas between them and returns how many bytes they take.
+/// `text` has room for `exp_grid_square_text` bytes a square.
+auto exp_grid_write_squares(const exp_grid_square* squares, std::size_t count, char* text)
+    -> std::size_t;
 }

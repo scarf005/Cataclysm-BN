@@ -344,15 +344,18 @@ auto write_event_cells(json_writer& out, const std::vector<cell>& cells) -> void
                 member(out, "at", first.at);
                 if (group.size() > 1) {
                     out.key("also");
-                    out.array([&] {
-                        for (const auto index : group | std::views::drop(1)) {
+                    const auto squares =
+                        group | std::views::drop(1) | std::views::transform([&](const auto index) {
                             const auto& at = cells[index].at;
-                            out.array([&] {
-                                out.value(at.x);
-                                out.value(at.y);
-                                out.value(at.z);
-                            });
-                        }
+                            return std::array<std::int32_t, 3>{at.x, at.y, at.z};
+                        })
+                        | std::ranges::to<std::vector>();
+                    out.array([&] {
+                        out.raw_of(squares.size() * exp_grid_square_text, [&](char* const text) {
+                            return exp_grid_write_squares(
+                                reinterpret_cast<const exp_grid_square*>(squares.data()),
+                                squares.size(), text);
+                        });
                     });
                 }
                 out.raw(shared_texts().of(first.facts));
