@@ -201,6 +201,57 @@ TEST_CASE("stream numbering and receiver continuity", "[engine_client_event]") {
     }
 }
 
+TEST_CASE("cells left for later are there for whoever reads them", "[engine_client_event]") {
+    auto stream = stream_of(world_of({visible_cell(1)}));
+    auto finished = 0;
+    // Publishes a state that shows the square as well, and leaves its cell for later.
+    const auto show = [&](const int x) {
+        auto delta = changes{};
+        delta.cells = {visible_cell(x)};
+        const auto events = stream.publish_delta(
+            {.delta = std::move(delta),
+             .adopt = [&finished, x](state_value& /*value*/, const auto& /*events*/) {
+                 return delta_request::rest{[&finished, x](state_value& value) {
+                     value.world.cells[pos(x)] = visible_cell(x);
+                     ++finished;
+                 }};
+             }});
+        REQUIRE(events);
+        REQUIRE(events->size() == 1);
+    };
+    show(2);
+    CHECK(stream.current_but_cells().at.sequence == 1);
+    CHECK_FALSE(stream.current_but_cells().value.world.cells.contains(pos(2)));
+    CHECK(finished == 0);
+    SECTION("a reader") {
+        CHECK(stream.current().value.world.cells.contains(pos(2)));
+        CHECK(stream.current().value.world.cells.size() == 2);
+        CHECK(finished == 1);
+    }
+    SECTION("the next publication") {
+        show(3);
+        CHECK(finished == 1);
+        CHECK(stream.current().value.world.cells.size() == 3);
+        CHECK(finished == 2);
+    }
+    SECTION("a publication of a whole state") {
+        const auto next = publish(stream, world_of({visible_cell(1)}));
+        CHECK(next.value().delta.forgotten == std::vector{pos(2)});
+        CHECK(stream.current().value.world.cells.size() == 1);
+    }
+    SECTION("settling") {
+        stream.settle();
+        stream.settle();
+        CHECK(stream.current_but_cells().value.world.cells.contains(pos(2)));
+        CHECK(finished == 1);
+    }
+    SECTION("a rebase drops them") {
+        REQUIRE(stream.rebase(world_of({visible_cell(5)})));
+        CHECK(stream.current().value.world.cells.size() == 1);
+        CHECK(finished == 0);
+    }
+}
+
 TEST_CASE("withheld and unchanged candidates consume nothing", "[engine_client_event]") {
     auto stream = stream_of(world_of({visible_cell(1)}));
     const auto withheld = stream.publish(

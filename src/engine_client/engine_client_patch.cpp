@@ -70,7 +70,8 @@ auto patch_publisher::oracle_mismatches() const -> const std::vector<std::string
 auto patch_publisher::publish(event_stream& stream, const publish_request& boundary)
     -> std::optional<std::vector<public_event>> {
     const auto state_of = [](const event_stream& of) {
-        return std::pair(of.current().at.epoch, of.current().at.revision);
+        const auto& at = of.current_but_cells().at;
+        return std::pair(at.epoch, at.revision);
     };
     const auto consecutive = std::exchange(continues_, std::nullopt) == state_of(stream);
     auto patch = patch_(stream.current(), consecutive);
@@ -89,12 +90,16 @@ auto patch_publisher::publish(event_stream& stream, const publish_request& bound
          .adopt = [&](state_value& value, const std::vector<public_event>& events) {
              if (patch.exhaustive) {
                  value = std::move(next);
-                 return;
+                 return delta_request::rest{};
              }
              auto cells = std::move(value.world.cells);
-             for (const auto& event : events) { adopt_cells(cells, event.value().delta); }
              value = std::move(next);
              value.world.cells = std::move(cells);
+             return delta_request::rest{[events](state_value& state) {
+                 for (const auto& event : events) {
+                     adopt_cells(state.world.cells, event.value().delta);
+                 }
+             }};
          }});
     if (!published) { return std::nullopt; }
     continues_ = state_of(stream);

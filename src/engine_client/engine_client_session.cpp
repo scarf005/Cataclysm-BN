@@ -182,7 +182,7 @@ auto session::publish_boundary(const bool settles) -> std::expected<void, error>
         post(resync_notice{
             .epoch = epoch_,
             .reason = published.error() == error::resource_limit ? "overflow" : "state_removed",
-            .lost_after = stream_->current().at.sequence});
+            .lost_after = stream_->current_but_cells().at.sequence});
         if (const auto rebased = stream_->rebase(std::move(request.next)); !rebased) {
             return rebased;
         }
@@ -191,7 +191,7 @@ auto session::publish_boundary(const bool settles) -> std::expected<void, error>
     }
     publish_messages(command);
     if (settles && active_ && active_->stage == command_stage::executing) {
-        const auto& now = stream_->current();
+        const auto& now = stream_->current_but_cells();
         const auto completed = lifecycle_->complete_at_boundary(now.at, now.value.interaction);
         if (!completed && completed.error() != error::invalid_lifecycle) {
             interrupt(completed.error());
@@ -201,6 +201,10 @@ auto session::publish_boundary(const bool settles) -> std::expected<void, error>
     }
     record();
     return {};
+}
+
+auto session::settle() const -> void {
+    if (stream_) { stream_->settle(); }
 }
 
 auto session::publish_presentation(const std::optional<std::string>& command) -> void {
@@ -229,17 +233,17 @@ auto session::current() const -> std::expected<snapshot, error> {
 
 auto session::boundary() const -> std::expected<boundary_state, error> {
     if (!stream_) { return std::unexpected(error::not_ready); }
-    return stream_->current().value.interaction;
+    return stream_->current_but_cells().value.interaction;
 }
 
 auto session::at() const -> std::optional<clock_point> {
     if (!stream_) { return std::nullopt; }
-    return stream_->current().at;
+    return stream_->current_but_cells().at;
 }
 
 auto session::standing() const -> avatar_standing {
     if (!stream_) { return {}; }
-    const auto& world = stream_->current().value.world;
+    const auto& world = stream_->current_but_cells().value.world;
     return {.at = world.avatar ? std::optional{world.avatar->at} : std::nullopt,
             .turn = world.environment ? world.environment->turn : std::string{}};
 }

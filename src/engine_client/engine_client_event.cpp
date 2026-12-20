@@ -264,7 +264,14 @@ auto event_stream::create(std::string epoch, state_value initial)
 auto event_stream::seed_log(std::vector<message_value> lines) -> void {
     for (const auto& line : lines) { remember(current_.log, line); }
 }
-auto event_stream::current() const -> const snapshot& { return current_; }
+auto event_stream::current() const -> const snapshot& {
+    settle();
+    return current_;
+}
+auto event_stream::current_but_cells() const -> const snapshot& { return current_; }
+auto event_stream::settle() const -> void {
+    if (const auto rest = std::exchange(rest_, {})) { rest(current_.value); }
+}
 
 auto public_event::seal(const std::string& epoch) -> bool {
     ZoneScopedN("engine_client_serialize_event");
@@ -352,7 +359,7 @@ auto event_stream::publish(publish_request request)
     }
     auto delta = [&] {
         ZoneScopedN("engine_client_diff");
-        return diff(current_.value, request.next);
+        return diff(current().value, request.next);
     }();
     return publish_delta(
         {.delta = std::move(delta),
@@ -360,6 +367,7 @@ auto event_stream::publish(publish_request request)
          .cause = request.cause,
          .adopt = [&](state_value& value, const std::vector<public_event>& /*events*/) {
              value = std::move(request.next);
+             return delta_request::rest{};
          }});
 }
 
@@ -372,7 +380,10 @@ auto event_stream::publish_delta(delta_request request)
         return std::unexpected(error::validation_failed);
     }
     auto events = issue(std::move(request.delta), std::move(request.command), request.cause);
-    if (events && !events->empty()) { request.adopt(current_.value, *events); }
+    if (events && !events->empty()) {
+        settle();
+        rest_ = request.adopt(current_.value, *events);
+    }
     return events;
 }
 
@@ -417,6 +428,7 @@ auto event_stream::rebase(state_value next) -> std::expected<void, error> {
     if (current_.at.revision == std::numeric_limits<counter>::max()) {
         return std::unexpected(error::resource_limit);
     }
+    rest_ = {};
     current_.value = std::move(next);
     ++current_.at.revision;
     return {};

@@ -82,6 +82,9 @@ public:
     /// Capture the live boundary and publish its change as one event. A step inside a running
     /// activity (`settles` false) is not an input boundary: the executing command stays open.
     auto publish_boundary(bool settles = true) -> std::expected<void, error>;
+    /// Finishes what the last publication left to do, once its events are sent. Whoever reads the
+    /// state before that waits for it instead.
+    auto settle() const -> void;
     /// Atomic with respect to publication: the game thread is the only writer.
     auto current() const -> std::expected<snapshot, error>;
     /// The boundary last published, which the client has seen; `not_ready` before the first.

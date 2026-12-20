@@ -170,7 +170,9 @@ auto engine_server::publish_boundary(std::ostream& out, const bool settles) -> b
         session_.interrupt(engine_client::error::not_ready);
         return false;
     }
-    return flush_push(out);
+    const auto written = flush_push(out);
+    session_.settle();
+    return written;
 }
 
 auto engine_server::after_response(std::ostream& out) -> bool {

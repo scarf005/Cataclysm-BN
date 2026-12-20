@@ -153,9 +153,12 @@ struct delta_request {
     changes delta = {};
     std::optional<std::string> command = std::nullopt;
     std::optional<counter> cause = std::nullopt;
+    /// What is left to do to a state, if anything.
+    using rest = std::function<auto(state_value&)->void>;
     /// Turns the current state into the next state. It gets the events that carry `delta`, and
-    /// must leave the state that `apply` of `delta` gives a receiver.
-    std::function<auto(state_value&, const std::vector<public_event>&)->void> adopt;
+    /// must leave the state that `apply` of `delta` gives a receiver. It may leave the cells of
+    /// that state to the rest it returns, which runs before anyone reads them.
+    std::function<auto(state_value&, const std::vector<public_event>&)->rest> adopt;
 };
 /// The one ordered stream of an epoch. A failed publication consumes no sequence, revision or ID
 /// and leaves the state unchanged.
@@ -164,6 +167,11 @@ public:
     static auto create(std::string epoch, state_value initial)
         -> std::expected<event_stream, error>;
     auto current() const -> const snapshot&;
+    /// `current`, whose cells may still be those of a state before.
+    auto current_but_cells() const -> const snapshot&;
+    /// Finishes what the last publication left to do, which `current` does otherwise. For the
+    /// time after its events are sent.
+    auto settle() const -> void;
     /// Puts lines the game wrote before this stream existed into its log: a snapshot carries them,
     /// and they take no sequence, since no subscriber can have missed an event.
     auto seed_log(std::vector<message_value> lines) -> void;
@@ -176,7 +184,7 @@ public:
     /// state costs too much to build. `validation_failed`: a changed cell or entity is not valid.
     /// `request.adopt` runs only when events were published.
     /// Example: `stream.publish_delta({.delta = diff(stream.current().value, next), .adopt =
-    /// [&](auto& value, auto&) { value = next; }})` publishes `next`.
+    /// [&](auto& value, auto&) { value = next; return delta_request::rest{}; }})` publishes `next`.
     auto publish_delta(delta_request request) -> std::expected<std::vector<public_event>, error>;
     /// A transient event: consumes a sequence, never a revision. resource_limit when it cannot fit
     /// a frame.
@@ -194,7 +202,8 @@ private:
     /// delta leads to.
     auto issue(changes delta, std::optional<std::string> command, std::optional<counter> cause)
         -> std::expected<std::vector<public_event>, error>;
-    snapshot current_;
+    mutable snapshot current_;
+    mutable delta_request::rest rest_;
 };
 
 /// Transactional reconstruction. Epoch, gap, duplicate, revision or changes violations leave the
