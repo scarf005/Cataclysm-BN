@@ -1954,7 +1954,18 @@ bool game::handle_action()
 {
     ZoneScopedN( "handle_action" );
     map_perception::acquire();
-    const auto acquire_after_action = on_out_of_scope( []() { map_perception::acquire(); } );
+    const auto acquire_after_action = on_out_of_scope( [this]() {
+        auto options = map_perception::acquire_options{};
+        // After the last action of a turn the scent is next. It neither reads nor changes what the
+        // player sees, so it spreads while the GPU computes that.
+        if( u.moves <= 0 && !u.activity && uquit == QUIT_NO ) {
+            options.while_waiting = [this]() {
+                update_player_scent();
+                player_scent_updated = true;
+            };
+        }
+        map_perception::acquire( options );
+    } );
     std::string action;
     input_context ctxt;
     action_id act = ACTION_NULL;

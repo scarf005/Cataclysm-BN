@@ -1021,6 +1021,10 @@ class game : public submap_load_listener
         /// Whether the next draw is the one before the wait for input at the map, with nothing run in
         /// between. The protocol engine then sends the boundary before it draws the terrain.
         bool drawing_for_input = false;
+        // Leaves the scent of this turn at the player's square and lets it spread.
+        void update_player_scent();
+        // The player's last action of this turn has done that already.
+        bool player_scent_updated = false;
 
         // Map updating and monster spawning
         void replace_stair_monsters();

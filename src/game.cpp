@@ -2170,11 +2170,22 @@ auto update_weather_and_body( const bool decay_fields ) -> void
 
 } // namespace
 
+void game::update_player_scent()
+{
+    if( !u.has_active_bionic( bionic_id( "bio_scent_mask" ) ) &&
+        !u.has_trait( trait_id( "DEBUG_NOSCENT" ) ) ) {
+        scent.set( u.bub_pos(), u.scent, u.get_type_of_scent() );
+        get_overmapbuffer( current_dimension_id_ ).set_scent( u.abs_omt_pos(),  u.scent );
+    }
+    scent.update( u.bub_pos(), m );
+}
+
 // MAIN GAME LOOP
 // Returns true if game is over (death, saved, quit, etc)
 bool game::do_turn()
 {
     ZoneScopedN( "game::do_turn" );
+    player_scent_updated = false;
     const auto reset_time_action_tick = on_out_of_scope( [this]() {
         action_time_scale::set_calendar_turns_this_tick_to_next_tick(
             time_action_scale_turn_remainder );
@@ -2417,12 +2428,9 @@ bool game::do_turn()
     // No-scent debug mutation has to be processed here or else it takes time to start working
     {
         ZoneScopedN( "do_turn_scent" );
-        if( !u.has_active_bionic( bionic_id( "bio_scent_mask" ) ) &&
-            !u.has_trait( trait_id( "DEBUG_NOSCENT" ) ) ) {
-            scent.set( u.bub_pos(), u.scent, u.get_type_of_scent() );
-            get_overmapbuffer( current_dimension_id_ ).set_scent( u.abs_omt_pos(),  u.scent );
+        if( !player_scent_updated ) {
+            update_player_scent();
         }
-        scent.update( u.bub_pos(), m );
     }
 
     // We need floor cache before checking falling 'n stuff
@@ -2477,8 +2485,8 @@ bool game::do_turn()
     {
         ZoneScopedN( "do_turn_monster_visibility_cache" );
         m.build_map_cache( get_levz(), false );
-        // Overlap the player's visibility pass with the rest of the turn.
-        if( player_visibility_refresh_allowed( u ) ) {
+        // Overlap the player's visibility pass with the rest of the turn. Clean caches need none.
+        if( m.visibility_caches_dirty() && player_visibility_refresh_allowed( u ) ) {
             m.begin_visibility_prefetch( u.bub_pos().z() );
         }
     }
