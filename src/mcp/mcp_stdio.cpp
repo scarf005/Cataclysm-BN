@@ -70,6 +70,7 @@ namespace {
 constexpr auto final_drain = std::chrono::seconds(2);
 /// The size asked for the output pipe, in bytes; Linux gives no more to an ordinary process.
 [[maybe_unused]] constexpr auto pipe_size = 1 << 20;
+[[maybe_unused]] constexpr auto default_pipe_size = 1 << 16;
 /// The longest a flush of a frame waits for its reader to take it before the rest is left for
 /// later.
 constexpr auto frame_wait = std::chrono::milliseconds(10);
@@ -253,8 +254,11 @@ struct stdio_hub::connection {
           buffered({.fd = output_fd, .bound = options.output_bound, .wait = frame_wait}) {
 #    if defined(F_SETPIPE_SZ)
         // The event of a step is larger than a pipe is by default, and would wait for its reader.
-        // A descriptor that refuses keeps the size it has.
-        static_cast<void>(fcntl(output_fd, F_SETPIPE_SZ, pipe_size));
+        // The system refuses a size that takes the pipes of the user over their limit, where a
+        // smaller one may do. A descriptor that refuses them all keeps the size it has.
+        for (auto size = pipe_size; size > default_pipe_size; size /= 2) {
+            if (fcntl(output_fd, F_SETPIPE_SZ, size) >= 0) { break; }
+        }
 #    endif
     }
     ~connection() { close(out_fd); }

@@ -1704,12 +1704,13 @@ struct hub_rig {
             bn::mcp::engine_options{.authority = &test.authority});
         REQUIRE(pipe(to_engine.data()) == 0);
         REQUIRE(pipe(from_engine.data()) == 0);
-        // A pipe this small fills at once, so the engine's output stalls without a big flood.
-        REQUIRE(fcntl(from_engine[1], F_SETPIPE_SZ, 4096) >= 4096);
         REQUIRE(fcntl(to_engine[1], F_SETFL, O_NONBLOCK) == 0);
         REQUIRE(fcntl(from_engine[0], F_SETFL, O_NONBLOCK) == 0);
         hub = std::make_unique<
             bn::mcp::stdio_hub>(to_engine[0], from_engine[1], std::move(server), options);
+        // A pipe this small fills at once, so the engine's output stalls without a big flood. The
+        // hub asks for a larger one when it starts.
+        REQUIRE(fcntl(from_engine[1], F_SETPIPE_SZ, 4096) == 4096);
     }
     ~hub_rig() {
         // The hub closes the engine's output end itself; the test's ends and the engine's input end
