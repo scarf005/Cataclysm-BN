@@ -211,6 +211,8 @@ auto serialize_cells(const cells_page& page) -> std::string;
 
 /// Params of `bn.events`, with the `stack` of each boundary an event carries.
 auto serialize_events(const event_batch& batch) -> std::string;
+/// One event as it stands among the `events` of a batch.
+auto serialize_event(const event_value& value) -> std::string;
 /// A snapshot as it goes on the wire: the `bn.subscribe` result, then one `bn.snapshot.part`
 /// params value per part. Every piece fits maximum_inline_bytes; parts hold at most
 /// cells_per_part cells and are split by size, so none is empty.

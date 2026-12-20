@@ -1,5 +1,6 @@
 #include "engine_client/engine_client_event.h"
 
+#include "engine_client/engine_client_json_writer.h"
 #include "profile.h"
 
 #include <algorithm>
@@ -263,10 +264,18 @@ auto event_stream::current() const -> const snapshot& { return current_; }
 
 auto public_event::seal(const std::string& epoch) -> bool {
     ZoneScopedN("engine_client_serialize_event");
-    wire_ = serialize_events({.epoch = epoch, .events = {*this}});
-    // A quote inside the epoch is escaped, so the first `,"events":[` is the key's.
-    constexpr auto events_key = std::string_view(R"(,"events":[)");
-    element_at_ = wire_.find(events_key) + events_key.size();
+    // The params of a batch of this event alone, without a copy of the event for the batch.
+    auto out = json_writer{};
+    out.object([&] {
+        out.key("epoch");
+        out.value(epoch);
+        out.key("events");
+        out.array([&] {
+            element_at_ = out.size();
+            out.raw(serialize_event(value_));
+        });
+    });
+    wire_ = out.take();
     return wire_.size() <= maximum_event_bytes;
 }
 
