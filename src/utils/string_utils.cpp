@@ -8,6 +8,7 @@
 #include "utils/pinyin.h"
 
 #include <algorithm>
+#include <initializer_list>
 #include <locale>
 #include <sstream>
 
@@ -268,20 +269,26 @@ auto replace_all(std::string input, const std::string& what, const std::string& 
 }
 
 auto replace_colors(std::string text) -> std::string {
-    static const std::vector<std::pair<std::string, std::string>> info_colors =
-        {{"info", get_all_colors().get_name(c_cyan)},
-         {"stat", get_all_colors().get_name(c_light_blue)},
-         {"header", get_all_colors().get_name(c_magenta)},
-         {"bold", get_all_colors().get_name(c_white)},
-         {"dark", get_all_colors().get_name(c_dark_gray)},
-         {"good", get_all_colors().get_name(c_green)},
-         {"bad", get_all_colors().get_name(c_red)},
-         {"neutral", get_all_colors().get_name(c_yellow)}};
+    // Each tag with the color tag that stands for it.
+    static const auto tags = [] {
+        auto result = std::vector<std::pair<std::string, std::string>>{};
+        for (const auto& [name, color] : std::initializer_list<std::pair<std::string, nc_color>>{
+                 {"info", c_cyan},
+                 {"stat", c_light_blue},
+                 {"header", c_magenta},
+                 {"bold", c_white},
+                 {"dark", c_dark_gray},
+                 {"good", c_green},
+                 {"bad", c_red},
+                 {"neutral", c_yellow}}) {
+            result
+                .emplace_back("<" + name + ">", "<color_" + get_all_colors().get_name(color) + ">");
+            result.emplace_back("</" + name + ">", "</color>");
+        }
+        return result;
+    }();
 
-    for (auto& elem : info_colors) {
-        text = replace_all(text, "<" + elem.first + ">", "<color_" + elem.second + ">");
-        text = replace_all(text, "</" + elem.first + ">", "</color>");
-    }
+    for (const auto& [tag, color] : tags) { text = replace_all(std::move(text), tag, color); }
 
     return text;
 }
