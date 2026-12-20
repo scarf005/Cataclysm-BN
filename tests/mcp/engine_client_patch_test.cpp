@@ -726,7 +726,9 @@ TEST_CASE(
     "[engine_client_patch]") {
     make_open_ground(0);
     auto watched = watched_session{};
+    watched.patch_with(&counting_patch);
     watched.publish();
+    exhaustive_continuations = 0;
     auto reader = watched.authority.open_push();
     auto receiver = watched.authority.current();
     REQUIRE(receiver);
@@ -747,6 +749,37 @@ TEST_CASE(
     REQUIRE(now);
     CHECK(receiver->value.world.cells.size() > 3000);
     CHECK(ec::same_state(receiver->value, now->value));
+    // The next patch builds on the state those events led to.
+    watched.publish();
+    CHECK(exhaustive_continuations == 0);
+}
+
+namespace {
+auto last_consecutive = std::optional<bool>{};
+} // namespace
+
+TEST_CASE("a patch continues only the state its publisher published", "[engine_client_patch]") {
+    const auto state = ec::state_value{
+        .interaction = {.id = "boundary:1", .ready = {.phase = "menu"}},
+        .world = forgotten_world()};
+    auto stream = ec::event_stream::create("epoch:a", state);
+    REQUIRE(stream);
+    auto patches = ec::patch_publisher(
+        &forgotten_world, [](const ec::snapshot& /*previous*/, const bool consecutive) {
+            last_consecutive = consecutive;
+            return ec::world_patch{.world = forgotten_world(), .exhaustive = true};
+        });
+    const auto consecutive = [&] {
+        REQUIRE(patches.publish(*stream, {.next = {.interaction = state.interaction}}));
+        return last_consecutive;
+    };
+    CHECK(consecutive() == false);
+    CHECK(consecutive() == true);
+    REQUIRE(stream->publish_message(
+        {.message = {.id = 1, .text = "a message", .kind = "neutral", .label = "a message"}}));
+    CHECK(consecutive() == true);
+    REQUIRE(stream->rebase(state));
+    CHECK(consecutive() == false);
 }
 
 /// Milliseconds a publication costs with a full capture and with a patch, for an avatar who has

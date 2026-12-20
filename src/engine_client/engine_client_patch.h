@@ -7,6 +7,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace engine_client {
@@ -49,9 +50,10 @@ public:
 private:
     world_capture_fn whole_;
     world_patch_fn patch_;
-    /// The epoch of the stream whose state is what the last patch stood for, which the next one
-    /// builds on; empty when no stream has such a state.
-    std::string continues_;
+    /// The epoch and revision of the state the last patch stood for, which the next one builds on;
+    /// none when no stream has such a state. Messages and animations leave the revision as it is, a
+    /// change published as several events raises it by each of them.
+    std::optional<std::pair<std::string, counter>> continues_;
     bool oracle_ = false;
     bool oracle_aborts_ = false;
     std::vector<std::string> oracle_mismatches_;

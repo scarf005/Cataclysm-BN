@@ -1280,7 +1280,6 @@ auto capture_sections(map& here, const avatar& you, const std::string& dimension
 struct patch_basis {
     bool valid = false;
     std::string epoch = {};
-    counter revision = 0;
     std::optional<bounds> coverage = std::nullopt;
     std::uint64_t memory_owner = 0;
     std::size_t tints = 0;
@@ -1387,10 +1386,9 @@ auto capture_patch(const snapshot& previous, const bool consecutive) -> world_pa
             ? shift_between(*basis.coverage, *patch.world.coverage)
             : std::nullopt;
     const auto continues =
-        consecutive && basis.valid && basis.epoch == previous.at.epoch
-        && previous.at.revision >= basis.revision && previous.at.revision - basis.revision <= 1
-        && moved && changes && basis.memory_owner == memory_owner
-        && basis.tints == tint_generation() && basis.language == get_language().id;
+        consecutive && basis.valid && basis.epoch == previous.at.epoch && moved && changes
+        && basis.memory_owner == memory_owner && basis.tints == tint_generation()
+        && basis.language == get_language().id;
     const auto view = map_perception::current_sight();
     const auto scope =
         capture_scope{.here = here, .you = you, .dimension = dimension, .view = view};
@@ -1484,7 +1482,6 @@ auto capture_patch(const snapshot& previous, const bool consecutive) -> world_pa
     basis = {
         .valid = true,
         .epoch = previous.at.epoch,
-        .revision = previous.at.revision,
         .coverage = patch.world.coverage,
         .memory_owner = memory_owner,
         .tints = tint_generation(),

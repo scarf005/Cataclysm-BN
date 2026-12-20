@@ -56,7 +56,10 @@ auto patch_publisher::oracle_mismatches() const -> const std::vector<std::string
 
 auto patch_publisher::publish(event_stream& stream, const publish_request& boundary)
     -> std::optional<std::vector<public_event>> {
-    const auto consecutive = std::exchange(continues_, {}) == stream.current().at.epoch;
+    const auto state_of = [](const event_stream& of) {
+        return std::pair(of.current().at.epoch, of.current().at.revision);
+    };
+    const auto consecutive = std::exchange(continues_, std::nullopt) == state_of(stream);
     auto patch = patch_(stream.current(), consecutive);
     const auto& current = stream.current().value;
     if (!validate_boundary(boundary.next.interaction)
@@ -92,7 +95,7 @@ auto patch_publisher::publish(event_stream& stream, const publish_request& bound
              value.world.cells = std::move(cells);
          }});
     if (!published) { return std::nullopt; }
-    continues_ = stream.current().at.epoch;
+    continues_ = state_of(stream);
     if (before) { check_oracle(stream, *before, *published); }
     return std::move(*published);
 }
@@ -135,7 +138,7 @@ auto patch_publisher::check_oracle(
     if (oracle_aborts_) { std::abort(); }
     // Go on from the full capture, so that one miss does not hide the next.
     static_cast<void>(stream.rebase(full));
-    continues_.clear();
+    continues_.reset();
 }
 
 } // namespace engine_client
