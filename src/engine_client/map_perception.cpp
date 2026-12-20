@@ -479,6 +479,25 @@ auto clear_levels_of(const map& here) -> clear_levels {
     }
     return clear;
 }
+/// Which squares of a level hold a clear light, by the index of its cache; empty while the level
+/// has no visibility cache.
+auto clear_squares_of(const level_cache& cache, const clear_levels& clear) -> std::vector<uint8_t> {
+    const auto squares = static_cast<size_t>(cache.cache_x * cache.cache_y);
+    auto result = std::vector<uint8_t>{};
+    if (cache.visibility_cache.size() < squares) { return result; }
+    result.resize(squares);
+    // Every step looks at some 270,000 squares. A pass per clear light level compares them in
+    // vector instructions, which a table lookup per square does not allow.
+    const auto seen = std::span(result);
+    const auto lights = std::span(cache.visibility_cache);
+    for (const auto light : std::views::iota(size_t{0}, clear.size())) {
+        if (!clear[light]) { continue; }
+        for (auto i = size_t{0}; i < squares; ++i) {
+            seen[i] |= lights[i] == static_cast<lit_level>(light);
+        }
+    }
+    return result;
+}
 } // namespace
 
 auto visible_cells(const map& here) -> std::vector<tripoint_bub_ms> {
@@ -504,15 +523,14 @@ auto visible_cells(const map& here) -> std::vector<tripoint_bub_ms> {
     auto result = std::vector<tripoint_bub_ms>{};
     for (const auto z : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
         const auto& cache = here.access_cache(z);
-        if (cache.visibility_cache.size() < static_cast<size_t>(cache.cache_x * cache.cache_y)) {
-            continue;
-        }
+        const auto seen = clear_squares_of(cache, clear);
+        if (seen.empty()) { continue; }
         for (const auto x : std::views::iota(0, cache.cache_x)) {
-            for (const auto y : std::views::iota(0, cache.cache_y)) {
-                if (!clear[static_cast<size_t>(cache.visibility_cache[cache.idx(x, y)])]) {
-                    continue;
-                }
-                const auto p = tripoint_bub_ms(x, y, z);
+            const auto row = std::span(seen).subspan(cache.idx(x, 0), cache.cache_y);
+            for (auto at = std::ranges::find(row, 1); at != row.end();
+                 at = std::find(std::next(at), row.end(), 1)) {
+                const auto p =
+                    tripoint_bub_ms(x, static_cast<int>(std::distance(row.begin(), at)), z);
                 if (!blind || normally_visible(here, p)) { result.push_back(p); }
             }
         }
@@ -628,21 +646,7 @@ auto clear_squares(const map& here, const int zlev) -> clear_squares_t {
     const auto clear = clear_levels_of(here);
     auto result = clear_squares_t{};
     for (const auto z : std::views::iota(-OVERMAP_DEPTH, zlev + 1)) {
-        const auto& cache = here.access_cache(z);
-        const auto squares = static_cast<size_t>(cache.cache_x * cache.cache_y);
-        auto& level = result.emplace_back();
-        if (cache.visibility_cache.size() < squares) { continue; }
-        level.resize(squares);
-        // Every step looks at some 270,000 squares. A pass per clear light level compares them in
-        // vector instructions, which a table lookup per square does not allow.
-        const auto seen = std::span(level);
-        const auto lights = std::span(cache.visibility_cache);
-        for (const auto light : std::views::iota(size_t{0}, clear.size())) {
-            if (!clear[light]) { continue; }
-            for (auto i = size_t{0}; i < squares; ++i) {
-                seen[i] |= lights[i] == static_cast<lit_level>(light);
-            }
-        }
+        result.push_back(clear_squares_of(here.access_cache(z), clear));
     }
     return result;
 }
