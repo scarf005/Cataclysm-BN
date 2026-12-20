@@ -1,4 +1,5 @@
 #include "catch/catch.hpp"
+#include "item.h"
 #include "thread_pool.h"
 
 #include <algorithm>
@@ -41,4 +42,15 @@ TEST_CASE("nested_parallel_loop_exceptions_reach_caller", "[thread_pool]") {
     auto visits = std::atomic<int>{0};
     parallel_for(0, 3, [&](int /*index*/) { visits.fetch_add(1); });
     CHECK(visits.load() == 3);
+}
+
+TEST_CASE("threads_reset_null_items_of_their_own", "[thread_pool][item]") {
+    REQUIRE(get_thread_pool().num_workers() > 0);
+    auto& mine = null_item_reference();
+    mine.set_var("changed_here", "yes");
+    const auto theirs =
+        get_thread_pool().submit_returning([]() { return &null_item_reference(); }).get();
+    CHECK(theirs != &mine);
+    CHECK(mine.has_var("changed_here"));
+    CHECK_FALSE(null_item_reference().has_var("changed_here"));
 }

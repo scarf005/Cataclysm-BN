@@ -250,7 +250,8 @@ static const itype *nullitem()
 
 item &null_item_reference()
 {
-    static item result{};
+    // Map generation on worker threads asks for one too.
+    static thread_local auto result = item{};
     // reset it, in case a previous caller has changed it
     result = item();
     return result;

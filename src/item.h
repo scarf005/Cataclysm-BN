@@ -218,7 +218,7 @@ inline bool is_crafting_component( const item &component );
 
 /**
  * Returns a reference to a null item (see @ref item::is_null). The reference is always valid
- * and stays valid until the program ends.
+ * and stays valid until its thread ends. Each thread has one item, which every call resets.
  */
 item &null_item_reference();
 
