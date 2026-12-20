@@ -484,10 +484,11 @@ TEST_CASE(
     "jsonrpc_output_checks_all_bytes_before_write_and_reports_transport_loss",
     "[engine_client_jsonrpc]") {
     auto output = std::ostringstream{};
-    REQUIRE(rpc::write_frame(output, "{\n\"result\": [1, 2], \"id\":\"a\\n b\"\n}"));
+    REQUIRE(rpc::write_frame(output, R"({"result":[1,2],"id":"a\n b"})"));
     CHECK(output.str() == "{\"result\":[1,2],\"id\":\"a\\n b\"}\n");
     const auto before = output.str();
-    CHECK_FALSE(rpc::write_frame(output, "{} garbage"));
+    // A line break would end the frame early.
+    CHECK(rpc::write_frame(output, "{}\n{}").error() == rpc::output_error::invalid_value);
     CHECK(output.str() == before);
     CHECK(rpc::write_frame(output, std::string(rpc::maximum_frame_bytes + 1, ' ')).error()
           == rpc::output_error::resource_limit);

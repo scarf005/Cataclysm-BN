@@ -174,8 +174,8 @@ auto engine_server::publish_boundary(std::ostream& out, const bool settles) -> b
 }
 
 auto engine_server::after_response(std::ostream& out) -> bool {
-    for (const auto& frame : std::exchange(notifications_, {})) {
-        if (!rpc::write_frame(out, frame)) { return false; }
+    for (auto& frame : std::exchange(notifications_, {})) {
+        if (!rpc::write_frame(out, std::move(frame))) { return false; }
     }
     if (!write_held(out)) { return false; }
     if (held_.size() <= engine_client::maximum_held_frames
@@ -204,11 +204,12 @@ auto engine_server::after_response(std::ostream& out) -> bool {
 
 auto engine_server::write_held(std::ostream& out) -> bool {
     while (!held_.empty() && (!held_.front().credited || credits_.value_or(0) > 0)) {
-        const auto& next = held_.front();
-        if (!rpc::write_frame(out, next.bytes)) { return false; }
+        auto& next = held_.front();
+        const auto size = next.bytes.size();
+        if (!rpc::write_frame(out, std::move(next.bytes))) { return false; }
         if (next.credited) { --*credits_; }
         delivered_through_ = std::max(delivered_through_, next.through);
-        held_bytes_ -= next.bytes.size();
+        held_bytes_ -= size;
         held_.pop_front();
     }
     return true;

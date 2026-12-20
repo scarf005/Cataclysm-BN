@@ -400,8 +400,10 @@ auto server::process_requests(std::ostream& out, std::ostream& err) -> bool {
     pending_requests_.reset();
     auto frame = std::move(*deferred_frame_);
     deferred_frame_.reset();
-    const auto bytes = std::move(frame).finish();
-    if (!bytes || !rpc::write_frame(out, *bytes) || !after_response(out)) { return terminal(); }
+    auto bytes = std::move(frame).finish();
+    if (!bytes || !rpc::write_frame(out, std::move(*bytes)) || !after_response(out)) {
+        return terminal();
+    }
     return true;
 }
 

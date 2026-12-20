@@ -139,10 +139,12 @@ private:
     std::optional<output_error> failure_ = std::nullopt;
 };
 
-/// Validates and bounds the complete frame before any stream write. On stream failure,
-/// return io_error and close the connection: OS-level partial writes cannot be rolled back.
-/// Nullopt means no write/flush. JSON whitespace is compacted for newline-delimited stdio.
-auto write_frame(std::ostream& output, const std::optional<std::string>& frame)
+/// Writes a frame that `response_frame` or `make_notification` built, and flushes. Those check or
+/// serialize what it holds: parsing it once more cost a step over a millisecond. The size and the
+/// line break that would end the frame early are checked before any stream write. On stream
+/// failure, return io_error and close the connection: OS-level partial writes cannot be rolled
+/// back. Nullopt means no write/flush.
+auto write_frame(std::ostream& output, std::optional<std::string> frame)
     -> std::expected<void, output_error>;
 
 /// Thrown by the readers below when a value breaks its rule.

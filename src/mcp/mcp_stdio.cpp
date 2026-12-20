@@ -17,7 +17,9 @@
 #if defined(_WIN32)
 #    include <io.h>
 #else
+#    include <fcntl.h>
 #    include <poll.h>
+#    include <sys/uio.h>
 #    include <unistd.h>
 #endif
 
@@ -66,6 +68,8 @@ namespace {
 
 /// How long shutdown waits for a reader to take the output still pending.
 constexpr auto final_drain = std::chrono::seconds(2);
+/// The size asked for the output pipe, in bytes; Linux gives no more to an ordinary process.
+[[maybe_unused]] constexpr auto pipe_size = 1 << 20;
 /// The longest a flush of a frame waits for its reader to take it before the rest is left for
 /// later.
 constexpr auto frame_wait = std::chrono::milliseconds(10);
@@ -79,12 +83,17 @@ auto ready_now(const int fd, const short events) -> bool {
 }
 auto would_block() -> bool { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
 /// A pipe may be blocking, and the client's end may be shared with other processes, so it is not
-/// made non-blocking: it is read only when readable, and written at most PIPE_BUF bytes, which a
-/// writable pipe takes at once.
+/// made non-blocking: it is read only when readable. Where one write can be told not to block, the
+/// pipe takes all it has room for; otherwise at most PIPE_BUF bytes, which a writable pipe takes at
+/// once.
 auto receive(const int fd, char* data, const std::size_t size) -> std::ptrdiff_t {
     return ready_now(fd, POLLIN) ? read(fd, data, size) : -1;
 }
 auto transmit(const int fd, const char* data, const std::size_t size) -> std::ptrdiff_t {
+#    if defined(RWF_NOWAIT) && !defined(__ANDROID__)
+    const auto rest = iovec{.iov_base = const_cast<char*>(data), .iov_len = size};
+    if (const auto wrote = pwritev2(fd, &rest, 1, -1, RWF_NOWAIT); wrote > 0) { return wrote; }
+#    endif
     return ready_now(fd, POLLOUT) ? write(fd, data, std::min<std::size_t>(size, PIPE_BUF)) : -1;
 }
 
@@ -241,7 +250,13 @@ struct stdio_hub::connection {
         : in_fd(input_fd),
           out_fd(output_fd),
           input(input_fd, jsonrpc::maximum_frame_bytes),
-          buffered({.fd = output_fd, .bound = options.output_bound, .wait = frame_wait}) {}
+          buffered({.fd = output_fd, .bound = options.output_bound, .wait = frame_wait}) {
+#    if defined(F_SETPIPE_SZ)
+        // The event of a step is larger than a pipe is by default, and would wait for its reader.
+        // A descriptor that refuses keeps the size it has.
+        static_cast<void>(fcntl(output_fd, F_SETPIPE_SZ, pipe_size));
+#    endif
+    }
     ~connection() { close(out_fd); }
     connection(const connection&) = delete;
     auto operator=(const connection&) -> connection& = delete;

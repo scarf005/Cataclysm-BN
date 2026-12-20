@@ -217,8 +217,11 @@ auto make_result(const request& input, std::string_view result)
 }
 auto make_notification(const std::string_view method, const std::string_view params)
     -> std::string {
-    return R"({"jsonrpc":"2.0","method":)" + nlohmann::json(method).dump() + R"(,"params":)"
-         + std::string{params} + "}";
+    auto result = R"({"jsonrpc":"2.0","method":)" + nlohmann::json(method).dump() + R"(,"params":)";
+    result.reserve(result.size() + params.size() + 1);
+    result += params;
+    result += '}';
+    return result;
 }
 auto make_error(const error_options& options)
     -> std::expected<std::optional<response>, output_error> {
@@ -277,17 +280,16 @@ auto response_frame::finish() && -> std::expected<std::optional<std::string>, ou
     if (batch_) { bytes_.push_back(']'); }
     return std::move(bytes_);
 }
-auto write_frame(std::ostream& output, const std::optional<std::string>& frame)
+auto write_frame(std::ostream& output, std::optional<std::string> frame)
     -> std::expected<void, output_error> {
     if (!frame) { return {}; }
     if (frame->size() > maximum_frame_bytes) {
         return std::unexpected(output_error::resource_limit);
     }
-    if (!valid_json(*frame)) { return std::unexpected(output_error::invalid_value); }
-    auto bytes = compact(*frame);
-    bytes.push_back('\n');
+    if (frame->contains('\n')) { return std::unexpected(output_error::invalid_value); }
+    frame->push_back('\n');
     try {
-        output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        output.write(frame->data(), static_cast<std::streamsize>(frame->size()));
         output.flush();
     } catch (...) {
         // Stream devices may throw non-ios exceptions; none cross the transport seam.
