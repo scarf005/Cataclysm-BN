@@ -28,6 +28,7 @@
 #include <map>
 #include <ranges>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -631,11 +632,17 @@ auto clear_squares(const map& here, const int zlev) -> clear_squares_t {
         const auto squares = static_cast<size_t>(cache.cache_x * cache.cache_y);
         auto& level = result.emplace_back();
         if (cache.visibility_cache.size() < squares) { continue; }
-        std::ranges::transform(
-            cache.visibility_cache | std::views::take(squares), std::back_inserter(level),
-            [&](const lit_level light) {
-                return static_cast<uint8_t>(clear[static_cast<size_t>(light)]);
-            });
+        level.resize(squares);
+        // Every step looks at some 270,000 squares. A pass per clear light level compares them in
+        // vector instructions, which a table lookup per square does not allow.
+        const auto seen = std::span(level);
+        const auto lights = std::span(cache.visibility_cache);
+        for (const auto light : std::views::iota(size_t{0}, clear.size())) {
+            if (!clear[light]) { continue; }
+            for (auto i = size_t{0}; i < squares; ++i) {
+                seen[i] |= lights[i] == static_cast<lit_level>(light);
+            }
+        }
     }
     return result;
 }
@@ -664,10 +671,15 @@ auto changed_columns(
     auto columns = std::vector<uint8_t>(squares, 0);
     for (const auto& [old_level, level] : std::views::zip(before, after)) {
         if (old_level.size() != level.size()) { return all_columns(cache); }
-        for (const auto i : std::views::iota(size_t{0}, level.size())) {
-            if (old_level[i] == level[i]) { continue; }
-            mark_column(columns, cache,
-                        {static_cast<int>(i) / cache.cache_y, static_cast<int>(i) % cache.cache_y});
+        // A step changes nothing on most levels, and few rows of the others.
+        if (old_level == level) { continue; }
+        for (const auto x : std::views::iota(0, cache.cache_x)) {
+            const auto old_row = std::span(old_level).subspan(cache.idx(x, 0), cache.cache_y);
+            const auto row = std::span(level).subspan(cache.idx(x, 0), cache.cache_y);
+            if (std::ranges::equal(old_row, row)) { continue; }
+            for (const auto y : std::views::iota(0, cache.cache_y)) {
+                if (old_row[y] != row[y]) { mark_column(columns, cache, {x, y}); }
+            }
         }
     }
     return columns;
@@ -802,8 +814,8 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
         std::ranges::for_each(state.vehicles | std::views::keys, mark);
         std::ranges::for_each(state.dirty, mark);
         state.clear = std::move(clear);
-        for (const auto y : std::views::iota(0, cache.cache_y)) {
-            for (const auto x : std::views::iota(0, cache.cache_x)) {
+        for (const auto x : std::views::iota(0, cache.cache_x)) {
+            for (const auto y : std::views::iota(0, cache.cache_y)) {
                 const auto light = cache.visibility_cache[cache.idx(x, y)];
                 seen[(x / SEEX) * here.getmapsize() + y / SEEY] +=
                     light == lit_level::BRIGHT || light == lit_level::LIT;
