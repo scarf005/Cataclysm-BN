@@ -101,20 +101,66 @@ fn count_marked_each(grid: &[u8]) -> usize {
 pub fn list_marked(grid: &[u8], height: usize, level: i32, squares: &mut [Square]) -> usize {
     let mut listed = 0;
     for (x, column) in grid.chunks_exact(height.max(1)).enumerate() {
-        for (part, marks) in column.chunks(8).enumerate() {
-            let mut bytes = [0; 8];
-            bytes[..marks.len()].copy_from_slice(marks);
-            // One bit for each marked square of the part.
-            let mut left = u64::from_le_bytes(bytes);
-            while left != 0 {
-                let y = part * 8 + left.trailing_zeros() as usize / 8;
-                squares[listed] = [x as i32, y as i32, level];
+        for part in 0..column.len().div_ceil(8) {
+            for_each_mark(marks_at(column, part), |offset| {
+                squares[listed] = [x as i32, (part * 8 + offset) as i32, level];
                 listed += 1;
-                left &= left - 1;
-            }
+            });
         }
     }
     listed
+}
+
+/// Lists the squares of one level that only one of two grids of the same size marks, in the order
+/// of `list_marked`: those of `before` in `left`, those of `after` in `arrived`. Returns how many
+/// went to each; both have room for every square their grid marks.
+pub fn list_differences(
+    [before, after]: [&[u8]; 2],
+    height: usize,
+    level: i32,
+    [left, arrived]: [&mut [Square]; 2],
+) -> (usize, usize) {
+    let (mut gone, mut come) = (0, 0);
+    let columns = before
+        .chunks_exact(height.max(1))
+        .zip(after.chunks_exact(height.max(1)));
+    for (x, (old, new)) in columns.enumerate() {
+        if old == new {
+            continue;
+        }
+        for part in 0..old.len().div_ceil(8) {
+            let (was, is) = (marks_at(old, part), marks_at(new, part));
+            for_each_mark(was & !is, |offset| {
+                left[gone] = [x as i32, (part * 8 + offset) as i32, level];
+                gone += 1;
+            });
+            for_each_mark(is & !was, |offset| {
+                arrived[come] = [x as i32, (part * 8 + offset) as i32, level];
+                come += 1;
+            });
+        }
+    }
+    (gone, come)
+}
+
+/// The marks of the eight squares from `part * 8` on as the bytes of a number, 0 past the end.
+fn marks_at(column: &[u8], part: usize) -> u64 {
+    let marks = &column[part * 8..];
+    match marks.first_chunk() {
+        Some(&eight) => u64::from_le_bytes(eight),
+        None => marks
+            .iter()
+            .rev()
+            .fold(0, |number, &mark| number << 8 | u64::from(mark)),
+    }
+}
+
+/// Calls `each` with the offset of every mark that `marks_at` gave.
+fn for_each_mark(mut marks: u64, mut each: impl FnMut(usize)) {
+    while marks != 0 {
+        each(marks.trailing_zeros() as usize / 8);
+        marks &= marks - 1;
+    }
 }
 
 /// Splits what differs between two lists of squares: those only `before` holds go to `left`, those
@@ -291,6 +337,22 @@ mod tests {
         assert_eq!(list_marked(&grid, 10, -2, &mut squares), 5);
         let listed = [[0, 0, -2], [0, 9, -2], [1, 0, -2], [1, 9, -2], [3, 9, -2]];
         assert_eq!(squares[..5], listed);
+    }
+
+    #[test]
+    fn lists_what_only_one_grid_marks() {
+        let height = 11;
+        let grid = |marks: &[usize]| {
+            let mut grid = vec![0; 3 * height];
+            marks.iter().for_each(|&at| grid[at] = 1);
+            grid
+        };
+        let (before, after) = (grid(&[0, 7, 10, 25, 32]), grid(&[0, 8, 10, 12, 32]));
+        let (mut left, mut arrived) = ([[9; 3]; 5], [[9; 3]; 5]);
+        let counts = list_differences([&before, &after], height, -2, [&mut left, &mut arrived]);
+        assert_eq!(counts, (2, 2));
+        assert_eq!(left[..2], [[0, 7, -2], [2, 3, -2]]);
+        assert_eq!(arrived[..2], [[0, 8, -2], [1, 1, -2]]);
     }
 
     #[test]

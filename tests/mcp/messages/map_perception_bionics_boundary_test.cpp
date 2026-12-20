@@ -535,8 +535,25 @@ TEST_CASE(
         CHECK(map_perception::visible_cells(here) == clear_cells());
         CHECK(map_perception::visibility_refresh_count() == before);
         // A refresh that shows less is not answered from the earlier scan.
+        const auto lit_list = map_perception::shared_visible_cells(here);
         here.remove_field(flame, fd_fire);
         CHECK_FALSE(std::ranges::contains(refresh_gated(), flame));
         CHECK(map_perception::visible_cells(here) == clear_cells());
+        // The grids of two lists say the same of what changed as the lists themselves.
+        const auto dark_list = map_perception::shared_visible_cells(here);
+        REQUIRE(lit_list->grids);
+        REQUIRE(dark_list->grids);
+        const auto lists_alone = [](const auto& list) {
+            return map_perception::seen_squares{.squares = list->squares};
+        };
+        const auto by_grid = map_perception::change_between(here, *lit_list, *dark_list);
+        const auto by_list =
+            map_perception::change_between(here, lists_alone(lit_list), lists_alone(dark_list));
+        CHECK(std::ranges::contains(by_grid.left, flame));
+        CHECK(by_grid.left == by_list.left);
+        CHECK(by_grid.arrived == by_list.arrived);
+        const auto back = map_perception::change_between(here, *dark_list, *lit_list);
+        CHECK(back.left == by_grid.arrived);
+        CHECK(back.arrived == by_grid.left);
     });
 }

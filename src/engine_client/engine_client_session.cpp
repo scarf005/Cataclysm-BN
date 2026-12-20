@@ -205,6 +205,7 @@ auto session::publish_boundary(const bool settles) -> std::expected<void, error>
 
 auto session::settle() const -> void {
     if (stream_) { stream_->settle(); }
+    world::prepare_next_patch();
 }
 
 auto session::publish_presentation(const std::optional<std::string>& command) -> void {

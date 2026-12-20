@@ -86,6 +86,31 @@ pub unsafe extern "C" fn exp_grid_list_marked(
 }
 
 /// # Safety
+/// `before` and the grid of `after` each point to as many values as `after.squares` says, `left`
+/// points to `*left_count` values and `arrived` to `*arrived_count`, and no two of them overlap.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exp_grid_list_differences(
+    before: *const u8,
+    after: *const Level,
+    left: *mut Square,
+    left_count: *mut usize,
+    arrived: *mut Square,
+    arrived_count: *mut usize,
+) {
+    let level = unsafe { &*after };
+    let grids = unsafe { [list(before, level.squares), list(level.grid, level.squares)] };
+    let (left_count, arrived_count) = unsafe { (&mut *left_count, &mut *arrived_count) };
+    let lists = unsafe {
+        [
+            list_mut(left, *left_count),
+            list_mut(arrived, *arrived_count),
+        ]
+    };
+    (*left_count, *arrived_count) =
+        crate::list_differences(grids, level.height, level.level, lists);
+}
+
+/// # Safety
 /// `keys` and `order` each point to `count` values, and do not overlap.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exp_grid_group_equal(keys: *const u64, count: usize, order: *mut u32) {

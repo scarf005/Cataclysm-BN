@@ -71,6 +71,10 @@ auto item_stacks(map& here, const avatar& you) -> avatar_item_stacks;
 /// they changed; a square the avatar does not see is named only when its map memory, the vehicle on
 /// it, or whether it is seen has changed.
 auto capture_patch(const snapshot& previous, bool consecutive) -> world_patch;
+/// Looks up what the avatar remembers of the squares that came into sight in the last patch, which
+/// a later patch asks for when they leave sight. Optional: it only takes time off that patch, so
+/// call it once the last one is sent and before the game goes on.
+auto prepare_next_patch() -> void;
 /// The ids of the tints the client's tileset has. Looks carry the keys among them that apply to
 /// them.
 auto set_tint_ids(std::set<std::string> ids) -> void;

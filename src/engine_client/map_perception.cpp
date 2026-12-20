@@ -27,9 +27,12 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <exception>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <ranges>
 #include <set>
 #include <span>
@@ -57,10 +60,6 @@ struct vehicle_appearance {
     bool detailed = false;
     auto operator==(const vehicle_appearance&) const -> bool = default;
 };
-
-/// Whether ordinary sight shows each square, by z-level up from -OVERMAP_DEPTH; a level without a
-/// visibility cache is empty.
-using clear_squares_t = std::vector<std::shared_ptr<const std::vector<uint8_t>>>;
 
 /// The effective traps of one submap by `trap_index`; `tr_null` where a square has none.
 using submap_traps = std::array<trap_id, static_cast<size_t>(SEEX* SEEY)>;
@@ -577,32 +576,32 @@ auto visibility_levels_replaced() -> void {
     for (auto& changes : level_changes) { ++changes; }
 }
 
+namespace {
 static_assert(
     sizeof(tripoint_bub_ms) == sizeof(exp_grid_square)
     && std::is_standard_layout_v<tripoint> && offsetof(tripoint, x) == 0
     && offsetof(tripoint, y) == sizeof(int) && offsetof(tripoint, z) == 2 * sizeof(int));
+/// Positions as the lists of squares that `exp_grid.h` takes.
 auto as_squares(tripoint_bub_ms* const list) -> exp_grid_square* {
     return reinterpret_cast<exp_grid_square*>(list);
 }
 auto as_squares(const tripoint_bub_ms* const list) -> const exp_grid_square* {
     return reinterpret_cast<const exp_grid_square*>(list);
 }
+} // namespace
 
 auto visible_cells(const map& here) -> std::vector<tripoint_bub_ms> {
-    return *shared_visible_cells(here);
+    return shared_visible_cells(here)->squares;
 }
-auto shared_visible_cells(const map& here) -> std::shared_ptr<const std::vector<tripoint_bub_ms>> {
+auto shared_visible_cells(const map& here) -> std::shared_ptr<const seen_squares> {
     const auto& you = get_avatar();
     // A blind avatar sees only within clairvoyance, which needs the per-cell test.
     const auto blind = you.is_blind();
-    if (blind && you.clairvoyance() == 0) {
-        return std::make_shared<const std::vector<tripoint_bub_ms>>();
-    }
+    if (blind && you.clairvoyance() == 0) { return std::make_shared<const seen_squares>(); }
     const auto clear = clear_squares(here);
     // A capture without a refresh of the visibility caches since the last one lists the same cells.
-    static auto listed = std::shared_ptr<const clear_squares_t>{};
-    static auto listed_cells = std::shared_ptr<const std::vector<tripoint_bub_ms>>{};
-    if (!blind && listed == clear) { return listed_cells; }
+    static auto listed = std::shared_ptr<const seen_squares>{};
+    if (!blind && listed && listed->grids == clear) { return listed; }
     auto counts = std::array<size_t, OVERMAP_LAYERS>{};
     std::ranges::transform(*clear, counts.begin(), [](const auto& level) {
         return exp_grid_count_marked(level->data(), level->size());
@@ -623,12 +622,119 @@ auto shared_visible_cells(const map& here) -> std::shared_ptr<const std::vector<
     if (blind) {
         std::erase_if(result, [&](const auto& p) { return !normally_visible(here, p); });
     }
-    auto shared = std::make_shared<const std::vector<tripoint_bub_ms>>(std::move(result));
-    if (!blind) {
-        listed = clear;
-        listed_cells = shared;
-    }
+    auto shared = std::make_shared<const seen_squares>(
+        seen_squares{.squares = std::move(result), .grids = blind ? nullptr : clear});
+    if (!blind) { listed = shared; }
     return shared;
+}
+
+auto change_between(const map& here, const seen_squares& before, const seen_squares& after)
+    -> sight_change {
+    auto change = sight_change{
+        .left = std::vector<tripoint_bub_ms>(before.squares.size()),
+        .arrived = std::vector<tripoint_bub_ms>(after.squares.size())};
+    auto& [left, arrived] = change;
+    auto gone = size_t{0};
+    auto come = size_t{0};
+    const auto same_size = [](const auto& a, const auto& b) { return a->size() == b->size(); };
+    if (before.grids && after.grids && std::ranges::equal(*before.grids, *after.grids, same_size)) {
+        for (const auto i : std::views::iota(size_t{0}, after.grids->size())) {
+            const auto& old_grid = (*before.grids)[i];
+            const auto& grid = (*after.grids)[i];
+            if (old_grid == grid || grid->empty()) { continue; }
+            const auto z = static_cast<int>(i) - OVERMAP_DEPTH;
+            const auto level = exp_grid_level{
+                .grid = grid->data(),
+                .squares = grid->size(),
+                .height = static_cast<size_t>(here.access_cache(z).cache_y),
+                .level = z};
+            auto left_here = left.size() - gone;
+            auto arrived_here = arrived.size() - come;
+            exp_grid_list_differences(
+                old_grid->data(), &level, as_squares(left.data() + gone), &left_here,
+                as_squares(arrived.data() + come), &arrived_here);
+            gone += left_here;
+            come += arrived_here;
+        }
+    } else {
+        gone = left.size();
+        come = arrived.size();
+        exp_grid_split_changes(
+            as_squares(before.squares.data()), as_squares(after.squares.data()),
+            as_squares(left.data()), &gone, as_squares(arrived.data()), &come);
+    }
+    left.resize(gone);
+    arrived.resize(come);
+    return change;
+}
+
+auto prepare_shared_reads(const map& here) -> void {
+    auto& you = get_avatar();
+    const auto& cache = here.access_cache(you.bub_pos().z());
+    // The region `map::draw` prepares, which would otherwise replace this one.
+    you.prepare_map_memory_region(
+        map_local_to_abs(here, tripoint_bub_ms(0, 0, you.bub_pos().z())),
+        map_local_to_abs(here, tripoint_bub_ms(cache.cache_x, cache.cache_y, you.bub_pos().z())));
+}
+
+namespace {
+/// A pass that several threads take the parts of. Those that join late find no part left and never
+/// call `run`, so whoever began the pass need not wait for them.
+struct shared_pass {
+    size_t parts = 0;
+    std::function<auto(size_t)->void> run;
+    std::atomic<size_t> next = 0;
+    std::atomic<size_t> done = 0;
+    std::mutex failing = {};
+    std::exception_ptr failure = {};
+
+    auto work() -> void {
+        for (auto index = next++; index < parts; index = next++) {
+            try {
+                run(index);
+            } catch (...) {
+                const auto lock = std::lock_guard(failing);
+                if (!failure) { failure = std::current_exception(); }
+            }
+            if (++done == parts) { done.notify_all(); }
+        }
+    }
+};
+} // namespace
+
+auto part_options::parts() const -> std::size_t { return (squares + size - 1) / size; }
+
+auto for_each_part(const part_options& options, const std::function<auto(part)->void>& each)
+    -> void {
+    // Waking the threads takes as long as a few hundred squares do.
+    constexpr auto many = size_t{512};
+    const auto run = [&](const size_t index) {
+        const auto first = index * options.size;
+        each({.index = index,
+              .first = first,
+              .end = std::min(first + options.size, options.squares)});
+    };
+    const auto parts = options.parts();
+    const auto shared =
+        options.squares >= many && parallel_enabled && parallel_map_cache
+        && !is_pool_worker_thread();
+    if (!shared) {
+        std::ranges::for_each(std::views::iota(size_t{0}, parts), run);
+        return;
+    }
+    const auto pass = std::make_shared<shared_pass>();
+    pass->parts = parts;
+    pass->run = run;
+    auto& pool = get_thread_pool();
+    const auto helpers = std::min<size_t>(pool.num_workers(), parts - 1);
+    for ([[maybe_unused]] const auto helper : std::views::iota(size_t{0}, helpers)) {
+        pool.submit([pass]() { pass->work(); });
+    }
+    pass->work();
+    for (auto done = pass->done.load(); done < parts; done = pass->done.load()) {
+        pass->done.wait(done);
+    }
+    if (pass->failure) { std::rethrow_exception(pass->failure); }
 }
 
 auto detailed_at(const map& here, const tripoint_bub_ms& p, const sight& view) -> bool {
@@ -883,17 +989,36 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
     }
     if (!state.full_pending && state.dirty.empty()) { return counts; }
     const auto& cache = here.access_cache(zlev);
-    you.prepare_map_memory_region(
-        // The region `map::draw` prepares, which would otherwise replace this one.
-        map_local_to_abs(here, tripoint_bub_ms(0, 0, zlev)),
-        map_local_to_abs(here, tripoint_bub_ms(cache.cache_x, cache.cache_y, zlev)));
-    auto facts = std::vector<cell_facts>{};
-    const auto acquire_cell = [&](const auto& p) {
-        ++counts.candidates;
-        if (detailed_at(here, p, view)) {
-            facts.push_back(observe(here, p, normally_visible(here, p, view)));
+    prepare_shared_reads(here);
+    /// What the avatar is to remember of a square, and which parts of that it does not remember.
+    struct new_memory {
+        cell_memory cell;
+        bool terrain = false;
+        bool overlay = false;
+        bool symbol = false;
+    };
+    /// The squares of some columns that the avatar looks at, how many of them it knows now, and
+    /// what is new of those. No square is in two of them.
+    struct looked_at {
+        size_t candidates = 0;
+        size_t acquired = 0;
+        std::vector<new_memory> memories = {};
+    };
+    // Derives from the previous memory, which is written only after every square is looked at.
+    const auto acquire_cell = [&](looked_at& into, const tripoint_bub_ms& p) {
+        ++into.candidates;
+        if (!detailed_at(here, p, view)) { return; }
+        ++into.acquired;
+        auto cell = derive(here, observe(here, p, normally_visible(here, p, view)), view);
+        const auto terrain = you.get_terrain_tile(cell.position) != cell.terrain;
+        const auto overlay = you.get_memorized_tile(cell.position) != cell.overlay;
+        const auto symbol = you.get_memorized_symbol(cell.position) != cell.symbol;
+        if (terrain || overlay || symbol) {
+            into.memories.push_back(
+                {.cell = std::move(cell), .terrain = terrain, .overlay = overlay, .symbol = symbol});
         }
     };
+    auto looked = std::vector<looked_at>(1);
     if (state.full_pending) {
         ZoneScopedN("map_perception_acquire_full_rescan");
         ++counts.full_rescans;
@@ -922,18 +1047,33 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
         std::ranges::for_each(state.dirty, mark);
         state.clear = std::move(clear);
         state.clear_up_to = zlev;
+        const auto look_at = [&](looked_at& into, const point_bub_ms& column) {
+            // Follow exposed surfaces, not the camera and not every clear z-level.
+            for (const auto z : std::views::iota(-OVERMAP_DEPTH, zlev + 1) | std::views::reverse) {
+                const auto p = tripoint_bub_ms(column, z);
+                acquire_cell(into, p);
+                if (here.dont_draw_lower_floor(p) || here.veh_at(p)) { break; }
+            }
+        };
+        // Vehicles work out some of what they are asked when they are asked, so one thread looks
+        // at their columns.
+        for (const auto& p : state.vehicles | std::views::keys) {
+            auto& marked = columns[cache.idx(p.x(), p.y())];
+            if (std::exchange(marked, uint8_t{0})) { look_at(looked.front(), p.xy()); }
+        }
+        auto marked = std::vector<point_bub_ms>{};
         for (const auto x : std::views::iota(0, cache.cache_x)) {
             for (const auto y : std::views::iota(0, cache.cache_y)) {
-                if (!columns[cache.idx(x, y)]) { continue; }
-                // Follow exposed surfaces, not the camera and not every clear z-level.
-                for (const auto z :
-                     std::views::iota(-OVERMAP_DEPTH, zlev + 1) | std::views::reverse) {
-                    const auto p = tripoint_bub_ms(x, y, z);
-                    acquire_cell(p);
-                    if (here.dont_draw_lower_floor(p) || here.veh_at(p)) { break; }
-                }
+                if (columns[cache.idx(x, y)]) { marked.emplace_back(x, y); }
             }
         }
+        const auto parts = part_options{.squares = marked.size()};
+        looked.resize(1 + parts.parts());
+        for_each_part(parts, [&](const part& some) {
+            for (const auto i : std::views::iota(some.first, some.end)) {
+                look_at(looked[1 + some.index], marked[i]);
+            }
+        });
     } else {
         ZoneScopedN("map_perception_acquire_dirty");
         for (const auto& p : state.dirty) {
@@ -947,35 +1087,35 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
                     break;
                 }
             }
-            if (exposed) { acquire_cell(p); }
+            if (exposed) { acquire_cell(looked.front(), p); }
         }
     }
-    // Derive against the completed facts and previous memory, before committing anything.
     ZoneNamedN(commit_zone, "map_perception_acquire_commit", true);
-    auto memories = std::vector<cell_memory>{};
-    memories.reserve(facts.size());
-    for (const auto& cell : facts) { memories.push_back(derive(here, cell, view)); }
     state.committing = true;
     const auto finish_commit = on_out_of_scope([]() { state.committing = false; });
-    for (const auto& cell : memories) {
-        if (you.get_terrain_tile(cell.position) != cell.terrain) {
+    for (const auto& [cell, terrain, overlay, symbol] :
+         looked | std::views::transform(&looked_at::memories) | std::views::join) {
+        if (terrain) {
             you.memorize_terrain_tile(
                 cell.position, cell.terrain.tile, cell.terrain.subtile, cell.terrain.rotation);
             ++counts.memory_writes;
         }
-        if (you.get_memorized_tile(cell.position) != cell.overlay) {
+        if (overlay) {
             you.memorize_tile(
                 cell.position, cell.overlay.tile, cell.overlay.subtile, cell.overlay.rotation);
             ++counts.memory_writes;
         }
-        if (you.get_memorized_symbol(cell.position) != cell.symbol) {
+        if (symbol) {
             you.memorize_symbol(cell.position, cell.symbol);
             ++counts.memory_writes;
         }
     }
     state.full_pending = false;
     state.dirty.clear();
-    counts.acquired = memories.size();
+    for (const auto& part : looked) {
+        counts.candidates += part.candidates;
+        counts.acquired += part.acquired;
+    }
     return counts;
 }
 

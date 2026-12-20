@@ -1,7 +1,6 @@
 #pragma once
 
 #include "coordinates.h"
-#include "exp_grid.h"
 #include "map_memory.h"
 
 #include <cstddef>
@@ -68,14 +67,49 @@ auto visible_at(const map& here, const tripoint_bub_ms& p) -> bool;
 /// The same for a pass over many squares, which takes the avatar's sight once.
 auto visible_at(const map& here, const tripoint_bub_ms& p, const sight& view) -> bool;
 
-/// Positions as the lists of squares that `exp_grid.h` takes.
-auto as_squares(tripoint_bub_ms* list) -> exp_grid_square*;
-auto as_squares(const tripoint_bub_ms* list) -> const exp_grid_square*;
-
 /// Every position ordinary sight shows, found by one pass over the completed visibility caches.
 auto visible_cells(const map& here) -> std::vector<tripoint_bub_ms>;
-/// The same as a list that every caller shares until the visibility caches change.
-auto shared_visible_cells(const map& here) -> std::shared_ptr<const std::vector<tripoint_bub_ms>>;
+/// Which squares of each level ordinary sight shows, 1 for those it does, by z-level up from
+/// -OVERMAP_DEPTH and by the index of the level's cache; a level without a visibility cache is
+/// empty.
+using clear_squares_t = std::vector<std::shared_ptr<const std::vector<uint8_t>>>;
+struct seen_squares {
+    /// `visible_cells`.
+    std::vector<tripoint_bub_ms> squares = {};
+    /// The grids that mark the same squares; none when the squares do not come from grids.
+    std::shared_ptr<const clear_squares_t> grids = nullptr;
+};
+/// The same squares as a list that every caller shares until the visibility caches change.
+auto shared_visible_cells(const map& here) -> std::shared_ptr<const seen_squares>;
+struct sight_change {
+    /// The squares only the list before holds, and those only the list after holds, both in the
+    /// order of the lists.
+    std::vector<tripoint_bub_ms> left = {};
+    std::vector<tripoint_bub_ms> arrived = {};
+};
+/// What differs between two lists of the same map where it is now.
+auto change_between(const map& here, const seen_squares& before, const seen_squares& after)
+    -> sight_change;
+
+/// Makes ready to look at many squares in sight from several threads at once: what they would
+/// otherwise look up for the first time and keep is kept before.
+auto prepare_shared_reads(const map& here) -> void;
+/// Some of the squares of a pass: the numbers from `first` up to `end`, in the part `index`.
+struct part {
+    std::size_t index = 0;
+    std::size_t first = 0;
+    std::size_t end = 0;
+};
+struct part_options {
+    std::size_t squares = 0;
+    /// How many squares a part has, which the last one may lack.
+    std::size_t size = 64;
+    auto parts() const -> std::size_t;
+};
+/// Calls `each` for every part of a pass, on several threads when there are many squares and the
+/// game may use them. `each` may only read the game and write what belongs to its part.
+auto for_each_part(const part_options& options, const std::function<auto(part)->void>& each)
+    -> void;
 
 /// Read completed engine visibility, including exposed vehicle roofs and actor self-awareness.
 auto detailed_at(const map& here, const tripoint_bub_ms& p) -> bool;
