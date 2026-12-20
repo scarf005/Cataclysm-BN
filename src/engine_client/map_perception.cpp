@@ -1,9 +1,11 @@
 #include "engine_client/map_perception.h"
 
 #include "avatar.h"
+#include "cached_options.h"
 #include "cata_utility.h"
 #include "engine_client/protocol_engine.h"
 #include "enums.h"
+#include "exp_grid.h"
 #include "game.h"
 #include "map/field.h"
 #include "map/map.h"
@@ -12,9 +14,8 @@
 #include "map_memory.h"
 #include "math/tileray.h"
 #include "output.h"
-#include "overmap/overmapbuffer.h"
-#include "overmap/overmapbuffer_registry.h"
 #include "profile.h"
+#include "thread_pool.h"
 #include "trap.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vehicle_part.h"
@@ -23,9 +24,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <ranges>
 #include <set>
 #include <span>
@@ -54,6 +58,10 @@ struct vehicle_appearance {
     auto operator==(const vehicle_appearance&) const -> bool = default;
 };
 
+/// Whether ordinary sight shows each square, by z-level up from -OVERMAP_DEPTH; a level without a
+/// visibility cache is empty.
+using clear_squares_t = std::vector<std::shared_ptr<const std::vector<uint8_t>>>;
+
 /// The effective traps of one submap by `trap_index`; `tr_null` where a square has none.
 using submap_traps = std::array<trap_id, static_cast<size_t>(SEEX* SEEY)>;
 
@@ -79,9 +87,12 @@ struct acquisition_state {
     bool blind = false;
     float threshold = 0;
     visibility_variables vision{};
-    // Squares the last full scan found clear, by z-level up from -OVERMAP_DEPTH to the avatar's, so
-    // the next scan can skip the columns a visibility refresh left unchanged.
-    std::vector<std::vector<uint8_t>> clear;
+    // The last check of the map caches found the light of the avatar's level as it was.
+    bool light_kept = false;
+    // What the last full scan found clear, up to the avatar's level then, so the next scan can skip
+    // the columns a visibility refresh left unchanged.
+    std::shared_ptr<const clear_squares_t> clear;
+    int clear_up_to = 0;
     std::set<tripoint_bub_ms> dirty;
     std::map<tripoint_bub_ms, field_appearance> fields;
     // By submap, only those with a trap: every square of open air is one, the ledge.
@@ -173,13 +184,35 @@ auto known_terrain(const map& here, const tripoint_bub_ms& p, const sight& view)
     if (!here.inbounds(p)) { return ter_id(); }
     if (normally_visible(here, p, view)) { return here.ter(p); }
     const auto abs = map_local_to_abs(here, p);
-    const auto remembered = get_avatar().get_terrain_tile(abs);
+    const auto& remembered = get_avatar().get_terrain_tile(abs);
     // Older Tiles memory stored an explicit terrain ID in the overlay slot.
     // This is a historical fact, unlike a glyph-only cell; do not rewrite it.
-    const auto tile =
+    const auto& tile =
         remembered.tile.empty() ? get_avatar().get_memorized_tile(abs).tile : remembered.tile;
     const auto id = ter_str_id(tile);
     return !tile.empty() && id.is_valid() ? id.id() : ter_id();
+}
+
+/// `known_terrain` of the neighbours of a square.
+auto known_terrain_around(const map& here, const tripoint_bub_ms& p, const sight& view)
+    -> std::array<ter_id, 4> {
+    auto local = point_sm_ms{};
+    // A bounded dimension shows its boundary terrain outside of it, whatever the submap there
+    // holds.
+    const auto* const sm =
+        here.get_mapbuffer().has_dimension_bounds() ? nullptr : here.get_submap_at(p, local);
+    auto around = std::array<ter_id, 4>{};
+    for (const auto i : std::views::iota(0, 4)) {
+        const auto at = p + neighbors[i];
+        // Most neighbours lie in the submap of the square, which then is looked up once.
+        const auto beside = local + neighbors[i];
+        const auto inside =
+            sm != nullptr && beside.x() >= 0 && beside.x() < SEEX && beside.y() >= 0
+            && beside.y() < SEEY;
+        const auto seen = inside && normally_visible(here, at, view);
+        around[i] = seen ? sm->get_ter(beside) : known_terrain(here, at, view);
+    }
+    return around;
 }
 
 auto known_furniture(const map& here, const tripoint_bub_ms& p, const sight& view) -> furn_id {
@@ -234,10 +267,7 @@ struct cell_memory {
 auto orientations(const map& here, const cell_facts& facts, const sight& view)
     -> cell_orientations {
     const auto& p = facts.position;
-    auto terrain_neighbors = std::array<ter_id, 4>{};
-    for (const auto i : std::views::iota(0, 4)) {
-        terrain_neighbors[i] = known_terrain(here, p + neighbors[i], view);
-    }
+    const auto terrain_neighbors = known_terrain_around(here, p, view);
     auto result = cell_orientations{};
     result.terrain_mask = connection_mask(facts.terrain, terrain_neighbors);
     result.terrain = orient(result.terrain_mask);
@@ -397,11 +427,7 @@ auto visible_orientations(const map& here, const tripoint_bub_ms& p, const sight
 
 auto terrain_orientation(const map& here, const tripoint_bub_ms& p, const sight& view)
     -> orientation {
-    auto adjacent = std::array<ter_id, 4>{};
-    for (const auto i : std::views::iota(0, 4)) {
-        adjacent[i] = known_terrain(here, p + neighbors[i], view);
-    }
-    return orient(connection_mask(here.ter(p), adjacent));
+    return orient(connection_mask(here.ter(p), known_terrain_around(here, p, view)));
 }
 
 auto multitile_key(const int subtile) -> std::string {
@@ -466,6 +492,9 @@ auto vehicle_known(const map& here, const vehicle& veh) -> bool {
 auto visible_at(const map& here, const tripoint_bub_ms& p) -> bool {
     return normally_visible(here, p);
 }
+auto visible_at(const map& here, const tripoint_bub_ms& p, const sight& view) -> bool {
+    return normally_visible(here, p, view);
+}
 
 namespace {
 using clear_levels = std::array<bool, static_cast<size_t>(lit_level::BLANK) + 1>;
@@ -486,66 +515,122 @@ auto clear_squares_of(const level_cache& cache, const clear_levels& clear) -> st
     auto result = std::vector<uint8_t>{};
     if (cache.visibility_cache.size() < squares) { return result; }
     result.resize(squares);
-    // Every step looks at some 270,000 squares. A pass per clear light level compares them in
-    // vector instructions, which a table lookup per square does not allow.
-    const auto seen = std::span(result);
-    const auto lights = std::span(cache.visibility_cache);
+    auto levels = std::uint32_t{0};
     for (const auto light : std::views::iota(size_t{0}, clear.size())) {
-        if (!clear[light]) { continue; }
-        for (auto i = size_t{0}; i < squares; ++i) {
-            seen[i] |= lights[i] == static_cast<lit_level>(light);
-        }
+        levels |= static_cast<std::uint32_t>(clear[light]) << light;
     }
+    static_assert(sizeof(lit_level) == sizeof(std::uint32_t));
+    exp_grid_mark_clear(
+        reinterpret_cast<const std::uint32_t*>(cache.visibility_cache.data()), squares, levels,
+        result.data());
     return result;
+}
+
+/// How often the visibility cache of each level took new contents, by z-level up from
+/// -OVERMAP_DEPTH.
+auto level_changes = std::array<std::atomic<size_t>, OVERMAP_LAYERS>{};
+
+/// The squares of every level that hold a clear light. A level whose visibility cache kept its
+/// contents shares the scan before.
+auto clear_squares(const map& here) -> std::shared_ptr<const clear_squares_t> {
+    struct scan {
+        const map* owner = nullptr;
+        std::vector<size_t> changes;
+        clear_levels clear{};
+        int size = 0;
+        std::shared_ptr<const clear_squares_t> squares;
+    };
+    static auto last = scan{};
+    const auto clear = clear_levels_of(here);
+    const auto comparable =
+        last.squares && last.owner == &here && last.clear == clear
+        && last.size == here.getmapsize();
+    auto changes =
+        level_changes | std::views::transform([](const auto& n) { return n.load(); })
+        | std::ranges::to<std::vector>();
+    if (comparable && last.changes == changes) { return last.squares; }
+    auto squares = std::make_shared<clear_squares_t>(OVERMAP_LAYERS);
+    const auto scan_level = [&](const int level) {
+        (*squares)[level] =
+            comparable && last.changes[level] == changes[level]
+                ? (*last.squares)[level]
+                : std::make_shared<const std::vector<uint8_t>>(
+                      clear_squares_of(here.access_cache(level - OVERMAP_DEPTH), clear));
+    };
+    if (parallel_enabled && parallel_map_cache) {
+        parallel_for(0, OVERMAP_LAYERS, scan_level);
+    } else {
+        std::ranges::for_each(std::views::iota(0, int{OVERMAP_LAYERS}), scan_level);
+    }
+    last =
+        {.owner = &here,
+         .changes = std::move(changes),
+         .clear = clear,
+         .size = here.getmapsize(),
+         .squares = std::move(squares)};
+    return last.squares;
 }
 } // namespace
 
+auto visibility_level_changed(const int zlev) -> void { ++level_changes[zlev + OVERMAP_DEPTH]; }
+auto visibility_levels_replaced() -> void {
+    for (auto& changes : level_changes) { ++changes; }
+}
+
+static_assert(
+    sizeof(tripoint_bub_ms) == sizeof(exp_grid_square)
+    && std::is_standard_layout_v<tripoint> && offsetof(tripoint, x) == 0
+    && offsetof(tripoint, y) == sizeof(int) && offsetof(tripoint, z) == 2 * sizeof(int));
+auto as_squares(tripoint_bub_ms* const list) -> exp_grid_square* {
+    return reinterpret_cast<exp_grid_square*>(list);
+}
+auto as_squares(const tripoint_bub_ms* const list) -> const exp_grid_square* {
+    return reinterpret_cast<const exp_grid_square*>(list);
+}
+
 auto visible_cells(const map& here) -> std::vector<tripoint_bub_ms> {
+    return *shared_visible_cells(here);
+}
+auto shared_visible_cells(const map& here) -> std::shared_ptr<const std::vector<tripoint_bub_ms>> {
     const auto& you = get_avatar();
     // A blind avatar sees only within clairvoyance, which needs the per-cell test.
     const auto blind = you.is_blind();
-    if (blind && you.clairvoyance() == 0) { return {}; }
-    const auto clear = clear_levels_of(here);
-    // Scanning every level of every square costs about a millisecond, and a refresh of the
-    // visibility caches is the only thing that changes what they hold: a capture without one reuses
-    // the last scan.
-    struct scan {
-        const map* owner = nullptr;
-        size_t refreshes = 0;
-        clear_levels clear{};
-        std::vector<tripoint_bub_ms> cells;
-    };
-    static auto last = scan{};
-    if (!blind && last.owner == &here && last.refreshes == visibility_refresh_count()
-        && last.clear == clear) {
-        return last.cells;
+    if (blind && you.clairvoyance() == 0) {
+        return std::make_shared<const std::vector<tripoint_bub_ms>>();
     }
-    auto result = std::vector<tripoint_bub_ms>{};
-    for (const auto z : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
-        const auto& cache = here.access_cache(z);
-        const auto seen = clear_squares_of(cache, clear);
-        if (seen.empty()) { continue; }
-        for (const auto x : std::views::iota(0, cache.cache_x)) {
-            const auto row = std::span(seen).subspan(cache.idx(x, 0), cache.cache_y);
-            for (auto at = std::ranges::find(row, 1); at != row.end();
-                 at = std::find(std::next(at), row.end(), 1)) {
-                const auto p =
-                    tripoint_bub_ms(x, static_cast<int>(std::distance(row.begin(), at)), z);
-                if (!blind || normally_visible(here, p)) { result.push_back(p); }
-            }
-        }
+    const auto clear = clear_squares(here);
+    // A capture without a refresh of the visibility caches since the last one lists the same cells.
+    static auto listed = std::shared_ptr<const clear_squares_t>{};
+    static auto listed_cells = std::shared_ptr<const std::vector<tripoint_bub_ms>>{};
+    if (!blind && listed == clear) { return listed_cells; }
+    auto counts = std::array<size_t, OVERMAP_LAYERS>{};
+    std::ranges::transform(*clear, counts.begin(), [](const auto& level) {
+        return exp_grid_count_marked(level->data(), level->size());
+    });
+    auto result = std::vector<tripoint_bub_ms>(
+        std::ranges::fold_left(counts, size_t{0}, std::plus<>{}));
+    for (auto first = result.data(); const auto i : std::views::iota(size_t{0}, counts.size())) {
+        if (counts[i] == 0) { continue; }
+        const auto z = static_cast<int>(i) - OVERMAP_DEPTH;
+        const auto& grid = *(*clear)[i];
+        const auto level = exp_grid_level{
+            .grid = grid.data(),
+            .squares = grid.size(),
+            .height = static_cast<size_t>(here.access_cache(z).cache_y),
+            .level = z};
+        first += exp_grid_list_marked(&level, as_squares(first), counts[i]);
     }
+    if (blind) {
+        std::erase_if(result, [&](const auto& p) { return !normally_visible(here, p); });
+    }
+    auto shared = std::make_shared<const std::vector<tripoint_bub_ms>>(std::move(result));
     if (!blind) {
-        last =
-            {.owner = &here,
-             .refreshes = visibility_refresh_count(),
-             .clear = clear,
-             .cells = result};
+        listed = clear;
+        listed_cells = shared;
     }
-    return result;
+    return shared;
 }
 
-namespace {
 auto detailed_at(const map& here, const tripoint_bub_ms& p, const sight& view) -> bool {
     if (!here.inbounds(p)) { return false; }
     if (normally_visible(here, p, view)) { return true; }
@@ -563,7 +648,6 @@ auto detailed_at(const map& here, const tripoint_bub_ms& p, const sight& view) -
     }
     return true;
 }
-} // namespace
 
 auto detailed_at(const map& here, const tripoint_bub_ms& p) -> bool {
     return detailed_at(here, p, current_sight());
@@ -586,14 +670,14 @@ auto invalidate_visibility(const map& here) -> void {
 auto invalidate_all(const map& here) -> void {
     if (state.owner == &here) {
         state.full_pending = true;
-        state.clear.clear();
+        state.clear.reset();
     }
 }
 
 auto invalidate_cell(const map& here, const tripoint_bub_ms& p) -> void {
     if (state.owner != &here || state.committing || !here.inbounds(p)) { return; }
     // The next acquisition has no scan to compare with and looks at every column anyway.
-    if (state.full_pending && state.clear.empty()) { return; }
+    if (state.full_pending && !state.clear) { return; }
     state.dirty.insert(p);
     for (const auto& delta : neighbors) {
         if (here.inbounds(p + delta)) { state.dirty.insert(p + delta); }
@@ -604,17 +688,24 @@ namespace {
 /// Kept from the first request on; none while the history is unknown, which is also how it
 /// outgrowing the limit shows.
 constexpr auto memory_log_limit = size_t{1 << 18};
-auto memory_log = std::optional<std::set<tripoint_abs_ms>>{};
+auto memory_log = std::optional<std::vector<tripoint_abs_ms>>{};
 } // namespace
 
-auto take_memory_changes() -> std::optional<std::set<tripoint_abs_ms>> {
-    return std::exchange(memory_log, std::set<tripoint_abs_ms>{});
+auto take_memory_changes() -> std::optional<std::vector<tripoint_abs_ms>> {
+    auto changes = std::exchange(memory_log, std::vector<tripoint_abs_ms>{});
+    if (changes) {
+        std::ranges::sort(*changes);
+        const auto repeats = std::ranges::unique(*changes);
+        changes->erase(repeats.begin(), repeats.end());
+    }
+    return changes;
 }
 
 auto memory_changed(const avatar& who, const tripoint_abs_ms& p) -> void {
     if ((!state.owner && !memory_log) || !g || &who != &get_avatar()) { return; }
     if (memory_log) {
-        memory_log->insert(p);
+        // The layers of a square change together.
+        if (memory_log->empty() || memory_log->back() != p) { memory_log->push_back(p); }
         if (memory_log->size() > memory_log_limit) { memory_log.reset(); }
     }
     invalidate_cell(get_map(), abs_to_map_local(get_map(), p));
@@ -639,18 +730,6 @@ auto invalidate_stale_visibility(map& here) -> void {
 }
 
 namespace {
-using clear_squares_t = std::vector<std::vector<uint8_t>>;
-
-/// Whether ordinary sight shows each square, for every z-level up to `zlev`.
-auto clear_squares(const map& here, const int zlev) -> clear_squares_t {
-    const auto clear = clear_levels_of(here);
-    auto result = clear_squares_t{};
-    for (const auto z : std::views::iota(-OVERMAP_DEPTH, zlev + 1)) {
-        result.push_back(clear_squares_of(here.access_cache(z), clear));
-    }
-    return result;
-}
-
 /// A column and the four neighbours that derive their knowledge from it.
 auto mark_column(std::vector<uint8_t>& columns, const level_cache& cache, const point_bub_ms& p)
     -> void {
@@ -665,26 +744,30 @@ auto all_columns(const level_cache& cache) -> std::vector<uint8_t> {
     return std::vector<uint8_t>(static_cast<size_t>(cache.cache_x * cache.cache_y), 1);
 }
 
+struct changed_columns_options {
+    const clear_squares_t& before;
+    const clear_squares_t& after;
+    int zlev;
+    const level_cache& cache;
+};
+
 /// The columns of the map to look at again after a refresh: where the squares ordinary sight shows
-/// differ on any z-level, with their neighbours. Every column when the two scans do not compare.
-auto changed_columns(
-    const clear_squares_t& before, const clear_squares_t& after, const level_cache& cache)
-    -> std::vector<uint8_t> {
+/// differ on any z-level up to `zlev`, with their neighbours. Every column when the two scans do
+/// not compare.
+auto changed_columns(const changed_columns_options& opts) -> std::vector<uint8_t> {
+    const auto& [before, after, zlev, cache] = opts;
     const auto squares = static_cast<size_t>(cache.cache_x * cache.cache_y);
-    if (before.size() != after.size()) { return all_columns(cache); }
     auto columns = std::vector<uint8_t>(squares, 0);
-    for (const auto& [old_level, level] : std::views::zip(before, after)) {
-        if (old_level.size() != level.size()) { return all_columns(cache); }
+    for (const auto& [old_squares, new_squares] :
+         std::views::zip(before, after) | std::views::take(zlev + OVERMAP_DEPTH + 1)) {
         // A step changes nothing on most levels, and few rows of the others.
-        if (old_level == level) { continue; }
-        for (const auto x : std::views::iota(0, cache.cache_x)) {
-            const auto old_row = std::span(old_level).subspan(cache.idx(x, 0), cache.cache_y);
-            const auto row = std::span(level).subspan(cache.idx(x, 0), cache.cache_y);
-            if (std::ranges::equal(old_row, row)) { continue; }
-            for (const auto y : std::views::iota(0, cache.cache_y)) {
-                if (old_row[y] != row[y]) { mark_column(columns, cache, {x, y}); }
-            }
-        }
+        if (old_squares == new_squares) { continue; }
+        const auto& old_level = *old_squares;
+        const auto& level = *new_squares;
+        if (old_level.size() != level.size()) { return all_columns(cache); }
+        exp_grid_mark_changed(
+            old_level.data(), level.data(), level.size(), static_cast<size_t>(cache.cache_y),
+            columns.data());
     }
     return columns;
 }
@@ -713,12 +796,63 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
     // Native sparse dynamic-light detection must run even with a clean visibility flag.
     if (options.build_caches) {
         ++counts.cache_checks;
+        const auto lit = here.access_cache(zlev).lm_cpu_cache_generation;
+        // The GPU computes the sight of a step while the map caches are checked, as they rarely
+        // change. A check that finds new light drops what the GPU began, so right after one such
+        // check it is not begun.
+        if (here.visibility_caches_dirty() && state.light_kept) {
+            here.begin_visibility_prefetch(zlev);
+        }
         here.build_map_cache(zlev, false);
+        state.light_kept = lit == here.access_cache(zlev).lm_cpu_cache_generation;
     }
+    auto fields = decltype(state.fields){};
+    auto traps = decltype(state.traps){};
+    auto scanned = false;
+    // Reads no visibility, so it runs while the GPU computes that.
+    const auto scan_sparse = [&]() {
+        ZoneScopedN("map_perception_acquire_sparse");
+        scanned = true;
+        // Only surfaces up to the avatar's level are acquired, and a change of level looks at every
+        // column again, so what lies above cannot change the knowledge.
+        const auto below = std::views::filter([&](const mapbuffer_abs_submap_view& submap_view) {
+            return submap_view.abs_pos().z() <= zlev;
+        });
+        for (const auto& submap_view : here.submaps_with_traps() | below) {
+            const auto& sm = submap_view.get_submap();
+            auto found = no_traps();
+            for (const auto& local : sm.trap_cache) {
+                ++counts.traps_checked;
+                found[trap_index(local)] = sm.get_effective_trap(local);
+            }
+            traps.emplace(submap_view.abs_pos(), found);
+        }
+        for (const auto& submap_view : here.submaps_with_fields() | below) {
+            const auto& sm = submap_view.get_submap();
+            for (const auto& local : sm.field_cache) {
+                ++counts.fields_checked;
+                const auto p =
+                    abs_to_map_local(here, project_combine(submap_view.abs_pos(), local));
+                const auto& field = sm.get_field(local);
+                if (field.field_count()) {
+                    fields.emplace(
+                        p,
+                        field_appearance{
+                            .field = field.displayed_field_type(),
+                            .terrain = sm.get_ter(local),
+                            .furniture = sm.get_furn(local)});
+                }
+            }
+        }
+    };
     if (here.visibility_caches_dirty()) {
         ++counts.visibility_updates;
-        here.update_visibility_cache(zlev);
+        here.update_visibility_cache(zlev, [&] {
+            scan_sparse();
+            if (options.while_waiting) { options.while_waiting(); }
+        });
     }
+    if (!scanned) { scan_sparse(); }
     const auto previous_position = std::exchange(state.position, you.abs_pos());
     const auto previous_blind = std::exchange(state.blind, you.is_blind());
     state.vision = here.get_visibility_variables_cache();
@@ -726,39 +860,7 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
     const auto view = current_sight();
 
     {
-        ZoneScopedN("map_perception_acquire_sparse");
-        auto fields = decltype(state.fields){};
-        auto traps = decltype(state.traps){};
-        // Only surfaces up to the avatar's level are acquired, and a change of level looks at every
-        // column again, so what lies above cannot change the knowledge.
-        for (const auto z : std::views::iota(-OVERMAP_DEPTH, zlev + 1)) {
-            for (const auto& submap_view : here.active_submap_views(z)) {
-                ++counts.submaps_checked;
-                const auto& sm = submap_view.get_submap();
-                if (!sm.trap_cache.empty()) {
-                    auto found = no_traps();
-                    for (const auto& local : sm.trap_cache) {
-                        ++counts.traps_checked;
-                        found[trap_index(local)] = sm.get_effective_trap(local);
-                    }
-                    traps.emplace(submap_view.abs_pos(), found);
-                }
-                for (const auto& local : sm.field_cache) {
-                    ++counts.fields_checked;
-                    const auto p =
-                        abs_to_map_local(here, project_combine(submap_view.abs_pos(), local));
-                    const auto& field = sm.get_field(local);
-                    if (field.field_count()) {
-                        fields.emplace(
-                            p,
-                            field_appearance{
-                                .field = field.displayed_field_type(),
-                                .terrain = sm.get_ter(local),
-                                .furniture = sm.get_furn(local)});
-                    }
-                }
-            }
-        }
+        ZoneScopedN("map_perception_acquire_compare");
         update_sparse(here, state.fields, std::move(fields));
         update_traps(here, state.traps, std::move(traps));
         auto vehicles = decltype(state.vehicles){};
@@ -782,8 +884,9 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
     if (!state.full_pending && state.dirty.empty()) { return counts; }
     const auto& cache = here.access_cache(zlev);
     you.prepare_map_memory_region(
+        // The region `map::draw` prepares, which would otherwise replace this one.
         map_local_to_abs(here, tripoint_bub_ms(0, 0, zlev)),
-        map_local_to_abs(here, tripoint_bub_ms(cache.cache_x - 1, cache.cache_y - 1, zlev)));
+        map_local_to_abs(here, tripoint_bub_ms(cache.cache_x, cache.cache_y, zlev)));
     auto facts = std::vector<cell_facts>{};
     const auto acquire_cell = [&](const auto& p) {
         ++counts.candidates;
@@ -794,15 +897,15 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
     if (state.full_pending) {
         ZoneScopedN("map_perception_acquire_full_rescan");
         ++counts.full_rescans;
-        auto seen = std::vector<int>(static_cast<size_t>(here.getmapsize()) * here.getmapsize(), 0);
         // Squares whose sight did not change keep what the last scan made of them. The avatar's
         // surroundings, hidden traps, vehicles and invalidated squares depend on more than sight.
-        auto clear = clear_squares(here, zlev);
+        auto clear = clear_squares(here);
         // Clairvoyance depends on the avatar's position, so every column is looked at again.
         auto columns =
-            view.blind || previous_blind
+            view.blind || previous_blind || !state.clear || state.clear_up_to != zlev
                 ? all_columns(cache)
-                : changed_columns(state.clear, clear, cache);
+                : changed_columns(
+                      {.before = *state.clear, .after = *clear, .zlev = zlev, .cache = cache});
         const auto mark = [&](const tripoint_bub_ms& p) { mark_column(columns, cache, p.xy()); };
         mark(you.bub_pos());
         mark(abs_to_map_local(here, previous_position));
@@ -818,11 +921,9 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
         std::ranges::for_each(state.vehicles | std::views::keys, mark);
         std::ranges::for_each(state.dirty, mark);
         state.clear = std::move(clear);
+        state.clear_up_to = zlev;
         for (const auto x : std::views::iota(0, cache.cache_x)) {
             for (const auto y : std::views::iota(0, cache.cache_y)) {
-                const auto light = cache.visibility_cache[cache.idx(x, y)];
-                seen[(x / SEEX) * here.getmapsize() + y / SEEY] +=
-                    light == lit_level::BRIGHT || light == lit_level::LIT;
                 if (!columns[cache.idx(x, y)]) { continue; }
                 // Follow exposed surfaces, not the camera and not every clear z-level.
                 for (const auto z :
@@ -830,16 +931,6 @@ auto acquire(const acquire_options& options) -> acquisition_counts {
                     const auto p = tripoint_bub_ms(x, y, z);
                     acquire_cell(p);
                     if (here.dont_draw_lower_floor(p) || here.veh_at(p)) { break; }
-                }
-            }
-        }
-        for (const auto y : std::views::iota(0, here.getmapsize())) {
-            for (const auto x : std::views::iota(0, here.getmapsize())) {
-                if (seen[x * here.getmapsize() + y] > 36) {
-                    const auto sm = tripoint_bub_sm(x, y, zlev);
-                    const auto omt = project_to<coords::omt>(map_local_to_abs(here, sm));
-                    get_overmapbuffer(here.get_bound_dimension())
-                        .set_seen(tripoint_abs_omt(omt.xy(), 0), true);
                 }
             }
         }

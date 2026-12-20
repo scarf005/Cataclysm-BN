@@ -175,6 +175,25 @@ endfunction()
 
 cata_split_frontend_sources("${CATACLYSM_BN_SOURCES}" CATACLYSM_BN_FRONTEND_SOURCES CATACLYSM_BN_SHARED_SOURCES)
 
+# New functions that need no game type are Rust, so that another engine can use them as they are.
+set(EXP_GRID_DIR ${CMAKE_SOURCE_DIR}/rust/exp-grid)
+set(EXP_GRID_LIBRARY
+        ${CMAKE_BINARY_DIR}/rust/release/${CMAKE_STATIC_LIBRARY_PREFIX}exp_grid${CMAKE_STATIC_LIBRARY_SUFFIX})
+find_program(CARGO cargo REQUIRED)
+file(GLOB EXP_GRID_SOURCES CONFIGURE_DEPENDS ${EXP_GRID_DIR}/src/*.rs)
+add_custom_command(
+        OUTPUT ${EXP_GRID_LIBRARY}
+        COMMAND ${CARGO} build --release --locked --quiet --lib
+                --manifest-path ${EXP_GRID_DIR}/Cargo.toml --target-dir ${CMAKE_BINARY_DIR}/rust
+        DEPENDS ${EXP_GRID_SOURCES} ${EXP_GRID_DIR}/Cargo.toml ${EXP_GRID_DIR}/Cargo.lock
+        COMMENT "Building the Rust library exp-grid"
+        VERBATIM)
+add_custom_target(exp-grid-build DEPENDS ${EXP_GRID_LIBRARY})
+add_library(exp-grid INTERFACE)
+add_dependencies(exp-grid exp-grid-build)
+target_include_directories(exp-grid INTERFACE ${EXP_GRID_DIR})
+target_link_libraries(exp-grid INTERFACE ${EXP_GRID_LIBRARY})
+
 # Sources that compile the same for every frontend build once for all.
 if (TILES OR CURSES OR MCP)
     add_library(cataclysm-bn-game OBJECT
@@ -182,7 +201,7 @@ if (TILES OR CURSES OR MCP)
             ${CATACLYSM_BN_HEADERS})
     target_include_directories(cataclysm-bn-game PUBLIC ${CMAKE_SOURCE_DIR}/src)
     setup_common_target_properties(cataclysm-bn-game)
-    target_link_libraries(cataclysm-bn-game PUBLIC nlohmann_json::nlohmann_json)
+    target_link_libraries(cataclysm-bn-game PUBLIC nlohmann_json::nlohmann_json exp-grid)
     cata_guard_shared_sources(cataclysm-bn-game)
     if (CATA_SDL)
         link_sdl_core(cataclysm-bn-game)

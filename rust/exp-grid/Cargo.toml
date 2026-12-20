@@ -1,0 +1,18 @@
+[package]
+name = "exp-grid"
+version = "0.1.0"
+edition = "2024"
+description = "Scans over the flat per-level grids of a tile map"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[profile.release]
+opt-level = 3
+panic = "abort"
+lto = true
+codegen-units = 1
+
+[workspace]

@@ -1,0 +1,242 @@
+//! Scans over the flat per-level grids of a tile map. A grid stores whole columns: the square
+//! `(x, y)` is at `x * height + y`. Nothing here knows a game, so any engine can call it.
+
+pub mod ffi;
+
+use std::cmp::Ordering;
+
+/// Marks with 1 the squares whose light level is one of `clear`, a bit set of levels below 32, and
+/// the rest with 0.
+pub fn mark_clear(lights: &[u32], clear: u32, seen: &mut [u8]) {
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx2") {
+        // SAFETY: the processor has AVX2.
+        return unsafe { mark_clear_avx2(lights, clear, seen) };
+    }
+    mark_clear_each(lights, clear, seen);
+}
+
+/// `mark_clear_each` with a shift for each of eight squares at once, which x86-64 alone lacks.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn mark_clear_avx2(lights: &[u32], clear: u32, seen: &mut [u8]) {
+    mark_clear_each(lights, clear, seen);
+}
+
+#[inline(always)]
+fn mark_clear_each(lights: &[u32], clear: u32, seen: &mut [u8]) {
+    for (seen, &light) in seen.iter_mut().zip(lights) {
+        *seen = u8::from(light < 32) & (clear.wrapping_shr(light) & 1) as u8;
+    }
+}
+
+/// Sets to 1 the squares of `changed` where `before` and `after` differ, and their four neighbours.
+/// Squares that are already set stay set. The grids are `height` squares high and of one size.
+pub fn mark_changed(before: &[u8], after: &[u8], height: usize, changed: &mut [u8]) {
+    if height == 0 {
+        return;
+    }
+    let columns = before.chunks_exact(height).zip(after.chunks_exact(height));
+    for (x, (before, after)) in columns.enumerate() {
+        // A step of the player changes few columns.
+        if before == after {
+            continue;
+        }
+        for y in (0..height).filter(|&y| before[y] != after[y]) {
+            let at = x * height + y;
+            let above = (y > 0).then(|| at - 1);
+            let below = (y + 1 < height).then_some(at + 1);
+            let around = [
+                Some(at),
+                above,
+                below,
+                at.checked_sub(height),
+                Some(at + height),
+            ];
+            for at in around.into_iter().flatten() {
+                if let Some(square) = changed.get_mut(at) {
+                    *square = 1;
+                }
+            }
+        }
+    }
+}
+
+/// A square of a map: x, y and level. Lists of squares are in the order of level, x and y.
+pub type Square = [i32; 3];
+
+fn rank([x, y, level]: Square) -> i64 {
+    (i64::from(level) << 40) + (i64::from(x) << 20) + i64::from(y)
+}
+
+/// Counts the squares of a grid that are 1, where the others are 0.
+pub fn count_marked(grid: &[u8]) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx2") {
+        // SAFETY: the processor has AVX2.
+        return unsafe { count_marked_avx2(grid) };
+    }
+    count_marked_each(grid)
+}
+
+/// `count_marked_each` over 32 squares at once.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn count_marked_avx2(grid: &[u8]) -> usize {
+    count_marked_each(grid)
+}
+
+#[inline(always)]
+fn count_marked_each(grid: &[u8]) -> usize {
+    // As many as a byte can count.
+    grid.chunks(255)
+        .map(|part| usize::from(part.iter().sum::<u8>()))
+        .sum()
+}
+
+/// Lists the squares of one level that are 1 in its grid, where the others are 0, and returns how
+/// many they are. `squares` has room for them all.
+pub fn list_marked(grid: &[u8], height: usize, level: i32, squares: &mut [Square]) -> usize {
+    let mut listed = 0;
+    for (x, column) in grid.chunks_exact(height.max(1)).enumerate() {
+        for (part, marks) in column.chunks(8).enumerate() {
+            let mut bytes = [0; 8];
+            bytes[..marks.len()].copy_from_slice(marks);
+            // One bit for each marked square of the part.
+            let mut left = u64::from_le_bytes(bytes);
+            while left != 0 {
+                let y = part * 8 + left.trailing_zeros() as usize / 8;
+                squares[listed] = [x as i32, y as i32, level];
+                listed += 1;
+                left &= left - 1;
+            }
+        }
+    }
+    listed
+}
+
+/// Splits what differs between two lists of squares: those only `before` holds go to `left`, those
+/// only `after` holds to `arrived`. Returns how many went to each; both have room for the whole list
+/// they are taken from.
+pub fn split_changes(
+    before: &[Square],
+    after: &[Square],
+    left: &mut [Square],
+    arrived: &mut [Square],
+) -> (usize, usize) {
+    let (mut old, mut new) = (0, 0);
+    let (mut gone, mut come) = (0, 0);
+    while let (Some(&old_square), Some(&new_square)) = (before.get(old), after.get(new)) {
+        match rank(old_square).cmp(&rank(new_square)) {
+            Ordering::Equal => (old, new) = (old + 1, new + 1),
+            Ordering::Less => {
+                left[gone] = old_square;
+                (gone, old) = (gone + 1, old + 1);
+            }
+            Ordering::Greater => {
+                arrived[come] = new_square;
+                (come, new) = (come + 1, new + 1);
+            }
+        }
+    }
+    let (last_gone, last_come) = (&before[old..], &after[new..]);
+    left[gone..][..last_gone.len()].copy_from_slice(last_gone);
+    arrived[come..][..last_come.len()].copy_from_slice(last_come);
+    (gone + last_gone.len(), come + last_come.len())
+}
+
+/// Sorts squares that are packed as numbers: the rank of the square, then whatever the caller keeps
+/// with it, such as its index in a list.
+pub fn sort_packed(squares: &mut [u64]) {
+    squares.sort_unstable();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marks_only_the_given_light_levels() {
+        let mut seen = [9; 6];
+        mark_clear(&[0, 1, 3, 4, 6, 40], 1 << 1 | 1 << 3 | 1 << 4, &mut seen);
+        assert_eq!(seen, [0, 1, 1, 1, 0, 0]);
+    }
+
+    #[test]
+    fn marks_long_grids_as_single_squares() {
+        let lights: Vec<u32> = (0..1003).map(|n| n * 7 % 45).collect();
+        let mut seen = vec![9; lights.len()];
+        mark_clear(&lights, 0x1234_5678, &mut seen);
+        for (&light, &seen) in lights.iter().zip(&seen) {
+            assert_eq!(
+                seen == 1,
+                light < 32 && 0x1234_5678 >> light & 1 == 1,
+                "light {light}"
+            );
+        }
+    }
+
+    #[test]
+    fn marks_a_change_and_its_neighbours() {
+        let before = [0; 12];
+        let mut after = before;
+        after[5] = 1;
+        let mut changed = [0; 12];
+        mark_changed(&before, &after, 4, &mut changed);
+        assert_eq!(changed, [0, 1, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0]);
+    }
+
+    #[test]
+    fn counts_more_than_a_byte_holds() {
+        let grid: Vec<u8> = (0..1003).map(|n| u8::from(n % 3 != 0)).collect();
+        assert_eq!(count_marked(&grid), 668);
+        assert_eq!(count_marked(&[1; 600]), 600);
+        assert_eq!(count_marked(&[]), 0);
+    }
+
+    #[test]
+    fn lists_marked_squares_in_order() {
+        let mut grid = [0; 40];
+        for at in [0, 9, 10, 19, 39] {
+            grid[at] = 1;
+        }
+        let mut squares = [[0; 3]; 6];
+        assert_eq!(list_marked(&grid, 10, -2, &mut squares), 5);
+        let listed = [[0, 0, -2], [0, 9, -2], [1, 0, -2], [1, 9, -2], [3, 9, -2]];
+        assert_eq!(squares[..5], listed);
+    }
+
+    #[test]
+    fn splits_what_left_from_what_arrived() {
+        let before = [[5, 1, -1], [5, 2, -1], [0, 0, 0], [3, 0, 0]];
+        let after = [[5, 2, -1], [5, 3, -1], [0, 0, 0], [2, 9, 0], [0, 0, 1]];
+        let (mut left, mut arrived) = ([[0; 3]; 4], [[0; 3]; 5]);
+        let counts = split_changes(&before, &after, &mut left, &mut arrived);
+        assert_eq!(counts, (2, 3));
+        assert_eq!(left[..2], [[5, 1, -1], [3, 0, 0]]);
+        assert_eq!(arrived[..3], [[5, 3, -1], [2, 9, 0], [0, 0, 1]]);
+        assert_eq!(split_changes(&[], &after, &mut [], &mut arrived), (0, 5));
+        assert_eq!(
+            split_changes(&before, &before, &mut left, &mut arrived),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn sorts_by_the_upper_bits_first() {
+        let mut squares = [2 << 32, 1 << 32 | 1, 5 << 32 | 2, 1 << 32];
+        sort_packed(&mut squares);
+        assert_eq!(squares, [1 << 32, 1 << 32 | 1, 2 << 32, 5 << 32 | 2]);
+    }
+
+    #[test]
+    fn neighbours_stay_inside_the_grid() {
+        let before = [0; 12];
+        let mut after = before;
+        after[3] = 1;
+        after[8] = 1;
+        let mut changed = [0; 12];
+        mark_changed(&before, &after, 4, &mut changed);
+        assert_eq!(changed, [0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0, 0]);
+    }
+}

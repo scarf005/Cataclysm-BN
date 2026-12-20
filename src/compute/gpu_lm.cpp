@@ -6,6 +6,7 @@
 #    include "character.h"
 #    include "debug.h"
 #    include "effect.h"
+#    include "engine_client/map_perception.h"
 #    include "game.h"
 #    include "game_constants.h"
 #    include "gpu_platform.h"
@@ -21,6 +22,7 @@
 #    include "monster.h"
 #    include "npc.h"
 #    include "profile.h"
+#    include "thread_pool.h"
 #    include "units_angle.h"
 #    include "utils/path_info.h"
 #    include "vehicle/veh_type.h"
@@ -4114,21 +4116,17 @@ auto begin_gpu_visibility(SDL_GPUDevice* const device, run_gpu_visibility_params
         {
             ZoneScopedN("gpu_visibility_record_download");
             auto* const cp = SDL_BeginGPUCopyPass(cmd);
-            auto visibility_download_offset = Uint32{0};
-            for (auto const z : all_levels) {
-                auto const zi = z + OVERMAP_DEPTH;
-                auto const src_visibility = SDL_GPUBufferRegion{
-                    .buffer = visibility_buf,
-                    .offset = static_cast<Uint32>(zi) * uint_level_bytes,
-                    .size = uint_level_bytes,
-                };
-                auto const dst_visibility = SDL_GPUTransferBufferLocation{
-                    .transfer_buffer = visibility_dl_tbuf,
-                    .offset = visibility_download_offset,
-                };
-                SDL_DownloadFromGPUBuffer(cp, &src_visibility, &dst_visibility);
-                visibility_download_offset += uint_level_bytes;
-            }
+            // The levels lie next to each other on both sides.
+            auto const src_visibility = SDL_GPUBufferRegion{
+                .buffer = visibility_buf,
+                .offset = 0,
+                .size = visibility_download_bytes,
+            };
+            auto const dst_visibility = SDL_GPUTransferBufferLocation{
+                .transfer_buffer = visibility_dl_tbuf,
+                .offset = 0,
+            };
+            SDL_DownloadFromGPUBuffer(cp, &src_visibility, &dst_visibility);
             SDL_EndGPUCopyPass(cp);
         }
     }
@@ -4201,16 +4199,25 @@ auto finish_gpu_visibility(SDL_GPUDevice* const device, gpu_visibility_work cons
             return false;
         }
 
-        auto visibility_level_index = std::size_t{0};
-        for (auto const z : make_all_levels(OVERMAP_LAYERS)) {
+        auto const levels = make_all_levels(OVERMAP_LAYERS);
+        auto const unpack_level = [&](int const index) {
+            auto const z = levels[index];
             auto& lc = const_cast<level_cache&>(pending.inputs.params.m->get_cache_ref(z));
             auto const sz = static_cast<std::size_t>(pending.cache_xy);
-            auto const* src = visibility_mapped + visibility_level_index * pending.cache_xy;
-            std::ranges::transform(
-                std::span{src, sz}, lc.visibility_cache.begin(),
-                [](uint32_t const value) { return static_cast<lit_level>(value); });
+            auto const* src = visibility_mapped + static_cast<std::size_t>(index) * sz;
+            // A step leaves most levels as they were.
+            static_assert(sizeof(lit_level) == sizeof(uint32_t));
+            if (std::memcmp(src, lc.visibility_cache.data(), sz * sizeof(lit_level)) != 0) {
+                std::memcpy(lc.visibility_cache.data(), src, sz * sizeof(lit_level));
+                map_perception::visibility_level_changed(z);
+            }
             lc.visibility_cache_dirty = false;
-            ++visibility_level_index;
+        };
+        auto const level_count = static_cast<int>(levels.size());
+        if (parallel_enabled && parallel_map_cache) {
+            parallel_for(0, level_count, unpack_level);
+        } else {
+            std::ranges::for_each(std::views::iota(0, level_count), unpack_level);
         }
 
         SDL_UnmapGPUTransferBuffer(device, visibility_dl_tbuf);

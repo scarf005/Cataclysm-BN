@@ -14,6 +14,8 @@ CATCH unit-test framework (tests/catch/catch.hpp) is licensed under the Boost So
 
 Lua (src/lua/*) is licensed under the MIT license, see src_lua/LICENSE.md for text of license.
 
+exp-grid (rust/exp-grid/*) is licensed under the MIT license or the Apache License 2.0, at your option, see rust/exp-grid/LICENSE-MIT and rust/exp-grid/LICENSE-APACHE for text of license.
+
 sol2 (src/sol/*) is licensed under the MIT license, see src/sol/sol.hpp for text of license.
 
 libbacktrace is licensed under a BSD license (https://github.com/ianlancetaylor/libbacktrace/blob/master/LICENSE). The full license text is as follows:

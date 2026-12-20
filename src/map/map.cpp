@@ -462,6 +462,7 @@ map::map(int mapsize) {
     for (auto& ptr : caches) {
         ptr = std::make_unique<level_cache>(SEEX * mapsize, SEEY * mapsize);
     }
+    map_perception::visibility_levels_replaced();
 
     dbg(DL::Info) << "map::map(): my_MAPSIZE: " << my_MAPSIZE;
     skew_vision_cache_mutex = std::make_unique<std::shared_mutex>();
@@ -476,6 +477,7 @@ auto map::resize(int new_mapsize) -> void {
     for (auto& ptr : caches) {
         ptr = std::make_unique<level_cache>(SEEX * new_mapsize, SEEY * new_mapsize);
     }
+    map_perception::visibility_levels_replaced();
     refresh_active_submap_view();
     funnel_locations_.clear();
     dbg(DL::Info) << "map::resize(): my_MAPSIZE: " << my_MAPSIZE;
@@ -6412,10 +6414,15 @@ auto map::update_visibility_cache(const int zlev, const std::function<void()>& w
             auto sm_squares_seen =
                 std::vector<int>(static_cast<size_t>(my_MAPSIZE) * my_MAPSIZE, 0);
             for (const auto x : std::views::iota(0, vc_cache.cache_x)) {
-                for (const auto y : std::views::iota(0, vc_cache.cache_y)) {
-                    const auto ll = vc_cache.visibility_cache[vc_cache.idx(x, y)];
-                    sm_squares_seen[(x / SEEX) * my_MAPSIZE + y / SEEY] +=
-                        (ll == lit_level::BRIGHT || ll == lit_level::LIT);
+                for (const auto smy : std::views::iota(0, vc_cache.cache_y / SEEY)) {
+                    const auto row =
+                        std::span(vc_cache.visibility_cache)
+                            .subspan(vc_cache.idx(x, smy * SEEY))
+                            .first<SEEY>();
+                    sm_squares_seen[(x / SEEX) * my_MAPSIZE + smy] += static_cast<
+                        int>(std::ranges::count_if(row, [](const lit_level ll) {
+                        return ll == lit_level::BRIGHT || ll == lit_level::LIT;
+                    }));
                 }
             }
             mark_overmap_seen(sm_squares_seen);
@@ -6469,6 +6476,7 @@ auto map::update_visibility_cache(const int zlev, const std::function<void()>& w
             : nullptr;
 
     for (const auto z : std::views::iota(min_z, max_z + 1)) {
+        map_perception::visibility_level_changed(z);
 
         level_cache& vc_cache = get_cache(z);
         auto& visibility_cache = vc_cache.visibility_cache;

@@ -1,12 +1,14 @@
 #pragma once
 
 #include "coordinates.h"
+#include "exp_grid.h"
 #include "map_memory.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -63,12 +65,21 @@ auto connected_wall_symbol(const map& here, const tripoint_bub_ms& p) -> int;
 
 /// Detailed ordinary sight from the completed visibility cache, without refreshing it.
 auto visible_at(const map& here, const tripoint_bub_ms& p) -> bool;
+/// The same for a pass over many squares, which takes the avatar's sight once.
+auto visible_at(const map& here, const tripoint_bub_ms& p, const sight& view) -> bool;
+
+/// Positions as the lists of squares that `exp_grid.h` takes.
+auto as_squares(tripoint_bub_ms* list) -> exp_grid_square*;
+auto as_squares(const tripoint_bub_ms* list) -> const exp_grid_square*;
 
 /// Every position ordinary sight shows, found by one pass over the completed visibility caches.
 auto visible_cells(const map& here) -> std::vector<tripoint_bub_ms>;
+/// The same as a list that every caller shares until the visibility caches change.
+auto shared_visible_cells(const map& here) -> std::shared_ptr<const std::vector<tripoint_bub_ms>>;
 
 /// Read completed engine visibility, including exposed vehicle roofs and actor self-awareness.
 auto detailed_at(const map& here, const tripoint_bub_ms& p) -> bool;
+auto detailed_at(const map& here, const tripoint_bub_ms& p, const sight& view) -> bool;
 auto vehicle_known(const map& here, const vehicle& veh) -> bool;
 
 struct acquisition_counts {
@@ -76,7 +87,6 @@ struct acquisition_counts {
     /// cache_checks counts native build calls, not work inside those calls.
     size_t cache_checks = 0;
     size_t visibility_updates = 0;
-    size_t submaps_checked = 0;
     size_t fields_checked = 0;
     size_t traps_checked = 0;
     size_t vehicle_points_checked = 0;
@@ -96,7 +106,7 @@ auto memory_changed(const avatar& who, const tripoint_abs_ms& p) -> void;
 /// The squares the avatar's memory was written at since the last call, the one consumer's way to
 /// learn what changed. None when that is not known: on the first call, after the memory was
 /// replaced as a whole, or when more squares changed than are kept.
-auto take_memory_changes() -> std::optional<std::set<tripoint_abs_ms>>;
+auto take_memory_changes() -> std::optional<std::vector<tripoint_abs_ms>>;
 /// Clear/load/session replacement must not reuse the previous knowledge baseline.
 auto reset() -> void;
 
@@ -118,6 +128,9 @@ struct acquire_options {
     /// follows the turn's own rebuild reads them as they are and leaves later changes to the next
     /// one.
     bool build_caches = true;
+    /// Called while the GPU computes the sight, and not at all when nothing needs computing. It
+    /// must not read or change what the avatar sees or remembers.
+    std::function<auto()->void> while_waiting = {};
 };
 
 /// Game-thread boundary only. Complete lighting/visibility, then acquire both memory channels.
@@ -135,5 +148,10 @@ auto visibility_refresh_count() -> size_t;
 
 /// Called by map::update_visibility_cache.
 auto visibility_refreshed() -> void;
+
+/// Called when the visibility cache of one z-level of any map takes new contents.
+auto visibility_level_changed(int zlev) -> void;
+/// Called when a map takes new visibility caches. Safe on worker threads, which build small maps.
+auto visibility_levels_replaced() -> void;
 
 } // namespace map_perception
