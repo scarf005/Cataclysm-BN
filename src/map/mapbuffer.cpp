@@ -2730,6 +2730,7 @@ auto mapbuffer::refresh_active_item_submap_index(
     auto* sm = get_submap(p, options);
     if (sm == nullptr) { return false; }
 
+    const auto lock = std::lock_guard(submaps_mutex_);
     if (sm->active_items.empty()) {
         submaps_with_active_items_.erase(p);
     } else {
@@ -2739,12 +2740,17 @@ auto mapbuffer::refresh_active_item_submap_index(
 }
 
 auto mapbuffer::forget_active_item_submap_index(const tripoint_abs_sm& p) -> void {
+    const auto lock = std::lock_guard(submaps_mutex_);
     submaps_with_active_items_.erase(p);
 }
 
-auto mapbuffer::clear_active_item_submap_index() -> void { submaps_with_active_items_.clear(); }
+auto mapbuffer::clear_active_item_submap_index() -> void {
+    const auto lock = std::lock_guard(submaps_mutex_);
+    submaps_with_active_items_.clear();
+}
 
-auto mapbuffer::get_submaps_with_active_items() const -> const std::set<tripoint_abs_sm>& {
+auto mapbuffer::get_submaps_with_active_items() const -> std::set<tripoint_abs_sm> {
+    const auto lock = std::lock_guard(submaps_mutex_);
     return submaps_with_active_items_;
 }
 
@@ -2756,6 +2762,7 @@ auto mapbuffer::refresh_luminous_item_submap_index(
 auto mapbuffer::refresh_luminous_item_submap_index(
     const tripoint_abs_sm& p, const mapbuffer_lookup_options options) -> bool {
     auto* const sm = get_submap(p, options);
+    const auto lock = std::lock_guard(submaps_mutex_);
     if (sm == nullptr) {
         submaps_with_luminous_items_.erase(p);
         return false;
@@ -2772,10 +2779,12 @@ auto mapbuffer::refresh_luminous_item_submap_index(
 }
 
 auto mapbuffer::forget_luminous_item_submap_index(const tripoint_abs_sm& p) -> void {
+    const auto lock = std::lock_guard(submaps_mutex_);
     submaps_with_luminous_items_.erase(p);
 }
 
-auto mapbuffer::get_submaps_with_luminous_items() const -> const std::set<tripoint_abs_sm>& {
+auto mapbuffer::get_submaps_with_luminous_items() const -> std::set<tripoint_abs_sm> {
+    const auto lock = std::lock_guard(submaps_mutex_);
     return submaps_with_luminous_items_;
 }
 
@@ -2787,7 +2796,7 @@ auto mapbuffer::get_active_items_in_radius(
     const auto minp = center.xy() + point_rel_ms(-radius, -radius);
     const auto maxp = center.xy() + point_rel_ms(radius, radius);
 
-    for (const tripoint_abs_sm& abs_submap_loc : submaps_with_active_items_) {
+    for (const tripoint_abs_sm& abs_submap_loc : get_submaps_with_active_items()) {
         if (!submap_loader.is_simulated(dimension_id_, abs_submap_loc)) { continue; }
 
         const auto sm_origin = project_to<coords::ms>(abs_submap_loc);
@@ -3161,6 +3170,7 @@ auto mapbuffer::invalidate_active_field_remove_caches(
 
 void mapbuffer::sync_active_item_submap_index(const tripoint_abs_ms& p, const submap& sm) {
     const auto abs_submap = project_to<coords::sm>(p);
+    const auto lock = std::lock_guard(submaps_mutex_);
     if (sm.active_items.empty()) {
         submaps_with_active_items_.erase(abs_submap);
     } else {

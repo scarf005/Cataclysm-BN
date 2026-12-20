@@ -5542,7 +5542,7 @@ auto map::check_submap_active_item_consistency() -> std::vector<tripoint_abs_sm>
     // Direction 1: every in-grid submap with active items should be in the set.
     // Lazy-border submaps are intentionally excluded: they are pre-loaded for
     // shift performance but never registered in submaps_with_active_items.
-    const auto& active_item_submaps = get_mapbuffer().get_submaps_with_active_items();
+    const auto active_item_submaps = get_mapbuffer().get_submaps_with_active_items();
     for (const auto& view : active_submap_views()) {
         const submap& sm = view.get_submap();
         if (sm.active_items.empty()) { continue; }
@@ -5599,13 +5599,7 @@ auto map::process_items(const std::function<auto(const submap&)->int>& turns_for
     }
     // Snapshot because processing can add or remove active submaps.
     ZoneScopedN("process_items_submaps");
-    std::vector<tripoint_abs_sm> submaps_with_active_items_copy;
-    {
-        ZoneScopedN("process_items_snapshot_active_submaps");
-        const auto& active_item_submaps = get_mapbuffer().get_submaps_with_active_items();
-        submaps_with_active_items_copy =
-            std::vector<tripoint_abs_sm>(active_item_submaps.begin(), active_item_submaps.end());
-    }
+    const auto submaps_with_active_items_copy = get_mapbuffer().get_submaps_with_active_items();
     auto active_items = std::vector<item*>{};
     {
         ZoneScopedN("process_items_scan_active_submaps");
@@ -9740,7 +9734,7 @@ auto map::current_lightmap_source_signature() -> std::size_t {
         }
     }
 
-    const auto& luminous_item_submaps = get_mapbuffer().get_submaps_with_luminous_items();
+    const auto luminous_item_submaps = get_mapbuffer().get_submaps_with_luminous_items();
     for (const tripoint_abs_sm& abs_pos : luminous_item_submaps) {
         if (!contains_abs_sm(abs_pos) || !submap_loader.is_simulated(bound_dimension_, abs_pos)) {
             continue;

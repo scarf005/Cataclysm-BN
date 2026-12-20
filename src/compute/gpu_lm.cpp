@@ -1570,7 +1570,7 @@ auto add_field_sources(source_accumulator& acc) -> void {
 
 auto add_active_item_sources(source_accumulator& acc) -> void {
     ZoneScopedN("gpu_lm_collect_item_sources");
-    auto const& luminous_item_submaps = acc.m.get_mapbuffer().get_submaps_with_luminous_items();
+    auto const luminous_item_submaps = acc.m.get_mapbuffer().get_submaps_with_luminous_items();
     for (auto const z : acc.dirty_levels) {
         for (tripoint_abs_sm const& abs_pos : luminous_item_submaps) {
             if (abs_pos.z() != z || !acc.m.contains_abs_sm(abs_pos)) { continue; }

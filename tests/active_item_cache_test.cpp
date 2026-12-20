@@ -302,8 +302,7 @@ TEST_CASE("place_active_item_at_various_coordinates", "[item]") {
             const auto abs_loc = g->m.get_abs_sub() + tripoint_rel_sm(x / SEEX, y / SEEY, z);
             CAPTURE(abs_loc.x(), abs_loc.y(), abs_loc.z());
             REQUIRE(g->m.get_submaps_with_active_items() == baseline_active_submaps);
-            REQUIRE(g->m.get_submaps_with_active_items().find(abs_loc)
-                    == g->m.get_submaps_with_active_items().end());
+            REQUIRE_FALSE(g->m.get_submaps_with_active_items().contains(abs_loc));
             auto n = item::spawn(active);
             auto& item_ref = *n;
             g->m.add_item(tripoint_bub_ms{x, y, z}, std::move(n));
@@ -311,8 +310,7 @@ TEST_CASE("place_active_item_at_various_coordinates", "[item]") {
             auto expected_active_submaps = baseline_active_submaps;
             expected_active_submaps.insert(abs_loc);
             REQUIRE(g->m.get_submaps_with_active_items() == expected_active_submaps);
-            REQUIRE(g->m.get_submaps_with_active_items().find(abs_loc)
-                    != g->m.get_submaps_with_active_items().end());
+            REQUIRE(g->m.get_submaps_with_active_items().contains(abs_loc));
             REQUIRE_FALSE(g->m.i_at(tripoint_bub_ms{x, y, z}).empty());
             g->m.i_clear(tripoint_bub_ms{x, y, z});
             REQUIRE(g->m.get_submaps_with_active_items() == baseline_active_submaps);

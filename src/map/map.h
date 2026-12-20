@@ -2553,7 +2553,7 @@ public:
     auto get_funnel_locations() -> std::vector<tripoint_abs_sm>& { return funnel_locations_; }
 
     // Just exposed for unit test introspection.
-    auto get_submaps_with_active_items() const -> const std::set<tripoint_abs_sm>& {
+    auto get_submaps_with_active_items() const -> std::set<tripoint_abs_sm> {
         return get_mapbuffer().get_submaps_with_active_items();
     }
     // Clips the area to map bounds

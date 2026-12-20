@@ -585,7 +585,8 @@ public:
         const tripoint_abs_sm& p, mapbuffer_lookup_options options = {}) -> bool;
     auto forget_active_item_submap_index(const tripoint_abs_sm& p) -> void;
     auto clear_active_item_submap_index() -> void;
-    auto get_submaps_with_active_items() const -> const std::set<tripoint_abs_sm>&;
+    /// A copy, for worker threads add submaps meanwhile.
+    auto get_submaps_with_active_items() const -> std::set<tripoint_abs_sm>;
     auto get_active_items_in_radius(
         const tripoint_abs_ms& center, int radius, special_item_type type) -> std::vector<item*>;
     auto refresh_luminous_item_submap_index(
@@ -593,7 +594,8 @@ public:
     auto refresh_luminous_item_submap_index(
         const tripoint_abs_sm& p, mapbuffer_lookup_options options = {}) -> bool;
     auto forget_luminous_item_submap_index(const tripoint_abs_sm& p) -> void;
-    auto get_submaps_with_luminous_items() const -> const std::set<tripoint_abs_sm>&;
+    /// A copy, for worker threads add submaps meanwhile.
+    auto get_submaps_with_luminous_items() const -> std::set<tripoint_abs_sm>;
 
     auto has_graffiti_at(const tripoint_abs_ms& p, mapbuffer_lookup_options options = {}) -> bool;
     auto graffiti_at(const tripoint_abs_ms& p, mapbuffer_lookup_options options = {})
@@ -922,6 +924,7 @@ private:
     std::unordered_map<tripoint_abs_ms, std::vector<vehicle_footprint_entry>>
         vehicle_footprint_by_location_;
     std::unordered_map<const vehicle*, std::vector<tripoint_abs_ms>> vehicle_footprint_locations_;
+    /// Guarded by @c submaps_mutex_, as add_submap() fills them too.
     std::set<tripoint_abs_sm> submaps_with_active_items_;
     std::set<tripoint_abs_sm> submaps_with_luminous_items_;
 
