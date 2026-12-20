@@ -1559,6 +1559,31 @@ TEST_CASE("mapbuffer_resident_lookup_uses_absolute_coordinates") {
     CHECK_FALSE(buffer.partial_con_remove(missing_tile, resident_only));
 }
 
+TEST_CASE("the map lists the submaps that hold a field or a trap", "[map][field][trap]") {
+    clear_all_state();
+    auto& here = get_map();
+    const auto pos = tripoint_bub_ms(60, 60, 0);
+    const auto submap_pos = project_to<coords::sm>(map_local_to_abs(here, pos));
+    const auto lists = [&](const auto& views) {
+        return std::ranges::contains(views, submap_pos, &mapbuffer_abs_submap_view::abs_pos);
+    };
+    REQUIRE_FALSE(lists(here.submaps_with_fields()));
+    REQUIRE_FALSE(lists(here.submaps_with_traps()));
+
+    here.add_field(pos, fd_fire, 1);
+    here.trap_set(pos, trap_str_id("tr_beartrap").id());
+    CHECK(lists(here.submaps_with_fields()));
+    CHECK(lists(here.submaps_with_traps()));
+
+    // The lists of a submap keep a square until they are made again.
+    here.remove_trap(pos);
+    here.remove_field(pos, fd_fire);
+    here.get_submap_at(pos)->rebuild_trap_cache();
+    here.get_submap_at(pos)->field_cache.clear();
+    CHECK_FALSE(lists(here.submaps_with_traps()));
+    CHECK_FALSE(lists(here.submaps_with_fields()));
+}
+
 TEST_CASE("mapbuffer_simulated_lookup_uses_load_manager_membership") {
     clear_all_state();
 

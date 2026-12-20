@@ -13,6 +13,12 @@
 class submap;
 class mapbuffer;
 
+/// Starts loading the tile lists and turn counters of @p sm into the CPU cache. A pass over the
+/// thousands of submaps of the bubble otherwise waits for the memory of each in turn.
+auto prefetch_tile_lists(const submap& sm) -> void;
+/// How many submaps ahead a pass over a list of them prefetches.
+constexpr auto submap_prefetch_distance = std::size_t{12};
+
 /// Calls @p fn once for each tile of @p field_cache, in list order. A tile gets one more entry each
 /// time a field type that it does not have is added, and keeps its entries after its fields are
 /// removed, until the next compaction. Use this for work that must happen once per tile, such as

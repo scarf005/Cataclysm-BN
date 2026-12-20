@@ -564,3 +564,13 @@ auto submap::rebuild_transparency_cache(const map& m, const tripoint_bub_sm& gri
     }
     transparency_dirty = false;
 }
+
+auto prefetch_tile_lists(const submap& sm) -> void {
+#if defined(__GNUC__)
+    // The members between these two fit in the cache lines of their ends.
+    __builtin_prefetch(&sm.field_count);
+    __builtin_prefetch(&sm.last_touched);
+#else
+    static_cast<void>(sm);
+#endif
+}

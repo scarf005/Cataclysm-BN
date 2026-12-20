@@ -120,7 +120,7 @@ void clear_fields(const int zlevel) {
 static auto clear_simulated_fields() -> void {
     MAPBUFFER_REGISTRY.for_each([](const dimension_id&, mapbuffer& mb) {
         mb.for_each_simulated_submap([&](const tripoint_abs_sm& sm_pos, submap& sm) {
-            for (const auto local : std::vector{sm.field_cache}) {
+            for (const auto local : std::vector<point_sm_ms>(sm.field_cache)) {
                 const auto types =
                     sm.get_field(local) | std::views::keys | std::ranges::to<std::vector>();
                 for (const auto& type : types) {

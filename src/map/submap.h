@@ -16,6 +16,7 @@
 #include "utils/poly_serialized.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -76,6 +77,54 @@ struct spawn_point {
         return friendly ? spawn_disposition::SpawnDisp_Friendly
                         : spawn_disposition::SpawnDisp_Default;
     }
+};
+
+/// The tiles of a submap that a pass over its fields or its traps looks at. Few of the thousands of
+/// submaps of the bubble have any, so whoever keeps a list of those that do compares `changes()`.
+class submap_tile_list {
+public:
+    using value_type = point_sm_ms;
+
+    submap_tile_list() = default;
+    submap_tile_list(const submap_tile_list&) = default;
+    auto operator=(const submap_tile_list& other) -> submap_tile_list& {
+        assign([&] { tiles_ = other.tiles_; });
+        return *this;
+    }
+
+    operator const std::vector<point_sm_ms>&() const { return tiles_; }
+    auto begin() { return tiles_.begin(); }
+    auto end() { return tiles_.end(); }
+    auto begin() const { return tiles_.begin(); }
+    auto end() const { return tiles_.end(); }
+    auto size() const -> std::size_t { return tiles_.size(); }
+    auto empty() const -> bool { return tiles_.empty(); }
+    auto back() const -> const point_sm_ms& { return tiles_.back(); }
+
+    auto push_back(const point_sm_ms& p) -> void {
+        assign([&] { tiles_.push_back(p); });
+    }
+    auto clear() -> void {
+        assign([&] { tiles_.clear(); });
+    }
+    auto erase(
+        const std::vector<point_sm_ms>::iterator first,
+        const std::vector<point_sm_ms>::iterator last) -> void {
+        assign([&] { tiles_.erase(first, last); });
+    }
+
+    /// Counts the times any list became empty or stopped being empty.
+    static auto changes() -> std::uint64_t { return changes_.load(std::memory_order_relaxed); }
+
+private:
+    template <typename Change> auto assign(const Change& change) -> void {
+        const auto was_empty = tiles_.empty();
+        change();
+        if (tiles_.empty() != was_empty) { changes_.fetch_add(1, std::memory_order_relaxed); }
+    }
+
+    static inline auto changes_ = std::atomic<std::uint64_t>{};
+    std::vector<point_sm_ms> tiles_;
 };
 
 template <int sx, int sy> struct maptile_soa {
@@ -278,11 +327,11 @@ public:
     // trap_cache: positions of any non-null trap — standalone (trp) or
     // terrain-attached (ter_t::trap). Maintained by set_trap/set_ter, the
     // rebuild_trap_cache() calls, and load(); entries may be stale, so callers re-validate.
-    std::vector<point_sm_ms> trap_cache;
+    submap_tile_list trap_cache;
     auto rebuild_trap_cache() -> void;
     // field_cache: positions of tiles with active fields; compacted after each
     // processing pass to remove positions whose fields have fully decayed.
-    std::vector<point_sm_ms> field_cache;
+    submap_tile_list field_cache;
     // TODO: A future improvement is to unify all per-tile dirty state into a 144-bit
     // bitmask (e.g. std::bitset<SEEX * SEEY> or three uint64_t words), one per category.
     // Bitmask iteration with _Find_first()/_Find_next() or ctz on 64-bit words is

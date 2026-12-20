@@ -504,6 +504,32 @@ auto map::refresh_active_submap_view() -> void {
         {
             .mode = mapbuffer_lookup_mode::resident_only,
         });
+    listed_submaps_.changes.reset();
+}
+
+auto map::list_submaps() const -> const listed_submaps& {
+    const auto changes = submap_tile_list::changes();
+    if (listed_submaps_.changes == changes) { return listed_submaps_; }
+    ZoneScopedN("list_submaps");
+    listed_submaps_ = {.changes = changes};
+    const auto views = active_submap_views();
+    for (const auto i : std::views::iota(std::size_t{}, views.size())) {
+        if (i + submap_prefetch_distance < views.size()) {
+            prefetch_tile_lists(views[i + submap_prefetch_distance].get_submap());
+        }
+        const auto& sm = views[i].get_submap();
+        if (!sm.field_cache.empty()) { listed_submaps_.fields.push_back(views[i]); }
+        if (!sm.trap_cache.empty()) { listed_submaps_.traps.push_back(views[i]); }
+    }
+    return listed_submaps_;
+}
+
+auto map::submaps_with_fields() const -> std::span<const mapbuffer_abs_submap_view> {
+    return list_submaps().fields;
+}
+
+auto map::submaps_with_traps() const -> std::span<const mapbuffer_abs_submap_view> {
+    return list_submaps().traps;
 }
 
 auto map::update_active_load_region(const point_abs_sm& begin, const point_abs_sm& end) -> void {
@@ -9694,10 +9720,10 @@ auto map::current_lightmap_source_signature() -> std::size_t {
         cata::hash_combine(seed, quantized_light_signature_value(luminance));
     }
 
-    for (const auto& view : active_submap_views()) {
-        const auto grid = abs_to_bub(view.abs_pos());
+    for (const auto& view : submaps_with_fields()) {
         const submap& sm = view.get_submap();
         if (sm.is_uniform) { continue; }
+        const auto grid = abs_to_bub(view.abs_pos());
         for (const auto local : sm.field_cache) {
             const auto& curfield = sm.get_field(local);
             if (curfield.field_count() == 0) { continue; }

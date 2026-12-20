@@ -2029,6 +2029,11 @@ public:
         return active_submaps_.submaps(zlev);
     }
 
+    /// Those of the active submaps whose `field_cache`, or `trap_cache`, has a tile, in the same
+    /// order.
+    auto submaps_with_fields() const -> std::span<const mapbuffer_abs_submap_view>;
+    auto submaps_with_traps() const -> std::span<const mapbuffer_abs_submap_view>;
+
     auto active_submap_view(const tripoint_abs_sm& pos) const
         -> std::optional<mapbuffer_abs_submap_view> {
         return active_submaps_.get_submap_view(pos);
@@ -2265,6 +2270,14 @@ protected:
      */
     point_abs_sm abs_sub;
     mapbuffer_bounds_view active_submaps_;
+    struct listed_submaps {
+        /// `submap_tile_list::changes()` when the lists were made, none for another active view.
+        std::optional<std::uint64_t> changes;
+        std::vector<mapbuffer_abs_submap_view> fields;
+        std::vector<mapbuffer_abs_submap_view> traps;
+    };
+    mutable listed_submaps listed_submaps_;
+    auto list_submaps() const -> const listed_submaps&;
     mapbuffer_load_region active_load_region_;
 
     auto set_abs_sub(const point_abs_sm& p) -> void {

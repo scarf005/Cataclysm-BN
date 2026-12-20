@@ -41,6 +41,7 @@
 #include "rot.h"
 #include "skill.h"
 #include "submap.h"
+#include "submap_fields.h"
 #include "submap_load_manager.h"
 #include "thread_pool.h"
 #include "translations.h"
@@ -1492,6 +1493,15 @@ auto mapbuffer::for_each_simulated_submap_position(
 auto mapbuffer::for_each_simulated_submap(
     const std::function<void(const tripoint_abs_sm&, submap&)>& fn) -> void {
     for_each_simulated_submap_position([&](const tripoint_abs_sm& pos) {
+        // The positions come by columns, each from its lowest level up.
+        if (pos.z() == -OVERMAP_DEPTH) {
+            for (const auto z : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
+                if (const auto* const ahead = lookup_submap_in_memory(
+                        tripoint_abs_sm(pos.xy(), z))) {
+                    prefetch_tile_lists(*ahead);
+                }
+            }
+        }
         auto* const sm = lookup_submap_in_memory(pos);
         if (sm != nullptr) { fn(pos, *sm); }
     });
