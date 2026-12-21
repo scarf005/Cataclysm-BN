@@ -27,6 +27,10 @@ struct live_screen {
     std::string kind = {};
     std::string role = {};
     view_provider view = {};
+    /// What the generic path described the last time the screen was on top, which it still shows
+    /// while a prompt it opens covers it; none for a screen with a provider, or one never described
+    /// on top.
+    std::optional<screen_view> generic = std::nullopt;
 };
 /// Outermost first, as screens nest.
 auto live_screens() -> std::vector<live_screen>& {
@@ -496,6 +500,9 @@ struct slot {
     std::string role = {};
     std::string context = {};
     const view_provider* view = nullptr;
+    /// The live screen's last generic description, which `screen_of` keeps; nullptr for an entry
+    /// that is no scope.
+    std::optional<screen_view>* generic = nullptr;
     bool map = false;
 };
 
@@ -505,13 +512,14 @@ auto slots_of(const boundary_state& state) -> std::vector<slot> {
         result.push_back(
             {.id = "screen:map:" + state.epoch, .kind = "map", .role = "map", .map = true});
     }
-    for (const auto& screen : live_screens()) {
+    for (auto& screen : live_screens()) {
         result.push_back(
             {.id = "screen:" + std::to_string(screen.serial),
              .kind = screen.kind,
              .role = screen.role,
              .context = screen.context->get_category(),
-             .view = &screen.view});
+             .view = &screen.view,
+             .generic = &screen.generic});
     }
     // A view that reads input without a scope lives for one read: its id is new on every boundary,
     // so a key meant for the last one never lands on the next.
@@ -579,22 +587,29 @@ auto drop_unoffered(component& value, const std::vector<affordance>& offered_aff
 }
 
 /// The content of an entry. Only the top screen reads the native interaction, for it belongs to the
-/// view that is reading input now, and only the top has affordances.
+/// view that is reading input now, and only the top has affordances. A covered screen without a
+/// provider shows what the generic path described while it was on top, such as a list under the
+/// filter prompt it opened.
 auto screen_of(const boundary_state& state, const slot& entry, const bool top) -> screen_view {
     auto result = screen_view{};
     auto described = true;
     auto drawn = false;
     const auto active = game_client::active_input_context();
     const auto provided = entry.view != nullptr && *entry.view;
+    // A screen on top that the generic path does not describe now keeps nothing older.
+    if (top && entry.generic != nullptr) { entry.generic->reset(); }
     if (entry.map) {
         result = map_view(state);
     } else if (provided) {
         result = (*entry.view)(state);
     } else if (top && state.interaction && generic(*state.interaction)) {
         result = generic_view(state);
+        if (entry.generic != nullptr) { *entry.generic = result; }
     } else if (top && active.context != nullptr) {
         result = drawn_view(state);
         drawn = true;
+    } else if (!top && entry.generic != nullptr && *entry.generic) {
+        result = **entry.generic;
     } else {
         described = false;
     }

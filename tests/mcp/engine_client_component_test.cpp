@@ -2,6 +2,7 @@
 #include "cached_options.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
+#include "client_screen_support.h"
 #include "engine_client/engine_client_component.h"
 #include "game.h"
 #include "game_client/client_input.h"
@@ -370,6 +371,53 @@ TEST_CASE(
     const auto loading = ec::interaction_stack(state);
     REQUIRE(loading.size() == 1);
     CHECK(loading[0].role == "screen");
+}
+
+/// A uilist describes itself through the generic path, which reads the native interaction of the
+/// top screen only. When its filter prompt opens, the list is covered: it used to publish no root,
+/// so a client lost the list behind the prompt. This opens a real list, opens its filter, and
+/// checks that the covered list still shows the rows it showed on top, with no affordance.
+TEST_CASE("a covered list keeps the rows it showed on top", "[engine_client_component][covered]") {
+    const auto guard = client_screen_test::screen_guard{};
+    const auto stack_now = [] {
+        const auto state = ec::capture_boundary({.epoch = "epoch:test", .ready = ready()});
+        REQUIRE(state.has_value());
+        return ec::interaction_stack(*state);
+    };
+    auto menu = uilist{};
+    menu.text = "List";
+    menu.filtering = true;
+    menu.addentry(1, true, 'a', "first");
+    menu.addentry(2, true, 'b', "second");
+    auto stage = 0;
+    client_screen_test::open_stack(
+        [&] { menu.query(); },
+        [&](const auto& snapshot, const auto& top) {
+            switch (stage++) {
+                case 0:
+                    REQUIRE(top.kind == "uilist");
+                    return client_screen_test::run_action("FILTER");
+                case 1: {
+                    REQUIRE(snapshot.field);
+                    const auto stack = stack_now();
+                    const auto covered =
+                        std::ranges::find(stack, std::string{"uilist"}, &ec::screen_view::kind);
+                    REQUIRE(covered != stack.end());
+                    REQUIRE(std::next(covered) != stack.end());
+                    const auto& list = find(*covered, "list:choices");
+                    CHECK(row_ids_of(list) == std::vector<std::string>{"entry:1", "entry:2"});
+                    // Covered, it offers nothing, and its parts name no affordance.
+                    CHECK(covered->affordances.empty());
+                    CHECK(list.affordances.empty());
+                    CHECK(body<ec::list_body>(list).activate.empty());
+                    return client_screen_test::cancel(snapshot);
+                }
+                default:
+                    return client_screen_test::cancel(snapshot);
+            }
+        });
+    CHECK(stage == 3);
+    CHECK(menu.ret == UILIST_CANCEL);
 }
 
 TEST_CASE(
