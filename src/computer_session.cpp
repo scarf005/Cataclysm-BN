@@ -5,6 +5,7 @@
 #include "character_id.h"
 #include "color.h"
 #include "debug.h"
+#include "engine_client/engine_client_component.h"
 #include "enums.h"
 #include "event/event.h"
 #include "event/event_bus.h"
@@ -37,6 +38,7 @@
 #include "sounds.h"
 #include "utils/string_formatter.h"
 #include "utils/string_id.h"
+#include "utils/string_utils.h"
 #include "text_snippets.h"
 #include "timed_event.h"
 #include "translations.h"
@@ -51,6 +53,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 
@@ -1602,6 +1605,17 @@ computer_session::ynq computer_session::query_ynq( const std::string &text, Args
                          ctxt.describe_key_and_name( "YES", allow_key ),
                          ctxt.describe_key_and_name( "NO", allow_key ),
                          ctxt.describe_key_and_name( "QUIT", allow_key ) );
+    // The terminal's lines end with the question, which the registered YES, NO and QUIT answer.
+    const auto screen = engine_client::screen_scope( ctxt, "computer_query", { .view = [&]( const engine_client::boundary_state & )
+    {
+        const auto text = lines | std::views::transform( []( const auto & line ) { return std::string( line.first, ' ' ) + line.second; } )
+        | std::ranges::to<std::vector>();
+        return engine_client::screen_view{
+            .title = comp.name,
+            .root = engine_client::component{ .id = "computer:terminal", .body = engine_client::text_body{ .markup = join( text, "\n" ), .role = "terminal_output" } },
+        };
+    }
+                                                                             } );
 
     do {
         ui_manager::redraw();
