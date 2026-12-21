@@ -1,5 +1,6 @@
 #include "input.h"
 
+#include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_mode.h"
 #include "engine_client/protocol_engine.h"
@@ -10,6 +11,7 @@
 #include <cctype>
 #include <fstream>
 #include <optional>
+#include <ranges>
 #include <sstream>
 #include <stdexcept>
 #include <array>
@@ -1127,6 +1129,12 @@ enum class fallback_action {
     remove,
     execute,
 };
+namespace ec = engine_client;
+/// The components and affordances of the keybindings screen.
+constexpr auto keybindings_actions = "keybindings:actions";
+constexpr auto keybindings_select = "keybindings:select";
+constexpr auto keybindings_pick = "keybindings:pick";
+constexpr auto keybindings_filter = "keybindings:filter";
 } // namespace
 static const std::map<fallback_action, int> fallback_keys = {
     { fallback_action::add_local, '+' },
@@ -1229,6 +1237,8 @@ action_id input_context::display_menu( const bool permit_execute_action )
     static const nc_color unbound_key = c_light_red;
     // (vertical) scroll offset
     size_t scroll_offset = 0;
+    // The action row an engine client acts on; native input shows none.
+    auto cursor = size_t{ 0 };
     // keybindings help
     std::string legend;
     legend += colorize( _( "Unbound keys" ), unbound_key ) + "\n";
@@ -1306,6 +1316,69 @@ action_id input_context::display_menu( const bool permit_execute_action )
     };
     ui.on_redraw( redraw );
 
+    // One row per action as the native menu lists them, under the mode that picking a row acts in.
+    const auto keybindings_view = [&]() -> ec::screen_view {
+        const auto mode = status == s_add ? "ADD_LOCAL" : status == s_add_global ? "ADD_GLOBAL" :
+        status == s_remove ? "REMOVE" : status == s_execute ? "EXECUTE" : "";
+        auto rows = std::vector<ec::row> {};
+        for( const auto &[index, action_id] : std::views::enumerate( filtered_registered_actions ) )
+        {
+            auto is_local = false;
+            const auto &attributes = inp_mngr.get_action_attributes( action_id, category, &is_local );
+            const auto unbound = attributes.input_events.empty();
+            rows.push_back( {
+                .id = "action:" + action_id, .label = get_action_name( action_id ),
+                .selected = static_cast<size_t>( index ) == cursor,
+                .columns = {
+                    { .key = "keys", .label = _( "Keys" ), .value = get_desc( action_id ), .color = {} },
+                    { .key = "scope", .label = _( "Scope" ), .value = unbound ? _( "Unbound" ) : is_local ? _( "Local" ) : _( "Global" ), .color = {} },
+                },
+                .color = string_from_color( unbound ? unbound_key : is_local ? local_key : global_key ),
+            } );
+        }
+        const auto focus_row = cursor < rows.size() ? rows[cursor].id : std::string{};
+        const auto row_arg = ec::arg_shape{ .row = ec::row_shape{ .component_id = keybindings_actions } };
+        auto actions = ec::list( {
+            .id = keybindings_actions, .rows = std::move( rows ), .selection = "single",
+            .activate = keybindings_pick, .filterable = true, .filter = filter_phrase,
+        } );
+        actions.affordances.push_back( keybindings_select );
+        actions.affordances.push_back( keybindings_filter );
+        auto stats = std::vector<ec::panel_stat> {};
+        if( status != s_show )
+        {
+            stats.push_back( { .key = "mode", .label = _( "Mode" ), .value = ctxt.get_action_name( mode ) } );
+        }
+        return {
+            .title = _( "Keybindings" ),
+            .root = ec::panel( {
+                .id = "keybindings:window", .title = _( "Keybindings" ), .stats = std::move( stats ),
+                .filter = filter_phrase,
+                .child = ec::split( {
+                    .id = "keybindings:body", .relation = "detail", .active = keybindings_actions,
+                    .children = ec::children_of(
+                    ec::component{ .id = "keybindings:legend", .body = ec::text_body{ .markup = legend } },
+                    std::move( actions ) ),
+                } ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = keybindings_select, .label = _( "Select" ), .args = row_arg, .role = "select" } ),
+                ec::invoke_affordance( {
+                    .id = keybindings_pick,
+.label = status == s_show ? std::string{ _( "Select" ) } : ctxt.get_action_name( mode ),
+                    .args = row_arg, .enabled = status != s_show,
+                } ),
+                ec::invoke_affordance( {
+                    .id = keybindings_filter, .label = _( "Filter" ), .args = { .text = ec::text_shape{} },
+                    .enabled = status == s_show,
+                } ),
+            },
+            .focus_component = keybindings_actions,
+            .focus_row = focus_row,
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "keybindings", { .view = [&]( const ec::boundary_state & ) { return keybindings_view(); } } );
+
     // do not switch IME mode now, but restore previous mode on return
     ime_sentry sentry( ime_sentry::keep );
     while( true ) {
@@ -1324,9 +1397,35 @@ action_id input_context::display_menu( const bool permit_execute_action )
             }
         }
 
+        // A client's affordance acts like the key that does the same.
+        const auto invoked = ec::invoked( ctxt.get_raw_input() );
+        if( invoked && invoked->affordance_id == keybindings_filter && invoked->args.text &&
+            status == s_show ) {
+            filter_phrase = *invoked->args.text;
+        }
         filtered_registered_actions = filter_strings_by_phrase( org_registered_actions, filter_phrase );
         if( scroll_offset > filtered_registered_actions.size() ) {
             scroll_offset = 0;
+        }
+        cursor = std::min( cursor, filtered_registered_actions.empty() ? 0 :
+                           filtered_registered_actions.size() - 1 );
+
+        auto picked_action = std::optional<size_t> {};
+        if( invoked ) {
+            const auto picked = invoked->args.row ? std::ranges::find_if( filtered_registered_actions, [&](
+            const std::string & id ) {
+                return *invoked->args.row == "action:" + id;
+            } ) : filtered_registered_actions.end();
+            action.clear();
+            if( picked != filtered_registered_actions.end() ) {
+                cursor = static_cast<size_t>( picked - filtered_registered_actions.begin() );
+                if( invoked->affordance_id == keybindings_pick ) {
+                    picked_action = cursor;
+                }
+            }
+            if( !picked_action ) {
+                continue;
+            }
         }
 
         // In addition to the modifiable hotkeys, we also check for hardcoded
@@ -1354,12 +1453,14 @@ action_id input_context::display_menu( const bool permit_execute_action )
                 status = s_execute;
             }
         } else if( action == "DOWN" ) {
+            cursor = cursor + 1 < filtered_registered_actions.size() ? cursor + 1 : 0;
             if( !filtered_registered_actions.empty()
                 && filtered_registered_actions.size() > display_height
                 && scroll_offset < filtered_registered_actions.size() - display_height ) {
                 scroll_offset++;
             }
         } else if( action == "UP" ) {
+            cursor = cursor > 0 ? cursor - 1 : std::max<size_t>( filtered_registered_actions.size(), 1 ) - 1;
             if( !filtered_registered_actions.empty()
                 && scroll_offset > 0 ) {
                 scroll_offset--;
@@ -1394,10 +1495,10 @@ action_id input_context::display_menu( const bool permit_execute_action )
             hotkeys = ctxt.get_available_single_char_hotkeys( display_help_hotkeys );
         } else if( !filtered_registered_actions.empty() && status != s_show ) {
             const size_t hotkey_index = hotkeys.find_first_of( raw_input_char );
-            if( hotkey_index == std::string::npos ) {
+            if( !picked_action && hotkey_index == std::string::npos ) {
                 continue;
             }
-            const size_t action_index = hotkey_index + scroll_offset;
+            const auto action_index = picked_action ? *picked_action : hotkey_index + scroll_offset;
             if( action_index >= filtered_registered_actions.size() ) {
                 continue;
             }
@@ -1514,11 +1615,22 @@ auto input_manager::get_input_event() -> input_event
 
 void input_manager::wait_for_any_key()
 {
-#if defined(__ANDROID__)
     input_context ctxt( "WAIT_FOR_ANY_KEY" );
-#endif
+    // A client sees the wait as a dialog over what the game shows, which any key ends.
+    const auto screen = ec::screen_scope( ctxt, "any_key", { .view = []( const ec::boundary_state & )
+    {
+        return ec::screen_view{
+            .root = ec::component{ .id = "text:message", .body = ec::text_body{ .markup = _( "Press any key to continue." ) } },
+            .affordances = { ec::invoke_affordance( { .id = "bn:any_key", .label = _( "Continue" ), .role = "any_key" } ) },
+        };
+    }
+                                                           } );
     while( true ) {
+        const auto active_context = game_client::input_context_scope( ctxt, ctxt.get_category() );
         const input_event evt = inp_mngr.get_input_event();
+        if( ec::invoked( evt ) ) {
+            return;
+        }
         switch( evt.type ) {
             case input_event_t::keyboard:
                 if( !evt.sequence.empty() ) {

@@ -1699,3 +1699,75 @@ TEST_CASE(
     CHECK(fields[1]["min"].is_number_float());
     CHECK(fields[1]["min"] == 0.5);
 }
+
+/// The keybindings screen used to publish only the drawn terminal, so a client could not read which
+/// key runs which action. This opens the real screen over a context with two actions and checks
+/// that it lists them as rows, that a client's text filters them and its select moves the cursor,
+/// and that the row pick is offered only in a mode that acts on a row.
+TEST_CASE(
+    "the keybindings screen lists its actions as rows", "[engine_client_component][keybindings]") {
+    using namespace client_screen_test;
+    const auto guard = screen_guard{};
+    auto context = input_context("TEST_KEYBINDINGS");
+    context.register_action("CONFIRM");
+    context.register_action("QUIT");
+    const auto quit = context.get_action_name("QUIT");
+    const auto ids = [](const ec::screen_view& top) {
+        return row_ids_of(find(top, "keybindings:actions"));
+    };
+    auto stage = 0;
+    open_stack(
+        [&] { context.display_menu(); },
+        [&](const auto& /*snapshot*/, const auto& top) {
+            switch (stage++) {
+                case 0:
+                    CHECK(top.kind == "keybindings");
+                    CHECK(ids(top) == std::vector<std::string>{"action:CONFIRM", "action:QUIT"});
+                    CHECK(top.focus_row == "action:CONFIRM");
+                    // Outside a mode a row has nothing to be picked for.
+                    CHECK_FALSE(affordance(top, "keybindings:pick").enabled);
+                    return invoke_event(top, "keybindings:filter", {.text = quit});
+                case 1:
+                    CHECK(ids(top) == std::vector<std::string>{"action:QUIT"});
+                    CHECK(body<ec::list_body>(find(top, "keybindings:actions")).filter == quit);
+                    return invoke_event(top, "keybindings:filter", {.text = std::string{}});
+                case 2:
+                    CHECK(ids(top).size() == 2);
+                    return invoke_event(top, "keybindings:select", {.row = "action:QUIT"});
+                case 3:
+                    CHECK(top.focus_row == "action:QUIT");
+                    return run_action("REMOVE");
+                case 4:
+                    CHECK(affordance(top, "keybindings:pick").enabled);
+                    CHECK(body<ec::panel_body>(find(top, "keybindings:window")).stats.size() == 1);
+                    // QUIT leaves the mode first.
+                    return run_action("QUIT");
+                case 5:
+                    CHECK_FALSE(affordance(top, "keybindings:pick").enabled);
+                    return run_action("QUIT");
+                default:
+                    FAIL_CHECK("the screen reads input after it closed");
+                    return run_action("QUIT");
+            }
+        });
+    CHECK(stage == 6);
+}
+
+/// A wait for any key read input with no screen of its own, so a client saw only the screen under
+/// it, with that screen's affordances. This waits for real and checks that the wait is a dialog
+/// with a message, which the client ends with its any_key affordance.
+TEST_CASE("a wait for any key is a dialog any key ends", "[engine_client_component][any_key]") {
+    using namespace client_screen_test;
+    const auto guard = screen_guard{};
+    auto stage = 0;
+    open_stack([] { inp_mngr.wait_for_any_key(); },
+               [&](const auto& /*snapshot*/, const auto& top) {
+                   REQUIRE(stage++ == 0);
+                   CHECK(top.kind == "any_key");
+                   CHECK(top.role == "dialog");
+                   CHECK_FALSE(body<ec::text_body>(find(top, "text:message")).markup.empty());
+                   CHECK(affordance(top, "bn:any_key").role == "any_key");
+                   return invoke_event(top, "bn:any_key");
+               });
+    CHECK(stage == 1);
+}
