@@ -1,0 +1,357 @@
+#include "avatar.h"
+#include "calendar.h"
+#include "catch/catch.hpp"
+#include "client_screen_support.h"
+#include "computer.h"
+#include "computer_session.h"
+#include "diary.h"
+#include "engine_client/engine_client_component.h"
+#include "event/achievement.h"
+#include "event/kill_tracker.h"
+#include "event/stats_tracker.h"
+#include "game.h"
+#include "game/mission.h"
+#include "help.h"
+#include "map_helpers.h"
+#include "morale_types.h"
+#include "overmap_helpers.h"
+#include "player_helpers.h"
+#include "scores_ui.h"
+#include "state_helpers.h"
+
+#include <algorithm>
+#include <optional>
+#include <ranges>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace {
+namespace ec = engine_client;
+using namespace client_screen_test;
+
+auto part(const ec::screen_view& screen, const std::string& id) -> const ec::component& {
+    REQUIRE(screen.root);
+    const auto* const found = ec::find_component(*screen.root, id);
+    INFO(id);
+    REQUIRE(found != nullptr);
+    return *found;
+}
+template <typename Body>
+auto body_of(const ec::screen_view& screen, const std::string& id) -> const Body& {
+    const auto& component = part(screen, id);
+    REQUIRE(std::holds_alternative<Body>(component.body));
+    return std::get<Body>(component.body);
+}
+auto row_ids(const ec::screen_view& screen, const std::string& id) -> std::vector<std::string> {
+    return body_of<ec::list_body>(screen, id).rows | std::views::transform(&ec::row::id)
+         | std::ranges::to<std::vector>();
+}
+auto selected_tab(const ec::screen_view& screen, const std::string& id) -> std::string {
+    const auto& tabs = body_of<ec::tabs_body>(screen, id).tabs;
+    const auto found = std::ranges::find(tabs, true, &ec::tab_entry::selected);
+    REQUIRE(found != tabs.end());
+    return found->id;
+}
+auto offers(const ec::screen_view& screen, const std::string& id) -> bool {
+    return std::ranges::contains(screen.affordances, id, &ec::affordance::id);
+}
+auto fresh_avatar() -> avatar& {
+    clear_all_state();
+    clear_map();
+    auto& you = get_avatar();
+    clear_character(you, false);
+    return you;
+}
+
+} // namespace
+
+/// The help menu lists its topics as rows, and a client reads one by its row as the native
+/// hotkey does: the topic opens in the text reader, which closes back to the menu.
+TEST_CASE(
+    "the help menu publishes its topics and opens one a client invokes",
+    "[text_screens][engine_client_component]") {
+    get_help().load();
+    const auto guard = screen_guard{};
+    auto stage = 0;
+    open_stack(
+        [] { get_help().display_help(); },
+        [&](const snapshot_t&, const ec::screen_view& screen) {
+            switch (stage++) {
+                case 0: {
+                    CHECK(screen.kind == "help");
+                    const auto ids = row_ids(screen, "help:topics");
+                    REQUIRE_FALSE(ids.empty());
+                    // A topic is named by its order in the help data, not by its words.
+                    CHECK(ids.front() == "topic:0");
+                    CHECK_FALSE(
+                        body_of<ec::list_body>(screen, "help:topics").rows[0].hotkey.empty());
+                    return invoke_event(screen, "help:topic", {.row = "topic:0"});
+                }
+                case 1:
+                    CHECK(screen.kind == "scrollable_text");
+                    return run_action("QUIT");
+                case 2:
+                    CHECK(screen.kind == "help");
+                    return run_action("QUIT");
+                default:
+                    FAIL("the help menu outlived its quit");
+                    return run_action("QUIT");
+            }
+        });
+    CHECK(stage == 3);
+}
+
+/// The extended description shows its three targets as tabs over the text of the selected one;
+/// a client picks a tab, which runs that target's action.
+TEST_CASE(
+    "the extended description publishes its targets as tabs over the description",
+    "[text_screens][engine_client_component]") {
+    auto& you = fresh_avatar();
+    const auto guard = screen_guard{};
+    const auto at = you.bub_pos() + tripoint_east;
+    auto stage = 0;
+    open_stack(
+        [&] { g->extended_description(at); },
+        [&](const snapshot_t&, const ec::screen_view& screen) {
+            switch (stage++) {
+                case 0: {
+                    CHECK(screen.kind == "extended_description");
+                    const auto& tabs = body_of<ec::tabs_body>(screen, "description:tabs").tabs;
+                    CHECK((tabs | std::views::transform(&ec::tab_entry::id)
+                           | std::ranges::to<std::vector>())
+                          == std::vector<std::string>{"CREATURE", "FURNITURE", "TERRAIN"});
+                    // An empty square with no furniture describes its terrain first.
+                    CHECK(selected_tab(screen, "description:tabs") == "TERRAIN");
+                    return invoke_event(screen, "description:target", {.row = "FURNITURE"});
+                }
+                case 1:
+                    CHECK(selected_tab(screen, "description:tabs") == "FURNITURE");
+                    CHECK(body_of<ec::text_body>(screen, "description:text")
+                              .markup.find("You do not see any furniture here.")
+                          != std::string::npos);
+                    return run_action("QUIT");
+                default:
+                    FAIL("the description outlived its quit");
+                    return run_action("QUIT");
+            }
+        });
+    CHECK(stage == 2);
+}
+
+/// The mission list shows its tabs, the missions of the selected one and the facts of the
+/// selected mission; Enter on an active mission a client invokes makes it the active one and
+/// closes the list, as the native CONFIRM does.
+TEST_CASE(
+    "the mission list publishes its tabs and missions and activates the one a client runs",
+    "[text_screens][engine_client_component]") {
+    auto& you = fresh_avatar();
+    const auto world = overmap_helpers::fixed_world{};
+    overmap_helpers::lay_mission(world.center + point(5, 0));
+    const auto missions = you.get_active_missions();
+    REQUIRE(missions.size() == 1);
+    const auto mission_id = "mission:" + std::to_string(missions.front()->get_id());
+    const auto guard = screen_guard{};
+    auto stage = 0;
+    open_stack(
+        [] { g->list_missions(); },
+        [&](const snapshot_t&, const ec::screen_view& screen) {
+            switch (stage++) {
+                case 0:
+                    CHECK(screen.kind == "missions");
+                    CHECK(selected_tab(screen, "missions:tabs") == "active");
+                    CHECK(row_ids(screen, "missions:rows") == std::vector{mission_id});
+                    CHECK(screen.focus_row == mission_id);
+                    CHECK(body_of<ec::text_body>(screen, "missions:detail")
+                              .markup.starts_with(missions.front()->name()));
+                    return invoke_event(screen, "missions:tab", {.row = "failed"});
+                case 1:
+                    CHECK(selected_tab(screen, "missions:tabs") == "failed");
+                    CHECK(row_ids(screen, "missions:rows").empty());
+                    CHECK(body_of<ec::list_body>(screen, "missions:rows").empty
+                          == "You haven't failed any missions!");
+                    return invoke_event(screen, "missions:tab", {.row = "active"});
+                case 2:
+                    REQUIRE(offers(screen, "bn:activate:missions:pick"));
+                    return invoke_event(screen, "bn:activate:missions:pick", {.row = mission_id});
+                default:
+                    FAIL("the mission list outlived its confirm");
+                    return run_action("QUIT");
+            }
+        });
+    CHECK(stage == 3);
+    CHECK(you.get_active_mission() == missions.front());
+    you.reset_all_missions();
+}
+
+/// The scores screen shows its three tabs over the text of the selected one, and the kill list
+/// its text alone; a client shows another tab by its id.
+TEST_CASE(
+    "the scores screen publishes its tabs and text and the kill list its text",
+    "[text_screens][engine_client_component]") {
+    fresh_avatar();
+    auto kills = kill_tracker{};
+    auto stats = stats_tracker{};
+    const auto achievements = achievements_tracker(stats, kills, [](const achievement*) {});
+    const auto guard = screen_guard{};
+    auto stage = 0;
+    open_stack([&] { show_scores_ui(achievements, stats, kills); },
+               [&](const snapshot_t&, const ec::screen_view& screen) {
+                   switch (stage++) {
+                       case 0:
+                           CHECK(screen.kind == "scores");
+                           CHECK(selected_tab(screen, "scores:tabs") == "achievements");
+                           CHECK(body_of<ec::text_body>(screen, "scores:text")
+                                     .markup.find("only achievements that existed")
+                                 != std::string::npos);
+                           return invoke_event(screen, "scores:tab", {.row = "kills"});
+                       case 1:
+                           CHECK(selected_tab(screen, "scores:tabs") == "kills");
+                           CHECK(body_of<ec::text_body>(screen, "scores:text").markup
+                                 == kills.get_kills_text());
+                           return run_action("QUIT");
+                       default:
+                           FAIL("the scores outlived their quit");
+                           return run_action("QUIT");
+                   }
+               });
+    CHECK(stage == 2);
+    stage = 0;
+    open_stack(
+        [&] { show_kills(kills); },
+        [&](const snapshot_t&, const ec::screen_view& screen) {
+            if (stage++ == 0) {
+                CHECK(screen.kind == "kills");
+                CHECK(
+                    body_of<ec::text_body>(screen, "kills:text").markup == kills.get_kills_text());
+            }
+            return run_action("QUIT");
+        });
+    CHECK(stage == 1);
+}
+
+/// The morale screen lists its sources under the positive and negative totals they make up, and
+/// its summary lines as stats.
+TEST_CASE(
+    "the morale screen publishes its sources under their totals and its summary",
+    "[text_screens][engine_client_component]") {
+    auto& you = fresh_avatar();
+    you.add_morale(MORALE_FOOD_GOOD, 20, 20);
+    you.add_morale(MORALE_WET, -10, -10);
+    const auto guard = screen_guard{};
+    auto stage = 0;
+    open_stack(
+        [&] { you.disp_morale(); },
+        [&](const snapshot_t&, const ec::screen_view& screen) {
+            if (stage++ == 0) {
+                CHECK(screen.kind == "morale");
+                const auto& rows = body_of<ec::list_body>(screen, "morale:sources").rows;
+                CHECK((rows | std::views::transform(&ec::row::id) | std::ranges::to<std::vector>())
+                      == std::vector<std::string>{"group:1", "group:1:1", "group:2", "group:2:1"});
+                CHECK(rows[0].header);
+                CHECK(rows[0].label == "Total positive morale");
+                CHECK(rows[1].parent_id == std::optional<std::string>{"group:1"});
+                CHECK(rows[2].label == "Total negative morale");
+                const auto& stats = body_of<ec::panel_body>(screen, "morale").stats;
+                CHECK(std::ranges::contains(stats, "Total morale:", &ec::panel_stat::label));
+            }
+            return run_action("QUIT");
+        });
+    CHECK(stage == 1);
+}
+
+/// The diary lists its pages, named by the turn they were written, beside the changes and text
+/// of the open page; the native NEW_PAGE adds a page, and a client moves to a page by its row.
+TEST_CASE(
+    "the diary publishes its pages and opens the one a client selects",
+    "[text_screens][engine_client_component]") {
+    fresh_avatar();
+    auto book = diary{};
+    const auto turn = std::to_string(to_turn<int>(calendar::turn));
+    // Two pages of one turn are told apart by how many of that turn precede them.
+    const auto first = "page:" + turn;
+    const auto second = "page:" + turn + "#1";
+    const auto guard = screen_guard{};
+    auto stage = 0;
+    open_stack([&] { diary::show_diary_ui(&book); },
+               [&](const snapshot_t&, const ec::screen_view& screen) {
+                   switch (stage++) {
+                       case 0:
+                           CHECK(screen.kind == "diary");
+                           CHECK(row_ids(screen, "diary:pages").empty());
+                           return run_action("NEW_PAGE");
+                       case 1:
+                           return run_action("NEW_PAGE");
+                       case 2:
+                           CHECK(row_ids(screen, "diary:pages") == std::vector{first, second});
+                           // A new page opens, as natively.
+                           CHECK(screen.focus_row == second);
+                           return invoke_event(screen, "diary:page", {.row = first});
+                       case 3:
+                           CHECK(screen.focus_row == first);
+                           return run_action("QUIT");
+                       default:
+                           FAIL("the diary outlived its quit");
+                           return run_action("QUIT");
+                   }
+               });
+    CHECK(stage == 4);
+}
+
+/// The blood test lists each effect it finds, named by the effect's id, or says it found none.
+TEST_CASE(
+    "the blood test publishes the effects it finds", "[text_screens][engine_client_component]") {
+    auto& you = fresh_avatar();
+    const auto guard = screen_guard{};
+    auto stage = 0;
+    open_stack(
+        [&] { you.conduct_blood_analysis(); },
+        [&](const snapshot_t&, const ec::screen_view& screen) {
+            if (stage++ == 0) {
+                CHECK(screen.kind == "blood_test");
+                CHECK(row_ids(screen, "blood_test:effects").empty());
+                CHECK(body_of<ec::list_body>(screen, "blood_test:effects").empty == "No effects.");
+            }
+            return run_action("QUIT");
+        });
+    CHECK(stage == 1);
+    you.add_effect(efftype_id("stung"), 1_minutes);
+    stage = 0;
+    open_stack([&] { you.conduct_blood_analysis(); },
+               [&](const snapshot_t&, const ec::screen_view& screen) {
+                   if (stage++ == 0) {
+                       const auto& rows = body_of<ec::list_body>(screen, "blood_test:effects").rows;
+                       REQUIRE(rows.size() == 1);
+                       CHECK(rows[0].id == "effect:stung");
+                       CHECK(rows[0].label == "Stung");
+                       CHECK(rows[0].color == string_from_color(c_red));
+                   }
+                   return run_action("CONFIRM");
+               });
+    CHECK(stage == 1);
+}
+
+/// A computer's yes or no question shows the terminal's lines, which end with the question,
+/// and offers the registered answers.
+TEST_CASE(
+    "a computer's question publishes the terminal and its answers",
+    "[text_screens][engine_client_component]") {
+    fresh_avatar();
+    auto terminal = computer("Test Terminal", 3);
+    const auto guard = screen_guard{};
+    auto stage = 0;
+    open_stack([&] { computer_session(terminal).use(); },
+               [&](const snapshot_t&, const ec::screen_view& screen) {
+                   if (stage++ == 0) {
+                       CHECK(screen.kind == "computer_query");
+                       CHECK(screen.title == "Test Terminal");
+                       const auto& text = body_of<ec::text_body>(screen, "computer:terminal");
+                       CHECK(text.role == "terminal_output");
+                       CHECK(text.markup.find("Bypass security?") != std::string::npos);
+                       CHECK(offers(screen, "YES"));
+                       CHECK(offers(screen, "NO"));
+                   }
+                   return run_action("QUIT");
+               });
+    CHECK(stage == 1);
+}

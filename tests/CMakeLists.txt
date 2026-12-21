@@ -67,7 +67,7 @@ if (BUILD_TESTING AND (TILES OR CURSES OR MCP))
         # These tests need the real message log. The main suite links fake_messages.cpp.
         file(GLOB CATA_TEST_REAL_MESSAGES CONFIGURE_DEPENDS mcp/messages/*.cpp)
         add_executable(cata_test-mcp-messages test_main.cpp map_helpers.cpp player_helpers.cpp
-            state_helpers.cpp options_helpers.cpp tile_helpers.cpp ${CATA_TEST_REAL_MESSAGES}
+            state_helpers.cpp options_helpers.cpp tile_helpers.cpp mcp/client_screen_support.cpp ${CATA_TEST_REAL_MESSAGES}
             ${CMAKE_SOURCE_DIR}/src/messages.cpp)
         target_include_directories(cata_test-mcp-messages PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
         target_link_libraries(cata_test-mcp-messages PRIVATE cataclysm-bn-mcp-common cataclysm-bn-common cataclysm-bn-game)
