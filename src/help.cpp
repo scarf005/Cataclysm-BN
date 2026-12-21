@@ -15,6 +15,7 @@
 #include "color.h"
 #include "cursesdef.h"
 #include "debug.h"
+#include "engine_client/engine_client_component.h"
 #include "fstream_utils.h"
 #include "input.h"
 #include "json.h"
@@ -172,60 +173,99 @@ void help::display_help()
         draw_menu( w_help );
     } );
 
+    // A topic is named by its order in the help data, the index its hotkeys share.
+    const auto topic_id = []( const int order ) { return "topic:" + std::to_string( order ); };
+    const auto screen = engine_client::screen_scope( ctxt, "help", { .view = [&]( const engine_client::boundary_state & )
+    {
+        namespace ec = engine_client;
+        auto rows = std::vector<ec::row> {};
+        for( const auto &[order, topic] : help_texts ) {
+            const auto name = shortcut_text( c_light_blue, _( topic.first ) );
+            const auto keys = order >= 0 &&
+                              static_cast<size_t>( order ) < hotkeys.size() ? hotkeys[order] : std::vector<std::string> {};
+            rows.push_back( { .id = topic_id( order ), .label = remove_color_tags( name ), .hotkey = keys.empty() ? std::string{} : keys.front(), .markup = name } );
+        }
+        return ec::screen_view{
+            .title = trim( _( " HELP " ) ),
+            .root = ec::panel( {
+                .id = "help",
+                .subtitle = _( "Please press one of the following for help on that topic:\n"
+                               "Press ESC to return to the game." ),
+                .child = ec::list( { .id = "help:topics", .rows = std::move( rows ), .selection = "single", .activate = "help:topic" } ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = "help:topic", .label = _( "Read" ), .args = { .row = ec::row_shape{ .component_id = "help:topics" } } } ),
+            },
+            .focus_component = "help:topics",
+        };
+    }
+                                                                   } );
+
+    const auto show_topic = [&]( const size_t i ) {
+        std::vector<std::string> i18n_help_texts;
+        i18n_help_texts.reserve( help_texts[i].second.size() );
+        std::transform( help_texts[i].second.begin(), help_texts[i].second.end(),
+        std::back_inserter( i18n_help_texts ), [&]( std::string & line ) {
+            std::string line_proc = _( line );
+            size_t pos = line_proc.find( "<press_", 0, 7 );
+            while( pos != std::string::npos ) {
+                size_t pos2 = line_proc.find( ">", pos, 1 );
+
+                std::string action = line_proc.substr( pos + 7, pos2 - pos - 7 );
+                // Keep legacy help tokens working in existing translations.
+                const auto help_action = action == "construction" ? ACTION_CONSTRUCT :
+                                         action == "reload" ? ACTION_RELOAD_ITEM : look_up_action( action );
+                auto replace = "<color_light_blue>" + press_x( help_action, "", "" ) + "</color>";
+
+                if( replace.empty() ) {
+                    debugmsg( "Help json: Unknown action: %s", action );
+                } else {
+                    line_proc = replace_all( line_proc, "<press_" + action + ">", replace );
+                }
+
+                pos = line_proc.find( "<press_", pos2, 7 );
+            }
+            return line_proc;
+        } );
+
+        if( !i18n_help_texts.empty() ) {
+            ui.on_screen_resize( nullptr );
+
+            const auto get_w_help_border = [&]() {
+                init_windows( ui );
+                return w_help_border;
+            };
+
+            scrollable_text( get_w_help_border, _( " HELP " ),
+                             std::accumulate( i18n_help_texts.begin() + 1, i18n_help_texts.end(),
+                                              i18n_help_texts.front(),
+            []( const std::string & lhs, const std::string & rhs ) {
+                return lhs + "\n\n" + rhs;
+            } ) );
+
+            ui.on_screen_resize( init_windows );
+        }
+    };
+
     do {
         ui_manager::redraw();
 
         action = ctxt.handle_input();
+        // A client reads a topic by its row, as its hotkey does natively.
+        if( const auto call = engine_client::invoked( ctxt.get_raw_input() );
+            call && call->affordance_id == "help:topic" && call->args.row ) {
+            for( const auto &[order, topic] : help_texts ) {
+                if( topic_id( order ) == *call->args.row ) {
+                    show_topic( order );
+                }
+            }
+            continue;
+        }
         std::string sInput = ctxt.get_raw_input().text;
         for( size_t i = 0; i < hotkeys.size(); ++i ) {
-            for( const std::string &hotkey : hotkeys[i] ) {
-                if( sInput == hotkey ) {
-                    std::vector<std::string> i18n_help_texts;
-                    i18n_help_texts.reserve( help_texts[i].second.size() );
-                    std::transform( help_texts[i].second.begin(), help_texts[i].second.end(),
-                    std::back_inserter( i18n_help_texts ), [&]( std::string & line ) {
-                        std::string line_proc = _( line );
-                        size_t pos = line_proc.find( "<press_", 0, 7 );
-                        while( pos != std::string::npos ) {
-                            size_t pos2 = line_proc.find( ">", pos, 1 );
-
-                            std::string action = line_proc.substr( pos + 7, pos2 - pos - 7 );
-                            // Keep legacy help tokens working in existing translations.
-                            const auto help_action = action == "construction" ? ACTION_CONSTRUCT :
-                                                     action == "reload" ? ACTION_RELOAD_ITEM : look_up_action( action );
-                            auto replace = "<color_light_blue>" + press_x( help_action, "", "" ) + "</color>";
-
-                            if( replace.empty() ) {
-                                debugmsg( "Help json: Unknown action: %s", action );
-                            } else {
-                                line_proc = replace_all( line_proc, "<press_" + action + ">", replace );
-                            }
-
-                            pos = line_proc.find( "<press_", pos2, 7 );
-                        }
-                        return line_proc;
-                    } );
-
-                    if( !i18n_help_texts.empty() ) {
-                        ui.on_screen_resize( nullptr );
-
-                        const auto get_w_help_border = [&]() {
-                            init_windows( ui );
-                            return w_help_border;
-                        };
-
-                        scrollable_text( get_w_help_border, _( " HELP " ),
-                                         std::accumulate( i18n_help_texts.begin() + 1, i18n_help_texts.end(),
-                                                          i18n_help_texts.front(),
-                        []( const std::string & lhs, const std::string & rhs ) {
-                            return lhs + "\n\n" + rhs;
-                        } ) );
-
-                        ui.on_screen_resize( init_windows );
-                    }
-                    action = "CONFIRM";
-                    break;
-                }
+            if( std::ranges::contains( hotkeys[i], sInput ) ) {
+                show_topic( i );
+                break;
             }
         }
     } while( action != "QUIT" );
