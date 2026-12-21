@@ -10,6 +10,7 @@
 #include "character.h"
 #include "color.h"
 #include "debug.h"
+#include "engine_client/engine_client_component.h"
 #include "enums.h"
 #include "examine_item_menu.h"
 #include "game.h"
@@ -49,8 +50,10 @@
 #include <cstddef>
 #include <initializer_list>
 #include <list>
+#include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <string>
 #include <utility>
@@ -64,6 +67,131 @@ static const activity_id ACT_ADV_INVENTORY( "ACT_ADV_INVENTORY" );
 static const activity_id ACT_WEAR( "ACT_WEAR" );
 
 static const trait_id trait_DEBUG_STORAGE( "DEBUG_STORAGE" );
+
+namespace
+{
+
+namespace ec = engine_client;
+
+/// The id of the part `part` of the pane on `side`, such as `aim:left:items`; `side` is 0 for the
+/// left pane.
+auto pane_part( const int side, const std::string &part ) -> std::string
+{
+    return std::string{ side == 0 ? "aim:left" : "aim:right" } + ( part.empty() ? "" : ":" + part );
+}
+
+/// An entry of a pane, by the row id a client names it with.
+struct pane_entry {
+    std::string id;
+    /// The entry's place among the pane's items.
+    int index = 0;
+};
+
+/// The rows a pane lists: its items, under the heading of each category once, without the
+/// headings and blanks its pages repeat. An item is named by its type, and one listed again by its
+/// place among its copies.
+auto pane_entries( const advanced_inventory_pane &pane ) -> std::vector<pane_entry>
+{
+    auto result = std::vector<pane_entry> {};
+    auto seen = std::map<std::string, int> {};
+    auto headed = std::set<const item_category *> {};
+    for( auto index = 0; index < static_cast<int>( pane.items.size() ); ++index ) {
+        const auto &entry = pane.items[index];
+        auto base = std::string{};
+        if( entry.is_category_header() ) {
+            if( !headed.insert( entry.cat ).second ) {
+                continue;
+            }
+            base = "category:" + entry.cat->get_id().str();
+        } else if( entry.is_item_entry() ) {
+            base = "item:" + entry.id.str();
+        } else {
+            continue;
+        }
+        const auto copy = seen[base]++;
+        result.push_back( { .id = copy == 0 ? base : base + "#" + std::to_string( copy + 1 ), .index = index } );
+    }
+    return result;
+}
+
+/// What the top of a pane says about the square it shows.
+struct pane_heading {
+    std::string name;
+    std::string description;
+    std::string flags;
+};
+
+/// The heading of `pane`: a vehicle's cargo is named by the vehicle, and the cargo of a grabbed
+/// vehicle is described as the grabbed vehicle.
+auto heading_of( const std::array<advanced_inv_area, NUM_AIM_LOCATIONS> &squares,
+                 const advanced_inventory_pane &pane ) -> pane_heading
+{
+    const auto &square = squares[pane.get_area()];
+    // only cardinals
+    // not where you stand, and pane is in vehicle
+    // make sure the offsets are the same as the grab point
+    const auto same_as_dragged = square.id >= AIM_SOUTHWEST && square.id <= AIM_NORTHEAST &&
+                                 square.id != AIM_CENTER && pane.in_vehicle() &&
+                                 square.off == squares[AIM_DRAGGED].off;
+    const auto &sq = same_as_dragged ? squares[AIM_DRAGGED] : square;
+    const auto car = square.can_store_in_vehicle() && pane.in_vehicle() && sq.id != AIM_DRAGGED;
+    return { .name = car ? sq.veh->name : sq.name, .description = sq.desc[car], .flags = square.flags };
+}
+
+struct pane_row_options {
+    const advanced_inv_listitem &entry;
+    /// The pane shows the items of every square around the player.
+    bool all_squares = false;
+    const std::array<advanced_inv_area, NUM_AIM_LOCATIONS> &squares;
+};
+
+/// The row of an entry of a pane: a heading, or an item with its amount, weight and volume, and
+/// the square it lies on where the pane shows all of them.
+auto pane_row( const pane_row_options &opts ) -> ec::row
+{
+    const auto &entry = opts.entry;
+    if( entry.is_category_header() ) {
+        return { .label = entry.name, .selectable = false, .header = true };
+    }
+    const auto &it = *entry.items.front();
+    const auto charges = std::ranges::fold_left( entry.items, 0U, []( const unsigned int sum,
+    const item * part ) {
+        return sum + part->charges;
+    } );
+    const auto name = it.is_money()
+                      ? it.display_money( static_cast<unsigned int>( entry.items.size() ), charges )
+                      : it.display_name();
+    auto columns = std::vector<game_client::interaction_column> {};
+    if( opts.all_squares ) {
+        columns.push_back( {
+            .key = "source", .label = _( "Source" ), .value = opts.squares[entry.area].shortname, .color = {},
+        } );
+    }
+    columns.push_back( {
+        .key = "amount", .label = _( "Amount" ),
+        .value = entry.stacks > 1 ? std::to_string( entry.stacks ) : std::string{}, .color = {},
+    } );
+    columns.push_back( {
+        .key = "weight", .label = _( "Weight" ),
+        .value = string_format( "%.2f %s", convert_weight( entry.weight ), weight_units() ), .color = {},
+    } );
+    columns.push_back( {
+        .key = "volume", .label = _( "Volume" ),
+        .value = string_format( "%s %s", format_volume( entry.volume ), volume_units_abbr() ), .color = {},
+    } );
+    return {
+        // The `!` the native name carries for an item the player does not own.
+        .label = remove_color_tags( it.is_owned_by( g->u, true ) ? name : "! " + name ),
+        .selected = false,
+        .columns = std::move( columns ),
+        .favorite = it.is_favorite,
+        .color = string_from_color( it.color_in_inventory() ),
+        // An item the player picks up whenever they step on its square.
+        .toggled = entry.autopickup,
+    };
+}
+
+} // namespace
 
 void create_advanced_inv()
 {
@@ -642,18 +770,11 @@ void advanced_inventory::redraw_pane( side p )
     auto itm = pane.get_cur_item_ptr();
     // 2 for left border + 1 for padding between name & aim location selector
     int width = print_header( pane, itm != nullptr ? itm->area : pane.get_area() ) - 2 - 1;
-    // only cardinals
-    // not where you stand, and pane is in vehicle
-    // make sure the offsets are the same as the grab point
-    bool same_as_dragged = ( square.id >= AIM_SOUTHWEST && square.id <= AIM_NORTHEAST ) &&
-                           square.id != AIM_CENTER && panes[p].in_vehicle() &&
-                           square.off == squares[AIM_DRAGGED].off;
-    const advanced_inv_area &sq = same_as_dragged ? squares[AIM_DRAGGED] : square;
-    bool car = square.can_store_in_vehicle() && panes[p].in_vehicle() && sq.id != AIM_DRAGGED;
-    trim_and_print( w, point( 2, 1 ), width, active ? c_green  : c_light_gray,
-                    car ? sq.veh->name : sq.name );
-    trim_and_print( w, point( 2, 2 ), width, active ? c_light_blue : c_dark_gray, sq.desc[car] );
-    trim_and_print( w, point( 2, 3 ), width, active ? c_cyan : c_dark_gray, square.flags );
+    const auto heading = heading_of( squares, pane );
+    trim_and_print( w, point( 2, 1 ), width, active ? c_green  : c_light_gray, heading.name );
+    trim_and_print( w, point( 2, 2 ), width, active ? c_light_blue : c_dark_gray,
+                    heading.description );
+    trim_and_print( w, point( 2, 3 ), width, active ? c_cyan : c_dark_gray, heading.flags );
 
     const int max_page = ( pane.items.size() + itemsPerPage - 1 ) / itemsPerPage;
     if( active && max_page > 1 ) {
@@ -1411,6 +1532,112 @@ void advanced_inventory::display()
         } );
     }
 
+    // What the header of a pane says about the weight and volume there, and how many items the
+    // square holds.
+    const auto pane_stats = [this]( const advanced_inventory_pane & pane ) {
+        auto result = std::vector<ec::panel_stat> {};
+        const auto area = pane.get_area();
+        auto &square = squares[area];
+        if( area == AIM_INVENTORY || area == AIM_WORN ) {
+            result.push_back( {
+                .key = "weight", .label = _( "Weight" ),
+                .value = string_format( "%.1f", convert_weight( g->u.weight_carried() ) ),
+                .max = string_format( "%.1f", convert_weight( g->u.weight_capacity() ) ),
+                .unit = weight_units(),
+                .tone = g->u.weight_carried() > g->u.weight_capacity() ? "bad" : "",
+            } );
+            result.push_back( {
+                .key = "volume", .label = _( "Volume" ),
+                .value = format_volume( g->u.volume_carried() ), .max = format_volume( g->u.volume_capacity() ),
+                .unit = volume_units_abbr(),
+                .tone = g->u.volume_carried() > g->u.volume_capacity() ? "bad" : "",
+            } );
+            return result;
+        }
+        auto most = std::string{};
+        if( area == AIM_CONTAINER && square.get_container( pane.in_vehicle() ) != nullptr ) {
+            most = format_volume( square.get_container( pane.in_vehicle() )->get_container_capacity() );
+        } else if( area != AIM_ALL ) {
+            most = format_volume( pane.in_vehicle() ? square.veh->max_volume( square.vstor ) :
+                                  get_map().max_volume( square.pos ) );
+        }
+        result.push_back( {
+            .key = "weight", .label = _( "Weight" ),
+            .value = string_format( "%.1f", convert_weight( square.weight ) ), .unit = weight_units(),
+        } );
+        result.push_back( {
+            .key = "volume", .label = _( "Volume" ),
+            .value = format_volume( square.volume ), .max = most, .unit = volume_units_abbr(),
+        } );
+        if( square.max_size > 0 ) {
+            result.push_back( {
+                .key = "items", .label = _( "Items" ),
+                .value = std::to_string( square.get_item_count() ), .max = std::to_string( square.max_size ),
+            } );
+        }
+        return result;
+    };
+    // The two panes side by side, each the items of its square under the heading of the square;
+    // the active one is the source of a move. Pages and the minimap are left to the client.
+    const auto aim_view = [&]() -> ec::screen_view {
+        auto parts = std::vector<ec::component> {};
+        auto affordances = std::vector<ec::affordance> {};
+        auto focus_row = std::string{};
+        for( const auto side : { left, right } )
+        {
+            const auto &pane = panes[side];
+            const auto entries = pane_entries( pane );
+            const auto active = side == src;
+            auto rows = entries | std::views::transform( [&]( const pane_entry & entry ) {
+                auto row = pane_row( {
+                    .entry = pane.items[entry.index], .all_squares = pane.get_area() == AIM_ALL, .squares = squares,
+                } );
+                row.id = entry.id;
+                row.selected = active && entry.index == pane.index;
+                return row;
+            } ) | std::ranges::to<std::vector>();
+            const auto focused = std::ranges::find( entries, pane.index, &pane_entry::index );
+            const auto heading = heading_of( squares, pane );
+            auto stats = pane_stats( pane );
+            stats.push_back( { .key = "sort", .label = _( "Sort" ), .value = get_sortname( pane.sortby ) } );
+            auto items = ec::list( {
+                .id = pane_part( side, "items" ), .rows = std::move( rows ), .selection = "single",
+                .filterable = true, .filter = pane.filter, .search = pane_part( side, "filter" ),
+            } );
+            items.affordances.push_back( pane_part( side, "select" ) );
+            parts.push_back( ec::panel( {
+                .id = pane_part( side, "" ), .title = heading.name,
+                .subtitle = heading.flags.empty() ? heading.description : heading.description + " " + heading.flags,
+                .stats = std::move( stats ), .filter = pane.filter, .child = std::move( items ),
+            } ) );
+            affordances.push_back( ec::invoke_affordance( {
+                .id = pane_part( side, "select" ), .label = _( "Select" ),
+                .args = { .row = ec::row_shape{ .component_id = pane_part( side, "items" ) } },
+            } ) );
+            affordances.push_back( ec::invoke_affordance( {
+                .id = pane_part( side, "filter" ), .label = ctxt.get_action_name( "FILTER" ),
+                .args = { .text = ec::text_shape{ .initial = pane.filter } },
+            } ) );
+            if( active && focused != entries.end() ) {
+                focus_row = focused->id;
+            }
+        }
+        const auto active_items = pane_part( src, "items" );
+        return {
+            .title = _( "Advanced Inventory Management" ),
+            .root = ec::split( {
+                .id = "aim", .relation = "peers", .active = active_items, .children = std::move( parts ),
+            } ),
+            .affordances = std::move( affordances ),
+            .focus_component = active_items,
+            .focus_row = focus_row,
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "advanced_inventory", {
+        .role = "screen",
+        .view = [&]( const ec::boundary_state & ) { return aim_view(); },
+    } );
+
     while( !exit ) {
         if( g->u.moves < 0 ) {
             do_return_entry();
@@ -1435,7 +1662,26 @@ void advanced_inventory::display()
         advanced_inv_listitem *sitem = spane.get_cur_item_ptr();
         aim_location changeSquare = NUM_AIM_LOCATIONS;
 
-        const std::string action = is_processing() ? "MOVE_ALL_ITEMS" : ctxt.handle_input();
+        auto action = std::string{ is_processing() ? "MOVE_ALL_ITEMS" : ctxt.handle_input() };
+        // A client moves the cursor of a pane to an item, which makes that pane the source, or
+        // sets the filter of a pane, as the native keys and prompt do.
+        if( const auto call = is_processing() ? std::nullopt : ec::invoked( ctxt.get_raw_input() );
+            call && call->affordance_id.starts_with( "aim:" ) ) {
+            action.clear();
+            for( const auto side : { left, right } ) {
+                auto &pane = panes[side];
+                if( call->affordance_id == pane_part( side, "filter" ) && call->args.text ) {
+                    pane.set_filter( *call->args.text );
+                } else if( call->affordance_id == pane_part( side, "select" ) && call->args.row ) {
+                    const auto entries = pane_entries( pane );
+                    const auto found = std::ranges::find( entries, *call->args.row, &pane_entry::id );
+                    if( found != entries.end() && pane.items[found->index].is_item_entry() ) {
+                        src = side;
+                        pane.index = found->index;
+                    }
+                }
+            }
+        }
         if( action == "CATEGORY_SELECTION" ) {
             inCategoryMode = !inCategoryMode;
         } else if( action == "ITEMS_DEFAULT" ) {
