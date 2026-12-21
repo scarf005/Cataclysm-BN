@@ -1,0 +1,337 @@
+#include "avatar.h"
+#include "catch/catch.hpp"
+#include "client_screen_support.h"
+#include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_contract.h"
+#include "game.h"
+#include "options_helpers.h"
+#include "player_helpers.h"
+#include "worldfactory.h"
+
+#include <algorithm>
+#include <optional>
+#include <ranges>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace {
+namespace ec = engine_client;
+using namespace client_screen_test;
+
+/// The row a client sends to answer "yes" to a yes/no question.
+constexpr auto yes_row = "option:0";
+
+auto part(const ec::screen_view& screen, const std::string& id) -> const ec::component& {
+    REQUIRE(screen.root);
+    const auto* const found = ec::find_component(*screen.root, id);
+    INFO(id);
+    REQUIRE(found != nullptr);
+    return *found;
+}
+template <typename Body>
+auto body_of(const ec::screen_view& screen, const std::string& id) -> const Body& {
+    const auto& component = part(screen, id);
+    REQUIRE(std::holds_alternative<Body>(component.body));
+    return std::get<Body>(component.body);
+}
+auto row_ids(const ec::screen_view& screen, const std::string& id) -> std::vector<std::string> {
+    return body_of<ec::list_body>(screen, id).rows | std::views::transform(&ec::row::id)
+         | std::ranges::to<std::vector>();
+}
+auto row_of(const ec::screen_view& screen, const std::string& list, const std::string& id)
+    -> const ec::row& {
+    const auto& rows = body_of<ec::list_body>(screen, list).rows;
+    const auto found = std::ranges::find(rows, id, &ec::row::id);
+    INFO(id);
+    REQUIRE(found != rows.end());
+    return *found;
+}
+auto offers(const ec::screen_view& screen, const std::string& id) -> bool {
+    return std::ranges::contains(screen.affordances, id, &ec::affordance::id);
+}
+auto has(const std::vector<std::string>& ids, const std::string& id) -> bool {
+    return std::ranges::contains(ids, id);
+}
+auto tab_ids(const ec::screen_view& screen, const std::string& id) -> std::vector<std::string> {
+    return body_of<ec::tabs_body>(screen, id).tabs | std::views::transform(&ec::tab_entry::id)
+         | std::ranges::to<std::vector>();
+}
+auto selected_tab(const ec::screen_view& screen, const std::string& id) -> std::string {
+    const auto& tabs = body_of<ec::tabs_body>(screen, id).tabs;
+    const auto found = std::ranges::find(tabs, true, &ec::tab_entry::selected);
+    REQUIRE(found != tabs.end());
+    return found->id;
+}
+auto stat_value(const ec::screen_view& screen, const std::string& panel, const std::string& key)
+    -> std::string {
+    const auto& stats = body_of<ec::panel_body>(screen, panel).stats;
+    const auto found = std::ranges::find(stats, key, &ec::panel_stat::key);
+    INFO(key);
+    REQUIRE(found != stats.end());
+    return found->value;
+}
+auto has_stat(const ec::screen_view& screen, const std::string& panel, const std::string& key)
+    -> bool {
+    return std::ranges::
+        contains(body_of<ec::panel_body>(screen, panel).stats, key, &ec::panel_stat::key);
+}
+/// The rows of `list` a client can pick, without the category headings.
+auto entry_ids(const ec::screen_view& screen, const std::string& list) -> std::vector<std::string> {
+    return body_of<ec::list_body>(screen, list).rows
+         | std::views::filter([](const ec::row& entry) { return !entry.header; })
+         | std::views::transform(&ec::row::id) | std::ranges::to<std::vector>();
+}
+/// The open screens, bottom first, as a client reads them now.
+auto stack_now() -> std::vector<ec::screen_view> {
+    const auto state = ec::capture_boundary(
+        {.epoch = "epoch:test",
+         .ready = {.phase = "waiting_for_input",
+                   .accepts_interaction_commands = true,
+                   .accepts_registered_actions = true}});
+    REQUIRE(state.has_value());
+    REQUIRE(state->stack != nullptr);
+    return *state->stack;
+}
+/// Answers the question whether to leave world generation with "yes".
+auto abort_worldgen(const snapshot_t& snapshot) -> input_event {
+    REQUIRE(snapshot.context == "YESNO");
+    return choose(snapshot, yes_row);
+}
+
+} // namespace
+
+/// The first tab of world generation lists the mods a world can add beside its load order,
+/// inside the three tabs of world generation. A client moves the cursor into either list by its
+/// row, filters the mods by text as the native filter prompt does, and toggles the obsolete mods,
+/// which shows the test data mod. Quitting asks to abort, and "yes" leaves without a world.
+TEST_CASE(
+    "the mod manager publishes both mod lists and follows a client",
+    "[menu_screens][engine_client_component]") {
+    const auto guard = screen_guard{};
+    auto factory = worldfactory{};
+    auto* made = static_cast<WORLDINFO*>(nullptr);
+    auto stage = 0;
+    auto obsolete_off = std::string{};
+    auto active_row = std::string{};
+    // A filter no mod name contains.
+    const auto no_match = std::string{"zzzz no such mod"};
+    open_stack(
+        [&] { made = factory.make_new_world(); },
+        [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
+            switch (stage++) {
+                case 0: {
+                    CHECK(screen.kind == "mod_manager");
+                    CHECK(screen.role == "screen");
+                    CHECK(
+                        tab_ids(screen, "worldgen:tabs")
+                        == std::vector<
+                            std::string>{"worldgen:mods", "worldgen:options", "worldgen:confirm"});
+                    CHECK(selected_tab(screen, "worldgen:tabs") == "worldgen:mods");
+                    CHECK(selected_tab(screen, "mods:tabs") == "tab:tab_default");
+                    CHECK(offers(screen, "mods:filter"));
+                    CHECK(offers(screen, "mods:pick_available"));
+                    const auto active = entry_ids(screen, "mods:active");
+                    REQUIRE_FALSE(active.empty());
+                    CHECK(std::ranges::all_of(active, [](const std::string& id) {
+                        return id.starts_with("mod:");
+                    }));
+                    active_row = active.front();
+                    obsolete_off = stat_value(screen, "mods", "show_obsolete");
+                    return invoke_event(screen, "mods:pick_active", {.row = active_row});
+                }
+                case 1:
+                    CHECK(screen.focus_component == "mods:active");
+                    CHECK(screen.focus_row == active_row);
+                    CHECK_FALSE(has(entry_ids(screen, "mods:available"), "mod:test_data"));
+                    return run_action("TOGGLE_SHOW_OBSOLETE");
+                case 2: {
+                    CHECK(stat_value(screen, "mods", "show_obsolete") != obsolete_off);
+                    const auto available = entry_ids(screen, "mods:available");
+                    CHECK(has(available, "mod:test_data"));
+                    // A heading names the category of the mods under it.
+                    const auto& rows = body_of<ec::list_body>(screen, "mods:available").rows;
+                    REQUIRE_FALSE(rows.empty());
+                    CHECK(rows.front().header);
+                    CHECK(rows.front().id.starts_with("category:"));
+                    const auto& parent =
+                        row_of(screen, "mods:available", "mod:test_data").parent_id;
+                    REQUIRE(parent);
+                    CHECK(parent->starts_with("category:"));
+                    return invoke_event(
+                        screen, "mods:pick_available", {.row = std::string{"mod:test_data"}});
+                }
+                case 3:
+                    CHECK(screen.focus_component == "mods:available");
+                    CHECK(screen.focus_row == "mod:test_data");
+                    return invoke_event(screen, "mods:filter", {.text = no_match});
+                case 4:
+                    CHECK(body_of<ec::list_body>(screen, "mods:available").filter == no_match);
+                    CHECK(entry_ids(screen, "mods:available").empty());
+                    return run_action("QUIT");
+                case 5:
+                    return abort_worldgen(snapshot);
+                default:
+                    FAIL("world generation outlived its abort");
+                    return run_action("QUIT");
+            }
+        });
+    CHECK(stage == 6);
+    CHECK(made == nullptr);
+}
+
+/// The mods of a world list under their category heading beside the info of the mod under the
+/// cursor. A client moves the cursor to a mod by its row and closes the list by activating the row,
+/// as the native Enter does.
+TEST_CASE(
+    "the active world mods publish their list and close on a picked row",
+    "[menu_screens][engine_client_component]") {
+    const auto guard = screen_guard{};
+    auto factory = worldfactory{};
+    const auto mods = std::vector<mod_id>{mod_id("test_data")};
+    auto stage = 0;
+    open_stack(
+        [&] { factory.show_active_world_mods(mods); },
+        [&](const snapshot_t&, const ec::screen_view& screen) {
+            switch (stage++) {
+                case 0: {
+                    CHECK(screen.kind == "world_mods");
+                    const auto& rows = body_of<ec::list_body>(screen, "world_mods:list").rows;
+                    REQUIRE(rows.size() == 2);
+                    CHECK(rows[0].header);
+                    CHECK(rows[0].id.starts_with("category:"));
+                    CHECK(rows[1].id == "mod:test_data");
+                    CHECK(rows[1].parent_id == rows[0].id);
+                    CHECK(screen.focus_row == "mod:test_data");
+                    CHECK_FALSE(body_of<ec::text_body>(screen, "world_mods:info").markup.empty());
+                    REQUIRE(offers(screen, "bn:activate:world_mods:pick"));
+                    return invoke_event(
+                        screen, "bn:activate:world_mods:pick", {.row = "mod:test_data"});
+                }
+                default:
+                    FAIL("the world mods outlived the activated row");
+                    return run_action("QUIT");
+            }
+        });
+    CHECK(stage == 1);
+}
+
+/// The last tab of world generation asks for the world name in a text prompt on top. The tab
+/// itself stays under the prompt as a screen of its own, inside the tabs of world generation, so
+/// that a client sees which tab the prompt belongs to and the name it edits.
+TEST_CASE(
+    "the world name tab publishes itself under its prompt",
+    "[menu_screens][engine_client_component]") {
+    const auto guard = screen_guard{};
+    auto factory = worldfactory{};
+    auto* made = static_cast<WORLDINFO*>(nullptr);
+    auto stage = 0;
+    open_stack(
+        [&] { made = factory.make_new_world(); },
+        [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
+            switch (stage++) {
+                case 0:
+                    CHECK(screen.kind == "mod_manager");
+                    return run_action("NEXT_TAB");
+                case 1:
+                    REQUIRE(snapshot.context == "OPTIONS");
+                    return run_action("NEXT_TAB");
+                case 2: {
+                    REQUIRE(snapshot.field);
+                    const auto stack = stack_now();
+                    REQUIRE(stack.size() >= 2);
+                    const auto& tab = stack[stack.size() - 2];
+                    CHECK(tab.kind == "worldgen_confirm");
+                    CHECK(tab.role == "screen");
+                    CHECK(selected_tab(tab, "worldgen:tabs") == "worldgen:confirm");
+                    CHECK(stat_value(tab, "worldgen_confirm", "name") == snapshot.field->value);
+                    CHECK(has_stat(tab, "worldgen_confirm", "save_format"));
+                    return cancel(snapshot);
+                }
+                case 3:
+                    return abort_worldgen(snapshot);
+                default:
+                    FAIL("world generation outlived its abort");
+                    return run_action("QUIT");
+            }
+        });
+    CHECK(stage == 4);
+    CHECK(made == nullptr);
+}
+
+/// Character creation shows its tabs, with the shown one selected, and the points left as stats.
+/// On the first tab a client moves to a point pool by its row and takes it by activating the
+/// row, as the native Enter does; the next tab then lists the scenarios. Quitting asks to return to
+/// the main menu, and "yes" leaves without a character.
+TEST_CASE(
+    "character creation publishes its tabs and takes the pool a client picks",
+    "[menu_screens][engine_client_component]") {
+    auto& you = get_avatar();
+    clear_avatar();
+    const auto restore_avatar = on_out_of_scope([] { clear_avatar(); });
+    const auto restore_scenario = restore_on_out_of_scope<const scenario*>(g->scen);
+    const auto restore_profession = restore_on_out_of_scope<profession_id>(you.prof);
+    const auto restore_male = restore_on_out_of_scope<bool>(you.male);
+    const auto pools = override_option("CHARACTER_POINT_POOLS", "any");
+    const auto guard = screen_guard{};
+    auto made = true;
+    auto stage = 0;
+    open_stack(
+        [&] { made = you.create(character_type::CUSTOM); },
+        [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
+            switch (stage++) {
+                case 0: {
+                    CHECK(screen.kind == "new_character");
+                    CHECK(screen.role == "screen");
+                    const auto tabs = tab_ids(screen, "newchar:tabs");
+                    REQUIRE_FALSE(tabs.empty());
+                    CHECK(tabs.front() == "points");
+                    CHECK(tabs.back() == "overview");
+                    CHECK(selected_tab(screen, "newchar:tabs") == "points");
+                    CHECK(row_ids(screen, "newchar:pools")
+                          == std::vector<
+                              std::string>{"pool:multi_pool", "pool:one_pool", "pool:freeform"});
+                    CHECK(row_of(screen, "newchar:pools", "pool:multi_pool").toggled
+                          == std::optional{true});
+                    CHECK(row_of(screen, "newchar:pools", "pool:one_pool").toggled
+                          == std::optional{false});
+                    CHECK(has_stat(screen, "newchar", "stat_points"));
+                    return invoke_event(
+                        screen, "newchar:pool", {.row = std::string{"pool:one_pool"}});
+                }
+                case 1:
+                    CHECK(screen.focus_row == "pool:one_pool");
+                    REQUIRE(offers(screen, "bn:activate:newchar:pool"));
+                    return invoke_event(
+                        screen, "bn:activate:newchar:pool", {.row = std::string{"pool:one_pool"}});
+                case 2:
+                    CHECK(row_of(screen, "newchar:pools", "pool:one_pool").toggled
+                          == std::optional{true});
+                    CHECK(row_of(screen, "newchar:pools", "pool:multi_pool").toggled
+                          == std::optional{false});
+                    CHECK_FALSE(has_stat(screen, "newchar", "stat_points"));
+                    CHECK(has_stat(screen, "newchar", "points_left"));
+                    return run_action("NEXT_TAB");
+                case 3: {
+                    CHECK(screen.kind == "new_character");
+                    CHECK(selected_tab(screen, "newchar:tabs") == "scenario");
+                    const auto scenarios = row_ids(screen, "newchar:scenarios");
+                    REQUIRE_FALSE(scenarios.empty());
+                    CHECK(std::ranges::all_of(scenarios, [](const std::string& id) {
+                        return id.starts_with("scenario:");
+                    }));
+                    CHECK(has(scenarios, screen.focus_row));
+                    CHECK(offers(screen, "newchar:scenario_filter"));
+                    return run_action("QUIT");
+                }
+                case 4:
+                    REQUIRE(snapshot.context == "YESNO");
+                    return choose(snapshot, yes_row);
+                default:
+                    FAIL("character creation outlived its quit");
+                    return run_action("QUIT");
+            }
+        });
+    CHECK(stage == 5);
+    CHECK_FALSE(made);
+}
