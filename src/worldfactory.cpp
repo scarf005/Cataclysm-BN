@@ -6,10 +6,15 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
+#include <optional>
+#include <ranges>
 #include <set>
+#include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "cata_utility.h"
 #include "catacharset.h"
@@ -17,6 +22,7 @@
 #include "color.h"
 #include "cursesdef.h"
 #include "debug.h"
+#include "engine_client/engine_client_component.h"
 #include "enums.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
@@ -46,6 +52,79 @@ std::unique_ptr<worldfactory> world_generator;
   * 0 index is inclusive.
   */
 static const int max_worldname_len = 32;
+
+namespace
+{
+namespace ec = engine_client;
+
+/// A world is named by its name, which is its folder.
+auto world_row_id( const std::string &name ) -> std::string { return "world:" + name; }
+/// A mod is named by its id, in either mod list.
+auto mod_row_id( const mod_id &mod ) -> std::string { return "mod:" + mod.str(); }
+
+/// What a mod list shows for a mod: its name and id, and the color that says whether it is
+/// obsolete or missing.
+struct mod_label {
+    std::string text;
+    nc_color color = c_white;
+};
+
+auto mod_label_of( const mod_id &mod ) -> mod_label
+{
+    const auto id_text = string_format( _( " [%s]" ), mod.str() );
+    if( !mod.is_valid() ) {
+        return { .text = _( "N/A" ) + id_text, .color = c_light_red };
+    }
+    const auto &info = *mod;
+    if( info.obsolete ) {
+        return { .text = remove_color_tags( info.name() + id_text ) + "*", .color = c_dark_gray };
+    }
+    return { .text = info.name() + id_text, .color = c_white };
+}
+
+/// The category heading a mod list shows over a mod.
+auto mod_category_name( const mod_id &mod ) -> std::string
+{
+    return mod.is_valid() ? _( mod->category.second ) : _( "MISSING MODS" );
+}
+
+/// The rows of a mod list under the category headings it draws. A category the load order shows
+/// twice gets a counted id the second time.
+auto mod_rows( const std::vector<mod_id> &mods ) -> std::vector<ec::row>
+{
+    auto rows = std::vector<ec::row> {};
+    auto seen = std::map<std::string, int> {};
+    auto last_category = std::optional<std::string> {};
+    auto heading = std::string{};
+    for( const auto &mod : mods ) {
+        const auto category = mod_category_name( mod );
+        if( last_category != category ) {
+            const auto key = mod.is_valid() ?
+                             get_mod_list_categories()[mod->category.first].first : std::string{ "missing" };
+            const auto count = seen[key]++;
+            heading = "category:" + key + ( count == 0 ? std::string{} : "#" + std::to_string( count ) );
+            rows.push_back( { .id = heading, .label = category, .selectable = false, .header = true } );
+            last_category = category;
+        }
+        const auto label = mod_label_of( mod );
+        rows.push_back( { .id = mod_row_id( mod ), .label = label.text, .color = string_from_color( label.color ), .parent_id = heading } );
+    }
+    return rows;
+}
+
+/// The tabs of world generation, which the native tab bar names.
+auto worldgen_tabs( const size_t current, ec::component child ) -> ec::component
+{
+    constexpr auto ids = std::array{ "worldgen:mods", "worldgen:options", "worldgen:confirm" };
+    const auto labels = std::array{ _( "World Mods" ), _( "World Options" ), _( "Finalize World" ) };
+    auto tabs = std::vector<ec::tab_entry> {};
+    for( auto index = size_t{ 0 }; index < ids.size(); ++index ) {
+        tabs.push_back( { .id = ids[index], .label = labels[index], .selected = index == current } );
+    }
+    return ec::tabs( { .id = "worldgen:tabs", .tabs = std::move( tabs ), .child = std::move( child ) } );
+}
+
+} // namespace
 
 worldfactory::worldfactory()
     : active_world( nullptr )
@@ -427,10 +506,49 @@ WORLDINFO *worldfactory::pick_world( bool show_prompt, bool empty_only )
     ctxt.register_action( "PREV_TAB" );
     ctxt.register_action( "CONFIRM" );
 
+    // Every world on every page, named by the world: the native pages only fold the list.
+    const auto worlds_view = [&]() -> ec::screen_view {
+        const auto page = world_pages.find( selpage );
+        const auto has_cursor = page != world_pages.end() && sel < page->second.size();
+        auto rows = world_names | std::views::transform( [&]( const std::string & name )
+        {
+            return ec::row{ .id = world_row_id( name ), .label = string_format( "%s (%d)", name, get_world( name )->world_saves.size() ) };
+        } ) | std::ranges::to<std::vector>();
+        return {
+            .title = trim( _( " WORLD SELECTION " ) ),
+            .root = ec::split( {
+                .id = "worlds", .active = "worlds:list",
+                .children = ec::children_of(
+                ec::component{ .id = "worlds:hint", .body = ec::text_body{ .markup = _( "Pick a world to enter game" ) } },
+                ec::list( { .id = "worlds:list", .rows = std::move( rows ), .selection = "single", .activate = "worlds:pick" } ) ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = "worlds:pick", .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = "worlds:list" } }, .role = "select" } ),
+            },
+            .focus_component = "worlds:list",
+            .focus_row = has_cursor ? world_row_id( page->second[sel] ) : std::string{},
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "world_selection", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return worlds_view(); } } );
+
     while( true ) {
         ui_manager::redraw();
 
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+
+        // A client moves the cursor to a world by its row, which shows the page it is on; Enter on
+        // it enters the world, as the native CONFIRM does.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            action.clear();
+            for( const auto &[page, names] : world_pages ) {
+                const auto found = std::ranges::find( names, *call->args.row, world_row_id );
+                if( call->affordance_id == "worlds:pick" && found != names.end() ) {
+                    selpage = page;
+                    sel = static_cast<size_t>( std::distance( names.begin(), found ) );
+                    action = call->activates ? "CONFIRM" : "";
+                }
+            }
+        }
 
         if( action == "QUIT" ) {
             break;
@@ -568,10 +686,7 @@ void worldfactory::draw_mod_list( const catacurses::window &w, int &start, size_
         mSortCategory[0] = sLastCategoryName;
 
         for( size_t i = 0; i < mods.size(); ++i ) {
-            std::string category_name = _( "MISSING MODS" );
-            if( mods[i].is_valid() ) {
-                category_name = _( mods[i]->category.second );
-            }
+            const auto category_name = mod_category_name( mods[i] );
             if( sLastCategoryName != category_name ) {
                 sLastCategoryName = category_name;
                 mSortCategory[ i + iCatSortNum++ ] = sLastCategoryName;
@@ -617,22 +732,8 @@ void worldfactory::draw_mod_list( const catacurses::window &w, int &start, size_
                         }
                     }
 
-                    const mod_id &mod_entry_id = *iter;
-                    std::string mod_entry_name = string_format( _( " [%s]" ), mod_entry_id.str() );
-                    nc_color mod_entry_color = c_white;
-                    if( mod_entry_id.is_valid() ) {
-                        const MOD_INFORMATION &mod = *mod_entry_id;
-                        mod_entry_name = mod.name() + mod_entry_name;
-                        if( mod.obsolete ) {
-                            mod_entry_color = c_dark_gray;
-                            mod_entry_name = remove_color_tags( mod_entry_name ) + "*";
-                        }
-                    } else {
-                        mod_entry_color = c_light_red;
-                        mod_entry_name = _( "N/A" ) + mod_entry_name;
-
-                    }
-                    trim_and_print( w, point( 4, iNum - start ), wwidth, mod_entry_color, mod_entry_name );
+                    const auto mod_entry = mod_label_of( *iter );
+                    trim_and_print( w, point( 4, iNum - start ), wwidth, mod_entry.color, mod_entry.text );
 
                     if( w_shift ) {
                         // get shift information for the active item
@@ -716,10 +817,43 @@ void worldfactory::show_active_world_mods( const std::vector<mod_id> &world_mods
         wnoutrefresh( w_mods );
     } );
 
+    // The mods of the world in their load order, and the info of the one under the cursor.
+    const auto screen = ec::screen_scope( ctxt, "world_mods", { .view = [&]( const ec::boundary_state & )
+    {
+        const auto has_cursor = cursor >= 0 && static_cast<size_t>( cursor ) < num_mods;
+        const auto &shown = has_cursor ? world_mods[cursor] : mod_id::NULL_ID();
+        return ec::screen_view{
+            .title = trim( _( " ACTIVE WORLD MODS " ) ),
+            .root = ec::split( {
+                .id = "world_mods", .relation = "detail", .active = "world_mods:list",
+                .children = ec::children_of(
+                ec::list( { .id = "world_mods:list", .rows = mod_rows( world_mods ), .selection = "single", .activate = "world_mods:pick", .empty = _( "--NO ACTIVE MODS--" ) } ),
+                ec::component{ .id = "world_mods:info", .body = ec::text_body{ .markup = has_cursor && shown.is_valid() ? mman_ui->get_information( &*shown ) : std::string{} } } ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = "world_mods:pick", .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = "world_mods:list" } }, .role = "select" } ),
+            },
+            .focus_component = "world_mods:list",
+            .focus_row = has_cursor ? mod_row_id( shown ) : std::string{},
+        };
+    }
+                                                              } );
+
     while( true ) {
         ui_manager::redraw();
 
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+
+        // A client moves the cursor to a mod by its row; Enter on it closes the list, as the native
+        // CONFIRM does.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            const auto found = std::ranges::find( world_mods, *call->args.row, mod_row_id );
+            action.clear();
+            if( call->affordance_id == "world_mods:pick" && found != world_mods.end() ) {
+                cursor = static_cast<int>( std::distance( world_mods.begin(), found ) );
+                action = call->activates ? "CONFIRM" : "";
+            }
+        }
 
         if( action == "UP" ) {
             cursor--;
@@ -1114,6 +1248,69 @@ int worldfactory::show_modselection_window( const catacurses::window &win,
         fpopup.reset();
     };
 
+    // The mods of the shown category tab beside the load order, each under its category heading,
+    // and the info of the mod under the cursor of the focused list. In world generation the tabs of
+    // world generation hold it.
+    const auto mods_view = [&]() -> ec::screen_view {
+        const auto &current_tab = all_tabs[iCurrentTab];
+        const auto *const selmod = get_selected_mod();
+        auto available = ec::list( {
+            .id = "mods:available", .rows = mod_rows( current_tab.mods ), .selection = "single", .activate = "mods:pick_available",
+            .filterable = true, .filter = current_filter, .search = "mods:filter",
+            .empty = current_tab.mods_unfiltered.empty() ? _( "--NO AVAILABLE MODS--" ) : _( "--NO MATCHES--" ),
+        } );
+        auto active = ec::list( { .id = "mods:active", .rows = mod_rows( active_mod_order ), .selection = "single", .activate = "mods:pick_active", .empty = _( "--NO ACTIVE MODS--" ) } );
+        active.affordances.push_back( "mods:raise" );
+        active.affordances.push_back( "mods:lower" );
+        auto category_tabs = std::vector<ec::tab_entry> {};
+        for( auto index = size_t{ 0 }; index < get_mod_list_tabs().size(); ++index )
+        {
+            category_tabs.push_back( { .id = "tab:" + get_mod_list_tabs()[index].first, .label = _( get_mod_list_tabs()[index].second ), .selected = index == iCurrentTab } );
+        }
+        auto body = ec::tabs( {
+            .id = "mods:tabs", .tabs = std::move( category_tabs ), .select = "mods:tab",
+            .child = ec::split( {
+                .id = "mods:lists", .active = active_header == 0 ? "mods:available" : "mods:active",
+                .children = ec::children_of(
+                ec::panel( { .id = "mods:list", .title = headers[0], .child = std::move( available ) } ),
+                ec::panel( { .id = "mods:order", .title = headers[1], .child = std::move( active ) } ),
+                ec::component{ .id = "mods:info", .body = ec::text_body{ .markup = selmod != nullptr ? mman_ui->get_information( selmod ) : std::string{} } } ),
+            } ),
+        } );
+        const auto row = [&]( const char *list )
+        {
+            return ec::arg_shape{ .row = ec::row_shape{ .component_id = list } };
+        };
+        const auto shiftable = active_header == 1 && active_mod_order.size() > 1;
+        const auto &focused = active_header == 0 ? current_tab.mods : active_mod_order;
+        const auto cursor = active_header == 0 ? cursel[0] : cursel[1];
+        return {
+            .title = _( "Mod List" ),
+            .root = ec::panel( {
+                .id = "mods",
+                .stats = { { .key = "show_obsolete", .label = ctxt.get_action_name( "TOGGLE_SHOW_OBSOLETE" ), .value = show_obsolete ? _( "ON" ) : _( "OFF" ) } },
+                .child = standalone ? std::move( body ) : worldgen_tabs( 0, std::move( body ) ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = "mods:tab", .label = _( "Show" ), .args = row( "mods:tabs" ) } ),
+                ec::invoke_affordance( { .id = "mods:pick_available", .label = _( "Select" ), .args = row( "mods:available" ), .role = "select" } ),
+                ec::invoke_affordance( { .id = "mods:pick_active", .label = _( "Select" ), .args = row( "mods:active" ), .role = "select" } ),
+                ec::invoke_affordance( { .id = "mods:raise", .label = ctxt.get_action_name( "ADD_MOD" ), .args = row( "mods:active" ), .enabled = active_mod_order.size() > 1 } ),
+                ec::invoke_affordance( { .id = "mods:lower", .label = ctxt.get_action_name( "REMOVE_MOD" ), .args = row( "mods:active" ), .enabled = active_mod_order.size() > 1 } ),
+                ec::invoke_affordance( { .id = "mods:filter", .label = ctxt.get_action_name( "FILTER" ), .args = { .text = ec::text_shape{ .initial = current_filter } } } ),
+            },
+            // The native keys shift a mod of the load order only while that list has the cursor.
+.denials = shiftable ? std::vector<ec::denial> {} :
+            std::vector<ec::denial> {
+                { .id = "ADD_MOD", .reason = _( "Select a mod of the load order to move it." ) },
+                { .id = "REMOVE_MOD", .reason = _( "Select a mod of the load order to move it." ) },
+            },
+            .focus_component = active_header == 0 ? "mods:available" : "mods:active",
+            .focus_row = cursor < focused.size() ? mod_row_id( focused[cursor] ) : std::string{},
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "mod_manager", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return mods_view(); } } );
+
     int tab_output = 0;
     while( tab_output == 0 ) {
         ui_manager::redraw();
@@ -1135,7 +1332,44 @@ int worldfactory::show_modselection_window( const catacurses::window &win,
                              prev_selection;
         }
 
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+
+        // A client picks a mod of either list by its row, which moves the cursor there as the native
+        // keys do; Enter on it adds or removes the mod as CONFIRM does, and the shifts move a mod of
+        // the load order as their keys do.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ) ) {
+            const auto &id = call->affordance_id;
+            action.clear();
+            if( id == "mods:filter" && call->args.text ) {
+                apply_filter( *call->args.text );
+            } else if( id == "mods:tab" && call->args.row ) {
+                const auto &mod_tabs = get_mod_list_tabs();
+                const auto found = std::ranges::find_if( mod_tabs, [&]( const auto & tab ) {
+                    return "tab:" + tab.first == *call->args.row;
+                } );
+                if( found != mod_tabs.end() ) {
+                    iCurrentTab = static_cast<size_t>( std::distance( mod_tabs.begin(), found ) );
+                    active_header = 0;
+                    startsel[0] = 0;
+                    cursel[0] = 0;
+                }
+            } else if( call->args.row ) {
+                const auto in_order = id != "mods:pick_available";
+                const auto &list = in_order ? active_mod_order : all_tabs[iCurrentTab].mods;
+                const auto found = std::ranges::find( list, *call->args.row, mod_row_id );
+                if( found != list.end() ) {
+                    active_header = in_order ? 1 : 0;
+                    cursel[active_header] = static_cast<size_t>( std::distance( list.begin(), found ) );
+                    if( id == "mods:raise" ) {
+                        action = "ADD_MOD";
+                    } else if( id == "mods:lower" ) {
+                        action = "REMOVE_MOD";
+                    } else if( call->activates ) {
+                        action = "CONFIRM";
+                    }
+                }
+            }
+        }
 
         if( action == "DOWN" ) {
             selection = next_selection;
@@ -1347,6 +1581,30 @@ int worldfactory::show_worldgen_tab_confirm( const catacurses::window &win, WORL
             spopup.query_string( false, true );
         }
     } );
+
+    // The name and save format the world gets. The name field is the input prompt above this
+    // screen, which takes the typed name; the tab and format keys act on this screen through it.
+    const auto screen = ec::screen_scope( ctxt, "worldgen_confirm", { .role = "screen", .view = [&]( const ec::boundary_state & )
+    {
+        const auto v2 = world->world_save_format == save_format::V2_COMPRESSED_SQLITE3;
+        return ec::screen_view{
+            .title = _( "Finalize World" ),
+            .root = worldgen_tabs( 2, ec::panel( {
+                .id = "worldgen_confirm",
+                .stats = {
+                    { .key = "name", .label = trim( _( "World Name:" ) ), .value = worldname },
+                    { .key = "save_format", .label = ctxt.get_action_name( "TOGGLE_V2_SAVE_FORMAT" ), .value = v2 ? _( "Save Format: V2 (Current)" ) : _( "Save Format: V1 (Legacy)" ) },
+                },
+                .child = ec::component{
+                    .id = "worldgen_confirm:text", .body = ec::text_body{
+                        .markup = string_format(
+                            _( "Press [<color_yellow>%s</color>] when you are satisfied with the world as it is and are ready "
+                               "to continue, or [<color_yellow>%s</color>] to go back and review your world." ),
+                            ctxt.get_desc( "NEXT_TAB" ), ctxt.get_desc( "PREV_TAB" ) ) } },
+            } ) ),
+        };
+    }
+                                                                    } );
 
     do {
         ui_manager::redraw();
