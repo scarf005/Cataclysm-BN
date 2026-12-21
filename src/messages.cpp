@@ -1,6 +1,7 @@
 #include "messages.h"
 #include "game/message_types.h"
 #include "engine_client/message_feed.h"
+#include "engine_client/engine_client_component.h"
 #include "calendar.h"
 #include "catacharset.h"
 #include "color.h"
@@ -452,6 +453,9 @@ class dialog
 
         input_context ctxt;
 
+        /// What the log shows, as a client reads it: each shown message once, in its native order.
+        auto view() const -> engine_client::screen_view;
+
         // Message indices and folded strings
         std::vector<std::pair<size_t, std::string>> folded_all;
         // Indices of filtered messages
@@ -743,6 +747,12 @@ void Messages::dialog::input( const ui_adaptor &ui )
             } else {
                 offset = 0;
             }
+        } else if( const auto call = engine_client::invoked( ctxt.get_raw_input() );
+                   call && call->affordance_id == "messages:filter" && call->args.text ) {
+            // A client sets the filter text without the native prompt; an empty text clears it.
+            filter_str = *call->args.text;
+            filter.text( filter_str );
+            do_filter( filter_str );
         } else if( action == "FILTER" ) {
             filtering = true;
             if( filter_sentry ) {
@@ -809,6 +819,40 @@ void Messages::dialog::input( const ui_adaptor &ui )
     }
 }
 
+auto Messages::dialog::view() const -> engine_client::screen_view
+{
+    namespace ec = engine_client;
+    const auto row_id = []( const size_t msg_ind ) { return "message:" + std::to_string( msg_ind ); };
+    auto rows = std::vector<ec::row> {};
+    auto shown = std::set<size_t> {};
+    for( const size_t folded_ind : folded_filtered ) {
+        const auto msg_ind = folded_all[folded_ind].first;
+        if( !shown.insert( msg_ind ).second ) {
+            continue;
+        }
+        const auto &msg = player_messages.history( msg_ind );
+        const auto text = msg.get_with_count();
+        rows.push_back( {
+            .id = row_id( msg_ind ), .label = remove_color_tags( text ),
+            .columns = { { .key = "time", .label = _( "Time" ), .value = trim( to_string_clipped( calendar::turn - msg.timestamp_in_turns, clipped_align::right ) ), .color = string_from_color( time_color ) } },
+            .color = string_from_color( msgtype_to_color( msg.type, false ) ),
+            .markup = text,
+        } );
+    }
+    return ec::screen_view{
+        .title = _( "Message Log" ),
+        .root = ec::list( {
+            .id = "messages:rows", .rows = std::move( rows ), .selection = "none",
+            .filterable = true, .filter = filter_str, .search = "messages:filter",
+        } ),
+        .affordances = {
+            ec::invoke_affordance( { .id = "messages:filter", .label = ctxt.get_action_name( "FILTER" ), .args = { .text = ec::text_shape{ .initial = filter_str } } } ),
+        },
+        .focus_component = "messages:rows",
+        .focus_row = offset < folded_filtered.size() ? row_id( folded_all[folded_filtered[offset]].first ) : std::string{},
+    };
+}
+
 void Messages::dialog::run()
 {
     ui_adaptor ui;
@@ -820,6 +864,7 @@ void Messages::dialog::run()
         show();
     } );
 
+    const auto screen = engine_client::screen_scope( ctxt, "messages", { .view = [this]( const engine_client::boundary_state & ) { return view(); } } );
     while( !errored && !canceled ) {
         ui_manager::redraw();
         input( ui );
