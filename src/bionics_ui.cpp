@@ -3,13 +3,18 @@
 #include <algorithm> //std::min
 #include <array>
 #include <cstddef>
+#include <iterator>
 #include <memory>
+#include <ranges>
+#include <string>
+#include <vector>
 
 #include "bionics.h"
 #include "catacharset.h"
 #include "cata_utility.h"
 #include "character.h"
 #include "color.h"
+#include "engine_client/engine_client_component.h"
 #include "utils/enum_conversions.h"
 #include "flat_set.h"
 #include "game.h"
@@ -21,6 +26,7 @@
 #include "output.h"
 #include "utils/string_formatter.h"
 #include "utils/string_id.h"
+#include "utils/string_utils.h"
 #include "translations.h"
 #include "ui.h"
 #include "ui_manager.h"
@@ -212,16 +218,16 @@ char get_free_invlet( bionic_collection &bionics )
     return ' ';
 }
 
-static void draw_bionics_titlebar( const catacurses::window &window, Character *who,
-                                   bionic_menu_mode mode )
+namespace
 {
-    input_context ctxt( "BIONICS" );
+/// The fuels the bionics of `who` can draw on now, colored as the title bar shows them; empty when
+/// there is none. It looks up remote fuel without changing it.
+auto available_fuel_text( Character *who ) -> std::string
+{
     static const flag_id json_flag_PERPETUAL( "PERPETUAL" );
 
-    werase( window );
     std::string fuel_string;
     bool found_fuel = false;
-    fuel_string = _( "Available Fuel: " );
     for( const bionic &bio : *who->my_bionics ) {
         for( const itype_id &fuel : who->get_fuel_available( bio.id ) ) {
             found_fuel = true;
@@ -251,9 +257,12 @@ static void draw_bionics_titlebar( const catacurses::window &window, Character *
             }
         }
     }
-    if( !found_fuel ) {
-        fuel_string.clear();
-    }
+    return found_fuel ? fuel_string : std::string{};
+}
+
+/// The bionic power `who` holds, in the largest unit that keeps it whole.
+auto bionic_power_text( const Character *who ) -> std::string
+{
     std::string power_string;
     const int curr_power = units::to_joule( who->get_power_level() );
     const int kilo = curr_power / units::to_joule( 1_kJ );
@@ -268,6 +277,19 @@ static void draw_bionics_titlebar( const catacurses::window &window, Character *
         power_string = std::to_string( joule );
         power_string += pgettext( "energy unit: joule", "J" );
     }
+    return power_string;
+}
+
+auto draw_bionics_titlebar( const catacurses::window &window, Character *who,
+                            bionic_menu_mode mode ) -> void
+{
+    auto ctxt = input_context( "BIONICS" );
+
+    werase( window );
+    const auto fuel_found = available_fuel_text( who );
+    auto fuel_string = fuel_found.empty() ? std::string{} :
+                       _( "Available Fuel: " ) + fuel_found;
+    const auto power_string = bionic_power_text( who );
 
     const int pwr_str_pos = right_print( window, 1, 1, c_white,
                                          string_format( _( "Bionic Power: <color_light_blue>%s</color>/<color_light_blue>%ikJ</color>" ),
@@ -313,6 +335,7 @@ static void draw_bionics_titlebar( const catacurses::window &window, Character *
     fold_and_print( window, point( 1, ++lines_count ), pwr_str_pos - 2, c_white, fuel_string );
     wnoutrefresh( window );
 }
+} // namespace
 
 //builds the power usage string of a given bionic
 static std::string build_bionic_poweronly_string( const bionic &bio )
@@ -404,36 +427,67 @@ static void draw_bionics_tabs( const catacurses::window &win, const size_t activ
     wnoutrefresh( win );
 }
 
-static void draw_description( const catacurses::window &win, const bionic &bio,
-                              const Character &who )
+namespace
+{
+/// What the description pane says of a bionic, each part as its own line.
+struct bionic_description {
+    std::string name = {};
+    /// Empty when it uses no power.
+    std::string power_usage = {};
+    std::string description = {};
+    /// Empty unless several of a multi-install bionic, or none, are installed.
+    std::string instances = {};
+};
+
+auto describe_bionic( const bionic &bio, const Character &who ) -> bionic_description
+{
+    auto result = bionic_description{ .name = bio.id->name.translated(), .description = bio.id->description.translated() };
+    const auto poweronly_string = build_bionic_poweronly_string( bio );
+    if( !poweronly_string.empty() ) {
+        result.power_usage = string_format( _( "Power usage: %s" ), poweronly_string );
+    }
+    if( bio.info().has_flag( flag_MULTIINSTALL ) ) {
+        const auto count = who.count_bionic_of_type( bio.id );
+        if( count != 1 ) {
+            result.instances = string_format( vgettext( "You have %d instance of this bionic installed.",
+                                              "You have %d instances of this bionic installed.", count ), count );
+        }
+    }
+    return result;
+}
+
+/// The body parts the bionic takes slots of, as the description pane lists them.
+auto occupied_text( const bionic &bio, const bool each_bp_on_new_line ) -> std::string
+{
+    return list_occupied_bps( bio.id, _( "This bionic occupies the following body parts:" ),
+                              each_bp_on_new_line );
+}
+
+auto draw_description( const catacurses::window &win, const bionic &bio,
+                       const Character &who ) -> void
 {
     werase( win );
-    const int width = getmaxx( win );
-    const std::string poweronly_string = build_bionic_poweronly_string( bio );
-    int ypos = fold_and_print( win, point_zero, width, c_white, "%s", bio.id->name );
-    if( !poweronly_string.empty() ) {
-        ypos += fold_and_print( win, point( 0, ypos ), width, c_light_gray,
-                                _( "Power usage: %s" ), poweronly_string );
+    const auto width = getmaxx( win );
+    const auto described = describe_bionic( bio, who );
+    auto ypos = fold_and_print( win, point_zero, width, c_white, "%s", described.name );
+    if( !described.power_usage.empty() ) {
+        ypos += fold_and_print( win, point( 0, ypos ), width, c_light_gray, described.power_usage );
     }
-    ypos += 1 + fold_and_print( win, point( 0, ypos ), width, c_light_blue, "%s", bio.id->description );
-    if( bio.info().has_flag( flag_MULTIINSTALL ) ) {
-        int count = who.count_bionic_of_type( bio.id );
-        if( count != 1 ) {
-            fold_and_print( win, point( 0, ypos ), width, c_magenta,
-                            vgettext( "You have %d instance of this bionic installed.",
-                                      "You have %d instances of this bionic installed.", count ),
-                            count );
-        }
+    ypos += 1 + fold_and_print( win, point( 0, ypos ), width, c_light_blue, "%s",
+                                described.description );
+    if( !described.instances.empty() ) {
+        fold_and_print( win, point( 0, ypos ), width, c_magenta, described.instances );
     }
     // TODO: Unhide when enforcing limits
     if( get_option < bool >( "CBM_SLOTS_ENABLED" ) ) {
         int body_part_count = who.get_all_body_parts().size();
         const bool each_bp_on_new_line = ypos + body_part_count + 1 < getmaxy( win );
-        fold_and_print( win, point( 0, ypos ), width, c_light_gray, list_occupied_bps( bio.id,
-                        _( "This bionic occupies the following body parts:" ), each_bp_on_new_line ) );
+        fold_and_print( win, point( 0, ypos ), width, c_light_gray, occupied_text( bio,
+                        each_bp_on_new_line ) );
     }
     wnoutrefresh( win );
 }
+} // namespace
 
 static void draw_connectors( const catacurses::window &win, point start,
                              int last_x, const bionic_id &bio_id, const std::map<bodypart_str_id, size_t> &bp_to_pos )
@@ -743,6 +797,92 @@ void show_bionics_ui( Character &who )
         }
     } );
 
+    // A tab is named by the kind of bionic it lists, and a bionic by its id: filtered_bionics lists
+    // each id once, with the count of a multi-install bionic in its description.
+    const auto tab_id = []( const bionic_tab_mode mode ) { return mode == TAB_ACTIVE ? "active" : "passive"; };
+    const auto bionic_row_id = []( const bionic * bio ) { return "bionic:" + bio->id.str(); };
+    const auto screen = engine_client::screen_scope( ctxt, "bionics", { .view = [&]( const engine_client::boundary_state & )
+    {
+        namespace ec = engine_client;
+        const auto &shown = tab_mode == TAB_ACTIVE ? active : passive;
+        const auto at = static_cast<size_t>( cursor );
+        const auto slots_shown = get_option<bool>( "CBM_SLOTS_ENABLED" );
+        auto detail = std::vector<std::string> {};
+        if( at < shown.size() ) {
+            const auto &bio = *shown[at];
+            const auto described = describe_bionic( bio, who );
+            detail = { colorize( described.name, c_white ) };
+            if( !described.power_usage.empty() ) {
+                detail.push_back( colorize( described.power_usage, c_light_gray ) );
+            }
+            detail.push_back( colorize( described.description, c_light_blue ) );
+            if( !described.instances.empty() ) {
+                detail.push_back( colorize( described.instances, c_magenta ) );
+            }
+            if( slots_shown ) {
+                detail.push_back( colorize( occupied_text( bio, true ), c_light_gray ) );
+            }
+        }
+        const auto mode_name = menu_mode == REASSIGNING ? _( "Reassigning." ) : menu_mode == EXAMINING ?
+                               _( "Examining" ) : _( "Activating" );
+        auto stats = std::vector<ec::panel_stat> {
+            { .key = "power", .label = _( "Bionic Power" ), .value = bionic_power_text( &who ), .max = string_format( "%ikJ", units::to_kilojoule( who.get_max_power_level() ) ) },
+            { .key = "fuel", .label = _( "Available Fuel" ), .value = available_fuel_text( &who ) },
+            { .key = "mode", .label = _( "Mode" ), .value = mode_name },
+            { .key = "sort", .label = _( "Sort" ), .value = sort_mode_str( uistate.bionic_sort_mode ) },
+        };
+        if( slots_shown ) {
+            for( const bodypart_id &bp : who.get_all_body_parts() ) {
+                const auto total = who.get_total_bionics_slots( bp );
+                stats.push_back( { .key = "slots:" + bp.id().str(), .label = body_part_name_as_heading( bp->token, 1 ), .value = std::to_string( total - who.get_free_bionics_slots( bp ) ), .max = std::to_string( total ) } );
+            }
+        }
+        const auto tab_of = [&]( const bionic_tab_mode mode, const std::string & label ) {
+            return ec::tab_entry{ .id = tab_id( mode ), .label = label, .selected = mode == tab_mode };
+        };
+        return ec::screen_view{
+            .title = trim( _( " BIONICS " ) ),
+            .root = ec::panel( {
+                .id = "bionics",
+                .stats = std::move( stats ),
+                .child = ec::tabs( {
+                    .id = "bionics:tabs",
+                    .tabs = {
+                        tab_of( TAB_ACTIVE, string_format( _( "ACTIVE (%i)" ), active.size() ) ),
+                        tab_of( TAB_PASSIVE, string_format( _( "PASSIVE (%i)" ), passive.size() ) ),
+                    },
+                    .select = "bionics:tab",
+                    .child = ec::split( {
+                        .id = "bionics:body", .relation = "detail",
+                        .children = ec::children_of(
+                        ec::list( {
+                            .id = "bionics:rows",
+                            .rows = shown | std::views::transform( [&]( const bionic * bio )
+                            {
+                                return ec::row{
+                                    .id = bionic_row_id( bio ), .label = build_bionic_powerdesc_string( *bio ),
+.hotkey = bio->invlet == ' ' ? std::string{} :
+                                    std::string( 1, bio->invlet ),
+                                    .color = string_from_color( get_bionic_text_color( *bio, false ) ),
+                                };
+                            } ) | std::ranges::to<std::vector>(),
+                            .selection = "single", .activate = "bionics:pick",
+                            .empty = tab_mode == TAB_ACTIVE ? _( "No activatable bionics installed." ) : _( "No passive bionics installed." ),
+                        } ),
+                        ec::component{ .id = "bionics:detail", .body = ec::text_body{ .markup = join( detail, "\n" ) } } ),
+                    } ),
+                } ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = "bionics:tab", .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = "bionics:tabs" } } } ),
+                ec::invoke_affordance( { .id = "bionics:pick", .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = "bionics:rows" } }, .role = "select" } ),
+            },
+            .focus_component = "bionics:rows",
+            .focus_row = at < shown.size() ? bionic_row_id( shown[at] ) : std::string{},
+        };
+    }
+                                                                      } );
+
     for( ;; ) {
         ui_manager::redraw();
 
@@ -760,9 +900,37 @@ void show_bionics_ui( Character &who )
         }
 #endif
 
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
         const int ch = ctxt.get_raw_input().get_first_input();
         bionic *tmp = nullptr;
+
+        // A client shows a tab, or moves the cursor to a bionic; Enter on it is the native CONFIRM, which
+        // activates, examines or reassigns it as the menu's mode says.
+        if( const auto call = engine_client::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            const auto &row = *call->args.row;
+            if( call->affordance_id == "bionics:tab" ) {
+                const auto mode = row == tab_id( TAB_ACTIVE ) ? TAB_ACTIVE : TAB_PASSIVE;
+                if( row == tab_id( mode ) && mode != tab_mode ) {
+                    tab_mode = mode;
+                    scroll_position = 0;
+                    cursor = 0;
+                }
+                continue;
+            }
+            if( call->affordance_id != "bionics:pick" ) {
+                continue;
+            }
+            const auto found = std::ranges::find( *current_bionic_list, row, bionic_row_id );
+            if( found == current_bionic_list->end() ) {
+                continue;
+            }
+            cursor = static_cast<int>( std::distance( current_bionic_list->begin(), found ) );
+            scroll_position = clamp( cursor - half_list_view_location, 0, max_scroll_position );
+            if( !call->activates ) {
+                continue;
+            }
+            action = "CONFIRM";
+        }
 
         if( action == "DOWN" ) {
             if( static_cast<size_t>( cursor ) < current_bionic_list->size() - 1 ) {
