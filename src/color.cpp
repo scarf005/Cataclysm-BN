@@ -4,11 +4,13 @@
 #include <cstdlib>
 #include <iterator>
 #include <map>
+#include <ranges>
 #include <vector>
 
 #include "cata_utility.h"
 #include "cursesdef.h"
 #include "debug.h"
+#include "engine_client/engine_client_component.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "input.h"
@@ -22,6 +24,23 @@
 #include "ui.h"
 #include "ui_manager.h"
 #include "utils/json_files.h"
+#include "utils/string_utils.h"
+
+namespace
+{
+namespace ec = engine_client;
+
+/// The components and affordances of the color manager.
+constexpr auto colors_rows = "colors:rows";
+constexpr auto colors_editor = "colors:editor";
+constexpr auto colors_select = "colors:select";
+constexpr auto colors_set = "colors:set";
+/// The choice of an editor field that removes the custom color, as the native REMOVE_CUSTOM does.
+constexpr auto colors_default = "default";
+
+/// A color is named by its name.
+auto color_row_id( const std::string &name ) -> std::string { return "color:" + name; }
+} // namespace
 
 void nc_color::serialize( JsonOut &jsout ) const
 {
@@ -870,10 +889,114 @@ void color_manager::show_gui()
         wnoutrefresh( w_colors );
     } );
 
+    // The color a name stands for, for a client to draw; empty for a name that is no color.
+    const auto shown_color = [&]( const std::string & name ) {
+        const auto found = name_color_map.find( name );
+        return found == name_color_map.end() ? std::string{} :
+               string_from_color( found->second.color );
+    };
+    // The colors with their normal and inverted custom colors, beside an editor of the one under the
+    // cursor.
+    const auto colors_view = [&]() -> ec::screen_view {
+        auto rows = std::vector<ec::row> {};
+        // A custom color shows in itself, and no custom color as the default it leaves.
+        const auto custom_color = [&]( const nc_color & base, const std::string & custom )
+        {
+            return custom.empty() ? string_from_color( base ) : shown_color( custom );
+        };
+        const auto custom_name = []( const std::string & custom ) -> std::string {
+            return custom.empty() ? _( "default" ) : custom;
+        };
+        auto index = 0;
+        for( const auto &[name, entry] : name_color_map )
+        {
+            rows.push_back( {
+                .id = color_row_id( name ), .label = name, .selected = index++ == iCurrentLine,
+                .columns = {
+                    {
+                        .key = "normal", .label = _( "Normal" ), .value = custom_name( entry.name_custom ),
+                        .color = custom_color( entry.color, entry.name_custom ),
+                    },
+                    {
+                        .key = "invert", .label = _( "Invert" ), .value = custom_name( entry.name_invert_custom ),
+                        .color = custom_color( entry.invert, entry.name_invert_custom ),
+                    },
+                },
+            } );
+        }
+        const auto has_color = iCurrentLine >= 0 && iCurrentLine < static_cast<int>( name_color_map.size() );
+        auto parts = ec::children_of(
+                         ec::component{ .id = "colors:note", .body = ec::text_body{ .markup = _( "Some color changes may require a restart." ) } },
+                         ec::list( { .id = colors_rows, .rows = std::move( rows ), .selection = "single", .activate = colors_select } ) );
+        if( has_color )
+        {
+            auto choices = std::vector<ec::form_option> { { .id = colors_default, .label = _( "default" ) } };
+            std::ranges::transform( name_color_map, std::back_inserter( choices ), []( const auto & pr ) {
+                return ec::form_option{ .id = pr.first, .label = pr.first };
+            } );
+            const auto &entry = std::next( name_color_map.begin(), iCurrentLine )->second;
+            // The field of the normal or the inverted custom color, as the native prompt names it.
+            const auto field = [&]( const std::string & id, const std::string & custom ) {
+                return ec::form_field{
+                    .id = id, .label = string_format( _( "Custom %s color:" ), id == "invert" ? _( "Invert" ) : _( "Normal" ) ),
+                    .value = custom.empty() ? colors_default : custom, .type = "select", .options = choices,
+                };
+            };
+            parts.push_back( {
+                .id = colors_editor, .affordances = { colors_set },
+                .body = ec::form_body{ .fields = { field( "normal", entry.name_custom ), field( "invert", entry.name_invert_custom ) } },
+            } );
+        }
+        return {
+            .title = trim( _( " COLOR MANAGER " ) ),
+            .root = ec::split( { .id = "colors", .relation = "detail", .active = colors_rows, .children = std::move( parts ) } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = colors_select, .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = colors_rows } }, .role = "select" } ),
+                ec::invoke_affordance( {
+                    .id = colors_set, .label = _( "Edit" ),
+                    .args = { .row = ec::row_shape{ .component_id = colors_editor }, .text = ec::text_shape{} },
+                    .enabled = has_color,
+                } ),
+            },
+            .focus_component = colors_rows,
+            .focus_row = has_color ? color_row_id( std::next( name_color_map.begin(), iCurrentLine )->first ) : std::string{},
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "colors", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return colors_view(); } } );
+
     while( true ) {
         ui_manager::redraw();
 
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+
+        // A client moves the cursor to a color, as the native keys do; Enter on it is the native
+        // CONFIRM, and the editor sets a custom color of the color under the cursor directly.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            const auto &row = *call->args.row;
+            action.clear();
+            if( call->affordance_id == colors_select ) {
+                const auto found = std::ranges::find_if( name_color_map, [&]( const auto & pr ) {
+                    return color_row_id( pr.first ) == row;
+                } );
+                if( found != name_color_map.end() ) {
+                    iCurrentLine = static_cast<int>( std::distance( name_color_map.begin(), found ) );
+                    if( call->activates ) {
+                        action = "CONFIRM";
+                    }
+                }
+            } else if( call->affordance_id == colors_set && call->args.text && iCurrentLine < iMaxColors ) {
+                auto &entry = std::next( name_color_map.begin(), iCurrentLine )->second;
+                const auto &text = *call->args.text;
+                const auto chosen = text == colors_default ? std::string{} :
+                                    text;
+                auto &custom = row == "invert" ? entry.name_invert_custom : entry.name_custom;
+                if( ( chosen.empty() || name_color_map.contains( chosen ) ) && custom != chosen ) {
+                    custom = chosen;
+                    bStuffChanged = true;
+                }
+                finalize(); // Need to recalculate caches
+            }
+        }
 
         if( action == "QUIT" ) {
             break;
