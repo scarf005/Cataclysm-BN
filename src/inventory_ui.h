@@ -49,6 +49,11 @@ enum class scroll_direction : int {
 struct navigation_mode_data;
 struct inventory_input;
 
+namespace engine_client
+{
+class screen_scope;
+} // namespace engine_client
+
 /// Display-only key hint. Doesn't participate in inventory-letter lookup.
 struct inventory_invlet_hint {
     int invlet;
@@ -536,6 +541,10 @@ class inventory_selector
                         const item_category *custom_category = nullptr );
 
         inventory_input get_input();
+
+        /// The screen a client reads while `execute` runs, named `kind`: the entries of the
+        /// columns as one list, and the marked ones beside them.
+        auto client_screen( const std::string &kind ) -> engine_client::screen_scope;
 
         /** Given an action from the input_context, try to act according to it. */
         void on_input( const inventory_input &input );

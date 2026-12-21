@@ -7,6 +7,7 @@
 #include "debug.h"
 #include "utils/detached_ptr.h"
 #include "drop_preview.h"
+#include "engine_client/engine_client_component.h"
 #include "flag.h"
 #include "game.h"
 #include "game_inventory.h"
@@ -42,6 +43,7 @@
 #endif
 
 #include <algorithm>
+#include <cstdint>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -87,7 +89,148 @@ struct inventory_input {
     std::string action;
     int ch;
     inventory_entry *entry;
+    /// The amount of `entry` a client sets outright; none for a toggle.
+    std::optional<size_t> count = std::nullopt;
 };
+
+namespace
+{
+
+namespace ec = engine_client;
+
+/// The components and affordances of an inventory selector.
+constexpr auto inventory_items = "inventory:items";
+constexpr auto inventory_marked = "inventory:marked";
+constexpr auto inventory_select = "inventory:select";
+constexpr auto inventory_mark = "inventory:mark";
+constexpr auto inventory_count = "inventory:count";
+constexpr auto inventory_filter = "inventory:filter";
+
+/// How a client marks the entries of a selector: not at all, on and off, or by amount.
+enum class client_marking : int { none, toggle, count };
+
+/// An entry of the selector, by the row id a client names it with.
+struct client_entry {
+    std::string id;
+    inventory_entry *entry;
+};
+
+/// The id `base` takes for its `copy`th listing on one screen: the first is plain, and one listed
+/// again is named by its place among its copies.
+auto copy_id( const std::string &base, const int copy ) -> std::string
+{
+    return copy == 0 ? base : base + "#" + std::to_string( copy + 1 );
+}
+
+/// The item entries of the columns a player picks from, in the order one column lists them: by
+/// category, then as the preset sorts them. The terminal width merges columns natively, so the
+/// order does not follow which column holds an entry. A stack is named by its item type.
+auto client_entries( const std::vector<inventory_column *> &columns,
+                     const inventory_selector_preset &preset ) -> std::vector<client_entry>
+{
+    const auto is_item = []( const inventory_entry & entry ) { return entry.is_item(); };
+    auto entries = std::vector<inventory_entry *> {};
+    for( const auto *column : columns ) {
+        if( column->allows_selecting() ) {
+            std::ranges::copy( column->get_entries( is_item ), std::back_inserter( entries ) );
+        }
+    }
+    std::ranges::stable_sort( entries, [&]( const inventory_entry * lhs, const inventory_entry * rhs ) {
+        if( *lhs->get_category_ptr() != *rhs->get_category_ptr() ) {
+            return *lhs->get_category_ptr() < *rhs->get_category_ptr();
+        }
+        return preset.sort_compare( *lhs, *rhs );
+    } );
+    auto seen = std::map<std::string, int> {};
+    return entries | std::views::transform( [&]( inventory_entry * entry ) {
+        const auto base = "item:" + entry->any_item()->typeId().str();
+        return client_entry{ .id = copy_id( base, seen[base]++ ), .entry = entry };
+    } ) | std::ranges::to<std::vector>();
+}
+
+/// The key that picks the entry natively; empty when it has none.
+auto hotkey_of( const inventory_entry &entry ) -> std::string
+{
+    const auto invlet = entry.get_invlet();
+    return invlet > ' ' && invlet < 0x7f ? std::string( 1, static_cast<char>( invlet ) ) :
+           std::string{};
+}
+
+struct entry_row_options {
+    const inventory_selector_preset &preset;
+    const inventory_entry &entry;
+    std::string id;
+    bool selected = false;
+    client_marking marking = client_marking::none;
+};
+
+/// The row of an item entry: its name, the other cells of the preset as columns, and the amount
+/// marked of it.
+auto entry_row( const entry_row_options &opts ) -> ec::row
+{
+    const auto &entry = opts.entry;
+    const auto &preset = opts.preset;
+    // A category entry reads the titles of the cells.
+    const auto titles = inventory_entry( entry.get_category_ptr() );
+    auto result = ec::row{
+        .id = opts.id,
+        .label = remove_color_tags( preset.get_cell_text( entry, 0 ) ),
+        .denial = preset.get_denial( entry ),
+        .hotkey = hotkey_of( entry ),
+        .enabled = entry.is_selectable(),
+        .selected = opts.selected,
+        .favorite = entry.any_item()->is_favorite,
+        .color = string_from_color( preset.get_color( entry ) ),
+    };
+    for( auto cell = size_t{ 1 }; cell < preset.get_cells_count(); ++cell ) {
+        result.columns.push_back( {
+            .key = "cell:" + std::to_string( cell ),
+            .label = remove_color_tags( preset.get_cell_text( titles, cell ) ),
+.value = preset.is_stub_cell( entry, cell ) ? std::string{} :
+            remove_color_tags( preset.get_cell_text( entry, cell ) ),
+            .color = {},
+        } );
+    }
+    if( opts.marking == client_marking::toggle ) {
+        result.toggled = entry.chosen_count > 0;
+    } else if( opts.marking == client_marking::count ) {
+        result.selected_count = entry.chosen_count;
+        result.max = entry.get_available_count();
+    }
+    return result;
+}
+
+struct item_rows_options {
+    const std::vector<client_entry> &entries;
+    const inventory_selector_preset &preset;
+    /// The entry under the cursor.
+    const inventory_entry &cursor;
+    client_marking marking = client_marking::none;
+};
+
+/// The rows of the entries under the headings of their categories.
+auto item_rows( const item_rows_options &opts ) -> std::vector<ec::row>
+{
+    const auto &[entries, preset, cursor, marking] = opts;
+    auto result = std::vector<ec::row> {};
+    auto seen = std::map<std::string, int> {};
+    auto category = static_cast<const item_category *>( nullptr );
+    for( const auto &[id, entry] : entries ) {
+        if( entry->get_category_ptr() != category ) {
+            category = entry->get_category_ptr();
+            const auto base = "category:" + category->get_id().str();
+            result.push_back( {
+                .id = copy_id( base, seen[base]++ ), .label = category->name(), .selectable = false, .header = true,
+            } );
+        }
+        result.push_back( entry_row( {
+            .preset = preset, .entry = *entry, .id = id, .selected = entry == &cursor, .marking = marking,
+        } ) );
+    }
+    return result;
+}
+
+} // namespace
 
 bool inventory_entry::operator==( const inventory_entry &other ) const
 {
@@ -2003,6 +2146,37 @@ inventory_input inventory_selector::get_input()
 {
     auto res = inventory_input{ .action = ctxt.handle_input(), .ch = 0, .entry = nullptr };
     const auto event = ctxt.get_raw_input();
+    // A client moves the cursor to an entry, marks it or sets its amount, or sets the filter, as
+    // the native keys and prompt do; Enter on an entry is the native CONFIRM.
+    if( const auto call = ec::invoked( event );
+        call && call->affordance_id.starts_with( "inventory:" ) ) {
+        res.action.clear();
+        const auto &id = call->affordance_id;
+        if( id == inventory_filter && call->args.text ) {
+            set_filter( *call->args.text );
+            return res;
+        }
+        const auto entries = client_entries( columns, preset );
+        const auto found = call->args.row
+                           ? std::ranges::find( entries, *call->args.row, &client_entry::id )
+                           : entries.end();
+        // A refused entry takes no cursor and no mark natively either.
+        if( found == entries.end() || !found->entry->is_selectable() ) {
+            return res;
+        }
+        if( id == inventory_select ) {
+            if( select( found->entry->any_item() ) && call->activates ) {
+                res.action = "CONFIRM";
+            }
+        } else if( id == inventory_mark ) {
+            res.entry = found->entry;
+        } else if( id == inventory_count && call->args.count ) {
+            res.entry = found->entry;
+            res.count = static_cast<size_t>( std::clamp<std::int64_t>( *call->args.count, 0,
+                                             max_chosen_count ) );
+        }
+        return res;
+    }
     if( !event.action.empty() ) {
         // The key of an action a client names is no typed item letter or count.
         return res;
@@ -2015,6 +2189,134 @@ inventory_input inventory_selector::get_input()
     }
 
     return res;
+}
+
+auto inventory_selector::client_screen( const std::string &kind ) -> ec::screen_scope
+{
+    const auto marking = dynamic_cast<const inventory_compare_selector *>( this ) != nullptr
+                         ? client_marking::toggle
+                         : dynamic_cast<const inventory_multiselector *>( this ) != nullptr
+                         ? client_marking::count : client_marking::none;
+    // The entries under their categories, beside the marked ones, under the title and the stats
+    // of the header. Paging and the columns the terminal width merges are left to the client.
+    const auto inventory_view = [this, marking]() -> ec::screen_view {
+        const auto entries = client_entries( columns, preset );
+        const auto &cursor = get_active_column().get_selected();
+        const auto found = std::ranges::find_if( entries, [&]( const client_entry & entry )
+        {
+            return entry.entry == &cursor;
+        } );
+        const auto picks = marking == client_marking::none;
+        auto items = ec::list( {
+            .id = inventory_items,
+            .rows = item_rows( { .entries = entries, .preset = preset, .cursor = cursor, .marking = marking } ),
+            .selection = picks ? "single" : marking == client_marking::toggle ? "multi" : "count",
+            .activate = picks ? inventory_select : "",
+            .filterable = true,
+            .filter = filter,
+            .search = inventory_filter,
+            .empty = empty() ? _( "Your inventory is empty." ) : _( "There are no available choices" ),
+        } );
+        auto affordances = std::vector<ec::affordance> {
+            ec::invoke_affordance( {
+                .id = inventory_select, .label = _( "Select" ),
+                .args = { .row = ec::row_shape{ .component_id = inventory_items } }, .role = "select",
+            } ),
+            ec::invoke_affordance( {
+                .id = inventory_filter, .label = ctxt.get_action_name( "INVENTORY_FILTER" ),
+                .args = { .text = ec::text_shape{ .initial = filter } },
+            } ),
+        };
+        if( !picks )
+        {
+            items.affordances.emplace_back( inventory_select );
+            items.affordances.emplace_back( inventory_mark );
+            affordances.push_back( ec::invoke_affordance( {
+                .id = inventory_mark, .label = ctxt.get_action_name( "RIGHT" ),
+                .args = { .row = ec::row_shape{ .component_id = inventory_items } },
+            } ) );
+        }
+        if( marking == client_marking::count )
+        {
+            items.affordances.emplace_back( inventory_count );
+            affordances.push_back( ec::invoke_affordance( {
+                .id = inventory_count, .label = _( "Set amount" ),
+                .args = {
+                    .row = ec::row_shape{ .component_id = inventory_items },
+                    .count = ec::count_shape{ .min = 0 },
+                },
+            } ) );
+        }
+        auto parts = ec::children_of( std::move( items ) );
+        // The marked entries, as the native column of them lists them; a client does not pick
+        // from it.
+        for( const auto *column : columns )
+        {
+            if( column->allows_selecting() ) {
+                continue;
+            }
+            auto label = std::string{};
+            auto rows = std::vector<ec::row> {};
+            auto seen = std::map<std::string, int> {};
+            for( const auto &entry : column->entries ) {
+                if( !entry.is_item() ) {
+                    label = entry ? entry.get_category_ptr()->name() : label;
+                    continue;
+                }
+                const auto listed = std::ranges::find_if( entries, [&]( const client_entry & candidate ) {
+                    return candidate.entry->any_item() == entry.any_item();
+                } );
+                const auto base = "marked:" + ( listed != entries.end() ? listed->id :
+                                                "item:" + entry.any_item()->typeId().str() );
+                auto row = entry_row( { .preset = selection_preset, .entry = entry, .id = copy_id( base, seen[base]++ ) } );
+                row.selectable = false;
+                row.hotkey.clear();
+                rows.push_back( std::move( row ) );
+            }
+            parts.push_back( ec::panel( {
+                .id = "inventory:marked_panel",
+                .title = label,
+                .child = ec::list( { .id = inventory_marked, .rows = std::move( rows ), .selection = "none" } ),
+            } ) );
+        }
+        auto stats = std::vector<ec::panel_stat> {};
+        if( display_stats )
+        {
+            const auto raw = get_raw_stats();
+            for( auto index = size_t{ 0 }; index < raw.size(); ++index ) {
+                // The cells of a stat: its caption, its value, a slash and its most.
+                const auto &cells = raw[index];
+                if( cells[0].empty() ) {
+                    continue;
+                }
+                stats.push_back( {
+                    .key = "stat:" + std::to_string( index ),
+                    .label = remove_color_tags( cells[0] ),
+                    .value = remove_color_tags( cells[1] ),
+                    .max = remove_color_tags( cells[3] ),
+                } );
+            }
+        }
+        return {
+            .title = title,
+            .root = ec::panel( {
+                .id = "inventory",
+                .subtitle = remove_color_tags( hint ),
+                .stats = std::move( stats ),
+                .child = ec::split( {
+                    .id = "inventory:columns", .relation = "peers", .active = inventory_items,
+                    .children = std::move( parts ),
+                } ),
+            } ),
+            .affordances = std::move( affordances ),
+            .focus_component = inventory_items,
+            .focus_row = found != entries.end() ? found->id : std::string{},
+        };
+    };
+    return ec::screen_scope( ctxt, kind, {
+        .role = "screen",
+        .view = [inventory_view]( const ec::boundary_state & ) { return inventory_view(); },
+    } );
 }
 
 void inventory_selector::on_input( const inventory_input &input )
@@ -2192,6 +2494,7 @@ std::vector<char> inventory_selector::all_bound_keys() const
 item *inventory_pick_selector::execute()
 {
     shared_ptr_fast<ui_adaptor> ui = create_or_get_ui_adaptor();
+    const auto screen = client_screen( "inventory" );
     while( true ) {
         ui_manager::redraw();
 
@@ -2309,6 +2612,7 @@ inventory_compare_selector::inventory_compare_selector( player &p ) :
 std::pair<const item *, const item *> inventory_compare_selector::execute()
 {
     shared_ptr_fast<ui_adaptor> ui = create_or_get_ui_adaptor();
+    const auto screen = client_screen( "inventory_compare" );
     while( true ) {
         ui_manager::redraw();
 
@@ -2382,6 +2686,7 @@ inventory_iuse_selector::inventory_iuse_selector(
 std::vector<iuse_location> inventory_iuse_selector::execute()
 {
     shared_ptr_fast<ui_adaptor> ui = create_or_get_ui_adaptor();
+    const auto screen = client_screen( "inventory_use" );
 
     int count = 0;
     while( true ) {
@@ -2389,7 +2694,12 @@ std::vector<iuse_location> inventory_iuse_selector::execute()
 
         const inventory_input input = get_input();
 
-        if( input.ch >= '0' && input.ch <= '9' ) {
+        if( input.entry != nullptr && input.count ) {
+            // A client sets the amount of an entry outright.
+            select( input.entry->any_item() );
+            set_chosen_count( *input.entry, *input.count );
+            count = 0;
+        } else if( input.ch >= '0' && input.ch <= '9' ) {
             count = std::min( count, INT_MAX / 10 - 10 );
             count *= 10;
             count += input.ch - '0';
@@ -2517,6 +2827,7 @@ void inventory_drop_selector::process_selected( int &count,
 drop_locations inventory_drop_selector::execute()
 {
     shared_ptr_fast<ui_adaptor> ui = create_or_get_ui_adaptor();
+    const auto screen = client_screen( "inventory_drop" );
     this->keep_open = false;
     preview_dirty = true;
 
@@ -2551,7 +2862,12 @@ drop_locations inventory_drop_selector::execute()
 
         const inventory_input input = get_input();
 
-        if( input.ch >= '0' && input.ch <= '9' ) {
+        if( input.entry != nullptr && input.count ) {
+            // A client sets the amount of an entry outright.
+            select( input.entry->any_item() );
+            set_chosen_count( *input.entry, *input.count );
+            count = 0;
+        } else if( input.ch >= '0' && input.ch <= '9' ) {
             const auto selected( get_active_column().get_all_selected() );
 
             count = query_count( input.ch - '0' );
@@ -2712,13 +3028,18 @@ inventory_pickup_selector::inventory_pickup_selector( player &p,
 std::vector<pickup::pick_drop_selection> inventory_pickup_selector::execute()
 {
     shared_ptr_fast<ui_adaptor> ui = create_or_get_ui_adaptor();
+    const auto screen = client_screen( "inventory_pickup" );
 
     while( true ) {
         ui_manager::redraw();
 
         const inventory_input input = get_input();
 
-        if( input.ch >= '0' && input.ch <= '9' ) {
+        if( input.entry != nullptr && input.count ) {
+            // A client sets the amount of an entry outright.
+            select( input.entry->any_item() );
+            set_chosen_count( *input.entry, *input.count );
+        } else if( input.ch >= '0' && input.ch <= '9' ) {
             const auto selected( get_active_column().get_all_selected() );
 
             size_t count = query_count( input.ch - '0' );
