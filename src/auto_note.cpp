@@ -3,6 +3,7 @@
 #include "cata_utility.h"
 #include "color.h"
 #include "cursesdef.h"
+#include "engine_client/engine_client_component.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "game.h"
@@ -15,10 +16,25 @@
 #include "math/point.h"
 #include "translations.h"
 #include "ui_manager.h"
+#include "utils/string_utils.h"
 #include "world.h"
 
+#include <algorithm>
 #include <iostream>
 #include <memory>
+#include <ranges>
+
+namespace
+{
+namespace ec = engine_client;
+
+/// The components and affordances of the auto notes manager.
+constexpr auto notes_extras = "auto_notes:extras";
+constexpr auto notes_select = "auto_notes:select";
+
+/// A map extra is named by its id.
+auto extra_row_id( const string_id<map_extra> &id ) -> std::string { return "extra:" + id.str(); }
+} // namespace
 
 namespace auto_notes
 {
@@ -320,10 +336,70 @@ void auto_note_manager_gui::show()
         wnoutrefresh( w );
     } );
 
+    // The discovered map extras with their map symbol and whether they get a note, and the switch
+    // of auto notes itself.
+    const auto screen = ec::screen_scope( ctx, "auto_notes", { .role = "screen", .view = [&]( const ec::boundary_state & )
+    {
+        auto rows = std::vector<ec::row> {};
+        for( auto index = 0; index < cacheSize; ++index ) {
+            const auto &[extra, enabled] = mapExtraCache.at( displayCache[index] );
+            rows.push_back( {
+                .id = extra_row_id( displayCache[index] ), .label = extra.name(), .selected = index == currentLine,
+                .columns = {
+                    { .key = "symbol", .label = _( "Symbol" ), .value = extra.get_symbol(), .color = string_from_color( extra.color ) },
+                    {
+                        .key = "enabled", .label = _( "Enabled" ),
+                        .value = enabled ? pgettext( "auto notes status value", "yes" ) : pgettext( "auto notes status value", "no" ),
+                        .color = string_from_color( enabled ? c_green : c_red ),
+                    },
+                },
+                .toggled = enabled,
+            } );
+        }
+        const auto on = get_option<bool>( "AUTO_NOTES" );
+        auto affordances = std::vector<ec::affordance> {};
+        if( !emptyMode ) {
+            affordances.push_back( ec::invoke_affordance( {
+                .id = notes_select, .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = notes_extras } }, .role = "select",
+            } ) );
+        }
+        return ec::screen_view{
+            .title = trim( _( " AUTO NOTES MANAGER " ) ),
+            .root = ec::panel( {
+                .id = "auto_notes",
+                .stats = { { .key = "enabled", .label = _( "Auto notes enabled:" ), .value = on ? _( "True" ) : _( "False" ), .tone = on ? "good" : "bad" } },
+                .child = ec::list( {
+                    .id = notes_extras, .rows = std::move( rows ), .selection = "single",
+.activate = emptyMode ? std::string{} : notes_select,
+                    .empty = _( "Discover more special encounters to populate this list" ),
+                } ),
+            } ),
+            .affordances = std::move( affordances ),
+            .focus_component = notes_extras,
+.focus_row = emptyMode ? std::string{} :
+            extra_row_id( displayCache[currentLine] ),
+        };
+    }
+                                                             } );
+
     while( true ) {
         ui_manager::redraw();
 
-        const std::string currentAction = ctx.handle_input();
+        auto currentAction = std::string{ ctx.handle_input() };
+
+        // A client moves the cursor to a map extra, as the native keys do; Enter on it is the native
+        // CONFIRM, which toggles its note.
+        if( const auto call = ec::invoked( ctx.get_raw_input() );
+            call && call->affordance_id == notes_select && call->args.row && !emptyMode ) {
+            currentAction.clear();
+            const auto found = std::ranges::find( displayCache, *call->args.row, extra_row_id );
+            if( found != displayCache.end() ) {
+                currentLine = static_cast<int>( found - displayCache.begin() );
+                if( call->activates ) {
+                    currentAction = "CONFIRM";
+                }
+            }
+        }
 
         // Actions that also work with no items to display
         if( currentAction == "SWITCH_AUTO_NOTE_OPTION" ) {
