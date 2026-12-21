@@ -1,5 +1,6 @@
 #include "rot/rot_calculation.h"
 
+#include "engine_client/turn_offload.h"
 #include "weather/weather.h"
 
 #include <array>
@@ -31,6 +32,11 @@ constexpr auto rot_chart = std::array<int, 44>{
  * @see rot_chart
  */
 auto get_hourly_rotpoints_at_temp(const units::temperature temp) -> int {
+    if (!turn_offload::socket_path.empty()) {
+        if (const auto points = turn_offload::hourly_rot(units::to_millidegree_celsius(temp))) {
+            return *points;
+        }
+    }
     /**
      * Precomputed rot lookup table.
      */

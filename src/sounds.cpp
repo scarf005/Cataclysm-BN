@@ -1,4 +1,5 @@
 #include "sounds.h"
+#include "engine_client/turn_offload.h"
 #include "engine_client/protocol_engine.h"
 #include "engine_client/engine_client_presentation.h"
 #include "sdlsound.h"
@@ -465,8 +466,25 @@ void map::cull_heard_sounds()
     const int soundnumafter = m_sound_cache.sound_instances.size();
     m_sound_cache.sounds_culled_this_turn += ( std::max( 0, soundnumbefore - soundnumafter ) );
     m_sound_cache.filtered_sound_lists_cleared += soundlistnum;
-
 }
+
+namespace
+{
+auto envelope_distance( const sound_instance_cache &cache, short volume ) -> int
+{
+    const auto absorption = cache.terrain_sound_absorbtion_at_source;
+    if( !turn_offload::socket_path.empty() ) {
+        const auto input = turn_offload::envelope{
+            .radius = cache.flood_radius, .volume = volume, .absorption = absorption
+        };
+        if( const auto distance = turn_offload::sound_reach( input ) ) {
+            return *distance;
+        }
+    }
+    return average_minvol_distance( cache.flood_radius, volume, absorption );
+}
+} // namespace
+
 // TODO: method for getting the escaped sounds per fascing side
 // Creates a sound_instance_cache by "flood filling" a given sound event through the absorption map of the given z-level.
 // This sound_instance_cache is then added to the sound_instance_caches vector in map.
@@ -876,9 +894,7 @@ void map::flood_fill_sound( const sound_event soundevent, const int zlev )
         }
         vol_tally = std::round( vol_tally );
         // We use this for an easy distance check threshold when feeding monsters sound.
-        temp_sound_cache.approximate_minvol_distance = average_minvol_distance(
-                    temp_sound_cache.flood_radius, static_cast<short>( vol_tally ),
-                    temp_sound_cache.terrain_sound_absorbtion_at_source );
+        temp_sound_cache.approximate_minvol_distance = envelope_distance( temp_sound_cache, vol_tally );
 
         // The sound cache should be built out by now.
         // Add our new sound cache to the games sound_caches vector.
@@ -1252,9 +1268,7 @@ void map::batch_flood_fill_sounds()
                     vol_tally = std::max( vol_tally, static_cast<double>( esc_vol ) );
                 }
                 // We use this for an easy distance check threshold when feeding monsters sound.
-                temp_sound_cache.approximate_minvol_distance = average_minvol_distance(
-                            temp_sound_cache.flood_radius, static_cast<short>( vol_tally ),
-                            temp_sound_cache.terrain_sound_absorbtion_at_source );
+                temp_sound_cache.approximate_minvol_distance = envelope_distance( temp_sound_cache, vol_tally );
 
 
                 // The sound cache should be built out by now.

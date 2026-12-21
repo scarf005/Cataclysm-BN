@@ -13,6 +13,7 @@
 #include "creature_tracker.h"
 #include "debug.h"
 #include "effect.h"
+#include "engine_client/turn_offload.h"
 #include "game.h"
 #include "game/monster_food_lure.h"
 #include "game_constants.h"
@@ -31,6 +32,7 @@
 #include "messages.h"
 #include "game/monfaction.h"
 #include "monster.h" // IWYU pragma: associated
+#include "monstergenerator.h"
 #include "game/monster_hallucination.h"
 #include "behavior/monster_oracle.h"
 #include "mtype.h"
@@ -2006,12 +2008,47 @@ void monster::footsteps( const tripoint_bub_ms &p )
         return;
     }
     made_footstep = true;
-    short volume = 50; // same as player's footsteps
-    if( flies() ) {
-        // Flying monsters don't have footsteps!
-        // Skip them.
+    const auto queue = [&]( short volume, const std::string & description ) {
+        auto se = sound_event{};
+        se.origin = p;
+        se.volume = volume;
+        se.category = sounds::sound_t::movement;
+        se.movement_noise = true;
+        se.description = description;
+        se.from_monster = true;
+        se.from_npc = false;
+        se.from_player = false;
+        se.monfaction = faction.id();
+
+        sounds::sound( se );
+    };
+    const auto flying = flies();
+    if( !turn_offload::socket_path.empty() ) {
+        const auto dest = bub_to_abs( p );
+        auto arrival = turn_offload::arrival{
+            .to = { dest.x(), dest.y(), dest.z() },
+            .volume_ml = units::to_milliliter( type->volume ),
+            .flies = flying,
+            .digging = digging(),
+            .loud = has_flag( MF_LOUDMOVES ),
+            .faction = faction.id().str(),
+            .descriptions = {}
+        };
+        for( const auto &id : type->species ) {
+            for( const auto &description : id.obj().footsteps ) {
+                arrival.descriptions.push_back( description.translated() );
+            }
+        }
+        if( const auto step = turn_offload::footsteps( arrival ) ) {
+            queue( step->volume, arrival.descriptions.empty() ? _( "indistinct footsteps." ) :
+                   step->description );
+            return;
+        }
+    }
+    if( flying ) {
         return;
     }
+    auto volume = short{ 50 };
     if( digging() ) {
         volume = 60;
     }
@@ -2036,24 +2073,9 @@ void monster::footsteps( const tripoint_bub_ms &p )
     if( has_flag( MF_LOUDMOVES ) ) {
         volume += 10;
     }
-    if( volume == 0 ) {
-        return;
+    if( volume != 0 ) {
+        queue( volume, type->get_footsteps() );
     }
-    const std::string &desc = type->get_footsteps();
-    const mfaction_str_id &monster_faction = this->faction.id();
-    sound_event se;
-    se.origin = p;
-    se.volume = volume;
-    se.category = sounds::sound_t::movement;
-    se.movement_noise = true;
-    se.description = desc;
-    se.from_monster = true;
-    se.from_npc = false;
-    se.from_player = false;
-    se.monfaction = monster_faction;
-
-    sounds::sound( se );
-    return;
 }
 
 tripoint_bub_ms monster::scent_move() const

@@ -10,6 +10,7 @@
 #include "cube_direction.h" // IWYU pragma: associated
 #include "debug.h"
 #include "distribution.h"
+#include "engine_client/turn_offload.h"
 #include "flood_fill.h"
 #include "fluid_grid.h"
 #include "fstream_utils.h"
@@ -3319,7 +3320,9 @@ auto overmap::find_random_omt(const std::pair<std::string, ot_match_type>& targe
 void overmap::process_mongroups() {
     for (auto it = zg.begin(); it != zg.end();) {
         mongroup& mg = it->second;
-        if (mg.dying) {
+        if (mg.dying
+            && (turn_offload::socket_path.empty()
+                || !turn_offload::decay_group(mg.population, mg.radius))) {
             mg.population = (mg.population * 4) / 5;
             mg.radius = (mg.radius * 9) / 10;
         }

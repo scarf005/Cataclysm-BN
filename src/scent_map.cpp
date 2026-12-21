@@ -1,4 +1,5 @@
 #include "scent_map.h"
+#include "engine_client/turn_offload.h"
 
 #include "utils/assign.h"
 #include "cached_options.h"
@@ -121,8 +122,15 @@ void scent_map::decay()
             if( !sm || sm->is_uniform ) {
                 return true;
             }
+            const auto cells = std::span( &sm->scent_values[0][0], SEEX * SEEY );
+            if( !turn_offload::socket_path.empty() ) {
+                if( const auto any = turn_offload::wash_scent( cells ) ) {
+                    sm->has_scent = *any;
+                    return !*any;
+                }
+            }
             bool any_nonzero = false;
-            std::ranges::for_each( std::span( &sm->scent_values[0][0], SEEX * SEEY ),
+            std::ranges::for_each( cells,
             [&any_nonzero]( auto & v ) {
                 v = std::max( 0, v - 1 );
                 any_nonzero |= v > 0;
