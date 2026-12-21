@@ -1,8 +1,11 @@
 #include "trade_win.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -13,6 +16,7 @@
 #include "avatar.h"
 #include "catacharset.h"
 #include "color.h"
+#include "engine_client/engine_client_component.h"
 #include "game.h"
 #include "input.h"
 #include "ime.h"
@@ -125,6 +129,103 @@ auto build_category_ranges( const std::vector<item_pricing> &list,
     return ranges;
 }
 
+/// What the head of the window says the avatar does with the other party.
+auto trade_title( const std::string &deal ) -> std::string
+{
+    if( deal == _( "Pay:" ) ) {
+        return _( "Paying" );
+    }
+    if( deal == _( "Reward" ) ) {
+        return _( "Accepting a reward from" );
+    }
+    return _( "Trading with" );
+}
+
+/// How much of an entry its pane's owner gives in the trade, in charges or items.
+auto chosen_amount( const item_pricing &ip, const bool is_theirs ) -> int
+{
+    if( ip.charges > 0 ) {
+        return is_theirs ? ip.u_charges : ip.npc_charges;
+    }
+    return is_theirs ? ip.u_has : ip.npc_has;
+}
+
+/// The most of an entry that can change hands, in charges or items.
+auto entry_amount( const item_pricing &ip ) -> int { return ip.charges > 0 ? ip.charges : std::max( ip.count, 1 ); }
+
+struct selection_totals {
+    units::volume volume = 0_ml;
+    units::mass weight = 0_gram;
+};
+
+auto sum_selected( const std::vector<item_pricing> &list, const bool is_theirs ) -> selection_totals
+{
+    return std::ranges::fold_left( list | std::views::transform( [&]( const item_pricing & ip ) {
+        const auto amount = chosen_amount( ip, is_theirs );
+        return selection_totals{ .volume = ip.vol * amount, .weight = ip.weight * amount };
+    } ), selection_totals{},
+    []( const selection_totals & acc, const selection_totals & value ) -> selection_totals {
+        return selection_totals{
+            .volume = acc.volume + value.volume,
+            .weight = acc.weight + value.weight };
+    } );
+}
+
+/// What a pane's owner carries once the trade is done, and what they can carry.
+struct pane_load {
+    units::volume used_volume = 0_ml;
+    units::volume max_volume = 0_ml;
+    units::mass used_weight = 0_gram;
+    units::mass max_weight = 0_gram;
+};
+
+auto pane_load_of( const npc_trading::trade_state &state, const npc &np,
+                   const bool theirs ) -> pane_load
+{
+    const auto your_selected = sum_selected( state.yours, false );
+    const auto their_selected = sum_selected( state.theirs, true );
+    const auto player_free_volume = g->u.volume_capacity() - g->u.volume_carried() +
+                                    your_selected.volume - their_selected.volume;
+    const auto player_free_weight = g->u.weight_capacity() - g->u.weight_carried() +
+                                    your_selected.weight - their_selected.weight;
+    const auto pane_free_volume = theirs ? state.volume_left : player_free_volume;
+    const auto pane_free_weight = theirs ? state.weight_left : player_free_weight;
+    const auto pane_max_volume = theirs ? np.volume_capacity() : g->u.volume_capacity();
+    const auto pane_max_weight = theirs ? np.weight_capacity() : g->u.weight_capacity();
+    return {
+        .used_volume = pane_max_volume - pane_free_volume,
+        .max_volume = pane_max_volume,
+        .used_weight = pane_max_weight - pane_free_weight,
+        .max_weight = pane_max_weight,
+    };
+}
+
+/// An entry is named by the type of its item, counted among the entries of that type before it
+/// in its pane.
+auto entry_id( const std::vector<item_pricing> &list, const size_t index ) -> std::string
+{
+    const auto type = list[index].locs.front()->typeId();
+    const auto alike = std::ranges::count_if( list | std::views::take( index ),
+    [&]( const item_pricing & ip ) { return ip.locs.front()->typeId() == type; } );
+    const auto own = "item:" + type.str();
+    return alike == 0 ? own : own + "#" + std::to_string( alike );
+}
+
+/// The ids of a pane's parts and of the affordances that act on its rows.
+struct trade_pane {
+    bool theirs = false;
+    const char *panel = "";
+    const char *rows = "";
+    const char *pick = "";
+    const char *mark = "";
+    const char *count = "";
+};
+constexpr auto trade_panes = std::array
+{
+    trade_pane{ .theirs = true, .panel = "trade:theirs", .rows = "trade:their_items", .pick = "trade:their_pick", .mark = "trade:their_mark", .count = "trade:their_count" },
+    trade_pane{ .theirs = false, .panel = "trade:yours", .rows = "trade:your_items", .pick = "trade:your_pick", .mark = "trade:your_mark", .count = "trade:your_count" },
+};
+
 auto register_trade_actions( input_context &ctxt, bool include_any_input ) -> void
 {
     ctxt.register_action( "SWITCH_LISTS" );
@@ -181,10 +282,6 @@ auto trading_window::update_win( npc &np, const std::string &deal ) -> void
 
     // Colors for hinting if the trade will be accepted or not.
     const auto trade_color = npc_trading::npc_will_accept_trade( state, np ) ? c_green : c_red;
-    struct selection_totals {
-        units::volume volume = 0_ml;
-        units::mass weight = 0_gram;
-    };
 
     auto ctxt = input_context( "NPC_TRADE" );
     register_trade_actions( ctxt, false );
@@ -210,17 +307,7 @@ auto trading_window::update_win( npc &np, const std::string &deal ) -> void
     const auto head_keybinds_label_middle = _( "] keybindings >" );
     const auto head_keybinds_label_width = utf8_width( head_keybinds_label_prefix ) +
                                            1 + utf8_width( head_keybinds_label_middle );
-    const auto title_label = [&deal]() -> std::string {
-        if( deal == _( "Pay:" ) )
-        {
-            return _( "Paying" );
-        }
-        if( deal == _( "Reward" ) )
-        {
-            return _( "Accepting a reward from" );
-        }
-        return _( "Trading with" );
-    }();
+    const auto title_label = trade_title( deal );
     mvwprintz( w_head, point( 1, head_title_y ), c_white, title_label );
     mvwprintz( w_head, point( 1 + utf8_width( title_label ) + 1, head_title_y ),
                c_light_green, np.disp_name() );
@@ -324,33 +411,6 @@ auto trading_window::update_win( npc &np, const std::string &deal ) -> void
     mvwprintz( w_you,  point( 2 + utf8_width( _( "Inventory:" ) ) + 1, 1 ), c_light_green,
                _( "You" ) );
 
-    const auto selected_amount = []( const item_pricing & ip, bool is_theirs ) -> int {
-        if( ip.charges > 0 )
-        {
-            return is_theirs ? ip.u_charges : ip.npc_charges;
-        }
-        return is_theirs ? ip.u_has : ip.npc_has;
-    };
-    const auto sum_selected = [&]( const std::vector<item_pricing> &list,
-    bool is_theirs ) -> selection_totals {
-        return std::ranges::fold_left( list | std::views::transform( [&]( const item_pricing & ip )
-        {
-            const auto amount = selected_amount( ip, is_theirs );
-            return selection_totals{ .volume = ip.vol * amount, .weight = ip.weight * amount };
-        } ), selection_totals{},
-        []( const selection_totals & acc, const selection_totals & value ) -> selection_totals {
-            return selection_totals{
-                .volume = acc.volume + value.volume,
-                .weight = acc.weight + value.weight };
-        } );
-    };
-    const auto your_selected = sum_selected( state.yours, false );
-    const auto their_selected = sum_selected( state.theirs, true );
-    const auto player_free_volume = g->u.volume_capacity() - g->u.volume_carried() +
-                                    your_selected.volume - their_selected.volume;
-    const auto player_free_weight = g->u.weight_capacity() - g->u.weight_carried() +
-                                    your_selected.weight - their_selected.weight;
-
     them_filtered = build_filtered_indices( state.theirs, them_filter );
     you_filtered = build_filtered_indices( state.yours, you_filter );
 
@@ -429,12 +489,8 @@ auto trading_window::update_win( npc &np, const std::string &deal ) -> void
         const auto header_color = c_light_gray;
         mvwprintz( w_whose, point( 1, stats_y ), header_color, std::string( win_w, ' ' ) );
         if( !they || !np.is_shopkeeper() ) {
-            const auto pane_free_volume = they ? state.volume_left : player_free_volume;
-            const auto pane_free_weight = they ? state.weight_left : player_free_weight;
-            const auto pane_max_volume = they ? np.volume_capacity() : g->u.volume_capacity();
-            const auto pane_max_weight = they ? np.weight_capacity() : g->u.weight_capacity();
-            const auto pane_used_volume = pane_max_volume - pane_free_volume;
-            const auto pane_used_weight = pane_max_weight - pane_free_weight;
+            const auto [pane_used_volume, pane_max_volume, pane_used_weight, pane_max_weight] =
+                pane_load_of( state, np, they );
             const auto weight_used_str = string_format( "%.2f",
                                          convert_weight( pane_used_weight ) );
             const auto weight_max_str = string_format( "%.2f",
@@ -721,6 +777,16 @@ auto trading_window::show_item_data( size_t index, bool target_is_theirs ) -> in
     ctxt.register_action( "CONFIRM" );
     ctxt.register_action( "QUIT" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
+    // The whole info of the item, which a client scrolls itself.
+    const auto screen = engine_client::screen_scope( ctxt, "trade_item_info", { .view = [&]( const engine_client::boundary_state & )
+    {
+        namespace ec = engine_client;
+        return ec::screen_view{
+            .title = itm.display_name(),
+            .root = ec::component{ .id = "trade_item_info:text", .body = ec::text_body{ .markup = info_text } },
+        };
+    }
+                                                                              } );
 
     auto result = info_popup_result::none;
     auto exit = false;
@@ -1106,6 +1172,130 @@ auto trading_window::perform_trade( npc &np, const std::string &deal ) -> bool
             return std::abs( lhs - current_amount ) > std::abs( rhs - current_amount );
         } );
     };
+    // Each pane lists its entries under their category headings, with how much of each changes
+    // hands; the info pane shows the description of the entry under the cursor while it is on.
+    const auto screen = engine_client::screen_scope( ctxt, "trade", { .role = "screen", .view = [&]( const engine_client::boundary_state & )
+    {
+        namespace ec = engine_client;
+        const auto item_hotkeys = ctxt.get_available_single_char_hotkeys(
+                                      "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" );
+        const auto pane_part = [&]( const trade_pane & pane ) {
+            const auto &list = pane.theirs ? state.theirs : state.yours;
+            const auto filtered = build_filtered_indices( list, pane.theirs ? them_filter : you_filter );
+            const auto offset = pane.theirs ? them_off : you_off;
+            const auto focused = pane.theirs == focus_them;
+            const auto &person = pane.theirs ? static_cast<const Character &>( np ) :
+                                 static_cast<const Character &>( g->u );
+            auto rows = std::vector<ec::row> {};
+            auto last_category = std::optional<item_category_id> {};
+            for( auto index = size_t{ 0 }; index < filtered.size(); ++index ) {
+                const auto &ip = list[filtered[index]];
+                const auto &entry_item = *ip.locs.front();
+                const auto &category = entry_item.get_category();
+                const auto heading = "category:" + category.get_id().str();
+                if( last_category != category.get_id() ) {
+                    rows.push_back( { .id = heading, .label = category.name(), .selectable = false, .header = true } );
+                    last_category = category.get_id();
+                }
+                auto label = entry_item.display_name();
+                auto color = &entry_item == &person.primary_weapon() ? c_yellow : c_light_gray;
+                if( np.will_exchange_items_freely() && entry_item.where() != item_location_type::character ) {
+                    label += " (" + entry_item.describe_location( &g->u ) + ")";
+                    color = c_light_blue;
+                }
+                const auto chosen = chosen_amount( ip, pane.theirs );
+                const auto total = entry_amount( ip );
+                const auto available = ip.charges > 0 ? ip.charges : ip.count;
+                // Natively a letter marks the entry at its place on the page of the focused pane.
+                const auto hotkey = focused && index >= offset &&
+                                    index - offset < std::min( item_hotkeys.size(), entries_per_page ) ?
+                                    std::string( 1, item_hotkeys[index - offset] ) : std::string{};
+                rows.push_back( {
+                    .id = entry_id( list, filtered[index] ), .label = label, .hotkey = hotkey,
+                    .columns = {
+                        { .key = "amount", .label = _( "amt" ), .value = available > 1 ? std::to_string( available ) : std::string{}, .color = string_from_color( color ) },
+                        { .key = "weight", .label = _( "weight" ), .value = string_format( "%.2f", convert_weight( ip.weight * available ) ), .color = string_from_color( color ) },
+                        { .key = "volume", .label = _( "vol" ), .value = string_format( "%.2f", convert_volume( to_milliliter( ip.vol * available ) ) ), .color = string_from_color( color ) },
+                        { .key = "price", .label = _( "unit price" ), .value = np.will_exchange_items_freely() ? std::string{} : format_money( ip.price ), .color = string_from_color( color ) },
+                    },
+                    .color = string_from_color( chosen > 0 ? c_white : color ), .parent_id = heading,
+                    .mark = game_client::interaction_mark{ .glyph = chosen >= total && total > 0 ? "+" : chosen > 0 ? "#" : "-", .color = string_from_color( color ) },
+.selected_count = chosen > 0 ? std::optional{ static_cast<std::uint64_t>( chosen ) } : std::nullopt,
+                    .max = static_cast<std::uint64_t>( total ), .toggled = chosen > 0,
+                } );
+            }
+            auto stats = std::vector<ec::panel_stat> {};
+            if( !pane.theirs || !np.is_shopkeeper() ) {
+                const auto load = pane_load_of( state, np, pane.theirs );
+                stats.push_back( {
+                    .key = "weight", .label = _( "weight" ), .value = string_format( "%.2f", convert_weight( load.used_weight ) ),
+                    .max = string_format( "%.2f", convert_weight( load.max_weight ) ), .unit = weight_units(), .tone = load.used_weight > load.max_weight ? "bad" : "",
+                } );
+                stats.push_back( {
+                    .key = "volume", .label = _( "vol" ), .value = string_format( "%.2f", convert_volume( to_milliliter( load.used_volume ) ) ),
+                    .max = string_format( "%.2f", convert_volume( to_milliliter( load.max_volume ) ) ), .unit = volume_units_abbr(),
+                    .tone = load.used_volume > load.max_volume ? "bad" : "",
+                } );
+            }
+            auto items = ec::list( { .id = pane.rows, .rows = std::move( rows ), .selection = "multi", .activate = pane.mark, .filter = pane.theirs ? them_filter : you_filter } );
+            items.affordances.push_back( pane.pick );
+            items.affordances.push_back( pane.count );
+            return ec::panel( {
+                .id = pane.panel, .title = string_format( "%s %s", _( "Inventory:" ), pane.theirs ? np.name : _( "You" ) ),
+                .stats = std::move( stats ), .child = std::move( items ),
+            } );
+        };
+        const auto &shown = focus_them ? trade_panes[0] : trade_panes[1];
+        const auto &shown_list = focus_them ? state.theirs : state.yours;
+        const auto shown_filtered = build_filtered_indices( shown_list,
+                                    focus_them ? them_filter : you_filter );
+        const auto shown_cursor = focus_them ? them_cursor : you_cursor;
+        const auto has_cursor = shown_cursor < shown_filtered.size();
+        auto parts = ec::children_of( pane_part( trade_panes[0] ), pane_part( trade_panes[1] ) );
+        if( show_item_info ) {
+            const auto description = !category_mode && has_cursor ?
+                                     shown_list[shown_filtered[shown_cursor]].locs.front()->type->description.translated() :
+                                     colorize( _( "No item selected." ), c_dark_gray );
+            parts.push_back( ec::panel( {
+                .id = "trade:info", .title = _( "item description" ),
+                .child = ec::component{ .id = "trade:description", .body = ec::text_body{ .markup = description } },
+            } ) );
+        }
+        const auto balance = np.will_exchange_items_freely() ? std::string{ _( "Exchange" ) } :
+                             string_format( state.your_balance >= 0 ? _( "Credit %s" ) : _( "Debt %s" ),
+                                            format_money( std::abs( state.your_balance ) ) );
+        auto affordances = std::vector<ec::affordance> {};
+        for( const auto &pane : trade_panes ) {
+            const auto row = ec::row_shape{ .component_id = pane.rows };
+            affordances.push_back( ec::invoke_affordance( { .id = pane.pick, .label = _( "Select" ), .args = { .row = row }, .role = "select" } ) );
+            affordances.push_back( ec::invoke_affordance( { .id = pane.mark, .label = _( "Mark" ), .description = _( "Trades all of the entry, or none of it." ), .args = { .row = row } } ) );
+            affordances.push_back( ec::invoke_affordance( {
+                .id = pane.count, .label = _( "Mark a count" ), .description = _( "Trades this many of the entry." ),
+                .args = { .row = row, .count = ec::count_shape{ .min = 0 } },
+            } ) );
+        }
+        // An entry is examined alone; in category select the cursor stands on a whole category.
+        auto denials = std::vector<ec::denial> {};
+        if( category_mode ) {
+            denials.push_back( { .id = "EXAMINE", .reason = _( "Turn off category select to examine an item." ) } );
+        }
+        return ec::screen_view{
+            .title = string_format( "%s %s", trade_title( deal ), np.disp_name() ),
+            .root = ec::panel( {
+                .id = "trade",
+                .stats = {
+                    { .key = "balance", .label = _( "Balance" ), .value = balance, .tone = npc_trading::npc_will_accept_trade( state, np ) ? "good" : "bad" },
+                    { .key = "category_select", .label = _( "Category select" ), .value = category_mode ? _( "ON" ) : _( "OFF" ) },
+                },
+                .child = ec::split( { .id = "trade:panes", .active = shown.rows, .children = std::move( parts ) } ),
+            } ),
+            .affordances = std::move( affordances ),
+            .denials = std::move( denials ),
+            .focus_component = shown.rows,
+            .focus_row = has_cursor ? entry_id( shown_list, shown_filtered[shown_cursor] ) : std::string{},
+        };
+    }
+                                                                    } );
     while( !exit ) {
         auto &target_list = focus_them ? state.theirs : state.yours;
         auto &filtered = focus_them ? them_filtered : you_filtered;
@@ -1128,6 +1318,47 @@ auto trading_window::perform_trade( npc &np, const std::string &deal ) -> bool
         ui_manager::redraw();
 
         const auto action = ctxt.handle_input();
+        // A client moves the cursor to an entry of either pane, which focuses that pane, and trades
+        // all of it, none of it, or a count of it, as the native RIGHT and LEFT do.
+        if( const auto call = engine_client::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            const auto pane = std::ranges::find_if( trade_panes, [&]( const trade_pane & entry ) {
+                return call->affordance_id == entry.pick || call->affordance_id == entry.mark ||
+                       call->affordance_id == entry.count;
+            } );
+            if( pane == trade_panes.end() ) {
+                continue;
+            }
+            focus_them = pane->theirs;
+            auto &pane_list = pane->theirs ? state.theirs : state.yours;
+            auto &pane_filtered = pane->theirs ? them_filtered : you_filtered;
+            const auto found = std::ranges::find( pane_filtered, *call->args.row, [&]( const size_t index ) {
+                return entry_id( pane_list, index );
+            } );
+            if( found == pane_filtered.end() ) {
+                continue;
+            }
+            auto &pane_cursor = pane->theirs ? them_cursor : you_cursor;
+            pane_cursor = static_cast<size_t>( std::distance( pane_filtered.begin(), found ) );
+            clamp_cursor_to_list( clamp_cursor_options{
+                .list = pane_list,
+                .filtered = pane_filtered,
+                .cursor = pane_cursor,
+                .offset = pane->theirs ? them_off : you_off
+            } );
+            if( category_mode ) {
+                sync_category_cursor( pane_list, pane_filtered, build_category_ranges( pane_list, pane_filtered ),
+                                      pane->theirs ? them_category_cursor : you_category_cursor, pane_cursor );
+            }
+            auto &ip = pane_list[*found];
+            if( call->affordance_id == pane->mark ) {
+                apply_trade_change( ip, chosen_amount( ip, pane->theirs ) > 0 ? 0 : entry_amount( ip ) );
+                pending_count.reset();
+            } else if( call->affordance_id == pane->count && call->args.count ) {
+                apply_trade_change( ip, static_cast<int>( *call->args.count ) );
+                pending_count.reset();
+            }
+            continue;
+        }
         if( action == "SWITCH_LISTS" ) {
             focus_them = !focus_them;
             if( category_mode ) {
