@@ -7,6 +7,7 @@
 #include "catalua/consume_callbacks.h"
 #include "clothing_link.h"
 #include "crafting.h"
+#include "engine_client/engine_client_component.h"
 #include "game_inventory.h"
 #include "input.h"
 #include "item.h"
@@ -21,6 +22,7 @@
 #include "ui_manager.h"
 
 #include <algorithm>
+#include <iterator>
 #include <string>
 #include <vector>
 //#include "handle_action.cpp"
@@ -347,13 +349,59 @@ bool run(
         action_list.show( ui );
     } );
 
+    // An action is named by the registered action it runs.
+    const auto screen = engine_client::screen_scope( ctxt, "examine_item", { .view = [&]( const engine_client::boundary_state & )
+    {
+        namespace ec = engine_client;
+        auto rows = std::vector<ec::row> {};
+        for( auto index = size_t{ 0 }; index < actions.size(); ++index ) {
+            const auto &entry = action_list.entries[index];
+            rows.push_back( {
+                .id = actions[index].action, .label = entry.txt, .hotkey = ctxt.key_bound_to( actions[index].action ),
+                .color = string_from_color( entry.text_color ), .affordance = actions[index].action,
+            } );
+        }
+        return ec::screen_view{
+            .title = itm.tname(),
+            .root = ec::split( {
+                .id = "examine_item", .relation = "detail", .active = "examine_item:actions",
+                .children = ec::children_of(
+                ec::list( { .id = "examine_item:actions", .rows = std::move( rows ), .selection = "single", .activate = "examine_item:action" } ),
+                ec::panel( {
+                    .id = "examine_item:info", .title = itm.tname(), .subtitle = itm.type_name(),
+                    .child = ec::component{ .id = "examine_item:text", .body = ec::text_body{ .markup = format_item_info( item_info_vals, {} ) } },
+                } ) ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = "examine_item:action", .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = "examine_item:actions" } }, .role = "select" } ),
+            },
+            .focus_component = "examine_item:actions",
+            .focus_row = static_cast<size_t>( selected_action ) < actions.size() ? actions[selected_action].action : std::string{},
+        };
+    }
+                                                                           } );
+
     bool exit = false;
     bool ret_val = true;
     while( !exit ) {
         ui->invalidate_ui();
         ui_manager::redraw();
 
-        const std::string &action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+        // A client moves the cursor to an action; Enter on it is the native CONFIRM, which runs it.
+        if( const auto call = engine_client::invoked( ctxt.get_raw_input() );
+            call && call->affordance_id == "examine_item:action" && call->args.row ) {
+            const auto found = std::ranges::find( actions, *call->args.row, &action_entry::action );
+            if( found == actions.end() ) {
+                continue;
+            }
+            selected_action = static_cast<int>( std::distance( actions.begin(), found ) );
+            action_list.set_selected( selected_action );
+            if( !call->activates ) {
+                continue;
+            }
+            action = "CONFIRM";
+        }
 
         if( action == "QUIT" || action == "LEFT" ) {
             ret_val = false;
