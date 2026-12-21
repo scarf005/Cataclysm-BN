@@ -2,10 +2,17 @@
 
 #include <algorithm> //std::min
 #include <cstddef>
+#include <iterator>
 #include <memory>
+#include <ranges>
+#include <string>
 #include <unordered_map>
+#include <vector>
 
+#include "cata_utility.h"
 #include "character.h"
+#include "color.h"
+#include "engine_client/engine_client_component.h"
 #include "enums.h"
 #include "input.h"
 #include "inventory.h"
@@ -14,6 +21,7 @@
 #include "popup.h"
 #include "utils/string_formatter.h"
 #include "utils/string_id.h"
+#include "utils/string_utils.h"
 #include "translations.h"
 #include "ui_manager.h"
 #include "value_ptr.h"
@@ -357,13 +365,127 @@ detail::mutations_ui_result detail::show_mutations_ui_internal( Character &who )
         }
     } );
 
+    // A tab is named by the kind of mutation it lists, and a mutation by its id.
+    const auto tab_id = []( const mutation_tab_mode mode ) { return mode == mutation_tab_mode::active ? "active" : "passive"; };
+    const auto trait_row_id = []( const trait_id & id ) { return "trait:" + id.str(); };
+    const auto list_of = [&]( const mutation_tab_mode mode ) -> const std::vector<trait_id>
+    & { // *NOPAD*
+        return mode == mutation_tab_mode::active ? active : passive;
+    };
+    const auto screen = engine_client::screen_scope( ctxt, "mutations", { .view = [&]( const engine_client::boundary_state & )
+    {
+        namespace ec = engine_client;
+        const auto &shown = tab_mode == mutation_tab_mode::none ? std::vector<trait_id> {} :
+                            list_of( tab_mode );
+        const auto at = static_cast<size_t>( cursor );
+        const auto row_of = [&]( const trait_id & id ) {
+            const auto &md = id.obj();
+            const auto &td = who.my_mutations.at( id );
+            const auto base = who.has_base_trait( id );
+            if( tab_mode != mutation_tab_mode::active ) {
+                return ec::row{
+.id = trait_row_id( id ), .label = md.name(), .hotkey = td.key == ' ' ? std::string{} :
+                    std::string( 1, td.key ),
+.columns = { { .key = "hidden", .label = _( "Hidden" ), .value = td.show_sprite ? std::string{} : trim( _( " H" ) ) } },
+                    .color = string_from_color( base ? c_cyan : c_light_cyan ),
+                };
+            }
+            auto label = md.name();
+            if( md.cost > 0 && md.cooldown > 0 ) {
+                //~ RU means Resource Units
+                label += string_format( _( " - %d RU / %d turns" ), md.cost, md.cooldown );
+            } else if( md.cost > 0 ) {
+                //~ RU means Resource Units
+                label += string_format( _( " - %d RU" ), md.cost );
+            } else if( md.cooldown > 0 ) {
+                label += string_format( _( " - %d turns" ), md.cooldown );
+            }
+            if( td.powered ) {
+                label += _( " - Active" );
+            }
+            return ec::row{
+.id = trait_row_id( id ), .label = label, .hotkey = td.key == ' ' ? std::string{} :
+                std::string( 1, td.key ),
+                .color = string_from_color( td.powered ? ( base ? c_green : c_light_green ) : ( base ? c_red : c_light_red ) ),
+                .toggled = td.powered,
+            };
+        };
+        const auto tab_of = [&]( const mutation_tab_mode mode, const std::string & label ) {
+            return ec::tab_entry{ .id = tab_id( mode ), .label = label, .selected = mode == tab_mode, .enabled = !list_of( mode ).empty() };
+        };
+        const auto mode_name = menu_mode == mutation_menu_mode::reassigning ? _( "Reassigning." ) :
+                               menu_mode == mutation_menu_mode::examining ? _( "Examining" ) :
+                               menu_mode == mutation_menu_mode::hiding ? _( "Hiding" ) : _( "Activating" );
+        return ec::screen_view{
+            .title = trim( _( " MUTATIONS " ) ),
+            .root = ec::panel( {
+                .id = "mutations",
+                .stats = { { .key = "mode", .label = _( "Mode" ), .value = mode_name } },
+                .child = ec::tabs( {
+                    .id = "mutations:tabs",
+                    .tabs = { tab_of( mutation_tab_mode::passive, _( "Passive" ) ), tab_of( mutation_tab_mode::active, _( "Active" ) ) },
+                    .select = "mutations:tab",
+                    .child = ec::split( {
+                        .id = "mutations:body", .relation = "detail",
+                        .children = ec::children_of(
+                        ec::list( {
+                            .id = "mutations:rows",
+                            .rows = shown | std::views::transform( row_of ) | std::ranges::to<std::vector>(),
+                            .selection = "single", .activate = "mutations:pick", .empty = _( "None" ),
+                        } ),
+                        ec::component{ .id = "mutations:detail", .body = ec::text_body{ .markup = at < shown.size() ? colorize( shown[at]->name(), c_white ) + "\n" + colorize( shown[at]->desc(), c_light_blue ) : std::string{} } } ),
+                    } ),
+                } ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = "mutations:tab", .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = "mutations:tabs" } } } ),
+                ec::invoke_affordance( { .id = "mutations:pick", .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = "mutations:rows" } }, .role = "select" } ),
+            },
+            .focus_component = "mutations:rows",
+            .focus_row = at < shown.size() ? trait_row_id( shown[at] ) : std::string{},
+        };
+    }
+                                                                        } );
+
     mutations_ui_result ret;
     bool exit = false;
     while( !exit ) {
         recalc_max_scroll_position();
         ui_manager::redraw();
         bool handled = false;
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+        // A client shows a tab, or moves the cursor to a mutation; Enter on it is the native CONFIRM,
+        // which activates, examines, reassigns or hides it as the menu's mode says.
+        if( const auto call = engine_client::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            const auto &row = *call->args.row;
+            if( call->affordance_id == "mutations:tab" ) {
+                const auto mode = row == tab_id( mutation_tab_mode::active ) ? mutation_tab_mode::active :
+                                  mutation_tab_mode::passive;
+                if( row == tab_id( mode ) && mode != tab_mode && !list_of( mode ).empty() ) {
+                    tab_mode = mode;
+                    scroll_position = 0;
+                    cursor = 0;
+                    examine_id = list_of( mode ).front();
+                }
+                continue;
+            }
+            if( call->affordance_id != "mutations:pick" || tab_mode == mutation_tab_mode::none ) {
+                continue;
+            }
+            const auto &shown = list_of( tab_mode );
+            const auto found = std::ranges::find( shown, row, trait_row_id );
+            if( found == shown.end() ) {
+                continue;
+            }
+            cursor = static_cast<int>( std::distance( shown.begin(), found ) );
+            scroll_position = max_scroll_position < 0 ? 0 : clamp( cursor - half_list_view_location, 0,
+                              max_scroll_position );
+            examine_id = *found;
+            if( !call->activates ) {
+                continue;
+            }
+            action = "CONFIRM";
+        }
         const input_event evt = ctxt.get_raw_input();
         if( evt.type == input_event_t::keyboard && !evt.sequence.empty() ) {
             const int ch = evt.get_first_input();
