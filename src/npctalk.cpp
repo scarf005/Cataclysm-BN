@@ -20,6 +20,7 @@
 #include "creature.h"
 #include "debug.h"
 #include "dialogue.h" // IWYU pragma: associated
+#include "engine_client/engine_client_component.h"
 #include "enums.h"
 #include "faction.h"
 #include "flag.h"
@@ -85,6 +86,7 @@
 #include <map>
 #include <memory>
 #include <ostream>
+#include <ranges>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -2242,6 +2244,60 @@ talk_topic dialogue::opt( dialogue_window &d_win, const std::string &npc_name,
         d_win.display_responses( response_lines, selected_response );
     } );
 
+    // A response is named by the topic it leads to, counted among the responses to that topic
+    // before it.
+    const auto response_id = [&]( const size_t index ) {
+        const auto &next = responses[index].success.next_topic.id;
+        const auto alike = std::ranges::count_if( responses | std::views::take( index ),
+        [&]( const talk_response & response ) { return response.success.next_topic.id == next; } );
+        const auto own = "response:" + next;
+        return alike == 0 ? own : own + "#" + std::to_string( alike );
+    };
+    // What the avatar can do beside answering, with the key that does it natively.
+    struct special_entry {
+        const char *id;
+        char key;
+        const char *label;
+    };
+    static constexpr auto specials = std::array{
+        special_entry{ "talk:look", 'L', translate_marker( "Look at" ) },
+        special_entry{ "talk:size_up", 'S', translate_marker( "Size up stats" ) },
+        special_entry{ "talk:yell", 'Y', translate_marker( "Yell" ) },
+        special_entry{ "talk:opinion", 'O', translate_marker( "Check opinion" ) },
+    };
+    const auto screen = engine_client::screen_scope( ctxt, "dialogue", { .view = [&]( const engine_client::boundary_state & )
+    {
+        namespace ec = engine_client;
+        auto rows = std::vector<ec::row> {};
+        for( auto index = size_t{ 0 }; index < response_lines.size(); ++index ) {
+            const auto &line = response_lines[index];
+            rows.push_back( {
+                .id = response_id( index ), .label = remove_color_tags( line.text ), .hotkey = std::string( 1, line.letter ),
+                .color = string_from_color( line.col ), .markup = line.text,
+            } );
+        }
+        auto affordances = std::vector<ec::affordance> {
+            ec::invoke_affordance( { .id = "talk:respond", .label = _( "Say" ), .args = { .row = ec::row_shape{ .component_id = "talk:responses" } } } ),
+        };
+        std::ranges::transform( specials,
+        std::back_inserter( affordances ), []( const special_entry & entry ) {
+            return ec::invoke_affordance( { .id = entry.id, .label = _( entry.label ), .keys = { std::string( 1, entry.key ) } } );
+        } );
+        return ec::screen_view{
+            .title = npc_name,
+            .root = ec::split( {
+                .id = "talk", .active = "talk:responses",
+                .children = ec::children_of(
+                ec::component{ .id = "talk:line", .body = ec::text_body{ .markup = challenge, .role = "prompt" } },
+                ec::list( { .id = "talk:responses", .rows = std::move( rows ), .selection = "single", .activate = "talk:respond" } ) ),
+            } ),
+            .affordances = std::move( affordances ),
+            .focus_component = "talk:responses",
+            .focus_row = selected_response < responses.size() ? response_id( selected_response ) : std::string{},
+        };
+    }
+                                                                       } );
+
     int ch;
     bool okay;
     const auto response_count = responses.size();
@@ -2251,7 +2307,25 @@ talk_topic dialogue::opt( dialogue_window &d_win, const std::string &npc_name,
             ui_manager::redraw();
             const auto reading = game_client::input_context_scope( ctxt, ctxt.get_category(),
                                  inp_mngr.get_timeout() );
-            ch = inp_mngr.get_input_event().get_first_input();
+            const auto event = inp_mngr.get_input_event();
+            // A client says a response by its row, or does what a key beside the responses does.
+            if( const auto call = engine_client::invoked( event ) ) {
+                const auto special = std::ranges::find( specials, call->affordance_id, &special_entry::id );
+                if( special != specials.end() ) {
+                    return special_talk( special->key );
+                }
+                const auto ids = std::views::iota( size_t{ 0 }, response_count ) | std::views::transform(
+                                     response_id );
+                const auto found = call->args.row ? std::ranges::find( ids, *call->args.row ) : ids.end();
+                if( call->affordance_id == "talk:respond" && found != ids.end() ) {
+                    selected_response = static_cast<size_t>( std::ranges::distance( ids.begin(), found ) );
+                    ch = static_cast<int>( selected_response );
+                } else {
+                    ch = -1;
+                }
+                continue;
+            }
+            ch = event.get_first_input();
             if( ch == KEY_UP ) {
                 if( selected_response > 0 ) {
                     selected_response -= 1;
