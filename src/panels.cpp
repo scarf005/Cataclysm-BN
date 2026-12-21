@@ -1740,8 +1740,11 @@ static void draw_needs_labels( const avatar &u, const catacurses::window &w )
     // NOLINTNEXTLINE(cata-use-named-point-constants)
     mvwprintz( w, point( 1, 0 ), c_light_gray, _( "Pain :" ) );
     mvwprintz( w, point( 8, 0 ), pain_pair.second, pain_pair.first );
-    mvwprintz( w, point( 23, 0 ), c_light_gray, _( "Thirst:" ) );
-    mvwprintz( w, point( 30, 0 ), thirst_pair.second, thirst_pair.first );
+    const auto thirst_x = std::max( 23, 9 + utf8_width( pain_pair.first ) );
+    const auto thirst_label = _( "Thirst:" );
+    mvwprintz( w, point( thirst_x, 0 ), c_light_gray, thirst_label );
+    mvwprintz( w, point( thirst_x + utf8_width( thirst_label ) + 1, 0 ),
+               thirst_pair.second, thirst_pair.first );
 
     // NOLINTNEXTLINE(cata-use-named-point-constants)
     mvwprintz( w, point( 1, 1 ), c_light_gray, _( "Rest :" ) );

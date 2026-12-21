@@ -416,8 +416,12 @@ static void debug_error_prompt(
             return result;
         };
         snapshot.choices = { choice( continue_id, _( "Continue" ) ),
-                             choice( ignore_id, _( "Ignore" ) )
+                             choice( ignore_id, _( "Ignore this message in the future" ) )
                            };
+        snapshot.focus_choice_id = continue_id;
+        snapshot.choices.front().hotkey = "SPACE";
+        snapshot.choices.back().hotkey = "i";
+        snapshot.allow_cancel = true;
         return snapshot;
     } );
     for( bool stop = false; !stop && !dont_debugmsg; ) {
@@ -434,7 +438,8 @@ static void debug_error_prompt(
             if( !valid ) {
                 throw std::runtime_error( "Semantic interaction rejected: " + valid.error() );
             }
-            if( event.interaction->target_id == continue_id ) {
+            if( event.interaction->operation == game_client::interaction_operation::cancel ||
+                event.interaction->target_id == continue_id ) {
                 key = ' ';
             } else if( event.interaction->target_id == ignore_id ) {
                 key = 'I';
