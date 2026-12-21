@@ -1,7 +1,9 @@
 #include "game.h" // IWYU pragma: associated
 
 #include <algorithm>
+#include <iterator>
 #include <map>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -10,12 +12,14 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "diary.h"
+#include "engine_client/engine_client_component.h"
 #include "input.h"
 #include "options.h"
 #include "output.h"
 #include "popup.h"
 #include "string_editor_window.h"
 #include "utils/string_formatter.h"
+#include "utils/string_utils.h"
 #include "string_input_popup.h"
 #include "translations.h"
 #include "ui.h"
@@ -303,6 +307,48 @@ void diary::show_diary_ui( diary *c_diary )
         wnoutrefresh( w_info );
     } );
 
+    // A page is named by the turn it was written, and by how many pages of that turn precede it.
+    const auto page_row_id = [&]( const size_t index ) {
+        const auto turn = c_diary->pages[index]->turn;
+        const auto alike = std::ranges::count_if( c_diary->pages | std::views::take( index ), [&](
+        const auto & page ) {
+            return page->turn == turn;
+        } );
+        const auto own = "page:" + std::to_string( to_turn<int>( turn ) );
+        return alike == 0 ? own : own + "#" + std::to_string( alike );
+    };
+    const auto screen = engine_client::screen_scope( ctxt, "diary", { .view = [&]( const engine_client::boundary_state & )
+    {
+        namespace ec = engine_client;
+        const auto names = c_diary->get_pages_list();
+        auto left_diary_text = c_diary->get_head_text();
+        std::ranges::copy( c_diary->get_change_list(), std::back_inserter( left_diary_text ) );
+        const auto page = selected[window_mode::PAGE_WIN];
+        return ec::screen_view{
+            .title = string_format( _( "%s's Diary" ), c_diary->owner ),
+            .root = ec::split( {
+                .id = "diary", .relation = "detail",
+                .children = ec::children_of(
+                ec::list( {
+                    .id = "diary:pages",
+                    .rows = std::views::iota( size_t{ 0 }, names.size() ) | std::views::transform( [&]( const size_t i )
+                    {
+                        return ec::row{ .id = page_row_id( i ), .label = names[i] };
+                    } ) | std::ranges::to<std::vector>(),
+                    .selection = "single", .activate = "diary:page",
+                } ),
+                ec::component{ .id = "diary:changes", .body = ec::text_body{ .markup = join( left_diary_text, "\n" ) } },
+                ec::component{ .id = "diary:text", .body = ec::text_body{ .markup = c_diary->get_page_text() } } ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = "diary:page", .label = _( "Open page" ), .args = { .row = ec::row_shape{ .component_id = "diary:pages" } }, .role = "select" } ),
+            },
+            .focus_component = "diary:pages",
+            .focus_row = page >= 0 && static_cast<size_t>( page ) < c_diary->pages.size() ? page_row_id( page ) : std::string{},
+        };
+    }
+                                                                    } );
+
     while( true ) {
 
         if( ( !c_diary->pages.empty() &&
@@ -316,7 +362,22 @@ void diary::show_diary_ui( diary *c_diary )
         ui_desc.invalidate_ui();
         ui_info.invalidate_ui();
         ui_manager::redraw_invalidated();
-        const std::string action = ctxt.handle_input();
+        auto action = ctxt.handle_input();
+        // A client opens a page by its row; Enter on it edits the page as the native CONFIRM does.
+        if( const auto call = engine_client::invoked( ctxt.get_raw_input() );
+            call && call->affordance_id == "diary:page" && call->args.row ) {
+            const auto at = std::views::iota( size_t{ 0 }, c_diary->pages.size() );
+            const auto found = std::ranges::find( at, *call->args.row, page_row_id );
+            if( found == at.end() ) {
+                continue;
+            }
+            currwin = window_mode::PAGE_WIN;
+            selected[window_mode::PAGE_WIN] = c_diary->set_opened_page( static_cast<int>( *found ) );
+            if( !call->activates ) {
+                continue;
+            }
+            action = "CONFIRM";
+        }
         if( action == "RIGHT" ) {
             currwin = static_cast<window_mode>( static_cast<int>( currwin ) + 1 );
             if( currwin >= window_mode::NUM_WIN ) {
