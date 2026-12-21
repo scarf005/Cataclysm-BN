@@ -11,6 +11,7 @@
 #include "character_encumbrance.h"
 #include "debug.h"
 #include "effect.h"
+#include "engine_client/engine_client_component.h"
 #include "game.h"
 #include "input.h"
 #include "melee.h"
@@ -24,6 +25,7 @@
 #include "skill.h"
 #include "utils/string_formatter.h"
 #include "utils/string_id.h"
+#include "utils/string_utils.h"
 #include "string_input_popup.h"
 #include "translations.h"
 #include "type_id.h"
@@ -36,7 +38,12 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 #include <memory>
+#include <optional>
+#include <ranges>
+#include <string>
+#include <vector>
 
 static const skill_id skill_swimming( "swimming" );
 static const skill_id skill_unarmed( "unarmed" );
@@ -380,6 +387,231 @@ enum class player_display_tab {
 };
 } // namespace
 
+namespace
+{
+/// The color of a stat's current value against its base, as the stats pane prints it.
+auto stat_status_color( const int cur, const int max ) -> nc_color
+{
+    if( cur <= 0 ) {
+        return c_dark_gray;
+    } else if( cur < max / 2 ) {
+        return c_red;
+    } else if( cur < max ) {
+        return c_light_red;
+    } else if( cur == max ) {
+        return c_white;
+    } else if( cur < max * 1.5 ) {
+        return c_light_green;
+    }
+    return c_green;
+}
+
+/// A fact the info pane prints under a stat's description: on its own row, or right after the
+/// description when it has none.
+struct stat_fact {
+    std::optional<int> row = {};
+    std::string text = {};
+};
+struct stat_info {
+    std::string description = {};
+    std::vector<stat_fact> facts = {};
+};
+
+/// What the info pane says of the stats pane's line `line`.
+auto stat_info_of( const Character &you, const unsigned line ) -> stat_info
+{
+    switch( line ) {
+        case 0:
+            return { .description = _( "Strength affects your melee damage, the amount of weight you can carry, your total HP, "
+                                       "your resistance to many diseases, and the effectiveness of actions which require brute force." ),
+            .facts = {
+                { .row = 3, .text = string_format( _( "Base HP: <color_white>%d</color>" ), you.get_part_hp_max( bodypart_id( "torso" ) ) ) },
+                { .row = 4, .text = string_format( _( "Carry weight (%s): <color_white>%.1f</color>" ), weight_units(), convert_weight( you.weight_capacity() ) ) },
+                { .row = 5, .text = string_format( _( "Melee damage: <color_white>%.1f</color>" ), you.bonus_damage( false ) ) },
+            } };
+        case 1:
+            return { .description = _( "Dexterity affects your chance to hit in melee combat, helps you steady your "
+                                       "gun for ranged combat, and enhances many actions that require finesse." ),
+            .facts = {
+                { .row = 3, .text = string_format( _( "Melee to-hit bonus: <color_white>%+.1lf</color>" ), you.get_melee_hit( you.used_weapon(), melee::default_attack( you.used_weapon() ) ) ) },
+                { .row = 4, .text = string_format( _( "Ranged penalty: <color_white>%+d</color>" ), -std::abs( you.ranged_dex_mod() ) ) },
+                { .row = 5, .text = string_format( _( "Throwing penalty per target's dodge: <color_white>%+d</color>" ), ranged::throw_dispersion_per_dodge( you, false ) ) },
+            } };
+        case 2: {
+            auto result = stat_info{ .description = _( "Intelligence is less important in most situations, but it is vital for more complex tasks like "
+                                                    "electronics crafting.  It also affects how much skill you can pick up from reading a book." ) };
+            if( you.rust_rate() ) {
+                result.facts.push_back( { .row = 3, .text = string_format( _( "Skill rust: <color_white>%d%%</color>" ), you.rust_rate() ) } );
+            }
+            result.facts.push_back( { .row = 4, .text = string_format( _( "Read times: <color_white>%d%%</color>" ), you.read_speed( false ) ) } );
+            result.facts.push_back( { .row = 5, .text = string_format( _( "Crafting bonus: <color_white>+%d%%</color>" ), you.get_int() ) } );
+            return result;
+        }
+        case 3: {
+            auto result = stat_info{ .description = _( "Perception is the most important stat for ranged combat.  It's also used for "
+                                                    "detecting traps, camouflaged creatures, and other things of interest." ),
+            .facts = {
+                { .row = 3, .text = string_format( _( "Base night vision range: <color_white>%.1f</color>" ), vision::nv_range_from_per( you.get_per() ) ) },
+                { .row = 4, .text = string_format( _( "Trap detection level: <color_white>%d</color>" ), you.get_per() ) },
+            } };
+            if( you.ranged_per_mod() > 0 ) {
+                result.facts.push_back( { .row = 5, .text = string_format( _( "Aiming penalty: <color_white>%+d</color>" ), -you.ranged_per_mod() ) } );
+            }
+            return result;
+        }
+        case 4:
+            return { .description = _( "Your height.  Simply how tall you are." ), .facts = { { .text = you.height_string() } } };
+        case 5:
+            return { .description = _( "This is how old you are." ), .facts = { { .text = you.age_string() } } };
+        default:
+            return {};
+    }
+}
+
+/// The level and practice the skills pane shows for `skill`: an active CQB bionic sets its combat
+/// skills to its own level and stops their practice.
+struct skill_shown {
+    int level = 0;
+    int exercise = 0;
+    bool locked = false;
+};
+auto skill_shown_of( const Character &you, const Skill &skill ) -> skill_shown
+{
+    auto result = skill_shown{ .level = you.get_skill_level( skill.ident() ), .exercise = you.get_skill_level_object( skill.ident() ).exercise() };
+    if( you.has_active_bionic( bionic_id( "bio_cqb" ) ) && is_cqb_skill( skill.ident() ) ) {
+        result = { .level = std::max( result.level, BIO_CQB_LEVEL ), .exercise = 0, .locked = true };
+    }
+    return result;
+}
+
+/// What the info pane says of a skill: its description and what Lua hooks add to it.
+auto skill_info_text( const Character &you, const Skill &skill ) -> std::string
+{
+    auto description = skill.description();
+    const auto hook_results = cata::run_hooks( "on_character_display_skill_info",
+    [&]( sol::table & params ) {
+        params["character"] = &you;
+        params["skill"] = skill.ident();
+    } );
+    const auto extra_text = hook_results.get_or( "text", std::string() );
+    if( !extra_text.empty() ) {
+        description += "\n\n" + extra_text;
+    }
+    return description;
+}
+
+/// One line of the speed pane under the move cost and speed. `text` is the line as printed; a speed
+/// effect has none, and prints its name, sign and percent in columns.
+struct speed_line {
+    std::string key;
+    std::string label;
+    int percent = 0;
+    nc_color color = c_light_gray;
+    std::string text = {};
+};
+
+/// What changes the speed of `you`, in the order the speed pane lists it.
+auto speed_lines_of( const Character &you,
+                     const std::map<std::string, int> &speed_effects ) -> std::vector<speed_line>
+{
+    auto lines = std::vector<speed_line> {};
+    const auto penalty = [&]( const char *key, const std::string & label, const int pen ) {
+        //~ %s: Overburdened, Pain, Thirst, Starving or Out of Sunlight (already left-justified), %2d%%: speed penalty
+        lines.push_back( { .key = key, .label = label, .percent = -pen, .color = c_red, .text = string_format( pgettext( "speed penalty", "%s-%2d%%" ), left_justify( label, 20 ), pen ) } );
+    };
+    if( you.weight_carried() > you.weight_capacity() ) {
+        penalty( "overburdened", _( "Overburdened" ),
+                 25 * ( you.weight_carried() - you.weight_capacity() ) / ( you.weight_capacity() ) );
+    }
+    if( const auto pen = character_effects::get_pain_penalty( you ).speed; pen >= 1 ) {
+        penalty( "pain", _( "Pain" ), pen );
+    }
+    if( you.get_thirst() > thirst_levels::very_thirsty ) {
+        penalty( "thirst", _( "Thirst" ),
+                 std::abs( character_effects::get_thirst_speed_penalty( you.get_thirst() ) ) );
+    }
+    if( character_effects::get_kcal_speed_penalty( you.get_kcal_percent() ) < 0 ) {
+        penalty( "starving", _( "Starving" ),
+                 std::abs( character_effects::get_kcal_speed_penalty( you.get_kcal_percent() ) ) );
+    }
+    if( you.has_trait( trait_id( "SUNLIGHT_DEPENDENT" ) ) && !g->is_in_sunlight( you.bub_pos() ) ) {
+        penalty( "sunlight", _( "Out of Sunlight" ), g->light_level( you.bub_pos().z() ) >= 12 ? 5 : 10 );
+    }
+
+    auto temperature_speed_modifier = you.mutation_value( "temperature_speed_modifier" );
+    temperature_speed_modifier += you.bonus_from_enchantments( temperature_speed_modifier,
+                                  enchantment_value_id( "BODYTEMP_SPEED" ) );
+
+    if( temperature_speed_modifier != 0 ) {
+        nc_color pen_color;
+        std::string pen_sign;
+        const auto player_local_temp = units::to_fahrenheit( get_weather().get_temperature(
+                                           you.abs_pos() ) );
+        if( you.has_trait( trait_id( "COLDBLOOD4" ) ) && player_local_temp > 65 ) {
+            pen_color = c_green;
+            pen_sign = "+";
+        } else if( player_local_temp < 65 ) {
+            pen_color = c_red;
+            pen_sign = "-";
+        }
+        if( !pen_sign.empty() ) {
+            const auto pen = static_cast<int>( ( player_local_temp - 65 ) * temperature_speed_modifier );
+            const auto label = std::string{ _( "Cold-Blooded" ) };
+            lines.push_back( {
+                .key = "cold_blooded", .label = label, .percent = pen_sign == "+" ? std::abs( pen ) : -std::abs( pen ), .color = pen_color,
+                //~ %s: Cold-Blooded (already left-justified), %s: sign of bonus/penalty, %2d%%: speed modifier
+                .text = string_format( pgettext( "speed modifier", "%s%s%2d%%" ), left_justify( label, 20 ), pen_sign, std::abs( pen ) ),
+            } );
+        }
+    }
+
+    const auto quick_bonus = static_cast<int>( std::round( ( you.mutation_value( "speed_modifier" ) -
+                             1 )
+                             *
+                             100 ) );
+    if( quick_bonus != 0 ) {
+        const auto label = std::string{ _( "Mutations" ) };
+        lines.push_back( {
+            .key = "mutations", .label = label, .percent = quick_bonus, .color = quick_bonus >= 0 ? c_green : c_red,
+            //~ %s: Mutations (already left-justified), %s: sign of bonus/penalty, %2d%%: speed modifier
+            .text = string_format( pgettext( "speed bonus", "%s%s%2d%%" ), left_justify( label, 20 ), quick_bonus >= 0 ? "+" : "-", std::abs( quick_bonus ) ),
+        } );
+    }
+    const auto ench_speed = int( ceil( you.bonus_from_enchantments( 100,
+                                       enchantment_value_id( "SPEED" ) ) ) );
+    if( ench_speed > 0 ) {
+        lines.push_back( { .key = "misc", .label = _( "Misc Speed" ), .percent = ench_speed, .color = c_green, .text = string_format( pgettext( "speed bonus", "Misc Speed        +%2d%%" ), ench_speed ) } );
+    } else if( ench_speed < 0 ) {
+        lines.push_back( { .key = "misc", .label = _( "Misc Speed" ), .percent = ench_speed, .color = c_red, .text = string_format( pgettext( "speed bonus", "Misc Speed        -%2d%%" ), abs( ench_speed ) ) } );
+    }
+
+    for( const auto &[name, amount] : speed_effects ) {
+        lines.push_back( { .key = "effect:" + name, .label = name, .percent = amount, .color = amount > 0 ? c_green : c_red } );
+    }
+    return lines;
+}
+
+/// The name, gender and profession or mutant race the header line shows.
+auto header_text( const Character &you, const std::string &race ) -> std::string
+{
+    const auto gender = you.male ? _( "Male" ) : _( "Female" );
+    if( !you.custom_profession.empty() ) {
+        return string_format( _( " %1$s | %2$s | %3$s" ), you.name, gender, you.custom_profession );
+    }
+    if( you.crossed_threshold() ) {
+        //~ player info window: 1s - name, 2s - gender, 3s - Prof or Mutation name
+        return string_format( _( " %1$s | %2$s | %3$s" ), you.name, gender, race );
+    }
+    if( !you.prof.is_valid() || you.prof == profession::generic() ) {
+        // Regular person. Nothing interesting.
+        //~ player info window: 1s - name, 2s - gender '|' - field separator.
+        return string_format( _( " %1$s | %2$s" ), you.name, gender );
+    }
+    return string_format( _( " %1$s | %2$s | %3$s" ), you.name, gender,
+                          you.prof->gender_appropriate_name( you.male ) );
+}
+} // namespace
+
 static player_display_tab next_tab( const player_display_tab tab )
 {
     if( static_cast<int>( tab ) + 1 < static_cast<int>( player_display_tab::num_tabs ) ) {
@@ -431,20 +663,7 @@ static void draw_stats_tab( ui_adaptor &ui, const catacurses::window &w_stats, c
     // Stats
     const auto display_stat = [&line_color, &set_highlight_cursor, &w_stats]
     ( const char *name, const int cur, const int max, const unsigned line_to_draw ) {
-        nc_color cstatus;
-        if( cur <= 0 ) {
-            cstatus = c_dark_gray;
-        } else if( cur < max / 2 ) {
-            cstatus = c_red;
-        } else if( cur < max ) {
-            cstatus = c_light_red;
-        } else if( cur == max ) {
-            cstatus = c_white;
-        } else if( cur < max * 1.5 ) {
-            cstatus = c_light_green;
-        } else {
-            cstatus = c_green;
-        }
+        const auto cstatus = stat_status_color( cur, max );
 
         set_highlight_cursor( line_to_draw );
         mvwprintz( w_stats, point( 1, line_to_draw + 1 ), line_color( line_to_draw ), name );
@@ -476,72 +695,18 @@ static void draw_stats_info( const catacurses::window &w_info, const Character &
     werase( w_info );
     nc_color col_temp = c_light_gray;
 
-    if( line == 0 ) {
-        // NOLINTNEXTLINE(cata-use-named-point-constants)
-        fold_and_print( w_info, point( 1, 0 ), FULL_SCREEN_WIDTH - 2, c_magenta,
-                        _( "Strength affects your melee damage, the amount of weight you can carry, your total HP, "
-                           "your resistance to many diseases, and the effectiveness of actions which require brute force." ) );
-        print_colored_text( w_info, point( 1, 3 ), col_temp, c_light_gray,
-                            string_format( _( "Base HP: <color_white>%d</color>" ),
-                                           you.get_part_hp_max( bodypart_id( "torso" ) ) ) );
-        print_colored_text( w_info, point( 1, 4 ), col_temp, c_light_gray,
-                            string_format( _( "Carry weight (%s): <color_white>%.1f</color>" ), weight_units(),
-                                           convert_weight( you.weight_capacity() ) ) );
-        print_colored_text( w_info, point( 1, 5 ), col_temp, c_light_gray,
-                            string_format( _( "Melee damage: <color_white>%.1f</color>" ), you.bonus_damage( false ) ) );
-    } else if( line == 1 ) {
-        // NOLINTNEXTLINE(cata-use-named-point-constants)
-        fold_and_print( w_info, point( 1, 0 ), FULL_SCREEN_WIDTH - 2, c_magenta,
-                        _( "Dexterity affects your chance to hit in melee combat, helps you steady your "
-                           "gun for ranged combat, and enhances many actions that require finesse." ) );
-        print_colored_text( w_info, point( 1, 3 ), col_temp, c_light_gray,
-                            string_format( _( "Melee to-hit bonus: <color_white>%+.1lf</color>" ),
-                                           you.get_melee_hit( you.used_weapon(), melee::default_attack( you.used_weapon() ) ) ) );
-        print_colored_text( w_info, point( 1, 4 ), col_temp, c_light_gray,
-                            string_format( _( "Ranged penalty: <color_white>%+d</color>" ),
-                                           -std::abs( you.ranged_dex_mod() ) ) );
-        print_colored_text( w_info, point( 1, 5 ), col_temp, c_light_gray,
-                            string_format( _( "Throwing penalty per target's dodge: <color_white>%+d</color>" ),
-                                           ranged::throw_dispersion_per_dodge( you, false ) ) );
-    } else if( line == 2 ) {
-        // NOLINTNEXTLINE(cata-use-named-point-constants)
-        fold_and_print( w_info, point( 1, 0 ), FULL_SCREEN_WIDTH - 2, c_magenta,
-                        _( "Intelligence is less important in most situations, but it is vital for more complex tasks like "
-                           "electronics crafting.  It also affects how much skill you can pick up from reading a book." ) );
-        if( you.rust_rate() ) {
-            print_colored_text( w_info, point( 1, 3 ), col_temp, c_light_gray,
-                                string_format( _( "Skill rust: <color_white>%d%%</color>" ), you.rust_rate() ) );
-        }
-        print_colored_text( w_info, point( 1, 4 ), col_temp, c_light_gray,
-                            string_format( _( "Read times: <color_white>%d%%</color>" ), you.read_speed( false ) ) );
-        print_colored_text( w_info, point( 1, 5 ), col_temp, c_light_gray,
-                            string_format( _( "Crafting bonus: <color_white>+%d%%</color>" ), you.get_int() ) );
-    } else if( line == 3 ) {
-        // NOLINTNEXTLINE(cata-use-named-point-constants)
-        fold_and_print( w_info, point( 1, 0 ), FULL_SCREEN_WIDTH - 2, c_magenta,
-                        _( "Perception is the most important stat for ranged combat.  It's also used for "
-                           "detecting traps, camouflaged creatures, and other things of interest." ) );
-        print_colored_text( w_info, point( 1, 3 ), col_temp, c_light_gray,
-                            string_format( _( "Base night vision range: <color_white>%.1f</color>" ),
-                                           vision::nv_range_from_per( you.get_per() ) ) );
-        print_colored_text( w_info, point( 1, 4 ), col_temp, c_light_gray,
-                            string_format( _( "Trap detection level: <color_white>%d</color>" ), you.get_per() ) );
-        if( you.ranged_per_mod() > 0 ) {
-            print_colored_text( w_info, point( 1, 5 ), col_temp, c_light_gray,
-                                string_format( _( "Aiming penalty: <color_white>%+d</color>" ), -you.ranged_per_mod() ) );
-        }
-    } else if( line == 4 ) {
+    const auto info = stat_info_of( you, line );
+    if( !info.description.empty() ) {
         // NOLINTNEXTLINE(cata-use-named-point-constants)
         const int lines = fold_and_print( w_info, point( 1, 0 ), FULL_SCREEN_WIDTH - 2, c_magenta,
-                                          _( "Your height.  Simply how tall you are." ) );
-        fold_and_print( w_info, point( 1, 1 + lines ), FULL_SCREEN_WIDTH - 2, c_light_gray,
-                        you.height_string() );
-    } else if( line == 5 ) {
-        // NOLINTNEXTLINE(cata-use-named-point-constants)
-        const int lines = fold_and_print( w_info, point( 1, 0 ), FULL_SCREEN_WIDTH - 2, c_magenta,
-                                          _( "This is how old you are." ) );
-        fold_and_print( w_info, point( 1, 1 + lines ), FULL_SCREEN_WIDTH - 2, c_light_gray,
-                        you.age_string() );
+                                          info.description );
+        for( const auto &fact : info.facts ) {
+            if( fact.row ) {
+                print_colored_text( w_info, point( 1, *fact.row ), col_temp, c_light_gray, fact.text );
+            } else {
+                fold_and_print( w_info, point( 1, 1 + lines ), FULL_SCREEN_WIDTH - 2, c_light_gray, fact.text );
+            }
+        }
     }
     wnoutrefresh( w_info );
 }
@@ -850,14 +1015,7 @@ static void draw_skills_tab( ui_adaptor &ui, const catacurses::window &w_skills,
             const bool can_train = level.can_train();
             const bool training = level.isTraining();
             const bool rusting = level.isRusting();
-            int exercise = level.exercise();
-            int level_num = you.get_skill_level( aSkill->ident() );
-            bool locked = false;
-            if( you.has_active_bionic( bionic_id( "bio_cqb" ) ) && is_cqb_skill( aSkill->ident() ) ) {
-                level_num = std::max( level_num, BIO_CQB_LEVEL );
-                exercise = 0;
-                locked = true;
-            }
+            const auto [level_num, exercise, locked] = skill_shown_of( you, *aSkill );
             if( is_current_tab && i == line ) {
                 ui.set_cursor( w_skills, point( 1, y_pos ) );
                 if( locked ) {
@@ -925,19 +1083,9 @@ static void draw_skills_info( const catacurses::window &w_info, const Character 
     werase( w_info );
 
     if( selectedSkill ) {
-        auto description = selectedSkill->description();
-        const auto hook_results = cata::run_hooks( "on_character_display_skill_info",
-        [&]( sol::table & params ) {
-            params["character"] = &you;
-            params["skill"] = selectedSkill->ident();
-        } );
-        const auto extra_text = hook_results.get_or( "text", std::string() );
-        if( !extra_text.empty() ) {
-            description += "\n\n" + extra_text;
-        }
         // NOLINTNEXTLINE(cata-use-named-point-constants)
         fold_and_print( w_info, point( 1, 0 ), FULL_SCREEN_WIDTH - 2, c_light_gray,
-                        description );
+                        skill_info_text( you, *selectedSkill ) );
     }
     wnoutrefresh( w_info );
 }
@@ -953,97 +1101,16 @@ static void draw_speed_tab( const catacurses::window &w_speed,
     mvwprintz( w_speed, point( 1, 1 ), c_light_gray, _( "Base Move Cost:" ) );
     mvwprintz( w_speed, point( 1, 2 ), c_light_gray, _( "Current Speed:" ) );
     int newmoves = you.get_speed();
-    int pen = 0;
     unsigned int line = 3;
-    if( you.weight_carried() > you.weight_capacity() ) {
-        pen = 25 * ( you.weight_carried() - you.weight_capacity() ) / ( you.weight_capacity() );
-        //~ %s: Overburdened (already left-justified), %2d%%: speed penalty
-        mvwprintz( w_speed, point( 1, line ), c_red, pgettext( "speed penalty", "%s-%2d%%" ),
-                   left_justify( _( "Overburdened" ), 20 ), pen );
-        ++line;
-    }
-    pen = character_effects::get_pain_penalty( you ).speed;
-    if( pen >= 1 ) {
-        //~ %s: Pain (already left-justified), %2d%%: speed penalty
-        mvwprintz( w_speed, point( 1, line ), c_red, pgettext( "speed penalty", "%s-%2d%%" ),
-                   left_justify( _( "Pain" ), 20 ), pen );
-        ++line;
-    }
-    if( you.get_thirst() > thirst_levels::very_thirsty ) {
-        pen = std::abs( character_effects::get_thirst_speed_penalty( you.get_thirst() ) );
-        //~ %s: Thirsty/Parched (already left-justified), %2d%%: speed penalty
-        mvwprintz( w_speed, point( 1, line ), c_red, pgettext( "speed penalty", "%s-%2d%%" ),
-                   left_justify( _( "Thirst" ), 20 ), pen );
-        ++line;
-    }
-    if( character_effects::get_kcal_speed_penalty( you.get_kcal_percent() ) < 0 ) {
-        pen = std::abs( character_effects::get_kcal_speed_penalty( you.get_kcal_percent() ) );
-        //~ %s: Starving/Underfed (already left-justified), %2d%%: speed penalty
-        mvwprintz( w_speed, point( 1, line ), c_red, pgettext( "speed penalty", "%s-%2d%%" ),
-                   left_justify( _( "Starving" ), 20 ), pen );
-        ++line;
-    }
-    if( you.has_trait( trait_id( "SUNLIGHT_DEPENDENT" ) ) && !g->is_in_sunlight( you.bub_pos() ) ) {
-        pen = ( g->light_level( you.bub_pos().z() ) >= 12 ? 5 : 10 );
-        //~ %s: Out of Sunlight (already left-justified), %2d%%: speed penalty
-        mvwprintz( w_speed, point( 1, line ), c_red, pgettext( "speed penalty", "%s-%2d%%" ),
-                   left_justify( _( "Out of Sunlight" ), 20 ), pen );
-        ++line;
-    }
-
-    float temperature_speed_modifier = you.mutation_value( "temperature_speed_modifier" );
-    temperature_speed_modifier += you.bonus_from_enchantments( temperature_speed_modifier,
-                                  enchantment_value_id( "BODYTEMP_SPEED" ) );
-
-    if( temperature_speed_modifier != 0 ) {
-        nc_color pen_color;
-        std::string pen_sign;
-        const auto player_local_temp = units::to_fahrenheit( get_weather().get_temperature(
-                                           you.abs_pos() ) );
-        if( you.has_trait( trait_id( "COLDBLOOD4" ) ) && player_local_temp > 65 ) {
-            pen_color = c_green;
-            pen_sign = "+";
-        } else if( player_local_temp < 65 ) {
-            pen_color = c_red;
-            pen_sign = "-";
+    for( const auto &entry : speed_lines_of( you, speed_effects ) ) {
+        if( !entry.text.empty() ) {
+            mvwprintz( w_speed, point( 1, line ), entry.color, entry.text );
+        } else {
+            mvwprintz( w_speed, point( 1, line ), entry.color, "%s", entry.label );
+            mvwprintz( w_speed, point( 21, line ), entry.color, ( entry.percent > 0 ? "+" : "-" ) );
+            mvwprintz( w_speed, point( std::abs( entry.percent ) >= 10 ? 22 : 23, line ), entry.color, "%d%%",
+                       std::abs( entry.percent ) );
         }
-        if( !pen_sign.empty() ) {
-            pen = ( player_local_temp - 65 ) * temperature_speed_modifier;
-            //~ %s: Cold-Blooded (already left-justified), %s: sign of bonus/penalty, %2d%%: speed modifier
-            mvwprintz( w_speed, point( 1, line ), pen_color, pgettext( "speed modifier", "%s%s%2d%%" ),
-                       left_justify( _( "Cold-Blooded" ), 20 ), pen_sign, std::abs( pen ) );
-            ++line;
-        }
-    }
-
-    int quick_bonus = static_cast<int>( std::round( ( you.mutation_value( "speed_modifier" ) - 1 ) *
-                                        100 ) );
-    if( quick_bonus != 0 ) {
-        std::string pen_sign = quick_bonus >= 0 ? "+" : "-";
-        nc_color pen_color = quick_bonus >= 0 ? c_green : c_red;
-        //~ %s: Mutations (already left-justified), %s: sign of bonus/penalty, %2d%%: speed modifier
-        mvwprintz( w_speed, point( 1, line ), pen_color, pgettext( "speed bonus", "%s%s%2d%%" ),
-                   left_justify( _( "Mutations" ), 20 ), pen_sign, std::abs( quick_bonus ) );
-        ++line;
-    }
-    const auto ench_speed = int( ceil( you.bonus_from_enchantments( 100,
-                                       enchantment_value_id( "SPEED" ) ) ) );
-    if( ench_speed > 0 ) {
-        mvwprintz( w_speed, point( 1, line ), c_green,
-                   pgettext( "speed bonus", "Misc Speed        +%2d%%" ), ench_speed );
-        ++line;
-    } else if( ench_speed < 0 ) {
-        mvwprintz( w_speed, point( 1, line ), c_red,
-                   pgettext( "speed bonus", "Misc Speed        -%2d%%" ), abs( ench_speed ) );
-        ++line;
-    }
-
-    for( const std::pair<const std::string, int> &speed_effect : speed_effects ) {
-        nc_color col = ( speed_effect.second > 0 ? c_green : c_red );
-        mvwprintz( w_speed, point( 1, line ), col, "%s", speed_effect.first );
-        mvwprintz( w_speed, point( 21, line ), col, ( speed_effect.second > 0 ? "+" : "-" ) );
-        mvwprintz( w_speed, point( std::abs( speed_effect.second ) >= 10 ? 22 : 23, line ), col, "%d%%",
-                   std::abs( speed_effect.second ) );
         ++line;
     }
 
@@ -1093,27 +1160,8 @@ static void draw_tip( const catacurses::window &w_tip, const Character &you,
 {
     werase( w_tip );
 
-    auto gender = you.male ? _( "Male" ) : _( "Female" );
-
     // Print name and header
-    if( you.custom_profession.empty() ) {
-        if( you.crossed_threshold() ) {
-            //~ player info window: 1s - name, 2s - gender, 3s - Prof or Mutation name
-            mvwprintz( w_tip, point_zero, c_white, _( " %1$s | %2$s | %3$s" ),
-                       you.name, gender, race );
-        } else if( !you.prof.is_valid() || you.prof == profession::generic() ) {
-            // Regular person. Nothing interesting.
-            //~ player info window: 1s - name, 2s - gender '|' - field separator.
-            mvwprintz( w_tip, point_zero, c_white, _( " %1$s | %2$s" ),
-                       you.name, gender );
-        } else {
-            mvwprintz( w_tip, point_zero, c_white, _( " %1$s | %2$s | %3$s" ),
-                       you.name, gender, you.prof->gender_appropriate_name( you.male ) );
-        }
-    } else {
-        mvwprintz( w_tip, point_zero, c_white, _( " %1$s | %2$s | %3$s" ),
-                   you.name,  gender, you.custom_profession );
-    }
+    mvwprintz( w_tip, point_zero, c_white, header_text( you, race ) );
 
     right_print( w_tip, 0, 1, c_white, string_format(
                      _( "[<color_yellow>%s</color>]" ),
@@ -1121,6 +1169,264 @@ static void draw_tip( const catacurses::window &w_tip, const Character &you,
 
     wnoutrefresh( w_tip );
 }
+
+namespace
+{
+/// The lists the panes of the character sheet show, in the order they show them.
+struct display_lists {
+    const std::vector<trait_id> &traits;
+    const std::vector<std::pair<bionic, int>> &bionics;
+    const std::vector<std::pair<std::string, std::string>> &effects;
+    const std::vector<HeaderSkill> &skills;
+};
+/// A pane of the character sheet and the line its cursor is on.
+struct display_state {
+    const Character &you;
+    player_display_tab tab = player_display_tab::stats;
+    unsigned line = 0;
+    const display_lists &lists;
+};
+
+constexpr auto display_tabs = std::array
+{
+    player_display_tab::stats, player_display_tab::encumbrance, player_display_tab::skills,
+                       player_display_tab::traits, player_display_tab::bionics, player_display_tab::effects,
+};
+
+auto tab_key( const player_display_tab tab ) -> std::string
+{
+    switch( tab ) {
+        case player_display_tab::stats:
+            return "stats";
+        case player_display_tab::encumbrance:
+            return "encumbrance";
+        case player_display_tab::skills:
+            return "skills";
+        case player_display_tab::traits:
+            return "traits";
+        case player_display_tab::bionics:
+            return "bionics";
+        case player_display_tab::effects:
+            return "effects";
+        case player_display_tab::num_tabs:
+            break;
+    }
+    return {};
+}
+
+auto tab_title( const player_display_tab tab ) -> std::string
+{
+    switch( tab ) {
+        case player_display_tab::stats:
+            return _( title_STATS );
+        case player_display_tab::encumbrance:
+            return _( title_ENCUMB );
+        case player_display_tab::skills:
+            return _( title_SKILLS );
+        case player_display_tab::traits:
+            return _( title_TRAITS );
+        case player_display_tab::bionics:
+            return _( title_BIONICS );
+        case player_display_tab::effects:
+            return _( title_EFFECTS );
+        case player_display_tab::num_tabs:
+            break;
+    }
+    return {};
+}
+
+/// The row ids of the pane's lines, one for each line: a stat, body part, skill heading or skill,
+/// trait or bionic is named by its id, and an effect by its name and how many of that name come
+/// before it.
+auto line_ids( const display_state &state ) -> std::vector<std::string>
+{
+    using namespace std::views;
+    switch( state.tab ) {
+        case player_display_tab::stats:
+            return { "stat:strength", "stat:dexterity", "stat:intelligence", "stat:perception", "stat:height", "stat:age" };
+        case player_display_tab::encumbrance:
+            return list_and_combine_bps( state.you, nullptr ) | transform( []( const auto & entry ) {
+                return "part:" + entry.first.str();
+            } ) | std::ranges::to<std::vector>();
+        case player_display_tab::skills:
+            return state.lists.skills | transform( []( const HeaderSkill & entry ) {
+                return entry.is_header ? "category:" + entry.skill->display_category().str() : "skill:" +
+                       entry.skill->ident().str();
+            } ) | std::ranges::to<std::vector>();
+        case player_display_tab::traits:
+            return state.lists.traits | transform( []( const trait_id & id ) { return "trait:" + id.str(); } ) |
+            std::ranges::to<std::vector>();
+        case player_display_tab::bionics:
+            return state.lists.bionics | transform( []( const auto & entry ) { return "bionic:" + entry.first.id.str(); } )
+            | std::ranges::to<std::vector>();
+        case player_display_tab::effects: {
+            const auto &effects = state.lists.effects;
+            return iota( size_t{ 0 }, effects.size() ) | transform( [&]( const size_t index ) {
+                const auto alike = std::ranges::count( effects | take( index ) | keys, effects[index].first );
+                const auto own = "effect:" + effects[index].first;
+                return alike == 0 ? own : own + "#" + std::to_string( alike );
+            } ) | std::ranges::to<std::vector>();
+        }
+        case player_display_tab::num_tabs:
+            break;
+    }
+    return {};
+}
+
+/// What the info pane says of the pane's line under the cursor.
+auto info_text( const display_state &state ) -> std::string
+{
+    const auto &you = state.you;
+    const auto line = state.line;
+    switch( state.tab ) {
+        case player_display_tab::stats: {
+            const auto info = stat_info_of( you, line );
+            auto text = colorize( info.description, c_magenta ) + "\n";
+            for( const auto &fact : info.facts ) {
+                text += "\n" + fact.text;
+            }
+            return text;
+        }
+        case player_display_tab::encumbrance: {
+            const auto bps = list_and_combine_bps( you, nullptr );
+            return line < bps.size() ? get_encumbrance_description( you, bps[line].first,
+                    bps[line].second ) : std::string{};
+        }
+        case player_display_tab::skills: {
+            const auto &skills = state.lists.skills;
+            return line < skills.size() &&
+                   !skills[line].is_header ? skill_info_text( you, *skills[line].skill ) : std::string{};
+        }
+        case player_display_tab::traits: {
+            const auto &traits = state.lists.traits;
+            if( line >= traits.size() ) {
+                return {};
+            }
+            const auto &mdata = traits[line].obj();
+            return string_format( "%s: %s", colorize( mdata.name(), mdata.get_display_color() ),
+                                  traits[line]->desc() );
+        }
+        case player_display_tab::bionics: {
+            const auto &bionics = state.lists.bionics;
+            if( line >= bionics.size() ) {
+                return {};
+            }
+            const auto &[bio, cnt] = bionics[line];
+            auto text = bio.info().description.translated();
+            if( cnt > 1 ) {
+                text += "\n\n" + string_format( vgettext( "You have %d instance of this bionic installed.",
+                                                "You have %d instances of this bionic installed.", cnt ), cnt );
+            }
+            return text;
+        }
+        case player_display_tab::effects:
+            return line < state.lists.effects.size() ? state.lists.effects[line].second : std::string{};
+        case player_display_tab::num_tabs:
+            break;
+    }
+    return {};
+}
+
+/// The rows of the pane, named as `line_ids` names them.
+auto pane_rows( const display_state &state ) -> std::vector<engine_client::row>
+{
+    namespace ec = engine_client;
+    const auto &you = state.you;
+    const auto ids = line_ids( state );
+    auto rows = std::vector<ec::row> {};
+    rows.reserve( ids.size() );
+    switch( state.tab ) {
+        case player_display_tab::stats: {
+            const auto stat_row = [&]( const std::string & label, const int cur, const int max ) {
+                return ec::row{
+                    .label = label,
+                    .columns = {
+                        { .key = "value", .label = _( "Value" ), .value = std::to_string( cur ), .color = string_from_color( stat_status_color( cur, max ) ) },
+                        { .key = "base", .label = _( "Base" ), .value = std::to_string( max ) },
+                    },
+                };
+            };
+            rows = {
+                stat_row( _( "Strength:" ), you.get_str(), you.get_str_base() ),
+                stat_row( _( "Dexterity:" ), you.get_dex(), you.get_dex_base() ),
+                stat_row( _( "Intelligence:" ), you.get_int(), you.get_int_base() ),
+                stat_row( _( "Perception:" ), you.get_per(), you.get_per_base() ),
+                { .label = _( "Height:" ), .columns = { { .key = "value", .label = _( "Value" ), .value = you.height_string() } } },
+                { .label = _( "Age:" ), .columns = { { .key = "value", .label = _( "Value" ), .value = you.age_string() } } },
+            };
+            break;
+        }
+        case player_display_tab::encumbrance: {
+            const auto enc_data = you.get_encumbrance();
+            for( const auto &[bp, combine] : list_and_combine_bps( you, nullptr ) ) {
+                const auto &e = enc_data.elems.at( bp );
+                rows.push_back( {
+                    .label = body_part_name_as_heading( bp, combine ? 2 : 1 ),
+                    .columns = {
+                        { .key = "encumbrance", .label = _( "Encumbrance" ), .value = std::to_string( e.encumbrance - e.layer_penalty ), .color = string_from_color( encumb_color( e.encumbrance ) ) },
+                        { .key = "layering", .label = _( "Layering" ), .value = std::to_string( e.layer_penalty ), .color = string_from_color( encumb_color( e.encumbrance ) ) },
+                        { .key = "warmth", .label = _( "Warmth" ), .value = std::to_string( temperature_print_rescaling( get_temp_conv( you, bp ) ) ), .color = string_from_color( warmth::bodytemp_color( you, bp ) ) },
+                    },
+                } );
+            }
+            break;
+        }
+        case player_display_tab::skills:
+            for( const auto &entry : state.lists.skills ) {
+                if( entry.is_header ) {
+                    rows.push_back( {
+                        .label = SkillDisplayType::get_skill_type( entry.skill->display_category() ).display_string(),
+                        .selectable = false, .color = string_from_color( c_yellow ), .header = true,
+                    } );
+                    continue;
+                }
+                const auto &level = you.get_skill_level_object( entry.skill->ident() );
+                const auto shown = skill_shown_of( you, *entry.skill );
+                const auto color = shown.locked ? c_yellow : level.isRusting() ? ( level.isTraining() ?
+                                   c_light_red : c_red ) :
+                                   !level.can_train() ? c_white : level.isTraining() ? c_light_blue : c_blue;
+                auto columns = std::vector<game_client::interaction_column> {
+                    { .key = "level", .label = _( "Level" ), .value = std::to_string( shown.level ) },
+                    { .key = "practice", .label = _( "Practice" ), .value = string_format( "%d%%", std::max( shown.exercise, 0 ) ) },
+                };
+                if( entry.skill->ident() == skill_id( "dodge" ) ) {
+                    columns.push_back( { .key = "dodge", .label = _( "Dodge" ), .value = string_format( "%.1f", you.get_dodge() ) } );
+                } else if( entry.skill->ident() == skill_unarmed ) {
+                    columns.push_back( { .key = "damage", .label = _( "Damage" ), .value = std::to_string( character_display::display_empty_handed_base_damage( you ) ) } );
+                }
+                rows.push_back( {
+                    .label = entry.skill->name(), .columns = std::move( columns ), .color = string_from_color( color ),
+.toggled = level.can_train() && !shown.locked ? std::optional{ level.isTraining() } : std::nullopt,
+                } );
+            }
+            break;
+        case player_display_tab::traits:
+            for( const auto &id : state.lists.traits ) {
+                rows.push_back( { .label = id->name(), .color = string_from_color( id->get_display_color() ) } );
+            }
+            break;
+        case player_display_tab::bionics:
+            for( const auto &[bio, cnt] : state.lists.bionics ) {
+                rows.push_back( {
+                    .label = cnt > 1 ? string_format( "%s (%d)", bio.info().name, cnt ) : bio.info().name.translated(),
+                    .color = string_from_color( get_bionic_text_color( bio, false ) ),
+                } );
+            }
+            break;
+        case player_display_tab::effects:
+            for( const auto &entry : state.lists.effects ) {
+                rows.push_back( { .label = entry.first } );
+            }
+            break;
+        case player_display_tab::num_tabs:
+            break;
+    }
+    for( auto index = size_t{ 0 }; index < rows.size() && index < ids.size(); ++index ) {
+        rows[index].id = ids[index];
+    }
+    return rows;
+}
+} // namespace
 
 static bool handle_player_display_action( Character &you, unsigned int &line,
         player_display_tab &curtab, input_context &ctxt,
@@ -1193,6 +1499,39 @@ static bool handle_player_display_action( Character &you, unsigned int &line,
 
     bool done = false;
     std::string action = ctxt.handle_input();
+
+    // A client shows a pane, or moves the cursor to a line of it; Enter on the line is the native
+    // CONFIRM, which raises a stat or toggles a skill's training.
+    if( const auto call = engine_client::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+        const auto &row = *call->args.row;
+        if( call->affordance_id == "character:tab" ) {
+            const auto found = std::ranges::find( display_tabs, row, tab_key );
+            if( found != display_tabs.end() && *found != curtab ) {
+                line = 0;
+                invalidate_tab( curtab );
+                curtab = *found;
+                invalidate_tab( curtab );
+                ui_info.invalidate_ui();
+            }
+            return false;
+        }
+        if( call->affordance_id != "character:pick" ) {
+            return false;
+        }
+        const auto lists = display_lists{ .traits = traitslist, .bionics = bionicslist, .effects = effect_name_and_text, .skills = skillslist };
+        const auto ids = line_ids( { .you = you, .tab = curtab, .lists = lists } );
+        const auto found = std::ranges::find( ids, row );
+        if( found == ids.end() ) {
+            return false;
+        }
+        line = static_cast<unsigned>( std::distance( ids.begin(), found ) );
+        invalidate_tab( curtab );
+        ui_info.invalidate_ui();
+        if( !call->activates ) {
+            return false;
+        }
+        action = "CONFIRM";
+    }
 
     if( action == "UP" ) {
         if( line > line_beg ) {
@@ -1487,6 +1826,53 @@ void character_display::disp_info( Character &ch )
 
     player_display_tab curtab = player_display_tab::stats;
     unsigned int line = 0;
+
+    const auto lists = display_lists{ .traits = traitslist, .bionics = bionics_list, .effects = effect_name_and_text, .skills = skillslist };
+    const auto screen = engine_client::screen_scope( ctxt, "character", { .role = "screen", .view = [&]( const engine_client::boundary_state & )
+    {
+        namespace ec = engine_client;
+        const auto state = display_state{ .you = ch, .tab = curtab, .line = line, .lists = lists };
+        const auto rows = pane_rows( state );
+        // The speed pane: the move cost and speed, then what changes the speed.
+        const auto runcost = ch.run_cost( 100 );
+        const auto speed = ch.get_speed();
+        auto stats = std::vector<ec::panel_stat> {
+            { .key = "move_cost", .label = trim( _( "Base Move Cost:" ) ), .value = std::to_string( runcost ), .tone = runcost <= 100 ? "good" : "bad" },
+            { .key = "speed", .label = trim( _( "Current Speed:" ) ), .value = std::to_string( speed ), .tone = speed >= 100 ? "good" : "bad" },
+        };
+        for( const auto &entry : speed_lines_of( ch, speed_effects ) ) {
+            stats.push_back( { .key = "speed:" + entry.key, .label = entry.label, .value = string_format( "%+d%%", entry.percent ), .tone = entry.percent > 0 ? "good" : "bad" } );
+        }
+        return ec::screen_view{
+            .title = trim( header_text( ch, race ) ),
+            .root = ec::panel( {
+                .id = "character",
+                .title = _( title_SPEED ),
+                .stats = std::move( stats ),
+                .child = ec::tabs( {
+                    .id = "character:tabs",
+                    .tabs = display_tabs | std::views::transform( [&]( const player_display_tab tab )
+                    {
+                        return ec::tab_entry{ .id = tab_key( tab ), .label = tab_title( tab ), .selected = tab == curtab };
+                    } ) | std::ranges::to<std::vector>(),
+                    .select = "character:tab",
+                    .child = ec::split( {
+                        .id = "character:pane", .relation = "detail",
+                        .children = ec::children_of(
+                        ec::list( { .id = "character:rows", .rows = rows, .selection = "single", .activate = "character:pick" } ),
+                        ec::component{ .id = "character:info", .body = ec::text_body{ .markup = info_text( state ) } } ),
+                    } ),
+                } ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = "character:tab", .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = "character:tabs" } } } ),
+                ec::invoke_affordance( { .id = "character:pick", .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = "character:rows" } }, .role = "select" } ),
+            },
+            .focus_component = "character:rows",
+            .focus_row = line < rows.size() ? rows[line].id : std::string{},
+        };
+    }
+                                                                        } );
 
     catacurses::window w_tip;
     ui_adaptor ui_tip;
