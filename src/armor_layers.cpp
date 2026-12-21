@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <iterator>
 #include <memory>
+#include <ranges>
 #include <string>
 #include <vector>
 
@@ -12,8 +14,11 @@
 #include "cata_utility.h"
 #include "catacharset.h" // used for utf8_width()
 #include "character_display.h"
+#include "character_encumbrance.h"
+#include "color.h"
 #include "item/clothing_utils.h"
 #include "debug.h"
+#include "engine_client/engine_client_component.h"
 #include "enums.h"
 #include "flag.h"
 #include "game.h"
@@ -25,6 +30,7 @@
 #include "output.h"
 #include "player_activity.h"
 #include "utils/string_formatter.h"
+#include "utils/string_utils.h"
 #include "translations.h"
 #include "ui_manager.h"
 #include "units/units_utility.h"
@@ -41,6 +47,9 @@ std::vector<std::string> clothing_properties(
     const item &worn_item, int width, const Character &, const bodypart_id &bp );
 std::vector<std::string> clothing_protection( const item &worn_item, int width );
 std::vector<std::string> clothing_flags_description( const item &worn_item );
+/// What the item's layering adds to encumbrance, as the middle pane explains it.
+auto penalty_messages( location_vector<item>::const_iterator const &worn_item_it,
+                       const Character &c, const bodypart_id &bp ) -> std::vector<std::string>;
 
 struct item_penalties {
     std::vector<bodypart_id> body_parts_with_stacking_penalty;
@@ -190,6 +199,16 @@ void draw_mid_pane( const catacurses::window &w_sort_middle,
         }
     }
 
+    for( const auto &message : penalty_messages( worn_item_it, c, bp ) ) {
+        i += fold_and_print( w_sort_middle, point( 0, i ), win_width, c_light_gray, message );
+    }
+}
+
+auto penalty_messages( location_vector<item>::const_iterator const &worn_item_it,
+                       const Character &c, const bodypart_id &bp ) -> std::vector<std::string>
+{
+    item *const &worn_item = *worn_item_it;
+    std::vector<std::string> messages;
     const item_penalties penalties = get_item_penalties( worn_item_it, c, bp );
 
     if( !penalties.body_parts_with_stacking_penalty.empty() ) {
@@ -225,7 +244,7 @@ void draw_mid_pane( const catacurses::window &w_sort_middle,
                           penalties.body_parts_with_stacking_penalty.size() ),
                 layer_description, body_parts
             );
-        i += fold_and_print( w_sort_middle, point( 0, i ), win_width, c_light_gray, message );
+        messages.push_back( std::move( message ) );
     }
 
     if( !penalties.body_parts_with_out_of_order_penalty.empty() ) {
@@ -253,8 +272,9 @@ void draw_mid_pane( const catacurses::window &w_sort_middle,
                           bad_item_name, body_parts
                       );
         }
-        fold_and_print( w_sort_middle, point( 0, i ), win_width, c_light_gray, message );
+        messages.push_back( std::move( message ) );
     }
+    return messages;
 }
 
 std::string clothing_layer( const item &worn_item )
@@ -558,6 +578,22 @@ void show_armor_layers_ui( Character &who )
     int leftListSize = 0;
     int rightListSize = 0;
 
+    const auto combine_bp = [&who]( const bodypart_id & cover ) -> bool {
+        const auto opposite = bodypart_id( cover.obj().opposite_part );
+        return cover != opposite &&
+        items_cover_bp( who, cover ) == items_cover_bp( who, opposite );
+    };
+    // The parts the right list heads, a part whose other half covers the same being listed once.
+    const auto right_list_parts = [&]() {
+        cata::flat_set<bodypart_id> rl;
+        for( const bodypart_id cover : armor_cat ) {
+            if( !combine_bp( cover ) || rl.count( cover.obj().opposite_part ) == 0 ) {
+                rl.insert( cover );
+            }
+        }
+        return rl;
+    };
+
     ui.on_redraw( [&]( ui_adaptor & ui ) {
         draw_grid( w_sort_armor, left_w, middle_w );
 
@@ -667,21 +703,12 @@ void show_armor_layers_ui( Character &who )
         mvwprintz( w_sort_right, point_zero, c_light_gray, _( "(Innermost)" ) );
         right_print( w_sort_right, 0, 0, c_light_gray, _( "Encumbrance" ) );
 
-        const auto &combine_bp = [&who]( const bodypart_id & cover ) -> bool {
-            const bodypart_id opposite = cover.obj().opposite_part;
-            return cover != opposite &&
-            items_cover_bp( who, cover ) == items_cover_bp( who, opposite );
-        };
-
-        cata::flat_set<bodypart_id> rl;
+        const auto rl = right_list_parts();
 
         // Right list
         rightListSize = 0;
-        for( const bodypart_id cover : armor_cat ) {
-            if( !combine_bp( cover ) || rl.count( cover.obj().opposite_part ) == 0 ) {
-                rightListSize += items_cover_bp( who, cover ).size() + 1;
-                rl.insert( cover );
-            }
+        for( const bodypart_id cover : rl ) {
+            rightListSize += items_cover_bp( who, cover ).size() + 1;
         }
         if( rightListLines > rightListSize ) {
             rightListOffset = 0;
@@ -730,6 +757,144 @@ void show_armor_layers_ui( Character &who )
         wnoutrefresh( w_sort_right );
         wnoutrefresh( w_encumb );
     } );
+
+    // A tab is named by its body part, a worn item by its type and how many of that type are worn
+    // inside it.
+    const auto part_id = []( const bodypart_id & bp ) {
+        return bp.id().is_null() ? std::string{ "part:all" } : "part:"
+               + bp.id().str();
+    };
+    const auto worn_row_id = [&]( const int worn_index ) {
+        const auto it = std::next( who.worn.begin(), worn_index );
+        const auto type = ( *it )->typeId();
+        const auto alike = std::count_if( who.worn.begin(), it, [&]( const item * const & i ) {
+            return i->typeId() == type;
+        } );
+        const auto own = "worn:" + type.str();
+        return alike == 0 ? own : own + "#" + std::to_string( alike );
+    };
+    const auto screen = engine_client::screen_scope( ctxt, "armor_layers", { .view = [&]( const engine_client::boundary_state & )
+    {
+        namespace ec = engine_client;
+        const bodypart_id &bp = armor_cat[ tabindex ];
+        auto worn = std::vector<ec::row> {};
+        for( auto index = 0; index < leftListSize; ++index ) {
+            const auto it = access_tmp_worn( index );
+            worn.push_back( {
+                .id = worn_row_id( tmp_worn[index] ), .label = ( *it )->display_name(), .selected = index == selected,
+                .columns = {
+                    { .key = "storage", .label = string_format( _( "Storage (%s)" ), volume_units_abbr() ), .value = format_volume( ( *it )->get_storage() ) },
+                    { .key = "hidden", .label = _( "Hidden" ), .value = ( *it )->has_flag( json_flag_HIDDEN ) ? _( "H" ) : std::string{} },
+                },
+                .color = string_from_color( get_item_penalties( it, who, bp ).color_for_stacking_badness() ),
+            } );
+        }
+        // The facts of the item under the cursor, as the middle pane shows them.
+        auto detail = std::vector<std::string> {};
+        auto detail_title = std::string{};
+        if( leftListSize > 0 ) {
+            const auto it = access_tmp_worn( leftListIndex );
+            const auto &worn_item = **it;
+            constexpr auto width = 40;
+            detail_title = worn_item.type_name( 1 );
+            std::ranges::copy( clothing_properties( worn_item, width, who, bp ), std::back_inserter( detail ) );
+            std::ranges::copy( clothing_protection( worn_item, width ), std::back_inserter( detail ) );
+            if( const auto layer = clothing_layer( worn_item ); !layer.empty() ) {
+                detail.push_back( colorize( layer, c_light_blue ) );
+            }
+            for( const auto &line : clothing_flags_description( worn_item ) ) {
+                detail.push_back( colorize( line, c_light_blue ) );
+            }
+            std::ranges::copy( penalty_messages( it, who, bp ), std::back_inserter( detail ) );
+        }
+        // Each part the right list heads, over what covers it from the innermost out.
+        auto coverage = std::vector<ec::row> {};
+        for( const bodypart_id cover : right_list_parts() ) {
+            if( cover.id().is_null() ) {
+                continue;
+            }
+            const auto heading = part_id( cover );
+            const auto is_highlighted = cover == bp || ( combine_bp( cover ) &&
+                                        static_cast<bodypart_id>( cover.obj().opposite_part ) == bp );
+            coverage.push_back( {
+                .id = heading, .label = body_part_name_as_heading( cover, combine_bp( cover ) ? 2 : 1 ),
+                .selectable = false, .color = is_highlighted ? string_from_color( c_yellow ) : std::string{}, .header = true,
+            } );
+            auto member = 0;
+            for( const layering_item_info &elem : items_cover_bp( who, cover ) ) {
+                coverage.push_back( {
+                    .id = heading + ":" + std::to_string( ++member ), .label = elem.name, .selectable = false,
+                    .columns = { { .key = "encumbrance", .label = _( "Encumbrance" ), .value = string_format( "%d%s", elem.encumber, elem.penalties.badness() > 0 ? "+" : "" ) } },
+                    .color = string_from_color( elem.penalties.color_for_stacking_badness() ), .parent_id = heading,
+                } );
+            }
+        }
+        // The encumbrance of each part, from clothing and from layering, and how warm it is.
+        const auto enc_data = who.get_encumbrance();
+        const auto encumbrance = who.get_all_body_parts() | std::views::transform( [&](
+        const bodypart_id & part ) {
+            const auto &e = enc_data.elems.at( part.id() );
+            const auto body = who.get_body().find( part.id() );
+            const auto warmth = body == who.get_body().end() ? std::string{} :
+                                std::to_string(
+                                    static_cast<int>( ( units::to_legacy_bodypart_temp( body->second.get_temp_conv() ) / 100.0 ) * 2 -
+                                            100 ) );
+            return ec::row{
+                .id = part_id( part ), .label = body_part_name_as_heading( part, 1 ), .selectable = false,
+                .columns = {
+                    { .key = "encumbrance", .label = _( "Encumbrance" ), .value = std::to_string( e.encumbrance - e.layer_penalty ) },
+                    { .key = "layering", .label = _( "Layering" ), .value = std::to_string( e.layer_penalty ) },
+                    { .key = "warmth", .label = _( "Warmth" ), .value = warmth, .color = string_from_color( warmth::bodytemp_color( who, part.id() ) ) },
+                },
+                .color = leftListSize > 0 && ( *access_tmp_worn( leftListIndex ) )->covers( part ) ? string_from_color( c_green ) : std::string{},
+            };
+        } ) | std::ranges::to<std::vector>();
+        auto stats = std::vector<ec::panel_stat> {};
+        if( bp.id() ) {
+            stats = {
+                { .key = "bash", .label = trim( _( "Bash: " ) ), .value = std::to_string( who.get_armor_bash( bp ) ) },
+                { .key = "cut", .label = trim( _( "Cut: " ) ), .value = std::to_string( who.get_armor_cut( bp ) ) },
+                { .key = "stab", .label = trim( _( "Stab: " ) ), .value = std::to_string( static_cast<int>( std::round( who.get_armor_cut( bp ) * 0.8f ) ) ) },
+                { .key = "ballistic", .label = trim( _( "Ballistic: " ) ), .value = std::to_string( who.get_armor_bullet( bp ) ) },
+            };
+        }
+        return ec::screen_view{
+            .title = _( "Sort Armor" ),
+            .root = ec::tabs( {
+                .id = "armor:tabs",
+                .tabs = std::views::iota( 0, tabcount ) | std::views::transform( [&]( const int index )
+                {
+                    const bodypart_id &part = armor_cat[index];
+                    return ec::tab_entry{ .id = part_id( part ), .label = part.id() ? body_part_name_as_heading( part, 1 ) : _( "All" ), .selected = index == tabindex };
+                } ) | std::ranges::to<std::vector>(),
+                .select = "armor:part",
+                .child = ec::split( {
+                    .id = "armor", .relation = "detail", .active = "armor:worn",
+                    .children = ec::children_of(
+                    ec::panel( {
+                        .id = "armor:protection", .title = bp.id() ? _( "Total Protection:" ) : std::string{}, .stats = std::move( stats ),
+                        .child = ec::list( { .id = "armor:worn", .rows = std::move( worn ), .selection = "single", .activate = "armor:pick", .empty = _( "Nothing to see here!" ) } ),
+                    } ),
+                    ec::panel( {
+                        .id = "armor:detail", .title = detail_title,
+                        .child = ec::component{ .id = "armor:facts", .body = ec::text_body{ .markup = join( detail, "\n" ) } },
+                    } ),
+                    ec::panel( {
+                        .id = "armor:warmth", .title = _( "Encumbrance and Warmth" ),
+                        .child = ec::list( { .id = "armor:encumbrance", .rows = encumbrance, .selection = "none" } ),
+                    } ),
+                    ec::list( { .id = "armor:coverage", .rows = std::move( coverage ), .selection = "none" } ) ),
+                } ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = "armor:part", .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = "armor:tabs" } } } ),
+                ec::invoke_affordance( { .id = "armor:pick", .label = _( "Select" ), .description = selected >= 0 ? _( "Moves the held armor to this place." ) : std::string{}, .args = { .row = ec::row_shape{ .component_id = "armor:worn" } }, .role = "select" } ),
+            },
+            .focus_component = "armor:worn",
+            .focus_row = leftListSize > 0 ? worn_row_id( tmp_worn[leftListIndex] ) : std::string{},
+        };
+    }
+                                                                           } );
 
     avatar &you = get_avatar();
     bool exit = false;
@@ -799,6 +964,34 @@ void show_armor_layers_ui( Character &who )
                 who.reset_encumbrance();
             }
         };
+
+        // A client shows a body part's tab, as the native left and right keys do, or moves the cursor to a
+        // worn item; the item held for reordering moves along with it one place at a time, as it does
+        // under the native up and down keys.
+        if( const auto call = engine_client::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            const auto &row = *call->args.row;
+            if( call->affordance_id == "armor:part" ) {
+                const auto found = std::ranges::find( armor_cat, row, part_id );
+                if( found != armor_cat.end() ) {
+                    tabindex = static_cast<int>( std::distance( armor_cat.begin(), found ) );
+                    leftListIndex = leftListOffset = 0;
+                    selected = -1;
+                }
+            } else if( call->affordance_id == "armor:pick" ) {
+                const auto at = std::views::iota( 0, leftListSize );
+                const auto found = std::ranges::find( at, row, [&]( const int index ) {
+                    return worn_row_id( tmp_worn[index] );
+                } );
+                if( found != at.end() ) {
+                    const auto target = *found;
+                    while( leftListIndex != target ) {
+                        leftListIndex += leftListIndex < target ? 1 : -1;
+                        shift_selected_item();
+                    }
+                }
+            }
+            continue;
+        }
 
         if( action == "UP" && leftListSize > 0 ) {
             if( leftListIndex > 0 ) {
