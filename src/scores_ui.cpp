@@ -1,8 +1,10 @@
 #include "scores_ui.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <iterator>
+#include <ranges>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -11,6 +13,7 @@
 #include "event/achievement.h"
 #include "color.h"
 #include "cursesdef.h"
+#include "engine_client/engine_client_component.h"
 #include "event/event_statistics.h"
 #include "input.h"
 #include "event/kill_tracker.h"
@@ -109,6 +112,29 @@ void show_scores_ui( const achievements_tracker &achievements, stats_tracker &st
         { tab_mode::scores, _( "SCORES" ) },
         { tab_mode::kills, _( "KILLS" ) },
     };
+    static constexpr auto tab_ids = std::array{ "achievements", "scores", "kills" };
+    // The text the view shows, which a client reads whole.
+    std::string text;
+    const auto screen = engine_client::screen_scope( ctxt, "scores", { .view = [&]( const engine_client::boundary_state & )
+    {
+        namespace ec = engine_client;
+        return ec::screen_view{
+            .title = _( "Scores" ),
+            .root = ec::tabs( {
+                .id = "scores:tabs",
+                .tabs = tabs | std::views::transform( [&]( const auto & entry )
+                {
+                    return ec::tab_entry{ .id = tab_ids[static_cast<size_t>( entry.first )], .label = entry.second, .selected = entry.first == tab };
+                } ) | std::ranges::to<std::vector>(),
+                .select = "scores:tab",
+                .child = ec::component{ .id = "scores:text", .body = ec::text_body{ .markup = text } },
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = "scores:tab", .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = "scores:tabs" } } } ),
+            },
+        };
+    }
+                                                                     } );
 
     ui.on_redraw( [&]( const ui_adaptor & ) {
         werase( w );
@@ -123,23 +149,33 @@ void show_scores_ui( const achievements_tracker &achievements, stats_tracker &st
         if( new_tab ) {
             switch( tab ) {
                 case tab_mode::achievements:
-                    view.set_text( get_achievements_text( achievements ) );
+                    text = get_achievements_text( achievements );
                     break;
                 case tab_mode::scores:
-                    view.set_text( get_scores_text( stats ) );
+                    text = get_scores_text( stats );
                     break;
                 case tab_mode::kills:
-                    view.set_text( kills.get_kills_text() );
+                    text = kills.get_kills_text();
                     break;
                 case tab_mode::num_tabs:
                     assert( false );
                     break;
             }
+            view.set_text( text );
         }
 
         ui_manager::redraw();
         const std::string action = ctxt.handle_input();
         new_tab = false;
+        // A client shows a tab by its id.
+        if( const auto call = engine_client::invoked( ctxt.get_raw_input() );
+            call && call->affordance_id == "scores:tab" && call->args.row ) {
+            if( const auto found = std::ranges::find( tab_ids, *call->args.row ); found != tab_ids.end() ) {
+                tab = static_cast<tab_mode>( std::distance( tab_ids.begin(), found ) );
+                new_tab = true;
+            }
+            continue;
+        }
         if( action == "RIGHT" || action == "NEXT_TAB" ) {
             tab = static_cast<tab_mode>( static_cast<int>( tab ) + 1 );
             if( tab >= tab_mode::num_tabs ) {
@@ -198,6 +234,15 @@ void show_kills( kill_tracker &kills )
         wnoutrefresh( w );
         view.draw( c_white );
     } );
+
+    const auto screen = engine_client::screen_scope( ctxt, "kills", { .view = [&]( const engine_client::boundary_state & )
+    {
+        return engine_client::screen_view{
+            .title = _( "KILLS" ),
+            .root = engine_client::component{ .id = "kills:text", .body = engine_client::text_body{ .markup = kills.get_kills_text() } },
+        };
+    }
+                                                                    } );
 
     while( true ) {
         ui_manager::redraw();
