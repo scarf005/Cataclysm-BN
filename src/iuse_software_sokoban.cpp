@@ -5,11 +5,13 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <vector>
 
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "color.h"
 #include "cursesdef.h"
+#include "engine_client/engine_client_component.h"
 #include "fstream_utils.h"
 #include "input.h"
 #include "output.h"
@@ -17,6 +19,104 @@
 #include "math/point.h"
 #include "translations.h"
 #include "ui_manager.h"
+
+namespace
+{
+
+using level_map = std::map<int, std::map<int, std::string>>;
+
+/// The tile at `at` of `level`, empty where the level holds none, read without adding it.
+auto tile_at( const level_map &level, const point &at ) -> std::string
+{
+    const auto row = level.find( at.y );
+    if( row == level.end() ) {
+        return {};
+    }
+    const auto found = row->second.find( at.x );
+    if( found == row->second.end() ) {
+        return {};
+    }
+    return found->second;
+}
+
+/// The line drawing character that joins the wall at `at` to the walls beside it.
+auto wall_connection( const level_map &level, const point &at ) -> int
+{
+    const auto wall = [&]( const point & offset ) { return tile_at( level, at + offset ) == "#"; };
+    const auto bTop = wall( point_north );
+    const auto bRight = wall( point_east );
+    const auto bBottom = wall( point_south );
+    const auto bLeft = wall( point_west );
+
+    if( !bRight && !bLeft ) {
+        return LINE_XOXO; //
+
+    } else if( !bTop && !bBottom ) {
+        return LINE_OXOX;
+
+    } else if( bTop && bRight && !bBottom && !bLeft ) {
+        return LINE_XXOO;
+
+    } else if( !bTop && bRight && bBottom && !bLeft ) {
+        return LINE_OXXO;
+
+    } else if( !bTop && !bRight && bBottom && bLeft ) {
+        return LINE_OOXX;
+
+    } else if( bTop && !bRight && !bBottom && bLeft ) {
+        return LINE_XOOX;
+
+    } else if( bTop && bRight && bBottom && !bLeft ) {
+        return LINE_XXXO;
+
+    } else if( bTop && bRight && !bBottom && bLeft ) {
+        return LINE_XXOX;
+
+    } else if( bTop && !bRight && bBottom && bLeft ) {
+        return LINE_XOXX;
+
+    } else if( !bTop && bRight && bBottom && bLeft ) {
+        return LINE_OXXX;
+
+    } else if( bTop && bRight && bBottom && bLeft ) {
+        return LINE_XXXX;
+    }
+
+    return '#';
+}
+
+/// What a tile of the level shows: walls are drawn by `wall_connection`, and a goal, empty or
+/// not, on red.
+struct tile_look {
+    std::string glyph;
+    nc_color color = c_white;
+    std::string label;
+};
+
+auto look_of_tile( const std::string &tile ) -> tile_look
+{
+    const auto on_goal = red_background( c_white );
+    if( tile == "$" ) {
+        return { .glyph = "$", .label = _( "Package" ) };
+    } else if( tile == "." ) {
+        return { .glyph = " ", .color = on_goal, .label = _( "Goal" ) };
+    } else if( tile == "*" ) {
+        return { .glyph = "$", .color = on_goal, .label = _( "Package on goal" ) };
+    } else if( tile == "@" ) {
+        return { .glyph = "@", .label = _( "You" ) };
+    } else if( tile == "+" ) {
+        return { .glyph = "@", .color = on_goal, .label = _( "You on goal" ) };
+    }
+    return { .glyph = tile, .label = {} };
+}
+
+/// The wall at `at` of `level`, joined to the walls beside it as drawn.
+auto look_of_wall( const level_map &level, const point &at ) -> tile_look
+{
+    return { .glyph = string_from_int( wall_connection( level, at ) ), .label = _( "Wall" ) };
+}
+
+} // namespace
 
 sokoban_game::sokoban_game() = default;
 
@@ -103,62 +203,7 @@ void sokoban_game::parse_level( std::istream &fin )
 
 int sokoban_game::get_wall_connection( point i )
 {
-    bool bTop = false;
-    bool bRight = false;
-    bool bBottom = false;
-    bool bLeft = false;
-
-    if( mLevel[i.y - 1][i.x] == "#" ) {
-        bTop = true;
-    }
-
-    if( mLevel[i.y][i.x + 1] == "#" ) {
-        bRight = true;
-    }
-
-    if( mLevel[i.y + 1][i.x] == "#" ) {
-        bBottom = true;
-    }
-
-    if( mLevel[i.y][i.x - 1] == "#" ) {
-        bLeft = true;
-    }
-
-    if( !bRight && !bLeft ) {
-        return LINE_XOXO; //
-
-    } else if( !bTop && !bBottom ) {
-        return LINE_OXOX;
-
-    } else if( bTop && bRight && !bBottom && !bLeft ) {
-        return LINE_XXOO;
-
-    } else if( !bTop && bRight && bBottom && !bLeft ) {
-        return LINE_OXXO;
-
-    } else if( !bTop && !bRight && bBottom && bLeft ) {
-        return LINE_OOXX;
-
-    } else if( bTop && !bRight && !bBottom && bLeft ) {
-        return LINE_XOOX;
-
-    } else if( bTop && bRight && bBottom && !bLeft ) {
-        return LINE_XXXO;
-
-    } else if( bTop && bRight && !bBottom && bLeft ) {
-        return LINE_XXOX;
-
-    } else if( bTop && !bRight && bBottom && bLeft ) {
-        return LINE_XOXX;
-
-    } else if( !bTop && bRight && bBottom && bLeft ) {
-        return LINE_OXXX;
-
-    } else if( bTop && bRight && bBottom && bLeft ) {
-        return LINE_XXXX;
-    }
-
-    return '#';
+    return wall_connection( mLevel, i );
 }
 
 void sokoban_game::draw_level( const catacurses::window &w_sokoban )
@@ -176,25 +221,8 @@ void sokoban_game::draw_level( const catacurses::window &w_sokoban )
                           c_white, get_wall_connection( point( iterX->first, elem.first ) ) );
 
             } else {
-                nc_color cCol = c_white;
-
-                if( sTile == "." || sTile == "*" ||  sTile == "+" ) {
-                    cCol = red_background( c_white );
-                }
-
-                if( sTile == "." ) {
-                    sTile = " ";
-                }
-
-                if( sTile == "*" ) {
-                    sTile = "$";
-                }
-
-                if( sTile == "+" ) {
-                    sTile = "@";
-                }
-
-                mvwprintz( w_sokoban, iOffset + point( iterX->first, elem.first ), cCol, sTile );
+                const auto look = look_of_tile( sTile );
+                mvwprintz( w_sokoban, iOffset + point( iterX->first, elem.first ), look.color, look.glyph );
             }
         }
     }
@@ -267,6 +295,62 @@ int sokoban_game::start_game()
 
         draw_level( w_sokoban );
         wnoutrefresh( w_sokoban );
+    } );
+
+    namespace ec = engine_client;
+    // The size of the current level, read without adding it.
+    const auto level_extent = [&]( const std::string & key ) -> int {
+        const auto level = mLevelInfo.find( iCurrentLevel );
+        if( level == mLevelInfo.end() )
+        {
+            return 0;
+        }
+        const auto found = level->second.find( key );
+        return found == level->second.end() ? 0 : static_cast<int>( found->second );
+    };
+    // Each tile of the level that is not floor a cell of the board, walls joined as drawn; the level
+    // number, the score and the moves made beside it.
+    const auto screen = ec::screen_scope( ctxt, "sokoban", {
+        .role = "screen",
+        .view = [&]( const ec::boundary_state & ) -> ec::screen_view {
+            auto cells = std::vector<ec::grid_cell> {};
+            for( const auto &[y, row] : mLevel )
+            {
+                for( const auto &[x, tile] : row ) {
+                    if( tile.empty() || tile == " " ) {
+                        continue;
+                    }
+                    const auto look = tile == "#" ? look_of_wall( mLevel, point( x, y ) ) : look_of_tile( tile );
+                    const auto at = ec::grid_point{ .x = x, .y = y };
+                    cells.push_back( {
+                        .at = at, .id = ec::square_id( at ), .glyph = look.glyph, .label = look.label,
+                        .color = string_from_color( look.color ),
+                    } );
+                }
+            }
+            return {
+                .title = _( "Sokoban" ),
+                .root = ec::panel( {
+                    .id = "sokoban:status",
+                    .stats = {
+                        {
+                            .key = "level", .label = _( "Level" ), .value = std::to_string( iCurrentLevel + 1 ),
+                            .max = std::to_string( iNumLevel ),
+                        },
+                        { .key = "score", .label = _( "Score" ), .value = std::to_string( iScore ) },
+                        { .key = "moves", .label = _( "Moves" ), .value = std::to_string( iMoves ) },
+                        { .key = "total_moves", .label = _( "Total moves" ), .value = std::to_string( iTotalMoves ) },
+                    },
+                    .child = ec::component{
+                        .id = "sokoban:board",
+                        .body = ec::grid_body{
+                            .cols = level_extent( "MaxLevelX" ), .rows = level_extent( "MaxLevelY" ),
+                            .cells = std::move( cells ), .blank = ec::grid_cell{ .glyph = " " },
+                        },
+                    },
+                } ),
+            };
+        },
     } );
 
     point pl;
