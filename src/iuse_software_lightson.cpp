@@ -2,19 +2,23 @@
 
 #include <algorithm>
 #include <optional>
+#include <ranges>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "color.h"
 #include "cursesdef.h"
+#include "engine_client/engine_client_component.h"
 #include "input.h"
 #include "output.h"
 #include "math/point.h"
 #include "rng.h"
 #include "translations.h"
 #include "ui_manager.h"
+#include "utils/string_formatter.h"
 
 void lightson_game::new_level()
 {
@@ -183,14 +187,92 @@ int lightson_game::start_game()
     } );
 
     win = true;
-    int hasWon = 0;
+    auto hasWon = 0;
+
+    namespace ec = engine_client;
+    // Each light a cell of the board, lit or not, with the cursor on the selected one; a client
+    // toggles the light it picks, as the native keys toggle the one under the cursor.
+    const auto board = [&]() -> ec::component {
+        auto cells = std::vector<ec::grid_cell> {};
+        for( auto y = 0; y < level_size.y; ++y )
+        {
+            for( auto x = 0; x < level_size.x; ++x ) {
+                const auto at = point( x, y );
+                const auto on = get_value_at( at );
+                cells.push_back( {
+                    .at = { .x = x, .y = y }, .id = ec::square_id( { .x = x, .y = y } ),
+                    .glyph = on ? "#" : "-", .label = on ? _( "On" ) : _( "Off" ),
+                    .color = string_from_color( on ? c_white : c_dark_gray ),
+                    .affordance = "lightson:toggle", .selected = position == at,
+                } );
+            }
+        }
+        return {
+            .id = "lightson:board", .affordances = { "lightson:toggle" },
+            .body = ec::grid_body{
+                .cols = level_size.x, .rows = level_size.y,
+                .cursor = ec::grid_point{ .x = position.x, .y = position.y }, .cells = std::move( cells ),
+            },
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "lightson", {
+        .role = "screen",
+        .view = [&]( const ec::boundary_state & ) -> ec::screen_view {
+            const auto lit = std::ranges::count( level, true );
+            return {
+                .title = _( "Lights on!" ),
+                .root = ec::split( {
+                    .id = "lightson", .relation = "detail", .active = "lightson:board",
+                    .children = ec::children_of(
+                    ec::panel( {
+                        .id = "lightson:status",
+                        .stats = {
+                            {
+                                .key = "lit", .label = _( "Lights on" ), .value = std::to_string( lit ),
+                                .max = std::to_string( level.size() ),
+                            },
+                            { .key = "won", .label = _( "Levels won" ), .value = std::to_string( hasWon ) },
+                        },
+                        .child = board(),
+                    } ),
+                    ec::component{
+                        .id = "lightson:rules",
+                        .body = ec::text_body{
+                            .markup = string_format( "%s\n%s\n%s",
+                                                     _( "<color_white>Game goal:</color> Switch all the lights on." ),
+                                                     _( "<color_white>Legend: #</color> on, <color_dark_gray>-</color> off." ),
+                                                     _( "Toggle lights switches selected light and 4 its neighbors." ) ),
+                        },
+                    } ),
+                } ),
+                .affordances = {
+                    ec::invoke_affordance( {
+                        .id = "lightson:toggle", .label = ctxt.get_action_name( "TOGGLE_SPACE" ),
+                        .args = { .row = ec::row_shape{ .component_id = "lightson:board" } },
+                    } ),
+                },
+                .focus_component = "lightson:board",
+                .focus_row = ec::square_id( { .x = position.x, .y = position.y } ),
+            };
+        },
+    } );
 
     do {
         if( win ) {
             new_level();
         }
         ui_manager::redraw();
-        std::string action = ctxt.handle_input();
+        auto action = ctxt.handle_input();
+        // The light a client picks is toggled as if the cursor had been moved onto it first.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() );
+            call && call->affordance_id == "lightson:toggle" && call->args.row ) {
+            const auto picked = board();
+            if( const auto *const cell = ec::cell_of( std::get<ec::grid_body>( picked.body ),
+                                         *call->args.row ) ) {
+                position = point( cell->at.x, cell->at.y );
+                action = "TOGGLE_SPACE";
+            }
+        }
         if( const std::optional<tripoint_rel_ms> vec = ctxt.get_direction( action ) ) {
             position.y = clamp( position.y + vec->y(), 0, level_size.y - 1 );
             position.x = clamp( position.x + vec->x(), 0, level_size.x - 1 );
