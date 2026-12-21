@@ -7,6 +7,7 @@
 #include "cata_utility.h"
 #include "color.h"
 #include "cursesdef.h"
+#include "engine_client/engine_client_component.h"
 #include "input.h"
 #include "json.h"
 #include "output.h"
@@ -17,6 +18,18 @@
 #include "ui_manager.h"
 #include "uistate.h"
 #include "fstream_utils.h"
+
+#include <algorithm>
+#include <ranges>
+
+namespace
+{
+namespace ec = engine_client;
+
+/// The components and affordances of the distractions manager.
+constexpr auto distraction_rows = "distractions:rows";
+constexpr auto distraction_select = "distractions:select";
+} // namespace
 
 namespace io
 {
@@ -169,10 +182,64 @@ void distraction_manager_gui::show()
         wnoutrefresh( w );
     } );
 
+    // A distraction is named by the name its setting is saved under.
+    const auto row_id = []( const distraction_type type ) {
+        return "distraction:" + io::enum_to_string<distraction_type>( type );
+    };
+    // The distractions with whether each interrupts the player, beside what the one under the
+    // cursor does.
+    const auto screen = ec::screen_scope( ctx, "distraction_manager", { .role = "screen", .view = [&]( const ec::boundary_state & )
+    {
+        auto rows = std::vector<ec::row> {};
+        for( auto index = 0; index < num_distractions; ++index ) {
+            const auto type = distractions_status[index];
+            if( !distractions.contains( type ) ) {
+                continue;
+            }
+            const auto ignored = distractions.at( type );
+            const auto &[name, description] = distraction_desc.at( type );
+            rows.push_back( {
+                .id = row_id( type ), .label = _( name.c_str() ), .description = _( description.c_str() ), .selected = index == currentLine,
+                .columns = { { .key = "status", .label = _( "Status" ), .value = ignored ? _( "Disabled" ) : _( "Enabled" ), .color = string_from_color( ignored ? c_red : c_light_green ) } },
+                .toggled = !ignored,
+            } );
+        }
+        return ec::screen_view{
+            .title = _( "Distractions manager" ),
+            .root = ec::split( {
+                .id = "distractions", .relation = "detail", .active = distraction_rows,
+                .children = ec::children_of(
+                ec::list( { .id = distraction_rows, .rows = std::move( rows ), .selection = "single", .activate = distraction_select } ),
+                ec::component{ .id = "distractions:description", .body = ec::text_body{ .markup = _( distraction_desc.at( cur_distraction ).second.c_str() ) } } ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = distraction_select, .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = distraction_rows } }, .role = "select" } ),
+            },
+            .focus_component = distraction_rows,
+            .focus_row = row_id( cur_distraction ),
+        };
+    }
+                                                                      } );
+
     while( true ) {
         ui_manager::redraw();
 
-        const std::string currentAction = ctx.handle_input();
+        auto currentAction = std::string{ ctx.handle_input() };
+
+        // A client moves the cursor to a distraction, as the native keys do; Enter on it is the
+        // native CONFIRM, which toggles it.
+        if( const auto call = ec::invoked( ctx.get_raw_input() );
+            call && call->affordance_id == distraction_select && call->args.row ) {
+            currentAction.clear();
+            const auto found = std::ranges::find( distractions_status, *call->args.row, row_id );
+            if( found != distractions_status.end() ) {
+                currentLine = static_cast<int>( found - distractions_status.begin() );
+                cur_distraction = *found;
+                if( call->activates ) {
+                    currentAction = "CONFIRM";
+                }
+            }
+        }
 
         if( currentAction == "QUIT" ) {
             save();
