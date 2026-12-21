@@ -29,6 +29,7 @@
 #include "math/line.h"
 #include "utils/mapsharing.h"
 #include "mod_manager.h"
+#include "engine_client/engine_client_component.h"
 #include "engine_client/protocol_engine.h"
 #include "output.h"
 #include "utils/path_info.h"
@@ -3600,6 +3601,20 @@ options_manager::PageItem::fmt_tooltip( const Group &group,
     }
 }
 
+namespace
+{
+namespace ec = engine_client;
+
+/// The components and affordances of the options screen.
+constexpr auto options_pages = "options:pages";
+constexpr auto options_items = "options:items";
+constexpr auto options_editor = "options:editor";
+constexpr auto options_page = "options:page";
+constexpr auto options_select = "options:select";
+constexpr auto options_activate = "options:activate";
+constexpr auto options_set = "options:set";
+} // namespace
+
 /** String with color */
 struct string_col {
     std::string s;
@@ -3872,6 +3887,181 @@ std::string options_manager::show( bool ingame, const bool world_options_only,
         wnoutrefresh( w_options );
     } );
 
+    // What a client can set on an option directly, from the same values the native menu cycles through.
+    const auto field_of = []( const std::string & id, const cOpt & opt ) -> ec::form_field {
+        const auto type = opt.getType();
+        auto field = ec::form_field{ .id = id, .label = opt.getMenuText(), .value = opt.getValue( true ) };
+        if( type == "bool" )
+        {
+            field.type = "bool";
+        } else if( type == "string_select" )
+        {
+            field.type = "select";
+            for( const auto &item : opt.getItems() ) {
+                field.options.push_back( { .id = item.first, .label = item.second.translated() } );
+            }
+        } else if( type == "int_map" )
+        {
+            field.type = "select";
+            field.value = std::to_string( opt.iSet );
+            for( const auto &[value, name] : opt.mIntValues ) {
+                field.options.push_back( { .id = std::to_string( value ), .label = name } );
+            }
+        } else if( type == "int" )
+        {
+            field.type = "integer";
+            field.value = std::to_string( opt.iSet );
+            field.min = opt.iMin;
+            field.max = opt.iMax;
+        } else if( type == "float" )
+        {
+            field.type = "float";
+            field.min = opt.fMin;
+            field.max = opt.fMax;
+        } else
+        {
+            field.max_length = opt.getMaxLength() > 0 ? opt.getMaxLength() : -1;
+        }
+        return field;
+    };
+    // The rows the cursor stops at: a heading, and an option of an open group.
+    const auto is_listed = [&]( const PageItem & item ) -> bool {
+        switch( item.type )
+        {
+            case ItemType::BlankLine:
+                return false;
+            case ItemType::GroupHeader:
+                return true;
+            case ItemType::Option:
+                return groups_state[item.group];
+            default:
+                abort();
+        }
+    };
+    const auto row_id_of = []( const PageItem & item ) {
+        return ( item.type == ItemType::GroupHeader ? "group:" : "option:" ) + item.data;
+    };
+    // Why the native menu refuses to change the option; empty when it changes it.
+    const auto refusal_of = [&]( const std::string & name, const cOpt & opt ) -> std::string {
+        if( external_overrides.contains( name ) )
+        {
+            return _( "Set by a mod in this world." );
+        }
+        if( opt.hasPrerequisite() && !opt.checkPrerequisite() )
+        {
+            return string_format( _( "Prerequisite for this option not met!\n(%s)" ),
+                                  get_options().get_option( opt.getPrerequisite() ).getMenuText() );
+        }
+        return {};
+    };
+
+    // The pages as tabs over the entries of the current page, and beside them the tooltip and the value of
+    // the entry under the cursor.
+    const auto options_view = [&]() -> ec::screen_view {
+        const auto &cOPTIONS = ( ingame || world_options_only ) && iCurrentPage == iWorldOptPage ?
+        ACTIVE_WORLD_OPTIONS : OPTIONS;
+        const auto &page_items = pages_[iCurrentPage].items_;
+        const auto &cursor = page_items[iCurrentLine];
+        const auto shown = [&]( const std::string & name ) -> const cOpt & { // *NOPAD*
+            const auto overridden = external_overrides.find( name );
+            return overridden != external_overrides.end() ? overridden->second : cOPTIONS.find( name )->second;
+        };
+        auto rows = std::vector<ec::row> {};
+        for( auto index = 0; index < static_cast<int>( page_items.size() ); ++index )
+        {
+            const auto &item = page_items[index];
+            if( !is_listed( item ) ) {
+                continue;
+            }
+            if( item.type == ItemType::GroupHeader ) {
+                rows.push_back( {
+                    .id = row_id_of( item ), .label = find_group( item.data ).name_.translated(),
+                    .selected = index == iCurrentLine, .toggled = groups_state[item.data],
+                } );
+                continue;
+            }
+            const auto &opt = shown( item.data );
+            const auto refusal = refusal_of( item.data, opt );
+            const auto value_color = !refusal.empty() ? c_light_gray : opt.getValue() == "false" ||
+                                     opt.getValue() == "disabled" || opt.getValue() == "off" ? c_light_red : c_light_green;
+            rows.push_back( {
+                .id = row_id_of( item ), .label = opt.getMenuText(), .denial = refusal,
+                .enabled = refusal.empty(), .selected = index == iCurrentLine,
+                .columns = { { .key = "value", .label = _( "Value" ), .value = opt.getValueName(), .color = string_from_color( value_color ) } },
+.color = refusal.empty() ? std::string{} : string_from_color( c_light_gray ),
+.parent_id = item.group.empty() ? std::optional<std::string> {} : "group:" + item.group,
+            } );
+        }
+        const auto selected = cursor.type == ItemType::Option ? cOPTIONS.find( cursor.data ) : cOPTIONS.end();
+        const auto editable = selected != cOPTIONS.end() && refusal_of( cursor.data, selected->second ).empty();
+        auto facts = ec::children_of( ec::component{
+            .id = "options:tooltip", .body = ec::text_body{ .markup = cursor.fmt_tooltip( find_group( cursor.group ), cOPTIONS ) },
+        } );
+        if( ingame && iCurrentPage == iWorldOptPage )
+        {
+            facts.push_back( {
+                .id = "options:note", .body = ec::text_body{
+                    .markup = colorize( _( "Note: " ), c_light_red ) +
+                    _( "Some of these options may produce unexpected results if changed." ) },
+            } );
+        }
+        if( editable )
+        {
+            facts.push_back( {
+                .id = options_editor, .affordances = { options_set },
+                .body = ec::form_body{ .fields = { field_of( row_id_of( cursor ), selected->second ) } },
+            } );
+        }
+        const auto row_arg = ec::arg_shape{ .row = ec::row_shape{ .component_id = options_items } };
+        auto affordances = std::vector<ec::affordance> {
+            ec::invoke_affordance( { .id = options_select, .label = _( "Select" ), .args = row_arg, .role = "select" } ),
+            ec::invoke_affordance( { .id = options_activate, .label = ctxt.get_action_name( "CONFIRM" ), .args = row_arg, .covers = "CONFIRM" } ),
+            ec::invoke_affordance( {
+                .id = options_set, .label = _( "Value" ),
+                .args = { .row = ec::row_shape{ .component_id = options_editor }, .text = ec::text_shape{} },
+                .enabled = editable,
+            } ),
+        };
+        auto items = ec::list( { .id = options_items, .rows = std::move( rows ), .selection = "single", .activate = options_activate } );
+        items.affordances.push_back( options_select );
+        auto body = ec::split( {
+            .id = "options:body", .relation = "detail", .active = options_items,
+            .children = ec::children_of( std::move( items ), ec::panel( {
+                .id = "options:detail",
+                .title = cursor.type == ItemType::GroupHeader ? find_group( cursor.data ).name_.translated() :
+                selected != cOPTIONS.end() ? selected->second.getMenuText() : std::string{},
+                .child = ec::split( { .id = "options:facts", .children = std::move( facts ) } ),
+            } ) ),
+        } );
+        if( !world_options_only )
+        {
+            affordances.push_back( ec::invoke_affordance( {
+                .id = options_page, .label = _( "Options" ),
+                .args = { .row = ec::row_shape{ .component_id = options_pages } },
+            } ) );
+            body = ec::tabs( {
+                .id = options_pages,
+                .tabs = std::views::iota( std::size_t{ 0 }, pages_.size() ) | std::views::transform( [&]( const auto index )
+                {
+                    return ec::tab_entry{
+                        .id = pages_[index].id_,
+                        .label = ingame && static_cast<int>( index ) == iWorldOptPage ?
+std::string{ _( "Current world" ) } :
+                        pages_[index].name_.translated(),
+                        .selected = static_cast<int>( index ) == iCurrentPage,
+                    };
+                } ) | std::ranges::to<std::vector>(),
+                .select = options_page, .child = std::move( body ),
+            } );
+        }
+        return {
+            .title = world_options_only ? _( "World options" ) : _( "Options" ), .root = std::move( body ),
+            .affordances = std::move( affordances ), .focus_component = options_items,
+            .focus_row = is_listed( cursor ) ? row_id_of( cursor ) : std::string{},
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "options", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return options_view(); } } );
+
     while( true ) {
         ui_manager::redraw();
 
@@ -3881,7 +4071,34 @@ std::string options_manager::show( bool ingame, const bool world_options_only,
         auto &cOPTIONS = ( ingame || world_options_only ) && iCurrentPage == iWorldOptPage ?
                          ACTIVE_WORLD_OPTIONS : OPTIONS;
 
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+
+        // A client's affordance acts on the native cursor, like the keypress that does the same.
+        if( const auto invoked = ec::invoked( ctxt.get_raw_input() ) ) {
+            const auto &args = invoked->args;
+            const auto &id = invoked->affordance_id;
+            const auto row = args.row ? std::ranges::find_if( page_items, [&]( const PageItem & item ) {
+                return is_listed( item ) && row_id_of( item ) == *args.row;
+            } ) : page_items.end();
+            const auto page_index = args.row ? std::ranges::find( pages_, *args.row,
+                                    &Page::id_ ) : pages_.end();
+            action.clear();
+            if( id == options_page && page_index != pages_.end() && !world_options_only ) {
+                iCurrentPage = static_cast<int>( page_index - pages_.begin() );
+                iCurrentLine = 0;
+                iStartPos = 0;
+            } else if( row != page_items.end() ) {
+                iCurrentLine = static_cast<int>( row - page_items.begin() );
+                if( id == options_activate ) {
+                    action = "CONFIRM";
+                } else if( id == options_set && args.text && row->type == ItemType::Option ) {
+                    auto &opt = cOPTIONS[row->data];
+                    if( refusal_of( row->data, opt ).empty() ) {
+                        opt.setValue( *args.text );
+                    }
+                }
+            }
+        }
 
         if( world_options_only && ( action == "NEXT_TAB" || action == "PREV_TAB" ||
                                     ( action == "QUIT" && ( !on_quit || on_quit() ) ) ) ) {

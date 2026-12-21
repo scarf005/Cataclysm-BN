@@ -9,6 +9,7 @@
 #include "game_client/client_interaction.h"
 #include "game_client/client_shortcut.h"
 #include "input.h"
+#include "options.h"
 #include "ui.h"
 
 #include <algorithm>
@@ -1770,4 +1771,85 @@ TEST_CASE("a wait for any key is a dialog any key ends", "[engine_client_compone
                    return invoke_event(top, "bn:any_key");
                });
     CHECK(stage == 1);
+}
+
+/// The options screen used to publish only the drawn terminal. This opens the real screen and
+/// checks that its pages are tabs over the rows of the shown page, that a client's tab pick turns
+/// the page, that its select moves the cursor with the editor following it, and that a value set
+/// through the editor changes the option, which the screen then asks to save.
+TEST_CASE("the options screen lists its pages and options", "[engine_client_component][options]") {
+    using namespace client_screen_test;
+    const auto guard = screen_guard{};
+    const auto tabs_of = [](const ec::screen_view& top) {
+        return body<ec::tabs_body>(find(top, "options:pages")).tabs;
+    };
+    const auto selected_tab = [&](const ec::screen_view& top) {
+        const auto tabs = tabs_of(top);
+        const auto found = std::ranges::find_if(tabs, &ec::tab_entry::selected);
+        return found == tabs.end() ? std::string{} : found->id;
+    };
+    auto pages = std::vector<ec::tab_entry>{};
+    auto target = std::string{};
+    auto wanted = std::string{};
+    auto stage = 0;
+    open_stack(
+        [] { get_options().show(); },
+        [&](const auto& /*snapshot*/, const auto& top) {
+            switch (stage++) {
+                case 0:
+                    CHECK(top.kind == "options");
+                    CHECK(top.role == "screen");
+                    pages = tabs_of(top);
+                    REQUIRE(pages.size() >= 2);
+                    CHECK(selected_tab(top) == pages[0].id);
+                    return invoke_event(top, "options:page", {.row = pages[1].id});
+                case 1:
+                    CHECK(selected_tab(top) == pages[1].id);
+                    return invoke_event(top, "options:page", {.row = pages[0].id});
+                case 2: {
+                    CHECK(selected_tab(top) == pages[0].id);
+                    const auto& rows = body<ec::list_body>(find(top, "options:items")).rows;
+                    const auto option = std::ranges::find_if(rows, [](const ec::row& entry) {
+                        return entry.id.starts_with("option:") && entry.enabled;
+                    });
+                    REQUIRE(option != rows.end());
+                    target = option->id;
+                    return invoke_event(top, "options:select", {.row = target});
+                }
+                case 3: {
+                    CHECK(top.focus_row == target);
+                    const auto& fields = body<ec::form_body>(find(top, "options:editor")).fields;
+                    REQUIRE(fields.size() == 1);
+                    const auto& field = fields.front();
+                    CHECK(field.id == target);
+                    CAPTURE(field.type, field.value);
+                    const auto other = std::ranges::find_if(field.options, [&](const auto& choice) {
+                        return choice.id != field.value;
+                    });
+                    wanted =
+                        field.type == "bool"           ? (field.value == "true" ? "false" : "true")
+                        : other != field.options.end() ? other->id
+                        : field.type == "integer"
+                            ? std::to_string(static_cast<int>(
+                                  field.value == std::to_string(static_cast<int>(*field.min))
+                                      ? *field.max
+                                      : *field.min))
+                            : field.value + "x";
+                    return invoke_event(top, "options:set", {.row = target, .text = wanted});
+                }
+                case 4: {
+                    const auto& field =
+                        body<ec::form_body>(find(top, "options:editor")).fields.at(0);
+                    CHECK(field.value == wanted);
+                    return run_action("QUIT");
+                }
+                case 5:
+                    // The change is not kept.
+                    return invoke_event(top, "NO");
+                default:
+                    FAIL_CHECK("the screen reads input after it closed");
+                    return run_action("QUIT");
+            }
+        });
+    CHECK(stage == 6);
 }
