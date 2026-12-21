@@ -4,14 +4,17 @@
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_contract.h"
 #include "game.h"
+#include "main_menu.h"
 #include "options_helpers.h"
 #include "player_helpers.h"
 #include "worldfactory.h"
 
 #include <algorithm>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -334,4 +337,44 @@ TEST_CASE(
         });
     CHECK(stage == 5);
     CHECK_FALSE(made);
+}
+
+/// The main menu publishes its title art, color markup kept, as the banner over its tabs.
+TEST_CASE(
+    "the main menu publishes its title art as a banner",
+    "[menu_screens][engine_client_component]") {
+    const auto guard = screen_guard{};
+    // The main menu rescans the worlds and deactivates the active one, so it gets its own factory.
+    auto factory = std::make_unique<worldfactory>();
+    std::swap(world_generator, factory);
+    const auto restore = on_out_of_scope([&] {
+        std::swap(world_generator, factory);
+        if (world_generator->active_world) {
+            get_options().set_world_options(&world_generator->active_world->info->WORLD_OPTIONS);
+        }
+    });
+    auto menu = main_menu{};
+    auto stage = 0;
+    open_stack(
+        [&] { CHECK_FALSE(menu.opening_screen()); },
+        [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
+            switch (stage++) {
+                case 0: {
+                    CHECK(screen.kind == "main_menu");
+                    const auto& banner = body_of<ec::text_body>(screen, "main_menu:banner");
+                    CHECK(banner.role == "banner");
+                    CHECK(banner.markup.contains("<color_"));
+                    CHECK(banner.markup.contains("____"));
+                    CHECK(part(screen, "main_menu:body").children.front().id == "main_menu:banner");
+                    return run_action("QUIT");
+                }
+                case 1:
+                    REQUIRE(snapshot.context == "YESNO");
+                    return choose(snapshot, yes_row);
+                default:
+                    FAIL("the main menu outlived its quit");
+                    return run_action("QUIT");
+            }
+        });
+    CHECK(stage == 2);
 }

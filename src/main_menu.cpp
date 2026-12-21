@@ -34,6 +34,7 @@
 #include "sdlsound.h"
 #include "sounds.h"
 #include "utils/string_formatter.h"
+#include "utils/string_utils.h"
 #include "text_snippets.h"
 #include "translations.h"
 #include "ui.h"
@@ -765,8 +766,8 @@ bool main_menu::opening_screen()
         }
         return rows;
     };
-    // The tabs of the menu over the sub menu of the selected one, or the text it shows, and the
-    // tip of the day below.
+    // The title art over the tabs of the menu, the sub menu of the selected tab or the text it
+    // shows, and the tip of the day below.
     const auto menu_view = [&]() -> ec::screen_view {
         namespace views = std::views;
         const auto opt = static_cast<main_menu_opts>( sel1 );
@@ -786,15 +787,20 @@ bool main_menu::opening_screen()
             };
         } ) | std::ranges::to<std::vector>();
         const auto has_row = listed && sel2 >= 0 && static_cast<size_t>( sel2 ) < rows.size();
+        auto parts = std::vector<ec::component> {};
+        if( !mmenu_title.empty() )
+        {
+            parts.push_back( { .id = "main_menu:banner", .body = ec::text_body{ .markup = join( mmenu_title, "\n" ), .role = "banner" } } );
+        }
+        parts.push_back( ec::tabs( { .id = "main_menu:tabs", .tabs = std::move( tabs ), .select = "main_menu:tab", .child = std::move( content ) } ) );
+        parts.push_back( { .id = "main_menu:tip", .body = ec::text_body{ .markup = string_format( _( "Tip of the day: %s" ), vdaytip ) } } );
         return {
             .title = _( "Cataclysm: Bright Nights" ),
             .root = ec::panel( {
                 .id = "main_menu", .subtitle = string_format( _( "Version: %s" ), getVersionString() ),
                 .child = ec::split( {
                     .id = "main_menu:body", .active = "main_menu:tabs",
-                    .children = ec::children_of(
-                    ec::tabs( { .id = "main_menu:tabs", .tabs = std::move( tabs ), .select = "main_menu:tab", .child = std::move( content ) } ),
-                    ec::component{ .id = "main_menu:tip", .body = ec::text_body{ .markup = string_format( _( "Tip of the day: %s" ), vdaytip ) } } ),
+                    .children = std::move( parts ),
                 } ),
             } ),
             .affordances = {
