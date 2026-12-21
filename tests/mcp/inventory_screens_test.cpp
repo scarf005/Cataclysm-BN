@@ -151,6 +151,53 @@ TEST_CASE("inventory clients can take off and drop the focused item", "[inventor
     }
 }
 
+TEST_CASE(
+    "inventory clients refresh gear sections after wield and wear", "[inventory_screens][mcp]") {
+    clear_all_state();
+    const auto carried = carried_items{};
+    auto& you = carried.you;
+    you.i_add(item::spawn("test_longshirt"));
+    const auto guard = screen_guard{};
+
+    const auto equip_and_verify =
+        [&](const std::string& row, const std::string& action, const std::string& expected_group) {
+            auto reads = 0;
+            auto found_in_group = false;
+            open_stack([&] { game_menus::inv::common(you); },
+                       [&](const snapshot_t&, const ec::screen_view& screen) {
+                           REQUIRE(screen.kind == "inventory");
+                           if (++reads == 1) {
+                               return invoke_event(screen, "inventory:select", {.row = row});
+                           }
+                           if (reads == 2) {
+                               REQUIRE(screen.focus_row == row);
+                               return invoke_event(screen, action);
+                           }
+                           REQUIRE(reads == 3);
+                           auto current_group = std::string{};
+                           for (const auto& entry : rows_of(screen, "inventory:items")) {
+                               if (!entry.selectable) {
+                                   current_group = entry.id;
+                               } else if (entry.id == row) {
+                                   found_in_group = (current_group == expected_group);
+                               }
+                           }
+                           return run_action("QUIT");
+                       });
+            CHECK(reads == 3);
+            CHECK(found_in_group);
+        };
+
+    SECTION("wield") {
+        equip_and_verify(rock_row, "WIELD", "category:WEAPON_HELD");
+        CHECK(you.is_wielding(*carried.rock));
+    }
+    SECTION("wear") {
+        equip_and_verify("item:test_longshirt", "WEAR", "category:ITEMS_WORN");
+        CHECK(you.is_wearing(itype_id("test_longshirt")));
+    }
+}
+
 /// The inventory selector used to publish only its drawn terminal. This opens the real pick
 /// selector over the avatar's items and checks that the entries are rows under the headings of
 /// their categories, keyed by the letters that pick them natively; that a client's select moves

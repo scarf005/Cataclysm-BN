@@ -130,11 +130,24 @@ class common_inventory_selector : public inventory_pick_selector
 
     protected:
         auto handle_action( const std::string &action ) -> bool override {
-            if( action != "unload_all" ) {
-                return false;
+            if( action == "unload_all" ) {
+                unload_all_selected = true;
+                return true;
             }
-            unload_all_selected = true;
-            return true;
+            if( action == "WIELD" || action == "WEAR" ) {
+                const auto &selected = get_selected();
+                if( selected.is_selectable() ) {
+                    auto &entry = const_cast<inventory_entry &>( selected );
+                    if( action == "WIELD" ) {
+                        wield( entry );
+                    } else {
+                        wear( entry );
+                    }
+                    keep_open = true;
+                    return true;
+                }
+            }
+            return false;
         }
 
     private:
