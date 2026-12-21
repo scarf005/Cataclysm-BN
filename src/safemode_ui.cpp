@@ -4,7 +4,10 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <array>
 #include <memory>
+#include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 
@@ -13,6 +16,7 @@
 #include "color.h"
 #include "cursesdef.h"
 #include "debug.h"
+#include "engine_client/engine_client_component.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "game.h"
@@ -30,6 +34,41 @@
 #include "translations.h"
 #include "ui_manager.h"
 #include "world.h"
+
+namespace
+{
+namespace ec = engine_client;
+
+/// The components and affordances of the rule editor.
+constexpr auto safemode_tabs = "safemode:tabs";
+constexpr auto safemode_rules = "safemode:rules";
+constexpr auto safemode_editor = "safemode:editor";
+constexpr auto safemode_tab = "safemode:tab";
+constexpr auto safemode_select = "safemode:select";
+constexpr auto safemode_set = "safemode:set";
+
+/// A rule is named by its number on its page, as the native `#` column shows it.
+auto rule_row_id( const int index ) -> std::string { return "rule:" + std::to_string( index + 1 ); }
+
+/// The id a client names each attitude a rule can match by.
+struct attitude_name {
+    Attitude attitude;
+    const char *id;
+};
+constexpr auto attitude_names = std::array
+{
+    attitude_name{ Attitude::A_HOSTILE, "hostile" },
+    attitude_name{ Attitude::A_NEUTRAL, "neutral" },
+    attitude_name{ Attitude::A_FRIENDLY, "friendly" },
+    attitude_name{ Attitude::A_ANY, "any" },
+};
+auto attitude_id( const Attitude attitude ) -> std::string
+{
+    const auto found = std::ranges::find( attitude_names, attitude, &attitude_name::attitude );
+    return found == attitude_names.end() ? std::string{} :
+           found->id;
+}
+} // namespace
 
 safemode &get_safemode()
 {
@@ -250,12 +289,161 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
         wnoutrefresh( w );
     } );
 
+    // The page a character's rules are on until a character is loaded: it takes no edit.
+    const auto locked = [&]() { return tab == CHARACTER_TAB && g->u.name.empty(); };
+    const auto tab_ids = std::array{ "global", "character" };
+    // The rules of the shown page beside an editor of the one under the cursor, under the pages as
+    // tabs, and the switch of safe mode itself.
+    const auto safemode_view = [&]() -> ec::screen_view {
+        static const auto no_rules = std::vector<rules_class> {};
+        const auto &current_tab = locked() ? no_rules : tab == GLOBAL_TAB ? global_rules : character_rules;
+        auto rows = std::vector<ec::row> {};
+        for( auto index = 0; index < static_cast<int>( current_tab.size() ); ++index )
+        {
+            const auto &entry = current_tab[index];
+            rows.push_back( {
+                .id = rule_row_id( index ), .label = entry.rule.empty() ? _( "<empty rule>" ) : entry.rule,
+                .selected = index == line,
+                .columns = {
+                    {
+                        .key = "attitude", .label = _( "Attitude" ), .value = entry.category == Categories::HOSTILE_SPOTTED ?
+                        Creature::get_attitude_ui_data( entry.attitude ).first.translated() : "---", .color = {},
+                    },
+                    {
+                        .key = "proximity", .label = _( "Dist" ), .value = entry.category == Categories::SOUND || !entry.whitelist ?
+                        std::to_string( entry.proximity ) : "---", .color = {},
+                    },
+                    { .key = "list", .label = _( "B/W" ), .value = entry.whitelist ? _( "Whitelist" ) : _( "Blacklist" ), .color = {} },
+                    {
+                        .key = "category", .label = pgettext( "category", "Cat" ),
+                        .value = entry.category == Categories::SOUND ? _( "Sound" ) : _( "Hostile" ), .color = {},
+                    },
+                },
+.color = entry.active ? std::string{} : string_from_color( c_light_gray ), .toggled = entry.active,
+            } );
+        }
+        const auto has_rule = line >= 0 && line < static_cast<int>( current_tab.size() );
+        auto parts = ec::children_of( ec::list( {
+            .id = safemode_rules, .rows = std::move( rows ), .selection = "single", .activate = safemode_select,
+            .empty = locked() ? _( "Please load a character first to use this page!" ) : empty() ?
+            string_format( "%s\n%s\n%s", _( "Safe Mode manager currently inactive." ),
+                           _( "Default rules are used.  Add a rule to activate." ),
+                           _( "Press ~ to add a default ruleset to get started." ) ) : std::string{},
+        } ) );
+        if( has_rule )
+        {
+            const auto &entry = current_tab[line];
+            auto fields = std::vector<ec::form_field> {
+                { .id = "rule", .label = _( "Safe Mode Rule:" ), .value = entry.rule },
+                {
+                    .id = "attitude", .label = _( "Attitude" ), .value = attitude_id( entry.attitude ), .type = "select",
+                    .options = attitude_names | std::views::transform( []( const attitude_name & name )
+                    {
+                        return ec::form_option{ .id = name.id, .label = Creature::get_attitude_ui_data( name.attitude ).first.translated() };
+                    } ) | std::ranges::to<std::vector>(),
+                },
+            };
+            // The native editor sets a distance only where the rule uses one.
+            if( entry.category == SOUND || !entry.whitelist ) {
+                fields.push_back( {
+                    .id = "proximity", .label = _( "Proximity Distance (0=max view distance)" ),
+                    .description = _( "Option: " ) + std::to_string( get_option<int>( "SAFEMODEPROXIMITY" ) ) + " " +
+                    get_options().get_option( "SAFEMODEPROXIMITY" ).getDefaultText(),
+                    .value = std::to_string( entry.proximity ), .type = "integer", .max_length = 3, .min = 0, .max = 999,
+                } );
+            }
+            fields.push_back( {
+                .id = "list", .label = _( "B/W" ), .value = entry.whitelist ? "whitelist" : "blacklist", .type = "select",
+                .options = { { .id = "whitelist", .label = _( "Whitelist" ) }, { .id = "blacklist", .label = _( "Blacklist" ) } },
+            } );
+            fields.push_back( {
+                .id = "category", .label = pgettext( "category", "Cat" ), .value = entry.category == SOUND ? "sound" : "hostile",
+                .type = "select", .options = { { .id = "hostile", .label = _( "Hostile" ) }, { .id = "sound", .label = _( "Sound" ) } },
+            } );
+            parts.push_back( { .id = safemode_editor, .affordances = { safemode_set }, .body = ec::form_body{ .fields = std::move( fields ) } } );
+        }
+        const auto enabled = get_option<bool>( "SAFEMODE" );
+        return {
+            .title = trim( custom_name_in ),
+            .root = ec::panel( {
+                .id = "safemode:panel",
+                .stats = { { .key = "enabled", .label = _( "Safe Mode enabled:" ), .value = enabled ? _( "True" ) : _( "False" ), .tone = enabled ? "good" : "bad" } },
+                .child = ec::tabs( {
+                    .id = safemode_tabs,
+                    .tabs = {
+                        { .id = tab_ids[GLOBAL_TAB], .label = remove_color_tags( shortcut_text( c_white, _( "[<Global>]" ) ) ), .selected = tab == GLOBAL_TAB },
+                        { .id = tab_ids[CHARACTER_TAB], .label = remove_color_tags( shortcut_text( c_white, _( "[<Character>]" ) ) ), .selected = tab == CHARACTER_TAB },
+                    },
+                    .select = safemode_tab,
+                    .child = ec::split( { .id = "safemode", .relation = "detail", .active = safemode_rules, .children = std::move( parts ) } ),
+                } ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = safemode_tab, .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = safemode_tabs } } } ),
+                ec::invoke_affordance( { .id = safemode_select, .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = safemode_rules } }, .role = "select" } ),
+                ec::invoke_affordance( {
+                    .id = safemode_set, .label = _( "Edit" ),
+                    .args = { .row = ec::row_shape{ .component_id = safemode_editor }, .text = ec::text_shape{} },
+                    .enabled = has_rule,
+                } ),
+            },
+            .focus_component = safemode_rules,
+            .focus_row = has_rule ? rule_row_id( line ) : std::string{},
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "safemode", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return safemode_view(); } } );
+
     while( true ) {
         auto &current_tab = ( tab == GLOBAL_TAB ) ? global_rules : character_rules;
 
         ui_manager::redraw();
 
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+
+        // A client shows a page or moves the cursor to a rule, as the native keys do; Enter on a rule
+        // is the native CONFIRM, and the editor sets a column of the rule under the cursor directly.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            const auto &row = *call->args.row;
+            const auto &id = call->affordance_id;
+            action.clear();
+            if( id == safemode_tab ) {
+                if( const auto found = std::ranges::find( tab_ids, row ); found != tab_ids.end() ) {
+                    tab = static_cast<int>( found - tab_ids.begin() );
+                    line = 0;
+                }
+            } else if( locked() ) {
+                // Only a loaded game edits the character's rules.
+            } else if( id == safemode_select ) {
+                const auto at = std::views::iota( 0, static_cast<int>( current_tab.size() ) );
+                if( const auto found = std::ranges::find( at, row, rule_row_id ); found != at.end() ) {
+                    line = *found;
+                    if( call->activates ) {
+                        action = "CONFIRM";
+                    }
+                }
+            } else if( id == safemode_set && call->args.text && !current_tab.empty() ) {
+                auto &entry = current_tab[line];
+                const auto &text = *call->args.text;
+                changes_made = true;
+                if( row == "rule" ) {
+                    entry.rule = wildcard_trim_rule( text );
+                } else if( row == "attitude" ) {
+                    const auto found = std::ranges::find( attitude_names, text, []( const attitude_name & name ) {
+                        return std::string{ name.id };
+                    } );
+                    entry.attitude = found != attitude_names.end() ? found->attitude : entry.attitude;
+                } else if( row == "proximity" && ( entry.category == SOUND || !entry.whitelist ) ) {
+                    // The option checks the distance, as it does the native prompt's.
+                    auto temp_option = get_options().get_option( "SAFEMODEPROXIMITY" );
+                    temp_option.setValue( text );
+                    entry.proximity = atoi( temp_option.getValue().c_str() );
+                } else if( row == "list" ) {
+                    entry.whitelist = text == "whitelist";
+                } else if( row == "category" ) {
+                    entry.category = text == "sound" ? SOUND : HOSTILE_SPOTTED;
+                }
+            }
+        }
 
         if( action == "NEXT_TAB" ) {
             tab++;
@@ -486,6 +674,8 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
 void safemode::test_pattern( const int tab_in, const int row_in )
 {
     std::vector<std::string> creature_list;
+    // The monster type of each match, which names its row for a client.
+    auto creature_ids = std::vector<std::string> {};
 
     auto &temp_rules = ( tab_in == GLOBAL_TAB ) ? global_rules : character_rules;
 
@@ -503,6 +693,7 @@ void safemode::test_pattern( const int tab_in, const int row_in )
         std::string creature_name = mtype.nname();
         if( wildcard_match( creature_name, temp_rules[row_in].rule ) ) {
             creature_list.push_back( creature_name );
+            creature_ids.push_back( "monster:" + mtype.id.str() );
         }
     }
 
@@ -578,6 +769,28 @@ void safemode::test_pattern( const int tab_in, const int row_in )
 
         wnoutrefresh( w_test_rule_content );
     } );
+
+    // The monsters the rule matches, and the note under them on what it leaves out.
+    const auto screen = ec::screen_scope( ctxt, "safemode_test", { .view = [&]( const ec::boundary_state & )
+    {
+        auto rows = std::vector<ec::row> {};
+        for( auto index = 0; index < static_cast<int>( creature_list.size() ); ++index ) {
+            rows.push_back( { .id = creature_ids[index], .label = creature_list[index], .selected = index == line } );
+        }
+        const auto has_match = line >= 0 && line < static_cast<int>( creature_ids.size() );
+        return ec::screen_view{
+            .title = buf,
+            .root = ec::split( {
+                .id = "safemode_test", .relation = "detail",
+                .children = ec::children_of(
+                ec::list( { .id = "safemode_test:monsters", .rows = std::move( rows ), .selection = "none" } ),
+                ec::component{ .id = "safemode_test:note", .body = ec::text_body{ .markup = _( "Lists monsters regardless of their attitude." ) } } ),
+            } ),
+            .focus_component = "safemode_test:monsters",
+            .focus_row = has_match ? creature_ids[line] : std::string{},
+        };
+    }
+                                                                 } );
 
     while( true ) {
         ui_manager::redraw();
