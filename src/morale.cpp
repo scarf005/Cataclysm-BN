@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -17,6 +18,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "effect.h"
+#include "engine_client/engine_client_component.h"
 #include "utils/enum_conversions.h"
 #include "enums.h"
 #include "game.h"
@@ -611,6 +613,11 @@ void player_morale::display( int focus_eq, int pain_penalty, int fatigue_cap )
                 }
             }
 
+            auto separator() const -> bool { return sep_line; }
+            auto left_text() const -> std::string { return left; }
+            auto right_text() const -> std::string { return right; }
+            auto text_color() const -> nc_color { return color; }
+
             int max_width() const {
                 if( sep_line ) {
                     return 0;
@@ -828,6 +835,48 @@ void player_morale::display( int focus_eq, int pain_penalty, int fatigue_cap )
     ctxt.register_action( "CONFIRM" );
     ctxt.register_action( "QUIT" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
+
+    const auto screen = engine_client::screen_scope( ctxt, "morale", { .view = [&]( const engine_client::boundary_state & )
+    {
+        namespace ec = engine_client;
+        // Each total heads the sources after it, which are named by their heading and their place under it.
+        auto rows = std::vector<ec::row> {};
+        auto group = 0;
+        auto member = 0;
+        for( const middle_morale_line &ml : middle_lines ) {
+            if( ml.ml.separator() || ml.ml.left_text().empty() ) {
+                continue;
+            }
+            if( ml.is_caption ) {
+                ++group;
+                member = 0;
+            }
+            const auto id = "group:" + std::to_string( group ) + ( ml.is_caption ? std::string{} : ":" +
+                            std::to_string( ++member ) );
+            rows.push_back( {
+                .id = id, .label = ml.ml.left_text(), .selectable = false,
+                .columns = { { .key = "value", .label = _( "Value" ), .value = ml.ml.right_text(), .color = string_from_color( ml.ml.text_color() ) } },
+                .color = string_from_color( ml.ml.text_color() ),
+                .parent_id = ml.is_caption ? std::nullopt : std::optional{ "group:" + std::to_string( group ) },
+                .header = ml.is_caption,
+            } );
+        }
+        auto stats = std::vector<ec::panel_stat> {};
+        for( const morale_line &ml : bottom_lines ) {
+            if( !ml.separator() && !ml.left_text().empty() ) {
+                stats.push_back( { .key = "summary:" + std::to_string( stats.size() ), .label = ml.left_text(), .value = ml.right_text() } );
+            }
+        }
+        return ec::screen_view{
+            .title = _( "Morale" ),
+            .root = ec::panel( {
+                .id = "morale",
+                .stats = std::move( stats ),
+                .child = ec::list( { .id = "morale:sources", .rows = std::move( rows ), .selection = "none", .empty = _( "Nothing affects your morale" ) } ),
+            } ),
+        };
+    }
+                                                                     } );
 
     std::string action;
     do {
