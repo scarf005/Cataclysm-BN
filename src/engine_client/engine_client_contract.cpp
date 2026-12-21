@@ -5,6 +5,7 @@
 #include "avatar.h"
 #include "catacharset.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/screen_lookup.h"
 #include "game.h"
 #include "game_client/client_input.h"
 #include "game_client/client_interaction_validation.h"
@@ -628,12 +629,10 @@ auto takes(const form_field& field) -> std::string {
 /// nullptr when there is none.
 auto refused_field(const screen_view& view, const arg_shape& shape, const invoke_args& args)
     -> const form_field* {
-    if (!shape.text || !shape.row || !shape.text->field_id.empty() || !args.text || !args.row
-        || !view.root) {
+    if (!shape.text || !shape.row || !shape.text->field_id.empty() || !args.text || !args.row) {
         return nullptr;
     }
-    const auto* const found = find_component(*view.root, shape.row->component_id);
-    const auto* const form = found ? std::get_if<form_body>(&found->body) : nullptr;
+    const auto* const form = body_in<form_body>(view, shape.row->component_id);
     if (form == nullptr) { return nullptr; }
     const auto field = std::ranges::find(form->fields, *args.row, &form_field::id);
     return field == form->fields.end() || offers(*field, *args.text) ? nullptr : &*field;
@@ -659,13 +658,10 @@ auto matches_shape(const resolve_options& opts) -> bool {
         || !present(shape.pane, args.pane)) {
         return false;
     }
-    const auto component_in = [&](const std::string& component_id) -> const component* {
-        return view.root ? find_component(*view.root, component_id) : nullptr;
-    };
     // The avatar's rows and a paged list's unread rows are checked natively.
     const auto holds = [&](const std::string& component_id, const std::string& row) {
         if (component_id == ground_rows || component_id == inventory_rows) { return true; }
-        const auto* const found = component_in(component_id);
+        const auto* const found = part_of(view, component_id);
         if (found == nullptr) { return false; }
         const auto ids = row_ids(*found);
         // A grid's square is named by its position too, as the wire lists no cell for a blank one.
@@ -685,12 +681,11 @@ auto matches_shape(const resolve_options& opts) -> bool {
     // The text for the field a form names by row is a value that field offers.
     if (refused_field(view, shape, args) != nullptr) { return false; }
     if (shape.pane) {
-        const auto* const parent = component_in(shape.pane->component_id);
+        const auto* const parent = part_of(view, shape.pane->component_id);
         if (parent == nullptr || !find_component(*parent, *args.pane)) { return false; }
     }
     if (shape.pos && !shape.pos->component_id.empty()) {
-        const auto* const found = component_in(shape.pos->component_id);
-        const auto* const body = found ? std::get_if<map_body>(&found->body) : nullptr;
+        const auto* const body = body_in<map_body>(view, shape.pos->component_id);
         const auto at = to_bubble(*args.pos, frame);
         if (body == nullptr || !body->target || !at
             || !game_client::target_bounds_contain(*body->target, *at)) {
@@ -709,8 +704,7 @@ auto semantic_of(const game_client::interaction_operation kind) -> semantic_oper
 /// list.
 auto native_row(const screen_view& top, const std::string& component_id, const std::string& row_id)
     -> std::string {
-    const auto* const found = top.root ? find_component(*top.root, component_id) : nullptr;
-    const auto* const body = found ? std::get_if<list_body>(&found->body) : nullptr;
+    const auto* const body = body_in<list_body>(top, component_id);
     if (body == nullptr) { return row_id; }
     const auto entry = std::ranges::find(body->rows, row_id, &row::id);
     if (entry == body->rows.end()) { return shown_row_native_id(row_id).value_or(row_id); }
@@ -778,11 +772,7 @@ auto resolve_affordance(const resolve_options& opts) -> std::expected<command_op
             auto named = args;
             // A screen reads the id of the cell at a grid square a client names by its position.
             if (named.row) {
-                const auto* const part =
-                    opts.top.root
-                        ? find_component(*opts.top.root, found.args.row->component_id)
-                        : nullptr;
-                const auto* const grid = part ? std::get_if<grid_body>(&part->body) : nullptr;
+                const auto* const grid = body_in<grid_body>(opts.top, found.args.row->component_id);
                 const auto* const cell = grid ? cell_of(*grid, *named.row) : nullptr;
                 if (cell) { named.row = cell->id; }
             }
@@ -810,6 +800,16 @@ auto arguments_of(const invoke_args& args, const bubble_frame& frame)
     }
     return result;
 }
+
+/// The affordance `id` of `top`, or `not_ready` before the game offers anything, as in 0.1.
+auto offered(const boundary_state& state, const screen_view& top, const std::string& id)
+    -> std::expected<const affordance*, error> {
+    const auto found = std::ranges::find(top.affordances, id, &affordance::id);
+    if (found != top.affordances.end()) { return &*found; }
+    const auto offers =
+        state.ready.accepts_interaction_commands || state.ready.accepts_registered_actions;
+    return std::unexpected(offers ? error::unknown_affordance : error::not_ready);
+}
 } // namespace
 
 auto scope_name(const expect_scope scope) -> std::string {
@@ -818,15 +818,10 @@ auto scope_name(const expect_scope scope) -> std::string {
 
 auto resolve_invoke(const boundary_state& state, const invoke_operation& invoke)
     -> std::expected<command_operation, error> {
-    const auto top = top_screen(state);
-    const auto found = std::ranges::find(top.affordances, invoke.affordance_id, &affordance::id);
-    if (found == top.affordances.end()) {
-        // Before the game offers anything, as the 0.1 lifecycle answers.
-        const auto offers =
-            state.ready.accepts_interaction_commands || state.ready.accepts_registered_actions;
-        return std::unexpected(offers ? error::unknown_affordance : error::not_ready);
-    }
-    return resolve_affordance({.state = state, .top = top, .found = *found, .args = invoke.args});
+    const auto top = shown_top(state);
+    const auto found = offered(state, *top, invoke.affordance_id);
+    if (!found) { return std::unexpected(found.error()); }
+    return resolve_affordance({.state = state, .top = *top, .found = **found, .args = invoke.args});
 }
 
 command_lifecycle::command_lifecycle(std::string epoch, const command_authority& authority)
@@ -907,56 +902,43 @@ auto command_lifecycle::validate(
     const auto& expect = request.expect;
     // The native operation to run: the request's own, or the one an invoke resolves to.
     auto operation = request.operation;
-    auto top = static_cast<const screen_view*>(nullptr);
-    auto read_top = std::optional<screen_view>{};
-    if (const auto invoke = std::get_if<invoke_operation>(&request.operation)) {
-        // The published screens are the live ones until the next input.
-        const auto live =
-            current.stack && !current.stack->empty() && current.id == live_boundary_id(epoch_);
-        if (!live) { read_top = top_screen(current); }
-        top = live ? &current.stack->back() : &*read_top;
-        const auto found =
-            std::ranges::find(top->affordances, invoke->affordance_id, &affordance::id);
-        // A screen expectation holds while its screen is on top, however the boundary has moved
-        // since.
-        if (expect.screen_id) {
-            if (*expect.screen_id != top->screen_id) { return reject(error::stale_screen); }
-        } else {
-            if (expect.revision != at.revision) { return reject(error::stale_revision); }
-            if (expect.boundary_id != current.id || current.id != live_boundary_id(epoch_)) {
-                return reject(error::stale_boundary);
-            }
-        }
-        if (found == top->affordances.end()) {
-            // Before the game offers anything, as the 0.1 lifecycle answers.
-            return reject(
-                current.ready.accepts_interaction_commands
-                        || current.ready.accepts_registered_actions
-                    ? error::unknown_affordance
-                    : error::not_ready);
-        }
-        if ((scope_of(*found) == expect_scope::screen) != expect.screen_id.has_value()) {
-            return reject(error::invalid_arguments);
-        }
-        auto native = resolve_affordance(
-            {.state = current, .top = *top, .found = *found, .args = invoke->args});
-        if (!native) {
-            // A value a form field does not take is turned away with what the field takes.
-            const auto* const field =
-                native.error() == error::invalid_arguments
-                    ? refused_field(*top, found->args, invoke->args)
-                    : nullptr;
-            return reject(native.error(), field ? takes(*field) : std::string{});
-        }
-        operation = std::move(*native);
+    const auto* const invoke = std::get_if<invoke_operation>(&request.operation);
+    if (expect.screen_id && !invoke) { return reject(error::invalid_arguments); }
+    const auto top = invoke ? shown_top(current) : nullptr;
+    // A screen expectation holds while its screen is on top, however the boundary has moved since.
+    if (expect.screen_id) {
+        if (*expect.screen_id != top->screen_id) { return reject(error::stale_screen); }
     } else {
-        if (expect.screen_id) { return reject(error::invalid_arguments); }
         if (expect.revision != at.revision) { return reject(error::stale_revision); }
         if (expect.boundary_id != current.id || current.id != live_boundary_id(epoch_)) {
             return reject(error::stale_boundary);
         }
     }
+    if (invoke) {
+        const auto found = offered(current, *top, invoke->affordance_id);
+        if (!found) { return reject(found.error()); }
+        if ((scope_of(**found) == expect_scope::screen) != expect.screen_id.has_value()) {
+            return reject(error::invalid_arguments);
+        }
+        auto native = resolve_affordance(
+            {.state = current, .top = *top, .found = **found, .args = invoke->args});
+        if (!native) {
+            // A value a form field does not take is turned away with what the field takes.
+            const auto* const field =
+                native.error() == error::invalid_arguments
+                    ? refused_field(*top, (*found)->args, invoke->args)
+                    : nullptr;
+            return reject(native.error(), field ? takes(*field) : std::string{});
+        }
+        operation = std::move(*native);
+    }
     const auto permissions = authority_.current_permissions();
+    // The map takes these while it reads input, and all but travel while the avatar lives.
+    const auto map_takes = [&](const bool alive) {
+        return permissions.accepts_registered_actions
+            && game_client::active_input_context().category == "DEFAULTMODE"
+            && (!alive || !get_avatar().is_dead_state());
+    };
     auto resolved = std::expected<input_event, std::string>{input_event{}};
     if (const auto semantic = std::get_if<semantic_operation>(&operation)) {
         if (!permissions.accepts_interaction_commands || !current.interaction) {
@@ -994,10 +976,7 @@ auto command_lifecycle::validate(
         resolved->type = input_event_t::interaction;
         resolved->interaction = std::move(*checked);
     } else if (const auto travel = std::get_if<travel_operation>(&operation)) {
-        if (!permissions.accepts_registered_actions
-            || game_client::active_input_context().category != "DEFAULTMODE") {
-            return reject(error::not_ready);
-        }
+        if (!map_takes(false)) { return reject(error::not_ready); }
         const auto click = travel_click(*travel);
         if (!click) {
             return reject(
@@ -1007,11 +986,7 @@ auto command_lifecycle::validate(
         resolved = game_client::resolve_input_command(*click, screen_size);
         if (!resolved) { return reject(error::validation_failed); }
     } else if (const auto item = std::get_if<item_operation>(&operation)) {
-        if (!permissions.accepts_registered_actions
-            || game_client::active_input_context().category != "DEFAULTMODE"
-            || get_avatar().is_dead_state()) {
-            return reject(error::not_ready);
-        }
+        if (!map_takes(true)) { return reject(error::not_ready); }
         if (!item_operation_stack(*item)) {
             return reject(
                 error::validation_failed,
@@ -1020,11 +995,7 @@ auto command_lifecycle::validate(
         }
         resolved = item_operation_event(*item);
     } else if (const auto tile = std::get_if<tile_operation>(&operation)) {
-        if (!permissions.accepts_registered_actions
-            || game_client::active_input_context().category != "DEFAULTMODE"
-            || get_avatar().is_dead_state()) {
-            return reject(error::not_ready);
-        }
+        if (!map_takes(true)) { return reject(error::not_ready); }
         const auto event = tile_operation_event(*tile);
         const auto command = event ? tile_operation_of(*event) : std::nullopt;
         if (!command) {
@@ -1037,11 +1008,7 @@ auto command_lifecycle::validate(
         }
         resolved = *event;
     } else if (const auto mode = std::get_if<mode_operation>(&operation)) {
-        if (!permissions.accepts_registered_actions
-            || game_client::active_input_context().category != "DEFAULTMODE"
-            || get_avatar().is_dead_state()) {
-            return reject(error::not_ready);
-        }
+        if (!map_takes(true)) { return reject(error::not_ready); }
         if (const auto checked = mode_operation_check(*mode); !checked) {
             return reject(error::validation_failed, checked.error());
         }

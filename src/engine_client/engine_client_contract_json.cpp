@@ -2,6 +2,7 @@
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_event.h"
 #include "engine_client/engine_client_json_writer.h"
+#include "engine_client/screen_lookup.h"
 #include "exp_grid.h"
 #include "translations.h"
 #include "utils/string_formatter.h"
@@ -1088,11 +1089,10 @@ auto write_screen(json_writer& out, const screen_view& view, const bubble_frame&
         member(out, "affordances", view.affordances);
         if (!view.focus_component.empty() || !view.focus_row.empty()) {
             // A grid that names its squares by place names the focused cell so too.
-            const auto* const part =
-                view.root && !view.focus_component.empty()
-                    ? find_component(*view.root, view.focus_component)
-                    : nullptr;
-            const auto* const grid = part ? std::get_if<grid_body>(&part->body) : nullptr;
+            const auto* const grid =
+                view.focus_component.empty()
+                    ? nullptr
+                    : body_in<grid_body>(view, view.focus_component);
             const auto* const cell = grid && grid->blank ? cell_of(*grid, view.focus_row) : nullptr;
             out.key("focus");
             out.object([&] {

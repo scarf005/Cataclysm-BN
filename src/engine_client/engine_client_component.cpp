@@ -1,6 +1,7 @@
 #include "engine_client/engine_client_component.h"
 
 #include "action.h"
+#include "engine_client/screen_lookup.h"
 #include "game.h"
 #include "game_client/client_input.h"
 #include "game_client/client_shortcut.h"
@@ -658,8 +659,8 @@ auto screen_of(const boundary_state& state, const slot& entry, const bool top) -
         // time, unless it has a denial. An affordance that runs a row performs it only while its
         // list has a row to run.
         const auto performs = [&](const affordance& own) {
-            if (!own.args.row || !result.root) { return true; }
-            const auto* const list = find_component(*result.root, own.args.row->component_id);
+            if (!own.args.row) { return true; }
+            const auto* const list = part_of(result, own.args.row->component_id);
             const auto ids = list != nullptr ? row_ids(*list) : std::nullopt;
             return list != nullptr && (!ids || !ids->empty());
         };
@@ -791,6 +792,10 @@ auto find_component(const component& root, const std::string_view id) -> const c
     return nullptr;
 }
 
+auto part_of(const screen_view& view, const std::string_view id) -> const component* {
+    return view.root ? find_component(*view.root, id) : nullptr;
+}
+
 auto row_ids(const component& value) -> std::optional<std::vector<std::string>> {
     auto result = std::vector<std::string>{};
     if (!collect_rows(value, result)) { return std::nullopt; }
@@ -919,9 +924,14 @@ auto interaction_stack(const boundary_state& state) -> std::vector<screen_view> 
     return result;
 }
 
-auto top_screen(const boundary_state& state) -> screen_view {
-    return screen_of(state, slots_of(state).back(), true);
+auto shown_top(const boundary_state& state) -> std::shared_ptr<const screen_view> {
+    if (state.stack && !state.stack->empty() && state.id == live_boundary_of(state.epoch)) {
+        return {state.stack, &state.stack->back()};
+    }
+    return std::make_shared<const screen_view>(screen_of(state, slots_of(state).back(), true));
 }
+
+auto top_screen(const boundary_state& state) -> screen_view { return *shown_top(state); }
 
 auto shown_row_native_id(const std::string& row_id) -> std::optional<std::string> {
     for (auto offset = std::size_t{0};; offset += maximum_rows) {
@@ -942,8 +952,8 @@ auto read_rows(const choices_request& request, const boundary_state& state)
     if (request.limit == 0 || request.limit > maximum_rows) {
         return std::unexpected(error::resource_limit);
     }
-    const auto top = top_screen(state);
-    const auto* const found = top.root ? find_component(*top.root, request.component_id) : nullptr;
+    const auto top = shown_top(state);
+    const auto* const found = part_of(*top, request.component_id);
     const auto* const held = found ? std::get_if<list_body>(&found->body) : nullptr;
     if (held == nullptr) { return std::unexpected(error::validation_failed); }
     auto result = rows_page{
