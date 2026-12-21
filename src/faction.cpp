@@ -5,6 +5,7 @@
 #include "character.h"
 #include "cursesdef.h"
 #include "debug.h"
+#include "engine_client/engine_client_component.h"
 #include "game.h"
 #include "game_constants.h"
 #include "input.h"
@@ -21,20 +22,25 @@
 #include "math/point.h"
 #include "skill.h"
 #include "utils/string_formatter.h"
+#include "utils/string_utils.h"
 #include "text_snippets.h"
 #include "translations.h"
 #include "type_id.h"
 #include "ui_manager.h"
 
+#include <array>
 #include <bitset>
 #include <cstdlib>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace npc_factions
 {
@@ -482,49 +488,67 @@ bool string_id<faction>::is_valid() const
     return g->faction_manager_ptr->get( *this, false ) != nullptr;
 }
 
-void faction::faction_display( const catacurses::window &fac_w, const int width ) const
+namespace
 {
-    int y = 2;
-    mvwprintz( fac_w, point( width, ++y ), c_light_gray, _( "Attitude to you:           %s" ),
-               fac_ranking_text( likes_u ) );
-    mvwprintz( fac_w, point( width, ++y ), c_light_gray, _( "Faction strength:       %s" ),
-               power );
-    fold_and_print( fac_w, point( width, ++y ), getmaxx( fac_w ) - width - 2, c_light_gray, _( desc ) );
+/// A faction's attitude to the avatar and its strength, as the faction pane lists them over its
+/// description.
+auto faction_facts( const faction &fac ) -> std::vector<std::string>
+{
+    return {
+        string_format( _( "Attitude to you:           %s" ), fac_ranking_text( fac.likes_u ) ),
+        string_format( _( "Faction strength:       %s" ), fac.power ),
+    };
 }
 
-int npc::faction_display( const catacurses::window &fac_w, const int width ) const
+/// One line of a follower's pane.
+struct follower_line {
+    std::string text;
+    nc_color color = c_light_gray;
+    /// Columns right of the pane's left edge.
+    int indent = 0;
+    /// The text folds over as many rows as it needs, and a blank row follows it.
+    bool folds = false;
+};
+/// What the follower pane says of a follower, and how the avatar can reach them.
+struct follower_card {
+    /// 1 within interaction range, 2 within radio range, 0 out of reach.
+    int reach = 0;
+    std::vector<follower_line> lines;
+};
+
+auto follower_card_of( const npc &follower ) -> follower_card
 {
-    int retval = 0;
-    int y = 2;
+    auto card = follower_card{};
     const nc_color col = c_white;
     Character &player_character = get_player_character();
     const tripoint_abs_omt player_abspos = player_character.abs_omt_pos();
+    const auto add = [&]( std::string text, const nc_color color ) {
+        card.lines.push_back( { .text = std::move( text ), .color = color } );
+    };
 
     //get NPC followers, status, direction, location, needs, weapon, etc.
-    mvwprintz( fac_w, point( width, ++y ), c_light_gray,
-               _( "Press enter to talk to this follower" ) );
-    mvwprintz( fac_w, point( width, ++y ), c_light_gray,
-               _( "Press s to swap to this follower" ) );
+    add( _( "Press enter to talk to this follower" ), c_light_gray );
+    add( _( "Press s to swap to this follower" ), c_light_gray );
     std::string can_see;
     nc_color see_color;
 
     static const flag_id json_flag_TWO_WAY_RADIO( "TWO_WAY_RADIO" );
     bool u_has_radio = g->u.has_item_with_flag( json_flag_TWO_WAY_RADIO, true ) ||
                        g->u.has_enchantment_flag( enchantment_flag_id( "RADIO" ) );
-    bool npc_has_radio = has_item_with_flag( json_flag_TWO_WAY_RADIO, true ) ||
-                         has_enchantment_flag( enchantment_flag_id( "RADIO" ) );
+    auto npc_has_radio = follower.has_item_with_flag( json_flag_TWO_WAY_RADIO, true ) ||
+                         follower.has_enchantment_flag( enchantment_flag_id( "RADIO" ) );
     // is the NPC even in the same area as the player?
-    if( rl_dist( player_abspos, abs_omt_pos() ) > 3 ||
-        ( rl_dist( g->u.bub_pos(), bub_pos() ) > SEEX * 2 || !g->u.sees( bub_pos() ) ) ) {
+    if( rl_dist( player_abspos, follower.abs_omt_pos() ) > 3 ||
+        ( rl_dist( g->u.bub_pos(), follower.bub_pos() ) > SEEX * 2 || !g->u.sees( follower.bub_pos() ) ) ) {
         if( u_has_radio && npc_has_radio ) {
             // TODO: better range calculation than just elevation.
             int max_range = 200;
             max_range *= ( 1 + ( g->u.bub_pos().z() * 0.1 ) );
-            max_range *= ( 1 + ( bub_pos().z() * 0.1 ) );
-            if( ( ( g->u.bub_pos().z() >= 0 && bub_pos().z() >= 0 ) ||
-                  ( g->u.bub_pos().z() == bub_pos().z() ) ) &&
-                square_dist( g->u.abs_sm_pos(), abs_sm_pos() ) <= max_range ) {
-                retval = 2;
+            max_range *= ( 1 + ( follower.bub_pos().z() * 0.1 ) );
+            if( ( ( g->u.bub_pos().z() >= 0 && follower.bub_pos().z() >= 0 ) ||
+                  ( g->u.bub_pos().z() == follower.bub_pos().z() ) ) &&
+                square_dist( g->u.abs_sm_pos(), follower.abs_sm_pos() ) <= max_range ) {
+                card.reach = 2;
                 can_see = _( "Within radio range" );
                 see_color = c_light_green;
             } else {
@@ -542,48 +566,46 @@ int npc::faction_display( const catacurses::window &fac_w, const int width ) con
             see_color = c_light_red;
         }
     } else {
-        retval = 1;
+        card.reach = 1;
         can_see = _( "Within interaction range" );
         see_color = c_light_green;
     }
-    mvwprintz( fac_w, point( width, ++y ), see_color, "%s", can_see );
+    add( can_see, see_color );
     nc_color status_col = col;
     std::string current_status = _( "Status: " );
-    if( current_target() != nullptr ) {
+    if( follower.current_target() != nullptr ) {
         current_status += _( "In Combat!" );
         status_col = c_light_red;
-    } else if( in_sleep_state() ) {
+    } else if( follower.in_sleep_state() ) {
         current_status += _( "Sleeping" );
-    } else if( is_following() ) {
+    } else if( follower.is_following() ) {
         current_status += _( "Following" );
-    } else if( is_leader() ) {
+    } else if( follower.is_leader() ) {
         current_status += _( "Leading" );
-    } else if( is_patrolling() ) {
+    } else if( follower.is_patrolling() ) {
         current_status += _( "Patrolling" );
-    } else if( is_guarding() ) {
+    } else if( follower.is_guarding() ) {
         current_status += _( "Guarding" );
     }
-    mvwprintz( fac_w, point( width, ++y ), status_col, current_status );
+    add( current_status, status_col );
 
-    const std::pair <std::string, nc_color> condition = hp_description();
-    mvwprintz( fac_w, point( width, ++y ), condition.second, _( "Condition: " ) + condition.first );
-    const std::pair <std::string, nc_color> hunger_pair = get_hunger_description();
-    const std::pair <std::string, nc_color> thirst_pair = get_thirst_description();
-    const std::pair <std::string, nc_color> fatigue_pair = get_fatigue_description();
+    const std::pair <std::string, nc_color> condition = follower.hp_description();
+    add( _( "Condition: " ) + condition.first, condition.second );
+    const std::pair <std::string, nc_color> hunger_pair = follower.get_hunger_description();
+    const std::pair <std::string, nc_color> thirst_pair = follower.get_thirst_description();
+    const std::pair <std::string, nc_color> fatigue_pair = follower.get_fatigue_description();
     const std::string nominal = pgettext( "needs", "Nominal" );
-    mvwprintz( fac_w, point( width, ++y ), hunger_pair.second,
-               _( "Hunger: " ) + ( hunger_pair.first.empty() ? nominal : hunger_pair.first ) );
-    mvwprintz( fac_w, point( width, ++y ), thirst_pair.second,
-               _( "Thirst: " ) + ( thirst_pair.first.empty() ? nominal : thirst_pair.first ) );
-    mvwprintz( fac_w, point( width, ++y ), fatigue_pair.second,
-               _( "Fatigue: " ) + ( fatigue_pair.first.empty() ? nominal : fatigue_pair.first ) );
-    int lines = fold_and_print( fac_w, point( width, ++y ), getmaxx( fac_w ) - width - 2, c_white,
-                                _( "Wielding: " ) + primary_weapon().tname() );
-    y += lines;
+    add( _( "Hunger: " ) + ( hunger_pair.first.empty() ? nominal : hunger_pair.first ),
+         hunger_pair.second );
+    add( _( "Thirst: " ) + ( thirst_pair.first.empty() ? nominal : thirst_pair.first ),
+         thirst_pair.second );
+    add( _( "Fatigue: " ) + ( fatigue_pair.first.empty() ? nominal : fatigue_pair.first ),
+         fatigue_pair.second );
+    card.lines.push_back( { .text = _( "Wielding: " ) + follower.primary_weapon().tname(), .color = c_white, .folds = true } );
 
     const auto skillslist = Skill::get_skills_sorted_by( [&]( const Skill & a, const Skill & b ) {
-        const int level_a = get_skill_level( a.ident() );
-        const int level_b = get_skill_level( b.ident() );
+        const int level_a = follower.get_skill_level( a.ident() );
+        const int level_b = follower.get_skill_level( b.ident() );
         return localized_compare( std::make_pair( -level_a, a.name() ),
                                   std::make_pair( -level_b, b.name() ) );
     } );
@@ -592,19 +614,53 @@ int npc::faction_display( const catacurses::window &fac_w, const int width ) con
     for( size_t i = 0; i < skillslist.size() && count < 3; i++ ) {
         if( !skillslist[ i ]->is_combat_skill() ) {
             std::string skill_str = string_format( "%s: %d", skillslist[i]->name(),
-                                                   get_skill_level( skillslist[i]->ident() ) );
+                                                   follower.get_skill_level( skillslist[i]->ident() ) );
             skill_strs.push_back( skill_str );
             count += 1;
         }
     }
     std::string best_three_noncombat = _( "Best other skills: " );
     std::string best_skill_text = string_format( _( "Best combat skill: %s: %d" ),
-                                  best_skill().obj().name(), best_skill_level() );
-    mvwprintz( fac_w, point( width, ++y ), col, best_skill_text );
-    mvwprintz( fac_w, point( width, ++y ), col, best_three_noncombat + skill_strs[0] );
-    mvwprintz( fac_w, point( width + 20, ++y ), col, skill_strs[1] );
-    mvwprintz( fac_w, point( width + 20, ++y ), col, skill_strs[2] );
-    return retval;
+                                  follower.best_skill().obj().name(), follower.best_skill_level() );
+    add( best_skill_text, col );
+    add( best_three_noncombat + skill_strs[0], col );
+    card.lines.push_back( { .text = skill_strs[1], .color = col, .indent = 20 } );
+    card.lines.push_back( { .text = skill_strs[2], .color = col, .indent = 20 } );
+    return card;
+}
+
+/// The lines of a follower's card as one text, colored as the pane prints them.
+auto follower_text( const follower_card &card ) -> std::string
+{
+    return join( card.lines | std::views::transform( []( const follower_line & line ) {
+        return colorize( line.text, line.color );
+    } ) | std::ranges::to<std::vector>(), "\n" );
+}
+} // namespace
+
+void faction::faction_display( const catacurses::window &fac_w, const int width ) const
+{
+    auto y = 2;
+    for( const auto &fact : faction_facts( *this ) ) {
+        mvwprintz( fac_w, point( width, ++y ), c_light_gray, fact );
+    }
+    fold_and_print( fac_w, point( width, ++y ), getmaxx( fac_w ) - width - 2, c_light_gray, _( desc ) );
+}
+
+auto npc::faction_display( const catacurses::window &fac_w, const int width ) const -> int
+{
+    const auto card = follower_card_of( *this );
+    auto y = 2;
+    for( const auto &line : card.lines ) {
+        ++y;
+        if( line.folds ) {
+            y += fold_and_print( fac_w, point( width + line.indent, y ), getmaxx( fac_w ) - width - 2,
+                                 line.color, line.text );
+        } else {
+            mvwprintz( fac_w, point( width + line.indent, y ), line.color, line.text );
+        }
+    }
+    return card.reach;
 }
 
 void faction_manager::display() const
@@ -811,6 +867,114 @@ void faction_manager::display() const
         return localized_compare( a->nname(), b->nname() );
     } );
 
+    struct tab_name {
+        tab_mode mode;
+        const char *id;
+        const char *label;
+    };
+    static constexpr auto tab_names = std::array{
+        tab_name{ tab_mode::TAB_FOLLOWERS, "followers", translate_marker( "YOUR FOLLOWERS" ) },
+        tab_name{ tab_mode::TAB_OTHERFACTIONS, "factions", translate_marker( "OTHER FACTIONS" ) },
+        tab_name{ tab_mode::TAB_LORE, "lore", translate_marker( "LORE" ) },
+        tab_name{ tab_mode::TAB_CREATURES, "creatures", translate_marker( "CREATURES" ) },
+    };
+    // A follower is named by their character id, a faction, snippet or creature by its own id.
+    const auto row_ids = [&]() -> std::vector<std::string> {
+        using namespace std::views;
+        switch( tab )
+        {
+            case tab_mode::TAB_FOLLOWERS:
+                return followers | transform( []( const npc * follower ) { return "npc:" + std::to_string( follower->getID().get_value() ); } )
+                | std::ranges::to<std::vector>();
+            case tab_mode::TAB_OTHERFACTIONS:
+                return valfac | transform( []( const faction * fac ) { return "faction:" + fac->id.str(); } ) |
+                std::ranges::to<std::vector>();
+            case tab_mode::TAB_LORE:
+                return lore | keys | transform( []( const snippet_id & id ) { return "snippet:" + id.str(); } ) |
+                std::ranges::to<std::vector>();
+            case tab_mode::TAB_CREATURES:
+                return creatures | transform( []( const mtype_id & id ) { return "monster:" + id.str(); } ) |
+                std::ranges::to<std::vector>();
+            default:
+                return {};
+        }
+    };
+    const auto screen = engine_client::screen_scope( ctxt, "factions", { .view = [&]( const engine_client::boundary_state & )
+    {
+        namespace ec = engine_client;
+        const auto ids = row_ids();
+        auto rows = std::vector<ec::row> {};
+        auto detail = std::string{};
+        auto empty = std::string{};
+        switch( tab ) {
+            case tab_mode::TAB_FOLLOWERS:
+                for( const auto *follower : followers ) {
+                    rows.push_back( { .label = follower->disp_name() } );
+                }
+                detail = npc_ ? follower_text( follower_card_of( *npc_ ) ) : std::string{};
+                empty = _( "You have no followers" );
+                break;
+            case tab_mode::TAB_OTHERFACTIONS:
+                for( const auto *fac : valfac ) {
+                    rows.push_back( { .label = _( fac->name ) } );
+                }
+                detail = cur_fac ? join( faction_facts( *cur_fac ), "\n" ) + "\n" + _( cur_fac->desc ) : std::string{};
+                empty = _( "You don't know of any factions." );
+                break;
+            case tab_mode::TAB_LORE:
+                for( const auto &entry : lore ) {
+                    rows.push_back( { .label = _( entry.second ) } );
+                }
+                detail = snippet ? SNIPPET.get_snippet_by_id( snippet->first ).value().translated() : std::string{};
+                empty = _( "You haven't learned anything about the world." );
+                break;
+            case tab_mode::TAB_CREATURES:
+                for( const auto &id : creatures ) {
+                    rows.push_back( { .label = id->nname(), .markup = string_format( "%s  %s", colorize( id->sym, id->color ), id->nname() ) } );
+                }
+                detail = !cur_creature.is_null() && selection < creatures.size() ?
+                         string_format( "%s  %s", colorize( cur_creature->sym, cur_creature->color ),
+                                        cur_creature->nname() ) + "\n\n" + cur_creature->get_description() : std::string{};
+                empty = _( "You haven't recorded sightings of any creatures.  Taking photos can be a good way to keep track of them." );
+                break;
+            default:
+                break;
+        }
+        for( auto index = size_t{ 0 }; index < rows.size(); ++index ) {
+            rows[index].id = ids[index];
+        }
+        // Only a follower within interaction range takes control, as the native SWAPTONPC does.
+        auto denials = std::vector<ec::denial> {};
+        if( tab != tab_mode::TAB_FOLLOWERS || !npc_ || follower_card_of( *npc_ ).reach != 1 ) {
+            denials.push_back( { .id = "SWAPTONPC", .reason = _( "Only a follower within interaction range can take over." ) } );
+        }
+        return ec::screen_view{
+            .title = _( "Factions" ),
+            .root = ec::tabs( {
+                .id = "factions:tabs",
+                .tabs = tab_names | std::views::transform( [&]( const tab_name & entry )
+                {
+                    return ec::tab_entry{ .id = entry.id, .label = _( entry.label ), .selected = entry.mode == tab };
+                } ) | std::ranges::to<std::vector>(),
+                .select = "factions:tab",
+                .child = ec::split( {
+                    .id = "factions", .relation = "detail",
+                    .children = ec::children_of(
+                    ec::list( { .id = "factions:rows", .rows = std::move( rows ), .selection = "single", .activate = "factions:pick", .empty = empty } ),
+                    ec::component{ .id = "factions:detail", .body = ec::text_body{ .markup = detail } } ),
+                } ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = "factions:tab", .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = "factions:tabs" } } } ),
+                ec::invoke_affordance( { .id = "factions:pick", .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = "factions:rows" } }, .role = "select" } ),
+            },
+            .denials = std::move( denials ),
+            .focus_component = "factions:rows",
+            .focus_row = selection < ids.size() ? ids[selection] : std::string{},
+        };
+    }
+                                                                       } );
+
 
     while( true ) {
         // create a list of NPCs, visible and the ones on overmapbuffer
@@ -869,7 +1033,38 @@ void faction_manager::display() const
         }
 
         ui_manager::redraw();
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+        // A client shows a tab, or moves the cursor to an entry; Enter on a follower is the native CONFIRM,
+        // which talks to them, or calls them back from a mission.
+        if( const auto call = engine_client::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            const auto &row = *call->args.row;
+            if( call->affordance_id == "factions:tab" ) {
+                const auto found = std::ranges::find( tab_names, row, &tab_name::id );
+                if( found != tab_names.end() && found->mode != tab ) {
+                    tab = found->mode;
+                    selection = 0;
+                }
+                continue;
+            }
+            if( call->affordance_id != "factions:pick" ) {
+                continue;
+            }
+            const auto ids = row_ids();
+            const auto found = std::ranges::find( ids, row );
+            if( found == ids.end() ) {
+                continue;
+            }
+            selection = static_cast<size_t>( std::distance( ids.begin(), found ) );
+            if( !call->activates ) {
+                continue;
+            }
+            // The redraw found out how far the follower under the old cursor is; this one may be elsewhere.
+            npc_ = tab == tab_mode::TAB_FOLLOWERS ? followers[selection] : nullptr;
+            const auto reach = npc_ ? follower_card_of( *npc_ ).reach : 0;
+            interactable = reach == 1;
+            radio_interactable = reach == 2;
+            action = "CONFIRM";
+        }
         if( action == "NEXT_TAB" || action == "RIGHT" ) {
             tab = static_cast<tab_mode>( static_cast<int>( tab ) + 1 );
             if( tab >= tab_mode::NUM_TABS ) {
