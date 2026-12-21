@@ -533,10 +533,6 @@ void main_menu::init_strings()
         vNewGameSubItems.emplace_back( pgettext( "Main Menu|New Game",
                                        "Play Now!  (<D|d>efault Scenario)" ) );
         vNewGameSubItems.emplace_back( pgettext( "Main Menu|New Game", "Play N<o|O>w!" ) );
-
-        // Special games don't play well together with shared maps
-        vNewGameSubItems.emplace_back( pgettext( "Main Menu|New Game", "<T|t>utorial" ) );
-        vNewGameSubItems.emplace_back( pgettext( "Main Menu|New Game", "<D|d>efence mode" ) );
     }
     vNewGameHints.clear();
     vNewGameHints.emplace_back(
@@ -548,10 +544,6 @@ void main_menu::init_strings()
         _( "Puts you right in the game, randomly choosing character's traits, profession, skills and other parameters.  Scenario is fixed to Evacuee." ) );
     vNewGameHints.emplace_back(
         _( "Puts you right in the game, randomly choosing scenario and character's traits, profession, skills and other parameters." ) );
-    vNewGameHints.emplace_back(
-        _( "Learn controls and basic game mechanics while exploring a small underground complex." ) );
-    vNewGameHints.emplace_back(
-        _( "Defend against waves of incoming enemies.  This game mode hasn't been updated in a while and may contain bugs." ) );
     vNewGameHotkeys.clear();
     vNewGameHotkeys.reserve( vNewGameSubItems.size() );
     for( const std::string &item : vNewGameSubItems ) {
@@ -1079,12 +1071,8 @@ bool main_menu::new_character_tab()
     g->gamemode.reset();
 
     WORLDINFO *world;
-    if( sel2 == 5 ) {
-        g->gamemode = get_special_game( special_game_type::TUTORIAL );
-        world = world_generator->make_new_world( special_game_type::TUTORIAL );
-    } else if( sel2 == 6 ) {
-        g->gamemode = get_special_game( special_game_type::DEFENSE );
-        world = world_generator->make_new_world( special_game_type::DEFENSE );
+    if( sel2 == 5 || sel2 == 6 ) {
+        return false;
     } else {
         // Pick a world, suppressing prompts if it's "play now" mode.
         bool empty_only = sel2 == 3 || sel2 == 4;
