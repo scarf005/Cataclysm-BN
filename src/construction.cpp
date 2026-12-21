@@ -16,6 +16,7 @@
 #include "craft/crafting_quality.h"
 #include "cursesdef.h"
 #include "debug.h"
+#include "engine_client/engine_client_component.h"
 #include "enums.h"
 #include "event/event.h"
 #include "event/event_bus.h"
@@ -66,10 +67,14 @@
 #include <cmath>
 #include <cstddef>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <ranges>
+#include <string>
 #include <utility>
+#include <vector>
 
 static const activity_id ACT_MULTIPLE_CONSTRUCTION( "ACT_MULTIPLE_CONSTRUCTION" );
 
@@ -380,6 +385,31 @@ static void favorite_remove( const construction_group_str_id &c )
     uistate.favorite_construct_recipes.erase( c );
 }
 
+namespace
+{
+namespace ec = engine_client;
+
+/// The components and affordances of the construction menu.
+constexpr auto construction_tabs = "construction:tabs";
+constexpr auto construction_rows = "construction:rows";
+constexpr auto construction_tab = "construction:tab";
+constexpr auto construction_select = "construction:select";
+constexpr auto construction_filter = "construction:filter";
+
+/// The width a client's text of a group is folded to: wide enough that a line only breaks where
+/// the text does.
+constexpr auto client_text_width = 1000;
+
+auto category_row_id( const construction_category_id &id ) -> std::string { return "category:" + id.str(); }
+auto group_row_id( const construction_group_str_id &id ) -> std::string { return "group:" + id.str(); }
+
+/// How the list shows a group: in its color, and enabled when the player can build it.
+struct group_status {
+    nc_color color;
+    bool buildable;
+};
+} // namespace
+
 std::optional<construction_id> construction_menu( const bool blueprint )
 {
     if( !all_constructions.is_finalized() ) {
@@ -502,6 +532,289 @@ std::optional<construction_id> construction_menu( const bool blueprint )
     const nc_color color_stage = c_light_gray;
     ui_adaptor ui;
 
+    // The text of a group folded to `width`: its header, then a part for each stage it shows.
+    const auto group_buffers = [&]( const construction_group_str_id & current_group, const int width ) {
+        std::vector<std::vector<std::string>> buffers;
+        // Print stages and their requirement.
+        const auto options = constructions_by_group( current_group );
+        const auto separator_line = std::string( width, static_cast<char>( LINE_OXOX ) );
+        auto stage_counter = 0;
+        std::vector<std::string> header_buffer;
+        const auto add_header_line = [&]( const std::string & line ) {
+            const auto folded = foldstring( line, width );
+            header_buffer.insert( header_buffer.end(), folded.begin(), folded.end() );
+        };
+        add_header_line( current_group->name() );
+        add_header_line( " " );
+        const auto origin_from_tile = []( const auto & tile ) -> std::optional<std::string> {
+            if( tile.src.empty() )
+            {
+                return std::nullopt;
+            }
+            return enumerate_as_string( tile.src.begin(), tile.src.end(), []( const auto & source )
+            {
+                return string_format( "'%s'", source.second->name() );
+            }, enumeration_conjunction::arrow );
+        };
+        const auto terrain_it = std::ranges::find_if( options,
+        []( const construction * con_variant ) {
+            return !con_variant->post_terrain.is_empty();
+        } );
+        const auto furniture_it = std::ranges::find_if( options,
+        []( const construction * con_variant ) {
+            return !con_variant->post_furniture.is_empty();
+        } );
+        const auto origin_line = terrain_it != options.end()
+                                 ? origin_from_tile( ( *terrain_it )->post_terrain.obj() )
+                                 : ( furniture_it != options.end()
+                                     ? origin_from_tile( ( *furniture_it )->post_furniture.obj() )
+                                     : std::nullopt );
+        const auto origin_to_display = origin_line.value_or( string_format( "'%s'",
+                                       _( "Bright Nights" ) ) );
+        add_header_line( colorize( _( "Origin: " ) + origin_to_display, c_light_blue ) );
+        add_header_line( separator_line );
+        const auto category_it = [&]() {
+            for( const construction *con_variant : options ) {
+                const auto it = std::ranges::find_if( construct_cat,
+                [&]( const construction_category & cat ) {
+                    return cat.id == con_variant->category;
+                } );
+                if( it != construct_cat.end() ) {
+                    return it;
+                }
+            }
+            return construct_cat.end();
+        }
+        ();
+        if( category_it != construct_cat.end() ) {
+            add_header_line( colorize( _( "Category: " ), c_light_gray ) +
+                             colorize( category_it->name(), c_magenta ) );
+        }
+        add_header_line( separator_line );
+        buffers.push_back( header_buffer );
+        for( const construction *current_con : options ) {
+            stage_counter++;
+            if( hide_unconstructable && !can_construct( *current_con ) ) {
+                continue;
+            }
+            // Update the cached availability of components and tools in the requirement object
+            current_con->requirements->can_make_with_inventory( total_inv, is_crafting_component );
+
+            std::vector<std::string> current_buffer;
+
+            const auto add_folded = [&]( const std::vector<std::string> &folded ) {
+                current_buffer.insert( current_buffer.end(), folded.begin(), folded.end() );
+            };
+            const auto add_line = [&]( const std::string & line ) {
+                add_folded( foldstring( line, width ) );
+            };
+
+            const auto pre_is_ter_or_furn = !current_con->pre_terrain.is_empty() ||
+                                            !current_con->pre_furniture.is_empty();
+            const auto post_is_ter_or_furn = !current_con->post_terrain.is_empty() ||
+                                             !current_con->post_furniture.is_empty();
+
+            // Display final product name only if more than one step.
+            // Assume single stage constructions should be clear
+            // in their title what their result is.
+            if( post_is_ter_or_furn ) {
+                std::string result_name;
+                std::string result_descr;
+                auto result_tile = static_cast<const map_data_common_t *>( nullptr );
+                std::optional<std::string> result_mod_origin;
+                if( !current_con->post_terrain.is_empty() ) {
+                    const auto &result_ter = current_con->post_terrain.obj();
+                    result_name = result_ter.name();
+                    result_descr = result_ter.description.translated();
+                    result_tile = &result_ter;
+                    if( !result_ter.src.empty() ) {
+                        result_mod_origin = enumerate_as_string( result_ter.src.begin(),
+                        result_ter.src.end(), []( const auto & source ) {
+                            return string_format( "'%s'", source.second.str() );
+                        }, enumeration_conjunction::arrow );
+                    }
+                } else {
+                    const auto &result_furn = current_con->post_furniture.obj();
+                    result_name = result_furn.name();
+                    result_descr = result_furn.description.translated();
+                    result_tile = &result_furn;
+                    if( !result_furn.src.empty() ) {
+                        result_mod_origin = enumerate_as_string( result_furn.src.begin(),
+                        result_furn.src.end(), []( const auto & source ) {
+                            return string_format( "'%s'", source.second.str() );
+                        }, enumeration_conjunction::arrow );
+                    }
+                }
+
+                auto stage_line = string_format( _( "Stage/Variant #%d: " ), stage_counter );
+                stage_line += colorize( result_name, color_title );
+                add_line( stage_line );
+
+                if( result_tile != nullptr ) {
+                    add_line( string_format( "%s %s",
+                                             _( "Move cost:" ),
+                                             colorize( string_format( "%d", result_tile->movecost ),
+                                                       color_data ) ) );
+                    const auto indestructible = result_tile->bash.str_min == -1 &&
+                                                result_tile->bash.str_max == -1;
+                    if( indestructible ) {
+                        add_line( string_format( "%s %s", _( "Bash str:" ),
+                                                 colorize( _( "Indestructible" ), color_data ) ) );
+                    } else {
+                        add_line( string_format( "%s %s",
+                                                 _( "Bash str:" ),
+                                                 colorize( string_format( "%d - %d", result_tile->bash.str_min,
+                                                           result_tile->bash.str_max ),
+                                                           color_data ) ) );
+                    }
+                }
+
+                auto result_line = std::string{ _( "Result: " ) };
+                result_line += colorize( result_descr, color_data );
+                add_line( result_line );
+            }
+
+            // display required skill and difficulty
+            if( current_con->required_skills.empty() ) {
+                add_line( _( "No skills required." ) );
+            } else {
+                const auto current_line = _( "Required skills: " ) + enumerate_as_string(
+                                              current_con->required_skills.begin(), current_con->required_skills.end(),
+                []( const std::pair<skill_id, int> &skill ) {
+                    nc_color col;
+                    int s_lvl = g->u.get_skill_level( skill.first );
+                    if( s_lvl < skill.second ) {
+                        col = c_red;
+                    } else if( s_lvl < skill.second * 1.25 ) {
+                        col = c_light_blue;
+                    } else {
+                        col = c_green;
+                    }
+
+                    return colorize( string_format( "%s (%d)", skill.first.obj().name(), skill.second ), col );
+                }, enumeration_conjunction::none );
+                add_line( current_line );
+            }
+
+            // TODO: Textify pre_flags to provide a bit more information.
+            // Example: First step of dig pit could say something about
+            // requiring diggable ground.
+            if( pre_is_ter_or_furn ) {
+                std::string require_string;
+                if( !current_con->pre_furniture.is_empty() ) {
+                    require_string = current_con->pre_furniture->name();
+                } else {
+                    require_string = current_con->pre_terrain->name();
+                }
+                const auto pre_color = has_pre_terrain( *current_con ) ? c_green : c_red;
+                add_line( _( "Requires: " ) + colorize( require_string, pre_color ) );
+            }
+            if( !current_con->pre_note.empty() ) {
+                add_line( _( "Annotation: " ) + colorize( current_con->pre_note, color_data ) );
+            }
+            // get pre-folded versions of the rest of the construction project to be displayed later
+
+            // get time needed
+            add_folded( current_con->get_folded_time_string( width ) );
+
+            {
+                const auto verbose_multipliers = get_option<bool>( "VERBOSE_CRAFTING_SPEED_MODIFIERS" );
+                auto multiplier_color = [&]( int percent ) -> std::string {
+                    if( percent > 100 )
+                    {
+                        return "green";
+                    }
+                    if( percent < 100 )
+                    {
+                        return "red";
+                    }
+                    return verbose_multipliers ? "cyan" : "light_gray";
+                };
+                auto format_multiplier = [&]( const std::string & label,
+                float multiplier ) -> std::string {
+                    const auto percent = static_cast<int>( multiplier * 100 );
+                    return string_format( _( "> %1$s: <color_%2$s>%3$d%%</color>" ), label,
+                                          multiplier_color( percent ), percent );
+                };
+
+                const auto assistants_time_mult =
+                    construction_assistant_time_multiplier( *current_con, g->u );
+                const auto assistants_mult = 1.0f / assistants_time_mult;
+                const auto tools_mult =
+                    crafting_tools_speed_multiplier( g->u, current_con->requirements.obj() );
+                const auto mutation_mult = g->u.mutation_value( "construction_speed_modifier" );
+                const auto ench_mult = 1.0 + g->u.bonus_from_enchantments( 1.0,
+                                       enchantment_value_id( "CONSTRUCTION_SPEED_CON" ) );
+                const auto scaling = get_option<int>( "CONSTRUCTION_SCALING" );
+                const auto game_opt_mult = scaling == 0 ? 9999.0f : 100.0f / scaling;
+                const auto total_mult =
+                    assistants_mult * tools_mult * mutation_mult * game_opt_mult;
+
+                const auto total_label = _( "Total" );
+                const auto multipliers =
+                std::array<std::pair<std::string, float>, 6> { {
+                        { total_label, total_mult },
+                        { _( "Assistants" ), assistants_mult },
+                        { _( "Tools" ), tools_mult },
+                        { _( "Traits" ), mutation_mult },
+                        { _( "Game option" ), game_opt_mult },
+                        { _( "Enchantments" ), ench_mult }
+                    }
+                };
+
+                auto multiplier_lines = std::vector<std::string>();
+                const auto total_percent = static_cast<int>( total_mult * 100 );
+                std::ranges::for_each( multipliers, [&]( const auto & entry ) {
+                    if( entry.first == total_label ) {
+                        return;
+                    }
+                    const auto percent = static_cast<int>( entry.second * 100 );
+                    if( percent == 100 && !verbose_multipliers ) {
+                        return;
+                    }
+                    multiplier_lines.push_back( format_multiplier( entry.first, entry.second ) );
+                } );
+
+                const auto show_total = verbose_multipliers || total_percent != 100 ||
+                                        !multiplier_lines.empty();
+                if( show_total ) {
+                    multiplier_lines.insert( multiplier_lines.begin(),
+                                             format_multiplier( total_label, total_mult ) );
+                }
+
+                if( multiplier_lines.empty() && !verbose_multipliers ) {
+                    add_line( _( "Speed modifiers: <color_cyan>none</color>" ) );
+                } else {
+                    add_line( _( "Speed modifiers:" ) );
+                    std::ranges::for_each( multiplier_lines, [&]( const auto & line ) {
+                        add_line( line );
+                    } );
+                }
+            }
+
+            add_folded( current_con->requirements->get_folded_tools_list( width, color_stage,
+                        total_inv ) );
+
+            const auto get_folded_flags_list = [&]( const auto & flags ) ->
+            std::vector<std::string> {
+                return foldstring(
+                    colorize( _( "Terrain needs: " ), color_stage ) + enumerate_as_string( flags.begin(), flags.end(),
+                []( const auto & flag ) -> std::string { return colorize( flag, color_data ); },
+                enumeration_conjunction::and_ ), width );
+            };
+
+            if( !current_con->pre_flags.empty() ) {
+                add_folded( get_folded_flags_list( current_con->pre_flags ) );
+            }
+
+            add_folded( current_con->requirements->get_folded_components_list( width,
+                        color_stage, total_inv, is_crafting_component ) );
+
+            buffers.push_back( current_buffer );
+        }
+        return buffers;
+    };
+
     const auto recalc_buffer = [&]() {
         const int hint_width = available_window_width;
         const std::string notes_line_combined = std::accumulate( notes.begin(), notes.end(), std::string(),
@@ -530,299 +843,19 @@ std::optional<construction_id> construction_menu( const bool blueprint )
             if( select >= static_cast<int>( constructs.size() ) ) {
                 select = 0;
             }
-            const construction_group_str_id &current_group = constructs[select];
-
             //construct the project list buffer
-
-            // Print stages and their requirement.
-            std::vector<const construction *> options = constructions_by_group( current_group );
-
-            construct_buffers.clear();
             current_construct_breakpoint = 0;
             construct_buffer_breakpoints.clear();
             full_construct_buffer.clear();
-            int stage_counter = 0;
-            std::vector<std::string> header_buffer;
-            const auto add_header_line = [&]( const std::string & line ) {
-                const auto folded = foldstring( line, available_window_width );
-                header_buffer.insert( header_buffer.end(), folded.begin(), folded.end() );
-            };
-            add_header_line( current_group->name() );
-            add_header_line( " " );
-            const auto origin_from_tile = []( const auto & tile ) -> std::optional<std::string> {
-                if( tile.src.empty() )
-                {
-                    return std::nullopt;
-                }
-                return enumerate_as_string( tile.src.begin(), tile.src.end(), []( const auto & source )
-                {
-                    return string_format( "'%s'", source.second->name() );
-                }, enumeration_conjunction::arrow );
-            };
-            const auto terrain_it = std::ranges::find_if( options,
-            []( const construction * con_variant ) {
-                return !con_variant->post_terrain.is_empty();
-            } );
-            const auto furniture_it = std::ranges::find_if( options,
-            []( const construction * con_variant ) {
-                return !con_variant->post_furniture.is_empty();
-            } );
-            const auto origin_line = terrain_it != options.end()
-                                     ? origin_from_tile( ( *terrain_it )->post_terrain.obj() )
-                                     : ( furniture_it != options.end()
-                                         ? origin_from_tile( ( *furniture_it )->post_furniture.obj() )
-                                         : std::nullopt );
-            const auto origin_to_display = origin_line.value_or( string_format( "'%s'",
-                                           _( "Bright Nights" ) ) );
-            add_header_line( colorize( _( "Origin: " ) + origin_to_display, c_light_blue ) );
             construct_separator_line = std::string( available_window_width,
                                                     static_cast<char>( LINE_OXOX ) );
-            add_header_line( construct_separator_line );
-            const auto category_it = [&]() {
-                for( const construction *con_variant : options ) {
-                    const auto it = std::ranges::find_if( construct_cat,
-                    [&]( const construction_category & cat ) {
-                        return cat.id == con_variant->category;
-                    } );
-                    if( it != construct_cat.end() ) {
-                        return it;
-                    }
-                }
-                return construct_cat.end();
-            }
-            ();
-            if( category_it != construct_cat.end() ) {
-                add_header_line( colorize( _( "Category: " ), c_light_gray ) +
-                                 colorize( category_it->name(), c_magenta ) );
-            }
-            add_header_line( construct_separator_line );
-            construct_buffers.push_back( header_buffer );
+            construct_buffers = group_buffers( constructs[select], available_window_width );
             if( filter_mode ) {
                 tab_status_line = string_format( _( "* %d results in category *" ),
                                                  static_cast<int>( constructs.size() ) );
             } else {
                 tab_status_line = string_format( _( "* No hidden recipe - %d in category *" ),
                                                  current_category_total );
-            }
-            for( const construction *current_con : options ) {
-                stage_counter++;
-                if( hide_unconstructable && !can_construct( *current_con ) ) {
-                    continue;
-                }
-                // Update the cached availability of components and tools in the requirement object
-                current_con->requirements->can_make_with_inventory( total_inv, is_crafting_component );
-
-                std::vector<std::string> current_buffer;
-
-                const auto add_folded = [&]( const std::vector<std::string> &folded ) {
-                    current_buffer.insert( current_buffer.end(), folded.begin(), folded.end() );
-                };
-                const auto add_line = [&]( const std::string & line ) {
-                    add_folded( foldstring( line, available_window_width ) );
-                };
-
-                bool pre_is_ter_or_furn = !current_con->pre_terrain.is_empty() ||
-                                          !current_con->pre_furniture.is_empty();
-                bool post_is_ter_or_furn = !current_con->post_terrain.is_empty() ||
-                                           !current_con->post_furniture.is_empty();
-
-                // Display final product name only if more than one step.
-                // Assume single stage constructions should be clear
-                // in their title what their result is.
-                if( post_is_ter_or_furn ) {
-                    std::string result_name;
-                    std::string result_descr;
-                    const map_data_common_t *result_tile = nullptr;
-                    std::optional<std::string> result_mod_origin;
-                    if( !current_con->post_terrain.is_empty() ) {
-                        const ter_t &result_ter = current_con->post_terrain.obj();
-                        result_name = result_ter.name();
-                        result_descr = result_ter.description.translated();
-                        result_tile = &result_ter;
-                        if( !result_ter.src.empty() ) {
-                            result_mod_origin = enumerate_as_string( result_ter.src.begin(),
-                            result_ter.src.end(), []( const auto & source ) {
-                                return string_format( "'%s'", source.second.str() );
-                            }, enumeration_conjunction::arrow );
-                        }
-                    } else {
-                        const furn_t &result_furn = current_con->post_furniture.obj();
-                        result_name = result_furn.name();
-                        result_descr = result_furn.description.translated();
-                        result_tile = &result_furn;
-                        if( !result_furn.src.empty() ) {
-                            result_mod_origin = enumerate_as_string( result_furn.src.begin(),
-                            result_furn.src.end(), []( const auto & source ) {
-                                return string_format( "'%s'", source.second.str() );
-                            }, enumeration_conjunction::arrow );
-                        }
-                    }
-
-                    std::string stage_line = string_format( _( "Stage/Variant #%d: " ), stage_counter );
-                    stage_line += colorize( result_name, color_title );
-                    add_line( stage_line );
-
-                    if( result_tile != nullptr ) {
-                        add_line( string_format( "%s %s",
-                                                 _( "Move cost:" ),
-                                                 colorize( string_format( "%d", result_tile->movecost ),
-                                                           color_data ) ) );
-                        const bool indestructible = result_tile->bash.str_min == -1 &&
-                                                    result_tile->bash.str_max == -1;
-                        if( indestructible ) {
-                            add_line( string_format( "%s %s", _( "Bash str:" ),
-                                                     colorize( _( "Indestructible" ), color_data ) ) );
-                        } else {
-                            add_line( string_format( "%s %s",
-                                                     _( "Bash str:" ),
-                                                     colorize( string_format( "%d - %d", result_tile->bash.str_min,
-                                                               result_tile->bash.str_max ),
-                                                               color_data ) ) );
-                        }
-                    }
-
-                    std::string result_line = _( "Result: " );
-                    result_line += colorize( result_descr, color_data );
-                    add_line( result_line );
-                }
-
-                // display required skill and difficulty
-                if( current_con->required_skills.empty() ) {
-                    add_line( _( "No skills required." ) );
-                } else {
-                    std::string current_line = _( "Required skills: " ) + enumerate_as_string(
-                                                   current_con->required_skills.begin(), current_con->required_skills.end(),
-                    []( const std::pair<skill_id, int> &skill ) {
-                        nc_color col;
-                        int s_lvl = g->u.get_skill_level( skill.first );
-                        if( s_lvl < skill.second ) {
-                            col = c_red;
-                        } else if( s_lvl < skill.second * 1.25 ) {
-                            col = c_light_blue;
-                        } else {
-                            col = c_green;
-                        }
-
-                        return colorize( string_format( "%s (%d)", skill.first.obj().name(), skill.second ), col );
-                    }, enumeration_conjunction::none );
-                    add_line( current_line );
-                }
-
-                // TODO: Textify pre_flags to provide a bit more information.
-                // Example: First step of dig pit could say something about
-                // requiring diggable ground.
-                if( pre_is_ter_or_furn ) {
-                    std::string require_string;
-                    if( !current_con->pre_furniture.is_empty() ) {
-                        require_string = current_con->pre_furniture->name();
-                    } else {
-                        require_string = current_con->pre_terrain->name();
-                    }
-                    nc_color pre_color = has_pre_terrain( *current_con ) ? c_green : c_red;
-                    add_line( _( "Requires: " ) + colorize( require_string, pre_color ) );
-                }
-                if( !current_con->pre_note.empty() ) {
-                    add_line( _( "Annotation: " ) + colorize( current_con->pre_note, color_data ) );
-                }
-                // get pre-folded versions of the rest of the construction project to be displayed later
-
-                // get time needed
-                add_folded( current_con->get_folded_time_string( available_window_width ) );
-
-                {
-                    const auto verbose_multipliers = get_option<bool>( "VERBOSE_CRAFTING_SPEED_MODIFIERS" );
-                    auto multiplier_color = [&]( int percent ) -> std::string {
-                        if( percent > 100 )
-                        {
-                            return "green";
-                        }
-                        if( percent < 100 )
-                        {
-                            return "red";
-                        }
-                        return verbose_multipliers ? "cyan" : "light_gray";
-                    };
-                    auto format_multiplier = [&]( const std::string & label,
-                    float multiplier ) -> std::string {
-                        const auto percent = static_cast<int>( multiplier * 100 );
-                        return string_format( _( "> %1$s: <color_%2$s>%3$d%%</color>" ), label,
-                                              multiplier_color( percent ), percent );
-                    };
-
-                    const auto assistants_time_mult =
-                        construction_assistant_time_multiplier( *current_con, g->u );
-                    const auto assistants_mult = 1.0f / assistants_time_mult;
-                    const auto tools_mult =
-                        crafting_tools_speed_multiplier( g->u, current_con->requirements.obj() );
-                    const auto mutation_mult = g->u.mutation_value( "construction_speed_modifier" );
-                    const auto ench_mult = 1.0 + g->u.bonus_from_enchantments( 1.0,
-                                           enchantment_value_id( "CONSTRUCTION_SPEED_CON" ) );
-                    const auto scaling = get_option<int>( "CONSTRUCTION_SCALING" );
-                    const auto game_opt_mult = scaling == 0 ? 9999.0f : 100.0f / scaling;
-                    const auto total_mult =
-                        assistants_mult * tools_mult * mutation_mult * game_opt_mult;
-
-                    const auto total_label = _( "Total" );
-                    const auto multipliers =
-                    std::array<std::pair<std::string, float>, 6> { {
-                            { total_label, total_mult },
-                            { _( "Assistants" ), assistants_mult },
-                            { _( "Tools" ), tools_mult },
-                            { _( "Traits" ), mutation_mult },
-                            { _( "Game option" ), game_opt_mult },
-                            { _( "Enchantments" ), ench_mult }
-                        }
-                    };
-
-                    auto multiplier_lines = std::vector<std::string>();
-                    const auto total_percent = static_cast<int>( total_mult * 100 );
-                    std::ranges::for_each( multipliers, [&]( const auto & entry ) {
-                        if( entry.first == total_label ) {
-                            return;
-                        }
-                        const auto percent = static_cast<int>( entry.second * 100 );
-                        if( percent == 100 && !verbose_multipliers ) {
-                            return;
-                        }
-                        multiplier_lines.push_back( format_multiplier( entry.first, entry.second ) );
-                    } );
-
-                    const auto show_total = verbose_multipliers || total_percent != 100 ||
-                                            !multiplier_lines.empty();
-                    if( show_total ) {
-                        multiplier_lines.insert( multiplier_lines.begin(),
-                                                 format_multiplier( total_label, total_mult ) );
-                    }
-
-                    if( multiplier_lines.empty() && !verbose_multipliers ) {
-                        add_line( _( "Speed modifiers: <color_cyan>none</color>" ) );
-                    } else {
-                        add_line( _( "Speed modifiers:" ) );
-                        std::ranges::for_each( multiplier_lines, [&]( const auto & line ) {
-                            add_line( line );
-                        } );
-                    }
-                }
-
-                add_folded( current_con->requirements->get_folded_tools_list( available_window_width, color_stage,
-                            total_inv ) );
-
-                const auto get_folded_flags_list = [&]( const auto & flags ) ->
-                std::vector<std::string> {
-                    return foldstring(
-                        colorize( _( "Terrain needs: " ), color_stage ) + enumerate_as_string( flags.begin(), flags.end(),
-                    []( const auto & flag ) -> std::string { return colorize( flag, color_data ); },
-                    enumeration_conjunction::and_ ), available_window_width );
-                };
-
-                if( !current_con->pre_flags.empty() ) {
-                    add_folded( get_folded_flags_list( current_con->pre_flags ) );
-                }
-
-                add_folded( current_con->requirements->get_folded_components_list( available_window_width,
-                            color_stage, total_inv, is_crafting_component ) );
-
-                construct_buffers.push_back( current_buffer );
             }
 
             //determine where the printing starts for each project, so it can be scrolled to those points
@@ -875,6 +908,28 @@ std::optional<construction_id> construction_menu( const bool blueprint )
         ui.position_from_window( w_con );
     } );
     ui.mark_resize();
+
+    // How fast the player builds the first stage of the selected group, in percent of its base
+    // time; none when there is no group or no time.
+    const auto selected_speed_percent = [&]() -> std::optional<int> {
+        if( constructs.empty() || select < 0 || static_cast<size_t>( select ) >= constructs.size() )
+        {
+            return std::nullopt;
+        }
+        const auto group_options = constructions_by_group( constructs[select] );
+        if( group_options.empty() )
+        {
+            return std::nullopt;
+        }
+        const auto *first_option = group_options.front();
+        const auto base_time = to_moves<int>( first_option->time );
+        const auto adjusted_time = first_option->adjusted_time();
+        if( base_time <= 0 || adjusted_time <= 0 )
+        {
+            return std::nullopt;
+        }
+        return static_cast<int>( std::round( 100.0f * base_time / static_cast<float>( adjusted_time ) ) );
+    };
 
     ui.on_redraw( [&]( ui_adaptor & ui ) {
         draw_grid( w_con, w_list_width + w_list_x0 );
@@ -934,23 +989,12 @@ std::optional<construction_id> construction_menu( const bool blueprint )
         mvwputch( w_tabs, point( 0, 2 ), BORDER_COLOR, LINE_OXXO );
         mvwputch( w_tabs, point( tabs_width - 1, 2 ), BORDER_COLOR, LINE_OOXX );
         std::optional<std::pair<nc_color, std::string>> construction_speed_line;
-        if( !constructs.empty() && select >= 0 && static_cast<size_t>( select ) < constructs.size() ) {
-            const construction_group_str_id &current_group = constructs[select];
-            const std::vector<const construction *> group_options = constructions_by_group( current_group );
-            if( !group_options.empty() ) {
-                const construction *first_option = group_options.front();
-                const int base_time = to_moves<int>( first_option->time );
-                const int adjusted_time = first_option->adjusted_time();
-                if( base_time > 0 && adjusted_time > 0 ) {
-                    const int speed_percent = static_cast<int>( std::round( 100.0f * base_time /
-                                              static_cast<float>( adjusted_time ) ) );
-                    const bool is_slow = speed_percent < 100;
-                    const nc_color line_color = is_slow ? i_yellow : i_green;
-                    construction_speed_line = std::pair<nc_color, std::string> {
-                        line_color, string_format( _( "Construction speed %d%%" ), speed_percent )
-                    };
-                }
-            }
+        if( const auto speed_percent = selected_speed_percent() ) {
+            const bool is_slow = *speed_percent < 100;
+            const nc_color line_color = is_slow ? i_yellow : i_green;
+            construction_speed_line = std::pair<nc_color, std::string> {
+                line_color, string_format( _( "Construction speed %d%%" ), *speed_percent )
+            };
         }
         if( filter_mode ) {
             const std::string display_label = label_for( 0 );
@@ -1066,6 +1110,123 @@ std::optional<construction_id> construction_menu( const bool blueprint )
 
         wnoutrefresh( w_list );
     } );
+
+    // What a group shows does not change while the menu is open: neither the inventory nor the
+    // squares around the player do. A client reads it once per group.
+    auto group_statuses = std::map<construction_group_str_id, group_status> {};
+    const auto status_of = [&]( const construction_group_str_id & group ) -> group_status {
+        if( const auto found = group_statuses.find( group ); found != group_statuses.end() )
+        {
+            return found->second;
+        }
+        const auto status = group_status{
+            .color = construction_color( group, false ), .buildable = player_can_build( g->u, total_inv, group ),
+        };
+        group_statuses.emplace( group, status );
+        return status;
+    };
+    // The selected group's header and stages as the pane beside the list prints them, without its
+    // folds and separators; read again only when the group or the shown stages change.
+    struct {
+        construction_group_str_id group = construction_group_str_id::NULL_ID();
+        bool hide_unconstructable = false;
+        std::vector<std::string> parts;
+    } client_text;
+    const auto read_client_text = [&]( const construction_group_str_id & group ) -> void {
+        if( client_text.group == group && client_text.hide_unconstructable == hide_unconstructable )
+        {
+            return;
+        }
+        const auto separator = std::string( client_text_width, static_cast<char>( LINE_OXOX ) );
+        const auto unseparated = [&]( const std::vector<std::string> &lines )
+        {
+            return join( lines | std::views::filter( [&]( const std::string & line ) {
+                return line != separator;
+            } ) | std::ranges::to<std::vector>(), "\n" );
+        };
+        const auto buffers = group_buffers( group, client_text_width );
+        client_text.group = group;
+        client_text.hide_unconstructable = hide_unconstructable;
+        client_text.parts = buffers | std::views::transform( unseparated ) | std::ranges::to<std::vector>();
+    };
+    // The categories as tabs over the groups of the shown one, beside the text of the selected
+    // group. While a filter is shown, one tab stands for its results, as natively.
+    const auto construction_view = [&]() -> ec::screen_view {
+        const auto has_line = select >= 0 && static_cast<size_t>( select ) < constructs.size();
+        auto rows = std::vector<ec::row> {};
+        for( auto index = 0; index < static_cast<int>( constructs.size() ); ++index )
+        {
+            const auto &group = constructs[index];
+            const auto status = status_of( group );
+            const auto buildable = blueprint || status.buildable;
+            rows.push_back( {
+                .id = group_row_id( group ), .label = group->name(),
+.denial = buildable ? std::string{} : _( "You can't build that!" ),
+                .enabled = buildable, .selected = index == select,
+                .favorite = is_favorite( group ), .color = string_from_color( status.color ),
+            } );
+        }
+        auto parts = ec::children_of( ec::list( {
+            .id = construction_rows, .rows = std::move( rows ), .selection = "single", .activate = construction_select,
+            .filterable = true, .filter = filter, .search = construction_filter,
+        } ) );
+        if( has_line )
+        {
+            read_client_text( constructs[select] );
+            const auto &text = client_text.parts;
+            for( auto index = 0; index < static_cast<int>( text.size() ); ++index ) {
+                parts.push_back( {
+.id = index == 0 ? std::string{ "construction:summary" } : "construction:stage:" + std::to_string( index ),
+                    .body = ec::text_body{ .markup = text[index] },
+                } );
+            }
+        }
+        auto stats = std::vector<ec::panel_stat> {};
+        if( const auto speed_percent = selected_speed_percent() )
+        {
+            stats.push_back( {
+                .key = "speed", .label = _( "Construction speed:" ), .value = std::to_string( *speed_percent ),
+                .unit = "%", .tone = *speed_percent < 100 ? "bad" : "good",
+            } );
+        }
+        if( !tab_status_line.empty() )
+        {
+            stats.push_back( { .key = "total", .label = _( "Category:" ), .value = tab_status_line } );
+        }
+        auto tabs = std::vector<ec::tab_entry> {};
+        if( filter_mode )
+        {
+            tabs.push_back( { .id = "searched", .label = _( "Searched" ), .selected = true } );
+        } else
+        {
+            tabs = std::views::iota( 0, static_cast<int>( construct_cat_order.size() ) ) |
+            std::views::transform( [&]( const int index ) {
+                const auto &cat = construct_cat[construct_cat_order[index]];
+                return ec::tab_entry{ .id = category_row_id( cat.id ), .label = cat.name(), .selected = index == tabindex };
+            } ) | std::ranges::to<std::vector>();
+        }
+        auto affordances = std::vector<ec::affordance> {
+            ec::invoke_affordance( { .id = construction_select, .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = construction_rows } }, .role = "select" } ),
+            ec::invoke_affordance( { .id = construction_filter, .label = ctxt.get_action_name( "FILTER" ), .args = { .text = ec::text_shape{ .initial = filter } } } ),
+        };
+        if( !filter_mode )
+        {
+            affordances.push_back( ec::invoke_affordance( { .id = construction_tab, .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = construction_tabs } } } ) );
+        }
+        return {
+            .title = _( "Construction" ),
+            .root = ec::panel( {
+                .id = "construction:panel", .stats = std::move( stats ),
+                .child = ec::tabs( {
+                    .id = construction_tabs, .tabs = std::move( tabs ), .select = filter_mode ? "" : construction_tab,
+                    .child = ec::split( { .id = "construction", .relation = "detail", .active = construction_rows, .children = std::move( parts ) } ),
+                } ),
+            } ),
+            .affordances = std::move( affordances ), .focus_component = construction_rows,
+            .focus_row = has_line ? group_row_id( constructs[select] ) : std::string{},
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "construction", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return construction_view(); } } );
 
     do {
         if( update_cat ) {
@@ -1323,7 +1484,40 @@ std::optional<construction_id> construction_menu( const bool blueprint )
 
         ui_manager::redraw();
 
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+        // A client shows a category, moves the cursor to a group, or sets the filter, as the
+        // native keys and prompt do; Enter on a group is the native CONFIRM.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() );
+            call && call->affordance_id.starts_with( "construction:" ) ) {
+            const auto &id = call->affordance_id;
+            action.clear();
+            if( id == construction_filter && call->args.text ) {
+                filter = *call->args.text;
+                uistate.construction_filter = filter;
+                set_filter_mode( !filter.empty() );
+                update_info = true;
+                update_cat = true;
+            } else if( id == construction_tab && call->args.row && !filter_mode ) {
+                const auto found = std::ranges::find( construct_cat_order,
+                *call->args.row, [&]( const size_t idx ) {
+                    return category_row_id( construct_cat[idx].id );
+                } );
+                if( found != construct_cat_order.end() ) {
+                    tabindex = static_cast<int>( std::distance( construct_cat_order.begin(), found ) );
+                    update_info = true;
+                    update_cat = true;
+                }
+            } else if( id == construction_select && call->args.row ) {
+                const auto found = std::ranges::find( constructs, *call->args.row, group_row_id );
+                if( found != constructs.end() ) {
+                    select = static_cast<int>( std::distance( constructs.begin(), found ) );
+                    update_info = true;
+                    if( call->activates ) {
+                        action = "CONFIRM";
+                    }
+                }
+            }
+        }
         if( action == "FILTER" ) {
             struct filter_example {
                 char key;
