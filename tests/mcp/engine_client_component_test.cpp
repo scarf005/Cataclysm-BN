@@ -421,6 +421,77 @@ TEST_CASE("a covered list keeps the rows it showed on top", "[engine_client_comp
     CHECK(menu.ret == UILIST_CANCEL);
 }
 
+/// A uilist filters as its filter prompt is typed in. The covered list used to show the rows it
+/// had when the prompt opened, so a client saw the full list behind a prompt that had filtered it.
+/// This opens a real list, types into its filter prompt without confirming, and checks that the
+/// covered list shows only the rows the typed text leaves, and every row again once it is cleared.
+TEST_CASE(
+    "a list under its filter prompt filters as it is typed",
+    "[engine_client_component][covered][uilist_filter]") {
+    const auto guard = client_screen_test::screen_guard{};
+    const auto covered_list = [] {
+        const auto state = ec::capture_boundary({.epoch = "epoch:test", .ready = ready()});
+        REQUIRE(state.has_value());
+        const auto stack = ec::interaction_stack(*state);
+        const auto covered =
+            std::ranges::find(stack, std::string{"uilist"}, &ec::screen_view::kind);
+        REQUIRE(covered != stack.end());
+        REQUIRE(std::next(covered) != stack.end());
+        CHECK(covered->affordances.empty());
+        return find(*covered, "list:choices");
+    };
+    // Typing, as a client's field sends it: the prompt stays open.
+    const auto type = [](const client::interaction_snapshot& snapshot, std::string text) {
+        return client_screen_test::event_of({
+            .interaction =
+                client::interaction_command{
+                    .input_id = snapshot.input_id,
+                    .operation = client::interaction_operation::fill,
+                    .target_id = snapshot.field->id,
+                    .value = std::move(text),
+                    .submit = false,
+                },
+        });
+    };
+    auto menu = uilist{};
+    menu.text = "List";
+    menu.filtering = true;
+    menu.addentry(1, true, 'a', "first");
+    menu.addentry(2, true, 'b', "second");
+    menu.addentry(3, true, 'c', "third");
+    auto stage = 0;
+    client_screen_test::open_stack(
+        [&] { menu.query(); },
+        [&](const auto& snapshot, const auto& top) {
+            switch (stage++) {
+                case 0:
+                    REQUIRE(top.kind == "uilist");
+                    return client_screen_test::run_action("FILTER");
+                case 1:
+                    REQUIRE(snapshot.field);
+                    return type(snapshot, "sec");
+                case 2: {
+                    REQUIRE(snapshot.field);
+                    const auto list = covered_list();
+                    CHECK(row_ids_of(list) == std::vector<std::string>{"entry:2"});
+                    CHECK(body<ec::list_body>(list).filter == "sec");
+                    CHECK(list.affordances.empty());
+                    return type(snapshot, "");
+                }
+                case 3: {
+                    REQUIRE(snapshot.field);
+                    CHECK(row_ids_of(covered_list())
+                          == std::vector<std::string>{"entry:1", "entry:2", "entry:3"});
+                    return client_screen_test::cancel(snapshot);
+                }
+                default:
+                    return client_screen_test::cancel(snapshot);
+            }
+        });
+    CHECK(stage == 5);
+    CHECK(menu.ret == UILIST_CANCEL);
+}
+
 TEST_CASE(
     "an expectation scope follows the arguments an affordance takes", "[engine_client_component]") {
     const auto view = top_of(boundary(menu()));

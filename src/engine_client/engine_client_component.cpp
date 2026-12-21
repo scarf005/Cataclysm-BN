@@ -5,6 +5,7 @@
 #include "game.h"
 #include "game_client/client_input.h"
 #include "game_client/client_shortcut.h"
+#include "game_client/context_interaction.h"
 #include "input.h"
 #include "translations.h"
 #include "utils/string_utils.h"
@@ -128,6 +129,8 @@ auto make_list(build& b) -> std::optional<component> {
          .total = native.choice_total,
          .offset = native.choice_offset,
          .filterable = native.filterable});
+    // The list says what it holds, also while it is covered and offers no filter.
+    if (native.filterable) { std::get<list_body>(result.body).filter = native.filter; }
     if (native.filterable
         && std::ranges::find(b.state.actions, filter_action, &action::id) != b.state.actions.end()) {
         result.affordances.push_back(filter_action);
@@ -138,7 +141,6 @@ auto make_list(build& b) -> std::optional<component> {
              .label = native_label(b.state, {filter_action}),
              .args = {.text = text_shape{}},
              .runs = invoke_kind::screen}));
-        std::get<list_body>(result.body).filter = native.filter;
     }
     if (std::get<list_body>(result.body).selection != "none") {
         auto& body = std::get<list_body>(result.body);
@@ -353,9 +355,8 @@ auto generic(const interaction_snapshot& native) -> bool {
         && !native.target;
 }
 
-/// The generic screen: message, field, list and editors, in reading order.
-auto generic_view(const boundary_state& state) -> screen_view {
-    const auto& native = *state.interaction;
+/// The generic screen of `native`: message, field, list and editors, in reading order.
+auto generic_view(const boundary_state& state, const interaction_snapshot& native) -> screen_view {
     auto b = build{.native = native, .state = state};
     auto parts = std::vector<component>{};
     const auto add = [&](std::optional<component> part) {
@@ -501,6 +502,8 @@ struct slot {
     std::string role = {};
     std::string context = {};
     const view_provider* view = nullptr;
+    /// The context the live screen reads input in; nullptr for an entry that is no scope.
+    const input_context* input = nullptr;
     /// The live screen's last generic description, which `screen_of` keeps; nullptr for an entry
     /// that is no scope.
     std::optional<screen_view>* generic = nullptr;
@@ -520,6 +523,7 @@ auto slots_of(const boundary_state& state) -> std::vector<slot> {
              .role = screen.role,
              .context = screen.context->get_category(),
              .view = &screen.view,
+             .input = screen.context,
              .generic = &screen.generic});
     }
     // A view that reads input without a scope lives for one read: its id is new on every boundary,
@@ -587,10 +591,24 @@ auto drop_unoffered(component& value, const std::vector<affordance>& offered_aff
     for (auto& child : value.children) { drop_unoffered(child, offered_affordances); }
 }
 
+/// What a covered screen without a provider describes now, read from its own interaction while it
+/// still registers one, such as a list under the filter prompt it opened; nullopt for none.
+auto covered_interaction(const boundary_state& state, const slot& entry)
+    -> std::optional<interaction_snapshot> {
+    if (entry.input == nullptr) { return std::nullopt; }
+    // No more rows than the top screen shows, so the boundary's byte bound holds for both.
+    const auto limit =
+        state.interaction && state.interaction->choice_total > 0
+            ? state.interaction->choices.size()
+            : maximum_rows;
+    auto live = game_client::interaction_of(*entry.input, {.limit = limit});
+    return live && generic(*live) ? live : std::nullopt;
+}
+
 /// The content of an entry. Only the top screen reads the native interaction, for it belongs to the
 /// view that is reading input now, and only the top has affordances. A covered screen without a
-/// provider shows what the generic path described while it was on top, such as a list under the
-/// filter prompt it opened.
+/// provider shows its own interaction while it registers one, such as a list under the filter
+/// prompt it opened, else what the generic path described while it was on top.
 auto screen_of(const boundary_state& state, const slot& entry, const bool top) -> screen_view {
     auto result = screen_view{};
     auto described = true;
@@ -604,11 +622,13 @@ auto screen_of(const boundary_state& state, const slot& entry, const bool top) -
     } else if (provided) {
         result = (*entry.view)(state);
     } else if (top && state.interaction && generic(*state.interaction)) {
-        result = generic_view(state);
+        result = generic_view(state, *state.interaction);
         if (entry.generic != nullptr) { *entry.generic = result; }
     } else if (top && active.context != nullptr) {
         result = drawn_view(state);
         drawn = true;
+    } else if (const auto live = top ? std::nullopt : covered_interaction(state, entry); live) {
+        result = generic_view(state, *live);
     } else if (!top && entry.generic != nullptr && *entry.generic) {
         result = **entry.generic;
     } else {

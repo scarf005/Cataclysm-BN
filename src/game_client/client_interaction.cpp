@@ -5,6 +5,7 @@
 #include "game_client/client_input.h"
 #include "game_client/client_interaction_validation.h"
 #include "game_client/client_memory.h"
+#include "game_client/context_interaction.h"
 #include "input.h"
 #include "ui_manager.h"
 #include "utils/char_validity_check.h"
@@ -496,6 +497,12 @@ auto set_overmap_tiles(const bool tiles) -> void { wire_overmap_tiles = tiles; }
 
 auto current_interaction(interaction_page page) -> interaction_snapshot {
     return materialize(acquire_active(), page);
+}
+
+auto interaction_of(const input_context& context, const interaction_page page)
+    -> std::optional<interaction_snapshot> {
+    if (provider_for(context) == nullptr) { return std::nullopt; }
+    return materialize(acquire(context), page);
 }
 
 auto resolve_interaction_command(const interaction_command& command)

@@ -1153,6 +1153,9 @@ void uilist::query( bool loop, int timeout )
         if( scrollby( scroll_amount_from_action( ret_act ) ) ) {
             /* nothing */
         } else if( filtering && ret_act == "FILTER" ) {
+            // Under its filter prompt the list still describes itself, so a client sees the rows
+            // the filter leaves as it is typed.
+            const auto covered = game_client::interaction_scope( ctxt, [this]() { return as_interaction(); } );
             inputfilter();
         } else if( categories.size() > 1 && ( ret_act == "LEFT" || ret_act == "RIGHT" ) ) {
             cycle_category( ret_act == "RIGHT" );
