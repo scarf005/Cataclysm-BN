@@ -1,4 +1,5 @@
 #include "martialarts.h"
+#include "engine_client/engine_client_component.h"
 
 #include "avatar.h"
 #include "character.h"
@@ -1696,6 +1697,15 @@ auto ma_style_callback::key( const input_context &ctxt, const input_event &event
             draw_scrollbar( w, selected, height, iLines, point_south, BORDER_COLOR, true );
             wnoutrefresh( w );
         } );
+
+        namespace ec = engine_client;
+        const auto view = [&]( const ec::boundary_state & ) -> ec::screen_view {
+            return {
+                .title = ma.name.translated(),
+                .root = ec::component{ .id = "style:description", .body = ec::text_body{ .markup = text } },
+            };
+        };
+        const auto screen = ec::screen_scope( ict, "martial_art_style", { .view = view } );
 
         do {
             if( selected < 0 ) {

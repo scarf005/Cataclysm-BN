@@ -1,4 +1,5 @@
 #include "string_editor_window.h"
+#include "engine_client/engine_client_component.h"
 
 #if defined(TILES)
 #include "sdl/sdl_wrappers.h"
@@ -612,6 +613,41 @@ std::pair<bool, std::string> string_editor_window::query_string()
     } );
 #endif
 
+    // The diary and Lua console share this editor. A client edits the full, unfolded text.
+    namespace ec = engine_client;
+    constexpr auto fill = "editor:fill";
+    constexpr auto submit = "editor:submit";
+    constexpr auto cancel = "editor:cancel";
+    const auto view = [&]( const ec::boundary_state & ) -> ec::screen_view {
+        const auto text = ec::arg_shape{ .text = ec::text_shape{ .field_id = "editor:text" } };
+        return {
+            .root = ec::component{
+                .id = "editor", .affordances = { fill, submit },
+                .body = ec::form_body{
+                    .fields = { {
+                            .id = "editor:text", .label = _( "Text" ), .value = _utext.str(),
+                            .multiline = true, .cursor = _position
+                        }
+                    },
+                    .submit = submit,
+                },
+            },
+            .affordances = {
+                ec::invoke_affordance( { .id = fill, .label = _( "Edit" ), .args = text } ),
+                ec::invoke_affordance( {
+                    .id = submit, .label = ctxt->get_action_name( "TEXT.CONFIRM" ), .args = text,
+                    .role = "confirm", .covers = "TEXT.CONFIRM",
+                } ),
+                ec::invoke_affordance( {
+                    .id = cancel, .label = ctxt->get_action_name( "TEXT.QUIT" ),
+                    .role = "cancel", .covers = "TEXT.QUIT",
+                } ),
+            },
+            .focus_component = "editor",
+        };
+    };
+    const auto screen = ec::screen_scope( *ctxt, "string_editor", { .view = view } );
+
     int ch = 0;
     do {
         ui_manager::redraw();
@@ -620,6 +656,26 @@ std::pair<bool, std::string> string_editor_window::query_string()
 
         const input_event ev = ctxt->get_raw_input();
         ch = ev.type == input_event_t::keyboard ? ev.get_first_input() : 0;
+
+        if( const auto call = ec::invoked( ev ) ) {
+            if( call->affordance_id == cancel ) {
+                return { false, _utext.str() };
+            }
+            if( call->args.text && ( call->affordance_id == fill || call->affordance_id == submit ) ) {
+                auto value = *call->args.text;
+                std::erase( value, '\r' );
+                _utext = utf8_wrapper( value );
+                _position = _utext.length();
+                _cursor_desired_x = -1;
+                edit = utf8_wrapper{};
+                ctxt->set_edittext( {} );
+                refold = true;
+                if( call->affordance_id == submit ) {
+                    return { true, _utext.str() };
+                }
+            }
+            continue;
+        }
 
         if( action == "TEXT.QUIT" ) {
             return { false, _utext.str() };

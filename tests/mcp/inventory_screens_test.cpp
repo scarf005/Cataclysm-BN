@@ -4,6 +4,7 @@
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_world.h"
 #include "game_inventory.h"
 #include "inventory_ui.h"
 #include "item.h"
@@ -14,6 +15,7 @@
 #include "player_helpers.h"
 #include "state_helpers.h"
 #include "uistate.h"
+#include "utils/string_utils.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -157,6 +159,42 @@ TEST_CASE(
     CHECK(picked == carried.cube);
 }
 
+/// Read a damaged shirt from the serialized inventory. Its condition marker keeps its own
+/// color, and its sprite uses the same appearance as the map inventory.
+TEST_CASE(
+    "inventory rows publish the native item markup and appearance on the wire",
+    "[inventory_screens][engine_client_component]") {
+    clear_all_state();
+    const auto carried = carried_items{};
+    auto bar = override_option("ITEM_HEALTH_BAR", "true");
+    auto& shirt = carried.you.i_add(item::spawn("test_longshirt"));
+    shirt.set_damage(shirt.max_damage() / 2);
+    const auto guard = screen_guard{};
+    auto selector = inventory_pick_selector(carried.you);
+    selector.add_character_items(carried.you);
+    open_stack([&] { selector.execute(); },
+               [&](const snapshot_t&, const ec::screen_view& screen) {
+                   const auto& row = row_named(screen, "inventory:items", "item:test_longshirt");
+                   REQUIRE(row.look);
+                   CHECK(*row.look == ec::world::item_appearance(shirt));
+                   const auto wire = top_json();
+                   const auto& rows = wire.at("root").at("child").at("children").at(0).at("rows");
+                   const auto found = std::ranges::find_if(rows, [&](const auto& entry) {
+                       return entry.at("id").template get<std::string>() == row.id;
+                   });
+                   REQUIRE(found != rows.end());
+                   const auto markup = found->at("markup").get<std::string>();
+                   CHECK(markup == replace_colors(shirt.display_name()));
+                   CHECK(markup.contains("<color_"));
+                   CHECK(found->at("color").get<std::string>()
+                         == string_from_color(shirt.color_in_inventory()));
+                   CHECK(found->at("look").at("kind").get<std::string>() == "item");
+                   CHECK(found->at("look").at("id").get<std::string>() == shirt.typeId().str());
+                   CHECK(found->at("look").at("glyph").get<std::string>() == shirt.symbol());
+                   return run_action("QUIT");
+               });
+}
+
 /// The drop selector marks amounts of its entries. This opens the real selector over a stack of
 /// stones and a cube and checks that a client's count marks that many stones, which the
 /// list of marked entries then shows; that a client's mark toggles the whole cube on and off, as
@@ -192,12 +230,16 @@ TEST_CASE(
                     REQUIRE(offers(screen, "inventory:count"));
                     return invoke_event(screen, "inventory:count", {.row = rock_row, .count = 2});
                 }
-                case 1:
+                case 1: {
                     CHECK(row_named(screen, "inventory:items", rock_row).selected_count
                           == std::optional<std::uint64_t>{2});
                     CHECK(screen.focus_row == rock_row);
-                    CHECK(has_row(screen, "inventory:marked", "marked:" + rock_row));
+                    const auto& marked =
+                        row_named(screen, "inventory:marked", "marked:" + rock_row);
+                    CHECK(marked.look == ec::world::item_appearance(*carried.rock));
+                    CHECK_FALSE(marked.markup.empty());
                     return invoke_event(screen, "inventory:mark", {.row = cube_row});
+                }
                 case 2:
                     CHECK(row_named(screen, "inventory:items", cube_row).selected_count
                           == std::optional<std::uint64_t>{1});

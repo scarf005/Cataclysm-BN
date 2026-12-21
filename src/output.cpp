@@ -1094,6 +1094,14 @@ input_event draw_item_info( const std::function<catacurses::window()> &init_wind
         ctxt.register_action( "ANY_INPUT" );
     }
 
+    namespace ec = engine_client;
+    const auto view = [&]( const ec::boundary_state & ) -> ec::screen_view {
+        return {
+            .root = ec::component{ .id = "item_info:text", .body = ec::text_body{ .markup = buffer } },
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "item_info", { .view = view } );
+
     std::string action;
     bool exit = false;
     while( !exit ) {

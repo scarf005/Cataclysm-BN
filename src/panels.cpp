@@ -18,10 +18,11 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "effect.h"
+#include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_contract.h"
 #include "fstream_utils.h"
 #include "game.h"
 #include "game_constants.h"
-#include "game_ui.h"
 #include "input.h"
 #include "item.h"
 #include "json.h"
@@ -2872,9 +2873,17 @@ void panel_manager::deserialize( JsonIn &jsin )
     jsin.end_array();
 }
 
-void panel_manager::show_adm()
+/// Edit panel visibility, display order and the active layout using the same rows on both clients.
+auto panel_manager::show_adm() -> void
 {
-    input_context ctxt( "PANEL_MGMT" );
+    namespace ec = engine_client;
+    constexpr auto panel_list = "sidebar:panels";
+    constexpr auto layout_list = "sidebar:layouts";
+    constexpr auto toggle = "sidebar:toggle";
+    constexpr auto move = "sidebar:move";
+    constexpr auto select_layout = "sidebar:select_layout";
+    constexpr auto leave = "sidebar:exit";
+    auto ctxt = input_context( "PANEL_MGMT" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
     ctxt.register_action( "QUIT" );
     ctxt.register_action( "UP" );
@@ -2884,19 +2893,23 @@ void panel_manager::show_adm()
     ctxt.register_action( "MOVE_PANEL" );
     ctxt.register_action( "TOGGLE_PANEL" );
 
-    const std::vector<int> column_widths = { 17, 37, 17 };
+    constexpr auto column_widths = std::array{ 17, 37, 17 };
 
-    size_t current_col = 0;
-    size_t current_row = 0;
-    bool swapping = false;
-    size_t source_row = 0;
-    size_t source_index = 0;
+    auto current_col = size_t{ 0 };
+    auto current_row = size_t{ 0 };
+    auto swapping = false;
+    auto source_row = size_t{ 0 };
+    auto source_index = size_t{ 0 };
 
-    bool recalc = true;
-    bool exit = false;
-    // map of row the panel is on vs index
-    // panels not renderable due to game configuration will not be in this map
-    std::map<size_t, size_t> row_indices;
+    auto recalc = true;
+    auto exit = false;
+    // Only renderable panels have rows. During a move the preview shows the proposed order,
+    // while the destination still refers to the original order.
+    auto row_indices = std::vector<size_t> {};
+    auto preview = std::vector<size_t> {};
+    const auto panel_id = [&]( const size_t index ) {
+        return "panel:" + layouts.at( current_layout_id )[index].get_name();
+    };
 
     g->show_panel_adm = true;
     g->invalidate_main_ui_adaptor();
@@ -2922,24 +2935,11 @@ void panel_manager::show_adm()
         werase( w );
         decorate_panel( _( "SIDEBAR OPTIONS" ), w );
 
-        for( std::pair<size_t, size_t> row_indx : row_indices ) {
-            std::string name = _( panels[row_indx.second].get_name() );
-            if( swapping && source_index == row_indx.second ) {
-                mvwprintz( w, point( 5, current_row + 1 ), c_yellow, name );
-            } else {
-                int offset = 0;
-                if( !swapping ) {
-                    offset = 0;
-                } else if( current_row > source_row && row_indx.first > source_row &&
-                           row_indx.first <= current_row ) {
-                    offset = -1;
-                } else if( current_row < source_row && row_indx.first < source_row &&
-                           row_indx.first >= current_row ) {
-                    offset = 1;
-                }
-                const nc_color toggle_color = panels[row_indx.second].toggle ? c_white : c_dark_gray;
-                mvwprintz( w, point( 4, row_indx.first + 1 + offset ), toggle_color, name );
-            }
+        for( auto row = size_t{ 0 }; row < preview.size(); ++row ) {
+            const auto &panel = panels[preview[row]];
+            const auto moving = swapping && row == current_row;
+            const auto color = moving ? c_yellow : panel.toggle ? c_white : c_dark_gray;
+            mvwprintz( w, point( moving ? 5 : 4, row + 1 ), color, _( panel.get_name() ) );
         }
         size_t i = 1;
         for( const auto &layout : layouts ) {
@@ -2971,6 +2971,79 @@ void panel_manager::show_adm()
         wnoutrefresh( w );
     } );
 
+    const auto sidebar_view = [&]( const ec::boundary_state & state ) -> ec::screen_view {
+        const auto keys = [&]( const std::string & id )
+        {
+            const auto found = std::ranges::find( state.actions, id, &ec::action::id );
+            if( found != state.actions.end() ) {
+                return found->keys;
+            }
+            return std::vector<std::string> {};
+        };
+        const auto on_panels = current_col == 0;
+        const auto unbound = std::vector<std::string>{};
+        const auto &panels = layouts.at( current_layout_id );
+        auto rows = std::vector<ec::row>{};
+        for( const auto index : preview )
+        {
+            const auto &panel = panels[index];
+            rows.push_back( {
+                .id = panel_id( index ), .label = _( panel.get_name() ),
+                .selected = on_panels && rows.size() == current_row, .toggled = panel.toggle,
+            } );
+        }
+        auto styles = std::vector<ec::row>{};
+        for( const auto &id : layouts | std::views::keys )
+        {
+            styles.push_back( { .id = id, .label = _( id ), .selected = id == current_layout_id } );
+        }
+        const auto focus = on_panels ? rows[current_row].id : styles[current_row].id;
+        auto left = ec::list( {
+            .id = panel_list, .rows = std::move( rows ), .activate = swapping ? move : toggle,
+        } );
+        left.label = _( "Panels" );
+        if( !swapping )
+        {
+            left.affordances.push_back( move );
+        }
+        auto right = ec::list( {
+            .id = layout_list, .rows = std::move( styles ), .activate = select_layout,
+        } );
+        right.label = _( "Layout" );
+        const auto panel_arg = ec::arg_shape{ .row = ec::row_shape{ .component_id = panel_list } };
+        const auto active = on_panels ? panel_list : layout_list;
+        return {
+            .title = _( "SIDEBAR OPTIONS" ),
+            .root = ec::split( {
+                .id = "sidebar", .active = active,
+                .children = ec::children_of( std::move( left ), std::move( right ) ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( {
+                    .id = toggle, .label = _( "Toggle panels on/off" ), .args = panel_arg,
+                    .keys = on_panels ? keys( "TOGGLE_PANEL" ) : unbound,
+                    .enabled = !swapping, .covers = "TOGGLE_PANEL",
+                } ),
+                ec::invoke_affordance( {
+                    .id = move, .label = swapping ? _( "Move here" ) : _( "Change display order" ),
+                    .args = panel_arg, .keys = on_panels ? keys( "MOVE_PANEL" ) : unbound,
+                    .covers = "MOVE_PANEL",
+                } ),
+                ec::invoke_affordance( {
+                    .id = select_layout, .label = _( "Select layout" ),
+                    .args = { .row = ec::row_shape{ .component_id = layout_list } },
+                    .keys = on_panels ? unbound : keys( "MOVE_PANEL" ),
+                    .enabled = !swapping, .covers = "MOVE_PANEL",
+                } ),
+                ec::invoke_affordance( {
+                    .id = leave, .label = _( "Exit" ), .role = "cancel", .covers = "QUIT",
+                } ),
+            },
+            .focus_component = active, .focus_row = focus,
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "sidebar_options", { .role = "screen", .view = sidebar_view } );
+
     while( !exit ) {
         auto &panels = layouts[current_layout_id];
 
@@ -2978,10 +3051,9 @@ void panel_manager::show_adm()
             recalc = false;
 
             row_indices.clear();
-            for( size_t i = 0, row = 0; i < panels.size(); i++ ) {
+            for( auto i = size_t{ 0 }; i < panels.size(); ++i ) {
                 if( panels[i].render() ) {
-                    row_indices.emplace( row, i );
-                    row++;
+                    row_indices.push_back( i );
                 }
             }
         }
@@ -2989,9 +3061,35 @@ void panel_manager::show_adm()
         const size_t num_rows = current_col == 0 ? row_indices.size() : layouts.size();
         current_row = clamp<size_t>( current_row, 0, num_rows - 1 );
 
+        preview = row_indices;
+        if( swapping ) {
+            preview.erase( preview.begin() + source_row );
+            preview.insert( preview.begin() + current_row, source_index );
+        }
         ui_manager::redraw();
 
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ) ) {
+            if( call->affordance_id == leave ) {
+                action = "QUIT";
+            } else if( call->args.row && call->affordance_id == select_layout && !swapping ) {
+                const auto layout = layouts.find( *call->args.row );
+                if( layout == layouts.end() ) {
+                    continue;
+                }
+                current_col = 2;
+                current_row = std::distance( layouts.begin(), layout );
+                action = "MOVE_PANEL";
+            } else if( call->args.row && ( call->affordance_id == toggle || call->affordance_id == move ) ) {
+                const auto row = std::ranges::find( preview, *call->args.row, panel_id );
+                if( row == preview.end() ) {
+                    continue;
+                }
+                current_col = 0;
+                current_row = row - preview.begin();
+                action = call->affordance_id == toggle ? "TOGGLE_PANEL" : "MOVE_PANEL";
+            }
+        }
         if( action == "UP" ) {
             if( current_row > 0 ) {
                 current_row -= 1;
@@ -3007,30 +3105,20 @@ void panel_manager::show_adm()
         } else if( action == "MOVE_PANEL" && current_col == 0 ) {
             swapping = !swapping;
             if( swapping ) {
-                // source window from the swap
-                // saving win1 index
                 source_row = current_row;
                 source_index = row_indices[current_row];
             } else {
-                // dest window for the swap
-                // saving win2 index
-                const size_t target_index = row_indices[current_row];
-
-                int distance = target_index - source_index;
-                size_t step_dir = distance > 0 ? 1 : -1;
-                for( size_t i = source_index; i != target_index; i += step_dir ) {
-                    std::swap( panels[i], panels[i + step_dir] );
-                }
+                const auto target_index = row_indices[current_row];
+                auto moving = std::move( panels[source_index] );
+                panels.erase( panels.begin() + source_index );
+                panels.insert( panels.begin() + target_index, std::move( moving ) );
                 g->invalidate_main_ui_adaptor();
                 recalc = true;
             }
         } else if( !swapping && action == "MOVE_PANEL" && current_col == 2 ) {
             auto iter = std::next( layouts.begin(), current_row );
             current_layout_id = iter->first;
-            int width = panel_manager::get_manager().get_current_layout().begin()->get_width();
-            update_offsets( width );
-            int h; // to_map_font_dimension needs a second input
-            to_map_font_dimension( width, h );
+            update_offsets( get_current_layout().front().get_width() );
             // tell the game that the main screen might have a different size now.
             g->mark_main_ui_adaptor_resize();
             recalc = true;

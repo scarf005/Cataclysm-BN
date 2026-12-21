@@ -8,6 +8,7 @@
 #include "utils/detached_ptr.h"
 #include "drop_preview.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_world.h"
 #include "flag.h"
 #include "game.h"
 #include "game_inventory.h"
@@ -172,22 +173,25 @@ auto entry_row( const entry_row_options &opts ) -> ec::row
     const auto &preset = opts.preset;
     // A category entry reads the titles of the cells.
     const auto titles = inventory_entry( entry.get_category_ptr() );
+    const auto caption = preset.get_cell_text( entry, 0 );
     auto result = ec::row{
         .id = opts.id,
-        .label = remove_color_tags( preset.get_cell_text( entry, 0 ) ),
+        .label = remove_color_tags( caption ),
         .denial = preset.get_denial( entry ),
         .hotkey = hotkey_of( entry ),
         .enabled = entry.is_selectable(),
         .selected = opts.selected,
         .favorite = entry.any_item()->is_favorite,
         .color = string_from_color( preset.get_color( entry ) ),
+        .markup = caption,
+        .look = ec::world::item_appearance( *entry.any_item() ),
     };
     for( auto cell = size_t{ 1 }; cell < preset.get_cells_count(); ++cell ) {
         result.columns.push_back( {
             .key = "cell:" + std::to_string( cell ),
             .label = remove_color_tags( preset.get_cell_text( titles, cell ) ),
 .value = preset.is_stub_cell( entry, cell ) ? std::string{} :
-            remove_color_tags( preset.get_cell_text( entry, cell ) ),
+            preset.get_cell_text( entry, cell ),
             .color = {},
         } );
     }

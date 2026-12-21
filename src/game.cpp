@@ -4835,21 +4835,26 @@ void game::disp_NPCs()
         ui.position_from_window( w );
     } );
     ui.mark_resize();
+    const auto lines = [&]() {
+        auto result = std::vector<std::string> {
+            string_format( _( "Your overmap position: %s" ), ppos.to_string() ),
+            string_format( _( "Your local position: %s" ), lpos.to_string() ),
+            "",
+        };
+        for( const auto &who : npcs | std::views::take( 20 ) ) {
+            result.push_back( string_format( "%s: %s", who->name, who->abs_omt_pos().to_string() ) );
+        }
+        for( const auto &mon : all_monsters() ) {
+            const auto &pos = mon.bub_pos();
+            result.push_back( string_format( "%s: %d, %d, %d", mon.name(), pos.x(), pos.y(), pos.z() ) );
+        }
+        return result;
+    };
     ui.on_redraw( [&]( const ui_adaptor & ) {
         werase( w );
-        mvwprintz( w, point_zero, c_white, _( "Your overmap position: %s" ), ppos.to_string() );
-        // NOLINTNEXTLINE(cata-use-named-point-constants)
-        mvwprintz( w, point( 0, 1 ), c_white, _( "Your local position: %s" ), lpos.to_string() );
-        size_t i;
-        for( i = 0; i < 20 && i < npcs.size(); i++ ) {
-            const tripoint_abs_omt apos = npcs[i]->abs_omt_pos();
-            mvwprintz( w, point( 0, i + 3 ), c_white, "%s: %s", npcs[i]->name,
-                       apos.to_string() );
-        }
-        for( const monster &m : all_monsters() ) {
-            mvwprintz( w, point( 0, i + 3 ), c_white, "%s: %d, %d, %d", m.name(),
-                       m.bub_pos().x(), m.bub_pos().y(), m.bub_pos().z() );
-            ++i;
+        auto row = 0;
+        for( const auto &line : lines() ) {
+            mvwprintz( w, point( 0, row++ ), c_white, line );
         }
         wnoutrefresh( w );
     } );
@@ -4858,6 +4863,14 @@ void game::disp_NPCs()
     ctxt.register_action( "CONFIRM" );
     ctxt.register_action( "QUIT" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
+    namespace ec = engine_client;
+    const auto view = [&]( const ec::boundary_state & ) -> ec::screen_view {
+        return {
+            .title = _( "NPCs" ),
+            .root = ec::component{ .id = "npcs:positions", .body = ec::text_body{ .markup = join( lines(), "\n" ) } },
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "npc_positions", { .view = view } );
     bool stop = false;
     while( !stop ) {
         ui_manager::redraw();

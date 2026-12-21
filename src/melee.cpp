@@ -1,4 +1,5 @@
 #include "melee.h"
+#include "engine_client/engine_client_component.h"
 #include "game_client/client_interaction.h"
 #include "game_client/client_choice.h"
 #include "game_client/technique_reference.h"
@@ -848,11 +849,12 @@ auto show_technique_reference_popup( const std::string &text ) -> void
         wnoutrefresh( window );
     } );
 
+    const auto screen = engine_client::screen_scope( ict, "technique_reference" );
     const auto interaction = game_client::interaction_scope( ict, [&]() {
         return game_client::interaction_snapshot{
-            .kind = game_client::interaction_kind::custom,
+            .kind = game_client::interaction_kind::choices,
             .title = _( "Technique Reference" ),
-            .message = remove_color_tags( text ),
+            .message = text,
             .allow_cancel = true,
         };
     } );

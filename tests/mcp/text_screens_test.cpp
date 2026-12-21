@@ -1,5 +1,6 @@
 #include "avatar.h"
 #include "calendar.h"
+#include "catalua.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "computer.h"
@@ -11,8 +12,11 @@
 #include "event/stats_tracker.h"
 #include "game.h"
 #include "game/mission.h"
+#include "game_client/technique_reference.h"
 #include "help.h"
+#include "item.h"
 #include "map_helpers.h"
+#include "martialarts.h"
 #include "morale_types.h"
 #include "overmap_helpers.h"
 #include "player_helpers.h"
@@ -261,7 +265,7 @@ TEST_CASE(
 }
 
 /// The diary lists its pages, named by the turn they were written, beside the changes and text
-/// of the open page; the native NEW_PAGE adds a page, and a client moves to a page by its row.
+/// of the open page. Select a page by its row, edit it and read back the submitted text.
 TEST_CASE(
     "the diary publishes its pages and opens the one a client selects",
     "[text_screens][engine_client_component]") {
@@ -273,29 +277,44 @@ TEST_CASE(
     const auto second = "page:" + turn + "#1";
     const auto guard = screen_guard{};
     auto stage = 0;
-    open_stack([&] { diary::show_diary_ui(&book); },
-               [&](const snapshot_t&, const ec::screen_view& screen) {
-                   switch (stage++) {
-                       case 0:
-                           CHECK(screen.kind == "diary");
-                           CHECK(row_ids(screen, "diary:pages").empty());
-                           return run_action("NEW_PAGE");
-                       case 1:
-                           return run_action("NEW_PAGE");
-                       case 2:
-                           CHECK(row_ids(screen, "diary:pages") == std::vector{first, second});
-                           // A new page opens, as natively.
-                           CHECK(screen.focus_row == second);
-                           return invoke_event(screen, "diary:page", {.row = first});
-                       case 3:
-                           CHECK(screen.focus_row == first);
-                           return run_action("QUIT");
-                       default:
-                           FAIL("the diary outlived its quit");
-                           return run_action("QUIT");
-                   }
-               });
-    CHECK(stage == 4);
+    open_stack(
+        [&] { diary::show_diary_ui(&book); },
+        [&](const snapshot_t&, const ec::screen_view& screen) {
+            switch (stage++) {
+                case 0:
+                    CHECK(screen.kind == "diary");
+                    CHECK(row_ids(screen, "diary:pages").empty());
+                    return run_action("NEW_PAGE");
+                case 1:
+                    return run_action("NEW_PAGE");
+                case 2:
+                    CHECK(row_ids(screen, "diary:pages") == std::vector{first, second});
+                    // A new page opens, as natively.
+                    CHECK(screen.focus_row == second);
+                    return invoke_event(screen, "diary:page", {.row = first});
+                case 3:
+                    CHECK(screen.focus_row == first);
+                    return run_action("CONFIRM");
+                case 4: {
+                    const auto& form = body_of<ec::form_body>(screen, "editor");
+                    REQUIRE(form.fields.size() == 1);
+                    CHECK(form.fields.front().multiline);
+                    return invoke_event(screen, "editor:fill", {.text = "Day 1\nRain"});
+                }
+                case 5: {
+                    const auto& form = body_of<ec::form_body>(screen, "editor");
+                    CHECK(form.fields.front().value == "Day 1\nRain");
+                    return invoke_event(screen, form.submit, {.text = "Day 1\nSun"});
+                }
+                case 6:
+                    CHECK(body_of<ec::text_body>(screen, "diary:text").markup == "Day 1\nSun");
+                    return run_action("QUIT");
+                default:
+                    FAIL("the diary outlived its quit");
+                    return run_action("QUIT");
+            }
+        });
+    CHECK(stage == 7);
 }
 
 /// The blood test lists each effect it finds, named by the effect's id, or says it found none.
@@ -354,4 +373,78 @@ TEST_CASE(
                    return run_action("QUIT");
                });
     CHECK(stage == 1);
+}
+
+/// Cancel a multiline console edit. The console must show the draft again without executing it.
+TEST_CASE("the Lua console keeps a canceled draft", "[text_screens][engine_client_component]") {
+    const auto guard = screen_guard{};
+    auto stage = 0;
+    open_stack(
+        [] { cata::show_lua_console(); },
+        [&](const snapshot_t&, const ec::screen_view& screen) {
+            switch (stage++) {
+                case 0:
+                    CHECK(screen.kind == "lua_console");
+                    CHECK(body_of<ec::text_body>(screen, "lua:log").role == "terminal_output");
+                    return run_action("EDIT");
+                case 1:
+                    return invoke_event(screen, "editor:fill", {.text = "-- draft"});
+                case 2:
+                    return invoke_event(screen, "editor:cancel");
+                case 3:
+                    CHECK(body_of<ec::text_body>(screen, "lua:prompt").markup == "-- draft");
+                    return run_action("QUIT");
+                default:
+                    FAIL("unexpected console input");
+            }
+            return input_event{};
+        });
+    CHECK(stage == 4);
+}
+
+/// Check the readers at their real input boundary. The client gets the entire text before
+/// the terminal folds it or scrolls it out of view.
+TEST_CASE("detail windows publish text components", "[text_screens][engine_client_component]") {
+    auto& you = fresh_avatar();
+    const auto guard = screen_guard{};
+    const auto message = std::string{"<color_green>Example</color>"};
+    SECTION("item info") {
+        auto data = item_info_data(message, "", {}, {});
+        open_stack(
+            [&] { draw_item_info(catacurses::stdscr, data); },
+            [&](const snapshot_t&, const ec::screen_view& screen) {
+                CHECK(body_of<ec::text_body>(screen, "item_info:text").markup.starts_with(message));
+                return run_action("QUIT");
+            });
+    }
+    SECTION("technique reference") {
+        open_stack([&] { show_technique_reference_popup(message); },
+                   [&](const snapshot_t&, const ec::screen_view& screen) {
+                       CHECK(body_of<ec::text_body>(screen, "text:message").markup == message);
+                       return invoke_event(screen, "bn:cancel");
+                   });
+    }
+    SECTION("style description") {
+        const auto styles = std::vector{matype_id("test_style_ma1")};
+        auto callback = ma_style_callback(0, styles);
+        auto ctxt = input_context("MELEE_STYLE_PICKER");
+        ctxt.register_action("SHOW_DESCRIPTION");
+        const auto& keys = inp_mngr.get_input_for_action("SHOW_DESCRIPTION", ctxt.get_category());
+        REQUIRE_FALSE(keys.empty());
+        open_stack(
+            [&] { REQUIRE(callback.key(ctxt, keys.front(), 0, nullptr)); },
+            [&](const snapshot_t&, const ec::screen_view& screen) {
+                CHECK(screen.title == styles.front()->name.translated());
+                CHECK_FALSE(body_of<ec::text_body>(screen, "style:description").markup.empty());
+                return run_action("QUIT");
+            });
+    }
+    SECTION("NPC positions") {
+        open_stack([] { g->disp_NPCs(); },
+                   [&](const snapshot_t&, const ec::screen_view& screen) {
+                       CHECK(body_of<ec::text_body>(screen, "npcs:positions")
+                                 .markup.contains(you.abs_omt_pos().to_string()));
+                       return run_action("QUIT");
+                   });
+    }
 }

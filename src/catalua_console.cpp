@@ -1,4 +1,5 @@
 #include "catalua_console.h"
+#include "engine_client/engine_client_component.h"
 
 #include "catalua/catalua_log.h"
 #include "catalua/catalua_impl.h"
@@ -13,6 +14,7 @@
 #include "uistate.h"
 
 #include <algorithm>
+#include <ranges>
 
 namespace cata
 {
@@ -205,6 +207,9 @@ void show_lua_console_impl()
     std::string current_input;
     int history_cursor = CURRENT_INPUT;
 
+    const auto prompt = [&]() -> const std::string & { // *NOPAD*
+        return history_cursor == CURRENT_INPUT ? current_input : get_input_history()[history_cursor];
+    };
     auto is_editing = false;
 
     ui.on_screen_resize( [&]( ui_adaptor & ui ) {
@@ -292,8 +297,7 @@ void show_lua_console_impl()
 
         werase( w_prompt );
 
-        const auto prompt_text =
-            history_cursor == CURRENT_INPUT ? current_input : get_input_history()[history_cursor];
+        const auto &prompt_text = prompt();
         const auto prompt_line_count = std::max(
                                            1,
                                            static_cast<int>( split_prompt_lines( prompt_text ).size() )
@@ -327,6 +331,32 @@ void show_lua_console_impl()
 
         wnoutrefresh( w_prompt );
     } );
+
+    namespace ec = engine_client;
+    const auto view = [&]( const ec::boundary_state & ) -> ec::screen_view {
+        auto lines = std::vector<std::string>{};
+        for( const auto &msg : get_lua_log_instance().get_entries() | std::views::reverse )
+        {
+            const auto prefix = msg.level == LuaLogLevel::Input ? "> " : "";
+            lines.push_back( colorize( prefix + msg.text, get_log_level_color( msg.level ) ) );
+        }
+        return {
+            .title = _( "Lua console" ),
+            .root = ec::split( {
+                .id = "lua_console",
+                .children = ec::children_of(
+                ec::component{
+                    .id = "lua:log", .body = ec::text_body{
+                        .markup = join( lines, "\n" ), .role = "terminal_output",
+                    } },
+                ec::component{
+                    .id = "lua:prompt", .affordances = { "EDIT" },
+                    .body = ec::text_body{ .markup = prompt(), .role = "prompt" } } ),
+            } ),
+            .focus_component = "lua:prompt",
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "lua_console", { .view = view } );
 
     bool log_invalidated = true;
     while( true ) {
@@ -384,7 +414,7 @@ void show_lua_console_impl()
             ui.invalidate_ui();
             string_editor_window ew(
                 create_string_editor,
-                history_cursor == CURRENT_INPUT ? current_input : get_input_history()[history_cursor],
+                prompt(),
             string_editor_window::string_editor_window_options{
                 .show_line_numbers = true,
             }
