@@ -8,6 +8,7 @@
 #include "color.h"
 #include "cursesdef.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/settings_filter.h"
 #include "input.h"
 #include "json.h"
 #include "output.h"
@@ -188,12 +189,13 @@ void distraction_manager_gui::show()
     };
     // The distractions with whether each interrupts the player, beside what the one under the
     // cursor does.
+    auto search = ec::settings_filter( "distractions:filter" );
     const auto screen = ec::screen_scope( ctx, "distraction_manager", { .role = "screen", .view = [&]( const ec::boundary_state & )
     {
         auto rows = std::vector<ec::row> {};
         for( auto index = 0; index < num_distractions; ++index ) {
             const auto type = distractions_status[index];
-            if( !distractions.contains( type ) ) {
+            if( !search.visible( index ) || !distractions.contains( type ) ) {
                 continue;
             }
             const auto ignored = distractions.at( type );
@@ -209,27 +211,37 @@ void distraction_manager_gui::show()
             .root = ec::split( {
                 .id = "distractions", .relation = "detail", .active = distraction_rows,
                 .children = ec::children_of(
-                ec::list( { .id = distraction_rows, .rows = std::move( rows ), .selection = "single", .activate = distraction_select } ),
-                ec::component{ .id = "distractions:description", .body = ec::text_body{ .markup = _( distraction_desc.at( cur_distraction ).second.c_str() ) } } ),
+                search.list( { .id = distraction_rows, .rows = std::move( rows ), .selection = "single", .activate = distraction_select } ),
+                ec::component{ .id = "distractions:description", .body = ec::text_body{ .markup = search.no_matches() ? "" : _( distraction_desc.at( cur_distraction ).second.c_str() ) } } ),
             } ),
             .affordances = {
+                search.offer(),
                 ec::invoke_affordance( { .id = distraction_select, .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = distraction_rows } }, .role = "select" } ),
             },
             .focus_component = distraction_rows,
-            .focus_row = row_id( cur_distraction ),
+.focus_row = search.no_matches() ? std::string{} :
+            row_id( cur_distraction ),
         };
     }
                                                                       } );
 
     while( true ) {
+        if( search.active() ) {
+            search.refresh( distractions_status | std::views::transform( []( const auto type ) {
+                return std::string{ _( distraction_desc.at( type ).first.c_str() ) };
+            } ) | std::ranges::to<std::vector>(), currentLine );
+        }
+        cur_distraction = distractions_status[currentLine];
         ui_manager::redraw();
 
         auto currentAction = std::string{ ctx.handle_input() };
 
         // A client moves the cursor to a distraction, as the native keys do; Enter on it is the
         // native CONFIRM, which toggles it.
-        if( const auto call = ec::invoked( ctx.get_raw_input() );
-            call && call->affordance_id == distraction_select && call->args.row ) {
+        if( const auto call = ec::invoked( ctx.get_raw_input() ); search.read( call ) ||
+            search.navigate( currentAction, currentLine ) ) {
+            continue;
+        } else if( call && call->affordance_id == distraction_select && call->args.row ) {
             currentAction.clear();
             const auto found = std::ranges::find( distractions_status, *call->args.row, row_id );
             if( found != distractions_status.end() ) {
@@ -248,11 +260,9 @@ void distraction_manager_gui::show()
 
         if( currentAction == "UP" ) {
             currentLine = modulo( currentLine - 1, num_distractions );
-            cur_distraction = distractions_status[currentLine];
         } else if( currentAction == "DOWN" ) {
             currentLine = modulo( currentLine + 1, num_distractions );
-            cur_distraction = distractions_status[currentLine];
-        } else if( currentAction == "CONFIRM" ) {
+        } else if( currentAction == "CONFIRM" && !search.no_matches() ) {
             // This will change status color and status text
             distractions[cur_distraction] = !distractions[cur_distraction];
         }

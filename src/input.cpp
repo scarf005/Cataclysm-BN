@@ -1340,10 +1340,9 @@ action_id input_context::display_menu( const bool permit_execute_action )
         const auto row_arg = ec::arg_shape{ .row = ec::row_shape{ .component_id = keybindings_actions } };
         auto actions = ec::list( {
             .id = keybindings_actions, .rows = std::move( rows ), .selection = "single",
-            .activate = keybindings_pick, .filterable = true, .filter = filter_phrase,
+            .activate = keybindings_pick, .filterable = true, .filter = filter_phrase, .search = keybindings_filter,
         } );
         actions.affordances.push_back( keybindings_select );
-        actions.affordances.push_back( keybindings_filter );
         auto stats = std::vector<ec::panel_stat> {};
         if( status != s_show )
         {
@@ -1377,7 +1376,10 @@ action_id input_context::display_menu( const bool permit_execute_action )
             .focus_row = focus_row,
         };
     };
-    const auto screen = ec::screen_scope( ctxt, "keybindings", { .view = [&]( const ec::boundary_state & ) { return keybindings_view(); } } );
+    const auto screen = ec::screen_scope( ctxt, "keybindings", {
+        .role = category == "DEFAULTMODE" && !permit_execute_action ? "screen" : "dialog",
+        .view = [&]( const ec::boundary_state & ) { return keybindings_view(); },
+    } );
 
     // do not switch IME mode now, but restore previous mode on return
     ime_sentry sentry( ime_sentry::keep );

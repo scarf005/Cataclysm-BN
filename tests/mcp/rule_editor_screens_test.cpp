@@ -6,15 +6,20 @@
 #include "color.h"
 #include "distraction_manager.h"
 #include "engine_client/engine_client_component.h"
+#include "game.h"
+#include "json.h"
 #include "mapgen/map_extras.h"
+#include "options.h"
 #include "player_helpers.h"
 #include "safemode_ui.h"
 #include "state_helpers.h"
 #include "utils/generic_factory.h"
 
 #include <algorithm>
+#include <functional>
 #include <optional>
 #include <ranges>
+#include <sstream>
 #include <string>
 #include <variant>
 #include <vector>
@@ -76,6 +81,10 @@ auto offers(const ec::screen_view& screen, const std::string& id) -> bool {
     return std::ranges::contains(screen.affordances, id, &ec::affordance::id);
 }
 
+auto has_canvas(const ec::component& part) -> bool {
+    return ec::component_kind(part) == "canvas" || std::ranges::any_of(part.children, has_canvas);
+}
+
 } // namespace
 
 /// The auto pickup editor used to publish only its drawn terminal. This opens the real editor
@@ -129,33 +138,40 @@ TEST_CASE(
                     CHECK(screen.focus_row == "rule:2");
                     CHECK(field_value(screen, "auto_pickup:editor", "rule") == "*rock*");
                     CHECK(field_value(screen, "auto_pickup:editor", "type") == "exclude");
+                    CHECK(field_value(screen, "auto_pickup:editor", "active") == "false");
+                    return invoke_event(
+                        screen, "auto_pickup:set", {.row = "active", .text = "true"});
+                case 2:
+                    CHECK(row_named(screen, "auto_pickup:rules", "rule:2").toggled
+                          == std::optional{true});
+                    CHECK(field_value(screen, "auto_pickup:editor", "active") == "true");
                     return invoke_event(
                         screen, "auto_pickup:set", {.row = "type", .text = "include"});
-                case 2:
+                case 3:
                     CHECK(column_value(row_named(screen, "auto_pickup:rules", "rule:2"), "type")
                           == "Include");
                     return invoke_event(
                         screen, "auto_pickup:set", {.row = "rule", .text = "test_rock"});
-                case 3:
+                case 4:
                     CHECK(row_named(screen, "auto_pickup:rules", "rule:2").label == "test_rock");
                     REQUIRE(offers(screen, "bn:activate:auto_pickup:select"));
                     return invoke_event(screen, "bn:activate:auto_pickup:select", {.row = "rule:1"});
-                case 4:
+                case 5:
                     // Enter on the rule column opens the native prompt for its text.
                     CHECK(screen.kind != "auto_pickup");
                     return cancel(snapshot);
-                case 5:
+                case 6:
                     CHECK(screen.kind == "auto_pickup");
                     CHECK(screen.focus_row == "rule:1");
                     CHECK(row_named(screen, "auto_pickup:rules", "rule:1").label == "apple");
                     return invoke_event(screen, "auto_pickup:tab", {.row = "tab:1"});
-                case 6:
+                case 7:
                     CHECK(selected_tab(screen, "auto_pickup:tabs") == "tab:1");
                     CHECK(row_ids(screen, "auto_pickup:rules").empty());
                     // A page without rules has no rule to edit.
                     CHECK_FALSE(has_part(screen, "auto_pickup:editor"));
                     return run_action("QUIT");
-                case 7:
+                case 8:
                     // The edits are kept.
                     return invoke_event(screen, "YES");
                 default:
@@ -163,11 +179,12 @@ TEST_CASE(
                     return run_action("QUIT");
             }
         });
-    CHECK(stage == 8);
+    CHECK(stage == 9);
     REQUIRE(global.size() == 2);
     CHECK(global[0].sRule == "apple");
     CHECK(global[1].sRule == "test_rock");
     CHECK_FALSE(global[1].bExclude);
+    CHECK(global[1].bActive);
 }
 
 /// The safe mode manager used to publish only its drawn terminal. This opens the real manager on
@@ -209,38 +226,45 @@ TEST_CASE(
                     CHECK(column_value(sound, "category") == "Sound");
                     CHECK(column_value(sound, "proximity") == "5");
                     CHECK(field_value(screen, "safemode:editor", "proximity") == "5");
+                    CHECK(field_value(screen, "safemode:editor", "active") == "true");
+                    return invoke_event(screen, "safemode:set", {.row = "active", .text = "false"});
+                }
+                case 2: {
+                    CHECK(row_named(screen, "safemode:rules", "rule:2").toggled
+                          == std::optional{false});
+                    CHECK(field_value(screen, "safemode:editor", "active") == "false");
                     return invoke_event(
                         screen, "safemode:set", {.row = "category", .text = "hostile"});
                 }
-                case 2:
+                case 3:
                     CHECK(column_value(row_named(screen, "safemode:rules", "rule:2"), "category")
                           == "Hostile");
                     // A whitelisted hostile rule takes no distance.
                     CHECK(field_value(screen, "safemode:editor", "proximity") == std::nullopt);
                     return invoke_event(
                         screen, "safemode:set", {.row = "list", .text = "blacklist"});
-                case 3:
+                case 4:
                     CHECK(field_value(screen, "safemode:editor", "proximity") == "5");
                     return invoke_event(screen, "safemode:set", {.row = "proximity", .text = "7"});
-                case 4:
+                case 5:
                     CHECK(column_value(row_named(screen, "safemode:rules", "rule:2"), "proximity")
                           == "7");
                     return invoke_event(screen, "safemode:select", {.row = "rule:1"});
-                case 5:
+                case 6:
                     CHECK(screen.focus_row == "rule:1");
                     CHECK(field_value(screen, "safemode:editor", "attitude") == "hostile");
                     return invoke_event(screen, "safemode:set", {.row = "attitude", .text = "any"});
-                case 6:
+                case 7:
                     CHECK(field_value(screen, "safemode:editor", "attitude") == "any");
                     return invoke_event(screen, "safemode:tab", {.row = "character"});
-                case 7:
+                case 8:
                     CHECK(selected_tab(screen, "safemode:tabs") == "character");
                     CHECK(row_ids(screen, "safemode:rules").empty());
                     CHECK(body_of<ec::list_body>(screen, "safemode:rules").empty
                           == "Please load a character first to use this page!");
                     CHECK_FALSE(has_part(screen, "safemode:editor"));
                     return run_action("QUIT");
-                case 8:
+                case 9:
                     // The changes are not kept.
                     return invoke_event(screen, "NO");
                 default:
@@ -248,7 +272,7 @@ TEST_CASE(
                     return run_action("QUIT");
             }
         });
-    CHECK(stage == 9);
+    CHECK(stage == 10);
     CHECK(manager.empty());
 }
 
@@ -407,4 +431,97 @@ TEST_CASE(
             }
         });
     CHECK(stage == 5);
+}
+
+/// Open each Settings screen and use only advertised invokes. A search must keep the
+/// original row ids, wrap arrows within the matches and stay editable without matches.
+TEST_CASE(
+    "Settings lists support search and navigation without a canvas",
+    "[engine_client_component][settings_screens]") {
+    clear_all_state();
+    const auto guard = screen_guard{};
+    const auto check = [](const std::function<auto()->void>& open, const std::string& list_id) {
+        auto stage = 0;
+        auto ids = std::vector<std::string>{};
+        auto target = ec::row{};
+        auto matches = std::vector<std::string>{};
+        open_stack(open, [&](const snapshot_t&, const ec::screen_view& screen) {
+            REQUIRE(screen.root);
+            CHECK_FALSE(has_canvas(*screen.root));
+            CHECK(screen.role == "screen");
+            const auto& list = body_of<ec::list_body>(screen, list_id);
+            REQUIRE(list.filterable);
+            const auto& actions = part(screen, list_id).affordances;
+            const auto search = std::ranges::find_if(screen.affordances, [&](const auto& entry) {
+                return std::ranges::contains(actions, entry.id) && entry.args.text
+                    && !entry.args.row;
+            });
+            REQUIRE(search != screen.affordances.end());
+            switch (stage++) {
+                case 0:
+                    ids = row_ids(screen, list_id);
+                    REQUIRE(list.rows.size() >= 2);
+                    target = list.rows[1];
+                    return invoke_event(screen, search->id, {.text = target.label});
+                case 1:
+                    CHECK(list.filter == target.label);
+                    matches = row_ids(screen, list_id);
+                    REQUIRE(std::ranges::contains(matches, target.id));
+                    CHECK(matches.size() < ids.size());
+                    CHECK(screen.focus_row == matches.front());
+                    return invoke_event(screen, "UP");
+                case 2:
+                    CHECK(screen.focus_row == matches.back());
+                    return invoke_event(screen, "DOWN");
+                case 3:
+                    CHECK(screen.focus_row == matches.front());
+                    return invoke_event(screen, search->id, {.text = "zzzz no such setting"});
+                case 4:
+                    CHECK(list.rows.empty());
+                    CHECK(screen.focus_row.empty());
+                    CHECK_FALSE(has_part(screen, list_id.substr(0, list_id.find(':')) + ":editor"));
+                    return invoke_event(screen, search->id, {.text = ""});
+                default:
+                    REQUIRE(stage == 6);
+                    CHECK(row_ids(screen, list_id) == ids);
+                    return invoke_event(screen, "QUIT");
+            }
+        });
+        CHECK(stage == 6);
+    };
+
+    SECTION("Options") {
+        check([] { get_options().show(false); }, "options:items");
+    }
+    SECTION("Keybindings") {
+        check([] { get_default_mode_input_context().display_menu(); }, "keybindings:actions");
+    }
+    SECTION("Autopickup") {
+        auto rules = auto_pickup::rule_list{};
+        rules.emplace_back("apple", true, false);
+        rules.emplace_back("rock", false, true);
+        rules.emplace_back("large rock", true, true);
+        auto ui = auto_pickup::user_interface{};
+        ui.tabs.emplace_back("[<Global>]", rules);
+        ui.is_autopickup = true;
+        check([&] { ui.show(); }, "auto_pickup:rules");
+    }
+    SECTION("Safemode") {
+        auto manager = safemode{};
+        auto data = std::istringstream{R"([
+            {"rule":"wolf","active":true,"whitelist":false,"attitude":0,"proximity":1},
+            {"rule":"zombie","active":true,"whitelist":false,"attitude":0,"proximity":2}
+        ])"};
+        auto input = JsonIn{data};
+        manager.deserialize(input);
+        check([&] { manager.show(); }, "safemode:rules");
+    }
+    SECTION("Distractions") {
+        auto gui = distraction_manager::distraction_manager_gui{};
+        gui.load();
+        check([&] { gui.show(); }, "distractions:rows");
+    }
+    SECTION("Colors") {
+        check([] { get_all_colors().show_gui(); }, "colors:rows");
+    }
 }

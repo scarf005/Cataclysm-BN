@@ -17,6 +17,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/settings_filter.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "game.h"
@@ -294,15 +295,22 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
     const auto tab_ids = std::array{ "global", "character" };
     // The rules of the shown page beside an editor of the one under the cursor, under the pages as
     // tabs, and the switch of safe mode itself.
+    const auto rule_label = []( const auto & entry ) -> std::string {
+        return entry.rule.empty() ? _( "<empty rule>" ) : entry.rule;
+    };
+    auto search = ec::settings_filter( "safemode:filter" );
     const auto safemode_view = [&]() -> ec::screen_view {
         static const auto no_rules = std::vector<rules_class> {};
         const auto &current_tab = locked() ? no_rules : tab == GLOBAL_TAB ? global_rules : character_rules;
         auto rows = std::vector<ec::row> {};
         for( auto index = 0; index < static_cast<int>( current_tab.size() ); ++index )
         {
+            if( !search.visible( index ) ) {
+                continue;
+            }
             const auto &entry = current_tab[index];
             rows.push_back( {
-                .id = rule_row_id( index ), .label = entry.rule.empty() ? _( "<empty rule>" ) : entry.rule,
+                .id = rule_row_id( index ), .label = rule_label( entry ),
                 .selected = index == line,
                 .columns = {
                     {
@@ -322,8 +330,8 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
 .color = entry.active ? std::string{} : string_from_color( c_light_gray ), .toggled = entry.active,
             } );
         }
-        const auto has_rule = line >= 0 && line < static_cast<int>( current_tab.size() );
-        auto parts = ec::children_of( ec::list( {
+        const auto has_rule = !search.no_matches() && line >= 0 && line < static_cast<int>( current_tab.size() );
+        auto parts = ec::children_of( search.list( {
             .id = safemode_rules, .rows = std::move( rows ), .selection = "single", .activate = safemode_select,
             .empty = locked() ? _( "Please load a character first to use this page!" ) : empty() ?
             string_format( "%s\n%s\n%s", _( "Safe Mode manager currently inactive." ),
@@ -335,6 +343,7 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
             const auto &entry = current_tab[line];
             auto fields = std::vector<ec::form_field> {
                 { .id = "rule", .label = _( "Safe Mode Rule:" ), .value = entry.rule },
+                { .id = "active", .label = _( "Enabled" ), .value = entry.active ? "true" : "false", .type = "bool" },
                 {
                     .id = "attitude", .label = _( "Attitude" ), .value = attitude_id( entry.attitude ), .type = "select",
                     .options = attitude_names | std::views::transform( []( const attitude_name & name )
@@ -379,6 +388,7 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
                 } ),
             } ),
             .affordances = {
+                search.offer(),
                 ec::invoke_affordance( { .id = safemode_tab, .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = safemode_tabs } } } ),
                 ec::invoke_affordance( { .id = safemode_select, .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = safemode_rules } }, .role = "select" } ),
                 ec::invoke_affordance( {
@@ -395,6 +405,10 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
 
     while( true ) {
         auto &current_tab = ( tab == GLOBAL_TAB ) ? global_rules : character_rules;
+        if( search.active() ) {
+            search.refresh( current_tab | std::views::transform( rule_label ) | std::ranges::to<std::vector>(),
+                            line );
+        }
 
         ui_manager::redraw();
 
@@ -402,11 +416,14 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
 
         // A client shows a page or moves the cursor to a rule, as the native keys do; Enter on a rule
         // is the native CONFIRM, and the editor sets a column of the rule under the cursor directly.
-        if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ); search.read( call ) ) {
+            continue;
+        } else if( call && call->args.row ) {
             const auto &row = *call->args.row;
             const auto &id = call->affordance_id;
             action.clear();
             if( id == safemode_tab ) {
+                search.clear();
                 if( const auto found = std::ranges::find( tab_ids, row ); found != tab_ids.end() ) {
                     tab = static_cast<int>( found - tab_ids.begin() );
                     line = 0;
@@ -427,6 +444,8 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
                 changes_made = true;
                 if( row == "rule" ) {
                     entry.rule = wildcard_trim_rule( text );
+                } else if( row == "active" ) {
+                    action = text == "true" ? "ENABLE_RULE" : "DISABLE_RULE";
                 } else if( row == "attitude" ) {
                     const auto found = std::ranges::find( attitude_names, text, []( const attitude_name & name ) {
                         return std::string{ name.id };
@@ -445,6 +464,13 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
             }
         }
 
+        if( action == "NEXT_TAB" || action == "PREV_TAB" || action == "ADD_RULE" ||
+            action == "ADD_DEFAULT_RULESET" ) {
+            search.clear();
+        } else if( search.navigate( action, line ) ) {
+            continue;
+        }
+
         if( action == "NEXT_TAB" ) {
             tab++;
             if( tab >= MAX_TAB ) {
@@ -459,8 +485,8 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
             line = 0;
         } else if( action == "QUIT" ) {
             break;
-        } else if( tab == CHARACTER_TAB && g->u.name.empty() ) {
-            //Only allow loaded games to use the char sheet
+        } else if( locked() || ( search.no_matches() && action != "SWITCH_SAFEMODE_OPTION" ) ) {
+            continue;
         } else if( action == "DOWN" ) {
             line++;
             if( line >= static_cast<int>( current_tab.size() ) ) {

@@ -11,6 +11,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/settings_filter.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "input.h"
@@ -897,6 +898,7 @@ void color_manager::show_gui()
     };
     // The colors with their normal and inverted custom colors, beside an editor of the one under the
     // cursor.
+    auto search = ec::settings_filter( "colors:filter" );
     const auto colors_view = [&]() -> ec::screen_view {
         auto rows = std::vector<ec::row> {};
         // A custom color shows in itself, and no custom color as the default it leaves.
@@ -907,11 +909,14 @@ void color_manager::show_gui()
         const auto custom_name = []( const std::string & custom ) -> std::string {
             return custom.empty() ? _( "default" ) : custom;
         };
-        auto index = 0;
-        for( const auto &[name, entry] : name_color_map )
+        for( const auto &[index, pair] : std::views::enumerate( name_color_map ) )
         {
+            if( !search.visible( index ) ) {
+                continue;
+            }
+            const auto &[name, entry] = pair;
             rows.push_back( {
-                .id = color_row_id( name ), .label = name, .selected = index++ == iCurrentLine,
+                .id = color_row_id( name ), .label = name, .selected = index == iCurrentLine,
                 .columns = {
                     {
                         .key = "normal", .label = _( "Normal" ), .value = custom_name( entry.name_custom ),
@@ -924,10 +929,10 @@ void color_manager::show_gui()
                 },
             } );
         }
-        const auto has_color = iCurrentLine >= 0 && iCurrentLine < static_cast<int>( name_color_map.size() );
+        const auto has_color = !search.no_matches() && iCurrentLine >= 0 && iCurrentLine < static_cast<int>( name_color_map.size() );
         auto parts = ec::children_of(
                          ec::component{ .id = "colors:note", .body = ec::text_body{ .markup = _( "Some color changes may require a restart." ) } },
-                         ec::list( { .id = colors_rows, .rows = std::move( rows ), .selection = "single", .activate = colors_select } ) );
+                         search.list( { .id = colors_rows, .rows = std::move( rows ), .selection = "single", .activate = colors_select } ) );
         if( has_color )
         {
             auto choices = std::vector<ec::form_option> { { .id = colors_default, .label = _( "default" ) } };
@@ -951,6 +956,7 @@ void color_manager::show_gui()
             .title = trim( _( " COLOR MANAGER " ) ),
             .root = ec::split( { .id = "colors", .relation = "detail", .active = colors_rows, .children = std::move( parts ) } ),
             .affordances = {
+                search.offer(),
                 ec::invoke_affordance( { .id = colors_select, .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = colors_rows } }, .role = "select" } ),
                 ec::invoke_affordance( {
                     .id = colors_set, .label = _( "Edit" ),
@@ -965,13 +971,19 @@ void color_manager::show_gui()
     const auto screen = ec::screen_scope( ctxt, "colors", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return colors_view(); } } );
 
     while( true ) {
+        if( search.active() ) {
+            search.refresh( name_color_map | std::views::keys | std::ranges::to<std::vector>(), iCurrentLine );
+        }
         ui_manager::redraw();
 
         auto action = std::string{ ctxt.handle_input() };
 
         // A client moves the cursor to a color, as the native keys do; Enter on it is the native
         // CONFIRM, and the editor sets a custom color of the color under the cursor directly.
-        if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ); search.read( call ) ||
+            search.navigate( action, iCurrentLine ) ) {
+            continue;
+        } else if( call && call->args.row ) {
             const auto &row = *call->args.row;
             action.clear();
             if( call->affordance_id == colors_select ) {
@@ -1020,7 +1032,7 @@ void color_manager::show_gui()
             if( iCurrentCol > iTotalCols ) {
                 iCurrentCol = 1;
             }
-        } else if( action == "REMOVE_CUSTOM" ) {
+        } else if( action == "REMOVE_CUSTOM" && !search.no_matches() ) {
             auto &entry = std::next( name_color_map.begin(), iCurrentLine )->second;
 
             if( iCurrentCol == 1 && !entry.name_custom.empty() ) {
@@ -1070,7 +1082,7 @@ void color_manager::show_gui()
 
             finalize(); // Need to recalculate caches
 
-        } else if( action == "CONFIRM" ) {
+        } else if( action == "CONFIRM" && !search.no_matches() ) {
             uilist ui_colors;
             ui_colors.w_y_setup = [&]( int ) -> int {
                 return iHeaderHeight + 1 + calc_offset_y();

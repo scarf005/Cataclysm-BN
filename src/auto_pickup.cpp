@@ -13,6 +13,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/settings_filter.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "game.h"
@@ -260,21 +261,28 @@ void user_interface::show()
 
     // The rules of the shown page beside an editor of the one under the cursor, under the pages as
     // tabs when there are several, and the switch of auto pickup itself.
+    const auto rule_label = []( const auto & entry ) -> std::string {
+        return entry.sRule.empty() ? _( "<empty rule>" ) : entry.sRule;
+    };
+    auto search = ec::settings_filter( "auto_pickup:filter" );
     const auto pickup_view = [&]() -> ec::screen_view {
         const auto &cur_rules = tabs[iTab].new_rules;
         auto rows = std::vector<ec::row> {};
         for( auto index = 0; index < static_cast<int>( cur_rules.size() ); ++index )
         {
+            if( !search.visible( index ) ) {
+                continue;
+            }
             const auto &entry = cur_rules[index];
             rows.push_back( {
-                .id = rule_row_id( index ), .label = entry.sRule.empty() ? _( "<empty rule>" ) : entry.sRule,
+                .id = rule_row_id( index ), .label = rule_label( entry ),
                 .selected = index == iLine,
                 .columns = { { .key = "type", .label = _( "I/E" ), .value = entry.bExclude ? _( "Exclude" ) : _( "Include" ), .color = {} } },
 .color = entry.bActive ? std::string{} : string_from_color( c_light_gray ), .toggled = entry.bActive,
             } );
         }
-        const auto has_rule = iLine >= 0 && iLine < static_cast<int>( cur_rules.size() );
-        auto parts = ec::children_of( ec::list( {
+        const auto has_rule = !search.no_matches() && iLine >= 0 && iLine < static_cast<int>( cur_rules.size() );
+        auto parts = ec::children_of( search.list( {
             .id = pickup_rules, .rows = std::move( rows ), .selection = "single", .activate = pickup_select,
         } ) );
         if( has_rule )
@@ -285,6 +293,7 @@ void user_interface::show()
                 .body = ec::form_body{
                     .fields = {
                         { .id = "rule", .label = _( "Pickup Rule:" ), .value = entry.sRule, .required = true },
+                        { .id = "active", .label = _( "Enabled" ), .value = entry.bActive ? "true" : "false", .type = "bool" },
                         {
                             .id = "type", .label = _( "I/E" ), .value = entry.bExclude ? "exclude" : "include", .type = "select",
                             .options = { { .id = "include", .label = _( "Include" ) }, { .id = "exclude", .label = _( "Exclude" ) } },
@@ -295,6 +304,7 @@ void user_interface::show()
         }
         auto body = ec::split( { .id = "auto_pickup", .relation = "detail", .active = pickup_rules, .children = std::move( parts ) } );
         auto affordances = std::vector<ec::affordance> {
+            search.offer(),
             ec::invoke_affordance( { .id = pickup_select, .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = pickup_rules } }, .role = "select" } ),
             ec::invoke_affordance( {
                 .id = pickup_set, .label = _( "Edit" ),
@@ -340,7 +350,11 @@ void user_interface::show()
     while( true ) {
         rule_list &cur_rules = tabs[iTab].new_rules;
 
-        const bool currentPageNonEmpty = !cur_rules.empty();
+        if( search.active() ) {
+            search.refresh( cur_rules | std::views::transform( rule_label ) | std::ranges::to<std::vector>(),
+                            iLine );
+        }
+        const auto currentPageNonEmpty = !cur_rules.empty() && !search.no_matches();
 
         ui_manager::redraw();
 
@@ -348,11 +362,14 @@ void user_interface::show()
 
         // A client shows a page or moves the cursor to a rule, as the native keys do; Enter on a rule
         // is the native CONFIRM, and the editor sets the rule under the cursor directly.
-        if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ); search.read( call ) ) {
+            continue;
+        } else if( call && call->args.row ) {
             const auto &row = *call->args.row;
             const auto &id = call->affordance_id;
             action.clear();
             if( id == pickup_tab ) {
+                search.clear();
                 if( const auto found = index_of( ids_of( tabs.size(), tab_row_id ), row ) ) {
                     iTab = *found;
                     iLine = 0;
@@ -372,11 +389,19 @@ void user_interface::show()
                 if( row == "rule" && !text.empty() ) {
                     entry.sRule = wildcard_trim_rule( text );
                     bStuffChanged = true;
+                } else if( row == "active" ) {
+                    action = text == "true" ? "ENABLE_RULE" : "DISABLE_RULE";
                 } else if( row == "type" && entry.bExclude != ( text == "exclude" ) ) {
                     entry.bExclude = text == "exclude";
                     bStuffChanged = true;
                 }
             }
+        }
+
+        if( action == "NEXT_TAB" || action == "PREV_TAB" || action == "ADD_RULE" ) {
+            search.clear();
+        } else if( search.navigate( action, iLine ) ) {
+            continue;
         }
 
         if( action == "NEXT_TAB" ) {

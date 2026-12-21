@@ -30,6 +30,7 @@
 #include "utils/mapsharing.h"
 #include "mod_manager.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/settings_filter.h"
 #include "engine_client/protocol_engine.h"
 #include "output.h"
 #include "utils/path_info.h"
@@ -3924,7 +3925,8 @@ std::string options_manager::show( bool ingame, const bool world_options_only,
         }
         return field;
     };
-    // The rows the cursor stops at: a heading, and an option of an open group.
+    auto search = ec::settings_filter( "options:filter" );
+    // Search across closed groups on this page without changing which groups are open.
     const auto is_listed = [&]( const PageItem & item ) -> bool {
         switch( item.type )
         {
@@ -3933,7 +3935,7 @@ std::string options_manager::show( bool ingame, const bool world_options_only,
             case ItemType::GroupHeader:
                 return true;
             case ItemType::Option:
-                return groups_state[item.group];
+                return search.active() || groups_state[item.group];
             default:
                 abort();
         }
@@ -3970,7 +3972,7 @@ std::string options_manager::show( bool ingame, const bool world_options_only,
         for( auto index = 0; index < static_cast<int>( page_items.size() ); ++index )
         {
             const auto &item = page_items[index];
-            if( !is_listed( item ) ) {
+            if( !is_listed( item ) || !search.visible( index ) ) {
                 continue;
             }
             if( item.type == ItemType::GroupHeader ) {
@@ -3989,11 +3991,11 @@ std::string options_manager::show( bool ingame, const bool world_options_only,
                 .enabled = refusal.empty(), .selected = index == iCurrentLine,
                 .columns = { { .key = "value", .label = _( "Value" ), .value = opt.getValueName(), .color = string_from_color( value_color ) } },
 .color = refusal.empty() ? std::string{} : string_from_color( c_light_gray ),
-.parent_id = item.group.empty() ? std::optional<std::string> {} : "group:" + item.group,
+.parent_id = search.active() || item.group.empty() ? std::optional<std::string> {} : "group:" + item.group,
             } );
         }
         const auto selected = cursor.type == ItemType::Option ? cOPTIONS.find( cursor.data ) : cOPTIONS.end();
-        const auto editable = selected != cOPTIONS.end() && refusal_of( cursor.data, selected->second ).empty();
+        const auto editable = !search.no_matches() && selected != cOPTIONS.end() && refusal_of( cursor.data, selected->second ).empty();
         auto facts = ec::children_of( ec::component{
             .id = "options:tooltip", .body = ec::text_body{ .markup = cursor.fmt_tooltip( find_group( cursor.group ), cOPTIONS ) },
         } );
@@ -4014,6 +4016,7 @@ std::string options_manager::show( bool ingame, const bool world_options_only,
         }
         const auto row_arg = ec::arg_shape{ .row = ec::row_shape{ .component_id = options_items } };
         auto affordances = std::vector<ec::affordance> {
+            search.offer(),
             ec::invoke_affordance( { .id = options_select, .label = _( "Select" ), .args = row_arg, .role = "select" } ),
             ec::invoke_affordance( { .id = options_activate, .label = ctxt.get_action_name( "CONFIRM" ), .args = row_arg, .covers = "CONFIRM" } ),
             ec::invoke_affordance( {
@@ -4022,16 +4025,20 @@ std::string options_manager::show( bool ingame, const bool world_options_only,
                 .enabled = editable,
             } ),
         };
-        auto items = ec::list( { .id = options_items, .rows = std::move( rows ), .selection = "single", .activate = options_activate } );
+        auto items = search.list( { .id = options_items, .rows = std::move( rows ), .selection = "single", .activate = options_activate } );
         items.affordances.push_back( options_select );
-        auto body = ec::split( {
-            .id = "options:body", .relation = "detail", .active = options_items,
-            .children = ec::children_of( std::move( items ), ec::panel( {
+        auto parts = ec::children_of( std::move( items ) );
+        if( !search.no_matches() )
+        {
+            parts.push_back( ec::panel( {
                 .id = "options:detail",
                 .title = cursor.type == ItemType::GroupHeader ? find_group( cursor.data ).name_.translated() :
                 selected != cOPTIONS.end() ? selected->second.getMenuText() : std::string{},
                 .child = ec::split( { .id = "options:facts", .children = std::move( facts ) } ),
-            } ) ),
+            } ) );
+        }
+        auto body = ec::split( {
+            .id = "options:body", .relation = "detail", .active = options_items, .children = std::move( parts ),
         } );
         if( !world_options_only )
         {
@@ -4057,7 +4064,7 @@ std::string{ _( "Current world" ) } :
         return {
             .title = world_options_only ? _( "World options" ) : _( "Options" ), .root = std::move( body ),
             .affordances = std::move( affordances ), .focus_component = options_items,
-            .focus_row = is_listed( cursor ) ? row_id_of( cursor ) : std::string{},
+            .focus_row = !search.no_matches() && is_listed( cursor ) ? row_id_of( cursor ) : std::string{},
         };
     };
     const auto screen = ec::screen_scope( ctxt, "options", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return options_view(); } } );
@@ -4071,10 +4078,24 @@ std::string{ _( "Current world" ) } :
         auto &cOPTIONS = ( ingame || world_options_only ) && iCurrentPage == iWorldOptPage ?
                          ACTIVE_WORLD_OPTIONS : OPTIONS;
 
+        if( search.active() ) {
+            search.refresh( page_items | std::views::transform( [&]( const PageItem & item ) -> std::string {
+                if( item.type == ItemType::GroupHeader )
+                {
+                    return find_group( item.data ).name_.translated();
+                }
+                return item.type == ItemType::Option ? cOPTIONS.at( item.data ).getMenuText() : std::string{};
+            } ) | std::ranges::to<std::vector>(), iCurrentLine );
+        }
         auto action = std::string{ ctxt.handle_input() };
 
         // A client's affordance acts on the native cursor, like the keypress that does the same.
-        if( const auto invoked = ec::invoked( ctxt.get_raw_input() ) ) {
+        if( const auto invoked = ec::invoked( ctxt.get_raw_input() ); search.read( invoked ) ) {
+            if( !is_listed( page_items[iCurrentLine] ) ) {
+                iCurrentLine = 0;
+            }
+            continue;
+        } else if( invoked ) {
             const auto &args = invoked->args;
             const auto &id = invoked->affordance_id;
             const auto row = args.row ? std::ranges::find_if( page_items, [&]( const PageItem & item ) {
@@ -4084,6 +4105,7 @@ std::string{ _( "Current world" ) } :
                                     &Page::id_ ) : pages_.end();
             action.clear();
             if( id == options_page && page_index != pages_.end() && !world_options_only ) {
+                search.clear();
                 iCurrentPage = static_cast<int>( page_index - pages_.begin() );
                 iCurrentLine = 0;
                 iStartPos = 0;
@@ -4167,20 +4189,12 @@ std::string{ _( "Current world" ) } :
             }
         };
 
-        const auto is_selectable = [&]( int i ) -> bool {
-            const PageItem &curr_item = page_items[i];
-            switch( curr_item.type )
-            {
-                case ItemType::BlankLine:
-                    return false;
-                case ItemType::GroupHeader:
-                    return true;
-                case ItemType::Option:
-                    return groups_state[curr_item.group];
-                default:
-                    abort();
-            }
-        };
+        if( action == "NEXT_TAB" || action == "PREV_TAB" ) {
+            search.clear();
+        } else if( search.navigate( action, iCurrentLine ) || ( search.no_matches() &&
+                   action != "QUIT" ) ) {
+            continue;
+        }
 
         if( action == "DOWN" ) {
             do {
@@ -4188,14 +4202,14 @@ std::string{ _( "Current world" ) } :
                 if( iCurrentLine >= static_cast<int>( page_items.size() ) ) {
                     iCurrentLine = 0;
                 }
-            } while( !is_selectable( iCurrentLine ) );
+            } while( !is_listed( page_items[iCurrentLine] ) );
         } else if( action == "UP" ) {
             do {
                 iCurrentLine--;
                 if( iCurrentLine < 0 ) {
                     iCurrentLine = page_items.size() - 1;
                 }
-            } while( !is_selectable( iCurrentLine ) );
+            } while( !is_listed( page_items[iCurrentLine] ) );
         } else if( action == "NEXT_TAB" ) {
             iCurrentLine = 0;
             iStartPos = 0;
