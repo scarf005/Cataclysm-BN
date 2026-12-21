@@ -2,6 +2,7 @@
 #include "engine_client/protocol_engine.h"
 #include "engine_client/engine_client_presentation.h"
 #include "engine_client/engine_client_contract.h"
+#include "engine_client/engine_client_component.h"
 
 #include "action.h"
 #include "action_time_scale.h"
@@ -2487,6 +2488,7 @@ void Character::conduct_blood_analysis() const
 {
     std::vector<std::string> effect_descriptions;
     std::vector<nc_color> colors;
+    std::vector<std::string> effect_ids;
 
     for( auto &elem : *effects ) {
         if( elem.first->get_blood_analysis_description().empty() ) {
@@ -2494,6 +2496,7 @@ void Character::conduct_blood_analysis() const
         }
         effect_descriptions.emplace_back( elem.first->get_blood_analysis_description() );
         colors.emplace_back( elem.first->get_rating() == e_good ? c_green : c_red );
+        effect_ids.emplace_back( "effect:" + elem.first.str() );
     }
 
     const int win_w = 46;
@@ -2523,6 +2526,22 @@ void Character::conduct_blood_analysis() const
     ctxt.register_action( "CONFIRM" );
     ctxt.register_action( "QUIT" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
+    const auto screen = engine_client::screen_scope( ctxt, "blood_test", { .view = [&]( const engine_client::boundary_state & )
+    {
+        namespace ec = engine_client;
+        return ec::screen_view{
+            .title = _( "Blood Test Results" ),
+            .root = ec::list( {
+                .id = "blood_test:effects",
+                .rows = std::views::iota( size_t{ 0 }, effect_descriptions.size() ) | std::views::transform( [&]( const size_t i )
+                {
+                    return ec::row{ .id = effect_ids[i], .label = effect_descriptions[i], .selectable = false, .color = string_from_color( colors[i] ) };
+                } ) | std::ranges::to<std::vector>(),
+                .selection = "none", .empty = _( "No effects." ),
+            } ),
+        };
+    }
+                                                                         } );
     bool stop = false;
     // Display new messages
     g->invalidate_main_ui_adaptor();
