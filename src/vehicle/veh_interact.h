@@ -37,6 +37,11 @@ class vehicle;
 struct vehicle_part;
 struct vehicle_preview_window;
 
+namespace engine_client {
+class screen_scope;
+struct screen_view;
+} // namespace engine_client
+
 // For marking 'leaking' tanks/reactors/batteries
 const std::string leak_marker = "<color_red>*</color>";
 
@@ -107,6 +112,15 @@ private:
     vehicle* veh;
     inventory crafting_inv;
     input_context main_context;
+
+    /// The task whose part the player picks among the parts under the cursor: 'r' to repair, 'o'
+    /// to remove; ' ' while none.
+    char picking_cmd = ' ';
+    /// Publishes the screen to clients for as long as it is open.
+    std::unique_ptr<engine_client::screen_scope> client_screen;
+    /// What a client reads of the screen: the vehicle, the parts under the cursor and what the
+    /// open task picks from.
+    auto client_view() -> engine_client::screen_view;
 
     // maximum level of available lifting equipment (if any)
     int max_lift;

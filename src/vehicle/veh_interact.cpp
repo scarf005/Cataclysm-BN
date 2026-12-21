@@ -11,6 +11,7 @@
 #include "character_functions.h"
 #include "character_id.h"
 #include "debug.h"
+#include "engine_client/engine_client_component.h"
 #include "enums.h"
 #include "faction.h"
 #include "game.h"
@@ -47,6 +48,7 @@
 #include "veh_type.h"
 #include "veh_utils.h"
 #include "vehicle.h"
+#include "vehicle_display.h"
 #include "vehicle_part.h"
 #include "vehicle_selector.h"
 #include "vpart_position.h"
@@ -55,6 +57,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -62,9 +65,12 @@
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #if defined(TILES)
 #    include "vehicle_preview.h"
@@ -99,6 +105,605 @@ auto spawn_debug_install_base(const vpart_info& vpinfo) -> detached_ptr<item> {
         spawned->ammo_set(spawned->ammo_default(), -1);
     }
     return spawned;
+}
+
+namespace ec = engine_client;
+
+constexpr auto blueprint_id = "veh:blueprint";
+constexpr auto parts_id = "veh:parts";
+constexpr auto overview_id = "veh:overview";
+constexpr auto install_tabs_id = "veh:install:tabs";
+constexpr auto install_list_id = "veh:install:list";
+constexpr auto cursor_action = "veh:cursor";
+constexpr auto parts_select = "veh:parts:select";
+constexpr auto overview_select = "veh:overview:select";
+constexpr auto install_tab = "veh:install:tab";
+constexpr auto install_select = "veh:install:select";
+constexpr auto install_filter = "veh:install:filter";
+/// The tabs of the install list by id, in the order of its tab names.
+constexpr auto install_tab_ids = std::array<
+    std::string_view, 8>{"all", "cargo", "light", "util", "hull", "internal", "other", "filter"};
+/// Descriptions a client gets are left unfolded, as it folds them to its own width.
+constexpr auto unfolded_width = 1000;
+
+/// A task of the main mode bar: the registered action that starts it and its `cant_do` mode.
+struct task_action {
+    std::string_view action;
+    char mode = ' ';
+};
+constexpr auto task_actions = std::array{
+    task_action{.action = "INSTALL", .mode = 'i'},
+    task_action{.action = "REPAIR", .mode = 'r'},
+    task_action{.action = "MEND", .mode = 'm'},
+    task_action{.action = "REFILL", .mode = 'f'},
+    task_action{.action = "REMOVE", .mode = 'o'},
+    task_action{.action = "SIPHON", .mode = 's'},
+    task_action{.action = "UNLOAD", .mode = 'd'},
+    task_action{.action = "ASSIGN_CREW", .mode = 'w'},
+    task_action{.action = "RELABEL", .mode = 'a'},
+    task_action{.action = "CHANGE_SHAPE", .mode = 'p'},
+};
+
+/// What the screen says when the task of `mode` cannot start for `reason`, and then leaves
+/// everything as it was; none when the task starts.
+auto refusal_of(const char mode, const task_reason reason) -> std::optional<std::string> {
+    if (reason == CAN_DO) { return std::nullopt; }
+    const auto blocked = _("It's too hard to reach the vehicle with the other vehicle in the way");
+    switch (mode) {
+        case 'i':
+            if (reason == INVALID_TARGET) { return _("Cannot install any part here."); }
+            break;
+        case 'r':
+            switch (reason) {
+                case DOUBLE_STACK:
+                    return blocked;
+                case LOW_MORALE:
+                    return _("Your morale is too low to repair…");
+                case LOW_LIGHT:
+                    return _("It's too dark to see what you are doing…");
+                case MOVING_VEHICLE:
+                    return _("You can't repair stuff while driving.");
+                case INVALID_TARGET:
+                    return _("There are no damaged parts on this vehicle.");
+                default:
+                    break;
+            }
+            break;
+        case 'm':
+            switch (reason) {
+                case DOUBLE_STACK:
+                    return blocked;
+                case LOW_MORALE:
+                    return _("Your morale is too low to mend…");
+                case LOW_LIGHT:
+                    return _("It's too dark to see what you are doing…");
+                case INVALID_TARGET:
+                    return _("No faulty parts require mending.");
+                case MOVING_VEHICLE:
+                    return _("You can't mend stuff while driving.");
+                default:
+                    break;
+            }
+            break;
+        case 'f':
+            switch (reason) {
+                case DOUBLE_STACK:
+                    return _(
+                        "You can't refill that fuel tank, it's too hard to reach with the other vehicle in the way");
+                case MOVING_VEHICLE:
+                    return _("You can't refill a moving vehicle.");
+                case INVALID_TARGET:
+                    return _("No parts can currently be refilled.");
+                default:
+                    break;
+            }
+            break;
+        case 'o':
+            if (reason == INVALID_TARGET) { return _("No parts here."); }
+            break;
+        case 's':
+            switch (reason) {
+                case DOUBLE_STACK:
+                    return _(
+                        "It's too hard to siphon from the vehicle with the other vehicle in the way");
+                case INVALID_TARGET:
+                    return _("The vehicle has no liquid fuel left to siphon.");
+                case LACK_TOOLS:
+                    return _("You need a <color_red>hose</color> to siphon liquid fuel.");
+                case MOVING_VEHICLE:
+                    return _("You can't siphon from a moving vehicle.");
+                default:
+                    break;
+            }
+            break;
+        case 'd':
+            switch (reason) {
+                case DOUBLE_STACK:
+                    return _("You cant unloade with the other vehicle in the way");
+                case INVALID_TARGET:
+                    return _("The vehicle has no solid fuel left to remove.");
+                case MOVING_VEHICLE:
+                    return _("You can't unload from a moving vehicle.");
+                default:
+                    break;
+            }
+            break;
+        case 'w':
+            return _("Need at least one seat and an ally to assign crew members.");
+        case 'p':
+            if (reason == INVALID_TARGET) {
+                return _(
+                    "No parts here or the part visible from your position does not have different shapes");
+            }
+            break;
+        case 'a':
+            if (reason == INVALID_TARGET) { return _("There are no parts here to label."); }
+            break;
+        default:
+            break;
+    }
+    return std::nullopt;
+}
+
+/// The symbol the vehicle view draws for the part shown at the mount of `p`, turned as the view
+/// turns the vehicle.
+auto part_glyph(const vehicle& veh, const int p) -> int {
+    const auto part_direction = normalize(
+        270_degrees + veh.part_display_direction(p) - veh.face.dir());
+    return special_symbol(tileray(part_direction).dir_symbol(veh.part_sym(p)));
+}
+
+/// The name the details pane gives the bonus of `part`; empty for a bonus it does not show.
+auto bonus_label_of(const vpart_info& part, const bool small_mode) -> std::string {
+    if (part.has_flag(VPFLAG_SEATBELT)) { return small_mode ? _("Str") : _("Strength"); }
+    if (part.has_flag("HORN")) { return _("Noise"); }
+    if (part.has_flag("MUFFLER")) { return small_mode ? _("NoisRed") : _("Noise Reduction"); }
+    if (part.has_flag(VPFLAG_EXTENDS_VISION)) { return _("Range"); }
+    if (part.has_flag(VPFLAG_LIGHT) || part.has_flag(VPFLAG_CONE_LIGHT)
+        || part.has_flag(VPFLAG_WIDE_CONE_LIGHT) || part.has_flag(VPFLAG_CIRCLE_LIGHT)
+        || part.has_flag(VPFLAG_DOME_LIGHT) || part.has_flag(VPFLAG_AISLE_LIGHT)
+        || part.has_flag(VPFLAG_EVENTURN) || part.has_flag(VPFLAG_ODDTURN)
+        || part.has_flag(VPFLAG_ATOMIC_LIGHT)) {
+        return _("Light");
+    }
+    return {};
+}
+
+/// The flags of `part` the details pane lists: whether it is opaque, openable and boardable.
+auto flag_labels_of(const vpart_info& part) -> std::string {
+    const auto flags = std::array{
+        std::pair{"OPAQUE", _("opaque")}, std::pair{"OPENABLE", _("openable")},
+        std::pair{"BOARDABLE", _("boardable")}};
+    auto label = std::string{};
+    for (const auto& [flag, flag_label] : flags) {
+        if (part.has_flag(flag)) { label += (label.empty() ? "" : " ") + std::string{flag_label}; }
+    }
+    return label;
+}
+
+/// The power the details pane shows for `part`: its own, else its item's engine displacement.
+auto part_power_of(const vpart_info& part) -> int {
+    // TODO!: push up
+    return part.power != 0 ? part.power : item::spawn_temporary(part.item)->engine_displacement();
+}
+
+/// Whether the details pane shows the battery capacity of `part` in place of its power.
+auto shows_battery_capacity(const vpart_info& part) -> bool {
+    return part.fuel_type == itype_battery && !part.has_flag(VPFLAG_ENGINE)
+        && !part.has_flag(VPFLAG_ALTERNATOR);
+}
+
+/// What the details pane says of a part the player may install, as stats.
+auto part_details(const vpart_info& part) -> std::vector<ec::panel_stat> {
+    auto result = std::vector<ec::panel_stat>{
+        {.key = "durability", .label = _("Durability"), .value = std::to_string(part.durability)},
+        {.key = "damage", .label = _("Damage"), .value = std::to_string(part.dmg_mod), .unit = "%"},
+        {.key = "weight",
+         .label = _("Weight"),
+         .value = string_format("%.1f", convert_weight(part.item->weight)),
+         .unit = weight_units()},
+    };
+    if (part.folded_volume != 0_ml) {
+        result.push_back(
+            {.key = "folded_volume",
+             .label = _("Folded Volume"),
+             .value = format_volume(part.folded_volume),
+             .unit = volume_units_abbr()});
+    }
+    if (part.size > 0_ml && part.has_flag(VPFLAG_CARGO)) {
+        result.push_back(
+            {.key = "capacity",
+             .label = _("Capacity"),
+             .value = format_volume(part.size),
+             .unit = volume_units_abbr()});
+    }
+    if (const auto label = bonus_label_of(part, false); part.bonus > 0 && !label.empty()) {
+        result.push_back({.key = "bonus", .label = label, .value = std::to_string(part.bonus)});
+    }
+    if (part.has_flag(VPFLAG_WHEEL)) {
+        const auto& wheel = part.item->wheel;
+        result.push_back(
+            {.key = "wheel_diameter",
+             .label = _("Wheel Diameter"),
+             .value = wheel_dimensions::format_for_display(wheel ? wheel->diameter : 0)});
+        result.push_back(
+            {.key = "wheel_width",
+             .label = _("Wheel Width"),
+             .value = wheel_dimensions::format_for_display(wheel ? wheel->width : 0)});
+    }
+    if (part.epower != 0) {
+        result.push_back(
+            {.key = "epower",
+             .label = _("Electric Power"),
+             .value = string_format("%+d", part.epower)});
+    }
+    if (!part.fuel_type.is_null()) {
+        result.push_back(
+            {.key = "charge", .label = _("Charge"), .value = item::nname(part.fuel_type)});
+    }
+    if (part.energy_consumption != 0) {
+        result.push_back(
+            {.key = "drain",
+             .label = _("Drain"),
+             .value = string_format("%+d", -part.energy_consumption)});
+    }
+    if (const auto flags = flag_labels_of(part); !flags.empty()) {
+        result.push_back({.key = "flags", .label = _("Flags"), .value = flags});
+    }
+    if (shows_battery_capacity(part)) {
+        if (const auto& battery = part.item->magazine) {
+            result.push_back(
+                {.key = "battery_capacity",
+                 .label = _("Battery Capacity"),
+                 .value = std::to_string(battery->capacity)});
+        }
+    } else if (const auto power = part_power_of(part); power != 0) {
+        result.push_back(
+            {.key = "power", .label = _("Power"), .value = string_format("%+d", power)});
+    }
+    return result;
+}
+
+/// How the wheels and the hull of a vehicle carry it, as the stats pane colors them.
+struct wheel_state {
+    /// The vehicle goes on land: it has wheels, or no hull either.
+    bool land = false;
+    bool boat = false;
+    std::string wheels;
+    bool wheels_ok = false;
+    std::string hull;
+    bool floats = false;
+};
+
+auto wheel_state_of(const vehicle& veh) -> wheel_state {
+    const auto is_boat = !veh.floating.empty();
+    const auto suf_land = veh.sufficient_wheel_config();
+    const auto bal_land = veh.balanced_wheel_config();
+    const auto steer = veh.steering_effectiveness();
+    const auto wheels =
+        !suf_land && is_boat ? _("<color_light_red>disabled</color>")
+        : !suf_land          ? _("<color_light_red>lack</color>")
+        : !bal_land          ? _("<color_light_red>unbalanced</color>")
+        : steer < 0          ? _("<color_light_red>no steering</color>")
+        : steer < 0.033      ? _("<color_light_red>broken steering</color>")
+        : steer < 0.5
+            ? _("<color_light_red>poor steering</color>")
+            : _("<color_light_green>enough</color>");
+    const auto floats = veh.can_float();
+    return {
+        .land = !veh.wheelcache.empty() || !is_boat,
+        .boat = is_boat,
+        .wheels = wheels,
+        .wheels_ok = suf_land && bal_land && steer >= 0.5,
+        .hull =
+            floats ? _("<color_light_blue>floats</color>") : _("<color_light_red>sinks</color>"),
+        .floats = floats,
+    };
+}
+
+/// The id of the blueprint square over the mount `at`.
+auto mount_id(const point& at) -> std::string {
+    return "mount:" + std::to_string(at.x) + "," + std::to_string(at.y);
+}
+
+/// The mount a blueprint square's id names; none for another id.
+auto mount_of(const std::string_view id) -> std::optional<point> {
+    constexpr auto prefix = std::string_view{"mount:"};
+    if (!id.starts_with(prefix)) { return std::nullopt; }
+    const auto rest = id.substr(prefix.size());
+    const auto comma = rest.find(',');
+    if (comma == std::string_view::npos) { return std::nullopt; }
+    const auto read = [](const std::string_view text, int& value) {
+        const auto [end, failed] = std::from_chars(text.data(), text.data() + text.size(), value);
+        return failed == std::errc{} && end == text.data() + text.size();
+    };
+    auto result = point{};
+    if (!read(rest.substr(0, comma), result.x) || !read(rest.substr(comma + 1), result.y)) {
+        return std::nullopt;
+    }
+    return result;
+}
+
+/// The row id of the vehicle's part `index`.
+auto part_row_id(const int index) -> std::string { return "part:" + std::to_string(index); }
+
+/// The row id of a part the player may install.
+auto vpart_row_id(const vpart_info* part) -> std::string { return "vpart:" + part->get_id().str(); }
+
+/// The row id of the vehicle's part `index` in the overview section `key`, where a part may be
+/// listed in more than one.
+auto overview_row_id(const std::string& key, const int index) -> std::string {
+    return "overview:" + key + ":" + std::to_string(index);
+}
+
+/// The heading of an overview section.
+auto section_label(const std::string& key) -> std::string {
+    return key == "ENGINE"          ? _("Engines")
+         : key == "TANK"            ? _("Tanks")
+         : key == "BATTERY"         ? _("Batteries")
+         : key == "POWER_GENERATOR" ? _("Power generators")
+         : key == "REACTOR"         ? _("Reactors")
+         : key == "TURRET"          ? _("Turrets")
+         : key == "SEAT"
+             ? _("Seats")
+             : key;
+}
+
+struct blueprint_options {
+    const vehicle& veh;
+    tripoint_mnt_veh cursor;
+    /// A client moves the cursor by picking a square.
+    bool pickable = false;
+};
+
+/// The vehicle as its view draws it, front up: a square for each mount with a part and for each
+/// square around them, where a frame may go, with the cursor on the square it is over.
+auto blueprint(const blueprint_options& opts) -> ec::component {
+    const auto& veh = opts.veh;
+    auto low = opts.cursor.xy().raw();
+    auto high = low;
+    for (const auto p : veh.all_standalone_parts()) {
+        const auto at = veh.cpart(p).mount.xy().raw();
+        low = point(std::min(low.x, at.x), std::min(low.y, at.y));
+        high = point(std::max(high.x, at.x), std::max(high.y, at.y));
+    }
+    low -= point(1, 1);
+    high += point(1, 1);
+    // The view turns the vehicle so that its front, the mount's +x, is up.
+    const auto square_of = [&](const point& at) {
+        return ec::grid_point{.x = at.y - low.y, .y = high.x - at.x};
+    };
+    const auto affordance = opts.pickable ? std::string{cursor_action} : std::string{};
+    auto cells = std::vector<ec::grid_cell>{};
+    for (auto x = low.x; x <= high.x; ++x) {
+        for (auto y = low.y; y <= high.y; ++y) {
+            const auto at = point(x, y);
+            const auto shown = veh.part_displayed_at(tripoint_mnt_veh(x, y, opts.cursor.z()));
+            auto cell = ec::grid_cell{
+                .at = square_of(at), .id = mount_id(at), .glyph = " ", .affordance = affordance};
+            if (shown >= 0) {
+                cell.glyph = string_from_int(part_glyph(veh, shown));
+                cell.label = veh.cpart(shown).name();
+                cell.color = string_from_color(veh.part_color(shown));
+            }
+            cells.push_back(std::move(cell));
+        }
+    }
+    return {
+        .id = blueprint_id,
+        .affordances =
+            opts.pickable ? std::vector<std::string>{cursor_action} : std::vector<std::string>{},
+        .body =
+            ec::grid_body{
+                .cols = high.y - low.y + 1,
+                .rows = high.x - low.x + 1,
+                .cursor = square_of(opts.cursor.xy().raw()),
+                .cells = std::move(cells),
+                .blank = ec::grid_cell{.glyph = " ", .affordance = affordance},
+            },
+    };
+}
+
+/// What the description pane says of each of `parts` of `veh`, unfolded.
+auto descriptions_of(const vehicle& veh, const std::vector<int>& parts) -> std::string {
+    auto result = std::string{};
+    for (const auto index : parts) {
+        const auto& part = veh.cpart(index);
+        result += colorize(part.name(), part.is_broken() ? c_dark_gray : c_light_green) + "\n";
+        part.info().format_description(
+            result, part.is_broken() ? c_dark_gray : c_light_gray, unfolded_width);
+        if (part.has_flag(vehicle_part::carrying_flag)) {
+            result += std::string{_("Carrying a vehicle on a rack.")} + "\n";
+        }
+        if (part.has_flag(vehicle_part::carried_flag)) {
+            result += string_format(_("  Part of a %s carried on a rack.\n"), part.carried_name());
+        }
+        result += "\n";
+    }
+    return result;
+}
+
+struct vehicle_stats_options {
+    const vehicle& veh;
+    /// What the status line says of the vehicle's damage.
+    std::string durability;
+    const vehicle_part* most_damaged = nullptr;
+    const vehicle_part* most_repairable = nullptr;
+};
+
+/// What the stats pane says of the vehicle: how fast and heavy it is, its cargo, damage, drag and
+/// fuel.
+auto vehicle_stats(const vehicle_stats_options& opts) -> std::vector<ec::panel_stat> {
+    const auto& veh = opts.veh;
+    auto result = std::vector<ec::panel_stat>{};
+    const auto speed_unit = std::string{velocity_units(VU_VEHICLE)};
+    const auto speed = [](const double vel) {
+        return std::to_string(static_cast<int>(convert_velocity(vel, VU_VEHICLE)));
+    };
+    const auto idle = !veh.engine_on;
+    const auto is_boat = !veh.floating.empty();
+    const auto is_ground = !veh.wheelcache.empty() || !is_boat;
+    if (veh.is_aircraft() && veh.is_flying_in_air()) {
+        result.push_back(
+            {.key = "air_speed",
+             .label = _("Air safe/top speed"),
+             .value = speed(veh.safe_aircraft_velocity(false, idle)) + "/"
+                    + speed(veh.max_air_velocity(false, idle)),
+             .unit = speed_unit});
+        result.push_back(
+            {.key = "air_acceleration",
+             .label = _("Air acceleration"),
+             .value = speed(veh.aircraft_acceleration(false, idle)),
+             .unit = speed_unit + "/s"});
+    } else {
+        if (is_ground) {
+            result.push_back(
+                {.key = "speed",
+                 .label = _("Safe/top speed"),
+                 .value = speed(veh.safe_ground_velocity(false, idle)) + "/"
+                        + speed(veh.max_ground_velocity(false, idle)),
+                 .unit = speed_unit});
+            result.push_back(
+                {.key = "acceleration",
+                 .label = _("Acceleration"),
+                 .value = speed(veh.ground_acceleration(false, idle)),
+                 .unit = speed_unit + "/s"});
+        }
+        if (is_boat) {
+            result.push_back(
+                {.key = "water_speed",
+                 .label = _("Water safe/top speed"),
+                 .value = speed(veh.safe_water_velocity(false, idle)) + "/"
+                        + speed(veh.max_water_velocity(false, idle)),
+                 .unit = speed_unit});
+            result.push_back(
+                {.key = "water_acceleration",
+                 .label = _("Water acceleration"),
+                 .value = speed(veh.water_acceleration(false, idle)),
+                 .unit = speed_unit + "/s"});
+        }
+    }
+    result.push_back(
+        {.key = "mass",
+         .label = _("Mass"),
+         .value = string_format("%.0f", convert_weight(veh.total_mass())),
+         .unit = weight_units()});
+    if (veh.has_lift()) {
+        const auto lift = [&](const bool passive) {
+            return string_format(
+                "%.0f",
+                convert_weight(units::from_newton(veh.total_lift(true, false, idle, passive))));
+        };
+        result.push_back(
+            {.key = "lift",
+             .label = _("Maximum lift (act/idle)"),
+             .value = lift(false) + "/" + lift(true),
+             .unit = weight_units()});
+        if (veh.has_part("WING")) {
+            result.push_back(
+                {.key = "liftoff_speed",
+                 .label = _("Liftoff speed"),
+                 .value = std::to_string(veh.get_takeoff_speed()),
+                 .unit = speed_unit});
+        }
+    }
+    if (is_boat) {
+        result.push_back(
+            {.key = "buoyancy",
+             .label = _("Maximum buoyancy"),
+             .value = string_format(
+                 "%.0f",
+                 convert_weight(units::from_newton(veh.max_buoyancy() + veh.total_balloon_lift()))),
+             .unit = weight_units()});
+    }
+    auto total_cargo = 0_ml;
+    auto free_cargo = 0_ml;
+    for (const auto& vp : veh.get_any_parts("CARGO")) {
+        total_cargo += veh.max_volume(vp.part_index());
+        free_cargo += veh.free_volume(vp.part_index());
+    }
+    result.push_back(
+        {.key = "cargo",
+         .label = _("Cargo Volume"),
+         .value = format_volume(total_cargo - free_cargo),
+         .max = format_volume(total_cargo),
+         .unit = volume_units_abbr()});
+    result.push_back(
+        {.key = "status", .label = _("Status:"), .value = remove_color_tags(opts.durability)});
+    const auto wheels = wheel_state_of(veh);
+    if (wheels.land) {
+        result.push_back(
+            {.key = "wheels",
+             .label = _("Wheels"),
+             .value = remove_color_tags(wheels.wheels),
+             .tone = wheels.wheels_ok ? "good" : "bad"});
+    }
+    if (wheels.boat) {
+        result.push_back(
+            {.key = "boat",
+             .label = _("Boat"),
+             .value = remove_color_tags(wheels.hull),
+             .tone = wheels.floats ? "good" : "bad"});
+    }
+    if (opts.most_damaged != nullptr && opts.most_damaged->damage_percent()) {
+        result.push_back(
+            {.key = "most_damaged",
+             .label = opts.most_damaged == opts.most_repairable
+                        ? _("Most damaged:")
+                        : _("Most damaged (can't repair):"),
+             .value = opts.most_damaged->name(),
+             .tone = "bad"});
+    }
+    if (opts.most_repairable != nullptr && opts.most_repairable != opts.most_damaged) {
+        result.push_back(
+            {.key = "needs_repair",
+             .label = _("Needs repair:"),
+             .value = opts.most_repairable->name(),
+             .tone = "bad"});
+    }
+    result.push_back(
+        {.key = "air_drag",
+         .label = _("Air drag"),
+         .value = string_format("%.2f", veh.coeff_air_drag())});
+    if (is_boat) {
+        result.push_back(
+            {.key = "water_drag",
+             .label = _("Water drag"),
+             .value = string_format("%.2f", veh.coeff_water_drag())});
+    }
+    if (is_ground) {
+        result.push_back(
+            {.key = "rolling_drag",
+             .label = _("Rolling drag"),
+             .value = string_format("%.2f", veh.coeff_rolling_drag())});
+    }
+    result.push_back(
+        {.key = "static_drag",
+         .label = _("Static drag"),
+         .value = std::to_string(veh.static_drag(false))});
+    result.push_back(
+        {.key = "offroad",
+         .label = _("Offroad"),
+         .value = std::to_string(
+             static_cast<int>(veh.k_traction(veh.wheel_area() * veh.average_or_rating()) * 100)),
+         .unit = "%"});
+    if (is_boat) {
+        const auto clearance = veh.water_hull_height() - veh.water_draft();
+        result.push_back(
+            {.key = "draft",
+             .label = _("Draft/clearance"),
+             .value = string_format("%.2f/%.2f", veh.water_draft(), clearance),
+             .unit = "m",
+             .tone = clearance > 0 ? "" : "bad"});
+    }
+    for (const auto& fuel : veh.get_printable_fuel_types()) {
+        result.push_back(
+            {.key = "fuel:" + fuel.str(),
+             .label = item::nname(fuel),
+             .value = std::to_string(veh.fuel_left(fuel)),
+             .max = std::to_string(veh.fuel_capacity(fuel))});
+    }
+    return result;
 }
 
 } // namespace
@@ -214,6 +819,8 @@ struct veh_interact::install_info_t {
     std::vector<const vpart_info*> tab_vparts;
     std::array<std::string, 8> tab_list;
     std::array<std::string, 8> tab_list_short;
+    /// The text the filter tab matches part names with.
+    std::string filter;
 };
 
 /**
@@ -266,6 +873,12 @@ veh_interact::veh_interact(vehicle& veh, tripoint_mnt_veh p)
     cache_tool_availability();
     // Initialize info of selected parts
     move_cursor(tripoint_rel_veh::zero());
+    client_screen = std::make_unique<ec::screen_scope>(
+        main_context, "vehicle_interact",
+        ec::screen_options{
+            .role = "screen",
+            .view = [this](const ec::boundary_state&) { return client_view(); },
+        });
 }
 
 veh_interact::~veh_interact() { get_avatar().view_offset = stored_view_offset; }
@@ -429,6 +1042,13 @@ void veh_interact::do_main_loop() {
         ui_manager::redraw();
         const std::string action = main_context.handle_input();
         msg.reset();
+        // A client moves the cursor onto the square it picks, as the direction keys move it there.
+        if (const auto call = ec::invoked(main_context.get_raw_input());
+            call && call->affordance_id == cursor_action && call->args.row) {
+            if (const auto at = mount_of(*call->args.row)) {
+                move_cursor(tripoint_mnt_veh(at->x, at->y, vehicle_cursor.z()) - vehicle_cursor);
+            }
+        }
         if (const std::optional<tripoint_rel_ms> vec = main_context.get_direction(action)) {
             const point_rel_veh vehicle_delta = vec->xy().rotate(1).reinterpret_as<point_rel_veh>();
             move_cursor(tripoint_rel_veh(vehicle_delta, vec->z()));
@@ -910,8 +1530,8 @@ static void sort_uilist_entries_by_line_drawing(std::vector<uilist_entry>& shape
 void veh_interact::do_install() {
     task_reason reason = cant_do('i');
 
-    if (reason == INVALID_TARGET) {
-        msg = _("Cannot install any part here.");
+    if (const auto refused = refusal_of('i', reason)) {
+        msg = *refused;
         return;
     }
 
@@ -987,7 +1607,7 @@ void veh_interact::do_install() {
         return true;
     };
 
-    std::string filter; // The user specified filter
+    auto& filter = install_info->filter; // The user specified filter
     tab_filters[7] = [&](const vpart_info* p) { return lcmatch(p->name(), filter); };
 
     // full list of mountable parts, to be filtered according to tab
@@ -997,6 +1617,8 @@ void veh_interact::do_install() {
 
     int& pos = install_info->pos = 0;
     size_t& tab = install_info->tab = 0;
+    // A client installs the part it picks once the requirements of that part are known.
+    auto confirm_next = false;
 
     while (true) {
         sel_vpart_info = tab_vparts.empty() ? nullptr : tab_vparts[pos]; // filtered list can be
@@ -1006,8 +1628,34 @@ void veh_interact::do_install() {
 
         ui_manager::redraw();
 
-        const std::string action = main_context.handle_input();
+        const auto confirming = std::exchange(confirm_next, false);
+        auto action =
+            confirming ? std::string{"CONFIRM"} : std::string{main_context.handle_input()};
         msg.reset();
+        auto refiltered = false;
+        // A client shows a tab, sets the filter as the filter prompt does, or moves the cursor to
+        // a part, which it may install as CONFIRM there does.
+        if (const auto call =
+                confirming ? std::nullopt : ec::invoked(main_context.get_raw_input())) {
+            action.clear();
+            if (call->affordance_id == install_filter && call->args.text) {
+                filter = *call->args.text;
+                tab = 7;
+                refiltered = true;
+            } else if (call->affordance_id == install_tab && call->args.row) {
+                const auto found = std::ranges::find(install_tab_ids, *call->args.row);
+                if (found != install_tab_ids.end()) {
+                    tab = static_cast<size_t>(std::distance(install_tab_ids.begin(), found));
+                    refiltered = true;
+                }
+            } else if (call->affordance_id == install_select && call->args.row) {
+                const auto found = std::ranges::find(tab_vparts, *call->args.row, vpart_row_id);
+                if (found != tab_vparts.end()) {
+                    pos = static_cast<int>(std::distance(tab_vparts.begin(), found));
+                    confirm_next = call->activates;
+                }
+            }
+        }
         if (action == "FILTER") {
             string_input_popup()
                 .title(_("Search for part"))
@@ -1079,7 +1727,7 @@ void veh_interact::do_install() {
             sel_vpart_info = nullptr;
             break;
         } else if (action == "PREV_TAB" || action == "NEXT_TAB" || action == "FILTER"
-                   || action == "REPAIR") {
+                   || action == "REPAIR" || refiltered) {
             tab_vparts.clear();
             pos = 0;
 
@@ -1132,26 +1780,9 @@ void veh_interact::do_repair() {
     }
 
     auto can_repair = [this, &reason]() {
-        switch (reason) {
-            case DOUBLE_STACK:
-                msg = _("It's too hard to reach the vehicle with the other vehicle in the way");
-                return false;
-            case LOW_MORALE:
-                msg = _("Your morale is too low to repair…");
-                return false;
-            case LOW_LIGHT:
-                msg = _("It's too dark to see what you are doing…");
-                return false;
-            case MOVING_VEHICLE:
-                msg = _("You can't repair stuff while driving.");
-                return false;
-            case INVALID_TARGET:
-                msg = _("There are no damaged parts on this vehicle.");
-                return false;
-            default:
-                break;
-        }
-        return true;
+        const auto refused = refusal_of('r', reason);
+        if (refused) { msg = *refused; }
+        return !refused;
     };
 
     if (!can_repair()) { return; }
@@ -1164,6 +1795,10 @@ void veh_interact::do_repair() {
     int pos = 0;
 
     restore_on_out_of_scope<int> prev_hilight_part(highlight_part);
+    const auto prev_picking_cmd = restore_on_out_of_scope<char>(picking_cmd);
+    picking_cmd = 'r';
+    // A client repairs the part it picks once the requirements of that part are known.
+    auto confirm_next = false;
 
     player& you = *get_player_character().as_player();
     while (true) {
@@ -1200,8 +1835,22 @@ void veh_interact::do_repair() {
 
         ui_manager::redraw();
 
-        const std::string action = main_context.handle_input();
+        const auto confirming = std::exchange(confirm_next, false);
+        auto action =
+            confirming ? std::string{"CONFIRM"} : std::string{main_context.handle_input()};
         msg.reset();
+        // A client moves the cursor to a damaged part, which it may repair as CONFIRM there does.
+        if (const auto call = confirming ? std::nullopt : ec::invoked(main_context.get_raw_input());
+            call && call->affordance_id == parts_select && call->args.row) {
+            action.clear();
+            const auto found = std::ranges::find(need_repair, *call->args.row, [&](const int i) {
+                return part_row_id(parts_here[i]);
+            });
+            if (found != need_repair.end()) {
+                pos = static_cast<int>(std::distance(need_repair.begin(), found));
+                confirm_next = call->activates;
+            }
+        }
         if ((action == "REPAIR" || action == "CONFIRM") && ok) {
             reason = cant_do('r');
             if (!can_repair()) { return; }
@@ -1224,24 +1873,9 @@ void veh_interact::do_repair() {
 }
 
 void veh_interact::do_mend() {
-    switch (cant_do('m')) {
-        case DOUBLE_STACK:
-            msg = _("It's too hard to reach the vehicle with the other vehicle in the way");
-            return;
-        case LOW_MORALE:
-            msg = _("Your morale is too low to mend…");
-            return;
-        case LOW_LIGHT:
-            msg = _("It's too dark to see what you are doing…");
-            return;
-        case INVALID_TARGET:
-            msg = _("No faulty parts require mending.");
-            return;
-        case MOVING_VEHICLE:
-            msg = _("You can't mend stuff while driving.");
-            return;
-        default:
-            break;
+    if (const auto refused = refusal_of('m', cant_do('m'))) {
+        msg = *refused;
+        return;
     }
 
     restore_on_out_of_scope<std::optional<std::string>> prev_title(title);
@@ -1266,22 +1900,9 @@ void veh_interact::do_mend() {
 }
 
 void veh_interact::do_refill() {
-    switch (cant_do('f')) {
-        case DOUBLE_STACK:
-            msg = _(
-                "You can't refill that fuel tank, it's too hard to reach with the other vehicle in the way");
-            return;
-
-        case MOVING_VEHICLE:
-            msg = _("You can't refill a moving vehicle.");
-            return;
-
-        case INVALID_TARGET:
-            msg = _("No parts can currently be refilled.");
-            return;
-
-        default:
-            break;
+    if (const auto refused = refusal_of('f', cant_do('f'))) {
+        msg = *refused;
+        return;
     }
 
     restore_on_out_of_scope<std::optional<std::string>> prev_title(title);
@@ -1705,6 +2326,27 @@ void veh_interact::overview(const overview_enable_t& enable, const overview_acti
 
         const std::string input = main_context.handle_input();
         msg.reset();
+        // A client moves the cursor to a part it may pick, and may pick it as its hotkey does.
+        if (const auto call = ec::invoked(main_context.get_raw_input())) {
+            const auto picks =
+                call->affordance_id == overview_select && call->args.row
+                && static_cast<bool>(overview_action);
+            const auto found =
+                !picks ? overview_opts.end()
+                       : std::ranges::find_if(overview_opts, [&](const auto& e) {
+                             return e.hotkey
+                                 && overview_row_id(e.key, veh->index_of_part(e.part))
+                                        == *call->args.row;
+                         });
+            if (found != overview_opts.end()) {
+                if (call->activates) {
+                    overview_action(*found->part);
+                    break;
+                }
+                overview_pos = static_cast<int>(std::distance(overview_opts.begin(), found));
+            }
+            continue;
+        }
         if (input == "CONFIRM" && overview_opts[overview_pos].hotkey && overview_action) {
             overview_action(*overview_opts[overview_pos].part);
             break;
@@ -1878,8 +2520,8 @@ auto veh_interact::can_remove_part(int idx, const Character& who) -> bool {
 void veh_interact::do_remove() {
     task_reason reason = cant_do('o');
 
-    if (reason == INVALID_TARGET) {
-        msg = _("No parts here.");
+    if (const auto refused = refusal_of('o', reason)) {
+        msg = *refused;
         return;
     }
 
@@ -1901,6 +2543,10 @@ void veh_interact::do_remove() {
     restore_on_out_of_scope<overview_enable_t> prev_overview_enable(overview_enable);
 
     restore_on_out_of_scope<int> prev_hilight_part(highlight_part);
+    const auto prev_picking_cmd = restore_on_out_of_scope<char>(picking_cmd);
+    picking_cmd = 'o';
+    // A client removes the part it picks once the requirements of that part are known.
+    auto confirm_next = false;
 
     while (true) {
         int part = parts_here[pos];
@@ -1915,8 +2561,20 @@ void veh_interact::do_remove() {
         ui_manager::redraw();
 
         // read input
-        const std::string action = main_context.handle_input();
+        const auto confirming = std::exchange(confirm_next, false);
+        auto action =
+            confirming ? std::string{"CONFIRM"} : std::string{main_context.handle_input()};
         msg.reset();
+        // A client moves the cursor to a part, which it may remove as CONFIRM there does.
+        if (const auto call = confirming ? std::nullopt : ec::invoked(main_context.get_raw_input());
+            call && call->affordance_id == parts_select && call->args.row) {
+            action.clear();
+            const auto found = std::ranges::find(parts_here, *call->args.row, part_row_id);
+            if (found != parts_here.end()) {
+                pos = static_cast<int>(std::distance(parts_here.begin(), found));
+                confirm_next = call->activates;
+            }
+        }
         if (can_remove && (action == "REMOVE" || action == "CONFIRM")) {
             switch (reason) {
                 case DOUBLE_STACK:
@@ -1952,25 +2610,9 @@ void veh_interact::do_remove() {
 }
 
 void veh_interact::do_siphon() {
-    switch (cant_do('s')) {
-        case DOUBLE_STACK:
-            msg = _("It's too hard to siphon from the vehicle with the other vehicle in the way");
-            return;
-
-        case INVALID_TARGET:
-            msg = _("The vehicle has no liquid fuel left to siphon.");
-            return;
-
-        case LACK_TOOLS:
-            msg = _("You need a <color_red>hose</color> to siphon liquid fuel.");
-            return;
-
-        case MOVING_VEHICLE:
-            msg = _("You can't siphon from a moving vehicle.");
-            return;
-
-        default:
-            break;
+    if (const auto refused = refusal_of('s', cant_do('s'))) {
+        msg = *refused;
+        return;
     }
 
     restore_on_out_of_scope<std::optional<std::string>> prev_title(title);
@@ -1992,21 +2634,9 @@ void veh_interact::do_siphon() {
 }
 
 auto veh_interact::do_unload() -> bool {
-    switch (cant_do('d')) {
-        case DOUBLE_STACK:
-            msg = _("You cant unloade with the other vehicle in the way");
-            return false;
-
-        case INVALID_TARGET:
-            msg = _("The vehicle has no solid fuel left to remove.");
-            return false;
-
-        case MOVING_VEHICLE:
-            msg = _("You can't unload from a moving vehicle.");
-            return false;
-
-        default:
-            break;
+    if (const auto refused = refusal_of('d', cant_do('d'))) {
+        msg = *refused;
+        return false;
     }
 
     act_vehicle_unload_fuel(veh);
@@ -2014,9 +2644,8 @@ auto veh_interact::do_unload() -> bool {
 }
 
 void veh_interact::do_change_shape() {
-    if (cant_do('p') == task_reason::INVALID_TARGET) {
-        msg = _(
-            "No parts here or the part visible from your position does not have different shapes");
+    if (const auto refused = refusal_of('p', cant_do('p'))) {
+        msg = *refused;
         return;
     }
 
@@ -2053,8 +2682,8 @@ void veh_interact::do_change_shape() {
 }
 
 void veh_interact::do_assign_crew() {
-    if (cant_do('w') != CAN_DO) {
-        msg = _("Need at least one seat and an ally to assign crew members.");
+    if (const auto refused = refusal_of('w', cant_do('w'))) {
+        msg = *refused;
         return;
     }
 
@@ -2099,8 +2728,8 @@ void veh_interact::do_rename() {
 }
 
 void veh_interact::do_relabel() {
-    if (cant_do('a') == INVALID_TARGET) {
-        msg = _("There are no parts here to label.");
+    if (const auto refused = refusal_of('a', cant_do('a'))) {
+        msg = *refused;
         return;
     }
 
@@ -2304,10 +2933,6 @@ void veh_interact::display_veh() {
     std::vector<int> structural_parts = veh->all_standalone_parts();
     for (auto& structural_part : structural_parts) {
         const int p = structural_part;
-        const auto part_direction = normalize(
-            270_degrees + veh->part_display_direction(p) - veh->face.dir());
-        const auto part_face = tileray(part_direction);
-        const auto sym = part_face.dir_symbol(veh->part_sym(p));
         nc_color col = veh->part_color(p);
 
         const auto q = (veh->part(p).mount - vehicle_cursor).xy().rotate(3);
@@ -2316,7 +2941,7 @@ void veh_interact::display_veh() {
             col = hilite(col);
             cpart = p;
         }
-        mvwputch(w_disp, h_size + q.raw(), col, special_symbol(sym));
+        mvwputch(w_disp, h_size + q.raw(), col, part_glyph(*veh, p));
     }
 
     const int hw = getmaxx(w_disp) / 2;
@@ -2335,15 +2960,8 @@ void veh_interact::display_veh() {
         if (ovp && &ovp->vehicle() == veh) { obstruct = false; }
     }
     nc_color col = cpart >= 0 ? veh->part_color(cpart) : c_black;
-    auto sym = static_cast<int>(' ');
-    if (cpart >= 0) {
-        const auto part_direction = normalize(
-            270_degrees + veh->part_display_direction(cpart) - veh->face.dir());
-        const auto part_face = tileray(part_direction);
-        sym = part_face.dir_symbol(veh->part_sym(cpart));
-    }
-    mvwputch(w_disp, point(hw, hh), obstruct ? red_background(col) : hilite(col),
-             special_symbol(sym));
+    const auto glyph = cpart >= 0 ? part_glyph(*veh, cpart) : special_symbol(' ');
+    mvwputch(w_disp, point(hw, hh), obstruct ? red_background(col) : hilite(col), glyph);
     wnoutrefresh(w_disp);
 }
 
@@ -2367,47 +2985,14 @@ void veh_interact::display_veh_tiles() {
 #endif // TILES
 
 static auto wheel_state_description(const vehicle& veh) -> std::string {
-    bool is_boat = !veh.floating.empty();
-    bool is_land = !veh.wheelcache.empty() || !is_boat;
-
-    bool suf_land = veh.sufficient_wheel_config();
-    bool bal_land = veh.balanced_wheel_config();
-
-    bool suf_boat = veh.can_float();
-
-    float steer = veh.steering_effectiveness();
-
-    std::string wheel_status;
-    if (!suf_land && is_boat) {
-        wheel_status = _("<color_light_red>disabled</color>");
-    } else if (!suf_land) {
-        wheel_status = _("<color_light_red>lack</color>");
-    } else if (!bal_land) {
-        wheel_status = _("<color_light_red>unbalanced</color>");
-    } else if (steer < 0) {
-        wheel_status = _("<color_light_red>no steering</color>");
-    } else if (steer < 0.033) {
-        wheel_status = _("<color_light_red>broken steering</color>");
-    } else if (steer < 0.5) {
-        wheel_status = _("<color_light_red>poor steering</color>");
-    } else {
-        wheel_status = _("<color_light_green>enough</color>");
+    const auto state = wheel_state_of(veh);
+    if (state.boat && state.land) {
+        return string_format(_("Wheels/boat: %s/%s"), state.wheels, state.hull);
     }
 
-    std::string boat_status;
-    if (!suf_boat) {
-        boat_status = _("<color_light_red>sinks</color>");
-    } else {
-        boat_status = _("<color_light_blue>floats</color>");
-    }
+    if (state.boat) { return string_format(_("Boat: %s"), state.hull); }
 
-    if (is_boat && is_land) {
-        return string_format(_("Wheels/boat: %s/%s"), wheel_status, boat_status);
-    }
-
-    if (is_boat) { return string_format(_("Boat: %s"), boat_status); }
-
-    return string_format(_("Wheels: %s"), wheel_status);
+    return string_format(_("Wheels: %s"), state.wheels);
 }
 
 /**
@@ -2810,25 +3395,7 @@ void veh_interact::display_details(const vpart_info* part) {
     }
 
     if (part->bonus > 0) {
-        std::string label;
-        if (part->has_flag(VPFLAG_SEATBELT)) {
-            label = small_mode ? _("Str") : _("Strength");
-        } else if (part->has_flag("HORN")) {
-            label = _("Noise");
-        } else if (part->has_flag("MUFFLER")) {
-            label = small_mode ? _("NoisRed") : _("Noise Reduction");
-        } else if (part->has_flag(VPFLAG_EXTENDS_VISION)) {
-            label = _("Range");
-        } else if (
-            part->has_flag(VPFLAG_LIGHT) || part->has_flag(VPFLAG_CONE_LIGHT)
-            || part->has_flag(VPFLAG_WIDE_CONE_LIGHT) || part->has_flag(VPFLAG_CIRCLE_LIGHT)
-            || part->has_flag(VPFLAG_DOME_LIGHT) || part->has_flag(VPFLAG_AISLE_LIGHT)
-            || part->has_flag(VPFLAG_EVENTURN) || part->has_flag(VPFLAG_ODDTURN)
-            || part->has_flag(VPFLAG_ATOMIC_LIGHT)) {
-            label = _("Light");
-        }
-
-        if (!label.empty()) {
+        if (const auto label = bonus_label_of(*part, small_mode); !label.empty()) {
             fold_and_print(w_details, point(col_1, line + 3), column_width, c_white,
                            "%s: <color_light_gray>%d</color>", label, part->bonus);
         }
@@ -2868,28 +3435,17 @@ void veh_interact::display_details(const vpart_info* part) {
     }
 
     // line 5 [vertical/hybrid] flags
-    std::vector<std::string> flags = {{"OPAQUE", "OPENABLE", "BOARDABLE"}};
-    std::vector<std::string> flag_labels = {{_("opaque"), _("openable"), _("boardable")}};
-    std::string label;
-    for (size_t i = 0; i < flags.size(); i++) {
-        if (part->has_flag(flags[i])) { label += (label.empty() ? "" : " ") + flag_labels[i]; }
-    }
     // 6 [horizontal]: (column 1) flags    (column 2) battery capacity (if applicable)
-    fold_and_print(w_details, point(col_1, line + 5), details_w, c_yellow, label);
+    fold_and_print(w_details, point(col_1, line + 5), details_w, c_yellow, flag_labels_of(*part));
 
-    if (part->fuel_type == itype_battery && !part->has_flag(VPFLAG_ENGINE)
-        && !part->has_flag(VPFLAG_ALTERNATOR)) {
+    if (shows_battery_capacity(*part)) {
         const cata::value_ptr<islot_magazine>& battery = part->item->magazine;
         fold_and_print(
             w_details, point(col_2, line + 5), column_width, c_white,
             "%s: <color_light_gray>%8d</color>", small_mode ? _("BatCap") : _("Battery Capacity"),
             battery->capacity);
     } else {
-        int part_power = part->power;
-        if (part_power == 0) {
-            // TODO!: push up
-            part_power = item::spawn_temporary(part->item)->engine_displacement();
-        }
+        const auto part_power = part_power_of(*part);
         if (part_power != 0) {
             fold_and_print(w_details, point(col_2, line + 5), column_width, c_white,
                            _("Power: <color_light_gray>%+8d</color>"), part_power);
@@ -2903,6 +3459,240 @@ void veh_interact::count_durability() {
     auto info = veh->vehicle_damage_summary();
     total_durability_text = info.first;
     total_durability_color = info.second;
+}
+
+auto veh_interact::client_view() -> ec::screen_view {
+    using namespace std::views;
+    namespace ranges = std::ranges;
+    const auto installing = install_info != nullptr;
+    const auto choosing = static_cast<bool>(overview_action);
+    const auto picking = picking_cmd != ' ';
+    // The vehicle and the cursor, before a task picks what it acts on.
+    const auto exploring = !installing && !choosing && !picking;
+    auto parts = std::vector<ec::component>{};
+    auto affordances = std::vector<ec::affordance>{};
+    auto focus_component = std::string{blueprint_id};
+    auto focus_row = mount_id(vehicle_cursor.xy().raw());
+
+    parts.push_back(blueprint({.veh = *veh, .cursor = vehicle_cursor, .pickable = exploring}));
+    if (exploring) {
+        affordances.push_back(ec::invoke_affordance({
+            .id = cursor_action,
+            .label = _("Move cursor"),
+            .args = {.row = ec::row_shape{.component_id = blueprint_id}},
+        }));
+    }
+
+    // The parts under the cursor, from which repair and remove pick.
+    auto part_rows = std::vector<ec::row>{};
+    for (const auto& [i, index] : enumerate(parts_here)) {
+        const auto label = part_list_label_of(*veh, index, true);
+        const auto at = static_cast<int>(i);
+        const auto pickable =
+            picking_cmd == 'o' || (picking_cmd == 'r' && ranges::contains(need_repair, at));
+        auto place = std::string{};
+        if (i == 0) {
+            place = vpart_position(*veh, index).is_inside() ? _("Interior") : _("Exterior");
+        }
+        part_rows.push_back({
+            .id = part_row_id(index),
+            .label = label.open + label.name + label.close,
+            .description = place,
+            .selectable = pickable,
+            .selected = picking && at == highlight_part,
+        });
+    }
+    parts.push_back(ec::list({
+        .id = parts_id,
+        .rows = std::move(part_rows),
+        .selection = picking ? "single" : "none",
+        .activate = picking ? parts_select : "",
+        .empty = _("No parts here."),
+    }));
+    if (picking) {
+        affordances.push_back(ec::invoke_affordance({
+            .id = parts_select,
+            .label = _("Select"),
+            .args = {.row = ec::row_shape{.component_id = parts_id}},
+            .role = "select",
+        }));
+        focus_component = parts_id;
+        focus_row =
+            highlight_part >= 0 && highlight_part < static_cast<int>(parts_here.size())
+                ? part_row_id(parts_here[highlight_part])
+                : std::string{};
+    }
+    if (cpart >= 0) {
+        if (const auto label = vpart_position(*veh, cpart).get_label()) {
+            parts.push_back(
+                {.id = "veh:label",
+                 .body = ec::text_body{.markup = string_format(_("Label: %s"), *label)}});
+        }
+    }
+    // What the task asks for, or what the parts under the cursor are.
+    parts.push_back(
+        {.id = "veh:message",
+         .body = ec::text_body{.markup = msg.value_or(descriptions_of(*veh, parts_here))}});
+
+    if (installing) {
+        const auto& info = *install_info;
+        auto tab_entries = std::vector<ec::tab_entry>{};
+        for (const auto& [i, name] : enumerate(info.tab_list)) {
+            tab_entries.push_back({
+                .id = std::string{install_tab_ids[i]},
+                .label = name,
+                .selected = info.tab == static_cast<size_t>(i),
+            });
+        }
+        auto rows = std::vector<ec::row>{};
+        for (const auto& [i, part] : enumerate(info.tab_vparts)) {
+            rows.push_back({
+                .id = vpart_row_id(part),
+                .label = part->name(),
+                .selected = static_cast<int>(i) == info.pos,
+                .color = string_from_color(can_potentially_install(*part) ? c_white : c_dark_gray),
+            });
+        }
+        parts.push_back(ec::tabs({
+            .id = install_tabs_id,
+            .tabs = std::move(tab_entries),
+            .select = install_tab,
+            .child = ec::list({
+                .id = install_list_id,
+                .rows = std::move(rows),
+                .selection = "single",
+                .activate = install_select,
+                .filterable = true,
+                .filter = info.filter,
+                .search = install_filter,
+            }),
+        }));
+        if (sel_vpart_info != nullptr) {
+            parts.push_back(ec::panel({
+                .id = "veh:install:details",
+                .title = sel_vpart_info->name(),
+                .stats = part_details(*sel_vpart_info),
+            }));
+        }
+        affordances.push_back(ec::invoke_affordance({
+            .id = install_tab,
+            .label = _("Show"),
+            .args = {.row = ec::row_shape{.component_id = install_tabs_id}},
+        }));
+        affordances.push_back(ec::invoke_affordance({
+            .id = install_select,
+            .label = _("Select"),
+            .args = {.row = ec::row_shape{.component_id = install_list_id}},
+            .role = "select",
+        }));
+        affordances.push_back(ec::invoke_affordance({
+            .id = install_filter,
+            .label = main_context.get_action_name("FILTER"),
+            .args = {.text = ec::text_shape{.initial = info.filter}},
+        }));
+        focus_component = install_list_id;
+        focus_row =
+            info.pos >= 0 && info.pos < static_cast<int>(info.tab_vparts.size())
+                ? vpart_row_id(info.tab_vparts[info.pos])
+                : std::string{};
+    } else {
+        // The engines, tanks, batteries, generators, reactors, turrets and seats of the vehicle,
+        // from which refill, mend, siphon and crew pick.
+        auto rows = std::vector<ec::row>{};
+        auto last = std::string{};
+        for (const auto& [i, option] : enumerate(overview_opts)) {
+            const auto& part = *option.part;
+            if (option.key != last) {
+                rows.push_back({
+                    .id = "section:" + option.key,
+                    .label = section_label(option.key),
+                    .selectable = false,
+                    .header = true,
+                });
+                last = option.key;
+            }
+            const auto index = veh->index_of_part(&part);
+            auto columns = std::vector<game_client::interaction_column>{};
+            if (const auto* const crew = part.crew()) {
+                columns.push_back(
+                    {.key = "crew", .label = _("Who"), .value = crew->name, .color = {}});
+            }
+            const auto pickable = choosing && option.hotkey != '\0';
+            rows.push_back({
+                .id = overview_row_id(option.key, index),
+                .label = part_list_label_of(*veh, index, true).name,
+                .hotkey = pickable ? std::string(1, option.hotkey) : std::string{},
+                .enabled = !choosing || pickable,
+                .selectable = pickable,
+                .selected = choosing ? static_cast<int>(i) == overview_pos
+                                     : overview_enable && overview_enable(part),
+                .columns = std::move(columns),
+            });
+        }
+        parts.push_back(ec::list({
+            .id = overview_id,
+            .rows = std::move(rows),
+            .selection = choosing ? "single" : "none",
+            .activate = choosing ? overview_select : "",
+        }));
+        if (choosing) {
+            affordances.push_back(ec::invoke_affordance({
+                .id = overview_select,
+                .label = _("Select"),
+                .args = {.row = ec::row_shape{.component_id = overview_id}},
+                .role = "select",
+            }));
+            focus_component = overview_id;
+            focus_row =
+                overview_pos >= 0 && overview_pos < static_cast<int>(overview_opts.size())
+                    ? overview_row_id(overview_opts[overview_pos].key,
+                                      veh->index_of_part(overview_opts[overview_pos].part))
+                    : std::string{};
+        }
+    }
+
+    // The tasks of the mode bar that would only say why they cannot start.
+    const auto* const most_repairable = get_most_repariable_part();
+    auto denials = std::vector<ec::denial>{};
+    if (exploring) {
+        for (const auto& task : task_actions) {
+            const auto reason = cant_do(task.mode);
+            auto refused = refusal_of(task.mode, reason);
+            // With nothing to repair here, repair moves the cursor to the part that needs it most.
+            if (task.mode == 'r' && reason == INVALID_TARGET && most_repairable != nullptr
+                && most_repairable->damage_percent()) {
+                refused.reset();
+            }
+            if (refused) {
+                denials.push_back(
+                    {.id = std::string{task.action}, .reason = remove_color_tags(*refused)});
+            }
+        }
+    }
+
+    return {
+        .title = veh->name,
+        .root = ec::panel({
+            .id = "veh",
+            .title = string_format(_("%s (%s)"), veh->name, veh->get_owner_name()),
+            .subtitle = title.value_or(std::string{}),
+            .stats = vehicle_stats({
+                .veh = *veh,
+                .durability = total_durability_text,
+                .most_damaged = get_most_damaged_part(),
+                .most_repairable = most_repairable,
+            }),
+            .child = ec::split({
+                .id = "veh:body",
+                .active = focus_component,
+                .children = std::move(parts),
+            }),
+        }),
+        .affordances = std::move(affordances),
+        .denials = std::move(denials),
+        .focus_component = focus_component,
+        .focus_row = focus_row,
+    };
 }
 
 void act_vehicle_siphon(vehicle* veh) {
