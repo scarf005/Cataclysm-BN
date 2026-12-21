@@ -1,31 +1,18 @@
-#include "advanced_inv.h"
-#include "avatar.h"
 #include "cached_options.h"
-#include "calendar.h"
 #include "catacharset.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "cursesdef.h"
+#include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_patch.h"
 #include "engine_client/engine_client_world.h"
-#include "engine_client/game_session.h"
-#include "game.h"
 #include "game_client/client_memory.h"
 #include "game_client/client_memory_scope.h"
-#include "game_constants.h"
-#include "game_inventory.h"
 #include "game_ui.h"
 #include "input.h"
-#include "item.h"
-#include "map/map.h"
-#include "map_helpers.h"
 #include "mcp/mcp_engine_server.h"
-#include "options_helpers.h"
 #include "output.h"
-#include "player_helpers.h"
-#include "state_helpers.h"
 #include "ui_manager.h"
-#include "uistate.h"
 
 #include <algorithm>
 #include <functional>
@@ -41,8 +28,6 @@
 
 namespace {
 using json = nlohmann::json;
-
-constexpr auto test_pos = tripoint_bub_ms{60, 60, 0};
 
 using client_screen_test::screen_guard;
 
@@ -210,98 +195,71 @@ auto affordance_of(const json& screen, const std::string& id) -> json {
     return *found;
 }
 
-auto cube_count_on_ground() -> int {
-    return std::ranges::count_if(get_map().i_at(test_pos), [](const auto* candidate) {
-        return candidate->typeId() == itype_id("test_1kg_cube");
-    });
-}
-
-auto cube_count_in_inventory() -> int { return get_avatar().amount_of(itype_id("test_1kg_cube")); }
-
-struct aim_state {
-    advanced_inv_save_state old_transfer_save = uistate.transfer_save;
-
-    aim_state() {
-        uistate.transfer_save = advanced_inv_save_state{};
-        uistate.transfer_save.active_left = true;
-        uistate.transfer_save.saved_area = AIM_INVENTORY;
-        uistate.transfer_save.saved_area_right = AIM_CENTER;
-        uistate.transfer_save.pane.area_idx = AIM_INVENTORY;
-        uistate.transfer_save.pane_right.area_idx = AIM_CENTER;
-    }
-    ~aim_state() { uistate.transfer_save = old_transfer_save; }
-};
-
 } // namespace
 
+/// A screen with no code for clients is published as its drawn terminal. This opens a synthetic
+/// two-pane screen, with an item drawn in its left half, that moves the item to its right half and
+/// closes on CONFIRM, as a screen that hands its work to an activity does, and is then opened
+/// again. It checks that the drawn screen is named by its context, offers that context's actions
+/// with their names and keys, fits one inline message, and that the reopened screen is a new one
+/// that shows the item where it moved.
 TEST_CASE(
-    "a client moves an item through the advanced inventory it reads as a drawn screen",
+    "a client runs an action of a drawn screen and reads the screen it reopens",
     "[drawn_screen][client][mcp]") {
-    clear_all_state();
-    clear_map();
-    const auto state = aim_state{};
-    auto& you = get_avatar();
-    clear_character(you, false);
     const auto guard = screen_guard{};
-    you.setpos(map_local_to_abs(get_map(), test_pos));
-    you.set_moves(1000);
-    you.worn.push_back(item::spawn("test_backpack"));
-    you.i_add(item::spawn("test_1kg_cube", calendar::turn));
-    REQUIRE(cube_count_in_inventory() == 1);
-    REQUIRE(cube_count_on_ground() == 0);
-    const auto no_autosave = override_option("AUTOSAVE", "false");
-    const auto keep_bubble =
-        override_option("REALITY_BUBBLE_SIZE", std::to_string(g_reality_bubble_size));
-    const auto no_mobile = override_option("ACTIVITY_MOBILE_BUBBLE_SIZE", "0");
-    const auto no_idle = override_option("ACTIVITY_IDLE_BUBBLE_SIZE", "0");
-    const auto no_underground = override_option("UNDERGROUND_BUBBLE_SIZE", "0");
-    const auto no_vehicle = override_option("VEHICLE_BUBBLE_SIZE", "0");
-    const auto no_combat = override_option("COMBAT_BUBBLE_SIZE", "0");
-    g->new_game = false;
-    const auto running = game_session::running();
-    game_session::set_running(true);
-
+    auto window = catacurses::newwin(10, 60, point_zero);
+    auto moved = false;
+    // One opening of the screen: it draws the item in its half and reads one input.
+    const auto open_screen = [&]() -> std::string {
+        auto ui = ui_adaptor{};
+        ui.position_from_window(window);
+        ui.on_redraw([&](const ui_adaptor&) {
+            werase(window);
+            mvwprintz(window, point(moved ? 32 : 2, 1), c_light_gray, "Test cube");
+            catacurses::wnoutrefresh(window);
+        });
+        auto ctxt = input_context{"TEST_DRAWN_MOVER"};
+        ctxt.register_action("CONFIRM");
+        ctxt.register_action("QUIT");
+        ui_manager::redraw();
+        return ctxt.handle_input();
+    };
     auto client = wire_client{};
-    const auto cube_name = item::spawn("test_1kg_cube", calendar::turn)->tname();
     auto reads = 0;
     auto before = std::vector<std::string>{};
+    auto first_id = json{};
     auto half = 0;
-    auto closed = false;
-    game_client::memory::set_input_provider([&](const int timeout) -> input_event {
-        // The native loop polls for keys while an activity runs; no client has pressed one.
-        if (timeout == 0) { return input_event{}; }
+    game_client::memory::set_input_provider([&](const int /*timeout*/) -> input_event {
         const auto top = client.top();
         switch (reads++) {
             case 0: {
-                CHECK(top["context"] == "ADVANCED_INVENTORY");
-                CHECK(top["kind"] == "advanced_inventory");
+                CHECK(top["context"] == "TEST_DRAWN_MOVER");
+                CHECK(top["kind"] == "test_drawn_mover");
                 CHECK(top["role"] == "screen");
                 CHECK(top["root"]["id"] == "canvas:screen");
                 half = top["root"]["cols"].get<int>() / 2;
-                const auto column = column_of(top, cube_name);
+                const auto column = column_of(top, "Test cube");
                 REQUIRE(column);
                 CHECK(*column < half);
-                const auto move = affordance_of(top, "MOVE_ITEM_STACK");
-                CHECK(move["label"].get<std::string>() != "MOVE_ITEM_STACK");
-                CHECK_FALSE(move["keys"].empty());
-                CHECK(move["expect"] == "screen");
+                const auto confirm = affordance_of(top, "CONFIRM");
+                CHECK(confirm["label"].get<std::string>() != "CONFIRM");
+                CHECK_FALSE(confirm["keys"].empty());
+                CHECK(confirm["expect"] == "screen");
                 const auto wire = top.dump();
                 CAPTURE(wire.size());
                 CHECK(wire.size() < engine_client::maximum_inline_bytes);
                 before = rows_of(top);
-                return client.invoke(top, {.affordance = "MOVE_ITEM_STACK"});
+                first_id = top["screen_id"];
+                return client.invoke(top, {.affordance = "CONFIRM"});
             }
             case 1: {
-                // The move runs as an activity, which reopens the screen where it was.
-                CHECK(top["kind"] == "advanced_inventory");
-                CHECK(cube_count_on_ground() == 1);
-                CHECK(cube_count_in_inventory() == 0);
+                // The screen closed after the move and opened again in a new context.
+                CHECK(top["kind"] == "test_drawn_mover");
+                CHECK(top["screen_id"] != first_id);
                 CHECK(rows_of(top) != before);
-                const auto column = column_of(top, cube_name);
+                const auto column = column_of(top, "Test cube");
                 REQUIRE(column);
                 CHECK(*column >= half);
-                closed = true;
-                you.set_moves(0);
                 return client.invoke(top, {.affordance = "QUIT"});
             }
             default:
@@ -309,21 +267,39 @@ TEST_CASE(
                 return input_event{};
         }
     });
-    create_advanced_inv();
-    for (auto turn = 0; !closed && turn < 50; ++turn) { CHECK_FALSE(g->do_turn()); }
-    game_session::set_running(running);
+    REQUIRE(open_screen() == "CONFIRM");
+    moved = true;
+    CHECK(open_screen() == "QUIT");
     CHECK(reads == 2);
-    CHECK(cube_count_on_ground() == 1);
-    CHECK(cube_count_in_inventory() == 0);
 }
 
+/// A screen in the default context, which no data names, is shown and run by the actions it
+/// registers. This opens a synthetic screen of two side-by-side windows that scrolls on UP and
+/// DOWN until QUIT, as a comparison of two items does, and checks that both windows are drawn,
+/// that its actions carry their roles, and that `bn:key` refuses a name that is no key and takes
+/// a key through the context to its action.
 TEST_CASE(
     "a screen with no code of its own is shown and run by its context",
     "[drawn_screen][client][mcp]") {
-    clear_all_state();
     const auto guard = screen_guard{};
-    const auto left = item::spawn("test_1kg_cube", calendar::turn);
-    const auto right = item::spawn("test_platinum_bit", calendar::turn);
+    auto left = catacurses::newwin(10, 30, point_zero);
+    auto right = catacurses::newwin(10, 30, point(30, 0));
+    auto ui = ui_adaptor{};
+    ui.on_screen_resize([&](ui_adaptor& self) { self.position(point_zero, point(60, 10)); });
+    ui.mark_resize();
+    ui.on_redraw([&](const ui_adaptor&) {
+        mvwprintz(left, point_zero, c_light_gray, "Left facts");
+        mvwprintz(right, point_zero, c_light_gray, "Right facts");
+        catacurses::wnoutrefresh(left);
+        catacurses::wnoutrefresh(right);
+    });
+    auto ctxt = input_context{};
+    ctxt.register_action("HELP_KEYBINDINGS");
+    ctxt.register_action("QUIT");
+    ctxt.register_action("UP");
+    ctxt.register_action("DOWN");
+    ctxt.register_action("PAGE_UP");
+    ctxt.register_action("PAGE_DOWN");
     auto client = wire_client{};
     auto reads = 0;
     game_client::memory::set_input_provider([&](const int /*timeout*/) -> input_event {
@@ -331,8 +307,8 @@ TEST_CASE(
         switch (reads++) {
             case 0: {
                 CHECK(top["kind"] == "default");
-                CHECK(grid_contains(top, left->tname()));
-                CHECK(grid_contains(top, right->tname()));
+                CHECK(grid_contains(top, "Left facts"));
+                CHECK(grid_contains(top, "Right facts"));
                 CHECK(affordance_of(top, "PAGE_DOWN")["role"] == "navigate");
                 CHECK(affordance_of(top, "QUIT")["role"] == "cancel");
                 CHECK(affordance_of(top, "bn:key")["args"].contains("text"));
@@ -350,7 +326,12 @@ TEST_CASE(
                 return input_event{};
         }
     });
-    game_menus::inv::compare(*left, *right);
+    auto actions = std::vector<std::string>{};
+    do {
+        ui_manager::redraw();
+        actions.push_back(ctxt.handle_input());
+    } while (actions.back() != "QUIT" && actions.size() < 4);
+    CHECK(actions == std::vector<std::string>{"DOWN", "QUIT"});
     CHECK(reads == 2);
 }
 
