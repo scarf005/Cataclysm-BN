@@ -4,12 +4,15 @@
 #include <array>
 #include <functional>
 #include <optional>
+#include <ranges>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "catacharset.h"
 #include "color.h"
 #include "cursesdef.h"
+#include "engine_client/engine_client_component.h"
 #include "input.h"
 #include "output.h"
 #include "math/point.h"
@@ -19,6 +22,32 @@
 #include "translations.h"
 #include "ui.h"
 #include "ui_manager.h"
+
+namespace
+{
+
+/// The value of the square `at` of a board, or `fallback` where the board holds none, read
+/// without adding the square to the board.
+template<typename T>
+auto square_value( const std::map<int, std::map<int, T>> &board, const point &at,
+                   const T fallback ) -> T
+{
+    const auto row = board.find( at.y );
+    if( row == board.end() ) {
+        return fallback;
+    }
+    const auto found = row->second.find( at.x );
+    return found == row->second.end() ? fallback : found->second;
+}
+
+/// How a square of the board is drawn, and what it is to a client.
+struct square_look {
+    char glyph = '?';
+    nc_color color = c_red;
+    std::string label;
+};
+
+} // namespace
 
 minesweeper_game::minesweeper_game()
 {
@@ -176,6 +205,36 @@ int minesweeper_game::start_game()
 
     bool started = false;
     bool boom = false;
+
+    // What the square `at` shows: hidden, flagged, or its count of mines around it once seen, and
+    // every mine after one went off.
+    const auto look_of = [&]( const point & at ) -> square_look {
+        const auto num = square_value( mLevel, at, 0 );
+        switch( square_value( mLevelReveal, at, unknown ) )
+        {
+            case unknown:
+                if( boom && num == bomb ) {
+                    return { .glyph = '*', .color = h_red, .label = _( "Mine" ) };
+                }
+                return { .glyph = '#', .color = c_white, .label = _( "Hidden" ) };
+            case flag:
+                return { .glyph = '!', .color = boom && num == bomb ? h_red : c_yellow, .label = _( "Flagged" ) };
+            case seen:
+                if( num == bomb ) {
+                    return { .glyph = '*', .color = boom ? h_red : c_red, .label = _( "Mine" ) };
+                } else if( num == 0 ) {
+                    return { .glyph = ' ', .color = aColors[num], .label = _( "Clear" ) };
+                } else if( num >= 1 && num <= 8 ) {
+                    return {
+                        .glyph = static_cast<char>( '0' + num ), .color = aColors[num],
+                        .label = std::to_string( num ),
+                    };
+                }
+                break;
+        }
+        return {};
+    };
+
     ui.on_redraw( [&]( const ui_adaptor & ) {
         werase( w_minesweeper_border );
         draw_border( w_minesweeper_border );
@@ -213,48 +272,79 @@ int minesweeper_game::start_game()
                             offset + point( -1, -1 ), level.y + 2, level.x + 2 );
         for( int y = 0; y < level.y; ++y ) {
             for( int x = 0; x < level.x; ++x ) {
-                char ch = '?';
-                nc_color col = c_red;
-                const int num = mLevel[y][x];
-                switch( mLevelReveal[y][x] ) {
-                    case unknown:
-                        if( boom && num == bomb ) {
-                            ch = '*';
-                            col = h_red;
-                        } else {
-                            ch = '#';
-                            col = c_white;
-                        }
-                        break;
-                    case flag:
-                        ch = '!';
-                        if( boom && num == bomb ) {
-                            col = h_red;
-                        } else {
-                            col = c_yellow;
-                        }
-                        break;
-                    case seen: {
-                        if( num == bomb ) {
-                            ch = '*';
-                            col = boom ? h_red : c_red;
-                        } else if( num == 0 ) {
-                            ch = ' ';
-                            col = aColors[num];
-                        } else if( num >= 1 && num <= 8 ) {
-                            ch = '0' + num;
-                            col = aColors[num];
-                        }
-                        break;
-                    }
-                }
-                if( !boom && pl == point( x, y ) ) {
-                    col = hilite( col );
-                }
-                mvwputch( w_minesweeper, offset + point( x, y ), col, ch );
+                const auto look = look_of( point( x, y ) );
+                const auto col = !boom && pl == point( x, y ) ? hilite( look.color ) : look.color;
+                mvwputch( w_minesweeper, offset + point( x, y ), col, look.glyph );
             }
         }
         wnoutrefresh( w_minesweeper );
+    } );
+
+    namespace ec = engine_client;
+    // Each square a cell of the board, as drawn, with the cursor on the selected one until a mine
+    // goes off; a client reveals the square it picks, and flags the one it picks otherwise, as the
+    // native keys do at the cursor.
+    const auto board = [&]() -> ec::component {
+        auto cells = std::vector<ec::grid_cell> {};
+        for( auto y = 0; y < level.y; ++y )
+        {
+            for( auto x = 0; x < level.x; ++x ) {
+                const auto look = look_of( point( x, y ) );
+                cells.push_back( {
+                    .at = { .x = x, .y = y }, .id = ec::square_id( { .x = x, .y = y } ),
+                    .glyph = std::string( 1, look.glyph ), .label = look.label,
+                    .color = string_from_color( look.color ), .affordance = "minesweeper:reveal",
+                    .selected = !boom && pl == point( x, y ),
+                } );
+            }
+        }
+        return {
+            .id = "minesweeper:board", .affordances = { "minesweeper:reveal", "minesweeper:flag" },
+            .body = ec::grid_body{
+                .cols = level.x, .rows = level.y,
+                .cursor = boom ? std::nullopt : std::optional{ ec::grid_point{ .x = pl.x, .y = pl.y } },
+                .cells = std::move( cells ), .secondary = "minesweeper:flag",
+            },
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "minesweeper", {
+        .role = "screen",
+        .view = [&]( const ec::boundary_state & ) -> ec::screen_view {
+            if( !started )
+            {
+                return { .title = _( "Minesweeper" ) };
+            }
+            const auto flags = std::ranges::fold_left( mLevelReveal, 0, []( const int sum, const auto & row )
+            {
+                return sum + static_cast<int>( std::ranges::count( row.second | std::views::values, flag ) );
+            } );
+            const auto at_cursor = [&]( const std::string & id, const std::string & action )
+            {
+                return ec::invoke_affordance( {
+                    .id = id, .label = ctxt.get_action_name( action ),
+                    .args = { .row = ec::row_shape{ .component_id = "minesweeper:board" } },
+                } );
+            };
+            return {
+                .title = _( "Minesweeper" ),
+                .root = ec::panel( {
+                    .id = "minesweeper:status",
+                    .stats = {
+                        { .key = "mines", .label = _( "Mines" ), .value = std::to_string( iBombs ) },
+                        {
+                            .key = "flags", .label = _( "Flags" ), .value = std::to_string( flags ),
+                            .max = std::to_string( iBombs ),
+                        },
+                    },
+                    .child = board(),
+                } ),
+                .affordances = {
+                    at_cursor( "minesweeper:reveal", "CONFIRM" ), at_cursor( "minesweeper:flag", "FLAG" ),
+                },
+                .focus_component = "minesweeper:board",
+                .focus_row = ec::square_id( { .x = pl.x, .y = pl.y } ),
+            };
+        },
     } );
 
     std::function<void ( point )> rec_reveal = [&]( point  pt ) {
@@ -306,6 +396,17 @@ int minesweeper_game::start_game()
         } else {
             ui_manager::redraw();
             action = ctxt.handle_input();
+            // The square a client picks is revealed or flagged as if the cursor had been moved
+            // onto it first.
+            if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row &&
+                ( call->affordance_id == "minesweeper:reveal" || call->affordance_id == "minesweeper:flag" ) ) {
+                const auto picked = board();
+                if( const auto *const cell = ec::cell_of( std::get<ec::grid_body>( picked.body ),
+                                             *call->args.row ) ) {
+                    pl = point( cell->at.x, cell->at.y );
+                    action = call->affordance_id == "minesweeper:reveal" ? "CONFIRM" : "FLAG";
+                }
+            }
         }
 
         if( const std::optional<tripoint_rel_ms> vec = ctxt.get_direction( action ) ) {
