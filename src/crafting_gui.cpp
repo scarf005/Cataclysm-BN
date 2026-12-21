@@ -13,6 +13,7 @@
 #include "crafting.h"
 #include "craft/crafting_quality.h"
 #include "cursesdef.h"
+#include "engine_client/engine_client_component.h"
 #include "game.h"
 #include "game_inventory.h"
 #include "input.h"
@@ -50,6 +51,8 @@
 #include <cstring>
 #include <iterator>
 #include <map>
+#include <optional>
+#include <ranges>
 #include <regex>
 #include <set>
 #include <string>
@@ -423,6 +426,126 @@ auto nested_toggle( const recipe_id &rec, bool &recalc, bool &keepline ) -> void
     }
     recalc = true;
     keepline = true;
+}
+
+namespace ec = engine_client;
+
+/// The components and affordances of the crafting screen.
+constexpr auto crafting_tabs = "crafting:tabs";
+constexpr auto crafting_subtabs = "crafting:subtabs";
+constexpr auto crafting_recipes = "crafting:recipes";
+constexpr auto crafting_tab = "crafting:tab";
+constexpr auto crafting_subtab = "crafting:subtab";
+constexpr auto crafting_select = "crafting:select";
+constexpr auto crafting_filter = "crafting:filter";
+
+auto category_tab_id( const std::string &category ) -> std::string { return "category:" + category; }
+auto subcategory_tab_id( const std::string &subcategory ) -> std::string { return "subcategory:" + subcategory; }
+
+/// The row ids of the listed recipes. A recipe is named by its id, and a recipe listed again, as
+/// under two nested categories, by its place among its copies; a batch row by its batch size.
+auto recipe_row_ids( const std::vector<const recipe *> &recipes,
+                     const bool batch ) -> std::vector<std::string>
+{
+    auto result = std::vector<std::string> {};
+    auto seen = std::map<recipe_id, int> {};
+    for( const auto *rec : recipes ) {
+        if( batch ) {
+            result.push_back( "batch:" + std::to_string( result.size() + 1 ) );
+            continue;
+        }
+        const auto copy = seen[rec->ident()]++;
+        const auto id = "recipe:" + rec->ident().str();
+        result.push_back( copy == 0 ? id : id + "#" + std::to_string( copy + 1 ) );
+    }
+    return result;
+}
+
+/// The index of `row` among `ids`; none when it is none of them.
+auto index_of( const std::vector<std::string> &ids, const std::string &row ) -> std::optional<int>
+{
+    const auto found = std::ranges::find( ids, row );
+    return found == ids.end() ? std::nullopt : std::optional<int> { static_cast<int>( found - ids.begin() ) };
+}
+
+/// The localized name of a category or a subcategory, or its id when it has none.
+auto category_name( const std::string &id ) -> std::string
+{
+    const auto found = normalized_names.find( id );
+    return found == normalized_names.end() ? id : found->second;
+}
+
+/// What the header says about how well the crafter can craft the recipe now.
+struct craft_indicator {
+    std::string text;
+    nc_color color;
+    /// `good`, `bad` or empty.
+    std::string tone;
+};
+auto can_craft_indicator( const recipe &rec, const Character &crafter ) -> craft_indicator
+{
+    if( lighting_crafting_speed_multiplier( crafter, rec ) <= 0.0f ) {
+        return { .text = _( "too dark to craft" ), .color = i_red, .tone = "bad" };
+    }
+    const auto speed = crafting_speed_multiplier( crafter, rec, false );
+    if( speed <= 0.0f ) {
+        // Technically not always only too sad, but must be too sad
+        return { .text = _( "too sad to craft effectively" ), .color = i_red, .tone = "bad" };
+    }
+    if( speed < 1.0f ) {
+        return {
+            .text = string_format( _( "crafting is slow %d%%" ), static_cast<int>( speed * 100 ) ),
+            .color = i_yellow, .tone = {},
+        };
+    }
+    return { .text = _( "craftable" ), .color = i_green, .tone = "good" };
+}
+
+/// What the header says about the recipes of the category the player hid; empty for a negative
+/// amount.
+auto hidden_amount_text( const int amount, const int num_recipe ) -> std::string
+{
+    if( amount == 1 ) {
+        return string_format( _( "* %s hidden recipe - %s in category *" ), amount, num_recipe );
+    }
+    if( amount >= 2 ) {
+        return string_format( _( "* %s hidden recipes - %s in category *" ), amount, num_recipe );
+    }
+    if( amount == 0 ) {
+        return string_format( _( "* No hidden recipe - %s in category *" ), num_recipe );
+    }
+    return {};
+}
+
+/// The facts of a nested category, as the pane beside the list prints them.
+struct nested_facts {
+    std::string name;
+    std::string origin;
+    std::string category;
+    std::string description;
+    std::string counts;
+};
+auto nested_facts_of( const recipe &nested, const recipe_subset &available_recipes ) -> nested_facts
+{
+    const auto known_items = std::ranges::count_if( nested.nested_category_data,
+    [&]( const recipe_id & nested_id ) {
+        return available_recipes.contains( nested_id.obj() );
+    } );
+    const auto origin_name = nested.src.empty() || !nested.src.back().second.is_valid()
+                             ? std::string( _( "unknown" ) )
+                             : nested.src.back().second.obj().name();
+    const auto subcategory = nested.subcategory.empty() ? std::string{} :
+                             category_name( nested.subcategory );
+    const auto category_label = subcategory.empty()
+                                ? category_name( nested.category )
+                                : string_format( "%s / %s", category_name( nested.category ), subcategory );
+    return {
+        .name = nested.result_name( /*decorated=*/false ),
+        .origin = string_format( _( "<color_light_blue>Origin: '%s'</color>" ), origin_name ),
+        .category = string_format( _( "Category: <color_magenta>%s</color>" ), category_label ),
+        .description = nested.description.translated(),
+        .counts = string_format( _( "Known recipes: <color_light_blue>%d</color>" ), known_items ),
+    };
 }
 } // namespace
 
@@ -921,6 +1044,18 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
     }
     const auto &all_recipes = recipe_subset( {}, all_recipes_flat );
 
+    const auto max_recipe_name_width = 27;
+    // border + padding + name + padding
+    const auto recipe_info_x = 1 + 1 + max_recipe_name_width + 3;
+    // The facts of the recipe under the cursor, as the pane beside the list prints them.
+    const auto line_recipe_info = [&]() -> const std::vector<std::string> & { // *NOPAD*
+        const auto &avail = available[line];
+        const auto qry = trim( filterstring );
+        const auto qry_comps = qry.starts_with( "c:" ) ? qry.substr( 2 ) : std::string{};
+        return cached_recipe_info( *current[line], avail, crafter, show_unavailable, qry_comps,
+                                   batch ? line + 1 : 1, FULL_SCREEN_WIDTH - recipe_info_x - 2, avail.color( true ) );
+    };
+
     int recipe_scroll_window_min = 0;
     ui.on_redraw( [&]( ui_adaptor & ui ) {
         int lost_width = 0;
@@ -961,7 +1096,6 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
         mvwputch( w_data, point( 0, dataHeight - 1 ), BORDER_COLOR, LINE_XXOO ); // |_
         mvwputch( w_data, point( width - 1, dataHeight - 1 ), BORDER_COLOR, LINE_XOOX ); // _|
 
-        const int max_recipe_name_width = 27;
         int recmax = current.size();
 
         // Draw recipes with scroll list
@@ -1004,19 +1138,10 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
             wnoutrefresh( w_head );
 
             if( !recp.is_nested() ) {
-                const availability &avail = available[line];
-                // border + padding + name + padding
-                const int xpos = 1 + 1 + max_recipe_name_width + 3;
+                const int xpos = recipe_info_x;
                 const int fold_width = FULL_SCREEN_WIDTH - xpos - 2;
-                const nc_color color = avail.color( true );
-                const std::string qry = trim( filterstring );
-                std::string qry_comps;
-                if( qry.starts_with( "c:" ) ) {
-                    qry_comps = qry.substr( 2 );
-                }
-
-                const std::vector<std::string> &info = cached_recipe_info(
-                        recp, avail, crafter, show_unavailable, qry_comps, batch_size, fold_width, color );
+                const nc_color color = available[line].color( true );
+                const std::vector<std::string> &info = line_recipe_info();
 
                 const int total_lines = info.size();
                 if( recipe_info_scroll < 0 ) {
@@ -1045,45 +1170,23 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
 
         if( isWide && !current.empty() ) {
             if( current[line]->is_nested() ) {
-                const auto &nested = *current[line];
-                const auto known_items = std::ranges::count_if(
-                nested.nested_category_data, [&]( const recipe_id & nested_id ) {
-                    return available_recipes.contains( nested_id.obj() );
-                } );
-                const auto origin_name = nested.src.empty() || !nested.src.back().second.is_valid()
-                                         ? std::string( _( "unknown" ) )
-                                         : nested.src.back().second.obj().name();
+                const auto facts = nested_facts_of( *current[line], available_recipes );
                 const auto separator_len = std::max( 0, getmaxx( w_iteminfo ) - 1 );
-                const auto category_name = normalized_names.contains( nested.category )
-                                           ? normalized_names[nested.category]
-                                           : nested.category;
-                const auto subcategory_name = normalized_names.contains( nested.subcategory )
-                                              ? normalized_names[nested.subcategory]
-                                              : nested.subcategory;
-                const auto category_label = subcategory_name.empty()
-                                            ? category_name
-                                            : string_format( "%s / %s", category_name, subcategory_name );
-                const auto counts = string_format(
-                                        _( "Known recipes: <color_light_blue>%d</color>" ), known_items );
                 werase( w_iteminfo );
                 auto line_pos = 0;
-                mvwprintz( w_iteminfo, point( 0, line_pos++ ), c_light_gray, "%s",
-                           nested.result_name( /*decorated=*/false ) );
+                mvwprintz( w_iteminfo, point( 0, line_pos++ ), c_light_gray, "%s", facts.name );
                 line_pos++;
-                line_pos += fold_and_print(
-                                w_iteminfo, point( 0, line_pos ), item_info_width, c_light_gray,
-                                string_format( _( "<color_light_blue>Origin: '%s'</color>" ), origin_name ) );
+                line_pos += fold_and_print( w_iteminfo, point( 0, line_pos ), item_info_width, c_light_gray,
+                                            facts.origin );
                 mvwhline( w_iteminfo, point( 0, line_pos++ ), LINE_OXOX, separator_len );
-                line_pos += fold_and_print(
-                                w_iteminfo, point( 0, line_pos ), item_info_width, c_light_gray,
-                                string_format( _( "Category: <color_magenta>%s</color>" ), category_label ) );
+                line_pos += fold_and_print( w_iteminfo, point( 0, line_pos ), item_info_width, c_light_gray,
+                                            facts.category );
                 mvwhline( w_iteminfo, point( 0, line_pos++ ), LINE_OXOX, separator_len );
                 line_pos += fold_and_print( w_iteminfo, point( 0, line_pos ),
-                                            item_info_width, c_light_gray,
-                                            nested.description.translated() );
+                                            item_info_width, c_light_gray, facts.description );
                 mvwhline( w_iteminfo, point( 0, line_pos++ ), LINE_OXOX, separator_len );
                 fold_and_print( w_iteminfo, point( 0, line_pos ),
-                                item_info_width, c_light_gray, counts );
+                                item_info_width, c_light_gray, facts.counts );
                 scrollbar().offset_x( item_info_width - 1 ).offset_y( 0 ).content_size( 1 ).viewport_size( getmaxy(
                             w_iteminfo ) ).apply( w_iteminfo );
                 wnoutrefresh( w_iteminfo );
@@ -1097,6 +1200,142 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
             }
         }
     } );
+
+    // The categories as tabs over the subcategories of the shown one, over the recipes beside the
+    // facts of the one under the cursor. While a filter or a batch is shown, one tab stands for the
+    // list, as natively.
+    const auto crafting_view = [&]() -> ec::screen_view {
+        const auto normal = !batch && filterstring.empty();
+        const auto &shown_recipes = show_unavailable ? all_recipes : available_recipes;
+        const auto ids = recipe_row_ids( current, batch );
+        const auto listed = current.size() == available.size();
+        const auto has_line = listed && line >= 0 && static_cast<size_t>( line ) < current.size();
+        const auto nested_rows = !batch && indent.size() == current.size();
+        auto parents = std::vector<std::string> {};
+        auto rows = std::vector<ec::row> {};
+        for( auto index = 0; listed && index < static_cast<int>( current.size() ); ++index )
+        {
+            const auto &rec = *current[index];
+            const auto &avail = available[index];
+            const auto known = available_recipes.contains( rec );
+            const auto read = !highlight_unread_recipes || !known || uistate.read_recipes.count( rec.ident() );
+            const auto craftable = avail.can_craft || avail.is_nested_category;
+            auto entry = ec::row{
+                .id = ids[index],
+                // The row's favorite stands for the star the native name carries.
+                .label = batch ? trim( string_format( _( "%2dx %s" ), index + 1, rec.result_name() ) )
+                : rec.result_name(),
+.denial = craftable ? std::string{} :
+                !avail.known ? _( "You don't know this recipe." )
+                : _( "You lack the tools or components for this." ),
+                .enabled = craftable,
+                .selected = index == line,
+                .favorite = uistate.favorite_recipes.contains( rec.ident() ),
+                .color = string_from_color( avail.color() ),
+            };
+            if( highlight_unread_recipes ) {
+                entry.columns.push_back( {
+.key = "unread", .label = new_recipe_str, .value = read ? std::string{} : new_recipe_str,
+                    .color = string_from_color( new_recipe_str_col ),
+                } );
+            }
+            // A recipe inside an expanded nested category is a row under that category's row.
+            if( nested_rows ) {
+                const auto depth = static_cast<size_t>( std::max( 0, indent[index] / 2 ) );
+                parents.resize( depth + 1 );
+                parents[depth] = ids[index];
+                if( depth > 0 && !parents[depth - 1].empty() ) {
+                    entry.parent_id = parents[depth - 1];
+                }
+            }
+            rows.push_back( std::move( entry ) );
+        }
+        auto parts = ec::children_of( ec::list( {
+            .id = crafting_recipes, .rows = std::move( rows ), .selection = "single", .activate = crafting_select,
+            .filterable = true, .filter = filterstring, .search = crafting_filter,
+        } ) );
+        auto stats = std::vector<ec::panel_stat> {};
+        if( has_line )
+        {
+            const auto &rec = *current[line];
+            if( rec.is_nested() ) {
+                const auto facts = nested_facts_of( rec, available_recipes );
+                parts.push_back( {
+                    .id = "crafting:info", .body = ec::text_body{
+                        .markup = join( { facts.name, facts.origin, facts.category, facts.description, facts.counts }, "\n" ),
+                    },
+                } );
+            } else {
+                parts.push_back( { .id = "crafting:info", .body = ec::text_body{ .markup = join( line_recipe_info(), "\n" ) } } );
+                const auto data = item_info_data_from_recipe( &rec, batch ? line + 1 : 1, item_info_scroll );
+                parts.push_back( {
+                    .id = "crafting:result", .label = data.get_item_name(),
+                    .body = ec::text_body{ .markup = format_item_info( data.get_item_display(), data.get_item_compare() ) },
+                } );
+            }
+            const auto indicator = can_craft_indicator( rec, crafter );
+            stats.push_back( { .key = "craftable", .label = _( "Crafting:" ), .value = indicator.text, .tone = indicator.tone } );
+        }
+        if( !show_hidden )
+        {
+            stats.push_back( {
+                .key = "hidden", .label = _( "Hidden:" ), .value = hidden_amount_text( static_cast<int>( num_hidden ), num_recipe ),
+                .tone = num_hidden == 0 ? "good" : "bad",
+            } );
+        }
+        auto body = ec::split( { .id = "crafting", .relation = "detail", .active = crafting_recipes, .children = std::move( parts ) } );
+        auto affordances = std::vector<ec::affordance> {
+            ec::invoke_affordance( { .id = crafting_select, .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = crafting_recipes } }, .role = "select" } ),
+            ec::invoke_affordance( { .id = crafting_filter, .label = ctxt.get_action_name( "FILTER" ), .args = { .text = ec::text_shape{ .initial = filterstring } } } ),
+        };
+        auto tabs = std::vector<ec::tab_entry> {};
+        if( normal )
+        {
+            const auto &cat = tab.cur();
+            const auto subcat_unread = is_subcat_unread.find( cat );
+            const auto unread_in = [&]( const std::string & subcat ) {
+                if( !highlight_unread_recipes || subcat_unread == is_subcat_unread.end() ) {
+                    return false;
+                }
+                const auto found = subcat_unread->second.find( subcat );
+                return found != subcat_unread->second.end() && found->second;
+            };
+            body = ec::tabs( {
+                .id = crafting_subtabs,
+                .tabs = craft_subcat_list[cat] | std::views::transform( [&]( const std::string & subcat )
+                {
+                    return ec::tab_entry{
+                        .id = subcategory_tab_id( subcat ), .label = category_name( subcat ), .selected = subcat == subtab.cur(),
+                        .enabled = !shown_recipes.empty_category( cat, subcat != "CSC_ALL" ? subcat : "" ), .unread = unread_in( subcat ),
+                    };
+                } ) | std::ranges::to<std::vector>(),
+                .select = crafting_subtab, .child = std::move( body ),
+            } );
+            tabs = craft_cat_list | std::views::transform( [&]( const std::string & entry ) {
+                const auto unread = is_cat_unread.find( entry );
+                return ec::tab_entry{
+                    .id = category_tab_id( entry ), .label = category_name( entry ), .selected = entry == cat,
+                    .unread = highlight_unread_recipes && unread != is_cat_unread.end() && unread->second,
+                };
+            } ) | std::ranges::to<std::vector>();
+            affordances.push_back( ec::invoke_affordance( { .id = crafting_tab, .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = crafting_tabs } } } ) );
+            affordances.push_back( ec::invoke_affordance( { .id = crafting_subtab, .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = crafting_subtabs } } } ) );
+        } else if( batch )
+        {
+            tabs.push_back( { .id = "batch", .label = _( "Batch" ), .selected = true } );
+        } else
+        {
+            tabs.push_back( { .id = "searched", .label = _( "Searched" ), .selected = true, .unread = highlight_unread_recipes && is_filtered_unread } );
+        }
+        body = ec::tabs( { .id = crafting_tabs, .tabs = std::move( tabs ), .select = normal ? crafting_tab : "", .child = std::move( body ) } );
+        return {
+            .title = _( "Crafting" ),
+            .root = ec::panel( { .id = "crafting:panel", .stats = std::move( stats ), .child = std::move( body ) } ),
+            .affordances = std::move( affordances ), .focus_component = crafting_recipes,
+            .focus_row = has_line ? ids[line] : std::string{},
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "crafting", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return crafting_view(); } } );
 
     do {
         const auto &shown_recipes = show_unavailable ? all_recipes : available_recipes;
@@ -1475,7 +1714,46 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
 
         ui_manager::redraw();
         const int scroll_recipe_info_lines = catacurses::getmaxy( w_iteminfo ) - 4;
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+        // A client shows a category or a subcategory, moves the cursor to a recipe, or sets the
+        // filter, as the native keys and prompt do; Enter on a recipe is the native CONFIRM.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() );
+            call && call->affordance_id.starts_with( "crafting:" ) ) {
+            const auto &id = call->affordance_id;
+            action.clear();
+            if( id == crafting_filter && call->args.text ) {
+                filterstring = *call->args.text;
+                recalc = true;
+                recalc_unread = highlight_unread_recipes;
+            } else if( call->args.row ) {
+                const auto &row = *call->args.row;
+                const auto category_ids = craft_cat_list | std::views::transform( category_tab_id ) |
+                                          std::ranges::to<std::vector>();
+                const auto subcategory_ids = craft_subcat_list[tab.cur()] |
+                                             std::views::transform( subcategory_tab_id ) | std::ranges::to<std::vector>();
+                if( id == crafting_tab ) {
+                    if( const auto found = index_of( category_ids, row ) ) {
+                        tab.set_index( *found );
+                        // Default ALL
+                        subtab = list_circularizer<std::string>( craft_subcat_list[tab.cur()] );
+                        recalc = true;
+                    }
+                } else if( id == crafting_subtab ) {
+                    if( const auto found = index_of( subcategory_ids, row ) ) {
+                        subtab.set_index( *found );
+                        recalc = true;
+                    }
+                } else if( id == crafting_select ) {
+                    if( const auto found = index_of( recipe_row_ids( current, batch ), row ) ) {
+                        line = *found;
+                        user_moved_line = highlight_unread_recipes;
+                        if( call->activates ) {
+                            action = "CONFIRM";
+                        }
+                    }
+                }
+            }
+        }
         if( action == "SCROLL_RECIPE_INFO_UP" ) {
             recipe_info_scroll -= dataLines;
             item_info_scroll -= dataLines;
@@ -2000,16 +2278,9 @@ static bool query_is_yes( const std::string &query )
 
 static int draw_hidden_amount( const catacurses::window &w, int amount, int num_recipe )
 {
-    std::string str = "";
-    if( amount == 1 ) {
-        str = string_format( _( "* %s hidden recipe - %s in category *" ), amount, num_recipe );
-        right_print( w, 1, 1, c_red,  str );
-    } else if( amount >= 2 ) {
-        str = string_format( _( "* %s hidden recipes - %s in category *" ), amount, num_recipe );
-        right_print( w, 1, 1, c_red,  str );
-    } else if( amount == 0 ) {
-        str = string_format( _( "* No hidden recipe - %s in category *" ), num_recipe );
-        right_print( w, 1, 1, c_green,  str );
+    const auto str = hidden_amount_text( amount, num_recipe );
+    if( !str.empty() ) {
+        right_print( w, 1, 1, amount == 0 ? c_green : c_red, str );
     }
     return utf8_width( str );
 }
@@ -2018,18 +2289,8 @@ static int draw_hidden_amount( const catacurses::window &w, int amount, int num_
 static void draw_can_craft_indicator( const catacurses::window &w, const recipe &rec,
                                       const Character &crafter )
 {
-    // Draw text
-    if( lighting_crafting_speed_multiplier( crafter, rec ) <= 0.0f ) {
-        right_print( w, 0, 1, i_red, _( "too dark to craft" ) );
-    } else if( crafting_speed_multiplier( crafter, rec, false ) <= 0.0f ) {
-        // Technically not always only too sad, but must be too sad
-        right_print( w, 0, 1, i_red, _( "too sad to craft effectively" ) );
-    } else if( crafting_speed_multiplier( crafter, rec, false ) < 1.0f ) {
-        right_print( w, 0, 1, i_yellow, string_format( _( "crafting is slow %d%%" ),
-                     static_cast<int>( crafting_speed_multiplier( crafter, rec, false ) * 100 ) ) );
-    } else {
-        right_print( w, 0, 1, i_green, _( "craftable" ) );
-    }
+    const auto indicator = can_craft_indicator( rec, crafter );
+    right_print( w, 0, 1, indicator.color, indicator.text );
 }
 
 static void draw_recipe_tabs( const catacurses::window &w, const std::string &tab, TAB_MODE mode,
