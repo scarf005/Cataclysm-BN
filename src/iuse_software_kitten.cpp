@@ -3,12 +3,15 @@
 #include <cstdlib>  // Needed for rand()
 #include <vector>
 
+#include "color.h"
+#include "engine_client/engine_client_component.h"
 #include "input.h"
 #include "output.h"
 #include "utils/posix_time.h"
 #include "rng.h"
 #include "translations.h"
 #include "ui_manager.h"
+#include "utils/string_formatter.h"
 
 static constexpr int EMPTY = -1;
 static constexpr int ROBOT = 0;
@@ -421,12 +424,108 @@ void robot_finds_kitten::process_input()
     ctxt.register_action( "QUIT" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
     ctxt.register_action( "ANY_INPUT" );
+
+    namespace ec = engine_client;
+    // The line above the field, as drawn: the instructions before the game, the hint, what the
+    // robot touched, and the end once kitten is found.
+    const auto message = [&]() -> ec::component {
+        const auto quit = ctxt.get_desc( "QUIT" );
+        auto text = ec::text_body{};
+        switch( current_ui_state )
+        {
+            case ui_state::instructions:
+                text.markup = string_format( "%s\n\n%s\n\n%s%s%s\n\n%s\n\n%s",
+                                             _( "robotfindskitten v22July2008" ),
+                                             _( "Originally by the illustrious Leonard Richardson, "
+                                                "rewritten in PDCurses by Joseph Larson, "
+                                                "ported to CDDA gaming system by a nutcase." ),
+                                             _( "In this game, you are robot (" ),
+                                             colorize( std::string( 1, static_cast<char>( robot.character ) ), robot.color ), _( ")." ),
+                                             string_format(
+                                                 _( "Your job is to find kitten.  This task is complicated by the existence of various things "
+                                                    "which are not kitten.  Robot must touch items to determine if they are kitten or not.  "
+                                                    "The game ends when robot finds kitten.  Alternatively, you may end the game by hitting %s." ),
+                                                 quit ),
+                                             _( "Press any key to start." ) );
+                break;
+            case ui_state::main:
+                text.markup = string_format( _( "robotfindskitten v22July2008 - press %s to quit." ), quit );
+                break;
+            case ui_state::invalid_input:
+                text.markup = string_format( _( "Invalid command: Use direction keys or press %s to quit." ),
+                                             quit );
+                text.tone = "bad";
+                break;
+            case ui_state::bogus_message:
+                text.markup = getmessage( bogus_message_idx );
+                break;
+            case ui_state::end_animation:
+                if( end_animation_frame >= 5 ) {
+                    text.markup = _( "You found kitten!  Way to go, robot!" );
+                    text.tone = "good";
+                }
+                break;
+            case ui_state::exit:
+                break;
+        }
+        return { .id = "kitten:message", .body = std::move( text ) };
+    };
+    // The field below the line, each thing on it a cell: the robot, and kitten among the things
+    // that are not kitten, drawn alike until it is found.
+    const auto field = [&]() -> ec::component {
+        auto cells = std::vector<ec::grid_cell> {};
+        const auto add = [&]( const kobject & thing, const std::string & label )
+        {
+            const auto at = ec::grid_point{ .x = thing.pos.x, .y = thing.pos.y - 3 };
+            cells.push_back( {
+                .at = at, .id = ec::square_id( at ), .glyph = std::string( 1, static_cast<char>( thing.character ) ),
+                .label = label, .color = string_from_color( thing.color ),
+            } );
+        };
+        for( auto index = 0; index < numbogus; ++index )
+        {
+            add( bogus[index], {} );
+        }
+        add( kitten, current_ui_state == ui_state::end_animation ? _( "Kitten" ) : std::string{} );
+        add( robot, _( "Robot" ) );
+        return {
+            .id = "kitten:field",
+            .body = ec::grid_body{
+                .cols = rfkCOLS, .rows = rfkLINES - 3, .cells = std::move( cells ),
+                .blank = ec::grid_cell{ .glyph = " " },
+            },
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "robot_finds_kitten", {
+        .role = "screen",
+        .view = [&]( const ec::boundary_state & ) -> ec::screen_view {
+            if( current_ui_state == ui_state::instructions )
+            {
+                return {
+                    .title = _( "robotfindskitten v22July2008" ),
+                    .root = message(),
+                    .affordances = {
+                        ec::invoke_affordance( { .id = "kitten:start", .label = _( "Start" ), .role = "any_key" } ),
+                    },
+                };
+            }
+            return {
+                .title = _( "robotfindskitten v22July2008" ),
+                .root = ec::split( { .id = "kitten", .active = "kitten:field", .children = ec::children_of( message(), field() ) } ),
+                .focus_component = "kitten:field",
+            };
+        },
+    } );
+
     switch( current_ui_state ) {
         case ui_state::instructions: {
             const std::string action = ctxt.handle_input();
+            const auto call = ec::invoked( ctxt.get_raw_input() );
             if( action == "QUIT" ) {
                 current_ui_state = ui_state::exit;
-            } else if( action == "ANY_INPUT" && !ctxt.get_raw_input().sequence.empty() ) {
+            } else if( ( action == "ANY_INPUT" && !ctxt.get_raw_input().sequence.empty() ) ||
+                       ( call && call->affordance_id == "kitten:start" ) ) {
+                // A client starts the game with its own affordance, as any key does natively.
                 current_ui_state = ui_state::main;
             }
             break;
