@@ -6,6 +6,7 @@
 #include "catalua_sol.h"
 #include "character.h"
 #include "cursesdef.h"
+#include "engine_client/engine_client_component.h"
 #include "flag.h"
 #include "game.h"
 #include "game_inventory.h"
@@ -35,6 +36,7 @@
 #include "utils/string_utils.h"
 
 #include <algorithm>
+#include <map>
 #include <numeric>
 #include <ranges>
 #include <string>
@@ -86,6 +88,29 @@ auto run_can_use_on_callback(const std::string id, const std::string ench_id, co
         return true;
     }
     return res.get<bool>();
+}
+
+namespace ec = engine_client;
+
+/// The components and affordances of the enchantment selector.
+constexpr auto enchanter_options = "enchanter:options";
+constexpr auto enchanter_select = "enchanter:select";
+
+/// The width a client's text of an enchantment is folded to: wide enough that a line only breaks
+/// where the text does.
+constexpr auto client_text_width = 1000;
+
+/// The row ids of the options. An option is named by its id, and one listed again by its place
+/// among its copies.
+auto option_row_ids(const std::vector<enchant_info>& options) -> std::vector<std::string> {
+    auto result = std::vector<std::string>{};
+    auto seen = std::map<std::string, int>{};
+    for (const auto& info : options) {
+        const auto copy = seen[info.id]++;
+        const auto id = "enchant:" + info.id;
+        result.push_back(copy == 0 ? id : id + "#" + std::to_string(copy + 1));
+    }
+    return result;
 }
 
 } // namespace
@@ -227,10 +252,87 @@ auto enchantment_selector_menu(std::vector<enchant_info> options, Character& use
         }
         wnoutrefresh(w_info);
     });
+
+    // Why the player cannot apply the option to the item now; empty when they can.
+    const auto refusal_of = [&](const enchant_info& info) -> std::string {
+        const auto total_reqs =
+            total_requirements(info)
+            * std::max(1, (info.volume_batch_effect ? int(vol / info.volume_per_batch) : 1));
+        if (!total_reqs.can_make_with_inventory(crafting_inv, return_true<item>)) {
+            return _("You have insufficient items to make this enchantment.");
+        }
+        if (itm.get_var<int>(info.count_var, 0) >= info.max_count) {
+            return _("You have already applied this enchantment too many times.");
+        }
+        return {};
+    };
+    const auto row_ids = option_row_ids(options);
+    // The options beside the facts of the one under the cursor; an option the player cannot apply
+    // says why.
+    const auto enchanter_view = [&]() -> ec::screen_view {
+        const auto has_line = line >= 0 && line < num_options;
+        auto rows = std::vector<ec::row>{};
+        for (auto index = 0; index < num_options; ++index) {
+            const auto refusal = refusal_of(options[index]);
+            rows.push_back(
+                {.id = row_ids[index],
+                 .label = names[index],
+                 .denial = refusal,
+                 .enabled = refusal.empty(),
+                 .selected = index == line});
+        }
+        auto parts = ec::children_of(ec::list(
+            {.id = enchanter_options,
+             .rows = std::move(rows),
+             .selection = "single",
+             .activate = enchanter_select}));
+        if (has_line) {
+            parts.push_back(ec::panel(
+                {.id = "enchanter:detail",
+                 .title = _("Enchantment Info"),
+                 .child = ec::component{
+                     .id = "enchanter:info",
+                     .body = ec::text_body{
+                         .markup =
+                             join(enchantment_info(options[line], user, client_text_width, itm),
+                                  "\n")}}}));
+        }
+        return {
+            .title = _("Enchantment Options"),
+            .root = ec::split(
+                {.id = "enchanter",
+                 .relation = "detail",
+                 .active = enchanter_options,
+                 .children = std::move(parts)}),
+            .affordances = {ec::invoke_affordance(
+                {.id = enchanter_select,
+                 .label = _("Select"),
+                 .args = {.row = ec::row_shape{.component_id = enchanter_options}},
+                 .role = "select"})},
+            .focus_component = enchanter_options,
+            .focus_row = has_line ? row_ids[line] : std::string{},
+        };
+    };
+    const auto screen = ec::screen_scope(
+        ctxt, "enchanter",
+        {.role = "screen", .view = [&](const ec::boundary_state&) { return enchanter_view(); }});
+
     while (true) {
         ui_manager::redraw();
         const int scroll_info_lines = catacurses::getmaxy(w_info) - 4;
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ctxt.handle_input()};
+        // A client moves the cursor to an option, as the native keys do; Enter on it is the native
+        // CONFIRM.
+        if (const auto call = ec::invoked(ctxt.get_raw_input());
+            call && call->affordance_id == enchanter_select && call->args.row) {
+            action.clear();
+            const auto found = std::ranges::find(row_ids, *call->args.row);
+            if (found != row_ids.end()) {
+                line = static_cast<int>(std::distance(row_ids.begin(), found));
+                info_scroll = 0;
+                if (call->activates) { action = "CONFIRM"; }
+            }
+        }
         if (action == "PAGE_UP") {
             info_scroll -= scroll_info_lines;
             if (info_scroll < 0) { info_scroll = info_lines - height; }
@@ -244,14 +346,8 @@ auto enchantment_selector_menu(std::vector<enchant_info> options, Character& use
             line--;
             info_scroll = 0;
         } else if (action == "CONFIRM") {
-            auto info = options[line];
-            auto total_reqs =
-                total_requirements(info)
-                * std::max(1, (info.volume_batch_effect ? int(vol / info.volume_per_batch) : 1));
-            if (!total_reqs.can_make_with_inventory(crafting_inv, return_true<item>)) {
-                popup("You have insufficient items to make this enchantment.");
-            } else if (itm.get_var<int>(info.count_var, 0) >= info.max_count) {
-                popup("You have already applied this enchantment too many times.");
+            if (const auto refusal = refusal_of(options[line]); !refusal.empty()) {
+                popup(refusal);
             } else {
                 return line;
             }
