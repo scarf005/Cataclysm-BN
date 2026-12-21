@@ -12,6 +12,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "item/drop_token.h"
+#include "engine_client/engine_client_component.h"
 #include "enums.h"
 #include "faction.h"
 #include "game.h"
@@ -56,6 +57,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <list>
 #include <map>
@@ -755,6 +757,52 @@ auto pick_up_from_items( const std::vector<item_stack::iterator> &here, const in
 
         const std::string all_pickup_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ:;";
 
+        // The name of a stack as its row shows it: the count, the symbol and the mark of an item
+        // that is not the avatar's.
+        const auto stack_name = [&]( const int true_it ) -> std::string {
+            const auto &stack = stacked_here[true_it];
+            const auto &this_item = * *stack.front();
+            auto item_name = std::string{};
+            if( this_item.is_money() )
+            {
+                //Count charges
+                // TODO: transition to the item_location system used for the inventory
+                const auto charges_total = std::ranges::fold_left( stack | std::views::transform( [](
+                const item_stack::iterator & it ) {
+                    return static_cast<unsigned int>( ( *it )->charges );
+                } ), 0U, std::plus<>() );
+                //Picking up none or all the cards in a stack
+                if( !getitem[true_it].pick || !getitem[true_it].count ) {
+                    item_name = this_item.display_money( stack.size(), charges_total );
+                } else {
+                    const auto item_count = *getitem[true_it].count;
+                    const auto charges = std::ranges::fold_left( stack | std::views::take( std::max( item_count, 0 ) ) |
+                    std::views::transform( []( const item_stack::iterator & it ) {
+                        return static_cast<unsigned int>( ( *it )->charges );
+                    } ), 0U, std::plus<>() );
+                    item_name = this_item.display_money( item_count, charges_total, charges );
+                }
+            } else
+            {
+                item_name = this_item.display_name( stack.size() );
+            }
+            if( stack.size() > 1 )
+            {
+                item_name = string_format( "%d %s", stack.size(), item_name );
+            }
+            if( get_option<bool>( "ITEM_SYMBOLS" ) )
+            {
+                item_name = string_format( "%s %s", this_item.symbol().c_str(), item_name );
+            }
+
+            // if the item does not belong to your fraction then add the stolen symbol
+            if( !this_item.is_owned_by( g->u, true ) )
+            {
+                item_name = string_format( "<color_light_red>!</color> %s", item_name );
+            }
+            return item_name;
+        };
+
         ui.on_redraw( [&]( const ui_adaptor & ) {
             const item &selected_item = **stacked_here[matches[selected]].front();
 
@@ -827,47 +875,8 @@ auto pick_up_from_items( const std::vector<item_stack::iterator> &here, const in
                     } else {
                         wprintw( w_pickup, "- " );
                     }
-                    std::string item_name;
-                    if( ( *stacked_here[true_it].front() )->is_money() ) {
-                        //Count charges
-                        // TODO: transition to the item_location system used for the inventory
-                        unsigned int charges_total = 0;
-                        for( const item_stack::iterator &it : stacked_here[true_it] ) {
-                            charges_total += ( *it )->charges;
-                        }
-                        //Picking up none or all the cards in a stack
-                        if( !getitem[true_it].pick || !getitem[true_it].count ) {
-                            item_name = ( *stacked_here[true_it].front() )->display_money( stacked_here[true_it].size(),
-                                        charges_total );
-                        } else {
-                            unsigned int charges = 0;
-                            int item_count = getitem[true_it].count ? *getitem[true_it].count : 0;
-                            int c = item_count;
-                            for( std::list<item_stack::iterator>::const_iterator it = stacked_here[true_it].begin();
-                                 it != stacked_here[true_it].end() && c > 0; ++it, --c ) {
-                                charges += ( **it )->charges;
-                            }
-
-                            item_name = ( *stacked_here[true_it].front() )->display_money( item_count, charges_total, charges );
-                        }
-                    } else {
-                        item_name = this_item.display_name( stacked_here[true_it].size() );
-                    }
-                    if( stacked_here[true_it].size() > 1 ) {
-                        item_name = string_format( "%d %s", stacked_here[true_it].size(), item_name );
-                    }
-                    if( get_option<bool>( "ITEM_SYMBOLS" ) ) {
-                        item_name = string_format( "%s %s", this_item.symbol().c_str(),
-                                                   item_name );
-                    }
-
-                    // if the item does not belong to your fraction then add the stolen symbol
-                    if( !this_item.is_owned_by( g->u, true ) ) {
-                        item_name = string_format( "<color_light_red>!</color> %s", item_name );
-                    }
-
                     trim_and_print( w_pickup, point( 6, 1 + ( cur_it % maxitems ) ), pickupW - 4, icolor,
-                                    item_name );
+                                    stack_name( true_it ) );
                 }
             }
 
@@ -907,14 +916,120 @@ auto pick_up_from_items( const std::vector<item_stack::iterator> &here, const in
             wnoutrefresh( w_pickup );
         } );
 
+        // A stack is named by the type of its item, counted among the stacks of that type before it.
+        const auto stack_id = [&]( const int true_it ) {
+            const auto type = ( *stacked_here[true_it].front() )->typeId();
+            const auto alike = std::ranges::count_if( stacked_here | std::views::take( true_it ),
+            [&]( const auto & stack ) { return ( *stack.front() )->typeId() == type; } );
+            const auto own = "item:" + type.str();
+            return alike == 0 ? own : own + "#" + std::to_string( alike );
+        };
+        const auto screen = engine_client::screen_scope( ctxt, "pickup", { .view = [&]( const engine_client::boundary_state & )
+        {
+            namespace ec = engine_client;
+            if( matches.empty() ) {
+                return ec::screen_view{ .title = _( "Pick up" ) };
+            }
+            const auto pickup_chars = ctxt.get_available_single_char_hotkeys( all_pickup_chars );
+            const auto chars = static_cast<int>( pickup_chars.size() );
+            // The keys that mark the stack natively: one letter, then a backtick and two letters.
+            const auto hotkey_of = [&]( const int cur_it ) {
+                if( cur_it < chars ) {
+                    return std::string( 1, pickup_chars[cur_it] );
+                }
+                const auto rest = cur_it - chars;
+                return rest < chars * chars ? string_format( "`%c%c", pickup_chars[rest / chars],
+                        pickup_chars[rest % chars] ) : std::string{};
+            };
+            auto rows = std::vector<ec::row> {};
+            for( auto cur_it = 0; cur_it < static_cast<int>( matches.size() ); ++cur_it ) {
+                const auto true_it = matches[cur_it];
+                const auto &stack = stacked_here[true_it];
+                const auto &this_item = **stack.front();
+                const auto &picked = getitem[true_it];
+                const auto parent = picked.parent &&
+                                    std::ranges::contains( matches, static_cast<int>( *picked.parent ) ) ?
+                                    std::optional{ stack_id( static_cast<int>( *picked.parent ) ) } :
+                                    std::nullopt;
+                const auto name = stack_name( true_it );
+                const auto available = this_item.count_by_charges() ? static_cast<std::uint64_t>
+                                       ( this_item.charges ) : stack.size();
+                rows.push_back( {
+                    .id = stack_id( true_it ), .label = remove_color_tags( name ), .hotkey = hotkey_of( cur_it ),
+                    .color = string_from_color( this_item.color_in_inventory() ), .markup = name, .parent_id = parent,
+                    .mark = game_client::interaction_mark{ .glyph = !picked.pick ? "-" : picked.count ? "#" : "+", .color = string_from_color( picked.pick ? c_light_blue : c_light_gray ) },
+.selected_count = picked.count ? std::optional{ static_cast<std::uint64_t>( *picked.count ) } : std::nullopt,
+                    .max = available, .toggled = picked.pick,
+                } );
+            }
+            auto &selected_item = **stacked_here[matches[selected]].front();
+            const auto temperature = rot::temp::for_location( get_map(), selected_item );
+            // Only an item the avatar can wear or wield is put on or taken in hand from here.
+            auto denials = std::vector<ec::denial> {};
+            if( const auto wear = g->u.can_wear( selected_item ); !wear.success() ) {
+                denials.push_back( { .id = "WEAR", .reason = wear.str() } );
+            }
+            if( const auto wield = g->u.can_wield( selected_item ); !wield.success() ) {
+                denials.push_back( { .id = "WIELD", .reason = wield.str() } );
+            }
+            auto items = ec::list( { .id = "pickup:items", .rows = std::move( rows ), .selection = "multi", .activate = "pickup:mark", .filter = filter } );
+            items.affordances.push_back( "pickup:pick" );
+            items.affordances.push_back( "pickup:count" );
+            return ec::screen_view{
+                .title = _( "Pick up" ),
+                .root = ec::panel( {
+                    .id = "pickup",
+                    .stats = {
+                        {
+                            .key = "weight", .label = _( "Weight" ), .value = string_format( "%.1f", round_up( convert_weight( weight_predict ), 1 ) ),
+                            .max = string_format( "%.1f", round_up( convert_weight( g->u.weight_capacity() ), 1 ) ), .unit = weight_units(),
+                            .tone = weight_predict > g->u.weight_capacity() ? "bad" : "",
+                        },
+                        {
+                            .key = "volume", .label = _( "Volume" ), .value = format_volume( volume_predict ), .max = format_volume( g->u.volume_capacity() ),
+                            .unit = volume_units_abbr(), .tone = volume_predict > g->u.volume_capacity() ? "bad" : "",
+                        },
+                    },
+                    .child = ec::split( {
+                        .id = "pickup:parts", .relation = "detail", .active = "pickup:items",
+                        .children = ec::children_of(
+                            std::move( items ),
+                        ec::panel( {
+                            .id = "pickup:info", .title = selected_item.display_name(),
+                            .child = ec::component{ .id = "pickup:text", .body = ec::text_body{ .markup = format_item_info( selected_item.info( temperature ), {} ) } },
+                        } ) ),
+                    } ),
+                } ),
+                .affordances = {
+                    ec::invoke_affordance( { .id = "pickup:pick", .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = "pickup:items" } }, .role = "select" } ),
+                    ec::invoke_affordance( { .id = "pickup:mark", .label = _( "Mark" ), .description = _( "Marks the stack to pick up, or unmarks it." ), .args = { .row = ec::row_shape{ .component_id = "pickup:items" } } } ),
+                    ec::invoke_affordance( {
+                        .id = "pickup:count", .label = _( "Mark a count" ), .description = _( "Marks this many of the stack to pick up." ),
+                        .args = { .row = ec::row_shape{ .component_id = "pickup:items" }, .count = ec::count_shape{ .min = 1 } },
+                    } ),
+                },
+                .denials = std::move( denials ),
+                .focus_component = "pickup:items",
+                .focus_row = stack_id( matches[selected] ),
+                .dock = get_option<std::string>( "PICKUP_POSITION" ),
+            };
+        }
+                                                                         } );
+        // The stack a client marked, as an index into the matches.
+        auto clicked = std::optional<int> {};
+
         // Now print the two lists; those on the ground and about to be added to inv
         // Continue until we hit return or space
         do {
             const std::string pickup_chars = ctxt.get_available_single_char_hotkeys( all_pickup_chars );
             int idx = -1;
 
-            if( action == "ANY_INPUT" &&
-                raw_input_char >= '0' && raw_input_char <= '9' ) {
+            if( clicked ) {
+                idx = *clicked;
+                clicked.reset();
+                iScrollPos = 0;
+            } else if( action == "ANY_INPUT" &&
+                       raw_input_char >= '0' && raw_input_char <= '9' ) {
                 int raw_input_char_value = static_cast<char>( raw_input_char ) - '0';
                 if( !itemcount ) {
                     itemcount.emplace( 0 );
@@ -1165,6 +1280,30 @@ auto pick_up_from_items( const std::vector<item_stack::iterator> &here, const in
             ui_manager::redraw();
             action = ctxt.handle_input();
             raw_input_char = ctxt.get_raw_input().get_first_input();
+            // A client moves the cursor to a stack, marks it as its hotkey does, or marks a count of
+            // it as the count typed before the hotkey does.
+            if( const auto call = engine_client::invoked( ctxt.get_raw_input() ) ) {
+                const auto found = call->args.row ? std::ranges::find( matches, *call->args.row,
+                                   stack_id ) : matches.end();
+                action.clear();
+                if( found == matches.end() ) {
+                    continue;
+                }
+                const auto at = static_cast<int>( std::distance( matches.begin(), found ) );
+                if( call->affordance_id == "pickup:mark" ) {
+                    clicked = at;
+                } else if( call->affordance_id == "pickup:pick" || ( call->affordance_id == "pickup:count" &&
+                           call->args.count ) ) {
+                    selected = at;
+                    start = ( at / maxitems ) * maxitems;
+                    iScrollPos = 0;
+                    if( call->affordance_id == "pickup:count" ) {
+                        clicked = at;
+                        itemcount = static_cast<int>( *call->args.count );
+                        action = "RIGHT";
+                    }
+                }
+            }
 
         } while( action != "QUIT" && action != "CONFIRM" );
 
