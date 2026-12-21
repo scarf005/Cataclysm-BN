@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,6 +12,7 @@
 #include "catacharset.h"  // utf8_width()
 #include "color.h"
 #include "cursesdef.h"
+#include "engine_client/engine_client_component.h"
 #include "input.h"
 #include "output.h"
 #include "math/point.h"
@@ -141,6 +143,69 @@ int snake_game::start_game()
         wnoutrefresh( w_snake );
     } );
 
+    namespace ec = engine_client;
+    // The game is over once the snake runs into itself.
+    auto over = false;
+    // The field inside the border, each square of the snake and the fruit a cell of it, the head
+    // brighter than the body; the field moves on its own while the game runs.
+    const auto screen = ec::screen_scope( ctxt, "snake", {
+        .role = "screen",
+        .view = [&]( const ec::boundary_state & ) -> ec::screen_view {
+            auto cells = std::vector<ec::grid_cell> {};
+            const auto add = [&]( const ec::grid_cell & cell )
+            {
+                if( !std::ranges::contains( cells, cell.at, &ec::grid_cell::at ) ) {
+                    cells.push_back( cell );
+                }
+            };
+            // A square is listed once, as drawn last: the fruit over the snake, the head over the body.
+            if( iFruitPosX != 0 && iFruitPosY != 0 )
+            {
+                const auto at = ec::grid_point{ .x = iFruitPosX - 1, .y = iFruitPosY - 1 };
+                add( {
+                    .at = at, .id = ec::square_id( at ), .glyph = "*", .label = _( "Fruit" ),
+                    .color = string_from_color( c_light_red ),
+                } );
+            }
+            for( const auto &[index, part] : vSnakeBody | std::views::enumerate | std::views::reverse )
+            {
+                const auto head = index + 1 == std::ssize( vSnakeBody );
+                const auto at = ec::grid_point{ .x = part.second - 1, .y = part.first - 1 };
+                add( {
+                    .at = at, .id = ec::square_id( at ), .glyph = "#", .label = head ? _( "Head" ) : _( "Body" ),
+                    .color = string_from_color( head ? c_white : c_light_gray ),
+                } );
+            }
+            auto parts = ec::children_of( ec::panel( {
+                .id = "snake:status",
+                .stats = { { .key = "score", .label = _( "Score" ), .value = std::to_string( iScore ) } },
+                .child = ec::component{
+                    .id = "snake:field",
+                    .body = ec::grid_body{
+                        .cols = FULL_SCREEN_WIDTH - 2, .rows = FULL_SCREEN_HEIGHT - 2, .cells = std::move( cells ),
+                        .blank = ec::grid_cell{ .glyph = " " },
+                    },
+                },
+            } ) );
+            if( over )
+            {
+                parts.push_back( {
+                    .id = "snake:over",
+                    .body = ec::text_body{
+                        .markup = string_format( _( "TOTAL SCORE: %d" ), iScore ), .tone = "bad", .role = "banner",
+                    },
+                } );
+            }
+            return {
+                .title = _( "S N A K E" ),
+                .root = ec::split( {
+                    .id = "snake", .relation = "detail", .active = "snake:field", .children = std::move( parts ),
+                } ),
+                .refresh_ms = over ? 0 : iGameSpeed,
+            };
+        },
+    } );
+
     do {
         //Check if we hit a border
         if( vSnakeBody[vSnakeBody.size() - 1].first + iDirY == 0 ) {
@@ -234,6 +299,7 @@ int snake_game::start_game()
 
     } while( true );
 
+    over = true;
     ui.on_redraw( [&]( const ui_adaptor & ) {
         snake_over( w_snake, iScore );
     } );
