@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <climits>
 #include <cstdlib>
 #include <functional>
@@ -12,7 +13,9 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <set>
+#include <string>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -33,6 +36,7 @@
 #include "color.h"
 #include "cursesdef.h"
 #include "enchantments/enchantment.h"
+#include "engine_client/engine_client_component.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "game.h"
@@ -223,6 +227,209 @@ tab_direction set_description( avatar &you, bool allow_reroll, points_left &poin
 
 static std::optional<std::string> query_for_template_name();
 void reset_scenario( avatar &u, const scenario *scen );
+
+namespace
+{
+namespace ec = engine_client;
+
+/// A tab of character creation: the id a client names it by and the caption the tab bar shows.
+struct creation_tab {
+    const char *id = "";
+    std::string label;
+};
+
+/// The tabs of character creation in their order; bionics and magic only where the profession and
+/// the scenario allow them.
+auto creation_tabs( const profession_id &prof ) -> std::vector<creation_tab>
+{
+    auto tabs = std::vector<creation_tab> {
+        { .id = "points", .label = _( "POINTS" ) },
+        { .id = "scenario", .label = _( "SCENARIO" ) },
+        { .id = "profession", .label = _( "PROFESSION" ) },
+        { .id = "stats", .label = _( "STATS" ) },
+        { .id = "traits", .label = _( "TRAITS" ) },
+        { .id = "skills", .label = _( "SKILLS" ) },
+        { .id = "overview", .label = _( "OVERVIEW" ) },
+    };
+    if( has_any_magic( prof ) && !( prof->forbids_spells() || g->scen->forbids_spells() ) ) {
+        tabs.insert( tabs.begin() + 5, { .id = "magic", .label = _( "MAGIC" ) } );
+    }
+    if( !prof->forbids_bionics() && !g->scen->forbids_bionics() ) {
+        tabs.insert( tabs.begin() + 5, { .id = "bionics", .label = _( "BIONICS" ) } );
+    }
+    return tabs;
+}
+
+struct creation_view_options {
+    /// The id of the shown tab.
+    std::string tab;
+    /// A copy, for `points_left::to_string` changes nothing but is not const.
+    points_left points;
+    ec::component content;
+    std::vector<ec::panel_stat> stats = {};
+    std::vector<ec::affordance> affordances = {};
+    std::vector<ec::denial> denials = {};
+    std::string focus_component = {};
+    std::string focus_row = {};
+};
+
+/// A tab of character creation under the tab bar, with the points left in each pool as stats. The
+/// native tab keys move between the tabs.
+auto creation_view( const avatar &u, creation_view_options options ) -> ec::screen_view
+{
+    auto &points = options.points;
+    const auto tabs = creation_tabs( u.prof );
+    const auto shown = std::ranges::find_if( tabs, [&]( const creation_tab & tab ) { return tab.id == options.tab; } );
+    auto stats = std::vector<ec::panel_stat> {};
+    if( points.limit == points_left::MULTI_POOL ) {
+        stats.push_back( { .key = "stat_points", .label = trim( _( "Stats:" ) ), .value = std::to_string( points.stat_points ), .tone = points.stat_points_left() < 0 ? "bad" : "" } );
+        stats.push_back( { .key = "trait_points", .label = trim( _( "Traits: " ) ), .value = std::to_string( points.trait_points ), .tone = points.trait_points_left() < 0 ? "bad" : "" } );
+        stats.push_back( { .key = "skill_points", .label = trim( _( "Skills:" ) ), .value = std::to_string( points.skill_points ), .tone = points.skill_points_left() < 0 ? "bad" : "" } );
+    }
+    if( points.limit == points_left::MULTI_POOL || points.limit == points_left::ONE_POOL ) {
+        stats.push_back( { .key = "points_left", .label = _( "Points left" ), .value = std::to_string( points.skill_points_left() ), .tone = points.is_valid() ? "" : "bad" } );
+    }
+    std::ranges::move( options.stats, std::back_inserter( stats ) );
+    auto entries = tabs | std::views::transform( [&]( const creation_tab & tab ) {
+        return ec::tab_entry{ .id = tab.id, .label = tab.label, .selected = tab.id == options.tab };
+    } ) | std::ranges::to<std::vector>();
+    return {
+        .title = shown != tabs.end() ? shown->label : std::string{},
+        .root = ec::panel( {
+            .id = "newchar", .subtitle = remove_color_tags( points.to_string() ), .stats = std::move( stats ),
+            .child = ec::tabs( { .id = "newchar:tabs", .tabs = std::move( entries ), .child = std::move( options.content ) } ),
+        } ),
+        .affordances = std::move( options.affordances ),
+        .denials = std::move( options.denials ),
+        .focus_component = std::move( options.focus_component ),
+        .focus_row = std::move( options.focus_row ),
+    };
+}
+
+/// A list beside the info of the entry under its cursor.
+auto with_info( const std::string &id, ec::component list,
+                const std::string &info ) -> ec::component
+{
+    auto active = list.id;
+    return ec::split( {
+        .id = id, .relation = "detail", .active = std::move( active ),
+        .children = ec::children_of( std::move( list ), ec::component{ .id = id + ":info", .body = ec::text_body{ .markup = info } } ),
+    } );
+}
+
+/// The affordance that moves the cursor of `list` to a row; Enter on the row is the native CONFIRM.
+auto select_affordance( const std::string &id, const std::string &list ) -> ec::affordance
+{
+    return ec::invoke_affordance( { .id = id, .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = list } }, .role = "select" } );
+}
+
+/// An affordance that moves the cursor of `list` to a row and runs `label`'s key on it.
+auto row_affordance( const std::string &id, const std::string &label,
+                     const std::string &list ) -> ec::affordance
+{
+    return ec::invoke_affordance( { .id = id, .label = label, .args = { .row = ec::row_shape{ .component_id = list } } } );
+}
+
+/// The affordance that sets the filter text of a list, as the native filter prompt does.
+auto filter_affordance( const std::string &id, const std::string &label,
+                        const std::string &filter ) -> ec::affordance
+{
+    return ec::invoke_affordance( { .id = id, .label = label, .args = { .text = ec::text_shape{ .initial = filter } } } );
+}
+
+/// The index of the entry of `entries` whose row id is `row`; none when no entry has it.
+template<typename Entries, typename Id>
+auto index_of_row( const Entries &entries, const std::string &row,
+                   Id &&id_of ) -> std::optional<size_t>
+{
+    const auto found = std::ranges::find_if( entries, [&]( const auto & entry ) { return id_of( entry ) == row; } );
+    if( found == std::ranges::end( entries ) ) {
+        return std::nullopt;
+    }
+    return static_cast<size_t>( std::ranges::distance( std::ranges::begin( entries ), found ) );
+}
+
+/// The row id of a point pool.
+auto pool_row_id( const points_left::point_limit limit ) -> std::string
+{
+    switch( limit ) {
+        case points_left::MULTI_POOL:
+            return "pool:multi_pool";
+        case points_left::ONE_POOL:
+            return "pool:one_pool";
+        case points_left::TRANSFER:
+            return "pool:transfer";
+        case points_left::FREEFORM:
+        default:
+            return "pool:freeform";
+    }
+}
+
+/// An entry of a page of the trait or bionic tab, as a row shows it.
+struct paged_entry {
+    std::string id;
+    std::string label;
+    int points = 0;
+    /// The avatar has it.
+    bool chosen = false;
+    /// It conflicts with what the avatar has, or the scenario forbids it.
+    bool blocked = false;
+};
+
+/// The pages of the trait or bionic tab as one list, each page under its heading: advantages,
+/// disadvantages and the neutral ones.
+auto paged_rows( const std::array<std::vector<paged_entry>, 3> &pages,
+                 const int used_pages ) -> std::vector<ec::row>
+{
+    constexpr auto heading_ids = std::array{ "page:good", "page:bad", "page:neutral" };
+    const auto heading_labels = std::array<std::string, 3> { _( "Advantages" ), _( "Disadvantages" ), _( "Neutral" ) };
+    auto rows = std::vector<ec::row> {};
+    for( auto page = 0; page < used_pages; ++page ) {
+        const auto heading = std::string{ heading_ids[page] };
+        rows.push_back( { .id = heading, .label = heading_labels[page], .selectable = false, .header = true } );
+        for( const auto &entry : pages[page] ) {
+            rows.push_back( {
+                .id = entry.id, .label = entry.label,
+                .columns = { { .key = "points", .label = _( "points" ), .value = std::to_string( entry.points ), .color = std::string{} } },
+                .color = entry.blocked && !entry.chosen ? string_from_color( c_dark_gray ) : std::string{},
+                .parent_id = heading, .toggled = entry.chosen,
+            } );
+        }
+    }
+    return rows;
+}
+
+/// Where the cursor of the trait or bionic tab stands: the page and the line on it.
+struct paged_cursor {
+    int page = 0;
+    int line = 0;
+};
+
+/// The page and line of the entry the row `row` names; none when no page has it.
+template<typename Entry, typename Id>
+auto paged_position( const std::vector<Entry>( &pages )[3], const int used_pages,
+                     const std::string &row,
+                     Id &&id_of ) -> std::optional<paged_cursor>
+{
+    for( auto page = 0; page < used_pages; ++page ) {
+        if( const auto line = index_of_row( pages[page], row, id_of ) ) {
+            return paged_cursor{ .page = page, .line = static_cast<int>( *line ) };
+        }
+    }
+    return std::nullopt;
+}
+
+/// The good and bad trait points the avatar has taken, against their cap.
+auto trait_point_stats( const int num_good, const int num_bad,
+                        const int max_trait_points ) -> std::vector<ec::panel_stat>
+{
+    return {
+        { .key = "good_points", .label = _( "Advantages" ), .value = std::to_string( num_good ), .max = std::to_string( max_trait_points ), .tone = num_good > max_trait_points ? "bad" : "" },
+        { .key = "bad_points", .label = _( "Disadvantages" ), .value = std::to_string( num_bad ), .max = std::to_string( -max_trait_points ), .tone = num_bad < -max_trait_points ? "bad" : "" },
+    };
+}
+
+} // namespace
 
 void Character::pick_name( bool bUseDefault )
 {
@@ -852,22 +1059,8 @@ bool avatar::create( character_type type, const std::string &tempname )
 static void draw_character_tabs( const catacurses::window &w, const std::string &sTab,
                                  const profession_id &prof )
 {
-    std::vector<std::string> tab_captions = {
-        _( "POINTS" ),
-        _( "SCENARIO" ),
-        _( "PROFESSION" ),
-        _( "STATS" ),
-        _( "TRAITS" ),
-        _( "SKILLS" ),
-        _( "OVERVIEW" ),
-    };
-    if( has_any_magic( prof ) && !( prof->forbids_spells() ||
-                                    g->scen->forbids_spells() ) ) {
-        tab_captions.insert( tab_captions.begin() + 5, _( "MAGIC" ) );
-    }
-    if( !prof->forbids_bionics() && !g->scen->forbids_bionics() ) {
-        tab_captions.insert( tab_captions.begin() + 5, _( "BIONICS" ) );
-    }
+    const auto tab_captions = creation_tabs( prof ) | std::views::transform( &creation_tab::label ) |
+                              std::ranges::to<std::vector>();
 
     draw_tabs( w, tab_captions, sTab );
     draw_border_below_tabs( w );
@@ -980,6 +1173,25 @@ tab_direction set_points( avatar &u, points_left &points )
         wnoutrefresh( w_description );
     } );
 
+    // The point pools the options allow, the chosen one switched on, beside the description of the
+    // one under the cursor.
+    const auto screen = ec::screen_scope( ctxt, "new_character", { .role = "screen", .view = [&]( const ec::boundary_state & )
+    {
+        auto rows = opts | std::views::transform( [&]( const point_limit_tuple & opt ) {
+            return ec::row{ .id = pool_row_id( std::get<0>( opt ) ), .label = std::get<1>( opt ), .description = std::get<2>( opt ), .toggled = points.limit == std::get<0>( opt ) };
+        } ) | std::ranges::to<std::vector>();
+        const auto valid = highlighted >= 0 && static_cast<size_t>( highlighted ) < rows.size();
+        auto focus = valid ? rows[highlighted].id : std::string{};
+        auto info = valid ? std::get<2>( opts[highlighted] ) : std::string{};
+        return creation_view( u, {
+            .tab = "points", .points = points,
+            .content = with_info( "newchar:points", ec::list( { .id = "newchar:pools", .rows = std::move( rows ), .selection = "single", .activate = "newchar:pool" } ), info ),
+            .affordances = { select_affordance( "newchar:pool", "newchar:pools" ) },
+            .focus_component = "newchar:pools", .focus_row = std::move( focus ),
+        } );
+    }
+                                                                 } );
+
     do {
         if( highlighted < 0 ) {
             highlighted = opts.size() - 1;
@@ -987,7 +1199,19 @@ tab_direction set_points( avatar &u, points_left &points )
             highlighted = 0;
         }
         ui_manager::redraw();
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+        // A client moves the cursor to a pool by its row; Enter on it chooses the pool, as the
+        // native CONFIRM does.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            const auto found = index_of_row( opts, *call->args.row, []( const point_limit_tuple & opt ) {
+                return pool_row_id( std::get<0>( opt ) );
+            } );
+            action.clear();
+            if( call->affordance_id == "newchar:pool" && found ) {
+                highlighted = static_cast<int>( *found );
+                action = call->activates ? "CONFIRM" : "";
+            }
+        }
         if( action == "DOWN" ) {
             highlighted++;
         } else if( action == "UP" ) {
@@ -1006,6 +1230,86 @@ tab_direction set_points( avatar &u, points_left &points )
 
     return retval;
 }
+
+namespace
+{
+
+/// A statistic of the stats tab: the id a client names it by and the label the tab shows.
+struct stat_entry {
+    const char *id = "";
+    std::string label;
+    int value = 0;
+};
+
+/// The statistics in the order the stats tab lists them, `sel` 1 to 4.
+auto stat_entries( const avatar &u ) -> std::array<stat_entry, 4>
+{
+    return { {
+            { .id = "stat:str", .label = _( "Strength:" ), .value = u.str_max },
+            { .id = "stat:dex", .label = _( "Dexterity:" ), .value = u.dex_max },
+            { .id = "stat:int", .label = _( "Intelligence:" ), .value = u.int_max },
+            { .id = "stat:per", .label = _( "Perception:" ), .value = u.per_max },
+        }
+    };
+}
+
+/// The warning the stats tab shows while raising the statistic `sel`, 1 to 4, costs double.
+auto stat_warning( const int sel ) -> std::string
+{
+    switch( sel ) {
+        case 1:
+            return _( "Increasing Str further costs 2 points." );
+        case 2:
+            return _( "Increasing Dex further costs 2 points." );
+        case 3:
+            return _( "Increasing Int further costs 2 points." );
+        case 4:
+            return _( "Increasing Per further costs 2 points." );
+        default:
+            return {};
+    }
+}
+
+/// What the stats tab says of the statistic `sel`, 1 to 4: three lines of what it does now, then
+/// what else it does.
+auto stat_details( avatar &u, const int sel ) -> std::string
+{
+    const auto lines = [&]( const std::array<std::string, 3> &facts, const std::string & rest ) {
+        return facts[0] + "\n" + facts[1] + "\n" + facts[2] + "\n\n" + colorize( rest, COL_STAT_NEUTRAL );
+    };
+    switch( sel ) {
+        case 1:
+            return lines( {
+                colorize( string_format( _( "Base HP: %d" ), u.get_part_hp_max( bodypart_id( "head" ) ) ), COL_STAT_NEUTRAL ),
+                colorize( string_format( _( "Carry weight: %.1f %s" ), convert_weight( u.weight_capacity() ), weight_units() ), COL_STAT_NEUTRAL ),
+                colorize( string_format( _( "Melee damage bonus: +%.1f" ), u.bonus_damage( false ) ), COL_STAT_BONUS ),
+            }, _( "Strength also makes you more resistant to many diseases and poisons, and makes actions which require brute force more effective." ) );
+        case 2:
+            return lines( {
+                colorize( string_format( _( "Melee to-hit bonus: +%.2f" ), u.get_hit_base() ), COL_STAT_BONUS ),
+                colorize( string_format( _( "Throwing penalty per target's dodge: +%d" ), ranged::throw_dispersion_per_dodge( u, false ) ), COL_STAT_BONUS ),
+                u.ranged_dex_mod() != 0 ? colorize( string_format( _( "Ranged penalty: -%d" ), std::abs( u.ranged_dex_mod() ) ), COL_STAT_PENALTY ) : std::string{},
+            }, _( "Dexterity also enhances many actions which require finesse." ) );
+        case 3: {
+            const auto read_spd = u.read_speed( false );
+            return lines( {
+                colorize( string_format( _( "Read times: %d%%" ), read_spd ), read_spd == 100 ? COL_STAT_NEUTRAL : read_spd < 100 ? COL_STAT_BONUS : COL_STAT_PENALTY ),
+                colorize( string_format( _( "Skill rust: %d%%" ), u.rust_rate() ), COL_STAT_PENALTY ),
+                colorize( string_format( _( "Crafting bonus: +%d%%" ), u.get_int() ), COL_STAT_BONUS ),
+            }, _( "Intelligence is also used when crafting, installing bionics, and interacting with NPCs." ) );
+        }
+        case 4:
+            return lines( {
+                u.ranged_per_mod() > 0 ? colorize( string_format( _( "Aiming penalty: -%d" ), u.ranged_per_mod() ), COL_STAT_PENALTY ) : std::string{},
+                std::string{},
+                colorize( string_format( _( "Night vision bonus: +%.1f" ), vision::nv_range_from_per( u.per_max ) ), COL_STAT_BONUS ),
+            }, _( "Perception is also used for detecting traps, camouflaged creatures, and other things of interest." ) );
+        default:
+            return {};
+    }
+}
+
+} // namespace
 
 tab_direction set_stats( avatar &u, points_left &points )
 {
@@ -1085,93 +1389,71 @@ tab_direction set_stats( avatar &u, points_left &points )
         mvwprintz( w, point( 16, 9 ), c_light_gray, "%2d", u.per_max );
 
         werase( w_description );
-        switch( sel ) {
-            case 1:
-                mvwprintz( w, point( 2, 6 ), COL_STAT_ACT, _( "Strength:" ) );
-                mvwprintz( w, point( 16, 6 ), COL_STAT_ACT, "%2d", u.str_max );
-                if( u.str_max >= HIGH_STAT ) {
-                    mvwprintz( w, point( iSecondColumn, 3 ), c_light_red,
-                               _( "Increasing Str further costs 2 points." ) );
-                }
-                u.recalc_hp();
-                mvwprintz( w_description, point_zero, COL_STAT_NEUTRAL, _( "Base HP: %d" ),
-                           u.get_part_hp_max( bodypart_id( "head" ) ) );
-                // NOLINTNEXTLINE(cata-use-named-point-constants)
-                mvwprintz( w_description, point( 0, 1 ), COL_STAT_NEUTRAL, _( "Carry weight: %.1f %s" ),
-                           convert_weight( u.weight_capacity() ), weight_units() );
-                mvwprintz( w_description, point( 0, 2 ), COL_STAT_BONUS, _( "Melee damage bonus: +%.1f" ),
-                           u.bonus_damage( false ) );
-                fold_and_print( w_description, point( 0, 4 ), getmaxx( w_description ) - 1, COL_STAT_NEUTRAL,
-                                _( "Strength also makes you more resistant to many diseases and poisons, and makes actions which require brute force more effective." ) );
-                break;
-
-            case 2:
-                mvwprintz( w, point( 2, 7 ), COL_STAT_ACT, _( "Dexterity:" ) );
-                mvwprintz( w, point( 16, 7 ), COL_STAT_ACT, "%2d", u.dex_max );
-                if( u.dex_max >= HIGH_STAT ) {
-                    mvwprintz( w, point( iSecondColumn, 3 ), c_light_red,
-                               _( "Increasing Dex further costs 2 points." ) );
-                }
-                mvwprintz( w_description, point_zero, COL_STAT_BONUS, _( "Melee to-hit bonus: +%.2f" ),
-                           u.get_hit_base() );
-                // NOLINTNEXTLINE(cata-use-named-point-constants)
-                mvwprintz( w_description, point( 0, 1 ), COL_STAT_BONUS,
-                           _( "Throwing penalty per target's dodge: +%d" ),
-                           ranged::throw_dispersion_per_dodge( u, false ) );
-                if( u.ranged_dex_mod() != 0 ) {
-                    mvwprintz( w_description, point( 0, 2 ), COL_STAT_PENALTY, _( "Ranged penalty: -%d" ),
-                               std::abs( u.ranged_dex_mod() ) );
-                }
-                fold_and_print( w_description, point( 0, 4 ), getmaxx( w_description ) - 1, COL_STAT_NEUTRAL,
-                                _( "Dexterity also enhances many actions which require finesse." ) );
-                break;
-
-            case 3: {
-                mvwprintz( w, point( 2, 8 ), COL_STAT_ACT, _( "Intelligence:" ) );
-                mvwprintz( w, point( 16, 8 ), COL_STAT_ACT, "%2d", u.int_max );
-                if( u.int_max >= HIGH_STAT ) {
-                    mvwprintz( w, point( iSecondColumn, 3 ), c_light_red,
-                               _( "Increasing Int further costs 2 points." ) );
-                }
-                const int read_spd = u.read_speed( false );
-                mvwprintz( w_description, point_zero, ( read_spd == 100 ? COL_STAT_NEUTRAL :
-                                                        ( read_spd < 100 ? COL_STAT_BONUS : COL_STAT_PENALTY ) ),
-                           _( "Read times: %d%%" ), read_spd );
-                // NOLINTNEXTLINE(cata-use-named-point-constants)
-                mvwprintz( w_description, point( 0, 1 ), COL_STAT_PENALTY, _( "Skill rust: %d%%" ),
-                           u.rust_rate() );
-                mvwprintz( w_description, point( 0, 2 ), COL_STAT_BONUS, _( "Crafting bonus: +%d%%" ),
-                           u.get_int() );
-                fold_and_print( w_description, point( 0, 4 ), getmaxx( w_description ) - 1, COL_STAT_NEUTRAL,
-                                _( "Intelligence is also used when crafting, installing bionics, and interacting with NPCs." ) );
+        // The selected statistic stands out, with a warning where raising it costs double.
+        const auto stats = stat_entries( u );
+        if( sel >= 1 && sel <= 4 ) {
+            const auto &shown = stats[sel - 1];
+            mvwprintz( w, point( 2, 5 + sel ), COL_STAT_ACT, shown.label );
+            mvwprintz( w, point( 16, 5 + sel ), COL_STAT_ACT, "%2d", shown.value );
+            if( shown.value >= HIGH_STAT ) {
+                mvwprintz( w, point( iSecondColumn, 3 ), c_light_red, stat_warning( sel ) );
             }
-            break;
-
-            case 4:
-                mvwprintz( w, point( 2, 9 ), COL_STAT_ACT, _( "Perception:" ) );
-                mvwprintz( w, point( 16, 9 ), COL_STAT_ACT, "%2d", u.per_max );
-                if( u.per_max >= HIGH_STAT ) {
-                    mvwprintz( w, point( iSecondColumn, 3 ), c_light_red,
-                               _( "Increasing Per further costs 2 points." ) );
-                }
-                if( u.ranged_per_mod() > 0 ) {
-                    mvwprintz( w_description, point_zero, COL_STAT_PENALTY, _( "Aiming penalty: -%d" ),
-                               u.ranged_per_mod() );
-                }
-                mvwprintz( w_description, point( 0, 2 ), COL_STAT_BONUS, _( "Night vision bonus: +%.1f" ),
-                           vision::nv_range_from_per( u.per_max ) );
-                fold_and_print( w_description, point( 0, 4 ), getmaxx( w_description ) - 1, COL_STAT_NEUTRAL,
-                                _( "Perception is also used for detecting traps, camouflaged creatures, and other things of interest." ) );
-                break;
         }
+        if( sel == 1 ) {
+            u.recalc_hp();
+        }
+        fold_and_print( w_description, point_zero, getmaxx( w_description ) - 1, COL_STAT_NEUTRAL,
+                        stat_details( u, sel ) );
 
         wnoutrefresh( w );
         wnoutrefresh( w_description );
     } );
 
+    // The four statistics with their values, beside what the one under the cursor does. A client
+    // raises or lowers a statistic by its row, as the native RIGHT and LEFT do.
+    const auto screen = ec::screen_scope( ctxt, "new_character", { .role = "screen", .view = [&]( const ec::boundary_state & )
+    {
+        const auto stats = stat_entries( u );
+        auto rows = stats | std::views::transform( []( const stat_entry & entry ) {
+            return ec::row{ .id = entry.id, .label = trim( entry.label ), .columns = { { .key = "value", .label = std::string{}, .value = std::to_string( entry.value ), .color = std::string{} } } };
+        } ) | std::ranges::to<std::vector>();
+        const auto valid = sel >= 1 && sel <= 4;
+        const auto warning = valid &&
+                             stats[sel - 1].value >= HIGH_STAT ? colorize( stat_warning( sel ),
+                                     c_light_red ) + "\n\n" : std::string{};
+        const auto list = std::string{ "newchar:stats" };
+        return creation_view( u, {
+            .tab = "stats", .points = points,
+            .content = with_info( "newchar:stat", ec::list( { .id = list, .rows = std::move( rows ), .selection = "single", .activate = "newchar:stat_pick" } ), warning + stat_details( u, sel ) ),
+            .affordances = {
+                select_affordance( "newchar:stat_pick", list ),
+                row_affordance( "newchar:stat_raise", ctxt.get_action_name( "RIGHT" ), list ),
+                row_affordance( "newchar:stat_lower", ctxt.get_action_name( "LEFT" ), list ),
+            },
+.focus_component = list, .focus_row = valid ? std::string{ stats[sel - 1].id } : std::string{},
+        } );
+    }
+                                                                 } );
+
     do {
         ui_manager::redraw();
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+        // A client moves the cursor to a statistic by its row, and raises or lowers it there.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            const auto found = index_of_row( stat_entries( u ),
+            *call->args.row, []( const stat_entry & entry ) {
+                return std::string{ entry.id };
+            } );
+            action.clear();
+            if( found ) {
+                sel = static_cast<unsigned char>( *found + 1 );
+                if( call->affordance_id == "newchar:stat_raise" ) {
+                    action = "RIGHT";
+                } else if( call->affordance_id == "newchar:stat_lower" ) {
+                    action = "LEFT";
+                }
+            }
+        }
         if( action == "DOWN" ) {
             if( sel < 4 ) {
                 sel++;
@@ -1526,9 +1808,47 @@ tab_direction set_traits( avatar &u, points_left &points )
 #endif
     } );
 
+    // The pages of traits as one list under their headings, each switched on while the avatar has
+    // it, beside the description of the one under the cursor.
+    const auto trait_row_id = []( const trait_entry & entry ) { return "trait:" + entry.id.str(); };
+    const auto screen = ec::screen_scope( ctxt, "new_character", { .role = "screen", .view = [&]( const ec::boundary_state & )
+    {
+        auto pages = std::array<std::vector<paged_entry>, 3> {};
+        for( auto page = 0; page < used_pages; ++page ) {
+            pages[page] = vStartingTraits[page] | std::views::transform( [&]( const trait_entry & entry ) {
+                return paged_entry{ .id = trait_row_id( entry ), .label = entry.id->name(), .points = entry.id->points, .chosen = entry.avatar_has, .blocked = entry.conflicts || entry.forbidden };
+            } ) | std::ranges::to<std::vector>();
+        }
+        const auto line = iCurrentLine[iCurWorkingPage];
+        const auto valid = line >= 0 &&
+                           static_cast<size_t>( line ) < vStartingTraits[iCurWorkingPage].size();
+        const auto *const shown = valid ? &vStartingTraits[iCurWorkingPage][line] : nullptr;
+        const auto list = std::string{ "newchar:traits" };
+        return creation_view( u, {
+            .tab = "traits", .points = points,
+            .content = with_info( "newchar:trait", ec::list( { .id = list, .rows = paged_rows( pages, used_pages ), .selection = "single", .activate = "newchar:trait_pick" } ),
+            shown != nullptr ? shown->id->desc() : std::string{} ),
+.stats = points.is_freeform() ? std::vector<ec::panel_stat> {} : trait_point_stats( num_good, num_bad, max_trait_points ),
+            .affordances = { select_affordance( "newchar:trait_pick", list ) },
+            .focus_component = list, .focus_row = shown != nullptr ? trait_row_id( *shown ) : std::string{},
+        } );
+    }
+                                                                 } );
+
     do {
         ui_manager::redraw();
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+        // A client moves the cursor to a trait of any page by its row; Enter on it takes or drops
+        // the trait, as the native CONFIRM does.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            const auto found = paged_position( vStartingTraits, used_pages, *call->args.row, trait_row_id );
+            action.clear();
+            if( call->affordance_id == "newchar:trait_pick" && found ) {
+                iCurWorkingPage = found->page;
+                iCurrentLine[found->page] = found->line;
+                action = call->activates ? "CONFIRM" : "";
+            }
+        }
 #if defined(TILES)
         if( action == "zoom_in" && use_character_preview ) {
             character_preview.zoom_in();
@@ -1971,9 +2291,47 @@ tab_direction set_bionics( avatar &u, points_left &points )
 #endif
     } );
 
+    // The pages of bionics as one list under their headings, each switched on while the avatar
+    // has it or the profession installs it, beside the description of the one under the cursor.
+    const auto bionic_row_id = []( const bionic_entry & entry ) { return "bionic:" + entry.id.str(); };
+    const auto screen = ec::screen_scope( ctxt, "new_character", { .role = "screen", .view = [&]( const ec::boundary_state & )
+    {
+        auto pages = std::array<std::vector<paged_entry>, 3> {};
+        for( auto page = 0; page < used_pages; ++page ) {
+            pages[page] = vStartingBionics[page] | std::views::transform( [&]( const bionic_entry & entry ) {
+                return paged_entry{ .id = bionic_row_id( entry ), .label = entry.id->name.translated(), .points = entry.id->points, .chosen = entry.avatar_has, .blocked = entry.conflicts || entry.forbidden };
+            } ) | std::ranges::to<std::vector>();
+        }
+        const auto line = iCurrentLine[iCurWorkingPage];
+        const auto valid = line >= 0 &&
+                           static_cast<size_t>( line ) < vStartingBionics[iCurWorkingPage].size();
+        const auto *const shown = valid ? &vStartingBionics[iCurWorkingPage][line] : nullptr;
+        const auto list = std::string{ "newchar:bionics" };
+        return creation_view( u, {
+            .tab = "bionics", .points = points,
+            .content = with_info( "newchar:bionic", ec::list( { .id = list, .rows = paged_rows( pages, used_pages ), .selection = "single", .activate = "newchar:bionic_pick" } ),
+            shown != nullptr ? shown->id->description.translated() : std::string{} ),
+.stats = points.is_freeform() ? std::vector<ec::panel_stat> {} : trait_point_stats( num_good, num_bad, max_trait_points ),
+            .affordances = { select_affordance( "newchar:bionic_pick", list ) },
+            .focus_component = list, .focus_row = shown != nullptr ? bionic_row_id( *shown ) : std::string{},
+        } );
+    }
+                                                                 } );
+
     do {
         ui_manager::redraw();
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+        // A client moves the cursor to a bionic of any page by its row; Enter on it installs or
+        // removes the bionic, as the native CONFIRM does.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            const auto found = paged_position( vStartingBionics, used_pages, *call->args.row, bionic_row_id );
+            action.clear();
+            if( call->affordance_id == "newchar:bionic_pick" && found ) {
+                iCurWorkingPage = found->page;
+                iCurrentLine[found->page] = found->line;
+                action = call->activates ? "CONFIRM" : "";
+            }
+        }
 #if defined(TILES)
         if( action == "zoom_in" && use_character_preview ) {
             character_preview.zoom_in();
@@ -2213,6 +2571,164 @@ struct {
 } profession_sorter;
 
 
+namespace
+{
+
+/// What the profession tab lists of what `prof` starts the avatar with: addictions, traits,
+/// skills, items, bionics, pets, vehicle, spells, perks, money and companions.
+auto profession_details( const profession &prof, const avatar &u ) -> std::string
+{
+    auto buffer = std::string{};
+    // Profession addictions
+    const auto prof_addictions = prof.addictions();
+    if( !prof_addictions.empty() ) {
+        buffer += colorize( _( "Addictions:" ), c_light_blue ) + "\n";
+        for( const auto &a : prof_addictions ) {
+            const auto format = pgettext( "set_profession_addictions", "%1$s (%2$d)" );
+            buffer += string_format( format, addiction_name( a ), a.intensity ) + "\n";
+        }
+    }
+
+    // Profession traits
+    const auto prof_traits = prof.get_locked_traits();
+    buffer += colorize( _( "Traits:" ), c_light_blue ) + "\n";
+    if( prof_traits.empty() ) {
+        buffer += pgettext( "set_profession_trait", "None" ) + std::string( "\n" );
+    } else {
+        for( const auto &t : prof_traits ) {
+            buffer += mutation_branch::get_name( t ) + "\n";
+        }
+    }
+
+    // Profession skills
+    auto prof_skills = prof.skills();
+    std::stable_sort( prof_skills.begin(), prof_skills.end(),
+    []( const std::pair<skill_id, int> &a, const std::pair<skill_id, int> &b ) {
+        return localized_compare( std::make_pair( a.first->display_category(), a.first->name() ),
+                                  std::make_pair( b.first->display_category(), b.first->name() ) );
+    } );
+    buffer += colorize( _( "Skills:" ), c_light_blue ) + "\n";
+    if( prof_skills.empty() ) {
+        buffer += pgettext( "set_profession_skill", "None" ) + std::string( "\n" );
+    } else {
+        auto cur_category = skill_displayType_id::NULL_ID();
+        for( const auto &sl : prof_skills ) {
+            if( cur_category != sl.first->display_category() ) {
+                cur_category = sl.first->display_category();
+                buffer += colorize( string_format( sl.first->display_category()->display_string() ),
+                                    c_yellow ) + "\n";
+            }
+            const auto format = pgettext( "set_profession_skill", "%1$s (%2$d)" );
+            buffer += "  " + string_format( format, sl.first.obj().name(), sl.second ) + "\n";
+        }
+    }
+
+    // Profession items
+    const auto prof_items = prof.items( u.male, u.get_mutations() );
+    buffer += colorize( _( "Items:" ), c_light_blue ) + "\n";
+    if( prof_items.empty() ) {
+        buffer += pgettext( "set_profession_item", "None" ) + std::string( "\n" );
+    } else {
+        // TODO: If the item group is randomized *at all*, these will be different each time
+        // and it won't match what you actually start with
+        // TODO: Put like items together like the inventory does, so we don't have to scroll
+        // through a list of a dozen forks.
+        auto buffer_wielded = std::string{};
+        auto buffer_worn = std::string{};
+        auto buffer_inventory = std::string{};
+        for( const auto &it : prof_items ) {
+            if( it->has_flag( json_flag_no_auto_equip ) ) {
+                buffer_inventory += it->display_name() + "\n";
+            } else if( it->has_flag( json_flag_auto_wield ) ) {
+                buffer_wielded += it->display_name() + "\n";
+            } else if( it->is_armor() ) {
+                buffer_worn += it->display_name() + "\n";
+            } else {
+                buffer_inventory += it->display_name() + "\n";
+            }
+        }
+        buffer += colorize( _( "Wielded:" ), c_cyan ) + "\n";
+        buffer += !buffer_wielded.empty() ? buffer_wielded : pgettext( "set_profession_item_wielded",
+                  "None\n" );
+        buffer += colorize( _( "Worn:" ), c_cyan ) + "\n";
+        buffer += !buffer_worn.empty() ? buffer_worn : pgettext( "set_profession_item_worn", "None\n" );
+        buffer += colorize( _( "Inventory:" ), c_cyan ) + "\n";
+        buffer += !buffer_inventory.empty() ? buffer_inventory : pgettext( "set_profession_item_inventory",
+                  "None\n" );
+    }
+
+    // Profession bionics, active bionics shown first
+    auto prof_CBMs = prof.CBMs();
+    std::sort( begin( prof_CBMs ), end( prof_CBMs ), []( const bionic_id & a, const bionic_id & b ) {
+        return a->activated && !b->activated;
+    } );
+    buffer += colorize( _( "Bionics:" ), c_light_blue ) + "\n";
+    if( prof_CBMs.empty() ) {
+        buffer += pgettext( "set_profession_bionic", "None" ) + std::string( "\n" );
+    } else {
+        for( const auto &b : prof_CBMs ) {
+            const auto &cbm = b.obj();
+
+            if( cbm.activated && cbm.has_flag( STATIC( flag_id( "BIONIC_TOGGLED" ) ) ) ) {
+                buffer += string_format( _( "%s (toggled)" ), cbm.name ) + "\n";
+            } else if( cbm.activated ) {
+                buffer += string_format( _( "%s (activated)" ), cbm.name ) + "\n";
+            } else {
+                buffer += cbm.name + "\n";
+            }
+        }
+    }
+    // Profession pet
+    if( !prof.pets().empty() ) {
+        buffer += colorize( _( "Pets:" ), c_light_blue ) + "\n";
+        for( const auto &elem : prof.pets() ) {
+            const auto mon = monster( elem );
+            buffer += mon.get_name() + "\n";
+        }
+    }
+    // Profession vehicle
+    if( prof.vehicle() ) {
+        buffer += colorize( _( "Vehicle:" ), c_light_blue ) + "\n";
+        const auto veh_id = prof.vehicle();
+        buffer += _( veh_id->name ) + "\n";
+    }
+    // Profession spells
+    if( !prof.spells().empty() ) {
+        buffer += colorize( _( "Spells:" ), c_light_blue ) + "\n";
+        for( const auto &spell_pair : prof.spells() ) {
+            buffer += string_format( _( "%s level %d" ), spell_pair.first->name, spell_pair.second ) + "\n";
+        }
+    }
+    if( !prof.get_perks().empty() ) {
+        buffer += colorize( _( "Perks:" ), c_light_blue ) + "\n";
+        for( const auto &perk : prof.get_perks() ) {
+            buffer += string_format( _( "%s" ), perk->get_name() ) + "\n";
+        }
+    }
+
+    // Profession money
+    const auto cash = prof.starting_cash();
+
+    if( cash.has_value() ) {
+        buffer += colorize( _( "Money:" ), c_light_blue ) + "\n";
+        buffer += format_money( cash.value() ) + "\n";
+    }
+    // Profession companions
+    const auto npcs = prof.npcs();
+
+    if( !npcs.empty() ) {
+        buffer += "\n" + colorize( _( "Companions:" ), c_light_blue ) + "\n";
+        for( const auto &id : npcs ) {
+            if( id.is_valid() ) {
+                buffer += id.obj().get_name() + "\n";
+            }
+        }
+    }
+    return buffer;
+}
+
+} // namespace
+
 /** Handle the profession tab of the character generation menu */
 tab_direction set_profession( avatar &u, points_left &points,
                               const tab_direction direction )
@@ -2369,153 +2885,7 @@ tab_direction set_profession( avatar &u, points_left &points,
         werase( w_sorting );
         werase( w_genderswap );
         if( cur_id_is_valid ) {
-            std::string buffer;
-            // Profession addictions
-            const auto prof_addictions = sorted_profs[cur_id]->addictions();
-            if( !prof_addictions.empty() ) {
-                buffer += colorize( _( "Addictions:" ), c_light_blue ) + "\n";
-                for( const auto &a : prof_addictions ) {
-                    const auto format = pgettext( "set_profession_addictions", "%1$s (%2$d)" );
-                    buffer += string_format( format, addiction_name( a ), a.intensity ) + "\n";
-                }
-            }
-
-            // Profession traits
-            const auto prof_traits = sorted_profs[cur_id]->get_locked_traits();
-            buffer += colorize( _( "Traits:" ), c_light_blue ) + "\n";
-            if( prof_traits.empty() ) {
-                buffer += pgettext( "set_profession_trait", "None" ) + std::string( "\n" );
-            } else {
-                for( const auto &t : prof_traits ) {
-                    buffer += mutation_branch::get_name( t ) + "\n";
-                }
-            }
-
-            // Profession skills
-            std::vector<std::pair<skill_id, int>> prof_skills = sorted_profs[cur_id]->skills();
-            std::stable_sort( prof_skills.begin(), prof_skills.end(),
-            []( const std::pair<skill_id, int> &a, const std::pair<skill_id, int> &b ) {
-                return localized_compare( std::make_pair( a.first->display_category(), a.first->name() ),
-                                          std::make_pair( b.first->display_category(), b.first->name() ) );
-            } );
-            buffer += colorize( _( "Skills:" ), c_light_blue ) + "\n";
-            if( prof_skills.empty() ) {
-                buffer += pgettext( "set_profession_skill", "None" ) + std::string( "\n" );
-            } else {
-                skill_displayType_id cur_category = skill_displayType_id::NULL_ID();
-                for( const auto &sl : prof_skills ) {
-                    if( cur_category != sl.first->display_category() ) {
-                        cur_category = sl.first->display_category();
-                        buffer += colorize( string_format( sl.first->display_category()->display_string() ),
-                                            c_yellow ) + "\n";
-                    }
-                    const auto format = pgettext( "set_profession_skill", "%1$s (%2$d)" );
-                    buffer += "  " + string_format( format, sl.first.obj().name(), sl.second ) + "\n";
-                }
-            }
-
-            // Profession items
-            const auto prof_items = sorted_profs[cur_id]->items( u.male, u.get_mutations() );
-            buffer += colorize( _( "Items:" ), c_light_blue ) + "\n";
-            if( prof_items.empty() ) {
-                buffer += pgettext( "set_profession_item", "None" ) + std::string( "\n" );
-            } else {
-                // TODO: If the item group is randomized *at all*, these will be different each time
-                // and it won't match what you actually start with
-                // TODO: Put like items together like the inventory does, so we don't have to scroll
-                // through a list of a dozen forks.
-                std::string buffer_wielded;
-                std::string buffer_worn;
-                std::string buffer_inventory;
-                for( const auto &it : prof_items ) {
-                    if( it->has_flag( json_flag_no_auto_equip ) ) {
-                        buffer_inventory += it->display_name() + "\n";
-                    } else if( it->has_flag( json_flag_auto_wield ) ) {
-                        buffer_wielded += it->display_name() + "\n";
-                    } else if( it->is_armor() ) {
-                        buffer_worn += it->display_name() + "\n";
-                    } else {
-                        buffer_inventory += it->display_name() + "\n";
-                    }
-                }
-                buffer += colorize( _( "Wielded:" ), c_cyan ) + "\n";
-                buffer += !buffer_wielded.empty() ? buffer_wielded : pgettext( "set_profession_item_wielded",
-                          "None\n" );
-                buffer += colorize( _( "Worn:" ), c_cyan ) + "\n";
-                buffer += !buffer_worn.empty() ? buffer_worn : pgettext( "set_profession_item_worn", "None\n" );
-                buffer += colorize( _( "Inventory:" ), c_cyan ) + "\n";
-                buffer += !buffer_inventory.empty() ? buffer_inventory : pgettext( "set_profession_item_inventory",
-                          "None\n" );
-            }
-
-            // Profession bionics, active bionics shown first
-            auto prof_CBMs = sorted_profs[cur_id]->CBMs();
-            std::sort( begin( prof_CBMs ), end( prof_CBMs ), []( const bionic_id & a, const bionic_id & b ) {
-                return a->activated && !b->activated;
-            } );
-            buffer += colorize( _( "Bionics:" ), c_light_blue ) + "\n";
-            if( prof_CBMs.empty() ) {
-                buffer += pgettext( "set_profession_bionic", "None" ) + std::string( "\n" );
-            } else {
-                for( const auto &b : prof_CBMs ) {
-                    const auto &cbm = b.obj();
-
-                    if( cbm.activated && cbm.has_flag( STATIC( flag_id( "BIONIC_TOGGLED" ) ) ) ) {
-                        buffer += string_format( _( "%s (toggled)" ), cbm.name ) + "\n";
-                    } else if( cbm.activated ) {
-                        buffer += string_format( _( "%s (activated)" ), cbm.name ) + "\n";
-                    } else {
-                        buffer += cbm.name + "\n";
-                    }
-                }
-            }
-            // Profession pet
-            if( !sorted_profs[cur_id]->pets().empty() ) {
-                buffer += colorize( _( "Pets:" ), c_light_blue ) + "\n";
-                for( auto elem : sorted_profs[cur_id]->pets() ) {
-                    monster mon( elem );
-                    buffer += mon.get_name() + "\n";
-                }
-            }
-            // Profession vehicle
-            if( sorted_profs[cur_id]->vehicle() ) {
-                buffer += colorize( _( "Vehicle:" ), c_light_blue ) + "\n";
-                vproto_id veh_id = sorted_profs[cur_id]->vehicle();
-                buffer += _( veh_id->name ) + "\n";
-            }
-            // Profession spells
-            if( !sorted_profs[cur_id]->spells().empty() ) {
-                buffer += colorize( _( "Spells:" ), c_light_blue ) + "\n";
-                for( const std::pair<spell_id, int> spell_pair : sorted_profs[cur_id]->spells() ) {
-                    buffer += string_format( _( "%s level %d" ), spell_pair.first->name, spell_pair.second ) + "\n";
-                }
-            }
-            if( !sorted_profs[cur_id]->get_perks().empty() ) {
-                buffer += colorize( _( "Perks:" ), c_light_blue ) + "\n";
-                for( const perk_id &perk : sorted_profs[cur_id]->get_perks() ) {
-                    buffer += string_format( _( "%s" ), perk->get_name() ) + "\n";
-                }
-            }
-
-            // Profession money
-            std::optional<int> cash = sorted_profs[cur_id]->starting_cash();
-
-            if( cash.has_value() ) {
-                buffer += colorize( _( "Money:" ), c_light_blue ) + "\n";
-                buffer += format_money( cash.value() ) + "\n";
-            }
-            // Profession companions
-            std::vector<npc_class_id> npcs = sorted_profs[cur_id]->npcs();
-
-            if( !npcs.empty() ) {
-                buffer += "\n" + colorize( _( "Companions:" ), c_light_blue ) + "\n";
-                for( const npc_class_id &id : npcs ) {
-                    if( id.is_valid() ) {
-                        const npc_class &npc_cls = id.obj();
-                        buffer += npc_cls.get_name() + "\n";
-                    }
-                }
-            }
+            const auto buffer = profession_details( *sorted_profs[cur_id], u );
             const auto scroll_msg = string_format(
                                         _( "Press <color_light_green>%1$s</color> or <color_light_green>%2$s</color> to scroll." ),
                                         ctxt.get_desc( "LEFT" ),
@@ -2565,6 +2935,36 @@ tab_direction set_profession( avatar &u, points_left &points,
 #endif
     } );
 
+    // The professions the scenario permits, the avatar's switched on, beside the description and
+    // the starting kit of the one under the cursor.
+    const auto profession_row_id = []( const string_id<profession> &prof ) { return "profession:" + prof.str(); };
+    const auto screen = ec::screen_scope( ctxt, "new_character", { .role = "screen", .view = [&]( const ec::boundary_state & )
+    {
+        auto rows = sorted_profs | std::views::transform( [&]( const string_id<profession> &prof ) {
+            return ec::row{
+                .id = profession_row_id( prof ), .label = prof->gender_appropriate_name( u.male ),
+                .columns = { { .key = "points", .label = _( "points" ), .value = std::to_string( prof->point_cost() ), .color = std::string{} } },
+                .toggled = u.prof == prof,
+            };
+        } ) | std::ranges::to<std::vector>();
+        const auto valid = cur_id >= 0 && static_cast<size_t>( cur_id ) < sorted_profs.size();
+        const auto info = valid ? sorted_profs[cur_id]->description( u.male ) + "\n\n" + profession_details(
+                              *sorted_profs[cur_id], u ) :
+                          std::string{};
+        const auto list = std::string{ "newchar:professions" };
+        return creation_view( u, {
+            .tab = "profession", .points = points,
+            .content = with_info( "newchar:profession", ec::list( { .id = list, .rows = std::move( rows ), .selection = "single", .activate = "newchar:profession_pick", .filterable = true, .filter = filterstring, .search = "newchar:profession_filter" } ), info ),
+            .stats = { { .key = "sort", .label = ctxt.get_action_name( "SORT" ), .value = profession_sorter.sort_by_points ? _( "points" ) : _( "name" ) } },
+            .affordances = {
+                select_affordance( "newchar:profession_pick", list ),
+                filter_affordance( "newchar:profession_filter", ctxt.get_action_name( "FILTER" ), filterstring ),
+            },
+            .focus_component = list, .focus_row = valid ? profession_row_id( sorted_profs[cur_id] ) : std::string{},
+        } );
+    }
+                                                                 } );
+
     do {
         if( recalc_profs ) {
             sorted_profs = g->scen->permitted_professions();
@@ -2600,7 +3000,22 @@ tab_direction set_profession( avatar &u, points_left &points,
         }
 
         ui_manager::redraw();
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+        // A client moves the cursor to a profession by its row; Enter on it takes the profession, as
+        // the native CONFIRM does. The filter text replaces the one the native prompt edits.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ) ) {
+            action.clear();
+            if( call->affordance_id == "newchar:profession_filter" && call->args.text ) {
+                filterstring = *call->args.text;
+                recalc_profs = true;
+            } else if( call->affordance_id == "newchar:profession_pick" && call->args.row ) {
+                if( const auto found = index_of_row( sorted_profs, *call->args.row, profession_row_id ) ) {
+                    cur_id = static_cast<int>( *found );
+                    desc_offset = 0;
+                    action = call->activates ? "CONFIRM" : "";
+                }
+            }
+        }
         if( action == "DOWN" ) {
             cur_id++;
             if( cur_id > profs_length - 1 ) {
@@ -2687,6 +3102,86 @@ static int skill_increment_cost( const Character &u, const skill_id &skill )
     return std::max( 1, ( u.get_skill_level( skill, true ) + 1 ) / 2 );
 }
 
+namespace
+{
+
+/// What the skills tab says of `skill`: its description, then the recipes the avatar would learn
+/// with it, counting the skills the profession gives without boosting them.
+auto skill_details( const avatar &u, const Skill &skill,
+                    const std::map<skill_id, int> &prof_skills ) -> std::string
+{
+    // We want recipes from profession skills displayed, but without boosting the skills
+    // Copy the skills, and boost the copy
+    auto with_prof_skills = u.get_all_skills();
+    for( const auto &sk : prof_skills ) {
+        with_prof_skills.mod_skill_level( sk.first, sk.second );
+    }
+
+    auto recipes = std::map<std::string, std::vector<std::pair<std::string, int>>> {};
+    for( const auto &e : recipe_dict ) {
+        const auto &r = e.second;
+        if( r.has_flag( "SECRET" ) ) {
+            continue;
+        }
+        //Find out if the current skill and its level is in the requirement list
+        const auto req_skill = r.required_skills.find( skill.ident() );
+        const auto level = req_skill != r.required_skills.end() ? req_skill->second : 0;
+        const auto would_autolearn_recipe =
+            recipe_dict.all_autolearn().contains( &r ) &&
+            with_prof_skills.meets_skill_requirements( r.autolearn_requirements );
+
+        if( !would_autolearn_recipe && !r.never_learn &&
+            ( r.skill_used == skill.ident() || level > 0 ) &&
+            with_prof_skills.has_recipe_requirements( r ) )  {
+
+            recipes[r.skill_used->name()].emplace_back(
+                r.result_name( /*decorated=*/true ),
+                ( level > 0 ) ? level : r.difficulty
+            );
+        }
+    }
+
+    auto rec_disp = std::string{};
+
+    for( auto &elem : recipes ) {
+        std::sort( elem.second.begin(), elem.second.end(),
+                   []( const std::pair<std::string, int> &lhs,
+        const std::pair<std::string, int> &rhs ) {
+            return localized_compare( std::make_pair( lhs.second, lhs.first ),
+                                      std::make_pair( rhs.second, rhs.first ) );
+        } );
+
+        const auto rec_temp = enumerate_as_string( elem.second.begin(), elem.second.end(),
+        []( const std::pair<std::string, int> &rec ) {
+            return string_format( "%s (%d)", rec.first, rec.second );
+        } );
+
+        if( elem.first == skill.name() ) {
+            rec_disp = "\n\n" + colorize( rec_temp, c_brown ) + rec_disp;
+        } else {
+            rec_disp += "\n\n" + colorize( "[" + elem.first + "]\n" + rec_temp, c_light_gray );
+        }
+    }
+
+    return skill.description() + rec_disp;
+}
+
+/// What raising `skill` one step costs, and by how many levels it raises it.
+auto skill_cost_hint( const Character &u, const Skill &skill ) -> std::string
+{
+    const auto cost = skill_increment_cost( u, skill.ident() );
+    const auto upgrade_levels = u.get_skill_level( skill.ident(), true ) == 0 ? 2 : 1;
+    const auto upgrade_levels_s = string_format(
+                                      //~ levels here are skill levels at character creation time
+                                      vgettext( "%d level", "%d levels", upgrade_levels ), upgrade_levels );
+    //~ Second string is e.g. "1 level" or "2 levels"
+    return string_format( vgettext( "Upgrading %s by %s costs %d point",
+                                    "Upgrading %s by %s costs %d points", cost ),
+                          skill.name(), upgrade_levels_s, cost );
+}
+
+} // namespace
+
 tab_direction set_skills( avatar &u, points_left &points )
 {
     ui_adaptor ui;
@@ -2754,75 +3249,11 @@ tab_direction set_skills( avatar &u, points_left &points )
                    std::string( getmaxx( w ) - remaining_points_length - 10, ' ' ) );
 
         // Write the hint as to upgrade costs
-        const int cost = skill_increment_cost( u, currentSkill->ident() );
-        const int level = u.get_skill_level( currentSkill->ident(), true );
-        const int upgrade_levels = level == 0 ? 2 : 1;
-        // We have two different strings to pluralize, so we have to use two
-        // translation calls.
-        const std::string upgrade_levels_s = string_format(
-                //~ levels here are skill levels at character creation time
-                vgettext( "%d level", "%d levels", upgrade_levels ), upgrade_levels );
-        const nc_color color = points.skill_points_left() >= cost ? COL_SKILL_USED : c_light_red;
-        mvwprintz( w, point( remaining_points_length + 9, 3 ), color,
-                   //~ Second string is e.g. "1 level" or "2 levels"
-                   vgettext( "Upgrading %s by %s costs %d point",
-                             "Upgrading %s by %s costs %d points", cost ),
-                   currentSkill->name(), upgrade_levels_s, cost );
+        const auto cost = skill_increment_cost( u, currentSkill->ident() );
+        const auto color = points.skill_points_left() >= cost ? COL_SKILL_USED : c_light_red;
+        mvwprintz( w, point( remaining_points_length + 9, 3 ), color, skill_cost_hint( u, *currentSkill ) );
 
-        // We want recipes from profession skills displayed, but without boosting the skills
-        // Copy the skills, and boost the copy
-        SkillLevelMap with_prof_skills = u.get_all_skills();
-        for( const auto &sk : prof_skills ) {
-            with_prof_skills.mod_skill_level( sk.first, sk.second );
-        }
-
-        std::map<std::string, std::vector<std::pair<std::string, int> > > recipes;
-        for( const auto &e : recipe_dict ) {
-            const auto &r = e.second;
-            if( r.has_flag( "SECRET" ) ) {
-                continue;
-            }
-            //Find out if the current skill and its level is in the requirement list
-            auto req_skill = r.required_skills.find( currentSkill->ident() );
-            int skill = req_skill != r.required_skills.end() ? req_skill->second : 0;
-            bool would_autolearn_recipe =
-                recipe_dict.all_autolearn().contains( &r ) &&
-                with_prof_skills.meets_skill_requirements( r.autolearn_requirements );
-
-            if( !would_autolearn_recipe && !r.never_learn &&
-                ( r.skill_used == currentSkill->ident() || skill > 0 ) &&
-                with_prof_skills.has_recipe_requirements( r ) )  {
-
-                recipes[r.skill_used->name()].emplace_back(
-                    r.result_name( /*decorated=*/true ),
-                    ( skill > 0 ) ? skill : r.difficulty
-                );
-            }
-        }
-
-        std::string rec_disp;
-
-        for( auto &elem : recipes ) {
-            std::sort( elem.second.begin(), elem.second.end(),
-                       []( const std::pair<std::string, int> &lhs,
-            const std::pair<std::string, int> &rhs ) {
-                return localized_compare( std::make_pair( lhs.second, lhs.first ),
-                                          std::make_pair( rhs.second, rhs.first ) );
-            } );
-
-            const std::string rec_temp = enumerate_as_string( elem.second.begin(), elem.second.end(),
-            []( const std::pair<std::string, int> &rec ) {
-                return string_format( "%s (%d)", rec.first, rec.second );
-            } );
-
-            if( elem.first == currentSkill->name() ) {
-                rec_disp = "\n\n" + colorize( rec_temp, c_brown ) + rec_disp;
-            } else {
-                rec_disp += "\n\n" + colorize( "[" + elem.first + "]\n" + rec_temp, c_light_gray );
-            }
-        }
-
-        rec_disp = currentSkill->description() + rec_disp;
+        const auto rec_disp = skill_details( u, *currentSkill, prof_skills );
 
         const auto vFolded = foldstring( rec_disp, getmaxx( w_description ) );
         int iLines = vFolded.size();
@@ -2891,9 +3322,66 @@ tab_direction set_skills( avatar &u, points_left &points )
         wnoutrefresh( w_description );
     } );
 
+    // The skills under their category headings with the levels bought and given by the profession,
+    // beside the description and recipes of the one under the cursor. A client raises or lowers a
+    // skill by its row, as the native RIGHT and LEFT do.
+    const auto skill_row_id = []( const std::pair<const Skill *, int> &entry ) { return "skill:" + entry.first->ident().str(); };
+    const auto screen = ec::screen_scope( ctxt, "new_character", { .role = "screen", .view = [&]( const ec::boundary_state & )
+    {
+        auto rows = std::vector<ec::row> {};
+        auto heading = std::string{};
+        for( const auto &entry : skill_list ) {
+            const auto &skill = *entry.first;
+            const auto category = "category:" + skill.display_category().str();
+            if( category != heading ) {
+                heading = category;
+                rows.push_back( { .id = heading, .label = skill.display_category()->display_string(), .selectable = false, .header = true } );
+            }
+            const auto bonus = prof_skills.find( skill.ident() );
+            rows.push_back( {
+                .id = skill_row_id( entry ), .label = skill.name(),
+                .columns = {
+                    { .key = "level", .label = _( "level" ), .value = std::to_string( u.get_skill_level( skill.ident(), true ) ), .color = std::string{} },
+                    { .key = "profession", .label = _( "PROFESSION" ), .value = bonus != prof_skills.end() ? string_format( "+%d", bonus->second ) : std::string{}, .color = std::string{} },
+                },
+                .parent_id = heading,
+            } );
+        }
+        const auto list = std::string{ "newchar:skills" };
+        const auto cost = skill_increment_cost( u, currentSkill->ident() );
+        const auto hint = colorize( skill_cost_hint( u, *currentSkill ),
+                                    points.skill_points_left() >= cost ? COL_SKILL_USED : c_light_red );
+        return creation_view( u, {
+            .tab = "skills", .points = points,
+            .content = with_info( "newchar:skill", ec::list( { .id = list, .rows = std::move( rows ), .selection = "single", .activate = "newchar:skill_pick" } ),
+            hint + "\n\n" + skill_details( u, *currentSkill, prof_skills ) ),
+            .affordances = {
+                select_affordance( "newchar:skill_pick", list ),
+                row_affordance( "newchar:skill_raise", ctxt.get_action_name( "RIGHT" ), list ),
+                row_affordance( "newchar:skill_lower", ctxt.get_action_name( "LEFT" ), list ),
+            },
+            .focus_component = list, .focus_row = skill_row_id( skill_list[cur_pos] ),
+        } );
+    }
+                                                                 } );
+
     do {
         ui_manager::redraw();
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+        // A client moves the cursor to a skill by its row, and raises or lowers it there.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            const auto found = index_of_row( skill_list, *call->args.row, skill_row_id );
+            action.clear();
+            if( found ) {
+                cur_pos = static_cast<int>( *found );
+                currentSkill = skill_list[cur_pos].first;
+                if( call->affordance_id == "newchar:skill_raise" ) {
+                    action = "RIGHT";
+                } else if( call->affordance_id == "newchar:skill_lower" ) {
+                    action = "LEFT";
+                }
+            }
+        }
         if( action == "DOWN" ) {
             cur_pos = modulo( cur_pos + 1, num_skills );
             currentSkill = skill_list[cur_pos].first;
@@ -3088,9 +3576,66 @@ tab_direction set_magic( avatar &u, points_left &points )
         wnoutrefresh( w_description );
     } );
 
+    // The spells under their class headings with the levels the avatar knows them at, beside the
+    // description of the one under the cursor. A client learns or forgets a level of a spell by
+    // its row, as the native RIGHT and LEFT do.
+    const auto spell_row_id = []( const std::pair<spell_id, int> &entry ) { return "spell:" + entry.first.str(); };
+    const auto screen = ec::screen_scope( ctxt, "new_character", { .role = "screen", .view = [&]( const ec::boundary_state & )
+    {
+        auto rows = std::vector<ec::row> {};
+        auto heading = std::string{};
+        for( const auto &entry : spell_list ) {
+            const auto &spell = entry.first;
+            const auto classless = spell->spell_class == trait_id( "NONE" );
+            const auto category = "class:" + spell->spell_class.str();
+            if( category != heading ) {
+                heading = category;
+                rows.push_back( { .id = heading, .label = classless ? _( "Classless" ) : spell->spell_class->name(), .selectable = false, .header = true } );
+            }
+            const auto knows = u.magic->knows_spell( spell );
+            rows.push_back( {
+                .id = spell_row_id( entry ), .label = spell->name.translated(),
+                .columns = { { .key = "level", .label = _( "level" ), .value = knows ? std::to_string( u.magic->get_spell( spell ).get_level() ) : std::string{}, .color = std::string{} } },
+                .parent_id = heading, .toggled = knows,
+            } );
+        }
+        const auto knows = u.magic->knows_spell( current_spell );
+        const auto cost = knows ? current_spell->increase_points : current_spell->starting_points;
+        const auto hint = colorize( string_format( vgettext( "Upgrading %s by 1 level costs %d point",
+                                    "Upgrading %s by 1 level costs %d points", cost ), current_spell->name, cost ),
+                                    points.trait_points_left() >= cost ? COL_SKILL_USED : c_light_red );
+        const auto list = std::string{ "newchar:spells" };
+        return creation_view( u, {
+            .tab = "magic", .points = points,
+            .content = with_info( "newchar:spell", ec::list( { .id = list, .rows = std::move( rows ), .selection = "single", .activate = "newchar:spell_pick" } ),
+            hint + "\n\n" + current_spell->description.translated() ),
+            .affordances = {
+                select_affordance( "newchar:spell_pick", list ),
+                row_affordance( "newchar:spell_raise", ctxt.get_action_name( "RIGHT" ), list ),
+                row_affordance( "newchar:spell_lower", ctxt.get_action_name( "LEFT" ), list ),
+            },
+            .focus_component = list, .focus_row = spell_row_id( spell_list[cur_pos] ),
+        } );
+    }
+                                                                 } );
+
     do {
         ui_manager::redraw();
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+        // A client moves the cursor to a spell by its row, and learns or forgets a level of it there.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            const auto found = index_of_row( spell_list, *call->args.row, spell_row_id );
+            action.clear();
+            if( found ) {
+                cur_pos = static_cast<int>( *found );
+                current_spell = spell_list[cur_pos].first;
+                if( call->affordance_id == "newchar:spell_raise" ) {
+                    action = "RIGHT";
+                } else if( call->affordance_id == "newchar:spell_lower" ) {
+                    action = "LEFT";
+                }
+            }
+        }
         if( action == "DOWN" ) {
             cur_pos = modulo( cur_pos + 1, num_spells );
             current_spell = spell_list[cur_pos].first;
@@ -3173,6 +3718,74 @@ struct {
         }
     }
 } scenario_sorter;
+
+namespace
+{
+
+/// What the scenario tab lists among the flags of `scen`: the season it starts in, then what else
+/// the start brings.
+auto scenario_flag_names( const scenario &scen ) -> std::vector<std::string>
+{
+    auto names = std::vector<std::string> {};
+    if( scen.has_flag( "SPR_START" ) ) {
+        names.emplace_back( _( "Spring start" ) );
+    } else if( scen.has_flag( "SUM_START" ) ) {
+        names.emplace_back( _( "Summer start" ) );
+    } else if( scen.has_flag( "AUT_START" ) ) {
+        names.emplace_back( _( "Autumn start" ) );
+    } else if( scen.has_flag( "WIN_START" ) ) {
+        names.emplace_back( _( "Winter start" ) );
+    } else if( scen.has_flag( "SUM_ADV_START" ) ) {
+        names.emplace_back( _( "Next summer start" ) );
+    }
+
+    if( scen.has_flag( "INFECTED" ) ) {
+        names.emplace_back( _( "Infected player" ) );
+    }
+    if( scen.has_flag( "BAD_DAY" ) ) {
+        names.emplace_back( _( "Drunk and sick player" ) );
+    }
+    if( scen.has_flag( "FIRE_START" ) ) {
+        names.emplace_back( _( "Fire nearby" ) );
+    }
+    if( scen.has_flag( "SUR_START" ) ) {
+        names.emplace_back( _( "Zombies nearby" ) );
+    }
+    if( scen.has_flag( "HELI_CRASH" ) ) {
+        names.emplace_back( _( "Various limb wounds" ) );
+    }
+    if( get_option<std::string>( "STARTING_NPC" ) == "scenario" && scen.has_flag( "LONE_START" ) ) {
+        names.emplace_back( _( "No starting NPC" ) );
+    }
+    if( scen.has_flag( "BORDERED" ) ) {
+        names.emplace_back( _( "Starting location is bordered by an immense wall" ) );
+    }
+    return names;
+}
+
+/// What the scenario tab says of `scen` beside its description: its professions, where it starts,
+/// its vehicle and its flags.
+auto scenario_details( const scenario &scen, const avatar &u ) -> std::string
+{
+    auto psorter = profession_sorter;
+    psorter.sort_by_points = true;
+    const auto permitted = scen.permitted_professions();
+    const auto default_prof = *std::min_element( permitted.begin(), permitted.end(), psorter );
+    auto text = colorize( _( "Professions:" ),
+                          COL_HEADER ) + "\n" + scen.prof_count_str() + _( ", default:\n" ) +
+                default_prof->gender_appropriate_name( u.male ) + "\n\n";
+    text += colorize( _( "Scenario Location:" ), COL_HEADER ) + "\n" +
+            string_format( _( "%s (%d locations, %d variants)" ), scen.start_name(),
+                           scen.start_location_count(),
+                           scen.start_location_targets_count() ) + "\n\n";
+    text += colorize( _( "Scenario Vehicle:" ), COL_HEADER ) + "\n" +
+            ( scen.vehicle() ? std::string{ _( scen.vehicle()->name ) } : std::string{} ) + "\n\n";
+    text += colorize( _( "Scenario Flags:" ), COL_HEADER ) + "\n" + join( scenario_flag_names( scen ),
+            "\n" );
+    return text;
+}
+
+} // namespace
 
 tab_direction set_scenario( avatar &u, points_left &points,
                             const tab_direction direction )
@@ -3366,50 +3979,8 @@ tab_direction set_scenario( avatar &u, points_left &points,
             mvwprintz( w_flags, point_zero, COL_HEADER, _( "Scenario Flags:" ) );
             wprintz( w_flags, c_light_gray, ( "\n" ) );
 
-            if( sorted_scens[cur_id]->has_flag( "SPR_START" ) ) {
-                wprintz( w_flags, c_light_gray, _( "Spring start" ) );
-                wprintz( w_flags, c_light_gray, ( "\n" ) );
-            } else if( sorted_scens[cur_id]->has_flag( "SUM_START" ) ) {
-                wprintz( w_flags, c_light_gray, _( "Summer start" ) );
-                wprintz( w_flags, c_light_gray, ( "\n" ) );
-            } else if( sorted_scens[cur_id]->has_flag( "AUT_START" ) ) {
-                wprintz( w_flags, c_light_gray, _( "Autumn start" ) );
-                wprintz( w_flags, c_light_gray, ( "\n" ) );
-            } else if( sorted_scens[cur_id]->has_flag( "WIN_START" ) ) {
-                wprintz( w_flags, c_light_gray, _( "Winter start" ) );
-                wprintz( w_flags, c_light_gray, ( "\n" ) );
-            } else if( sorted_scens[cur_id]->has_flag( "SUM_ADV_START" ) ) {
-                wprintz( w_flags, c_light_gray, _( "Next summer start" ) );
-                wprintz( w_flags, c_light_gray, ( "\n" ) );
-            }
-
-            if( sorted_scens[cur_id]->has_flag( "INFECTED" ) ) {
-                wprintz( w_flags, c_light_gray, _( "Infected player" ) );
-                wprintz( w_flags, c_light_gray, ( "\n" ) );
-            }
-            if( sorted_scens[cur_id]->has_flag( "BAD_DAY" ) ) {
-                wprintz( w_flags, c_light_gray, _( "Drunk and sick player" ) );
-                wprintz( w_flags, c_light_gray, ( "\n" ) );
-            }
-            if( sorted_scens[cur_id]->has_flag( "FIRE_START" ) ) {
-                wprintz( w_flags, c_light_gray, _( "Fire nearby" ) );
-                wprintz( w_flags, c_light_gray, ( "\n" ) );
-            }
-            if( sorted_scens[cur_id]->has_flag( "SUR_START" ) ) {
-                wprintz( w_flags, c_light_gray, _( "Zombies nearby" ) );
-                wprintz( w_flags, c_light_gray, ( "\n" ) );
-            }
-            if( sorted_scens[cur_id]->has_flag( "HELI_CRASH" ) ) {
-                wprintz( w_flags, c_light_gray, _( "Various limb wounds" ) );
-                wprintz( w_flags, c_light_gray, ( "\n" ) );
-            }
-            if( get_option<std::string>( "STARTING_NPC" ) == "scenario" &&
-                sorted_scens[cur_id]->has_flag( "LONE_START" ) ) {
-                wprintz( w_flags, c_light_gray, _( "No starting NPC" ) );
-                wprintz( w_flags, c_light_gray, ( "\n" ) );
-            }
-            if( sorted_scens[cur_id]->has_flag( "BORDERED" ) ) {
-                wprintz( w_flags, c_light_gray, _( "Starting location is bordered by an immense wall" ) );
+            for( const auto &flag : scenario_flag_names( *sorted_scens[cur_id] ) ) {
+                wprintz( w_flags, c_light_gray, flag );
                 wprintz( w_flags, c_light_gray, ( "\n" ) );
             }
         }
@@ -3423,6 +3994,39 @@ tab_direction set_scenario( avatar &u, points_left &points,
         wnoutrefresh( w_vehicle );
         wnoutrefresh( w_flags );
     } );
+
+    // The scenarios, the chosen one switched on and the ones the city size rules out off, beside
+    // the description and the start of the one under the cursor.
+    const auto scenario_row_id = []( const scenario * scen ) { return "scenario:" + scen->ident().str(); };
+    const auto screen = ec::screen_scope( ctxt, "new_character", { .role = "screen", .view = [&]( const ec::boundary_state & )
+    {
+        const auto unavailable = []( const scenario * scen ) { return scen->has_flag( "CITY_START" ) && !scenario_sorter.cities_enabled; };
+        auto rows = sorted_scens | std::views::transform( [&]( const scenario * scen ) {
+            return ec::row{
+                .id = scenario_row_id( scen ), .label = scen->gender_appropriate_name( u.male ),
+                .denial = unavailable( scen ) ? _( "This scenario is not available in this world due to city size settings." ) : std::string{},
+                .enabled = !unavailable( scen ),
+                .columns = { { .key = "points", .label = _( "points" ), .value = std::to_string( scen->point_cost() ), .color = std::string{} } },
+                .toggled = g->scen == scen,
+            };
+        } ) | std::ranges::to<std::vector>();
+        const auto valid = cur_id >= 0 && static_cast<size_t>( cur_id ) < sorted_scens.size();
+        const auto info = valid ? sorted_scens[cur_id]->description( u.male ) + "\n\n" + scenario_details(
+                              *sorted_scens[cur_id], u ) :
+                          std::string{};
+        const auto list = std::string{ "newchar:scenarios" };
+        return creation_view( u, {
+            .tab = "scenario", .points = points,
+            .content = with_info( "newchar:scenario", ec::list( { .id = list, .rows = std::move( rows ), .selection = "single", .activate = "newchar:scenario_pick", .filterable = true, .filter = filterstring, .search = "newchar:scenario_filter" } ), info ),
+            .stats = { { .key = "sort", .label = ctxt.get_action_name( "SORT" ), .value = scenario_sorter.sort_by_points ? _( "points" ) : _( "name" ) } },
+            .affordances = {
+                select_affordance( "newchar:scenario_pick", list ),
+                filter_affordance( "newchar:scenario_filter", ctxt.get_action_name( "FILTER" ), filterstring ),
+            },
+            .focus_component = list, .focus_row = valid ? scenario_row_id( sorted_scens[cur_id] ) : std::string{},
+        } );
+    }
+                                                                 } );
 
     do {
         if( recalc_scens ) {
@@ -3473,7 +4077,21 @@ tab_direction set_scenario( avatar &u, points_left &points,
         }
 
         ui_manager::redraw();
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+        // A client moves the cursor to a scenario by its row; Enter on it takes the scenario, as the
+        // native CONFIRM does. The filter text replaces the one the native prompt edits.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ) ) {
+            action.clear();
+            if( call->affordance_id == "newchar:scenario_filter" && call->args.text ) {
+                filterstring = *call->args.text;
+                recalc_scens = true;
+            } else if( call->affordance_id == "newchar:scenario_pick" && call->args.row ) {
+                if( const auto found = index_of_row( sorted_scens, *call->args.row, scenario_row_id ) ) {
+                    cur_id = static_cast<int>( *found );
+                    action = call->activates ? "CONFIRM" : "";
+                }
+            }
+        }
         if( action == "DOWN" ) {
             cur_id++;
             if( cur_id > scens_length - 1 ) {
@@ -3543,6 +4161,76 @@ static void draw_age( const catacurses::window &w_age, const avatar &you, const 
     wnoutrefresh( w_age );
 }
 } // namespace char_creation
+
+namespace
+{
+
+/// What the overview tab shows the character starts with: the scenario and profession, the stats,
+/// the traits, the bionics and the skills.
+auto overview_text( const avatar &you, const points_left &points ) -> std::string
+{
+    const auto line = []( const std::string & text ) { return "  " + text + "\n"; };
+    auto text = colorize( _( "Scenario: " ),
+                          COL_HEADER ) + g->scen->gender_appropriate_name( you.male ) + "\n";
+    text += colorize( _( "Profession: " ),
+                      COL_HEADER ) + you.prof->gender_appropriate_name( you.male ) + "\n\n";
+
+    text += colorize( _( "Stats:" ), COL_HEADER ) + "\n";
+    for( const auto &stat : stat_entries( you ) ) {
+        text += line( string_format( "%s %d", stat.label, stat.value ) );
+    }
+
+    text += "\n" + colorize( _( "Traits: " ), COL_HEADER ) + "\n";
+    auto traits = points.limit == points_left::TRANSFER ? you.get_mutations() : you.get_base_traits();
+    std::ranges::sort( traits, trait_display_sort );
+    for( const auto &trait : traits ) {
+        text += line( colorize( trait->name(), trait->get_display_color() ) );
+    }
+    if( traits.empty() ) {
+        text += line( colorize( _( "None!" ), c_light_red ) );
+    }
+
+    text += "\n" + colorize( _( "Bionics: " ), COL_HEADER ) + "\n";
+    auto bionics = you.prof->CBMs();
+    for( const auto &bio : you.get_bionic_collection() ) {
+        bionics.push_back( bio.id );
+    }
+    std::ranges::sort( bionics, []( const bionic_id & a, const bionic_id & b ) {
+        return localized_compare( a->name.translated(), b->name.translated() );
+    } );
+    for( const auto &bio : bionics ) {
+        text += line( bio->name.translated() );
+    }
+    if( bionics.empty() ) {
+        text += line( colorize( _( "None!" ), c_light_red ) );
+    }
+
+    text += "\n" + colorize( _( "Skills:" ), COL_HEADER ) + "\n";
+    auto has_skills = false;
+    for( const auto *skill : Skill::get_skills_sorted_by( []( const Skill & a, const Skill & b ) {
+    return localized_compare( std::make_pair( a.display_category(), a.name() ),
+                              std::make_pair( b.display_category(), b.name() ) );
+    } ) ) {
+        // The level shown is the actual one, with what the profession gives unless it is a
+        // transfer, as the overview draws it.
+        auto level = you.get_skill_level( skill->ident(), false );
+        if( points.limit != points_left::TRANSFER ) {
+            const auto &given = you.prof->skills();
+            const auto found = std::ranges::find( given, skill->ident(), &profession::StartingSkill::first );
+            level += found != given.end() ? static_cast<int>( found->second ) : 0;
+        }
+        if( level > 0 ) {
+            text += line( string_format( "%s %d", skill->name() + ":", level ) );
+            has_skills = true;
+        }
+    }
+    if( !has_skills ) {
+        text += line( colorize( _( "None!" ), c_light_red ) );
+    }
+    return text;
+}
+
+} // namespace
 
 tab_direction set_description( avatar &you, const bool allow_reroll,
                                points_left &points )
@@ -4110,13 +4798,99 @@ tab_direction set_description( avatar &you, const bool allow_reroll,
     int min_allowed_height = 145;
     int max_allowed_height = 200;
 
+    // The fields of the character a client sets directly, as the native prompts and keys do, beside
+    // what the character starts with.
+    const auto description_view = [&]() -> ec::screen_view {
+        auto locations = std::vector<ec::form_option> { { .id = "random", .label = remove_color_tags( random_start_location_text ) } };
+        for( const auto &loc : start_locations::get_all() )
+        {
+            if( g->scen->allowed_start( loc.id ) ) {
+                locations.push_back( { .id = loc.id.str(), .label = loc.name() } );
+            }
+        }
+        const auto number_field = [&]( const char *id, const std::string & label, const int value, const int min, const int max )
+        {
+            return ec::form_field{ .id = id, .label = label, .value = std::to_string( value ), .type = "integer", .min = min, .max = max };
+        };
+        auto fields = std::vector<ec::form_field> {
+            { .id = "name", .label = trim( _( "Name:" ) ), .value = you.name, .type = "text", .printable = true },
+            number_field( "height", trim( _( "Height:" ) ), you.base_height(), min_allowed_height, max_allowed_height ),
+            number_field( "age", trim( _( "Age:" ) ), you.base_age(), min_allowed_age, max_allowed_age ),
+            { .id = "gender", .label = trim( _( "Gender:" ) ), .value = you.male ? "male" : "female", .type = "select", .options = { { .id = "male", .label = _( "Male" ) }, { .id = "female", .label = _( "Female" ) } } },
+            { .id = "location", .label = trim( _( "Starting location:" ) ), .value = you.random_start_location ? std::string{ "random" } : you.start_location.str(), .type = "select", .options = std::move( locations ) },
+        };
+        if( MAP_SHARING::isSharing() )
+        {
+            // The name is the shared map's user name.
+            std::erase_if( fields, []( const ec::form_field & field ) { return field.id == "name"; } );
+        }
+        const auto selected_field = current_selector == char_creation::NAME ? "name" : current_selector == char_creation::HEIGHT ? "height" : "age";
+        return creation_view( you, {
+            .tab = "overview", .points = points,
+            .content = ec::split( {
+                .id = "newchar:overview", .relation = "detail", .active = "newchar:fields",
+                .children = ec::children_of(
+                ec::component{ .id = "newchar:fields", .affordances = { "newchar:set" }, .body = ec::form_body{ .fields = std::move( fields ) } },
+                ec::component{ .id = "newchar:summary", .body = ec::text_body{ .markup = overview_text( you, points ) } } ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( {
+                    .id = "newchar:set", .label = _( "Edit" ),
+                    .args = { .row = ec::row_shape{ .component_id = "newchar:fields" }, .text = ec::text_shape{} },
+                } ),
+            },
+            .focus_component = "newchar:fields", .focus_row = selected_field,
+        } );
+    };
+    const auto screen = ec::screen_scope( ctxt, "new_character", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return description_view(); } } );
+
     do {
         const auto [new_min_age, new_max_age] = profession_age_bounds( *you.prof );
         min_allowed_age = new_min_age;
         max_allowed_age = new_max_age;
         you.set_base_age( clamp( you.base_age(), min_allowed_age, max_allowed_age ) );
         ui_manager::redraw();
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+        // A client sets a field of the character by its id, which also moves the native cursor to
+        // the name, height or age it sets.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row &&
+            call->args.text ) {
+            const auto &field = *call->args.row;
+            const auto &text = *call->args.text;
+            const auto number = [&]() -> std::optional<int> {
+                auto value = 0;
+                const auto [end, error] = std::from_chars( text.data(), text.data() + text.size(), value );
+return error == std::errc{} &&end == text.data() + text.size() ? std::optional{ value } :
+                std::nullopt;
+            };
+            action.clear();
+            if( call->affordance_id != "newchar:set" ) {
+                // Not this screen's.
+            } else if( field == "name" && !MAP_SHARING::isSharing() ) {
+                current_selector = char_creation::NAME;
+                you.name = text;
+                no_name_entered = you.name.empty();
+            } else if( field == "height" && number() ) {
+                current_selector = char_creation::HEIGHT;
+                you.set_base_height( clamp( *number(), min_allowed_height, max_allowed_height ) );
+            } else if( field == "age" && number() ) {
+                current_selector = char_creation::AGE;
+                you.set_base_age( clamp( *number(), min_allowed_age, max_allowed_age ) );
+            } else if( field == "gender" && ( text == "male" || text == "female" ) ) {
+                you.male = text == "male";
+            } else if( field == "location" && text == "random" ) {
+                you.random_start_location = true;
+            } else if( field == "location" ) {
+                const auto &all = start_locations::get_all();
+                const auto found = std::ranges::find_if( all, [&]( const start_location & loc ) {
+                    return loc.id.str() == text && g->scen->allowed_start( loc.id );
+                } );
+                if( found != all.end() ) {
+                    you.random_start_location = false;
+                    you.start_location = found->id;
+                }
+            }
+        }
 #if defined(TILES)
         if( action == "zoom_in" && use_character_preview ) {
             character_preview.zoom_in();
