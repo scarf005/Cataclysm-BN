@@ -51,6 +51,7 @@
 #include "dimension_info.h"
 #include "distribution_grid.h"
 #include "effect.h"
+#include "engine_client/engine_client_component.h"
 #include "enums.h"
 #include "event/event.h"
 #include "event/event_bus.h"
@@ -1069,16 +1070,82 @@ void iexamine::vending( player &p, const tripoint_bub_ms &examp )
         wnoutrefresh( w_item_info );
     } );
 
+    // An entry is named by the type of the item it sells, counted among the entries of that type
+    // before it.
+    const auto entry_id = [&]( const size_t index ) {
+        const auto type = item_map[index].front()->typeId();
+        const auto alike = std::ranges::count_if( item_map | std::views::take( index ),
+        [&]( const auto & entry ) { return entry.front()->typeId() == type; } );
+        const auto own = "item:" + type.str();
+        return alike == 0 ? own : own + "#" + std::to_string( alike );
+    };
+    const auto screen = engine_client::screen_scope( ctxt, "vending", { .view = [&]( const engine_client::boundary_state & )
+    {
+        namespace ec = engine_client;
+        auto rows = std::vector<ec::row> {};
+        for( auto index = size_t{ 0 }; index < item_map.size(); ++index ) {
+            const auto &shown = *item_map[index].back();
+            const auto price = shown.price( false );
+            rows.push_back( {
+                .id = entry_id( index ), .label = shown.tname(),
+                .columns = {
+                    { .key = "count", .label = _( "Count" ), .value = std::to_string( item_map[index].size() ), .color = string_from_color( c_light_gray ) },
+                    { .key = "price", .label = _( "Price" ), .value = format_money( price ), .color = string_from_color( price > money ? c_red : c_light_gray ) },
+                },
+                .color = string_from_color( shown.color_in_inventory( p ) ),
+            } );
+        }
+        const auto &cur_item = *item_map[static_cast<size_t>( cur_pos )].back();
+        return ec::screen_view{
+            .title = get_map().furnname( examp ),
+            .root = ec::panel( {
+                .id = "vending",
+                .stats = { { .key = "money", .label = _( "Money left:" ), .value = format_money( money ) } },
+                .child = ec::split( {
+                    .id = "vending:parts", .relation = "detail", .active = "vending:items",
+                    .children = ec::children_of(
+                    ec::list( { .id = "vending:items", .rows = std::move( rows ), .selection = "single", .activate = "vending:pick" } ),
+                    ec::panel( {
+                        .id = "vending:info", .title = cur_item.display_name(), .subtitle = format_money( cur_item.price( false ) ),
+                        .child = ec::component{ .id = "vending:text", .body = ec::text_body{ .markup = cur_item.info_string() } },
+                    } ) ),
+                } ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = "vending:pick", .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = "vending:items" } }, .role = "select" } ),
+            },
+            .focus_component = "vending:items",
+            .focus_row = entry_id( static_cast<size_t>( cur_pos ) ),
+        };
+    }
+                                                                      } );
+
     for( ;; ) {
         ui_manager::redraw();
 
-        const int num_items = item_map.size();
+        const auto num_items = static_cast<int>( item_map.size() );
+
+        auto action = std::string{ ctxt.handle_input() };
+        // A client moves the cursor to an entry; Enter on it is the native CONFIRM, which buys it.
+        if( const auto call = engine_client::invoked( ctxt.get_raw_input() );
+            call && call->affordance_id == "vending:pick" && call->args.row ) {
+            const auto ids = std::views::iota( size_t{ 0 }, item_map.size() ) | std::views::transform(
+                                 entry_id );
+            const auto found = std::ranges::find( ids, *call->args.row );
+            if( found == ids.end() ) {
+                continue;
+            }
+            cur_pos = static_cast<int>( std::ranges::distance( ids.begin(), found ) );
+            if( !call->activates ) {
+                continue;
+            }
+            action = "CONFIRM";
+        }
 
         // Item info
         auto &cur_items = item_map[static_cast<size_t>( cur_pos )];
         auto &cur_item  = cur_items.back();
 
-        const std::string &action = ctxt.handle_input();
         if( action == "DOWN" ) {
             cur_pos = ( cur_pos + 1 ) % num_items;
         } else if( action == "UP" ) {
