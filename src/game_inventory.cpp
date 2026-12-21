@@ -13,6 +13,7 @@
 #include "color.h"
 #include "crafting.h"
 #include "cursesdef.h"
+#include "engine_client/engine_client_component.h"
 #include "game/damage.h"
 #include "debug.h"
 #include "enums.h"
@@ -1835,6 +1836,32 @@ void game_menus::inv::compare( const item &l, const item &r )
     ui.on_redraw( [&]( const ui_adaptor & ) {
         draw_item_info( w_lhs_item_info, lhs_item_info );
         draw_item_info( w_rhs_item_info, rhs_item_info );
+    } );
+
+    namespace ec = engine_client;
+    // The facts of each item side by side, each marked against the other's, as the panes print
+    // them; a client scrolls them itself.
+    const auto item_pane = []( const std::string & side, const item_info_data & data ) {
+        return ec::panel( {
+            .id = "compare:" + side, .title = data.get_item_name(), .subtitle = data.get_type_name(),
+            .child = ec::component{
+                .id = "compare:" + side + ":info",
+                .body = ec::text_body{ .markup = format_item_info( data.get_item_display(), data.get_item_compare() ) },
+            },
+        } );
+    };
+    const auto screen = ec::screen_scope( ctxt, "item_compare", {
+        .role = "screen",
+        .view = [&]( const ec::boundary_state & ) -> ec::screen_view {
+            return {
+                .title = _( "Compare" ),
+                .root = ec::split( {
+                    .id = "compare", .relation = "peers", .active = "compare:left",
+                    .children = ec::children_of(
+                        item_pane( "left", lhs_item_info ), item_pane( "right", rhs_item_info ) ),
+                } ),
+            };
+        },
     } );
 
     do {
