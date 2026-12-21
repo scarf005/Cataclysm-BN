@@ -4,12 +4,15 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <ranges>
 #include <utility>
 
 #include "avatar.h"
 #include "color.h"
 #include "cursesdef.h"
 #include "debug.h"
+#include "engine_client/engine_client_component.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "game.h"
@@ -33,6 +36,37 @@
 #include "item_search.h"
 
 using namespace auto_pickup;
+
+namespace
+{
+namespace ec = engine_client;
+
+/// The components and affordances of the rule editor.
+constexpr auto pickup_tabs = "auto_pickup:tabs";
+constexpr auto pickup_rules = "auto_pickup:rules";
+constexpr auto pickup_editor = "auto_pickup:editor";
+constexpr auto pickup_tab = "auto_pickup:tab";
+constexpr auto pickup_select = "auto_pickup:select";
+constexpr auto pickup_set = "auto_pickup:set";
+
+/// A rule is named by its number on its page, as the native `#` column shows it.
+auto rule_row_id( const int index ) -> std::string { return "rule:" + std::to_string( index + 1 ); }
+auto tab_row_id( const int index ) -> std::string { return "tab:" + std::to_string( index ); }
+
+/// The ids of `count` entries that `id_of` names.
+template<typename IdOf>
+auto ids_of( const size_t count, IdOf id_of ) -> std::vector<std::string>
+{
+    return std::views::iota( 0, static_cast<int>( count ) ) | std::views::transform( id_of ) |
+           std::ranges::to<std::vector>();
+}
+/// The index of `row` among `ids`; none when it is none of them.
+auto index_of( const std::vector<std::string> &ids, const std::string &row ) -> std::optional<int>
+{
+    const auto found = std::ranges::find( ids, row );
+    return found == ids.end() ? std::nullopt : std::optional<int> { static_cast<int>( found - ids.begin() ) };
+}
+} // namespace
 
 bool auto_pickup::test_pattern_function( const itype &type, std::string filter )
 {
@@ -224,6 +258,85 @@ void user_interface::show()
         ctxt.register_action( "SWITCH_AUTO_PICKUP_OPTION" );
     }
 
+    // The rules of the shown page beside an editor of the one under the cursor, under the pages as
+    // tabs when there are several, and the switch of auto pickup itself.
+    const auto pickup_view = [&]() -> ec::screen_view {
+        const auto &cur_rules = tabs[iTab].new_rules;
+        auto rows = std::vector<ec::row> {};
+        for( auto index = 0; index < static_cast<int>( cur_rules.size() ); ++index )
+        {
+            const auto &entry = cur_rules[index];
+            rows.push_back( {
+                .id = rule_row_id( index ), .label = entry.sRule.empty() ? _( "<empty rule>" ) : entry.sRule,
+                .selected = index == iLine,
+                .columns = { { .key = "type", .label = _( "I/E" ), .value = entry.bExclude ? _( "Exclude" ) : _( "Include" ), .color = {} } },
+.color = entry.bActive ? std::string{} : string_from_color( c_light_gray ), .toggled = entry.bActive,
+            } );
+        }
+        const auto has_rule = iLine >= 0 && iLine < static_cast<int>( cur_rules.size() );
+        auto parts = ec::children_of( ec::list( {
+            .id = pickup_rules, .rows = std::move( rows ), .selection = "single", .activate = pickup_select,
+        } ) );
+        if( has_rule )
+        {
+            const auto &entry = cur_rules[iLine];
+            parts.push_back( {
+                .id = pickup_editor, .affordances = { pickup_set },
+                .body = ec::form_body{
+                    .fields = {
+                        { .id = "rule", .label = _( "Pickup Rule:" ), .value = entry.sRule, .required = true },
+                        {
+                            .id = "type", .label = _( "I/E" ), .value = entry.bExclude ? "exclude" : "include", .type = "select",
+                            .options = { { .id = "include", .label = _( "Include" ) }, { .id = "exclude", .label = _( "Exclude" ) } },
+                        },
+                    }
+                },
+            } );
+        }
+        auto body = ec::split( { .id = "auto_pickup", .relation = "detail", .active = pickup_rules, .children = std::move( parts ) } );
+        auto affordances = std::vector<ec::affordance> {
+            ec::invoke_affordance( { .id = pickup_select, .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = pickup_rules } }, .role = "select" } ),
+            ec::invoke_affordance( {
+                .id = pickup_set, .label = _( "Edit" ),
+                .args = { .row = ec::row_shape{ .component_id = pickup_editor }, .text = ec::text_shape{} },
+                .enabled = has_rule,
+            } ),
+        };
+        if( tabs.size() > 1 )
+        {
+            affordances.push_back( ec::invoke_affordance( {
+                .id = pickup_tab, .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = pickup_tabs } },
+            } ) );
+            body = ec::tabs( {
+                .id = pickup_tabs,
+                .tabs = std::views::iota( 0, static_cast<int>( tabs.size() ) ) | std::views::transform( [&]( const int index )
+                {
+                    return ec::tab_entry{
+                        .id = tab_row_id( index ), .label = remove_color_tags( shortcut_text( c_white, tabs[index].title ) ),
+                        .selected = static_cast<size_t>( index ) == iTab,
+                    };
+                } ) | std::ranges::to<std::vector>(),
+                .select = pickup_tab, .child = std::move( body ),
+            } );
+        }
+        auto stats = std::vector<ec::panel_stat> {};
+        if( is_autopickup )
+        {
+            const auto enabled = get_option<bool>( "AUTO_PICKUP" );
+            stats.push_back( {
+                .key = "enabled", .label = _( "Auto pickup enabled:" ), .value = enabled ? _( "True" ) : _( "False" ),
+                .tone = enabled ? "good" : "bad",
+            } );
+        }
+        return {
+            .title = trim( title ),
+            .root = ec::panel( { .id = "auto_pickup:panel", .stats = std::move( stats ), .child = std::move( body ) } ),
+            .affordances = std::move( affordances ), .focus_component = pickup_rules,
+            .focus_row = has_rule ? rule_row_id( iLine ) : std::string{},
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "auto_pickup", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return pickup_view(); } } );
+
     while( true ) {
         rule_list &cur_rules = tabs[iTab].new_rules;
 
@@ -231,7 +344,40 @@ void user_interface::show()
 
         ui_manager::redraw();
 
-        const std::string action = ctxt.handle_input();
+        auto action = std::string{ ctxt.handle_input() };
+
+        // A client shows a page or moves the cursor to a rule, as the native keys do; Enter on a rule
+        // is the native CONFIRM, and the editor sets the rule under the cursor directly.
+        if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
+            const auto &row = *call->args.row;
+            const auto &id = call->affordance_id;
+            action.clear();
+            if( id == pickup_tab ) {
+                if( const auto found = index_of( ids_of( tabs.size(), tab_row_id ), row ) ) {
+                    iTab = *found;
+                    iLine = 0;
+                }
+            } else if( id == pickup_select ) {
+                if( const auto found = index_of( ids_of( cur_rules.size(), rule_row_id ), row ) ) {
+                    iLine = *found;
+                    iColumn = 1;
+                    if( call->activates ) {
+                        action = "CONFIRM";
+                    }
+                }
+            } else if( id == pickup_set && call->args.text && currentPageNonEmpty ) {
+                auto &entry = cur_rules[iLine];
+                const auto &text = *call->args.text;
+                // An empty rule is refused, as the native prompt refuses it.
+                if( row == "rule" && !text.empty() ) {
+                    entry.sRule = wildcard_trim_rule( text );
+                    bStuffChanged = true;
+                } else if( row == "type" && entry.bExclude != ( text == "exclude" ) ) {
+                    entry.bExclude = text == "exclude";
+                    bStuffChanged = true;
+                }
+            }
+        }
 
         if( action == "NEXT_TAB" ) {
             iTab++;
@@ -427,6 +573,8 @@ void player_settings::show()
 void rule::test_pattern() const
 {
     std::vector<std::string> vMatchingItems;
+    // The item type of each match, which names its row for a client.
+    auto matching_ids = std::vector<std::string> {};
 
     if( sRule.empty() ) {
         return;
@@ -441,6 +589,7 @@ void rule::test_pattern() const
         }
 
         vMatchingItems.push_back( sItemName );
+        matching_ids.push_back( "item:" + e->get_id().str() );
     }
 
     int iStartPos = 0;
@@ -519,6 +668,28 @@ void rule::test_pattern() const
 
         wnoutrefresh( w_test_rule_content );
     } );
+
+    // The items the rule matches, and the note under them on what it leaves out.
+    const auto screen = ec::screen_scope( ctxt, "auto_pickup_test", { .view = [&]( const ec::boundary_state & )
+    {
+        auto rows = std::vector<ec::row> {};
+        for( auto index = 0; index < static_cast<int>( vMatchingItems.size() ); ++index ) {
+            rows.push_back( { .id = matching_ids[index], .label = vMatchingItems[index], .selected = index == iLine } );
+        }
+        const auto has_match = iLine >= 0 && iLine < static_cast<int>( matching_ids.size() );
+        return ec::screen_view{
+            .title = buf,
+            .root = ec::split( {
+                .id = "auto_pickup_test", .relation = "detail",
+                .children = ec::children_of(
+                ec::list( { .id = "auto_pickup_test:items", .rows = std::move( rows ), .selection = "none" } ),
+                ec::component{ .id = "auto_pickup_test:note", .body = ec::text_body{ .markup = _( "Won't display content or suffix matches" ) } } ),
+            } ),
+            .focus_component = "auto_pickup_test:items",
+            .focus_row = has_match ? matching_ids[iLine] : std::string{},
+        };
+    }
+                                                                    } );
 
     while( true ) {
         ui_manager::redraw();
