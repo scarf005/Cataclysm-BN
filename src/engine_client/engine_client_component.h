@@ -342,12 +342,24 @@ struct item_list {
     /// What moving a row out of the list does, localized.
     std::string verb = {};
 };
+struct waypoint_leg {
+    position to;
+    std::string label;
+};
+struct waypoint_plan {
+    std::string actor;
+    position from;
+    std::vector<waypoint_leg> legs;
+    std::string color_hint;
+    double opacity = 0.65;
+};
 struct map_body {
     /// `world` or `overmap`.
     std::string mode = "world";
     std::optional<game_client::interaction_target> target = std::nullopt;
     std::optional<game_client::interaction_overmap> overmap = std::nullopt;
     std::vector<item_list> item_lists = {};
+    std::vector<waypoint_plan> waypoints = {};
 };
 using component_body = std::variant<
     list_body, tabs_body, split_body, panel_body, form_body, text_body, grid_body, map_body,

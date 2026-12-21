@@ -1,12 +1,16 @@
 #include "engine_client/engine_client_component.h"
 
 #include "action.h"
+#include "avatar.h"
 #include "engine_client/screen_lookup.h"
+#include "engine_client/squad_followers.h"
 #include "game.h"
 #include "game_client/client_input.h"
 #include "game_client/client_shortcut.h"
 #include "game_client/context_interaction.h"
 #include "input.h"
+#include "map/map.h"
+#include "npc.h"
 #include "translations.h"
 #include "utils/string_utils.h"
 
@@ -423,6 +427,37 @@ auto drawn_view(const boundary_state& state) -> screen_view {
     };
 }
 
+/// One current route or stance marker for each live follower.
+auto follower_waypoints(const boundary_state& state) -> std::vector<waypoint_plan> {
+    auto result = std::vector<waypoint_plan>{};
+    if (!g || !state.ready.game_ready) { return result; }
+    constexpr auto colors = std::array{
+        "c_light_cyan", "c_yellow", "c_light_green", "c_pink", "c_light_blue", "c_light_red",
+    };
+    for (const auto* member : squad_followers()) {
+        const auto from = map_local_to_abs(g->m, member->bub_pos());
+        auto to = from;
+        auto label = std::string{member->is_guarding() ? "Guard" : "Follow"};
+        if (!member->path.empty()) {
+            to = map_local_to_abs(g->m, member->path.back());
+            label = squad_route_label(*member);
+        } else if (member->guard_pos != tripoint_abs_ms::min()
+                   && (member->guard_pos != from || member->is_guarding())) {
+            to = member->guard_pos;
+            label = "Guard";
+        } else if (member->is_following()) {
+            to = map_local_to_abs(g->m, g->u.bub_pos());
+        }
+        result.push_back({
+            .actor = member->name,
+            .from = squad_position(from),
+            .legs = {{.to = squad_position(to), .label = std::move(label)}},
+            .color_hint = colors[result.size() % colors.size()],
+        });
+    }
+    return result;
+}
+
 /// The map: the streamed world, the map's clicks and item rows, and its actions.
 auto map_view(const boundary_state& state) -> screen_view {
     auto result = screen_view{
@@ -437,7 +472,9 @@ auto map_view(const boundary_state& state) -> screen_view {
                             {
                                 {.id = ground_rows, .label = _("Ground"), .verb = _("Pick up")},
                                 {.id = inventory_rows, .label = _("Inventory"), .verb = _("Drop")},
-                            }},
+                            },
+                        .waypoints = follower_waypoints(state),
+                    },
             },
         .affordances =
             {
@@ -1001,5 +1038,28 @@ auto read_rows(const choices_request& request, const boundary_state& state)
                  size));
     result.rows.assign(held->rows.begin() + first, held->rows.begin() + last);
     return result;
+}
+
+auto squad_followers() -> std::vector<npc*> {
+    auto result = std::vector<npc*>{};
+    for (const auto id : g->get_follower_list()) {
+        auto* const member = g->critter_by_id<npc>(id);
+        if (member && !member->is_dead_state()
+            && member->get_dimension() == g->m.get_bound_dimension()
+            && is_in_reality_bubble_bounds(member->bub_pos()) && g->m.inbounds(member->bub_pos())) {
+            result.push_back(member);
+        }
+    }
+    return result;
+}
+
+auto squad_position(const tripoint_abs_ms& at) -> position {
+    return {.dim = g->m.get_bound_dimension().str(), .x = at.x(), .y = at.y(), .z = at.z()};
+}
+
+auto squad_route_label(const npc& member) -> std::string {
+    if (member.is_guarding()) { return "Guard"; }
+    if (member.fetching_item) { return "Pick up"; }
+    return "Move";
 }
 } // namespace engine_client

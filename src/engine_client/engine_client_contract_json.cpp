@@ -56,6 +56,8 @@ auto write(json_writer& out, const grid_point& value) -> void;
 auto write(json_writer& out, const grid_region& value) -> void;
 auto write(json_writer& out, const grid_span& value) -> void;
 auto write(json_writer& out, const item_list& value) -> void;
+auto write(json_writer& out, const waypoint_leg& value) -> void;
+auto write(json_writer& out, const waypoint_plan& value) -> void;
 auto write(json_writer& out, const tile_part& value) -> void;
 auto write(json_writer& out, const text_segment& value) -> void;
 auto write(json_writer& out, const changes& delta) -> void;
@@ -1027,6 +1029,22 @@ auto write(json_writer& out, const item_list& value) -> void {
         member(out, "verb", value.verb);
     });
 }
+auto write(json_writer& out, const waypoint_leg& value) -> void {
+    out.object([&] {
+        member(out, "to", value.to);
+        member(out, "label", value.label);
+    });
+}
+auto write(json_writer& out, const waypoint_plan& value) -> void {
+    out.object([&] {
+        member(out, "actor", value.actor);
+        member(out, "from", value.from);
+        member(out, "legs", value.legs);
+        member(out, "color_hint", value.color_hint);
+        out.key("opacity");
+        out.value(value.opacity);
+    });
+}
 auto write_body(json_writer& out, const map_body& body, const bubble_frame& frame) -> void {
     member(out, "mode", body.mode);
     if (body.target) {
@@ -1036,6 +1054,7 @@ auto write_body(json_writer& out, const map_body& body, const bubble_frame& fram
     }
     member_if(out, "overmap", body.overmap);
     member_if(out, "item_lists", body.item_lists);
+    member_if(out, "waypoints", body.waypoints);
 }
 auto write_body(
     json_writer& out, const game_client::interaction_canvas& body, const bubble_frame& /*frame*/)

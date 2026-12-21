@@ -4,13 +4,17 @@
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_session.h"
 #include "engine_client/game_session.h"
+#include "game.h"
 #include "game_client/client_input.h"
 #include "input.h"
 #include "item.h"
 #include "json.h"
+#include "map/map.h"
+#include "map_helpers.h"
 #include "mcp/mcp_engine_server.h"
 #include "mcp/mcp_stdio.h"
 #include "messages.h"
+#include "npc.h"
 #include "player_helpers.h"
 #include "rng.h"
 
@@ -799,6 +803,75 @@ struct held_walk {
     }
 };
 } // namespace
+
+/// Orders reach a real follower and the published map shows the same destination as the RPC.
+TEST_CASE("squad orders publish follower waypoints", "[mcp][engine_client][engine_client_server]") {
+    clear_map();
+    const auto avatar_start = get_avatar().abs_pos();
+    const auto center = tripoint_bub_ms{60, 60, 0};
+    get_avatar().setpos(map_local_to_abs(g->m, center));
+    const auto start = center + tripoint_east;
+    const auto goal = start + tripoint_east;
+    auto& follower = spawn_npc(start, "test_talker");
+    const auto id = follower.getID();
+    g->add_npc_follower(id);
+    follower.set_attitude(NPCATT_FOLLOW);
+    follower.set_fac(faction_id("your_followers"));
+    const auto cleanup = on_out_of_scope([&] {
+        g->remove_npc_follower(id);
+        clear_npcs();
+        get_avatar().setpos(avatar_start);
+    });
+    const auto boundary = map_boundary{};
+    auto test = fixture{};
+    using json = nlohmann::json;
+    const auto abs_goal = map_local_to_abs(g->m, goal);
+    const auto target = json{
+        {"x", abs_goal.x()},
+        {"y", abs_goal.y()},
+        {"z", abs_goal.z()},
+        {"dim", g->m.get_bound_dimension().str()},
+    };
+    const auto order = json{
+        {"npc_id", id.get_value()},
+        {"priorities", {{"haul", 4}}},
+        {"orders", json::array({{{"guard_at", target}}})},
+    };
+    test.pump(
+        hello + rpc("exp.squad.order", order.dump(), "3") + rpc("exp.squad.status", "{}", "4")
+        + rpc("exp.squad.step", "{}", "5"));
+    auto replies = json::object();
+    auto lines = std::istringstream{test.output.str()};
+    for (auto line = std::string{}; std::getline(lines, line);) {
+        const auto frame = json::parse(line);
+        if (frame.contains("id")) { replies[frame.at("id").dump()] = frame; }
+    }
+    CHECK(replies.at("1").at("result").at("capabilities").at("squad") == true);
+    REQUIRE(replies.at("3").at("result").at("members").size() == 1);
+    const auto& roster = replies.at("4").at("result").at("members");
+    REQUIRE(roster.size() == 1);
+    const auto& member = roster.front();
+    CHECK(member.at("npc_id") == id.get_value());
+    CHECK(member.at("current_task").is_null());
+    CHECK(member.at("priorities").at("haul") == 2);
+    CHECK(member.at("reason").at("kind") == "order");
+    const auto& stepped_roster = replies.at("5").at("result").at("members");
+    REQUIRE(stepped_roster.size() == 1);
+    const auto& stepped = stepped_roster.front();
+    CHECK(stepped.at("at") == target);
+    const auto state = test.authority.boundary();
+    REQUIRE(state);
+    const auto wire = json::parse(serialize_boundary(*state));
+    const auto& waypoints = wire.at("stack").front().at("root").at("waypoints");
+    REQUIRE(waypoints.size() == 1);
+    const auto& plan = waypoints.front();
+    CHECK(plan.at("actor") == stepped.at("actor"));
+    CHECK(plan.at("from") == stepped.at("at"));
+    CHECK(plan.at("color_hint") == "c_light_cyan");
+    CHECK(plan.at("opacity") == 0.65);
+    CHECK(plan.at("legs").front().at("to") == target);
+    CHECK(plan.at("legs").front().at("label") == "Guard");
+}
 
 TEST_CASE(
     "a held walk takes one step per prompt until it is released",

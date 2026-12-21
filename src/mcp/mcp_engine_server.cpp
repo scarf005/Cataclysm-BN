@@ -3,12 +3,17 @@
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_wire.h"
 #include "engine_client/engine_client_world.h"
+#include "engine_client/squad_followers.h"
+#include "game.h"
 #include "game_client/client_input.h"
 #include "game_client/client_memory.h"
 #include "game_client/loading_ui_client.h"
 #include "game_constants.h"
 #include "game_ui.h"
 #include "input.h"
+#include "map/map.h"
+#include "npc.h"
+#include "npctalk.h"
 #include "overmap/overmap_ui.h"
 
 #include <algorithm>
@@ -67,6 +72,170 @@ auto world_of(const engine_client::session& authority, const std::optional<std::
         return std::unexpected(engine_client::error::invalid_arguments);
     }
     return tool_result{.json = wire->parts[*part]};
+}
+
+using squad_json = nlohmann::ordered_json;
+
+struct squad_integer_range {
+    int min = 0;
+    int max = 4;
+};
+
+auto squad_integer(const squad_json& value, const squad_integer_range range = {})
+    -> std::optional<int> {
+    if (!value.is_number_integer()
+        || (value.is_number_unsigned()
+            && value.get<std::uint64_t>() > static_cast<std::uint64_t>(range.max))) {
+        return std::nullopt;
+    }
+    const auto number = value.get<std::int64_t>();
+    if (number < range.min || number > range.max) { return std::nullopt; }
+    return static_cast<int>(number);
+}
+
+auto squad_status(const bool ready) -> std::string {
+    auto members = squad_json::array();
+    if (ready && g) {
+        for (const auto* member : engine_client::squad_followers()) {
+            const auto id = member->getID().get_value();
+            const auto at = engine_client::squad_position(
+                map_local_to_abs(g->m, member->bub_pos()));
+            const auto guarding = member->is_guarding();
+            auto reason = squad_json{{"kind", "idle"}, {"first", nullptr}};
+            if (member->guard_pos != tripoint_abs_ms::min() || member->fetching_item
+                || member->goto_to_this_pos) {
+                reason =
+                    {{"kind", "order"},
+                     {"label", engine_client::squad_route_label(*member)},
+                     {"queued", 1}};
+            } else if (guarding || member->is_following()) {
+                reason =
+                    {{"kind", "task"},
+                     {"id", id},
+                     {"work", guarding ? "guard" : "follow"},
+                     {"priority", 2}};
+            }
+            members.push_back({
+                {"npc_id", id},
+                {"actor", member->name},
+                {"at", {{"x", at.x}, {"y", at.y}, {"z", at.z}, {"dim", at.dim}}},
+                {"priorities",
+                 {
+                     {"follow", member->rules.has_flag(ally_rule::follow_distance_2) ? 4 : 2},
+                     {"guard", guarding ? 2 : 0},
+                     {"haul", member->rules.has_flag(ally_rule::allow_pick_up) ? 2 : 0},
+                     {"build", 0},
+                     {"combat", std::min(4, static_cast<int>(member->rules.engagement))},
+                     {"rest", member->rules.has_flag(ally_rule::allow_sleep) ? 2 : 0},
+                 }},
+                {"current_task", nullptr},
+                {"reason", std::move(reason)},
+            });
+        }
+    }
+    return engine_client::to_wire(squad_json{{"members", std::move(members)}});
+}
+
+struct squad_destination {
+    std::string kind;
+    tripoint_abs_ms at;
+};
+
+auto squad_order(const std::string_view params) -> bool {
+    const auto args = squad_json::parse(params, nullptr, false);
+    if (!args.is_object() || !args.contains("npc_id")) { return false; }
+    const auto id =
+        squad_integer(args["npc_id"], {.min = 1, .max = std::numeric_limits<int>::max()});
+    if (!id) { return false; }
+    const auto followers = engine_client::squad_followers();
+    const auto found = std::ranges::find_if(followers, [&](const auto* member) {
+        return member->getID().get_value() == *id;
+    });
+    if (found == followers.end()) { return false; }
+    auto& member = **found;
+    const auto priorities = args.value("priorities", squad_json::object());
+    const auto orders = args.value("orders", squad_json::array());
+    if (!priorities.is_object() || !orders.is_array()) { return false; }
+    for (const auto& [key, level] : priorities.items()) {
+        if (!squad_integer(level)
+            || (key != "follow" && key != "guard" && key != "haul" && key != "build"
+                && key != "combat" && key != "rest")) {
+            return false;
+        }
+    }
+    auto destination = std::optional<squad_destination>{};
+    for (const auto& order : orders) {
+        if (!order.is_object() || order.size() != 1) { return false; }
+        const auto& kind = order.begin().key();
+        const auto& pos = order.begin().value();
+        if ((kind != "guard_at" && kind != "move_to" && kind != "pickup_at") || !pos.is_object()
+            || !pos.contains("dim") || pos["dim"] != squad_json(g->m.get_bound_dimension().str())) {
+            return false;
+        }
+        const auto coord = [&](const char* key) {
+            return squad_integer(
+                pos.value(key, squad_json{}),
+                {.min = std::numeric_limits<int>::min(), .max = std::numeric_limits<int>::max()});
+        };
+        const auto x = coord("x");
+        const auto y = coord("y");
+        const auto z = coord("z");
+        if (!x || !y || !z) { return false; }
+        const auto at = tripoint_abs_ms(*x, *y, *z);
+        if (!g->m.inbounds(at)) { return false; }
+        destination = {.kind = kind, .at = at};
+    }
+
+    const auto set_flag = [&](const ally_rule flag, const bool enabled) {
+        if (enabled) {
+            member.rules.set_flag(flag);
+        } else {
+            member.rules.clear_flag(flag);
+        }
+    };
+    if (priorities.contains("haul")) {
+        set_flag(ally_rule::allow_pick_up, priorities["haul"].get<int>() > 0);
+    }
+    if (priorities.contains("rest")) {
+        set_flag(ally_rule::allow_sleep, priorities["rest"].get<int>() > 0);
+    }
+    if (priorities.contains("follow")) {
+        set_flag(ally_rule::follow_distance_2, priorities["follow"].get<int>() >= 3);
+    }
+    if (priorities.contains("combat")) {
+        const auto level = priorities["combat"].get<int>();
+        if (level != std::min(4, static_cast<int>(member.rules.engagement))) {
+            member.rules.engagement = static_cast<combat_engagement>(level);
+        }
+    }
+    if (priorities.contains("guard")) {
+        const auto guard = priorities["guard"].get<int>() > 0;
+        if (guard && !member.is_guarding()) { talk_function::assign_guard(member); }
+        if (!guard && member.is_guarding()) {
+            talk_function::stop_guard(member);
+            member.path.clear();
+        }
+    }
+    // Native followers hold one destination. The last explicit destination replaces the earlier
+    // ones.
+    if (destination) {
+        const auto local = abs_to_map_local(g->m, destination->at);
+        member.path.clear();
+        const auto pickup = destination->kind == "pickup_at";
+        member.fetching_item = pickup;
+        if (pickup) {
+            if (member.is_guarding()) { talk_function::stop_guard(member); }
+            member.rules.set_flag(ally_rule::allow_pick_up);
+            member.guard_pos = tripoint_abs_ms::min();
+            member.wanted_item_pos = local;
+        } else {
+            if (!member.is_guarding()) { talk_function::assign_guard(member); }
+            member.set_mission(NPC_MISSION_GUARD_ALLY);
+            member.guard_pos = destination->at;
+        }
+        member.update_path(local);
+    }
+    return true;
 }
 
 } // namespace
@@ -332,7 +501,12 @@ auto engine_server::deliver_input() -> std::expected<void, engine_client::error>
 auto engine_server::call_method(const rpc::request& request) -> reply {
     using namespace engine_client;
     // The `bn.` namespace is the engine contract.
-    if (!request.method.starts_with("bn.")) { return server::call_method(request); }
+    const auto status = request.method == "exp.squad.status";
+    const auto order = request.method == "exp.squad.order";
+    const auto step = request.method == "exp.squad.step";
+    if (!request.method.starts_with("bn.") && !status && !order && !step) {
+        return server::call_method(request);
+    }
     const auto fail = [&](const error reason) {
         auto data = application_error{.kind = reason, .at = session_.at()};
         switch (reason) {
@@ -404,6 +578,30 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         return rpc::make_result(request, serialize_hello(reply));
     }
     if (!hello_) { return fail(error::negotiation_failed); }
+    if (status || order || step) {
+        const auto state = session_.boundary();
+        const auto ready = state && state->ready.game_ready && g;
+        if (!order && !decode_empty_request(params)) { return invalid(); }
+        if (status) { return rpc::make_result(request, squad_status(ready)); }
+        if (order) {
+            if (!ready) { return fail(error::not_ready); }
+            if (!squad_order(params)) { return invalid(); }
+        } else {
+            if (!ready || polling_) { return rpc::make_result(request, squad_status(ready)); }
+            for (auto* member : squad_followers()) {
+                if (member->fetching_item) {
+                    member->pick_up_item();
+                } else if (!member->path.empty()) {
+                    member->move_to_next();
+                }
+            }
+        }
+        if (const auto published = session_.publish_boundary(!polling_); !published) {
+            return fail(published.error());
+        }
+        queue_push();
+        return rpc::make_result(request, squad_status(ready));
+    }
     if (request.method == "bn.viewport") {
         const auto decoded = decode_viewport_request(params);
         if (!decoded) { return invalid(); }
