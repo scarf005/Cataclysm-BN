@@ -9,6 +9,7 @@
 #include "color.h"
 #include "debug.h"
 #include "distraction_manager.h"
+#include "engine_client/engine_client_component.h"
 #include "enums.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
@@ -41,6 +42,7 @@
 #include "worldfactory.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -51,6 +53,9 @@
 #include <istream>
 #include <memory>
 #include <optional>
+#include <ranges>
+#include <string>
+#include <vector>
 enum class main_menu_opts : int {
     MOTD = 0,
     NEWCHAR = 1,
@@ -72,6 +77,30 @@ namespace
 {
 point prev_submenu_top_left;
 point prev_submenu_size;
+
+namespace ec = engine_client;
+
+/// The tabs of the main menu in the order of `main_menu_opts`, named the same in every language.
+constexpr auto menu_tab_ids = std::array { "motd", "new_game", "load", "world", "settings", "help", "credits", "quit" };
+/// The entries of the New Game tab in the order `init_strings` lists them.
+constexpr auto new_game_ids = std::array { "custom", "preset", "random", "play_now_default", "play_now", "tutorial", "defense" };
+/// The entries of the Settings tab in the order `init_strings` lists them.
+constexpr auto settings_ids = std::array { "options", "keybindings", "autopickup", "safemode", "distractions", "colors" };
+
+/// The id of the entry at `index` of a sub menu whose entries `ids` names in order.
+template<size_t N>
+auto entry_id( const char *kind, const std::array<const char *, N> &ids,
+               const size_t index ) -> std::string
+{
+    return std::string{ kind } + ":" + ( index < N ? ids[index] : std::to_string( index ) );
+}
+
+/// A menu text with its hotkey markup, such as `<M|m>OTD`, as plain text.
+auto plain_label( const std::string &text ) -> std::string { return remove_color_tags( shortcut_text( c_white, text ) ); }
+
+/// The first hotkey of a menu text; empty for none.
+auto first_hotkey( const std::vector<std::string> &hotkeys ) -> std::string { return hotkeys.empty() ? std::string{} : hotkeys.front(); }
+
 } // namespace
 
 void main_menu::on_move() const
@@ -704,6 +733,88 @@ bool main_menu::opening_screen()
     } );
     ui.mark_resize();
 
+    // The entries of the sub menu under the selected tab, as `display_sub_menu` lists them.
+    const auto entry_rows = [&]() -> std::vector<ec::row> {
+        auto rows = std::vector<ec::row> {};
+        const auto world_rows = [&]()
+        {
+            for( const auto &name : world_generator->all_worldnames() ) {
+                rows.push_back( { .id = "world:" + name, .label = string_format( "%s (%d)", name, world_generator->get_world( name )->world_saves.size() ) } );
+            }
+        };
+        switch( static_cast<main_menu_opts>( sel1 ) )
+        {
+            case main_menu_opts::NEWCHAR:
+                for( auto index = size_t{ 0 }; index < vNewGameSubItems.size(); ++index ) {
+                    rows.push_back( {
+                        .id = entry_id( "new_game", new_game_ids, index ), .label = plain_label( vNewGameSubItems[index] ),
+                        .description = index < vNewGameHints.size() ? vNewGameHints[index] : std::string{},
+                        .hotkey = index < vNewGameHotkeys.size() ? first_hotkey( vNewGameHotkeys[index] ) : std::string{},
+                    } );
+                }
+                break;
+            case main_menu_opts::SETTINGS:
+                for( auto index = size_t{ 0 }; index < vSettingsSubItems.size(); ++index ) {
+                    rows.push_back( {
+                        .id = entry_id( "settings", settings_ids, index ), .label = plain_label( vSettingsSubItems[index] ),
+                        .hotkey = index < vSettingsHotkeys.size() ? first_hotkey( vSettingsHotkeys[index] ) : std::string{},
+                    } );
+                }
+                break;
+            case main_menu_opts::WORLD:
+                rows.push_back( { .id = "create_world", .label = _( "Create World" ) } );
+                world_rows();
+                break;
+            case main_menu_opts::LOADCHAR:
+                world_rows();
+                break;
+            default:
+                break;
+        }
+        return rows;
+    };
+    // The tabs of the menu over the sub menu of the selected one, or the text it shows, and the
+    // tip of the day below.
+    const auto menu_view = [&]() -> ec::screen_view {
+        namespace views = std::views;
+        const auto opt = static_cast<main_menu_opts>( sel1 );
+        const auto listed = opt == main_menu_opts::NEWCHAR || opt == main_menu_opts::SETTINGS ||
+        opt == main_menu_opts::WORLD || opt == main_menu_opts::LOADCHAR;
+        const auto rows = listed ? entry_rows() : std::vector<ec::row> {};
+        const auto text = opt == main_menu_opts::MOTD ? mmenu_motd : opt == main_menu_opts::CREDITS ? mmenu_credits :
+                          std::string{ _( "Bugs?  Suggestions?  Use links in MOTD to report them." ) };
+        auto content = listed ?
+                       ec::list( { .id = "main_menu:entries", .rows = rows, .selection = "single", .activate = "main_menu:pick", .empty = opt == main_menu_opts::LOADCHAR ? _( "No world to load." ) : std::string{} } ) :
+                       ec::component{ .id = "main_menu:text", .body = ec::text_body{ .markup = text } };
+        auto tabs = views::iota( size_t{ 0 }, std::min( vMenuItems.size(), menu_tab_ids.size() ) ) | views::transform( [ & ]( const size_t index )
+        {
+            return ec::tab_entry{
+                .id = menu_tab_ids[index], .label = plain_label( vMenuItems[index] ), .selected = static_cast<int>( index ) == sel1,
+                .hotkey = index < vMenuHotkeys.size() ? first_hotkey( vMenuHotkeys[index] ) : std::string{},
+            };
+        } ) | std::ranges::to<std::vector>();
+        const auto has_row = listed && sel2 >= 0 && static_cast<size_t>( sel2 ) < rows.size();
+        return {
+            .title = _( "Cataclysm: Bright Nights" ),
+            .root = ec::panel( {
+                .id = "main_menu", .subtitle = string_format( _( "Version: %s" ), getVersionString() ),
+                .child = ec::split( {
+                    .id = "main_menu:body", .active = "main_menu:tabs",
+                    .children = ec::children_of(
+                    ec::tabs( { .id = "main_menu:tabs", .tabs = std::move( tabs ), .select = "main_menu:tab", .child = std::move( content ) } ),
+                    ec::component{ .id = "main_menu:tip", .body = ec::text_body{ .markup = string_format( _( "Tip of the day: %s" ), vdaytip ) } } ),
+                } ),
+            } ),
+            .affordances = {
+                ec::invoke_affordance( { .id = "main_menu:tab", .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = "main_menu:tabs" } } } ),
+                ec::invoke_affordance( { .id = "main_menu:pick", .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = "main_menu:entries" } }, .role = "select" } ),
+            },
+            .focus_component = listed ? "main_menu:entries" : "main_menu:tabs",
+            .focus_row = has_row ? rows[sel2].id : menu_tab_ids[std::clamp( sel1, 0, max_menu_opts )],
+        };
+    };
+    const auto screen = ec::screen_scope( ctxt, "main_menu", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return menu_view(); } } );
+
     bool start_new = false;
     while( !start ) {
         ui_manager::redraw();
@@ -712,6 +823,29 @@ bool main_menu::opening_screen()
         const size_t last_world_pos = world_generator->get_world_index( world_generator->last_world_name );
         std::string action = ctxt.handle_input();
         input_event sInput = ctxt.get_raw_input();
+
+        // A client shows a tab by its id, as its hotkey does, and moves the cursor to an entry of its
+        // sub menu by its row; Enter on the entry runs it, as the native CONFIRM does.
+        if( const auto call = ec::invoked( sInput ); call && call->args.row ) {
+            action.clear();
+            if( call->affordance_id == "main_menu:tab" ) {
+                const auto found = std::ranges::find( menu_tab_ids, *call->args.row );
+                const auto index = static_cast<int>( std::distance( menu_tab_ids.begin(), found ) );
+                if( found != menu_tab_ids.end() && index != sel1 ) {
+                    sel1 = index;
+                    sel2 = sel1 == getopt( main_menu_opts::LOADCHAR ) ? last_world_pos : 0;
+                    sel_line = 0;
+                    on_move();
+                }
+            } else if( call->affordance_id == "main_menu:pick" ) {
+                const auto rows = entry_rows();
+                const auto found = std::ranges::find( rows, *call->args.row, &ec::row::id );
+                if( found != rows.end() ) {
+                    sel2 = static_cast<int>( std::distance( rows.begin(), found ) );
+                    action = call->activates ? "CONFIRM" : "";
+                }
+            }
+        }
 
         // check automatic menu shortcuts
         for( int i = 0; static_cast<size_t>( i ) < vMenuHotkeys.size(); ++i ) {
