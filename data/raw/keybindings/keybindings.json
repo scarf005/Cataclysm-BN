@@ -1747,6 +1747,20 @@
   },
   {
     "type": "keybinding",
+    "id": "TAKE_OFF",
+    "category": "INVENTORY",
+    "name": "Take off selected item",
+    "bindings": [ { "input_method": "keyboard", "key": "T" } ]
+  },
+  {
+    "type": "keybinding",
+    "id": "DROP",
+    "category": "INVENTORY",
+    "name": "Drop selected item",
+    "bindings": [ { "input_method": "keyboard", "key": "d" } ]
+  },
+  {
+    "type": "keybinding",
     "id": "TOGGLE_EXAMINE",
     "category": "BIONICS",
     "name": "Toggle activate/examine",

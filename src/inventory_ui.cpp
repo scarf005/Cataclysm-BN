@@ -2516,6 +2516,19 @@ item *inventory_pick_selector::execute()
             if( selected ) {
                 return selected.any_item();
             }
+        } else if( input.action == "TAKE_OFF" || input.action == "DROP" ) {
+            // Only the common inventory registers these actions. Close it as the item menu
+            // does so a pending drop activity can run.
+            const auto &selected = get_selected();
+            if( selected.is_selectable() ) {
+                auto &target = *selected.any_item();
+                if( input.action == "TAKE_OFF" ) {
+                    u.takeoff( target );
+                } else {
+                    u.drop( target, u.bub_pos() );
+                }
+                return nullptr;
+            }
         } else if( handle_action( input.action ) ) {
             return nullptr;
         } else {

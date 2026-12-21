@@ -114,6 +114,8 @@ class common_inventory_selector : public inventory_pick_selector
 {
     public:
         explicit common_inventory_selector( player &p ) : inventory_pick_selector( p ) {
+            ctxt.register_action( "TAKE_OFF" );
+            ctxt.register_action( "DROP" );
             ctxt.register_action( "unload_all",
                                   to_translation( "Unload every carried item that can be unloaded" ) );
         }

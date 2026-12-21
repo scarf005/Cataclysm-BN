@@ -93,6 +93,64 @@ const auto cube_row = std::string{"item:test_1kg_cube"};
 
 } // namespace
 
+/// A client selects a row before invoking a drag action. Check the item after the common
+/// inventory closes and ensure a selection-only inventory cannot invoke either action.
+TEST_CASE("inventory clients can take off and drop the focused item", "[inventory_screens][mcp]") {
+    clear_all_state();
+    const auto carried = carried_items{};
+    auto& you = carried.you;
+    const auto guard = screen_guard{};
+    SECTION("pick only") {
+        auto selector = inventory_pick_selector(you);
+        selector.add_character_items(you);
+        open_stack([&] { CHECK(selector.execute() == nullptr); },
+                   [&](const snapshot_t&, const ec::screen_view& screen) {
+                       CHECK_FALSE(offers(screen, "TAKE_OFF"));
+                       CHECK_FALSE(offers(screen, "DROP"));
+                       return run_action("QUIT");
+                   });
+    }
+
+    const auto act = [&](const std::string& row, const std::string& action) {
+        auto reads = 0;
+        open_stack([&] { game_menus::inv::common(you); },
+                   [&](const snapshot_t&, const ec::screen_view& screen) {
+                       REQUIRE(screen.kind == "inventory");
+                       if (++reads == 1) {
+                           const auto check_key = [&](const auto& id, const auto& key) {
+                               const auto it =
+                                   std::ranges::find(screen.affordances, id, &ec::affordance::id);
+                               REQUIRE(it != screen.affordances.end());
+                               CHECK(std::ranges::contains(it->keys, key));
+                           };
+                           check_key("TAKE_OFF", "T");
+                           check_key("DROP", "d");
+                           return invoke_event(screen, "inventory:select", {.row = row});
+                       }
+                       REQUIRE(reads == 2);
+                       REQUIRE(screen.focus_row == row);
+                       return invoke_event(screen, action);
+                   });
+        CHECK(reads == 2);
+    };
+
+    SECTION("worn") {
+        you.worn.push_back(item::spawn("test_longshirt"));
+        auto* const shirt = you.worn.back();
+        act("item:test_longshirt", "TAKE_OFF");
+        CHECK_FALSE(you.is_wearing(*shirt));
+        CHECK(you.has_item(*shirt));
+    }
+    SECTION("carried or wielded") {
+        SECTION("carried") { REQUIRE_FALSE(you.is_wielding(*carried.rock)); }
+        SECTION("wielded") { REQUIRE(you.wield(*carried.rock)); }
+        act(rock_row, "DROP");
+        process_activity(you);
+        CHECK(std::ranges::contains(get_map().i_at(you.bub_pos()), carried.rock));
+        CHECK(you.has_item(*carried.cube));
+    }
+}
+
 /// The inventory selector used to publish only its drawn terminal. This opens the real pick
 /// selector over the avatar's items and checks that the entries are rows under the headings of
 /// their categories, keyed by the letters that pick them natively; that a client's select moves
