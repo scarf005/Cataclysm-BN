@@ -203,7 +203,6 @@ public:
     auto create_anomaly(
         const point_omt_ms& p, artifact_natural_property prop, bool create_rubble = true) -> void;
     auto draw_map(mapgendata& dat, const mapgen_generate_options& options) -> mapgen_result;
-    auto draw_office_tower(const mapgendata& dat) -> void;
     auto draw_temple(const mapgendata& dat) -> void;
     auto draw_mine(mapgendata& dat) -> void;
     auto draw_connections(const mapgendata& dat) -> void;
