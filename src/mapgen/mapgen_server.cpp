@@ -29,12 +29,16 @@
 #include "translations.h"
 #include "utils/enum_conversions.h"
 #include "utils/string_utils.h"
+#include "vehicle/vehicle.h"
+#include "vehicle/vehicle_part.h"
+#include "vehicle/vpart_position.h"
 #include "world.h"
 #include "worldfactory.h"
 
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <locale>
 #include <ranges>
@@ -121,7 +125,7 @@ auto add_computer(mapgen_constructor& m, const point_omt_ms& p, const nlohmann::
 }
 
 /// Do what exp-server cannot, because it needs the language or the state of the game.
-auto apply(mapgen_constructor& m, const nlohmann::json& effect) -> void {
+auto apply(mapgen_constructor& m, const nlohmann::json& effect, mission* const goal) -> void {
     const auto place = [&](const char* name) {
         const auto at = effect.at(name).get<std::array<int, 2>>();
         return point_omt_ms(at[0], at[1]);
@@ -141,7 +145,9 @@ auto apply(mapgen_constructor& m, const nlohmann::json& effect) -> void {
         add_computer(m, p, effect.at("setup"));
     } else if (kind == "npc") {
         const auto type = string_id<npc_template>(effect.at("class").get<std::string>());
-        if (auto* const who = g->find_npc(m.place_npc(p, type))) {
+        const auto id = m.place_npc(p, type);
+        if (goal != nullptr && effect.at("target").get<bool>()) { goal->set_target_npc_id(id); }
+        if (auto* const who = g->find_npc(id)) {
             for (const auto& trait : effect.at("traits")) {
                 who->set_mutation(trait_id(trait.get<std::string>()));
             }
@@ -186,6 +192,94 @@ auto apply(mapgen_constructor& m, const nlohmann::json& effect) -> void {
     }
 }
 
+const auto corners =
+    std::array{point_omt_sm(0, 0), point_omt_sm(1, 0), point_omt_sm(0, 1), point_omt_sm(1, 1)};
+
+/// Read a part of the answer as the engine reads a save.
+template <typename T> auto read(const nlohmann::json& value, T& target) -> void {
+    auto stream = std::istringstream(value.dump());
+    auto jsin = JsonIn(stream);
+    if (!jsin.read(target)) {
+        throw std::runtime_error("unreadable " + value.dump().substr(0, 80));
+    }
+}
+
+/// Do to a square that is in use what an update asks for. The game may hold pointers to its things,
+/// so nothing else is touched.
+auto change_places(mapgen_constructor& m, const nlohmann::json& changes) -> void {
+    const auto rows = [&](const char* const name, const auto& change) {
+        if (!changes.contains(name)) { return; }
+        for (const auto& row : changes.at(name)) {
+            change(point_omt_ms(row.at(0).get<int>(), row.at(1).get<int>()), row);
+        }
+    };
+    const auto text = [](const nlohmann::json& value) { return value.get<std::string>(); };
+
+    if (changes.contains("gone")) {
+        auto gone = std::vector<vehicle*>{};
+        for (const auto& row : changes.at("gone")) {
+            const auto& vehicles = m.submap_at_grid(corners.at(row.at(0).get<size_t>()))->vehicles;
+            gone.push_back(vehicles.at(row.at(1).get<size_t>()).get());
+        }
+        for (auto* const veh : gone) { m.destroy_vehicle(veh); }
+    }
+    rows("terrain", [&](const point_omt_ms& p, const nlohmann::json& row) {
+        m.ter_set(p, ter_str_id(text(row.at(2))).id());
+    });
+    rows("furniture", [&](const point_omt_ms& p, const nlohmann::json& row) {
+        m.furn_set(p, furn_str_id(text(row.at(2))).id());
+    });
+    rows("traps", [&](const point_omt_ms& p, const nlohmann::json& row) {
+        m.remove_trap(p);
+        m.trap_set(p, trap_str_id(text(row.at(2))).id());
+    });
+    rows("terrain_vars", [&](const point_omt_ms& p, const nlohmann::json& row) {
+        read(row.at(2), *m.ter_vars(p));
+    });
+    rows("furniture_vars", [&](const point_omt_ms& p, const nlohmann::json& row) {
+        read(row.at(2), *m.furn_vars(p));
+    });
+    rows("radiation", [&](const point_omt_ms& p, const nlohmann::json& row) {
+        m.set_radiation(p, row.at(2).get<int>());
+    });
+    rows("fields", [&](const point_omt_ms& p, const nlohmann::json& row) {
+        m.remove_all_fields(p);
+        for (const auto& field : row.at(2)) {
+            m.add_field(p, field_type_str_id(text(field.at(0))).id(), field.at(1).get<int>(),
+                        time_duration::from_turns(field.at(2).get<int>()));
+        }
+    });
+    rows("wiped", [&](const point_omt_ms& p, const nlohmann::json& /*row*/) {
+        m.delete_graffiti(p);
+        m.set_signage(p, "");
+    });
+    rows("items", [&](const point_omt_ms& p, const nlohmann::json& row) {
+        if (row.at(2).get<bool>()) { m.i_clear(p); }
+        for (const auto& save : row.at(3)) {
+            auto made = detached_ptr<item>{};
+            read(save, made);
+            m.add_item(p, std::move(made));
+        }
+    });
+    if (changes.contains("vehicles")) {
+        for (const auto& row : changes.at("vehicles")) {
+            auto made = std::make_unique<vehicle>();
+            read(row.at(1), *made);
+            auto& sm = *m.submap_at_grid(corners.at(row.at(0).get<size_t>()));
+            sm.is_uniform = false;
+            sm.vehicles.push_back(std::move(made));
+        }
+    }
+    if (changes.contains("spawns")) {
+        for (const auto& row : changes.at("spawns")) {
+            m.add_spawn(
+                mtype_id(text(row.at(0))), row.at(1).get<int>(),
+                point_omt_ms(row.at(2).get<int>(), row.at(3).get<int>()), row.at(6).get<bool>(),
+                row.at(4).get<int>(), row.at(5).get<int>(), text(row.at(7)));
+        }
+    }
+}
+
 /// Read a submap in the form of a save.
 auto fill(const mapgen_constructor& m, const point_omt_sm& corner, const nlohmann::json& save)
     -> void {
@@ -202,6 +296,104 @@ auto fill(const mapgen_constructor& m, const point_omt_sm& corner, const nlohman
     for (const auto& [name, value] : save.items()) {
         if (!std::ranges::contains(first, name)) { load(name, value); }
     }
+}
+
+struct question {
+    /// The members of the square beside its place and what is around it.
+    nlohmann::json square;
+    time_point when;
+};
+
+/// Ask for one square and take the answer. Without an answer the game stops. Returns false if
+/// exp-server cannot do it, and then nothing has changed.
+auto ask(mapgen_constructor& m, question asked,
+         const std::function<auto(const nlohmann::json& made)->void>& take) -> bool {
+    const auto pos = m.get_abs_omt();
+    auto& omap = get_overmapbuffer(m.get_bound_dimension());
+    auto joins = nlohmann::json::object();
+    for (const auto side : all_enum_values<cube_direction>()) {
+        if (const auto* const join = omap.join_used_at({pos, side})) {
+            joins[io::enum_to_string(side)] = *join;
+        }
+    }
+    auto& square = asked.square;
+    square["position"] = {pos.x(), pos.y(), pos.z()};
+    // The caller has seeded the generator, or wants another map each time, such as the map editor.
+    square["draw"] = rng(0, std::numeric_limits<int>::max());
+    square["terrain"] = omap.ter(pos).id().str();
+    square["around"] = around(omap, pos);
+    square["joins"] = std::move(joins);
+    const auto& mods = world_generator->active_world->info->active_mod_order;
+    auto request = nlohmann::json{
+        {"content", mapgen_server::content_of(mods)},
+        {"region", omap.get_settings(pos).id},
+        {"options", options_of_world()},
+        {"seed", g->get_seed()},
+        {"attempt", g->get_map_rerolls()},
+        {"dimension", m.get_bound_dimension().str()},
+        {"turn", to_turn<int>(asked.when)},
+        {"clock",
+         {{"start", to_turn<int>(calendar::start_of_cataclysm)},
+          {"evolution", to_turn<int>(monster_evolution::now())},
+          {"season", io::enum_to_string(season_of_year(calendar::turn))},
+          {"sunrise", to_turn<int>(sunrise(calendar::turn))},
+          {"sunset", to_turn<int>(sunset(calendar::turn))}}},
+    };
+    auto result = std::optional<bool>{};
+    while (!result) {
+        const auto special = omap.placement_at(pos);
+        if (special) {
+            square["special"] = {
+                {"id", special->id.str()},
+                {"overmap", {special->overmap.x(), special->overmap.y()}},
+                {"number", special->number},
+            };
+            if (special->args) {
+                auto args = std::ostringstream{};
+                auto jsout = JsonOut(args);
+                special->args->serialize(jsout);
+                square["special"]["args"] = nlohmann::json::parse(args.str());
+            }
+        }
+        request["squares"] = nlohmann::json::array({square});
+        calculation::demand("mapgen.generate/1", request, [&](const nlohmann::json& answer) {
+            const auto& made = answer.at("squares").at(0);
+            if (made.contains("refused")) {
+                debugmsg("exp-server cannot make the map of %s: %s",
+                         square.at("terrain").get<std::string>(),
+                         made.at("refused").get<std::string>());
+                result = false;
+                return;
+            }
+            if (made.contains("args") && !made.at("args").is_null()) {
+                auto args = mapgen_arguments{};
+                auto stream = std::istringstream(made.at("args").dump());
+                auto jsin = JsonIn(stream);
+                args.deserialize(jsin);
+                // Another square of the special came first, maybe with other arguments.
+                if (!omap.claim_mapgen_args(pos, args)) { return; }
+            }
+            take(made);
+            if (made.contains("faults")) {
+                for (const auto& fault : made.at("faults")) {
+                    debugmsg("%s", fault.get<std::string>());
+                }
+            }
+            result = true;
+        });
+    }
+    return *result;
+}
+
+/// The places where vehicles from other squares stand.
+auto taken_by_others(const mapgen_constructor& m) -> nlohmann::json {
+    const auto own = m.get_vehicles();
+    auto taken = nlohmann::json::array();
+    for (const auto& p : m.points_on_zlevel()) {
+        auto* const veh = veh_pointer_or_null(m.veh_at(p));
+        if (veh != nullptr && !std::ranges::contains(own, veh)) { taken.push_back({p.x(), p.y()}); }
+    }
+    return taken;
 }
 
 } // namespace
@@ -241,91 +433,53 @@ auto makes(const std::string& mapgen_id) -> bool {
 }
 
 auto make(mapgen_constructor& m, const square_options& options) -> std::optional<rest> {
-    const auto pos = m.get_abs_omt();
-    auto& omap = get_overmapbuffer(m.get_bound_dimension());
-    auto joins = nlohmann::json::object();
-    for (const auto side : all_enum_values<cube_direction>()) {
-        if (const auto* const join = omap.join_used_at({pos, side})) {
-            joins[io::enum_to_string(side)] = *join;
-        }
-    }
-    auto square = nlohmann::json{
-        {"position", {pos.x(), pos.y(), pos.z()}},
-        // The caller has seeded the generator, or wants another map each time, such as the map
-        // editor.
-        {"draw", rng(0, std::numeric_limits<int>::max())},
-        {"terrain", omap.ter(pos).id().str()},
-        {"around", around(omap, pos)},
-        {"joins", std::move(joins)},
-        {"density", options.density},
-    };
-    auto request = nlohmann::json{
-        {"content", content_of(world_generator->active_world->info->active_mod_order)},
-        {"region", omap.get_settings(pos).id},
-        {"options", options_of_world()},
-        {"seed", g->get_seed()},
-        {"attempt", g->get_map_rerolls()},
-        {"dimension", m.get_bound_dimension().str()},
-        {"turn", to_turn<int>(options.when)},
-        {"clock",
-         {{"start", to_turn<int>(calendar::start_of_cataclysm)},
-          {"evolution", to_turn<int>(monster_evolution::now())},
-          {"season", io::enum_to_string(season_of_year(calendar::turn))},
-          {"sunrise", to_turn<int>(sunrise(calendar::turn))},
-          {"sunset", to_turn<int>(sunset(calendar::turn))}}},
-    };
     auto result = std::optional<rest>{};
-    auto is_done = false;
-    while (!is_done) {
-        const auto special = omap.placement_at(pos);
-        if (special) {
-            square["special"] = {
-                {"id", special->id.str()},
-                {"overmap", {special->overmap.x(), special->overmap.y()}},
-                {"number", special->number},
-            };
-            if (special->args) {
-                auto args = std::ostringstream{};
-                auto jsout = JsonOut(args);
-                special->args->serialize(jsout);
-                square["special"]["args"] = nlohmann::json::parse(args.str());
-            }
-        }
-        request["squares"] = nlohmann::json::array({square});
-        calculation::demand("mapgen.generate/1", request, [&](const nlohmann::json& answer) {
-            const auto& made = answer.at("squares").at(0);
-            if (made.contains("refused")) {
-                debugmsg("exp-server cannot make the map of %s: %s",
-                         square.at("terrain").get<std::string>(),
-                         made.at("refused").get<std::string>());
-                is_done = true;
-                return;
-            }
-            if (!made.at("args").is_null()) {
-                auto args = mapgen_arguments{};
-                auto stream = std::istringstream(made.at("args").dump());
-                auto jsin = JsonIn(stream);
-                args.deserialize(jsin);
-                // Another square of the special came first, maybe with other arguments.
-                if (!omap.claim_mapgen_args(pos, args)) { return; }
-            }
-            is_done = true;
-            const auto corners = std::array{
-                point_omt_sm(0, 0), point_omt_sm(1, 0), point_omt_sm(0, 1), point_omt_sm(1, 1)};
+    ask(m, {.square = {{"density", options.density}}, .when = options.when},
+        [&](const nlohmann::json& made) {
             for (const auto i : std::views::iota(size_t{0}, corners.size())) {
                 fill(m, corners[i], made.at("submaps").at(i));
             }
-            for (const auto& effect : made.at("effects")) { apply(m, effect); }
-            for (const auto& fault : made.at("faults")) {
-                debugmsg("%s", fault.get<std::string>());
-            }
+            for (const auto& effect : made.at("effects")) { apply(m, effect, nullptr); }
             result = rest{
                 .extras = made.at("rest").at("extras").get<bool>(),
                 .spawns = made.at("rest").at("spawns").get<bool>(),
             };
         });
-    }
     return result;
+}
+
+auto updates(const std::string& update_id) -> bool {
+    return known.is_object() && !known.at("updates").contains(update_id);
+}
+
+auto change(mapgen_constructor& m, const change_options& options) -> std::optional<bool> {
+    auto base = nlohmann::json::array();
+    for (const auto& corner : corners) {
+        const auto* const sm = m.submap_at_grid(corner);
+        if (sm == nullptr) { return std::nullopt; }
+        auto save = std::ostringstream{};
+        auto jsout = JsonOut(save);
+        jsout.start_object();
+        sm->store(jsout);
+        jsout.end_object();
+        base.push_back(nlohmann::json::parse(save.str()));
+    }
+    auto square = nlohmann::json{
+        {"task", {{"update", {{"id", options.id}, {"verify", options.verify}}}}},
+        {"base", std::move(base)},
+        {"taken", taken_by_others(m)},
+    };
+    if (options.goal != nullptr) { square["mission"] = options.goal->get_id(); }
+    auto is_changed = false;
+    const auto is_done = ask(
+        m, {.square = std::move(square), .when = options.when}, [&](const nlohmann::json& made) {
+            if (made.value("blocked", false)) { return; }
+            change_places(m, made.at("changes"));
+            for (const auto& effect : made.at("effects")) { apply(m, effect, options.goal); }
+            is_changed = true;
+        });
+    if (!is_done) { return std::nullopt; }
+    return is_changed;
 }
 
 } // namespace mapgen_server

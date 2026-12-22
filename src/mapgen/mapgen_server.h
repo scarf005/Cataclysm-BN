@@ -11,6 +11,7 @@
 #include <vector>
 
 class mapgen_constructor;
+class mission;
 
 /// Maps that exp-server makes from the mapgen data. It names those that this engine still has to
 /// make, and they come from the C++ generator.
@@ -44,5 +45,21 @@ struct square_options {
 /// Fill the empty submaps of `m`. Without an answer the game stops, so that no hole in the map
 /// reaches a save. Nothing changes if exp-server cannot make this one square.
 auto make(mapgen_constructor& m, const square_options& options) -> std::optional<rest>;
+
+/// Whether exp-server knows the update with this ID.
+auto updates(const std::string& update_id) -> bool;
+
+struct change_options {
+    std::string id;
+    /// The mission that wants the change.
+    mission* goal = nullptr;
+    /// Change nothing if a vehicle is in the way.
+    bool verify = false;
+    time_point when;
+};
+
+/// Change a square that is there already. Returns false if a vehicle is in the way, and nothing if
+/// exp-server cannot do it.
+auto change(mapgen_constructor& m, const change_options& options) -> std::optional<bool>;
 
 } // namespace mapgen_server

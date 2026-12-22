@@ -499,11 +499,12 @@ void mission_util::set_assign_om_target( const JsonObject &jo,
     funcs.emplace_back( mission_func );
 }
 
-bool mission_util::set_update_mapgen( const JsonObject &jo,
-                                      std::vector<std::function<void( mission *miss )>> &funcs )
+auto mission_util::set_update_mapgen( const JsonObject &jo,
+                                      std::vector<std::function<void( mission *miss )>> &funcs,
+                                      const std::string &update_id ) -> bool
 {
     bool defer = false;
-    mapgen_update_func update_map = add_mapgen_update_func( jo, defer );
+    auto update_map = add_mapgen_update_func( jo, defer, update_id );
     if( defer ) {
         jo.allow_omitted_members();
         return false;
@@ -527,8 +528,9 @@ bool mission_util::set_update_mapgen( const JsonObject &jo,
     return true;
 }
 
-bool mission_util::load_funcs( const JsonObject &jo,
-                               std::vector<std::function<void( mission *miss )>> &funcs )
+auto mission_util::load_funcs( const JsonObject &jo,
+                               std::vector<std::function<void( mission *miss )>> &funcs,
+                               const std::string &phase ) -> bool
 {
     if( jo.has_string( "reveal_om_ter" ) ) {
         const std::string target_terrain = jo.get_string( "reveal_om_ter" );
@@ -542,12 +544,13 @@ bool mission_util::load_funcs( const JsonObject &jo,
 
     if( jo.has_object( "update_mapgen" ) ) {
         JsonObject update_mapgen = jo.get_object( "update_mapgen" );
-        if( !set_update_mapgen( update_mapgen, funcs ) ) {
+        if( !set_update_mapgen( update_mapgen, funcs, phase + "/0" ) ) {
             return false;
         }
     } else {
+        auto index = 0;
         for( JsonObject update_mapgen : jo.get_array( "update_mapgen" ) ) {
-            if( !set_update_mapgen( update_mapgen, funcs ) ) {
+            if( !set_update_mapgen( update_mapgen, funcs, string_format( "%s/%d", phase, index++ ) ) ) {
                 return false;
             }
         }
@@ -556,10 +559,12 @@ bool mission_util::load_funcs( const JsonObject &jo,
     return true;
 }
 
-bool mission_type::parse_funcs( const JsonObject &jo, std::function<void( mission * )> &phase_func )
+auto mission_type::parse_funcs( const JsonObject &jo,
+                                std::function<void( mission * )> &phase_func,
+                                const std::string &phase ) -> bool
 {
     std::vector<std::function<void( mission *miss )>> funcs;
-    if( !mission_util::load_funcs( jo, funcs ) ) {
+    if( !mission_util::load_funcs( jo, funcs, phase ) ) {
         return false;
     }
 

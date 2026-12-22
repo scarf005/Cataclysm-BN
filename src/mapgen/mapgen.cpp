@@ -5784,7 +5784,34 @@ auto update_mapgen_function_json::update_map(
     return true;
 }
 
-auto add_mapgen_update_func(const JsonObject& jo, bool& defer) -> mapgen_update_func {
+namespace {
+
+struct remote_update {
+    std::string id;
+    tripoint_abs_omt pos;
+    mission* goal = nullptr;
+    bool verify = false;
+};
+
+/// Let exp-server change a square of the active dimension. Returns nothing if it cannot.
+auto change_remotely(const remote_update& update) -> std::optional<bool> {
+    if (!mapgen_server::updates(update.id) || update.pos == overmap::invalid_tripoint) {
+        return std::nullopt;
+    }
+    auto m = mapgen_constructor(MAPBUFFER_REGISTRY.get(g_active_dimension_id));
+    m.load(update.pos);
+    return mapgen_server::change(
+        m,
+        {.id = update.id,
+         .goal = update.goal,
+         .verify = update.verify,
+         .when = calendar::start_of_cataclysm});
+}
+
+} // namespace
+
+auto add_mapgen_update_func(const JsonObject& jo, bool& defer, const std::string& update_id)
+    -> mapgen_update_func {
     if (jo.has_string("mapgen_update_id")) {
         const std::string mapgen_update_id = jo.get_string("mapgen_update_id");
         const auto update_function =
@@ -5800,9 +5827,11 @@ auto add_mapgen_update_func(const JsonObject& jo, bool& defer) -> mapgen_update_
         const auto null_function = [](const tripoint_abs_omt&, mission*) {};
         return null_function;
     }
-    const auto update_function = [json_data](const tripoint_abs_omt& omt_pos, mission* miss) {
-        json_data.update_map(omt_pos, tripoint_rel_ms::zero(), miss);
-    };
+    const auto update_function =
+        [json_data, update_id](const tripoint_abs_omt& omt_pos, mission* miss) {
+            if (change_remotely({.id = update_id, .pos = omt_pos, .goal = miss})) { return; }
+            json_data.update_map(omt_pos, tripoint_rel_ms::zero(), miss);
+        };
     defer = mapgen_defer::defer;
     mapgen_defer::jsi = JsonObject();
     return update_function;
@@ -5814,6 +5843,9 @@ auto run_mapgen_update_func(
     const auto update_function = update_mapgen.find(update_mapgen_id);
 
     if (update_function == update_mapgen.end() || update_function->second.empty()) { return false; }
+    const auto changed = change_remotely(
+        {.id = update_mapgen_id, .pos = omt_pos, .goal = miss, .verify = cancel_on_collision});
+    if (changed) { return *changed; }
     return update_function->second[0]
         ->update_map(omt_pos, tripoint_rel_ms::zero(), miss, cancel_on_collision);
 }
@@ -5822,6 +5854,15 @@ auto run_mapgen_update_func(
     const std::string& update_mapgen_id, mapgendata& dat, const bool cancel_on_collision) -> bool {
     const auto update_function = update_mapgen.find(update_mapgen_id);
     if (update_function == update_mapgen.end() || update_function->second.empty()) { return false; }
+    if (mapgen_server::updates(update_mapgen_id)) {
+        const auto changed = mapgen_server::change(
+            dat.m,
+            {.id = update_mapgen_id,
+             .goal = dat.mission(),
+             .verify = cancel_on_collision,
+             .when = dat.when()});
+        if (changed) { return *changed; }
+    }
     return update_function->second[0]->update_map(dat, point_rel_ms::zero(), cancel_on_collision);
 }
 
