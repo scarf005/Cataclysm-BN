@@ -18,7 +18,6 @@
 #include <utility>
 #include <vector>
 
-#include "action.h"
 #include "game/bodypart.h"
 #include "calendar.h"
 #include "character_id.h"
@@ -34,10 +33,10 @@
 #include "bionics.h"
 #include "game_constants.h"
 #include "inventory.h"
-#include "item.h"
+#include "filter_utils.h"
+#include "location_vector.h"
 #include "item_handling_util.h"
 #include "memory_fast.h"
-#include "mtype.h"
 #include "pimpl.h"
 #include "player_activity_ptr.h"
 #include "pldata.h"
@@ -47,6 +46,7 @@
 #include "item/stomach.h"
 #include "utils/string_formatter.h"
 #include "type_id.h"
+#include "utils/detached_ptr.h"
 #include "units.h"
 #include "visitable.h"
 #include "weighted_list.h"
@@ -71,6 +71,7 @@ namespace engine_client
 {
 struct fact;
 } // namespace engine_client
+struct attack_statblock;
 struct bionic;
 struct char_encumbrance_data;
 struct construction;
@@ -83,6 +84,7 @@ struct pathfinding_settings;
 struct points_left;
 struct trap;
 template <typename E> struct enum_traits;
+template <typename Type> struct comp_selection;
 
 
 enum class recipe_filter_flags : int;
@@ -93,6 +95,7 @@ struct requirement_data;
 struct item_comp;
 struct tool_comp;
 
+enum action_id : int;
 enum class character_stat : char;
 
 constexpr int MAX_CLAIRVOYANCE = 40;
@@ -836,7 +839,7 @@ class Character : public Creature, public location_visitable<Character>
         bool has_trait( const trait_id &b ) const override;
 
         /** Returns true if the player has one of the traits from set */
-        bool has_one_of_traits( const TraitSet &trait_set ) const;
+        auto has_one_of_traits( const std::set<trait_id> &trait_set ) const -> bool;
 
         /** Returns true if the player has the entered starting trait */
         bool has_base_trait( const trait_id &b ) const;
@@ -1215,12 +1218,7 @@ class Character : public Creature, public location_visitable<Character>
 
         struct has_mission_item_filter {
             int mission_id;
-            VisitResponse operator()( detached_ptr<item> &&it ) {
-                if( it->mission_id == mission_id ) {
-                    detached_ptr<item> destroyed = std::move( it );
-                }
-                return VisitResponse::NEXT;
-            }
+            auto operator()( detached_ptr<item> &&it ) -> VisitResponse;
         };
 
         // -2 position is 0 worn index, -3 position is 1 worn index, etc

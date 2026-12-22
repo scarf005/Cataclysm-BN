@@ -9,7 +9,6 @@
 #include "game/bodypart.h"
 #include "game_constants.h"
 #include "hash_utils.h"
-#include "item.h"
 #include "item/item_stack.h"
 #include "legacy_pathfinding.h"
 #include "lightmap.h"
@@ -64,6 +63,7 @@ class character_id;
 class computer;
 class field;
 class field_entry;
+class item;
 class map_cursor;
 class mapbuffer;
 class mapgendata;

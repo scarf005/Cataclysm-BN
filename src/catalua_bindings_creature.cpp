@@ -33,6 +33,7 @@
 #include "map/field_type.h"
 #include "map/map.h"
 #include "game/monfaction.h"
+#include "item.h"
 #include "monster.h"
 #include "morale_types.h"
 #include "mtype.h"

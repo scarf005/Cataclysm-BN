@@ -23,7 +23,6 @@
 #include "game/damage.h"
 #include "effect.h"
 #include "enums.h"
-#include "item.h"
 #include "game/location_ptr.h"
 #include "location_vector.h"
 #include "pldata.h"

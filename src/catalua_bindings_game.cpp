@@ -22,6 +22,7 @@
 #include "inventory.h"
 #include "math/line.h"
 #include "catalua/lua_action_menu.h"
+#include "item.h"
 #include "map/lightmap.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"

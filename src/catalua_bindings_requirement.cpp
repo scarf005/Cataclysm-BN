@@ -3,6 +3,7 @@
 #include "catalua_bindings_utils.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
+#include "item.h"
 
 #include "requirements.h"
 #include "inventory.h"

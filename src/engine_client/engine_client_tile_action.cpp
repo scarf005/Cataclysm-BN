@@ -4,6 +4,7 @@
 #include "game.h"
 #include "game_client/client_input.h"
 #include "input.h"
+#include "item.h"
 #include "known_square.h"
 #include "map/map.h"
 #include "math/line.h"

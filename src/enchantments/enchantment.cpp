@@ -12,6 +12,7 @@
 #include "enchantment_vision.h"
 #include "enums.h"
 #include "game/bodypart.h"
+#include "item.h"
 #include "json.h"
 #include "magic/magic.h"
 #include "map/map.h"

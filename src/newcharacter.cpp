@@ -65,6 +65,7 @@
 #include "ranged.h"
 #include "recipe.h"
 #include "craft/recipe_dictionary.h"
+#include "item.h"
 #include "rng.h"
 #include "scenario.h"
 #include "sdltiles.h"

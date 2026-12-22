@@ -7,6 +7,7 @@
 #include "debug.h"
 #include "engine_client/engine_client_mode.h"
 #include "engine_client/protocol_engine.h"
+#include "event/event.h"
 #include "filesystem.h"
 #include "game.h"
 #include "game_client/client_memory.h"

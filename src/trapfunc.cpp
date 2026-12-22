@@ -1,6 +1,7 @@
 #include "avatar.h"
 #include "game/bodypart.h"
 #include "calendar.h"
+#include "catalua/catalua_icallback_actor.h"
 #include "character.h"
 #include "character_functions.h"
 #include "creature.h"

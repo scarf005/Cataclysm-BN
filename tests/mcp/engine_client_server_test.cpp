@@ -1,3 +1,4 @@
+#include "action.h"
 #include "avatar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"

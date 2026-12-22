@@ -28,7 +28,6 @@
 #include "game_constants.h"
 #include "int_id.h"
 #include "inventory.h"
-#include "item.h"
 #include "math/line.h"
 #include "utils/lru_cache.h"
 #include "pimpl.h"

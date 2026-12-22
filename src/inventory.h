@@ -14,13 +14,18 @@
 #include <vector>
 
 #include "coordinates.h"
-#include "item.h"
+#include "filter_utils.h"
+#include "location_vector.h"
+#include "type_id.h"
 #include "units.h"
+#include "utils/detached_ptr.h"
 #include "visitable.h"
 
 class Character;
 class JsonIn;
 class JsonOut;
+class item;
+class item_location;
 class item_stack;
 class map;
 class npc;

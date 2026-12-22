@@ -4,6 +4,7 @@
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catacharset.h"
+#include "catalua/catalua_icallback_actor.h"
 #include "character.h"
 #include "color.h"
 #include "craft_command.h"

@@ -35,6 +35,7 @@
 #include "monstergenerator.h"
 #include "game/monster_hallucination.h"
 #include "behavior/monster_oracle.h"
+#include "item.h"
 #include "mtype.h"
 #include "npc.h"
 #include "options.h"

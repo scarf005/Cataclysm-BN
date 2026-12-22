@@ -15,6 +15,7 @@
 #include "flag.h"
 #include "gun_mode.h"
 #include "hsv_color.h"
+#include "item.h"
 #include "itype.h"
 #include "map/emit.h"
 #include "martialarts.h"

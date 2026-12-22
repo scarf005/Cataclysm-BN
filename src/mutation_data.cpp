@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "catalua/catalua_icallback_actor.h"
 #include "utils/assign.h"
 #include "game/bodypart.h"
 #include "color.h"
@@ -18,6 +19,7 @@
 #include "utils/generic_factory.h"
 #include "json.h"
 #include "memory_fast.h"
+#include "mtype.h"
 #include "rng.h"
 #include "utils/string_formatter.h"
 #include "utils/string_id.h"

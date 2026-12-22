@@ -13,6 +13,7 @@
 #include "game_client/client_interaction_validation.h"
 #include "game_client/client_memory.h"
 #include "input.h"
+#include "item.h"
 #include "map/map.h"
 #include "messages.h"
 #include "monster.h"

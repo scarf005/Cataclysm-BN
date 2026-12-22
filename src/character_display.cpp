@@ -15,6 +15,7 @@
 #include "engine_client/engine_client_panels.h"
 #include "game.h"
 #include "input.h"
+#include "item.h"
 #include "melee.h"
 #include "messages.h"
 #include "mutation.h"
