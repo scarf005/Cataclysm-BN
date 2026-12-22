@@ -221,7 +221,7 @@ TEST_CASE(
 
 /// Looks up an OMT that is not on disk, then saves the OMT. Expects the next lookup to read the
 /// saved OMT from disk. Also looks up the OMT between save() and the commit, as an on_game_save
-/// Lua hook can. That lookup misses the uncommitted OMT. The lookup after the commit must find it.
+/// Lua hook can. That lookup must find what the open save has.
 TEST_CASE("finds a saved OMT after an earlier lookup missed it", "[world][sqlite]") {
     const auto evicted = GENERATE(false, true);
     CAPTURE(evicted);
@@ -247,9 +247,9 @@ TEST_CASE("finds a saved OMT after an earlier lookup missed it", "[world][sqlite
     if (evicted) { buffer.unload_omt(dimension_save_omt); }
     w->start_save_tx();
     buffer.save(false, false, false);
-    buffer.lookup_submap(base);
+    CHECK(buffer.lookup_submap(base) != nullptr);
     w->commit_save_tx();
-    if (!evicted) { buffer.unload_omt(dimension_save_omt, false); }
+    buffer.unload_omt(dimension_save_omt, false);
     REQUIRE(buffer.lookup_submap_in_memory(base) == nullptr);
 
     const auto* restored = buffer.lookup_submap(base);

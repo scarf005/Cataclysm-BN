@@ -17320,6 +17320,8 @@ void game::quickload()
         } );
         get_overmapbuffer( current_dimension_id_ ).clear();
         try {
+            // Opens the world at its last save, also if the server refused to save this game.
+            world_generator->set_active_world( active_world->info );
             // Doesn't need to load mod files again for the same world
             setup( false );
         } catch( const std::exception &err ) {
