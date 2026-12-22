@@ -4,6 +4,7 @@
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_state.h"
 #include "map/map.h"
 #include "map_helpers.h"
 #include "player_activity.h"

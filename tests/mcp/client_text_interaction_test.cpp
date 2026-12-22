@@ -8,6 +8,7 @@
 #include "cursesport.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_contract.h"
+#include "engine_client/engine_client_state.h"
 #include "fstream_utils.h"
 #include "game_client/client_command.h"
 #include "game_client/client_input.h"

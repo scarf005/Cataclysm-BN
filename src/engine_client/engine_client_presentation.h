@@ -2,7 +2,8 @@
 
 #include "animation.h"
 #include "coordinates.h"
-#include "engine_client_state.h"
+#include "engine_client/look.h"
+#include "engine_client/map_position.h"
 #include "enums.h"
 #include "type_id.h"
 #include "units_angle.h"

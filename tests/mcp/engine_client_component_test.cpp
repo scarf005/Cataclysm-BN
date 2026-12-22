@@ -5,6 +5,7 @@
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_state.h"
 #include "game.h"
 #include "game_client/client_input.h"
 #include "game_client/client_interaction.h"

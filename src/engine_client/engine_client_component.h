@@ -1,7 +1,9 @@
 #pragma once
 
-#include "engine_client_contract.h"
-#include "engine_client_state.h"
+#include "engine_client/boundary.h"
+#include "engine_client/item_row.h"
+#include "engine_client/look.h"
+#include "engine_client/map_position.h"
 #include "game_client/client_interaction.h"
 
 #include <cstdint>

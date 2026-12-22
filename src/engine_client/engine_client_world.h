@@ -2,7 +2,9 @@
 
 #include "color.h"
 #include "coordinates.h"
-#include "engine_client_state.h"
+#include "engine_client/item_row.h"
+#include "engine_client/look.h"
+#include "engine_client/map_position.h"
 #include "math/line.h"
 #include "type_id.h"
 
@@ -19,6 +21,7 @@ class map;
 namespace engine_client {
 struct snapshot;
 struct world_patch;
+struct world_state;
 } // namespace engine_client
 
 /// What the avatar currently sees and remembers, as the owned `world_state` of the 0.1 contract.

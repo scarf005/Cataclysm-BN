@@ -101,13 +101,6 @@ struct cell {
     auto operator->() const -> const cell_facts* { return &*facts; }
     auto operator<=>(const cell&) const = default;
 };
-/// A direction the native game names: a stable id (`north`, `southwest_above`, `center`, `above`)
-/// and its name in the connection's language.
-struct heading {
-    std::string id = {};
-    std::string name = {};
-    auto operator<=>(const heading&) const = default;
-};
 /// A hurt creature's health in the fifths and color of the native look-around bar.
 struct entity_health {
     int fifths = 0;

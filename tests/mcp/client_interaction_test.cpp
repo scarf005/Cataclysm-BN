@@ -23,6 +23,7 @@
 #include "engine_client/game_session.h"
 #include "engine_client/item_facts.h"
 #include "engine_client/message_feed.h"
+#include "engine_client/tile_description.h"
 #include "engine_client/tile_parts.h"
 #include "faction.h"
 #include "game.h"

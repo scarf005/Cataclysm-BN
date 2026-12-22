@@ -5,6 +5,7 @@
 #include "engine_client/engine_client_wire.h"
 #include "engine_client/engine_client_world.h"
 #include "engine_client/squad_followers.h"
+#include "engine_client/tile_description.h"
 #include "game.h"
 #include "game_client/client_input.h"
 #include "game_client/client_memory.h"

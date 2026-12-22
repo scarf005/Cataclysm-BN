@@ -1,5 +1,7 @@
 #include "catch/catch.hpp"
 #include "engine_client/engine_client_wire.h"
+#include "engine_client/look.h"
+#include "engine_client/tile_description.h"
 
 #include <nlohmann/json.hpp>
 #include <string>

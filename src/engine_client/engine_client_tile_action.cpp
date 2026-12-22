@@ -1,5 +1,6 @@
 #include "action.h"
 #include "avatar.h"
+#include "engine_client/tile_description.h"
 #include "engine_client_contract.h"
 #include "game.h"
 #include "game_client/client_input.h"

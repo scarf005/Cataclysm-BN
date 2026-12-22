@@ -30,5 +30,12 @@ struct bounds {
 };
 /// Whether `at` is a square of `area`: in its dimension and within its corners, both included.
 auto inside(const bounds& area, const position& at) -> bool;
+/// A direction the native game names: a stable id (`north`, `southwest_above`, `center`, `above`)
+/// and its name in the connection's language.
+struct heading {
+    std::string id = {};
+    std::string name = {};
+    auto operator<=>(const heading&) const = default;
+};
 
 } // namespace engine_client
