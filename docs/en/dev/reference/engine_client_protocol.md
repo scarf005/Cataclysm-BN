@@ -72,7 +72,9 @@ Every other `operation.kind` expects `{boundary_id, revision}`. A stale `expect`
 | `travel`, `context`   | `pos`                                    | Click a map square with the left or the right button.                                |
 | `tile_action`         | `action_id`, `pos`                       | Run an action that `bn.world.describe` lists for the square.                         |
 | `set_mode`            | `mode`, `value`                          | Set a mode of `avatar.modes`.                                                        |
-| `pickup`, `drop`      | `item_id`, `count`                       | Pick up from `avatar.ground` or drop from `avatar.inventory`.                        |
+| `pickup`, `drop`      | `item_id`, `count`                       | Pick up from `avatar.ground`, or drop a row of the inventory or ground.              |
+| `wield`, `wear`       | `item_id`                                | Wield or wear a row of `avatar.inventory` or `avatar.ground`.                        |
+| `unwield`, `take_off` | `item_id`                                | Put away the wielded row, or take off a worn one.                                    |
 | `choose`, `set_count` | `choice_id`, and `count` for `set_count` | Run a row of the top screen's list. `choice_id` is the `id` that the row shows.      |
 | `fill`                | `field_id`, `value`, `submit`            | Run the native command of a text field.                                              |
 | `set_target`          | `pos`, `candidate_id?`                   | Move the cursor of a target screen.                                                  |
@@ -97,6 +99,8 @@ A list row that stands for items has `item`, and so has every entry of `avatar.i
 | `storage_ml`  | The carry volume the item adds while worn; absent when none. It is no container: the carried items share one volume and belong to no bag. |
 | `capacity_ml` | The most a container holds; absent for other items.                                                                                       |
 | `contents`    | What a container or holster holds: `[{name, look, volume_ml, weight_g, count}]`; absent when empty. These have no row id of their own.    |
+
+Every entry of `avatar.inventory` and `avatar.ground` also has `actions`: the `operation.kind`s of the table above that take its `id` now. They run the same native code as the keys, so time, refusals and safe mode are the same, and a native question opens as a screen. A refusal the list cannot foresee, such as armour that does not fit, is logged as the keys log it. Ids are positions in the list and change with it.
 
 `avatar.load` is the carried load against its limits: `{volume_ml, volume_capacity_ml, weight_g, weight_capacity_g}`.
 

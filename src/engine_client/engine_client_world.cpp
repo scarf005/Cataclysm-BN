@@ -1284,6 +1284,17 @@ auto stack_label(const label_options& options) -> std::string {
     return caption;
 }
 
+/// The verbs of a row of items like `thing` in `slot`, or on the ground without one.
+auto actions_of(const item& thing, const std::optional<std::string>& slot)
+    -> std::vector<std::string> {
+    if (slot == "worn") { return {"take_off", "drop"}; }
+    if (slot == "wielded") { return {"unwield", "drop"}; }
+    auto result = std::vector<std::string>{slot ? "drop" : "pickup"};
+    if (!thing.made_of(LIQUID)) { result.emplace_back("wield"); }
+    if (thing.is_armor()) { result.emplace_back("wear"); }
+    return result;
+}
+
 /// One inventory row for a stack of equal items, named the way the native lists show it.
 auto stack_entry(
     const Character& who, const std::vector<item*>& items,
@@ -1308,7 +1319,8 @@ auto stack_entry(
         .slot = slot,
         .durability = std::move(durability),
         .label = stack_label({.items = items, .name = name, .slot = slot}),
-        .facts = facts_of(who, items)};
+        .facts = facts_of(who, items),
+        .actions = actions_of(thing, slot)};
 }
 
 /// Gives each row its place in the list, `item:@<list>:<n>`: the same state gives the same ids in

@@ -623,12 +623,12 @@ TEST_CASE("every 0.1 operation is an invoke", "[engine_client_component]") {
         const auto pickup = ec::resolve_invoke(
             map, {.affordance_id = "bn:pickup", .args = {.row = "item:3f9a", .count = 2}});
         REQUIRE(pickup);
-        CHECK_FALSE(std::get<ec::item_operation>(*pickup).drop);
+        CHECK(std::get<ec::item_operation>(*pickup).verb == ec::item_verb::pickup);
         CHECK(std::get<ec::item_operation>(*pickup).count == 2U);
         const auto drop = ec::resolve_invoke(
             map, {.affordance_id = "bn:drop", .args = {.row = "item:77c1", .count = 1}});
         REQUIRE(drop);
-        CHECK(std::get<ec::item_operation>(*drop).drop);
+        CHECK(std::get<ec::item_operation>(*drop).verb == ec::item_verb::drop);
     }
 }
 

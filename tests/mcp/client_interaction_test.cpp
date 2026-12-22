@@ -1437,7 +1437,7 @@ TEST_CASE(
         CHECK_FALSE(engine_client::item_operation_stack({.item_id = "item:none", .count = 1}));
         CHECK_FALSE(engine_client::item_operation_stack({.item_id = test_1kg_cube, .count = 4}));
         CHECK_FALSE(engine_client::item_operation_stack(
-            {.drop = true, .item_id = test_1kg_cube, .count = 1}));
+            {.verb = engine_client::item_verb::drop, .item_id = test_1kg_cube, .count = 1}));
     }
     SECTION("pickup moves only the asked count to the avatar") {
         engine_client::run_item_operation({.item_id = test_1kg_cube, .count = 2});
@@ -1454,11 +1454,53 @@ TEST_CASE(
         });
         REQUIRE(carried != stacks.inventory.end());
         const auto before = ground_item_count(itype_id("test_1kg_cube"));
-        engine_client::run_item_operation({.drop = true, .item_id = carried->row.id, .count = 2});
+        engine_client::run_item_operation(
+            {.verb = engine_client::item_verb::drop, .item_id = carried->row.id, .count = 2});
         REQUIRE(you.activity);
         process_activity(you);
         CHECK(ground_item_count(itype_id("test_1kg_cube")) == before + 2);
     }
+}
+/// Each row offers its verbs, and wear, take off, wield and drop act on it as their keys do.
+TEST_CASE(
+    "an item operation wears, takes off, wields and drops the row it names",
+    "[client][interaction][mcp][engine_client_contract]") {
+    using engine_client::item_verb;
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    add_ground_item(itype_id("test_longshirt"));
+    const auto row = [&] {
+        auto stacks = engine_client::world::item_stacks(get_map(), you);
+        std::ranges::copy(stacks.ground, std::back_inserter(stacks.inventory));
+        const auto found =
+            std::ranges::find(stacks.inventory, "test_longshirt", [](const auto& stack) {
+                return stack.row.appearance.id.value_or("");
+            });
+        REQUIRE(found != stacks.inventory.end());
+        return found->row;
+    };
+    const auto run = [&](const item_verb verb) {
+        const auto moves = you.moves;
+        REQUIRE(engine_client::run_item_operation({.verb = verb, .item_id = row().id}));
+        CHECK(you.moves < moves);
+    };
+
+    CHECK(row().actions == std::vector<std::string>{"pickup", "wield", "wear"});
+    CHECK_FALSE(
+        engine_client::item_operation_stack({.verb = item_verb::take_off, .item_id = row().id}));
+    run(item_verb::wear);
+    CHECK(row().slot == "worn");
+    CHECK(row().actions == std::vector<std::string>{"take_off", "drop"});
+    run(item_verb::take_off);
+    CHECK(row().slot == "carried");
+    CHECK(row().actions == std::vector<std::string>{"drop", "wield", "wear"});
+    run(item_verb::wield);
+    CHECK(row().slot == "wielded");
+    CHECK(row().actions == std::vector<std::string>{"unwield", "drop"});
+    // Putting a weapon away asks where to, which a test cannot answer: drop it instead.
+    REQUIRE(engine_client::run_item_operation({.verb = item_verb::drop, .item_id = row().id}));
+    process_activity(you);
+    CHECK(row().slot == std::nullopt);
 }
 TEST_CASE(
     "an item operation counts a row of a charges item in charges",
@@ -1491,7 +1533,8 @@ TEST_CASE(
         you.i_add(item::spawn(bits, calendar::turn, 30));
         const auto carried = row(true);
         CHECK(carried.count == 30);
-        engine_client::run_item_operation({.drop = true, .item_id = carried.id, .count = 30});
+        engine_client::run_item_operation(
+            {.verb = engine_client::item_verb::drop, .item_id = carried.id, .count = 30});
         REQUIRE(you.activity);
         process_activity(you);
         CHECK(ground_charges(bits) == 30);
@@ -1499,7 +1542,8 @@ TEST_CASE(
     }
     SECTION("drop of part of a carried row puts that many charges on the ground") {
         you.i_add(item::spawn(bits, calendar::turn, 30));
-        engine_client::run_item_operation({.drop = true, .item_id = row(true).id, .count = 10});
+        engine_client::run_item_operation(
+            {.verb = engine_client::item_verb::drop, .item_id = row(true).id, .count = 10});
         REQUIRE(you.activity);
         process_activity(you);
         CHECK(ground_charges(bits) == 10);

@@ -94,14 +94,22 @@ auto read_operation(const json& value) -> command_operation {
         members(value, {"kind", "mode", "value"});
         return mode_operation{.mode = id(value, "mode"), .value = id(value, "value")};
     }
-    if (kind == "pickup" || kind == "drop") {
-        members(value, {"kind", "item_id", "count"});
+    if (const auto verb = item_verb_named(kind)) {
+        // Only a pickup or a drop says how many.
+        const auto counted = *verb == item_verb::pickup || *verb == item_verb::drop;
+        if (counted) {
+            members(value, {"kind", "item_id", "count"});
+        } else {
+            members(value, {"kind", "item_id"});
+        }
         return item_operation{
-            .drop = kind == "drop",
+            .verb = *verb,
             .item_id = id(value, "item_id"),
-            .count = static_cast<std::uint64_t>(
-                integer(value, "count",
-                        {.low = 1, .high = static_cast<std::int64_t>(maximum_safe_integer)}))};
+            .count =
+                counted ? static_cast<std::uint64_t>(integer(
+                              value, "count",
+                              {.low = 1, .high = static_cast<std::int64_t>(maximum_safe_integer)}))
+                        : 1};
     }
     const auto parsed = game_client::parse_interaction_operation(kind);
     // `invoke` is read above.

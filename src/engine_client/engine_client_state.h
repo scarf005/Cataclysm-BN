@@ -322,6 +322,9 @@ struct inventory_entry {
     /// condition marker as color markup, then the translated slot for a wielded or worn item.
     std::string label = {};
     item_row_facts facts = {};
+    /// The `item_operation` verbs a client may run on the row by its `id`. The game may still
+    /// refuse one as it runs, and says why.
+    std::vector<std::string> actions = {};
     auto operator<=>(const inventory_entry&) const = default;
 };
 /// The native sidebar as the terminal shows it: the side it sits on, its width in columns and its

@@ -461,6 +461,7 @@ auto write(json_writer& out, const inventory_entry& value) -> void {
         member_if(out, "count", value.count);
         member_if(out, "slot", value.slot);
         member(out, "item", value.facts);
+        member(out, "actions", value.actions);
         if (value.durability) {
             out.key("durability");
             out.object([&] {
