@@ -255,7 +255,8 @@ static void init_global_game_state(
 
     new_avatar();
 
-    g->m = map();
+    // The size a game gives its map, see game::setup().
+    g->m = map(g_mapsize);
     disable_mapgen = true;
 
     g->m.load(g->m.get_abs_sub(), false);

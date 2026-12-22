@@ -220,16 +220,17 @@ auto move_player_out_of_the_way() -> void {
 }
 
 auto spawn_test_monster(const std::string& monster_type, const tripoint_bub_ms& start) -> monster& {
+    REQUIRE(get_map().inbounds(start));
     monster* const added = g->place_critter_at(mtype_id(monster_type), start);
     REQUIRE(added);
     return *added;
 }
 
-// Build a map of size MAPSIZE_X x MAPSIZE_Y around tripoint_bub_ms::zero() with a given
+// Build a map of size g_mapsize_x x g_mapsize_y around tripoint_bub_ms::zero() with a given
 // terrain, and no furniture, traps, or items.
 void build_test_map(const ter_id& terrain) {
     for (const tripoint_bub_ms& p : g->m.points_in_rectangle(
-             tripoint_bub_ms::zero(), tripoint_bub_ms(MAPSIZE * SEEX, MAPSIZE * SEEY, 0))) {
+             tripoint_bub_ms::zero(), tripoint_bub_ms(g_mapsize * SEEX, g_mapsize * SEEY, 0))) {
         g->m.furn_set(p, furn_id("f_null"));
         g->m.ter_set(p, terrain);
         g->m.trap_set(p, trap_id("tr_null"));
@@ -246,7 +247,8 @@ void build_water_test_map(const ter_id& surface, const ter_id& mid, const ter_id
 
     map& here = get_map();
     for (const tripoint_bub_ms& p : here.points_in_rectangle(
-             tripoint_bub_ms::zero(), tripoint_bub_ms(MAPSIZE * SEEX, MAPSIZE * SEEY, z_bottom))) {
+             tripoint_bub_ms::zero(),
+             tripoint_bub_ms(g_mapsize * SEEX, g_mapsize * SEEY, z_bottom))) {
 
         if (p.z() == z_surface) {
             here.ter_set(p, surface);

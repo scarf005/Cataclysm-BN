@@ -1981,7 +1981,7 @@ TEST_CASE("bubble_guard_frees_other_dimension_submap_at_bubble_position") {
     CHECK(buffer.lookup_submap_in_memory(sm_pos) == nullptr);
 }
 
-TEST_CASE("clear_map_moves_load_region_to_bubble", "[map]") {
+TEST_CASE("clear_map_moves_load_region_to_bubble", "[map][largest_map]") {
     // Checks that clear_map puts the load region back on the reality bubble after a test moves the
     // map with map::load. The region covers the bubble at origin O, then the map loads at
     // O + (mapsize, 0). After clear_map, the bubble center must be simulated, so later tests
@@ -1989,13 +1989,18 @@ TEST_CASE("clear_map_moves_load_region_to_bubble", "[map]") {
     clear_all_state();
     auto& m = get_map();
     const auto old_abs_sub = m.get_abs_sub();
+    const auto old_size = m.getmapsize();
     const auto had_region = m.has_active_load_region();
     const auto bubble_size = point_rel_sm(g_mapsize, g_mapsize);
     const auto cleanup = on_out_of_scope([&]() {
+        m.resize(old_size);
         m.load(old_abs_sub, true);
         clear_map();
         if (!had_region) { m.release_active_load_region(); }
     });
+    // The region must cover the whole map, also one larger than the bubble.
+    m.resize(MAPSIZE);
+    m.load(old_abs_sub, false);
     m.update_active_load_region(old_abs_sub, old_abs_sub + bubble_size);
 
     m.load(old_abs_sub + point_rel_sm(m.getmapsize(), 0), true);
@@ -2003,18 +2008,16 @@ TEST_CASE("clear_map_moves_load_region_to_bubble", "[map]") {
 
     const auto center = m.get_abs_sub() + point_rel_sm(g_mapsize / 2, g_mapsize / 2);
     CHECK(submap_loader.is_simulated(m.get_bound_dimension(), center));
-    // Test processes start with a MAPSIZE map, which is larger than g_mapsize. Retained submaps
-    // outside the region can be evicted while the map still uses them.
+    // Retained submaps outside the region can be evicted while the map still uses them.
     const auto corner = m.get_abs_sub() + point_rel_sm(m.getmapsize() - 1, m.getmapsize() - 1);
     CHECK(submap_loader.is_simulated(m.get_bound_dimension(), corner));
 }
 
-TEST_CASE("map_shift_load_region_covers_the_whole_map", "[map]") {
+TEST_CASE("map_shift_load_region_covers_the_whole_map", "[map][largest_map]") {
     // Checks that the load region covers the whole map after the avatar moves to another submap.
-    // Test processes start with a MAPSIZE map, which is larger than g_mapsize. With a MAPSIZE map
-    // and an active load region, the avatar moves from (60, 60) to (10, 10), so update_map shifts
-    // the map. Then the far corner of the map must be simulated, or its retained submaps can be
-    // evicted while the map uses them.
+    // With a MAPSIZE map, which is larger than g_mapsize, and an active load region, the avatar
+    // moves from (60, 60) to (10, 10), so update_map shifts the map. Then the far corner of the map
+    // must be simulated, or its retained submaps can be evicted while the map uses them.
     clear_all_state();
     auto& m = get_map();
     auto& you = get_avatar();

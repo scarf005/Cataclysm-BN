@@ -307,10 +307,10 @@ static auto can_catch_player(
         test_player.mod_moves(target_speed);
         while (test_player.moves >= 0) {
             test_player.setpos(test_player.bub_pos() + direction_of_flight);
-            if (test_player.bub_pos().x() < SEEX * int(MAPSIZE / 2)
-                || test_player.bub_pos().y() < SEEY * int(MAPSIZE / 2)
-                || test_player.bub_pos().x() >= SEEX * (1 + int(MAPSIZE / 2))
-                || test_player.bub_pos().y() >= SEEY * (1 + int(MAPSIZE / 2))) {
+            if (test_player.bub_pos().x() < SEEX * int(g_mapsize / 2)
+                || test_player.bub_pos().y() < SEEY * int(g_mapsize / 2)
+                || test_player.bub_pos().x() >= SEEX * (1 + int(g_mapsize / 2))
+                || test_player.bub_pos().y() >= SEEY * (1 + int(g_mapsize / 2))) {
                 auto offset = center - test_player.bub_pos();
                 test_player.setpos(center);
                 test_monster.setpos(test_monster.bub_pos() + offset);

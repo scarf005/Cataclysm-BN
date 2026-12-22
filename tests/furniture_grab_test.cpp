@@ -28,8 +28,8 @@ static auto set_ramp_for_furniture(const int transit_x, const bool use_ramp, con
         const auto lower_zlevel = up - 1;
         const auto highx = transit_x + (up ? 0 : 1);
         const auto lowx = transit_x + (up ? 1 : 0);
-        const auto max_x = SEEX * MAPSIZE - 1;
-        const auto max_y = SEEY * MAPSIZE - 1;
+        const auto max_x = SEEX * g_mapsize - 1;
+        const auto max_y = SEEY * g_mapsize - 1;
 
         for (const auto& pos : here.points_in_rectangle(
                  tripoint_bub_ms(0, 0, -1), tripoint_bub_ms(transit_x - 1, max_y, 1))) {

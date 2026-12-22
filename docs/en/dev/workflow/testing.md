@@ -34,6 +34,9 @@ The script remembers how long each case took, prints the failures of all parts a
 if a case did not run exactly once. If no case or section of a part ends for 10 minutes (`--time-limit`), it
 stops the part and prints the case that hangs, with a backtrace if `gdb` is installed.
 
+The tests run on a map of the default size, 11 submaps wide. Cases on the largest map a player can
+choose have the tag `[largest_map]`.
+
 ## Playtesting pull requests
 
 Use [`just playtest [--os OS] <PR URL>`](tooling.md#playtesting-pull-requests) to download and launch
