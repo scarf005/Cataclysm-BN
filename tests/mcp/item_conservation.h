@@ -21,6 +21,8 @@ struct command {
     std::string label;
     /// The types (`census` keys without damage) this command may move from one place to another.
     std::set<std::string> movable;
+    /// The native action takes moves even when the player then backs out of it.
+    bool costs_when_refused = false;
     std::function<auto()->void> run;
 };
 

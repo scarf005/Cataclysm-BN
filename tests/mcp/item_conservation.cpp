@@ -132,6 +132,7 @@ struct outcome {
     std::optional<census> saved;
     std::set<std::string> movable;
     int moves_spent = 0;
+    bool costs_when_refused = false;
     bool stuck = false;
 };
 
@@ -166,6 +167,7 @@ auto run_branch(const branch_of& of) -> outcome {
     const auto offered = of.commands.offered();
     const auto& chosen = offered.at(of.at);
     result.movable = chosen.movable;
+    result.costs_when_refused = chosen.costs_when_refused;
     result.before = owned(around, false);
 
     auto reads = 0;
@@ -184,11 +186,15 @@ auto run_branch(const branch_of& of) -> outcome {
             return input_event(KEY_ESCAPE, input_event_t::keyboard);
         }
         if (read > 60) { throw abandoned{}; }
+        const auto given = static_cast<int>(of.path.keys.size());
+        if (read < given) { return input_event(of.path.keys[read], input_event_t::keyboard); }
         constexpr auto refusals = std::array<int, 3>{KEY_ESCAPE, 'N', 'q'};
+        // Taken-out liquid has to go somewhere: its menu comes back until it is poured out, here on
+        // the character's own square.
+        constexpr auto pours = std::array<int, 2>{'g', '.'};
+        const auto later = read - given;
         const auto key =
-            read < static_cast<int>(of.path.keys.size())
-                ? static_cast<int>(of.path.keys[read])
-                : refusals[(read - of.path.keys.size()) % refusals.size()];
+            later < 12 ? refusals[later % refusals.size()] : pours[later % pours.size()];
         return input_event(key, input_event_t::keyboard);
     });
 
@@ -232,7 +238,7 @@ auto broken(const outcome& seen) -> std::vector<std::pair<std::string, std::stri
         check(*seen.saved, "in the save, ");
     } else {
         check(seen.after, "");
-        if (seen.after == seen.before && seen.moves_spent != 0) {
+        if (seen.after == seen.before && seen.moves_spent != 0 && !seen.costs_when_refused) {
             result.emplace_back("moves spent for nothing", " " + std::to_string(seen.moves_spent));
         }
     }
