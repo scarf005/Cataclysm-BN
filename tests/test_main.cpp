@@ -27,6 +27,7 @@
 #include "color.h"
 #include "coordinates.h"
 #include "debug.h"
+#include "dimension_info.h"
 #include "engine_client/calculation.h"
 #include "filesystem.h"
 #include "game.h"
@@ -66,6 +67,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #if defined(_WIN32)
@@ -321,6 +323,16 @@ static auto extract_user_dir(std::vector<const char*>& arg_vec) -> std::string {
 
 namespace {
 
+using dimension_infos = std::unordered_map<dimension_id, dimension_info>;
+
+auto loaded_dimensions(game& of) -> dimension_infos&;
+
+/// Reaches the private table of the dimensions a game knows.
+template <auto Member> struct loaded_dimensions_access {
+    friend auto loaded_dimensions(game& of) -> dimension_infos& { return of.*Member; }
+};
+template struct loaded_dimensions_access<&game::loaded_dimensions_>;
+
 /// Global state a test case must leave as it found it, else later tests fail depending on order.
 using global_snapshot = std::map<std::string, std::string>;
 
@@ -452,6 +464,9 @@ private:
         // So is where the map lies: a run that moved it would run the next at other world
         // coordinates.
         if (get_map().get_abs_sub() != start_origin) { get_map().load(start_origin, false); }
+        // A process starts without a description of the first dimension. Loading a save makes one,
+        // and the overmap of the next case would print its name.
+        loaded_dimensions(*g).erase(dimension_id());
         before = take_global_snapshot();
     }
 
