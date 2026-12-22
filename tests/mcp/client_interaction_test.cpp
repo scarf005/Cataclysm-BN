@@ -1,5 +1,6 @@
 #include "action.h"
 #include "avatar.h"
+#include "avatar_action.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_utility.h"
@@ -40,6 +41,7 @@
 #include "magic/magic_teleporter_list.h"
 #include "map/map.h"
 #include "map_helpers.h"
+#include "mcp/mcp_session.h"
 #include "messages.h"
 #include "monster.h"
 #include "npc.h"
@@ -2277,6 +2279,31 @@ TEST_CASE(
     CHECK(you.inv_const_slice().front()->front()->contents.all_items_top().size() == 1);
 }
 
+TEST_CASE(
+    "drawing from a holster of several items can stow a second one",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto screen = screen_guard{};
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    auto vest = item::spawn("test_multi_holster");
+    vest->put_in(item::spawn("glock_19"));
+    you.i_add(std::move(vest));
+    you.i_add(item::spawn("glock_19"));
+    // Yes to drawing from the holster, then its first entry, which stows, then the first item.
+    auto script = dialog_script{.keys = {'Y', '\n', '\n'}};
+    const auto dialogs = scripted_dialogs{script};
+
+    REQUIRE(engine_client::run_item_operation(
+        {.verb = engine_client::item_verb::wield,
+         .item_id = rows_of("test_multi_holster").front().id}));
+
+    CHECK_FALSE(you.is_armed());
+    CHECK(rows_of("glock_19").empty());
+    const auto holsters = rows_of("test_multi_holster");
+    REQUIRE(holsters.size() == 1);
+    CHECK(holsters.front().facts.contents.front().count == 2);
+}
+
 /// The direction chooser reads input as the map view does, and ignores what is not a direction.
 TEST_CASE(
     "an item operation is refused while the game asks for a direction",
@@ -2370,10 +2397,13 @@ TEST_CASE(
     const auto metric = override_option("VOLUME_UNITS", "l");
     you.set_mutation(trait_id("DEBUG_STORAGE"));
 
-    const auto text = engine_client::carry_load_of(you).volume_text;
+    const auto load = engine_client::carry_load_of(you);
 
-    CAPTURE(text);
-    CHECK_FALSE(text.contains('-'));
+    CAPTURE(load.volume_text);
+    CHECK(load.volume_capacity_ml > 0);
+    CHECK(load.volume_capacity_ml == units::to_milliliter(you.volume_capacity()));
+    CHECK(load.volume_text.contains(
+        string_format("%.2f", static_cast<double>(load.volume_capacity_ml) / 1000.0)));
 }
 
 TEST_CASE(
@@ -2478,4 +2508,160 @@ TEST_CASE(
         {.verb = engine_client::item_verb::take_off, .item_id = worn->id}));
 
     CHECK(1000 - you.moves == native);
+}
+
+TEST_CASE(
+    "a drop of part of a row takes only items of that row",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    for (const auto _ : std::views::iota(0, 3)) { you.i_add(item::spawn("grenade")); }
+    REQUIRE(you.inv_const_slice().front()->size() == 3);
+    you.inv_const_slice().front()->front()->convert(itype_id("grenade_act"));
+    const auto idle = rows_of("grenade");
+    REQUIRE(idle.size() == 1);
+    REQUIRE(idle.front().count == 2);
+
+    REQUIRE(engine_client::run_item_operation(
+        {.verb = engine_client::item_verb::drop, .item_id = idle.front().id, .count = 2}));
+    REQUIRE(you.activity);
+    process_activity(you);
+
+    CHECK(ground_item_count(itype_id("grenade")) == 2);
+    CHECK(ground_item_count(itype_id("grenade_act")) == 0);
+    CHECK(rows_of("grenade_act").size() == 1);
+}
+
+TEST_CASE(
+    "a weapon is put away only for one that can be taken up",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto screen = screen_guard{};
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    auto script = dialog_script{};
+    const auto dialogs = scripted_dialogs{script};
+
+    SECTION("the new item cannot be wielded") {
+        REQUIRE_FALSE(you.wield(item::spawn("test_pipe")));
+        you.set_part_hp_cur(bodypart_id("arm_l"), 0);
+        auto& polearm = add_ground_item(itype_id("test_lucern_hammer"));
+
+        avatar_action::wield(polearm);
+
+        CHECK(script.reads == 0);
+        CHECK(you.primary_weapon().typeId() == itype_id("test_pipe"));
+    }
+    SECTION("the weapon in hand cannot be put away") {
+        REQUIRE_FALSE(you.wield(item::spawn("test_no_unwield")));
+        auto& hammer = add_ground_item(itype_id("hammer"));
+        const auto before = Messages::size();
+
+        avatar_action::wield(hammer);
+
+        CHECK(script.reads == 0);
+        CHECK(you.primary_weapon().typeId() == itype_id("test_no_unwield"));
+        CHECK(Messages::size() > before);
+    }
+}
+
+TEST_CASE(
+    "an item that cannot be taken off costs nothing",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    you.worn.push_back(item::spawn("test_no_takeoff"));
+    const auto rows = rows_of("test_no_takeoff");
+    REQUIRE(rows.size() == 1);
+    you.set_moves(1000);
+
+    engine_client::run_item_operation(
+        {.verb = engine_client::item_verb::take_off, .item_id = rows.front().id});
+
+    CHECK(you.moves == 1000);
+}
+
+/// The game of a client that fell behind is saved once the map reads, and not from under a prompt.
+TEST_CASE(
+    "a parting save waits for the map to read input",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto screen = screen_guard{};
+    const auto guard = pickup_fixture_guard{};
+    auto saves = 0;
+    auto parting = parting_save{[&] { ++saves; }};
+
+    SECTION("a prompt that stays open is cancelled a bounded number of times") {
+        auto cancels = 0;
+        while (cancels < 1000 && parting.cancels_prompt()) { ++cancels; }
+        CHECK(cancels == 32);
+        CHECK(saves == 0);
+    }
+    SECTION("the map saves at once") {
+        const auto cleanup = on_out_of_scope([] { game_client::memory::set_input_provider({}); });
+        auto cancelled = true;
+        game_client::memory::set_input_provider([&](const int /*timeout*/) {
+            cancelled = parting.cancels_prompt();
+            return input_event(KEY_ESCAPE, input_event_t::keyboard);
+        });
+        auto context = get_default_mode_input_context();
+        context.handle_input(0);
+        CHECK_FALSE(cancelled);
+        CHECK(saves == 1);
+    }
+}
+
+TEST_CASE(
+    "charges beyond 32 bits are counted in full",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = pickup_fixture_guard{};
+    auto capacity = std::int64_t{0};
+    for (const auto _ : std::views::iota(0, 11)) {
+        capacity += add_ground_item(itype_id("cash_card")).ammo_capacity();
+    }
+    REQUIRE(capacity > std::numeric_limits<std::int32_t>::max());
+
+    const auto rows = rows_of("cash_card");
+
+    REQUIRE(rows.size() == 1);
+    REQUIRE(rows.front().facts.charge);
+    CHECK(rows.front().facts.charge->max == capacity);
+}
+
+TEST_CASE(
+    "a square of very many items still makes a snapshot",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = pickup_fixture_guard{};
+    const auto wire = [] {
+        auto value = engine_client::snapshot{};
+        value.value.world.avatar = engine_client::avatar_value{};
+        value.value.world.avatar->ground = rows_of("bottle_plastic");
+        return std::
+            pair{value.value.world.avatar->ground, engine_client::serialize_snapshot(value)};
+    };
+
+    SECTION("equal contents make one entry") {
+        for (const auto _ : std::views::iota(0, 1800)) {
+            add_ground_item(itype_id("bottle_plastic"))
+                .put_in(item::spawn("water_clean", calendar::turn, 1));
+        }
+        const auto [rows, snapshot] = wire();
+        REQUIRE(rows.size() == 1);
+        REQUIRE(rows.front().facts.contents.size() == 1);
+        CHECK(rows.front().facts.contents.front().count == 1800);
+        REQUIRE(snapshot);
+        CHECK(snapshot->header.size() <= engine_client::maximum_inline_bytes);
+    }
+    SECTION("rows too many for a frame lose their facts, last first") {
+        for (const auto i : std::views::iota(0, 600)) {
+            add_ground_item(itype_id("bottle_plastic"))
+                .set_var("item_label", "bottle " + std::to_string(i));
+        }
+        const auto [rows, snapshot] = wire();
+        REQUIRE(rows.size() == 600);
+        REQUIRE(snapshot);
+        CHECK(snapshot->header.size() <= engine_client::maximum_inline_bytes);
+        const auto sent = nlohmann::json::parse(snapshot->header).at("avatar").at("ground");
+        REQUIRE(!sent.empty());
+        CHECK(sent.front().contains("item"));
+        CHECK_FALSE(sent.back().contains("item"));
+    }
 }

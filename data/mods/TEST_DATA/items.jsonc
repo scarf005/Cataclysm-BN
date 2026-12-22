@@ -1168,4 +1168,24 @@
     "copy-from": "survivor_vest",
     "name": { "str": "test harness of several holsters" },
   },
+  {
+    "type": "CONTAINER",
+    "id": "test_bucket",
+    "copy-from": "bucket",
+    "name": { "str": "test bucket" },
+  },
+  {
+    "type": "ARMOR",
+    "id": "test_no_takeoff",
+    "copy-from": "test_longshirt",
+    "name": { "str": "test shirt that stays on" },
+    "extend": { "flags": ["NO_TAKEOFF"] },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_no_unwield",
+    "copy-from": "test_pipe",
+    "name": { "str": "test pipe that stays in hand" },
+    "extend": { "flags": ["NO_UNWIELD"] },
+  },
 ]
