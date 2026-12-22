@@ -7,7 +7,8 @@
 The cases of one source file stay together and in order, as they may share an expensive state. Only a
 file that is longer than a fair share is cut. The files that need a compute device run with software
 GPU compute, all others with CPU compute. At the end the script prints the failures of all parts and
-checks that every case ran.
+checks that every case ran. Each part but the first holds a job of the GNU make job pool that
+MAKEFLAGS names, if any (--jobserver-auth=fifo:PATH), so tests and compilers share the CPU.
 """
 
 import argparse
@@ -17,8 +18,11 @@ import json
 import os
 import pathlib
 import re
+import select
 import shlex
 import shutil
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -53,6 +57,38 @@ class Run:
     seconds: float = 0.0
     cpu: float = 0.0
     status: int = 0
+
+
+class JobPool:
+    """The shared job tokens. One job needs none, as the first job of a build."""
+
+    def __init__(self):
+        found = re.findall(r"--jobserver-auth=fifo:(\S+)", os.environ.get("MAKEFLAGS", ""))
+        self.fifo = None
+        self.held = []
+        self.free_job = True
+        if found and os.path.exists(found[-1]) and stat.S_ISFIFO(os.stat(found[-1]).st_mode):
+            self.fifo = os.open(found[-1], os.O_RDWR | os.O_NONBLOCK)
+
+    def take(self):
+        """True if a job may start. Does not wait."""
+        if self.fifo is None:
+            return True
+        if self.free_job:
+            self.free_job = False
+            return True
+        try:
+            self.held.append(os.read(self.fifo, 1))
+            return True
+        except BlockingIOError:
+            return False
+
+    def give(self):
+        """Ends one job. The tokens go back first, so the last job left is the one without."""
+        if self.held:
+            os.write(self.fifo, self.held.pop())
+        else:
+            self.free_job = True
 
 
 def list_cases(program):
@@ -144,38 +180,72 @@ def start(run, args, folder, label):
         env[name] = str(path)
     with open(run.log, "wb") as out:
         return subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT, env=env,
-                                stdin=subprocess.DEVNULL)
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+
+
+def stop(processes):
+    """Ends the processes with all their children."""
+    for sign, seconds in ((signal.SIGTERM, 5), (signal.SIGKILL, None)):
+        for process in processes:
+            try:
+                os.killpg(process.pid, sign)
+            except ProcessLookupError:
+                pass
+        for process in processes:
+            try:
+                process.wait(seconds)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 def run_parts(parts, args, folder):
-    """Runs the processes of each part one after another, the parts at once."""
-    waiting = [list(part) for part in parts]
-    active = {}
+    """Runs the processes of each part one after another, the parts at once as far as jobs allow."""
+    pool = JobPool()
+    waiting = [(i, list(part)) for i, part in enumerate(parts) if part]
+    active = {}  # process id: (part number, its processes still to run, run, process, start time)
 
-    def next_of(i):
-        if waiting[i]:
-            run = waiting[i].pop(0)
-            label = f"part{i + 1}-{pathlib.Path(run.program).name}-{run.compute}"
-            process = start(run, args, folder, label)
-            active[process.pid] = (i, run, process, time.monotonic())
+    def next_of(i, runs):
+        run = runs.pop(0)
+        label = f"part{i + 1}-{pathlib.Path(run.program).name}-{run.compute}"
+        process = start(run, args, folder, label)
+        active[process.pid] = (i, runs, run, process, time.monotonic())
 
-    for i in range(len(parts)):
-        next_of(i)
+    # The end of a process writes to this pipe, so one poll waits for processes and for jobs.
+    ended, wakeup = os.pipe()
+    os.set_blocking(ended, False)
+    os.set_blocking(wakeup, False)
+    signal.signal(signal.SIGCHLD, lambda *_: None)
+    signal.set_wakeup_fd(wakeup)
+    # An interrupted script returns its jobs too.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("terminated"))
     try:
-        while active:
-            pid, status, usage = os.wait3(0)
-            if pid not in active:
-                continue
-            i, run, process, began = active.pop(pid)
-            run.status = process.returncode = os.waitstatus_to_exitcode(status)
-            run.seconds = time.monotonic() - began
-            run.cpu = usage.ru_utime + usage.ru_stime
-            print(f"part {i + 1}: {len(run.cases)} cases, {run.compute}, {run.seconds:.0f} s, "
-                  f"{run.cpu:.0f} s CPU, exit {run.status}", flush=True)
-            next_of(i)
+        while waiting or active:
+            while waiting and pool.take():
+                next_of(*waiting.pop(0))
+            select.select([ended, pool.fifo] if waiting else [ended], [], [])
+            try:
+                os.read(ended, 4096)
+            except BlockingIOError:
+                pass
+            for pid, (i, runs, run, process, began) in list(active.items()):
+                done, status, usage = os.wait4(pid, os.WNOHANG)
+                if not done:
+                    continue
+                run.status = process.returncode = os.waitstatus_to_exitcode(status)
+                del active[pid]
+                run.seconds = time.monotonic() - began
+                run.cpu = usage.ru_utime + usage.ru_stime
+                print(f"part {i + 1}: {len(run.cases)} cases, {run.compute}, {run.seconds:.0f} s, "
+                      f"{run.cpu:.0f} s CPU, exit {run.status}", flush=True)
+                if runs:
+                    next_of(i, runs)
+                else:
+                    pool.give()
     finally:
-        for _, _, process, _ in active.values():
-            process.terminate()
+        signal.set_wakeup_fd(-1)
+        stop([entry[3] for entry in active.values()])
+        while pool.held:
+            pool.give()
 
 
 def read_log(run):
