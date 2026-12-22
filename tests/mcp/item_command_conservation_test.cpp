@@ -177,10 +177,14 @@ auto item_commands() -> item_conservation::family {
 TEST_CASE(
     "item commands neither create, lose nor misplace items",
     "[client][interaction][mcp][engine_client_contract][conservation]") {
+    // Cleared before and after the screen is on: clearing a character may ask questions.
+    const auto cleared = [] {
+        clear_all_state();
+        clear_character(get_avatar(), false);
+    };
+    cleared();
+    const auto cleanup = on_out_of_scope(cleared);
     const auto screen = client_screen_test::screen_guard{};
-    clear_all_state();
-    clear_character(get_avatar(), false);
-    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
 
     const auto started = std::chrono::steady_clock::now();
     const auto seen = item_conservation::explore(item_states(), item_commands());
