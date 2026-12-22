@@ -716,18 +716,14 @@ auto oter_t::has_connection(om_direction::type dir) const -> bool {
 auto oter_t::is_hardcoded() const -> bool {
     // TODO: This set only exists because so does the monstrous 'if-else' statement in @ref
     // map::draw_map(). Get rid of both.
-    static const std::set<std::string> hardcoded_mapgen = {
-        "looted_building", // pseudo-terrain
-        "mine",
-        "mine_down",
-        "mine_finale",
-        "office_tower_1",
-        "office_tower_1_entrance",
-        "office_tower_b",
-        "office_tower_b_entrance",
-        "temple",
-        "temple_finale",
-        "temple_stairs"};
+    static const std::set<std::string> hardcoded_mapgen =
+        {"looted_building", // pseudo-terrain
+         "mine",
+         "mine_down",
+         "mine_finale",
+         "temple",
+         "temple_finale",
+         "temple_stairs"};
 
     return hardcoded_mapgen.contains(get_mapgen_id());
 }
