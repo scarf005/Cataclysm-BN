@@ -31,7 +31,8 @@ build-scripts/run-test-parts.py out/build/linux-full/tests/cata_test-mcp
 ```
 
 The script remembers how long each case took, prints the failures of all parts at the end, and fails
-if a case did not run exactly once.
+if a case did not run exactly once. If no case or section of a part ends for 10 minutes (`--time-limit`), it
+stops the part and prints the case that hangs, with a backtrace if `gdb` is installed.
 
 ## Playtesting pull requests
 

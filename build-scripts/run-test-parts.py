@@ -36,6 +36,7 @@ UNKNOWN_SECONDS = 0.3
 DURATION = re.compile(r"^(\d+\.\d+) s: (.*)$")
 COUNT = re.compile(r"^(?:All tests passed \(.* in|test cases: +)(?: )?(\d+)(?: test cases?\)| \|)")
 RULE = "-" * 79
+STARTED = "started: "  # printed by tests/test_main.cpp before each case
 
 
 @dataclasses.dataclass
@@ -57,6 +58,7 @@ class Run:
     seconds: float = 0.0
     cpu: float = 0.0
     status: int = 0
+    hung: str = ""  # why the time limit ended the process
 
 
 class JobPool:
@@ -156,8 +158,10 @@ def split(units, parts):
         best = cost.index(min(cost))
         loads[best] = cost[best]
         runs[best].setdefault(key, []).extend(unit.cases)
-    return [[Run(program, compute, cases) for (program, compute), cases in run.items()]
-            for run in runs], loads
+    # Catch runs the cases in the order of the program, whatever the order of the names file.
+    order = {(u.program, name): i for i, u in enumerate(units) for name in u.cases}
+    return [[Run(program, compute, sorted(cases, key=lambda name: order[program, name]))
+             for (program, compute), cases in run.items()] for run in runs], loads
 
 
 def start(run, args, folder, label):
@@ -173,6 +177,7 @@ def start(run, args, folder, label):
     env["SDL_VIDEO_DRIVER"] = "offscreen"
     env["SDL_AUDIODRIVER"] = "dummy"
     env["CATA_TEST_COMPUTE_ACCELERATION"] = run.compute
+    env["CATA_TEST_SHOW_STARTS"] = "1"
     for name, sub in (("HOME", ""), ("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"),
                       ("XDG_CACHE_HOME", "cache"), ("XDG_STATE_HOME", "state")):
         path = folder / "home" / sub
@@ -198,6 +203,60 @@ def stop(processes):
                 pass
 
 
+def backtrace(run, process):
+    """What the test program below the server does now, or why that is not known."""
+    if not shutil.which("gdb"):
+        return "gdb is not installed: no backtrace"
+    for entry in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            pid = int(entry.name)
+            if os.getsid(pid) != process.pid or not os.path.samefile(entry / "exe", run.program):
+                continue
+        except OSError:
+            continue
+        command = ["gdb", "-batch", "-nx", "-p", str(pid), "-ex", "thread apply all backtrace 40"]
+        try:
+            text = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  stdin=subprocess.DEVNULL, timeout=120, check=False).stdout
+        except subprocess.TimeoutExpired:
+            return "gdb gave no backtrace in 120 s"
+        trace = run.log.with_suffix(".backtrace")
+        trace.write_bytes(text)
+        # gdb prints the main thread last.
+        frames = text.decode(errors="replace").rsplit("\nThread ", 1)[-1].splitlines()
+        frames = [line[:160] for line in frames if line.startswith("#")][:20]
+        return "\n".join(frames + [f"All threads: {trace}"])
+    return "the test program is gone: no backtrace"
+
+
+class Watch:
+    """Notices that no case or section of a process has ended for the time limit."""
+
+    def __init__(self, limit):
+        self.limit = limit
+        self.sizes, self.ended, self.since = {}, {}, {}
+
+    def check(self, run, process):
+        """Text about the case that hangs, else nothing."""
+        now = time.monotonic()
+        key = process.pid
+        self.since.setdefault(key, now)
+        size = run.log.stat().st_size
+        if size != self.sizes.get(key):
+            self.sizes[key] = size
+            ended = sum(1 for line in run.log.read_text(errors="replace").splitlines()
+                        if DURATION.match(line))
+            if ended != self.ended.get(key):
+                self.ended[key], self.since[key] = ended, now
+        if now - self.since[key] < self.limit:
+            return ""
+        started = [line.removeprefix(STARTED) for line in
+                   run.log.read_text(errors="replace").splitlines() if line.startswith(STARTED)]
+        where = f"in: {started[-1]}" if started else "before the first case"
+        return (f"No case or section ended for {self.limit:.0f} s. The process hangs {where}\n"
+                + backtrace(run, process))
+
+
 def run_parts(parts, args, folder):
     """Runs the processes of each part one after another, the parts at once as far as jobs allow."""
     pool = JobPool()
@@ -211,6 +270,7 @@ def run_parts(parts, args, folder):
         active[process.pid] = (i, runs, run, process, time.monotonic())
 
     # The end of a process writes to this pipe, so one poll waits for processes and for jobs.
+    watch = Watch(args.time_limit)
     ended, wakeup = os.pipe()
     os.set_blocking(ended, False)
     os.set_blocking(wakeup, False)
@@ -222,7 +282,8 @@ def run_parts(parts, args, folder):
         while waiting or active:
             while waiting and pool.take():
                 next_of(*waiting.pop(0))
-            select.select([ended, pool.fifo] if waiting else [ended], [], [])
+            select.select([ended, pool.fifo] if waiting else [ended], [], [],
+                          min(10, args.time_limit / 4))
             try:
                 os.read(ended, 4096)
             except BlockingIOError:
@@ -230,7 +291,11 @@ def run_parts(parts, args, folder):
             for pid, (i, runs, run, process, began) in list(active.items()):
                 done, status, usage = os.wait4(pid, os.WNOHANG)
                 if not done:
-                    continue
+                    run.hung = run.hung or watch.check(run, process)
+                    if not run.hung:
+                        continue
+                    os.killpg(pid, signal.SIGKILL)
+                    _, status, usage = os.wait4(pid, 0)
                 run.status = process.returncode = os.waitstatus_to_exitcode(status)
                 del active[pid]
                 run.seconds = time.monotonic() - began
@@ -263,7 +328,7 @@ def read_log(run):
             # Catch prints the names of the case and its sections between two rules, then the failure.
             blocks.append((title, block))
             title, block = block, []
-        elif not found:
+        elif not found and not line.startswith(STARTED):
             block.append(line)
         if COUNT.match(line):
             counted = int(COUNT.match(line)[1])
@@ -295,6 +360,8 @@ def main():
     parser.add_argument("--server", default=os.environ.get("EXP_SERVER"),
                         help="exp-server that calculates for the tests (default: EXP_SERVER)")
     parser.add_argument("--seed", type=int, default=424242)
+    parser.add_argument("--time-limit", type=float, default=600,
+                        help="seconds without the end of a case or section after which a process fails")
     parser.add_argument("--out", type=pathlib.Path,
                         help="new folder for logs and worlds, kept afterwards")
     parser.add_argument("--durations", type=pathlib.Path,
@@ -337,6 +404,8 @@ def main():
         known.update({name: round(seconds, 3) for name, seconds in durations.items()})
         seen.update((run.program, name) for name in durations)
         missing = [name for name in run.cases if name not in durations]
+        if run.hung:
+            failures.insert(0, run.hung)
         if missing:
             failures.append(f"{len(missing)} cases did not finish, the first is: {missing[0]}")
         elif counted != len(run.cases):

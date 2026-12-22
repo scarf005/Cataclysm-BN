@@ -421,6 +421,11 @@ struct CataListener: Catch::TestEventListenerBase {
     auto testCaseStarting(Catch::TestCaseInfo const& info) -> void override {
         TestEventListenerBase::testCaseStarting(info);
         error_seen_before_case = debug_has_error_been_observed();
+        // build-scripts/run-test-parts.py names the case that hangs by the last of these lines.
+        if (std::getenv("CATA_TEST_SHOW_STARTS") != nullptr) {
+            std::printf("started: %s\n", info.name.c_str());
+            std::fflush(stdout);
+        }
     }
 
     /// Names the test case that failed or logged the first error, so CI can report it.
