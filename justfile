@@ -7,20 +7,22 @@ headless := if os() == "linux" { "linux-headless" } else { preset }
 default:
     @just --list
 
-# Build the game, or its tests with --tests: just build [tiles|curses|mcp|all] [--tests] [--no-sound].
+# Build the game, or its tests with --tests: just build [tiles|curses|mcp|all] [--tests] [--no-sound] [--count].
 [positional-arguments]
 build *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    frontend=tiles sound=ON tests=false preset={{preset}} frontends="-DTILES=ON -DCURSES=ON -DMCP=ON"
+    frontend=tiles sound=ON tests=false count=false preset={{preset}} frontends="-DTILES=ON -DCURSES=ON -DMCP=ON"
     for arg in "$@"; do
         case $arg in
             tiles | curses | mcp | all) frontend=$arg ;;
             --tests) tests=true ;;
             --no-sound) sound=OFF ;;
+            # Say how many steps the build has, and do not start it.
+            --count) count=true ;;
             # For just run and just test: reuse the sound setting of the last build to avoid a full rebuild.
             --keep-sound) sound=keep ;;
-            *) echo "usage: just build [tiles|curses|mcp|all] [--tests] [--no-sound]" >&2; exit 2 ;;
+            *) echo "usage: just build [tiles|curses|mcp|all] [--tests] [--no-sound] [--count]" >&2; exit 2 ;;
         esac
     done
     tiles=cataclysm-bn-tiles curses=cataclysm-bn mcp=cataclysm-bn-mcp
@@ -49,6 +51,7 @@ build *args:
     # CMake checks its globs in every build, so count the steps without the rules that write build.ninja.
     sed '/^build .*build\.ninja/,/^$/d' "$dir/build.ninja" > "$dir/plan.ninja"
     steps=$(ninja -C "$dir" -f plan.ninja -n $targets | sed -n '$s,^\[[0-9]*/\([0-9]*\)\].*,\1,p' || true)
+    if $count; then echo "${steps:-0} steps"; exit; fi
     jobs=()
     if [[ ${MAKEFLAGS:-} == *jobserver* && ${steps:-0} -le 60 ]]; then unset MAKEFLAGS; jobs=(-j 4); fi
     cmake --build "$dir" "${jobs[@]}" --target $targets
