@@ -338,17 +338,18 @@ auto memory_name( const std::string &dim_id, const tripoint_abs_mmr &p ) -> json
 
 auto file_name( const std::string &path ) -> json { return {{ "kind", "file" }, { "path", path }}; }
 
+auto json_reader( const json &name, const file_read_json_fn &reader ) -> file_read_fn
+{
+    return [ = ]( std::istream & fin ) {
+        auto jsin = JsonIn( fin, name.dump() );
+        reader( jsin );
+    };
+}
+
 auto now_in_ms() -> int64_t
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::system_clock::now().time_since_epoch() ).count();
-}
-
-auto finish_map_saves( const bool committed ) -> void
-{
-    MAPBUFFER_REGISTRY.for_each( [&]( const dimension_id & /*dim*/, mapbuffer & buffer ) {
-        buffer.finish_save_tx( committed );
-    } );
 }
 
 } // namespace
@@ -460,7 +461,6 @@ int64_t world::commit_save_tx()
         rollback_save_tx();
         throw;
     }
-    finish_map_saves( true );
     const auto duration = now_in_ms() - save_tx_start_ts;
     save_tx_start_ts = 0;
     if( packed.is_string() ) {
@@ -482,7 +482,6 @@ auto world::rollback_save_tx() -> void
         // The next save cannot start before the server gave this one up.
         dbg( DL::Error ) << "Unable to abandon a save: " << err.what();
     }
-    finish_map_saves( false );
     save_tx_start_ts = 0;
 }
 
@@ -497,13 +496,24 @@ auto world::read( const json &name, file_read_fn reader ) const -> bool
     if( !answer.result.at( "found" ).get<bool>() ) {
         return false;
     }
-    auto contents = memory_istream( std::move( answer.document ) );
+    return parse( name, std::move( answer.document ), reader );
+}
+
+auto world::parse( const json &name, std::string document,
+                   const file_read_fn &reader ) const -> bool
+{
+    auto contents = memory_istream( std::move( document ) );
     try {
         reader( contents );
         return true;
     } catch( const std::exception &err ) {
-        // BN reports a damaged part of the map of a V1 world and makes it again.
-        if( info->world_save_format != save_format::V1 || name.at( "kind" ) == "file" ) {
+        if( name.at( "kind" ) == "file" ) {
+            throw;
+        }
+        // The game makes it again. The server keeps a copy of the damaged one.
+        request( "world.unreadable", {{ "name", name }} );
+        // BN reports a damaged part of the map of a V1 world here.
+        if( info->world_save_format != save_format::V1 ) {
             throw;
         }
         debugmsg( "Failed to read %s: %s", name.dump(), err.what() );
@@ -513,10 +523,7 @@ auto world::read( const json &name, file_read_fn reader ) const -> bool
 
 auto world::read_json( const json &name, file_read_json_fn reader ) const -> bool
 {
-    return read( name, [&]( std::istream & fin ) {
-        JsonIn jsin( fin, name.dump() );
-        reader( jsin );
-    } );
+    return read( name, json_reader( name, reader ) );
 }
 
 auto world::write( const json &name, file_write_fn writer ) const -> bool
@@ -538,6 +545,36 @@ bool world::write_map_omt( const std::string &dim_id, const tripoint_abs_omt &om
                            file_write_fn writer ) const
 {
     return write( square_name( dim_id, omt_addr ), writer );
+}
+
+auto world::borrow_map_omt( const std::string &dim_id, const tripoint_abs_omt &omt_addr,
+                            file_read_json_fn reader ) const -> bool
+{
+    const auto name = square_name( dim_id, omt_addr );
+    auto answer = request( "world.lend", {{ "dimension", dim_id }, { "at", name.at( "at" ) }} );
+    return answer.result.at( "loan" ) == "given" &&
+           parse( name, std::move( answer.document ), json_reader( name, reader ) );
+}
+
+auto world::give_back_map_omt( const std::string &dim_id, const tripoint_abs_omt &omt_addr,
+                               const file_write_fn &writer ) const -> void
+{
+    auto contents = std::ostringstream{};
+    if( writer ) {
+        writer( contents );
+    }
+    request( "world.give_back", {
+        { "dimension", dim_id }, { "at", { omt_addr.x(), omt_addr.y(), omt_addr.z() } },
+        { "changed", static_cast<bool>( writer ) }
+    }, writer ? std::optional( contents.view() ) : std::nullopt );
+}
+
+auto world::forget_map_omts( const std::string &dim_id ) const -> void
+{
+    // The main menu clears the map also after the world was closed.
+    if( opened_world == this ) {
+        request( "world.forget", {{ "dimension", dim_id }} );
+    }
 }
 
 bool world::overmap_exists( const std::string &dim_id, const point_abs_om &p ) const

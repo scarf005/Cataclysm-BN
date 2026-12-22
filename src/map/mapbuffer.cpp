@@ -1123,7 +1123,39 @@ auto mapbuffer::indexed_vehicle_part_at_unlocked(const tripoint_abs_ms& p)
     return optional_vpart_position(vpart_position(*selected->veh, selected->part_index));
 }
 
-mapbuffer::mapbuffer() = default;
+namespace {
+
+auto submaps_of(const tripoint_abs_omt& omt_addr) -> std::array<tripoint_abs_sm, 4> {
+    const auto base = project_to<coords::sm>(omt_addr);
+    return {base, base + point_south, base + point_east, base + point_south_east};
+}
+
+/// Writes a square as the save folder has it, or is empty for no contents.
+auto writer_of(const std::vector<std::pair<tripoint_abs_sm, const submap*>>& contents)
+    -> file_write_fn {
+    if (contents.empty()) { return {}; }
+    return [&contents](std::ostream& out) {
+        auto jsout = JsonOut(out);
+        jsout.start_array();
+        for (const auto& [pos, sm] : contents) {
+            jsout.start_object();
+            jsout.member("version", savegame_version);
+            jsout.member("coordinates");
+            jsout.start_array();
+            jsout.write(pos.x());
+            jsout.write(pos.y());
+            jsout.write(pos.z());
+            jsout.end_array();
+            sm->store(jsout);
+            jsout.end_object();
+        }
+        jsout.end_array();
+    };
+}
+
+} // namespace
+
+mapbuffer::mapbuffer(const bool lends_from_server): lends_from_server_(lends_from_server) {}
 mapbuffer::~mapbuffer() = default;
 
 constinit thread_local mapbuffer::recent_lookup* mapbuffer::recent_lookups_ = nullptr;
@@ -1175,10 +1207,10 @@ void mapbuffer::clear() {
         forget_recent_lookups();
         pocket_info_.reset();
     }
-    std::lock_guard<std::mutex> pw_lk(pending_writes_mutex_);
-    pending_writes_.clear();
-    transaction_pending_writes_.clear();
+    if (auto* const w = lender()) { w->forget_map_omts(dimension_id_.str()); }
+    const auto lock = std::lock_guard(lent_mutex_);
     missing_omts_.clear();
+    looked_up_omts_.clear();
 }
 
 auto mapbuffer::add_submap(const tripoint_abs_sm& p, std::unique_ptr<submap>& sm) -> bool {
@@ -1197,149 +1229,56 @@ auto mapbuffer::add_submap(const tripoint_abs_sm& p, std::unique_ptr<submap>& sm
     return true;
 }
 
-void mapbuffer::remove_submap(tripoint_abs_sm addr) {
-    auto m_target = submaps.find(addr);
-    if (m_target == submaps.end()) {
-        debugmsg("Tried to remove non-existing submap %s", addr.to_string());
+auto mapbuffer::lender() const -> world* {
+    return lends_from_server_ && g != nullptr ? g->get_active_world() : nullptr;
+}
+
+auto mapbuffer::submaps_to_store(const tripoint_abs_omt& omt_addr)
+    -> std::vector<std::pair<tripoint_abs_sm, const submap*>> {
+    auto found = std::vector<std::pair<tripoint_abs_sm, const submap*>>{};
+    if (disable_mapgen) { return found; }
+    for (const auto& pos : submaps_of(omt_addr)) {
+        if (const auto* const sm = lookup_submap_in_memory(pos)) { found.emplace_back(pos, sm); }
+    }
+    // Mapgen makes a uniform square again faster than it can be read.
+    if (std::ranges::all_of(found, [](const auto& entry) { return entry.second->is_uniform; })) {
+        found.clear();
+    }
+    return found;
+}
+
+void mapbuffer::unload_omt(const tripoint_abs_omt& omt_addr, const bool save) {
+    // Workers that load other squares must not add to the map meanwhile.
+    const auto lk = std::lock_guard(submaps_mutex_);
+    const auto positions = submaps_of(omt_addr);
+    const auto resident = [&](const auto& pos) { return submaps.contains(pos); };
+    if (std::ranges::none_of(positions, resident)) { return; }
+    // Only the bubble's own dimension can alias the bubble; other dimensions share coordinates.
+    // Keep the whole square then, because the server gets a square whole or not at all.
+    if (g != nullptr && g->m.get_bound_dimension() == dimension_id_
+        && std::ranges::any_of(positions, [&](const auto& pos) {
+               return resident(pos) && g->m.inbounds(pos);
+           })) {
+        debugmsg("unload_omt: %s stays, the reality bubble still references it (dim='%s')",
+                 omt_addr.to_string(), dimension_id_.c_str());
         return;
     }
-    // Safety: skip freeing if submap still in bubble
-    if (g != nullptr && m_target->second && g->m.get_bound_dimension() == dimension_id_) {
-        const submap* doomed = m_target->second.get();
-        const map& here = g->m;
-        if (here.inbounds(addr)) {
-            debugmsg("remove_submap: skipping free of submap at %s (ptr %p) "
-                     "— reality bubble still references it (dim='%s')",
-                     addr.to_string(), static_cast<const void*>(doomed), dimension_id_.c_str());
-            return; // do NOT erase — prevent use-after-free
+    if (auto* const w = lender()) {
+        const auto lock = std::lock_guard(lent_mutex_);
+        auto contents = submaps_to_store(omt_addr);
+        // The server need not hear of a square that it does not have and that has no contents.
+        if (!missing_omts_.contains(omt_addr) || !contents.empty()) {
+            if (!save && !looked_up_omts_.contains(omt_addr)) { contents.clear(); }
+            // Before the submaps go, so that one of the two programs always has the square.
+            w->give_back_map_omt(dimension_id_.str(), omt_addr, writer_of(contents));
+            missing_omts_.erase(omt_addr);
         }
+        looked_up_omts_.erase(omt_addr);
     }
-    unregister_submap_vehicles(addr);
-    submaps_with_active_items_.erase(addr);
-    submaps_with_luminous_items_.erase(addr);
-    submaps.erase(m_target);
-    forget_recent_lookups();
-}
-
-void mapbuffer::transfer_all_to(mapbuffer& dest) {
-    for (auto& kv : submaps) {
-        if (dest.submaps.count(kv.first)) {
-            // Destination already has a submap at this position.  This should
-            // never happen when the callers (capture_from_primary /
-            // restore_to_primary) clear the destination first.  Log an error
-            // and keep the destination entry rather than silently losing either.
-            debugmsg("transfer_all_to: collision at %s; destination entry retained, source lost",
-                     kv.first.to_string());
-            continue;
-        }
-        dest.register_submap_vehicles(kv.first, *kv.second);
-        if (!kv.second->active_items.empty()) { dest.submaps_with_active_items_.insert(kv.first); }
-        if (std::ranges::any_of(submap_tiles(), [&](const point_sm_ms& pos) {
-                return kv.second->get_lum(pos) != 0;
-            })) {
-            dest.submaps_with_luminous_items_.insert(kv.first);
-        }
-        dest.submaps.emplace(kv.first, std::move(kv.second));
-    }
-    loaded_vehicles_.clear();
-    vehicle_footprint_by_location_.clear();
-    vehicle_footprint_locations_.clear();
-    submaps_with_active_items_.clear();
-    submaps_with_luminous_items_.clear();
-    submaps.clear();
-    forget_recent_lookups();
-}
-
-auto mapbuffer::load_submap(const tripoint_abs_sm& pos) -> submap* {
-    ZoneScoped;
-    // lookup_submap already handles the disk-read path transparently.
-    return lookup_submap(pos);
-}
-
-void mapbuffer::unload_omt(const tripoint_abs_omt& omt_addr, bool save) {
-    // Hold the mutex for the entire save+erase so that background lazy-border
-    // preload_omt() workers (which acquire the mutex per add_submap()) cannot
-    // race with our submaps.find()/erase() calls.
-    auto lk = std::lock_guard<std::recursive_mutex>(submaps_mutex_);
-    std::list<tripoint_abs_sm> to_delete;
-    if (save) {
-        // Serialise into the pending-writes cache (no disk I/O).  The data will
-        // be flushed to disk on the next explicit save.
-        const auto base = project_to<coords::sm>(omt_addr);
-        const std::array<tripoint_abs_sm, 4> addrs = {
-            {base, base + point_rel_sm::east(), base + point_rel_sm::south(),
-             base + point_rel_sm::south_east()}};
-
-        bool all_uniform = true;
-
-        for (const tripoint_abs_sm& addr : addrs) {
-            const auto it = submaps.find(addr);
-            if (it != submaps.end() && it->second && !it->second->is_uniform) {
-                all_uniform = false;
-                break;
-            }
-        }
-
-        if (!all_uniform && !disable_mapgen) {
-            std::ostringstream buf;
-            {
-                JsonOut jsout(buf);
-                jsout.start_array();
-                for (const tripoint_abs_sm& addr : addrs) {
-                    const auto it = submaps.find(addr);
-                    if (it == submaps.end() || !it->second) { continue; }
-                    jsout.start_object();
-                    jsout.member("version", savegame_version);
-                    jsout.member("coordinates");
-                    jsout.start_array();
-                    jsout.write(addr.x());
-                    jsout.write(addr.y());
-                    jsout.write(addr.z());
-                    jsout.end_array();
-                    it->second->store(jsout);
-                    jsout.end_object();
-                }
-                jsout.end_array();
-            }
-            std::lock_guard<std::mutex> pw_lk(pending_writes_mutex_);
-            pending_writes_[omt_addr] = std::move(buf).str();
-        }
-
-        for (const tripoint_abs_sm& addr : addrs) {
-            if (submaps.contains(addr)) { to_delete.push_back(addr); }
-        }
-    } else {
-        // Border-only omt: content is identical to what is already on disk.
-        // Skip serialisation; just collect the four submap addresses to discard.
-        const auto base = project_to<coords::sm>(omt_addr);
-        for (const auto& off :
-             {point_rel_sm::zero(), point_rel_sm::south(), point_rel_sm::east(),
-              point_rel_sm::south_east()}) {
-            to_delete.push_back(base + off);
-        }
-    }
-    // Safety: skip freeing submaps that map::grid[] still references.
-    // This prevents use-after-free when submap_loader eviction races with
-    // map::shift() / copy_grid() during large map shifts (e.g. pocket entry).
-    // Only the bubble's own dimension can alias grid[]; other dimensions share coordinates.
-    if (g != nullptr && g->m.get_bound_dimension() == dimension_id_) {
-        const map& here = g->m;
-        to_delete.remove_if([&](const tripoint_abs_sm& p) {
-            const auto it = submaps.find(p);
-            if (it == submaps.end() || !it->second) { return false; }
-            const submap* doomed = it->second.get();
-            if (here.inbounds(p)) {
-                debugmsg("unload_omt: skipping free of submap at %s (ptr %p) "
-                         "— reality bubble still references it (dim='%s')",
-                         p.to_string(), static_cast<const void*>(doomed), dimension_id_.c_str());
-                return true; // remove from to_delete → keep alive
-            }
-            return false;
-        });
-    }
-    for (const auto& p : to_delete) {
+    for (const auto& p : positions) {
         unregister_submap_vehicles(p);
         submaps_with_active_items_.erase(p);
+        submaps_with_luminous_items_.erase(p);
         submaps.erase(p);
     }
     forget_recent_lookups();
@@ -1347,68 +1286,23 @@ void mapbuffer::unload_omt(const tripoint_abs_omt& omt_addr, bool save) {
 
 auto mapbuffer::lookup_submap(const tripoint_abs_sm& p) -> submap* {
     ZoneScoped;
-    // Fast path: submap already resident in memory.
-    auto* resident_sm = static_cast<submap*>(nullptr);
-    { resident_sm = lookup_submap_in_memory(p); }
-    if (resident_sm != nullptr) { return resident_sm; }
-
-    // Cache miss — perform disk I/O outside submaps_mutex_ so that concurrent
-    // preload_omt() workers on other omts are not stalled behind this call.
-    const tripoint_abs_omt omt_addr = project_to<coords::omt>(p);
-
-    std::string pending_data;
-    {
-        std::lock_guard<std::mutex> pw_lk(pending_writes_mutex_);
-        const auto it = pending_writes_.find(omt_addr);
-        if (it != pending_writes_.end()) {
-            pending_data = std::move(it->second);
-            pending_writes_.erase(it);
-        } else if (missing_omts_.contains(omt_addr)) {
-            return nullptr;
-        }
-    }
-
-    std::vector<std::pair<tripoint_abs_sm, std::unique_ptr<submap>>> loaded;
-    auto already_loaded = [this](const tripoint_abs_sm& q) {
-        return lookup_submap_in_memory(q) != nullptr;
-    };
-
+    if (auto* const resident = lookup_submap_in_memory(p)) { return resident; }
+    const auto omt_addr = project_to<coords::omt>(p);
+    auto loaded = false;
     try {
-        bool found = false;
-        if (!pending_data.empty()) {
-            memory_istream iss(pending_data);
-            JsonIn jsin(iss);
-            deserialize_into_vec(jsin, loaded, already_loaded);
-            found = true;
-        } else {
-            found = g->get_active_world()->read_map_omt(
-                dimension_id_.str(), omt_addr, [this, &loaded, &already_loaded](JsonIn& jsin) {
-                    deserialize_into_vec(jsin, loaded, already_loaded);
-                });
-        }
-        if (!found) {
-            const auto pw_lk = std::lock_guard<std::mutex>(pending_writes_mutex_);
-            missing_omts_.insert(omt_addr);
-            return nullptr;
-        }
+        loaded = preload_omt(omt_addr);
     } catch (const std::exception& err) {
         debugmsg("Failed to load submap %s: %s", p.to_string(), err.what());
         return nullptr;
     }
-
-    {
-        for (auto& [pos, sm] : loaded) {
-            if (!add_submap(pos, sm)) {
-                DebugLog(DL::Warn, DC::Map) << string_format(
-                    "lookup_submap: submap %d,%d,%d already loaded; keeping in-memory version",
-                    pos.x(), pos.y(), pos.z());
-            }
-        }
+    auto* const result = lookup_submap_in_memory(p);
+    if (loaded) {
+        // The caller may change it, also far away from the player.
+        const auto lock = std::lock_guard(lent_mutex_);
+        looked_up_omts_.insert(omt_addr);
     }
-    auto* result = static_cast<submap*>(nullptr);
-    { result = lookup_submap_in_memory(p); }
-    if (!result) {
-        debugmsg("file did not contain the expected submap %d,%d,%d", p.x(), p.y(), p.z());
+    if (loaded && result == nullptr) {
+        debugmsg("file did not contain the expected submap %s", p.to_string());
     }
     return result;
 }
@@ -3199,190 +3093,16 @@ void mapbuffer::invalidate_active_item_luminance_cache(const tripoint_abs_ms& p)
     if (active_reality_bubble_local(p)) { g->m.invalidate_lightmap_caches(); }
 }
 
-void mapbuffer::save(bool delete_after_save, bool notify_tracker, bool show_progress) {
-    const int num_total_submaps = static_cast<int>(submaps.size());
-
-    // Serial collection of unique OMT addresses with per-omt delete flags.
-    // The UI progress popup runs here on the main thread only (show_progress=true).
-    // When save() is dispatched from a worker thread (show_progress=false), the popup
-    // is skipped to avoid calling UI functions off the main thread.
-    struct omt_entry {
-        tripoint_abs_omt omt_addr;
-        bool delete_after;
-    };
-    std::vector<omt_entry> omts_to_process;
-    {
-        std::set<tripoint_abs_omt> seen_omts;
-        int num_processed = 0;
-        std::unique_ptr<static_popup> popup;
-        if (show_progress) { popup = std::make_unique<static_popup>(); }
-        static constexpr std::chrono::milliseconds update_interval(500);
-        auto last_update = std::chrono::steady_clock::now();
-
-        for (auto& [pos, sm_ptr] : submaps) {
-            if (show_progress) {
-                const auto now = std::chrono::steady_clock::now();
-                if (last_update + update_interval < now) {
-                    popup->message(_("Please wait as the map saves [%d/%d]"), num_processed,
-                                   num_total_submaps);
-                    ui_manager::redraw();
-                    refresh_display();
-                    inp_mngr.pump_events();
-                    last_update = now;
-                }
-            }
-            ++num_processed;
-
-            const auto omt_addr = project_to<coords::omt>(pos);
-            if (!seen_omts.insert(omt_addr).second) { continue; }
-
-            const bool omt_delete = delete_after_save;
-
-            omts_to_process.push_back({omt_addr, omt_delete});
+void mapbuffer::save() {
+    auto unique = std::set<tripoint_abs_omt>{};
+    for (const auto& [pos, sm] : submaps) { unique.insert(project_to<coords::omt>(pos)); }
+    const auto omts = std::vector(unique.begin(), unique.end());
+    parallel_for(0, static_cast<int>(omts.size()), [&](const int i) {
+        if (const auto contents = submaps_to_store(omts[i]); !contents.empty()) {
+            g->get_active_world()->write_map_omt(dimension_id_.str(), omts[i], writer_of(contents));
+            const auto lock = std::lock_guard(lent_mutex_);
+            missing_omts_.erase(omts[i]);
         }
-    }
-
-    // Write non-uniform omts in parallel. Each write targets a distinct file/key,
-    // so there are no shared-state concerns between concurrent save_omt() calls.
-    // save_omt() uses submaps.find() for read-only access (safe for concurrent reads).
-    // Per-task local_delete lists are merged into the shared list under a mutex.
-    std::list<tripoint_abs_sm> submaps_to_delete;
-    std::mutex delete_mutex;
-
-    parallel_for(0, static_cast<int>(omts_to_process.size()), [&](int i) {
-        std::list<tripoint_abs_sm> local_delete;
-        save_omt(omts_to_process[i].omt_addr, local_delete, omts_to_process[i].delete_after);
-        if (!local_delete.empty()) {
-            std::lock_guard<std::mutex> lk(delete_mutex);
-            submaps_to_delete.splice(submaps_to_delete.end(), local_delete);
-        }
-    });
-
-    // Evict submaps from memory. std::unordered_map mutation is not thread-safe,
-    // so this is done serially after the parallel write phase completes.
-    for (const auto& pos : submaps_to_delete) { remove_submap(pos); }
-
-    // Notify the distribution grid tracker for each evicted submap.
-    if (notify_tracker) {
-        auto& tracker = get_distribution_grid_tracker();
-        for (const auto& pos : submaps_to_delete) {
-            tracker.on_submap_unloaded(tripoint_abs_sm(pos), dimension_id());
-        }
-    }
-
-    // Flush the pending-writes cache to disk.  These are omts that were
-    // serialised in memory by unload_omt() but not yet written.
-    // Omts still resident in submaps were already handled by save_omt() above;
-    // only evicted omts need to be written here.
-    //
-    // Snapshot under the lock so disk I/O is not performed while holding it.
-    std::map<tripoint_abs_omt, std::string> pending_snapshot;
-    {
-        std::lock_guard<std::mutex> pw_lk(pending_writes_mutex_);
-        if (g->get_active_world()->is_save_tx_active()) {
-            for (const auto& [omt_addr, data] : pending_writes_) {
-                transaction_pending_writes_.insert_or_assign(omt_addr, data);
-            }
-        }
-        pending_snapshot = std::move(pending_writes_);
-    }
-    std::ranges::for_each(pending_snapshot, [&](auto& entry) {
-        const auto& [omt_addr, data] = entry;
-        const auto base = project_to<coords::sm>(omt_addr);
-        const bool in_memory =
-            submaps.contains(base) || submaps.contains(base + point_east)
-            || submaps.contains(base + point_south) || submaps.contains(base + point_south_east);
-        if (!in_memory) {
-            g->get_active_world()
-                ->write_map_omt(dimension_id_.str(), omt_addr, [&data](std::ostream& fout) {
-                    fout << data;
-                });
-        }
-    });
-    // save() wrote OMTs to disk, so entries for them are stale.
-    const auto pw_lk = std::lock_guard<std::mutex>(pending_writes_mutex_);
-    missing_omts_.clear();
-}
-
-auto mapbuffer::finish_save_tx(bool committed) -> void {
-    const auto lock = std::lock_guard<std::mutex>(pending_writes_mutex_);
-    if (!committed) {
-        // Any newer pending version takes precedence over the failed save's snapshot.
-        pending_writes_.merge(transaction_pending_writes_);
-    }
-    transaction_pending_writes_.clear();
-    // Clear the set again. During the transaction, lookup_submap() reads through another
-    // connection, so it records the OMTs that this transaction wrote as missing.
-    missing_omts_.clear();
-}
-
-void mapbuffer::save_omt(
-    const tripoint_abs_omt& omt_addr, std::list<tripoint_abs_sm>& submaps_to_delete,
-    bool delete_after_save) {
-    ZoneScoped;
-    // Build the 4 submap addresses that form this OMT omt.
-    std::vector<tripoint_abs_sm> submap_addrs;
-    submap_addrs.reserve(4);
-    for (const point& off : {point_zero, point_south, point_east, point_south_east}) {
-        auto submap_addr = project_to<coords::sm>(omt_addr);
-        submap_addr += off;
-        submap_addrs.push_back(submap_addr);
-    }
-
-    // Use find() throughout (not operator[]) so this function is safe to call
-    // from multiple threads concurrently for distinct omt_addr values.
-    // operator[] would insert a default entry for missing keys, mutating the map.
-    bool all_uniform = true;
-    for (const tripoint_abs_sm& submap_addr : submap_addrs) {
-        const auto it = submaps.find(submap_addr);
-        if (it != submaps.end() && it->second && !it->second->is_uniform) {
-            all_uniform = false;
-            break;
-        }
-    }
-
-    if (all_uniform) {
-        // Nothing to save — this omt will be regenerated faster than it would be re-read.
-        if (delete_after_save) {
-            for (const tripoint_abs_sm& submap_addr : submap_addrs) {
-                const auto it = submaps.find(submap_addr);
-                if (it != submaps.end() && it->second) { submaps_to_delete.push_back(submap_addr); }
-            }
-        }
-        return;
-    }
-
-    if (disable_mapgen) { return; }
-
-    g->get_active_world()->write_map_omt(dimension_id_.str(), omt_addr, [&](std::ostream& fout) {
-        JsonOut jsout(fout);
-        jsout.start_array();
-        for (const tripoint_abs_sm& submap_addr : submap_addrs) {
-            const auto it = submaps.find(submap_addr);
-            if (it == submaps.end()) { continue; }
-
-            submap* sm = it->second.get();
-            if (sm == nullptr) { continue; }
-
-            jsout.start_object();
-
-            jsout.member("version", savegame_version);
-            jsout.member("coordinates");
-
-            jsout.start_array();
-            jsout.write(submap_addr.x());
-            jsout.write(submap_addr.y());
-            jsout.write(submap_addr.z());
-            jsout.end_array();
-
-            sm->store(jsout);
-
-            jsout.end_object();
-
-            if (delete_after_save) { submaps_to_delete.push_back(submap_addr); }
-        }
-
-        jsout.end_array();
     });
 }
 
@@ -3430,58 +3150,31 @@ void mapbuffer::deserialize_into_vec(
 
 auto mapbuffer::preload_omt(const tripoint_abs_omt& omt_addr) -> bool {
     ZoneScoped;
-    // Disk I/O and JSON parsing — runs outside submaps_mutex_ so
-    // different omts can be prefetched concurrently on worker threads.
-    std::vector<std::pair<tripoint_abs_sm, std::unique_ptr<submap>>> loaded;
-    // Skip submaps already resident in memory during deserialization.
-    // This avoids the expensive sm->load() (items, vehicles, terrain construction)
-    // for submaps that were already loaded by a prior lazy-border or sync pass.
-    auto already_loaded = [this](const tripoint_abs_sm& p) {
+    // The server lends a square once. A second thread that wants it waits here and then finds it.
+    const auto one_loader = std::lock_guard(
+        load_mutexes_[std::hash<tripoint_abs_omt>{}(omt_addr) % load_mutexes_.size()]);
+    const auto resident = [this](const tripoint_abs_sm& p) {
         return lookup_submap_in_memory(p) != nullptr;
     };
-
-    // Check the in-memory write-back cache before going to disk.  A omt that
-    // was presaved but not yet explicitly saved lives here instead of on disk.
-    std::string pending_data;
-    bool from_cache = false;
+    if (std::ranges::all_of(submaps_of(omt_addr), resident)) { return false; }
     {
-        std::lock_guard<std::mutex> pw_lk(pending_writes_mutex_);
-        const auto it = pending_writes_.find(omt_addr);
-        if (it != pending_writes_.end()) {
-            pending_data = std::move(it->second);
-            pending_writes_.erase(it);
-            from_cache = true;
-        }
+        const auto lock = std::lock_guard(lent_mutex_);
+        if (missing_omts_.contains(omt_addr)) { return false; }
     }
-
-    if (!pending_data.empty()) {
-        memory_istream iss(pending_data);
-        JsonIn jsin(iss);
-        deserialize_into_vec(jsin, loaded, already_loaded);
-    } else {
-        g->get_active_world()->read_map_omt(
-            dimension_id_.str(), omt_addr, [this, &loaded, &already_loaded](JsonIn& jsin) {
-                deserialize_into_vec(jsin, loaded, already_loaded);
-            });
+    auto loaded = std::vector<std::pair<tripoint_abs_sm, std::unique_ptr<submap>>>{};
+    const auto reader = [&](JsonIn& jsin) { deserialize_into_vec(jsin, loaded, resident); };
+    auto* const w = lender();
+    const auto found =
+        w != nullptr
+            ? w->borrow_map_omt(dimension_id_.str(), omt_addr, reader)
+            : g->get_active_world()->read_map_omt(dimension_id_.str(), omt_addr, reader);
+    if (!found) {
+        const auto lock = std::lock_guard(lent_mutex_);
+        missing_omts_.insert(omt_addr);
+        return false;
     }
-
-    // Add parsed submaps to the in-memory buffer under submaps_mutex_.
-    // add_submap() handles concurrent duplicate-add gracefully (keeps in-memory version).
-    for (auto& [pos, sm] : loaded) {
-        if (!add_submap(pos, sm)) {
-            DebugLog(DL::Warn, DC::Map) << string_format(
-                "preload_omt: submap %d,%d,%d already loaded; keeping in-memory version", pos.x(),
-                pos.y(), pos.z());
-            // Do NOT let sm destruct here on the worker thread.  Submap/item destruction
-            // touches safe_reference<T>::records_by_pointer, which remains main-thread-only.
-            // Defer to drain_pending_submap_destroy(), called on the main thread after join.
-            if (sm) {
-                auto lk = std::lock_guard(pending_destroy_mutex_);
-                pending_destroy_submaps_.push_back(std::move(sm));
-            }
-        }
-    }
-    return from_cache;
+    for (auto& [pos, sm] : loaded) { add_submap(pos, sm); }
+    return true;
 }
 
 auto mapbuffer::generate_omt(
@@ -3711,13 +3404,4 @@ auto mapbuffer::actualize_submap(const tripoint_abs_sm& pos) -> void {
 
     tmpsub->last_touched = calendar::turn;
     tmpsub->last_actualized = calendar::turn;
-}
-
-auto mapbuffer::drain_pending_submap_destroy() -> void {
-    auto to_destroy = std::vector<std::unique_ptr<submap>>{};
-    {
-        auto lk = std::lock_guard(pending_destroy_mutex_);
-        to_destroy = std::move(pending_destroy_submaps_);
-    }
-    // unique_ptrs destruct here, on the main thread.
 }

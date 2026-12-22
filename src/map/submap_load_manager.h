@@ -243,7 +243,6 @@ private:
         tripoint_abs_ms pos;
     };
     struct lazy_omt_load_result {
-        bool dirty = false;
         mapgen_result generation;
 
         auto generated() const -> bool { return generation.is_generated(); }

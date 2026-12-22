@@ -141,6 +141,17 @@ class world
         bool write_map_omt( const std::string &dim_id, const tripoint_abs_omt &omt_addr,
                             file_write_fn writer ) const;
 
+        /// Borrow a square. The server does not lend it again before it is given back. Returns false if
+        /// nobody has made it yet: it belongs to the caller then.
+        auto borrow_map_omt( const std::string &dim_id, const tripoint_abs_omt &omt_addr,
+                             file_read_json_fn reader ) const -> bool;
+        /// Without a writer the square is as the server saw it last: when it lent the square, or when
+        /// the last save put it.
+        auto give_back_map_omt( const std::string &dim_id, const tripoint_abs_omt &omt_addr,
+                                const file_write_fn &writer ) const -> void;
+        /// All squares of a dimension are gone from memory, and changes since the last save do not count.
+        auto forget_map_omts( const std::string &dim_id ) const -> void;
+
         bool overmap_exists( const std::string &dim_id, const point_abs_om &p ) const;
         bool read_overmap( const std::string &dim_id, const point_abs_om &p,
                            file_read_fn reader ) const;
@@ -217,6 +228,9 @@ class world
         -> calculation::world_answer;
         auto exists( const nlohmann::json &name ) const -> bool;
         auto read( const nlohmann::json &name, file_read_fn reader ) const -> bool;
+        /// Read what the server had under this name. Tells the server if that is damaged.
+        auto parse( const nlohmann::json &name, std::string document,
+                    const file_read_fn &reader ) const -> bool;
         auto read_json( const nlohmann::json &name, file_read_json_fn reader ) const -> bool;
         auto write( const nlohmann::json &name, file_write_fn writer ) const -> bool;
 };

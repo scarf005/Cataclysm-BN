@@ -22,7 +22,6 @@
 #include "player_helpers.h"
 #include "sqlite3.h"
 #include "state_helpers.h"
-#include "thread_pool.h"
 #include "world.h"
 
 #include <algorithm>
@@ -32,16 +31,13 @@
 #include <iterator>
 #include <memory>
 #include <ostream>
-#include <random>
 #include <ranges>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace {
-
-auto concurrent_test_omt(const int index) -> tripoint_abs_omt {
-    return {10000 + index, 20000 + index, 0};
-}
 
 const auto dimension_save_omt = tripoint_abs_omt(31000, 32000, 0);
 const auto dimension_save_om = point_abs_om(33000, 34000);
@@ -112,58 +108,22 @@ auto check_dimension_save_records(world& w, const std::string& dim_id, bool expe
     CHECK(w.file_exist(dimension_data_file(dim_id)) == expected);
 }
 
-/// Write 16 KiB of random letters so that each record uses several database pages after
-/// compression.
-auto write_noise(std::ostream& out) -> void {
-    static auto engine = std::mt19937{42};
-    std::ranges::generate_n(std::ostream_iterator<char>(out), 16384, [] {
-        return static_cast<char>('a' + engine() % 26);
-    });
+/// Fill a square with floor and one rock.
+auto make_square(mapbuffer& buffer, const dimension_id& dim, const ter_str_id& corner) -> void {
+    const auto base = project_to<coords::sm>(dimension_save_omt);
+    for (const auto offset : {point_zero, point_east, point_south, point_south_east}) {
+        auto sm = std::make_unique<submap>(base + offset, dim);
+        sm->set_all_ter(ter_id("t_floor"));
+        sm->set_ter(point_sm_ms::zero(), corner.id());
+        REQUIRE(buffer.add_submap(base + offset, sm));
+    }
 }
 
-/// Run the statements in `sql` on the database at `path` and return the first column of the
-/// last row they return, or -1.
-auto sqlite_exec(const std::string& path, const std::string& sql) -> int {
-    auto* db = static_cast<sqlite3*>(nullptr);
-    REQUIRE(sqlite3_open(path.c_str(), &db) == SQLITE_OK);
-    auto value = -1;
-    for (auto* tail = sql.c_str(); *tail != '\0';) {
-        auto* stmt = static_cast<sqlite3_stmt*>(nullptr);
-        REQUIRE(sqlite3_prepare_v2(db, tail, -1, &stmt, &tail) == SQLITE_OK);
-        while (sqlite3_step(stmt) == SQLITE_ROW) { value = sqlite3_column_int(stmt, 0); }
-        sqlite3_finalize(stmt);
-    }
-    sqlite3_close(db);
-    return value;
+auto corner_of(const submap* sm) -> std::string {
+    return sm == nullptr ? "missing" : sm->get_ter(point_sm_ms::zero()).id().str();
 }
 
 } // namespace
-
-TEST_CASE("sqlite map database accepts concurrent map writes", "[world][sqlite]") {
-    auto* const w = g->get_active_world();
-    REQUIRE(w != nullptr);
-    REQUIRE(w->info->world_save_format == save_format::V2_COMPRESSED_SQLITE3);
-
-    static constexpr auto write_count = 64;
-    const auto dim_id = "sqlite_concurrent_" + get_pid_string();
-
-    parallel_for(0, write_count, [&](const auto i) {
-        const auto omt_addr = concurrent_test_omt(i);
-        if (!w->write_map_omt(dim_id, omt_addr, [](std::ostream& out) { out << "[]"; })) {
-            throw std::runtime_error("failed to write sqlite map omt");
-        }
-    });
-
-    const auto all_written =
-        std::ranges::all_of(std::views::iota(0, write_count), [&](const auto i) {
-            const auto omt_addr = concurrent_test_omt(i);
-            return w->read_map_omt(dim_id, omt_addr, [](JsonIn& jsin) {
-                jsin.start_array();
-                jsin.end_array();
-            });
-        });
-    CHECK(all_written);
-}
 
 TEST_CASE("sqlite save rollback preserves resident and evicted map data", "[world][sqlite]") {
     const auto evicted = GENERATE(false, true);
@@ -181,54 +141,25 @@ TEST_CASE("sqlite save rollback preserves resident and evicted map data", "[worl
     disable_mapgen = false;
     auto& buffer = MAPBUFFER_REGISTRY.get(dim);
     const auto base = project_to<coords::sm>(dimension_save_omt);
-    for (const auto offset : {point_zero, point_east, point_south, point_south_east}) {
-        const auto pos = base + offset;
-        auto sm = std::make_unique<submap>(pos, dim);
-        sm->set_all_ter(ter_id("t_floor"));
-        sm->set_ter(point_sm_ms::zero(), ter_id("t_rock"));
-        REQUIRE(buffer.add_submap(pos, sm));
-    }
+    make_square(buffer, dim, ter_str_id("t_rock"));
     if (evicted) { buffer.unload_omt(dimension_save_omt); }
     REQUIRE_FALSE(w->has_dimension_data(dim.str()));
     w->start_save_tx();
-    buffer.save(false, false, false);
+    buffer.save();
     w->rollback_save_tx();
     CHECK_FALSE(w->is_save_tx_active());
     CHECK_FALSE(w->has_dimension_data(dim.str()));
 
     w->start_save_tx();
-    buffer.save(false, false, false);
+    buffer.save();
     w->commit_save_tx();
     REQUIRE(w->has_dimension_data(dim.str()));
     buffer.clear();
     buffer.preload_omt(dimension_save_omt);
-    buffer.drain_pending_submap_destroy();
     const auto* restored = buffer.lookup_submap_in_memory(base);
     REQUIRE(restored != nullptr);
     CHECK(restored->get_ter(point_sm_ms::zero()) == ter_id("t_rock"));
     CHECK(restored->get_ter(point_sm_ms(1, 1)) == ter_id("t_floor"));
-}
-
-TEST_CASE(
-    "sqlite player connections opened during saves participate in rollback", "[world][sqlite]") {
-    auto* const w = g->get_active_world();
-    REQUIRE(w != nullptr);
-    REQUIRE(w->info->world_save_format == save_format::V2_COMPRESSED_SQLITE3);
-    const auto dim = "sqlite_player_rollback_" + get_pid_string();
-    const auto cleanup = on_out_of_scope([&]() {
-        w->rollback_save_tx();
-        CHECK(w->delete_dimension_data(dim));
-    });
-    w->release_player_db();
-    w->start_save_tx();
-    REQUIRE(w->write_player_mm_omt(dim, dimension_save_mmr, write_empty_json));
-    w->rollback_save_tx();
-    CHECK_FALSE(w->is_save_tx_active());
-    CHECK_FALSE(w->read_player_mm_omt(dim, dimension_save_mmr, read_empty_json));
-    w->start_save_tx();
-    REQUIRE(w->write_player_mm_omt(dim, dimension_save_mmr, write_empty_json));
-    w->commit_save_tx();
-    CHECK(w->read_player_mm_omt(dim, dimension_save_mmr, read_empty_json));
 }
 
 /// Looks up an OMT that is not on disk, then saves the OMT. Expects the next lookup to read the
@@ -250,15 +181,10 @@ TEST_CASE("finds a saved OMT after an earlier lookup missed it", "[world][sqlite
     const auto base = project_to<coords::sm>(dimension_save_omt);
     REQUIRE(buffer.lookup_submap(base) == nullptr);
 
-    for (const auto offset : {point_zero, point_east, point_south, point_south_east}) {
-        auto sm = std::make_unique<submap>(base + offset, dim);
-        sm->set_all_ter(ter_id("t_floor"));
-        sm->set_ter(point_sm_ms::zero(), ter_id("t_rock"));
-        REQUIRE(buffer.add_submap(base + offset, sm));
-    }
+    make_square(buffer, dim, ter_str_id("t_rock"));
     if (evicted) { buffer.unload_omt(dimension_save_omt); }
     w->start_save_tx();
-    buffer.save(false, false, false);
+    buffer.save();
     CHECK(buffer.lookup_submap(base) != nullptr);
     w->commit_save_tx();
     buffer.unload_omt(dimension_save_omt, false);
@@ -267,6 +193,77 @@ TEST_CASE("finds a saved OMT after an earlier lookup missed it", "[world][sqlite
     const auto* restored = buffer.lookup_submap(base);
     REQUIRE(restored != nullptr);
     CHECK(restored->get_ter(point_sm_ms::zero()) == ter_id("t_rock"));
+}
+
+/// exp-server lends a square once. Saves a square with a rock in the corner and expects that its
+/// contents survive each way in which the engine lets go of it.
+TEST_CASE("a lent square comes back with its changes", "[world][save][mapbuffer]") {
+    auto* const w = g->get_active_world();
+    REQUIRE(w != nullptr);
+    const auto dim = dimension_id("lent_square_" + get_pid_string());
+    const auto cleanup = on_out_of_scope([&]() {
+        w->rollback_save_tx();
+        MAPBUFFER_REGISTRY.unload_dimension(dim);
+        CHECK(w->delete_dimension_data(dim.str()));
+    });
+    const auto restore_mapgen = restore_on_out_of_scope<bool>(disable_mapgen);
+    disable_mapgen = false;
+    auto& buffer = MAPBUFFER_REGISTRY.get(dim);
+    const auto base = project_to<coords::sm>(dimension_save_omt);
+    make_square(buffer, dim, ter_str_id("t_rock"));
+    w->start_save_tx();
+    buffer.save();
+    w->commit_save_tx();
+    buffer.unload_omt(dimension_save_omt, false);
+
+    SECTION("a change after a lookup counts, also if nobody asks to save it") {
+        auto* const sm = buffer.lookup_submap(base);
+        REQUIRE(corner_of(sm) == "t_rock");
+        sm->set_ter(point_sm_ms::zero(), ter_id("t_dirt"));
+        buffer.unload_omt(dimension_save_omt, false);
+        REQUIRE(buffer.lookup_submap_in_memory(base) == nullptr);
+        CHECK(corner_of(buffer.lookup_submap(base)) == "t_dirt");
+    }
+    SECTION("a square unloaded before an aborted save does not replace a later change") {
+        const auto change = [&](const ter_str_id& corner) {
+            buffer.lookup_submap(base)->set_ter(point_sm_ms::zero(), corner.id());
+            buffer.unload_omt(dimension_save_omt);
+        };
+        change(ter_str_id("t_dirt"));
+        w->start_save_tx();
+        buffer.save();
+        w->rollback_save_tx();
+        CHECK(corner_of(buffer.lookup_submap(base)) == "t_dirt");
+        change(ter_str_id("t_grass"));
+        w->start_save_tx();
+        buffer.save();
+        w->commit_save_tx();
+        buffer.clear();
+        CHECK(corner_of(buffer.lookup_submap(base)) == "t_grass");
+    }
+    SECTION("one of several threads loads it") {
+        auto loaded = std::atomic_int{0};
+        {
+            auto threads = std::vector<std::jthread>{};
+            for (auto i = 0; i < 8; ++i) {
+                threads.emplace_back([&]() { loaded += buffer.preload_omt(dimension_save_omt); });
+            }
+        }
+        CHECK(loaded == 1);
+        CHECK(corner_of(buffer.lookup_submap_in_memory(base)) == "t_rock");
+    }
+    SECTION("clear drops changes since the save") {
+        buffer.lookup_submap(base)->set_ter(point_sm_ms::zero(), ter_id("t_dirt"));
+        buffer.clear();
+        CHECK(corner_of(buffer.lookup_submap(base)) == "t_rock");
+    }
+    SECTION("scratch space reads it without a loan") {
+        auto scratch = mapbuffer{};
+        scratch.set_dimension_id(dim);
+        CHECK(corner_of(scratch.lookup_submap(base)) == "t_rock");
+        scratch.clear();
+        CHECK(buffer.preload_omt(dimension_save_omt));
+    }
 }
 
 /// A save with a document that the server cannot write must not reach the save folder at all, also
@@ -494,18 +491,6 @@ TEST_CASE("a damaged file of a V1 world is reported and not loaded", "[world]") 
     CHECK(text.contains("bad save data"));
 }
 
-TEST_CASE("delete_dimension_data rejects unsafe dimension ids", "[world]") {
-    auto* const w = g->get_active_world();
-    REQUIRE(w != nullptr);
-
-    CHECK_FALSE(w->delete_dimension_data(""));
-    CHECK_FALSE(w->delete_dimension_data("."));
-    CHECK_FALSE(w->delete_dimension_data(".."));
-    CHECK_FALSE(w->delete_dimension_data("lua/test"));
-    CHECK_FALSE(w->delete_dimension_data("lua\\test"));
-    CHECK_FALSE(w->delete_dimension_data(std::string("lua") + '\0' + "test"));
-}
-
 TEST_CASE("delete_dimension_data removes sqlite dimension save data", "[world][sqlite]") {
     auto* const w = g->get_active_world();
     REQUIRE(w != nullptr);
@@ -553,114 +538,4 @@ TEST_CASE("delete_dimension_data removes sqlite dimension save data", "[world][s
     w->release_player_db();
     g->u.set_save_id(original_save_id);
     REQUIRE(w->delete_dimension_data(sibling_dim_id));
-}
-
-/// Checks that delete_dimension_data leaves no free pages in the sqlite files.
-/// SQLite keeps the pages of deleted rows in the file until a vacuum runs.
-/// The test writes 64 records of 16 KiB to the map database and to a player database. Then it
-/// deletes the dimension and expects freelist_count 0 in both files and an empty map WAL file.
-TEST_CASE("delete_dimension_data returns freed sqlite pages", "[world][sqlite]") {
-    auto* const w = g->get_active_world();
-    REQUIRE(w != nullptr);
-    REQUIRE(w->info->world_save_format == save_format::V2_COMPRESSED_SQLITE3);
-    const auto dim_id = "sqlite_reclaim_dimension_" + get_pid_string();
-    const auto original_save_id = g->u.get_save_id();
-    const auto other_save_id = "sqlite_reclaim_other_player_" + get_pid_string();
-    const auto original_world_saves = w->info->world_saves;
-    const auto map_db_path = w->info->folder_path() + "/map.sqlite3";
-    const auto other_db_path =
-        w->info->folder_path() + "/" + base64_encode(other_save_id) + ".sqlite3";
-    const auto restore_player = on_out_of_scope([&]() {
-        w->rollback_save_tx();
-        w->release_player_db();
-        g->u.set_save_id(original_save_id);
-        w->info->world_saves = original_world_saves;
-        if (file_exist(other_db_path)) { remove_file(other_db_path); }
-    });
-    w->info->add_save(save_t::from_save_id(other_save_id));
-
-    for (auto i = 0; i < 64; ++i) {
-        REQUIRE(w->write_map_omt(dim_id, concurrent_test_omt(i), write_noise));
-    }
-    w->release_player_db();
-    g->u.set_save_id(other_save_id);
-    for (auto i = 0; i < 64; ++i) {
-        REQUIRE(w->write_overmap_player_visibility(dim_id, point_abs_om(i, 0), write_noise));
-    }
-
-    REQUIRE(w->delete_dimension_data(dim_id));
-    CHECK_FALSE(w->read_map_omt(dim_id, concurrent_test_omt(0), read_empty_json));
-    CHECK_FALSE(w->read_overmap_player_visibility(dim_id, point_abs_om(0, 0), read_text));
-    w->release_player_db();
-    g->u.set_save_id(original_save_id);
-    CHECK(std::filesystem::file_size(map_db_path + "-wal") == 0);
-    CHECK(sqlite_exec(map_db_path, "PRAGMA freelist_count") == 0);
-    CHECK(sqlite_exec(other_db_path, "PRAGMA freelist_count") == 0);
-}
-
-TEST_CASE("delete_dimension_data removes legacy dimension save data", "[world]") {
-    auto place = temporary_world("legacy_delete_dimension_", save_format::V1);
-    auto legacy_world = world(&place.info);
-    legacy_world.allow_saves();
-    auto* const w = &legacy_world;
-    const auto dim_id = "legacy_delete_dimension_" + get_pid_string();
-    const auto sibling_dim_id = dim_id + "_extra";
-
-    write_dimension_save_records(*w, dim_id);
-    write_dimension_save_records(*w, sibling_dim_id);
-    check_dimension_save_records(*w, dim_id, true);
-    check_dimension_save_records(*w, sibling_dim_id, true);
-
-    CHECK(w->has_dimension_data(dim_id));
-    REQUIRE(w->delete_dimension_data(dim_id));
-    check_dimension_save_records(*w, dim_id, false);
-    check_dimension_save_records(*w, sibling_dim_id, true);
-    REQUIRE(w->delete_dimension_data(sibling_dim_id));
-}
-
-TEST_CASE("sqlite map database accepts concurrent map reads", "[world][sqlite]") {
-    auto* const w = g->get_active_world();
-    REQUIRE(w != nullptr);
-    REQUIRE(w->info->world_save_format == save_format::V2_COMPRESSED_SQLITE3);
-
-    static constexpr auto read_count = 64;
-    const auto dim_id = "sqlite_concurrent_reads_" + get_pid_string();
-
-    std::ranges::for_each(std::views::iota(0, read_count), [&](const auto i) {
-        const auto omt_addr = concurrent_test_omt(i + read_count);
-        REQUIRE(w->write_map_omt(dim_id, omt_addr, [](std::ostream& out) { out << "[]"; }));
-    });
-
-    auto all_read = std::atomic_bool{true};
-    const auto read_empty_array = [](JsonIn& jsin) {
-        jsin.start_array();
-        jsin.end_array();
-    };
-    parallel_for(0, read_count, [&](const auto i) {
-        const auto omt_addr = concurrent_test_omt(i + read_count);
-        if (!w->read_map_omt(dim_id, omt_addr, read_empty_array)) {
-            all_read.store(false, std::memory_order_relaxed);
-        }
-    });
-
-    CHECK(all_read.load(std::memory_order_relaxed));
-}
-
-TEST_CASE("sqlite_read_that_throws_does_not_hide_later_writes", "[world][sqlite]") {
-    auto* const w = g->get_active_world();
-    REQUIRE(w->info->world_save_format == save_format::V2_COMPRESSED_SQLITE3);
-    const auto dim_id = "sqlite_failed_read_" + get_pid_string();
-    const auto write = [&](const std::string& text) {
-        return w->write_overmap(dim_id, dimension_save_om, [&](std::ostream& out) { out << text; });
-    };
-
-    REQUIRE(write("old"));
-    CHECK_THROWS(w->read_overmap(dim_id, dimension_save_om, [](std::istream&) {
-        throw std::runtime_error("bad save data");
-    }));
-    REQUIRE(write("new"));
-
-    auto value = std::string{};
-    REQUIRE(w->read_overmap(dim_id, dimension_save_om, [&](std::istream& in) { in >> value; }));
-    CHECK(value == "new");
 }

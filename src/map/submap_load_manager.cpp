@@ -281,12 +281,12 @@ auto submap_load_manager::evict_omt_column(const omt_column_key& key) -> void {
     const auto& [dim_id, omt_xy] = key;
     auto& mb = MAPBUFFER_REGISTRY.get(dim_id);
     const auto was_dirty = dirty_omts_.contains(key);
-    if (was_dirty) { dirty_omts_.erase(key); }
     std::ranges::for_each(std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1), [&](const auto z) {
         const auto pos = tripoint_abs_omt{omt_xy, z};
         finish_lazy_omt_job(omt_key{dim_id, pos});
         mb.unload_omt(pos, was_dirty);
     });
+    dirty_omts_.erase(key);
 }
 
 auto submap_load_manager::evict_oldest_retained_omts(std::size_t count) -> void {
@@ -340,7 +340,7 @@ auto submap_load_manager::load_lazy_omt_zlevel_data(
     auto result = lazy_omt_load_result{};
     if (is_omt_zlevel_loaded(mb, omt_addr)) { return result; }
 
-    result.dirty = mb.preload_omt(omt_addr);
+    mb.preload_omt(omt_addr);
     if (!is_omt_zlevel_loaded(mb, omt_addr)) {
         // Partial z-levels are rare, but resolving them can discard duplicate
         // generated submaps; keep that on the main thread.
@@ -374,7 +374,7 @@ auto submap_load_manager::complete_lazy_omt_result_on_main_thread(
     if (!result.generation.needs_main_thread()) { return result; }
 
     auto& mb = MAPBUFFER_REGISTRY.get(key.first);
-    auto completed = load_lazy_omt_zlevel_data(
+    return load_lazy_omt_zlevel_data(
         mb, key.second,
         {
             .defer_postprocess_hooks = true,
@@ -382,8 +382,6 @@ auto submap_load_manager::complete_lazy_omt_result_on_main_thread(
             .use_selected_mapgen = true,
             .selected_mapgen = result.generation.selected_mapgen,
         });
-    completed.dirty = completed.dirty || result.dirty;
-    return completed;
 }
 
 auto submap_load_manager::erase_lazy_omt_job(const omt_key& key) -> void {
@@ -395,8 +393,7 @@ auto submap_load_manager::erase_lazy_omt_job(const omt_key& key) -> void {
 
 auto submap_load_manager::apply_lazy_omt_result(
     const omt_key& key, const lazy_omt_load_result& result) -> bool {
-    MAPBUFFER_REGISTRY.get(key.first).drain_pending_submap_destroy();
-    if (result.dirty || result.generated()) { dirty_omts_.insert({key.first, key.second.xy()}); }
+    if (result.generated()) { dirty_omts_.insert({key.first, key.second.xy()}); }
     return result.generated();
 }
 
@@ -843,8 +840,7 @@ auto submap_load_manager::update(bool defer_lazy_border_work) -> void {
     for (const auto& [dim_id, omt_xy] : new_omts) { dirty_omts_.insert({dim_id, omt_xy}); }
 
     // ---- Step 1: parallel disk preload for newly-simulated omts ----
-    // preload_omt() is thread-safe (disk I/O outside submaps_mutex_; add
-    // under the lock).  Running multiple omts in parallel hides disk latency.
+    // preload_omt() is thread-safe.
     // Each horizontal OMT drives a z-level loop internally.
     auto resident_zlevels = std::size_t{0};
     auto preloaded_zlevels = std::size_t{0};
@@ -858,8 +854,7 @@ auto submap_load_manager::update(bool defer_lazy_border_work) -> void {
                 const omt_key qk{dim_id, omt_addr};
                 finish_lazy_omt_job(qk);
 
-                // Skip omts already fully resident (e.g. re-entered from
-                // pending_writes cache).
+                // Skip omts already fully resident.
                 const tripoint_abs_sm sm_base = project_to<coords::sm>(omt_addr);
                 const bool all_loaded =
                     mb.lookup_submap_in_memory(sm_base)
@@ -881,23 +876,10 @@ auto submap_load_manager::update(bool defer_lazy_border_work) -> void {
     TracyPlot("New Sim OMT Z Resident Hits", static_cast<int64_t>(resident_zlevels));
     TracyPlot("New Sim OMT Z Preload Attempts", static_cast<int64_t>(preloaded_zlevels));
 
-    // Drain duplicate submaps created by concurrent preload_omt workers.
-    // Must happen on the main thread (safe_reference remains main-thread-only).
-    {
-        auto drained_dims = std::set<dimension_id>{};
-        std::ranges::transform(
-            new_omts, std::inserter(drained_dims, drained_dims.end()),
-            [](const auto& qk) { return qk.first; });
-        std::ranges::for_each(drained_dims, [](const dimension_id& dim_id) {
-            MAPBUFFER_REGISTRY.get(dim_id).drain_pending_submap_destroy();
-        });
-    }
-
     // ---- Step 2: synchronous mapgen on the main thread ----
     // generate_omt() may invoke Lua mapgen.
     // Lua is not reentrant, so this must always run on the main thread.
-    // Skip omts already fully resident: preload_omt loaded them from disk or
-    // the pending_writes cache, so no generation is needed.
+    // Skip omts already fully resident.
     auto generated_zlevels = std::size_t{0};
     auto generated_omt_columns = horizontal_omt_set{};
     {
