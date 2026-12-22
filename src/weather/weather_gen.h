@@ -8,9 +8,8 @@
 
 #include <map>
 #include <string>
-#include <unordered_map>
+#include <vector>
 
-struct tripoint;
 class JsonObject;
 struct weather_pattern;
 using weather_pattern_id = string_id<weather_pattern>;
@@ -23,11 +22,28 @@ struct w_point {
     double pressure = 0;
     /// Wind speed in km/h.
     double windpower = 0;
-    std::string wind_desc;
-    /// Wind direction in degrees, drawn by get_weather() from the world seed and the time.
+    /// Where the wind comes from, in degrees.
     int winddirection = 0;
     bool acidic = false;
-    std::unordered_map<weather_pattern_id, double> pattern_values;
+    /// The type for this air, without the overrides of `weather_manager`.
+    weather_type_id type = weather_type_id::NULL_ID();
+};
+
+/// `count` samples at one place: at `start`, `start + step` and so on. The height does not change
+/// the outdoor air.
+struct weather_track {
+    point_abs_ms pos = {};
+    time_point start = calendar::turn;
+    time_duration step = 1_turns;
+    int count = 1;
+};
+
+/// Put everything that is needed at once into one query: each one is a request to exp-server.
+struct weather_query {
+    std::vector<weather_track> tracks = {};
+    /// World seed.
+    unsigned seed = 0;
+    const calendar_config& calendar = calendar::config;
 };
 
 struct season_modifier {
@@ -70,24 +86,16 @@ public:
     auto choose_representative_weather(const std::map<weather_type_id, int>& sample_counts) const
         -> const weather_type_id&;
 
-    /**
-     * TODO: Remove the regular tripoint overload, replace with *_abs_ms one.
-     */
-    auto get_weather(const tripoint_abs_ms&, const time_point&, unsigned seed) const -> w_point;
-    auto get_weather(
-        const tripoint_abs_ms& location, const time_point& t,
-        const calendar_config& calendar_config, unsigned seed) const -> w_point;
-    auto get_weather_conditions(const tripoint_abs_ms&, const time_point&, unsigned seed) const
-        -> const weather_type_id&;
-    auto get_weather_conditions(const w_point&) const -> const weather_type_id&;
-    void test_weather(unsigned) const;
-
-    auto get_weather_temperature(
-        const tripoint_abs_ms&, const time_point&, const calendar_config& calendar_config,
-        unsigned) const -> units::temperature;
-    auto get_water_temperature(
-        const tripoint_abs_ms&, const time_point&, const calendar_config& calendar_config,
-        unsigned) const -> units::temperature;
+    /// The weather of the query, sample by sample in the order of the tracks. exp-server knows the
+    /// rules. Without its answer the game stops, see `calculation::demand`.
+    /// A type can need day or night: that is the day or night of now, also for another time.
+    auto points(const weather_query& query) const -> std::vector<w_point>;
+    auto types(const weather_query& query) const -> std::vector<weather_type_id>;
+    /// The air without the weather patterns, as food feels it.
+    auto temperatures(const weather_query& query) const -> std::vector<units::temperature>;
+    auto water_temperatures(const weather_query& query) const -> std::vector<units::temperature>;
+    /// Writes two years of weather to a CSV file.
+    void test_weather(unsigned seed) const;
 };
 
 struct weather_pattern {

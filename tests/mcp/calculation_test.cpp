@@ -6,26 +6,34 @@
 #    include "catch/catch.hpp"
 #    include "debug.h"
 #    include "debug_log_capture.h"
+#    include "item.h"
+#    include "map/map.h"
+#    include "map/mapbuffer.h"
 #    include "map/mapbuffer_registry.h"
 #    include "map/mapdata.h"
+#    include "map/submap.h"
 #    include "mapgen/map_extras.h"
 #    include "mapgen/mapgen_constructor.h"
 #    include "overmap/overmapbuffer.h"
+#    include "rot.h"
 #    include "state_helpers.h"
 #    include "thread_pool.h"
 #    include "trap.h"
 #    include "type_id.h"
+#    include "weather/weather_gen.h"
 
 #    include <algorithm>
 #    include <atomic>
 #    include <chrono>
 #    include <functional>
 #    include <netinet/in.h>
+#    include <optional>
 #    include <poll.h>
 #    include <string>
 #    include <sys/socket.h>
 #    include <thread>
 #    include <unistd.h>
+#    include <utility>
 #    include <vector>
 
 namespace {
@@ -104,6 +112,29 @@ private:
     int listener = -1;
     std::jthread thread;
 };
+
+/// Answers every weather request: each air sample has its own number of m°C above 10 °C, and the
+/// first weather type fits everywhere.
+auto fake_weather(const json& request) -> std::string {
+    const auto& input = request.at("params");
+    auto count = 0;
+    for (const auto& track : input.at("tracks")) { count += track.at("count").get<int>(); }
+    const auto want = input.at("want").get<std::string>();
+    auto samples = json::array();
+    for (auto i = 0; i < count; ++i) {
+        const auto air = json{
+            {"temperature_mc", 10'000 + i}, {"humidity", 50.0},
+            {"pressure", 1000.0},           {"wind_kmh", 7.0},
+            {"wind_direction", 90},         {"acidic", false}};
+        samples.push_back(want == "point" ? json{air, 0} : json(10'000 + i));
+    }
+    const auto result =
+        want == "point" ? json{{"points", samples}}
+        : want == "kind"
+            ? json{{"kinds", {{count, 0}}}}
+            : json{{"temperature_mc", samples}};
+    return line_of(request, {{"result", result}});
+}
 
 /// A square of grass with an oak, a later pine, a shrub and a young tree.
 struct planted_tile {
@@ -322,6 +353,111 @@ TEST_CASE("a name that is not UTF-8 is an error and no exception", "[calculation
     CHECK(answer.error().contains("cannot be written"));
     CHECK(calculation::ask("test/1", nullptr) == json(1));
     CHECK(asked == 1);
+}
+
+/// The request must hold what the mods say, and one query must become as few requests as fit into a
+/// line. 20,000 full samples need three, and every sample has to come back once and in order.
+TEST_CASE(
+    "weather asks with the data of the mods and splits long queries", "[calculation][weather]") {
+    auto requests = std::vector<json>{};
+    const auto server = scripted_server([&](const json& request) {
+        requests.push_back(request.at("params"));
+        return fake_weather(request);
+    });
+    const auto& wgen = base_weathers::get(base_weather_id("test_weather_base"));
+    const auto tracks = std::vector<weather_track>{
+        {.pos = {5, -7}, .start = calendar::turn_zero + 1_hours, .step = 1_minutes, .count = 9000},
+        {.pos = {6, -7}, .count = 0},
+        {.pos = {7, -7}, .count = 11'000}};
+    CHECK(wgen.points({.tracks = tracks, .seed = 42}).size() == 20'000);
+    REQUIRE(requests.size() == 3);
+    const auto& climate = requests.at(0).at("climate");
+    CHECK(climate.at("seed") == 42);
+    CHECK(climate.at("kinds").size() == wgen.weather_types.size());
+    CHECK(climate.at("kinds").at(1).at("requirements").at("required_weather_patterns")
+          == json{{"test_weather_front", 1.0}, {"test_weather_secondary", 2.0}});
+    // No limit that a type leaves open.
+    CHECK_FALSE(climate.at("kinds").at(0).at("requirements").contains("wind_max_mps"));
+    CHECK(requests.at(1).at("tracks").at(0)
+          == json{{"x", 5}, {"y", -7}, {"start", 3600 + 8000 * 60}, {"step", 60}, {"count", 1000}});
+    CHECK(requests.at(1).at("tracks").at(1).at("count") == 7000);
+
+    requests.clear();
+    const auto air = wgen.temperatures({.tracks = tracks, .seed = 42});
+    CHECK(requests.size() == 1);
+    CHECK(air.size() == 20'000);
+    CHECK(air.back() == units::from_millidegree_celsius(29'999));
+}
+
+/// A wrong temperature would spoil food without a sign, so there is no value after a failure.
+TEST_CASE("weather without an answer gives no value", "[calculation][weather]") {
+    const auto& wgen = base_weathers::get(base_weather_id("default"));
+    const auto query = weather_query{.tracks = {{.count = 2}}};
+    for (const auto& result : std::vector<json>{
+             nullptr,
+             {{"temperature_mc", {1}}},
+             {{"temperature_mc", {1, "2"}}},
+             {{"points", {1, 2}}}}) {
+        CAPTURE(result.dump());
+        const auto server = scripted_server([&](const json& request) {
+            return line_of(request, {{"result", result}});
+        });
+        CHECK_THROWS_WITH(wgen.temperatures(query), Catch::Contains("weather.sample/1"));
+    }
+}
+
+/// Food in two submaps that were away for days asks once, and rots as it does when each item asks
+/// for itself. A second item with the same past needs no samples of its own.
+TEST_CASE("food of several submaps asks for its weather once", "[calculation][weather][rot]") {
+    clear_all_state();
+    const auto restore_turn = restore_on_out_of_scope(calendar::turn);
+    auto& here = get_map();
+    auto& buffer = MAPBUFFER_REGISTRY.get(here.get_bound_dimension());
+    const auto places = std::vector<tripoint_bub_ms>{{60, 60, 0}, {60, 60, 0}, {75, 60, 0}};
+    auto submaps = std::vector<tripoint_abs_sm>{};
+    for (const auto& pos : places) { submaps.push_back(project_to<coords::sm>(bub_to_abs(pos))); }
+    REQUIRE(submaps.at(0) != submaps.at(2));
+    const auto away = [&](const bool together) {
+        auto samples = std::vector<int>{};
+        const auto server = scripted_server([&](const json& request) {
+            const auto& input = request.at("params");
+            auto count = 0;
+            for (const auto& track : input.at("tracks")) { count += track.at("count").get<int>(); }
+            if (input.at("want") == "temperature") { samples.push_back(count); }
+            // The same weather for every place, so that the split does not matter.
+            return line_of(
+                request, {{"result", {{"temperature_mc", std::vector<int>(count, 21'000)}}}});
+        });
+        calendar::turn = calendar::start_of_cataclysm + 91_days;
+        for (const auto& pos : places) {
+            here.i_clear(pos);
+            here.add_item(pos, item::spawn("test_auto_consume_food_soon", calendar::turn));
+            here.add_item(pos, item::spawn("test_auto_consume_food_soon", calendar::turn));
+        }
+        calendar::turn += 30_hours + 30_minutes;
+        for (const auto& pos : submaps) {
+            buffer.lookup_submap_in_memory(pos)->last_touched = calendar::turn - 1_turns;
+        }
+        {
+            const auto batch =
+                together ? std::optional<rot::weather_batch>(std::in_place, buffer, submaps)
+                         : std::nullopt;
+            for (const auto& pos : submaps) { buffer.actualize_submap(pos); }
+        }
+        auto rot = std::vector<time_duration>{};
+        for (const auto& pos : places) {
+            for (const auto* const it : here.i_at(pos)) { rot.push_back(it->get_rot()); }
+        }
+        return std::pair{samples, rot};
+    };
+    const auto [once, rot] = away(true);
+    // 29 full hours and the half hour up to an hour ago, at two places.
+    CHECK(once == std::vector{60});
+    const auto [each, same_rot] = away(false);
+    CHECK(each == std::vector{30, 30});
+    CHECK(rot == same_rot);
+    CHECK_FALSE(rot.empty());
+    CHECK(std::ranges::all_of(rot, [](const auto& value) { return value > 0_turns; }));
 }
 
 /// Measures the wait of map generation for the real server, alone and with eight threads at once.

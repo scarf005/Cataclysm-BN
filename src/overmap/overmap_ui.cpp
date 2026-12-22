@@ -350,20 +350,32 @@ static void update_note_preview(
 }
 
 auto get_weather_at_point(const point_abs_omt& pos) -> weather_type_id {
-    // Weather calculation is a bit expensive, so it's cached here.
+    // The map asks for one square after the other, so ask for a block of them at once.
+    constexpr auto block = 32;
     static std::map<point_abs_omt, weather_type_id> weather_cache;
     static time_point last_weather_display = calendar::before_time_starts;
     if (last_weather_display != calendar::turn) {
         last_weather_display = calendar::turn;
         weather_cache.clear();
     }
-    auto iter = weather_cache.find(pos);
-    if (iter == weather_cache.end()) {
-        const auto pos_z = tripoint_abs_omt(pos, OVERMAP_HEIGHT);
-        const auto weather = current_weather(project_to<coords::ms>(pos_z), calendar::turn);
-        iter = weather_cache.insert(std::make_pair(pos, weather)).first;
+    const auto& weather = get_weather();
+    const auto center = tripoint_abs_omt(pos, OVERMAP_HEIGHT);
+    if (const auto* const found = weather.get_omt_weather_override(center)) { return *found; }
+    if (weather.weather_override) { return weather.weather_override; }
+    if (!weather_cache.contains(pos)) {
+        const auto corner = point_abs_omt(pos.x() & -block, pos.y() & -block);
+        auto squares = std::vector<point_abs_omt>{};
+        auto query = weather_query{.seed = g->get_seed()};
+        for (const auto i : std::views::iota(0, block * block)) {
+            squares.push_back(corner + point(i % block, i / block));
+            query.tracks.push_back({.pos = project_to<coords::ms>(squares.back())});
+        }
+        const auto types = weather.get_cur_weather_gen().types(query);
+        for (const auto i : std::views::iota(size_t{0}, squares.size())) {
+            weather_cache.emplace(squares.at(i), types.at(i));
+        }
     }
-    return iter->second;
+    return weather_cache.at(pos);
 }
 
 auto get_scent_glyph(const tripoint_abs_omt& pos, nc_color& ter_color, std::string& ter_sym)

@@ -33,6 +33,14 @@ auto use_server(server other) -> void;
 auto ask(const std::string& name, const nlohmann::json& input)
     -> std::expected<nlohmann::json, std::string>;
 
+/// Ask for something that the game cannot go on without: a wrong temperature would spoil food and
+/// harm people without a sign. `decode` throws if the answer makes no sense. After any failure the
+/// program ends at once with an error status, so nothing of this turn can reach a save and the last
+/// save stands. Tests get an exception.
+auto demand(
+    const std::string& name, const nlohmann::json& input,
+    const std::function<auto(const nlohmann::json&)->void>& decode) -> void;
+
 /// Tell the player, once for each calculation, that a part of the game is missing. Log the rest.
 auto report(const std::string& name, const std::string& reason) -> void;
 /// Show what report() could not show from worker threads. Call it on the main thread after their

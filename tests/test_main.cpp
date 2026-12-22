@@ -29,6 +29,7 @@
 #include "coordinates.h"
 #include "debug.h"
 #include "distribution_grid.h"
+#include "engine_client/calculation.h"
 #include "filesystem.h"
 #include "game.h"
 #include "game_constants.h"
@@ -68,6 +69,11 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#if defined(_WIN32)
+#    include <process.h>
+#else
+#    include <unistd.h>
+#endif
 
 #if defined(CATA_SDL)
 #    if !defined(SDL_MAIN_HANDLED)
@@ -455,7 +461,28 @@ private:
 
 CATCH_REGISTER_LISTENER(CataListener)
 
+namespace {
+/// Start this program again below exp-server, which knows the weather and other rules, if
+/// EXP_SERVER names it. So every way to start the tests works without a change.
+auto run_with_server(const char* argv[]) -> std::optional<int> {
+    const auto* const server = std::getenv("EXP_SERVER");
+    if (server == nullptr || calculation::configured_server().port != 0) { return std::nullopt; }
+    auto args = std::vector<const char*>{server, "--calculate-for"};
+    for (auto arg = argv; *arg != nullptr; ++arg) { args.push_back(*arg); }
+    args.push_back(nullptr);
+#if defined(_WIN32)
+    const auto status = _spawnv(_P_WAIT, server, args.data());
+    if (status >= 0) { return static_cast<int>(status); }
+#else
+    execv(server, const_cast<char* const*>(args.data()));
+#endif
+    cata_print_stderr(string_format("Could not start EXP_SERVER %s\n", server));
+    return EXIT_FAILURE;
+}
+} // namespace
+
 auto main(int argc, const char* argv[]) -> int {
+    if (const auto status = run_with_server(argv)) { return *status; }
     Catch::Session session;
 
     std::vector<const char*> arg_vec(argv, argv + argc);
@@ -520,6 +547,13 @@ auto main(int argc, const char* argv[]) -> int {
     if (session.configData().listTags || session.configData().listTests
         || session.configData().listTestNamesOnly || session.configData().listReporters) {
         return session.run();
+    }
+
+    if (calculation::configured_server().port == 0) {
+        cata_print_stderr(
+            "The game needs exp-server for its weather. Set EXP_SERVER to the program, or start\n"
+            "exp-server --calculate-for with this program and its arguments.\n");
+        return EXIT_FAILURE;
     }
 
     test_mode = true;

@@ -8,6 +8,20 @@ Run `tests/cata_test --help` to see the available command-line options, and/or c
 [Catch2 tutorial](https://github.com/catchorg/Catch2/blob/devel/docs/tutorial.md) for a more
 thorough introduction.
 
+## The Rust server
+
+The weather comes from `exp-server`, a program of the
+[Cataclysm-exp](https://github.com/scarf005/Cataclysm-exp) repository, so every run of the tests needs it.
+Set `EXP_SERVER` to that program. Each test program then starts itself again below the server, so
+`just test`, `ctest` and `build-scripts/run-linux-test-shards.ts` work without other options:
+
+```sh
+export EXP_SERVER=/path/to/Cataclysm-exp/target/release/exp-server
+just test mcp "[weather]"
+```
+
+The game itself has no such variable. Start it with `exp-server --calculate-for PROGRAM`.
+
 ## Playtesting pull requests
 
 Use [`just playtest [--os OS] <PR URL>`](tooling.md#playtesting-pull-requests) to download and launch

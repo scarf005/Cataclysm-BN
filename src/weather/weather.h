@@ -200,17 +200,13 @@ auto get_hourly_rotpoints_at_temp(const units::temperature temp) -> int;
 
 /**
  * Is it warm enough to plant seeds?
- *
- * The first overload is in map-square coords, the second for larger scale
- * queries.
  */
 auto warm_enough_to_plant(const tripoint_abs_ms& pos) -> bool;
-auto warm_enough_to_plant(const tripoint_abs_omt& pos) -> bool;
 
 auto is_wind_blocker(const tripoint_bub_ms& location) -> bool;
 
 auto current_weather(const tripoint_abs_ms& location, const time_point& t = calendar::turn)
-    -> const weather_type_id&;
+    -> weather_type_id;
 /**
  * Glare.
  * Causes glare effect to player's eyes if they are not wearing applicable eye protection.
@@ -247,7 +243,8 @@ public:
     void update_weather();
     // The air temperature
     units::temperature temperature = 0_c;
-    units::temperature water_temperature = 0_c;
+    /// Empty until something is in the water after a refresh. Read it with get_water_temperature().
+    mutable std::optional<units::temperature> water_temperature = 0_c;
     bool lightning_active = false;
     // Weather pattern
     weather_type_id weather_id = weather_type_id::NULL_ID();
@@ -274,14 +271,14 @@ public:
     void set_nextweather(time_point t);
     // The time at which weather will shift next.
     time_point nextweather;
+    /// Where and when the weather was refreshed last.
     tripoint_abs_ms last_weather_position = tripoint_abs_ms::zero();
+    time_point last_weather_time = calendar::turn_zero;
 
     /** temperature cache, cleared every turn, sparse map of map tripoints to temperatures */
     mutable std::unordered_map<tripoint_abs_ms, units::temperature> temperature_cache;
     // Returns outdoor or indoor temperature of given location (in local coords).
     auto get_temperature(const tripoint_abs_ms& location) const -> units::temperature;
-    // Returns outdoor or indoor temperature of given location
-    auto get_temperature(const tripoint_abs_omt& location) const -> units::temperature;
     // Returns water temperature of given location (in local coords).
     auto get_water_temperature(const tripoint_abs_ms& location) const -> units::temperature;
     void clear_temp_cache();

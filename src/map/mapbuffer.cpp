@@ -3654,6 +3654,7 @@ auto mapbuffer::actualize_submap(const tripoint_abs_sm& pos) -> void {
         return;
     }
 
+    const auto batch = rot::weather_batch(*this, {pos});
     const auto do_funnels = pos.z() >= 0;
     const auto lookup_options = mapbuffer_lookup_options{
         .mode = mapbuffer_lookup_mode::resident_only,
