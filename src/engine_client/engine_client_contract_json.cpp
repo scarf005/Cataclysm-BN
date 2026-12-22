@@ -1319,6 +1319,7 @@ auto write_fact(json_writer& out, const std::string& type, const presentation_va
     if (type == "projectile.moved") {
         member(out, "projectile", fact.id);
         member(out, "path", fact.cells);
+        member_if(out, "from", fact.origin);
         member_if(out, "look", fact.appearance);
     } else if (type == "explosion.started") {
         member(out, "explosion", fact.id);

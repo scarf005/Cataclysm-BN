@@ -83,8 +83,9 @@ struct presentation_value {
     std::optional<look> appearance = std::nullopt;
     /// `terrain.changed` and `furniture.changed`: what the square held before.
     std::optional<look> previous = std::nullopt;
-    /// `item.thrown` and `entity.moved`: where the item or creature left from (`entity.moved`
-    /// leaves it out when the avatar did not see that square) and, for a throw, where it was aimed.
+    /// `item.thrown`, `projectile.moved` and `entity.moved`: where the item, shot or creature left
+    /// from (left out of all but `item.thrown` when the avatar did not see that square) and, for a
+    /// throw, where it was aimed. Every move of a shot names the same start, which its path lacks.
     std::optional<position> origin = std::nullopt;
     std::optional<position> target = std::nullopt;
     /// Opaque ID of the creature that threw (`item.thrown`), was hit (`projectile.hit`, when the
@@ -186,11 +187,13 @@ struct throw_options {
 /// The item leaves the thrower's hand. The projectile ID it mints is the one the flight and the
 /// landing carry.
 auto record_throw(const throw_options& options) -> void;
-/// One projectile attack. Its throw, flight, hits and landing share one ID, and the group of the
-/// multishot it is a pellet of; a nested attack gives the outer ones back when it ends.
+/// One projectile attack from `source`. Its throw, flight, hits and landing share one ID, and the
+/// group of the multishot it is a pellet of; a nested attack gives the outer ones back when it
+/// ends.
 class flight_scope {
 public:
-    explicit flight_scope(std::optional<std::uint64_t> group = std::nullopt);
+    explicit flight_scope(
+        const tripoint_bub_ms& source, std::optional<std::uint64_t> group = std::nullopt);
     ~flight_scope();
     flight_scope(const flight_scope&) = delete;
     auto operator=(const flight_scope&) -> flight_scope& = delete;
@@ -199,6 +202,7 @@ private:
     std::string outer_id_;
     std::string outer_group_;
     std::optional<std::size_t> outer_start_;
+    std::optional<position> outer_source_;
 };
 /// How many facts are pending now: where the facts an event causes begin.
 auto mark() -> std::size_t;

@@ -38,6 +38,8 @@ struct feed_state {
     /// The multishot the attack in progress is a pellet of.
     std::string current_group = {};
     std::optional<std::size_t> flight_start = std::nullopt;
+    /// The square the attack in progress started from, when the avatar sees it.
+    std::optional<position> flight_source = std::nullopt;
     std::size_t blast_step_start = 0;
     /// Busy facts pushed since the last `take`, against `maximum_ambient_facts`.
     std::size_t ambient = 0;
@@ -175,6 +177,7 @@ auto record_bullet(const bullet_step& step) -> void {
          .group = feed.current_group,
          .cells = {world::position_at(step.at)},
          .appearance = bullet_look(step.bullet, step.custom_sprite),
+         .origin = feed.flight_source,
          .duration_ms = step_ms()});
 }
 
@@ -193,6 +196,7 @@ auto record_line(const draw_sprite_line_options& options) -> void {
         .group = feed.current_group,
         .cells = path_of(points),
         .appearance = bullet_look('*', options.sprite),
+        .origin = feed.flight_source,
         .duration_ms = step_ms()};
     if (!feed.flight_start || feed.pending.size() >= maximum_pending) {
         return push(std::move(flight));
@@ -322,10 +326,11 @@ auto record_throw(const throw_options& options) -> void {
          .entity = std::move(by)});
 }
 
-flight_scope::flight_scope(const std::optional<std::uint64_t> group)
+flight_scope::flight_scope(const tripoint_bub_ms& source, const std::optional<std::uint64_t> group)
     : outer_id_(state().current_projectile),
       outer_group_(state().current_group),
-      outer_start_(state().flight_start) {
+      outer_start_(state().flight_start),
+      outer_source_(state().flight_source) {
     auto& feed = state();
     if (!feed.collecting) { return; }
     // A throw has minted the ID of its flight already.
@@ -336,6 +341,7 @@ flight_scope::flight_scope(const std::optional<std::uint64_t> group)
     feed.last_projectile = feed.current_projectile;
     feed.last_bullet_index = -1;
     feed.flight_start = feed.pending.size();
+    feed.flight_source = seen(source) ? std::optional(world::position_at(source)) : std::nullopt;
     feed.current_group = group ? "multishot:" + std::to_string(*group) : std::string{};
 }
 
@@ -344,6 +350,7 @@ flight_scope::~flight_scope() {
     feed.current_projectile = std::move(outer_id_);
     feed.current_group = std::move(outer_group_);
     feed.flight_start = outer_start_;
+    feed.flight_source = std::move(outer_source_);
 }
 
 auto mark() -> std::size_t { return state().pending.size(); }

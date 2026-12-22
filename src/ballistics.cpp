@@ -333,7 +333,7 @@ auto projectile_attack( const projectile &proj_arg, const tripoint_bub_ms &sourc
     const auto do_animation = protocol_engine() || ( get_option<bool>( "ANIMATION_PROJECTILES" ) &&
                               projectile_animation_suppression_depth == 0 );
     // The multishot this attack is a pellet of, presented together once they all flew.
-    const auto flight = engine_client::presentation::flight_scope{ projectile_group };
+    const auto flight = engine_client::presentation::flight_scope{ source, projectile_group };
 
     double range = rl_dist( source, target_arg );
 
