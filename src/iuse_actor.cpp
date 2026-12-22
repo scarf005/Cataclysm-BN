@@ -6185,15 +6185,15 @@ int multicooker_iuse::use( player &p, item &it, bool t, const tripoint_bub_ms &p
 
         if( mc_take == choice ) {
 
+            const auto dish_name = dish_it->tname( dish_it->charges, false );
+            if( dish_it->made_of( LIQUID ) &&
+                !p.check_eligible_containers_for_crafting( *recipe_id( it.get_var( "RECIPE" ) ), 1 ) ) {
+                p.add_msg_if_player( m_info, _( "You don't have a suitable container to store your %s." ),
+                                     dish_name );
+                return 0;
+            }
             detached_ptr<item> dish = it.remove_item( *dish_it );
-            const std::string dish_name = dish->tname( dish->charges, false );
             if( dish->made_of( LIQUID ) ) {
-                if( !p.check_eligible_containers_for_crafting( *recipe_id( it.get_var( "RECIPE" ) ), 1 ) ) {
-                    p.add_msg_if_player( m_info, _( "You don't have a suitable container to store your %s." ),
-                                         dish_name );
-
-                    return 0;
-                }
                 liquid_handler::handle_all_liquid( std::move( dish ), PICKUP_RANGE );
             } else {
                 p.i_add( std::move( dish ) );

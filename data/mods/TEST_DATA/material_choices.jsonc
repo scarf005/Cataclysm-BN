@@ -32,6 +32,17 @@
     "symbol": "o",
     "requirements": { "install": { "time": "20 m", "tools": [[["test_charged_welder", 100]]] } },
   },
+  { "type": "COMESTIBLE", "id": "test_broth", "copy-from": "broth", "name": { "str_sp": "TEST broth" } },
+  {
+    "type": "recipe",
+    "result": "test_broth",
+    "category": "CC_FOOD",
+    "subcategory": "CSC_FOOD_OTHER",
+    "skill_used": "cooking",
+    "time": "1 m",
+    "never_learn": true,
+    "components": [[["test_bread_light", 1]]],
+  },
   { "id": "test_plank_sign", "type": "construction_group", "name": "TEST plank sign" },
   {
     "id": "test_plank_sign",

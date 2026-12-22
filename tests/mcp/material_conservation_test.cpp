@@ -20,6 +20,7 @@
 #include "vehicle/vehicle.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <ranges>
 #include <string>
@@ -88,6 +89,19 @@ auto start_frame_install(avatar& you) -> vehicle& {
     you.activity->values = {at.x(), at.y(), at.z(), 2, 0, 0, 0};
     you.activity->str_values.push_back(frame.str());
     return *veh;
+}
+
+/// Confirms every menu of `work`, checks that nothing is taken while one waits, and counts them.
+auto menus_before_taking(const std::function<auto()->void>& work) -> int {
+    const auto before = things();
+    const auto screen = screen_guard{};
+    auto menus = 0;
+    open_stack(work, [&](const snapshot_t&, const screen_view&) -> input_event {
+        ++menus;
+        CHECK(things() == before);
+        return run_action("CONFIRM");
+    });
+    return menus;
 }
 
 } // namespace
@@ -217,6 +231,20 @@ TEST_CASE("vehicle part menus wait before materials are taken", "[vehicle][conse
     CHECK(menus == 1);
     CHECK(veh.part_count() == 3);
     CHECK(things() == as_text(expected));
+}
+
+/// A finished liquid dish needs a container. Without one the multi cooker asks whether to go on,
+/// and after a no the dish must stay in the cooker.
+TEST_CASE("a multi cooker keeps a dish that has no container", "[iuse][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    auto& cooker = you.i_add(item::spawn("multi_cooker"));
+    cooker.put_in(item::spawn("test_broth", calendar::turn, 1));
+    cooker.set_var("RECIPE", "test_broth");
+    REQUIRE(cooker.contents.front().made_of(LIQUID));
+    const auto before = things();
+    CHECK(menus_before_taking([&] { you.invoke_item(&cooker, "multicooker"); }) == 2);
+    CHECK(things() == before);
 }
 
 /// The frame next to the new one can be gone when the installation ends. The part has no place
