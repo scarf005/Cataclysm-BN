@@ -152,6 +152,8 @@ void clear_character(player& dummy, bool debug_storage) {
 
 void clear_avatar() {
     g->u.grab(OBJECT_NONE);
+    // Clearing the map takes the vehicle away and leaves its driver at the wheel.
+    g->u.controlling_vehicle = false;
     g->u.reset_all_missions();
     clear_character(g->u);
     g->u.reset_all_missions();
