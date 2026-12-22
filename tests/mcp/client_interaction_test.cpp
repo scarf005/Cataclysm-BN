@@ -3494,7 +3494,8 @@ TEST_CASE(
     const auto guard = pickup_fixture_guard{};
     auto capacity = std::int64_t{0};
     for (const auto _ : std::views::iota(0, 11)) {
-        capacity += add_ground_item(itype_id("cash_card")).ammo_capacity();
+        // An empty card stacks apart from the others, and a new one holds a random amount.
+        capacity += add_ground_item(itype_id("cash_card"), 1).ammo_capacity();
     }
     REQUIRE(capacity > std::numeric_limits<std::int32_t>::max());
 
