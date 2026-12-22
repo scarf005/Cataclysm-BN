@@ -1922,6 +1922,24 @@ TEST_CASE(
             CHECK(trace_now() == before);
         }
     }
+    /// Furniture placed with a whole submap has no variables yet; reading them must not make some.
+    SECTION("a tank without variables of its own gets none") {
+        const auto vars_of = [&](const tripoint_bub_ms& at) {
+            const auto tile = here.get_tile_view_at(at);
+            REQUIRE(tile);
+            return &tile->get_furn_vars();
+        };
+        auto* const submap = here.get_submap_at(pickup_test_pos);
+        REQUIRE(submap != nullptr);
+        submap->set_all_furn(furn_id("test_fluid_tank"));
+        const auto restore = on_out_of_scope([&] { submap->set_all_furn(f_null); });
+        here.build_map_cache(0, true);
+        const auto* const none = vars_of(near_door);
+        REQUIRE(vars_of(far_door) == none);
+        const auto text = describe(near_door);
+        REQUIRE(std::ranges::contains(text.parts, "dispenser", &engine_client::tile_part::kind));
+        CHECK(vars_of(near_door) == none);
+    }
 }
 
 /// The description asks silently, so the native ways to open a door have to give the reason.

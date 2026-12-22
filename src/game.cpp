@@ -9428,9 +9428,10 @@ auto dispense_label( const tripoint_bub_ms &lp, const furn_t &furniture ) -> std
         !furniture.fluid_grid->allow_output ) { return {}; }
     auto dispensable_liquids = std::vector<std::string> {};
     if( furniture.fluid_grid->universal_liquids ) {
-        const auto *vars = get_map().furn_vars( lp );
-        const auto assigned_liquid = vars == nullptr ? std::string{} :
-                                     vars->get( "fluid_grid_assigned_liquid", "" );
+        // `map::furn_vars` makes the variables of furniture that has none; a description only reads.
+        const auto tile = get_map().get_tile_view_at( lp );
+        const auto assigned_liquid = tile ? tile->get_furn_vars().get( "fluid_grid_assigned_liquid",
+                                     "" ) : std::string{};
         if( !assigned_liquid.empty() ) {
             dispensable_liquids.emplace_back( item::nname( itype_id( assigned_liquid ) ) );
         }
