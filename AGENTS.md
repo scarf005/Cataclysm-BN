@@ -44,6 +44,7 @@ auto print_button( const catacurses::window &w, const button_options &opts ) -> 
 - Collections: **MUST** use `std::ranges`/`std::views`/`ranges::to`/`src/utils/algo.h` (`cata::ranges::flat_map`, `for_each`, `min_by`/`max_by`, `fold_left`) with function-local `using namespace std::views;` and `namespace ranges = std::ranges;`. No manual `it++` loops unless mutation requires it; keep a plain `for` when index access, early break, mutation, or nesting is clearer (no `iota` + `for_each` to avoid loops).
 - Modern C++23. Keep unused parameter names as comments: `bool /*is_avatar*/`.
 - Avoid modifying headers with >10 usages (SHOULD NOT); add a new header with pure functions.
+- In a header, declare a type that is used only by pointer, reference or return value; include its header in the `.cpp`. Include only headers that the file uses. `just lint-includes` checks the result.
 - New files go in a subdirectory so clang-format covers them.
 - After you move code into a subdirectory, run `just fmt-return <paths>` and `just fmt-auto <paths>` on the moved files.
 - Check matcher semantics before using string prefixes: `OtMatchType.PREFIX` / `is_ot_match` take the base token without trailing `_` (`"robofachq"`); the matcher itself requires the `_`.
@@ -59,7 +60,7 @@ auto print_button( const catacurses::window &w, const button_options &opts ) -> 
 
 1. Issue link: fetch it with `gh`, then `git gtr new <type>/<issue-id>/<slug>` (`feat`, `fix`, `refactor`, `chore`, `build`, `ci`).
 2. Format touched files before building or testing (`just fmt <files>`). If only a broad target fits (`cmake --build build --target format`), revert unrelated formatter changes.
-3. Build the game: `just build [tiles|curses|all] [--tests] [--no-sound]`. Add `--tests` to build the tests instead. Use `just run [tiles|curses] [game args...]` and `just test` to rebuild and run.
+3. Build the game: `just build [tiles|curses|all] [--tests] [--no-sound]`. Add `--tests` to build the tests instead. Use `just run [tiles|curses] [game args...]` and `just test` to rebuild and run. `just build mcp --tests` builds the headless engine's tests; `build-scripts/affected-tests.py --run FILE...` runs the ones that a change can reach. That build precompiles the standard headers, which hides a missing `#include <...>`; `build-scripts/check-includes.py [FILE...]` finds it.
 4. Add/update Catch2 tests in `tests/` and run checks:
    ```sh
    just test tiles "[optional-filter]"  # rebuild the tests, then run them

@@ -1,4 +1,3 @@
-#include "action.h"
 #include "cached_options.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
@@ -18,7 +17,6 @@
 #include "help.h"
 #include "input.h"
 #include "json.h"
-#include "morale.h"
 #include "morale_types.h"
 #include "output.h"
 #include "path_display.h"

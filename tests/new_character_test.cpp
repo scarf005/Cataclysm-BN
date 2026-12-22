@@ -3,7 +3,6 @@
 #include "filesystem.h"
 #include "game.h"
 #include "item.h"
-#include "item_contents.h"
 #include "itype.h"
 #include "json.h"
 #include "mutation.h"

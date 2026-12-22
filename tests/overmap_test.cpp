@@ -9,7 +9,7 @@
 #include "filesystem.h"
 #include "fluid_grid.h"
 #include "game.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "item.h"
 #include "json.h"
 #include "map/map.h"
@@ -28,51 +28,43 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <vector>
 
-TEST_CASE("city building selection preserves empty bins", "[overmap][city]") {
-    auto settings = city_settings{};
-    const auto bins =
-        {&settings.houses,      &settings.urban_houses, &settings.shops,
-         &settings.urban_shops, &settings.parks,        &settings.finales};
-    const auto special = overmap_special_id("test_crater");
-    REQUIRE(special.is_valid());
-    auto expected = overmap_special_id("null");
-
-    SECTION("empty bins") {}
-    SECTION("zero weight bins") {
-        for (auto* bin : bins) { bin->add(special, 0); }
-    }
-    SECTION("populated bins") {
-        expected = special;
-        for (auto* bin : bins) { bin->add(special, 1); }
-    }
-    for (auto* bin : bins) { bin->finalize(); }
-
-    const auto messages = capture_debugmsg_during([&]() {
-        CHECK(settings.pick_house() == expected);
-        CHECK(settings.pick_urban_house() == expected);
-        CHECK(settings.pick_shop() == expected);
-        CHECK(settings.pick_urban_shop() == expected);
-        CHECK(settings.pick_park() == expected);
-        CHECK(settings.pick_finale() == expected);
-    });
+/// Overmaps from exp-server name the specials that stand for plain overmap terrain in a region's
+/// list of buildings, so this engine has to know them too.
+TEST_CASE("a building of plain overmap terrain becomes a special", "[overmap][city]") {
+    auto bin = building_bin();
+    SECTION("empty bin") {}
+    SECTION("special") { bin.add(overmap_special_id("test_crater"), 1); }
+    SECTION("terrain") { bin.add(overmap_special_id("field"), 1); }
+    const auto messages = capture_debugmsg_during([&]() { bin.finalize(); });
     CHECK(messages.empty());
+    if (!bin.all.empty()) { CHECK(overmap_special_id("FakeSpecial_field").is_valid()); }
 }
 
-TEST_CASE("apply_region_overlay reads apartment radius and sigma", "[overmap][city]") {
-    auto region = regional_settings();
-    region.city_spec.shop_radius = 30;
-    region.city_spec.shop_sigma = 50;
-    auto input = std::istringstream(R"({"city":{"apartment_radius":70,"apartment_sigma":10}})");
-    auto reader = JsonIn(input);
-    apply_region_overlay(reader.get_object(), region);
-    CHECK(region.city_spec.apartment_radius == 70);
-    CHECK(region.city_spec.apartment_sigma == 10);
-    CHECK(region.city_spec.shop_radius == 30);
-    CHECK(region.city_spec.shop_sigma == 50);
+/// The strict check of JSON must accept what only exp-server reads, and still find a wrong name.
+TEST_CASE("a region keeps the members that only exp-server reads", "[overmap][city]") {
+    const auto messages_of = [](const std::string& text) {
+        auto region = regional_settings();
+        auto input = std::istringstream(text);
+        auto reader = JsonIn(input);
+        return capture_debugmsg_during([&]() {
+            const auto overlay = reader.get_object();
+            apply_region_overlay(overlay, region);
+            overlay.get_raw("regions");
+        });
+    };
+    CHECK(messages_of(R"({"regions":["all"],"river_scale":2,"isolated_city":{"enabled":true},
+        "city":{"apartment_radius":70,"apartment_sigma":10},
+        "forest_trail_settings":{"chance":1},"overmap_lake_settings":{"lake_size_min":9},
+        "overmap_forest_settings":{"noise_threshold_forest":0.1}})")
+              .empty());
+    CHECK(messages_of(R"({"regions":["all"],"city":{"apartment_radios":70}})")
+              .contains("apartment_radios"));
 }
 
 TEST_CASE("set_and_get_overmap_scents", "[overmap]") {
@@ -328,25 +320,44 @@ TEST_CASE(
     CHECK(fluid_grid::storage_stats_at(grid).stored_for(water) == 300_liter);
 }
 
+/// Every special has to come up as often as its definition demands. One that needs a city may be
+/// missing on an overmap without a suitable one, and a world may already have a unique one.
 TEST_CASE("default_overmap_generation_always_succeeds", "[overmap][slow]") {
     clear_all_state();
     auto overmaps_to_construct = 3;
     for (const point_abs_om& candidate_addr : closest_points_first(point_abs_om(), 10)) {
         // Skip populated overmaps.
         if (ACTIVE_OVERMAP_BUFFER.has(candidate_addr)) { continue; }
-        overmap_special_batch test_specials = overmap_specials::get_default_batch(candidate_addr);
-        ACTIVE_OVERMAP_BUFFER.create_custom_overmap(candidate_addr, test_specials);
-        for (const auto& special_placement : test_specials) {
-            auto special = special_placement.special_details;
-            if (special->has_flag("UNIQUE") || special->has_flag("GLOBALLY_UNIQUE")) { continue; }
-            INFO(
-                "In attempt #" << overmaps_to_construct << " failed to place " << special->id.str());
-            int min_occur = special->get_constraints().occurrences.min;
-            CHECK(min_occur <= special_placement.instances_placed);
+        const auto messages = capture_debugmsg_during([&]() {
+            ACTIVE_OVERMAP_BUFFER.get(candidate_addr);
+        });
+        CHECK(messages.empty());
+        auto& om = ACTIVE_OVERMAP_BUFFER.get(candidate_addr);
+        // All tiles of one placement share their mapgen arguments.
+        auto placements = std::map<overmap_special_id, std::set<const void*>>{};
+        const auto box = tripoint_range<
+            tripoint_om_omt>({0, 0, -OVERMAP_DEPTH}, {OMAPX - 1, OMAPY - 1, OVERMAP_HEIGHT});
+        for (const auto& p : box) {
+            if (const auto id = om.overmap_special_at(p)) {
+                placements[*id].insert(om.mapgen_args(p));
+            }
+        }
+        for (const auto& special : overmap_specials::get_all()) {
+            const auto& constraints = special.get_constraints();
+            const auto has_city = std::ranges::any_of(om.cities, [&](const city& c) {
+                return constraints.city_size.contains(c.size);
+            });
+            if (constraints.occurrences.min < 1 || special.has_flag("UNIQUE")
+                || special.has_flag("GLOBALLY_UNIQUE") || (special.requires_city() && !has_city)) {
+                continue;
+            }
+            INFO(candidate_addr.to_string() << " lacks " << special.id.str());
+            CHECK(static_cast<int>(placements[special.id].size()) >= constraints.occurrences.min);
         }
         if (--overmaps_to_construct <= 0) { break; }
     }
 }
+
 namespace {
 
 void do_lab_finale_test() {

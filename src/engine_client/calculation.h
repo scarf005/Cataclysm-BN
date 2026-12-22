@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <expected>
@@ -15,8 +16,9 @@
 /// token in the environment. Tests and tools get them from `exp-server --calculate-for PROGRAM`.
 ///
 /// Any thread may ask, also while it holds a lock: the server answers without the game, the client
-/// or another request, and the wait has a limit. A calculation is pure, so asking twice is
-/// harmless. Pass a `seed` from the caller's own random engine to a rule that needs chance.
+/// or another request, and it may be silent only for a limited time. The game thread tells the
+/// client that it waits. A calculation is pure, so asking twice is harmless. Pass a `seed` from the
+/// caller's own random engine to a rule that needs chance.
 namespace calculation {
 
 struct server {
@@ -24,6 +26,9 @@ struct server {
     int port = 0;
     /// Never write it to a log.
     std::string token;
+    /// How long the server may be silent. One that works says so every two seconds, and one that
+    /// died closes the connection, so only a frozen one is silent for longer.
+    std::chrono::milliseconds patience = std::chrono::seconds(60);
     /// Which start of the engine this is, for the world. 0 for a server that has no world.
     std::uint64_t generation = 0;
 };

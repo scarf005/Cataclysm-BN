@@ -16,6 +16,8 @@ auto get_remaining_charges(const std::string& tool_id) -> int;
 auto player_has_item_of_type(const std::string&) -> bool;
 void clear_character(player&, bool debug_storage = true);
 void clear_avatar();
+/// Makes the avatar the tests start with, always under the same name.
+auto new_avatar() -> void;
 
 /// Returns the avatar to its own body and id at the end of a test that calls control_npc.
 /// control_npc gives the avatar the body and the id of the follower, and clear_all_state does

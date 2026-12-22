@@ -1,7 +1,7 @@
 #include "utils/batch_turns.h"
 
 #include "calendar.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "item.h"
 #include "map/field.h"
 #include "map/field_type.h"

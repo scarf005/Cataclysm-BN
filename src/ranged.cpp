@@ -1,4 +1,5 @@
 #include "ranged.h"
+#include "faction.h"
 #include "ranged/aim_until_ready.h"
 
 #include "activity_actor_definitions.h"

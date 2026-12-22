@@ -1,5 +1,4 @@
 #include "../src/map/map.h"
-#include "../src/vehicle/vehicle_part.h"
 #include "../src/vehicle/vehicle_selector.h"
 #include "avatar.h"
 #include "calendar.h"

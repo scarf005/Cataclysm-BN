@@ -9,7 +9,7 @@
 #include "type_id.h"
 #include "units/speed.h"
 #include "units_temperature.h"
-#include "weather_gen.h"
+#include "weather/weather_type.h"
 
 #include <optional>
 #include <string>
@@ -44,6 +44,7 @@ static constexpr auto BODYTEMP_SCORCHING = 46_c;
 class Character;
 class item;
 class map;
+class weather_generator;
 struct trap;
 struct rl_vec2d;
 

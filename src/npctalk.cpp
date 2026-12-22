@@ -3,6 +3,7 @@
 #include "activity_type.h"
 #include "auto_pickup.h"
 #include "avatar.h"
+#include "effect.h"
 #include "game/bodypart.h"
 #include "calendar.h"
 #include "catalua/consume_callbacks.h"
@@ -13,6 +14,7 @@
 #include "character_effects.h"
 #include "character_functions.h"
 #include "character_id.h"
+#include "game/map_constants.h"
 #include "game_client/client_input.h"
 #include "clzones.h"
 #include "color.h"
@@ -25,13 +27,11 @@
 #include "faction.h"
 #include "flag.h"
 #include "game.h"
-#include "game_constants.h"
 #include "game_inventory.h"
 #include "help.h"
 #include "input.h"
 #include "item.h"
 #include "item_category.h"
-#include "item_contents.h"
 #include "itype.h"
 #include "json.h"
 #include "math/line.h"
@@ -73,7 +73,6 @@
 #include "value_ptr.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 #include "vehicle/vpart_range.h"
 
@@ -2223,7 +2222,7 @@ talk_topic dialogue::opt( dialogue_window &d_win, const std::string &npc_name,
     auto selected_response = size_t{ 0 };
 
     input_context ctxt( "DIALOGUE_CHOOSE_RESPONSE" );
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     for( size_t i = 0; i < responses.size(); i++ ) {
         ctxt.register_manual_key( 'a' + i );
     }
@@ -2461,8 +2460,6 @@ talk_effect_fun_t::talk_effect_fun_t( const std::function<void( const dialogue &
     };
 }
 
-// TODO: Remove after effect permanence change
-#include "effect.h"
 void talk_effect_fun_t::set_add_effect( const JsonObject &jo, const std::string &member,
                                         bool is_npc )
 {

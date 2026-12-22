@@ -3,7 +3,7 @@
 #include <map>
 #include <string>
 
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "memory_fast.h"
 #include "coordinates.h"
 

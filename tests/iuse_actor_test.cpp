@@ -4,7 +4,6 @@
 #include "game.h"
 #include "item.h"
 #include "itype.h"
-#include "iuse.h"
 #include "monster.h"
 #include "mtype.h"
 #include "player.h"

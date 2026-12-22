@@ -37,7 +37,7 @@
 #include "flag.h"
 #include "fstream_utils.h"
 #include "game.h" // IWYU pragma: associated
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "game_inventory.h"
 #include "game/gamemode.h"
 #include "gates.h"
@@ -47,7 +47,6 @@
 #include "input.h"
 #include "int_id.h"
 #include "item.h"
-#include "item_contents.h"
 #include "item_group.h"
 #include "item/item_hauling.h"
 #include "itype.h"
@@ -104,7 +103,6 @@
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vehicle_grab.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vehicle_wait.h"
 #include "vehicle/vpart_position.h"
 #include "vehicle/vpart_range.h"
@@ -255,7 +253,7 @@ static const std::string flag_LOCKED( "LOCKED" );
 
 #define dbg(x) DebugLogFL((x),DC::Game)
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 extern std::map<std::string, std::list<input_event>> quick_shortcuts_map;
 extern bool add_best_key_for_action_to_quick_shortcuts( action_id action,
         const std::string &category, bool back );
@@ -2161,7 +2159,7 @@ bool game::handle_action()
             if( act == ACTION_NULL ) {
                 return false;
             }
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
             if( get_option<bool>( "ANDROID_ACTIONMENU_AUTOADD" ) && ctxt.get_category() == "DEFAULTMODE" ) {
                 add_best_key_for_action_to_quick_shortcuts( act, ctxt.get_category(), false );
             }

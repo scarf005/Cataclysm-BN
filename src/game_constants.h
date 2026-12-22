@@ -1,6 +1,9 @@
 #pragma once
 
-#include "units.h"
+#include "game/handling_constants.h"
+#include "game/map_constants.h"
+#include "game/temperatures.h"
+#include "units_mass.h"
 
 // Fixed window sizes.
 static constexpr int HP_HEIGHT = 14;
@@ -18,95 +21,11 @@ static constexpr int STATUS_WIDTH = 55;
 
 static constexpr int EXPLOSION_MULTIPLIER = 7;
 
-// Really just a sanity check for functions not tested beyond this. in theory 4096 works (`InvletInvlet).
-static constexpr int MAX_ITEM_IN_SQUARE = 4096;
-// no reason to differ.
-static constexpr int MAX_ITEM_IN_VEHICLE_STORAGE = MAX_ITEM_IN_SQUARE;
 // only can wear a maximum of two of any type of clothing.
 static constexpr int MAX_WORN_PER_TYPE = 2;
 
-// Maximum configurable reality bubble size.
-// The REALITY_BUBBLE_SIZE option is capped to this value.
-static constexpr int REALITY_BUBBLE_SIZE_MAX = 16;
-
-// MAPSIZE is the number of submaps in each direction.
-// Formula: 2 * REALITY_BUBBLE_SIZE_MAX + 3
-static constexpr int MAPSIZE = 2 * REALITY_BUBBLE_SIZE_MAX + 3;
-static constexpr int HALF_MAPSIZE = static_cast<int>( MAPSIZE / 2 );
-
-// SEEX/SEEY define the size of a nonant, or grid.
-// All map segments will need to be at least this wide.
-static constexpr int SEEX = 12;
-static constexpr int SEEY = SEEX;
-
-static constexpr int MAPSIZE_X = SEEX * MAPSIZE;
-static constexpr int MAPSIZE_Y = SEEY * MAPSIZE;
-
-static constexpr int HALF_MAPSIZE_X = SEEX * HALF_MAPSIZE;
-static constexpr int HALF_MAPSIZE_Y = SEEY * HALF_MAPSIZE;
-
-static constexpr int MAX_VIEW_DISTANCE = SEEX * HALF_MAPSIZE;
-
-/**
- * Size of the overmap. This is the number of overmap terrain tiles per dimension in one overmap,
- * it's just like SEEX/SEEY for submaps.
-*/
-static constexpr int OMAPX = 180;
-static constexpr int OMAPY = OMAPX;
-
-// Size of a square unit of terrain saved to a directory.
-static constexpr int SEG_SIZE = 32;
-
-// Size of a square unit of tile memory saved in a single file, in mm_submaps.
-static constexpr int MM_REG_SIZE = 8;
-
-// Number of z-levels below 0 (not including 0).
-static constexpr int OVERMAP_DEPTH = 10;
-// Number of z-levels above 0 (not including 0).
-static constexpr int OVERMAP_HEIGHT = 10;
-// Total number of z-levels.
-static constexpr int OVERMAP_LAYERS = 1 + OVERMAP_DEPTH + OVERMAP_HEIGHT;
-
-// Maximum move cost when handling an item.
-static constexpr int MAX_HANDLING_COST = 400;
-// Move cost of accessing an item in inventory.
-static constexpr int INVENTORY_HANDLING_PENALTY = 100;
-// Move cost of accessing an item lying on the map. TODO: Less if player is crouching.
-static constexpr int MAP_HANDLING_PENALTY = 80;
-// Move cost of accessing an item lying on a vehicle.
-static constexpr int VEHICLE_HANDLING_PENALTY = 80;
-
 // Amount by which to charge an item for each unit of plutonium cell.
 static constexpr int PLUTONIUM_CHARGES = 500;
-
-// Temperature constants.
-namespace temperatures
-{
-
-/// Average annual temperature used for climate, weather and temperature calculation.
-constexpr units::temperature annual_average = 6_c;
-
-// temperature at which something starts is considered HOT.
-constexpr units::temperature hot = 38_c;
-
-// the "normal" temperature midpoint between cold and hot.
-constexpr units::temperature normal = 21_c;
-
-// Temperature inside an active fridge
-constexpr units::temperature fridge = 2_c;
-
-// Temperature at which things are considered "cold".
-constexpr units::temperature cold = 5_c;
-
-// Temperature inside an active freezer.
-constexpr units::temperature freezer = -5_c;
-
-// Temperature in which water freezes.
-constexpr units::temperature freezing = 0_c;
-
-// Arbitrary constant for root cellar temperature
-constexpr units::temperature root_cellar = annual_average;
-} // namespace temperatures
 
 // Weight per level of LIFT/JACK tool quality.
 static constexpr units::mass TOOL_LIFT_FACTOR = 500_kilogram; // 500kg/level
@@ -127,23 +46,6 @@ static constexpr int MAX_STAT = 20;
 // Equals the compile-time maximum view distance; actual runtime cap uses g_max_view_distance.
 static constexpr int RANGE_HARD_CAP = MAX_VIEW_DISTANCE;
 
-/// Player-facing size setting (1–REALITY_BUBBLE_SIZE_MAX, default 4).
-/// Represents the submap radius: how many submaps the player can see beyond the center.
-extern int g_reality_bubble_size;
-/// Submap radius = size+1 (half the loaded grid width; center submap is implied).
-extern int g_half_mapsize;
-/// Total submaps per dimension = 2*size+3.
-extern int g_mapsize;
-/// Tile width of the loaded area = SEEX * g_mapsize.
-extern int g_mapsize_x;
-/// Tile height of the loaded area = SEEY * g_mapsize.
-extern int g_mapsize_y;
-/// Half tile width = SEEX * g_half_mapsize.
-extern int g_half_mapsize_x;
-/// Half tile height = SEEY * g_half_mapsize.
-extern int g_half_mapsize_y;
-/// Maximum player sight range = SEEX * g_half_mapsize.
-extern int g_max_view_distance;
 /// Visibility threshold at max view distance for "obstructed" determination.
 /// Computed as 1/exp(LIGHT_TRANSPARENCY_OPEN_AIR * g_max_view_distance).
 /// Scales with bubble size so vision cutoff matches g_max_view_distance.
@@ -156,10 +58,6 @@ constexpr double accuracy_goodhit  = 0.5;
 constexpr double accuracy_standard = 0.8;
 constexpr double accuracy_grazing  = 1.0;
 
-// The maximum level recoil will ever reach.
-// This corresponds to the level of accuracy of a "snap" or "hip" shot.
-constexpr double MAX_RECOIL = 3000;
-
 // Minimum item damage output of relevant type to allow using with relevant weapon skill.
 static constexpr int MELEE_STAT = 5;
 
@@ -168,12 +66,6 @@ static constexpr int BIO_CQB_LEVEL = 5;
 
 // Minimum size of a horde to show up on the minimap.
 static constexpr int HORDE_VISIBILITY_SIZE = 3;
-
-/**
- * Used to limit the random seed during noise calculation. A large value flattens the noise generator to zero.
- * Windows has a rand limit of 32768, other operating systems can have higher limits.
-*/
-constexpr int SIMPLEX_NOISE_RANDOM_SEED_LIMIT = 32768;
 
 /**
  * activity levels, used for BMR.

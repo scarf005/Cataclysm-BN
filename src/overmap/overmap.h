@@ -3,7 +3,7 @@
 #include "coordinates.h"
 #include "cube_direction.h"
 #include "enums.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "mapgen/mapgendata.h"
 #include "math/point.h"
 #include "memory_fast.h"
@@ -42,7 +42,6 @@ class monster;
 class npc;
 class overmap_connection;
 class overmap_special;
-class overmap_special_batch;
 struct regional_settings;
 struct specials_overlay;
 template <typename E> struct enum_traits;
@@ -55,9 +54,6 @@ struct city {
     // location of the city (in overmap terrain coordinates)
     point_om_omt pos;
     int size;
-    int finale_counter;
-    bool finale_placed;
-    bool attempt_finale;
     std::string name;
     city(const point_om_omt& P = point_om_omt(), int S = -1);
 
@@ -237,15 +233,6 @@ template <typename Tripoint> struct hash<pos_dir<Tripoint>> {
 };
 } // namespace std
 
-struct overmap_connection_cache {
-    std::map<overmap_connection_id, std::map<int, std::vector<point_om_omt>>> cache;
-
-    auto get_all(const overmap_connection_id& id, const int z) -> const std::vector<point_om_omt>&;
-    auto get_closests(const overmap_connection_id& id, const int z, const point_om_omt& pos)
-        -> std::vector<point_om_omt>;
-    void add(const overmap_connection_id& id, const int z, const point_om_omt& pos);
-};
-
 class overmap {
 public:
     overmap(overmap&&) noexcept;
@@ -257,7 +244,6 @@ public:
     /**
      * Create content in the overmap.
      **/
-    auto populate(const dimension_id& dim_id, overmap_special_batch& enabled_specials) -> void;
     auto populate(const dimension_id& dim_id) -> void;
 
     auto pos() const -> const point_abs_om& { return loc; }
@@ -384,9 +370,6 @@ public:
      */
     auto is_omt_generated(const tripoint_om_omt& loc) const -> bool;
 
-    /** Returns the (0, 0) corner of the overmap in the global coordinates. */
-    auto global_base_point() const -> point_abs_omt;
-
     // TODO: Should depend on coordinates
     auto get_settings() const -> const regional_settings& { return *settings; }
 
@@ -419,7 +402,6 @@ public:
     std::map<int, om_vehicle> vehicles;
     std::vector<city> cities;
     std::map<overmap_connection_id, std::vector<tripoint_om_omt>> connections_out;
-    std::optional<overmap_connection_cache> connection_cache;
     /// Adds the npc to the contained list of npcs ( @ref npcs ).
     void insert_npc(const shared_ptr_fast<npc>& who);
     /// Removes the npc and returns it ( or returns nullptr if not found ).
@@ -475,7 +457,7 @@ private:
     // Initialize
     void init_layers();
     // open existing overmap, or generate a new one
-    auto open(const dimension_id& dim_id, overmap_special_batch& enabled_specials) -> void;
+    auto open(const dimension_id& dim_id) -> void;
 
 public:
     /**
@@ -496,10 +478,8 @@ public:
     void serialize_view(std::ostream& fout) const;
 
 private:
-    void generate(
-        const overmap* north, const overmap* east, const overmap* south, const overmap* west,
-        overmap_special_batch& enabled_specials);
-    auto generate_over(int z) -> bool;
+    /// Let exp-server make the overmap.
+    void generate(const dimension_id& dim_id);
 
     auto get_nearest_city(const tripoint_om_omt& p) const -> const city&;
 
@@ -511,44 +491,10 @@ private:
     void place_nemesis(tripoint_abs_omt p);
     auto remove_nemesis() -> bool; // returns true if nemesis found and removed
 
-    // Overall terrain
-    void place_river(point_om_omt pa, point_om_omt pb);
-    void place_forests();
-    void place_lakes();
-    auto place_lake_columns() -> void;
-    void place_rivers(
-        const overmap* north, const overmap* east, const overmap* south, const overmap* west);
-    void place_swamps();
-    void place_forest_trails();
-    void place_forest_trailheads();
-
-    void place_roads(
-        const overmap* north, const overmap* east, const overmap* south, const overmap* west);
-
-    void populate_connections_out_from_neighbors(
-        const overmap* north, const overmap* east, const overmap* south, const overmap* west);
-
-    // City Building
-    auto pick_random_building_to_place(
-        int town_dist, int town_size, bool attempt_finale_place) const -> overmap_special_id;
-
-    void place_cities();
-    auto place_isolated_cities() -> void;
-    auto place_building(
-        const tripoint_om_omt& p, om_direction::type dir, city& town, bool attempt_finale_place)
-        -> bool;
-
-    void build_city_street(
-        const overmap_connection& connection, const point_om_omt& p, int cs, om_direction::type dir,
-        city& town, std::vector<tripoint_om_omt>& sewers, int block_width = 2);
-
     // Connection laying
     auto lay_out_connection(
         const overmap_connection& connection, const point_om_omt& source, const point_om_omt& dest,
         int z, bool must_be_unexplored) const -> pf::directed_path<point_om_omt>;
-    auto lay_out_street(
-        const overmap_connection& connection, const point_om_omt& source, om_direction::type dir,
-        size_t len) const -> pf::directed_path<point_om_omt>;
 
 public:
     auto build_connection(
@@ -558,17 +504,12 @@ public:
         const point_om_omt& source, const point_om_omt& dest, int z,
         const overmap_connection& connection, bool must_be_unexplored,
         cube_direction initial_dir = cube_direction::last) -> bool;
-    void connect_closest_points(
-        const std::vector<point_om_omt>& points, int z, const overmap_connection& connection);
     // Polishing
     auto check_ot(
         const std::string& otype, ot_match_type match_type, const tripoint_om_omt& p) const -> bool;
     auto check_overmap_special_type(
         const overmap_special_id& id, const tripoint_om_omt& location) const -> bool;
     auto overmap_special_at(const tripoint_om_omt& p) const -> std::optional<overmap_special_id>;
-
-    void polish_rivers(
-        const overmap* north, const overmap* east, const overmap* south, const overmap* west);
 
     auto random_special_rotation(
         const overmap_special& special, const tripoint_om_omt& p, bool must_be_unexplored) const
@@ -585,15 +526,6 @@ public:
 
 private:
     /**
-     * Iterate over the overmap and place the quota of specials.
-     * If the stated minimums are not reached, it will spawn a new nearby overmap
-     * and continue placing specials there.
-     * @param enabled_specials specifies what specials to place, and tracks how many have been
-     *placed.
-     **/
-    void place_specials(overmap_special_batch& enabled_specials);
-
-    /**
      * Iterate over given points, placing specials if possible.
      * @param special The overmap special to place.
      * @param max Maximum amount of specials to place.
@@ -608,9 +540,6 @@ private:
 
     auto place_special_custom(const overmap_special& special, std::vector<tripoint_om_omt>& points)
         -> int;
-
-    void place_mongroups();
-    void place_radios();
 
     void add_mon_group(const mongroup& group);
 
@@ -665,3 +594,7 @@ auto oter_get_rotation_string(const oter_id& oter) -> const std::string&;
  * Determine whether provided tile belongs to overmap connection.
  */
 auto belongs_to_connection(const overmap_connection_id& id, const oter_id& oter) -> bool;
+
+/// Asks whether exp-server can make overmaps with the data of these mods, so that nobody finds out
+/// in the middle of a game. Shows what it leaves out, and throws if a world with them cannot start.
+auto check_overmap_generation(const std::vector<mod_id>& mods) -> void;

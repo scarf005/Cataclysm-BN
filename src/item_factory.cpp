@@ -38,7 +38,6 @@
 #include "init.h"
 #include "input.h"
 #include "item.h"
-#include "item_contents.h"
 #include "item/digital_recipes.h"
 #include "item_group.h"
 #include "iuse_actor.h"

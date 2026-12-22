@@ -1,11 +1,11 @@
 #include "game/monster_food_lure.h"
 
 #include "avatar.h"
+#include "effect.h"
 #include "game.h"
 #include "item.h"
 #include "itype.h"
 #include "map/map.h"
-#include "map/mapbuffer.h"
 #include "map/submap.h"
 #include "math/line.h"
 #include "messages.h"

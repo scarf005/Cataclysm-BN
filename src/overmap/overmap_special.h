@@ -22,7 +22,6 @@
 struct city;
 
 class JsonObject;
-class overmap_special_batch;
 class overmap_special;
 class overmap;
 
@@ -116,7 +115,6 @@ public:
         return constraints_;
     }
     auto is_rotatable() const -> bool { return rotatable_; }
-    auto can_spawn() const -> bool;
     /** Returns terrain at the given point. */
     auto get_terrain_at(const tripoint_rel_omt& p) const -> const oter_str_id&;
     /** @returns true if this special requires a city */
@@ -130,10 +128,6 @@ public:
     auto get_flags() const -> const cata::flat_set<std::string>& { return flags_; }
     auto has_flag(const std::string& flag) const -> bool { return flags_.count(flag); }
     void set_flag(const std::string& flag) { flags_.insert(flag); }
-    auto use_absolute_spawn_loc() const -> bool { return use_absolute_spawn_loc_; }
-    auto at_absolute_spawn_loc(point_abs_om point) const -> bool {
-        return point == absolute_spawn_loc_;
-    }
 
     auto longest_side() const -> int;
     auto all_terrains() const -> std::vector<oter_str_id>;
@@ -159,13 +153,6 @@ public:
     void check() const;
     std::vector<overmap_special_connection> connections;
 
-    /**
-     * Returns true if this special is allowed to spawn in the given dimension.
-     * @param dim_id           The dimension ID (empty = primary/overworld).
-     * @param dim_inherits_base True if the dimension's world_type has inherit_base_mapgen=true.
-     */
-    auto can_spawn_in_dimension(const dimension_id& dim_id, bool dim_inherits_base) const -> bool;
-
 private:
     /// Dimension IDs this special is restricted to.  Empty = primary dimension only.
     std::vector<std::string> dimensions_;
@@ -189,7 +176,6 @@ namespace overmap_specials {
 
 auto get_all() -> const std::vector<overmap_special>&;
 
-auto get_default_batch(const point_abs_om& origin) -> overmap_special_batch;
 /**
  * Generates a simple special from a building id.
  */
@@ -202,38 +188,3 @@ namespace city_buildings {
 void load(const JsonObject& jo, const std::string& src);
 
 } // namespace city_buildings
-
-// Wrapper around an overmap special to track progress of placing specials.
-struct overmap_special_placement {
-    int instances_placed;
-    const overmap_special* special_details;
-};
-
-// A batch of overmap specials to place.
-class overmap_special_batch {
-public:
-    overmap_special_batch(const point_abs_om& origin): origin_overmap(origin) {}
-    overmap_special_batch(
-        const point_abs_om& origin, const std::vector<const overmap_special*>& specials)
-        : origin_overmap(origin) {
-        std::transform(
-            specials.begin(), specials.end(), std::back_inserter(placements),
-            [](const overmap_special* elem) { return overmap_special_placement{0, elem}; });
-    }
-
-    // Wrapper methods that make overmap_special_batch act like
-    // the underlying vector of overmap placements.
-    auto begin() -> std::vector<overmap_special_placement>::iterator { return placements.begin(); }
-    auto end() -> std::vector<overmap_special_placement>::iterator { return placements.end(); }
-    auto erase(std::vector<overmap_special_placement>::iterator pos)
-        -> std::vector<overmap_special_placement>::iterator {
-        return placements.erase(pos);
-    }
-    auto empty() -> bool { return placements.empty(); }
-
-    auto get_origin() const -> point_abs_om { return origin_overmap; }
-
-private:
-    std::vector<overmap_special_placement> placements;
-    point_abs_om origin_overmap;
-};

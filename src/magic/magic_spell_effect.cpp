@@ -9,6 +9,7 @@
 #include "coordinates.h"
 #include "creature.h"
 #include "debug.h"
+#include "effect.h"
 #include "enums.h"
 #include "explosion.h"
 #include "faction.h"
@@ -40,7 +41,6 @@
 #include "units.h"
 #include "utils/string_id.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 
 #include <algorithm>

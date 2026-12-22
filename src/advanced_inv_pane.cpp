@@ -4,16 +4,13 @@
 #include "avatar.h"
 #include "inventory.h"
 #include "item.h"
-#include "item_contents.h"
 #include "item_search.h"
 #include "make_static.h"
 #include "map/map.h"
 #include "options.h"
-#include "player.h"
 #include "uistate.h"
 #include "units.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 
 #include <algorithm>
 #include <cassert>
@@ -23,7 +20,7 @@
 #include <string>
 #include <vector>
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #   include <SDL3/SDL.h>
 #endif
 void advanced_inventory_pane::save_settings()

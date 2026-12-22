@@ -1,5 +1,4 @@
 #include "../src/map/map.h"
-#include "../src/vehicle/vehicle_part.h"
 #include "../src/vehicle/vpart_position.h"
 #include "avatar.h"
 #include "calendar.h"
@@ -12,6 +11,7 @@
 #include "type_id.h"
 #include "units_volume.h"
 #include "vehicle/vehicle.h"
+#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_range.h"
 
 namespace {

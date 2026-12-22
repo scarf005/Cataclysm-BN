@@ -1,6 +1,7 @@
 #include "inventory_ui.h"
 
 #include "avatar.h"
+#include "bionics.h"
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "character.h"
@@ -15,7 +16,6 @@
 #include "game.h"
 #include "game_inventory.h"
 #include "ime.h"
-#include "inventory.h"
 #include "item.h"
 #include "item/item_menu.h"
 #include "item_category.h"
@@ -42,7 +42,7 @@
 #include "vehicle/vpart_position.h"
 #include "visitable.h"
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #include <SDL3/SDL.h>
 #endif
 
@@ -2829,7 +2829,7 @@ inventory_drop_selector::inventory_drop_selector( player &p,
         const inventory_selector_preset &preset ) :
     inventory_multiselector( p, preset, _( "ITEMS TO DROP" ) )
 {
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     // allow user to type a drop number without dismissing virtual keyboard after each keypress
     ctxt.allow_text_entry = true;
 #endif

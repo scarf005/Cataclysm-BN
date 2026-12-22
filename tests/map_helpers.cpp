@@ -11,7 +11,7 @@
 #include "distribution_grid.h"
 #include "engine_client/protocol_engine.h"
 #include "game.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "map/field.h"
 #include "map/mapbuffer.h"
 #include "map_iterator.h"
@@ -192,6 +192,8 @@ void clear_map() {
 auto make_open_air_uniform() -> void {
     auto& here = get_map();
     for (const auto z : std::views::iota(1, OVERMAP_HEIGHT + 1)) {
+        // `clear_map` leaves the items up here, and a uniform submap has none.
+        clear_items(z);
         for (const auto y : std::views::iota(0, here.getmapsize())) {
             for (const auto x : std::views::iota(0, here.getmapsize())) {
                 auto* const sm = here.get_submap_at(tripoint_bub_ms(x * SEEX, y * SEEY, z));
@@ -268,4 +270,15 @@ void set_time(const time_point& time) {
     g->m.invalidate_map_cache(z);
     g->m.build_map_cache(z);
     g->m.update_visibility_cache(z);
+}
+
+auto keep_map_size() -> on_out_of_scope {
+    const auto size = get_map().getmapsize();
+    const auto origin = get_map().get_abs_sub();
+    return on_out_of_scope([=]() {
+        auto& here = get_map();
+        if (here.getmapsize() == size) { return; }
+        here.resize(size);
+        here.load(origin, false);
+    });
 }

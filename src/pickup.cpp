@@ -11,15 +11,14 @@
 #include "coordinates.h"
 #include "cursesdef.h"
 #include "debug.h"
+#include "faction.h"
 #include "item/drop_token.h"
 #include "engine_client/engine_client_component.h"
 #include "enums.h"
-#include "faction.h"
 #include "game.h"
 #include "input.h"
 #include "int_id.h"
 #include "item.h"
-#include "item_contents.h"
 #include "item_search.h"
 #include "item/item_stack.h"
 #include "json.h"
@@ -50,7 +49,6 @@
 #include "units.h"
 #include "units/units_utility.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vehicle_selector.h"
 #include "vehicle/vpart_position.h"
 
@@ -739,7 +737,7 @@ auto pick_up_from_items( const std::vector<item_stack::iterator> &here, const in
         ctxt.register_action( "FILTER" );
         ctxt.register_action( "WEAR", to_translation( "Wear" ) );
         ctxt.register_action( "WIELD", to_translation( "Wield" ) );
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
         ctxt.allow_text_entry = true; // allow user to specify pickup amount
 #endif
 

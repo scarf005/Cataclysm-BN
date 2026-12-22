@@ -721,7 +721,7 @@ const std::string &input_context::input_to_action( const input_event &inp ) cons
     return CATA_ERROR;
 }
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 std::list<input_context *> input_context::input_context_stack;
 
 void input_context::register_manual_key( manual_key mk )
@@ -1321,14 +1321,14 @@ action_id input_context::display_menu( const bool permit_execute_action )
         const auto mode = status == s_add ? "ADD_LOCAL" : status == s_add_global ? "ADD_GLOBAL" :
         status == s_remove ? "REMOVE" : status == s_execute ? "EXECUTE" : "";
         auto rows = std::vector<ec::row> {};
-        for( const auto &[index, action_id] : std::views::enumerate( filtered_registered_actions ) )
+        for( const auto &action_id : filtered_registered_actions )
         {
             auto is_local = false;
             const auto &attributes = inp_mngr.get_action_attributes( action_id, category, &is_local );
             const auto unbound = attributes.input_events.empty();
             rows.push_back( {
                 .id = "action:" + action_id, .label = get_action_name( action_id ),
-                .selected = static_cast<size_t>( index ) == cursor,
+                .selected = rows.size() == cursor,
                 .columns = {
                     { .key = "keys", .label = _( "Keys" ), .value = get_desc( action_id ), .color = {} },
                     { .key = "scope", .label = _( "Scope" ), .value = unbound ? _( "Unbound" ) : is_local ? _( "Local" ) : _( "Global" ), .color = {} },

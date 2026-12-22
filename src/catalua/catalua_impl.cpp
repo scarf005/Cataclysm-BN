@@ -5,6 +5,7 @@
 #include "catalua_bindings.h"
 #include "catalua_sol.h"
 #include "debug.h"
+#include "mtype.h"
 #include "rng.h"
 #include "utils/string_formatter.h"
 

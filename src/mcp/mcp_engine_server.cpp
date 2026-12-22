@@ -7,10 +7,10 @@
 #include "engine_client/squad_followers.h"
 #include "engine_client/tile_description.h"
 #include "game.h"
+#include "game/map_constants.h"
 #include "game_client/client_input.h"
 #include "game_client/client_memory.h"
 #include "game_client/loading_ui_client.h"
-#include "game_constants.h"
 #include "game_ui.h"
 #include "input.h"
 #include "map/map.h"
@@ -651,6 +651,12 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         // The held frames follow the response, in the order they were published.
         credits_ = std::min(*credits_ + decoded->frames, maximum_credits);
         return rpc::make_result(request, nlohmann::json{{"credits", *credits_}}.dump());
+    }
+    if (request.method == "bn.save") {
+        const auto decoded = decode_save_request(params);
+        if (!decoded) { return invalid(); }
+        const auto saves = host_.save && host_.save(decoded->close_prompts);
+        return rpc::make_result(request, nlohmann::json{{"saves", saves}}.dump());
     }
     if (request.method == "bn.interaction.choices") {
         const auto decoded = decode_choices_request(params);

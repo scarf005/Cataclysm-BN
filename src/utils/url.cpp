@@ -4,11 +4,18 @@
 
 #include <cctype>
 #include <cstdlib>
+#include <fstream>
 #include <iomanip>
 #include <sstream>
 #include <string>
 
 auto open_url(const std::string& url) -> void {
+    // A host with no program for this, such as an Android app, opens what is written to this file.
+    if (const auto* const host = std::getenv("BN_OPEN_URL")) {
+        auto out = std::ofstream{host, std::ios::app};
+        if (!(out << url << std::endl)) { debugmsg("Failed to open URL: %s", url); }
+        return;
+    }
     static const auto executable =
 #if defined(_WIN32)
         "start \"\"";

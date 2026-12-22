@@ -5,7 +5,6 @@
 #include "engine_client/engine_client_world.h"
 #include "game.h"
 #include "game_client/client_memory.h"
-#include "game_constants.h"
 #include "hsv_color.h"
 #include "input.h"
 #include "mcp/mcp_session.h"

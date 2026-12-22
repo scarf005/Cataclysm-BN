@@ -11,7 +11,6 @@
 #include "json.h"
 #include "make_static.h"
 #include "output.h"
-#include "player.h"
 #include "requirements.h"
 #include "skill.h"
 #include "uistate.h"

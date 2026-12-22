@@ -4,7 +4,6 @@
 #include "catalua/consume_callbacks.h"
 #include "character.h"
 #include "game/bodypart.h"
-#include "inventory.h"
 #include "item.h"
 #include "itype.h"
 #include "make_static.h"

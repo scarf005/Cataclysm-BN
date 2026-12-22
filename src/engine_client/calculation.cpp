@@ -23,6 +23,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "engine_client/calculation.h"
+#include "game_client/loading_ui_client.h"
 #include "output.h"
 #include "thread_pool.h"
 
@@ -32,7 +33,6 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
 #include <iostream>
 #include <mutex>
 #include <set>
@@ -59,14 +59,23 @@ constexpr auto token_variable = "EXP_CALC_TOKEN";
 constexpr auto generation_variable = "EXP_CALC_GENERATION";
 /// The version of the framing and the greeting. exp-server has the same.
 constexpr auto protocol_version = 1;
-/// The longest line in either direction. exp-server has the same limit.
+/// The longest request. exp-server has the same limit.
 constexpr auto max_line = size_t{4} * 1024 * 1024;
-/// Far above the time of any calculation, so that only a broken server exceeds it.
-constexpr auto patience = std::chrono::seconds(5);
 /// A save can wait for a slow disk.
 constexpr auto world_patience = std::chrono::minutes(5);
 /// The server started another engine, so this one must not write anything.
 constexpr auto stale_code = -32001;
+
+/// The longest line with an answer. exp-server has the same limits.
+auto longest_answer(const std::string& name) -> size_t {
+    return name == "overmap.generate/1" ? 4 * max_line : max_line;
+}
+
+/// The system takes a connection even while the server is frozen, so this needs less patience.
+constexpr auto connect_patience = std::chrono::milliseconds(5000);
+
+/// How often a waiting game thread tells the client that it is alive.
+constexpr auto tick = std::chrono::milliseconds(100);
 
 auto take_variable(const char* name) -> std::string {
     const auto* const value = std::getenv(name);
@@ -83,7 +92,8 @@ auto take_variable(const char* name) -> std::string {
 
 auto server_from_environment() -> calculation::server {
     const auto port = take_variable(port_variable);
-    auto found = calculation::server{.port = 0, .token = take_variable(token_variable)};
+    auto found = calculation::server{};
+    found.token = take_variable(token_variable);
     std::from_chars(port.data(), port.data() + port.size(), found.port);
     const auto start = take_variable(generation_variable);
     std::from_chars(start.data(), start.data() + start.size(), found.generation);
@@ -96,9 +106,10 @@ const auto initial_server = server_from_environment();
 auto current_server = initial_server;
 /// Counts the calls of use_server(), so that every thread leaves its old connection.
 auto generation = std::atomic<std::uint64_t>{1};
-/// The port refused a connection or did not take it in time. It belongs to one session, so nobody
-/// will listen on it again, and later calculations do not wait for it.
+/// The port refused a connection. It belongs to one session, so nobody will listen on it again.
 auto gone = std::atomic<bool>{false};
+/// The port did not take the last connection in time. The next one gets only a moment.
+auto stuck = std::atomic<bool>{false};
 
 /// Workers cannot show a message, so theirs wait for the main thread.
 auto reports_lock = std::mutex{};
@@ -124,18 +135,23 @@ auto set_blocking(socket_type handle, bool blocking) -> bool {
 #endif
 }
 
+enum class connected { yes, refused, no };
+
 /// Connect within `limit`. Windows has no option for that, so this waits for the socket itself.
 auto connect_within(socket_type handle, const sockaddr_in& address, std::chrono::milliseconds limit)
-    -> bool {
-    if (!set_blocking(handle, false)) { return false; }
+    -> connected {
+    if (!set_blocking(handle, false)) { return connected::no; }
     const auto* const target = reinterpret_cast<const sockaddr*>(&address);
     if (connect(handle, target, sizeof(address)) != 0) {
 #if defined(_WIN32)
-        if (WSAGetLastError() != WSAEWOULDBLOCK) { return false; }
+        constexpr auto refused = WSAECONNREFUSED;
+        if (WSAGetLastError() != WSAEWOULDBLOCK) { return connected::no; }
         auto ready = WSAPOLLFD{.fd = handle, .events = POLLOUT, .revents = 0};
         const auto count = WSAPoll(&ready, 1, static_cast<int>(limit.count()));
 #else
-        if (errno != EINPROGRESS) { return false; }
+        constexpr auto refused = ECONNREFUSED;
+        if (errno == refused) { return connected::refused; }
+        if (errno != EINPROGRESS) { return connected::no; }
         auto ready = pollfd{.fd = handle, .events = POLLOUT, .revents = 0};
         const auto count = poll(&ready, 1, static_cast<int>(limit.count()));
 #endif
@@ -144,10 +160,10 @@ auto connect_within(socket_type handle, const sockaddr_in& address, std::chrono:
         auto* const text = reinterpret_cast<char*>(&error);
         if (count <= 0 || getsockopt(handle, SOL_SOCKET, SO_ERROR, text, &size) != 0
             || error != 0) {
-            return false;
+            return error == refused ? connected::refused : connected::no;
         }
     }
-    return set_blocking(handle, true);
+    return set_blocking(handle, true) ? connected::yes : connected::no;
 }
 
 auto was_interrupted() -> bool {
@@ -224,7 +240,9 @@ public:
         const auto now = generation.load();
         if (now != generation_) { disconnect(); }
         generation_ = now;
-        deadline_ = clock_type::now() + asked.patience;
+        longest_ = longest_answer(asked.name);
+        patience_ = asked.patience;
+        deadline_ = clock_type::now() + patience_;
         const auto reused = handle_ != no_socket;
         // A repeat keeps the id, so that the server applies a change of the world only once.
         auto request = json{{"id", ++id_}, {"method", asked.name}, {"params", asked.input}};
@@ -235,8 +253,10 @@ public:
                 crc32_z(0, reinterpret_cast<const Bytef*>(document.data()), document.size());
         }
         auto answer = attempt(request, document);
-        // The server may have closed an old connection. A second request changes nothing there.
-        if (!answer && reused && !is_open() && clock_type::now() < deadline_) {
+        // The server may have closed an old connection, or the computer slept and the time ran out.
+        // A second request changes nothing there.
+        if (!answer && reused && !is_open()) {
+            deadline_ = clock_type::now() + patience_;
             answer = attempt(request, document);
         }
         return answer;
@@ -246,6 +266,7 @@ private:
     auto disconnect() -> void {
         if (handle_ != no_socket) { close_socket(handle_); }
         handle_ = no_socket;
+        rest_.clear();
     }
 
     /// After this error the next bytes of the connection could belong to anything.
@@ -277,10 +298,11 @@ private:
         if (!set_option(handle_, {.level = IPPROTO_TCP, .name = TCP_NODELAY}, 1) || !limit_wait()) {
             return broken("could not set up the socket");
         }
-        const auto left = std::chrono::ceil<std::chrono::milliseconds>(
-            deadline_ - clock_type::now());
-        if (!connect_within(handle_, address, left)) {
-            gone = true;
+        const auto limit = stuck ? tick : std::min(connect_patience, patience_);
+        const auto result = connect_within(handle_, address, limit);
+        stuck = result == connected::no;
+        if (result != connected::yes) {
+            if (result == connected::refused) { gone = true; }
             return broken("could not connect to the server");
         }
         auto greeting = json{{"version", protocol_version}, {"token", current_server.token}};
@@ -298,7 +320,7 @@ private:
         return {};
     }
 
-    /// Let the next call on the socket wait until the deadline at most.
+    /// Let the next send wait until the deadline at most.
     auto limit_wait() -> bool {
         const auto left =
             std::chrono::ceil<std::chrono::milliseconds>(deadline_ - clock_type::now()).count();
@@ -310,8 +332,7 @@ private:
         limit.tv_sec = left / 1000;
         limit.tv_usec = left % 1000 * 1000;
 #endif
-        return set_option(handle_, {.level = SOL_SOCKET, .name = SO_RCVTIMEO}, limit)
-            && set_option(handle_, {.level = SOL_SOCKET, .name = SO_SNDTIMEO}, limit);
+        return set_option(handle_, {.level = SOL_SOCKET, .name = SO_SNDTIMEO}, limit);
     }
 
     /// Send a line and the raw bytes of a document. An answer has the same form.
@@ -329,20 +350,27 @@ private:
             return broken("the server did not take the request");
         }
         auto answer = reply_frame{};
-        if (!receive_line(line, answer.document)) { return broken("the server did not answer"); }
-
-        answer.head = json::parse(line, nullptr, false);
+        auto notice = game_client::waiting_notice{};
+        do {
+            if (!receive_line(line, notice)) { return broken("the server did not answer"); }
+            answer.head = json::parse(line, nullptr, false);
+            deadline_ = clock_type::now() + patience_;
+        } while (
+            answer.head.is_object() && answer.head.value("method", json{}) == "exp.calc.working");
         if (!answer.head.is_object() || answer.head.value("id", json{}) != request.at("id")
             || answer.head.contains("result") == answer.head.contains("error")) {
             return broken("the server sent something else than an answer");
         }
         const auto size = answer.head.value("bytes", json(0));
         if (!size.is_number_unsigned() && size != 0) { return broken("a document without a size"); }
-        while (answer.document.size() < size.get<size_t>()) {
-            if (!receive_some(answer.document)) { return broken("the document ended early"); }
+        while (rest_.size() < size.get<size_t>()) {
+            if (!receive_some(notice)) { return broken("the document ended early"); }
         }
-        // The server sends nothing without a request, so an answer ends with the bytes received.
-        if (answer.document.size() != size.get<size_t>()) { return broken("too long an answer"); }
+        // The server sends nothing after an answer.
+        if (rest_.size() != size.get<size_t>()) {
+            return broken("the server sent more than an answer");
+        }
+        answer.document = std::exchange(rest_, {});
         return answer;
     }
 
@@ -362,35 +390,60 @@ private:
         return true;
     }
 
-    auto receive_some(std::string& bytes) -> bool {
-        char buffer[16384];
-        while (limit_wait()) {
-            const auto count = recv(handle_, buffer, static_cast<int>(sizeof(buffer)), 0);
-            if (count < 0 && was_interrupted()) { continue; }
-            if (count > 0) { bytes.append(buffer, static_cast<size_t>(count)); }
-            return count > 0;
-        }
-        return false;
+    /// Wait a moment for the answer. A server that died closes the connection, which counts too.
+    auto is_readable() -> bool {
+#if defined(_WIN32)
+        auto ready = WSAPOLLFD{.fd = handle_, .events = POLLIN, .revents = 0};
+        return WSAPoll(&ready, 1, static_cast<int>(tick.count())) > 0;
+#else
+        auto ready = pollfd{.fd = handle_, .events = POLLIN, .revents = 0};
+        return poll(&ready, 1, static_cast<int>(tick.count())) > 0;
+#endif
     }
 
-    /// `rest` gets what arrived after the line.
-    auto receive_line(std::string& line, std::string& rest) -> bool {
-        line.clear();
-        auto end = std::string::npos;
-        for (auto seen = size_t{0}; end == std::string::npos; end = line.find('\n', seen)) {
-            seen = line.size();
-            if (seen > max_line || !receive_some(line)) { return false; }
+    /// Append what arrives next to `rest_`.
+    auto receive_some(game_client::waiting_notice& notice) -> bool {
+        char buffer[16384];
+        while (true) {
+            // Look once more after the deadline: if the computer slept, the server just woke as
+            // well.
+            const auto late = clock_type::now() >= deadline_;
+            if (!is_readable()) {
+                if (late) { return false; }
+                // Only the game thread may write to the client.
+                if (!is_pool_worker_thread()) { notice.refresh(); }
+                continue;
+            }
+            const auto count = recv(handle_, buffer, static_cast<int>(sizeof(buffer)), 0);
+            if (count < 0 && was_interrupted()) { continue; }
+            if (count > 0) { rest_.append(buffer, static_cast<size_t>(count)); }
+            return count > 0;
         }
-        rest = line.substr(end + 1);
-        line.resize(end);
-        return true;
+    }
+
+    auto receive_line(std::string& line, game_client::waiting_notice& notice) -> bool {
+        auto end = std::string::npos;
+        for (auto searched = size_t{0}; end == std::string::npos;) {
+            end = rest_.find('\n', searched);
+            searched = rest_.size();
+            if (end == std::string::npos && (searched >= longest_ || !receive_some(notice))) {
+                return false;
+            }
+        }
+        line.assign(rest_, 0, end);
+        rest_.erase(0, end + 1);
+        return end < longest_;
     }
 
     socket_type handle_ = no_socket;
     std::uint64_t generation_ = 0;
     std::uint64_t id_ = 0;
+    size_t longest_ = max_line;
     std::uint64_t stream_ = ++last_stream;
+    std::chrono::milliseconds patience_{};
     clock_type::time_point deadline_;
+    /// What came after the last whole line.
+    std::string rest_;
 };
 
 /// Null when the thread has ended, for example in the destructor of a global.
@@ -410,9 +463,9 @@ auto thread_link() -> connection* {
     DebugLog(DL::Error, DC::Main) << text;
     flush_debug_log();
     if (!is_pool_worker_thread()) { catacurses::endwin(); }
-    // The client shows this line. An exception could end in a Lua script or a handler that goes on.
-    std::cerr << "mcp: the engine is exiting: " << text << ". The game goes on from the last save."
-              << std::endl;
+    // The client shows this line and says where the saves are, which depends on how it started the
+    // game. An exception could end in a Lua script or a handler that goes on.
+    std::cerr << "mcp: the engine is exiting: " << text << std::endl;
     std::_Exit(EXIT_FAILURE);
 }
 
@@ -427,6 +480,7 @@ auto configured_server() -> const server& { return initial_server; }
 auto use_server(server other) -> void {
     current_server = std::move(other);
     gone = false;
+    stuck = false;
     ++generation;
 }
 
@@ -434,7 +488,8 @@ auto ask(const std::string& name, const json& input) -> std::expected<json, std:
     if (current_server.port == 0) { return std::unexpected(no_server); }
     auto* const link = thread_link();
     if (link == nullptr) { return std::unexpected("this thread has ended"); }
-    return link->ask({.name = name, .input = input, .document = {}, .patience = patience})
+    return link
+        ->ask({.name = name, .input = input, .document = {}, .patience = current_server.patience})
         .and_then(&reply_frame::result);
 }
 

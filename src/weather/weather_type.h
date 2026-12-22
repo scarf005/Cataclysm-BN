@@ -7,6 +7,7 @@
 #include "translations.h"
 #include "type_id.h"
 #include "units/speed.h"
+#include "units_temperature.h"
 
 #include <climits>
 #include <limits>
@@ -125,6 +126,19 @@ public:
 
     auto get_symbol() const -> std::string { return utf32_to_utf8(symbol); }
 };
+struct w_point {
+    units::temperature temperature = 0_f;
+    double humidity = 0;
+    double pressure = 0;
+    /// Wind speed in km/h.
+    double windpower = 0;
+    /// Where the wind comes from, in degrees.
+    int winddirection = 0;
+    bool acidic = false;
+    /// The type for this air, without the overrides of `weather_manager`.
+    weather_type_id type = weather_type_id::NULL_ID();
+};
+
 namespace weather_types {
 /** Get all currently loaded weather types */
 auto get_all() -> const std::vector<weather_type>&;

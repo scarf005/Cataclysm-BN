@@ -40,6 +40,9 @@ struct mcp_host {
     /// Called when the client has been sent an input boundary and its requests are waited for.
     /// Optional.
     std::function<auto()->void> boundary_sent;
+    /// Saves the game that goes on, once the map reads input; with true, after cancelling the
+    /// prompts that are open. False when no save will follow. Optional.
+    std::function<auto(bool)->bool> save;
 };
 
 using reply = std::expected<std::optional<jsonrpc::response>, jsonrpc::output_error>;

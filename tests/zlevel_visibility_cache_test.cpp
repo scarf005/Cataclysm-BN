@@ -1,5 +1,4 @@
 #include "../src/map/map.h"
-#include "../src/overmap/overmapbuffer.h"
 #include "avatar.h"
 #include "cached_options.h"
 #include "calendar.h"
@@ -10,6 +9,8 @@
 #include "map/lightmap.h"
 #include "map_helpers.h"
 #include "options_helpers.h"
+#include "overmap/overmapbuffer.h"
+#include "overmap/overmapbuffer_registry.h"
 #include "state_helpers.h"
 #include "type_id.h"
 

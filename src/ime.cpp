@@ -1,6 +1,6 @@
 #include "ime.h"
 
-#ifdef __ANDROID__
+#if defined(CATA_ANDROID_APP)
 #include "options.h"
 #include "sdltiles.h"
 #endif
@@ -103,7 +103,7 @@ static imm_wrapper imm;
 
 static bool ime_enabled()
 {
-#if defined( __ANDROID__ )
+#if defined(CATA_ANDROID_APP)
     return false; // always call disable_ime() (i.e. do nothing) on return
 #elif defined( _WIN32 )
     return imm.ime_enabled();
@@ -114,7 +114,7 @@ static bool ime_enabled()
 
 void enable_ime()
 {
-#if defined( __ANDROID__ )
+#if defined(CATA_ANDROID_APP)
     if( get_option<bool>( "ANDROID_AUTO_KEYBOARD" ) ) {
         SDL_StartTextInput( get_sdl_window().get() );
     }
@@ -126,7 +126,7 @@ void enable_ime()
 
 void disable_ime()
 {
-#if defined( __ANDROID__ )
+#if defined(CATA_ANDROID_APP)
     // the original android code did nothing, so don't change it
 #elif defined( _WIN32 )
     imm.disable_ime();

@@ -6,7 +6,8 @@
 #include "cata_cartesian_product.h"
 #include "clzones.h"
 #include "engine_client/calculation.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
+#include "game_client/loading_ui_client.h"
 #include "mapbuffer.h"
 #include "mapbuffer_registry.h"
 #include "mapgen/mapgen_async.h"
@@ -405,6 +406,11 @@ auto submap_load_manager::finish_lazy_omt_job(const omt_key& key) -> bool {
     auto result = lazy_omt_load_result{};
     {
         ZoneScopedN("slm_lazy_z_wait");
+        // The worker may have to wait for a new overmap.
+        auto notice = game_client::waiting_notice{};
+        while (it->second.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready) {
+            notice.refresh();
+        }
         result = it->second.get();
     }
     result = complete_lazy_omt_result_on_main_thread(key, std::move(result));

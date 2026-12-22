@@ -2,9 +2,9 @@
 
 #include "../map/mapbuffer.h"
 #include "../map/mapdata.h"
-#include "../map/submap.h"
 #include "../overmap/overmap.h"
 #include "../overmap/overmapbuffer.h"
+#include "map/submap.h"
 #include "weather.h"
 
 #include <algorithm>

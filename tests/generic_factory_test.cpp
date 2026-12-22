@@ -1,4 +1,3 @@
-#include "avatar.h"
 #include "cached_options.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
@@ -12,9 +11,9 @@
 #include "map/mapbuffer.h"
 #include "map/submap_load_manager.h"
 #include "overmap/overmapbuffer.h"
+#include "player_helpers.h"
 #include "state_helpers.h"
 #include "utils/generic_factory.h"
-#include "worldfactory.h"
 #include "xor_rand.h"
 
 #include <algorithm>
@@ -447,8 +446,7 @@ TEST_CASE("data_reload_clears_factory_side_caches", "[generic_factory][data_relo
         auto ui = loading_ui(false);
         init::load_world_modfiles(ui, g->get_active_world(), SAVE_ARTIFACTS);
         get_active_overmapbuffer().clear();
-        g->u = avatar();
-        g->u.create(character_type::NOW);
+        new_avatar();
         g->release_active_load_regions();
         g->m = map();
         // Use game::load_map to move the lazy border request to the new map. With a stale border

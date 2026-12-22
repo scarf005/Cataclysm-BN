@@ -24,7 +24,6 @@
 #include "game.h"
 #include "game_inventory.h"
 #include "input.h"
-#include "inventory.h"
 #include "item.h"
 #include "math/line.h"
 #include "output.h"

@@ -1,5 +1,6 @@
 #include "monstergenerator.h" // IWYU pragma: associated
 
+#include "game_constants.h"
 #include "utils/assign.h"
 #include "game/bodypart.h"
 #include "calendar.h"

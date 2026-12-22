@@ -1,9 +1,11 @@
 #include "catalua/catalua_creature_filters.h"
 
 #include "catalua_sol.h"
+#include "faction.h"
 #include "game.h"
 #include "math/line.h"
 #include "monster.h"
+#include "mtype.h"
 #include "profile.h"
 #include "type_id.h"
 

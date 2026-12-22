@@ -89,14 +89,14 @@
 #endif
 
 #if defined(__ANDROID__)
+#include "game_constants.h"
+
 #include <jni.h>
 
 #include "action.h"
-#include "inventory.h"
 #include "item.h"
 #include "map/map.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 #include "worldfactory.h"
 #endif

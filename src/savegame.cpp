@@ -1,21 +1,22 @@
-#include "event/achievement.h"
 #include "avatar.h"
+#include "event/achievement.h"
 #include "calendar.h"
 #include "cata_io.h"
 #include "coordinates.h"
 #include "creature_tracker.h"
 #include "debug.h"
 #include "dimension_info.h"
+#include "event/kill_tracker.h"
+#include "game/map_constants.h"
 #include "item/drop_token.h"
+#include "scent_map.h"
 #include "utils/enum_conversions.h"
 #include "faction.h"
 #include "fluid_grid.h"
 #include "game.h" // IWYU pragma: associated
-#include "game_constants.h"
 #include "hash_utils.h"
 #include "int_id.h"
 #include "json.h"
-#include "event/kill_tracker.h"
 #include "map/map.h"
 #include "messages.h"
 #include "game/mission.h"
@@ -32,7 +33,6 @@
 #include "overmap/overmapbuffer_registry.h"
 #include "popup.h"
 #include "regional_settings.h"
-#include "scent_map.h"
 #include "event/stats_tracker.h"
 #include "utils/string_id.h"
 #include "translations.h"
@@ -54,7 +54,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #include "input.h"
 
 extern std::map<std::string, std::list<input_event>> quick_shortcuts_map;
@@ -445,7 +445,7 @@ auto game::unserialize( std::istream &fin ) -> bool
 
 // scent_map::deserialize() moved to scent_map.cpp
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 ///// quick shortcuts
 void game::load_shortcuts( std::istream &fin )
 {
@@ -766,6 +766,7 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
             while( !jsin.end_array() ) {
                 jsin.start_object();
                 overmap_special_id s;
+                std::vector<tripoint_om_omt> points;
                 while( !jsin.end_object() ) {
                     std::string name = jsin.get_member_name();
                     if( name == "special" ) {
@@ -785,7 +786,7 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                                             std::string name = jsin.get_member_name();
                                             if( name == "p" ) {
                                                 jsin.read( p );
-                                                overmap_special_placements[p] = s;
+                                                points.push_back( p );
                                             }
                                         }
                                     }
@@ -794,6 +795,7 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                         }
                     }
                 }
+                for( const auto &p : points ) { overmap_special_placements[p] = s; }
             }
         } else if( name == "joins_used" ) {
             std::vector<std::pair<om_pos_dir, std::string>> flat_index;

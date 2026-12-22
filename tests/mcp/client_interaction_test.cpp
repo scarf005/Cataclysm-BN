@@ -8,7 +8,6 @@
 #include "character_functions.h"
 #include "character_martial_arts.h"
 #include "client_screen_support.h"
-#include "construction.h"
 #include "craft/recipe_dictionary.h"
 #include "crafting.h"
 #include "cursesdef.h"
@@ -29,6 +28,7 @@
 #include "faction.h"
 #include "game.h"
 #include "game/gamemode.h"
+#include "game/save_progress.h"
 #include "game_client/client_command.h"
 #include "game_client/client_input.h"
 #include "game_client/client_interaction.h"
@@ -60,7 +60,6 @@
 #include "output.h"
 #include "overmap/overmap_ui.h"
 #include "overmap/overmapbuffer.h"
-#include "pickup.h"
 #include "player_activity.h"
 #include "player_helpers.h"
 #include "popup.h"
@@ -1500,11 +1499,11 @@ TEST_CASE(
     pack.put_in(item::spawn("test_2x4"));
     CHECK(facts(*pack.contents.all_items_top().front()).slot == "ground");
 
-    const auto gun = item::spawn_temporary("test_shotgun");
-    CHECK(facts(*gun).covers.empty());
+    // A row is always of an item that lies somewhere.
+    CHECK(facts(add_ground_item(itype_id("test_shotgun"))).covers.empty());
 
-    const auto speck = item::spawn_temporary("test_half_gram");
-    CHECK(engine_client::facts_of(you, std::vector<item*>(10, speck)).weight_g == 5);
+    auto& speck = add_ground_item(itype_id("test_half_gram"));
+    CHECK(engine_client::facts_of(you, std::vector<item*>(10, &speck)).weight_g == 5);
 
     const auto pounds = override_option("USE_METRIC_WEIGHTS", "lbs");
     const auto cups = override_option("VOLUME_UNITS", "c");
@@ -2715,6 +2714,67 @@ TEST_CASE(
     CHECK(talker.moves == moves);
 }
 
+/// A phone may end the app right after the save, so whatever a talk changed has to be in it. The
+/// talk is no turn, which is what the game counts, and no key closes it but an answer.
+TEST_CASE(
+    "a client that looks away gets a talk saved but nothing twice",
+    "[client][interaction][mcp][engine_client_contract][save]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    g->clear_failed_load_save_block();
+    set_time(calendar::turn_zero + 12_hours);
+    const auto east = pickup_test_pos + tripoint_east;
+    spawn_npc(east, "test_talker");
+    get_map().build_map_cache(0, true);
+    const auto running = game_session::running();
+    const auto cleanup = on_out_of_scope([&] {
+        game_client::memory::set_input_provider({});
+        game_session::set_running(running);
+    });
+    game_session::set_running(true);
+    const auto at_the_map = [](const std::function<auto()->void>& act) {
+        game_client::memory::set_input_provider([&](const int /*timeout*/) {
+            act();
+            return input_event(KEY_ESCAPE, input_event_t::keyboard);
+        });
+        auto context = get_default_mode_input_context();
+        context.handle_input(0);
+    };
+    const auto look_away = [&] {
+        auto saves = false;
+        at_the_map([&] {
+            saves = bn::mcp::ask_save(false);
+            CHECK_FALSE(bn::mcp::serve_save());
+        });
+        return saves;
+    };
+    const auto answer = input_event('a', input_event_t::keyboard);
+    save_progress::mark_changed();
+    REQUIRE(look_away());
+    REQUIRE_FALSE(save_progress::unsaved());
+    CHECK_FALSE(look_away());
+
+    SECTION("after the talk") {
+        run_tile_action("talk", east, [&](const int /*read*/) { return answer; });
+        CHECK(look_away());
+    }
+    SECTION("during the talk, which is saved once it is over") {
+        auto asked = false;
+        auto cancels = 0;
+        run_tile_action("talk", east, [&](const int read) {
+            if (read == 1) { asked = bn::mcp::ask_save(true); }
+            const auto cancel = bn::mcp::serve_save();
+            if (cancel) { ++cancels; }
+            return cancel.value_or(answer);
+        });
+        CHECK(asked);
+        CHECK(cancels > 0);
+        at_the_map([] { CHECK_FALSE(bn::mcp::serve_save()); });
+    }
+    CHECK_FALSE(save_progress::unsaved());
+    CHECK_FALSE(look_away());
+}
+
 TEST_CASE(
     "firing on a square starts the aim on the creature there, not the closest one",
     "[client][interaction][mcp][engine_client_contract][tile_action]") {
@@ -3496,7 +3556,8 @@ TEST_CASE(
     const auto guard = pickup_fixture_guard{};
     auto capacity = std::int64_t{0};
     for (const auto _ : std::views::iota(0, 11)) {
-        capacity += add_ground_item(itype_id("cash_card")).ammo_capacity();
+        // An empty card stacks apart from the others, and a new one holds a random amount.
+        capacity += add_ground_item(itype_id("cash_card"), 1).ammo_capacity();
     }
     REQUIRE(capacity > std::numeric_limits<std::int32_t>::max());
 

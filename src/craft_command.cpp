@@ -9,7 +9,6 @@
 #include "crafting.h"
 #include "debug.h"
 #include "utils/enum_conversions.h"
-#include "game_constants.h"
 #include "inventory.h"
 #include "item.h"
 #include "json.h"

@@ -2,7 +2,6 @@
 #include "avatar.h"
 #include "catch/catch.hpp"
 #include "flag.h"
-#include "game.h"
 #include "item.h"
 #include "map_helpers.h"
 #include "math/point.h"

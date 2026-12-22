@@ -1,11 +1,13 @@
 #include "state_helpers.h"
 
 #include "../src/map/map.h"
+#include "../src/map/submap.h"
 #include "../src/map/submap_load_manager.h"
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_arena.h"
 #include "game.h"
+#include "map/mapbuffer.h"
 #include "map_helpers.h"
 #include "name.h"
 #include "player_helpers.h"
@@ -74,6 +76,13 @@ auto clear_states(const enum_bitset<test_state>& states) -> void {
         g->m.update_visibility_cache(z);
     } else if (normalized_states.test(state::time)) {
         set_time(calendar::turn_zero);
+    }
+    if (normalized_states.test(state::time)) {
+        // An earlier case can have run its submaps at a later time. A wait would skip their fields
+        // until the clock is there again.
+        get_map().get_mapbuffer().for_each_simulated_submap([](const tripoint_abs_sm&, submap& sm) {
+            sm.last_touched = calendar::turn;
+        });
     }
     if (normalized_states.test(state::name)) { Name::clear(); }
     if (normalized_states.test(state::arena)) { cleanup_arenas(); }

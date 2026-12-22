@@ -2,6 +2,7 @@
 #include "game/mission.h" // IWYU pragma: associated
 #include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
+#include "overmap/overmapbuffer_registry.h"
 
 // Input position is in global overmap terrain coordinates!
 auto mission_place::near_town(const tripoint_abs_omt& pos_omt) -> bool {

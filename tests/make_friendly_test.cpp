@@ -4,6 +4,7 @@
 #include "explosion.h"
 #include "map_helpers.h"
 #include "monster.h"
+#include "mtype.h"
 #include "player_helpers.h"
 #include "state_helpers.h"
 #include "type_id.h"

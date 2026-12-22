@@ -1,4 +1,3 @@
-#include "action.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "engine_client/engine_client_component.h"

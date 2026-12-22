@@ -1,7 +1,7 @@
 #pragma once
 
 #include "coordinates.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "item.h"
 #include "type_id.h"
 #include "units.h"

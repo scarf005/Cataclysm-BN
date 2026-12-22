@@ -1,7 +1,6 @@
 #include "martialarts.h"
 #include "engine_client/engine_client_component.h"
 
-#include "avatar.h"
 #include "character.h"
 #include "character_martial_arts.h"
 #include "color.h"
@@ -10,6 +9,7 @@
 #include "debug.h"
 #include "effect.h"
 #include "enums.h"
+#include "game_constants.h"
 #include "utils/generic_factory.h"
 #include "generic_readers.h"
 #include "input.h"

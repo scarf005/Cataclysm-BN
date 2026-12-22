@@ -21,16 +21,15 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "effect.h"
+#include "game/map_constants.h"
 #include "utils/enum_conversions.h"
 #include "enums.h"
 #include "faction.h"
 #include "filesystem.h"
 #include "game.h"
-#include "game_constants.h"
 #include "game_info.h"
 #include "game_inventory.h"
 #include "input.h"
-#include "inventory.h"
 #include "item.h"
 #include "item_group.h"
 #include "json.h"
@@ -87,7 +86,6 @@
 #include "utils/url.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 #include "item/vitamin.h"
 #include "weather/weather.h"
@@ -1461,7 +1459,7 @@ void benchmark( const int max_difference, bench_kind kind )
                                    "\n| USE_TILES |  RENDERER | FRAMEBUFFER_ACCEL | USE_COLOR_MODULATED_TEXTURES | FPS |" <<
                                    "\n|:---:|:---:|:---:|:---:|:---:|\n| " <<
                                    get_option<bool>( "USE_TILES" ) << " | " <<
-#if !defined(__ANDROID__)
+#if !defined(CATA_ANDROID_APP)
                                    get_option<std::string>( "RENDERER" ) << " | " <<
 #else
                                    get_option<bool>( "SOFTWARE_RENDERING" ) << " | " <<

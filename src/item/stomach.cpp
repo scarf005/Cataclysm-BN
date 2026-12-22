@@ -4,7 +4,6 @@
 #include "character.h"
 #include "item/vitamin.h"
 #include "json.h"
-#include "player.h"
 
 #include <algorithm>
 #include <cmath>

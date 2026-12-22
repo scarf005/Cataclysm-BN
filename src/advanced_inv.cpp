@@ -1,6 +1,5 @@
 #include "advanced_inv.h"
 
-#include "activity_actor.h"
 #include "activity_actor_definitions.h"
 #include "auto_pickup.h"
 #include "avatar.h"
@@ -17,10 +16,8 @@
 #include "game_constants.h"
 #include "ime.h"
 #include "input.h"
-#include "inventory.h"
 #include "item.h"
 #include "item_category.h"
-#include "item_contents.h"
 #include "item/item_stack.h"
 #include "map/map.h"
 #include "map/map_selector.h"
@@ -42,7 +39,6 @@
 #include "units.h"
 #include "units/units_utility.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vehicle_selector.h"
 
 #include <algorithm>
@@ -59,7 +55,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #   include <SDL3/SDL.h>
 #endif
 

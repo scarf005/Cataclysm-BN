@@ -22,7 +22,6 @@
 #include "ime.h"
 #include "item.h"
 #include "item_category.h"
-#include "item_contents.h"
 #include "item_search.h"
 #include "itype.h"
 #include "npc.h"
@@ -637,7 +636,7 @@ auto trading_window::update_win( npc &np, const std::string &deal ) -> void
             }
             trim_and_print( w_whose, point( name_x, row_y ), name_w, line_color, "%c %c %s",
                             keychar, selection_mark, itname );
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
             if( keychar != ' ' ) {
                 ctxt.register_manual_key( keychar, itname );
             }

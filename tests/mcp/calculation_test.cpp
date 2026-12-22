@@ -1,4 +1,5 @@
 #include "engine_client/calculation.h"
+#include "game/temperatures.h"
 
 #if defined(__unix__) || defined(__APPLE__)
 #    include "calendar.h"
@@ -6,6 +7,10 @@
 #    include "catch/catch.hpp"
 #    include "debug.h"
 #    include "debug_log_capture.h"
+#    include "filesystem.h"
+#    include "game.h"
+#    include "game_client/loading_ui_client.h"
+#    include "game_constants.h"
 #    include "item.h"
 #    include "map/map.h"
 #    include "map/mapbuffer.h"
@@ -14,6 +19,8 @@
 #    include "map/submap.h"
 #    include "mapgen/map_extras.h"
 #    include "mapgen/mapgen_constructor.h"
+#    include "overmap/overmap.h"
+#    include "overmap/overmap_special.h"
 #    include "overmap/overmapbuffer.h"
 #    include "rot.h"
 #    include "state_helpers.h"
@@ -21,16 +28,20 @@
 #    include "trap.h"
 #    include "type_id.h"
 #    include "weather/weather_gen.h"
+#    include "world.h"
 
 #    include <algorithm>
 #    include <atomic>
 #    include <chrono>
+#    include <csignal>
+#    include <fcntl.h>
 #    include <functional>
 #    include <netinet/in.h>
 #    include <optional>
 #    include <poll.h>
 #    include <string>
 #    include <sys/socket.h>
+#    include <sys/wait.h>
 #    include <thread>
 #    include <unistd.h>
 #    include <utility>
@@ -41,6 +52,10 @@ using nlohmann::json;
 
 /// Returns the line to send back for one request. An empty line closes the connection.
 using script = std::function<auto(const json& request)->std::string>;
+/// The same, and `tell` sends a line before that.
+using telling_script = std::function<
+    auto(const json& request, const std::function<auto(const std::string&)->void>& tell)
+        ->std::string>;
 
 auto line_of(const json& request, const json& rest) -> std::string {
     auto reply = json{{"jsonrpc", "2.0"}, {"id", request.at("id")}};
@@ -51,7 +66,14 @@ auto line_of(const json& request, const json& rest) -> std::string {
 /// A server that greets with any token and answers calculations from a script, one connection at a
 /// time. The configured server returns when it is destroyed.
 struct scripted_server {
-    explicit scripted_server(script answer) {
+    using duration = std::chrono::milliseconds;
+    explicit scripted_server(script answer, duration patience = std::chrono::seconds(60))
+        : scripted_server(
+              telling_script([answer = std::move(answer)](const json& request, const auto&) {
+                  return answer(request);
+              }),
+              patience) {}
+    explicit scripted_server(telling_script answer, duration patience = std::chrono::seconds(60)) {
         listener = socket(AF_INET, SOCK_STREAM, 0);
         auto address = sockaddr_in{};
         address.sin_family = AF_INET;
@@ -60,7 +82,8 @@ struct scripted_server {
         REQUIRE(bind(listener, reinterpret_cast<const sockaddr*>(&address), size) == 0);
         REQUIRE(listen(listener, 8) == 0);
         REQUIRE(getsockname(listener, reinterpret_cast<sockaddr*>(&address), &size) == 0);
-        calculation::use_server({.port = ntohs(address.sin_port), .token = "secret"});
+        calculation::use_server(
+            {.port = ntohs(address.sin_port), .token = "secret", .patience = patience});
         thread = std::jthread([this, answer = std::move(answer)](const std::stop_token& stop) {
             while (wait_for(listener, stop)) {
                 serve(accept(listener, nullptr, nullptr), answer, stop);
@@ -88,9 +111,16 @@ private:
         return false;
     }
 
-    auto serve(int peer, const script& answer, const std::stop_token& stop) -> void {
+    auto serve(int peer, const telling_script& answer, const std::stop_token& stop) -> void {
         ++connections;
         const auto cleanup = on_out_of_scope([peer] { close(peer); });
+        const auto tell = [peer](const std::string& text) {
+#    if defined(MSG_NOSIGNAL)
+            send(peer, text.data(), text.size(), MSG_NOSIGNAL);
+#    else
+            send(peer, text.data(), text.size(), 0);
+#    endif
+        };
         auto line = std::string{};
         auto c = char{};
         while (wait_for(peer, stop) && recv(peer, &c, 1, 0) == 1) {
@@ -103,9 +133,9 @@ private:
             const auto reply =
                 request.at("method") == "exp.calc.hello"
                     ? line_of(request, {{"result", {{"version", 1}}}})
-                    : answer(request);
+                    : answer(request, tell);
             if (reply.empty()) { return; }
-            send(peer, reply.data(), reply.size(), 0);
+            tell(reply);
         }
     }
 
@@ -291,6 +321,43 @@ TEST_CASE("a calculation survives the loss of an idle connection", "[calculation
     CHECK(ids.at(2) == ids.at(3));
 }
 
+/// A computer that sleeps, or a frozen server, takes longer than the patience. The game must go on
+/// after that, with the answer that came late or with a new one.
+TEST_CASE("a calculation survives a server that was frozen", "[calculation]") {
+    constexpr auto patience = std::chrono::milliseconds(1000);
+    auto asked = 0;
+    auto freeze = std::function<auto()->void>{};
+    const auto server = scripted_server(
+        [&](const json& request) {
+            if (++asked == 2) { freeze(); }
+            return line_of(request, {{"result", asked}});
+        },
+        patience);
+    CHECK(calculation::ask("test/1", nullptr) == json(1));
+    SECTION("without the game") {
+        freeze = [&] { std::this_thread::sleep_for(patience * 3 / 2); };
+        CHECK(calculation::ask("test/1", nullptr) == json(3));
+        CHECK(server.connections == 2);
+    }
+    SECTION("together with the game") {
+        // The child stops this whole program. After that the answer comes within a moment, or on a
+        // busy machine after a repeat.
+        freeze = [&] {
+            const auto parent = getpid();
+            if (fork() == 0) {
+                kill(parent, SIGSTOP);
+                usleep(1'500'000);
+                kill(parent, SIGCONT);
+                _exit(0);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        };
+        CHECK(calculation::ask("test/1", nullptr).has_value());
+        CHECK_NOFAIL(server.connections == 1);
+        wait(nullptr);
+    }
+}
+
 /// The port of a session that ended refuses connections. The wait must be short, and later requests
 /// must not try again.
 TEST_CASE("a calculation fails at once when the server is gone", "[calculation]") {
@@ -314,7 +381,8 @@ TEST_CASE("a calculation fails at once when the server is gone", "[calculation]"
 }
 
 /// A security program can drop connections instead of refusing them. Only the first calculation may
-/// wait for that: at most its 5 seconds, and nothing for the later ones.
+/// wait for that, and only 5 of its 60 seconds. The later ones try for a moment, so that the game
+/// notices when the port takes connections again.
 TEST_CASE("a calculation does not wait twice for a server that takes nobody", "[calculation]") {
     const auto restore = on_out_of_scope([] {
         calculation::use_server(calculation::configured_server());
@@ -331,14 +399,173 @@ TEST_CASE("a calculation does not wait twice for a server that takes nobody", "[
     auto waiting = std::vector<int>{listener};
     const auto cleanup = on_out_of_scope([&] { std::ranges::for_each(waiting, close); });
     for (auto i = 0; i < 4; ++i) {
-        waiting.push_back(socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0));
+        waiting.push_back(socket(AF_INET, SOCK_STREAM, 0));
+        fcntl(waiting.back(), F_SETFL, O_NONBLOCK);
         connect(waiting.back(), reinterpret_cast<const sockaddr*>(&address), size);
     }
     calculation::use_server({.port = ntohs(address.sin_port), .token = "secret"});
     const auto start = std::chrono::steady_clock::now();
+    CHECK(calculation::ask("test/1", nullptr).error() == "could not connect to the server");
+    const auto again = std::chrono::steady_clock::now();
+    CHECK(again - start < std::chrono::seconds(7));
+    CHECK(calculation::ask("test/1", nullptr).error() == "could not connect to the server");
+    CHECK(std::chrono::steady_clock::now() - again < std::chrono::seconds(1));
+}
+
+/// An overmap can be longer than any other answer. Each name has its own limit.
+TEST_CASE("only an overmap may be longer than 4 MiB", "[calculation][overmap]") {
+    const auto length = GENERATE(size_t{5} << 20, size_t{17} << 20);
+    const auto server = scripted_server([&](const json& request) {
+        return line_of(request, {{"result", std::string(length, 'x')}});
+    });
     CHECK_FALSE(calculation::ask("test/1", nullptr).has_value());
-    CHECK(calculation::ask("test/1", nullptr).error() == "the server is gone");
-    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(8));
+    const auto answer = calculation::ask("overmap.generate/1", nullptr);
+    CHECK(answer.has_value() == (length < size_t{16} << 20));
+}
+
+/// The wait for an overmap goes on while the server says that it works, and ends with the server.
+TEST_CASE("the wait for an overmap is long and ends with the server", "[calculation][overmap]") {
+    static auto shown = std::vector<game_client::loading_progress>{};
+    shown.clear();
+    game_client::set_loading_observer([](const auto& progress) { shown.push_back(progress); });
+    const auto cleanup = on_out_of_scope([] { game_client::set_loading_observer(nullptr); });
+    const auto start = std::chrono::steady_clock::now();
+    const auto waited = [&] { return std::chrono::steady_clock::now() - start; };
+
+    SECTION("a slow answer arrives, and the client sees that the game loads") {
+        const auto server = scripted_server([&](const json& request) {
+            std::this_thread::sleep_for(std::chrono::seconds(6));
+            return line_of(request, {{"result", 1}});
+        });
+        CHECK(calculation::ask("overmap.generate/1", nullptr) == json(1));
+        CHECK(waited() >= std::chrono::seconds(6));
+        REQUIRE(shown.size() >= 3);
+        CHECK_FALSE(shown.front().done);
+        CHECK_FALSE(shown.front().title.empty());
+        CHECK(shown.back().done);
+    }
+    SECTION("the server dies") {
+        const auto server = scripted_server([&](const json&) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            return std::string{};
+        });
+        CHECK_FALSE(calculation::ask("overmap.generate/1", nullptr).has_value());
+        CHECK(waited() < std::chrono::seconds(3));
+        CHECK(shown.empty());
+    }
+}
+
+/// Each line that says that the work goes on renews the time. Together they take longer than
+/// the patience, and the last one may share a packet with the answer.
+TEST_CASE("a calculation goes on while the server says that it works", "[calculation]") {
+    const auto working = std::string("{\"jsonrpc\":\"2.0\",\"method\":\"exp.calc.working\"}\n");
+    const auto start = std::chrono::steady_clock::now();
+    const auto waited = [&] { return std::chrono::steady_clock::now() - start; };
+    SECTION("until the answer") {
+        const auto server = scripted_server(
+            telling_script([&](const json& request, const auto& tell) {
+                for (auto i = 0; i < 2; ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+                    tell(working);
+                }
+                return working + line_of(request, {{"result", 1}});
+            }),
+            std::chrono::seconds(2));
+        CHECK(calculation::ask("test/1", nullptr) == json(1));
+        CHECK(waited() >= std::chrono::milliseconds(2400));
+        CHECK(calculation::ask("test/1", nullptr) == json(1));
+        CHECK(server.connections == 1);
+    }
+    SECTION("until the server falls silent") {
+        const auto server = scripted_server(
+            telling_script([&](const json&, const auto& tell) {
+                tell(working);
+                std::this_thread::sleep_for(std::chrono::seconds(4));
+                return std::string{};
+            }),
+            std::chrono::seconds(2));
+        CHECK(calculation::ask("test/1", nullptr).error() == "the server did not answer");
+        CHECK(waited() >= std::chrono::seconds(2));
+        CHECK(waited() < std::chrono::seconds(4));
+    }
+}
+
+/// Data that would stop generation must not wait until somebody walks to a new overmap.
+TEST_CASE("the data for overmaps is checked when a world loads", "[calculation][overmap]") {
+    auto result = json{{"skipped", {"no such tower"}}, {"refused", json::array()}};
+    const auto server = scripted_server([&](const json& request) {
+        CHECK(request.at("method") == "overmap.check/1");
+        CHECK(request.at("params").at("content").at(0).at("id") == "bn");
+        return line_of(request, {{"result", result}});
+    });
+    const auto check = [] { check_overmap_generation({mod_id("bn")}); };
+    CHECK(capture_debugmsg_during(check).contains("no such tower"));
+    result = {{"skipped", json::array()}, {"refused", {"no such road"}}};
+    CHECK_THROWS_WITH(check(), Catch::Contains("no such road"));
+}
+
+/// An overmap without contents must never replace anything in a save.
+TEST_CASE("an overmap that exp-server refuses is not saved", "[calculation][overmap]") {
+    clear_all_state();
+    const auto wrong = GENERATE(as<std::string>{}, "refused", "not an overmap", "half an overmap");
+    const auto server = scripted_server([&](const json& request) {
+        if (request.at("method") != "overmap.generate/1") { return std::string{}; }
+        if (wrong == "refused") {
+            return line_of(request, {{"error", {{"code", -32602}, {"message", "no such mod"}}}});
+        }
+        // The second one has terrain, but not what comes after it.
+        auto result = json::object();
+        if (wrong == "half an overmap") {
+            result["unique_specials"] = json::array();
+            for (auto z = 0; z < OVERMAP_LAYERS; ++z) {
+                const auto run = json::array({"field", OMAPX * OMAPY});
+                result["layers"].push_back(json::array({run}));
+            }
+        }
+        return line_of(request, {{"result", result}});
+    });
+    const auto pos = point_abs_om(41, 41);
+    const auto dim = dimension_id("overmap_refused_" + get_pid_string());
+    const auto om = std::make_unique<overmap>(pos, dim);
+    const auto message = capture_debugmsg_during([&]() { om->populate(dim); });
+    CHECK(message.contains("overmap.generate/1 failed"));
+    if (wrong == "refused") { CHECK(message.contains("no such mod")); }
+    if (wrong == "half an overmap") { CHECK(message.contains("faults")); }
+    om->save(dim);
+    CHECK_FALSE(g->get_active_world()->read_overmap(dim.str(), pos, [](std::istream&) {}));
+}
+
+/// A search makes several overmaps at the same time, so another thread can place a unique special
+/// while exp-server places the same one.
+TEST_CASE("overmaps of several threads do not share a unique special", "[calculation][overmap]") {
+    clear_all_state();
+    const auto& specials = overmap_specials::get_all();
+    const auto unique = std::ranges::find_if(specials, [](const auto& special) {
+        return special.has_flag("GLOBALLY_UNIQUE");
+    });
+    REQUIRE(unique != specials.end());
+    const auto dim = dimension_id("overmap_unique_" + get_pid_string());
+    auto& buffer = get_overmapbuffer(dim);
+    auto taken = std::vector<json>{};
+    const auto server = scripted_server([&](const json& request) {
+        taken.push_back(request.at("params").at("unique_specials"));
+        const auto is_first = taken.size() == 1;
+        if (is_first) { buffer.add_unique_special(unique->id); }
+        auto result = json{{"unique_specials", json::array()}, {"faults", json::array()}};
+        if (is_first) { result["unique_specials"].push_back(unique->id.str()); }
+        for (auto z = 0; z < OVERMAP_LAYERS; ++z) {
+            const auto run = json::array({is_first ? "forest" : "field", OMAPX * OMAPY});
+            result["layers"].push_back(json::array({run}));
+        }
+        return line_of(request, {{"result", result}});
+    });
+    const auto om = std::make_unique<overmap>(point_abs_om(42, 42), dim);
+    CHECK(capture_debugmsg_during([&]() { om->populate(dim); }) == "");
+    REQUIRE(taken.size() == 2);
+    CHECK(taken.at(0).empty());
+    CHECK(taken.at(1) == json{unique->id.str()});
+    CHECK(om->ter({0, 0, 0}) == oter_id("field"));
+    buffer.clear();
 }
 
 /// Mods name weather types and patterns, and nothing checks that these names are UTF-8.
@@ -410,13 +637,19 @@ TEST_CASE("weather without an answer gives no value", "[calculation][weather]") 
 /// for itself. A second item with the same past needs no samples of its own.
 TEST_CASE("food of several submaps asks for its weather once", "[calculation][weather][rot]") {
     clear_all_state();
-    const auto restore_turn = restore_on_out_of_scope(calendar::turn);
     auto& here = get_map();
     auto& buffer = MAPBUFFER_REGISTRY.get(here.get_bound_dimension());
     const auto places = std::vector<tripoint_bub_ms>{{60, 60, 0}, {60, 60, 0}, {75, 60, 0}};
     auto submaps = std::vector<tripoint_abs_sm>{};
     for (const auto& pos : places) { submaps.push_back(project_to<coords::sm>(bub_to_abs(pos))); }
     REQUIRE(submaps.at(0) != submaps.at(2));
+    // Runs after the turn is back. A submap from the future does not age in the tests that follow.
+    const auto restore_submaps = on_out_of_scope([&]() {
+        for (const auto& pos : submaps) {
+            buffer.lookup_submap_in_memory(pos)->last_touched = calendar::turn;
+        }
+    });
+    const auto restore_turn = restore_on_out_of_scope(calendar::turn);
     const auto away = [&](const bool together) {
         auto samples = std::vector<int>{};
         const auto server = scripted_server([&](const json& request) {
@@ -458,6 +691,53 @@ TEST_CASE("food of several submaps asks for its weather once", "[calculation][we
     CHECK(rot == same_rot);
     CHECK_FALSE(rot.empty());
     CHECK(std::ranges::all_of(rot, [](const auto& value) { return value > 0_turns; }));
+}
+
+/// A corpse that rots away leaves pieces as old as itself and without a place, while its submap is
+/// brought up to date. They must share one request instead of asking for each piece.
+TEST_CASE("pieces of the same age ask for their weather once", "[calculation][weather][rot]") {
+    clear_all_state();
+    const auto restore_turn = restore_on_out_of_scope(calendar::turn);
+    calendar::turn = calendar::start_of_cataclysm + 91_days;
+    const auto birthday = calendar::turn - 30_hours;
+    auto asked = 0;
+    const auto server = scripted_server([&](const json& request) {
+        ++asked;
+        return fake_weather(request);
+    });
+    const auto batch =
+        rot::weather_batch(MAPBUFFER_REGISTRY.get(get_map().get_bound_dimension()), {});
+    const auto first = item::spawn("test_auto_consume_food_soon", birthday);
+    const auto second = item::spawn("test_auto_consume_food_soon", birthday);
+    CHECK(first->get_relative_rot() > 0);
+    CHECK(second->get_relative_rot() == first->get_relative_rot());
+    CHECK(asked == 1);
+}
+
+/// A list of vehicle cargo asks for each item. Items of one place and age share the answer until
+/// the turn ends.
+TEST_CASE("food without a batch asks once in a turn", "[calculation][weather][rot]") {
+    clear_all_state();
+    const auto restore_turn = restore_on_out_of_scope(calendar::turn);
+    calendar::turn = calendar::start_of_cataclysm + 93_days;
+    auto asked = 0;
+    const auto server = scripted_server([&](const json& request) {
+        ++asked;
+        return fake_weather(request);
+    });
+    const auto rot_of = [](const time_duration& age) {
+        const auto food = item::spawn("test_auto_consume_food_soon", calendar::turn - age);
+        return food->get_relative_rot();
+    };
+    const auto first = rot_of(30_hours);
+    CHECK(first > 0);
+    CHECK(rot_of(30_hours) == first);
+    CHECK(asked == 1);
+    CHECK(rot_of(20_hours) < first);
+    CHECK(asked == 2);
+    calendar::turn += 1_turns;
+    CHECK(rot_of(30_hours) > 0);
+    CHECK(asked == 3);
 }
 
 /// Measures the wait of map generation for the real server, alone and with eight threads at once.

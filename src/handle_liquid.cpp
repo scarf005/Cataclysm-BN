@@ -10,7 +10,6 @@
 #include "game_inventory.h"
 #include "iexamine.h"
 #include "item.h"
-#include "item_contents.h"
 #include "math/line.h"
 #include "map/map.h"
 #include "map_iterator.h"

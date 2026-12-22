@@ -16,6 +16,7 @@
 #include "avatar.h"
 #include "avatar_action.h"
 #include "avatar_functions.h"
+#include "scent_map.h"
 #include "utils/batch_turns.h"
 #include "bionics.h"
 #include "game/bodypart.h"
@@ -88,7 +89,6 @@
 #include "inventory.h"
 #include "item.h"
 #include "item_category.h"
-#include "item_contents.h"
 #include "item_functions.h"
 #include "item/item_stack.h"
 #include "itype.h"
@@ -123,7 +123,6 @@
 #include "memory_fast.h"
 #include "messages.h"
 #include "game/mission.h"
-#include "mod_manager.h"
 #include "monattack.h"
 #include "monexamine.h"
 #include "game/monfaction.h"
@@ -167,7 +166,6 @@
 #include "safemode_ui.h"
 #include "salvage.h"
 #include "scenario.h"
-#include "scent_map.h"
 #include "scores_ui.h"
 #include "sdltiles.h"
 #include "sounds.h"
@@ -482,7 +480,7 @@ static const trap_str_id tr_unfinished_construction( "tr_unfinished_construction
 
 static const faction_id your_followers( "your_followers" );
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 extern std::map<std::string, std::list<input_event>> quick_shortcuts_map;
 extern bool add_best_key_for_action_to_quick_shortcuts( action_id action,
         const std::string &category, bool back );
@@ -2024,7 +2022,7 @@ bool game::cleanup_at_end()
     DynamicDataLoader::get_instance().unload_data();
 
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     quick_shortcuts_map.clear();
 #endif
     return true;
@@ -3995,7 +3993,7 @@ input_context get_default_mode_input_context()
         ctxt.register_action( "zoom_out" );
         ctxt.register_action( "zoom_in" );
     }
-#if !defined(__ANDROID__)
+#if !defined(CATA_ANDROID_APP)
     ctxt.register_action( "toggle_fullscreen" );
 #endif
 #if defined(TILES)
@@ -4485,7 +4483,7 @@ bool game::load( const save_t &name )
     get_active_world()->read_from_file( name.base_path() + SAVE_EXTENSION_LOG,
                                         std::bind( &memorial_logger::load, &memorial(), _1 ), true );
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     get_active_world()->read_from_file( name.base_path() + SAVE_EXTENSION_SHORTCUTS,
                                         std::bind( &game::load_shortcuts, this, _1 ), true );
 #endif
@@ -4654,7 +4652,7 @@ bool game::save_player_data()
     std::ostream & fout ) {
         fout << memorial().dump();
     }, _( "player memorial" ) );
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     const bool saved_shortcuts = world->write_to_player_file( SAVE_EXTENSION_SHORTCUTS, [&](
     std::ostream & fout ) {
         save_shortcuts( fout );
@@ -4662,7 +4660,7 @@ bool game::save_player_data()
 #endif
     const bool saved_diary = u.get_avatar_diary()->store();
     return saved_data && saved_map_memory && saved_log && saved_diary
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
            && saved_shortcuts
 #endif
            ;

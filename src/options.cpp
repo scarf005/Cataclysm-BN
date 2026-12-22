@@ -22,7 +22,6 @@
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "game.h"
-#include "game_constants.h"
 #include "input.h"
 #include "json.h"
 #include "language.h"
@@ -54,7 +53,7 @@
 #include "cata_tiles.h"
 #endif // TILES
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #include <jni.h>
 #endif
 
@@ -168,7 +167,7 @@ constexpr auto graphics = "graphics";
 constexpr auto performance = "performance";
 constexpr auto world_default = "world_default";
 constexpr auto debug = "debug";
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 constexpr auto android = "android";
 #endif
 
@@ -183,7 +182,7 @@ options_manager::options_manager()
         pages_.emplace_back( world_default, to_translation( "World Defaults" ) );
         pages_.emplace_back( "debug", to_translation( "Debug" ) );
     }
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     pages_.emplace_back( android, to_translation( "Android" ) );
 #endif
 
@@ -420,7 +419,7 @@ auto parse_option_definition( const JsonObject &jo ) -> option_definition
         option.default_bool = jo.get_bool( "default" );
         option.has_default_bool_android = jo.has_bool( "default_android" );
         option.default_bool_android = jo.get_bool( "default_android", option.default_bool );
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
         if( option.has_default_bool_android ) {
             option.default_bool = option.default_bool_android;
         }
@@ -431,7 +430,7 @@ auto parse_option_definition( const JsonObject &jo ) -> option_definition
         option.default_int = jo.get_int( "default" );
         option.has_default_int_android = jo.has_int( "default_android" );
         option.default_int_android = jo.get_int( "default_android", option.default_int );
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
         if( option.has_default_int_android ) {
             option.default_int = option.default_int_android;
         }
@@ -443,7 +442,7 @@ auto parse_option_definition( const JsonObject &jo ) -> option_definition
         option.has_default_float_android = jo.has_float( "default_android" );
         option.default_float_android = static_cast<float>( jo.get_float( "default_android",
                                        option.default_float ) );
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
         if( option.has_default_float_android ) {
             option.default_float = option.default_float_android;
         }
@@ -453,7 +452,7 @@ auto parse_option_definition( const JsonObject &jo ) -> option_definition
         option.default_string = jo.get_string( "default" );
         if( jo.has_string( "default_android" ) ) {
             option.default_string_android = jo.get_string( "default_android" );
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
             option.default_string = option.default_string_android;
 #endif
         }
@@ -462,7 +461,7 @@ auto parse_option_definition( const JsonObject &jo ) -> option_definition
         option.default_string = jo.get_string( "default" );
         if( jo.has_string( "default_android" ) ) {
             option.default_string_android = jo.get_string( "default_android" );
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
             option.default_string = option.default_string_android;
 #endif
         }
@@ -471,7 +470,7 @@ auto parse_option_definition( const JsonObject &jo ) -> option_definition
         option.default_int = jo.get_int( "default" );
         option.has_default_int_android = jo.has_int( "default_android" );
         option.default_int_android = jo.get_int( "default_android", option.default_int );
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
         if( option.has_default_int_android ) {
             option.default_int = option.default_int_android;
         }
@@ -996,7 +995,7 @@ bool options_manager::cOpt::is_hidden() const
             return !sound_supported();
 
         case COPT_ANDROID_HIDE:
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
             return false;
 #else
             return true;
@@ -1510,7 +1509,7 @@ std::vector<options_manager::id_and_option> options_manager::build_soundpacks_li
     return result;
 }
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 bool options_manager::android_get_default_setting( const char *settings_name, bool default_value )
 {
     JNIEnv *env = static_cast< JNIEnv *>( SDL_GetAndroidJNIEnv() );
@@ -2333,7 +2332,7 @@ void options_manager::add_options_graphics()
          true, COPT_CURSES_HIDE
        );
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     const auto default_colored_lighting = false;
 #else
     const auto default_colored_lighting = true;
@@ -2493,7 +2492,7 @@ void options_manager::add_options_graphics()
          display_list.front().first, COPT_CURSES_HIDE );
 #endif
 
-#if !defined(__ANDROID__) // Android is always fullscreen
+#if !defined(CATA_ANDROID_APP) // Android is always fullscreen
     add( "FULLSCREEN", graphics, translate_marker( "Fullscreen" ),
          translate_marker( "Starts Cataclysm in one of the fullscreen modes.  Requires restart." ),
     { { "no", translate_marker( "No" ) }, { "maximized", translate_marker( "Maximized" ) }, { "fullscreen", translate_marker( "Fullscreen" ) }, { "windowedbl", translate_marker( "Windowed borderless" ) } },
@@ -2505,7 +2504,7 @@ void options_manager::add_options_graphics()
          translate_marker( "Minimize fullscreen window when it loses focus.  Requires restart." ), false );
 #endif
 
-#if !defined(__ANDROID__)
+#if !defined(CATA_ANDROID_APP)
 #   if !defined(TILES)
     // No renderer selection in non-TILES mode
     add( "RENDERER", graphics, translate_marker( "Renderer" ),
@@ -2565,7 +2564,7 @@ void options_manager::add_options_graphics()
        );
 #endif
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     get_option( "FRAMEBUFFER_ACCEL" ).setPrerequisite( "SOFTWARE_RENDERING" );
 #else
     get_option( "FRAMEBUFFER_ACCEL" ).setPrerequisite( "RENDERER", "software" );
@@ -2576,7 +2575,7 @@ void options_manager::add_options_graphics()
          false, COPT_CURSES_HIDE
        );
 
-#if !defined(__ANDROID__)
+#if !defined(CATA_ANDROID_APP)
     add( "SCALING_FACTOR", graphics, translate_marker( "Display scaling factor" ),
     translate_marker( "Factor by which to scale the game display, 1x means no scaling.  Requires restart." ), {
         { "1", translate_marker( "1x" ) },
@@ -3207,7 +3206,7 @@ void options_manager::add_options_world_default()
 
 void options_manager::add_options_android()
 {
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     const auto add_empty_line = [&]() {
         this->add_empty_line( android );
     };
@@ -4339,7 +4338,7 @@ std::string{ _( "Current world" ) } :
     calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
     calendar::set_season_length( ::get_option<int>( "SEASON_LENGTH" ) );
 
-#if !defined(__ANDROID__) && (defined(TILES) || defined(_WIN32))
+#if !defined(CATA_ANDROID_APP) && (defined(TILES) || defined(_WIN32))
     if( terminal_size_changed ) {
         int scaling_factor = get_scaling_factor();
         int TERMX = ::get_option<int>( "TERMINAL_X" );

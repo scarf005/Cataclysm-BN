@@ -18,20 +18,21 @@
 #include "game.h"
 #include "game_client/client_interaction.h"
 #include "inventory_ui.h"
+#include "item.h"
 #include "item_category.h"
 #include "itype.h"
 #include "json.h"
+#include "map/field_type.h"
 #include "map/map.h"
 #include "map/submap.h"
 #include "map_helpers.h"
-#include "map_memory.h"
 #include "monster.h"
+#include "mtype.h"
 #include "npc.h"
 #include "options.h"
 #include "options_helpers.h"
 #include "output.h"
 #include "overmap/omdata.h"
-#include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
 #include "panels.h"
 #include "player_activity.h"
@@ -587,29 +588,44 @@ TEST_CASE(
     get_avatar().clear_destination();
 }
 
+/// Autotravel walks through closed doors, so the route a click plans has to be told whole: up to an
+/// adjacent and a distant closed door, and through it to a square only the door reaches. A door
+/// that opens only from the inside is no way in from outside, so the route behind it is empty.
 TEST_CASE(
-    "world route is empty for a click on or beyond a closed door, as for the native click",
+    "world route goes through a closed door the avatar can open, as the native click plans it",
     "[engine_client_world]") {
     const auto setup = make_scene();
     const auto door = setup.start + tripoint(2, 5, 0);
-    get_map().ter_set(door, ter_id("t_door_c"));
+    const auto beyond = setup.start + tripoint(4, 5, 0);
     const auto click_from = [&](const tripoint_bub_ms& from, const tripoint_bub_ms& to) {
+        // A click on the end of the last plan takes it up. Drop it, so that this click plans anew.
+        if (!g->get_destination_preview().empty()) {
+            auto walk = ACTION_NULL;
+            const auto end = g->get_destination_preview().back();
+            CHECK(g->try_get_left_click_action(walk, end));
+            get_avatar().clear_destination();
+        }
         step_to(from);
         auto act = ACTION_NULL;
-        const auto second = g->try_get_left_click_action(act, to);
-        const auto route = ec::world::capture_world().route;
-        CHECK_FALSE(second);
+        CHECK_FALSE(g->try_get_left_click_action(act, to));
         CHECK(act == ACTION_NULL);
         CHECK(get_avatar().bub_pos() == from);
         CHECK_FALSE(get_avatar().has_destination());
-        get_avatar().clear_destination();
-        return route;
+        return ec::world::capture_world().route;
     };
-    // The legacy avatar pathfinder routes through no closed door, so the engine plans nothing
-    // and the click is a no-op: adjacent door, distant door, and a square only the door reaches.
-    CHECK(click_from(setup.start + tripoint(1, 5, 0), door).empty());
-    CHECK(click_from(setup.start, door).empty());
-    CHECK(click_from(setup.start, setup.start + tripoint(4, 5, 0)).empty());
+    get_map().ter_set(door, ter_id("t_door_c"));
+    CHECK(click_from(setup.start + tripoint(1, 5, 0), door) == std::vector{at(door)});
+    const auto to_door = click_from(setup.start, door);
+    REQUIRE_FALSE(to_door.empty());
+    CHECK(to_door.back() == at(door));
+    const auto through = click_from(setup.start, beyond);
+    REQUIRE_FALSE(through.empty());
+    CHECK(through.back() == at(beyond));
+    CHECK(std::ranges::contains(through, at(door)));
+
+    get_map().ter_set(door, ter_id("t_door_locked"));
+    REQUIRE(get_map().is_outside(setup.start + tripoint(1, 5, 0)));
+    CHECK(click_from(setup.start, beyond).empty());
 }
 
 TEST_CASE(

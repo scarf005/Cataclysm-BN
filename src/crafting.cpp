@@ -28,8 +28,6 @@
 #include "handle_liquid.h"
 #include "inventory.h"
 #include "item.h"
-#include "item_contents.h"
-#include "item/item_stack.h"
 #include "itype.h"
 #include "iuse.h"
 #include "map/cargo_or_ground.h"

@@ -3,6 +3,7 @@
 #include "cached_options.h"
 #include "engine_client/calculation.h"
 #include "fstream_utils.h"
+#include "game/temperatures.h"
 #include "generic_readers.h"
 #include "json.h"
 #include "utils/assign.h"

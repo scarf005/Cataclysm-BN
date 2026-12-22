@@ -1,6 +1,5 @@
 #include "map_mutation_hooks.h"
 
-#include "avatar.h"
 #include "creature.h"
 #include "field_type.h"
 #include "flag.h"
@@ -9,7 +8,6 @@
 #include "itype.h"
 #include "iuse_actor.h"
 #include "map.h"
-#include "mapdata.h"
 #include "messages.h"
 #include "translations.h"
 

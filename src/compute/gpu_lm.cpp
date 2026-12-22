@@ -21,6 +21,7 @@
 #    include "math/shadowcasting.h"
 #    include "math_defines.h"
 #    include "monster.h"
+#    include "mtype.h"
 #    include "npc.h"
 #    include "profile.h"
 #    include "thread_pool.h"

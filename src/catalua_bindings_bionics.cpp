@@ -1,6 +1,6 @@
+#include "catalua.h"
 #include "catalua_bindings.h"
 
-#include "catalua.h"
 #include "catalua_bindings_utils.h"
 #include "catalua/catalua_impl.h"
 #include "catalua/catalua_log.h"

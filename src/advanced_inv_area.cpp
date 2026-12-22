@@ -4,11 +4,10 @@
 #include "avatar.h"
 #include "enums.h"
 #include "game.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "int_id.h"
 #include "inventory.h"
 #include "item.h"
-#include "item_contents.h"
 #include "map/field.h"
 #include "map/field_type.h"
 #include "map/map.h"
@@ -19,7 +18,6 @@
 #include "uistate.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 
 #include <algorithm>

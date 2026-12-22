@@ -7,7 +7,7 @@
 #include "enums.h"
 #include "flood_fill.h"
 #include "game.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "int_id.h"
 #include "map/field_type.h"
 #include "map/mapdata.h"

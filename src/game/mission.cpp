@@ -10,7 +10,6 @@
 #include "inventory.h"
 #include "item.h"
 #include "item/material.h"
-#include "item_contents.h"
 #include "item_group.h"
 #include "math/line.h"
 #include "monster.h"

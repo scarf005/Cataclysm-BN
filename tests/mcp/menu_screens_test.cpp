@@ -2,7 +2,6 @@
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "engine_client/engine_client_component.h"
-#include "engine_client/engine_client_contract.h"
 #include "game.h"
 #include "main_menu.h"
 #include "options_helpers.h"
@@ -343,6 +342,11 @@ TEST_CASE(
 TEST_CASE(
     "the main menu publishes its title art as a banner",
     "[menu_screens][engine_client_component]") {
+    // The main menu leaves a blank avatar.
+    const auto restore_avatar = on_out_of_scope([] {
+        new_avatar();
+        clear_avatar();
+    });
     const auto guard = screen_guard{};
     // The main menu rescans the worlds and deactivates the active one, so it gets its own factory.
     auto factory = std::make_unique<worldfactory>();

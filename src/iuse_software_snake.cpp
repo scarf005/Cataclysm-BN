@@ -168,9 +168,9 @@ int snake_game::start_game()
                     .color = string_from_color( c_light_red ),
                 } );
             }
-            for( const auto &[index, part] : vSnakeBody | std::views::enumerate | std::views::reverse )
+            for( const auto &part : vSnakeBody | std::views::reverse )
             {
-                const auto head = index + 1 == std::ssize( vSnakeBody );
+                const auto head = &part == &vSnakeBody.back();
                 const auto at = ec::grid_point{ .x = part.second - 1, .y = part.first - 1 };
                 add( {
                     .at = at, .id = ec::square_id( at ), .glyph = "#", .label = head ? _( "Head" ) : _( "Body" ),

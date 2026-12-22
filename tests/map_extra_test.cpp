@@ -10,7 +10,6 @@
 #include "mapgen/mapgen_constructor.h"
 #include "math/point.h"
 #include "math/rng_scope.h"
-#include "overmap/omdata.h"
 #include "rng.h"
 #include "state_helpers.h"
 #include "type_id.h"
@@ -18,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,21 +27,24 @@ TEST_CASE("mx_minefield real spawn", "[.][map_extra][overmap]") {
     // Each bridgehead rolls the extra one time in five: dice of its own keep the outcome the same
     // whatever the cases before it rolled.
     const auto seeded = rng_scope(1);
-    // Pick a point in the middle of the overmap so we don't generate quite so
-    // many overmaps when searching.
-    const tripoint_abs_omt origin(90, 90, 0);
-
-    // Find all of the bridges within a 180 OMT radius of this location.
+    // Find all of the bridges within a 180 OMT radius of three places with large rivers. Their
+    // number depends a little on which overmap is made first, and the start of the world has so few
+    // that often none of them gets a minefield.
     omt_find_params find_params;
     find_params.types = {{"bridgehead_ground", ot_match_type::type}};
     find_params.search_range = {0, 180};
     find_params.search_layers = std::nullopt;
 
-    const std::vector<tripoint_abs_omt> bridges =
-        ACTIVE_OVERMAP_BUFFER.find_all(origin, find_params);
+    auto bridges = std::vector<tripoint_abs_omt>{};
+    for (const auto overmaps_east : {20, 40, 60}) {
+        // The middle of an overmap, so that the search makes fewer of them.
+        const auto origin = tripoint_abs_omt(90 + overmaps_east * OMAPX, 90, 0);
+        std::ranges::
+            copy(ACTIVE_OVERMAP_BUFFER.find_all(origin, find_params), std::back_inserter(bridges));
+    }
 
-    // The rest of this check is pointless if there are no bridges.
-    REQUIRE(!bridges.empty());
+    // With 40 bridges, one search in 7500 finds no minefield.
+    REQUIRE(bridges.size() >= 40);
 
     // For every single bridge we found, run mapgen (which will select and apply a map extra).
     for (const tripoint_abs_omt& p : bridges) {
@@ -51,7 +54,7 @@ TEST_CASE("mx_minefield real spawn", "[.][map_extra][overmap]") {
 
     // Get all of the map extras that have been generated.
     const std::vector<std::pair<point_abs_omt, string_id<map_extra>>> extras =
-        ACTIVE_OVERMAP_BUFFER.get_all_extras(origin.z());
+        ACTIVE_OVERMAP_BUFFER.get_all_extras(0);
 
     // Count the number of mx_minefield map extras that have been generated.
     const string_id<map_extra> mx_minefield("mx_minefield");

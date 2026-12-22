@@ -1,6 +1,5 @@
 #include "output.h"
 #include "engine_client/engine_client_component.h"
-#include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_presentation.h"
 #include "engine_client/protocol_engine.h"
 #include "game_client/client_memory.h"
@@ -46,7 +45,7 @@
 #include "math/point.h"
 #include "utils/wcwidth.h"
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #include <SDL3/SDL.h>
 #endif
 
@@ -1820,7 +1819,7 @@ void insert_table( const catacurses::window &w, int pad, int line, int columns,
     int div = columns - 1;
     int offset = 0;
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     input_context ctxt( "INSERT_TABLE" );
 #endif
     wattron( w, FG );

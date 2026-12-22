@@ -3,6 +3,7 @@
 #include "action_time_scale.h"
 #include "avatar.h"
 #include "avatar_action.h"
+#include "effect.h"
 #include "game/bodypart.h"
 #include "calendar.h"
 #include "cata_utility.h"

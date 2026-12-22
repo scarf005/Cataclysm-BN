@@ -5,7 +5,6 @@
 #include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "cursesdef.h"
-#include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_state.h"
 #include "engine_client/engine_client_world.h"
 #include "engine_client/game_session.h"

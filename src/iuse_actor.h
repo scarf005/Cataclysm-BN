@@ -15,7 +15,7 @@
 #include "data_vars.h"
 #include "enums.h"
 #include "explosion.h"
-#include "game_constants.h"
+#include "game/handling_constants.h"
 #include "hsv_color.h"
 #include "iuse.h"
 #include "ret_val.h"

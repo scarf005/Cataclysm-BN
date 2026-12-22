@@ -4,7 +4,6 @@
 #include "avatar.h"
 #include "cata_utility.h"
 #include "catacharset.h"
-#include "catalua.h"
 #include "character_id.h"
 #include "color.h"
 #include "debug.h"

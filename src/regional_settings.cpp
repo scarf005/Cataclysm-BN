@@ -15,6 +15,7 @@
 #include "translations.h"
 
 #include <algorithm>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -40,164 +41,23 @@ void read_and_set_or_throw( const JsonObject &jo, const std::string &member, T &
 namespace
 {
 
-auto load_isolated_city_special_settings( const JsonObject &jo )
--> isolated_city_special_settings
+/// Only exp-server reads these members. Marks them as known, so that the strict check still reports
+/// a misspelled one.
+auto leave_to_server( const JsonObject &jo,
+                      const std::initializer_list<const char *> names ) -> void
 {
-    auto settings = isolated_city_special_settings();
-    jo.read( "special", settings.special );
-    jo.read( "placement", settings.placement );
-    jo.read( "min_city_size", settings.min_city_size );
-    jo.read( "max_city_size", settings.max_city_size );
-    jo.read( "min_island_radius", settings.min_island_radius );
-    jo.read( "max_island_radius", settings.max_island_radius );
-    jo.read( "chance", settings.chance );
-    return settings;
+    std::ranges::for_each( names, [&]( const auto * name ) {
+        if( jo.has_member( name ) ) { jo.get_raw( name ); }
+    } );
 }
 
-auto load_isolated_city_special_settings_array(
-    const JsonObject &jo, const std::string &member,
-    std::vector<isolated_city_special_settings> &settings ) -> void
-{
-    if( !jo.has_array( member ) ) {
-        return;
-    }
-    settings.clear();
-    for( const JsonObject entry : jo.get_array( member ) ) {
-        settings.push_back( load_isolated_city_special_settings( entry ) );
-    }
-}
-
-auto load_isolated_city_settings( const JsonObject &jo, isolated_city_settings &settings ) -> void
-{
-    jo.read( "enabled", settings.enabled );
-    jo.read( "city_size", settings.city_size );
-    jo.read( "min_city_size", settings.min_city_size );
-    jo.read( "max_city_size", settings.max_city_size );
-    jo.read( "city_spacing", settings.city_spacing );
-    jo.read( "island_radius", settings.island_radius );
-    jo.read( "shore_width", settings.shore_width );
-    jo.read( "land_padding", settings.land_padding );
-    jo.read( "road_padding", settings.road_padding );
-    jo.read( "coastline_variance", settings.coastline_variance );
-    jo.read( "register_city", settings.register_city );
-    jo.read( "base_oter", settings.base_oter );
-    jo.read( "land_oter", settings.land_oter );
-    jo.read( "shore_oter", settings.shore_oter );
-    jo.read( "center_oter", settings.center_oter );
-    jo.read( "road_connection", settings.road_connection );
-    load_isolated_city_special_settings_array( jo, "required_specials",
-            settings.required_specials );
-    load_isolated_city_special_settings_array( jo, "optional_specials",
-            settings.optional_specials );
-}
-
-auto check_isolated_city_settings( consistency_report &rep,
-                                   const regional_settings &region ) -> void
-{
-    const auto &config = region.isolated_city;
-    if( !config.enabled ) {
-        return;
-    }
-
-    const auto check_required_oter = [&rep]( const char *member, const oter_str_id & id ) {
-        if( !id.is_valid() ) {
-            rep.warn( "isolated_city.%s references unknown overmap terrain \"%s\"", member,
-                      id.str() );
-        }
-    };
-    const auto check_optional_oter = [&rep]( const char *member, const oter_str_id & id ) {
-        if( !id.str().empty() && !id.is_valid() ) {
-            rep.warn( "isolated_city.%s references unknown overmap terrain \"%s\"", member,
-                      id.str() );
-        }
-    };
-
-    const auto base_oter = config.base_oter.str().empty() ? region.default_oter : config.base_oter;
-    check_required_oter( "base_oter", base_oter );
-    check_required_oter( "land_oter", config.land_oter );
-    check_required_oter( "center_oter", config.center_oter );
-    check_optional_oter( "shore_oter", config.shore_oter );
-
-    if( !config.road_connection.is_valid() ) {
-        rep.warn( "isolated_city.road_connection references unknown overmap connection \"%s\"",
-                  config.road_connection.str() );
-    }
-
-    const auto check_anchor = [&rep]( const char *member,
-    const isolated_city_special_settings & anchor ) {
-        if( !anchor.special.is_valid() ) {
-            rep.warn( "isolated_city.%s references unknown overmap special \"%s\"",
-                      member, anchor.special.str() );
-        }
-        if( anchor.placement != "center" && anchor.placement != "land" &&
-            anchor.placement != "shore" ) {
-            rep.warn( "isolated_city.%s uses invalid placement \"%s\"",
-                      member, anchor.placement );
-        }
-        if( anchor.min_city_size < 0 ) {
-            rep.warn( "isolated_city.%s min_city_size must be 0 or greater", member );
-        }
-        if( anchor.max_city_size < -1 ) {
-            rep.warn( "isolated_city.%s max_city_size must be -1 or greater", member );
-        }
-        if( anchor.max_city_size >= 0 && anchor.max_city_size < anchor.min_city_size ) {
-            rep.warn( "isolated_city.%s max_city_size must be greater than or equal to "
-                      "min_city_size", member );
-        }
-        if( anchor.min_island_radius < 0 ) {
-            rep.warn( "isolated_city.%s min_island_radius must be 0 or greater", member );
-        }
-        if( anchor.max_island_radius < -1 ) {
-            rep.warn( "isolated_city.%s max_island_radius must be -1 or greater", member );
-        }
-        if( anchor.max_island_radius >= 0 &&
-            anchor.max_island_radius < anchor.min_island_radius ) {
-            rep.warn( "isolated_city.%s max_island_radius must be greater than or equal to "
-                      "min_island_radius", member );
-        }
-        if( anchor.chance < 0 || anchor.chance > 100 ) {
-            rep.warn( "isolated_city.%s chance must be between 0 and 100", member );
-        }
-    };
-    for( const auto &anchor : config.required_specials ) {
-        check_anchor( "required_specials", anchor );
-    }
-    for( const auto &anchor : config.optional_specials ) {
-        check_anchor( "optional_specials", anchor );
-    }
-
-    if( config.city_size < -1 ) {
-        rep.warn( "isolated_city.city_size must be -1 or greater" );
-    }
-    if( config.min_city_size < 1 ) {
-        rep.warn( "isolated_city.min_city_size must be 1 or greater" );
-    }
-    if( config.max_city_size < -1 ) {
-        rep.warn( "isolated_city.max_city_size must be -1 or greater" );
-    }
-    if( config.max_city_size >= 0 && config.max_city_size < config.min_city_size ) {
-        rep.warn( "isolated_city.max_city_size must be greater than or equal to "
-                  "min_city_size" );
-    }
-    if( config.city_spacing < -1 ) {
-        rep.warn( "isolated_city.city_spacing must be -1 or greater" );
-    }
-    if( config.island_radius < -1 ) {
-        rep.warn( "isolated_city.island_radius must be -1 or greater" );
-    }
-    if( config.shore_width < 0 ) {
-        rep.warn( "isolated_city.shore_width must be 0 or greater" );
-    }
-    if( config.land_padding < -1 ) {
-        rep.warn( "isolated_city.land_padding must be -1 or greater" );
-    }
-    if( config.road_padding < -1 ) {
-        rep.warn( "isolated_city.road_padding must be -1 or greater" );
-    }
-    if( config.coastline_variance < -1 ) {
-        rep.warn( "isolated_city.coastline_variance must be -1 or greater" );
-    }
-}
+constexpr auto server_region_members = {
+    "river_scale", "isolated_city", "overmap_forest_settings", "overmap_feature_flag_settings"
+};
+constexpr auto server_city_members = {
+    "city_size", "city_spacing", "shop_radius", "shop_sigma", "apartment_radius", "apartment_sigma",
+    "park_radius", "park_sigma"
+};
 
 } // namespace
 
@@ -350,22 +210,10 @@ static void load_forest_trail_settings( const JsonObject &jo,
         }
     } else {
         JsonObject forest_trail_settings_jo = jo.get_object( "forest_trail_settings" );
-        read_and_set_or_throw<int>( forest_trail_settings_jo, "chance", forest_trail_settings.chance,
-                                    !overlay );
-        read_and_set_or_throw<int>( forest_trail_settings_jo, "border_point_chance",
-                                    forest_trail_settings.border_point_chance, !overlay );
-        read_and_set_or_throw<int>( forest_trail_settings_jo, "minimum_forest_size",
-                                    forest_trail_settings.minimum_forest_size, !overlay );
-        read_and_set_or_throw<int>( forest_trail_settings_jo, "random_point_min",
-                                    forest_trail_settings.random_point_min, !overlay );
-        read_and_set_or_throw<int>( forest_trail_settings_jo, "random_point_max",
-                                    forest_trail_settings.random_point_max, !overlay );
-        read_and_set_or_throw<int>( forest_trail_settings_jo, "random_point_size_scalar",
-                                    forest_trail_settings.random_point_size_scalar, !overlay );
-        read_and_set_or_throw<int>( forest_trail_settings_jo, "trailhead_chance",
-                                    forest_trail_settings.trailhead_chance, !overlay );
-        read_and_set_or_throw<int>( forest_trail_settings_jo, "trailhead_road_distance",
-                                    forest_trail_settings.trailhead_road_distance, !overlay );
+        leave_to_server( forest_trail_settings_jo, {
+            "chance", "border_point_chance", "minimum_forest_size", "random_point_min",
+            "random_point_max", "random_point_size_scalar", "trailhead_chance", "trailhead_road_distance"
+        } );
         read_and_set_or_throw<int>( forest_trail_settings_jo, "trail_center_variance",
                                     forest_trail_settings.trail_center_variance, !overlay );
         read_and_set_or_throw<int>( forest_trail_settings_jo, "trail_width_offset_min",
@@ -407,76 +255,6 @@ static void load_forest_trail_settings( const JsonObject &jo,
     }
 }
 
-static void load_overmap_feature_flag_settings( const JsonObject &jo,
-        overmap_feature_flag_settings &overmap_feature_flag_settings,
-        const bool strict, const bool overlay )
-{
-    if( !jo.has_object( "overmap_feature_flag_settings" ) ) {
-        if( strict ) {
-            jo.throw_error( "\"overmap_feature_flag_settings\": { … } required for default" );
-        }
-    } else {
-        JsonObject overmap_feature_flag_settings_jo = jo.get_object( "overmap_feature_flag_settings" );
-        read_and_set_or_throw<bool>( overmap_feature_flag_settings_jo, "clear_blacklist",
-                                     overmap_feature_flag_settings.clear_blacklist, !overlay );
-        read_and_set_or_throw<bool>( overmap_feature_flag_settings_jo, "clear_whitelist",
-                                     overmap_feature_flag_settings.clear_whitelist, !overlay );
-
-        if( overmap_feature_flag_settings.clear_blacklist ) {
-            overmap_feature_flag_settings.blacklist.clear();
-        }
-
-        if( overmap_feature_flag_settings.clear_whitelist ) {
-            overmap_feature_flag_settings.whitelist.clear();
-        }
-
-        if( !overmap_feature_flag_settings_jo.has_array( "blacklist" ) ) {
-            if( !overlay ) {
-                overmap_feature_flag_settings_jo.throw_error( "blacklist required" );
-            }
-        } else {
-            for( const std::string line : overmap_feature_flag_settings_jo.get_array( "blacklist" ) ) {
-                overmap_feature_flag_settings.blacklist.emplace( line );
-            }
-        }
-
-        if( !overmap_feature_flag_settings_jo.has_array( "whitelist" ) ) {
-            if( !overlay ) {
-                overmap_feature_flag_settings_jo.throw_error( "whitelist required" );
-            }
-        } else {
-            for( const std::string line : overmap_feature_flag_settings_jo.get_array( "whitelist" ) ) {
-                overmap_feature_flag_settings.whitelist.emplace( line );
-            }
-        }
-    }
-}
-
-static void load_overmap_forest_settings(
-    const JsonObject &jo, overmap_forest_settings &overmap_forest_settings, const bool strict,
-    const bool overlay )
-{
-    if( !jo.has_object( "overmap_forest_settings" ) ) {
-        if( strict ) {
-            jo.throw_error( "\"overmap_forest_settings\": { … } required for default" );
-        }
-    } else {
-        JsonObject overmap_forest_settings_jo = jo.get_object( "overmap_forest_settings" );
-        read_and_set_or_throw<double>( overmap_forest_settings_jo, "noise_threshold_forest",
-                                       overmap_forest_settings.noise_threshold_forest, !overlay );
-        read_and_set_or_throw<double>( overmap_forest_settings_jo, "noise_threshold_forest_thick",
-                                       overmap_forest_settings.noise_threshold_forest_thick, !overlay );
-        read_and_set_or_throw<double>( overmap_forest_settings_jo, "noise_threshold_swamp_adjacent_water",
-                                       overmap_forest_settings.noise_threshold_swamp_adjacent_water, !overlay );
-        read_and_set_or_throw<double>( overmap_forest_settings_jo, "noise_threshold_swamp_isolated",
-                                       overmap_forest_settings.noise_threshold_swamp_isolated, !overlay );
-        read_and_set_or_throw<int>( overmap_forest_settings_jo, "river_floodplain_buffer_distance_min",
-                                    overmap_forest_settings.river_floodplain_buffer_distance_min, !overlay );
-        read_and_set_or_throw<int>( overmap_forest_settings_jo, "river_floodplain_buffer_distance_max",
-                                    overmap_forest_settings.river_floodplain_buffer_distance_max, !overlay );
-    }
-}
-
 static void load_overmap_lake_settings( const JsonObject &jo,
                                         overmap_lake_settings &overmap_lake_settings,
                                         const bool strict, const bool overlay )
@@ -487,16 +265,11 @@ static void load_overmap_lake_settings( const JsonObject &jo,
         }
     } else {
         JsonObject overmap_lake_settings_jo = jo.get_object( "overmap_lake_settings" );
-        read_and_set_or_throw<double>( overmap_lake_settings_jo, "noise_threshold_lake",
-                                       overmap_lake_settings.noise_threshold_lake, !overlay );
-        read_and_set_or_throw<int>( overmap_lake_settings_jo, "lake_size_min",
-                                    overmap_lake_settings.lake_size_min, !overlay );
+        leave_to_server( overmap_lake_settings_jo, {
+            "noise_threshold_lake", "lake_size_min", "lake_surface_column_oters", "lake_shore_column_oters"
+        } );
         read_and_set_or_throw<int>( overmap_lake_settings_jo, "lake_depth",
                                     overmap_lake_settings.lake_depth, !overlay );
-        overmap_lake_settings_jo.read( "lake_surface_column_oters",
-                                       overmap_lake_settings.lake_surface_column_oters );
-        overmap_lake_settings_jo.read( "lake_shore_column_oters",
-                                       overmap_lake_settings.lake_shore_column_oters );
 
         if( !overmap_lake_settings_jo.has_array( "shore_extendable_overmap_terrain" ) ) {
             if( !overlay ) {
@@ -583,6 +356,7 @@ static void load_region_terrain_and_furniture_settings( const JsonObject &jo,
 
 void load_region_settings( const JsonObject &jo )
 {
+    leave_to_server( jo, server_region_members );
     regional_settings new_region;
     if( !jo.read( "id", new_region.id ) ) {
         jo.throw_error( "No 'id' field." );
@@ -590,9 +364,6 @@ void load_region_settings( const JsonObject &jo )
     bool strict = new_region.id == "default";
     if( !jo.read( "default_oter", new_region.default_oter ) && strict ) {
         jo.throw_error( "default_oter required for default ( though it should probably remain 'field' )" );
-    }
-    if( !jo.read( "river_scale", new_region.river_scale ) && strict ) {
-        jo.throw_error( "river_scale required for default" );
     }
     if( jo.has_array( "default_groundcover" ) ) {
         new_region.default_groundcover_str.reset( new weighted_int_list<ter_str_id> );
@@ -695,26 +466,7 @@ void load_region_settings( const JsonObject &jo )
         }
     } else {
         JsonObject cjo = jo.get_object( "city" );
-        cjo.read( "city_size", new_region.city_spec.city_size );
-        cjo.read( "city_spacing", new_region.city_spec.city_spacing );
-        if( !cjo.read( "shop_radius", new_region.city_spec.shop_radius ) && strict ) {
-            jo.throw_error( "city: shop_radius required for default" );
-        }
-        if( !cjo.read( "shop_sigma", new_region.city_spec.shop_sigma ) && strict ) {
-            jo.throw_error( "city: shop_sigma required for default" );
-        }
-        if( !cjo.read( "apartment_radius", new_region.city_spec.apartment_radius ) && strict ) {
-            jo.throw_error( "city: shop_radius required for default" );
-        }
-        if( !cjo.read( "apartment_sigma", new_region.city_spec.apartment_sigma ) && strict ) {
-            jo.throw_error( "city: shop_sigma required for default" );
-        }
-        if( !cjo.read( "park_radius", new_region.city_spec.park_radius ) && strict ) {
-            jo.throw_error( "city: park_radius required for default" );
-        }
-        if( !cjo.read( "park_sigma", new_region.city_spec.park_sigma ) && strict ) {
-            jo.throw_error( "city: park_sigma required for default" );
-        }
+        leave_to_server( cjo, server_city_members );
         const auto load_building_types = [&jo, &cjo, strict]( const std::string & type,
         building_bin & dest ) {
             if( !cjo.has_object( type ) && strict ) {
@@ -736,10 +488,6 @@ void load_region_settings( const JsonObject &jo )
         if( cjo.has_member( "finales" ) ) {
             load_building_types( "finales", new_region.city_spec.finales );
         }
-    }
-
-    if( jo.has_object( "isolated_city" ) ) {
-        load_isolated_city_settings( jo.get_object( "isolated_city" ), new_region.isolated_city );
     }
 
     auto base_weather = base_weather_id();
@@ -795,10 +543,6 @@ void load_region_settings( const JsonObject &jo )
         }
     }
 
-    load_overmap_feature_flag_settings( jo, new_region.overmap_feature_flag, strict, false );
-
-    load_overmap_forest_settings( jo, new_region.overmap_forest, strict, false );
-
     load_overmap_lake_settings( jo, new_region.overmap_lake, strict, false );
 
     load_region_terrain_and_furniture_settings( jo, new_region.region_terrain_and_furniture, strict,
@@ -847,6 +591,7 @@ void load_region_overlay( const JsonObject &jo )
 
 void apply_region_overlay( const JsonObject &jo, regional_settings &region )
 {
+    leave_to_server( jo, server_region_members );
     auto base_weather = base_weather_id();
     if( jo.read( "base_weather", base_weather ) ) {
         region.weather = base_weathers::get( base_weather );
@@ -857,7 +602,6 @@ void apply_region_overlay( const JsonObject &jo, regional_settings &region )
         jo.get_object( "weather" );
     }
     jo.read( "default_oter", region.default_oter );
-    jo.read( "river_scale", region.river_scale );
     if( jo.has_array( "default_groundcover" ) ) {
         region.default_groundcover_str.reset( new weighted_int_list<ter_str_id> );
         for( JsonArray inner : jo.get_array( "default_groundcover" ) ) {
@@ -938,15 +682,7 @@ void apply_region_overlay( const JsonObject &jo, regional_settings &region )
     }
 
     JsonObject cityjo = jo.get_object( "city" );
-
-    cityjo.read( "city_size", region.city_spec.city_size );
-    cityjo.read( "city_spacing", region.city_spec.city_spacing );
-    cityjo.read( "shop_radius", region.city_spec.shop_radius );
-    cityjo.read( "shop_sigma", region.city_spec.shop_sigma );
-    cityjo.read( "apartment_radius", region.city_spec.apartment_radius );
-    cityjo.read( "apartment_sigma", region.city_spec.apartment_sigma );
-    cityjo.read( "park_radius", region.city_spec.park_radius );
-    cityjo.read( "park_sigma", region.city_spec.park_sigma );
+    leave_to_server( cityjo, server_city_members );
 
     const auto load_building_types = [&cityjo]( const std::string & type, building_bin & dest ) {
         for( const JsonMember member : cityjo.get_object( type ) ) {
@@ -964,14 +700,6 @@ void apply_region_overlay( const JsonObject &jo, regional_settings &region )
     if( cityjo.has_member( "finales" ) ) {
         load_building_types( "finales", region.city_spec.finales );
     }
-
-    if( jo.has_object( "isolated_city" ) ) {
-        load_isolated_city_settings( jo.get_object( "isolated_city" ), region.isolated_city );
-    }
-
-    load_overmap_feature_flag_settings( jo, region.overmap_feature_flag, false, true );
-
-    load_overmap_forest_settings( jo, region.overmap_forest, false, true );
 
     load_overmap_lake_settings( jo, region.overmap_lake, false, true );
 
@@ -1172,18 +900,6 @@ void forest_trail_settings::finalize()
 
 void overmap_lake_settings::finalize()
 {
-    const auto check_column_oters = []( const std::vector<oter_str_id> &oters,
-    const std::string & member ) {
-        for( const auto &oter : oters ) {
-            if( !oter.is_valid() ) {
-                debugmsg( "Tried to add invalid overmap terrain %s to overmap_lake_settings %s.",
-                          oter.c_str(), member.c_str() );
-            }
-        }
-    };
-
-    check_column_oters( lake_surface_column_oters, "lake_surface_column_oters" );
-    check_column_oters( lake_shore_column_oters, "lake_shore_column_oters" );
 
     for( const std::string &oid : unfinalized_shore_extendable_overmap_terrain ) {
         const oter_str_id ot( oid );
@@ -1284,18 +1000,6 @@ void regional_settings::finalize()
     }
 }
 
-auto city_settings::pick_house() const -> overmap_special_id { return houses.pick(); }
-
-auto city_settings::pick_urban_house() const -> overmap_special_id { return urban_houses.pick(); }
-
-auto city_settings::pick_shop() const -> overmap_special_id { return shops.pick(); }
-
-auto city_settings::pick_urban_shop() const -> overmap_special_id { return urban_shops.pick(); }
-
-auto city_settings::pick_park() const -> overmap_special_id { return parks.pick(); }
-
-auto city_settings::pick_finale() const -> overmap_special_id { return finales.pick(); }
-
 void city_settings::finalize()
 {
     houses.finalize();
@@ -1318,24 +1022,9 @@ void building_bin::add( const overmap_special_id &building, int weight )
     unfinalized_buildings[ building ] = weight;
 }
 
-overmap_special_id building_bin::pick() const
-{
-    if( !finalized ) {
-        debugmsg( "Tried to pick a special out of a non-finalized bin" );
-        return overmap_special_id( "null" );
-    }
-
-    const auto *result = buildings.pick();
-    if( !result ) {
-        return overmap_special_id( "null" );
-    }
-    return *result;
-}
-
 void building_bin::clear()
 {
     finalized = false;
-    buildings.clear();
     unfinalized_buildings.clear();
     all.clear();
 }
@@ -1346,11 +1035,8 @@ void building_bin::finalize()
         debugmsg( "Tried to finalize a finalized bin (that's a code-side error which can't be fixed with jsons)" );
         return;
     }
-    // Empty bins are valid — pick() returns null_special, causing no building to be placed.
-
     for( const std::pair<const overmap_special_id, int> &pr : unfinalized_buildings ) {
-        overmap_special_id current_id = pr.first;
-        if( !current_id.is_valid() ) {
+        if( !pr.first.is_valid() ) {
             // First, try to convert oter to special
             oter_type_str_id converted_id( pr.first.str() );
             if( !converted_id.is_valid() ) {
@@ -1360,9 +1046,8 @@ void building_bin::finalize()
             } else {
                 all.emplace_back( pr.first.str() );
             }
-            current_id = overmap_specials::create_building_from( converted_id );
+            overmap_specials::create_building_from( converted_id );
         }
-        buildings.add( current_id, pr.second );
     }
 
     finalized = true;
@@ -1381,8 +1066,6 @@ void check_regional_settings()
                 }
             }
         }
-
-        check_isolated_city_settings( rep, region );
 
         if( !rep.is_empty() ) {
             debugmsg( rep.format( "region_settings", region_id ) );

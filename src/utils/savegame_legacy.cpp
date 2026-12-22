@@ -1,6 +1,5 @@
 #include "debug.h"
 #include "npc.h"
-#include "player_activity.h"
 #include "type_id.h"
 
 #include <cstddef>

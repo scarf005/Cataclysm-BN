@@ -16,7 +16,6 @@
 #include "utils/generic_factory.h"
 #include "generic_readers.h"
 #include "item.h"
-#include "item_contents.h"
 #include "item_group.h"
 #include "itype.h"
 #include "json.h"

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <optional>
 #include <string>
 #include <vector>
@@ -21,4 +22,21 @@ struct loading_progress {
 /// anything ends. Unset means nobody but the native screen observes loading.
 using loading_observer = auto (*)(const loading_progress&) -> void;
 auto set_loading_observer(loading_observer observer) -> void;
+
+/// Shows clients that the game is loading while the game thread waits without a loading_ui.
+/// Short waits show nothing.
+class waiting_notice {
+public:
+    waiting_notice() = default;
+    waiting_notice(const waiting_notice&) = delete;
+    auto operator=(const waiting_notice&) -> waiting_notice& = delete;
+    ~waiting_notice();
+    /// Call it on the game thread, several times a second.
+    auto refresh() -> void;
+
+private:
+    std::chrono::steady_clock::time_point next_ =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    bool shown_ = false;
+};
 } // namespace game_client

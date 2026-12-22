@@ -84,7 +84,6 @@
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle_group.h"
 #include "vehicle/vehicle_palette.h"
-#include "weather/weather.h"
 #include "worldfactory.h"
 
 #include <algorithm>
@@ -874,6 +873,7 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
         }
     }
 
+    check_overmap_generation( available );
     loader.check_consistency( ui );
 
     init::load_main_lua_scripts( *loader.lua, packs );

@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "coordinates.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "math/point.h"
 #include "rng.h"
 

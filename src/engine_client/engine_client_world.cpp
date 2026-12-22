@@ -35,6 +35,7 @@
 #include "math/tileray.h"
 #include "memory_fast.h"
 #include "monster.h"
+#include "mtype.h"
 #include "mutation.h"
 #include "npc.h"
 #include "options.h"
@@ -1353,9 +1354,8 @@ auto grouped(const std::vector<item*>& items) -> std::vector<std::vector<item*>>
 /// Gives each row its place in the list, `item:@<list>:<n>`: the same state gives the same ids in
 /// every session, so a recording can name rows by them.
 auto identified(std::vector<item_stack> rows, const std::string& list) -> std::vector<item_stack> {
-    for (auto&& [index, stack] : rows | std::views::enumerate) {
-        stack.row.id = "item:@" + list + ":" + std::to_string(index);
-    }
+    auto index = 0;
+    for (auto& stack : rows) { stack.row.id = "item:@" + list + ":" + std::to_string(index++); }
     return rows;
 }
 

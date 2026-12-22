@@ -1,5 +1,4 @@
 #include "../src/map/map.h"
-#include "../src/vehicle/vehicle_part.h"
 #include "catch/catch.hpp"
 #include "character.h"
 #include "debug.h"
@@ -9,6 +8,7 @@
 #include "type_id.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
+#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_range.h"
 
 #include <algorithm>

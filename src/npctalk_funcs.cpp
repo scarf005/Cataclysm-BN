@@ -13,7 +13,6 @@
 #include "event/event_bus.h"
 #include "faction.h"
 #include "game.h"
-#include "game_constants.h"
 #include "game_inventory.h"
 #include "item.h"
 #include "math/line.h"

@@ -33,7 +33,7 @@
 #include "fstream_utils.h"
 #include "game.h"
 #include "game/bodypart.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "iexamine.h"
 #include "init.h"
 #include "item/harvest.h"
@@ -45,6 +45,7 @@
 #include "mapgen/mapgen_constructor.h"
 #include "math/rng_scope.h"
 #include "monster.h"
+#include "mtype.h"
 #include "npc.h"
 #include "options.h"
 #include "overmap/overmap_special.h"
@@ -2146,6 +2147,7 @@ TEST_CASE("resets the active dimension to the overworld in game setup", "[dimens
     initialize_dimension_test_storage();
     const auto dim = dimension_id("test_setup_reset");
     const auto cleanup = dimension_test_cleanup({dim});
+    const auto map_size = keep_map_size();
     REQUIRE(g->save(false));
     enter_test_pocket(dim, tripoint_abs_omt(24, 24, 0));
 

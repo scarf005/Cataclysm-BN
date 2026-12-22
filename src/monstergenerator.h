@@ -5,7 +5,6 @@
 #include <string>
 #include <vector>
 
-#include "catalua.h"
 #include "catalua/catalua_icallback_actor.h"
 #include "catalua_type_operators.h"
 #include "enum_bitset.h"

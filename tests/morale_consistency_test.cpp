@@ -1,6 +1,5 @@
 #include "calendar.h"
 #include "catch/catch.hpp"
-#include "morale.h"
 #include "morale_types.h"
 #include "npc.h"
 #include "options_helpers.h"

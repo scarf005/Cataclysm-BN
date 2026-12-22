@@ -90,7 +90,9 @@ target_include_directories(main PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/SDL3_ttf/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/libhidapi")
 
+# CATA_ANDROID_APP: this library runs inside the app, with SDL and a JVM. The headless engine for Android has neither.
 target_compile_definitions(main PRIVATE
+    CATA_ANDROID_APP=1
     CATA_SDL=1
     TILES=1
     DYNAMIC_ATLAS=1

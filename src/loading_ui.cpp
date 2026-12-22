@@ -549,6 +549,21 @@ auto loading_observer = game_client::loading_observer {};
 
 auto game_client::set_loading_observer( const loading_observer observer ) -> void { ::loading_observer = observer; }
 
+game_client::waiting_notice::~waiting_notice()
+{
+    if( shown_ && ::loading_observer != nullptr ) { ::loading_observer( { .done = true } ); }
+}
+
+auto game_client::waiting_notice::refresh() -> void
+{
+    const auto now = std::chrono::steady_clock::now();
+    if( ::loading_observer == nullptr || now < next_ ) { return; }
+    // Repeated, so that a client can tell a long wait from an engine that hangs.
+    next_ = now + std::chrono::seconds( 2 );
+    shown_ = true;
+    ::loading_observer( { .title = _( "Please wait…" ) } );
+}
+
 void loading_ui::report()
 {
     if( menu == nullptr || loading_observer == nullptr ) { return; }

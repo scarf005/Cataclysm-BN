@@ -4,7 +4,6 @@
 #include <cstring>
 #include <array>
 
-#include "options.h"
 #include "output.h"
 #include "utils/wcwidth.h"
 

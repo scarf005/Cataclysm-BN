@@ -1,5 +1,4 @@
 #include "../src/map/map.h"
-#include "../src/vehicle/vehicle_part.h"
 #include "../src/vehicle/vehicle_selector.h"
 #include "../src/vehicle/vpart_position.h"
 #include "avatar.h"
@@ -10,7 +9,6 @@
 #include "game.h"
 #include "inventory.h"
 #include "item.h"
-#include "item_contents.h"
 #include "itype.h"
 #include "map/map_selector.h"
 #include "map_helpers.h"

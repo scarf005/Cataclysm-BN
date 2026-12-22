@@ -1,7 +1,6 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_utility.h"
-#include "catalua.h"
 #include "catalua/catalua_icallback_actor.h"
 #include "catalua/catalua_impl.h"
 #include "catalua/consume_callbacks.h"

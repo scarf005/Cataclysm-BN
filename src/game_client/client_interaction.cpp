@@ -9,10 +9,10 @@
 #include "input.h"
 #include "ui_manager.h"
 #include "utils/char_validity_check.h"
+#include "utils/string_to_double.h"
 #include "utils/wcwidth.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <format>
@@ -247,15 +247,13 @@ auto validate_editor_value(const interaction_editor& editor, const std::string& 
             return std::unexpected("invalid: value is not one of the editor values");
         }
     } else if (editor.type == "integer" || editor.type == "float") {
-        auto parsed = 0.0;
-        const auto* const end = value.data() + value.size();
-        const auto result = std::from_chars(value.data(), end, parsed);
-        if (value.empty() || result.ec != std::errc{} || result.ptr != end || !std::isfinite(parsed)
-            || (editor.type == "integer" && parsed != std::trunc(parsed))) {
+        const auto parsed = string_utils::string_to_double(value);
+        if (!parsed || !std::isfinite(*parsed)
+            || (editor.type == "integer" && *parsed != std::trunc(*parsed))) {
             return std::unexpected("invalid: editor value is not a number of its type");
         }
-        if ((editor.minimum && parsed < *editor.minimum)
-            || (editor.maximum && parsed > *editor.maximum)) {
+        if ((editor.minimum && *parsed < *editor.minimum)
+            || (editor.maximum && *parsed > *editor.maximum)) {
             return std::unexpected("invalid: editor value is outside its range");
         }
     } else {

@@ -19,7 +19,6 @@
 #define CATCH_CONFIG_RUNNER
 #include "../src/map/map.h"
 #include "../src/map/submap_load_manager.h"
-#include "../src/overmap/overmap.h"
 #include "../src/overmap/overmapbuffer.h"
 #include "action_time_scale.h"
 #include "avatar.h"
@@ -28,11 +27,10 @@
 #include "color.h"
 #include "coordinates.h"
 #include "debug.h"
-#include "distribution_grid.h"
 #include "engine_client/calculation.h"
 #include "filesystem.h"
 #include "game.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "init.h"
 #include "language.h"
 #include "loading_ui.h"
@@ -42,6 +40,7 @@
 #include "output.h"
 #include "overmap/overmap_special.h"
 #include "overmap/overmapbuffer_registry.h"
+#include "player_helpers.h"
 #include "pldata.h"
 #include "rng.h"
 #include "state_helpers.h"
@@ -253,8 +252,7 @@ static void init_global_game_state(
     loading_ui ui(false);
     init::load_world_modfiles(ui, g->get_active_world(), SAVE_ARTIFACTS);
 
-    g->u = avatar();
-    g->u.create(character_type::NOW);
+    new_avatar();
 
     g->m = map();
     disable_mapgen = true;
@@ -552,7 +550,7 @@ auto main(int argc, const char* argv[]) -> int {
 
     if (calculation::configured_server().port == 0) {
         cata_print_stderr(
-            "The game needs exp-server for its weather. Set EXP_SERVER to the program, or start\n"
+            "The game needs exp-server for its weather and overmaps. Set EXP_SERVER to the program, or start\n"
             "exp-server --calculate-for with this program and its arguments.\n");
         return EXIT_FAILURE;
     }

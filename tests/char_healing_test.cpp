@@ -3,6 +3,7 @@
 #include "catch/catch.hpp"
 #include "character.h"
 #include "game/bodypart.h"
+#include "game_constants.h"
 #include "int_id.h"
 #include "options.h"
 #include "player.h"

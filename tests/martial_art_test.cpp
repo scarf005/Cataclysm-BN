@@ -1,4 +1,3 @@
-#include "avatar.h"
 #include "catch/catch.hpp"
 #include "martialarts.h"
 #include "player_helpers.h"

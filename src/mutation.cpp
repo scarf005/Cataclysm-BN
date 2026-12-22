@@ -15,7 +15,6 @@
 #include "game.h"
 #include "handle_liquid.h"
 #include "item.h"
-#include "item_contents.h"
 #include "itype.h"
 #include "make_static.h"
 #include "map/field_type.h"

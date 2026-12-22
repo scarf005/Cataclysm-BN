@@ -7,11 +7,12 @@
 #include "cuboid_rectangle.h"
 #include "drawing_primitives.h"
 #include "enums.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "map_iterator.h"
 #include "math/point.h"
 #include "point_float.h"
 #include "debug.h"
+#include "units_angle.h"
 
 enum class direction : unsigned;
 

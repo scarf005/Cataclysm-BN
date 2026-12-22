@@ -79,7 +79,7 @@ class ui_adaptor;
 #include "preload_config.h"
 #include "sdlsound.h"
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_system.h>
 #include <android/log.h>
@@ -252,7 +252,7 @@ int APIENTRY WinMain( HINSTANCE /* hInstance */, HINSTANCE /* hPrevInstance */,
 {
     int argc = __argc;
     char **argv = __argv;
-#elif defined(__ANDROID__)
+#elif defined(CATA_ANDROID_APP)
 extern "C" int SDL_main( int argc, char **argv ) {
 #else
 int main( int argc, char *argv[] )
@@ -283,7 +283,7 @@ int main( int argc, char *argv[] )
         };
     };
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     // Start the standard output logging redirector
     start_logger( "cdda" );
 
@@ -301,7 +301,7 @@ int main( int argc, char *argv[] )
 #endif
 #endif
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     PATH_INFO::init_user_dir( external_storage_path );
 #else
 #   if defined(USE_HOME_DIR) || defined(USE_XDG_DIR)
@@ -776,9 +776,10 @@ int main( int argc, char *argv[] )
     }
     world = *started;
 
-    // The weather is there. Without it no world can start, so say it before the player waits.
+    // The weather and new overmaps come from there. No world can start without them, so say it before
+    // the player waits.
     if( !test_mode && calculation::configured_server().port == 0 ) {
-        report_fatal_error( "This program gets its weather from exp-server.\n"
+        report_fatal_error( "This program needs exp-server, which computes a part of the game's rules.\n"
                             "Start it with: exp-server --calculate-for PROGRAM [ARGUMENT...]" );
         return 1;
     }
@@ -825,7 +826,7 @@ int main( int argc, char *argv[] )
         }
     };
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     if( !dir_exist( PATH_INFO::user_dir() ) ) {
         check_dir_good( PATH_INFO::user_dir() );
         std::string external_storage_path( SDL_GetAndroidExternalStoragePath() );

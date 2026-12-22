@@ -5,8 +5,8 @@ title: Playing through MCP
 The `cataclysm-bn-mcp` executable is an MCP server on stdio. An agent plays the game through its screens and controls.
 
 ```sh
-cmake --preset linux-full -DMCP=ON
-cmake --build --preset linux-full --target cataclysm-bn-mcp
+cmake --preset linux-headless
+cmake --build --preset linux-headless --target cataclysm-bn-mcp
 ```
 
 Add this server to the MCP host. Pass both `--userdir` and `--configdir`. Without them, an XDG build can read and write your normal configuration. Add `--world NAME` to load a world at start. Add `--record PATH` to record the session. Play it again with the [replay guide](replay.md).
@@ -15,7 +15,7 @@ Add this server to the MCP host. Pass both `--userdir` and `--configdir`. Withou
 {
   "mcpServers": {
     "bn": {
-      "command": "/path/to/Cataclysm-BN/out/build/linux-full/src/cataclysm-bn-mcp",
+      "command": "/path/to/Cataclysm-BN/out/build/linux-headless/src/cataclysm-bn-mcp",
       "args": [
         "--datadir",
         "/path/to/Cataclysm-BN/data/",

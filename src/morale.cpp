@@ -19,6 +19,7 @@
 #include "debug.h"
 #include "effect.h"
 #include "engine_client/engine_client_component.h"
+#include "game_constants.h"
 #include "utils/enum_conversions.h"
 #include "enums.h"
 #include "game.h"

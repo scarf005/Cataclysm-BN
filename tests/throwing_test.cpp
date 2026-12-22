@@ -9,7 +9,6 @@
 #include "game.h"
 #include "game/damage.h"
 #include "game_constants.h"
-#include "inventory.h"
 #include "item.h"
 #include "item/material.h"
 #include "map_helpers.h"
