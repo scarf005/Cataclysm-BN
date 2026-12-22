@@ -1498,11 +1498,11 @@ TEST_CASE(
     pack.put_in(item::spawn("test_2x4"));
     CHECK(facts(*pack.contents.all_items_top().front()).slot == "ground");
 
-    const auto gun = item::spawn_temporary("test_shotgun");
-    CHECK(facts(*gun).covers.empty());
+    // A row is always of an item that lies somewhere.
+    CHECK(facts(add_ground_item(itype_id("test_shotgun"))).covers.empty());
 
-    const auto speck = item::spawn_temporary("test_half_gram");
-    CHECK(engine_client::facts_of(you, std::vector<item*>(10, speck)).weight_g == 5);
+    auto& speck = add_ground_item(itype_id("test_half_gram"));
+    CHECK(engine_client::facts_of(you, std::vector<item*>(10, &speck)).weight_g == 5);
 
     const auto pounds = override_option("USE_METRIC_WEIGHTS", "lbs");
     const auto cups = override_option("VOLUME_UNITS", "c");
