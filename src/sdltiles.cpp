@@ -17,6 +17,7 @@
 #    include "filesystem.h"
 #    include "sdl/font_loader.h"
 #    include "game.h"
+#    include "game_constants.h"
 #    include "game_ui.h"
 #    include "get_version.h"
 #    include "hash_utils.h"
@@ -30,6 +31,7 @@
 #    include "options.h"
 #    include "output.h"
 #    include "overmap/note_label_utils.h"
+#    include "overmap/overmap.h"
 #    include "overmap/overmap_label.h"
 #    include "overmap/overmap_label_note.h"
 #    include "overmap/overmap_location.h"
@@ -89,8 +91,6 @@
 #endif
 
 #if defined(__ANDROID__)
-#include "game_constants.h"
-
 #include <jni.h>
 
 #include "action.h"
