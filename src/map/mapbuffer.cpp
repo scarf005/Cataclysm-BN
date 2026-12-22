@@ -170,6 +170,15 @@ auto temperature_flag_at_tile(const submap& sm, const point_sm_ms& local) -> tem
     });
 }
 
+auto rot_context_at(const actualize_tile_options& options) -> item::rot_context {
+    return {
+        .position = options.abs_pos,
+        .temperature = temperature_flag_at_tile(options.sm, options.local),
+        .weather = &get_weather(),
+        .local_temperature = options.sm.get_temperature(),
+    };
+}
+
 auto add_item_to_actualized_tile(const actualize_tile_options& options, detached_ptr<item>&& obj)
     -> void {
     options.buffer.add_item_or_charges(
@@ -201,6 +210,7 @@ auto handle_decayed_corpse(const actualize_tile_options& options, const item& co
         }
 
         auto harvest = item::spawn(entry.drop, corpse.birthday());
+        if (harvest->goes_bad()) { harvest->update_rot(rot_context_at(options)); }
         const auto random_decay_modifier = rng_float(0.0f, static_cast<float>(MAX_SKILL));
         const auto min_num = entry.scale_num.first * random_decay_modifier + entry.base_num.first;
         const auto max_num = entry.scale_num.second * random_decay_modifier + entry.base_num.second;
@@ -284,7 +294,7 @@ auto rotten_item_spawn(const actualize_tile_options& options, const item& source
 auto remove_rotten_items(const actualize_tile_options& options, location_vector<item>& items)
     -> void {
     auto decayed_corpses = std::vector<detached_ptr<item>>{};
-    const auto temperature = temperature_flag_at_tile(options.sm, options.local);
+    const auto rot_context = rot_context_at(options);
     items.remove_with([&](detached_ptr<item>&& it) {
         if (!it) {
             debugmsg("remove_rotten_items: null item pointer at %s", options.abs_pos.to_string());
@@ -298,14 +308,7 @@ auto remove_rotten_items(const actualize_tile_options& options, location_vector<
         const auto can_decay_corpse = it->is_corpse();
         auto removed_snapshot =
             can_spawn_rot || can_decay_corpse ? item::spawn(*it) : detached_ptr<item>();
-        it = item::actualize_rot(
-            std::move(it),
-            {
-                .position = options.abs_pos,
-                .temperature = temperature,
-                .weather = &get_weather(),
-                .local_temperature = options.sm.get_temperature(),
-            });
+        it = item::actualize_rot(std::move(it), rot_context);
         if (!it) {
             if (can_spawn_rot && removed_snapshot) {
                 rotten_item_spawn(options, *removed_snapshot);
