@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+class item;
+
 /// Runs every command of a family in every state, branching over the answers of each prompt, and
 /// reports each branch that creates, loses or moves what it must not.
 namespace item_conservation {
@@ -25,7 +27,7 @@ struct command {
 /// Commands of one kind; `offered` lists those of the state as it now is, in a stable order.
 struct family {
     std::string name;
-    std::function<auto()->std::vector<command>()> offered;
+    std::function<auto()->std::vector<command>> offered;
 };
 
 struct limits {
@@ -50,6 +52,6 @@ auto explore(const std::vector<state>& states, const family& commands, const lim
     -> report;
 
 /// The ids of `thing` and of everything in it.
-auto types_of(const class item& thing) -> std::set<std::string>;
+auto types_of(const item& thing) -> std::set<std::string>;
 
 } // namespace item_conservation

@@ -186,9 +186,9 @@ auto run_branch(const branch_of& of) -> outcome {
         if (read > 60) { throw abandoned{}; }
         constexpr auto refusals = std::array<int, 3>{KEY_ESCAPE, 'N', 'q'};
         const auto key =
-            read < static_cast<int>(path.keys.size())
-                ? static_cast<int>(path.keys[read])
-                : refusals[(read - path.keys.size()) % refusals.size()];
+            read < static_cast<int>(of.path.keys.size())
+                ? static_cast<int>(of.path.keys[read])
+                : refusals[(read - of.path.keys.size()) % refusals.size()];
         return input_event(key, input_event_t::keyboard);
     });
 
