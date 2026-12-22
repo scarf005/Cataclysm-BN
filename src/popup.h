@@ -10,6 +10,7 @@
 
 #include "color.h"
 #include "cursesdef.h"
+#include "game_client/loading_ui_client.h"
 #include "input.h"
 #include "math/point.h"
 #include "utils/string_formatter.h"
@@ -336,6 +337,7 @@ class throbber_popup : private query_popup
         std::shared_ptr<ui_adaptor> ui;
         std::string msg;
         std::chrono::steady_clock::time_point last_update;
+        game_client::waiting_notice notice;
 };
 
 

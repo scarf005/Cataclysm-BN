@@ -23,6 +23,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "engine_client/calculation.h"
+#include "game_client/loading_ui_client.h"
 #include "thread_pool.h"
 
 #include <algorithm>
@@ -56,10 +57,25 @@ constexpr auto port_variable = "EXP_CALC_PORT";
 constexpr auto token_variable = "EXP_CALC_TOKEN";
 /// The version of the framing and the greeting. exp-server has the same.
 constexpr auto protocol_version = 1;
-/// The longest line in either direction. exp-server has the same limit.
+/// The longest request. exp-server has the same limit.
 constexpr auto max_line = size_t{4} * 1024 * 1024;
-/// Far above the time of any calculation, so that only a broken server exceeds it.
-constexpr auto patience = std::chrono::seconds(5);
+
+struct limits {
+    /// The longest line with an answer. exp-server has the same limit.
+    size_t answer = max_line;
+    /// Far above the time of the calculation, so that only a broken server exceeds it.
+    std::chrono::seconds patience = std::chrono::seconds(5);
+};
+
+auto limits_of(const std::string& name) -> limits {
+    if (name == "overmap.generate/1") {
+        return {.answer = 4 * max_line, .patience = std::chrono::seconds(60)};
+    }
+    return {};
+}
+
+/// How often a waiting game thread tells the client that it is alive.
+constexpr auto tick = std::chrono::milliseconds(100);
 
 auto take_variable(const char* name) -> std::string {
     const auto* const value = std::getenv(name);
@@ -188,7 +204,9 @@ public:
         const auto now = generation.load();
         if (now != generation_) { disconnect(); }
         generation_ = now;
-        deadline_ = clock_type::now() + patience;
+        const auto own = limits_of(name);
+        longest_ = own.answer;
+        deadline_ = clock_type::now() + own.patience;
         const auto reused = handle_ != no_socket;
         // A repeat keeps the id, so that a server could recognize it.
         const auto request = json{{"id", ++id_}, {"method", name}, {"params", input}};
@@ -281,7 +299,7 @@ private:
         if (!send_all(line)) { return broken("the server did not take the request"); }
         if (!receive_line(line)) { return broken("the server did not answer"); }
 
-        const auto reply = json::parse(line, nullptr, false);
+        auto reply = json::parse(line, nullptr, false);
         if (!reply.is_object() || reply.value("id", json{}) != request.at("id")
             || reply.contains("result") == reply.contains("error")) {
             return broken("the server sent something else than an answer");
@@ -289,7 +307,7 @@ private:
         if (const auto error = reply.find("error"); error != reply.end()) {
             return std::unexpected("the server refused: " + error->dump());
         }
-        return reply.at("result");
+        return std::move(reply.at("result"));
     }
 
     auto send_all(std::string_view bytes) -> bool {
@@ -308,14 +326,31 @@ private:
         return true;
     }
 
+    /// Wait a moment for the answer. A server that died closes the connection, which counts too.
+    auto is_readable() -> bool {
+#if defined(_WIN32)
+        auto ready = WSAPOLLFD{.fd = handle_, .events = POLLIN, .revents = 0};
+        return WSAPoll(&ready, 1, static_cast<int>(tick.count())) > 0;
+#else
+        auto ready = pollfd{.fd = handle_, .events = POLLIN, .revents = 0};
+        return poll(&ready, 1, static_cast<int>(tick.count())) > 0;
+#endif
+    }
+
     /// The server sends nothing without a request, so an answer ends with the bytes received.
     auto receive_line(std::string& line) -> bool {
         line.clear();
         char buffer[16384];
+        auto notice = game_client::waiting_notice{};
         while (limit_wait()) {
+            // Only the game thread may write to the client.
+            if (!is_pool_worker_thread() && !is_readable()) {
+                notice.refresh();
+                continue;
+            }
             const auto count = recv(handle_, buffer, static_cast<int>(sizeof(buffer)), 0);
             if (count < 0 && was_interrupted()) { continue; }
-            if (count <= 0 || line.size() + static_cast<size_t>(count) > max_line) { return false; }
+            if (count <= 0 || line.size() + static_cast<size_t>(count) > longest_) { return false; }
             line.append(buffer, static_cast<size_t>(count));
             const auto* const end = std::memchr(buffer, '\n', static_cast<size_t>(count));
             if (end != nullptr) { return end == buffer + count - 1; }
@@ -326,6 +361,7 @@ private:
     socket_type handle_ = no_socket;
     std::uint64_t generation_ = 0;
     std::uint64_t id_ = 0;
+    size_t longest_ = max_line;
     clock_type::time_point deadline_;
 };
 

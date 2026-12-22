@@ -52,7 +52,7 @@ Notifications from the engine:
 - `bn.events`: `epoch`, `events`. An event has `sequence`, `revision`, `type`, `changes`, `cause?`, `command?`, `data?` and `display?`.
 - `bn.command`: the `bn.command.result` value at each new stage.
 - `bn.resync`: `epoch`, `reason`, `lost_after`. The reason is `world_replaced`, `overflow`, `state_removed` or `backpressure`.
-- `bn.loading`: `epoch`, `title`, `entries`, `index`, `image?`. The last one is `epoch`, `done`.
+- `bn.loading`: `epoch`, `title`, `entries`, `index`, `image?`. The last one is `epoch`, `done`. Without `entries`, the game waits for a part of the world, such as a new overmap, and repeats it every 2 seconds.
 - `bn.progress`: `epoch`, every 2 seconds while an activity runs.
 
 Errors use code `1000` with `error.data = {kind, message, action?, at?}`; `action` says what to do next (`hello`, `subscribe`, `retry`).

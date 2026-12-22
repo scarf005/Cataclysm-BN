@@ -503,6 +503,7 @@ throbber_popup::throbber_popup( const std::string &msg ) : msg( msg )
 
 void throbber_popup::refresh()
 {
+    notice.refresh();
     static constexpr std::chrono::milliseconds update_interval( 500 );
     auto now = std::chrono::steady_clock::now();
     if( last_update + update_interval < now ) {
