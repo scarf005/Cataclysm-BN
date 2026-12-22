@@ -44,9 +44,9 @@ auto ground(detached_ptr<item>&& thing) -> void { get_map().add_item(standing, s
 auto charged(const std::string& id, const int charges) -> detached_ptr<item> {
     return item::spawn(id, calendar::turn, charges);
 }
-auto bucket_of_water() -> detached_ptr<item> {
+auto bucket_of_water(const int charges = 4) -> detached_ptr<item> {
     auto bucket = item::spawn("test_bucket");
-    bucket->put_in(charged("water_clean", 4));
+    bucket->put_in(charged("water_clean", charges));
     return bucket;
 }
 auto grenades(avatar& you, const int idle, const int live) -> void {
@@ -83,7 +83,8 @@ auto item_states() -> std::vector<item_conservation::state> {
          [] {
              auto& you = reset();
              wield(you, bucket_of_water());
-             ground(bucket_of_water());
+             // Not the amount in hand, so that swapping the two shows.
+             ground(bucket_of_water(2));
              ground(item::spawn("test_pipe"));
          }},
         {"a filled bucket in the inventory",
@@ -133,43 +134,56 @@ auto item_states() -> std::vector<item_conservation::state> {
 
 /// Every verb each row offers, for one item, two and the whole row.
 auto item_commands() -> item_conservation::family {
-    return {
-        .name = "item command", .offered = [] {
-            auto result = std::vector<item_conservation::command>{};
-            auto stacks = engine_client::world::item_stacks(get_map(), get_avatar());
-            std::ranges::copy(stacks.ground, std::back_inserter(stacks.inventory));
-            for (const auto& stack : stacks.inventory) {
-                const auto& row = stack.row;
-                for (const auto& name : row.actions) {
-                    const auto verb = *engine_client::item_verb_named(name);
-                    auto counts = std::set<std::uint64_t>{1};
-                    if (verb == engine_client::item_verb::pickup
-                        || verb == engine_client::item_verb::drop) {
-                        const auto all = row.count.value_or(1);
-                        counts.insert({std::min<std::uint64_t>(2, all), all});
-                    }
-                    for (const auto count : counts) {
-                        auto movable = std::set<std::string>{};
-                        for (const auto* thing : stack.items) {
-                            movable.merge(item_conservation::types_of(*thing));
+    return {.name = "item command", .offered = [] {
+                auto result = std::vector<item_conservation::command>{};
+                auto stacks = engine_client::world::item_stacks(get_map(), get_avatar());
+                std::ranges::copy(stacks.ground, std::back_inserter(stacks.inventory));
+                for (const auto& stack : stacks.inventory) {
+                    const auto& row = stack.row;
+                    for (const auto& name : row.actions) {
+                        const auto verb = *engine_client::item_verb_named(name);
+                        auto counts = std::set<std::uint64_t>{1};
+                        if (verb == engine_client::item_verb::pickup
+                            || verb == engine_client::item_verb::drop) {
+                            const auto all = row.count.value_or(1);
+                            counts.insert({std::min<std::uint64_t>(2, all), all});
                         }
-                        // A new weapon puts the old one away.
-                        if (verb == engine_client::item_verb::wield && get_avatar().is_armed()) {
-                            movable.merge(
-                                item_conservation::types_of(get_avatar().primary_weapon()));
+                        for (const auto count : counts) {
+                            auto movable = std::set<std::string>{};
+                            for (const auto* thing : stack.items) {
+                                movable.merge(item_conservation::types_of(*thing));
+                            }
+                            const auto& you = get_avatar();
+                            // A new weapon puts the old one away, and what does not fit may be
+                            // wielded when it is picked up.
+                            if ((verb == engine_client::item_verb::wield
+                                 || verb == engine_client::item_verb::pickup)
+                                && you.is_armed()) {
+                                movable.merge(item_conservation::types_of(you.primary_weapon()));
+                            }
+                            // What no longer fits falls out when storage comes off.
+                            if (row.slot == "worn" && stack.items.front()->get_storage() > 0_ml) {
+                                for (const auto* carried : you.inv_const_slice()) {
+                                    for (const auto* thing : *carried) {
+                                        movable.merge(item_conservation::types_of(*thing));
+                                    }
+                                }
+                            }
+                            const auto operation = engine_client::
+                                item_operation{.verb = verb, .item_id = row.id, .count = count};
+                            result.push_back(
+                                {.label = name + " " + std::to_string(count) + " of "
+                                        + row.slot.value_or("ground") + " " + row.name,
+                                 .movable = std::move(movable),
+                                 .costs_when_refused = verb == engine_client::item_verb::take_off,
+                                 .run = [operation] {
+                                     engine_client::run_item_operation(operation);
+                                 }});
                         }
-                        const auto operation = engine_client::
-                            item_operation{.verb = verb, .item_id = row.id, .count = count};
-                        result.push_back(
-                            {.label = name + " " + std::to_string(count) + " of "
-                                    + row.slot.value_or("ground") + " " + row.name,
-                             .movable = std::move(movable),
-                             .run = [operation] { engine_client::run_item_operation(operation); }});
                     }
                 }
-            }
-            return result;
-        }};
+                return result;
+            }};
 }
 
 } // namespace
