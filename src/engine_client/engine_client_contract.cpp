@@ -364,6 +364,11 @@ auto run_item_operation(const item_operation& operation) -> bool {
             you.wear_possessed(first.obtain(you));
             break;
         case item_verb::take_off:
+            // The native menu offers nothing that may not come off, so no moves go into it.
+            if (const auto can = you.can_takeoff(first); !can.success()) {
+                add_msg(m_info, "%s", can.c_str());
+                break;
+            }
             avatar_action::takeoff(you, first);
             break;
         case item_verb::pickup: {
@@ -385,6 +390,13 @@ auto run_item_operation(const item_operation& operation) -> bool {
         }
     }
     return true;
+}
+
+auto map_reads_input() -> bool {
+    // The direction chooser reads under the map's category; only the map view takes its actions.
+    const auto input = game_client::active_input_context();
+    return input.category == "DEFAULTMODE" && input.context != nullptr
+        && std::ranges::contains(input.context->get_registered_actions_copy(), "inventory");
 }
 
 auto describe_tile(const describe_request& request, const std::string& epoch)
@@ -982,12 +994,7 @@ auto command_lifecycle::validate(
     const auto permissions = authority_.current_permissions();
     // The map takes these while it reads input, and all but travel while the avatar lives.
     const auto map_takes = [&](const bool alive) {
-        // The direction chooser reads under the map's category; only the map view takes its
-        // actions.
-        const auto input = game_client::active_input_context();
-        return permissions.accepts_registered_actions && input.category == "DEFAULTMODE"
-            && input.context != nullptr
-            && std::ranges::contains(input.context->get_registered_actions_copy(), "inventory")
+        return permissions.accepts_registered_actions && map_reads_input()
             && (!alive || !get_avatar().is_dead_state());
     };
     auto resolved = std::expected<input_event, std::string>{input_event{}};
