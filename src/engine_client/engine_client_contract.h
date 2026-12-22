@@ -260,6 +260,8 @@ auto item_operation_stack(const item_operation& operation) -> std::optional<worl
 /// Does `operation` with the native functions its keys use; false when its row is gone, no longer
 /// offers the verb or holds less.
 auto run_item_operation(const item_operation& operation) -> bool;
+/// Whether the map view itself reads input, so that no prompt or screen holds part of the game.
+auto map_reads_input() -> bool;
 /// Takes one of the `tile_actions` of an absolute map square, as the native action on that square
 /// does.
 struct tile_operation {

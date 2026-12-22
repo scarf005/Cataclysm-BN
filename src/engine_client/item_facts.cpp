@@ -50,6 +50,45 @@ auto contained_of(const item* thing) -> contained_item {
     };
 }
 
+/// The most entries `contents` of one row has.
+constexpr auto maximum_contents = std::size_t{32};
+
+/// What `holders` hold: equal things, by name and look, make one entry with their amounts summed.
+auto contents_of(const std::vector<item*>& holders) -> std::vector<contained_item> {
+    struct joined {
+        contained_item entry;
+        units::volume volume;
+        units::mass weight;
+    };
+    auto found = std::vector<joined>{};
+    for (const auto* holder : holders) {
+        for (const auto* thing : holder->contents.all_items_top()) {
+            auto entry = contained_of(thing);
+            const auto same = std::ranges::find_if(found, [&](const joined& other) {
+                return other.entry.name == entry.name && other.entry.appearance == entry.appearance;
+            });
+            if (same == found.end()) {
+                if (found.size() < maximum_contents) {
+                    found.push_back({std::move(entry), thing->volume(), thing->weight()});
+                }
+                continue;
+            }
+            same->volume += thing->volume();
+            same->weight += thing->weight();
+            same->entry.count += entry.count;
+        }
+    }
+    auto result = std::vector<contained_item>{};
+    for (auto& [entry, volume, weight] : found) {
+        entry.volume_ml = units::to_milliliter(volume);
+        entry.weight_g = units::to_gram(weight);
+        entry.volume_text = worded(volume);
+        entry.weight_text = worded(weight);
+        result.push_back(std::move(entry));
+    }
+    return result;
+}
+
 auto slot_of(const Character& who, const item& thing) -> std::string {
     if (who.is_wielding(thing)) { return "wielded"; }
     if (who.is_worn(thing)) { return "worn"; }
@@ -89,8 +128,8 @@ auto facts_of(const Character& who, const std::vector<item*>& items) -> item_row
     // The charges of a charges item are its count.
     if (!thing.count_by_charges() && thing.ammo_capacity() > 0) {
         result.charge = item_amount{
-            .current = static_cast<int>(total([](const item* it) { return it->ammo_remaining(); })),
-            .max = static_cast<int>(total([](const item* it) { return it->ammo_capacity(); }))};
+            .current = total([](const item* it) { return it->ammo_remaining(); }),
+            .max = total([](const item* it) { return it->ammo_capacity(); })};
     }
     // A gun that is not worn would otherwise report the torso its strap mods stand on.
     if (thing.is_armor()) {
@@ -120,12 +159,7 @@ auto facts_of(const Character& who, const std::vector<item*>& items) -> item_row
         });
         result.fill_text = worded(held, capacity);
     }
-    if (thing.is_container() || thing.is_holster()) {
-        for (const auto* it : items) {
-            ranges::copy(it->contents.all_items_top() | transform(&contained_of),
-                         std::back_inserter(result.contents));
-        }
-    }
+    if (thing.is_container() || thing.is_holster()) { result.contents = contents_of(items); }
     return result;
 }
 

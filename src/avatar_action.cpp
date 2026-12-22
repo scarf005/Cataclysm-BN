@@ -1472,14 +1472,23 @@ void avatar_action::wield( item &loc )
 {
     avatar &u = get_avatar();
     map &here = get_map();
-    if( u.is_armed() ) {
-        const bool is_unwielding = u.is_wielding( loc );
-        const auto ret = u.can_unwield( loc );
+    const auto is_unwielding = u.is_armed() && u.is_wielding( loc );
 
-        if( !ret.success() ) {
+    // What would be refused is asked about before anything is put away. Drawing from a holster takes
+    // up what it holds rather than the holster.
+    if( !is_unwielding ) {
+        if( const auto ret = u.can_wield( loc ); !ret.success() ) {
             add_msg( m_info, "%s", ret.c_str() );
+            if( u.is_armed() && !( loc.get_use( "holster" ) && !loc.contents.empty() ) ) {
+                return;
+            }
         }
-
+    }
+    if( u.is_armed() ) {
+        if( const auto ret = u.can_unwield( u.primary_weapon() ); !ret.success() ) {
+            add_msg( m_info, "%s", ret.c_str() );
+            return;
+        }
         // Kept in hand, for one when the player backs out of putting it away: asking again for the
         // new weapon would be the same question.
         if( !u.unwield() ) {
@@ -1492,11 +1501,6 @@ void avatar_action::wield( item &loc )
             }
             return;
         }
-    }
-
-    const auto ret = u.can_wield( loc );
-    if( !ret.success() ) {
-        add_msg( m_info, "%s", ret.c_str() );
     }
 
     // Need to do this here because holster_actor::use() checks if/where the item is worn
