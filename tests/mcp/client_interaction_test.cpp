@@ -3186,7 +3186,8 @@ TEST_CASE(
     CHECK(water.capacity_ml
           == std::optional<std::int64_t>{
               2 * units::to_milliliter(one_bottle->get_container_capacity())});
-    CHECK(water.contents.size() == 2);
+    REQUIRE(water.contents.size() == 1);
+    CHECK(water.contents.front().count == 2);
     const auto packs = rows_of("test_backpack");
     REQUIRE(packs.size() == 1);
     CHECK(packs.front().facts.storage_ml
