@@ -5,6 +5,7 @@
 #include "calendar.h"
 #include "cata_cartesian_product.h"
 #include "clzones.h"
+#include "engine_client/calculation.h"
 #include "game_constants.h"
 #include "mapbuffer.h"
 #include "mapbuffer_registry.h"
@@ -364,6 +365,8 @@ auto submap_load_manager::run_deferred_mapgen_hooks_and_omt_post_passes(
     for (const auto& [dim_id, omt_xy] : generated_omt_columns) {
         MAPBUFFER_REGISTRY.get(dim_id).run_omt_pillar_post_pass(omt_xy);
     }
+    // Last, because a message lets the player look at the map.
+    calculation::show_worker_reports();
 }
 
 auto submap_load_manager::complete_lazy_omt_result_on_main_thread(

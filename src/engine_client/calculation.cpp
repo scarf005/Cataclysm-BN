@@ -1,0 +1,342 @@
+#if defined(_WIN32)
+// Before every header that could include windows.h, which brings an older socket interface.
+#    if !defined(WIN32_LEAN_AND_MEAN)
+#        define WIN32_LEAN_AND_MEAN
+#    endif
+#    if !defined(NOMINMAX)
+#        define NOMINMAX
+#    endif
+#    include <winsock2.h>
+#    include <ws2tcpip.h>
+#else
+#    include <cerrno>
+#    include <fcntl.h>
+#    include <netinet/in.h>
+#    include <netinet/tcp.h>
+#    include <sys/socket.h>
+#    include <sys/time.h>
+#    include <unistd.h>
+#endif
+
+#include "cached_options.h"
+#include "debug.h"
+#include "engine_client/calculation.h"
+#include "thread_pool.h"
+
+#include <algorithm>
+#include <atomic>
+#include <charconv>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <set>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace {
+using nlohmann::json;
+using clock_type = std::chrono::steady_clock;
+
+#if defined(_WIN32)
+using socket_type = SOCKET;
+constexpr auto no_socket = INVALID_SOCKET;
+#else
+using socket_type = int;
+constexpr auto no_socket = -1;
+#endif
+
+constexpr auto port_variable = "EXP_CALC_PORT";
+constexpr auto token_variable = "EXP_CALC_TOKEN";
+/// The version of the framing and the greeting. exp-server has the same.
+constexpr auto protocol_version = 1;
+/// The longest line in either direction. exp-server has the same limit.
+constexpr auto max_line = size_t{4} * 1024 * 1024;
+/// Far above the time of any calculation, so that only a broken server exceeds it.
+constexpr auto patience = std::chrono::seconds(5);
+
+auto take_variable(const char* name) -> std::string {
+    const auto* const value = std::getenv(name);
+    if (value == nullptr) { return {}; }
+    auto text = std::string(value);
+    // Programs that this one starts have no use for it.
+#if defined(_WIN32)
+    _putenv_s(name, "");
+#else
+    unsetenv(name);
+#endif
+    return text;
+}
+
+auto server_from_environment() -> calculation::server {
+    const auto port = take_variable(port_variable);
+    auto found = calculation::server{.port = 0, .token = take_variable(token_variable)};
+    std::from_chars(port.data(), port.data() + port.size(), found.port);
+    if (found.port < 1 || found.port > 65535) { found.port = 0; }
+    return found;
+}
+
+/// Read before main() starts a thread, because changing the environment is not thread-safe.
+const auto initial_server = server_from_environment();
+auto current_server = initial_server;
+/// Counts the calls of use_server(), so that every thread leaves its old connection.
+auto generation = std::atomic<std::uint64_t>{1};
+/// The port refused a connection. It belongs to one session, so nobody will listen on it again.
+auto gone = std::atomic<bool>{false};
+
+/// Workers cannot show a message, so theirs wait for the main thread.
+auto reports_lock = std::mutex{};
+auto waiting_reports = std::vector<std::string>{};
+
+auto close_socket(socket_type handle) -> void {
+#if defined(_WIN32)
+    closesocket(handle);
+#else
+    close(handle);
+#endif
+}
+
+auto was_refused() -> bool {
+#if defined(_WIN32)
+    return WSAGetLastError() == WSAECONNREFUSED;
+#else
+    return errno == ECONNREFUSED;
+#endif
+}
+
+auto was_interrupted() -> bool {
+#if defined(_WIN32)
+    return false;
+#else
+    return errno == EINTR;
+#endif
+}
+
+auto open_socket() -> socket_type {
+#if defined(_WIN32)
+    static const auto started = [] {
+        auto data = WSADATA{};
+        return WSAStartup(MAKEWORD(2, 2), &data) == 0;
+    }();
+    if (!started) { return no_socket; }
+    return WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0,
+                      WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+#else
+    const auto handle = socket(AF_INET, SOCK_STREAM, 0);
+    if (handle >= 0) { fcntl(handle, F_SETFD, FD_CLOEXEC); }
+    return handle;
+#endif
+}
+
+struct socket_option {
+    int level;
+    int name;
+};
+
+template <typename T>
+auto set_option(socket_type handle, socket_option option, const T& value) -> bool {
+    // Windows takes the value as text.
+    const auto* text = reinterpret_cast<const char*>(&value);
+    return setsockopt(handle, option.level, option.name, text, sizeof(value)) == 0;
+}
+
+/// The connection of one thread. It stays open between calculations.
+class connection {
+public:
+    connection() = default;
+    connection(const connection&) = delete;
+    auto operator=(const connection&) -> connection& = delete;
+    ~connection() { disconnect(); }
+
+    auto ask(const std::string& name, const json& input) -> std::expected<json, std::string> {
+        const auto now = generation.load();
+        if (now != generation_) { disconnect(); }
+        generation_ = now;
+        deadline_ = clock_type::now() + patience;
+        const auto reused = handle_ != no_socket;
+        // A repeat keeps the id, so that a server could recognize it.
+        const auto request = json{{"id", ++id_}, {"method", name}, {"params", input}};
+        auto answer = attempt(request);
+        // The server may have closed an old connection. A second request changes nothing there.
+        if (!answer && reused && handle_ == no_socket && clock_type::now() < deadline_) {
+            answer = attempt(request);
+        }
+        return answer;
+    }
+
+private:
+    auto disconnect() -> void {
+        if (handle_ != no_socket) { close_socket(handle_); }
+        handle_ = no_socket;
+    }
+
+    /// After this error the next bytes of the connection could belong to anything.
+    auto broken(std::string reason) -> std::unexpected<std::string> {
+        disconnect();
+        return std::unexpected(std::move(reason));
+    }
+
+    auto attempt(const json& request) -> std::expected<json, std::string> {
+        if (handle_ == no_socket) {
+            if (const auto ready = connect_and_greet(); !ready) {
+                return std::unexpected(ready.error());
+            }
+        }
+        return exchange(request);
+    }
+
+    auto connect_and_greet() -> std::expected<void, std::string> {
+        if (gone) { return std::unexpected("the server is gone"); }
+        handle_ = open_socket();
+        if (handle_ == no_socket) { return std::unexpected("no socket"); }
+        auto address = sockaddr_in{};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(static_cast<std::uint16_t>(current_server.port));
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+#if defined(SO_NOSIGPIPE)
+        set_option(handle_, {.level = SOL_SOCKET, .name = SO_NOSIGPIPE}, 1);
+#endif
+        if (!set_option(handle_, {.level = IPPROTO_TCP, .name = TCP_NODELAY}, 1) || !limit_wait()) {
+            return broken("could not set up the socket");
+        }
+        if (connect(handle_, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+            if (was_refused()) { gone = true; }
+            return broken("could not connect to the server");
+        }
+        const auto hello = exchange(
+            {{"id", 0},
+             {"method", "exp.calc.hello"},
+             {"params", {{"version", protocol_version}, {"token", current_server.token}}}});
+        if (!hello) { return broken(hello.error()); }
+        if (!hello->is_object() || hello->value("version", json{}) != protocol_version) {
+            return broken("the server speaks another version");
+        }
+        return {};
+    }
+
+    /// Let the next call on the socket wait until the deadline at most.
+    auto limit_wait() -> bool {
+        const auto left =
+            std::chrono::ceil<std::chrono::milliseconds>(deadline_ - clock_type::now()).count();
+        if (left <= 0) { return false; }
+#if defined(_WIN32)
+        const auto limit = static_cast<DWORD>(left);
+#else
+        auto limit = timeval{};
+        limit.tv_sec = left / 1000;
+        limit.tv_usec = left % 1000 * 1000;
+#endif
+        return set_option(handle_, {.level = SOL_SOCKET, .name = SO_RCVTIMEO}, limit)
+            && set_option(handle_, {.level = SOL_SOCKET, .name = SO_SNDTIMEO}, limit);
+    }
+
+    auto exchange(json request) -> std::expected<json, std::string> {
+        request["jsonrpc"] = "2.0";
+        auto line = request.dump();
+        line += '\n';
+        if (line.size() > max_line) { return std::unexpected("the request is too long"); }
+        if (!send_all(line)) { return broken("the server did not take the request"); }
+        if (!receive_line(line)) { return broken("the server did not answer"); }
+
+        const auto reply = json::parse(line, nullptr, false);
+        if (!reply.is_object() || reply.value("id", json{}) != request.at("id")
+            || reply.contains("result") == reply.contains("error")) {
+            return broken("the server sent something else than an answer");
+        }
+        if (const auto error = reply.find("error"); error != reply.end()) {
+            return std::unexpected("the server refused: " + error->dump());
+        }
+        return reply.at("result");
+    }
+
+    auto send_all(std::string_view bytes) -> bool {
+#if defined(MSG_NOSIGNAL)
+        constexpr auto flags = MSG_NOSIGNAL;
+#else
+        constexpr auto flags = 0;
+#endif
+        while (!bytes.empty()) {
+            if (!limit_wait()) { return false; }
+            const auto sent = send(handle_, bytes.data(), static_cast<int>(bytes.size()), flags);
+            if (sent < 0 && was_interrupted()) { continue; }
+            if (sent <= 0) { return false; }
+            bytes.remove_prefix(static_cast<size_t>(sent));
+        }
+        return true;
+    }
+
+    /// The server sends nothing without a request, so an answer ends with the bytes received.
+    auto receive_line(std::string& line) -> bool {
+        line.clear();
+        char buffer[16384];
+        while (limit_wait()) {
+            const auto count = recv(handle_, buffer, static_cast<int>(sizeof(buffer)), 0);
+            if (count < 0 && was_interrupted()) { continue; }
+            if (count <= 0 || line.size() + static_cast<size_t>(count) > max_line) { return false; }
+            line.append(buffer, static_cast<size_t>(count));
+            const auto* const end = std::memchr(buffer, '\n', static_cast<size_t>(count));
+            if (end != nullptr) { return end == buffer + count - 1; }
+        }
+        return false;
+    }
+
+    socket_type handle_ = no_socket;
+    std::uint64_t generation_ = 0;
+    std::uint64_t id_ = 0;
+    clock_type::time_point deadline_;
+};
+
+} // namespace
+
+namespace calculation {
+
+auto configured_server() -> const server& { return initial_server; }
+
+auto use_server(server other) -> void {
+    current_server = std::move(other);
+    gone = false;
+    ++generation;
+}
+
+auto ask(const std::string& name, const json& input) -> std::expected<json, std::string> {
+    if (current_server.port == 0) {
+        return std::unexpected("this program was started without exp-server");
+    }
+    thread_local auto link = connection{};
+    return link.ask(name, input);
+}
+
+auto report(const std::string& name, const std::string& reason) -> void {
+    // Most tests do not need the server. Those that do check for its results.
+    if (test_mode && current_server.port == 0) {
+        DebugLog(DL::Info, DC::Main) << "No " << name << ": " << reason;
+        return;
+    }
+    const auto text =
+        "The calculation " + name + " failed, so its part of the world is missing: " + reason;
+    const auto on_worker = is_pool_worker_thread();
+    static auto told = std::set<std::string>{};
+    const auto first = [&] {
+        const auto guard = std::lock_guard(reports_lock);
+        const auto added = told.insert(name).second;
+        if (added && on_worker) { waiting_reports.push_back(text); }
+        return added;
+    }();
+    if ((first || test_mode) && !on_worker) {
+        debugmsg("%s", text);
+    } else {
+        DebugLog(DL::Error, DC::Main) << text;
+    }
+}
+
+auto show_worker_reports() -> void {
+    const auto reports = [] {
+        const auto guard = std::lock_guard(reports_lock);
+        return std::exchange(waiting_reports, {});
+    }();
+    for (const auto& text : reports) { debugmsg("%s", text); }
+}
+
+} // namespace calculation
