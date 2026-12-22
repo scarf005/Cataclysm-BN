@@ -21,7 +21,7 @@
 #include "memory_fast.h"
 #include "profile.h"
 #include "sounds.h"
-#include "submap_load_manager.h"
+#include "submap_load_listener.h"
 #include "type_id.h"
 #include "units.h"
 #include "utils/lru_cache.h"

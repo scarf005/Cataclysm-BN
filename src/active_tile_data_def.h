@@ -2,7 +2,7 @@
 
 #include "active_tile_data.h"
 #include "coordinates.h"
-#include "map/submap_load_manager.h"
+#include "map/submap_load_listener.h"
 #include "math/point.h"
 #include "type_id.h"
 

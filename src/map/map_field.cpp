@@ -25,6 +25,7 @@
 #include "make_static.h"
 #include "map.h"
 #include "map/scent_block.h"
+#include "map/submap_load_manager.h"
 #include "map_iterator.h"
 #include "mapbuffer.h"
 #include "mapdata.h"

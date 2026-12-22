@@ -48,6 +48,7 @@
 #include "math_defines.h"
 #include "messages.h"
 #include "game/mission.h"
+#include "map/submap_load_manager.h"
 #include "monster.h"
 #include "morale_types.h"
 #include "mtype.h"

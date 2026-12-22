@@ -12,7 +12,7 @@
 #include "location_vector.h"
 #include "map/mapbuffer.h"
 #include "map/mapdata.h"
-#include "map/submap_load_manager.h"
+#include "map/submap_load_listener.h"
 #include "memory_fast.h"
 #include "pimpl.h"
 #include "math/point.h"

@@ -10,7 +10,7 @@
 #include "math/point.h"
 #include "memory_fast.h"
 #include "profile.h"
-#include "submap_load_manager.h"
+#include "submap_load_listener.h"
 #include "type_id.h"
 #include "vehicle/vpart_position.h"
 
