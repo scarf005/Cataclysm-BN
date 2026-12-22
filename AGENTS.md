@@ -59,7 +59,7 @@ auto print_button( const catacurses::window &w, const button_options &opts ) -> 
 
 1. Issue link: fetch it with `gh`, then `git gtr new <type>/<issue-id>/<slug>` (`feat`, `fix`, `refactor`, `chore`, `build`, `ci`).
 2. Format touched files before building or testing (`just fmt <files>`). If only a broad target fits (`cmake --build build --target format`), revert unrelated formatter changes.
-3. Build the game: `just build [tiles|curses|all] [--tests] [--no-sound]`. Add `--tests` to build the tests instead. Use `just run [tiles|curses] [game args...]` and `just test` to rebuild and run.
+3. Build the game: `just build [tiles|curses|all] [--tests] [--no-sound]`. Add `--tests` to build the tests instead. Use `just run [tiles|curses] [game args...]` and `just test` to rebuild and run. `just build mcp --tests` builds the headless engine's tests; `build-scripts/affected-tests.py --run FILE...` runs the ones that a change can reach. That build precompiles the standard headers, which hides a missing `#include <...>`; `build-scripts/check-includes.py [FILE...]` finds it.
 4. Add/update Catch2 tests in `tests/` and run checks:
    ```sh
    just test tiles "[optional-filter]"  # rebuild the tests, then run them
