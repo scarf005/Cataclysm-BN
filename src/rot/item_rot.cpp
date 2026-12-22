@@ -294,6 +294,25 @@ using missed_temperatures = std::map<missed_time, std::vector<units::temperature
 
 /// The answers of the current rot::weather_batch. Null outside of one.
 thread_local auto batch = static_cast<missed_temperatures*>(nullptr);
+/// The answers of this turn outside of a batch. Vehicle cargo asks for each item, and most items of
+/// one place are equally old.
+struct shared_answers {
+    time_point turn = calendar::before_time_starts;
+    unsigned seed = 0;
+    const weather_generator* weather = nullptr;
+    missed_temperatures found;
+};
+
+auto answers_of_this_turn() -> missed_temperatures& {
+    thread_local auto shared = shared_answers{};
+    const auto seed = g != nullptr ? g->get_seed() : 0;
+    const auto* const weather = &get_weather().get_cur_weather_gen();
+    if (shared.turn != calendar::turn || shared.seed != seed || shared.weather != weather) {
+        shared = {.turn = calendar::turn, .seed = seed, .weather = weather, .found = {}};
+    }
+    return shared.found;
+}
+
 /// While set, item::update_rot() only adds to it what it would ask for.
 thread_local auto wanted_by_batch = static_cast<missed_temperatures*>(nullptr);
 
@@ -390,10 +409,9 @@ auto item::update_rot(const rot_context& context) -> void {
 
     if (was_away) {
         // This code is for items that were left out of reality bubble for long time
-        auto own = missed_temperatures{};
         // The batch cannot expect what a corpse leaves when it rots away. Those pieces have no
         // place yet, so all of them ask for the same.
-        auto& answers = batch != nullptr ? *batch : own;
+        auto& answers = batch != nullptr ? *batch : answers_of_this_turn();
         if (outdoors && !answers.contains(missed)) {
             auto wanted = missed_temperatures{{missed, {}}};
             fill(wanted);

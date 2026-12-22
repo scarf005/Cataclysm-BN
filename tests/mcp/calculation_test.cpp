@@ -713,6 +713,32 @@ TEST_CASE("pieces of the same age ask for their weather once", "[calculation][we
     CHECK(asked == 1);
 }
 
+/// A list of vehicle cargo asks for each item. Items of one place and age share the answer until
+/// the turn ends.
+TEST_CASE("food without a batch asks once in a turn", "[calculation][weather][rot]") {
+    clear_all_state();
+    const auto restore_turn = restore_on_out_of_scope(calendar::turn);
+    calendar::turn = calendar::start_of_cataclysm + 93_days;
+    auto asked = 0;
+    const auto server = scripted_server([&](const json& request) {
+        ++asked;
+        return fake_weather(request);
+    });
+    const auto rot_of = [](const time_duration& age) {
+        const auto food = item::spawn("test_auto_consume_food_soon", calendar::turn - age);
+        return food->get_relative_rot();
+    };
+    const auto first = rot_of(30_hours);
+    CHECK(first > 0);
+    CHECK(rot_of(30_hours) == first);
+    CHECK(asked == 1);
+    CHECK(rot_of(20_hours) < first);
+    CHECK(asked == 2);
+    calendar::turn += 1_turns;
+    CHECK(rot_of(30_hours) > 0);
+    CHECK(asked == 3);
+}
+
 /// Measures the wait of map generation for the real server, alone and with eight threads at once.
 /// Run it with `exp-server --calculate-for cata_test-mcp "[calculation_latency]"`.
 TEST_CASE("calculation latency", "[.][calculation_latency]") {
