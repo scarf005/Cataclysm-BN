@@ -1,15 +1,20 @@
 #include "avatar.h"
 #include "cata_utility.h"
 #include "catacharset.h"
+#include "catalua/catalua_impl.h"
+#include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
+#include "debug.h"
 #include "filesystem.h"
 #include "game.h"
 #include "init.h"
 #include "map/mapbuffer.h"
 #include "map/mapbuffer_registry.h"
 #include "map/submap.h"
+#include "map_memory.h"
 #include "sqlite3.h"
+#include "state_helpers.h"
 #include "thread_pool.h"
 #include "world.h"
 
@@ -351,6 +356,31 @@ TEST_CASE("a converted world keeps its documents", "[world][save]") {
         check_dimension_save_records(w, "", true);
         CHECK(w.file_exist("master.gsav"));
     }
+}
+
+/// A save can be safe in the journal of the server and not in its place yet, here because another
+/// program is writing the map. Deletes a dimension then. The dimension must not come back, and the
+/// next save must work.
+TEST_CASE("a dimension deleted after a packed save stays away", "[world][sqlite][save]") {
+    auto place = temporary_world("packed_delete_", save_format::V2_COMPRESSED_SQLITE3);
+    auto w = world(&place.info);
+    w.allow_saves();
+    auto* other = static_cast<sqlite3*>(nullptr);
+    REQUIRE(sqlite3_open((place.info.folder_path() + "/map.sqlite3").c_str(), &other) == SQLITE_OK);
+    w.start_save_tx();
+    write_dimension_save_records(w, "lab");
+    REQUIRE(sqlite3_exec(other, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK);
+    w.commit_save_tx();
+    REQUIRE(file_exist(place.info.folder_path() + "/.exp-save.sqlite3"));
+    CHECK_FALSE(w.delete_dimension_data("lab"));
+    REQUIRE(sqlite3_exec(other, "ROLLBACK", nullptr, nullptr, nullptr) == SQLITE_OK);
+    sqlite3_close(other);
+
+    CHECK(w.delete_dimension_data("lab"));
+    w.start_save_tx();
+    REQUIRE(w.write_map_omt("", dimension_save_omt, write_empty_json));
+    CHECK_NOTHROW(w.commit_save_tx());
+    check_dimension_save_records(w, "lab", false);
 }
 
 TEST_CASE("delete_dimension_data rejects unsafe dimension ids", "[world]") {

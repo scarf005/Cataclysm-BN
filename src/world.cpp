@@ -13,18 +13,15 @@
 #include "output.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "utils/path_info.h"
-#include "sqlite3.h"
 #include "worldfactory.h"
 #include "utils/memory_stream.h"
 
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
-#include <memory>
 #include <nlohmann/json.hpp>
+#include <mutex>
 #include <optional>
-#include <ranges>
-#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -634,69 +631,13 @@ auto world::has_dimension_data( const std::string &dim_id ) -> bool
     return request( "world.has_dimension", {{ "dimension", dim_id }} ).result.at( "found" ).get<bool>();
 }
 
-namespace
-{
-
-auto is_safe_dimension_data_id( const std::string &dim_id ) -> bool
-{
-    return !dim_id.empty() && dim_id != "." && dim_id != ".." &&
-           dim_id.find( '\0' ) == std::string::npos && dim_id.find_first_of( "/\\" ) == std::string::npos;
-}
-
-/// Delete the rows below `folder`, which has no separator at its end, and shrink the file.
-auto delete_rows( const std::string &database, const std::string &folder ) -> void
-{
-    auto *raw = static_cast<sqlite3 *>( nullptr );
-    const auto result = sqlite3_open_v2( database.c_str(), &raw, SQLITE_OPEN_READWRITE, nullptr );
-    const auto db = std::unique_ptr<sqlite3, decltype( &sqlite3_close )>( raw, &sqlite3_close );
-    // '0' is the character after '/'.
-    const auto sql = std::unique_ptr<char, decltype( &sqlite3_free )>( sqlite3_mprintf(
-                         "DELETE FROM files WHERE path >= '%q/' AND path < '%q0'",
-                         folder.c_str(), folder.c_str() ), &sqlite3_free );
-    if( result != SQLITE_OK || sqlite3_busy_timeout( raw, 5000 ) != SQLITE_OK ||
-        sqlite3_exec( raw, sql.get(), nullptr, nullptr, nullptr ) != SQLITE_OK ) {
-        dbg( DL::Error ) << "Failed to delete " << folder << ": " << sqlite3_errmsg( raw );
-        throw std::runtime_error( "DB query failed" );
-    }
-    if( sqlite3_exec( raw, "PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE)", nullptr,
-                      nullptr, nullptr ) != SQLITE_OK ) {
-        dbg( DL::Warn ) << "Failed to shrink " << database << ": " << sqlite3_errmsg( raw );
-    }
-}
-
-} // namespace
-
 auto world::delete_dimension_data( const std::string &dim_id ) -> bool
 {
-    if( !is_safe_dimension_data_id( dim_id ) ) {
+    try {
+        request( "world.delete_dimension", {{ "dimension", dim_id }} );
+        return true;
+    } catch( const std::exception &err ) {
+        dbg( DL::Warn ) << "Unable to delete the dimension " << dim_id << ": " << err.what();
         return false;
     }
-
-    const auto root = info->folder_path() + "/";
-    const auto folder = "dimensions/" + dim_id;
-    auto players = info->world_saves | std::views::transform( &save_t::base_path ) |
-                   std::ranges::to<std::set>();
-    players.insert( player_path() );
-    auto success = true;
-    if( info->world_save_format == save_format::V2_COMPRESSED_SQLITE3 ) {
-        delete_rows( root + "map.sqlite3", folder );
-        for( const auto &player : players ) {
-            if( const auto database = root + player + ".sqlite3"; ::file_exist( database ) ) {
-                delete_rows( database, folder );
-            }
-        }
-    } else {
-        success = remove_tree( root + folder );
-        for( const auto &player : players ) {
-            success = remove_tree( root + player + folder ) && success;
-            success = remove_tree( root + player + ".mm1/" + folder ) && success;
-        }
-    }
-    request( "world.forget", {{ "dimension", dim_id }} );
-
-    const auto dimension_data_path = root + "dimension_data_" + dim_id + ".gsav";
-    if( ::file_exist( dimension_data_path ) ) {
-        success = remove_file( dimension_data_path ) && success;
-    }
-    return success;
 }
