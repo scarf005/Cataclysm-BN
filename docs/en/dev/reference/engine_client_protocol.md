@@ -66,6 +66,8 @@ Every boundary carries `stack`, the open screens, outermost first. Only the last
 
 A screen without a description of its own is role `screen`, kind the lower-cased name of its input context, with the terminal cells as a `canvas`. `avatar.sidebar` is the native sidebar in the same cell form.
 
+A direction prompt, such as "Examine where?", is a dialog of kind `direction` with `dock` `cursor`. It holds the question (`text:message`) and a `grid` (`direction:pad`) with one cell for each accepted direction: the eight compass actions, `pause` for this square, and `LEVEL_UP` and `LEVEL_DOWN` where allowed. The id of a cell and of its affordance is the action id. `QUIT` cancels.
+
 ## Commands
 
 Every other `operation.kind` expects `{boundary_id, revision}`. A stale `expect` is rejected, so a client never acts on a screen it has not seen.

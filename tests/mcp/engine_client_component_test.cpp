@@ -1,3 +1,4 @@
+#include "action.h"
 #include "avatar.h"
 #include "cached_options.h"
 #include "cata_utility.h"
@@ -1842,6 +1843,62 @@ TEST_CASE("a wait for any key is a dialog any key ends", "[engine_client_compone
                    return invoke_event(top, "bn:any_key");
                });
     CHECK(stage == 1);
+}
+
+/// The native "Examine where?" popup was published nowhere, so a client showed the bare map while
+/// the game waited for a direction. This asks for real and checks that the question is a dialog
+/// over the map with one pad cell per accepted direction, that each cell runs the registered
+/// action, that up and down come only where they are allowed, and that the dialog ends with the
+/// choice.
+TEST_CASE(
+    "a direction prompt is a dialog with a direction pad", "[engine_client_component][direction]") {
+    using namespace client_screen_test;
+    const auto guard = screen_guard{};
+    struct prompt_case {
+        bool vertical = false;
+        std::string invoked;
+        std::optional<tripoint_rel_ms> chosen;
+    };
+    const auto steps = std::vector<std::string>{
+        "LEFTUP", "UP", "RIGHTUP", "LEFT", "pause", "RIGHT", "LEFTDOWN", "DOWN", "RIGHTDOWN"};
+    const auto entry = GENERATE(
+        prompt_case{false, "UP", tripoint_rel_ms::north()},
+        prompt_case{false, "pause", tripoint_rel_ms::zero()},
+        prompt_case{true, "LEVEL_DOWN", tripoint_rel_ms::below()},
+        prompt_case{false, "QUIT", std::nullopt});
+    CAPTURE(entry.vertical, entry.invoked);
+    auto chosen = std::optional<tripoint_rel_ms>{};
+    auto stage = 0;
+    open_stack(
+        [&] { chosen = choose_direction("Examine where?", entry.vertical); },
+        [&](const auto& /*snapshot*/, const auto& top) {
+            REQUIRE(stage++ == 0);
+            CHECK(top.kind == "direction");
+            CHECK(top.role == "dialog");
+            CHECK(top.dock == "cursor");
+            CHECK(body<ec::text_body>(find(top, "text:message"))
+                      .markup.starts_with("Examine where?"));
+            auto expected = steps;
+            if (entry.vertical) { expected.insert(expected.end(), {"LEVEL_UP", "LEVEL_DOWN"}); }
+            const auto& pad = body<ec::grid_body>(find(top, "direction:pad"));
+            auto cells = std::vector<std::string>{};
+            std::ranges::transform(pad.cells, std::back_inserter(cells), &ec::grid_cell::id);
+            std::ranges::sort(cells);
+            std::ranges::sort(expected);
+            CHECK(cells == expected);
+            for (const auto& cell : pad.cells) {
+                CHECK(cell.affordance == cell.id);
+                CHECK_FALSE(cell.label.empty());
+                CHECK(std::ranges::count(top.affordances, cell.id, &ec::affordance::id) == 1);
+            }
+            CHECK(std::ranges::contains(top.affordances, "LEVEL_UP", &ec::affordance::id)
+                  == entry.vertical);
+            CHECK(affordance(top, "QUIT").role == "cancel");
+            return invoke_event(top, entry.invoked);
+        });
+    CHECK(stage == 1);
+    CHECK(chosen == entry.chosen);
+    CHECK(top_screen_now().kind != "direction");
 }
 
 /// The options screen used to publish only the drawn terminal. This opens the real screen and

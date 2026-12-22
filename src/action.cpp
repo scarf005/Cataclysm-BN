@@ -8,6 +8,7 @@
 #include "creature.h"
 #include "cursesdef.h"
 #include "debug.h"
+#include "engine_client/direction_screen.h"
 #include "utils/enum_conversions.h"
 #include "engine_client/protocol_engine.h"
 #include "flag.h"
@@ -1304,9 +1305,12 @@ std::optional<tripoint_rel_ms> choose_direction( const std::string &message,
         ctxt.register_action( "LEVEL_DOWN" );
     }
 
-    static_popup popup;
     //~ %s: "Close where?" "Pry where?" etc.
-    popup.message( _( "%s (Direction button)" ), message ).on_top( true );
+    const auto prompt = string_format( _( "%s (Direction button)" ), message );
+    static_popup popup;
+    popup.message( "%s", prompt ).on_top( true );
+    // A client is shown the same question, with the directions to answer it.
+    const auto screen = direction_screen::scope_of( ctxt, prompt );
 
     std::string action;
     do {
