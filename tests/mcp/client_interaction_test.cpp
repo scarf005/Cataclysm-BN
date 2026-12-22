@@ -2233,12 +2233,22 @@ TEST_CASE(
     look_again();
     const auto square = pickup_test_pos + tripoint(5, 0, 0);
     auto& person = place_rider(square);
+    const auto names_rider = [&] {
+        return std::ranges::
+            contains(describe(square).parts, "rider", &engine_client::tile_part::kind);
+    };
     SECTION("a hostile rider on a friendly horse makes a click ask") {
         person.set_attitude(NPCATT_NULL);
         CHECK_FALSE(describe(square).click_chooses);
         person.set_attitude(NPCATT_KILL);
         REQUIRE(get_avatar().sees(person));
         CHECK(describe(square).click_chooses);
+    }
+    SECTION("a cloaked rider is not named") {
+        CHECK(names_rider());
+        person.set_mutation(trait_id("DEBUG_CLOAK"));
+        REQUIRE_FALSE(get_avatar().sees(person));
+        CHECK_FALSE(names_rider());
     }
 }
 

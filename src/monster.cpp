@@ -1214,7 +1214,7 @@ auto monster::info_facts() const -> std::vector<engine_client::fact>
         facts.push_back( { .kind = "object_id", .text = string_format( "[%s]", type->id.str() ), .color = c_light_blue } );
     }
     facts.push_back( { .kind = "description", .text = type->get_description(), .color = c_light_gray } );
-    if( has_effect( effect_ridden ) && mounted_player ) {
+    if( has_effect( effect_ridden ) && mounted_player && g->u.sees( *mounted_player ) ) {
         facts.push_back( { .kind = "rider", .text = string_format( _( "Rider: %s" ), mounted_player->disp_name() ),
                            .color = c_white } );
     }
@@ -1286,7 +1286,7 @@ int monster::print_info( const catacurses::window &w, int vStart, int vLines, in
         mvwprintz( w, point( column, ++vStart ), c_light_gray, lines[i] );
     }
 
-    if( has_effect( effect_ridden ) && mounted_player ) {
+    if( has_effect( effect_ridden ) && mounted_player && g->u.sees( *mounted_player ) ) {
         mvwprintz( w, point( column, ++vStart ), c_white, _( "Rider: %s" ), mounted_player->disp_name() );
     }
 
