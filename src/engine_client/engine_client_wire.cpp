@@ -372,9 +372,17 @@ auto serialize_description(const tile_description& value) -> std::string {
     for (const auto& part : value.parts) { parts.push_back(to_json(part)); }
     auto actions = ordered::array();
     for (const auto& action : value.actions) {
-        actions.push_back({{"id", action.id}, {"label", action.label}, {"keys", action.keys}});
+        auto& entry = actions.emplace_back(
+            ordered{{"id", action.id}, {"label", action.label}, {"keys", action.keys}});
+        if (!action.group.empty()) { entry["group"] = action.group; }
+        if (action.primary) { entry["default"] = true; }
     }
-    return to_wire(ordered{{"parts", std::move(parts)}, {"actions", std::move(actions)}});
+    auto result = ordered{{"parts", std::move(parts)}, {"actions", std::move(actions)}};
+    for (const auto& action : value.blocked) {
+        result["blocked"].push_back(
+            {{"label", action.label}, {"keys", action.keys}, {"reason", action.reason}});
+    }
+    return to_wire(result);
 }
 auto serialize_receipt(const receipt& value) -> std::expected<std::string, error> {
     if (!valid_id(value.epoch) || !valid_id(value.command_id)) {

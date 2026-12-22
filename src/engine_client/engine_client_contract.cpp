@@ -349,7 +349,8 @@ auto describe_tile(const describe_request& request, const std::string& epoch)
     const auto target = to_bubble(request.target, current_bubble_frame());
     const auto at = target ? tripoint_bub_ms(target->x, target->y, target->z) : tripoint_bub_ms();
     if (!target || !g->click_cell_of(at)) { return std::unexpected(error::validation_failed); }
-    return tile_description{.parts = tile_parts(at), .actions = tile_actions(at)};
+    return tile_description{
+        .parts = tile_parts(at), .actions = tile_actions(at), .blocked = blocked_tile_actions(at)};
 }
 
 /// What a view without a structured interaction offers: the view's registered actions on the

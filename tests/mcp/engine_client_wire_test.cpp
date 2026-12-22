@@ -164,11 +164,26 @@ TEST_CASE("command operations", "[engine_client_wire]") {
         const auto text = serialize_description(
             {.parts = {{.kind = "terrain", .text = "floor"}},
              .actions = {{.id = "look", .label = "Look Around", .keys = {";"}}}});
+        CHECK_FALSE(nlohmann::json::parse(text).contains("blocked"));
         const auto json = nlohmann::json::parse(text);
         CHECK(json["parts"].size() == 1);
         REQUIRE(json["actions"].size() == 1);
         CHECK(json["actions"][0]
               == nlohmann::json{{"id", "look"}, {"label", "Look Around"}, {"keys", {";"}}});
+    }
+    /// The group, default and blocked members appear on the wire only when set.
+    SECTION("a description marks the action of one click and lists what is blocked") {
+        const auto json = nlohmann::json::parse(serialize_description(
+            {.actions = {{.id = "open", .label = "Open", .group = "use", .primary = true}},
+             .blocked = {{.label = "Examine", .reason = "Too far away."}}}));
+        CHECK(json["actions"][0]["group"] == "use");
+        CHECK(json["actions"][0]["default"] == true);
+        CHECK(
+            json["blocked"][0]
+            == nlohmann::json{
+                {"label", "Examine"},
+                {"keys", nlohmann::json::array()},
+                {"reason", "Too far away."}});
     }
     SECTION("describe takes an epoch, a boundary and one square") {
         const auto decoded = decode_describe_request(

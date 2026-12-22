@@ -31,11 +31,13 @@ Collect the `parts` snapshot parts, then apply `bn.events` in order. A gap, an e
 | `bn.release`             | none                                                      | none                                                                           |
 | `bn.subscribe`           | none                                                      | snapshot header; parts and events follow                                       |
 | `bn.interaction.choices` | `epoch`, `boundary_id`, `component_id`, `offset`, `limit` | `boundary_id`, `component_id`, `total`, `rows` (reads only)                    |
-| `bn.world.describe`      | `epoch`, `boundary_id`, `pos`                             | `parts`, `actions` (reads only)                                                |
+| `bn.world.describe`      | `epoch`, `boundary_id`, `pos`                             | `parts`, `actions`, `blocked?` (reads only)                                    |
 | `bn.overmap.cells`       | `epoch`, `min`, `max`                                     | `overmap` squares of an overmap level (reads only)                             |
 | `bn.command.submit`      | `epoch`, `expect`, `operation`                            | `command_id`, `stage: "received"`                                              |
 | `bn.command.result`      | `epoch`, `command_id`                                     | latest stage, for recovering a lost notification                               |
 | `bn.credit`              | `frames`                                                  | `credits` held after the grant                                                 |
+
+Each of the `actions` of a described square is `{id, label, keys, group?, default?}`. `group` is `combat`, `talk`, `use`, `move` or `look`. The action with `default` is what one click on the square does; it is listed first and is never an attack or a shot. `blocked` lists `{label, keys, reason}` of what the avatar sees on the square but cannot do from where they stand.
 
 `versions` has to name `"0.3"`. A client that also offers `"0.3.1"` gets that version, in which a cell of an event may have `also`: the `[x, y, z]` of further squares in the dimension of `at` that the cell describes as well. Snapshot parts still name every square as a cell of its own.
 

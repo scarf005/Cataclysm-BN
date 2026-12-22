@@ -1737,6 +1737,58 @@ TEST_CASE(
         you.controlling_vehicle = false;
         CHECK(offers(east, "control_vehicle"));
     }
+    /// A closed door beside the avatar makes opening it the one default, ahead of the other
+    /// actions.
+    SECTION("one click on an adjacent square opens its door, and lists that action first") {
+        REQUIRE(here.ter_set(east, ter_id("t_door_c")));
+        const auto actions = engine_client::tile_actions(east);
+        REQUIRE_FALSE(actions.empty());
+        CHECK(actions.front().id == "open");
+        CHECK(actions.front().primary);
+        CHECK(std::ranges::count_if(actions, &engine_client::tile_action::primary) == 1);
+    }
+    /// With an armed avatar beside a zombie, nothing offered is the default, so a click cannot
+    /// attack.
+    SECTION("an attack or a shot is never the action of one click") {
+        set_time(calendar::turn_zero + 12_hours);
+        spawn_test_monster("mon_zombie", east);
+        get_avatar().wield(item::spawn("glock_19", calendar::start_of_cataclysm, 0));
+        here.build_map_cache(0, true);
+        REQUIRE(offers(east, "attack"));
+        CHECK(std::ranges::none_of(
+            engine_client::tile_actions(east), &engine_client::tile_action::primary));
+    }
+    /// Three squares off, a click must not act, so no action is marked.
+    SECTION("a distant square names no action of one click, so a click plans the route first") {
+        set_time(calendar::turn_zero + 12_hours);
+        here.build_map_cache(0, true);
+        const auto actions = engine_client::tile_actions(pickup_test_pos + tripoint(3, 0, 0));
+        CHECK(std::ranges::none_of(actions, &engine_client::tile_action::primary));
+    }
+    /// A far door lists opening as blocked while the avatar sees it, and nothing once it is dark.
+    SECTION(
+        "what only reach prevents is listed as blocked with the reason, and only for seen squares") {
+        set_time(calendar::turn_zero + 12_hours);
+        const auto door = pickup_test_pos + tripoint(3, 0, 0);
+        REQUIRE(here.ter_set(door, ter_id("t_door_c")));
+        here.build_map_cache(0, true);
+        REQUIRE(get_avatar().sees(door));
+        CHECK_FALSE(offers(door, "open"));
+        REQUIRE(here.ter_set(east, ter_id("t_door_c")));
+        const auto beside = engine_client::tile_actions(east);
+        const auto open = std::ranges::find(beside, "open", &engine_client::tile_action::id);
+        REQUIRE(open != beside.end());
+        const auto blocked = engine_client::blocked_tile_actions(door);
+        const auto far =
+            std::ranges::find(blocked, open->label, &engine_client::blocked_action::label);
+        REQUIRE(far != blocked.end());
+        CHECK_FALSE(far->reason.empty());
+        CHECK(engine_client::blocked_tile_actions(east).empty());
+        set_time(calendar::turn_zero);
+        here.build_map_cache(0, true);
+        REQUIRE_FALSE(get_avatar().sees(door));
+        CHECK(engine_client::blocked_tile_actions(door).empty());
+    }
     SECTION("each action carries the native label and the player's keys") {
         const auto actions = engine_client::tile_actions(east);
         const auto look = std::ranges::find(actions, "look", &engine_client::tile_action::id);
