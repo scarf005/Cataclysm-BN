@@ -1700,6 +1700,7 @@ static std::string generate_memorial_filename( const std::string &char_name )
 
 bool game::cleanup_at_end()
 {
+    auto world_saved = false;
     if( uquit == QUIT_DIED || uquit == QUIT_SUICIDE ) {
         // Put (non-hallucinations) into the overmap so they are not lost.
         for( monster &critter : all_monsters() ) {
@@ -1711,21 +1712,21 @@ bool game::cleanup_at_end()
         // Reset NPC factions and disposition
         reset_npc_dispositions();
         auto *const world = get_active_world();
-        try {
-            world->start_save_tx();
-            // Save the factions', missions and set the NPC's overmap coordinates
-            // Npcs are saved in the overmap.
-            save_factions_missions_npcs(); //missions need to be saved as they are global for all saves.
-            // save artifacts.
-            save_artifacts();
-
-            // and the overmap, and the local map.
-            save_maps(); //Omap also contains the npcs who need to be saved.
-            world->commit_save_tx();
-        } catch( const std::exception &err ) {
+        do {
+            try {
+                world->start_save_tx();
+                // The missions and factions, the artifacts, and the maps with the NPCs in them.
+                if( save_factions_missions_npcs() && save_artifacts() && save_maps() ) {
+                    world->commit_save_tx();
+                    world_saved = true;
+                }
+            } catch( const std::exception &err ) {
+                popup( _( "Failed to save game data: %s" ), err.what() );
+            }
             world->rollback_save_tx();
-            popup( _( "Failed to save game data: %s" ), err.what() );
-        }
+        } while( !world_saved &&
+                 query_yn( _( "The world is not saved.  Try again?\n\nWithout this save, the world goes back to the last one, as if %s had not died." ),
+                           u.name ) );
     }
 
     if( uquit == QUIT_DIED || uquit == QUIT_SUICIDE ) {
@@ -1909,14 +1910,16 @@ bool game::cleanup_at_end()
         events().send<event_type::game_over>( is_suicide, sLastWords );
         // Struck the save_player_data here to forestall Weirdness
         std::string char_filename = generate_memorial_filename( u.name );
-        move_save_to_graveyard( char_filename );
+        if( world_saved ) {
+            move_save_to_graveyard( char_filename );
+        }
         write_memorial_file( char_filename, sLastWords );
         memorial().clear();
         std::vector<std::string> characters = list_active_saves();
         // remove current player from the active characters list, as they are dead
         std::vector<std::string>::iterator curchar = std::find( characters.begin(),
                 characters.end(), u.get_save_id() );
-        if( curchar != characters.end() ) {
+        if( world_saved && curchar != characters.end() ) {
             characters.erase( curchar );
         }
 
