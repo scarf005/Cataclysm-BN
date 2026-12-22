@@ -1565,6 +1565,17 @@ auto blocks(const tripoint_bub_ms& at, const std::string& id) -> bool {
         &engine_client::blocked_action::label);
 }
 
+/// Terrain that hides a creature of medium size from everyone who is not beside it.
+auto hiding_place() -> ter_id {
+    const auto& all = ter_t::get_all();
+    const auto found = std::ranges::find_if(all, [](const auto& terrain) {
+        return terrain.has_flag("HIDE_PLACE") && terrain.has_flag("TRANSPARENT")
+            && terrain.examine == &iexamine::none;
+    });
+    REQUIRE(found != all.end());
+    return found->id;
+}
+
 /// Mounting takes the rider to the horse, so the avatar steps aside for it first.
 auto ride_horse_at(const tripoint_bub_ms& at) -> void {
     auto& you = get_avatar();
@@ -1854,6 +1865,38 @@ TEST_CASE(
         here.build_map_cache(0, true);
         REQUIRE_FALSE(get_avatar().sees(door));
         CHECK(engine_client::blocked_tile_actions(door).empty());
+    }
+    /// The avatar sees the square but not the zombie hidden in it, so nothing may hint at it.
+    SECTION("a creature the avatar does not see is not something to examine") {
+        set_time(calendar::turn_zero + 12_hours);
+        const auto hidden = pickup_test_pos + tripoint(3, 0, 0);
+        REQUIRE(here.ter_set(hidden, hiding_place()));
+        here.build_map_cache(0, true);
+        REQUIRE(get_avatar().sees(hidden));
+        REQUIRE_FALSE(blocks(hidden, "examine"));
+        const auto& zombie = spawn_test_monster("mon_zombie", hidden);
+        REQUIRE_FALSE(get_avatar().sees(zombie));
+        CHECK_FALSE(blocks(hidden, "examine"));
+        spawn_test_monster("mon_zombie", far_away);
+        CHECK(blocks(far_away, "examine"));
+    }
+    /// A closed container shows its contents only from beside it, so a far one must look the same
+    /// full or empty.
+    SECTION("a far container does not tell that something is inside") {
+        set_time(calendar::turn_zero + 12_hours);
+        const auto container = pickup_test_pos + tripoint(3, 0, 0);
+        here.furn_set(container, furn_id("test_f_small_stove"));
+        here.add_item(container, item::spawn("test_1kg_cube"));
+        here.furn_set(east, furn_id("test_f_small_stove"));
+        here.add_item(east, item::spawn("test_1kg_cube"));
+        here.add_item(far_away, item::spawn("test_1kg_cube"));
+        here.build_map_cache(0, true);
+        REQUIRE(get_avatar().sees(container));
+        CHECK_FALSE(blocks(container, "pickup"));
+        CHECK_FALSE(blocks(container, "examine"));
+        CHECK(offers(east, "pickup"));
+        CHECK(offers(east, "examine"));
+        CHECK(blocks(far_away, "pickup"));
     }
     SECTION("each action carries the native label and the player's keys") {
         const auto actions = engine_client::tile_actions(east);

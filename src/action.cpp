@@ -822,7 +822,9 @@ bool can_examine_at( const tripoint_bub_ms &p )
     if( here.has_flag( flag_CONSOLE, p ) ) {
         return true;
     }
-    if( here.has_items( p ) ) {
+    // Beside a container the avatar sees into it; from afar its items must not give themselves away.
+    if( here.has_items( p ) && ( square_dist( p, u.bub_pos() ) <= 1 ||
+                                 here.could_see_items( p, u ) ) ) {
         return true;
     }
     const furn_t &xfurn_t = here.furn( p ).obj();
@@ -835,7 +837,7 @@ bool can_examine_at( const tripoint_bub_ms &p )
     }
 
     Creature *c = g->critter_at( p );
-    if( c != nullptr && ( p != u.bub_pos() || u.is_mounted() ) ) {
+    if( c != nullptr && ( p != u.bub_pos() || u.is_mounted() ) && u.sees( *c ) ) {
         return true;
     }
 
@@ -851,7 +853,8 @@ static bool can_pickup_at( const tripoint_bub_ms &p )
         const int cargo_part = vp->vehicle().part_with_feature( vp->part_index(), "CARGO", false );
         veh_has_items = cargo_part >= 0 && !vp->vehicle().get_items( cargo_part ).empty();
     }
-    return ( here.has_items( p ) && !here.has_flag( flag_SEALED, p ) ) || veh_has_items;
+    return ( here.sees_some_items( p, get_avatar() ) &&
+             !here.has_flag( flag_SEALED, p ) ) || veh_has_items;
 }
 
 namespace
