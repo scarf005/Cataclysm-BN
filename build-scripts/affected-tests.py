@@ -8,6 +8,8 @@ files reach every test, so they are only reported. The whole suite stays the che
 
 Usage: build-scripts/affected-tests.py [--build DIR] [--base REV] [--depth N] [--run] [FILE...]
 Build the tests first: the answer comes from the dependencies and symbols of the last build.
+Exit status 2 means that the selection is not enough: an incomplete build, a file the build does not know, or a change
+that can reach every test. A change that reaches no test says so and ends with 0.
 """
 import argparse
 import collections
@@ -20,7 +22,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TESTS = {"cata_test-mcp": "-mcp", "cata_test-mcp-messages": "-mcp-messages"}
+TESTS = ("cata_test-mcp", "cata_test-mcp-messages")
 
 
 def output(*command):
@@ -35,7 +37,7 @@ def changed_files(base):
 
 
 def dependencies(build):
-    """The files of this checkout that each object was built from."""
+    """The source of each object, followed by the other files of this checkout that it was built from."""
     objects, current = {}, None
     for line in output("ninja", "-C", str(build), "-t", "deps").splitlines():
         if line.startswith("    "):
@@ -46,6 +48,16 @@ def dependencies(build):
             current = objects.setdefault(match[1], [])
         else:
             current = None
+    # The helpers of a precompiled header (build-scripts/SharedPch.cmake) are no code of a program.
+    objects = {o: deps for o, deps in objects.items() if deps and not re.search(r"-(pch|text)\.dir/", o)}
+    for name, deps in objects.items():
+        # A precompiled header comes before the source, so take the source from the name of the object.
+        own = name.partition(".dir/")[2].removesuffix(".o")
+        path = next((d for d in deps if d.endswith((".c", ".cpp")) and f"/{d}".endswith("/" + own.split("__/")[-1])), None)
+        if path is None:
+            sys.exit(f"cannot tell the source of {name}")
+        deps.remove(path)
+        deps.insert(0, path)
     return objects
 
 
@@ -91,6 +103,16 @@ def reach(objects, source, code, depth, read_symbols):
     return reached
 
 
+def count_cases(binary, *tests):
+    """The number of visible cases, all or those of the given filter. Listing starts no game."""
+    # Catch2 returns the number of cases as the exit status.
+    listed = subprocess.run([binary, "--list-test-names-only", "--filenames-as-tags", *(tests or ["~[.]"])], cwd=ROOT,
+                            capture_output=True, text=True)
+    if not listed.stdout.strip() and listed.stderr.strip():
+        sys.exit(f"{binary} cannot list its cases: {listed.stderr.strip()}")
+    return sum(1 for line in listed.stdout.splitlines() if line.strip())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--build", type=pathlib.Path, default=ROOT / "out/build/linux-headless")
@@ -105,28 +127,52 @@ def main():
     if not objects:
         sys.exit(f"{build} has no built objects")
     files = {os.path.relpath(os.path.abspath(f), ROOT) for f in options.files} or set(changed_files(options.base))
-    # The first dependency of an object is its source file.
-    source = {name: deps[0] for name, deps in objects.items() if deps}
+    source = {name: deps[0] for name, deps in objects.items()}
     known = set().union(*objects.values())
     code = {f for f in files if f in known}
     ignored = {f for f in files if f.startswith(("docs/", ".github/")) or f.endswith(".md")}
+    unknown = {f for f in files - code - ignored if re.match(r"(src|tests)/.*\.(cpp|h|hpp)$", f)}
+    inputs = {b: {i for i in output("ninja", "-C", str(build), "-t", "inputs", f"tests/{b}").splitlines()
+                  if i.endswith(".cpp.o") and not re.search(r"-(pch|text)\.dir/", i)} for b in TESTS}
+    if missing := sorted(set().union(*inputs.values()) - objects.keys()):
+        sys.exit(incomplete(f"{len(missing)} objects of the tests are not built, such as {missing[0]}"))
+    if unknown:
+        sys.exit(incomplete(f"the build does not use {', '.join(sorted(unknown)[:10])}"))
 
     reached = reach(objects, source, code, options.depth, lambda: symbols(build, objects))
 
-    status = 0
-    for binary, own in TESTS.items():
-        inputs = set(output("ninja", "-C", str(build), "-t", "inputs", f"tests/{binary}").splitlines())
-        stems = sorted({pathlib.Path(source[o]).stem for o in reached & inputs if source.get(o, "").endswith("_test.cpp")})
-        if not stems:
+    status = selected = 0
+    for binary in TESTS:
+        tests = {source[o] for o in inputs[binary] if source[o].endswith("_test.cpp")}
+        chosen = {source[o] for o in reached & inputs[binary]} & tests
+        if not chosen:
+            print(f"# {binary}: 0 of {len(tests)} test files")
             continue
-        command = [str(build / "tests" / binary), "--filenames-as-tags", ",".join(f"[#{s}]~[.]" for s in stems)]
-        print(f"# {len(stems)} test files", flush=True)
+        program = str(build / "tests" / binary)
+        if not os.access(program, os.X_OK):
+            sys.exit(incomplete(f"{program} is not built"))
+        tags = ",".join(f"[#{s}]~[.]" for s in sorted({pathlib.Path(c).stem for c in chosen}))
+        cases = count_cases(program, tags)
+        print(f"# {binary}: {len(chosen)} of {len(tests)} test files, {cases} of {count_cases(program)} cases")
+        if not cases:
+            sys.exit(incomplete(f"{program} has no case of {', '.join(sorted(chosen)[:10])}"))
+        selected += cases
+        command = [program, "--filenames-as-tags", tags]
         print(shlex.join(command), flush=True)
         if options.run:
-            status |= subprocess.run(command, cwd=ROOT).returncode
+            status |= subprocess.run(command, cwd=ROOT).returncode != 0
     if rest := sorted(files - code - ignored):
-        print(f"# {len(rest)} changed files can reach every test: {' '.join(rest[:10])}", file=sys.stderr)
-    return min(status, 1)
+        print(f"{len(rest)} changed files can reach every test, so run the whole suite: {' '.join(rest[:10])}",
+              file=sys.stderr)
+        return status or 2
+    if not selected:
+        print(f"# no test reaches {', '.join(sorted(files)[:10]) or 'the change, as no file changed'}")
+    return int(status)
+
+
+def incomplete(reason):
+    print(f"cannot select tests: {reason}. Build them first: just build mcp --tests", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":
