@@ -16156,7 +16156,7 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
             active_world->start_save_tx();
             get_overmapbuffer( current_dimension_id_ ).save( current_dimension_id_ );
             MAPBUFFER_REGISTRY.get( old_dim_id ).save();
-            if( !save_dimension_data() ) {
+            if( !save_dimension_data() || !player.save_map_memory() ) {
                 active_world->rollback_save_tx();
                 return false;
             }
@@ -16169,8 +16169,6 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
     }
 
     add_msg( m_debug, "[DIM] Saved dimension '%s' before leaving", old_dim_id.c_str() );
-
-    player.save_map_memory();
 
     for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; z++ ) {
         here.clear_vehicle_list( z );

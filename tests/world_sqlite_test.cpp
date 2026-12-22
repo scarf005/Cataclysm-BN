@@ -412,6 +412,19 @@ TEST_CASE("a character whose first save failed is not in the list", "[world][sav
     CHECK(w->info->save_exists(save));
 }
 
+/// The server refuses a character whose file name would be too long. What the character remembers
+/// of the map must still be there for the next save.
+TEST_CASE("map memory outlives a save that failed", "[world][save][map_memory]") {
+    const auto old_id = g->u.get_save_id();
+    const auto cleanup = on_out_of_scope([&]() { g->u.set_save_id(old_id); });
+    auto memory = map_memory{};
+    const auto pos = tripoint_abs_ms(12345, 23456, 0);
+    memory.memorize_symbol(pos, 7);
+    g->u.set_save_id(std::string(250, 'x'));
+    CHECK_THROWS(memory.save(pos));
+    CHECK(memory.get_symbol(pos) == 7);
+}
+
 TEST_CASE("delete_dimension_data rejects unsafe dimension ids", "[world]") {
     auto* const w = g->get_active_world();
     REQUIRE(w != nullptr);
