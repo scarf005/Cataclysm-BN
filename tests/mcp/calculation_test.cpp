@@ -282,6 +282,48 @@ TEST_CASE("a calculation fails at once when the server is gone", "[calculation]"
     CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(4));
 }
 
+/// A security program can drop connections instead of refusing them. Only the first calculation may
+/// wait for that: at most its 5 seconds, and nothing for the later ones.
+TEST_CASE("a calculation does not wait twice for a server that takes nobody", "[calculation]") {
+    const auto restore = on_out_of_scope([] {
+        calculation::use_server(calculation::configured_server());
+    });
+    const auto listener = socket(AF_INET, SOCK_STREAM, 0);
+    auto address = sockaddr_in{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    auto size = socklen_t{sizeof(address)};
+    REQUIRE(bind(listener, reinterpret_cast<const sockaddr*>(&address), size) == 0);
+    REQUIRE(listen(listener, 0) == 0);
+    REQUIRE(getsockname(listener, reinterpret_cast<sockaddr*>(&address), &size) == 0);
+    // Nobody accepts, so after a few of these the system drops every new connection.
+    auto waiting = std::vector<int>{listener};
+    const auto cleanup = on_out_of_scope([&] { std::ranges::for_each(waiting, close); });
+    for (auto i = 0; i < 4; ++i) {
+        waiting.push_back(socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0));
+        connect(waiting.back(), reinterpret_cast<const sockaddr*>(&address), size);
+    }
+    calculation::use_server({.port = ntohs(address.sin_port), .token = "secret"});
+    const auto start = std::chrono::steady_clock::now();
+    CHECK_FALSE(calculation::ask("test/1", nullptr).has_value());
+    CHECK(calculation::ask("test/1", nullptr).error() == "the server is gone");
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(8));
+}
+
+/// Mods name weather types and patterns, and nothing checks that these names are UTF-8.
+TEST_CASE("a name that is not UTF-8 is an error and no exception", "[calculation]") {
+    auto asked = 0;
+    const auto server = scripted_server([&](const json& request) {
+        ++asked;
+        return line_of(request, {{"result", 1}});
+    });
+    const auto answer = calculation::ask("test/1", json{{"id", "\xff"}});
+    REQUIRE_FALSE(answer.has_value());
+    CHECK(answer.error().contains("cannot be written"));
+    CHECK(calculation::ask("test/1", nullptr) == json(1));
+    CHECK(asked == 1);
+}
+
 /// Measures the wait of map generation for the real server, alone and with eight threads at once.
 /// Run it with `exp-server --calculate-for cata_test-mcp "[calculation_latency]"`.
 TEST_CASE("calculation latency", "[.][calculation_latency]") {
