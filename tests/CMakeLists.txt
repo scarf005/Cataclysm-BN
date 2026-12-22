@@ -16,6 +16,11 @@ if (BUILD_TESTING AND (TILES OR CURSES OR MCP))
     cata_split_frontend_sources("${CATACLYSM_BN_TEST_SOURCES}"
         CATACLYSM_BN_TEST_FRONTEND_SOURCES CATACLYSM_BN_TEST_SHARED_SOURCES)
 
+    # The Lua test is as heavy to compile as the Lua bindings and does little work in its own code.
+    if (NOT MSVC)
+        set_source_files_properties(catalua_test.cpp PROPERTIES COMPILE_OPTIONS "-O0;-g0")
+    endif ()
+
     # Tests that compile the same for tiles and curses build once for both.
     add_library(cata_test-common OBJECT ${CATACLYSM_BN_TEST_SHARED_SOURCES})
     target_link_libraries(cata_test-common PUBLIC cataclysm-bn-game)
