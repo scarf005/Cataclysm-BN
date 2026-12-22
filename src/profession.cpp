@@ -7,6 +7,7 @@
 #include <map>
 
 #include "addiction.h"
+#include "bionics.h"
 #include "calendar.h"
 #include "debug.h"
 #include "utils/detached_ptr.h"

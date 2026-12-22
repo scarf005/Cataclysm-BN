@@ -1,10 +1,10 @@
 #pragma once
 
+#include "coordinates.h"
+#include "engine_client/boundary.h"
 #include "engine_client/engine_client_mode.h"
-#include "engine_client/engine_client_state.h"
-#include "engine_client/engine_client_world.h"
 #include "engine_client/item_actions.h"
-#include "engine_client/tile_parts.h"
+#include "engine_client/map_position.h"
 #include "game_client/client_command.h"
 #include "game_client/client_interaction.h"
 
@@ -18,6 +18,10 @@
 #include <string_view>
 #include <variant>
 #include <vector>
+
+namespace engine_client::world {
+struct item_stack;
+} // namespace engine_client::world
 
 namespace engine_client {
 
@@ -51,161 +55,6 @@ inline constexpr auto maximum_log_lines = std::size_t{100};
 inline constexpr auto cells_per_query = std::size_t{4096};
 inline constexpr auto maximum_safe_integer = std::uint64_t{9007199254740991};
 inline constexpr auto maximum_id_bytes = std::size_t{256};
-using counter = std::uint64_t;
-
-/// Stable machine-readable errors. Details from native resolvers are intentionally not exported.
-enum class error {
-    negotiation_failed,
-    not_ready,
-    stale_epoch,
-    stale_revision,
-    stale_boundary,
-    validation_failed,
-    command_busy,
-    unknown_command,
-    invalid_lifecycle,
-    resync_required,
-    resource_limit,
-    read_only,
-    /// 0.2: an invoke's arguments do not match its affordance's shape.
-    invalid_arguments,
-    /// 0.2: the boundary offers no affordance with the invoked id.
-    unknown_affordance,
-    /// 0.2: a command expecting a screen found another on top of the stack.
-    stale_screen,
-};
-auto error_name(error value) -> std::string;
-/// The error in words for a player, localized.
-auto error_text(error value) -> std::string;
-
-/// Invoke once for each new authoritative session/world/process, never on a read.
-auto new_session_epoch() -> std::expected<std::string, error>;
-
-/// `(epoch, sequence, revision)`: the state includes every event up to `sequence`.
-struct clock_point {
-    std::string epoch = {};
-    counter sequence = 0;
-    counter revision = 0;
-    auto operator<=>(const clock_point&) const = default;
-};
-
-struct readiness {
-    std::string phase = "starting";
-    bool game_ready = false;
-    bool accepts_interaction_commands = false;
-    bool accepts_registered_actions = false;
-};
-struct action {
-    std::string id = {};
-    std::string name = {};
-    /// Portable names of the single keys that run this action in the active input context.
-    std::vector<std::string> keys = {};
-    auto operator<=>(const action&) const = default;
-};
-/// Where the reality bubble sits in absolute coordinates. Native interaction positions are
-/// bubble-relative; they become absolute only on the wire.
-struct bubble_frame {
-    std::string dim = {};
-    int x = 0;
-    int y = 0;
-    /// The overmap is open: native squares are overmap terrain squares, already absolute.
-    bool omt = false;
-};
-auto current_bubble_frame() -> bubble_frame;
-/// Absolute square to bubble coordinates; nullopt in another dimension or when the result does
-/// not fit the native int range.
-auto to_bubble(const position& target, const bubble_frame& frame)
-    -> std::optional<game_client::interaction_position>;
-
-struct screen_view;
-/// The wire text of the screens `of`.
-struct written_screens {
-    std::shared_ptr<const std::vector<screen_view>> of = nullptr;
-    std::string text = {};
-};
-/// What the player may do at one native input boundary. The numeric native input_id stays internal.
-struct boundary_state {
-    std::string id = {};
-    /// The session epoch the boundary belongs to; names the map screen.
-    std::string epoch = {};
-    readiness ready = {};
-    std::vector<action> actions = {};
-    std::optional<game_client::interaction_snapshot> interaction = std::nullopt;
-    bubble_frame frame = {};
-    /// The open screens as `capture_boundary` found them, so that what is published stays what the
-    /// client saw. Null for a state not captured: serialization then reads the live screens.
-    std::shared_ptr<const std::vector<screen_view>> stack = nullptr;
-    /// The text `capture_boundary` measured, written again as it is while it is that of `stack`.
-    std::shared_ptr<const written_screens> written = nullptr;
-};
-struct capture_options {
-    std::string epoch = {};
-    readiness ready = {};
-};
-/// The portable names of the single keyboard keys among `bindings`.
-auto key_names(const std::vector<input_event>& bindings) -> std::vector<std::string>;
-/// Only call at a stable native input boundary. Reads choices `[0, 200)`, fewer when the
-/// value would exceed maximum_inline_bytes; the list's `total` always states the full count.
-/// This does not publish anything.
-auto capture_boundary(const capture_options& options) -> std::expected<boundary_state, error>;
-/// The id the boundary has now, whatever was published last.
-auto live_boundary_of(const std::string& epoch) -> std::string;
-auto validate_boundary(const boundary_state& state) -> std::expected<void, error>;
-auto same_boundary(const boundary_state& left, const boundary_state& right) -> bool;
-
-/// A page of the rows of a `list` of the top screen.
-struct choices_request {
-    std::string epoch = {};
-    std::string boundary_id = {};
-    std::string component_id = {};
-    std::size_t offset = 0;
-    std::size_t limit = 100;
-};
-
-struct describe_request {
-    std::string epoch = {};
-    std::string boundary_id = {};
-    position target;
-};
-/// Something the avatar can do with a square now. The id is the native action's, or `travel`,
-/// `attack` or `talk`; the label and keys are the native action's own where it has one.
-struct tile_action {
-    std::string id = {};
-    std::string label = {};
-    std::vector<std::string> keys = {};
-    /// What kind of thing it does, so a menu can set the kinds apart: `combat`, `talk`, `use`,
-    /// `move` or `look`.
-    std::string group = {};
-    /// What one click on the square does. At most one action has it, never an attack or a shot.
-    bool primary = false;
-};
-/// Something the square holds that the avatar cannot do from where they stand.
-struct blocked_action {
-    std::string label = {};
-    std::vector<std::string> keys = {};
-    std::string reason = {};
-};
-/// What the native mouse view prints for a square, as the facts it prints, and what the avatar can
-/// do there.
-struct tile_description {
-    std::vector<tile_part> parts = {};
-    std::vector<tile_action> actions = {};
-    std::vector<blocked_action> blocked = {};
-    /// A click on the square opens the menu of its actions instead of travelling there.
-    bool click_chooses = false;
-};
-/// The actions of `tile_action` the avatar can take on `at` now, in the order a menu lists them,
-/// the primary one first.
-auto tile_actions(const tripoint_bub_ms& at) -> std::vector<tile_action>;
-/// What the avatar sees on `at` and could do there from beside it.
-auto blocked_tile_actions(const tripoint_bub_ms& at) -> std::vector<blocked_action>;
-/// Whether a click on `at`, which offers `actions`, has to ask which one is meant: none is primary
-/// and the avatar sees a hostile creature there.
-auto click_chooses(const tripoint_bub_ms& at, const std::vector<tile_action>& actions) -> bool;
-/// Passive read of the hovered square's native description; nothing is selected or planned.
-/// Rejected with `validation_failed` outside the terrain window or on another level.
-auto describe_tile(const describe_request& request, const std::string& epoch)
-    -> std::expected<tile_description, error>;
 
 struct item_menu_request {
     std::string epoch = {};
@@ -324,9 +173,6 @@ struct expectation {
     /// are unused.
     std::optional<std::string> screen_id = std::nullopt;
 };
-/// Which expectation an invoke of an affordance carries; the engine assigns it by the arguments.
-enum class expect_scope { screen, boundary };
-auto scope_name(expect_scope scope) -> std::string;
 /// A key an invoke stands for; never on the wire.
 struct raw_input {
     game_client::input_command command = {};

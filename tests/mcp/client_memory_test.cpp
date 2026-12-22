@@ -5,6 +5,7 @@
 #include "cursesdef.h"
 #include "cursesport.h"
 #include "engine_client/engine_client_contract.h"
+#include "engine_client/tile_description.h"
 #include "game.h"
 #include "game_client/client_command.h"
 #include "game_client/client_input.h"

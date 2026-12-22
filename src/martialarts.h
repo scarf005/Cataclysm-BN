@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -9,10 +10,8 @@
 #include "game/bonuses.h"
 #include "calendar.h"
 #include "catalua_type_operators.h"
-#include "input.h"
 #include "translations.h"
 #include "type_id.h"
-#include "ui.h"
 
 enum damage_type : int;
 class Character;
@@ -20,6 +19,7 @@ class JsonObject;
 class effect;
 class item;
 struct itype;
+class uilist_callback;
 
 class weapon_category
 {
@@ -320,24 +320,12 @@ class martialart
         LUA_TYPE_OPS( martialart, id );
 };
 
-class ma_style_callback : public uilist_callback
-{
-    private:
-        size_t offset;
-        const std::vector<matype_id> &styles;
-
-    public:
-        ma_style_callback( int style_offset, const std::vector<matype_id> &selectable_styles )
-            : offset( style_offset )
-            , styles( selectable_styles )
-        {}
-
-        bool key( const input_context &ctxt, const input_event &event, int entnum, uilist *menu ) override;
-        auto row_details( const uilist &menu, int entry_index ) const -> uilist_row_details override;
-        ~ma_style_callback() override = default;
-};
-
 std::string martialart_difficulty( const matype_id &mstyle );
+
+/// The callback of a menu that lists `selectable_styles` from entry `style_offset` on: it describes
+/// the selected style, and a key opens the full text. It refers to `selectable_styles`.
+auto make_style_callback( int style_offset,
+                          const std::vector<matype_id> &selectable_styles ) -> std::unique_ptr<uilist_callback>;
 
 std::vector<matype_id> all_martialart_types();
 std::vector<matype_id> autolearn_martialart_types();

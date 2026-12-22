@@ -5,6 +5,7 @@
 #include "debug.h"
 #include "generic_readers.h"
 #include "item.h"
+#include "map/map.h"
 #include "type_id_implement.h"
 #include "utils/assign.h"
 #include "utils/generic_factory.h"

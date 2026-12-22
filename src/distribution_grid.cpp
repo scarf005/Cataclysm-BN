@@ -7,6 +7,7 @@
 #include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/submap.h"
+#include "map/submap_load_manager.h"
 #include "map/wind_tile.h"
 #include "messages.h"
 #include "options.h"

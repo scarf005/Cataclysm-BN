@@ -9,6 +9,9 @@
 
 namespace engine_client {
 
+struct describe_request;
+struct tile_description;
+
 /// Map cells the client can show: the native terrain window it wants, in columns and rows.
 struct viewport {
     int cols = 0;

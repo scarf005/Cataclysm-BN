@@ -108,6 +108,9 @@
 #include "weather/weather.h"
 #include "world.h"
 #include "game/world_type.h"
+#include "magic/spellbook_callback.h"
+#include "overmap/overmapbuffer.h"
+#include "overmap/overmapbuffer_registry.h"
 
 #include <algorithm>
 #include <array>

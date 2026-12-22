@@ -9,6 +9,7 @@
 #include "engine_client/engine_client_presentation.h"
 #include "engine_client/engine_client_world.h"
 #include "engine_client/map_perception.h"
+#include "engine_client/tile_parts.h"
 #include "game.h"
 #include "game_constants.h"
 #include "item.h"

@@ -17,6 +17,7 @@
 #include "engine_client/map_perception.h"
 #include "catacharset.h"
 #include "catalua.h"
+#include "catalua/catalua_icallback_actor.h"
 #include "catalua_hooks.h"
 #include "character.h"
 #include "character_display.h"

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "action.h"
 #include "calendar.h"
 #include "character_id.h"
 #include "coordinates.h"
@@ -10,9 +9,8 @@
 #include "enums.h"
 #include "game_constants.h"
 #include "location_vector.h"
-#include "map/mapbuffer.h"
-#include "map/mapdata.h"
-#include "map/submap_load_manager.h"
+#include "map/mapbuffer_view.h"
+#include "map/submap_load_listener.h"
 #include "memory_fast.h"
 #include "pimpl.h"
 #include "math/point.h"
@@ -652,9 +650,6 @@ class game : public submap_load_listener
         void tick_temporary_pocket_dimensions();
         /** Draw power from linked portals into vehicle batteries for vp_portal_tap parts. */
         void tick_vehicle_portal_taps();
-        /** Picks and spawns a random fish from the remaining fish list when a fish is caught. */
-        void catch_a_monster( monster *fish, const tripoint_bub_ms &pos, Character *who,
-                              const time_duration &catch_duration );
         /**
          * Get the contiguous fishable locations starting at fish_pos, out to the specificed distance.
          * @param radius Distance around the fish_pos to examine for contiguous fishable locations.
@@ -1026,8 +1021,6 @@ class game : public submap_load_listener
         // The player's last action of this turn has done that already.
         bool player_scent_updated = false;
 
-        // Map updating and monster spawning
-        void replace_stair_monsters();
         void update_stair_monsters();
         /**
          * Shift all active monsters, the shift vector is the number of

@@ -1,5 +1,8 @@
 #include "item/item_hauling.h"
 
+#include "item.h"
+#include "map/map.h"
+
 auto is_haulable(const item& item) -> bool { return !item.made_of(phase_id::LIQUID); }
 
 auto has_haulable_items(const tripoint_bub_ms& pos) -> bool {

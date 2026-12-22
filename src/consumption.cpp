@@ -36,6 +36,7 @@
 #include "pldata.h"
 #include "recipe.h"
 #include "craft/recipe_dictionary.h"
+#include "item.h"
 #include "requirements.h"
 #include "rng.h"
 #include "rot.h"

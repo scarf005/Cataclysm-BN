@@ -1,6 +1,7 @@
 #include "avatar.h"
 #include "catch/catch.hpp"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_contract.h"
 #include "engine_client/target_screen.h"
 #include "engine_client/tile_parts.h"
 #include "game.h"

@@ -1,6 +1,7 @@
 #include "engine_client/engine_client_wire.h"
 
 #include "engine_client/engine_client_panels.h"
+#include "engine_client/tile_description.h"
 #include "mcp/mcp_jsonrpc.h"
 
 #include <algorithm>

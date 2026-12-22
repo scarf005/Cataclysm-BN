@@ -6,11 +6,11 @@
 #include "event/event_bus.h"
 #include "game/bodypart.h"
 #include "game/damage.h"
+#include "magic/fake_spell.h"
 #include "magic/spell_selector.h"
 #include "sounds.h"
 #include "translations.h"
 #include "type_id.h"
-#include "ui.h"
 
 #include <functional>
 #include <map>
@@ -106,43 +106,6 @@ template <> struct enum_traits<valid_target> {
 
 template <> struct enum_traits<spell_flag> {
     static constexpr auto last = spell_flag::LAST;
-};
-
-struct fake_spell {
-    spell_id id;
-    // max level this spell can be
-    // if null pointer, spell can be up to its own max level
-    std::optional<int> max_level;
-    // level for things that need it
-    int level = 0;
-    // target tripoint is source (true) or target (false)
-    bool self = false;
-    // a chance to trigger the enchantment spells
-    int trigger_once_in = 1;
-    // a message when the enchantment is triggered
-    translation trigger_message;
-    // a message when the enchantment is triggered and is on npc
-    translation npc_trigger_message;
-
-    fake_spell() = default;
-    fake_spell(
-        const spell_id& sp_id, bool hit_self = false,
-        const std::optional<int>& max_level = std::nullopt)
-        : id(sp_id),
-          max_level(max_level),
-          self(hit_self) {}
-
-    // gets the spell with an additional override for minimum level (default 0)
-    auto get_spell(int min_level_override = 0) const -> spell;
-
-    auto operator==(const fake_spell& rhs) const -> bool;
-
-    // Borrowed from LUA_TYPE_OPS, catalua_type_operators.h
-    inline auto operator<(const fake_spell& rhs) const -> bool { return (id) < rhs.id; }
-
-    void load(const JsonObject& jo);
-    void serialize(JsonOut& json) const;
-    void deserialize(JsonIn& jsin);
 };
 
 class spell_events: public event_subscriber {
@@ -660,16 +623,6 @@ void bash_area(const spell& sp, Creature& caster, const std::set<tripoint_bub_ms
 void dash(const spell& sp, Creature& caster, const tripoint_bub_ms& target);
 void none(const spell& sp, Creature&, const tripoint_bub_ms& target);
 } // namespace spell_effect
-
-class spellbook_callback: public uilist_callback {
-private:
-    std::vector<spell_type> spells;
-
-public:
-    void add_spell(const spell_id& sp);
-    void refresh(uilist* menu) override;
-    auto row_details(const uilist& menu, int entry_index) const -> uilist_row_details override;
-};
 
 // Utility structure to run area queries over weight map. It uses shortest-path-expanding-tree,
 // similar to the ones used in pathfinding. Some spell effects, like area_pull use the final

@@ -8,7 +8,8 @@
 #include <vector>
 
 #include "color.h"
-#include "magic/magic.h"
+#include "coordinates.h"
+#include "magic/fake_spell.h"
 #include "translations.h"
 #include "type_id.h"
 #include "units.h"

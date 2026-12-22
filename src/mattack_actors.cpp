@@ -21,6 +21,7 @@
 #include "map/utils/map_functions.h"
 #include "map_iterator.h"
 #include "item/material.h"
+#include "magic/magic.h"
 #include "messages.h"
 #include "monster.h"
 #include "mtype.h"

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "calendar.h"
-#include "catalua/catalua_icallback_actor.h"
 #include "coordinates.h"
 #include "game/damage.h"
 #include "data_vars.h"
@@ -12,11 +11,9 @@
 #include "game_object.h"
 #include "gun_mode.h"
 #include "io_tags.h"
-#include "iuse.h" // use_function
 #include "item_contents.h"
 #include "event/kill_tracker.h"
 #include "location_vector.h"
-#include "overmap/overmapbuffer.h"
 #include "pimpl.h"
 #include "utils/string_id.h"
 #include "type_id.h"
@@ -666,8 +663,6 @@ class item : public location_visitable<item>, public game_object<item>
         /** Gets @ref itype::attacks, modified by this item modifiers (gunmods, DIAMOND etc.) */
         std::map<std::string, attack_statblock> get_attacks() const;
 
-        /** All damage types this item deals when used in melee (no skill modifiers etc. applied). */
-        damage_instance base_damage_melee() const;
         /** All damage types this item deals when thrown (no skill modifiers etc. applied). */
         damage_instance base_damage_thrown() const;
 

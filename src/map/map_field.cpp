@@ -25,6 +25,7 @@
 #include "make_static.h"
 #include "map.h"
 #include "map/scent_block.h"
+#include "map/submap_load_manager.h"
 #include "map_iterator.h"
 #include "mapbuffer.h"
 #include "mapdata.h"
@@ -157,36 +158,6 @@ static inline auto check_ash_flammable(const map_data_common_t& t) -> bool {
 static inline auto check_hard_flammable(const map_data_common_t& t) -> bool {
     return t.is_hard_flammable();
 }
-
-/*
-Helper function that encapsulates the logic involved in creating hot air.
-*/
-void map::create_hot_air(const tripoint_bub_ms& p, int intensity) {
-    field_type_id hot_air;
-    switch (intensity) {
-        case 1:
-            hot_air = fd_hot_air1;
-            break;
-        case 2:
-            hot_air = fd_hot_air2;
-            break;
-        case 3:
-            hot_air = fd_hot_air3;
-            break;
-        case 4:
-            hot_air = fd_hot_air4;
-            break;
-        default:
-            debugmsg("Tried to spread hot air with intensity %d", intensity);
-            return;
-    }
-
-    for (int counter = 0; counter < 5; counter++) {
-        tripoint_bub_ms dst(p + point(rng(-1, 1), rng(-1, 1)));
-        add_field(dst, hot_air, 1);
-    }
-}
-
 
 // This entire function makes very little sense. Why are the rules the way they are? Why does
 // walking into some things destroy them but not others?
@@ -824,37 +795,6 @@ void map::monster_in_field(monster& z) {
         z.apply_damage(nullptr, bodypart_id("torso"), dam, true);
         z.check_dead_state();
     }
-}
-
-auto map::get_wind_blockers(const int& winddirection, const tripoint_bub_ms& pos)
-    -> std::tuple<maptile, maptile, maptile> {
-    static const std::array<std::pair<int, std::tuple<point, point, point>>, 9> outputs = {
-        {{330, std::make_tuple(point_east, point_north_east, point_south_east)},
-         {301, std::make_tuple(point_south_east, point_east, point_south)},
-         {240, std::make_tuple(point_south, point_south_west, point_south_east)},
-         {211, std::make_tuple(point_south_west, point_west, point_south)},
-         {150, std::make_tuple(point_west, point_north_west, point_south_west)},
-         {121, std::make_tuple(point_north_west, point_north, point_west)},
-         {60, std::make_tuple(point_north, point_north_west, point_north_east)},
-         {31, std::make_tuple(point_north_east, point_east, point_north)},
-         {0, std::make_tuple(point_east, point_north_east, point_south_east)}}};
-
-    tripoint_bub_ms removepoint;
-    tripoint_bub_ms removepoint2;
-    tripoint_bub_ms removepoint3;
-    for (const std::pair<int, std::tuple<point, point, point>>& val : outputs) {
-        if (winddirection >= val.first) {
-            removepoint = tripoint_bub_ms(pos + std::get<0>(val.second));
-            removepoint2 = tripoint_bub_ms(pos + std::get<1>(val.second));
-            removepoint3 = tripoint_bub_ms(pos + std::get<2>(val.second));
-            break;
-        }
-    }
-
-    const maptile remove_tile = maptile_at(removepoint);
-    const maptile remove_tile2 = maptile_at(removepoint2);
-    const maptile remove_tile3 = maptile_at(removepoint3);
-    return std::make_tuple(remove_tile, remove_tile2, remove_tile3);
 }
 
 void map::emit_field(const tripoint_bub_ms& pos, const emit_id& src, float mul) {
@@ -1727,7 +1667,7 @@ auto process_fields_in_submap(
             if (!is_newborn && cur_fd_type_id == fd_fire_vent) {
                 if (cur.get_field_intensity() > 1) {
                     if (one_in(3)) { cur.set_field_intensity(cur.get_field_intensity() - 1); }
-                    // create_hot_air() skipped — render/audio effect only.
+                    // Hot air skipped — render/audio effect only.
                 } else {
                     auto self = SubTile{&sm, local, pos};
                     sub_add_field(self, fd_flame_burst, 1, cur.get_field_age());
@@ -1762,7 +1702,7 @@ auto process_fields_in_submap(
                     if (dst_has_flammable) { sub_add_field(dst, fd_fire, 1, 0_turns); }
                     ignite_fuel_field(dirty_context, dst, 0_turns);
                 }
-                // create_hot_air() skipped — render/audio effect only.
+                // Hot air skipped — render/audio effect only.
             }
 
             // ---- fd_gas_remover ------------------------------------------

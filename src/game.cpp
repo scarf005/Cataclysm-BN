@@ -3397,20 +3397,6 @@ void game::autopilot_vehicles()
     }
 }
 
-void game::catch_a_monster( monster *fish, const tripoint_bub_ms &pos, Character *who,
-                            const time_duration &catch_duration ) // catching function
-{
-    //spawn the corpse, rotten by a part of the duration
-    m.add_item_or_charges( pos, item::make_corpse( fish->type->id, calendar::turn + rng( 0_turns,
-                           catch_duration ) ) );
-    if( u.sees( pos ) ) {
-        u.add_msg_if_player( m_good, _( "You caught a %s." ), fish->type->nname() );
-    }
-    //quietly kill the caught
-    fish->no_corpse_quiet = true;
-    fish->die( who );
-}
-
 static bool cancel_auto_move( Character &who, const std::string &text )
 {
     if( who.has_destination() && query_yn( _( "%s Cancel Auto-move?" ), text ) )  {
@@ -16746,17 +16732,6 @@ void game::update_overmap_seen()
             } while( seen.z() >= 0 );
         }
     }
-}
-
-void game::replace_stair_monsters()
-{
-    for( auto &elem : coming_to_stairs ) {
-        elem->staircount = 0;
-        const tripoint_bub_ms pnt( elem->bub_pos().xy(), get_levz() );
-        place_critter_around( elem, pnt, 10 );
-    }
-
-    coming_to_stairs.clear();
 }
 
 // TODO: abstract out the location checking code

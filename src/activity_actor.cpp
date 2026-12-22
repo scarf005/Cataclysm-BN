@@ -1,5 +1,6 @@
 #include "activity_actor.h"
 
+#include "action.h"
 #include "action_time_scale.h"
 #include "activity_actor_definitions.h"
 #include "activity_handlers.h" // put_into_vehicle_or_drop and drop_on_map

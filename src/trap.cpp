@@ -1,5 +1,6 @@
 #include "trap.h"
 
+#include "catalua/catalua_icallback_actor.h"
 #include "utils/assign.h"
 #include "game/bodypart.h"
 #include "character.h"

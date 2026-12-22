@@ -6,6 +6,7 @@
 #include "creature.h"
 #include "enchantments/enchantment.h"
 #include "game.h"
+#include "item.h"
 #include "item/item_charge.h"
 #include "json.h"
 #include "magic/magic.h"

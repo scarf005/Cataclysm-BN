@@ -17,6 +17,7 @@
 #include "item_group.h"
 #include "json.h"
 #include "map/field_type.h"
+#include "map/map.h"
 #include "map/mapdata.h"
 #include "map/submap_fields.h"
 #include "map_iterator.h"

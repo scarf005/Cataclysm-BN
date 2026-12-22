@@ -9,6 +9,7 @@
 #include <set>
 #include <utility>
 
+#include "character.h"
 #include "utils/assign.h"
 #include "debug.h"
 #include "utils/generic_factory.h"

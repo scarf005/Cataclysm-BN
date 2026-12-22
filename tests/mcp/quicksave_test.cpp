@@ -4,6 +4,7 @@
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "cursesdef.h"
+#include "engine_client/engine_client_state.h"
 #include "engine_client/engine_client_world.h"
 #include "engine_client/game_session.h"
 #include "game.h"

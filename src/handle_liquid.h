@@ -1,8 +1,8 @@
 #pragma once
 
 #include "coordinates.h"
-#include "item/item_stack.h"
-#include "map/map.h"
+#include "type_id.h"
+#include "utils/detached_ptr.h"
 
 class item;
 class monster;

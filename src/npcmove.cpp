@@ -2671,35 +2671,6 @@ bool npc::wont_hit_friend( const tripoint_bub_ms &tar, const item &it, bool thro
     return true;
 }
 
-bool npc::enough_time_to_reload( const item &gun ) const
-{
-    int rltime = item_reload_cost( gun, *item::spawn_temporary( gun.ammo_default() ),
-                                   gun.ammo_capacity() );
-    const float turns_til_reloaded = static_cast<float>( rltime ) / get_speed();
-
-    const Creature *target = current_target();
-    if( target == nullptr ) {
-        // No target, plenty of time to reload
-        return true;
-    }
-
-    const auto distance = rl_dist( bub_pos(), target->bub_pos() );
-    const float target_speed = target->speed_rating();
-    const float turns_til_reached = distance / target_speed;
-    if( target->is_player() || target->is_npc() ) {
-        auto &c = dynamic_cast<const Character &>( *target );
-        if( sees( c ) && c.primary_weapon().is_gun() && rltime > 200 &&
-            c.primary_weapon().gun_range( true ) >
-            distance + turns_til_reloaded / target_speed ) {
-            // Don't take longer than 2 turns if player has a gun
-            return false;
-        }
-    }
-
-    // TODO: Handle monsters with ranged attacks and players with CBMs
-    return turns_til_reloaded < turns_til_reached;
-}
-
 bool npc::aim()
 {
     gun_mode mode = cbm_active.is_null() ? primary_weapon().gun_current_mode() :

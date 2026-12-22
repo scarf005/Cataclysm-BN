@@ -6,6 +6,7 @@
 #include "catalua/catalua_log.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
+#include "map/map.h"
 #include "type_id.h"
 
 #include "bionics.h"

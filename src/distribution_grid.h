@@ -2,7 +2,7 @@
 
 #include "calendar.h"
 #include "coordinates.h"
-#include "map/submap_load_manager.h"
+#include "map/submap_load_listener.h"
 #include "memory_fast.h"
 #include "math/point.h"
 #include "type_id.h"

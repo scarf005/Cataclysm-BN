@@ -4,6 +4,7 @@
 #include "catch/catch.hpp"
 #include "dispersion.h"
 #include "game.h"
+#include "item.h"
 #include "itype.h"
 #include "map/field_type.h"
 #include "map_helpers.h"

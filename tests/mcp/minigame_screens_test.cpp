@@ -2,6 +2,7 @@
 #include "client_screen_support.h"
 #include "color.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_state.h"
 #include "iuse_software_kitten.h"
 #include "iuse_software_lightson.h"
 #include "iuse_software_minesweeper.h"

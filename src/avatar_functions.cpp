@@ -1,6 +1,7 @@
 #include "avatar_functions.h"
 #include "engine_client/protocol_engine.h"
 
+#include "action.h"
 #include "activity_handlers.h"
 #include "avatar.h"
 #include "character_functions.h"
@@ -10,6 +11,7 @@
 #include "game.h"
 #include "game_inventory.h"
 #include "handle_liquid.h"
+#include "item.h"
 #include "itype.h"
 #include "locations.h"
 #include "map/field_type.h"
@@ -22,6 +24,7 @@
 #include "player_activity.h"
 #include "skill.h"
 #include "trap.h"
+#include "ui.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vehicle_part.h"

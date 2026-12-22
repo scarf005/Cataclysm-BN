@@ -15,6 +15,7 @@
 #include "flag.h"
 #include "gun_mode.h"
 #include "hsv_color.h"
+#include "item.h"
 #include "itype.h"
 #include "map/emit.h"
 #include "martialarts.h"
@@ -28,6 +29,7 @@
 #include "translations.h"
 #include "type_id.h"
 #include "item/vitamin.h"
+#include "map/map.h"
 
 #include <ranges>
 #include <vector>

@@ -9,7 +9,6 @@
 #include "calendar.h"
 #include "character.h"
 #include "enums.h"
-#include "item.h"
 #include "player.h"
 #include "pldata.h"
 #include "math/point.h"

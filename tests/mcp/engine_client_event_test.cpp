@@ -1,6 +1,7 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_event.h"
 
 #include <algorithm>

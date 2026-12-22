@@ -1,3 +1,4 @@
+#include "action.h"
 #include "avatar.h"
 #include "calendar.h"
 #include "catch/catch.hpp"

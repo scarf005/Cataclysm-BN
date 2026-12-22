@@ -118,6 +118,8 @@
 #include "vehicle/vpart_position.h"
 #include "vehicle/vpart_range.h"
 #include "item/vitamin.h"
+#include "magic/magic.h"
+#include "map/mapbuffer.h"
 #include "weather/weather.h"
 #include "weather/weather_gen.h"
 
@@ -3208,6 +3210,14 @@ bool Character::has_mission_item( int mission_id ) const
     return mission_id != -1 && has_item_with( [&mission_id]( const item & it ) {
         return it.mission_id == mission_id;
     } );
+}
+
+auto Character::has_mission_item_filter::operator()( detached_ptr<item> &&it ) -> VisitResponse
+{
+    if( it->mission_id == mission_id ) {
+        const auto destroyed = detached_ptr<item>( std::move( it ) );
+    }
+    return VisitResponse::NEXT;
 }
 
 void Character::remove_mission_items( int mission_id )
@@ -12182,20 +12192,6 @@ float Character::speed_rating() const
         ret *= 1.0f + ( static_cast<float>( get_stamina() ) / static_cast<float>( get_stamina_max() ) );
     }
     return ret;
-}
-
-item &Character::item_with_best_of_quality( const quality_id &qid )
-{
-    int maxq = max_quality( qid );
-    auto items_with_quality = items_with( [qid]( const item & it ) {
-        return it.has_quality( qid );
-    } );
-    for( item *it : items_with_quality ) {
-        if( it->get_quality( qid ) == maxq ) {
-            return *it;
-        }
-    }
-    return null_item_reference();
 }
 
 int Character::run_cost( int base_cost, bool diag ) const

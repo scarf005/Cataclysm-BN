@@ -1,3 +1,4 @@
+#include "action.h"
 #include "avatar.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"

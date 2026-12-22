@@ -9,6 +9,7 @@
 #include "itype.h"
 #include "utils/generic_factory.h"
 #include "generic_readers.h"
+#include "magic/magic.h"
 #include "mtype.h"
 #include "monster.h"
 #include "rng.h"

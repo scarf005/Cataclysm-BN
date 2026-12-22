@@ -10,6 +10,7 @@
 #include "game/damage.h"
 #include "item.h"
 #include "itype.h"
+#include "magic/magic.h"
 #include "monster.h"
 #include "player.h"
 #include "recipe.h"

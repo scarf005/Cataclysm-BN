@@ -13,6 +13,7 @@
 #include "utils/enum_conversions.h"
 #include "enums.h"
 #include "game.h"
+#include "item.h"
 #include "map/field.h"
 #include "map/map.h"
 #include "map_iterator.h"

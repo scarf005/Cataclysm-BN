@@ -9,6 +9,7 @@
 #include "game.h"
 #include "map/field.h"
 #include "map/map.h"
+#include "map/mapbuffer.h"
 #include "map/mapdata.h"
 #include "map/submap.h"
 #include "map_memory.h"
