@@ -7,6 +7,7 @@
 #include "game_client/client_memory.h"
 #include "input.h"
 #include "item.h"
+#include "itype.h"
 #include "json.h"
 #include "map/map.h"
 #include "mcp/mcp_session.h"
@@ -91,6 +92,14 @@ auto unmoved(census all, const std::set<std::string>& movable) -> census {
     return all;
 }
 
+auto without_liquids(census all) -> census {
+    std::erase_if(all, [](const auto& entry) {
+        const auto& type = entry.first.first;
+        return itype_id(type.substr(0, type.find('#')))->phase == LIQUID;
+    });
+    return all;
+}
+
 auto difference(const census& before, const census& after) -> std::string {
     auto text = std::string{};
     const auto note = [&](const auto& key, const std::int64_t was, const std::int64_t is) {
@@ -133,6 +142,8 @@ struct outcome {
     std::set<std::string> movable;
     int moves_spent = 0;
     bool costs_when_refused = false;
+    /// Liquid was poured out: on the ground it is a wet square, not an item.
+    bool poured = false;
     bool stuck = false;
 };
 
@@ -193,6 +204,7 @@ auto run_branch(const branch_of& of) -> outcome {
         // the character's own square.
         constexpr auto pours = std::array<int, 2>{'g', '.'};
         const auto later = read - given;
+        result.poured = result.poured || later >= 12;
         const auto key =
             later < 12 ? refusals[later % refusals.size()] : pours[later % pours.size()];
         return input_event(key, input_event_t::keyboard);
@@ -218,6 +230,10 @@ auto run_branch(const branch_of& of) -> outcome {
     game_client::memory::set_input_provider({});
     result.moves_spent = moves + gained - you.get_moves();
     result.after = owned(around, false);
+    if (result.poured) {
+        result.before = without_liquids(std::move(result.before));
+        result.after = without_liquids(std::move(result.after));
+    }
     return result;
 }
 
