@@ -1576,6 +1576,19 @@ auto hiding_place() -> ter_id {
     return found->id;
 }
 
+/// A tank that gives out whatever liquid it was filled with, so its description reads its
+/// variables.
+auto universal_tank() -> furn_id {
+    const auto& all = furn_t::get_all();
+    const auto found = std::ranges::find_if(all, [](const auto& furniture) {
+        const auto& grid = furniture.fluid_grid;
+        return grid && grid->role == fluid_grid_role::tank && grid->allow_output
+            && grid->universal_liquids;
+    });
+    REQUIRE(found != all.end());
+    return found->id;
+}
+
 /// Mounting takes the rider to the horse, so the avatar steps aside for it first.
 auto ride_horse_at(const tripoint_bub_ms& at) -> void {
     auto& you = get_avatar();
@@ -1985,7 +1998,7 @@ TEST_CASE(
         };
         auto* const submap = here.get_submap_at(pickup_test_pos);
         REQUIRE(submap != nullptr);
-        submap->set_all_furn(furn_id("test_fluid_tank"));
+        submap->set_all_furn(universal_tank());
         const auto restore = on_out_of_scope([&] { submap->set_all_furn(f_null); });
         here.build_map_cache(0, true);
         const auto* const none = vars_of(near_door);
