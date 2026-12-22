@@ -4283,8 +4283,6 @@ void overmap::place_nemesis(const tripoint_abs_omt p) {
     add_mon_group(nemesis);
 }
 
-auto overmap::global_base_point() const -> point_abs_omt { return project_to<coords::omt>(loc); }
-
 auto overmap::open(const dimension_id& dim_id) -> void {
     const auto ter_reader = [&](std::istream& fin) {
         overmap::unserialize(fin, string_format("overmap terrain %d.%d", loc.x(), loc.y()));

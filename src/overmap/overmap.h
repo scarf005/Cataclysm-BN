@@ -373,9 +373,6 @@ public:
      */
     auto is_omt_generated(const tripoint_om_omt& loc) const -> bool;
 
-    /** Returns the (0, 0) corner of the overmap in the global coordinates. */
-    auto global_base_point() const -> point_abs_omt;
-
     // TODO: Should depend on coordinates
     auto get_settings() const -> const regional_settings& { return *settings; }
 
