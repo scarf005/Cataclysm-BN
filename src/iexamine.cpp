@@ -8624,9 +8624,9 @@ void iexamine::portal( player &p, const tripoint_bub_ms &examp )
     const auto dest_sm = project_to<coords::sm>( pt->target_pos ) -
                          tripoint_rel_sm( g_half_mapsize, g_half_mapsize, 0 );
 
-    g->travel_to_dimension( pt->target_dim_id, wt_id, std::nullopt, dest_sm );
-
-    p.setpos( pt->target_pos );
+    if( g->travel_to_dimension( pt->target_dim_id, wt_id, std::nullopt, dest_sm ) ) {
+        p.setpos( pt->target_pos );
+    }
 }
 
 void iexamine::migo_nerve_cluster( player &p, const tripoint_bub_ms &examp )

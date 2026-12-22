@@ -331,14 +331,9 @@ void map_memory::load( const tripoint_abs_ms &pos )
     dbg( DL::Info ) << "[LOAD] Done.";
 }
 
-bool map_memory::save( const tripoint_abs_ms &pos )
+auto map_memory::save() const -> bool
 {
-    const auto sm_center = project_to<coords::sm>( pos );
-
-    clear_cache();
-    replaced();
-
-    dbg( DL::Info ) << "N submaps before save: " << submaps.size();
+    dbg( DL::Info ) << "N submaps to save: " << submaps.size();
 
     // Since mm_submaps are always allocated in regions,
     // we are certain that each region will be filled.
@@ -348,13 +343,6 @@ bool map_memory::save( const tripoint_abs_ms &pos )
         const auto within_reg = project_remain<coords::mmr>( it.first ).remainder;
         regions[reg].submaps[within_reg.x()][within_reg.y()] = it.second;
     }
-
-    const point mm_hsize_p( g_mapsize, g_mapsize );
-    half_open_rectangle<point_abs_sm> rect_keep( sm_center.xy() - mm_hsize_p,
-            sm_center.xy() + mm_hsize_p );
-
-    dbg( DL::Info ) << "[SAVE] Saving memory map around " << sm_center << ". Keeping submaps within "
-                    << rect_keep.p_min << "->" << rect_keep.p_max;
 
     bool result = true;
 
@@ -373,17 +361,24 @@ bool map_memory::save( const tripoint_abs_ms &pos )
             result = result & res;
         }
     }
-    // Not before every write has worked, or a failed save would forget the regions far away.
+
+    dbg( DL::Info ) << "[SAVE] Done.";
+
+    return result;
+}
+
+void map_memory::forget_far( const tripoint_abs_ms &pos )
+{
+    clear_cache();
+    replaced();
+    const auto center = project_to<coords::sm>( pos ).xy();
+    const auto rect_keep = half_open_rectangle<point_abs_sm>( center - point( g_mapsize, g_mapsize ),
+                           center + point( g_mapsize, g_mapsize ) );
     std::erase_if( submaps, [&]( const auto & entry ) {
         const auto start = project_to<coords::sm>( project_to<coords::mmr>( entry.first ) ).xy();
         const auto end = start + point_rel_sm( MM_REG_SIZE, MM_REG_SIZE );
         return !half_open_rectangle<point_abs_sm>( start, end ).overlaps( rect_keep );
     } );
-
-    dbg( DL::Info ) << "[SAVE] Done.";
-    dbg( DL::Info ) << "N submaps after save: " << submaps.size();
-
-    return result;
 }
 
 void map_memory::clear()

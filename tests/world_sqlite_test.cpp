@@ -9,11 +9,17 @@
 #include "filesystem.h"
 #include "game.h"
 #include "init.h"
+#include "item.h"
+#include "iuse_actor.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/mapbuffer_registry.h"
 #include "map/submap.h"
+#include "map_helpers.h"
 #include "map_memory.h"
+#include "monster.h"
+#include "npc.h"
+#include "player_helpers.h"
 #include "sqlite3.h"
 #include "state_helpers.h"
 #include "thread_pool.h"
@@ -385,7 +391,8 @@ TEST_CASE("a dimension deleted after a packed save stays away", "[world][sqlite]
 }
 
 /// A hook of the save writes a file that the server refuses, so the commit fails. The list of
-/// characters must not name one whose first save has failed.
+/// characters must not name one whose first save has failed, and the character must still remember
+/// a part of the map that is far away.
 TEST_CASE("a character whose first save failed is not in the list", "[world][save]") {
     clear_all_state();
     auto* const w = g->get_active_world();
@@ -406,8 +413,11 @@ TEST_CASE("a character whose first save failed is not in the list", "[world][sav
         CHECK_FALSE(w->write_to_file("../outside.json", write_text, ""));
     };
     hooks["on_game_save"] = save_hooks;
+    const auto far = g->u.abs_pos() + tripoint_rel_ms(5000, 0, 0);
+    g->u.memorize_symbol(far, 7);
     CHECK_FALSE(g->save(false));
     CHECK_FALSE(w->info->save_exists(save));
+    CHECK(g->u.get_memorized_symbol(far) == 7);
     hooks["on_game_save"] = old_hooks;
     CHECK(g->save(false));
     CHECK(w->info->save_exists(save));
@@ -422,8 +432,51 @@ TEST_CASE("map memory outlives a save that failed", "[world][save][map_memory]")
     const auto pos = tripoint_abs_ms(12345, 23456, 0);
     memory.memorize_symbol(pos, 7);
     g->u.set_save_id(std::string(250, 'x'));
-    CHECK_THROWS(memory.save(pos));
+    CHECK_THROWS(memory.save());
     CHECK(memory.get_symbol(pos) == 7);
+}
+
+/// The server refuses a character whose file name would be too long, so the save before a travel to
+/// another dimension fails. The player must stay in the seat, next to the same monster and NPC.
+TEST_CASE("a travel whose save failed leaves everyone in place", "[world][save][dimension]") {
+    clear_all_state();
+    auto& u = get_avatar();
+    const auto old_id = u.get_save_id();
+    const auto cleanup = on_out_of_scope([&]() {
+        u.set_save_id(old_id);
+        clear_all_state();
+    });
+    auto& here = get_map();
+    const auto seat = u.bub_pos();
+    REQUIRE(here.add_vehicle(vproto_id("bicycle_test"), seat, 0_degrees, 0, 0));
+    here.board_vehicle(seat, &u);
+    u.controlling_vehicle = true;
+    REQUIRE(u.in_vehicle);
+    const auto start = u.abs_pos();
+    spawn_test_monster("mon_zombie", seat + tripoint(5, 0, 0)).set_hp(17);
+    const auto npc_id = spawn_npc(seat + tripoint(0, 5, 0), "test_talker").getID();
+
+    auto device = item::spawn("rock");
+    device->set_var("portal_linked", true);
+    device->set_var("linked_dim_id", "default");
+    device->set_var("linked_pos_x", start.x() + 500);
+    device->set_var("linked_pos_y", start.y());
+    auto portal = iuse_portal_link();
+    portal.can_return = true;
+    portal.charges_per_use = 1;
+    u.set_save_id(std::string(250, 'x'));
+    CHECK(portal.use(u, *device, false, seat) == 0);
+
+    CHECK_FALSE(device->has_var("origin_stored"));
+    CHECK(u.abs_pos() == start);
+    CHECK(u.in_vehicle);
+    CHECK(u.controlling_vehicle);
+    auto* const zombie = g->critter_at<monster>(seat + tripoint(5, 0, 0));
+    REQUIRE(zombie != nullptr);
+    CHECK(zombie->get_hp() == 17);
+    auto* const talker = g->critter_at<npc>(seat + tripoint(0, 5, 0));
+    REQUIRE(talker != nullptr);
+    CHECK(talker->getID() == npc_id);
 }
 
 /// BN reports a damaged file of a V1 world and makes the part again.

@@ -45,20 +45,34 @@ auto whole_path( const std::string &path ) -> std::string
     return std::string( whole.begin(), whole.end() );
 }
 
-/// Ask the server, which alone reads and writes the save folder. Throws what went wrong.
-auto ask( const std::string &method, const json &params,
-          const std::optional<std::string_view> document = std::nullopt ) -> calculation::world_answer
+/// Ask the server, which alone reads and writes the save folder. Throws what went wrong. The answer
+/// can hold something for tell_set_aside().
+auto ask_silently( const std::string &method, const json &params,
+                   const std::optional<std::string_view> document = std::nullopt ) -> calculation::world_answer
 {
     auto answer = calculation::ask_world( method, params, document );
     if( !answer ) {
         throw std::runtime_error( answer.error() );
     }
-    if( const auto path = answer->result.find( "set_aside" ); path != answer->result.end() ) {
+    return std::move( *answer );
+}
+
+/// This can show a popup, which draws the game, so do not hold a lock.
+auto tell_set_aside( const json &result ) -> void
+{
+    if( const auto path = result.find( "set_aside" ); path != result.end() ) {
         calculation::tell_player( string_format(
                                       _( "Something else changed the world after its last save, so that save was not used.  It is kept in:\n%s" ),
                                       path->get<std::string>() ) );
     }
-    return std::move( *answer );
+}
+
+auto ask( const std::string &method, const json &params,
+          const std::optional<std::string_view> document = std::nullopt ) -> calculation::world_answer
+{
+    auto answer = ask_silently( method, params, document );
+    tell_set_aside( answer.result );
+    return answer;
 }
 
 /// Checks of mods run without the server. They make worlds, but never save a game.
@@ -67,7 +81,8 @@ auto has_server() -> bool { return calculation::configured_server().port != 0; }
 auto create_database( const WORLDINFO &info ) -> void
 {
     if( has_server() && info.world_save_format == save_format::V2_COMPRESSED_SQLITE3 ) {
-        ask( "world.create", {{ "folder", whole_path( info.folder_path() ) }} );
+        // open() holds its lock here, so no message may open.
+        ask_silently( "world.create", {{ "folder", whole_path( info.folder_path() ) }} );
     }
 }
 
@@ -370,18 +385,22 @@ auto world::open( const bool again ) const -> uint64_t
 {
     // The threads that load the map ask too, and only one of them may open the world.
     static auto opening = std::mutex{};
-    const auto lock = std::lock_guard( opening );
-    if( again || opened_world != this ) {
-        opened_world = nullptr;
-        create_database( *info );
-        opened_number = ask( "world.open", {{ "folder", whole_path( info->folder_path() ) }} )
-        .result.at( "world" ).get<uint64_t>();
-        if( saves_allowed ) {
-            ask( "world.loaded", {{ "world", opened_number }} );
-        }
-        opened_world = this;
+    auto lock = std::unique_lock( opening );
+    if( !again && opened_world == this ) {
+        return opened_number;
     }
-    return opened_number;
+    opened_world = nullptr;
+    create_database( *info );
+    const auto opened = ask_silently( "world.open", {{ "folder", whole_path( info->folder_path() ) }} );
+    const auto number = opened.result.at( "world" ).get<uint64_t>();
+    opened_number = number;
+    if( saves_allowed ) {
+        ask_silently( "world.loaded", {{ "world", number }} );
+    }
+    opened_world = this;
+    lock.unlock();
+    tell_set_aside( opened.result );
+    return number;
 }
 
 auto world::request( const std::string &method, json params,

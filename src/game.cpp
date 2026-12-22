@@ -1925,7 +1925,7 @@ bool game::cleanup_at_end()
             characters.erase( curchar );
         }
 
-        if( characters.empty() ) {
+        if( world_saved && characters.empty() ) {
             bool queryDelete = false;
             bool queryReset = false;
 
@@ -1968,7 +1968,7 @@ bool game::cleanup_at_end()
             } else if( queryReset || get_option<std::string>( "WORLD_END" ) == "reset" ) {
                 world_generator->delete_world( world_generator->active_world->info->world_name, false );
             }
-        } else if( get_option<std::string>( "WORLD_END" ) != "keep" ) {
+        } else if( world_saved && get_option<std::string>( "WORLD_END" ) != "keep" ) {
             std::string tmpmessage;
             for( auto &character : characters ) {
                 tmpmessage += "\n  ";
@@ -4740,6 +4740,7 @@ bool game::save( bool quitting )
             world_generator->save_last_world_info();
 
             auto duration = world->commit_save_tx();
+            u.forget_far_map_memory();
             world_generator->active_world->info->add_save( save_t::from_save_id( u.get_save_id() ) );
             moves_since_last_save = 0;
             save_progress::mark_saved();
@@ -16130,6 +16131,9 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
 
     {
         ZoneScopedN( "travel_unload" );
+        const auto in_vehicle = player.in_vehicle;
+        const auto controlling_vehicle = player.controlling_vehicle;
+        auto saved = false;
         unload_npcs();
         for( monster &critter : all_monsters() ) {
             despawn_monster( critter );
@@ -16144,14 +16148,21 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
             active_world->start_save_tx();
             get_overmapbuffer( current_dimension_id_ ).save( current_dimension_id_ );
             MAPBUFFER_REGISTRY.get( old_dim_id ).save();
-            if( !save_dimension_data() || !player.save_map_memory() ) {
-                active_world->rollback_save_tx();
-                return false;
+            if( save_dimension_data() && player.save_map_memory() ) {
+                active_world->commit_save_tx();
+                saved = true;
             }
-            active_world->commit_save_tx();
         } catch( const std::exception &err ) {
-            active_world->rollback_save_tx();
             popup( _( "Failed to save map data: %s" ), err.what() );
+        }
+        if( !saved ) {
+            active_world->rollback_save_tx();
+            load_npcs();
+            here.spawn_monsters( true );
+            if( in_vehicle ) {
+                here.board_vehicle( player.bub_pos(), &player );
+                player.controlling_vehicle = controlling_vehicle;
+            }
             return false;
         }
     }
