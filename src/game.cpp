@@ -4716,6 +4716,7 @@ bool game::save( bool quitting )
             world_generator->active_world->info->add_save( save_t::from_save_id( u.get_save_id() ) );
 
             auto duration = world->commit_save_tx();
+            moves_since_last_save = 0;
             add_msg( m_info, _( "World Saved (took %dms)." ), duration );
             return true;
         }
@@ -17263,10 +17264,9 @@ void game::quicksave()
 
     time_t now = time( nullptr ); //timestamp for start of saving procedure
 
-    //perform save
+    // A save that failed leaves the progress unsaved, so that the next quicksave tries again.
     save( false );
-    //Now reset counters for autosaving, so we don't immediately autosave after a quicksave or autosave.
-    moves_since_last_save = 0;
+    // The next autosave waits its interval after a failure too, instead of failing again every few turns.
     last_save_timestamp = now;
 }
 
