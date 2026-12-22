@@ -22,6 +22,7 @@
 #include "map_iterator.h"
 #include "mapgen.h"
 #include "mapgen/cellular_automata.h"
+#include "mapgen/grove.h"
 #include "mapgen_async.h"
 #include "mapgen_constructor.h"
 #include "mapgen_functions.h"
@@ -1687,40 +1688,6 @@ static auto mx_jabberwock(mapgen_constructor& m, const tripoint_abs_omt& /*loc*/
     // A rare chance to spawn a fleshy shambler, which can then evolve into a flesh
     // golem/jabberwock.
     m.add_spawn(mon_fleshy_shambler, 1, {SEEX, SEEY});
-    return true;
-}
-
-static auto mx_grove(mapgen_constructor& m, const tripoint_abs_omt& /*abs_offset*/) -> bool {
-    // From wikipedia - The main meaning of "grove" is a group of trees that grow close together,
-    // generally without many bushes or other plants underneath.
-
-    // This map extra finds the first tree in the area, and then converts all trees, young trees,
-    // and shrubs in the area into that type of tree.
-
-    ter_id tree;
-    bool found_tree = false;
-    for (int i = 0; i < SEEX * 2; i++) {
-        for (int j = 0; j < SEEY * 2; j++) {
-            const point_omt_ms location(i, j);
-            if (m.has_flag_ter(TFLAG_TREE, location)) {
-                tree = m.ter(location);
-                found_tree = true;
-            }
-        }
-    }
-
-    if (!found_tree) { return false; }
-
-    for (int i = 0; i < SEEX * 2; i++) {
-        for (int j = 0; j < SEEY * 2; j++) {
-            const point_omt_ms location(i, j);
-            if (m.has_flag_ter(TFLAG_SHRUB, location) || m.has_flag_ter(TFLAG_TREE, location)
-                || m.has_flag_ter(TFLAG_YOUNG, location)) {
-                m.ter_set(location, tree);
-            }
-        }
-    }
-
     return true;
 }
 
