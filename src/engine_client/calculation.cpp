@@ -23,6 +23,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "engine_client/calculation.h"
+#include "output.h"
 #include "thread_pool.h"
 
 #include <algorithm>
@@ -54,12 +55,17 @@ constexpr auto no_socket = -1;
 
 constexpr auto port_variable = "EXP_CALC_PORT";
 constexpr auto token_variable = "EXP_CALC_TOKEN";
+constexpr auto generation_variable = "EXP_CALC_GENERATION";
 /// The version of the framing and the greeting. exp-server has the same.
 constexpr auto protocol_version = 1;
 /// The longest line in either direction. exp-server has the same limit.
 constexpr auto max_line = size_t{4} * 1024 * 1024;
 /// Far above the time of any calculation, so that only a broken server exceeds it.
 constexpr auto patience = std::chrono::seconds(5);
+/// A save can wait for a slow disk.
+constexpr auto world_patience = std::chrono::minutes(5);
+/// The server started another engine, so this one must not write anything.
+constexpr auto stale_code = -32001;
 
 auto take_variable(const char* name) -> std::string {
     const auto* const value = std::getenv(name);
@@ -78,6 +84,8 @@ auto server_from_environment() -> calculation::server {
     const auto port = take_variable(port_variable);
     auto found = calculation::server{.port = 0, .token = take_variable(token_variable)};
     std::from_chars(port.data(), port.data() + port.size(), found.port);
+    const auto start = take_variable(generation_variable);
+    std::from_chars(start.data(), start.data() + start.size(), found.generation);
     if (found.port < 1 || found.port > 65535) { found.port = 0; }
     return found;
 }
@@ -94,6 +102,7 @@ auto gone = std::atomic<bool>{false};
 /// Workers cannot show a message, so theirs wait for the main thread.
 auto reports_lock = std::mutex{};
 auto waiting_reports = std::vector<std::string>{};
+auto waiting_messages = std::vector<std::string>{};
 
 auto close_socket(socket_type handle) -> void {
 #if defined(_WIN32)
@@ -176,6 +185,30 @@ auto set_option(socket_type handle, socket_option option, const T& value) -> boo
     return setsockopt(handle, option.level, option.name, text, sizeof(value)) == 0;
 }
 
+/// Every connection is a stream of numbered requests, which goes on after a reconnect.
+auto last_stream = std::atomic<std::uint64_t>{0};
+
+struct question {
+    const std::string& name;
+    const json& input;
+    std::optional<std::string_view> document;
+    std::chrono::milliseconds patience;
+};
+
+struct reply_frame {
+    json head;
+    std::string document;
+
+    auto result() const -> std::expected<json, std::string> {
+        if (const auto error = head.find("error"); error != head.end()) {
+            return std::unexpected("the server refused: " + error->dump());
+        }
+        return head.at("result");
+    }
+};
+
+using reply = std::expected<reply_frame, std::string>;
+
 /// The connection of one thread. It stays open between calculations.
 class connection {
 public:
@@ -184,18 +217,22 @@ public:
     auto operator=(const connection&) -> connection& = delete;
     ~connection() { disconnect(); }
 
-    auto ask(const std::string& name, const json& input) -> std::expected<json, std::string> {
+    auto is_open() const -> bool { return handle_ != no_socket; }
+
+    auto ask(const question& asked) -> reply {
         const auto now = generation.load();
         if (now != generation_) { disconnect(); }
         generation_ = now;
-        deadline_ = clock_type::now() + patience;
+        deadline_ = clock_type::now() + asked.patience;
         const auto reused = handle_ != no_socket;
-        // A repeat keeps the id, so that a server could recognize it.
-        const auto request = json{{"id", ++id_}, {"method", name}, {"params", input}};
-        auto answer = attempt(request);
+        // A repeat keeps the id, so that the server applies a change of the world only once.
+        auto request = json{{"id", ++id_}, {"method", asked.name}, {"params", asked.input}};
+        if (asked.document) { request["bytes"] = asked.document->size(); }
+        const auto document = asked.document.value_or(std::string_view{});
+        auto answer = attempt(request, document);
         // The server may have closed an old connection. A second request changes nothing there.
-        if (!answer && reused && handle_ == no_socket && clock_type::now() < deadline_) {
-            answer = attempt(request);
+        if (!answer && reused && !is_open() && clock_type::now() < deadline_) {
+            answer = attempt(request, document);
         }
         return answer;
     }
@@ -212,13 +249,13 @@ private:
         return std::unexpected(std::move(reason));
     }
 
-    auto attempt(const json& request) -> std::expected<json, std::string> {
+    auto attempt(const json& request, std::string_view document) -> reply {
         if (handle_ == no_socket) {
             if (const auto ready = connect_and_greet(); !ready) {
                 return std::unexpected(ready.error());
             }
         }
-        return exchange(request);
+        return exchange(request, document);
     }
 
     auto connect_and_greet() -> std::expected<void, std::string> {
@@ -241,10 +278,14 @@ private:
             gone = true;
             return broken("could not connect to the server");
         }
-        const auto hello = exchange(
-            {{"id", 0},
-             {"method", "exp.calc.hello"},
-             {"params", {{"version", protocol_version}, {"token", current_server.token}}}});
+        auto greeting = json{{"version", protocol_version}, {"token", current_server.token}};
+        if (current_server.generation != 0) {
+            greeting["generation"] = current_server.generation;
+            greeting["stream"] = stream_;
+        }
+        const auto hello =
+            exchange({{"id", 0}, {"method", "exp.calc.hello"}, {"params", greeting}}, {})
+                .and_then(&reply_frame::result);
         if (!hello) { return broken(hello.error()); }
         if (!hello->is_object() || hello->value("version", json{}) != protocol_version) {
             return broken("the server speaks another version");
@@ -268,7 +309,8 @@ private:
             && set_option(handle_, {.level = SOL_SOCKET, .name = SO_SNDTIMEO}, limit);
     }
 
-    auto exchange(json request) -> std::expected<json, std::string> {
+    /// Send a line and the raw bytes of a document. An answer has the same form.
+    auto exchange(json request, std::string_view document) -> reply {
         request["jsonrpc"] = "2.0";
         auto line = std::string{};
         try {
@@ -278,18 +320,25 @@ private:
             return std::unexpected(std::string("the request cannot be written: ") + error.what());
         }
         if (line.size() > max_line) { return std::unexpected("the request is too long"); }
-        if (!send_all(line)) { return broken("the server did not take the request"); }
-        if (!receive_line(line)) { return broken("the server did not answer"); }
+        if (!send_all(line) || !send_all(document)) {
+            return broken("the server did not take the request");
+        }
+        auto answer = reply_frame{};
+        if (!receive_line(line, answer.document)) { return broken("the server did not answer"); }
 
-        const auto reply = json::parse(line, nullptr, false);
-        if (!reply.is_object() || reply.value("id", json{}) != request.at("id")
-            || reply.contains("result") == reply.contains("error")) {
+        answer.head = json::parse(line, nullptr, false);
+        if (!answer.head.is_object() || answer.head.value("id", json{}) != request.at("id")
+            || answer.head.contains("result") == answer.head.contains("error")) {
             return broken("the server sent something else than an answer");
         }
-        if (const auto error = reply.find("error"); error != reply.end()) {
-            return std::unexpected("the server refused: " + error->dump());
+        const auto size = answer.head.value("bytes", json(0));
+        if (!size.is_number_unsigned() && size != 0) { return broken("a document without a size"); }
+        while (answer.document.size() < size.get<size_t>()) {
+            if (!receive_some(answer.document)) { return broken("the document ended early"); }
         }
-        return reply.at("result");
+        // The server sends nothing without a request, so an answer ends with the bytes received.
+        if (answer.document.size() != size.get<size_t>()) { return broken("too long an answer"); }
+        return answer;
     }
 
     auto send_all(std::string_view bytes) -> bool {
@@ -308,26 +357,61 @@ private:
         return true;
     }
 
-    /// The server sends nothing without a request, so an answer ends with the bytes received.
-    auto receive_line(std::string& line) -> bool {
-        line.clear();
+    auto receive_some(std::string& bytes) -> bool {
         char buffer[16384];
         while (limit_wait()) {
             const auto count = recv(handle_, buffer, static_cast<int>(sizeof(buffer)), 0);
             if (count < 0 && was_interrupted()) { continue; }
-            if (count <= 0 || line.size() + static_cast<size_t>(count) > max_line) { return false; }
-            line.append(buffer, static_cast<size_t>(count));
-            const auto* const end = std::memchr(buffer, '\n', static_cast<size_t>(count));
-            if (end != nullptr) { return end == buffer + count - 1; }
+            if (count > 0) { bytes.append(buffer, static_cast<size_t>(count)); }
+            return count > 0;
         }
         return false;
+    }
+
+    /// `rest` gets what arrived after the line.
+    auto receive_line(std::string& line, std::string& rest) -> bool {
+        line.clear();
+        auto end = std::string::npos;
+        for (auto seen = size_t{0}; end == std::string::npos; end = line.find('\n', seen)) {
+            seen = line.size();
+            if (seen > max_line || !receive_some(line)) { return false; }
+        }
+        rest = line.substr(end + 1);
+        line.resize(end);
+        return true;
     }
 
     socket_type handle_ = no_socket;
     std::uint64_t generation_ = 0;
     std::uint64_t id_ = 0;
+    std::uint64_t stream_ = ++last_stream;
     clock_type::time_point deadline_;
 };
+
+/// Null when the thread has ended, for example in the destructor of a global.
+auto thread_link() -> connection* {
+    thread_local auto ended = false;
+    struct owner {
+        connection link;
+        ~owner() { ended = true; }
+    };
+    thread_local owner mine;
+    return ended ? nullptr : &mine.link;
+}
+
+/// End the program at once, so that nothing of this turn can reach a save. Tests get an exception.
+[[noreturn]] auto fail(const std::string& text) -> void {
+    if (test_mode) { throw std::runtime_error(text); }
+    DebugLog(DL::Error, DC::Main) << text;
+    flush_debug_log();
+    if (!is_pool_worker_thread()) { catacurses::endwin(); }
+    // The client shows this line. An exception could end in a Lua script or a handler that goes on.
+    std::cerr << "mcp: the engine is exiting: " << text << ". The game goes on from the last save."
+              << std::endl;
+    std::_Exit(EXIT_FAILURE);
+}
+
+constexpr auto no_server = "this program was started without exp-server";
 
 } // namespace
 
@@ -342,11 +426,32 @@ auto use_server(server other) -> void {
 }
 
 auto ask(const std::string& name, const json& input) -> std::expected<json, std::string> {
-    if (current_server.port == 0) {
-        return std::unexpected("this program was started without exp-server");
+    if (current_server.port == 0) { return std::unexpected(no_server); }
+    auto* const link = thread_link();
+    if (link == nullptr) { return std::unexpected("this thread has ended"); }
+    return link->ask({.name = name, .input = input, .document = {}, .patience = patience})
+        .and_then(&reply_frame::result);
+}
+
+auto ask_world(
+    const std::string& name, const json& input, const std::optional<std::string_view> document)
+    -> std::expected<world_answer, std::string> {
+    if (current_server.port == 0) { fail(name + " failed: " + no_server); }
+    auto* const link = thread_link();
+    if (link == nullptr) { return std::unexpected("this thread has ended"); }
+    auto answer = link->ask(
+        {.name = name, .input = input, .document = document, .patience = world_patience});
+    if (!answer) {
+        if (!link->is_open()) { fail(name + " failed: " + answer.error()); }
+        return std::unexpected(answer.error());
     }
-    thread_local auto link = connection{};
-    return link.ask(name, input);
+    if (const auto error = answer->head.find("error"); error != answer->head.end()) {
+        const auto message = error->value("message", std::string{});
+        if (error->value("code", 0) == stale_code) { fail(name + " failed: " + message); }
+        return std::unexpected(message);
+    }
+    return world_answer{
+        .result = std::move(answer->head["result"]), .document = std::move(answer->document)};
 }
 
 auto demand(
@@ -363,15 +468,7 @@ auto demand(
         return std::nullopt;
     }();
     if (!reason) { return; }
-    const auto text = "The calculation " + name + " failed: " + *reason;
-    if (test_mode) { throw std::runtime_error(text); }
-    DebugLog(DL::Error, DC::Main) << text;
-    flush_debug_log();
-    if (!is_pool_worker_thread()) { catacurses::endwin(); }
-    // The client shows this line. An exception could end in a Lua script or a handler that goes on.
-    std::cerr << "mcp: the engine is exiting: " << text << ". The game goes on from the last save."
-              << std::endl;
-    std::_Exit(EXIT_FAILURE);
+    fail("The calculation " + name + " failed: " + *reason);
 }
 
 auto report(const std::string& name, const std::string& reason) -> void {
@@ -397,12 +494,26 @@ auto report(const std::string& name, const std::string& reason) -> void {
     }
 }
 
-auto show_worker_reports() -> void {
-    const auto reports = [] {
+auto tell_player(const std::string& text) -> void {
+    DebugLog(DL::Warn, DC::Main) << text;
+    if (is_pool_worker_thread()) {
         const auto guard = std::lock_guard(reports_lock);
-        return std::exchange(waiting_reports, {});
-    }();
+        waiting_messages.push_back(text);
+    } else {
+        popup("%s", text);
+    }
+}
+
+auto show_worker_reports() -> void {
+    auto reports = std::vector<std::string>{};
+    auto messages = std::vector<std::string>{};
+    {
+        const auto guard = std::lock_guard(reports_lock);
+        reports.swap(waiting_reports);
+        messages.swap(waiting_messages);
+    }
     for (const auto& text : reports) { debugmsg("%s", text); }
+    for (const auto& text : messages) { popup("%s", text); }
 }
 
 } // namespace calculation
