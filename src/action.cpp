@@ -835,7 +835,7 @@ bool can_examine_at( const tripoint_bub_ms &p )
         return true;
     }
 
-    const auto *const c = g->critter_at( p, true );
+    const auto *const c = g->critter_at( p );
     if( c != nullptr && ( p != u.bub_pos() || u.is_mounted() ) && u.sees( *c ) ) {
         return true;
     }

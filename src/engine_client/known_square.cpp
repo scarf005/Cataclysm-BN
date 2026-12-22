@@ -2,10 +2,12 @@
 
 #include "avatar.h"
 #include "engine_client/lua_attitude_record.h"
+#include "engine_client/map_perception.h"
 #include "game.h"
 #include "map/map.h"
 #include "monster.h"
 #include "npc.h"
+#include "vehicle/vpart_position.h"
 
 static const auto trait_INATTENTIVE = trait_id("INATTENTIVE");
 
@@ -25,6 +27,9 @@ auto known_square_at(const tripoint_bub_ms& at) -> known_square {
     auto result = known_square{
         .sight = here.get_visibility(here.apparent_light_at(at, cache), cache)};
     result.ground = result.sight == VIS_CLEAR || at == you.bub_pos();
+    const auto part = here.veh_at(at);
+    result.vehicle =
+        part && (result.ground || map_perception::vehicle_known(here, part->vehicle()));
     if (const auto* const beast = g->critter_at<monster>(at, true);
         beast != nullptr && you.sees(*beast)) {
         const auto attitude = beast->attitude_to(you);
@@ -36,8 +41,10 @@ auto known_square_at(const tripoint_bub_ms& at) -> known_square {
     }
     if (const auto* const person = g->critter_at<npc>(at); person != nullptr && you.sees(*person)) {
         result.person = person;
-        result.foe |= person->is_enemy();
-        result.hostile |= person->is_enemy();
+        // Moving into a rider runs into the mount instead.
+        result.foe |= person->is_enemy() && g->critter_at<monster>(at, true) == nullptr;
+        // Its faction can be hostile before the person turns on the avatar.
+        result.hostile |= person->is_enemy() || person->attitude_to(you) == Attitude::A_HOSTILE;
     }
     return result;
 }

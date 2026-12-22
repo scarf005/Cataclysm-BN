@@ -13,6 +13,8 @@
 #include "npctalk.h"
 #include "translations.h"
 #include "travel/travel_destination.h"
+#include "vehicle/vehicle.h"
+#include "vehicle/vpart_position.h"
 
 #include <algorithm>
 #include <ranges>
@@ -44,12 +46,36 @@ auto make_primary(std::vector<tile_action>& actions, const std::vector<std::stri
     }
 }
 
+/// Whether `act` works on a part of the vehicle at `at`, whatever the ground below it holds.
+auto can_use_vehicle(const action_id act, const tripoint_bub_ms& at) -> bool {
+    const auto& here = get_map();
+    const auto part = here.veh_at(at);
+    if (!part || !can_interact_at(act, at)) { return false; }
+    const auto& vehicle = part->vehicle();
+    const auto outside = veh_pointer_or_null(here.veh_at(get_avatar().bub_pos())) != &vehicle;
+    switch (act) {
+        case ACTION_OPEN:
+            return vehicle.next_part_to_open(part->part_index(), outside) >= 0;
+        case ACTION_CLOSE:
+            return vehicle.next_part_to_close(part->part_index(), outside) >= 0;
+        case ACTION_EXAMINE:
+        case ACTION_CONTROL_VEHICLE:
+            return true;
+        default:
+            return false;
+    }
+}
+
 /// Whether the avatar knows of something at `at` that `act` works on, from however far.
 auto can_use(const known_square& known, const action_id act, const tripoint_bub_ms& at) -> bool {
     // In its shell the avatar is refused each of these actions.
     if (get_avatar().has_active_mutation(trait_SHELL2)) { return false; }
     if (known.ground) { return can_interact_at(act, at); }
-    return act == ACTION_EXAMINE && known.creature() != nullptr;
+    if (known.vehicle && can_use_vehicle(act, at)) { return true; }
+    // The native examine finds no hallucination, and takes a trap the avatar only knows of.
+    const auto* const creature = known.creature();
+    return act == ACTION_EXAMINE
+        && ((creature != nullptr && !creature->is_hallucination()) || get_avatar().knows_trap(at));
 }
 } // namespace
 
@@ -64,8 +90,9 @@ auto tile_actions(const tripoint_bub_ms& at) -> std::vector<tile_action> {
         && !here.obstructed_by_vehicle_rotation(you.bub_pos(), at);
     const auto known = known_square_at(at);
     const auto* const person = known.person;
-    // As the native mouse, steps and routes do not steer a vehicle the avatar drives.
-    const auto walks = !you.controlling_vehicle;
+    // As the native mouse, steps and routes do not steer a vehicle the avatar drives. In its shell
+    // it takes none.
+    const auto walks = !you.controlling_vehicle && !you.has_active_mutation(trait_SHELL2);
     auto result = std::vector<tile_action>{};
     const auto native = [&](const action_id act, const std::string& group = "use") {
         result.push_back(native_action(context, act, group));
@@ -130,7 +157,9 @@ auto click_chooses(const tripoint_bub_ms& at, const std::vector<tile_action>& ac
 
 auto tile_operation_event(const tile_operation& operation) -> std::optional<input_event> {
     const auto target = to_bubble(operation.target, current_bubble_frame());
-    if (!target) { return std::nullopt; }
+    if (!target || !g->click_cell_of(tripoint_bub_ms(target->x, target->y, target->z))) {
+        return std::nullopt;
+    }
     auto result = input_event{};
     result.type = input_event_t::interaction;
     result.interaction = game_client::interaction_event{

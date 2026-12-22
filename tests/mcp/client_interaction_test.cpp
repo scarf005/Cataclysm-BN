@@ -64,6 +64,7 @@
 #include "skill.h"
 #include "state_helpers.h"
 #include "string_input_popup.h"
+#include "trap.h"
 #include "ui.h"
 #include "uistate.h"
 #include "units/units_utility.h"
@@ -211,9 +212,17 @@ struct pickup_fixture_guard {
         you.setpos(map_local_to_abs(get_map(), pickup_test_pos));
         you.set_moves(1000);
         if (with_storage) { you.worn.push_back(item::spawn("test_backpack")); }
+        g->w_terrain = catacurses::newwin(21, 21, point_zero);
     }
 
-    ~pickup_fixture_guard() { clear_pickup_fixture_state(); }
+    ~pickup_fixture_guard() {
+        g->w_terrain = terrain;
+        clear_pickup_fixture_state();
+    }
+
+private:
+    /// A client acts only on squares the terrain window shows.
+    catacurses::window terrain = g->w_terrain;
 };
 
 auto add_ground_item(const itype_id& id, const int charges = -1) -> item& {
@@ -2156,6 +2165,23 @@ TEST_CASE(
         person.set_attitude(NPCATT_KILL);
         CHECK(asks(square));
     }
+    /// One of a faction that kills on sight is hostile before noticing the avatar.
+    SECTION("a person of a hostile faction does from afar, before turning on the avatar") {
+        const auto far = pickup_test_pos + tripoint(0, 5, 0);
+        auto& person = spawn_npc(far, "test_talker");
+        person.set_attitude(NPCATT_NULL);
+        const auto factions = g->faction_manager_ptr->all();
+        const auto hostile = std::ranges::find_if(factions, [&](const auto& entry) {
+            const auto* const relation = entry.second.relationship_flags_with(
+                you.get_faction()->id);
+            return relation != nullptr && relation->test(npc_factions::kill_on_sight);
+        });
+        REQUIRE(hostile != factions.end());
+        person.set_fac(hostile->first);
+        REQUIRE_FALSE(person.is_enemy());
+        REQUIRE(person.attitude_to(you) == Attitude::A_HOSTILE);
+        CHECK(asks(far));
+    }
     SECTION("a primary action keeps the click") {
         spawn_test_monster("mon_zombie", square);
         CHECK(engine_client::click_chooses(square, {{.id = "travel"}}));
@@ -2283,6 +2309,13 @@ TEST_CASE(
         REQUIRE(get_avatar().sees(person));
         CHECK(describe(square).click_chooses);
     }
+    // Moving there runs into the horse, which is in the way of any blow.
+    SECTION("a hostile rider beside the avatar is not attacked by moving, and a click asks") {
+        const auto beside = pickup_test_pos + tripoint_west;
+        place_rider(beside).set_attitude(NPCATT_KILL);
+        CHECK_FALSE(offers(beside, "attack"));
+        CHECK(describe(beside).click_chooses);
+    }
     SECTION("a cloaked rider is not named") {
         CHECK(names_rider());
         person.set_mutation(trait_id("DEBUG_CLOAK"));
@@ -2311,9 +2344,13 @@ TEST_CASE(
     const auto imagined = describe(square);
     CHECK(imagined.click_chooses);
     CHECK(imagined.click_chooses == real.click_chooses);
-    CHECK(imagined.blocked.size() == real.blocked.size());
-    REQUIRE(imagined.actions.size() == real.actions.size());
-    for (const auto& [mine, theirs] : std::views::zip(imagined.actions, real.actions)) {
+    // The native examine finds nothing there, so it alone is not offered.
+    CHECK(imagined.blocked.empty());
+    const auto expected =
+        real.actions | std::views::filter([](const auto& action) { return action.id != "examine"; })
+        | std::ranges::to<std::vector>();
+    REQUIRE(imagined.actions.size() == expected.size());
+    for (const auto& [mine, theirs] : std::views::zip(imagined.actions, expected)) {
         CHECK(mine.id == theirs.id);
         CHECK(mine.primary == theirs.primary);
     }
@@ -2372,6 +2409,88 @@ TEST_CASE(
     CHECK_FALSE(offers(near_car, "examine"));
     CHECK_FALSE(offers(door, "open"));
     CHECK(engine_client::blocked_tile_actions(far_car).empty());
+    // Nor does it walk or strike.
+    const auto floor = pickup_test_pos + tripoint_west;
+    const auto foe = pickup_test_pos + tripoint_south;
+    spawn_test_monster("mon_zombie", foe);
+    CHECK_FALSE(offers(floor, "travel"));
+    CHECK(default_of(floor).empty());
+    CHECK_FALSE(offers(foe, "attack"));
+}
+
+/// Sonar tells the avatar of a buried trap it never saw, and the native examine disarms it from
+/// that alone. A blind avatar compares a trap it knows with one it does not.
+TEST_CASE(
+    "a blind avatar can examine a trap it knows of",
+    "[client][interaction][mcp][engine_client_contract][tile_action]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    auto& here = get_map();
+    auto& you = get_avatar();
+    const auto known = pickup_test_pos + tripoint_east;
+    const auto unknown = pickup_test_pos + tripoint_west;
+    const auto buried = trap_id(trap_str_id("tr_beartrap_buried"));
+    here.trap_set(known, buried);
+    here.trap_set(unknown, buried);
+    you.add_known_trap(known, *buried);
+    you.add_effect(efftype_id("blind"), 1_hours);
+    look_again();
+    CHECK(offers(known, "examine"));
+    CHECK_FALSE(offers(unknown, "examine"));
+}
+
+/// Whoever sits in a vehicle knows its parts without seeing them. A blind avatar in the seat asks
+/// for the parts beside it, which must not tell what lies on the ground below them.
+TEST_CASE(
+    "a blind avatar in a vehicle can use the parts beside it",
+    "[client][interaction][mcp][engine_client_contract][tile_action]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    auto& here = get_map();
+    auto& you = get_avatar();
+    auto* const car = here.add_vehicle(vproto_id("none"), pickup_test_pos, 0_degrees, 0, 0);
+    REQUIRE(car != nullptr);
+    const auto install = [&](const tripoint& at, const std::string& part) {
+        const auto mount = tripoint_mnt_veh(at);
+        if (car->part_with_feature(mount, "STRUCTURE", false) < 0) {
+            REQUIRE(car->install_part(mount, vpart_id("frame_vertical"), true) >= 0);
+        }
+        REQUIRE(car->install_part(mount, vpart_id(part), true) >= 0);
+    };
+    install(tripoint_zero, "seat");
+    install(tripoint_east, "controls");
+    install(tripoint_south, "door");
+    here.add_vehicle_to_cache(car);
+    here.board_vehicle(pickup_test_pos, &you);
+    REQUIRE(you.in_vehicle);
+    const auto controls = pickup_test_pos + tripoint_east;
+    const auto door = pickup_test_pos + tripoint_south;
+    here.add_item(controls, item::spawn("test_1kg_cube"));
+    you.add_effect(efftype_id("blind"), 1_hours);
+    look_again();
+    CHECK(offers(controls, "control_vehicle"));
+    CHECK(offers(controls, "examine"));
+    CHECK_FALSE(offers(controls, "pickup"));
+    CHECK(offers(door, "open"));
+    CHECK_FALSE(offers(door, "close"));
+    here.unboard_vehicle(pickup_test_pos);
+    CHECK_FALSE(offers(controls, "control_vehicle"));
+    CHECK_FALSE(offers(door, "open"));
+}
+
+/// The view can be moved away from the avatar, and what it does not show takes no action either.
+TEST_CASE(
+    "a tile action on a square outside the terrain window is no input",
+    "[client][interaction][mcp][engine_client_contract][tile_action]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    auto& you = get_avatar();
+    const auto open = engine_client::
+        tile_operation{.action_id = "open", .target = absolute(pickup_test_pos + tripoint_east)};
+    CHECK(engine_client::tile_operation_event(open));
+    const auto restore = restore_on_out_of_scope(you.view_offset);
+    you.view_offset = tripoint_rel_ms(tripoint_west * 40);
+    CHECK_FALSE(engine_client::tile_operation_event(open));
 }
 
 /// The description colors a cookbook by whether the avatar knows its recipes. Skills teach some

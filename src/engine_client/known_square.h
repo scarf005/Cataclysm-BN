@@ -25,6 +25,8 @@ struct known_square {
 
     /// Whether the avatar knows the things on the square, which it also feels under its feet.
     bool ground = false;
+    /// Whether it knows the vehicle there, which it does without sight while it sits in it.
+    bool vehicle = false;
     /// The creature the native views describe there; the avatar itself on its own square.
     auto creature() const -> const Creature*;
 };
