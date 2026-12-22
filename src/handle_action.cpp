@@ -75,6 +75,7 @@
 #include "overmap/overmap_ui.h"
 #include "panels.h"
 #include "game/perk.h"
+#include "game/save_progress.h"
 #include "player.h"
 #include "player_activity.h"
 #include "popup.h"
@@ -2083,6 +2084,8 @@ bool game::handle_action()
         if( tile->action_id == "talk" ) {
             if( auto *const who = critter_at<npc>( tile->at ); who && !refuse_faceless_speech( u ) ) {
                 who->talk_to_u();
+                // A talk may trade or take a mission.
+                save_progress::mark_changed();
             }
             return false;
         }

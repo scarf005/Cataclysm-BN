@@ -374,6 +374,8 @@ struct avatar_value {
     std::vector<inventory_entry> ground = {};
     std::optional<activity_value> activity = std::nullopt;
     carry_load load = {};
+    /// Whether leaving now would lose what happened since the last save.
+    bool unsaved = false;
     auto operator<=>(const avatar_value&) const = default;
 };
 /// A file of the game data that adds sprites to the tilesets its `compatibility` names.

@@ -4,6 +4,8 @@
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "cursesdef.h"
+#include "engine_client/engine_client_world.h"
+#include "engine_client/game_session.h"
 #include "game.h"
 #include "game_client/client_memory.h"
 #include "game_constants.h"
@@ -11,6 +13,7 @@
 #include "map/map.h"
 #include "map_helpers.h"
 #include "options_helpers.h"
+#include "player_activity.h"
 #include "state_helpers.h"
 #include "world.h"
 #include "worldfactory.h"
@@ -35,7 +38,11 @@ public:
         g->w_terrain = catacurses::newwin(21, 21, point_zero);
         g->new_game = false;
         game_client::memory::set_input_provider([](const int /*timeout*/) {
-            return input_event('.', input_event_t::keyboard);
+            // A key pressed during an activity asks whether to stop it.
+            const auto& activity = get_avatar().activity;
+            return activity && *activity
+                     ? input_event(-1, input_event_t::timeout)
+                     : input_event('.', input_event_t::keyboard);
         });
     }
     pausing_game(const pausing_game&) = delete;
@@ -82,4 +89,40 @@ TEST_CASE("a quicksave that failed leaves the next one something to save", "[cli
 
     g->quicksave();
     CHECK(g->get_moves_since_last_save() == 0);
+}
+
+/// A client asks before it closes only when something would be lost, and the engine tells it. The
+/// test follows one game through what does and does not leave something to save: a save, a turn the
+/// player takes, a save that fails, one that does not, and a wait that goes on after a save.
+TEST_CASE("the avatar says whether there is something to save", "[client][mcp][save]") {
+    const auto game = pausing_game{};
+    // A capture is empty while no game runs.
+    const auto running = game_session::running();
+    game_session::set_running(true);
+    const auto stop = on_out_of_scope([&] { game_session::set_running(running); });
+    const auto unsaved = [] { return engine_client::world::capture_world().avatar->unsaved; };
+    REQUIRE(g->save(false));
+    CHECK_FALSE(unsaved());
+
+    REQUIRE_FALSE(g->do_turn());
+    CHECK(unsaved());
+    quicksave_without_a_world();
+    CHECK(unsaved());
+    g->quicksave();
+    CHECK_FALSE(unsaved());
+
+    auto& you = get_avatar();
+    you.assign_activity(activity_id("ACT_WAIT"), to_moves<int>(10_minutes));
+    // Whatever wanders by must not ask whether to go on.
+    you.activity->ignore_distraction(distraction_type::hostile_spotted_far);
+    you.activity->ignore_distraction(distraction_type::hostile_spotted_near);
+    you.set_moves(100);
+    REQUIRE_FALSE(g->do_turn());
+    CHECK(unsaved());
+    g->quicksave();
+    CHECK_FALSE(unsaved());
+    // The wait goes on, though the player has chosen nothing since.
+    you.set_moves(100);
+    REQUIRE_FALSE(g->do_turn());
+    CHECK(unsaved());
 }

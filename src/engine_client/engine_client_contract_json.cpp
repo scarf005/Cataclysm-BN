@@ -589,6 +589,7 @@ auto write_avatar(json_writer& out, const avatar_value& value, const avatar_fram
         if (changed("ground")) { member_if(out, "ground", fitted ? fitted->ground : value.ground); }
         member_if(out, "activity", value.activity);
         member(out, "load", value.load);
+        member(out, "unsaved", value.unsaved);
         member_if(out, "keep", kept);
     });
 }

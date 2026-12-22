@@ -115,6 +115,8 @@ Every entry of `avatar.inventory` and `avatar.ground` also has `actions`: the `o
 
 `avatar.load` is the carried load against its limits: `{volume_ml, volume_capacity_ml, weight_g, weight_capacity_g, volume_text, weight_text}`, the texts being the carried amount out of the most in the player's units.
 
+`avatar.unsaved` says whether leaving now would lose what happened since the last save. It covers what has ended: while a command runs or a screen is open, a client asks before it closes.
+
 A client treats all of these members as optional: an engine without them sends rows and entries with their text only.
 
 ## Delivery credits
