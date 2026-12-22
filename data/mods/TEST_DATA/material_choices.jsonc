@@ -58,6 +58,22 @@
     "never_learn": true,
     "components": [[["test_bread_light", 1]]],
   },
+  {
+    "id": "test_fault_loose_plank",
+    "type": "fault",
+    "name": { "str": "TEST loose plank" },
+    "description": "A fault that needs two materials to mend.",
+    "mending_methods": [
+      {
+        "id": "test_mend_loose_plank",
+        "name": "TEST replace the plank",
+        "description": "Replace the plank and the panel.",
+        "success_msg": "You mend the %s.",
+        "time": "1 m",
+        "requirements": { "components": [[["test_plank", 1]], [["test_panel", 1]]] },
+      },
+    ],
+  },
   { "id": "test_plank_sign", "type": "construction_group", "name": "TEST plank sign" },
   {
     "id": "test_plank_sign",

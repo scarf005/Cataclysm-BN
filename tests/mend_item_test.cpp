@@ -40,3 +40,26 @@ TEST_CASE("cleaning_a_gun_that_needs_no_lube_leaves_it_lubricated", "[mending]")
     CHECK_FALSE(target.has_fault(fault_id("fault_gun_dirt")));
     CHECK(target.has_fault(fault_id("fault_gun_unlubricated")) == !needs_no_lube);
 }
+
+/// Finishes mending a fault that needs a plank and a panel, with both and with only the plank, as
+/// when the panel is lost during the work. Without the panel the fault and the plank stay.
+TEST_CASE("mending_without_all_materials_changes_nothing", "[mending]") {
+    const auto has_all = GENERATE(true, false);
+    CAPTURE(has_all);
+    clear_all_state();
+    auto& you = get_avatar();
+    you.i_add(item::spawn("test_plank"));
+    if (has_all) { you.i_add(item::spawn("test_panel")); }
+    auto& target = you.i_add(item::spawn("test_rock"));
+    target.faults.emplace("test_fault_loose_plank");
+
+    auto act = player_activity(activity_id("ACT_MEND_ITEM"));
+    act.name = "test_fault_loose_plank";
+    act.str_values.emplace_back("test_mend_loose_plank");
+    act.targets.emplace_back(target);
+    activity_handlers::mend_item_finish(&act, &you);
+
+    CHECK(act.is_null());
+    CHECK(target.has_fault(fault_id("test_fault_loose_plank")) == !has_all);
+    CHECK(you.has_amount(itype_id("test_plank"), 1) == !has_all);
+}

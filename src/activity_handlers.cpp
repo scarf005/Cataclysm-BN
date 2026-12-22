@@ -3093,6 +3093,7 @@ void activity_handlers::mend_item_finish( player_activity *act, player *p )
     const requirement_data &reqs = method->requirements.obj();
     if( !reqs.can_make_with_inventory( inv, is_crafting_component ) ) {
         add_msg( m_info, _( "You are currently unable to mend the %s." ), target->tname() );
+        return;
     }
     crafting::consume_requirements( *p, reqs );
     p->invalidate_crafting_inventory();
