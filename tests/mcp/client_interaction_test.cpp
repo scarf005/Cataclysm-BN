@@ -2585,12 +2585,15 @@ TEST_CASE(
     "[client][interaction][mcp][engine_client_contract][tile_action]") {
     const auto guard = screen_guard{};
     const auto fixture = pickup_fixture_guard(false);
+    // The aim starts on the chosen creature whatever the player set it to start on otherwise.
+    const auto retarget = override_option("RETARGET_MODE", GENERATE("LAST", "CLOSEST"));
+    const auto imagined = GENERATE(false, true);
     set_time(calendar::turn_zero + 12_hours);
     const auto chosen = pickup_test_pos + tripoint(3, 0, 0);
     auto& here = get_map();
     here.build_map_cache(0, true);
     spawn_test_monster("mon_zombie", pickup_test_pos + tripoint_east);
-    spawn_test_monster("mon_zombie", chosen);
+    spawn_test_monster("mon_zombie", chosen).hallucination = imagined;
     arm_character(get_avatar(), "glock_19");
     here.build_map_cache(0, true);
     REQUIRE(offers(chosen, "fire"));
@@ -2601,6 +2604,29 @@ TEST_CASE(
         return run_action("QUIT");
     });
     CHECK(aimed == chosen);
+}
+
+/// The aim would otherwise start on some creature in range that nobody chose.
+TEST_CASE(
+    "firing on a creature out of range aims at nothing",
+    "[client][interaction][mcp][engine_client_contract][tile_action]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    g->w_terrain = catacurses::newwin(121, 121, point_zero);
+    set_time(calendar::turn_zero + 12_hours);
+    auto& you = get_avatar();
+    arm_character(you, "glock_19");
+    const auto chosen = pickup_test_pos + tripoint(you.primary_weapon().gun_range(&you) + 1, 0, 0);
+    spawn_test_monster("mon_zombie", pickup_test_pos + tripoint_east);
+    spawn_test_monster("mon_zombie", chosen);
+    look_again();
+    REQUIRE(offers(chosen, "fire"));
+    auto reads = 0;
+    run_tile_action("fire", chosen, [&](const int read) {
+        reads = read;
+        return run_action("QUIT");
+    });
+    CHECK(reads == 0);
 }
 
 TEST_CASE(

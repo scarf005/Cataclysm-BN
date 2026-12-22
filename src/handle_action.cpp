@@ -1649,7 +1649,8 @@ static void reach_attack( avatar &you )
     g->reenter_fullscreen();
 }
 
-static void fire()
+/// `initial_target` is where the aim of a wielded gun starts.
+static auto fire( const std::optional<tripoint_bub_ms> &initial_target = std::nullopt ) -> void
 {
     avatar &u = g->u;
     map &here = get_map();
@@ -1733,7 +1734,7 @@ static void fire()
 
     item &weapon = u.primary_weapon();
     if( weapon.is_gun() && !weapon.gun_current_mode().melee() ) {
-        avatar_action::fire_wielded_weapon( u );
+        avatar_action::fire_wielded_weapon( u, initial_target );
     } else if( weapon.reach_range( u ) > 1 ) {
         if( u.has_effect( effect_relax_gas ) ) {
             if( one_in( 8 ) ) {
@@ -2043,6 +2044,7 @@ bool game::handle_action()
     }
 
     // An action a client chose from the context menu of a map square, as the native action on that square.
+    auto fire_at = std::optional<tripoint_bub_ms> {};
     if( const auto tile = engine_client::tile_operation_of( ctxt.get_raw_input() );
         tile && !u.is_dead_state() ) {
         user_action_counter += 1;
@@ -2070,9 +2072,12 @@ bool game::handle_action()
             act = get_movement_action_from_delta( tile->at - u.bub_pos(), iso_rotate::yes );
         } else if( tile->action_id == "fire" ) {
             // As firing at a creature chosen from the creature list.
-            if( const auto *const target = critter_at<Creature>( tile->at, true ) ) {
-                choose_fire_target( *target );
+            const auto *const target = critter_at<Creature>( tile->at, true );
+            if( target == nullptr || !choose_fire_target( *target ) ) {
+                add_msg( m_info, _( "Your target is out of range." ) );
+                return false;
             }
+            fire_at = tile->at;
             act = ACTION_FIRE;
         } else {
             act = look_up_action( tile->action_id );
@@ -2758,7 +2763,7 @@ bool game::handle_action()
             }
 
             case ACTION_FIRE:
-                fire();
+                fire( fire_at );
                 break;
 
             case ACTION_CAST_SPELL:
