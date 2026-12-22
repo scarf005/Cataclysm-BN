@@ -1132,7 +1132,7 @@ auto submaps_of(const tripoint_abs_omt& omt_addr) -> std::array<tripoint_abs_sm,
 
 /// Writes a square as the save folder has it, or is empty for no contents.
 auto writer_of(const std::vector<std::pair<tripoint_abs_sm, const submap*>>& contents)
-    -> file_write_fn {
+    -> std::function<auto(std::ostream&)->void> {
     if (contents.empty()) { return {}; }
     return [&contents](std::ostream& out) {
         auto jsout = JsonOut(out);

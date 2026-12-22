@@ -266,6 +266,52 @@ TEST_CASE("a lent square comes back with its changes", "[world][save][mapbuffer]
     }
 }
 
+/// Loads and unloads a square of the bubble's own dimension that no save has yet. A square that the
+/// bubble covers only in part must stay whole in memory, so that a later unload cannot write half
+/// of it.
+TEST_CASE("a square that is not saved yet stays whole", "[world][save][mapbuffer]") {
+    clear_all_state();
+    auto& here = get_map();
+    const auto place = here.get_abs_sub();
+    const auto cleanup = on_out_of_scope([&]() {
+        here.load(place, true);
+        clear_all_state();
+    });
+    const auto restore_mapgen = restore_on_out_of_scope<bool>(disable_mapgen);
+    disable_mapgen = false;
+    const auto dim = here.get_bound_dimension();
+    auto& buffer = MAPBUFFER_REGISTRY.get(dim);
+
+    SECTION("away from the bubble it can be looked up and unloaded without a save") {
+        const auto base = project_to<coords::sm>(dimension_save_omt);
+        make_square(buffer, dim, ter_str_id("t_rock"));
+        buffer.unload_omt(dimension_save_omt);
+        REQUIRE(buffer.lookup_submap(base) != nullptr);
+        buffer.unload_omt(dimension_save_omt, false);
+        REQUIRE(buffer.lookup_submap_in_memory(base) == nullptr);
+        CHECK(corner_of(buffer.lookup_submap(base)) == "t_rock");
+        buffer.unload_omt(dimension_save_omt, false);
+    }
+    SECTION("at the edge of the bubble it stays") {
+        // One submap beyond the west edge, in a square that also has the first column of the
+        // bubble.
+        here.load(place + point_rel_sm(place.x() % 2 == 0 ? 1 : 0, 0), true);
+        const auto inner = here.get_abs_sub();
+        const auto outer = inner + point_rel_sm(-1, 0);
+        const auto omt = project_to<coords::omt>(outer);
+        REQUIRE(omt == project_to<coords::omt>(inner));
+        if (buffer.lookup_submap_in_memory(outer) == nullptr) {
+            auto sm = std::make_unique<submap>(outer, dim);
+            sm->set_all_ter(ter_id("t_rock"));
+            REQUIRE(buffer.add_submap(outer, sm));
+        }
+        const auto message = capture_debugmsg_during([&]() { buffer.unload_omt(omt); });
+        CHECK(message.contains("reality bubble"));
+        CHECK(buffer.lookup_submap_in_memory(outer) != nullptr);
+        CHECK(buffer.lookup_submap_in_memory(inner) != nullptr);
+    }
+}
+
 /// A save with a document that the server cannot write must not reach the save folder at all, also
 /// not the documents before and after it. Puts a path outside of the world between two good files.
 TEST_CASE("a save with a failed document changes nothing", "[world][save]") {

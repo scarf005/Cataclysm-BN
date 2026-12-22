@@ -338,7 +338,8 @@ auto memory_name( const std::string &dim_id, const tripoint_abs_mmr &p ) -> json
 
 auto file_name( const std::string &path ) -> json { return {{ "kind", "file" }, { "path", path }}; }
 
-auto json_reader( const json &name, const file_read_json_fn &reader ) -> file_read_fn
+auto json_reader( const json &name,
+                  const file_read_json_fn &reader ) -> std::function < auto( std::istream & ) -> void >
 {
     return [ = ]( std::istream & fin ) {
         auto jsin = JsonIn( fin, name.dump() );
