@@ -13,6 +13,7 @@
 #    include <fcntl.h>
 #    include <netinet/in.h>
 #    include <netinet/tcp.h>
+#    include <poll.h>
 #    include <sys/socket.h>
 #    include <sys/time.h>
 #    include <unistd.h>
@@ -83,7 +84,8 @@ const auto initial_server = server_from_environment();
 auto current_server = initial_server;
 /// Counts the calls of use_server(), so that every thread leaves its old connection.
 auto generation = std::atomic<std::uint64_t>{1};
-/// The port refused a connection. It belongs to one session, so nobody will listen on it again.
+/// The port refused a connection or did not take it in time. It belongs to one session, so nobody
+/// will listen on it again, and later calculations do not wait for it.
 auto gone = std::atomic<bool>{false};
 
 /// Workers cannot show a message, so theirs wait for the main thread.
@@ -98,12 +100,41 @@ auto close_socket(socket_type handle) -> void {
 #endif
 }
 
-auto was_refused() -> bool {
+auto set_blocking(socket_type handle, bool blocking) -> bool {
 #if defined(_WIN32)
-    return WSAGetLastError() == WSAECONNREFUSED;
+    auto mode = u_long{blocking ? 0UL : 1UL};
+    return ioctlsocket(handle, FIONBIO, &mode) == 0;
 #else
-    return errno == ECONNREFUSED;
+    const auto flags = fcntl(handle, F_GETFL);
+    return flags >= 0
+        && fcntl(handle, F_SETFL, blocking ? flags & ~O_NONBLOCK : flags | O_NONBLOCK) == 0;
 #endif
+}
+
+/// Connect within `limit`. Windows has no option for that, so this waits for the socket itself.
+auto connect_within(socket_type handle, const sockaddr_in& address, std::chrono::milliseconds limit)
+    -> bool {
+    if (!set_blocking(handle, false)) { return false; }
+    const auto* const target = reinterpret_cast<const sockaddr*>(&address);
+    if (connect(handle, target, sizeof(address)) != 0) {
+#if defined(_WIN32)
+        if (WSAGetLastError() != WSAEWOULDBLOCK) { return false; }
+        auto ready = WSAPOLLFD{.fd = handle, .events = POLLOUT, .revents = 0};
+        const auto count = WSAPoll(&ready, 1, static_cast<int>(limit.count()));
+#else
+        if (errno != EINPROGRESS) { return false; }
+        auto ready = pollfd{.fd = handle, .events = POLLOUT, .revents = 0};
+        const auto count = poll(&ready, 1, static_cast<int>(limit.count()));
+#endif
+        auto error = 0;
+        auto size = socklen_t{sizeof(error)};
+        auto* const text = reinterpret_cast<char*>(&error);
+        if (count <= 0 || getsockopt(handle, SOL_SOCKET, SO_ERROR, text, &size) != 0
+            || error != 0) {
+            return false;
+        }
+    }
+    return set_blocking(handle, true);
 }
 
 auto was_interrupted() -> bool {
@@ -201,8 +232,10 @@ private:
         if (!set_option(handle_, {.level = IPPROTO_TCP, .name = TCP_NODELAY}, 1) || !limit_wait()) {
             return broken("could not set up the socket");
         }
-        if (connect(handle_, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
-            if (was_refused()) { gone = true; }
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(
+            deadline_ - clock_type::now());
+        if (!connect_within(handle_, address, left)) {
+            gone = true;
             return broken("could not connect to the server");
         }
         const auto hello = exchange(
@@ -234,8 +267,13 @@ private:
 
     auto exchange(json request) -> std::expected<json, std::string> {
         request["jsonrpc"] = "2.0";
-        auto line = request.dump();
-        line += '\n';
+        auto line = std::string{};
+        try {
+            line = request.dump() + '\n';
+        } catch (const json::exception& error) {
+            // A name from a mod that is not UTF-8.
+            return std::unexpected(std::string("the request cannot be written: ") + error.what());
+        }
         if (line.size() > max_line) { return std::unexpected("the request is too long"); }
         if (!send_all(line)) { return broken("the server did not take the request"); }
         if (!receive_line(line)) { return broken("the server did not answer"); }
