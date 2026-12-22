@@ -72,6 +72,7 @@
 #include "math/tileray.h"
 #include "trait_group.h"
 #include "translations.h"
+#include "ui.h"
 #include "units.h"
 #include "value_ptr.h"
 #include "vehicle/veh_type.h"

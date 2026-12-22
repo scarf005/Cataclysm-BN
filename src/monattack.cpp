@@ -44,6 +44,7 @@
 #include "messages.h"
 #include "mondefense.h"
 #include "game/monfaction.h"
+#include "input.h"
 #include "monster.h"
 #include "morale_types.h"
 #include "mtype.h"

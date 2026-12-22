@@ -462,8 +462,8 @@ static matype_id choose_ma_style( const character_type type, const std::vector<m
                                   "Press [<color_yellow>%s</color>] for more info.\n" ),
                                u.get_str(), u.get_dex(), u.get_per(), u.get_int(),
                                ctxt.get_desc( "SHOW_DESCRIPTION" ) );
-    ma_style_callback callback( 0, styles );
-    menu.callback = &callback;
+    const auto callback = make_style_callback( 0, styles );
+    menu.callback = callback.get();
     menu.input_category = "MELEE_STYLE_PICKER";
     menu.additional_actions.emplace_back( "SHOW_DESCRIPTION", translation() );
     menu.desc_enabled = true;

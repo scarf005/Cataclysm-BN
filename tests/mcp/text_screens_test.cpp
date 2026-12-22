@@ -426,13 +426,13 @@ TEST_CASE("detail windows publish text components", "[text_screens][engine_clien
     }
     SECTION("style description") {
         const auto styles = std::vector{matype_id("test_style_ma1")};
-        auto callback = ma_style_callback(0, styles);
+        const auto callback = make_style_callback(0, styles);
         auto ctxt = input_context("MELEE_STYLE_PICKER");
         ctxt.register_action("SHOW_DESCRIPTION");
         const auto& keys = inp_mngr.get_input_for_action("SHOW_DESCRIPTION", ctxt.get_category());
         REQUIRE_FALSE(keys.empty());
         open_stack(
-            [&] { REQUIRE(callback.key(ctxt, keys.front(), 0, nullptr)); },
+            [&] { REQUIRE(callback->key(ctxt, keys.front(), 0, nullptr)); },
             [&](const snapshot_t&, const ec::screen_view& screen) {
                 CHECK(screen.title == styles.front()->name.translated());
                 CHECK_FALSE(body_of<ec::text_body>(screen, "style:description").markup.empty());

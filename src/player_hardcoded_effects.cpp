@@ -10,6 +10,7 @@
 #include "event/event.h"
 #include "event/event_bus.h"
 #include "game.h"
+#include "input.h"
 #include "int_id.h"
 #include "map/field_type.h"
 #include "map/map.h"
