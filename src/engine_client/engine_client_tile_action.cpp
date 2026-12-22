@@ -116,6 +116,19 @@ auto blocked_tile_actions(const tripoint_bub_ms& at) -> std::vector<blocked_acti
          | std::ranges::to<std::vector>();
 }
 
+auto click_chooses(const tripoint_bub_ms& at, const std::vector<tile_action>& actions) -> bool {
+    const auto& you = get_avatar();
+    if (at == you.bub_pos() || std::ranges::any_of(actions, &tile_action::primary)) {
+        return false;
+    }
+    // A hallucination counts too: the avatar takes it for the real thing.
+    const auto* const creature = g->critter_at<Creature>(at, true);
+    if (creature == nullptr || !you.sees(*creature)) { return false; }
+    const auto* const person = creature->as_npc();
+    return creature->attitude_to(you) == Attitude::A_HOSTILE
+        || (person != nullptr && person->is_enemy());
+}
+
 auto tile_operation_event(const tile_operation& operation) -> std::optional<input_event> {
     const auto target = to_bubble(operation.target, current_bubble_frame());
     if (!target) { return std::nullopt; }

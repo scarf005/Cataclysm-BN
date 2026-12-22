@@ -2036,6 +2036,73 @@ TEST_CASE(
     }
 }
 
+/// A click travels unless the description says otherwise, and travelling at an enemy is the one
+/// click nobody means. The test puts a creature on a square and changes one fact at a time.
+TEST_CASE(
+    "a click on a hostile creature the avatar sees asks what to do",
+    "[client][interaction][mcp][engine_client_contract][tile_action]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    const auto restore_terrain = restore_on_out_of_scope<catacurses::window>(g->w_terrain);
+    const auto restore_view = restore_on_out_of_scope<tripoint_bub_ms>(g->ter_view_p);
+    g->w_terrain = catacurses::newwin(21, 21, point_zero);
+    g->ter_view_p = pickup_test_pos;
+    auto& here = get_map();
+    auto& you = get_avatar();
+    set_time(calendar::turn_zero + 12_hours);
+    here.build_map_cache(0, true);
+    const auto asks = [](const tripoint_bub_ms& at) { return describe(at).click_chooses; };
+    const auto square = pickup_test_pos + GENERATE(tripoint(1, 0, 0), tripoint(5, 0, 0));
+
+    SECTION("an empty square does not") { CHECK_FALSE(asks(square)); }
+    SECTION("a hostile monster does, whatever the avatar wields") {
+        const auto& zombie = spawn_test_monster("mon_zombie", square);
+        REQUIRE(zombie.attitude_to(you) == Attitude::A_HOSTILE);
+        CHECK(asks(square));
+        you.wield(item::spawn("glock_19", calendar::start_of_cataclysm, 0));
+        CHECK(asks(square));
+    }
+    SECTION("a friendly monster does not") {
+        spawn_test_monster("mon_zombie", square).friendly = -1;
+        CHECK_FALSE(asks(square));
+    }
+    SECTION("a neutral monster does not") {
+        const auto& animal = spawn_test_monster("mon_test_food_seeker", square);
+        REQUIRE(animal.attitude_to(you) == Attitude::A_NEUTRAL);
+        CHECK_FALSE(asks(square));
+    }
+    SECTION("a hostile person does, a neutral one does not") {
+        auto& person = spawn_npc(square, "test_talker");
+        person.set_attitude(NPCATT_NULL);
+        REQUIRE(person.attitude_to(you) == Attitude::A_NEUTRAL);
+        CHECK_FALSE(asks(square));
+        person.set_attitude(NPCATT_KILL);
+        CHECK(asks(square));
+    }
+    SECTION("a primary action keeps the click") {
+        spawn_test_monster("mon_zombie", square);
+        CHECK(engine_client::click_chooses(square, {{.id = "travel"}}));
+        CHECK_FALSE(engine_client::click_chooses(square, {{.id = "open", .primary = true}}));
+    }
+}
+
+/// Neither case may tell more than the avatar knows or get in the way of a click on oneself.
+TEST_CASE(
+    "a click asks neither about an unseen creature nor on the avatar's own square",
+    "[client][interaction][mcp][engine_client_contract][tile_action]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    auto& here = get_map();
+    set_time(calendar::turn_zero + 12_hours);
+    const auto hidden = pickup_test_pos + tripoint(3, 0, 0);
+    REQUIRE(here.ter_set(hidden, hiding_place()));
+    here.build_map_cache(0, true);
+    const auto& zombie = spawn_test_monster("mon_zombie", hidden);
+    REQUIRE_FALSE(get_avatar().sees(zombie));
+    CHECK_FALSE(engine_client::click_chooses(hidden, {}));
+    CHECK_FALSE(engine_client::click_chooses(pickup_test_pos, {}));
+}
+
 TEST_CASE(
     "a tile action the square does not offer is rejected before anything runs",
     "[client][interaction][mcp][engine_client_contract][tile_action]") {

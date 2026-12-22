@@ -165,6 +165,7 @@ TEST_CASE("command operations", "[engine_client_wire]") {
             {.parts = {{.kind = "terrain", .text = "floor"}},
              .actions = {{.id = "look", .label = "Look Around", .keys = {";"}}}});
         CHECK_FALSE(nlohmann::json::parse(text).contains("blocked"));
+        CHECK_FALSE(nlohmann::json::parse(text).contains("click"));
         const auto json = nlohmann::json::parse(text);
         CHECK(json["parts"].size() == 1);
         REQUIRE(json["actions"].size() == 1);
@@ -184,6 +185,11 @@ TEST_CASE("command operations", "[engine_client_wire]") {
                 {"label", "Examine"},
                 {"keys", nlohmann::json::array()},
                 {"reason", "Too far away."}});
+    }
+    /// The client compares the member with one word, so the test pins that word.
+    SECTION("a description says that a click has to ask") {
+        const auto json = nlohmann::json::parse(serialize_description({.click_chooses = true}));
+        CHECK(json.value("click", "") == "choose");
     }
     SECTION("describe takes an epoch, a boundary and one square") {
         const auto decoded = decode_describe_request(

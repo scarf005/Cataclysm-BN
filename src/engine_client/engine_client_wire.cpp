@@ -382,6 +382,7 @@ auto serialize_description(const tile_description& value) -> std::string {
         result["blocked"].push_back(
             {{"label", action.label}, {"keys", action.keys}, {"reason", action.reason}});
     }
+    if (value.click_chooses) { result["click"] = "choose"; }
     return to_wire(result);
 }
 auto serialize_receipt(const receipt& value) -> std::expected<std::string, error> {

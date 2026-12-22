@@ -188,12 +188,17 @@ struct tile_description {
     std::vector<tile_part> parts = {};
     std::vector<tile_action> actions = {};
     std::vector<blocked_action> blocked = {};
+    /// A click on the square opens the menu of its actions instead of travelling there.
+    bool click_chooses = false;
 };
 /// The actions of `tile_action` the avatar can take on `at` now, in the order a menu lists them,
 /// the primary one first.
 auto tile_actions(const tripoint_bub_ms& at) -> std::vector<tile_action>;
 /// What the avatar sees on `at` and could do there from beside it.
 auto blocked_tile_actions(const tripoint_bub_ms& at) -> std::vector<blocked_action>;
+/// Whether a click on `at`, which offers `actions`, has to ask which one is meant: none is primary
+/// and the avatar sees a hostile creature there.
+auto click_chooses(const tripoint_bub_ms& at, const std::vector<tile_action>& actions) -> bool;
 /// Passive read of the hovered square's native description; nothing is selected or planned.
 /// Rejected with `validation_failed` outside the terrain window or on another level.
 auto describe_tile(const describe_request& request, const std::string& epoch)
