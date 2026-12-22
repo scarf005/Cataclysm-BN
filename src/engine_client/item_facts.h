@@ -1,6 +1,6 @@
 #pragma once
 
-#include "engine_client/engine_client_state.h"
+#include "engine_client/item_row.h"
 
 #include <vector>
 
