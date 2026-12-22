@@ -2452,7 +2452,13 @@ auto map::apply_seen_surfaces(const tripoint_bub_ms& origin) -> void {
                                    > LIGHT_TRANSPARENCY_SOLID
                             && !blocked_diagonal(n, point(x, y));
                     }) | std::views::transform([&](const auto n) {
-                        return raw[cache.idx(n.x, n.y)];
+                        // A surface behind its neighbour is as dim as its own distance makes it.
+                        const auto behind =
+                            rl_dist(origin, tripoint_bub_ms(x, y, z))
+                            - rl_dist(origin, tripoint_bub_ms(n.x, n.y, z));
+                        return raw[cache.idx(n.x, n.y)]
+                             * std::exp(-LIGHT_TRANSPARENCY_OPEN_AIR
+                                        * static_cast<float>(std::max(behind, 0)));
                     }),
                     raw[idx], [](const float a, const float b) { return std::max(a, b); });
                 cache.seen_cache[idx] = roof != nullptr && (*roof)[idx] ? 0.0f : inherited;
