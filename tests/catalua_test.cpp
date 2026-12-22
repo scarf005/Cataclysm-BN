@@ -2167,6 +2167,7 @@ TEST_CASE("resets the active dimension to the overworld in game setup", "[dimens
     initialize_dimension_test_storage();
     const auto dim = dimension_id("test_setup_reset");
     const auto cleanup = dimension_test_cleanup({dim});
+    const auto map_size = keep_map_size();
     REQUIRE(g->save(false));
     enter_test_pocket(dim, tripoint_abs_omt(24, 24, 0));
 

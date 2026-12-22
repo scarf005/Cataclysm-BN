@@ -269,3 +269,14 @@ void set_time(const time_point& time) {
     g->m.build_map_cache(z);
     g->m.update_visibility_cache(z);
 }
+
+auto keep_map_size() -> on_out_of_scope {
+    const auto size = get_map().getmapsize();
+    const auto origin = get_map().get_abs_sub();
+    return on_out_of_scope([=]() {
+        auto& here = get_map();
+        if (here.getmapsize() == size) { return; }
+        here.resize(size);
+        here.load(origin, false);
+    });
+}

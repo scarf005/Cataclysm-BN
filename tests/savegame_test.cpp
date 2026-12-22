@@ -10,6 +10,7 @@
 #include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/mapbuffer_registry.h"
+#include "map_helpers.h"
 #include "npc.h"
 #include "recipe.h"
 #include "state_helpers.h"
@@ -68,6 +69,7 @@ TEST_CASE("loading a save loads the map only around the saved player position", 
         g->place_player_overmap(start_omt);
         clear_all_state();
     });
+    const auto map_size = keep_map_size();
 
     const auto player_omt = tripoint_abs_omt(100, 100, 0);
     g->place_player_overmap(player_omt);
@@ -90,6 +92,7 @@ TEST_CASE("loading a save loads the map only around the saved player position", 
 TEST_CASE("clears the last craft when a save loads", "[save][load][crafting]") {
     clear_all_state();
     const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+    const auto map_size = keep_map_size();
 
     auto& you = get_avatar();
     const auto& rum = recipe_id("brew_rum").obj();
