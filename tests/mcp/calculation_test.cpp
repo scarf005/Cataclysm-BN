@@ -460,6 +460,27 @@ TEST_CASE("food of several submaps asks for its weather once", "[calculation][we
     CHECK(std::ranges::all_of(rot, [](const auto& value) { return value > 0_turns; }));
 }
 
+/// A corpse that rots away leaves pieces as old as itself and without a place, while its submap is
+/// brought up to date. They must share one request instead of asking for each piece.
+TEST_CASE("pieces of the same age ask for their weather once", "[calculation][weather][rot]") {
+    clear_all_state();
+    const auto restore_turn = restore_on_out_of_scope(calendar::turn);
+    calendar::turn = calendar::start_of_cataclysm + 91_days;
+    const auto birthday = calendar::turn - 30_hours;
+    auto asked = 0;
+    const auto server = scripted_server([&](const json& request) {
+        ++asked;
+        return fake_weather(request);
+    });
+    const auto batch =
+        rot::weather_batch(MAPBUFFER_REGISTRY.get(get_map().get_bound_dimension()), {});
+    const auto first = item::spawn("test_auto_consume_food_soon", birthday);
+    const auto second = item::spawn("test_auto_consume_food_soon", birthday);
+    CHECK(first->get_relative_rot() > 0);
+    CHECK(second->get_relative_rot() == first->get_relative_rot());
+    CHECK(asked == 1);
+}
+
 /// Measures the wait of map generation for the real server, alone and with eight threads at once.
 /// Run it with `exp-server --calculate-for cata_test-mcp "[calculation_latency]"`.
 TEST_CASE("calculation latency", "[.][calculation_latency]") {

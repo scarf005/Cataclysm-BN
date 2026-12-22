@@ -391,12 +391,15 @@ auto item::update_rot(const rot_context& context) -> void {
     if (was_away) {
         // This code is for items that were left out of reality bubble for long time
         auto own = missed_temperatures{};
-        const auto known = batch != nullptr && batch->contains(missed);
-        if (outdoors && !known) {
-            own.try_emplace(missed);
-            fill(own);
+        // The batch cannot expect what a corpse leaves when it rots away. Those pieces have no
+        // place yet, so all of them ask for the same.
+        auto& answers = batch != nullptr ? *batch : own;
+        if (outdoors && !answers.contains(missed)) {
+            auto wanted = missed_temperatures{{missed, {}}};
+            fill(wanted);
+            answers.merge(wanted);
         }
-        const auto* const outdoor = outdoors ? &(known ? *batch : own).at(missed) : nullptr;
+        const auto* const outdoor = outdoors ? &answers.at(missed) : nullptr;
         // It's a modifier, so we need to subtract 0_f
         const auto local_mod =
             units::from_fahrenheit(g != nullptr && g->new_game ? 0 : context.local_temperature)
