@@ -328,7 +328,7 @@ void spell_type::load(const JsonObject& jo, const std::string&) {
 
     std::string field_input;
     optional(jo, was_loaded, "field_id", field_input, "none");
-    if (field_input != "none") { field = field_type_id(field_input); }
+    if (!field_input.empty() && field_input != "none") { field = field_type_id(field_input); }
     optional(jo, was_loaded, "field_chance", field_chance, 1);
     optional(jo, was_loaded, "min_field_intensity", min_field_intensity, 0);
     optional(jo, was_loaded, "max_field_intensity", max_field_intensity, 0);
@@ -370,13 +370,17 @@ void spell_type::load(const JsonObject& jo, const std::string&) {
     optional(jo, was_loaded, "arm_encumbrance_threshold", arm_encumbrance_threshold, 20);
     optional(jo, was_loaded, "leg_encumbrance_threshold", leg_encumbrance_threshold, 20);
 
+    // A copied spell keeps the values that it does not name itself.
+    const auto names = [&](const std::string& member) {
+        return !was_loaded || jo.has_member(member);
+    };
     std::string temp_string;
     optional(jo, was_loaded, "spell_class", temp_string, "NONE");
-    spell_class = trait_id(temp_string);
+    if (names("spell_class")) { spell_class = trait_id(temp_string); }
     optional(jo, was_loaded, "energy_source", temp_string, "NONE");
-    energy_source = energy_source_from_string(temp_string);
+    if (names("energy_source")) { energy_source = energy_source_from_string(temp_string); }
     optional(jo, was_loaded, "damage_type", temp_string, "TRUE");
-    dmg_type = damage_type_from_string(temp_string);
+    if (names("damage_type")) { dmg_type = damage_type_from_string(temp_string); }
     optional(jo, was_loaded, "difficulty", difficulty, 0);
     optional(jo, was_loaded, "max_level", max_level, 0);
 
