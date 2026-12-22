@@ -7,6 +7,7 @@
 #include "engine_client/game_session.h"
 #include "engine_client/map_perception.h"
 #include "game.h"
+#include "game/map_constants.h"
 #include "game_client/client_input.h"
 #include "game_constants.h"
 #include "input.h"

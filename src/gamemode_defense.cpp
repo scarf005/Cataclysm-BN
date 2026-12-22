@@ -9,6 +9,7 @@
 #include "debug.h"
 #include "game.h"
 #include "game_constants.h"
+#include "game/map_constants.h"
 #include "input.h"
 #include "item.h"
 #include "item_group.h"

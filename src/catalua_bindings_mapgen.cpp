@@ -7,6 +7,7 @@
 #include "mapgen/mapgen.h"
 #include "mapgen/mapgendata.h"
 #include "overmap/om_direction.h"
+#include "overmap/omdata.h"
 #include "popup.h"
 #include "string_input_popup.h"
 #include "ui.h"

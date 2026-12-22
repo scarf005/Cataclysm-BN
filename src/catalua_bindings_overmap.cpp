@@ -9,6 +9,7 @@
 #include "enums.h"
 #include "fluid_grid.h"
 #include "mongroup.h"
+#include "overmap/overmap.h"
 #include "overmap/overmap_types.h"
 #include "overmap/overmapbuffer.h"
 #include "type_id.h"

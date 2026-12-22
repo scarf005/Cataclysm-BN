@@ -40,6 +40,7 @@
 #include "game.h"
 #include "game/bodypart.h"
 #include "game/damage.h"
+#include "game/map_constants.h"
 #include "game/mission.h"
 #include "game_constants.h"
 #include "hanging_rope.h"

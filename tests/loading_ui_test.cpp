@@ -2,6 +2,7 @@
 #include "loading_ui.h"
 #include "mod_manager.h"
 #include "options.h"
+#include "type_id.h"
 
 TEST_CASE("loading_screen_images_option_exists", "[loading_ui]") {
     REQUIRE(get_options().has_option("LOADING_SCREEN_IMAGES"));

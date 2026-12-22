@@ -8,6 +8,7 @@
 #include "item.h"
 #include "make_static.h"
 #include "player.h"
+#include "relic.h"
 #include "ret_val.h"
 #include "translations.h"
 #include "relic.h"

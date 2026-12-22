@@ -16,6 +16,7 @@
 #include "avatar.h"
 #include "avatar_action.h"
 #include "avatar_functions.h"
+#include "scent_map.h"
 #include "utils/batch_turns.h"
 #include "bionics.h"
 #include "game/bodypart.h"

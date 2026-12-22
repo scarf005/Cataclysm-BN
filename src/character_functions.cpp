@@ -22,6 +22,8 @@
 #include "map_iterator.h"
 #include "messages.h"
 #include "monster.h"
+#include "mtype.h"
+#include "mutation.h"
 #include "npc.h"
 #include "output.h"
 #include "player.h"

@@ -9,6 +9,7 @@
 #include "coordinates.h"
 #include "creature.h"
 #include "debug.h"
+#include "effect.h"
 #include "enums.h"
 #include "explosion.h"
 #include "faction.h"

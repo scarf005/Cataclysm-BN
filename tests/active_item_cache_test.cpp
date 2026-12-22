@@ -4,6 +4,7 @@
 #include "coordinates.h"
 #include "flag.h"
 #include "game.h"
+#include "game/map_constants.h"
 #include "game_constants.h"
 #include "item.h"
 #include "item/active_item_cache.h"

@@ -2,6 +2,7 @@
 // functions are serialization functions.  This allows IWYU to check the
 // includes in such headers.
 #include "dimension_info.h"
+#include "game/map_constants.h"
 #include "item/active_item_cache.h"
 #include "addiction.h"
 #include "activity_actor.h"

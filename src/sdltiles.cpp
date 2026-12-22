@@ -89,6 +89,8 @@
 #endif
 
 #if defined(__ANDROID__)
+#include "game_constants.h"
+
 #include <jni.h>
 
 #include "action.h"

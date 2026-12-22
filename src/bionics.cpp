@@ -5,6 +5,7 @@
 #include "action_time_scale.h"
 #include "active_tile_data_def.h"
 #include "activity_actor_definitions.h"
+#include "faction.h"
 #include "utils/assign.h"
 #include "avatar.h"
 #include "avatar_action.h"

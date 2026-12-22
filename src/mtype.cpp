@@ -2,6 +2,7 @@
 
 #include "behavior/behavior_strategy.h"
 #include "creature.h"
+#include "game_constants.h"
 #include "item.h"
 #include "itype.h"
 #include "map/field_type.h"

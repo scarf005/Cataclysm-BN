@@ -15,6 +15,7 @@
 #include "effect.h"
 #include "engine_client/turn_offload.h"
 #include "game.h"
+#include "game/map_constants.h"
 #include "game/monster_food_lure.h"
 #include "game_constants.h"
 #include "init.h"

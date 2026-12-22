@@ -7,6 +7,7 @@
 #include "enums.h"
 #include "exp_grid.h"
 #include "game.h"
+#include "game_constants.h"
 #include "map/field.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"

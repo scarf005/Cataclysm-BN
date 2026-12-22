@@ -15,6 +15,7 @@
 #include "character_stat.h"
 #include "creature.h"
 #include "distribution_grid.h"
+#include "effect.h"
 #include "enchantments/enchantment.h"
 #include "flag.h"
 #include "game/flag_trait.h"

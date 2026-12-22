@@ -6,6 +6,7 @@
 #include "character_martial_arts.h"
 #include "creature.h"
 #include "handle_liquid.h"
+#include "item.h"
 #include "itype.h"
 #include "make_static.h"
 #include "map/submap.h"

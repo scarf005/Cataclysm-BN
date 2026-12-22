@@ -3,6 +3,7 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "character.h"
+#include "faction.h"
 #include "game/damage.h"
 #include "debug.h"
 #include "diary.h"

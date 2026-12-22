@@ -10,6 +10,7 @@
 #include "enums.h"
 #include "game.h"
 #include "game/bodypart.h"
+#include "game/map_constants.h"
 #include "game_constants.h"
 #include "item.h"
 #include "itype.h"

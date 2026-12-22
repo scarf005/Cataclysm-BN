@@ -1,6 +1,7 @@
 #include "scent_map.h"
 #include "engine_client/turn_offload.h"
 
+#include "game.h"
 #include "utils/assign.h"
 #include "cached_options.h"
 #include "calendar.h"

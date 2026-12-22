@@ -7,6 +7,7 @@
 #include "crafting.h"
 #include "enums.h"
 #include "game.h" // Just for get_convection_temperature(), TODO: Remove
+#include "game_constants.h"
 #include "item.h"
 #include "itype.h"
 #include "map_helpers.h"
@@ -16,6 +17,7 @@
 #include "state_helpers.h"
 #include "units_temperature.h"
 #include "vehicle/vehicle.h"
+#include "vehicle/vehicle_part.h"
 #include "weather/weather.h"
 
 #include <memory>

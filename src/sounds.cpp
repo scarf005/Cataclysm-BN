@@ -1,7 +1,9 @@
 #include "sounds.h"
+#include "effect.h"
 #include "engine_client/turn_offload.h"
 #include "engine_client/protocol_engine.h"
 #include "engine_client/engine_client_presentation.h"
+#include "game/map_constants.h"
 #include "sdlsound.h"
 
 #include "active_tile_data.h"

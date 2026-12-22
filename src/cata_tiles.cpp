@@ -1,3 +1,4 @@
+#include "game_constants.h"
 #include "units_temperature.h"
 #if defined(TILES)
 #    include "action.h"

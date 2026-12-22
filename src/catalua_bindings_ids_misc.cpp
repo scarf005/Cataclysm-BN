@@ -2,6 +2,7 @@
 #include "construction.h"
 #include "craft/construction_category.h"
 #include "craft/construction_group.h"
+#include "enchantments/enchantment.h"
 #include "enchantments/enchantment_flag.h"
 #include "enchantments/enchantment_value.h"
 #include "item/fault.h"

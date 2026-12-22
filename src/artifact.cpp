@@ -11,6 +11,7 @@
 #include <set>
 #include <vector>
 
+#include "game_constants.h"
 #include "utils/assign.h"
 #include "game/bodypart.h"
 #include "cata_utility.h"

@@ -27,6 +27,7 @@
 #include "flat_set.h"
 #include "game.h"
 #include "game_constants.h"
+#include "game/map_constants.h"
 #include "init.h"
 #include "int_id.h"
 #include "item.h"

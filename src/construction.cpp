@@ -23,6 +23,8 @@
 #include "event/event_bus.h"
 #include "game.h"
 #include "game_constants.h"
+#include "game/map_constants.h"
+#include "mod_manager.h"
 #include "utils/generic_factory.h"
 #include "input.h"
 #include "int_id.h"

@@ -1,5 +1,7 @@
 #include "melee.h"
+#include "effect.h"
 #include "engine_client/engine_client_component.h"
+#include "faction.h"
 #include "game_client/client_interaction.h"
 #include "game_client/client_choice.h"
 #include "game_client/technique_reference.h"

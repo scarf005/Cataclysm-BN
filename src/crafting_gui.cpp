@@ -15,6 +15,7 @@
 #include "cursesdef.h"
 #include "engine_client/engine_client_component.h"
 #include "game.h"
+#include "game_constants.h"
 #include "game_inventory.h"
 #include "input.h"
 #include "inventory.h"

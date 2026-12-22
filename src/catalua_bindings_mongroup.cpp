@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 
+#include "catalua.h"
 #include "catalua_bindings.h"
 #include "catalua/catalua_coord.h"
 #include "catalua.h"
@@ -11,6 +12,7 @@
 
 #include "monstergenerator.h"
 #include "mongroup.h"
+#include "mtype.h"
 
 auto cata::detail::reg_monster_groups( sol::state &lua ) -> void
 {

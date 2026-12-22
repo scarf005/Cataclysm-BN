@@ -2,11 +2,13 @@
 
 #include "action_time_scale.h"
 #include "active_tile_data_def.h"
+#include "event/kill_tracker.h"
 #include "item/ammo.h"
 #include "game/ascii_art.h"
 #include "avatar.h"
 #include "bionics.h"
 #include "game/bodypart.h"
+#include "mod_manager.h"
 #include "utils/cached_item_options.h"
 #include "calendar.h"
 #include "catalua_hooks.h"

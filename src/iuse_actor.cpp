@@ -1,4 +1,5 @@
 #include "iuse_actor.h"
+#include "game_constants.h"
 #include "item/digital_media.h"
 #include "engine_client/engine_client_presentation.h"
 

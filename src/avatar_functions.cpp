@@ -6,6 +6,8 @@
 #include "avatar.h"
 #include "character_functions.h"
 #include "consumption.h"
+#include "faction.h"
+#include "game_constants.h"
 #include "item/fault.h"
 #include "flag.h"
 #include "game.h"

@@ -1,3 +1,4 @@
+#include "avatar.h"
 #include "game.h" // IWYU pragma: associated
 
 #include <algorithm>

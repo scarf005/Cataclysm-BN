@@ -6,6 +6,7 @@
 #include "cata_cartesian_product.h"
 #include "clzones.h"
 #include "engine_client/calculation.h"
+#include "game/map_constants.h"
 #include "game_client/loading_ui_client.h"
 #include "game_constants.h"
 #include "mapbuffer.h"

@@ -32,6 +32,7 @@
 #include "utils/string_id.h"
 #include "value_ptr.h"
 #include "vehicle/vehicle.h"
+#include "vehicle/vehicle_part.h"
 #include "weather/weather.h"
 
 #include <algorithm>

@@ -6,6 +6,7 @@
 #include "catalua_sol.h"
 #include "character.h"
 #include "cursesdef.h"
+#include "enchantments/enchantment.h"
 #include "engine_client/engine_client_component.h"
 #include "flag.h"
 #include "game.h"

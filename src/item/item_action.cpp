@@ -1,6 +1,7 @@
 #include "item/item_action.h"
 
 #include "avatar.h"
+#include "bionics.h"
 #include "calendar.h"
 #include "catacharset.h"
 #include "clone_ptr.h"

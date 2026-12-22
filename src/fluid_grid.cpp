@@ -5,6 +5,7 @@
 #include "cuboid_rectangle.h"
 #include "debug.h"
 #include "game_constants.h"
+#include "game/map_constants.h"
 #include "item.h"
 #include "itype.h"
 #include "map/map.h"

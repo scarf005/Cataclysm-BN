@@ -1,4 +1,5 @@
 #include "engine_client/calculation.h"
+#include "game/temperatures.h"
 
 #if defined(__unix__) || defined(__APPLE__)
 #    include "calendar.h"

@@ -5,6 +5,7 @@
 #include "debug.h"
 #include "filesystem.h"
 #include "game.h"
+#include "game/map_constants.h"
 #include "game_constants.h"
 #include "json.h"
 #include "map/map.h"

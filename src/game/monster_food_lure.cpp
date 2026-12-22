@@ -1,6 +1,7 @@
 #include "game/monster_food_lure.h"
 
 #include "avatar.h"
+#include "effect.h"
 #include "game.h"
 #include "item.h"
 #include "itype.h"

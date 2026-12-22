@@ -4,6 +4,7 @@
 #include "catch/catch.hpp"
 #include "game.h"
 #include "item.h"
+#include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/submap.h"
 #include "player_activity.h"

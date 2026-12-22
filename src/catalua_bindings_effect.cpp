@@ -1,3 +1,4 @@
+#include "catalua.h"
 #include "catalua_bindings.h"
 
 #include "catalua_bindings_utils.h"

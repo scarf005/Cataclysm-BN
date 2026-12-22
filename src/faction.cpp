@@ -8,6 +8,7 @@
 #include "engine_client/engine_client_component.h"
 #include "game.h"
 #include "game_constants.h"
+#include "game/map_constants.h"
 #include "input.h"
 #include "item.h"
 #include "json.h"

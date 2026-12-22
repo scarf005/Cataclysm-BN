@@ -32,6 +32,7 @@
 #include "engine_client/calculation.h"
 #include "filesystem.h"
 #include "game.h"
+#include "game/map_constants.h"
 #include "game_constants.h"
 #include "init.h"
 #include "language.h"

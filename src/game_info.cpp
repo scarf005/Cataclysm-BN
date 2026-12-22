@@ -3,6 +3,7 @@
 #include <ranges>
 
 #include "game_info.h"
+#include "mod_manager.h"
 #include "options.h"
 #include "get_version.h"
 #include "utils/string_formatter.h"

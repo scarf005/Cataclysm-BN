@@ -10,6 +10,7 @@
 #include "enums.h"
 #include "game.h"
 #include "game_constants.h"
+#include "map_memory.h"
 #include "math/line.h"
 #include "map/map.h"
 #include "map/mapdata.h"

@@ -8,6 +8,7 @@
 #include "calendar.h"
 #include "cata_arena.h"
 #include "game.h"
+#include "map/mapbuffer.h"
 #include "map_helpers.h"
 #include "name.h"
 #include "player_helpers.h"

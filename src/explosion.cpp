@@ -25,6 +25,7 @@
 #include "fragment_cloud.h" // IWYU pragma: associated
 #include "game.h"
 #include "game_constants.h"
+#include "game/map_constants.h"
 #include "int_id.h"
 #include "item.h"
 #include "item_factory.h"
@@ -46,6 +47,7 @@
 #include "output.h"
 #include "player.h"
 #include "math/point.h"
+#include "trap.h"
 #include "utils/posix_time.h"
 #include "projectile.h"
 #include "replay/replay.h"

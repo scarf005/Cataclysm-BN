@@ -3,6 +3,7 @@
 #include "enums.h"
 #include "flag.h"
 #include "game.h"
+#include "game_constants.h"
 #include "item.h"
 #include "item/material.h"
 #include "item_category.h"

@@ -1,6 +1,7 @@
 #include "../src/map/map.h"
 #include "avatar.h"
 #include "catch/catch.hpp"
+#include "character.h"
 #include "creature.h"
 #include "game.h"
 #include "map_helpers.h"

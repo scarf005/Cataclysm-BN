@@ -8,6 +8,7 @@
 #include "character.h"
 #include "coordinates.h"
 #include "game.h"
+#include "game/map_constants.h"
 #include "game_constants.h"
 #include "item.h"
 #include "map/field.h"

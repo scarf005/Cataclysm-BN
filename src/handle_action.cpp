@@ -38,6 +38,7 @@
 #include "fstream_utils.h"
 #include "game.h" // IWYU pragma: associated
 #include "game_constants.h"
+#include "game/map_constants.h"
 #include "game_inventory.h"
 #include "game/gamemode.h"
 #include "gates.h"

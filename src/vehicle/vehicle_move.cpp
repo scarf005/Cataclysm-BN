@@ -19,6 +19,7 @@
 #include "math_defines.h"
 #include "messages.h"
 #include "monster.h"
+#include "mtype.h"
 #include "options.h"
 #include "player.h"
 #include "point_float.h"

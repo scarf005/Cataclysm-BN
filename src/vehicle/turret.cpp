@@ -24,6 +24,7 @@
 #include "value_ptr.h"
 #include "veh_type.h"
 #include "vehicle.h"
+#include "vehicle/veh_type.h"
 #include "vehicle_functions.h"
 #include "vehicle_part.h"
 #include "vehicle_selector.h"

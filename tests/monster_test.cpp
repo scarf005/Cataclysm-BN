@@ -6,6 +6,7 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "game.h"
+#include "game/map_constants.h"
 #include "game/monster_hallucination.h"
 #include "game_constants.h"
 #include "item.h"

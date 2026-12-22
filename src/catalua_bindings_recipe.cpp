@@ -2,6 +2,7 @@
 #include <string>
 #include <ranges>
 #include <algorithm>
+#include "catalua.h"
 #include "catalua_bindings.h"
 
 #include "catalua.h"

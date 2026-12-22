@@ -8,6 +8,7 @@
 #include "engine_client/engine_client_world.h"
 #include "engine_client/game_session.h"
 #include "game.h"
+#include "game/map_constants.h"
 #include "game_client/client_memory.h"
 #include "game_constants.h"
 #include "input.h"

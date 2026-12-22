@@ -1,4 +1,5 @@
 #include "editmap.h"
+#include "game/map_constants.h"
 #include "game_client/client_interaction.h"
 #include "game_client/client_choice.h"
 #include "engine_client/engine_client_contract.h"
@@ -34,6 +35,7 @@
 #include "output.h"
 #include "overmap/omdata.h"
 #include "overmap/overmapbuffer.h"
+#include "math/shadowcasting.h"
 #include "scent_map.h"
 #include "math/shadowcasting.h"
 #include "utils/string_formatter.h"

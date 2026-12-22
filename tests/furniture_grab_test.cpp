@@ -7,6 +7,7 @@
 #include "coordinates.h"
 #include "enums.h"
 #include "game.h"
+#include "game/map_constants.h"
 #include "game_constants.h"
 #include "map_helpers.h"
 #include "player_helpers.h"

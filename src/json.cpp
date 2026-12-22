@@ -23,6 +23,7 @@
 #include "cached_options.h"
 #include "cata_utility.h"
 #include "debug.h"
+#include "game_constants.h"
 #include "utils/memory_stream.h"
 #include "utils/string_formatter.h"
 #include "utils/string_utils.h"

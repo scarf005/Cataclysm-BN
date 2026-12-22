@@ -21,6 +21,7 @@
 #include "enums.h"
 #include "event/event.h"
 #include "event/event_bus.h"
+#include "faction.h"
 #include "flag.h"
 #include "game.h"
 #include "gates.h"

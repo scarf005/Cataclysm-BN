@@ -11,6 +11,7 @@
 #include "coordinates.h"
 #include "cursesdef.h"
 #include "debug.h"
+#include "faction.h"
 #include "item/drop_token.h"
 #include "engine_client/engine_client_component.h"
 #include "enums.h"

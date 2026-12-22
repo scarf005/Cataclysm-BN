@@ -4,6 +4,7 @@
 #include "utils/string_id.h"
 #include "veh_type.h"
 #include "vehicle.h"
+#include "vehicle/veh_type.h"
 #include "vehicle_part.h"
 #include "vpart_position.h"
 #include "vpart_range.h"

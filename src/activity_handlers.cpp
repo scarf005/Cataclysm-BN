@@ -1,4 +1,5 @@
 #include "activity_handlers.h"
+#include "faction.h"
 #include "item/book_scanning.h"
 
 #include <algorithm>

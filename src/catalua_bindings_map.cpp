@@ -8,6 +8,8 @@
 #include "catalua_luna_doc.h"
 #include "coordinates.h"
 #include "data_vars.h"
+#include "mtype.h"
+#include "sounds.h"
 #include "utils/detached_ptr.h"
 #include "distribution_grid.h"
 #include "utils/enum_conversions.h"

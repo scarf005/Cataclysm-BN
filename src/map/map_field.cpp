@@ -16,6 +16,7 @@
 #include "game.h"
 #include "game/bodypart.h"
 #include "game/damage.h"
+#include "game/map_constants.h"
 #include "game_constants.h"
 #include "int_id.h"
 #include "item.h"

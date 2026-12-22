@@ -22,6 +22,8 @@
 // Remove that include after repair_activity_actor.
 #include "active_tile_data_def.h"
 #include "activity_handlers.h"
+#include "craft/construction_group.h"
+#include "game/map_constants.h"
 #include "item/ammo.h"
 #include "avatar.h"
 #include "avatar_action.h"

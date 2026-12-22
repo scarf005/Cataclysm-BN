@@ -1,5 +1,8 @@
 #include "action_time_scale.h"
 #include "catalua/consume_callbacks.h"
+#include "faction.h"
+#include "game/handling_constants.h"
+#include "game/map_constants.h"
 #include "item/active_item_cache.h"
 #include "activity_handlers.h"
 #include "avatar.h"
@@ -46,6 +49,7 @@
 #include "game/mission.h"
 #include "monster.h"
 #include "mtype.h"
+#include "mutation.h"
 #include "npc.h" // IWYU pragma: associated
 #include "npc_class.h"
 #include "npctalk.h"

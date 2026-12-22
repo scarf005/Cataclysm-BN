@@ -2,6 +2,7 @@
 
 #include "character.h"
 #include "debug.h"
+#include "map/mapbuffer.h"
 #include "utils/detached_ptr.h"
 #include "game.h"
 #include "item.h"

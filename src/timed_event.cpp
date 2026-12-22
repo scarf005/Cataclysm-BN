@@ -10,6 +10,7 @@
 #include "faction.h"
 #include "game.h"
 #include "game_constants.h"
+#include "game/map_constants.h"
 #include "int_id.h"
 #include "math/line.h"
 #include "map/map.h"

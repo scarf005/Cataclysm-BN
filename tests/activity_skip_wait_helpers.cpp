@@ -13,6 +13,7 @@
 #include "map/mapbuffer_registry.h"
 #include "map/submap.h"
 #include "map_helpers.h"
+#include "overmap/overmap.h"
 #include "player_activity.h"
 #include "state_helpers.h"
 #include "timed_event.h"

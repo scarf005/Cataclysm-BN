@@ -2,8 +2,10 @@
 
 #include "action.h"
 #include "artifact.h"
+#include "distribution_grid.h"
 #include "game/bodypart.h"
 #include "calendar.h"
+#include "player.h"
 #include "weather/weather_type.h"
 #include "catalua.h"
 #include "catalua_bindings_utils.h"

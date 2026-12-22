@@ -5,6 +5,7 @@
 #include "calendar.h"
 #include "coordinates.h"
 #include "debug.h"
+#include "game/map_constants.h"
 #include "utils/enum_conversions.h"
 #include "game.h"
 #include "game_constants.h"

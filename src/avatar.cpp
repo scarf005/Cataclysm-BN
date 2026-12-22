@@ -18,6 +18,7 @@
 #include "character_stat.h"
 #include "color.h"
 #include "debug.h"
+#include "game/handling_constants.h"
 #include "item/digital_media.h"
 #include "item/vitamin.h"
 #include "diary.h"

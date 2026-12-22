@@ -1,6 +1,7 @@
 #include "rot/rot_calculation.h"
 
 #include "engine_client/turn_offload.h"
+#include "game/temperatures.h"
 #include "weather/weather.h"
 
 #include <array>

@@ -21,6 +21,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "effect.h"
+#include "game/map_constants.h"
 #include "utils/enum_conversions.h"
 #include "enums.h"
 #include "faction.h"

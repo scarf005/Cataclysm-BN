@@ -1,5 +1,8 @@
 #include "catalua.h"
 
+#include "avatar.h"
+#include "character.h"
+#include "construction.h"
 #include "debug.h"
 
 #include <algorithm>
@@ -17,6 +20,7 @@
 #include "monster.h"
 #include "monstergenerator.h"
 #include "craft/recipe_dictionary.h"
+#include "player.h"
 #include "sol/sol.hpp"
 #include "math/rng_scope.h"
 #include "trap.h"

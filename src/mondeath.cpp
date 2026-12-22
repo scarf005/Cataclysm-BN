@@ -1,6 +1,7 @@
 #include "mondeath.h"
 
 #include "avatar.h"
+#include "event/kill_tracker.h"
 #include "game/bodypart.h"
 #include "calendar.h"
 #include "coordinates.h"
@@ -9,6 +10,7 @@
 #include "explosion_queue.h"
 #include "fungal_effects.h"
 #include "game.h"
+#include "game_constants.h"
 #include "item/harvest.h"
 #include "item.h"
 #include "item_group.h"

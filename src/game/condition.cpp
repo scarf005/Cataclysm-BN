@@ -17,6 +17,7 @@
 #include "math/line.h"
 #include "math/point.h"
 #include "npc.h"
+#include "overmap/omdata.h"
 #include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
 #include "pimpl.h"

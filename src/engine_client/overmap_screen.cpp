@@ -15,6 +15,7 @@
 #include "game_constants.h"
 #include "input.h"
 #include "map/mapbuffer.h"
+#include "map/mapbuffer_registry.h"
 #include "math/line.h"
 #include "mongroup.h"
 #include "npc.h"

@@ -1,3 +1,4 @@
+#include "effect.h"
 #include "game/bodypart.h"
 #include "bionics.h"
 #include "catalua_bindings.h"
@@ -12,6 +13,7 @@
 #include "item/material.h"
 #include "game/mission.h"
 #include "map/field_type.h"
+#include "mongroup.h"
 #include "monstergenerator.h"
 #include "mutation.h"
 #include "mtype.h"
