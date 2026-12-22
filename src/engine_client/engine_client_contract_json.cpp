@@ -470,7 +470,8 @@ auto write(json_writer& out, const inventory_entry& value) -> void {
         member_if(out, "id", value.id);
         member_if(out, "count", value.count);
         member_if(out, "slot", value.slot);
-        member(out, "item", value.facts);
+        // A row too many for its frame goes without its facts.
+        if (!value.facts.slot.empty()) { member(out, "item", value.facts); }
         member(out, "actions", value.actions);
         if (value.durability) {
             out.key("durability");
@@ -517,10 +518,58 @@ auto write(json_writer& out, const activity_value& value) -> void {
         member_if(out, "done", value.done);
     });
 }
-/// The avatar without the members `kept` names, which the receiver keeps (`changes::avatar_kept`).
-auto write_avatar(
-    json_writer& out, const avatar_value& value, const std::vector<std::string>& kept = {})
+/// The most the rows of the inventory and of the ground take of a frame together, which leaves
+/// room for the rest of it.
+constexpr auto maximum_item_bytes = maximum_inline_bytes / 4 * 3;
+
+struct item_rows {
+    std::vector<inventory_entry> inventory;
+    std::vector<inventory_entry> ground;
+};
+
+/// The rows of `value` that go on the wire when all of them would take more than `budget` bytes:
+/// the last rows, those of the ground first, go without facts, and if that is not enough, rows go
+/// from the same end. Nullopt when all of them fit.
+auto fitted_rows(const avatar_value& value, const std::size_t budget) -> std::optional<item_rows> {
+    const auto size_of = [](const inventory_entry& entry) {
+        auto out = json_writer{};
+        write(out, entry);
+        return out.size() + 1;
+    };
+    auto total = std::size_t{0};
+    for (const auto* rows : {&value.inventory, &value.ground}) {
+        for (const auto& entry : *rows) { total += size_of(entry); }
+    }
+    if (total <= budget) { return std::nullopt; }
+    auto result = item_rows{value.inventory, value.ground};
+    for (auto* rows : {&result.ground, &result.inventory}) {
+        for (auto& entry : *rows | std::views::reverse) {
+            if (total <= budget) { return result; }
+            total -= size_of(entry);
+            entry.facts = {};
+            total += size_of(entry);
+        }
+    }
+    for (auto* rows : {&result.ground, &result.inventory}) {
+        while (total > budget && !rows->empty()) {
+            total -= size_of(rows->back());
+            rows->pop_back();
+        }
+    }
+    return result;
+}
+
+struct avatar_frame {
+    /// The members the receiver keeps (`changes::avatar_kept`), which are not written.
+    std::vector<std::string> kept = {};
+    std::size_t item_bytes = maximum_item_bytes;
+};
+
+/// The avatar without the members `frame.kept` names.
+auto write_avatar(json_writer& out, const avatar_value& value, const avatar_frame& frame = {})
     -> void {
+    const auto& kept = frame.kept;
+    const auto fitted = fitted_rows(value, frame.item_bytes);
     const auto changed = [&](const std::string_view name) {
         return !std::ranges::contains(kept, name);
     };
@@ -533,9 +582,11 @@ auto write_avatar(
         if (changed("look")) { member_if(out, "look", value.appearance); }
         if (changed("overlays")) { member_if(out, "overlays", value.overlays); }
         if (changed("traits")) { member_if(out, "traits", value.traits); }
-        if (changed("inventory")) { member_if(out, "inventory", value.inventory); }
+        if (changed("inventory")) {
+            member_if(out, "inventory", fitted ? fitted->inventory : value.inventory);
+        }
         if (changed("modes")) { member_if(out, "modes", value.modes); }
-        if (changed("ground")) { member_if(out, "ground", value.ground); }
+        if (changed("ground")) { member_if(out, "ground", fitted ? fitted->ground : value.ground); }
         member_if(out, "activity", value.activity);
         member(out, "load", value.load);
         member_if(out, "keep", kept);
@@ -1233,7 +1284,7 @@ auto write(json_writer& out, const changes& delta) -> void {
         member_if(out, "gone", delta.gone);
         if (delta.avatar) {
             out.key("avatar");
-            write_avatar(out, *delta.avatar, delta.avatar_kept);
+            write_avatar(out, *delta.avatar, {.kept = delta.avatar_kept});
         }
         member_if(out, "environment", delta.environment);
         if (delta.route) {
@@ -1523,28 +1574,36 @@ auto serialize_snapshot(const snapshot& value) -> std::expected<snapshot_wire, e
             out.array([&] { out.raw(groups[index].cells); });
         }));
     }
-    result.header = object_text([&](json_writer& out) {
-        member(out, "at", value.at);
-        member_if(out, "coverage", world.coverage);
-        member_if(out, "view", world.view);
-        out.key("interaction");
-        write_boundary(out, value.value.interaction);
-        if (world.avatar) {
-            out.key("avatar");
-            write_avatar(out, *world.avatar);
-        }
-        member_if(out, "environment", world.environment);
-        if (!world.route.empty()) {
-            member(out, "route", world.route);
-            member(out, "route_text", route_text(world.route));
-        }
-        out.key("entities");
-        out.array([&] {
-            for (const auto& entry : world.entities) { write(out, entry.second); }
+    const auto header = [&](const std::size_t item_bytes) {
+        return object_text([&](json_writer& out) {
+            member(out, "at", value.at);
+            member_if(out, "coverage", world.coverage);
+            member_if(out, "view", world.view);
+            out.key("interaction");
+            write_boundary(out, value.value.interaction);
+            if (world.avatar) {
+                out.key("avatar");
+                write_avatar(out, *world.avatar, {.item_bytes = item_bytes});
+            }
+            member_if(out, "environment", world.environment);
+            if (!world.route.empty()) {
+                member(out, "route", world.route);
+                member(out, "route_text", route_text(world.route));
+            }
+            out.key("entities");
+            out.array([&] {
+                for (const auto& entry : world.entities) { write(out, entry.second); }
+            });
+            member_if(out, "messages", value.log);
+            member(out, "parts", result.parts.size());
         });
-        member_if(out, "messages", value.log);
-        member(out, "parts", result.parts.size());
-    });
+    };
+    result.header = header(maximum_item_bytes);
+    // What else the header holds may leave the rows less than their share.
+    if (const auto size = result.header.size(); size > maximum_inline_bytes) {
+        const auto excess = size - maximum_inline_bytes;
+        result.header = header(excess < maximum_item_bytes ? maximum_item_bytes - excess : 0);
+    }
     if (result.header.size() > maximum_inline_bytes) {
         return std::unexpected(error::resource_limit);
     }

@@ -25,6 +25,7 @@
 #endif
 
 #include "catacharset.h"
+#include "engine_client/engine_client_contract.h"
 #include "engine_client/game_session.h"
 #include "engine_client/protocol_engine.h"
 #include "game.h"
@@ -167,8 +168,7 @@ auto controller_ready() -> bool {
 #endif
 }
 
-/// Saves the game being played, as the native save and quit does. Saving may happen inside a
-/// native screen or a running activity, as the Android quicksave on losing focus does.
+/// Saves the game being played, as the native save and quit does.
 auto save_game() -> void {
     // A failed save shows a popup, whose input wait ends here again through the lost controller.
     static auto saving = false;
@@ -178,21 +178,28 @@ auto save_game() -> void {
 }
 
 /// The controller is gone and the game ends with it. A client dropped for falling behind did not
-/// choose to leave, so its game is saved first.
-[[noreturn]] auto lose_controller(const std::string& why) -> void {
+/// choose to leave, so its game is saved first: returns the input that cancels an open prompt as
+/// long as there is one, and does not return otherwise.
+auto lose_controller(const std::string& why) -> input_event {
 #if !defined(_WIN32)
-    if (state().hub && state().hub->controller_fell_behind()) {
-        std::cerr << "mcp: the client left more output unread than the engine keeps" << std::endl;
-        save_game();
+    if (state().hub && state().hub->controller_fell_behind() && game_session::running()) {
+        static auto parting = parting_save{[] {
+            std::cerr << "mcp: the client left more output unread than the engine keeps"
+                      << std::endl;
+            save_game();
+        }};
+        state().events.clear();
+        if (parting.cancels_prompt()) { return input_event(KEY_ESCAPE, input_event_t::keyboard); }
     }
 #endif
     leave(why);
 }
 
 /// Answers the requests that already wait while an activity runs, which reaches no input boundary.
-auto serve_waiting_requests() -> void {
+/// Returns an input only for a lost controller.
+auto serve_waiting_requests() -> std::optional<input_event> {
     // A recording that plays back has no client to answer, and its stdin is not one.
-    if (replay::is_playing()) { return; }
+    if (replay::is_playing()) { return std::nullopt; }
     auto& session = state();
     // The heartbeat tells the client the activity is alive.
     static auto last_beat = std::chrono::steady_clock::time_point{};
@@ -207,8 +214,15 @@ auto serve_waiting_requests() -> void {
     while (session.events.empty() && controller() && controller_ready()) {
         const auto leader = controller();
         if (leader->protocol.poll_input(leader->in, leader->out, std::cerr)) { continue; }
-        lose_controller("input ended while an activity was running");
+        // Some other wait that polls, which a cancel would not close; a client that fell behind
+        // is let go at a read the map's category takes.
+        if (session.hub && session.hub->controller_fell_behind()
+            && !engine_client::map_reads_input()) {
+            break;
+        }
+        return lose_controller("input ended while an activity was running");
     }
+    return std::nullopt;
 }
 
 auto provide_input(const int timeout_ms) -> input_event {
@@ -228,7 +242,7 @@ auto provide_input(const int timeout_ms) -> input_event {
         // awaited: the command stays open and the activity continues to its end. Requests that
         // are already waiting are served, so the client can interrupt it.
         if (timeout_ms == 0) {
-            serve_waiting_requests();
+            if (const auto cancel = serve_waiting_requests()) { return *cancel; }
             if (!session.events.empty()) { continue; }
             auto polled = input_event{};
             polled.type = input_event_t::timeout;
@@ -237,7 +251,7 @@ auto provide_input(const int timeout_ms) -> input_event {
         if (!leader) { break; }
         if (!leader->protocol.pump_until_input(
                 {.in = leader->in, .out = leader->out, .err = std::cerr})) {
-            lose_controller("input ended");
+            return lose_controller("input ended");
         }
     }
     leave("no transport");
@@ -254,6 +268,18 @@ auto report_loading(const game_client::loading_progress& progress) -> void {
 }
 
 } // namespace
+
+auto parting_save::cancels_prompt() -> bool {
+    constexpr auto maximum_cancels = 32;
+    if (engine_client::map_reads_input()) {
+        save_();
+        return false;
+    }
+    if (cancels_++ < maximum_cancels) { return true; }
+    std::cerr << "mcp: a prompt stayed open, so the game was not saved; the last save stays"
+              << std::endl;
+    return false;
+}
 
 auto start_session() -> void {
     auto& session = state();

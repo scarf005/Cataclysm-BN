@@ -456,14 +456,11 @@ TEST_CASE(
     const auto big_cell = serialize_snapshot(stream_of(world_of({huge})).current());
     REQUIRE_FALSE(big_cell);
     CHECK(big_cell.error() == error::resource_limit);
-    auto crowded = world_of({});
-    crowded.world.avatar = avatar_value{
-        .id = "e:avatar",
-        .at = pos(1),
-        .name = "Ada",
-        .inventory = std::vector<inventory_entry>(
-            6000, inventory_entry{.appearance = zombie(), .name = std::string(40, 'n')})};
-    const auto big_header = serialize_snapshot(stream_of(crowded).current());
+    // Rows of items give way to the rest of the header; a name does not.
+    auto wordy = world_of({});
+    wordy.world.avatar = avatar_value{
+        .id = "e:avatar", .at = pos(1), .name = std::string(maximum_inline_bytes, 'n')};
+    const auto big_header = serialize_snapshot(stream_of(wordy).current());
     REQUIRE_FALSE(big_header);
     CHECK(big_header.error() == error::resource_limit);
 }
