@@ -3,8 +3,7 @@
 #include "calendar.h"
 #include "character.h"
 #include "color.h"
-#include "craft_command.h"
-#include "crafting.h"
+#include "craft/consume_requirements.h"
 #include "enums.h"
 #include "inventory.h"
 #include "item.h"
@@ -115,15 +114,9 @@ auto repair_part(vehicle& veh, vehicle_part& pt, Character& who_c) -> bool {
 
     // consume items extracting any base item (which we will need if replacing broken part)
     detached_ptr<item> base = item::spawn(vp.item);
-    for (const auto& e : reqs.get_components()) {
-        for (auto& obj :
-             who.consume_items(who.select_item_component(e, 1, map_inv), 1, is_crafting_component)) {
-            if (obj->typeId() == vp.item) { base = std::move(obj); }
-        }
-    }
-
-    for (const auto& e : reqs.get_tools()) {
-        who.consume_tools(crafting::select_tool_component(e, 1, map_inv, &who), 1);
+    for (auto& obj : crafting::consume_requirements(
+             who, reqs, {.nearby = map_inv, .filter = is_crafting_component})) {
+        if (obj->typeId() == vp.item) { base = std::move(obj); }
     }
 
     who.invalidate_crafting_inventory();

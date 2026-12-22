@@ -33,6 +33,7 @@
 #include "coordinates.h"
 #include "craft_command.h"
 #include "crafting.h"
+#include "craft/consume_requirements.h"
 #include "craft/crafting_quality.h"
 #include "creature.h"
 #include "game/damage.h"
@@ -3093,12 +3094,7 @@ void activity_handlers::mend_item_finish( player_activity *act, player *p )
     if( !reqs.can_make_with_inventory( inv, is_crafting_component ) ) {
         add_msg( m_info, _( "You are currently unable to mend the %s." ), target->tname() );
     }
-    for( const auto &e : reqs.get_components() ) {
-        p->consume_items( e );
-    }
-    for( const auto &e : reqs.get_tools() ) {
-        p->consume_tools( e );
-    }
+    crafting::consume_requirements( *p, reqs );
     p->invalidate_crafting_inventory();
 
     const auto mend = [&]( item * target ) -> void {

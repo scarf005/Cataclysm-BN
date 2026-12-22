@@ -30,7 +30,22 @@
     "copy-from": "frame",
     "item": "test_plank",
     "symbol": "o",
-    "requirements": { "install": { "time": "20 m", "tools": [[["test_charged_welder", 100]]] } },
+    "requirements": {
+      "install": { "time": "20 m", "tools": [[["test_charged_welder", 100]]] },
+      "removal": { "time": "10 m", "components": [[["test_panel", 1]]], "tools": [[["test_charged_welder", 100]]] },
+    },
+  },
+  {
+    "id": "test_spell_materials",
+    "type": "requirement",
+    "components": [[["test_plank", 1]], [["test_plank", 1], ["test_panel", 1]]],
+  },
+  {
+    "id": "test_spell_with_materials",
+    "type": "SPELL",
+    "copy-from": "test_spell_pew",
+    "name": "TEST spell with materials",
+    "components": "test_spell_materials",
   },
   { "type": "COMESTIBLE", "id": "test_broth", "copy-from": "broth", "name": { "str_sp": "TEST broth" } },
   {

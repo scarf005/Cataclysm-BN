@@ -7,8 +7,7 @@
 #include "catalua/catalua_icallback_actor.h"
 #include "character.h"
 #include "color.h"
-#include "craft_command.h"
-#include "crafting.h"
+#include "craft/consume_requirements.h"
 #include "creature.h"
 #include "cursesdef.h"
 #include "debug.h"
@@ -805,15 +804,10 @@ auto spell::can_cast(Character& you) const -> bool {
 
 void spell::use_components(Character& who) const {
     if (type->spell_components.is_empty()) { return; }
-    const requirement_data& spell_components = type->spell_components.obj();
     // if we're here, we're assuming the Character has the correct components (using can_cast())
     inventory map_inv;
-    for (const auto& it : spell_components.get_components()) {
-        who.consume_items(who.select_item_component(it, 1, map_inv), 1);
-    }
-    for (const auto& it : spell_components.get_tools()) {
-        who.consume_tools(crafting::select_tool_component(it, 1, map_inv, &who), 1);
-    }
+    crafting::consume_requirements(
+        who, *type->spell_components, {.nearby = map_inv, .filter = return_true<item>});
 }
 
 auto spell::get_difficulty() const -> int { return type->difficulty; }

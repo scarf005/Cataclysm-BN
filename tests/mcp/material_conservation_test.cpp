@@ -8,6 +8,7 @@
 #include "debug.h"
 #include "item.h"
 #include "item_conservation.h"
+#include "magic/magic.h"
 #include "map/map.h"
 #include "map_helpers.h"
 #include "mcp/mcp_session.h"
@@ -17,7 +18,9 @@
 #include "trap.h"
 #include "uistate.h"
 #include "vehicle/veh_interact.h"
+#include "vehicle/veh_utils.h"
 #include "vehicle/vehicle.h"
+#include "vehicle/vehicle_part.h"
 
 #include <cstdint>
 #include <functional>
@@ -231,6 +234,59 @@ TEST_CASE("vehicle part menus wait before materials are taken", "[vehicle][conse
     CHECK(menus == 1);
     CHECK(veh.part_count() == 3);
     CHECK(things() == as_text(expected));
+}
+
+/// Replacing a broken part and removing a part ask which of two welders to use, after a plank or a
+/// panel that leaves no choice. This checks that the menu comes before the material is taken, and
+/// that the work costs one of it and the charges.
+TEST_CASE("repair and removal menus wait before materials are taken", "[vehicle][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    get_map().add_item(standing, item::spawn("test_charged_welder", calendar::turn, 200));
+    auto& veh = start_frame_install(you);
+    you.i_add(item::spawn("test_panel"));
+    you.invalidate_crafting_inventory();
+    auto expected = item_conservation::amounts_around(standing);
+    expected["test_charged_welder#0#charges"] -= 100;
+
+    SECTION("repair") {
+        veh.set_hp(veh.part(1), 0);
+        REQUIRE(veh.part(1).is_broken());
+        const auto before = item_conservation::amounts_around(standing);
+        CHECK(menus_before_taking([&] { veh_utils::repair_part(veh, veh.part(1), you); }) == 1);
+        CHECK(veh.part_count() == 2);
+        CHECK_FALSE(veh.part(1).is_broken());
+        const auto after = item_conservation::amounts_around(standing);
+        CHECK(after.at("test_charged_welder#0#charges")
+              == before.at("test_charged_welder#0#charges") - 100);
+        CHECK_FALSE(you.has_amount(itype_id("test_plank"), 1));
+    }
+    SECTION("removal") {
+        you.activity->index = 'o';
+        you.activity->values[6] = 1;
+        expected.erase("test_panel#0");
+        ++expected["test_plank#0"];
+        CHECK(menus_before_taking([&] { veh_interact::complete_vehicle(you); }) == 1);
+        CHECK(veh.part_count() == 1);
+        CHECK(things() == as_text(expected));
+    }
+}
+
+/// A spell takes its materials from the caster only. The first group of this one is a plank and
+/// the second a plank or a panel, so the menu must come before the first plank is taken, and
+/// materials on the ground must stay.
+TEST_CASE("a spell asks before it takes materials", "[magic][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    on_ground("test_plank", 5);
+    for (const auto* const id : {"test_plank", "test_plank", "test_panel"}) {
+        you.i_add(item::spawn(id));
+    }
+    you.invalidate_crafting_inventory();
+    const auto cast = spell(spell_id("test_spell_with_materials"));
+    CHECK(menus_before_taking([&] { cast.use_components(you); }) == 1);
+    CHECK(you.amount_of(itype_id("test_plank")) + you.amount_of(itype_id("test_panel")) == 1);
+    CHECK(get_map().i_at(standing).size() == 5);
 }
 
 /// A finished liquid dish needs a container. Without one the multi cooker asks whether to go on,
