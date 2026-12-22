@@ -27,6 +27,7 @@
 #include "thread_pool.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <chrono>
@@ -56,12 +57,18 @@ constexpr auto port_variable = "EXP_CALC_PORT";
 constexpr auto token_variable = "EXP_CALC_TOKEN";
 /// The version of the framing and the greeting. exp-server has the same.
 constexpr auto protocol_version = 1;
-/// The longest request. exp-server has the same limit.
-constexpr auto max_line = size_t{4} * 1024 * 1024;
+/// The longest request, which brings the records of a long game. exp-server has the same limit.
+constexpr auto max_line = size_t{16} * 1024 * 1024;
 
 /// The longest line with an answer. exp-server has the same limits.
 auto longest_answer(const std::string& name) -> size_t {
-    return name == "overmap.generate/1" ? 4 * max_line : max_line;
+    constexpr auto families = std::array{"records.", "scores.", "kills.", "diary."};
+    const auto is_long =
+        name == "overmap.generate/1"
+        || std::ranges::any_of(families, [&](const auto* const family) {
+               return name.starts_with(family);
+           });
+    return is_long ? max_line : max_line / 4;
 }
 
 /// The system takes a connection even while the server is frozen, so this needs less patience.
