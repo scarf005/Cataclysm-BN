@@ -1,15 +1,13 @@
 #include "action.h"
 #include "avatar.h"
-#include "creature.h"
 #include "engine_client_contract.h"
-#include "enums.h"
 #include "game.h"
 #include "game_client/client_input.h"
 #include "input.h"
+#include "known_square.h"
 #include "map/map.h"
 #include "math/line.h"
 #include "math/point.h"
-#include "monster.h"
 #include "npc.h"
 #include "npctalk.h"
 #include "translations.h"
@@ -42,6 +40,12 @@ auto make_primary(std::vector<tile_action>& actions, const std::vector<std::stri
         return;
     }
 }
+
+/// Whether the avatar knows of something at `at` that `act` works on, from however far.
+auto can_use(const known_square& known, const action_id act, const tripoint_bub_ms& at) -> bool {
+    if (known.ground) { return can_interact_at(act, at); }
+    return act == ACTION_EXAMINE && known.creature() != nullptr;
+}
 } // namespace
 
 auto tile_actions(const tripoint_bub_ms& at) -> std::vector<tile_action> {
@@ -53,31 +57,26 @@ auto tile_actions(const tripoint_bub_ms& at) -> std::vector<tile_action> {
     const auto near =
         at.z() == you.bub_pos().z() && square_dist(at.xy(), you.bub_pos().xy()) <= 1
         && !here.obstructed_by_vehicle_rotation(you.bub_pos(), at);
-    const auto* const monster = g->critter_at<::monster>(at);
-    const auto* const person = g->critter_at<npc>(at);
-    const auto seen_monster = monster != nullptr && you.sees(*monster);
+    const auto known = known_square_at(at);
+    const auto* const person = known.person;
     // As the native mouse, steps and routes do not steer a vehicle the avatar drives.
     const auto walks = !you.controlling_vehicle;
     auto result = std::vector<tile_action>{};
     const auto native = [&](const action_id act, const std::string& group = "use") {
         result.push_back(native_action(context, act, group));
     };
-    // As moving into it attacks: a monster that is not friendly, a person that is hostile.
-    const auto foe =
-        (seen_monster && monster->attitude_to(you) != A_FRIENDLY)
-        || (person != nullptr && you.sees(*person) && person->is_enemy());
-    if (walks && foe && near && !self) {
+    if (walks && known.foe && near && !self) {
         result.push_back({.id = "attack", .label = _("Attack"), .group = "combat"});
     }
-    if (seen_monster && you.primary_weapon().is_gun()) { native(ACTION_FIRE, "combat"); }
-    if (person != nullptr && !self && you.sees(*person) && can_chat_with(you, *person)) {
+    if (known.beast != nullptr && you.primary_weapon().is_gun()) { native(ACTION_FIRE, "combat"); }
+    if (person != nullptr && !self && can_chat_with(you, *person)) {
         result.push_back({.id = "talk", .label = _("Talk"), .group = "talk"});
     }
-    if (near && !self && can_interact_at(ACTION_OPEN, at)) { native(ACTION_OPEN); }
-    if (near && !self && can_interact_at(ACTION_CLOSE, at)) { native(ACTION_CLOSE); }
-    if (near && can_interact_at(ACTION_PICKUP, at)) { native(ACTION_PICKUP); }
-    if (near && can_interact_at(ACTION_EXAMINE, at)) { native(ACTION_EXAMINE); }
-    if (near && can_interact_at(ACTION_CONTROL_VEHICLE, at)) { native(ACTION_CONTROL_VEHICLE); }
+    if (near && !self && can_use(known, ACTION_OPEN, at)) { native(ACTION_OPEN); }
+    if (near && !self && can_use(known, ACTION_CLOSE, at)) { native(ACTION_CLOSE); }
+    if (near && can_use(known, ACTION_PICKUP, at)) { native(ACTION_PICKUP); }
+    if (near && can_use(known, ACTION_EXAMINE, at)) { native(ACTION_EXAMINE); }
+    if (near && can_use(known, ACTION_CONTROL_VEHICLE, at)) { native(ACTION_CONTROL_VEHICLE); }
     if (walks && !self && avatar_knows_travel_destination(you, at)) {
         result.push_back({.id = "travel", .label = _("Travel here"), .group = "move"});
     }
@@ -85,10 +84,10 @@ auto tile_actions(const tripoint_bub_ms& at) -> std::vector<tile_action> {
     // One click acts only beside or under the avatar: a farther one still plans its route first.
     if (self) {
         make_primary(result, {action_ident(ACTION_PICKUP), action_ident(ACTION_EXAMINE)});
-    } else if (near && !foe && !seen_monster) {
-        if (person != nullptr && you.sees(*person)) {
+    } else if (near && !known.foe && known.beast == nullptr) {
+        if (person != nullptr) {
             make_primary(result, {"talk"});
-        } else if (here.impassable(at)) {
+        } else if (known.ground && here.impassable(at)) {
             make_primary(result, {action_ident(ACTION_OPEN), action_ident(ACTION_EXAMINE)});
         } else {
             make_primary(result, {action_ident(ACTION_OPEN), "travel"});
@@ -101,13 +100,16 @@ auto blocked_tile_actions(const tripoint_bub_ms& at) -> std::vector<blocked_acti
     const auto& you = get_avatar();
     const auto& here = get_map();
     if (!here.inbounds(at) || at.z() != you.bub_pos().z()
-        || square_dist(at.xy(), you.bub_pos().xy()) <= 1 || !you.sees(at)) {
+        || square_dist(at.xy(), you.bub_pos().xy()) <= 1) {
         return {};
     }
+    const auto known = known_square_at(at);
+    // What a creature in the dark is good for is no matter of reach.
+    if (!known.ground) { return {}; }
     const auto context = get_default_mode_input_context();
     return std::vector{ACTION_OPEN, ACTION_CLOSE, ACTION_PICKUP, ACTION_EXAMINE,
                        ACTION_CONTROL_VEHICLE}
-         | std::views::filter([&](const action_id act) { return can_interact_at(act, at); })
+         | std::views::filter([&](const action_id act) { return can_use(known, act, at); })
          | std::views::transform([&](const action_id act) {
                const auto offered = native_action(context, act, {});
                return blocked_action{
@@ -117,16 +119,8 @@ auto blocked_tile_actions(const tripoint_bub_ms& at) -> std::vector<blocked_acti
 }
 
 auto click_chooses(const tripoint_bub_ms& at, const std::vector<tile_action>& actions) -> bool {
-    const auto& you = get_avatar();
-    if (at == you.bub_pos() || std::ranges::any_of(actions, &tile_action::primary)) {
-        return false;
-    }
-    // A hallucination counts too: the avatar takes it for the real thing.
-    const auto* const creature = g->critter_at<Creature>(at, true);
-    if (creature == nullptr || !you.sees(*creature)) { return false; }
-    const auto* const person = creature->as_npc();
-    return creature->attitude_to(you) == Attitude::A_HOSTILE
-        || (person != nullptr && person->is_enemy());
+    return at != get_avatar().bub_pos() && std::ranges::none_of(actions, &tile_action::primary)
+        && known_square_at(at).hostile;
 }
 
 auto tile_operation_event(const tile_operation& operation) -> std::optional<input_event> {

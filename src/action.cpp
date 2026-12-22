@@ -835,7 +835,7 @@ bool can_examine_at( const tripoint_bub_ms &p )
         return true;
     }
 
-    Creature *c = g->critter_at( p );
+    const auto *const c = g->critter_at( p, true );
     if( c != nullptr && ( p != u.bub_pos() || u.is_mounted() ) && u.sees( *c ) ) {
         return true;
     }

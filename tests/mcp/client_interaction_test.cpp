@@ -1561,6 +1561,13 @@ auto look_again() -> void {
     here.update_visibility_cache(0);
 }
 
+/// The action one click takes on a square; empty for none.
+auto default_of(const tripoint_bub_ms& at) -> std::string {
+    const auto actions = engine_client::tile_actions(at);
+    const auto found = std::ranges::find_if(actions, &engine_client::tile_action::primary);
+    return found == actions.end() ? std::string{} : found->id;
+}
+
 auto offers(const tripoint_bub_ms& at, const std::string& id) -> bool {
     return std::ranges::contains(tile_ids(at), id);
 }
@@ -1732,10 +1739,15 @@ TEST_CASE(
     const auto far_away = pickup_test_pos + tripoint(6, 0, 0);
 
     SECTION("a closed door opens, an open one closes, and neither works from afar") {
+        // At midnight, as the avatar makes out what is beside it in any light.
+        set_time(calendar::turn_zero);
         REQUIRE(here.ter_set(east, ter_id("t_door_c")));
+        look_again();
         CHECK(offers(east, "open"));
         CHECK_FALSE(offers(east, "close"));
         REQUIRE(here.ter_set(east, ter_id("t_door_o")));
+        look_again();
+        CHECK(engine_client::tile_parts(east).front().kind == "location");
         CHECK(offers(east, "close"));
         CHECK_FALSE(offers(east, "open"));
         REQUIRE(here.ter_set(far_away, ter_id("t_door_c")));
@@ -1745,6 +1757,7 @@ TEST_CASE(
         here.add_item(pickup_test_pos, item::spawn("test_1kg_cube"));
         here.add_item(east, item::spawn("test_1kg_cube"));
         here.add_item(far_away, item::spawn("test_1kg_cube"));
+        look_again();
         CHECK(offers(pickup_test_pos, "pickup"));
         CHECK(offers(east, "pickup"));
         CHECK_FALSE(offers(far_away, "pickup"));
@@ -1752,7 +1765,7 @@ TEST_CASE(
     SECTION(
         "every square can be looked at; walking is offered for any square but the avatar's own") {
         set_time(calendar::turn_zero + 12_hours);
-        here.build_map_cache(0, true);
+        look_again();
         CHECK(offers(far_away, "look"));
         CHECK(offers(pickup_test_pos + tripoint(3, 0, 0), "travel"));
         CHECK(offers(pickup_test_pos, "look"));
@@ -1762,9 +1775,9 @@ TEST_CASE(
         CHECK_FALSE(offers(far_away, "attack"));
     }
     SECTION("a monster beside the avatar is attacked, and shot at only with a gun") {
-        here.build_map_cache(0, true);
+        look_again();
         spawn_test_monster("mon_zombie", east);
-        here.build_map_cache(0, true);
+        look_again();
         CHECK(offers(east, "attack"));
         CHECK_FALSE(offers(east, "fire"));
         get_avatar().wield(item::spawn("glock_19", calendar::start_of_cataclysm, 0));
@@ -1773,9 +1786,9 @@ TEST_CASE(
     }
     SECTION("a driver is offered no step and no route, as the native mouse steers nothing") {
         set_time(calendar::turn_zero + 12_hours);
-        here.build_map_cache(0, true);
+        look_again();
         spawn_test_monster("mon_zombie", east);
-        here.build_map_cache(0, true);
+        look_again();
         auto& you = get_avatar();
         const auto driving = on_out_of_scope([&] { you.controlling_vehicle = false; });
         you.controlling_vehicle = true;
@@ -1789,7 +1802,7 @@ TEST_CASE(
         const auto far = pickup_test_pos + tripoint(0, SEEX * 2 + 1, 0);
         spawn_npc(near, "test_talker");
         spawn_npc(far, "test_talker");
-        here.build_map_cache(0, true);
+        look_again();
         REQUIRE(get_avatar().sees(far));
         CHECK(offers(near, "talk"));
         CHECK_FALSE(offers(far, "talk"));
@@ -1802,7 +1815,7 @@ TEST_CASE(
         auto& foe = spawn_npc(east, "test_talker");
         foe.set_attitude(NPCATT_KILL);
         spawn_npc(west, "test_talker").set_attitude(NPCATT_NULL);
-        here.build_map_cache(0, true);
+        look_again();
         REQUIRE(foe.is_enemy());
         CHECK(offers(east, "attack"));
         CHECK_FALSE(offers(west, "attack"));
@@ -1813,6 +1826,7 @@ TEST_CASE(
         place_vehicle(north, {.controls = false});
         place_vehicle(pickup_test_pos + tripoint(3, 0, 0), {.controls = true});
         place_vehicle(pickup_test_pos, {.controls = true});
+        look_again();
         CHECK(offers(east, "control_vehicle"));
         CHECK(offers(pickup_test_pos, "control_vehicle"));
         CHECK_FALSE(offers(north, "control_vehicle"));
@@ -1823,6 +1837,7 @@ TEST_CASE(
         auto& you = get_avatar();
         place_vehicle(east, {.controls = true});
         place_vehicle(pickup_test_pos, {.controls = true});
+        look_again();
         const auto seated = on_out_of_scope([&] {
             you.in_vehicle = false;
             you.controlling_vehicle = false;
@@ -1839,6 +1854,7 @@ TEST_CASE(
     /// actions.
     SECTION("one click on an adjacent square opens its door, and lists that action first") {
         REQUIRE(here.ter_set(east, ter_id("t_door_c")));
+        look_again();
         const auto actions = engine_client::tile_actions(east);
         REQUIRE_FALSE(actions.empty());
         CHECK(actions.front().id == "open");
@@ -1851,7 +1867,7 @@ TEST_CASE(
         set_time(calendar::turn_zero + 12_hours);
         spawn_test_monster("mon_zombie", east);
         get_avatar().wield(item::spawn("glock_19", calendar::start_of_cataclysm, 0));
-        here.build_map_cache(0, true);
+        look_again();
         REQUIRE(offers(east, "attack"));
         CHECK(std::ranges::none_of(
             engine_client::tile_actions(east), &engine_client::tile_action::primary));
@@ -1859,7 +1875,7 @@ TEST_CASE(
     /// Three squares off, a click must not act, so no action is marked.
     SECTION("a distant square names no action of one click, so a click plans the route first") {
         set_time(calendar::turn_zero + 12_hours);
-        here.build_map_cache(0, true);
+        look_again();
         const auto actions = engine_client::tile_actions(pickup_test_pos + tripoint(3, 0, 0));
         CHECK(std::ranges::none_of(actions, &engine_client::tile_action::primary));
     }
@@ -1869,10 +1885,11 @@ TEST_CASE(
         set_time(calendar::turn_zero + 12_hours);
         const auto door = pickup_test_pos + tripoint(3, 0, 0);
         REQUIRE(here.ter_set(door, ter_id("t_door_c")));
-        here.build_map_cache(0, true);
+        look_again();
         REQUIRE(get_avatar().sees(door));
         CHECK_FALSE(offers(door, "open"));
         REQUIRE(here.ter_set(east, ter_id("t_door_c")));
+        look_again();
         const auto beside = engine_client::tile_actions(east);
         const auto open = std::ranges::find(beside, "open", &engine_client::tile_action::id);
         REQUIRE(open != beside.end());
@@ -1883,7 +1900,7 @@ TEST_CASE(
         CHECK_FALSE(far->reason.empty());
         CHECK(engine_client::blocked_tile_actions(east).empty());
         set_time(calendar::turn_zero);
-        here.build_map_cache(0, true);
+        look_again();
         REQUIRE_FALSE(get_avatar().sees(door));
         CHECK(engine_client::blocked_tile_actions(door).empty());
     }
@@ -1892,7 +1909,7 @@ TEST_CASE(
         set_time(calendar::turn_zero + 12_hours);
         const auto hidden = pickup_test_pos + tripoint(3, 0, 0);
         REQUIRE(here.ter_set(hidden, hiding_place()));
-        here.build_map_cache(0, true);
+        look_again();
         REQUIRE(get_avatar().sees(hidden));
         REQUIRE_FALSE(blocks(hidden, "examine"));
         const auto& zombie = spawn_test_monster("mon_zombie", hidden);
@@ -1911,7 +1928,7 @@ TEST_CASE(
         here.furn_set(east, furn_id("test_f_small_stove"));
         here.add_item(east, item::spawn("test_1kg_cube"));
         here.add_item(far_away, item::spawn("test_1kg_cube"));
-        here.build_map_cache(0, true);
+        look_again();
         REQUIRE(get_avatar().sees(container));
         CHECK_FALSE(blocks(container, "pickup"));
         CHECK_FALSE(blocks(container, "examine"));
@@ -1925,7 +1942,7 @@ TEST_CASE(
         const auto car = pickup_test_pos + tripoint(3, 0, 0);
         place_vehicle(car, {.controls = true});
         place_vehicle(far_away, {.controls = false});
-        here.build_map_cache(0, true);
+        look_again();
         REQUIRE(get_avatar().sees(car));
         CHECK(blocks(car, "control_vehicle"));
         CHECK_FALSE(blocks(far_away, "control_vehicle"));
@@ -1965,7 +1982,7 @@ TEST_CASE(
             REQUIRE(here.ter_set(door, ter_id("t_door_c")));
         }
         ride_horse_at(pickup_test_pos);
-        here.build_map_cache(0, true);
+        look_again();
         for (const auto& door : {far_door, near_door}) {
             const auto before = trace_now();
             const auto text = describe(door);
@@ -1989,7 +2006,7 @@ TEST_CASE(
         place_vehicle(at(3, 3), {.controls = true, .horn = true});
         for (const auto hour : {12_hours, 0_hours}) {
             set_time(calendar::turn_zero + hour);
-            here.build_map_cache(0, true);
+            look_again();
             const auto before = trace_now();
             for (const auto& square : here.points_in_radius(pickup_test_pos, 4)) {
                 CHECK_FALSE(describe(square).parts.empty());
@@ -2008,7 +2025,7 @@ TEST_CASE(
         REQUIRE(submap != nullptr);
         submap->set_all_furn(universal_tank());
         const auto restore = on_out_of_scope([&] { submap->set_all_furn(f_null); });
-        here.build_map_cache(0, true);
+        look_again();
         const auto* const none = vars_of(near_door);
         REQUIRE(vars_of(far_door) == none);
         const auto text = describe(near_door);
@@ -2071,7 +2088,7 @@ TEST_CASE(
     auto& here = get_map();
     auto& you = get_avatar();
     set_time(calendar::turn_zero + 12_hours);
-    here.build_map_cache(0, true);
+    look_again();
     const auto asks = [](const tripoint_bub_ms& at) { return describe(at).click_chooses; };
     const auto square = pickup_test_pos + GENERATE(tripoint(1, 0, 0), tripoint(5, 0, 0));
 
@@ -2117,11 +2134,65 @@ TEST_CASE(
     set_time(calendar::turn_zero + 12_hours);
     const auto hidden = pickup_test_pos + tripoint(3, 0, 0);
     REQUIRE(here.ter_set(hidden, hiding_place()));
-    here.build_map_cache(0, true);
+    look_again();
     const auto& zombie = spawn_test_monster("mon_zombie", hidden);
     REQUIRE_FALSE(get_avatar().sees(zombie));
     CHECK_FALSE(engine_client::click_chooses(hidden, {}));
     CHECK_FALSE(engine_client::click_chooses(pickup_test_pos, {}));
+}
+
+namespace {
+/// Puts a horse on `at` with an NPC on it.
+auto place_rider(const tripoint_bub_ms& at) -> npc& {
+    auto& person = spawn_npc(at + tripoint_south, "test_talker");
+    auto& horse = spawn_test_monster("mon_horse", at);
+    horse.friendly = -1;
+    person.mount_creature(horse);
+    REQUIRE(person.is_mounted());
+    REQUIRE(person.bub_pos() == at);
+    REQUIRE(get_avatar().sees(horse));
+    return person;
+}
+} // namespace
+
+/// The parts of the description call a square unseen, so its actions must not name what is there.
+/// A blind avatar compares each square beside it with an empty one.
+TEST_CASE(
+    "a blind avatar gets the same actions for every square beside it",
+    "[client][interaction][mcp][engine_client_contract][tile_action]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    auto& here = get_map();
+    auto& you = get_avatar();
+    set_time(calendar::turn_zero + 12_hours);
+    const auto empty = pickup_test_pos + tripoint_west;
+    const auto door = pickup_test_pos + tripoint_east;
+    const auto items = pickup_test_pos + tripoint_north;
+    const auto car = pickup_test_pos + tripoint_south;
+    REQUIRE(here.ter_set(door, ter_id("t_door_c")));
+    here.add_item(items, item::spawn("test_1kg_cube"));
+    here.add_item(pickup_test_pos, item::spawn("test_1kg_cube"));
+    place_vehicle(car, {.controls = true});
+    look_again();
+    REQUIRE(default_of(door) == "open");
+    REQUIRE(offers(items, "pickup"));
+    REQUIRE(offers(car, "control_vehicle"));
+    you.add_effect(efftype_id("blind"), 1_hours);
+    look_again();
+    const auto unknown = tile_ids(empty);
+    for (const auto& square : {door, items, car}) {
+        CAPTURE(square);
+        const auto parts = engine_client::tile_parts(square);
+        REQUIRE(parts.front().kind == "visibility");
+        CHECK(tile_ids(square) == unknown);
+        CHECK(default_of(square) == default_of(empty));
+    }
+    // The avatar still feels the ground under it and a creature beside it.
+    CHECK(offers(pickup_test_pos, "pickup"));
+    const auto& zombie = spawn_test_monster("mon_zombie", empty);
+    REQUIRE(you.sees(zombie));
+    CHECK(offers(empty, "attack"));
+    CHECK(offers(empty, "examine"));
 }
 
 /// A sealed container hides its contents even from beside it. The test looks at one that has
@@ -2146,6 +2217,86 @@ TEST_CASE(
     here.add_item(beside, item::spawn("test_1kg_cube"));
     REQUIRE(here.has_items(beside));
     CHECK(tile_ids(beside) == when_empty);
+}
+
+/// A mount and its rider share a square, and either can be the hostile or the unseen one.
+TEST_CASE(
+    "a description tells a mount and its rider apart",
+    "[client][interaction][mcp][engine_client_contract][tile_action]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    const auto restore_terrain = restore_on_out_of_scope<catacurses::window>(g->w_terrain);
+    const auto restore_view = restore_on_out_of_scope<tripoint_bub_ms>(g->ter_view_p);
+    g->w_terrain = catacurses::newwin(21, 21, point_zero);
+    g->ter_view_p = pickup_test_pos;
+    set_time(calendar::turn_zero + 12_hours);
+    look_again();
+    const auto square = pickup_test_pos + tripoint(5, 0, 0);
+    auto& person = place_rider(square);
+    SECTION("a hostile rider on a friendly horse makes a click ask") {
+        person.set_attitude(NPCATT_NULL);
+        CHECK_FALSE(describe(square).click_chooses);
+        person.set_attitude(NPCATT_KILL);
+        REQUIRE(get_avatar().sees(person));
+        CHECK(describe(square).click_chooses);
+    }
+}
+
+/// The avatar takes a hallucination for the real thing, so no answer may tell them apart.
+TEST_CASE(
+    "a hallucination is described as the creature it looks like",
+    "[client][interaction][mcp][engine_client_contract][tile_action]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    const auto restore_terrain = restore_on_out_of_scope<catacurses::window>(g->w_terrain);
+    const auto restore_view = restore_on_out_of_scope<tripoint_bub_ms>(g->ter_view_p);
+    g->w_terrain = catacurses::newwin(21, 21, point_zero);
+    g->ter_view_p = pickup_test_pos;
+    set_time(calendar::turn_zero + 12_hours);
+    look_again();
+    get_avatar().wield(item::spawn("glock_19", calendar::start_of_cataclysm, 0));
+    const auto square = pickup_test_pos + GENERATE(tripoint(1, 0, 0), tripoint(5, 0, 0));
+    auto& zombie = spawn_test_monster("mon_zombie", square);
+    const auto real = describe(square);
+    zombie.hallucination = true;
+    const auto imagined = describe(square);
+    CHECK(imagined.click_chooses);
+    CHECK(imagined.click_chooses == real.click_chooses);
+    CHECK(imagined.blocked.size() == real.blocked.size());
+    REQUIRE(imagined.actions.size() == real.actions.size());
+    for (const auto& [mine, theirs] : std::views::zip(imagined.actions, real.actions)) {
+        CHECK(mine.id == theirs.id);
+        CHECK(mine.primary == theirs.primary);
+    }
+}
+
+/// `INATTENTIVE` hides what a monster means to do. The test compares a hostile with a neutral one.
+TEST_CASE(
+    "an inattentive avatar learns nothing of a monster's intent from a click",
+    "[client][interaction][mcp][engine_client_contract][tile_action]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    auto& you = get_avatar();
+    set_time(calendar::turn_zero + 12_hours);
+    look_again();
+    const auto here_is = [&](const std::string& type, const tripoint& at) {
+        const auto square = pickup_test_pos + at;
+        spawn_test_monster(type, square);
+        return square;
+    };
+    const auto hostile = here_is("mon_zombie", tripoint(5, 0, 0));
+    const auto neutral = here_is("mon_test_food_seeker", tripoint(0, 5, 0));
+    const auto friendly = here_is("mon_zombie", tripoint(-5, 0, 0));
+    g->critter_at<monster>(friendly)->friendly = -1;
+    const auto asks = [](const tripoint_bub_ms& at) {
+        return engine_client::click_chooses(at, engine_client::tile_actions(at));
+    };
+    REQUIRE(asks(hostile));
+    REQUIRE_FALSE(asks(neutral));
+    you.set_mutation(trait_id("INATTENTIVE"));
+    CHECK(asks(hostile));
+    CHECK(asks(neutral));
+    CHECK_FALSE(asks(friendly));
 }
 
 TEST_CASE(

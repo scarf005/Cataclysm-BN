@@ -54,6 +54,7 @@
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_presentation.h"
+#include "engine_client/known_square.h"
 #include "engine_client/map_perception.h"
 #include "engine_client/protocol_engine.h"
 #include "engine_client/target_screen.h"
@@ -10046,30 +10047,30 @@ auto engine_client::tile_parts( const tripoint_bub_ms &lp ) -> std::vector<tile_
 {
     auto &m = get_map();
     auto &u = get_avatar();
-    const auto &cache = m.get_visibility_variables_cache();
-    const auto inbounds = m.inbounds( lp );
-    const auto visibility = inbounds ? m.get_visibility( m.apparent_light_at( lp, cache ),
-                            cache ) : VIS_HIDDEN;
-    const Creature *const creature = g->critter_at( lp, true );
+    const auto known = known_square_at( lp );
     auto facts = std::vector<fact> {};
-    if( visibility == VIS_CLEAR ) {
+    if( known.sight == VIS_CLEAR ) {
         append( facts, terrain_facts( lp ) );
         append( facts, field_facts( lp ) );
-        if( creature != nullptr && ( u.sees( *creature ) || creature == &u ) ) { append( facts, creature_facts( *creature ) ); }
+        if( const auto *const creature = known.creature() ) {
+            append( facts, creature_facts( *creature ) );
+        } else if( lp == u.bub_pos() ) {
+            append( facts, creature_facts( u ) );
+        }
         append( facts, vehicle_facts( m.veh_at( lp ) ) );
         append( facts, item_facts( lp ) );
         if( const auto label = graffiti_label( lp ) ) {
             facts.push_back( { .kind = "inscription", .text = *label, .color = c_light_gray } );
         }
     } else {
-        facts.push_back( { .kind = "visibility", .text = visibility_message( visibility ), .color = c_light_gray } );
-        if( creature != nullptr ) {
+        facts.push_back( { .kind = "visibility", .text = visibility_message( known.sight ), .color = c_light_gray } );
+        if( const auto *const creature = g->critter_at( lp, true ) ) {
             const auto sensed = sense_of( *creature );
             if( sensed.normal ) { append( facts, creature_facts( *creature ) ); }
             for( const auto &line : sensed.lines ) { facts.push_back( { .kind = "creature", .text = line } ); }
         }
     }
-    if( inbounds ) {
+    if( m.inbounds( lp ) ) {
         for( const auto &heard : heard_sounds( lp ) ) { facts.push_back( { .kind = "sound", .text = heard } ); }
     }
     return to_parts( facts );
