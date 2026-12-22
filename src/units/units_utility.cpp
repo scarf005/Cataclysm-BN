@@ -77,9 +77,9 @@ auto convert_weight(const units::mass& weight) -> double {
     return ret;
 }
 
-auto convert_volume(int volume) -> double { return convert_volume(volume, nullptr); }
+auto convert_volume(std::int64_t volume) -> double { return convert_volume(volume, nullptr); }
 
-auto convert_volume(int volume, int* out_scale) -> double {
+auto convert_volume(std::int64_t volume, int* out_scale) -> double {
     double ret = volume;
     int scale = 0;
     const auto vol_units = get_option<std::string>("VOLUME_UNITS");

@@ -2,6 +2,7 @@
 
 #include "units.h"
 
+#include <cstdint>
 #include <type_traits>
 
 /**
@@ -105,10 +106,10 @@ auto convert_weight(const units::mass& weight) -> double;
 /**
  * Convert volume from ml to units defined by user.
  */
-auto convert_volume(int volume) -> double;
+auto convert_volume(std::int64_t volume) -> double;
 
 /**
  * Convert volume from ml to units defined by user,
  * optionally returning the units preferred scale.
  */
-auto convert_volume(int volume, int* out_scale) -> double;
+auto convert_volume(std::int64_t volume, int* out_scale) -> double;
