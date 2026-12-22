@@ -1084,6 +1084,8 @@ bool game::start_game()
     save_progress::mark_changed();
     saving_blocked_by_failed_load = false;
     get_active_world()->allow_saves();
+    // The files keep their names when the character gets another one.
+    u.set_save_id( u.get_save_id() );
     next_activity_fixed_window_check_ = calendar::turn_zero;
     activity_fixed_window_force_normal_turn_ = false;
     start_calendar();
