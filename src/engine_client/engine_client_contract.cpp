@@ -335,17 +335,18 @@ auto run_item_operation(const item_operation& operation) -> bool {
     const auto count = static_cast<int>(operation.count);
     switch (operation.verb) {
         case item_verb::drop:
-            // What is worn or wielded leaves as the inventory's drop key takes it, with its
-            // refusals.
-            if (stack->row.slot != "carried") {
-                you.drop(first, you.bub_pos());
-                break;
-            }
-            // As the native drop menu: the first item of the stack and how much of the stack goes,
-            // in charges for a charges item.
-            you.drop({drop_location(first, count)}, you.bub_pos());
+            // The first item of the stack and how much of the stack goes, in charges for a charges
+            // item; what is worn or wielded with the refusals of the inventory's drop key.
+            you.drop_with_refusals(drop_location(first, count), you.bub_pos());
             break;
         case item_verb::wield:
+            // The native weapon menu takes nothing it would refuse, so the weapon in hand stays.
+            if (const auto can = you.can_wield(first); !can.success()) {
+                add_msg(m_info, "%s", can.c_str());
+                break;
+            }
+            avatar_action::wield(first);
+            break;
         case item_verb::unwield:
             avatar_action::wield(first);
             break;
@@ -359,7 +360,7 @@ auto run_item_operation(const item_operation& operation) -> bool {
             you.wear_possessed(first.obtain(you));
             break;
         case item_verb::take_off:
-            you.takeoff(first);
+            avatar_action::takeoff(you, first);
             break;
         case item_verb::pickup: {
             // As the native pickup menu: the stack's items in order until `count` is taken, a
@@ -977,8 +978,12 @@ auto command_lifecycle::validate(
     const auto permissions = authority_.current_permissions();
     // The map takes these while it reads input, and all but travel while the avatar lives.
     const auto map_takes = [&](const bool alive) {
-        return permissions.accepts_registered_actions
-            && game_client::active_input_context().category == "DEFAULTMODE"
+        // The direction chooser reads under the map's category; only the map view takes its
+        // actions.
+        const auto input = game_client::active_input_context();
+        return permissions.accepts_registered_actions && input.category == "DEFAULTMODE"
+            && input.context != nullptr
+            && std::ranges::contains(input.context->get_registered_actions_copy(), "inventory")
             && (!alive || !get_avatar().is_dead_state());
     };
     auto resolved = std::expected<input_event, std::string>{input_event{}};

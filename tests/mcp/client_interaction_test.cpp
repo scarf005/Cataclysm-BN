@@ -55,6 +55,7 @@
 #include "ranged.h"
 #include "recipe.h"
 #include "rng.h"
+#include "skill.h"
 #include "state_helpers.h"
 #include "string_input_popup.h"
 #include "ui.h"
@@ -2115,4 +2116,366 @@ TEST_CASE(
     CHECK(choices[0].columns[0].value == "25 moves");
     CHECK(choices[0].columns[0].color == string_from_color(c_light_red));
     CHECK(choices[1].columns.empty());
+}
+
+namespace {
+
+/// Answers each read of a native dialog with the next of `keys`, then backs out of what is left.
+struct dialog_script {
+    std::vector<int> keys = {};
+    /// Runs while a dialog waits for its answer.
+    std::function<auto()->void> look = {};
+    int reads = 0;
+};
+
+class scripted_dialogs {
+public:
+    explicit scripted_dialogs(dialog_script& script) {
+        game_client::memory::set_input_provider([&script](const int /*timeout*/) {
+            if (script.look) { script.look(); }
+            const auto at = static_cast<std::size_t>(script.reads++);
+            const auto key = at < script.keys.size() ? script.keys[at] : KEY_ESCAPE;
+            return input_event(key, input_event_t::keyboard);
+        });
+    }
+    scripted_dialogs(const scripted_dialogs&) = delete;
+    auto operator=(const scripted_dialogs&) -> scripted_dialogs& = delete;
+    ~scripted_dialogs() { game_client::memory::set_input_provider({}); }
+};
+
+/// The inventory rows and then the ground rows of the items of type `id`.
+auto rows_of(const std::string& id) -> std::vector<engine_client::inventory_entry> {
+    auto stacks = engine_client::world::item_stacks(get_map(), get_avatar());
+    std::ranges::copy(stacks.ground, std::back_inserter(stacks.inventory));
+    auto result = std::vector<engine_client::inventory_entry>{};
+    for (const auto& stack : stacks.inventory) {
+        if (stack.row.appearance.id == id) { result.push_back(stack.row); }
+    }
+    return result;
+}
+
+} // namespace
+
+TEST_CASE(
+    "an item operation drops part of a wielded charges item",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    const auto bits = itype_id("test_platinum_bit");
+    REQUIRE_FALSE(you.wield(item::spawn(bits, calendar::turn, 30)));
+
+    REQUIRE(engine_client::run_item_operation(
+        {.verb = engine_client::item_verb::drop,
+         .item_id = rows_of(bits.str()).front().id,
+         .count = 10}));
+    REQUIRE(you.activity);
+    process_activity(you);
+
+    CHECK(ground_charges(bits) == 10);
+    CHECK(you.primary_weapon().charges == 20);
+}
+
+/// A native use changes an item where it lies in its inventory stack.
+TEST_CASE(
+    "a carried item that changed in place has a row of its own",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    you.i_add(item::spawn("grenade"));
+    you.i_add(item::spawn("grenade"));
+    REQUIRE(you.inv_const_slice().size() == 1);
+    REQUIRE(you.inv_const_slice().front()->size() == 2);
+    you.inv_const_slice().front()->back()->convert(itype_id("grenade_act"));
+
+    CHECK(rows_of("grenade").size() == 1);
+    const auto live = rows_of("grenade_act");
+    REQUIRE(live.size() == 1);
+    CHECK(live.front().count == 1);
+    REQUIRE(engine_client::run_item_operation(
+        {.verb = engine_client::item_verb::wield, .item_id = live.front().id}));
+    CHECK(you.primary_weapon().typeId() == itype_id("grenade_act"));
+}
+
+TEST_CASE(
+    "an item operation leaves the weapon in hand for an item that cannot be wielded",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto screen = screen_guard{};
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    REQUIRE_FALSE(you.wield(item::spawn("test_pipe")));
+    you.set_part_hp_cur(bodypart_id("arm_l"), 0);
+    auto& polearm = add_ground_item(itype_id("test_lucern_hammer"));
+    REQUIRE_FALSE(you.can_wield(polearm).success());
+    auto script = dialog_script{};
+    const auto dialogs = scripted_dialogs{script};
+
+    REQUIRE(engine_client::run_item_operation(
+        {.verb = engine_client::item_verb::wield,
+         .item_id = rows_of("test_lucern_hammer").front().id}));
+
+    CHECK(script.reads == 0);
+    CHECK(you.primary_weapon().typeId() == itype_id("test_pipe"));
+    CHECK(ground_item_count(itype_id("test_lucern_hammer")) == 1);
+}
+
+TEST_CASE("a cancelled unwield asks once", "[client][interaction][mcp][engine_client_contract]") {
+    const auto screen = screen_guard{};
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    REQUIRE_FALSE(you.wield(item::spawn("test_pipe")));
+    add_ground_item(itype_id("hammer"));
+    auto script = dialog_script{};
+    const auto dialogs = scripted_dialogs{script};
+
+    REQUIRE(engine_client::run_item_operation(
+        {.verb = engine_client::item_verb::wield, .item_id = rows_of("hammer").front().id}));
+
+    CHECK(script.reads == 1);
+    CHECK(you.primary_weapon().typeId() == itype_id("test_pipe"));
+}
+
+/// The game is saved from under a dialog when a client's connection ends.
+TEST_CASE(
+    "a charges item keeps its charges while the game asks where to put it",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto screen = screen_guard{};
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    const auto bits = itype_id("test_platinum_bit");
+    REQUIRE_FALSE(you.wield(item::spawn(bits, calendar::turn, 30)));
+    auto asked = 0;
+    auto script = dialog_script{.look = [&] { asked = you.primary_weapon().charges; }};
+    const auto dialogs = scripted_dialogs{script};
+
+    REQUIRE(engine_client::run_item_operation(
+        {.verb = engine_client::item_verb::unwield, .item_id = rows_of(bits.str()).front().id}));
+
+    CHECK(script.reads == 1);
+    CHECK(asked == 30);
+    CHECK(you.primary_weapon().charges == 30);
+}
+
+TEST_CASE(
+    "stowing into a holster of several items draws none of them",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto screen = screen_guard{};
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    auto vest = item::spawn("test_multi_holster");
+    vest->put_in(item::spawn("glock_19"));
+    you.i_add(std::move(vest));
+    // Yes to drawing from the holster, then its first entry, which stows.
+    auto script = dialog_script{.keys = {'Y', '\n'}};
+    const auto dialogs = scripted_dialogs{script};
+
+    REQUIRE(engine_client::run_item_operation(
+        {.verb = engine_client::item_verb::wield,
+         .item_id = rows_of("test_multi_holster").front().id}));
+
+    CHECK_FALSE(you.is_armed());
+    CHECK(rows_of("test_multi_holster").size() == 1);
+    CHECK(you.inv_const_slice().front()->front()->contents.all_items_top().size() == 1);
+}
+
+/// The direction chooser reads input as the map view does, and ignores what is not a direction.
+TEST_CASE(
+    "an item operation is refused while the game asks for a direction",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto screen = screen_guard{};
+    const auto guard = pickup_fixture_guard{};
+    add_ground_item(itype_id("test_longshirt"));
+    const auto shirt = rows_of("test_longshirt").front().id;
+    const auto running = game_session::running();
+    const auto cleanup = on_out_of_scope([&] {
+        game_client::memory::set_input_provider({});
+        game_session::set_running(running);
+    });
+    game_session::set_running(true);
+    engine_client::process_session().replace_world();
+    auto asked = false;
+    game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        const auto event = deliver(
+            engine_client::item_operation{.verb = engine_client::item_verb::wear, .item_id = shirt});
+        REQUIRE_FALSE(event);
+        CHECK(event.error() == engine_client::error::not_ready);
+        asked = true;
+        return input_event(KEY_ESCAPE, input_event_t::keyboard);
+    });
+
+    choose_direction("Where?");
+
+    CHECK(asked);
+}
+
+TEST_CASE(
+    "a square's items are not offered to an avatar in its shell",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    add_ground_item(itype_id("test_longshirt"));
+    const auto shell = trait_id("SHELL2");
+    you.set_mutation(shell);
+    you.my_mutations[shell].powered = true;
+    REQUIRE(you.has_active_mutation(shell));
+
+    const auto row = rows_of("test_longshirt").front();
+
+    CHECK_FALSE(std::ranges::contains(row.actions, "pickup"));
+    CHECK_FALSE(engine_client::item_operation_stack({.item_id = row.id, .count = 1}));
+}
+
+TEST_CASE(
+    "ground items in different condition make different rows",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = pickup_fixture_guard{};
+    add_ground_item(itype_id("test_longshirt")).set_damage(1);
+    add_ground_item(itype_id("test_longshirt")).set_damage(2);
+
+    const auto rows = rows_of("test_longshirt");
+
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].facts.damage->current != rows[1].facts.damage->current);
+}
+
+TEST_CASE(
+    "the facts of a row of several items describe all of them",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = pickup_fixture_guard(false);
+    for (const auto _ : std::views::iota(0, 2)) {
+        auto& bottle = add_ground_item(itype_id("bottle_plastic"));
+        bottle.put_in(item::spawn("water_clean", calendar::turn, 1));
+        add_ground_item(itype_id("test_backpack"));
+    }
+    const auto one_bottle = item::spawn_temporary("bottle_plastic");
+    const auto one_pack = item::spawn_temporary("test_backpack");
+
+    const auto bottles = rows_of("bottle_plastic");
+    REQUIRE(bottles.size() == 1);
+    const auto& water = bottles.front().facts;
+    CHECK(water.capacity_ml
+          == std::optional<std::int64_t>{
+              2 * units::to_milliliter(one_bottle->get_container_capacity())});
+    CHECK(water.contents.size() == 2);
+    const auto packs = rows_of("test_backpack");
+    REQUIRE(packs.size() == 1);
+    CHECK(packs.front().facts.storage_ml
+          == std::optional<std::int64_t>{2 * units::to_milliliter(one_pack->get_storage())});
+}
+
+TEST_CASE(
+    "unlimited storage is worded as more than nothing",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    const auto metric = override_option("VOLUME_UNITS", "l");
+    you.set_mutation(trait_id("DEBUG_STORAGE"));
+
+    const auto text = engine_client::carry_load_of(you).volume_text;
+
+    CAPTURE(text);
+    CHECK_FALSE(text.contains('-'));
+}
+
+TEST_CASE(
+    "reading skills of the character adds none",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto fresh = avatar{};
+    const auto before = fresh.get_all_skills().size();
+
+    fresh.get_skill_level_object(skill_id("melee"));
+
+    CHECK(fresh.get_all_skills().size() == before);
+}
+
+TEST_CASE(
+    "the skills tab of the character panel opens at a skill",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = screen_guard{};
+
+    const auto tab = engine_client::panel_view({.panel = "character", .row = "skills"});
+
+    REQUIRE(tab);
+    CHECK(tab->focus_row.starts_with("skill:"));
+}
+
+namespace {
+
+struct recording_mode final: special_game {
+    std::vector<action_id> seen = {};
+    auto post_action(const action_id act) -> void override { seen.push_back(act); }
+};
+
+} // namespace
+
+/// The tutorial gives its lessons after the action that earns them.
+TEST_CASE(
+    "an item operation ends as the key's action does",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    add_ground_item(itype_id("test_longshirt"));
+    const auto shirt = rows_of("test_longshirt").front().id;
+    auto& mode = g.get()->*native_member(mode_member{});
+    auto held = std::make_unique<recording_mode>();
+    auto& recorded = *held;
+    auto previous = std::exchange(mode, std::move(held));
+    const auto running = game_session::running();
+    const auto cleanup = on_out_of_scope([&] {
+        game_client::memory::set_input_provider({});
+        game_session::set_running(running);
+        mode = std::move(previous);
+    });
+    game_session::set_running(true);
+    engine_client::process_session().replace_world();
+    game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        const auto event = deliver(
+            engine_client::item_operation{.verb = engine_client::item_verb::wear, .item_id = shirt});
+        REQUIRE(event);
+        return *event;
+    });
+
+    handle_action();
+
+    CHECK(recorded.seen == std::vector<action_id>{ACTION_WEAR});
+}
+
+/// No other request reads the rows of a panel, so a list in one goes whole.
+TEST_CASE(
+    "a panel sends every row of a long list",
+    "[client][interaction][mcp][engine_client_contract]") {
+    auto list = engine_client::list_body{};
+    for (const auto i : std::views::iota(0, 250)) {
+        list.rows.push_back({.id = "row:" + std::to_string(i)});
+    }
+    list.total = list.rows.size();
+    const auto view = engine_client::screen_view{
+        .screen_id = "panel:test",
+        .root = engine_client::component{.id = "rows", .body = std::move(list)}};
+
+    CHECK(engine_client::serialize_screen_view(view).contains("row:249"));
+}
+
+TEST_CASE(
+    "taking off a row costs what taking off by the key costs",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    // As the take off key: the item is obtained, then taken off.
+    you.worn.push_back(item::spawn("test_longshirt"));
+    auto& first = *you.worn.back();
+    you.set_moves(1000);
+    first.obtain(you);
+    you.takeoff(first);
+    const auto native = 1000 - you.moves;
+    you.worn.push_back(item::spawn("test_longshirt"));
+    const auto rows = rows_of("test_longshirt");
+    const auto worn = std::ranges::
+        find(rows, std::optional<std::string>{"worn"}, &engine_client::inventory_entry::slot);
+    REQUIRE(worn != rows.end());
+    you.set_moves(1000);
+
+    REQUIRE(engine_client::run_item_operation(
+        {.verb = engine_client::item_verb::take_off, .item_id = worn->id}));
+
+    CHECK(1000 - you.moves == native);
 }

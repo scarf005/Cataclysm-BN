@@ -1461,6 +1461,23 @@ void avatar_action::wield()
     }
 }
 
+auto avatar_action::pickup_refusal( const Character &you ) -> std::optional<std::string>
+{
+    if( you.has_active_mutation( trait_SHELL2 ) ) {
+        return _( "You can't pick anything up while you're in your shell." );
+    }
+    if( you.is_mounted() ) {
+        return _( "You can't pick anything up while you're riding." );
+    }
+    return std::nullopt;
+}
+
+void avatar_action::takeoff( avatar &you, item &loc )
+{
+    loc.obtain( you );
+    you.takeoff( loc );
+}
+
 void avatar_action::wield( item &loc )
 {
     avatar &u = get_avatar();
@@ -1473,7 +1490,11 @@ void avatar_action::wield( item &loc )
             add_msg( m_info, "%s", ret.c_str() );
         }
 
-        u.unwield();
+        // Kept in hand, for one when the player backs out of putting it away: asking again for the
+        // new weapon would be the same question.
+        if( !u.unwield() ) {
+            return;
+        }
 
         if( is_unwielding ) {
             if( !u.martial_arts_data->selected_is_none() ) {

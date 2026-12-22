@@ -1162,4 +1162,10 @@
     "symbol": "*",
     "color": "white",
   },
+  {
+    "type": "ARMOR",
+    "id": "test_multi_holster",
+    "copy-from": "survivor_vest",
+    "name": { "str": "test harness of several holsters" },
+  },
 ]

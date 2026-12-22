@@ -88,8 +88,9 @@ auto facts_of(const Character& who, const std::vector<item*>& items) -> item_row
     }
     // The charges of a charges item are its count.
     if (!thing.count_by_charges() && thing.ammo_capacity() > 0) {
-        result.charge =
-            item_amount{.current = thing.ammo_remaining(), .max = thing.ammo_capacity()};
+        result.charge = item_amount{
+            .current = static_cast<int>(total([](const item* it) { return it->ammo_remaining(); })),
+            .max = static_cast<int>(total([](const item* it) { return it->ammo_capacity(); }))};
     }
     // A gun that is not worn would otherwise report the torso its strap mods stand on.
     if (thing.is_armor()) {
@@ -98,22 +99,32 @@ auto facts_of(const Character& who, const std::vector<item*>& items) -> item_row
             | ranges::to<std::vector>();
         ranges::sort(result.covers);
     }
+    const auto room = [&](const auto& amount) {
+        return ranges::fold_left(items | transform(amount), 0_ml, std::plus<>{});
+    };
     if (thing.get_storage() > 0_ml) {
-        result.storage_ml = units::to_milliliter(thing.get_storage());
-        result.storage_text = worded(thing.get_storage());
+        const auto storage = room([](const item* it) { return it->get_storage(); });
+        result.storage_ml = units::to_milliliter(storage);
+        result.storage_text = worded(storage);
     }
     if (thing.is_container()) {
-        const auto capacity = thing.get_container_capacity();
+        const auto capacity = room([](const item* it) { return it->get_container_capacity(); });
         result.capacity_ml = units::to_milliliter(capacity);
         result.capacity_text = worded(capacity);
-        const auto held = ranges::fold_left(
-            thing.contents.all_items_top() | transform([](const item* it) { return it->volume(); }),
-            0_ml, std::plus<>{});
+        const auto held = room([](const item* it) {
+            return ranges::fold_left(
+                it->contents.all_items_top() | transform([](const item* inside) {
+                    return inside->volume();
+                }),
+                0_ml, std::plus<>{});
+        });
         result.fill_text = worded(held, capacity);
     }
     if (thing.is_container() || thing.is_holster()) {
-        result.contents =
-            thing.contents.all_items_top() | transform(&contained_of) | ranges::to<std::vector>();
+        for (const auto* it : items) {
+            ranges::copy(it->contents.all_items_top() | transform(&contained_of),
+                         std::back_inserter(result.contents));
+        }
     }
     return result;
 }

@@ -73,7 +73,7 @@ Every other `operation.kind` expects `{boundary_id, revision}`. A stale `expect`
 | `travel`, `context`   | `pos`                                    | Click a map square with the left or the right button.                                |
 | `tile_action`         | `action_id`, `pos`                       | Run an action that `bn.world.describe` lists for the square.                         |
 | `set_mode`            | `mode`, `value`                          | Set a mode of `avatar.modes`.                                                        |
-| `pickup`, `drop`      | `item_id`, `count`                       | Pick up from `avatar.ground`, or drop a row of the inventory or ground.              |
+| `pickup`, `drop`      | `item_id`, `count`                       | Pick up from `avatar.ground`, or drop a row of `avatar.inventory`.                   |
 | `wield`, `wear`       | `item_id`                                | Wield or wear a row of `avatar.inventory` or `avatar.ground`.                        |
 | `unwield`, `take_off` | `item_id`                                | Put away the wielded row, or take off a worn one.                                    |
 | `choose`, `set_count` | `choice_id`, and `count` for `set_count` | Run a row of the top screen's list. `choice_id` is the `id` that the row shows.      |
@@ -85,7 +85,7 @@ Stages: `received`, `validated`, `executing`, `completed`; or `rejected`; or `in
 
 ## Item facts
 
-A list row that stands for items has `item`, and so has every entry of `avatar.inventory` and `avatar.ground`. A client lays out its own views from these numbers and ids instead of reading them out of `label`. Every member of `item` describes the whole row.
+A list row that stands for items has `item`, and so has every entry of `avatar.inventory` and `avatar.ground`. A client lays out its own views from these numbers and ids instead of reading them out of `label`. Every member of `item` describes the whole row: amounts are summed over its items, and `contents` lists what all of them hold. A row of `avatar.inventory` or `avatar.ground` stands for the items the native pickup list shows as one.
 
 | Member        | Value                                                                                                                                                            |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |

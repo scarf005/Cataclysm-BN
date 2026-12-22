@@ -1,6 +1,7 @@
 #include "engine_client/engine_client_world.h"
 
 #include "avatar.h"
+#include "avatar_action.h"
 #include "bionics.h"
 #include "cached_options.h"
 #include "calendar.h"
@@ -1289,7 +1290,12 @@ auto actions_of(const item& thing, const std::optional<std::string>& slot)
     -> std::vector<std::string> {
     if (slot == "worn") { return {"take_off", "drop"}; }
     if (slot == "wielded") { return {"unwield", "drop"}; }
-    auto result = std::vector<std::string>{slot ? "drop" : "pickup"};
+    auto result = std::vector<std::string>{};
+    if (slot) {
+        result.emplace_back("drop");
+    } else if (!avatar_action::pickup_refusal(get_avatar())) {
+        result.emplace_back("pickup");
+    }
     if (!thing.made_of(LIQUID)) { result.emplace_back("wield"); }
     if (thing.is_armor()) { result.emplace_back("wear"); }
     return result;
@@ -1321,6 +1327,23 @@ auto stack_entry(
         .label = stack_label({.items = items, .name = name, .slot = slot}),
         .facts = facts_of(who, items),
         .actions = actions_of(thing, slot)};
+}
+
+/// `items` as the rows they make: the ones the native pickup list shows as one, in their order.
+/// Carried stacks go through it too, because a use may change an item where it lies in one.
+auto grouped(const std::vector<item*>& items) -> std::vector<std::vector<item*>> {
+    auto result = std::vector<std::vector<item*>>{};
+    for (auto* thing : items) {
+        const auto same = std::ranges::find_if(result, [&](const auto& group) {
+            return group.front()->display_stacked_with(*thing);
+        });
+        if (same != result.end()) {
+            same->push_back(thing);
+        } else {
+            result.push_back({thing});
+        }
+    }
+    return result;
 }
 
 /// Gives each row its place in the list, `item:@<list>:<n>`: the same state gives the same ids in
@@ -1405,34 +1428,16 @@ auto item_stacks(map& here, const avatar& you) -> avatar_item_stacks {
         return VisitResponse::NEXT;
     });
     for (const auto* stack : you.inv_const_slice()) {
-        if (stack != nullptr) {
-            result.inventory.push_back({stack_entry(you, *stack, "carried"), *stack});
+        if (stack == nullptr) { continue; }
+        for (auto& items : grouped(*stack)) {
+            result.inventory.push_back({stack_entry(you, items, "carried"), std::move(items)});
         }
     }
     if (here.accessible_items(you.bub_pos())) {
-        // The native pickup stacks equal items the same way; each stack is one choice there.
-        struct pile {
-            itype_id type;
-            std::string name;
-            std::vector<item*> items;
-        };
-        auto piles = std::vector<pile>{};
-        for (auto* thing : here.i_at(you.bub_pos())) {
-            auto name = remove_color_tags(thing->display_name());
-            const auto same = std::ranges::find_if(piles, [&](const auto& other) {
-                return other.type == thing->typeId() && other.name == name;
-            });
-            if (same != piles.end()) {
-                same->items.push_back(thing);
-            } else {
-                piles.push_back(
-                    {.type = thing->typeId(), .name = std::move(name), .items = {thing}});
-            }
+        const auto lying = here.i_at(you.bub_pos()) | std::ranges::to<std::vector<item*>>();
+        for (auto& items : grouped(lying)) {
+            result.ground.push_back({stack_entry(you, items), std::move(items)});
         }
-        const auto stacked = [&](const pile& each) {
-            return item_stack{stack_entry(you, each.items), each.items};
-        };
-        result.ground = piles | std::views::transform(stacked) | std::ranges::to<std::vector>();
     }
     result.inventory = identified(std::move(result.inventory), "u");
     result.ground = identified(std::move(result.ground), "g");

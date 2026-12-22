@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <optional>
+#include <string>
 
 #include "coordinates.h"
 #include "utils/detached_ptr.h"
@@ -47,6 +48,11 @@ auto toggle_manual_combat_mode() -> void;
 auto is_manual_combat_mode() -> bool;
 
 void mend( avatar &you, item *loc );
+
+/// Why `you` can not pick things up now; nullopt when they can.
+auto pickup_refusal( const Character &you ) -> std::optional<std::string>;
+/// Take off a worn item as the take off key does: obtain it, then take it off.
+void takeoff( avatar &you, item &loc );
 
 /** Prompt to wield some item. */
 void wield();
