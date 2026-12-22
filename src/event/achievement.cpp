@@ -7,7 +7,6 @@
 #include "event/event_statistics.h"
 #include "event/kill_tracker.h"
 #include "event/stats_tracker.h"
-#include "game.h"
 #include "json.h"
 #include "monstergenerator.h"
 #include "skill.h"

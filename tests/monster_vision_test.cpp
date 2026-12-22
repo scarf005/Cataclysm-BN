@@ -2,7 +2,6 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "catch/catch.hpp"
-#include "game.h"
 #include "map_helpers.h"
 #include "monster.h"
 #include "monster_plan.h"
@@ -99,7 +98,7 @@ TEST_CASE("monsters_dont_see_through_vehicle_holes", "[vision]") {
 TEST_CASE("sets_the_player_as_the_goal_of_a_nemesis_58_tiles_away", "[vision][nemesis]") {
     clear_all_state();
     set_time(calendar::turn_zero + 7_days + time_duration::from_hours(GENERATE(12, 24)));
-    const auto player_pos = g->u.bub_pos();
+    const auto player_pos = get_avatar().bub_pos();
     const auto& nemesis =
         spawn_test_monster("mon_test_nemesis", player_pos + tripoint_rel_ms(-58, 0, 0));
     CHECK(nemesis.compute_plan().goal == player_pos);

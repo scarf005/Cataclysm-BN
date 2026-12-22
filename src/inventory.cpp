@@ -12,7 +12,6 @@
 #include "enums.h"
 #include "flag.h"
 #include "flat_set.h"
-#include "game.h"
 #include "iexamine.h"
 #include "inventory_ui.h" // auto inventory blocking
 #include "item.h"
@@ -253,7 +252,7 @@ char inventory::find_usable_cached_invlet( const itype_id &item_type )
             continue;
         }
         // Check if anything is using this invlet.
-        if( g->u.invlet_to_item( invlet ) != nullptr ) {
+        if( get_avatar().invlet_to_item( invlet ) != nullptr ) {
             continue;
         }
         return invlet;
@@ -294,7 +293,7 @@ inline static bool add_item_stack_helper( inventory &inv, item &newit, std::vect
     } else if( keep_invlet && assign_invlet && it->invlet == newit.invlet &&
                it->invlet != '\0' ) {
         // If keep_invlet is true, we'll be forcing other items out of their current invlet.
-        inv.assign_empty_invlet( *it, g->u );
+        inv.assign_empty_invlet( *it, get_avatar() );
     }
     return false;
 }
@@ -439,7 +438,7 @@ void inventory::form_from_map( const tripoint_bub_ms &origin, int range, const C
                                bool assign_invlet,
                                bool clear_path )
 {
-    form_from_map( g->m, origin, range, pl, assign_invlet, clear_path );
+    form_from_map( get_map(), origin, range, pl, assign_invlet, clear_path );
 }
 
 void inventory::form_from_map( map &m, const tripoint_bub_ms &origin, int range,
@@ -910,7 +909,7 @@ void inventory::rust_iron_items()
                                     elem_stack_iter->base_volume().value() ) / 250 ) ) ) ) &&
                 //                       ^season length   ^14/5*0.75/pi (from volume of sphere)
                 //Freshwater without oxygen rusts slower than air
-                g->m.water_from( g->u.bub_pos() )->typeId() == itype_salt_water ) {
+                get_map().water_from( get_avatar().bub_pos() )->typeId() == itype_salt_water ) {
                 elem_stack_iter->inc_damage( DT_ACID ); // rusting never completely destroys an item
                 add_msg( m_bad, _( "Your %s is damaged by rust." ), elem_stack_iter->tname() );
             }
@@ -1110,7 +1109,7 @@ void inventory::assign_empty_invlet( item &it, const Character &p, const bool fo
     if( cur_inv.count() < inv_chars.size() ) {
         // XXX YUCK I don't know how else to get the keybindings
         // FIXME: Find a better way to get bound keys
-        avatar &u = g->u;
+        auto &u = get_avatar();
         inventory_selector selector( u );
 
         std::vector<char> binds = selector.all_bound_keys();
@@ -1187,7 +1186,7 @@ void inventory::update_invlet( item &newit, bool assign_invlet )
     if( newit.invlet ) {
         char tmp_invlet = newit.invlet;
         newit.invlet = '\0';
-        if( g->u.invlet_to_item( tmp_invlet ) == nullptr ) {
+        if( get_avatar().invlet_to_item( tmp_invlet ) == nullptr ) {
             newit.invlet = tmp_invlet;
         }
     }
@@ -1200,7 +1199,7 @@ void inventory::update_invlet( item &newit, bool assign_invlet )
 
         // Give the item an invlet if it has none
         if( !newit.invlet ) {
-            assign_empty_invlet( newit, g->u );
+            assign_empty_invlet( newit, get_avatar() );
         }
     }
 }

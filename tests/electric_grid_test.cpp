@@ -12,7 +12,6 @@
 #include "coordinates.h"
 #include "distribution_grid.h"
 #include "flag.h"
-#include "game.h"
 #include "json.h"
 #include "map/mapbuffer.h"
 #include "map_helpers.h"
@@ -138,7 +137,7 @@ static auto set_up_grid(map& m) -> grid_setup {
     // TODO: clear_grids()
     clear_grid_connections(m);
 
-    const auto z = g->u.abs_pos().z();
+    const auto z = get_avatar().abs_pos().z();
     const auto vehicle_local_pos = tripoint_bub_ms(10, 10, z);
     const auto connector_local_pos = tripoint_bub_ms(13, 10, z);
     const auto battery_local_pos = tripoint_bub_ms(14, 10, z);
@@ -211,7 +210,7 @@ struct grid_setup_watcher {
 template <typename T, typename S>
 static auto set_up_grid_with_consumer(map& m, const furn_str_id& act_tile_id) -> S {
     // TODO: clear_grids()
-    const auto z = g->u.abs_pos().z();
+    const auto z = get_avatar().abs_pos().z();
     clear_grid_connections(m);
 
     const auto act_local_pos = tripoint_bub_ms(13, 10, z);
@@ -400,7 +399,7 @@ TEST_CASE("charge_watcher_in_bubble", "[grids][!mayfail]") {
 TEST_CASE("grid_furn_transform_queue_in_bubble", "[grids]") {
     clear_all_state();
     calendar::turn = calendar::turn_zero;
-    const auto z = g->u.abs_pos().z();
+    const auto z = get_avatar().abs_pos().z();
     move_player_out_of_the_way();
 
     const auto pos_local = tripoint_bub_ms(22, 7, z);
@@ -422,7 +421,7 @@ TEST_CASE("grid_furn_transform_queue_in_bubble", "[grids]") {
 TEST_CASE("grid_furn_transform_queue_outside_bubble", "[grids]") {
     clear_all_state();
     calendar::turn = calendar::turn_zero;
-    const auto z = g->u.abs_pos().z();
+    const auto z = get_avatar().abs_pos().z();
     move_player_out_of_the_way();
 
     const auto pos_local = tripoint_bub_ms(22, 7, z);
@@ -459,7 +458,7 @@ TEST_CASE("grid_furn_transform_queue_outside_bubble", "[grids]") {
 
 TEST_CASE("grid_power_stats", "[grids]") {
     clear_all_state();
-    const auto z = g->u.abs_pos().z();
+    const auto z = get_avatar().abs_pos().z();
     move_player_out_of_the_way();
     clear_grid_connections(get_map());
 
@@ -489,7 +488,7 @@ TEST_CASE("grid_power_stats", "[grids]") {
 
 TEST_CASE("counts_recharge_station_power_only_while_it_charges", "[grids]") {
     clear_all_state();
-    const auto z = g->u.abs_pos().z();
+    const auto z = get_avatar().abs_pos().z();
     move_player_out_of_the_way();
     clear_grid_connections(get_map());
 
@@ -584,7 +583,7 @@ TEST_CASE("reads_wind_blocker_from_turbine_dimension", "[grids][weather]") {
 /// The test writes `steady_consumer` data for a placed turbine and loads it as a version 29 submap.
 TEST_CASE("migrates_saved_wind_turbine_to_wind_tile", "[grids]") {
     clear_all_state();
-    const auto z = g->u.abs_pos().z();
+    const auto z = get_avatar().abs_pos().z();
     move_player_out_of_the_way();
 
     const auto turbine_local = tripoint_bub_ms(15, 10, z);
@@ -646,7 +645,7 @@ TEST_CASE("wind_turbine_furniture_ratings_grow_with_size", "[grids]") {
 /// Puts 1000 kJ in the grid battery, then updates the 600 W station for 200 s.
 TEST_CASE("recharge_station_charges_battery_in_tool_without_ammo_type", "[grids]") {
     clear_all_state();
-    const auto z = g->u.abs_pos().z();
+    const auto z = get_avatar().abs_pos().z();
     move_player_out_of_the_way();
     clear_grid_connections(get_map());
 
@@ -675,7 +674,7 @@ namespace {
 
 /// Places a battery 13 tiles east and 10 tiles south of the map corner and returns its position.
 auto place_battery_in_bubble() -> tripoint_abs_ms {
-    const auto local = tripoint_bub_ms(13, 10, g->u.abs_pos().z());
+    const auto local = tripoint_bub_ms(13, 10, get_avatar().abs_pos().z());
     get_map().furn_set(local, f_battery);
     return tripoint_abs_ms(map_local_to_abs(get_map(), local));
 }
@@ -730,7 +729,7 @@ TEST_CASE("updates_grid_tiles_after_a_submap_unloads", "[grids]") {
 /// dropped the rest.
 TEST_CASE("applies_queued_furniture_after_a_missing_submap", "[grids]") {
     clear_all_state();
-    const auto local = tripoint_bub_ms(22, 7, g->u.abs_pos().z());
+    const auto local = tripoint_bub_ms(22, 7, get_avatar().abs_pos().z());
     const auto lamp_abs = tripoint_abs_ms(map_local_to_abs(get_map(), local));
     const auto missing = far_west_of(lamp_abs);
     REQUIRE(MAPBUFFER.lookup_submap(missing) == nullptr);

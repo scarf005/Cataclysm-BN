@@ -6,7 +6,6 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "enums.h"
-#include "game.h"
 #include "game/bodypart.h"
 #include "item.h"
 #include "itype.h"
@@ -47,12 +46,13 @@ static auto reset_efficiency_state() -> void {
     current_efficiency_terrain.reset();
 
     // Move player somewhere safe
-    REQUIRE_FALSE(g->u.in_vehicle);
-    g->u.setpos(tripoint_bub_ms(g_half_mapsize_x + SEEX - 1, g_half_mapsize_y + SEEY - 1, -2));
+    REQUIRE_FALSE(get_avatar().in_vehicle);
+    get_avatar().setpos(
+        tripoint_bub_ms(g_half_mapsize_x + SEEX - 1, g_half_mapsize_y + SEEY - 1, -2));
     // Moving the player can spawn monsters from overmap groups on the test track. Remove them.
     clear_creatures();
     // Blind the player to avoid needless drawing-related overhead
-    g->u.add_effect(effect_blind, 365_days, bodypart_str_id::NULL_ID());
+    get_avatar().add_effect(effect_blind, 365_days, bodypart_str_id::NULL_ID());
 }
 
 static auto prepare_efficiency_map(const ter_id& terrain) -> void {
