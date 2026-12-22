@@ -110,16 +110,6 @@ auto overmapbuffer::get(const point_abs_om& p) -> overmap& {
     return *new_om;
 }
 
-void overmapbuffer::create_custom_overmap(const point_abs_om& p, overmap_special_batch& specials) {
-    overmap* new_om;
-    {
-        write_lock<std::shared_mutex> _l(mutex);
-        overmaps[p] = std::make_unique<overmap>(p, dimension_id_);
-        new_om = overmaps[p].get();
-    }
-    new_om->populate(dimension_id_, specials);
-}
-
 namespace {
 /// The unique specials that the overmap on this worker places, while generate() runs it.
 thread_local auto* worker_unique_specials = static_cast<std::unordered_set<overmap_special_id>*>(
@@ -1085,6 +1075,15 @@ void overmapbuffer::add_unique_special(const overmap_special_id& id) {
     }
     (worker_unique_specials != nullptr ? *worker_unique_specials : placed_unique_specials)
         .emplace(id);
+}
+
+auto overmapbuffer::unique_specials() const -> std::vector<std::string> {
+    auto ids = std::vector<std::string>();
+    for (const auto& id : placed_unique_specials) { ids.push_back(id.str()); }
+    if (worker_unique_specials != nullptr) {
+        for (const auto& id : *worker_unique_specials) { ids.push_back(id.str()); }
+    }
+    return ids;
 }
 
 auto overmapbuffer::contains_unique_special(const overmap_special_id& id) const -> bool {

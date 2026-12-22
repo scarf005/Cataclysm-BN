@@ -764,6 +764,7 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
             while( !jsin.end_array() ) {
                 jsin.start_object();
                 overmap_special_id s;
+                std::vector<tripoint_om_omt> points;
                 while( !jsin.end_object() ) {
                     std::string name = jsin.get_member_name();
                     if( name == "special" ) {
@@ -783,7 +784,7 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                                             std::string name = jsin.get_member_name();
                                             if( name == "p" ) {
                                                 jsin.read( p );
-                                                overmap_special_placements[p] = s;
+                                                points.push_back( p );
                                             }
                                         }
                                     }
@@ -792,6 +793,7 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                         }
                     }
                 }
+                for( const auto &p : points ) { overmap_special_placements[p] = s; }
             }
         } else if( name == "joins_used" ) {
             std::vector<std::pair<om_pos_dir, std::string>> flat_index;

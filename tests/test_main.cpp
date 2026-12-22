@@ -551,7 +551,7 @@ auto main(int argc, const char* argv[]) -> int {
 
     if (calculation::configured_server().port == 0) {
         cata_print_stderr(
-            "The game needs exp-server for its weather. Set EXP_SERVER to the program, or start\n"
+            "The game needs exp-server for its weather and overmaps. Set EXP_SERVER to the program, or start\n"
             "exp-server --calculate-for with this program and its arguments.\n");
         return EXIT_FAILURE;
     }

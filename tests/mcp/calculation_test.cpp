@@ -6,6 +6,10 @@
 #    include "catch/catch.hpp"
 #    include "debug.h"
 #    include "debug_log_capture.h"
+#    include "filesystem.h"
+#    include "game.h"
+#    include "game_client/loading_ui_client.h"
+#    include "game_constants.h"
 #    include "item.h"
 #    include "map/map.h"
 #    include "map/mapbuffer.h"
@@ -14,6 +18,7 @@
 #    include "map/submap.h"
 #    include "mapgen/map_extras.h"
 #    include "mapgen/mapgen_constructor.h"
+#    include "overmap/overmap.h"
 #    include "overmap/overmapbuffer.h"
 #    include "rot.h"
 #    include "state_helpers.h"
@@ -21,6 +26,7 @@
 #    include "trap.h"
 #    include "type_id.h"
 #    include "weather/weather_gen.h"
+#    include "world.h"
 
 #    include <algorithm>
 #    include <atomic>
@@ -339,6 +345,78 @@ TEST_CASE("a calculation does not wait twice for a server that takes nobody", "[
     CHECK_FALSE(calculation::ask("test/1", nullptr).has_value());
     CHECK(calculation::ask("test/1", nullptr).error() == "the server is gone");
     CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(8));
+}
+
+/// An overmap can be longer than any other answer. Each name has its own limit.
+TEST_CASE("only an overmap may be longer than 4 MiB", "[calculation][overmap]") {
+    const auto length = GENERATE(size_t{5} << 20, size_t{17} << 20);
+    const auto server = scripted_server([&](const json& request) {
+        return line_of(request, {{"result", std::string(length, 'x')}});
+    });
+    CHECK_FALSE(calculation::ask("test/1", nullptr).has_value());
+    const auto answer = calculation::ask("overmap.generate/1", nullptr);
+    CHECK(answer.has_value() == (length < size_t{16} << 20));
+}
+
+/// The limit for an overmap is a minute, but the end of the server ends the wait at once.
+TEST_CASE("the wait for an overmap is long and ends with the server", "[calculation][overmap]") {
+    static auto shown = std::vector<game_client::loading_progress>{};
+    shown.clear();
+    game_client::set_loading_observer([](const auto& progress) { shown.push_back(progress); });
+    const auto cleanup = on_out_of_scope([] { game_client::set_loading_observer(nullptr); });
+    const auto start = std::chrono::steady_clock::now();
+    const auto waited = [&] { return std::chrono::steady_clock::now() - start; };
+
+    SECTION("a slow answer arrives, and the client sees that the game loads") {
+        const auto server = scripted_server([&](const json& request) {
+            std::this_thread::sleep_for(std::chrono::seconds(6));
+            return line_of(request, {{"result", 1}});
+        });
+        CHECK(calculation::ask("overmap.generate/1", nullptr) == json(1));
+        CHECK(waited() >= std::chrono::seconds(6));
+        REQUIRE(shown.size() >= 3);
+        CHECK_FALSE(shown.front().done);
+        CHECK_FALSE(shown.front().title.empty());
+        CHECK(shown.back().done);
+    }
+    SECTION("the server dies") {
+        const auto server = scripted_server([&](const json&) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            return std::string{};
+        });
+        CHECK_FALSE(calculation::ask("overmap.generate/1", nullptr).has_value());
+        CHECK(waited() < std::chrono::seconds(3));
+        CHECK(shown.empty());
+    }
+}
+
+/// An overmap without contents must never replace anything in a save.
+TEST_CASE("an overmap that exp-server refuses is not saved", "[calculation][overmap]") {
+    clear_all_state();
+    const auto wrong = GENERATE(as<std::string>{}, "refused", "not an overmap", "half an overmap");
+    const auto server = scripted_server([&](const json& request) {
+        if (request.at("method") != "overmap.generate/1") { return std::string{}; }
+        if (wrong == "refused") {
+            return line_of(request, {{"error", {{"code", -32602}, {"message", "no such mod"}}}});
+        }
+        // The second one has terrain, but not what comes after it.
+        auto result = json::object();
+        if (wrong == "half an overmap") {
+            result["layers"] = json::array();
+            for (auto z = 0; z < OVERMAP_LAYERS; ++z) {
+                result["layers"].push_back({{"field", OMAPX * OMAPY}});
+            }
+        }
+        return line_of(request, {{"result", result}});
+    });
+    const auto pos = point_abs_om(41, 41);
+    const auto dim = dimension_id("overmap_refused_" + get_pid_string());
+    const auto om = std::make_unique<overmap>(pos, dim);
+    const auto message = capture_debugmsg_during([&]() { om->populate(dim); });
+    CHECK(message.contains("overmap.generate/1 failed"));
+    if (wrong == "refused") { CHECK(message.contains("no such mod")); }
+    om->save(dim);
+    CHECK_FALSE(g->get_active_world()->read_overmap(dim.str(), pos, [](std::istream&) {}));
 }
 
 /// Mods name weather types and patterns, and nothing checks that these names are UTF-8.

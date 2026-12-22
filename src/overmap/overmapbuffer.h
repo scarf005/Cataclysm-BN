@@ -30,7 +30,6 @@ class monster;
 class npc;
 class overmap;
 class overmap_special;
-class overmap_special_batch;
 class throbber_popup;
 class vehicle;
 struct mapgen_arguments;
@@ -186,7 +185,6 @@ public:
     auto loaded_overmaps() -> std::vector<overmap*>;
 
     void clear();
-    void create_custom_overmap(const point_abs_om&, overmap_special_batch& specials);
 
     /**
      * Set dimension bounds for pocket dimension overmap rendering.
@@ -683,6 +681,8 @@ public:
      * Returns true if the given globally unique overmap special has already been placed.
      */
     auto contains_unique_special(const overmap_special_id& id) const -> bool;
+    /// All unique specials that an overmap on this thread has to know.
+    auto unique_specials() const -> std::vector<std::string>;
     /**
      * Writes the placed unique specials as a JSON value.
      */
