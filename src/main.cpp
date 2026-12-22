@@ -776,9 +776,10 @@ int main( int argc, char *argv[] )
     }
     world = *started;
 
-    // The weather is there. Without it no world can start, so say it before the player waits.
+    // The weather and new overmaps come from there. No world can start without them, so say it before
+    // the player waits.
     if( !test_mode && calculation::configured_server().port == 0 ) {
-        report_fatal_error( "This program gets its weather from exp-server.\n"
+        report_fatal_error( "This program needs exp-server, which computes a part of the game's rules.\n"
                             "Start it with: exp-server --calculate-for PROGRAM [ARGUMENT...]" );
         return 1;
     }
