@@ -13,6 +13,7 @@
 #include "game_client/client_memory.h"
 #include "input.h"
 #include "map/map.h"
+#include "monster.h"
 #include "pickup_token.h"
 #include "player_activity.h"
 #include "translations.h"
@@ -266,11 +267,13 @@ auto travel_click(const travel_operation& operation) -> std::optional<game_clien
     const auto inside = !here.is_outside(you.bub_pos());
     const auto step = at - you.bub_pos();
     // The route planner takes no step into a closed door; native movement opens it, or says that it
-    // is locked or that a rider opens nothing.
+    // is locked or that a rider opens nothing. Whether only riding keeps the avatar from opening it
+    // is asked for the mount, which no ride holds back.
     if (operation.button == "left" && step.z() == 0
         && square_dist(at.xy().raw(), you.bub_pos().xy().raw()) == 1
         && (here.can_open_door(&you, at, inside) || here.ter(at)->has_flag("LOCKED")
-            || (you.is_mounted() && here.ter(at)->open && here.impassable(at)))) {
+            || (you.is_mounted() && here.impassable(at)
+                && here.can_open_door(you.mounted_creature.get(), at, inside)))) {
         return game_client::input_command{
             .action = action_ident(get_movement_action_from_delta(step, iso_rotate::yes)),
             .input_id = game_client::current_input_id()};

@@ -17,10 +17,12 @@
 #include "monster.h"
 #include "output.h"
 #include "state_helpers.h"
+#include "vehicle/vehicle.h"
 
 #include <algorithm>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace {
@@ -366,6 +368,23 @@ TEST_CASE(
     }
     /// Asking whether the door opens is silent, so only the move tells the rider why it stays shut.
     SECTION("a closed door beside a rider is a move into it, which says that riders open nothing") {
+        const auto kind = GENERATE("terrain", "furniture", "vehicle");
+        CAPTURE(kind);
+        if (kind != std::string_view{"terrain"}) {
+            here.ter_set(me + tripoint_east, ter_id("t_floor"));
+        }
+        if (kind == std::string_view{"furniture"}) {
+            here.furn_set(me + tripoint_east, furn_id("f_canvas_door"));
+        } else if (kind == std::string_view{"vehicle"}) {
+            auto* const car =
+                here.add_vehicle(vproto_id("none"), me + tripoint_east, 0_degrees, 0, 0);
+            REQUIRE(car != nullptr);
+            for (const auto* const part : {"frame_vertical", "door"}) {
+                REQUIRE(car->install_part(tripoint_mnt_veh::zero(), vpart_id(part), true) >= 0);
+            }
+            here.add_vehicle_to_cache(car);
+        }
+        REQUIRE(here.impassable(me + tripoint_east));
         auto& you = get_avatar();
         const auto dismount = on_out_of_scope([] { clear_all_state(); });
         // Mounting takes the rider to the horse, so the avatar steps aside for it first.
@@ -376,6 +395,18 @@ TEST_CASE(
         REQUIRE(click);
         CHECK(click->action == "RIGHT");
         CHECK_FALSE(click->mouse_position);
+    }
+    /// A rider rides through a gate, so the click plans that way instead of trying to open it.
+    SECTION("a closed gate a rider can ride through stays a click") {
+        auto& you = get_avatar();
+        const auto dismount = on_out_of_scope([] { clear_all_state(); });
+        here.ter_set(me + tripoint_east, ter_id("t_fencegate_c"));
+        you.setpos(me + tripoint_south);
+        you.mount_creature(spawn_test_monster("mon_horse", me));
+        REQUIRE(you.is_mounted());
+        const auto click = engine_client::travel_click(target(me + tripoint_east));
+        REQUIRE(click);
+        CHECK(click->mouse_position);
     }
     /// The view can be moved away from the avatar; what it does not show takes no click.
     SECTION("a door outside the terrain window or on another level has no click") {
