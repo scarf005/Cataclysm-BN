@@ -355,8 +355,8 @@ auto run_item_operation(const item_operation& operation) -> bool {
                 add_msg(m_info, "%s", can.c_str());
                 break;
             }
-            first.obtain(you);
-            you.wear_possessed(first);
+            // Obtaining may hand back another item than the one asked for.
+            you.wear_possessed(first.obtain(you));
             break;
         case item_verb::take_off:
             you.takeoff(first);

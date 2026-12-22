@@ -270,6 +270,9 @@ struct contained_item {
     std::int64_t volume_ml = 0;
     std::int64_t weight_g = 0;
     std::int64_t count = 0;
+    /// The volume and weight in the player's units.
+    std::string volume_text = {};
+    std::string weight_text = {};
     auto operator<=>(const contained_item&) const = default;
 };
 /// What the game knows of the items one row stands for, as numbers and ids rather than text.
@@ -293,6 +296,13 @@ struct item_row_facts {
     /// The volume a container or holster holds at most, and what it holds now.
     std::optional<std::int64_t> capacity_ml = std::nullopt;
     std::vector<contained_item> contents = {};
+    /// The volumes and the weight above in the player's units, empty where the number is absent,
+    /// and for a container what its contents take out of what it holds.
+    std::string volume_text = {};
+    std::string weight_text = {};
+    std::string storage_text = {};
+    std::string capacity_text = {};
+    std::string fill_text = {};
     auto operator<=>(const item_row_facts&) const = default;
 };
 /// The character's one shared carry volume and weight, and the most of each.
@@ -301,6 +311,9 @@ struct carry_load {
     std::int64_t volume_capacity_ml = 0;
     std::int64_t weight_g = 0;
     std::int64_t weight_capacity_g = 0;
+    /// The volume and weight carried out of the most of each, in the player's units.
+    std::string volume_text = {};
+    std::string weight_text = {};
     auto operator<=>(const carry_load&) const = default;
 };
 

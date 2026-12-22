@@ -427,6 +427,8 @@ auto write(json_writer& out, const contained_item& value) -> void {
         member(out, "volume_ml", value.volume_ml);
         member(out, "weight_g", value.weight_g);
         member(out, "count", value.count);
+        member(out, "volume_text", value.volume_text);
+        member(out, "weight_text", value.weight_text);
     });
 }
 auto write(json_writer& out, const item_row_facts& value) -> void {
@@ -442,6 +444,11 @@ auto write(json_writer& out, const item_row_facts& value) -> void {
         member_if(out, "storage_ml", value.storage_ml);
         member_if(out, "capacity_ml", value.capacity_ml);
         member_if(out, "contents", value.contents);
+        member(out, "volume_text", value.volume_text);
+        member(out, "weight_text", value.weight_text);
+        member_if(out, "storage_text", value.storage_text);
+        member_if(out, "capacity_text", value.capacity_text);
+        member_if(out, "fill_text", value.fill_text);
     });
 }
 auto write(json_writer& out, const carry_load& value) -> void {
@@ -450,6 +457,8 @@ auto write(json_writer& out, const carry_load& value) -> void {
         member(out, "volume_capacity_ml", value.volume_capacity_ml);
         member(out, "weight_g", value.weight_g);
         member(out, "weight_capacity_g", value.weight_capacity_g);
+        member(out, "volume_text", value.volume_text);
+        member(out, "weight_text", value.weight_text);
     });
 }
 auto write(json_writer& out, const inventory_entry& value) -> void {

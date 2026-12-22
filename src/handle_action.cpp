@@ -2018,12 +2018,16 @@ bool game::handle_action()
         user_action_counter += 1;
         u.clear_destination();
         destination_preview.clear();
+        const auto before_item_moves = u.moves;
         // The session checked the row as it took the command, so a missing row is a replay that diverged.
         if( !engine_client::run_item_operation( *item ) ) {
             throw std::runtime_error( "Item operation rejected: row " + item->item_id +
                                       " is gone or holds less" );
         }
         u.mod_moves( -current_turn.moves_elapsed() );
+        // As a key's action ends below, so that what it cost is what is shown.
+        restore_debug_infinite_speed_moves( before_item_moves );
+        u.movecounter = u.is_dead_state() ? 0 : std::max( 0, before_item_moves - u.moves );
         return true;
     }
 

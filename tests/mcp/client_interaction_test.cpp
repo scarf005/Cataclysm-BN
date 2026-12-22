@@ -19,6 +19,7 @@
 #include "engine_client/engine_client_session.h"
 #include "engine_client/engine_client_world.h"
 #include "engine_client/game_session.h"
+#include "engine_client/item_facts.h"
 #include "engine_client/message_feed.h"
 #include "engine_client/tile_parts.h"
 #include "faction.h"
@@ -1461,6 +1462,35 @@ TEST_CASE(
         CHECK(ground_item_count(itype_id("test_1kg_cube")) == before + 2);
     }
 }
+/// What the facts say of an item nested in another, of a gun without a strap, of weights under a
+/// gram and in the player's units.
+TEST_CASE(
+    "item facts place a nested item, cover nothing for a bare gun and word the player's units",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    const auto facts = [&](item& thing) { return engine_client::facts_of(you, {&thing}); };
+
+    add_ground_item(itype_id("test_backpack"));
+    auto& pack = **get_map().i_at(you.bub_pos()).begin();
+    pack.put_in(item::spawn("test_2x4"));
+    CHECK(facts(*pack.contents.all_items_top().front()).slot == "ground");
+
+    const auto gun = item::spawn_temporary("test_shotgun");
+    CHECK(facts(*gun).covers.empty());
+
+    const auto speck = item::spawn_temporary("test_half_gram");
+    CHECK(engine_client::facts_of(you, std::vector<item*>(10, speck)).weight_g == 5);
+
+    const auto pounds = override_option("USE_METRIC_WEIGHTS", "lbs");
+    const auto cups = override_option("VOLUME_UNITS", "c");
+    const auto worded = facts(pack);
+    CHECK(worded.weight_text.ends_with(" lbs"));
+    CHECK(worded.volume_text.ends_with(" c"));
+    CHECK(worded.storage_text.ends_with(" c"));
+    CHECK(engine_client::carry_load_of(you).volume_text.ends_with(" c"));
+}
+
 /// Each row offers its verbs, and wear, take off, wield and drop act on it as their keys do.
 TEST_CASE(
     "an item operation wears, takes off, wields and drops the row it names",
@@ -1667,6 +1697,36 @@ auto run_tile_action(
 }
 
 } // namespace
+
+TEST_CASE(
+    "an item operation the game reads counts its moves as a key's action does",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    auto& you = get_avatar();
+    add_ground_item(itype_id("test_longshirt"));
+    const auto shirt = engine_client::world::item_stacks(get_map(), you).ground.front().row.id;
+
+    const auto running = game_session::running();
+    const auto cleanup = on_out_of_scope([&] {
+        game_client::memory::set_input_provider({});
+        game_session::set_running(running);
+    });
+    game_session::set_running(true);
+    engine_client::process_session().replace_world();
+    game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        const auto event = deliver(
+            engine_client::item_operation{.verb = engine_client::item_verb::wear, .item_id = shirt});
+        REQUIRE(event);
+        return *event;
+    });
+    you.moves = 1000;
+    you.movecounter = 0;
+    handle_action();
+
+    CHECK(you.moves < 1000);
+    CHECK(you.movecounter == 1000 - you.moves);
+}
 
 TEST_CASE(
     "a square offers the actions the avatar can take on it now",
