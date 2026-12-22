@@ -1319,6 +1319,8 @@ tab_direction set_stats( avatar &u, points_left &points )
     const int iSecondColumn = std::max( 27, utf8_width( points.to_string(), true ) + 9 );
     input_context ctxt( "NEW_CHAR_STATS" );
     ctxt.register_cardinal();
+    ctxt.register_action( "LEFT", to_translation( "Decrease stat" ) );
+    ctxt.register_action( "RIGHT", to_translation( "Increase stat" ) );
     ctxt.register_action( "PREV_TAB" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
     ctxt.register_action( "RANDOMIZE" );
@@ -4323,12 +4325,12 @@ tab_direction set_description( avatar &you, const bool allow_reroll,
     ctxt.register_action( "RANDOMIZE_CHAR_DESCRIPTION" );
     ctxt.register_action( "CHANGE_GENDER" );
     ctxt.register_action( "PREV_TAB" );
-    ctxt.register_action( "NEXT_TAB" );
+    ctxt.register_action( "NEXT_TAB", to_translation( "Finish character" ) );
     ctxt.register_action( "HELP_KEYBINDINGS" );
     ctxt.register_action( "CHOOSE_LOCATION" );
     ctxt.register_action( "REROLL_CHARACTER" );
     ctxt.register_action( "REROLL_CHARACTER_WITH_SCENARIO" );
-    ctxt.register_action( "CONFIRM" );
+    ctxt.register_action( "CONFIRM", to_translation( "Edit selected field" ) );
     ctxt.register_action( "QUIT" );
 #if defined(TILES)
     ctxt.register_action( "zoom_in" );
