@@ -61,7 +61,8 @@ constexpr auto max_line = size_t{4} * 1024 * 1024;
 
 /// The longest line with an answer. exp-server has the same limits.
 auto longest_answer(const std::string& name) -> size_t {
-    return name == "overmap.generate/1" ? 4 * max_line : max_line;
+    const auto is_long = name == "overmap.generate/1" || name == "mapgen.generate/1";
+    return is_long ? 4 * max_line : max_line;
 }
 
 /// The system takes a connection even while the server is frozen, so this needs less patience.

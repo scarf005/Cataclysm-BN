@@ -8,6 +8,7 @@
 #include "utils/cata_variant.h"
 #include "weighted_list.h"
 
+#include <optional>
 #include <unordered_map>
 
 struct point;
@@ -26,6 +27,16 @@ struct mapgen_arguments {
     void merge(const mapgen_arguments&);
     void serialize(JsonOut&) const;
     void deserialize(JsonIn&);
+};
+
+/// A special on an overmap whose squares share mapgen arguments.
+struct special_placement {
+    overmap_special_id id;
+    point_abs_om overmap;
+    /// Its index in the storage of the overmap.
+    int number = 0;
+    /// Empty until the first of its squares has a map.
+    std::optional<mapgen_arguments> args;
 };
 
 namespace mapgendata_detail {

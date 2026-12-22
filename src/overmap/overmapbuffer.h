@@ -33,6 +33,7 @@ class overmap_special;
 class throbber_popup;
 class vehicle;
 struct mapgen_arguments;
+struct special_placement;
 struct mongroup;
 struct om_vehicle;
 struct radio_tower;
@@ -223,6 +224,10 @@ public:
     auto get_or_init_mapgen_args(
         const tripoint_abs_omt& p, const mapgendata& md, const std::string& terrain_type_id)
         -> std::optional<mapgen_arguments>;
+    /// The special with mapgen arguments that a square belongs to.
+    auto placement_at(const tripoint_abs_omt& p) -> std::optional<special_placement>;
+    /// Give the arguments to all squares of the special. Returns false if it has some already.
+    auto claim_mapgen_args(const tripoint_abs_omt& p, const mapgen_arguments& args) -> bool;
     /**
      * Uses global overmap terrain coordinates.
      */

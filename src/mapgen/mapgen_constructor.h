@@ -67,6 +67,7 @@ public:
     auto get_abs_omt() const -> tripoint_abs_omt;
     auto get_bound_dimension() const -> const dimension_id&;
     auto get_buffer() const -> mapbuffer&;
+    auto submap_at_grid(const point_omt_sm& gridp) const -> submap*;
 
     auto points_on_zlevel() const -> point_range<point_omt_ms>;
     auto points_in_rectangle(const point_omt_ms& from, const point_omt_ms& to) const
@@ -210,7 +211,6 @@ public:
 
 private:
     auto submap_at(const point_omt_ms& p) const -> submap*;
-    auto submap_at_grid(const point_omt_sm& gridp) const -> submap*;
     auto tile_at(const point_omt_ms& p) const -> std::pair<submap*, point_sm_ms>;
     auto all_submap_offsets() const -> point_range<point_omt_sm>;
     auto all_tile_bounds() const -> inclusive_rectangle<point_omt_ms>;

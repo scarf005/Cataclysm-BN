@@ -808,6 +808,35 @@ auto overmapbuffer::get_or_init_mapgen_args(
     return *slot.args;
 }
 
+auto overmapbuffer::placement_at(const tripoint_abs_omt& p) -> std::optional<special_placement> {
+    const auto om_loc = get_om_global(p);
+    const auto slot = om_loc.om->get_mapgen_args_slot(om_loc.local);
+    const auto id = om_loc.om->overmap_special_at(om_loc.local);
+    if (!slot || !id) { return std::nullopt; }
+    const auto lk = std::lock_guard(mapgen_args_mutex_);
+    return special_placement{
+        .id = *id,
+        .overmap = om_loc.om->pos(),
+        .number = static_cast<int>(slot.args - om_loc.om->mapgen_arg_storage.data()),
+        .args = *slot.args,
+    };
+}
+
+auto overmapbuffer::claim_mapgen_args(const tripoint_abs_omt& p, const mapgen_arguments& args)
+    -> bool {
+    const auto om_loc = get_om_global(p);
+    const auto slot = om_loc.om->get_mapgen_args_slot(om_loc.local);
+    const auto lk = std::lock_guard(mapgen_args_mutex_);
+    if (*slot.args) { return false; }
+    *slot.args = args;
+#if defined(__cpp_lib_atomic_ref)
+    std::atomic_ref<char>(*slot.init_flag).store(1, std::memory_order_release);
+#else
+    __atomic_store_n(slot.init_flag, static_cast<char>(1), __ATOMIC_RELEASE);
+#endif
+    return true;
+}
+
 auto overmapbuffer::reveal(const point_abs_omt& center, int radius, int z) -> bool {
     return reveal(tripoint_abs_omt(center, z), radius);
 }

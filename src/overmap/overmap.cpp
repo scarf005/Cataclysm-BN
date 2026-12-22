@@ -27,6 +27,7 @@
 #include "mapgen/mapgen.h"
 #include "mapgen/mapgen_constructor.h"
 #include "mapgen/mapgen_functions.h"
+#include "mapgen/mapgen_server.h"
 #include "math/line.h"
 #include "math/rng_scope.h"
 #include "math/rng_seed.h"
@@ -2572,24 +2573,13 @@ auto border(const overmap& om, const point_om_omt& first, const point& step) -> 
     }
     return {{"edge", std::move(edge)}, {"connections_out", std::move(exits)}};
 }
-
-/// The folders of the mods in load order.
-auto content_of(const std::vector<mod_id>& mods) -> nlohmann::json {
-    auto content = nlohmann::json::array();
-    for (const auto& mod : mods) {
-        if (!mod.is_valid()) { continue; }
-        // The server may run in another folder.
-        const auto path = std::filesystem::absolute(mod->path).generic_string();
-        content.push_back({{"id", mod.str()}, {"path", path}});
-    }
-    return content;
-}
 } // namespace
 
 auto check_overmap_generation(const std::vector<mod_id>& mods) -> void {
     // Tools that only read the data, such as --check-mods, run without the server.
     if (test_mode && calculation::configured_server().port == 0) { return; }
-    const auto answer = calculation::ask("overmap.check/1", {{"content", content_of(mods)}});
+    const auto answer =
+        calculation::ask("overmap.check/1", {{"content", mapgen_server::content_of(mods)}});
     auto refused = std::vector<std::string>{};
     if (!answer) {
         refused.push_back(answer.error());
@@ -2654,7 +2644,8 @@ void overmap::generate(const dimension_id& dim_id) {
         }();
         calculation::demand(
             "overmap.generate/1",
-            {{"content", content_of(world_generator->active_world->info->active_mod_order)},
+            {{"content",
+              mapgen_server::content_of(world_generator->active_world->info->active_mod_order)},
              {"region", settings->id},
              {"options",
               {{"city_size", get_option<int>("CITY_SIZE")},

@@ -45,6 +45,7 @@
 #include "mapgen_color_palette.h"
 #include "mapgen_constructor.h"
 #include "mapgen_functions.h"
+#include "mapgen_server.h"
 #include "mapgendata.h"
 #include "mapgenformat.h"
 #include "math/line.h"
@@ -150,7 +151,10 @@ auto mapgen_constructor::generate(
 
     auto draw_options = options;
     const auto function_key = terrain_type->get_mapgen_id();
-    if (draw_options.use_selected_mapgen) {
+    const auto is_remote = mapgen_server::makes(function_key);
+    if (is_remote) {
+        // The C++ generators have no part in this square.
+    } else if (draw_options.use_selected_mapgen) {
         if (draw_options.worker_safe
             && mapgen_function_needs_main_thread(draw_options.selected_mapgen)) {
             return {
@@ -184,14 +188,24 @@ auto mapgen_constructor::generate(
         density = density / 100;
     }
 
-    mapgendata dat(omt_pos, *this, density, when, nullptr, omap);
-    {
+    auto rest = std::optional<mapgen_server::rest>{};
+    // A square that is there in part keeps that part, so the C++ generator has to add to it.
+    const auto is_new = std::ranges::none_of(all_submap_offsets(), [&](const point_omt_sm& offset) {
+        return buffer_.lookup_submap_in_memory(project_combine(abs_offset_, offset)) != nullptr;
+    });
+    if (is_remote && is_new) {
+        ZoneScopedN("generate_remote");
+        rest = mapgen_server::make(*this, {.density = density, .when = when});
+    }
+    if (!rest) {
         ZoneScopedN("generate_draw_map");
+        auto dat = mapgendata(omt_pos, *this, density, when, nullptr, omap);
         const auto draw_result = draw_map(dat, draw_options);
         if (draw_result.needs_main_thread()) { return draw_result; }
+        rest = mapgen_server::rest{.extras = true, .spawns = true};
     }
 
-    {
+    if (rest->extras) {
         ZoneScopedN("generate_extras");
         const auto& region_extras = omap.get_settings(omt_pos).region_extras;
         const auto extra_it = region_extras.find(terrain_type->get_extras());
@@ -231,7 +245,7 @@ auto mapgen_constructor::generate(
     }
     const int spawn_count = roll_remainder(density_multiplier);
 
-    {
+    if (rest->spawns) {
         ZoneScopedN("generate_static_spawns");
         if (spawns.group && x_in_y(odds_after_density, 100)) {
             int pop = spawn_count * rng(spawns.population.min, spawns.population.max);

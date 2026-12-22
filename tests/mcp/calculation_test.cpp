@@ -2,6 +2,7 @@
 #include "game/temperatures.h"
 
 #if defined(__unix__) || defined(__APPLE__)
+#    include "avatar.h"
 #    include "calendar.h"
 #    include "cata_utility.h"
 #    include "catch/catch.hpp"
@@ -19,9 +20,11 @@
 #    include "map/submap.h"
 #    include "mapgen/map_extras.h"
 #    include "mapgen/mapgen_constructor.h"
+#    include "mapgen/mapgen_server.h"
 #    include "overmap/overmap.h"
 #    include "overmap/overmap_special.h"
 #    include "overmap/overmapbuffer.h"
+#    include "overmap/overmapbuffer_registry.h"
 #    include "rot.h"
 #    include "state_helpers.h"
 #    include "thread_pool.h"
@@ -533,6 +536,72 @@ TEST_CASE("an overmap that exp-server refuses is not saved", "[calculation][over
     if (wrong == "half an overmap") { CHECK(message.contains("faults")); }
     om->save(dim);
     CHECK_FALSE(g->get_active_world()->read_overmap(dim.str(), pos, [](std::istream&) {}));
+}
+
+/// exp-server makes a map unless it said that it cannot. What only the game can do comes after it.
+TEST_CASE("a map from exp-server comes with all its parts", "[calculation][mapgen]") {
+    clear_all_state();
+    const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
+    disable_mapgen = false;
+    const auto left_here = GENERATE(false, true);
+    const auto refused = GENERATE(false, true);
+    auto requests = 0;
+    const auto server = scripted_server([&](const json& request) {
+        ++requests;
+        CHECK(request.at("method") == "mapgen.generate/1");
+        const auto& square = request.at("params").at("squares").at(0);
+        CHECK(square.at("terrain") == "test_random_map");
+        CHECK(square.at("around").at("north").is_string());
+        CHECK(square.at("draw").is_number_integer());
+        CHECK(request.at("params").at("options").at("ITEM_SPAWNRATE").is_number());
+        if (refused) {
+            const auto answer = json::array({{{"refused", "no such chunk"}}});
+            return line_of(request, {{"result", {{"squares", answer}}}});
+        }
+        auto submaps = json::array();
+        for (const auto* const ground : {"t_grass", "t_dirt", "t_floor", "t_rock"}) {
+            const auto terrain = json::array({json::array({ground, SEEX * SEEY})});
+            const auto furniture = json::array({json::array({3, 4, "f_table"})});
+            submaps.push_back({{"terrain", terrain}, {"furniture", furniture}});
+        }
+        const auto sign =
+            json{{"at", {13, 2}}, {"effect", "sign"}, {"text", "Closed"}, {"snippet", ""}};
+        const auto made = json{
+            {"submaps", submaps},
+            {"args", nullptr},
+            {"effects", {sign}},
+            {"rest", {{"extras", false}, {"spawns", false}}},
+            {"faults", json::array()}};
+        return line_of(request, {{"result", {{"squares", json::array({made})}}}});
+    });
+    auto findings = json{{"leaves", json::object()}, {"lua", json::array()}};
+    if (left_here) { findings["leaves"]["test_random_map"] = "a part is missing"; }
+    auto& buffer = MAPBUFFER;
+    auto& overmaps = get_overmapbuffer(buffer.get_dimension_id());
+    const auto omt = project_to<coords::omt>(get_avatar().abs_pos()) + tripoint_rel_omt(50, 58, 0);
+    const auto old_terrain = overmaps.ter(omt);
+    const auto before = mapgen_server::use(findings);
+    const auto cleanup = on_out_of_scope([&] {
+        mapgen_server::use(before);
+        buffer.unload_omt(omt, false);
+        overmaps.ter_set(omt, old_terrain);
+    });
+    overmaps.ter_set(omt, oter_id("test_random_map"));
+    const auto message = capture_debugmsg_during([&] {
+        CHECK(buffer.generate_omt(omt, {}).is_generated());
+    });
+    CHECK(requests == (left_here ? 0 : 1));
+    CHECK(message.contains("no such chunk") == (refused && !left_here));
+    if (left_here || refused) { return; }
+    const auto corner = project_to<coords::sm>(omt);
+    const auto at = [&](const point& offset) {
+        return buffer.lookup_submap_in_memory(corner + offset);
+    };
+    CHECK(at(point_zero)->get_ter({0, 0}) == ter_id("t_grass"));
+    CHECK(at(point_east)->get_ter({11, 11}) == ter_id("t_dirt"));
+    CHECK(at(point_south)->get_ter({0, 0}) == ter_id("t_floor"));
+    CHECK(at(point_south_east)->get_furn({3, 4}) == furn_id("f_table"));
+    CHECK(at(point_east)->get_signage({1, 2}) == "Closed");
 }
 
 /// A search makes several overmaps at the same time, so another thread can place a unique special

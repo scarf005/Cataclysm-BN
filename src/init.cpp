@@ -44,6 +44,7 @@
 #include "mapgen/mapgen.h"
 #include "mapgen/mapgen_async.h"
 #include "mapgen/mapgen_color_palette.h"
+#include "mapgen/mapgen_server.h"
 #include "martialarts.h"
 #include "utils/generic_factory.h"
 #include "utils/json_files.h"
@@ -847,6 +848,9 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
 
     cata::reg_lua_icallback_actors( *loader.lua, *item_controller );
 
+    // exp-server reads the same data at the same time, so nobody waits for it.
+    auto maps = mapgen_server::start_check( available );
+
     for( const mod_id &mod : available ) {
         loader.load_data_from_path( mod->path, mod.str(), ui, false );
         ui.proceed();
@@ -874,6 +878,9 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
     }
 
     check_overmap_generation( available );
+    if( maps.valid() ) {
+        mapgen_server::use( maps.get() );
+    }
     loader.check_consistency( ui );
 
     init::load_main_lua_scripts( *loader.lua, packs );
