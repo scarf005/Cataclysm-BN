@@ -105,7 +105,8 @@ auto blocked_tile_actions(const tripoint_bub_ms& at) -> std::vector<blocked_acti
         return {};
     }
     const auto context = get_default_mode_input_context();
-    return std::vector{ACTION_OPEN, ACTION_CLOSE, ACTION_PICKUP, ACTION_EXAMINE}
+    return std::vector{ACTION_OPEN, ACTION_CLOSE, ACTION_PICKUP, ACTION_EXAMINE,
+                       ACTION_CONTROL_VEHICLE}
          | std::views::filter([&](const action_id act) { return can_interact_at(act, at); })
          | std::views::transform([&](const action_id act) {
                const auto offered = native_action(context, act, {});

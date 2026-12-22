@@ -1898,6 +1898,17 @@ TEST_CASE(
         CHECK(offers(east, "examine"));
         CHECK(blocks(far_away, "pickup"));
     }
+    /// Controls work from beside the vehicle, so only the distance keeps the avatar from them.
+    SECTION("vehicle controls out of reach are listed as blocked") {
+        set_time(calendar::turn_zero + 12_hours);
+        const auto car = pickup_test_pos + tripoint(3, 0, 0);
+        place_vehicle(car, {.controls = true});
+        place_vehicle(far_away, {.controls = false});
+        here.build_map_cache(0, true);
+        REQUIRE(get_avatar().sees(car));
+        CHECK(blocks(car, "control_vehicle"));
+        CHECK_FALSE(blocks(far_away, "control_vehicle"));
+    }
     SECTION("each action carries the native label and the player's keys") {
         const auto actions = engine_client::tile_actions(east);
         const auto look = std::ranges::find(actions, "look", &engine_client::tile_action::id);
