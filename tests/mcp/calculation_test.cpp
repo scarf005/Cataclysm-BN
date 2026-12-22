@@ -19,6 +19,7 @@
 #    include "mapgen/map_extras.h"
 #    include "mapgen/mapgen_constructor.h"
 #    include "overmap/overmap.h"
+#    include "overmap/overmap_special.h"
 #    include "overmap/overmapbuffer.h"
 #    include "rot.h"
 #    include "state_helpers.h"
@@ -461,9 +462,10 @@ TEST_CASE("an overmap that exp-server refuses is not saved", "[calculation][over
         // The second one has terrain, but not what comes after it.
         auto result = json::object();
         if (wrong == "half an overmap") {
-            result["layers"] = json::array();
+            result["unique_specials"] = json::array();
             for (auto z = 0; z < OVERMAP_LAYERS; ++z) {
-                result["layers"].push_back({{"field", OMAPX * OMAPY}});
+                const auto run = json::array({"field", OMAPX * OMAPY});
+                result["layers"].push_back(json::array({run}));
             }
         }
         return line_of(request, {{"result", result}});
@@ -474,8 +476,42 @@ TEST_CASE("an overmap that exp-server refuses is not saved", "[calculation][over
     const auto message = capture_debugmsg_during([&]() { om->populate(dim); });
     CHECK(message.contains("overmap.generate/1 failed"));
     if (wrong == "refused") { CHECK(message.contains("no such mod")); }
+    if (wrong == "half an overmap") { CHECK(message.contains("faults")); }
     om->save(dim);
     CHECK_FALSE(g->get_active_world()->read_overmap(dim.str(), pos, [](std::istream&) {}));
+}
+
+/// A search makes several overmaps at the same time, so another thread can place a unique special
+/// while exp-server places the same one.
+TEST_CASE("overmaps of several threads do not share a unique special", "[calculation][overmap]") {
+    clear_all_state();
+    const auto& specials = overmap_specials::get_all();
+    const auto unique = std::ranges::find_if(specials, [](const auto& special) {
+        return special.has_flag("GLOBALLY_UNIQUE");
+    });
+    REQUIRE(unique != specials.end());
+    const auto dim = dimension_id("overmap_unique_" + get_pid_string());
+    auto& buffer = get_overmapbuffer(dim);
+    auto taken = std::vector<json>{};
+    const auto server = scripted_server([&](const json& request) {
+        taken.push_back(request.at("params").at("unique_specials"));
+        const auto is_first = taken.size() == 1;
+        if (is_first) { buffer.add_unique_special(unique->id); }
+        auto result = json{{"unique_specials", json::array()}, {"faults", json::array()}};
+        if (is_first) { result["unique_specials"].push_back(unique->id.str()); }
+        for (auto z = 0; z < OVERMAP_LAYERS; ++z) {
+            const auto run = json::array({is_first ? "forest" : "field", OMAPX * OMAPY});
+            result["layers"].push_back(json::array({run}));
+        }
+        return line_of(request, {{"result", result}});
+    });
+    const auto om = std::make_unique<overmap>(point_abs_om(42, 42), dim);
+    CHECK(capture_debugmsg_during([&]() { om->populate(dim); }) == "");
+    REQUIRE(taken.size() == 2);
+    CHECK(taken.at(0).empty());
+    CHECK(taken.at(1) == json{unique->id.str()});
+    CHECK(om->ter({0, 0, 0}) == oter_id("field"));
+    buffer.clear();
 }
 
 /// Mods name weather types and patterns, and nothing checks that these names are UTF-8.

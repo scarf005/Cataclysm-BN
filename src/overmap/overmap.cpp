@@ -78,6 +78,7 @@
 #include <map/submap.h>
 #include <math/point.h>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <ostream>
@@ -2642,37 +2643,56 @@ void overmap::generate(const dimension_id& dim_id) {
     add_neighbor("west", point_west, {OMAPX - 1, 0}, point_south);
     add_neighbor("east", point_east, {0, 0}, point_south);
     // Without an answer the game stops, so an overmap without its contents never reaches a save.
-    calculation::demand(
-        "overmap.generate/1",
-        {{"content", content_of(world_generator->active_world->info->active_mod_order)},
-         {"region", settings->id},
-         {"options",
-          {{"city_size", get_option<int>("CITY_SIZE")},
-           {"city_spacing", get_option<int>("CITY_SPACING")},
-           {"specials_density", get_option<float>("SPECIALS_DENSITY")},
-           {"specials_spacing", get_option<int>("SPECIALS_SPACING")},
-           {"wander_spawns", get_option<bool>("WANDER_SPAWNS")},
-           {"circle_distances", trigdist}}},
-         {"seed", g->get_seed()},
-         {"attempt", g->get_map_rerolls()},
-         {"dimension", dim_id.str()},
-         {"position", {loc.x(), loc.y()}},
-         {"neighbors", std::move(neighbors)},
-         {"unique_specials", buffer.unique_specials()}},
-        [&](const nlohmann::json& answer) {
-            auto save = std::istringstream(answer.dump());
-            unserialize(save, "overmap.generate/1");
-            for (auto& city : cities) { city.name = Name::get(nameIsTownName); }
-            for (auto& radio : radios) {
-                radio.message = radio_text(radio.message, project_to<coords::omt>(radio.pos));
-            }
-            for (const auto& id : answer.at("unique_specials")) {
-                buffer.add_unique_special(overmap_special_id(id.get<std::string>()));
-            }
-            for (const auto& fault : answer.at("faults")) {
-                debugmsg("%s", fault.get<std::string>());
-            }
-        });
+    // Several threads can make overmaps. If another one placed a unique special of this answer in
+    // the meantime, exp-server makes this overmap again and knows that special.
+    static auto unique_specials_lock = std::mutex{};
+    auto is_done = false;
+    while (!is_done) {
+        auto known = [&] {
+            const auto guard = std::lock_guard(unique_specials_lock);
+            return buffer.unique_specials();
+        }();
+        calculation::demand(
+            "overmap.generate/1",
+            {{"content", content_of(world_generator->active_world->info->active_mod_order)},
+             {"region", settings->id},
+             {"options",
+              {{"city_size", get_option<int>("CITY_SIZE")},
+               {"city_spacing", get_option<int>("CITY_SPACING")},
+               {"specials_density", get_option<float>("SPECIALS_DENSITY")},
+               {"specials_spacing", get_option<int>("SPECIALS_SPACING")},
+               {"wander_spawns", get_option<bool>("WANDER_SPAWNS")},
+               {"circle_distances", trigdist}}},
+             {"seed", g->get_seed()},
+             {"attempt", g->get_map_rerolls()},
+             {"dimension", dim_id.str()},
+             {"position", {loc.x(), loc.y()}},
+             {"neighbors", neighbors},
+             {"unique_specials", std::move(known)}},
+            [&](const nlohmann::json& answer) {
+                {
+                    const auto names = answer.at("unique_specials").get<std::vector<std::string>>();
+                    const auto placed = std::vector<overmap_special_id>(names.begin(), names.end());
+                    const auto guard = std::lock_guard(unique_specials_lock);
+                    if (std::ranges::any_of(placed, [&](const auto& id) {
+                            return buffer.contains_unique_special(id);
+                        })) {
+                        return;
+                    }
+                    for (const auto& id : placed) { buffer.add_unique_special(id); }
+                }
+                is_done = true;
+                auto save = std::istringstream(answer.dump());
+                unserialize(save, "overmap.generate/1");
+                for (auto& city : cities) { city.name = Name::get(nameIsTownName); }
+                for (auto& radio : radios) {
+                    radio.message = radio_text(radio.message, project_to<coords::omt>(radio.pos));
+                }
+                for (const auto& fault : answer.at("faults")) {
+                    debugmsg("%s", fault.get<std::string>());
+                }
+            });
+    }
 }
 
 auto overmap::get_default_terrain(int z) const -> oter_id {
