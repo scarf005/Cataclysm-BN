@@ -13,8 +13,8 @@
 #include "item/item_stack.h"
 #include "legacy_pathfinding.h"
 #include "lightmap.h"
-#include "mapbuffer.h"
 #include "mapbuffer_registry.h"
+#include "mapbuffer_view.h"
 #include "mapdata.h"
 #include "math/line.h"
 #include "math/shadowcasting.h"
@@ -2102,18 +2102,7 @@ private:
 
 protected:
     void loadn(const tripoint_bub_sm& grid, bool update_vehicles, bool incremental = false);
-    void loadn(const point_bub_sm& grid, bool update_vehicles) {
-        const auto actualize_loaded_grid = [&](const tripoint_bub_sm& grid_pos) {
-            const auto abs_pos = tripoint_abs_sm(
-                abs_sub.x() + grid_pos.x(), abs_sub.y() + grid_pos.y(), grid_pos.z());
-            MAPBUFFER_REGISTRY.get(bound_dimension_).actualize_submap(abs_pos);
-        };
-        for (const auto gridz : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
-            const auto grid_pos = tripoint_bub_sm(grid, gridz);
-            loadn(grid_pos, update_vehicles);
-            actualize_loaded_grid(grid_pos);
-        }
-    }
+    void loadn(const point_bub_sm& grid, bool update_vehicles);
     /**
      * Apply the dimension boundary terrain overlay to the edge tiles of @p sm at
      * absolute submap position @p pos.  Only operates when the map has active
@@ -2552,9 +2541,7 @@ public:
     auto get_funnel_locations() -> std::vector<tripoint_abs_sm>& { return funnel_locations_; }
 
     // Just exposed for unit test introspection.
-    auto get_submaps_with_active_items() const -> std::set<tripoint_abs_sm> {
-        return get_mapbuffer().get_submaps_with_active_items();
-    }
+    auto get_submaps_with_active_items() const -> std::set<tripoint_abs_sm>;
     // Clips the area to map bounds
     auto points_in_rectangle(const tripoint_bub_ms& from, const tripoint_bub_ms& to) const
         -> tripoint_range<tripoint_bub_ms>;

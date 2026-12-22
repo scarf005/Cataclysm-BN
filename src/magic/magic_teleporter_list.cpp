@@ -12,6 +12,7 @@
 #include "game/bodypart.h"
 #include "json.h"
 #include "map/map.h"
+#include "map/mapbuffer.h"
 #include "map_iterator.h"
 #include "math/line.h"
 #include "messages.h"

@@ -24,6 +24,7 @@
 #include "catalua/lua_action_menu.h"
 #include "map/lightmap.h"
 #include "map/map.h"
+#include "map/mapbuffer.h"
 #include "messages.h"
 #include "monster.h"
 #include "monster_evolution/monster_evolution.h"

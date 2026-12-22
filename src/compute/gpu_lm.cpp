@@ -15,6 +15,7 @@
 #    include "map/field.h"
 #    include "map/lightmap.h"
 #    include "map/map.h"
+#    include "map/mapbuffer.h"
 #    include "map/submap.h"
 #    include "map/submap_fields.h"
 #    include "math/shadowcasting.h"

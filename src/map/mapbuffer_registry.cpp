@@ -2,6 +2,7 @@
 
 #include "mapbuffer.h"
 #include "overmap/overmapbuffer_registry.h" // g_active_dimension_id
+#include "profile.h"
 #include "thread_pool.h"
 
 #include <vector>

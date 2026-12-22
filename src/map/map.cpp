@@ -7877,6 +7877,23 @@ auto map::apply_boundary_overlay(submap& sm, const tripoint_abs_sm& pos) -> void
         });
 }
 
+void map::loadn(const point_bub_sm& grid, const bool update_vehicles) {
+    const auto actualize_loaded_grid = [&](const tripoint_bub_sm& grid_pos) {
+        const auto abs_pos =
+            tripoint_abs_sm(abs_sub.x() + grid_pos.x(), abs_sub.y() + grid_pos.y(), grid_pos.z());
+        MAPBUFFER_REGISTRY.get(bound_dimension_).actualize_submap(abs_pos);
+    };
+    for (const auto gridz : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
+        const auto grid_pos = tripoint_bub_sm(grid, gridz);
+        loadn(grid_pos, update_vehicles);
+        actualize_loaded_grid(grid_pos);
+    }
+}
+
+auto map::get_submaps_with_active_items() const -> std::set<tripoint_abs_sm> {
+    return get_mapbuffer().get_submaps_with_active_items();
+}
+
 void map::loadn(const tripoint_bub_sm& grid, const bool update_vehicles, const bool incremental) {
     ZoneScopedN("map_loadn");
     ZoneValue(static_cast<uint64_t>(grid.z() + OVERMAP_DEPTH));
