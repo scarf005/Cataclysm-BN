@@ -10,6 +10,7 @@
 #include "effect.h"
 #include "engine_client/engine_client_patch.h"
 #include "engine_client/game_session.h"
+#include "engine_client/lua_attitude_record.h"
 #include "engine_client/map_perception.h"
 #include "engine_client_event.h"
 #include "engine_client_mode.h"
@@ -1216,6 +1217,8 @@ auto capture_entities(const capture_source& source) -> std::map<std::string, ent
     const auto& [here, you, dimension, looks] = source;
     auto entities = std::map<std::string, entity>{};
     ids.forget_expired();
+    // The descriptions a client asks for before the next capture read what this one hears.
+    const auto record = lua_attitude_scope(lua_attitude_scope::use::record);
     for (const auto* critter : disclosed_creatures(you)) {
         auto id = ids.id_for(*critter);
         entities.emplace(

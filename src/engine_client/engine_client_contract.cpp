@@ -5,6 +5,7 @@
 #include "avatar.h"
 #include "catacharset.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/lua_attitude_record.h"
 #include "engine_client/screen_lookup.h"
 #include "game.h"
 #include "game_client/client_input.h"
@@ -350,6 +351,7 @@ auto describe_tile(const describe_request& request, const std::string& epoch)
     const auto target = to_bubble(request.target, current_bubble_frame());
     const auto at = target ? tripoint_bub_ms(target->x, target->y, target->z) : tripoint_bub_ms();
     if (!target || !g->click_cell_of(at)) { return std::unexpected(error::validation_failed); }
+    const auto read_only = lua_attitude_scope(lua_attitude_scope::use::recorded);
     auto actions = tile_actions(at);
     const auto chooses = click_chooses(at, actions);
     return tile_description{

@@ -1,6 +1,7 @@
 #include "monster.h"
 #include "engine_client/engine_client_presentation.h"
 #include "engine_client/engine_client_contract.h"
+#include "engine_client/lua_attitude_record.h"
 
 #include "action_time_scale.h"
 #include "avatar.h"
@@ -325,7 +326,23 @@ auto get_lua_monster_attitude( const monster &mon,
     return value.as<monster_attitude>();
 }
 
+thread_local auto lua_attitude_use = lua_attitude_scope::use::run;
+/// Written and read on the game thread, which kills no monster between a capture and the reads that follow it.
+auto recorded_lua_attitudes = std::unordered_map<const monster *, monster_attitude> {};
+
 } // namespace
+
+lua_attitude_scope::lua_attitude_scope( const use now ) : before( lua_attitude_use )
+{
+    lua_attitude_use = now;
+    if( now == use::record ) { recorded_lua_attitudes.clear(); }
+}
+
+lua_attitude_scope::~lua_attitude_scope()
+{
+    lua_attitude_use = before;
+}
+
 static const trait_id trait_THRESH_MYCUS( "THRESH_MYCUS" );
 
 struct pathfinding_settings;
@@ -2079,12 +2096,18 @@ auto monster::attitude( const Character *u ) const -> monster_attitude
     // Gated on lua_attitude so ordinary monsters, which call this from the movement hot
     // loop, pay the same single check they did before the guard existed.
     if( type->lua_attitude ) {
-        if( evaluating_lua_attitude ) {
+        if( lua_attitude_use == lua_attitude_scope::use::recorded ) {
+            const auto known = recorded_lua_attitudes.find( this );
+            if( u == &g->u && known != recorded_lua_attitudes.end() ) { return known->second; }
+        } else if( evaluating_lua_attitude ) {
             report_recursive_lua_attitude( *type->lua_attitude );
         } else {
             evaluating_lua_attitude = true;
             const auto restore = on_out_of_scope( [this]() { evaluating_lua_attitude = false; } );
             if( const auto lua_attitude = get_lua_monster_attitude( *this, u ); lua_attitude ) {
+                if( u == &g->u && lua_attitude_use == lua_attitude_scope::use::record ) {
+                    recorded_lua_attitudes[this] = *lua_attitude;
+                }
                 return *lua_attitude;
             }
         }
