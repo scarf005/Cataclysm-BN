@@ -1318,7 +1318,7 @@ tab_direction set_stats( avatar &u, points_left &points )
     unsigned char sel = 1;
     const int iSecondColumn = std::max( 27, utf8_width( points.to_string(), true ) + 9 );
     input_context ctxt( "NEW_CHAR_STATS" );
-    ctxt.register_cardinal();
+    ctxt.register_updown();
     ctxt.register_action( "LEFT", to_translation( "Decrease stat" ) );
     ctxt.register_action( "RIGHT", to_translation( "Increase stat" ) );
     ctxt.register_action( "PREV_TAB" );
