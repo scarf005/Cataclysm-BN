@@ -155,6 +155,9 @@ void clear_avatar() {
     g->u.reset_all_missions();
     clear_character(g->u);
     g->u.reset_all_missions();
+    // Saving or loading a game gives the avatar an id. A later test that reads its save would then
+    // set the id a second time.
+    g->u.setID(character_id(), true);
 }
 
 auto new_avatar() -> void {
