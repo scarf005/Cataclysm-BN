@@ -2223,7 +2223,7 @@ talk_topic dialogue::opt( dialogue_window &d_win, const std::string &npc_name,
     auto selected_response = size_t{ 0 };
 
     input_context ctxt( "DIALOGUE_CHOOSE_RESPONSE" );
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     for( size_t i = 0; i < responses.size(); i++ ) {
         ctxt.register_manual_key( 'a' + i );
     }

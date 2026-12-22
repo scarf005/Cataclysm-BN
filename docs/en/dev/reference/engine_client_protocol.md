@@ -38,6 +38,7 @@ Collect the `parts` snapshot parts, then apply `bn.events` in order. A gap, an e
 | `bn.command.submit`      | `epoch`, `expect`, `operation`                            | `command_id`, `stage: "received"`                                              |
 | `bn.command.result`      | `epoch`, `command_id`                                     | latest stage, for recovering a lost notification                               |
 | `bn.credit`              | `frames`                                                  | `credits` held after the grant                                                 |
+| `bn.save`                | `close_prompts?`                                          | `saves`: whether a save follows                                                |
 
 Each of the `actions` of a described square is `{id, label, keys, group?, default?}`. `group` is `combat`, `talk`, `use`, `move` or `look`. The action with `default` is what one click on the square does; it is listed first and is never an attack or a shot. `blocked` lists `{label, keys, reason}` of what the avatar sees on the square but cannot do from where they stand. All of a description tells only what the avatar knows: of a square it does not make out, `actions` keeps what it remembers of the way there and the creatures it notices. A hallucination is described as the creature it looks like, but is not offered for examining, as the game finds nothing there.
 
@@ -128,6 +129,10 @@ A client treats all of these members as optional: an engine without them sends r
 ## Delivery credits
 
 Opt in with `bn.hello` `delivery = {credits, max_hz?}`. A pushed `bn.events` or `bn.command` frame costs one credit. With none left the engine holds frames until `bn.credit`. Past the hold bounds it sends `bn.resync` with reason `backpressure`.
+
+## Saving a game the player looks away from
+
+A phone may end a client in the background without a word. `bn.save` saves the game, which goes on, as soon as the map reads input, also between the turns of an activity. With `close_prompts: true` the engine first cancels the prompts that are open, since a prompt may hold items it has split off. `saves` is false without a game and when nothing changed since the last save. A talk ends only with an answer, so during one the save waits for that. A client that is gone before its save gets it before the engine ends.
 
 ## Framing
 

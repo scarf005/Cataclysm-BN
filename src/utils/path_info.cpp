@@ -12,7 +12,7 @@
 #if defined(_WIN32)
 #    include <windows.h>
 #endif
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #    include <SDL3/SDL.h>
 #    include <jni.h>
 #endif
@@ -44,7 +44,7 @@ static std::string graveyarddir_value;
 
 void PATH_INFO::init_base_path(std::string path) { base_path_value = as_norm_dir(path); }
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 // Okay so this fine function right here
 // Gets Documents/cataclysm-bn
 // And points the user directory to it for android
@@ -78,7 +78,7 @@ void PATH_INFO::init_user_dir(std::string dir) {
     env->DeleteLocalRef(activity);
 }
 #endif
-#if !defined(__ANDROID__)
+#if !defined(CATA_ANDROID_APP)
 void PATH_INFO::init_user_dir(std::string dir) {
     if (dir.empty()) {
         const char* user_dir;
@@ -194,7 +194,7 @@ auto PATH_INFO::preload() -> std::string { return config_dir_value + "preload.js
 auto PATH_INFO::safemode() -> std::string { return config_dir_value + "safemode.json"; }
 auto PATH_INFO::distraction() -> std::string { return config_dir_value + "distraction.json"; }
 auto PATH_INFO::savedir() -> std::string {
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     const auto load_from_external =
         get_options().has_option("LOAD_FROM_EXTERNAL") && get_option<bool>("LOAD_FROM_EXTERNAL");
     if (load_from_external) {

@@ -898,7 +898,7 @@ class game : public submap_load_listener
         // Game-start procedures
         auto validate_save_json( std::istream &fin ) -> bool; // for load
         void load_master(); // Load the master data file, with factions &c
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
         void load_shortcuts( std::istream &fin );
 #endif
         bool start_game(); // Starts a new game in the active world
@@ -915,7 +915,7 @@ class game : public submap_load_listener
         bool save_artifacts();
         // returns false if saving failed for whatever reason
         bool save_maps();
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
         void save_shortcuts( std::ostream &fout );
 #endif
         // Data Initialization

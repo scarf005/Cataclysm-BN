@@ -652,6 +652,12 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         credits_ = std::min(*credits_ + decoded->frames, maximum_credits);
         return rpc::make_result(request, nlohmann::json{{"credits", *credits_}}.dump());
     }
+    if (request.method == "bn.save") {
+        const auto decoded = decode_save_request(params);
+        if (!decoded) { return invalid(); }
+        const auto saves = host_.save && host_.save(decoded->close_prompts);
+        return rpc::make_result(request, nlohmann::json{{"saves", saves}}.dump());
+    }
     if (request.method == "bn.interaction.choices") {
         const auto decoded = decode_choices_request(params);
         if (!decoded) { return invalid(); }

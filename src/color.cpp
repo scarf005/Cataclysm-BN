@@ -909,8 +909,10 @@ void color_manager::show_gui()
         const auto custom_name = []( const std::string & custom ) -> std::string {
             return custom.empty() ? _( "default" ) : custom;
         };
-        for( const auto &[index, pair] : std::views::enumerate( name_color_map ) )
+        auto next_index = 0;
+        for( const auto &pair : name_color_map )
         {
+            const auto index = next_index++;
             if( !search.visible( index ) ) {
                 continue;
             }

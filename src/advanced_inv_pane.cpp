@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #   include <SDL3/SDL.h>
 #endif
 void advanced_inventory_pane::save_settings()

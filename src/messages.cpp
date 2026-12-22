@@ -22,7 +22,7 @@
 #include "ui_manager.h"
 #include "uistate.h"
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #include <optional>
 #include <SDL3/SDL.h>
 #endif
