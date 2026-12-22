@@ -132,7 +132,7 @@ Opt in with `bn.hello` `delivery = {credits, max_hz?}`. A pushed `bn.events` or 
 
 ## Saving a game the player looks away from
 
-A phone may end a client in the background without a word. `bn.save` saves the game, which goes on, as soon as the map reads input, also between the turns of an activity. With `close_prompts: true` the engine first cancels the prompts that are open, since a prompt may hold items it has split off. `saves` is false without a game and when nothing happened since the last such save. A client that is gone before its save gets it before the engine ends.
+A phone may end a client in the background without a word. `bn.save` saves the game, which goes on, as soon as the map reads input, also between the turns of an activity. With `close_prompts: true` the engine first cancels the prompts that are open, since a prompt may hold items it has split off. `saves` is false without a game and when nothing changed since the last save. A talk ends only with an answer, so during one the save waits for that. A client that is gone before its save gets it before the engine ends.
 
 ## Framing
 

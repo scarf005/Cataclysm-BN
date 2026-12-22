@@ -1,6 +1,9 @@
 #pragma once
 
 #include <functional>
+#include <optional>
+
+struct input_event;
 
 namespace bn::mcp {
 
@@ -23,6 +26,11 @@ private:
     std::function<auto()->void> save_;
     int cancels_ = 0;
 };
+
+/// Takes a client's wish to save the game that goes on. False when no save will follow.
+auto ask_save(bool close_prompts) -> bool;
+/// Works on the save that is due. Returns the input that cancels an open prompt.
+auto serve_save() -> std::optional<input_event>;
 
 /// Publishes the state between two steps of a native auto-move to a subscribed client.
 auto publish_step() -> void;

@@ -14,7 +14,6 @@
 #include <stdexcept>
 #include <streambuf>
 #include <string>
-#include <tuple>
 #include <utility>
 
 #if defined(_WIN32)
@@ -25,14 +24,13 @@
 #    include <unistd.h>
 #endif
 
-#include "avatar.h"
-#include "calendar.h"
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/game_session.h"
 #include "engine_client/protocol_engine.h"
 #include "game.h"
+#include "game/save_progress.h"
 #include "game_client/client_command.h"
 #include "game_client/client_input.h"
 #include "game_client/client_memory.h"
@@ -197,35 +195,6 @@ auto save_game(const bool leaving) -> bool {
     return done;
 }
 
-/// Takes a client's wish to save the game that goes on. False when no save will follow.
-auto ask_save(const bool close_prompts) -> bool {
-    auto& session = state();
-    if (!game_session::running() || g->uquit != QUIT_NO) { return false; }
-    // Saved already, with nothing done and no time passed since.
-    using progress = std::tuple<std::string, time_point, int>;
-    static auto saved = std::optional<progress>{};
-    const auto now = [] {
-        return progress{get_avatar().get_save_id(), calendar::turn, g->get_moves_since_last_save()};
-    };
-    if (saved == now()) { return false; }
-    session.save_closes_prompts = close_prompts;
-    session.asked_save.emplace([now] {
-        if (save_game(false)) { saved = now(); }
-    });
-    return true;
-}
-
-/// Works on the save that is due. Returns the input that cancels an open prompt.
-auto serve_save() -> std::optional<input_event> {
-    auto& session = state();
-    // Taken out first: a failed save opens a popup, which reads input through here.
-    auto asked = std::exchange(session.asked_save, std::nullopt);
-    if (!game_session::running() || !asked->cancels_prompt()) { return std::nullopt; }
-    session.asked_save = std::move(asked);
-    session.events.clear();
-    return input_event(KEY_ESCAPE, input_event_t::keyboard);
-}
-
 auto fell_behind() -> bool {
 #if defined(_WIN32)
     return false;
@@ -341,6 +310,35 @@ auto parting_save::cancels_prompt() -> bool {
     std::cerr << "mcp: a prompt stayed open, so the game was not saved; the last save stays"
               << std::endl;
     return false;
+}
+
+auto ask_save(const bool close_prompts) -> bool {
+    auto& session = state();
+    if (!game_session::running() || g->uquit != QUIT_NO) { return false; }
+    // What an open prompt changes counts only once it is over.
+    if (!save_progress::unsaved() && engine_client::map_reads_input()) { return false; }
+    session.save_closes_prompts = close_prompts;
+    session.asked_save.emplace([] { save_game(false); });
+    return true;
+}
+
+auto serve_save() -> std::optional<input_event> {
+    auto& session = state();
+    if (!session.asked_save) { return std::nullopt; }
+    // Taken out first: a failed save opens a popup, which reads input through here.
+    auto asked = std::exchange(session.asked_save, std::nullopt);
+    if (!game_session::running()) { return std::nullopt; }
+    if (!asked->cancels_prompt()) {
+        // A talk ends only with an answer. The save waits for that.
+        if (!engine_client::map_reads_input()) {
+            session.asked_save = std::move(asked);
+            session.save_closes_prompts = false;
+        }
+        return std::nullopt;
+    }
+    session.asked_save = std::move(asked);
+    session.events.clear();
+    return input_event(KEY_ESCAPE, input_event_t::keyboard);
 }
 
 auto start_session() -> void {
