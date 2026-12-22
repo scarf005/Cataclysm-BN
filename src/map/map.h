@@ -16,7 +16,6 @@
 #include "mapbuffer.h"
 #include "mapbuffer_registry.h"
 #include "mapdata.h"
-#include "mapgen/mapgen_functions.h"
 #include "math/line.h"
 #include "math/shadowcasting.h"
 #include "memory_fast.h"

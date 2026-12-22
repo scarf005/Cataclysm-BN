@@ -6,6 +6,7 @@
 #include "map.h"
 #include "mapbuffer.h"
 #include "mapdata.h"
+#include "mapgen/mapgen_functions.h"
 #include "math/tileray.h"
 #include "profile.h"
 #include "trap.h"

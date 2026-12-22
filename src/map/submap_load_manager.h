@@ -1,7 +1,7 @@
 #pragma once
 
 #include "coordinates.h"
-#include "mapgen/mapgen_functions.h"
+#include "mapgen/mapgen_result.h"
 #include "math/point.h"
 #include "type_id.h"
 

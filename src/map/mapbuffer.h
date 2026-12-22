@@ -6,7 +6,7 @@
 #include "dimension_info.h"
 #include "game_constants.h"
 #include "item/item_stack.h"
-#include "mapgen/mapgen_functions.h"
+#include "mapgen/mapgen_result.h"
 #include "math/point.h"
 #include "memory_fast.h"
 #include "profile.h"
