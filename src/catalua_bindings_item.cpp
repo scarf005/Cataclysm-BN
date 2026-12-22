@@ -28,6 +28,7 @@
 #include "translations.h"
 #include "type_id.h"
 #include "item/vitamin.h"
+#include "map/map.h"
 
 #include <ranges>
 #include <vector>
