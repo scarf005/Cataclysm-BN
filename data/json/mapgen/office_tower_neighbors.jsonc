@@ -40,7 +40,6 @@
       "r": "f_rack",
       "^": "f_indoor_plant",
       "t": "f_table",
-      "T": "f_toilet",
       "S": "f_sink",
       "e": "f_fridge",
       "o": "f_bookcase",
@@ -49,6 +48,7 @@
       "d": "f_desk",
       "l": "f_locker",
     },
+    "toilets": { "T": {} },
   },
   {
     "type": "palette",
