@@ -4,6 +4,19 @@ if (POLICY CMP0141)
     cmake_policy(SET CMP0141 NEW)
 endif ()
 
+# Directories of ccache that hold links named like the compilers would change the path of the compiler, depending on
+# the shell. For another path CMake drops the cache with every option of the preset. ccache is called as the launcher.
+if (UNIX)
+    string(REPLACE ":" ";" path "$ENV{PATH}")
+    foreach (directory IN LISTS path)
+        if (directory MATCHES "/ccache/?$" AND EXISTS "${directory}/cc")
+            list(REMOVE_ITEM path "${directory}")
+        endif ()
+    endforeach ()
+    list(JOIN path ":" path)
+    set(ENV{PATH} "${path}")
+endif ()
+
 project(CataclysmBN C CXX)
 
 list(APPEND CMAKE_MODULE_PATH
@@ -797,6 +810,7 @@ if (CCACHE_FOUND AND CATA_CCACHE)
 endif ()
 
 include(build-scripts/EngineClientJson.cmake)
+include(build-scripts/SharedPch.cmake)
 
 add_subdirectory(src)
 add_subdirectory(data)

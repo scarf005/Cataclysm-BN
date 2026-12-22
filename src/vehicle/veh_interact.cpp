@@ -3487,13 +3487,13 @@ auto veh_interact::client_view() -> ec::screen_view {
 
     // The parts under the cursor, from which repair and remove pick.
     auto part_rows = std::vector<ec::row>{};
-    for (const auto& [i, index] : enumerate(parts_here)) {
+    for (const auto index : parts_here) {
         const auto label = part_list_label_of(*veh, index, true);
-        const auto at = static_cast<int>(i);
+        const auto at = static_cast<int>(part_rows.size());
         const auto pickable =
             picking_cmd == 'o' || (picking_cmd == 'r' && ranges::contains(need_repair, at));
         auto place = std::string{};
-        if (i == 0) {
+        if (at == 0) {
             place = vpart_position(*veh, index).is_inside() ? _("Interior") : _("Exterior");
         }
         part_rows.push_back({
@@ -3539,19 +3539,19 @@ auto veh_interact::client_view() -> ec::screen_view {
     if (installing) {
         const auto& info = *install_info;
         auto tab_entries = std::vector<ec::tab_entry>{};
-        for (const auto& [i, name] : enumerate(info.tab_list)) {
+        for (const auto& name : info.tab_list) {
             tab_entries.push_back({
-                .id = std::string{install_tab_ids[i]},
+                .id = std::string{install_tab_ids[tab_entries.size()]},
                 .label = name,
-                .selected = info.tab == static_cast<size_t>(i),
+                .selected = info.tab == tab_entries.size(),
             });
         }
         auto rows = std::vector<ec::row>{};
-        for (const auto& [i, part] : enumerate(info.tab_vparts)) {
+        for (const auto& part : info.tab_vparts) {
             rows.push_back({
                 .id = vpart_row_id(part),
                 .label = part->name(),
-                .selected = static_cast<int>(i) == info.pos,
+                .selected = std::ssize(rows) == info.pos,
                 .color = string_from_color(can_potentially_install(*part) ? c_white : c_dark_gray),
             });
         }
@@ -3602,7 +3602,8 @@ auto veh_interact::client_view() -> ec::screen_view {
         // from which refill, mend, siphon and crew pick.
         auto rows = std::vector<ec::row>{};
         auto last = std::string{};
-        for (const auto& [i, option] : enumerate(overview_opts)) {
+        for (const auto i : iota(0, static_cast<int>(overview_opts.size()))) {
+            const auto& option = overview_opts[i];
             const auto& part = *option.part;
             if (option.key != last) {
                 rows.push_back({
@@ -3626,8 +3627,7 @@ auto veh_interact::client_view() -> ec::screen_view {
                 .hotkey = pickable ? std::string(1, option.hotkey) : std::string{},
                 .enabled = !choosing || pickable,
                 .selectable = pickable,
-                .selected = choosing ? static_cast<int>(i) == overview_pos
-                                     : overview_enable && overview_enable(part),
+                .selected = choosing ? i == overview_pos : overview_enable && overview_enable(part),
                 .columns = std::move(columns),
             });
         }

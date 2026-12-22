@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Run whole test programs in N parts at once, balanced by the durations of the last runs.
+
+    build-scripts/run-test-parts.py out/build/linux-full/tests/cata_test-mcp \\
+        out/build/linux-full/tests/cata_test-mcp-messages
+
+The cases of one source file stay together and in order, as they may share an expensive state. Only a
+file that is longer than a fair share is cut. The files that need a compute device run with software
+GPU compute, all others with CPU compute. At the end the script prints the failures of all parts and
+checks that every case ran.
+"""
+
+import argparse
+import collections
+import dataclasses
+import json
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+# Files whose cases compare GPU compute with the CPU, or return early without a device.
+GPU_FILES = {"vision_test", "shadowcasting_test", "zlevel_visibility_cache_test",
+             "visibility_prefetch_test", "engine_client_world_test"}
+START_SECONDS = 8.0  # loading the game data, for each process
+UNKNOWN_SECONDS = 0.3
+DURATION = re.compile(r"^(\d+\.\d+) s: (.*)$")
+COUNT = re.compile(r"^(?:All tests passed \(.* in|test cases: +)(?: )?(\d+)(?: test cases?\)| \|)")
+RULE = "-" * 79
+
+
+@dataclasses.dataclass
+class Unit:
+    """Cases that stay in one process."""
+    program: str
+    compute: str
+    cases: list
+    seconds: float
+
+
+@dataclasses.dataclass
+class Run:
+    """One process: the units of one program and compute kind that a part got."""
+    program: str
+    compute: str
+    cases: list
+    log: pathlib.Path = None
+    seconds: float = 0.0
+    cpu: float = 0.0
+    status: int = 0
+
+
+def list_cases(program):
+    """The visible cases of a program as (file, name), in the order of the program."""
+    text = subprocess.run([program, "--list-tests", "--filenames-as-tags", "~[.]"],
+                          stdout=subprocess.PIPE, text=True, check=False).stdout
+    cases, name = [], ""
+    for line in text.splitlines()[1:]:
+        if line.startswith("      "):
+            if line.lstrip().startswith("[") and name:
+                tag = re.search(r"\[#([^\]]+)\]", line)
+                cases.append((tag[1] if tag else "", name))
+                name = ""
+            elif name:
+                name += " " + line.strip()  # Catch wraps long names
+        elif line.startswith("  "):
+            name = line.strip()
+    names = subprocess.run([program, "--list-test-names-only", "~[.]"],
+                           stdout=subprocess.PIPE, text=True, check=False).stdout.splitlines()
+    names = [n for n in names if n.strip()]
+    if len(names) != len(cases):
+        sys.exit(f"{program}: {len(names)} names but {len(cases)} cases with a file tag")
+    # The second list has the exact names; both have the same order.
+    # It quotes a name that starts with a number sign.
+    names = [n[1:-1] if n.startswith('"#') else n for n in names]
+    twice = [n for n, count in collections.Counter(names).items() if count > 1]
+    if twice:
+        sys.exit(f"{program}: two cases are named {twice[0]}")
+    return [(file, exact) for (file, _), exact in zip(cases, names)]
+
+
+def pattern(name):
+    """The name for a file of names: Catch ends a pattern at a comma or quote, even between quotes."""
+    return '"' + re.sub(r'([\\,"])', r"\\\1", name) + '"'
+
+
+def make_units(program, cases, known, limit):
+    """One unit for each file; a file over the limit is cut between two cases."""
+    files = collections.OrderedDict()
+    for file, name in cases:
+        files.setdefault(file, []).append(name)
+    units = []
+    for file, names in files.items():
+        compute = "gpu_software" if file in GPU_FILES else "cpu"
+        part, seconds = [], 0.0
+        for name in names:
+            cost = known.get(name, UNKNOWN_SECONDS)
+            if part and seconds + cost > limit:
+                units.append(Unit(program, compute, part, seconds))
+                part, seconds = [], 0.0
+            part.append(name)
+            seconds += cost
+        units.append(Unit(program, compute, part, seconds))
+    return units
+
+
+def split(units, parts):
+    """Longest unit first, each to the part that ends first with it."""
+    loads = [0.0] * parts
+    runs = [collections.OrderedDict() for _ in range(parts)]
+    for unit in sorted(units, key=lambda u: -u.seconds):
+        key = (unit.program, unit.compute)
+        cost = [load + unit.seconds + (0 if key in run else START_SECONDS)
+                for load, run in zip(loads, runs)]
+        best = cost.index(min(cost))
+        loads[best] = cost[best]
+        runs[best].setdefault(key, []).extend(unit.cases)
+    return [[Run(program, compute, cases) for (program, compute), cases in run.items()]
+            for run in runs], loads
+
+
+def start(run, args, folder, label):
+    names = folder / f"{label}.names"
+    names.write_text("".join(f"{pattern(name)}\n" for name in run.cases))
+    run.log = folder / f"{label}.log"
+    command = [run.program, f"--user-dir={folder / label}/", "--rng-seed", str(args.seed),
+               "--gpu-backend=software", "-w", "NoTests", "--durations", "yes", "-f", str(names)]
+    if args.server:
+        command = [args.server, "--calculate-for", *command]
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("DISPLAY", "WAYLAND_DISPLAY", "SDL_VIDEODRIVER", "EXP_SERVER")}
+    env["SDL_VIDEO_DRIVER"] = "offscreen"
+    env["SDL_AUDIODRIVER"] = "dummy"
+    env["CATA_TEST_COMPUTE_ACCELERATION"] = run.compute
+    for name, sub in (("HOME", ""), ("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"),
+                      ("XDG_CACHE_HOME", "cache"), ("XDG_STATE_HOME", "state")):
+        path = folder / "home" / sub
+        path.mkdir(parents=True, exist_ok=True)
+        env[name] = str(path)
+    with open(run.log, "wb") as out:
+        return subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT, env=env,
+                                stdin=subprocess.DEVNULL)
+
+
+def run_parts(parts, args, folder):
+    """Runs the processes of each part one after another, the parts at once."""
+    waiting = [list(part) for part in parts]
+    active = {}
+
+    def next_of(i):
+        if waiting[i]:
+            run = waiting[i].pop(0)
+            label = f"part{i + 1}-{pathlib.Path(run.program).name}-{run.compute}"
+            process = start(run, args, folder, label)
+            active[process.pid] = (i, run, process, time.monotonic())
+
+    for i in range(len(parts)):
+        next_of(i)
+    try:
+        while active:
+            pid, status, usage = os.wait3(0)
+            if pid not in active:
+                continue
+            i, run, process, began = active.pop(pid)
+            run.status = process.returncode = os.waitstatus_to_exitcode(status)
+            run.seconds = time.monotonic() - began
+            run.cpu = usage.ru_utime + usage.ru_stime
+            print(f"part {i + 1}: {len(run.cases)} cases, {run.compute}, {run.seconds:.0f} s, "
+                  f"{run.cpu:.0f} s CPU, exit {run.status}", flush=True)
+            next_of(i)
+    finally:
+        for _, _, process, _ in active.values():
+            process.terminate()
+
+
+def read_log(run):
+    """(durations of the finished cases, number of cases Catch counted, text of the failures)"""
+    lines = run.log.read_text(errors="replace").splitlines()
+    names = set(run.cases)
+    counted, failed = 0, set()
+    durations, failures, blocks, title, block = {}, [], [], [], []
+    for line in lines:
+        found = DURATION.match(line)
+        if found and found[2].strip() in names:
+            name = found[2].strip()
+            durations[name] = durations.get(name, 0.0) + float(found[1])
+        if line == RULE or line.startswith("====="):
+            # Catch prints the names of the case and its sections between two rules, then the failure.
+            blocks.append((title, block))
+            title, block = block, []
+        elif not found:
+            block.append(line)
+        if COUNT.match(line):
+            counted = int(COUNT.match(line)[1])
+        if line.startswith(("Terminated:", "Treating result as failure")):
+            failures.append(line)
+        if line.startswith("Failed test case:"):
+            failed.update(name for name in names if line.startswith(f"Failed test case: {name} ("))
+    blocks.append((title, block))
+    # A case tagged [!shouldfail] or [!mayfail] prints a failure too, but does not fail.
+    passed = durations.keys() - failed
+    short = {re.sub(r"\s+", "", name): name for name in names}
+    for title, block in blocks:
+        if not any("FAILED:" in entry for entry in block):
+            continue
+        text = re.sub(r"\s+", "", "".join(title))  # Catch wraps long names
+        name = short.get(max((n for n in short if text.startswith(n)), key=len, default=""))
+        if name not in passed:
+            failures.append("\n".join(title + block))
+            failed.discard(name)
+    failures += [f"Failed test case: {name}" for name in sorted(failed)]
+    return durations, counted, failures
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("program", nargs="+", help="test programs")
+    parser.add_argument("-n", "--parts", type=int, default=4)
+    parser.add_argument("--server", default=os.environ.get("EXP_SERVER"),
+                        help="exp-server that calculates for the tests (default: EXP_SERVER)")
+    parser.add_argument("--seed", type=int, default=424242)
+    parser.add_argument("--out", type=pathlib.Path,
+                        help="new folder for logs and worlds, kept afterwards")
+    parser.add_argument("--durations", type=pathlib.Path,
+                        default=pathlib.Path(os.environ.get("XDG_CACHE_HOME") or
+                                             pathlib.Path.home() / ".cache")
+                        / "cata-test-durations.json",
+                        help="file with the seconds of each case, updated by each run")
+    parser.add_argument("--dry-run", action="store_true", help="print the parts only")
+    args = parser.parse_args()
+    if args.server:
+        args.server = os.path.abspath(args.server)
+
+    try:
+        known = json.loads(args.durations.read_text())
+    except (OSError, ValueError):
+        known = {}
+    listed = {os.path.abspath(p): list_cases(os.path.abspath(p)) for p in args.program}
+    total = sum(known.get(n, UNKNOWN_SECONDS) for cases in listed.values() for _, n in cases)
+    limit = total / args.parts / 4
+    units = [u for p, cases in listed.items() for u in make_units(p, cases, known, limit)]
+    parts, loads = split(units, args.parts)
+    for i, (part, load) in enumerate(zip(parts, loads)):
+        print(f"part {i + 1}: about {load:.0f} s, "
+              + ", ".join(f"{len(r.cases)} {pathlib.Path(r.program).name} {r.compute}" for r in part))
+    if args.dry_run:
+        return 0
+
+    if args.out:
+        args.out.mkdir(parents=True)
+        folder = args.out.resolve()
+    else:
+        folder = pathlib.Path(tempfile.mkdtemp(prefix="cata-test-parts."))
+    began = time.monotonic()
+    run_parts(parts, args, folder)
+    wall = time.monotonic() - began
+
+    bad, seen = [], collections.Counter()
+    for run in (run for part in parts for run in part):
+        durations, counted, failures = read_log(run)
+        known.update({name: round(seconds, 3) for name, seconds in durations.items()})
+        seen.update((run.program, name) for name in durations)
+        missing = [name for name in run.cases if name not in durations]
+        if missing:
+            failures.append(f"{len(missing)} cases did not finish, the first is: {missing[0]}")
+        elif counted != len(run.cases):
+            failures.append(f"Catch ran {counted} cases instead of {len(run.cases)}")
+        if run.status or failures:
+            again = shlex.join([os.path.relpath(run.program), "--rng-seed", str(args.seed)])
+            bad.append("\n".join([f"=== {run.log} (exit {run.status})", *failures,
+                                  f'Run one case again: {again} "NAME"']))
+    wanted = collections.Counter((p, name) for p, cases in listed.items() for _, name in cases)
+    for program, name in ((wanted - seen) + (seen - wanted)):
+        bad.append(f"{pathlib.Path(program).name}: ran {seen[program, name]} times: {name}")
+    args.durations.parent.mkdir(parents=True, exist_ok=True)
+    fresh = args.durations.with_suffix(f".{os.getpid()}")
+    fresh.write_text(json.dumps(known, indent=0, sort_keys=True))
+    fresh.replace(args.durations)
+
+    cpu = sum(run.cpu for part in parts for run in part)
+    print(f"\n{len(seen)} of {len(wanted)} cases in {wall:.0f} s, {cpu:.0f} s CPU")
+    if bad:
+        print("\n" + "\n\n".join(bad))
+        print(f"\nFAILED. Logs: {folder}")
+        return 1
+    print("All parts passed.")
+    if not args.out:
+        shutil.rmtree(folder)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -48,8 +48,8 @@ auto settings_filter::visible(int index) const -> bool {
 auto settings_filter::refresh(const std::vector<std::string>& labels, int& cursor) -> void {
     if (!active()) { return; }
     matches_.clear();
-    for (const auto& [index, label] : std::views::enumerate(labels)) {
-        if (lcmatch(label, text_)) { matches_.push_back(static_cast<int>(index)); }
+    for (const auto index : std::views::iota(0, static_cast<int>(labels.size()))) {
+        if (lcmatch(labels[index], text_)) { matches_.push_back(index); }
     }
     if (!matches_.empty() && !visible(cursor)) { cursor = matches_.front(); }
 }

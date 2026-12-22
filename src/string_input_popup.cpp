@@ -22,7 +22,7 @@
 #include "sdl/sdl_wrappers.h"
 #endif
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #include <SDL3/SDL.h>
 
 #include "options.h"
@@ -498,7 +498,7 @@ const std::string &string_input_popup::query_string( const bool loop, const bool
         }
 
         if( action == "TEXT.QUIT" ) {
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
             if( get_option<bool>( "ANDROID_AUTO_KEYBOARD" ) ) {
                 SDL_StopTextInput( get_sdl_window().get() );
             }

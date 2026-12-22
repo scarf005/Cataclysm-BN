@@ -253,7 +253,7 @@ static const std::string flag_LOCKED( "LOCKED" );
 
 #define dbg(x) DebugLogFL((x),DC::Game)
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 extern std::map<std::string, std::list<input_event>> quick_shortcuts_map;
 extern bool add_best_key_for_action_to_quick_shortcuts( action_id action,
         const std::string &category, bool back );
@@ -2159,7 +2159,7 @@ bool game::handle_action()
             if( act == ACTION_NULL ) {
                 return false;
             }
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
             if( get_option<bool>( "ANDROID_ACTIONMENU_AUTOADD" ) && ctxt.get_category() == "DEFAULTMODE" ) {
                 add_best_key_for_action_to_quick_shortcuts( act, ctxt.get_category(), false );
             }

@@ -53,6 +53,13 @@
       }
     },
     {
+      "name": "linux-headless",
+      "inherits": [ "linux-curses" ],
+      "displayName": "Linux Headless Engine",
+      "description": "The headless protocol engine and its tests with the options of the shipped engine, so that both share ccache.",
+      "cacheVariables": { "CURSES": "OFF", "MCP": "ON", "CATA_SDL": "ON", "SOUND": "ON", "SHADER_TARGETS": "spirv" }
+    },
+    {
       "name": "linux-slim",
       "binaryDir": "${sourceDir}/out/build/${presetName}",
       "displayName": "Linux Slim Build (Tiles, Sounds)",
@@ -301,6 +308,12 @@
       "name": "linux-curses",
       "configurePreset": "linux-curses",
       "description": "The minimal curses build preset for Linux."
+    },
+    {
+      "name": "linux-headless",
+      "configurePreset": "linux-headless",
+      "targets": [ "cataclysm-bn-mcp", "cata_test-mcp", "cata_test-mcp-messages" ],
+      "description": "The headless protocol engine and its tests."
     },
     {
       "name": "linux-slim",

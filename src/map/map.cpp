@@ -6421,59 +6421,74 @@ auto map::update_visibility_cache(const int zlev, const std::function<void()>& w
               })
             : nullptr;
 
-    for (const auto z : std::views::iota(min_z, max_z + 1)) {
-        map_perception::visibility_level_changed(z);
+    const auto distance_at = [&](const int dx, const int dy, const int dz) {
+        return distance_table != nullptr
+                 ? distance_table->distance_3d(dx, dy, dz)
+                 : std::max({dx, dy, dz});
+    };
 
-        level_cache& vc_cache = get_cache(z);
-        auto& visibility_cache = vc_cache.visibility_cache;
+    const auto& vars = visibility_variables_cache;
+    // Fills one column of one level. Different columns can be filled at the same time.
+    const auto fill_column = [&](const int z, const int x) {
+        auto& vc_cache = get_cache(z);
+        const auto height = vc_cache.cache_y;
+        const auto start = vc_cache.idx(x, 0);
+        const auto values = std::span(vc_cache.visibility_cache).subspan(start, height);
+        const auto dx = std::abs(x - player_pos.x());
         const auto dz = std::abs(z - player_pos.z());
+        // The distance grows with dy, so the tiles within a range are one run around the avatar.
+        const auto fill_within = [&](const int range, const lit_level value) {
+            const auto dys = std::views::iota(0, height);
+            const auto reach = static_cast<int>(
+                std::ranges::partition_point(
+                    dys, [&](const int dy) { return distance_at(dx, dy, dz) <= range; })
+                - dys.begin());
+            const auto from = std::clamp(player_pos.y() - reach + 1, 0, height);
+            const auto to = std::clamp(player_pos.y() + reach, from, height);
+            std::ranges::fill(values.subspan(from, to - from), value);
+        };
+#if defined(CATA_SDL)
+        // A clean level keeps its values, see apparent_light_at().
+        if (!vc_cache.visibility_cache_dirty) {
+            fill_within(vars.u_clairvoyance, lit_level::BRIGHT);
+            return;
+        }
+#endif
+        const auto unlit = [](const float vis) { return vis <= LIGHT_TRANSPARENCY_SOLID; };
+        const auto seen = std::span(vc_cache.seen_cache).subspan(start, height);
+        const auto camera = std::span(vc_cache.camera_cache).subspan(start, height);
+        // Most columns of most levels have no tile in view: what apparent_light_at() gives there
+        // depends on the distance only.
+        if (vars.vision_threshold > 0.0f && std::ranges::all_of(seen, unlit)
+            && std::ranges::all_of(camera, unlit)) {
+            std::ranges::fill(values, lit_level::DARK);
+            fill_within(vars.u_unimpaired_range, lit_level::BLANK);
+            fill_within(vars.u_clairvoyance, lit_level::BRIGHT);
+            return;
+        }
+        for (const auto y : std::views::iota(0, height)) {
+            const auto dy = std::abs(y - player_pos.y());
+            values[y] = apparent_light_at(tripoint_bub_ms{x, y, z}, vars, distance_at(dx, dy, dz));
+        }
+    };
 
-        // Fill visibility_cache.  apparent_light_at is read-only per tile.
-        if (parallel_enabled && parallel_map_cache) {
-            parallel_for(0, vc_cache.cache_x, [&](int x) {
-                const auto dx = std::abs(x - player_pos.x());
-                for (const auto y : std::views::iota(0, vc_cache.cache_y)) {
-                    const auto dy = std::abs(y - player_pos.y());
-                    const auto dist =
-                        distance_table != nullptr
-                            ? distance_table->distance_3d(dx, dy, dz)
-                            : std::max({dx, dy, dz});
-                    visibility_cache[vc_cache.idx(x, y)] = apparent_light_at(
-                        tripoint_bub_ms{x, y, z}, visibility_variables_cache, dist);
-                }
-            });
-            // Overmap discovery accumulation: serial, reads from the parallel-filled cache.
-            // Kept separate because sm_squares_seen is not thread-safe to write from workers.
-            if (z == zlev) {
-                for (const auto x : std::views::iota(0, vc_cache.cache_x)) {
-                    for (const auto y : std::views::iota(0, vc_cache.cache_y)) {
-                        const auto ll = visibility_cache[vc_cache.idx(x, y)];
-                        sm_squares_seen[(x / SEEX) * my_MAPSIZE + y / SEEY] +=
-                            (ll == lit_level::BRIGHT || ll == lit_level::LIT);
-                    }
-                }
-            }
-        } else {
-            // Serial path: merge visibility fill and overmap discovery into one pass,
-            // avoiding a second full scan of the cache at the player's z-level.
-            const bool count_discovery = (z == zlev);
-            for (const auto x : std::views::iota(0, vc_cache.cache_x)) {
-                const auto dx = std::abs(x - player_pos.x());
-                for (const auto y : std::views::iota(0, vc_cache.cache_y)) {
-                    const auto dy = std::abs(y - player_pos.y());
-                    const auto dist =
-                        distance_table != nullptr
-                            ? distance_table->distance_3d(dx, dy, dz)
-                            : std::max({dx, dy, dz});
-                    const auto ll = apparent_light_at(
-                        tripoint_bub_ms{x, y, z}, visibility_variables_cache, dist);
-                    visibility_cache[vc_cache.idx(x, y)] = ll;
-                    if (count_discovery) {
-                        sm_squares_seen[(x / SEEX) * my_MAPSIZE + y / SEEY] +=
-                            (ll == lit_level::BRIGHT || ll == lit_level::LIT);
-                    }
-                }
-            }
+    std::ranges::
+        for_each(std::views::iota(min_z, max_z + 1), map_perception::visibility_level_changed);
+
+    const auto columns = reference_cache.cache_x;
+    const auto fill = [&](const int i) { fill_column(min_z + i / columns, i % columns); };
+    const auto column_count = (max_z - min_z + 1) * columns;
+    if (parallel_enabled && parallel_map_cache) {
+        parallel_for(0, column_count, fill);
+    } else {
+        for (const auto i : std::views::iota(0, column_count)) { fill(i); }
+    }
+
+    for (const auto x : std::views::iota(0, reference_cache.cache_x)) {
+        for (const auto y : std::views::iota(0, reference_cache.cache_y)) {
+            const auto ll = reference_cache.visibility_cache[reference_cache.idx(x, y)];
+            sm_squares_seen[(x / SEEX) * my_MAPSIZE + y / SEEY] +=
+                (ll == lit_level::BRIGHT || ll == lit_level::LIT);
         }
     }
 

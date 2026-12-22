@@ -1458,7 +1458,7 @@ void benchmark( const int max_difference, bench_kind kind )
                                    "\n| USE_TILES |  RENDERER | FRAMEBUFFER_ACCEL | USE_COLOR_MODULATED_TEXTURES | FPS |" <<
                                    "\n|:---:|:---:|:---:|:---:|:---:|\n| " <<
                                    get_option<bool>( "USE_TILES" ) << " | " <<
-#if !defined(__ANDROID__)
+#if !defined(CATA_ANDROID_APP)
                                    get_option<std::string>( "RENDERER" ) << " | " <<
 #else
                                    get_option<bool>( "SOFTWARE_RENDERING" ) << " | " <<

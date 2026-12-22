@@ -9,7 +9,7 @@
 #include <array>
 #include <cctype>
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #include <SDL3/SDL.h>
 #include "cata_utility.h"
 #include "options.h"
@@ -605,7 +605,7 @@ std::pair<bool, std::string> string_editor_window::query_string()
         wnoutrefresh( _win );
     } );
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     on_out_of_scope stop_text_input( []() {
         if( get_option<bool>( "ANDROID_AUTO_KEYBOARD" ) ) {
             SDL_StopTextInput( get_sdl_window().get() );

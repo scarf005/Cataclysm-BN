@@ -1509,6 +1509,16 @@ auto mapbuffer::for_each_simulated_submap_position(
 
 auto mapbuffer::for_each_simulated_submap(
     const std::function<void(const tripoint_abs_sm&, submap&)>& fn) -> void {
+    if (submap_loader.simulated_submaps(dimension_id_).empty()) {
+        // No request simulates a part of this dimension: there is none at all, as for a map that
+        // was loaded directly, or only one for a lazy border or another dimension. is_simulated()
+        // tells these cases apart. The entries are at hand, so do not look each up again.
+        const auto lock = std::lock_guard<std::recursive_mutex>(submaps_mutex_);
+        for (const auto& [pos, sm] : submaps) {
+            if (sm && submap_loader.is_simulated(dimension_id_, pos)) { fn(pos, *sm); }
+        }
+        return;
+    }
     for_each_simulated_submap_position([&](const tripoint_abs_sm& pos) {
         // The positions come by columns, each from its lowest level up.
         if (pos.z() == -OVERMAP_DEPTH) {
@@ -1609,12 +1619,14 @@ auto mapbuffer::clear_traps(const mapbuffer_submap_bounds_mutation_options& opti
         for (const auto pos : point_range<point_abs_sm>(options.begin, max)) {
             auto* const sm = get_submap(tripoint_abs_sm(pos, zlev), options.lookup);
             if (sm == nullptr) { continue; }
-            for (const auto local : submap_tiles()) {
+            // The list has every trap, and can keep tiles that lost theirs.
+            if (sm->trap_cache.empty()) { continue; }
+            for (const auto local : std::vector<point_sm_ms>(sm->trap_cache)) {
                 if (sm->get_trap(local) == tr_null) { continue; }
                 set_trap(project_combine(tripoint_abs_sm(pos, zlev), local), tr_null,
                          options.lookup);
             }
-            sm->set_all_traps(tr_null);
+            sm->rebuild_trap_cache();
         }
     }
 }

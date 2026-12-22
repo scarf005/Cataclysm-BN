@@ -3,7 +3,9 @@
 #include <string>
 
 /**
- * open the given url in the default browser using std::system()
+ * open the given url in the default browser using std::system(), or have the program that started
+ * the game open it: with the environment variable BN_OPEN_URL set, the url is a line added to the
+ * file it names
  *
  * the URL must be vaild to be opened.
  * use open_url() to check if convert a string to a valid URL.

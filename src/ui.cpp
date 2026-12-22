@@ -23,7 +23,7 @@
 #include "utils/string_utils.h"
 #include "ui_manager.h"
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #include <SDL3/SDL.h>
 
 #include "options.h"
@@ -1128,7 +1128,7 @@ void uilist::query( bool loop, int timeout )
 
     ui_manager::redraw();
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     for( const auto &entry : entries ) {
         if( entry.hotkey > 0 && entry.enabled ) {
             ctxt.register_manual_key( entry.hotkey, entry.txt );

@@ -54,7 +54,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #include "input.h"
 
 extern std::map<std::string, std::list<input_event>> quick_shortcuts_map;
@@ -445,7 +445,7 @@ auto game::unserialize( std::istream &fin ) -> bool
 
 // scent_map::deserialize() moved to scent_map.cpp
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 ///// quick shortcuts
 void game::load_shortcuts( std::istream &fin )
 {
