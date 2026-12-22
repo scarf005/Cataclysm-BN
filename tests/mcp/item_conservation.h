@@ -1,6 +1,10 @@
 #pragma once
 
+#include "coordinates.h"
+
+#include <cstdint>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -55,5 +59,9 @@ auto explore(const std::vector<state>& states, const family& commands, const lim
 
 /// The ids of `thing` and of everything in it.
 auto types_of(const item& thing) -> std::set<std::string>;
+
+/// The amounts by type and damage of what the avatar holds and what lies on and around `at`, also
+/// in vehicles and in unfinished constructions.
+auto amounts_around(const tripoint_bub_ms& at) -> std::map<std::string, std::int64_t>;
 
 } // namespace item_conservation

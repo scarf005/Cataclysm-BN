@@ -1616,10 +1616,11 @@ void activity_handlers::fill_liquid_do_turn( player_activity *act, player *p )
                         return true;
                     } else {
                         const auto vp = here.veh_at( pos );
-                        if( !vp ) {
-                            debugmsg( "Lost track of vehicle source for fill_liquid activity" );
+                        const auto tank = act_ref.values.at( 1 );
+                        if( !vp || tank >= vp->vehicle().part_count() || !vp->vehicle().part( tank ).is_tank() ) {
+                            throw std::runtime_error( "Lost track of vehicle source for fill_liquid activity" );
                         }
-                        item &base = vp->vehicle().part( act_ref.values.at( 1 ) ).get_base();
+                        auto &base = vp->vehicle().part( tank ).get_base();
                         if( base.contents.empty() ) {
                             return true;
                         }

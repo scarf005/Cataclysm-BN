@@ -13,6 +13,7 @@
 #include "craft/construction_group.h"
 #include "construction_partial.h"
 #include "coordinates.h"
+#include "craft/consume_requirements.h"
 #include "craft/crafting_quality.h"
 #include "cursesdef.h"
 #include "debug.h"
@@ -1815,13 +1816,16 @@ void place_construction( const construction_group_str_id &group )
                  _( "There is already an unfinished construction there, examine it to continue working on it" ) );
         return;
     }
-    std::vector<detached_ptr<item>> used;
     const construction &con = *valid.find( pnt )->second;
     // create the partial construction struct
     std::unique_ptr<partial_con> pc = std::make_unique<partial_con>( pnt,
                                       get_map().get_bound_dimension() );
     pc->id = con.id;
     pc->counter = 0;
+    // Use up the components and tools
+    for( detached_ptr<item> &it : crafting::consume_requirements( g->u, *con.requirements ) ) {
+        pc->components.push_back( std::move( it ) );
+    }
     // Set the trap that has the examine function
     // Special handling for constructions that take place on existing traps.
     // Basically just don't add the unfinished construction trap.
@@ -1829,19 +1833,7 @@ void place_construction( const construction_group_str_id &group )
     if( here.tr_at( pnt ).loadid == tr_null ) {
         here.trap_set( pnt, tr_unfinished_construction );
     }
-    // Use up the components
-    for( const auto &it : con.requirements->get_components() ) {
-        std::vector<detached_ptr<item>> tmp = g->u.consume_items( it, 1, is_crafting_component );
-        used.insert( used.end(), std::make_move_iterator( tmp.begin() ),
-                     std::make_move_iterator( tmp.end() ) );
-    }
-    for( detached_ptr<item> &it : used ) {
-        pc->components.push_back( std::move( it ) );
-    }
     here.partial_con_set( pnt, std::move( pc ) );
-    for( const auto &it : con.requirements->get_tools() ) {
-        g->u.consume_tools( it );
-    }
     g->u.assign_activity( std::make_unique<player_activity>
                           ( std::make_unique<construction_activity_actor>
                             ( bub_to_abs( pnt ) ) ) );

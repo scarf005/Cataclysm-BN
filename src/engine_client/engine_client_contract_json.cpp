@@ -589,6 +589,7 @@ auto write_avatar(json_writer& out, const avatar_value& value, const avatar_fram
         if (changed("ground")) { member_if(out, "ground", fitted ? fitted->ground : value.ground); }
         member_if(out, "activity", value.activity);
         member(out, "load", value.load);
+        member(out, "unsaved", value.unsaved);
         member_if(out, "keep", kept);
     });
 }
@@ -1319,6 +1320,7 @@ auto write_fact(json_writer& out, const std::string& type, const presentation_va
     if (type == "projectile.moved") {
         member(out, "projectile", fact.id);
         member(out, "path", fact.cells);
+        member_if(out, "from", fact.origin);
         member_if(out, "look", fact.appearance);
     } else if (type == "explosion.started") {
         member(out, "explosion", fact.id);

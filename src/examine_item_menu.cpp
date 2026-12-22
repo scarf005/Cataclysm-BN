@@ -30,52 +30,11 @@
 #include "options.h"
 #include "ui.h"
 
-struct action_entry {
-    std::string action;
-    std::function<bool()> on_select;
-};
-
 namespace examine_item_menu
 {
 
-bool run(
-    item &loc,
-    const std::function<int()> &func_pos_x,
-    const std::function<int()> &func_width,
-    menu_pos_t menu_pos
-)
+auto menu_entries( avatar &you, item &itm ) -> std::vector<menu_entry>
 {
-    avatar &you = get_avatar();
-    item &itm = loc;
-
-    // Sanity check
-    if( !you.has_item( itm ) ) {
-        return true;
-    }
-
-    catacurses::window w_info;
-
-    input_context ctxt( "INVENTORY_ITEM" );
-    ctxt.register_cardinal();
-    ctxt.register_action( "PAGE_UP" );
-    ctxt.register_action( "PAGE_DOWN" );
-    ctxt.register_action( "SCROLL_UP" );
-    ctxt.register_action( "SCROLL_DOWN" );
-    ctxt.register_action( "CONFIRM" );
-    ctxt.register_action( "QUIT" );
-    ctxt.register_action( "HELP_KEYBINDINGS" );
-
-    int info_area_scroll_pos = 0;
-    constexpr int info_area_scroll_step = 3;
-    temperature_flag temperature = rot::temp::for_location( get_map(), itm );
-    std::vector<iteminfo> item_info_vals = itm.info( temperature );
-    std::vector<iteminfo> dummy_compare;
-    item_info_data data( itm.tname(), itm.type_name(), item_info_vals, dummy_compare,
-                         info_area_scroll_pos );
-
-    // The following line stops the game from crashing. Why..?
-    data.without_getch = true;
-
     const bool has_pickup_rule = get_auto_pickup().has_rule( &itm );
     const bool is_wielded = you.is_wielding( itm );
     const bool cant_unwield_if_weapon = is_wielded && !you.can_unwield( itm ).success();
@@ -92,51 +51,11 @@ bool run(
     const hint_rating rate_drop_item = cant_dispose_of ? hint_rating::cant :
                                        hint_rating::good;
 
-    std::vector<action_entry> actions;
-    uilist action_list;
-
-    /**
-    Add a menu entry
-    @param act the action name, corresponding to an action in data/raw/keybindings.json
-    @param hint determines what color the text will be
-    @param on_select lambda function for what the menu entry actually does
-    @param number will be printed after the menu entry in parentheses, optional
-                  INT_MIN is treated as a null value
-    */
-    const auto add_entry = [&]( const char *act, hint_rating hint, std::function<bool()> &&on_select,
-    int number = INT_MIN ) {
-        action_entry ae;
-        ae.action = act;
-        ae.on_select = std::move( on_select );
-        actions.push_back( std::move( ae ) );
-
-        ctxt.register_action( act );
-
-        std::string bound_key = ctxt.key_bound_to( act );
-        int bound_key_i = bound_key.size() == 1 ? bound_key[0] : '?';
-        std::string act_name = ctxt.get_action_name( act );
-        if( number == INT_MIN ) {
-            action_list.addentry( actions.size(), true, bound_key_i, act_name );
-        } else {
-            action_list.addentry( actions.size(), true, bound_key_i,
-                                  act_name + " (" + std::to_string( number ) + ")" );
-        }
-
-        auto &list_entry = action_list.entries.back();
-        switch( hint ) {
-            case hint_rating::cant:
-                list_entry.text_color = c_light_gray;
-                break;
-            case hint_rating::iffy:
-                list_entry.text_color = c_light_red;
-                break;
-            case hint_rating::good:
-                list_entry.text_color = c_light_green;
-                break;
-            case hint_rating::blood:
-                list_entry.text_color = c_red;
-                break;
-        }
+    auto actions = std::vector<menu_entry> {};
+    const auto add_entry = [&]( const char *act, const hint_rating hint,
+                                std::function < auto() -> bool > &&on_select,
+    const std::optional<int> number = std::nullopt ) {
+        actions.push_back( { .action = act, .hint = hint, .on_select = std::move( on_select ), .number = number } );
     };
 
     add_entry( "ACTIVATE", rate_action_use( you, itm ), [&]() {
@@ -322,6 +241,76 @@ bool run(
         } );
     }
 
+    return actions;
+}
+
+auto run(
+    item &loc,
+    const std::function < auto() -> int > &func_pos_x,
+    const std::function < auto() -> int > &func_width,
+    menu_pos_t menu_pos
+) -> bool
+{
+    auto &you = get_avatar();
+    auto &itm = loc;
+
+    // Sanity check
+    if( !you.has_item( itm ) ) {
+        return true;
+    }
+
+    catacurses::window w_info;
+
+    auto ctxt = input_context( "INVENTORY_ITEM" );
+    ctxt.register_cardinal();
+    ctxt.register_action( "PAGE_UP" );
+    ctxt.register_action( "PAGE_DOWN" );
+    ctxt.register_action( "SCROLL_UP" );
+    ctxt.register_action( "SCROLL_DOWN" );
+    ctxt.register_action( "CONFIRM" );
+    ctxt.register_action( "QUIT" );
+    ctxt.register_action( "HELP_KEYBINDINGS" );
+
+    auto info_area_scroll_pos = 0;
+    constexpr auto info_area_scroll_step = 3;
+    const auto temperature = rot::temp::for_location( get_map(), itm );
+    auto item_info_vals = itm.info( temperature );
+    auto dummy_compare = std::vector<iteminfo> {};
+    auto data = item_info_data( itm.tname(), itm.type_name(), item_info_vals, dummy_compare,
+                                info_area_scroll_pos );
+
+    // The following line stops the game from crashing. Why..?
+    data.without_getch = true;
+
+    const auto actions = menu_entries( you, itm );
+    uilist action_list;
+
+    for( const auto &entry : actions ) {
+        ctxt.register_action( entry.action );
+
+        const auto bound_key = ctxt.key_bound_to( entry.action );
+        const auto bound_key_i = bound_key.size() == 1 ? bound_key[0] : '?';
+        const auto act_name = ctxt.get_action_name( entry.action );
+        action_list.addentry( static_cast<int>( action_list.entries.size() ) + 1, true, bound_key_i,
+                              entry.number ? act_name + " (" + std::to_string( *entry.number ) + ")" : act_name );
+
+        auto &list_entry = action_list.entries.back();
+        switch( entry.hint ) {
+            case hint_rating::cant:
+                list_entry.text_color = c_light_gray;
+                break;
+            case hint_rating::iffy:
+                list_entry.text_color = c_light_red;
+                break;
+            case hint_rating::good:
+                list_entry.text_color = c_light_green;
+                break;
+            case hint_rating::blood:
+                list_entry.text_color = c_red;
+                break;
+        }
+    }
+
     int selected_action = 0;
     int num_actions = static_cast<int>( actions.size() );
 
@@ -391,7 +380,7 @@ bool run(
         // A client moves the cursor to an action; Enter on it is the native CONFIRM, which runs it.
         if( const auto call = engine_client::invoked( ctxt.get_raw_input() );
             call && call->affordance_id == "examine_item:action" && call->args.row ) {
-            const auto found = std::ranges::find( actions, *call->args.row, &action_entry::action );
+            const auto found = std::ranges::find( actions, *call->args.row, &menu_entry::action );
             if( found == actions.end() ) {
                 continue;
             }
@@ -421,7 +410,7 @@ bool run(
             selected_action = ( selected_action + 1 + num_actions ) % num_actions;
             action_list.set_selected( selected_action );
         } else {
-            for( action_entry &entry : actions ) {
+            for( const auto &entry : actions ) {
                 if( entry.action == action ) {
                     ret_val = entry.on_select();
                     exit = true;

@@ -8,6 +8,7 @@
 #include "character.h"
 #include "character_turn.h"
 #include "coordinates.h"
+#include "debug.h"
 #include "enums.h"
 #include "game.h"
 #include "item.h"
@@ -167,6 +168,48 @@ TEST_CASE(
     CHECK(exhausted_activity.values[3] == 2);
     CHECK(tank.ammo_remaining() == 0);
     CHECK(here.get_field(target, water_field) != nullptr);
+}
+
+/// The vehicle that liquid comes from can drive away, burn or lose the tank between two turns of
+/// the transfer. The transfer must end then, and not read a vehicle or a part that is not there.
+TEST_CASE("fill_liquid_ends_when_its_vehicle_or_tank_is_gone", "[activity][fluid_regression]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+    auto& here = get_map();
+    auto& you = get_avatar();
+    const auto source = tripoint_bub_ms(60, 60, 0);
+    const auto target = tripoint_bub_ms(62, 60, 0);
+    g->place_player(tripoint_bub_ms(61, 60, 0));
+    auto* const vehicle = here.add_vehicle(vproto_id("none"), source, 0_degrees, 0, 0);
+    REQUIRE(vehicle);
+    REQUIRE(vehicle->install_part(tripoint_mnt_veh::zero(), vpart_id("frame_vertical"), true) >= 0);
+    const auto tank = vehicle->install_part(tripoint_mnt_veh::zero(), vpart_id("tank_small"), true);
+    REQUIRE(tank >= 0);
+    here.add_vehicle_to_cache(vehicle);
+    REQUIRE(vehicle->part(tank).ammo_set(itype_id("water_clean"), 200) > 0);
+
+    auto activity = player_activity(activity_id("ACT_FILL_LIQUID"));
+    activity.values = {LST_VEHICLE, tank, LTT_MAP, -1};
+    activity.coords = {bub_to_abs(vehicle->bub_part_location(0)), bub_to_abs(target)};
+    activity_handlers::fill_liquid_do_turn(&activity, &you);
+    REQUIRE_FALSE(activity.is_null());
+
+    SECTION("the vehicle is gone") { here.destroy_vehicle(vehicle); }
+    SECTION("the tank is gone") {
+        vehicle->remove_part(tank);
+        vehicle->part_removal_cleanup();
+        REQUIRE(vehicle->part_count() == tank);
+    }
+    SECTION("another part has the place of the tank") {
+        vehicle->remove_part(tank);
+        vehicle->part_removal_cleanup();
+        REQUIRE(vehicle->install_part(tripoint_mnt_veh::zero(), vpart_id("seat"), true) == tank);
+    }
+    const auto message = capture_debugmsg_during([&]() {
+        activity_handlers::fill_liquid_do_turn(&activity, &you);
+    });
+    CHECK(message.contains("Lost track of vehicle source"));
+    CHECK(activity.is_null());
 }
 
 TEST_CASE("boltcut", "[activity][boltcut]") {

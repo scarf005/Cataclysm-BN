@@ -71,6 +71,8 @@ auto decode_credit_request(std::string_view input) -> std::expected<credit_reque
 /// `{epoch, screen_id, affordance_id}` for `bn.hold`.
 auto decode_hold_request(std::string_view input) -> std::expected<hold_request, decode_error>;
 auto decode_choices_request(std::string_view input) -> std::expected<choices_request, decode_error>;
+auto decode_item_menu_request(std::string_view input)
+    -> std::expected<item_menu_request, decode_error>;
 auto decode_describe_request(std::string_view input)
     -> std::expected<describe_request, decode_error>;
 auto decode_cells_request(std::string_view input) -> std::expected<cells_request, decode_error>;
@@ -78,6 +80,7 @@ auto decode_command_request(std::string_view input) -> std::expected<command_req
 auto decode_result_request(std::string_view input) -> std::expected<result_request, decode_error>;
 
 auto serialize_description(const tile_description& value) -> std::string;
+auto serialize_item_actions(const std::vector<item_action>& value) -> std::string;
 
 /// What the client should do after an application error.
 enum class required_action { none, hello, subscribe, retry };

@@ -200,6 +200,40 @@ TEST_CASE("command operations", "[engine_client_wire]") {
         const auto json = nlohmann::json::parse(serialize_description({.click_chooses = true}));
         CHECK(json.value("click", "") == "choose");
     }
+    /// The reason appears only on an entry that does not work now.
+    SECTION("an item's menu lists its entries in order") {
+        const auto json = nlohmann::json::parse(serialize_item_actions(
+            {{.id = "ACTIVATE", .label = "Turn on", .keys = {"a"}, .group = "use"},
+             {.id = "RELOAD", .label = "Reload", .group = "load", .reason = "Nothing to reload!"}}));
+        REQUIRE(json["actions"].size() == 2);
+        CHECK(
+            json["actions"][0]
+            == nlohmann::
+                json{{"id", "ACTIVATE"}, {"label", "Turn on"}, {"keys", {"a"}}, {"group", "use"}});
+        CHECK(json["actions"][1]["reason"] == "Nothing to reload!");
+        const auto decoded = decode_item_menu_request(
+            R"({"epoch":"e","boundary_id":"b","item_id":"item:@u:1"})");
+        REQUIRE(decoded);
+        CHECK(decoded->item_id == "item:@u:1");
+        CHECK_FALSE(decode_item_menu_request(R"({"epoch":"e","boundary_id":"b"})"));
+    }
+    SECTION("an item action names the row and the entry of its menu") {
+        const auto decoded = decode_command_request(
+            command(R"({"kind":"item_action","item_id":"item:@u:1","action_id":"ACTIVATE"})"));
+        REQUIRE(decoded);
+        const auto* const operation = std::get_if<item_operation>(&decoded->operation);
+        REQUIRE(operation);
+        CHECK(operation->verb == item_verb::act);
+        CHECK(operation->action_id == "ACTIVATE");
+        const auto read = item_operation_of(item_operation_event(*operation));
+        REQUIRE(read);
+        CHECK(read->action_id == "ACTIVATE");
+        CHECK(read->item_id == "item:@u:1");
+        CHECK_FALSE(
+            decode_command_request(command(R"({"kind":"item_action","item_id":"item:@u:1"})")));
+        CHECK_FALSE(decode_command_request(
+            command(R"({"kind":"wield","item_id":"item:@u:1","action_id":"ACTIVATE"})")));
+    }
     SECTION("describe takes an epoch, a boundary and one square") {
         const auto decoded = decode_describe_request(
             R"({"epoch":"e","boundary_id":"b","pos":{"dim":"","x":2,"y":3,"z":0}})");

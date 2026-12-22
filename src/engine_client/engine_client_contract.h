@@ -3,6 +3,7 @@
 #include "coordinates.h"
 #include "engine_client/boundary.h"
 #include "engine_client/engine_client_mode.h"
+#include "engine_client/item_actions.h"
 #include "engine_client/map_position.h"
 #include "game_client/client_command.h"
 #include "game_client/client_interaction.h"
@@ -55,6 +56,16 @@ inline constexpr auto cells_per_query = std::size_t{4096};
 inline constexpr auto maximum_safe_integer = std::uint64_t{9007199254740991};
 inline constexpr auto maximum_id_bytes = std::size_t{256};
 
+struct item_menu_request {
+    std::string epoch = {};
+    std::string boundary_id = {};
+    std::string item_id = {};
+};
+/// Passive read of what the native item menu offers for the row `item_id`; nothing is done to it.
+/// Rejected with `validation_failed` when there is no such row.
+auto describe_item(const item_menu_request& request, const std::string& epoch)
+    -> std::expected<std::vector<item_action>, error>;
+
 struct cells_request {
     std::string epoch = {};
     position min;
@@ -83,10 +94,20 @@ struct travel_operation {
 auto travel_click(const travel_operation& operation) -> std::optional<game_client::input_command>;
 /// What a client does with a row of `avatar.ground` or `avatar.inventory`, as the native key for
 /// it.
-enum class item_verb : std::uint8_t { pickup, drop, wield, unwield, wear, take_off };
-/// The wire names of `item_verb`, in its order.
-inline constexpr auto item_verb_names =
-    std::array<std::string_view, 6>{"pickup", "drop", "wield", "unwield", "wear", "take_off"};
+enum class item_verb : std::uint8_t {
+    pickup,
+    drop,
+    wield,
+    unwield,
+    wear,
+    take_off,
+    /// Runs `item_operation::action_id`, one of the `item_actions` that are no verb.
+    act
+};
+/// The names of `item_verb` in its order: `operation.kind` on the wire, and but for the last one
+/// the entries of `inventory_entry::actions`.
+inline constexpr auto item_verb_names = std::array<
+    std::string_view, 7>{"pickup", "drop", "wield", "unwield", "wear", "take_off", "item_action"};
 auto item_verb_named(std::string_view name) -> std::optional<item_verb>;
 /// Runs `verb` on the row `item_id`. `count` is in the row's native units (charges of a charges
 /// item, else items) and only a pickup or a drop takes more than one.
@@ -94,6 +115,8 @@ struct item_operation {
     item_verb verb = item_verb::pickup;
     std::string item_id = {};
     std::uint64_t count = 1;
+    /// Set exactly for `item_verb::act`.
+    std::string action_id = {};
 };
 /// The input that wakes the native read for an item or tile operation; the session hands the game
 /// `item_operation_event` or `tile_operation_event` in its place.

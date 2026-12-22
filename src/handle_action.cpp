@@ -76,6 +76,7 @@
 #include "overmap/overmap_ui.h"
 #include "panels.h"
 #include "game/perk.h"
+#include "game/save_progress.h"
 #include "player.h"
 #include "player_activity.h"
 #include "popup.h"
@@ -117,6 +118,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <initializer_list>
+#include <map>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -1604,10 +1606,16 @@ static void wear()
 namespace
 {
 
-/// The key's action that does what `verb` does.
-auto item_verb_action( const engine_client::item_verb verb ) -> action_id
+/// The key's action that does what `operation` does; ACTION_NULL for one the map view has no key for.
+auto item_operation_action( const engine_client::item_operation &operation ) -> action_id
 {
-    switch( verb ) {
+    static const auto keys = std::map<std::string, action_id> {
+        { "ACTIVATE", ACTION_USE }, { "EAT", ACTION_EAT }, { "READ", ACTION_READ },
+        { "RELOAD", ACTION_RELOAD_ITEM }, { "PART_RELOAD", ACTION_RELOAD_ITEM },
+        { "UNLOAD", ACTION_UNLOAD }, { "MEND", ACTION_MEND }, { "THROW", ACTION_THROW },
+        { "DISASSEMBLE", ACTION_DISASSEMBLE }, { "SALVAGE", ACTION_SALVAGE },
+    };
+    switch( operation.verb ) {
         case engine_client::item_verb::pickup:
             return ACTION_PICKUP;
         case engine_client::item_verb::drop:
@@ -1619,6 +1627,10 @@ auto item_verb_action( const engine_client::item_verb verb ) -> action_id
             return ACTION_WEAR;
         case engine_client::item_verb::take_off:
             return ACTION_TAKE_OFF;
+        case engine_client::item_verb::act: {
+            const auto key = keys.find( operation.action_id );
+            return key == keys.end() ? ACTION_NULL : key->second;
+        }
     }
     return ACTION_NULL;
 }
@@ -2052,7 +2064,7 @@ bool game::handle_action()
         u.mod_moves( -current_turn.moves_elapsed() );
         // As a key's action ends below, so that what it cost is what is shown, and the game mode
         // gives the lessons the action earns.
-        gamemode->post_action( item_verb_action( item->verb ) );
+        gamemode->post_action( item_operation_action( *item ) );
         restore_debug_infinite_speed_moves( before_item_moves );
         u.movecounter = u.is_dead_state() ? 0 : std::max( 0, before_item_moves - u.moves );
         return true;
@@ -2084,6 +2096,8 @@ bool game::handle_action()
         if( tile->action_id == "talk" ) {
             if( auto *const who = critter_at<npc>( tile->at ); who && !refuse_faceless_speech( u ) ) {
                 who->talk_to_u();
+                // A talk may trade or take a mission.
+                save_progress::mark_changed();
             }
             return false;
         }

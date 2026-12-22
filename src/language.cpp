@@ -259,7 +259,13 @@ bool init_language_system()
     } else {
 #endif
         try {
+#if defined(_WIN32) && defined(_LIBCPP_VERSION)
+            // The user's locale would keep a table of character classes that the next setlocale() frees.
+            // Streams then no longer split words, and a save's version line reads as version 0.
+            std::locale::global( std::locale( "" ).combine<std::ctype<char>>( std::locale::classic() ) );
+#else
             std::locale::global( std::locale( "" ) );
+#endif
         } catch( const std::exception & ) {
             // if user default locale retrieval isn't implemented by system
             try {

@@ -1551,7 +1551,9 @@ TEST_CASE(
     run(item_verb::wield);
     CHECK(row().slot == "wielded");
     CHECK(row().actions == std::vector<std::string>{"unwield", "drop"});
-    // Putting a weapon away asks where to, which a test cannot answer: drop it instead.
+    run(item_verb::unwield);
+    CHECK(row().slot == "carried");
+    run(item_verb::wield);
     REQUIRE(engine_client::run_item_operation({.verb = item_verb::drop, .item_id = row().id}));
     process_activity(you);
     CHECK(row().slot == std::nullopt);
@@ -3026,9 +3028,11 @@ TEST_CASE(
     CHECK(ground_item_count(itype_id("test_lucern_hammer")) == 1);
 }
 
+/// Without storage there is no room for the old weapon, so the player is asked where it goes, and
+/// one refusal keeps it in hand.
 TEST_CASE("a cancelled unwield asks once", "[client][interaction][mcp][engine_client_contract]") {
     const auto screen = screen_guard{};
-    const auto guard = pickup_fixture_guard{};
+    const auto guard = pickup_fixture_guard{false};
     auto& you = get_avatar();
     REQUIRE_FALSE(you.wield(item::spawn("test_pipe")));
     add_ground_item(itype_id("hammer"));
@@ -3042,12 +3046,13 @@ TEST_CASE("a cancelled unwield asks once", "[client][interaction][mcp][engine_cl
     CHECK(you.primary_weapon().typeId() == itype_id("test_pipe"));
 }
 
-/// The game is saved from under a dialog when a client's connection ends.
+/// The game is saved from under a dialog when a client's connection ends. The
+/// question comes only when the inventory has no room.
 TEST_CASE(
     "a charges item keeps its charges while the game asks where to put it",
     "[client][interaction][mcp][engine_client_contract]") {
     const auto screen = screen_guard{};
-    const auto guard = pickup_fixture_guard{};
+    const auto guard = pickup_fixture_guard{false};
     auto& you = get_avatar();
     const auto bits = itype_id("test_platinum_bit");
     REQUIRE_FALSE(you.wield(item::spawn(bits, calendar::turn, 30)));
@@ -3061,6 +3066,75 @@ TEST_CASE(
     CHECK(script.reads == 1);
     CHECK(asked == 30);
     CHECK(you.primary_weapon().charges == 30);
+}
+
+/// Dragging the weapon onto the carried items already says where it goes. With room for it the game
+/// asks nothing, although a worn holster would take it too, and the move costs what the menu's
+/// "Store in inventory" does.
+TEST_CASE(
+    "a weapon that fits goes into the inventory without a question",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto screen = screen_guard{};
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    you.worn.push_back(item::spawn("test_multi_holster"));
+    REQUIRE_FALSE(you.wield(item::spawn("glock_19")));
+    you.set_moves(1000);
+    const auto cost = you.item_handling_cost(you.primary_weapon());
+    auto script = dialog_script{};
+    const auto dialogs = scripted_dialogs{script};
+
+    REQUIRE(engine_client::run_item_operation(
+        {.verb = engine_client::item_verb::unwield, .item_id = rows_of("glock_19").front().id}));
+
+    CHECK(script.reads == 0);
+    CHECK_FALSE(you.is_armed());
+    const auto rows = rows_of("glock_19");
+    REQUIRE(rows.size() == 1);
+    CHECK(rows.front().slot == "carried");
+    CHECK(you.moves == 1000 - cost);
+}
+
+/// A new weapon puts the old one away first; with room for the old one that is no question either.
+TEST_CASE(
+    "wielding another item stores the old weapon without a question",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto screen = screen_guard{};
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    REQUIRE_FALSE(you.wield(item::spawn("test_pipe")));
+    you.i_add(item::spawn("hammer"));
+    auto script = dialog_script{};
+    const auto dialogs = scripted_dialogs{script};
+
+    REQUIRE(engine_client::run_item_operation(
+        {.verb = engine_client::item_verb::wield, .item_id = rows_of("hammer").front().id}));
+
+    CHECK(script.reads == 0);
+    CHECK(you.primary_weapon().typeId() == itype_id("hammer"));
+    const auto rows = rows_of("test_pipe");
+    REQUIRE(rows.size() == 1);
+    CHECK(rows.front().slot == "carried");
+}
+
+/// The water of a filled bucket would be spilled, which only the player may decide.
+TEST_CASE(
+    "putting away a weapon that would spill asks",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto screen = screen_guard{};
+    const auto guard = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    auto bucket = item::spawn("test_bucket");
+    bucket->put_in(item::spawn("water_clean", calendar::turn, 2));
+    REQUIRE_FALSE(you.wield(std::move(bucket)));
+    auto script = dialog_script{};
+    const auto dialogs = scripted_dialogs{script};
+
+    REQUIRE(engine_client::run_item_operation(
+        {.verb = engine_client::item_verb::unwield, .item_id = rows_of("test_bucket").front().id}));
+
+    CHECK(script.reads == 1);
+    CHECK(you.primary_weapon().is_bucket_nonempty());
 }
 
 TEST_CASE(
