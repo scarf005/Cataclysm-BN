@@ -13345,8 +13345,14 @@ bool Character::studied_all_recipes( const itype &book ) const
     if( !book.book ) {
         return true;
     }
+    // Not through knows_recipe(), which learns what the skills now teach: this only colors a book.
+    const auto knows = [&]( const recipe & taught ) {
+        return learned_recipes->contains( taught ) ||
+               ( recipe_dict.all_autolearn().contains( &taught ) &&
+                 meets_skill_requirements( taught.autolearn_requirements ) );
+    };
     for( auto &elem : book.book->recipes ) {
-        if( !knows_recipe( elem.recipe ) ) {
+        if( !knows( *elem.recipe ) ) {
             return false;
         }
     }

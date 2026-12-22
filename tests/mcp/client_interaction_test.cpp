@@ -8,6 +8,7 @@
 #include "character_martial_arts.h"
 #include "client_screen_support.h"
 #include "construction.h"
+#include "craft/recipe_dictionary.h"
 #include "crafting.h"
 #include "cursesdef.h"
 #include "cursesport.h"
@@ -29,11 +30,14 @@
 #include "game_client/client_interaction.h"
 #include "game_client/client_memory.h"
 #include "game_client/client_memory_scope.h"
+#include "game_constants.h"
 #include "iexamine.h"
 #include "input.h"
 #include "inventory_ui.h"
 #include "item.h"
 #include "item/drop_token.h"
+#include "item_factory.h"
+#include "itype.h"
 #include "json.h"
 #include "magic/magic.h"
 #include "magic/magic_teleporter_list.h"
@@ -57,6 +61,7 @@
 #include "ranged.h"
 #include "recipe.h"
 #include "rng.h"
+#include "skill.h"
 #include "state_helpers.h"
 #include "string_input_popup.h"
 #include "ui.h"
@@ -2333,6 +2338,42 @@ TEST_CASE(
     CHECK_FALSE(offers(near_car, "examine"));
     CHECK_FALSE(offers(door, "open"));
     CHECK(engine_client::blocked_tile_actions(far_car).empty());
+}
+
+/// The description colors a cookbook by whether the avatar knows its recipes. Skills teach some
+/// recipes for good once the avatar asks for them, which a look at a book is not.
+TEST_CASE(
+    "looking at a cookbook teaches no recipe",
+    "[client][mcp][engine_client_contract][tile_action]") {
+    const auto fixture = pickup_fixture_guard(false);
+    auto& you = get_avatar();
+    auto taught = static_cast<const recipe*>(nullptr);
+    auto book = static_cast<const itype*>(nullptr);
+    for (const auto* const type : item_controller->all()) {
+        if (!type->book) { continue; }
+        const auto found = std::ranges::find_if(type->book->recipes, [&](const auto& entry) {
+            return recipe_dict.all_autolearn().contains(entry.recipe)
+                && std::ranges::any_of(entry.recipe->autolearn_requirements | std::views::values,
+                                       [](const int level) { return level > 0; });
+        });
+        if (found == type->book->recipes.end()) { continue; }
+        taught = found->recipe;
+        book = type;
+        break;
+    }
+    REQUIRE(taught != nullptr);
+    you.forget_all_recipes();
+    REQUIRE_FALSE(you.knows_recipe(taught));
+    const auto train = [&](const int level) {
+        for (const auto& skill : Skill::skills) { you.set_skill_level(skill.ident(), level); }
+    };
+    train(MAX_SKILL);
+    CHECK(you.studied_all_recipes(*book)
+          == std::ranges::all_of(book->book->recipes, [](const auto& entry) {
+                 return recipe_dict.all_autolearn().contains(entry.recipe);
+             }));
+    train(0);
+    CHECK_FALSE(you.knows_recipe(taught));
 }
 
 TEST_CASE(
