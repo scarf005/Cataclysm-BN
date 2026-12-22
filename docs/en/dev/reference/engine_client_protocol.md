@@ -85,7 +85,9 @@ Stages: `received`, `validated`, `executing`, `completed`; or `rejected`; or `in
 
 ## Item facts
 
-A list row that stands for items has `item`, and so has every entry of `avatar.inventory` and `avatar.ground`. A client lays out its own views from these numbers and ids instead of reading them out of `label`. Every member of `item` describes the whole row: amounts are summed over its items, and `contents` lists what all of them hold. A row of `avatar.inventory` or `avatar.ground` stands for the items the native pickup list shows as one.
+A list row that stands for items has `item`, and so has every entry of `avatar.inventory` and `avatar.ground`. A client lays out its own views from these numbers and ids instead of reading them out of `label`. Every member of `item` describes the whole row: amounts are summed over its items, and `contents` lists what all of them hold. A row of `avatar.inventory` or `avatar.ground` stands for the items the native pickup list shows as one. `contents` joins equal things into one entry with their count and lists at most 32 entries.
+
+The rows of `avatar.inventory` and `avatar.ground` share a frame of bounded size. When they do not fit it, the last rows, those of the ground first, come without `item`, and if that is not enough the last rows are left out.
 
 | Member        | Value                                                                                                                                                            |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
