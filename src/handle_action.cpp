@@ -711,10 +711,8 @@ namespace
 auto open( const std::optional<tripoint_bub_ms> &target ) -> void
 {
     player &u = g->u;
-    const auto mount_forbids = u.is_mounted() && !u.mounted_creature->has_flag( MF_MOUNTABLE_DOORS );
     const auto openp_ = target ? target :
-                        choose_adjacent_highlight( _( "Open where?" ), mount_forbids ?
-                                _( "You can't open things while you're riding." ) :
+                        choose_adjacent_highlight( _( "Open where?" ),
                                 pgettext( "no door, gate, curtain, etc.", "There is nothing that can be opened nearby." ),
                                 ACTION_OPEN, false );
 

@@ -713,20 +713,10 @@ bool avatar_action::move( avatar &you, map &m, const tripoint_rel_ms &d )
 
     // Wooden Fence Gate (or equivalently walkable doors):
     // open it if we are walking
-    // vault over it if we are running
-    if( m.passable_ter_furn( dest_loc )
-        && you.movement_mode_is( CMM_WALK )
-        && m.open_door( &you, dest_loc, !m.is_outside( you.bub_pos() ) ) ) {
-        you.moves -= 100;
-        // if auto-move is on, continue moving next turn
-        if( you.is_auto_moving() ) {
-            you.defer_move( dest_loc );
-        }
-        return true;
-    }
-
     // Openable furniture (wardrobes, etc)
-    if( m.furn( dest_loc ) != f_safe_c
+    // One attempt for both: it tells a rider why the door stays shut.
+    if( ( m.furn( dest_loc ) != f_safe_c ||
+          ( m.passable_ter_furn( dest_loc ) && you.movement_mode_is( CMM_WALK ) ) )
         && m.open_door( &you, dest_loc, !m.is_outside( you.bub_pos() ) ) ) {
         you.moves -= 100;
         // if auto-move is on, continue moving next turn

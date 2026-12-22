@@ -72,6 +72,7 @@
 #include "utils/string_utils.h"
 #include "vehicle/vehicle.h"
 
+#include <array>
 #include <atomic>
 #include <filesystem>
 #include <functional>
@@ -1675,6 +1676,7 @@ auto deliver(const engine_client::command_operation& operation)
 struct vehicle_parts {
     bool controls = false;
     bool horn = false;
+    bool door = false;
 };
 
 /// A one-square vehicle on `at` with the given parts on its frame.
@@ -1688,6 +1690,7 @@ auto place_vehicle(const tripoint_bub_ms& at, const vehicle_parts& parts) -> voi
     install("frame_vertical");
     if (parts.controls) { install("controls"); }
     if (parts.horn) { install("test_horn"); }
+    if (parts.door) { install("door"); }
     here.add_vehicle_to_cache(veh);
 }
 
@@ -1982,19 +1985,32 @@ TEST_CASE(
     const auto far_door = pickup_test_pos + tripoint(3, 0, 0);
     const auto near_door = pickup_test_pos + tripoint_east;
 
-    SECTION("a rider and closed doors, wardrobes and vehicle doors, near and far") {
-        for (const auto& door : {far_door, near_door}) {
-            REQUIRE(here.ter_set(door, ter_id("t_door_c")));
+    /// Each kind of door is asked in its own way, so each stands alone, near and in sight afar.
+    SECTION("a rider and a closed door, near and far") {
+        const auto kind = GENERATE("terrain", "furniture", "vehicle");
+        CAPTURE(kind);
+        const auto off_line = pickup_test_pos + tripoint(3, 2, 0);
+        const auto doors = std::array{near_door, off_line};
+        for (const auto& door : doors) {
+            if (kind == std::string_view{"terrain"}) {
+                REQUIRE(here.ter_set(door, ter_id("t_door_c")));
+            } else if (kind == std::string_view{"furniture"}) {
+                here.furn_set(door, furn_id("f_canvas_door"));
+            } else {
+                place_vehicle(door, {.door = true});
+            }
         }
+        look_again();
+        REQUIRE(offers(near_door, "open"));
         ride_horse_at(pickup_test_pos);
         look_again();
-        for (const auto& door : {far_door, near_door}) {
+        for (const auto& door : doors) {
+            REQUIRE(you.sees(door));
             const auto before = trace_now();
             const auto text = describe(door);
             CHECK(trace_now() == before);
-            CHECK(std::ranges::none_of(text.actions, [](const auto& action) {
-                return action.id == "open";
-            }));
+            CHECK_FALSE(
+                std::ranges::contains(text.actions, "open", &engine_client::tile_action::id));
             CHECK_FALSE(blocks(door, "open"));
         }
     }
@@ -2068,6 +2084,24 @@ TEST_CASE(
         CHECK_FALSE(here.can_open_door(&you, east, true));
         CHECK(refusals() == 0);
         CHECK_FALSE(here.open_door(&you, east, true));
+        CHECK(refusals() == 1);
+    }
+    /// A gate can be ridden through, so movement tries it once as a gate and once as any door.
+    SECTION("moving at a door gives the reason once") {
+        const auto kind = GENERATE("door", "gate", "furniture", "vehicle");
+        CAPTURE(kind);
+        if (kind == std::string_view{"door"}) {
+            REQUIRE(here.ter_set(east, ter_id("t_door_c")));
+        } else if (kind == std::string_view{"gate"}) {
+            REQUIRE(here.ter_set(east, ter_id("t_fencegate_c")));
+        } else if (kind == std::string_view{"furniture"}) {
+            here.furn_set(east, furn_id("f_canvas_door"));
+        } else {
+            place_vehicle(east, {.door = true});
+        }
+        look_again();
+        Messages::clear_messages();
+        run_map_action("RIGHT");
         CHECK(refusals() == 1);
     }
     SECTION("the open command gives the reason too") {
