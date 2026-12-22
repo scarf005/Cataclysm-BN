@@ -5,6 +5,7 @@
 #include "hsv_color.h"
 #include "item.h"
 #include "messages.h"
+#include "mutation.h"
 #include "type_id.h"
 #include "character.h"
 #include "profession.h"

@@ -1,4 +1,3 @@
-#include "game_constants.h"
 #include "units_temperature.h"
 #if defined(TILES)
 #    include "action.h"
@@ -45,6 +44,7 @@
 #    include "monster.h"
 #    include "monstergenerator.h"
 #    include "mtype.h"
+#    include "mutation.h"
 #    include "npc.h"
 #    include "options.h"
 #    include "output.h"

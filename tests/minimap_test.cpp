@@ -2,6 +2,8 @@
 #include "catch/catch.hpp"
 #include "cursesdef.h"
 #include "cursesport.h"
+#include "overmap/overmapbuffer.h"
+#include "overmap/overmapbuffer_registry.h"
 #include "panels.h"
 #include "state_helpers.h"
 
