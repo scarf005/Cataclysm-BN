@@ -28,7 +28,9 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <vector>
 
@@ -318,8 +320,8 @@ TEST_CASE(
     CHECK(fluid_grid::storage_stats_at(grid).stored_for(water) == 300_liter);
 }
 
-/// Every special that may be anywhere has to come up as often as its definition demands. A special
-/// that needs a city, or that a world has once, may be missing.
+/// Every special has to come up as often as its definition demands. One that needs a city may be
+/// missing on an overmap without a suitable one, and a world may already have a unique one.
 TEST_CASE("default_overmap_generation_always_succeeds", "[overmap][slow]") {
     clear_all_state();
     auto overmaps_to_construct = 3;
@@ -330,25 +332,27 @@ TEST_CASE("default_overmap_generation_always_succeeds", "[overmap][slow]") {
             ACTIVE_OVERMAP_BUFFER.get(candidate_addr);
         });
         CHECK(messages.empty());
-        const auto& om = ACTIVE_OVERMAP_BUFFER.get(candidate_addr);
+        auto& om = ACTIVE_OVERMAP_BUFFER.get(candidate_addr);
+        // All tiles of one placement share their mapgen arguments.
+        auto placements = std::map<overmap_special_id, std::set<const void*>>{};
+        const auto box = tripoint_range<
+            tripoint_om_omt>({0, 0, -OVERMAP_DEPTH}, {OMAPX - 1, OMAPY - 1, OVERMAP_HEIGHT});
+        for (const auto& p : box) {
+            if (const auto id = om.overmap_special_at(p)) {
+                placements[*id].insert(om.mapgen_args(p));
+            }
+        }
         for (const auto& special : overmap_specials::get_all()) {
             const auto& constraints = special.get_constraints();
+            const auto has_city = std::ranges::any_of(om.cities, [&](const city& c) {
+                return constraints.city_size.contains(c.size);
+            });
             if (constraints.occurrences.min < 1 || special.has_flag("UNIQUE")
-                || special.has_flag("GLOBALLY_UNIQUE") || special.requires_city()) {
+                || special.has_flag("GLOBALLY_UNIQUE") || (special.requires_city() && !has_city)) {
                 continue;
             }
-            INFO(candidate_addr.to_string() << " has no " << special.id.str());
-            const auto box = tripoint_range<
-                tripoint_om_omt>({0, 0, -OVERMAP_DEPTH}, {OMAPX - 1, OMAPY - 1, OVERMAP_HEIGHT});
-            auto tiles = std::ranges::count_if(box, [&](const tripoint_om_omt& p) {
-                return p.z() == 0 && om.check_overmap_special_type(special.id, p);
-            });
-            if (tiles == 0) {
-                tiles = std::ranges::count_if(box, [&](const tripoint_om_omt& p) {
-                    return om.check_overmap_special_type(special.id, p);
-                });
-            }
-            CHECK(tiles >= constraints.occurrences.min);
+            INFO(candidate_addr.to_string() << " lacks " << special.id.str());
+            CHECK(static_cast<int>(placements[special.id].size()) >= constraints.occurrences.min);
         }
         if (--overmaps_to_construct <= 0) { break; }
     }
