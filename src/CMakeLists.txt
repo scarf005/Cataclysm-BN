@@ -216,6 +216,10 @@ if (TILES OR CURSES OR MCP)
     if (CATA_SHADERS)
         add_dependencies(cataclysm-bn-game cata_shaders)
     endif ()
+    # The Lua bindings have other options.
+    set(precompiled ${CATACLYSM_BN_SHARED_SOURCES})
+    list(REMOVE_ITEM precompiled ${CATALUA_BINDINGS_SOURCES})
+    cata_shared_pch(cataclysm-bn-game ${CMAKE_SOURCE_DIR}/pch/main_pch.cpp "${precompiled}")
 endif ()
 
 # Build tiles version if requested
@@ -318,6 +322,9 @@ if (CURSES OR MCP)
     endif()
     if (CATA_SHADERS)
         add_dependencies(cataclysm-bn-common cata_shaders)
+    endif ()
+    if (NOT TILES)
+        cata_shared_pch(cataclysm-bn-common ${CMAKE_SOURCE_DIR}/pch/main_pch.cpp "${CATACLYSM_BN_FRONTEND_SOURCES}")
     endif ()
 endif ()
 

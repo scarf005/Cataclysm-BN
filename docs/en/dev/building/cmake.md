@@ -403,6 +403,7 @@ Installation prefix for binaries, resources, and documentation files.
 | `USE_XDG_DIR`         | `OFF`                                   | Use XDG directories for save and config files.                                             |
 | `USE_PREFIX_DATA_DIR` | `OFF`                                   | Use UNIX system directories for game data in release build.                                |
 | `CATA_CCACHE`         | `ON`                                    | Try to find and build with ccache.                                                         |
+| `CATA_SHARED_PCH`     | `ON`                                    | Precompile standard headers for release builds with Clang, Ninja and ccache.               |
 | `BUILD_SDL3`          | `OFF`                                   | Force Build SDL3 instead of using system libraries.                                        |
 | `BUILD_SHADERCROSS`   | `ON`                                    | Build SDL_shadercross from source when shadercross is not on PATH.                         |
 | `SHADER_TARGETS`      | `spirv;msl` (`dxil;spirv;msl` on WIN32) | Shaders to build.                                                                          |
@@ -421,8 +422,8 @@ Check the [cmake docs](https://cmake.org/cmake/help/latest/manual/cmake-presets.
 | -------------------------- | --------------------------------------------------- |
 | `linux-curses`             | Linux Slim Build (Curses)                           |
 | `linux-slim`               | Linux Slim Build (Tiles, Sounds)                    |
-| `linux-full`               | Linux Full Build (Tiles, Sounds, Clang-Tidy, Tracy) |
 | `linux-headless`           | Linux Headless Engine                               |
+| `linux-full`               | Linux Full Build (Tiles, Sounds, Clang-Tidy, Tracy) |
 | `linux-cross-aarch64`      |                                                     |
 | `linux-slim-cross-aarch64` |                                                     |
 | `linux-full-cross-aarch64` |                                                     |

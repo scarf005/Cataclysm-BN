@@ -29,6 +29,11 @@ if (BUILD_TESTING AND (TILES OR CURSES OR MCP))
     if (NOT "${CMAKE_EXPORT_COMPILE_COMMANDS}")
         target_precompile_headers(cata_test-common PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/pch/tests-pch.hpp)
+    else ()
+        # The main function includes Catch2 with other macros, and the Lua test has other options.
+        set(precompiled ${CATACLYSM_BN_TEST_SHARED_SOURCES})
+        list(FILTER precompiled EXCLUDE REGEX "/(test_main|catalua_test)[.]cpp$")
+        cata_shared_pch(cata_test-common ${CMAKE_CURRENT_SOURCE_DIR}/pch/tests_pch.cpp "${precompiled}")
     endif ()
 
     if (TILES)
@@ -87,6 +92,11 @@ if (BUILD_TESTING AND (TILES OR CURSES OR MCP))
         target_link_libraries(cata_test-mcp PRIVATE
             cataclysm-bn-mcp-common cataclysm-bn-common cataclysm-bn-game cata_test-common)
         target_compile_options(cata_test-mcp PRIVATE ${CATCH2_COMPILE_OPTIONS})
+        cata_shared_pch(cata_test-mcp ${CMAKE_CURRENT_SOURCE_DIR}/pch/tests_pch.cpp "${CATACLYSM_BN_TEST_MCP_SOURCES}")
+        if (CATA_PCH_LAUNCHER)
+            # It compiles one of the same sources.
+            set_target_properties(cata_test-mcp-messages PROPERTIES CXX_COMPILER_LAUNCHER "${CATA_PCH_LAUNCHER}")
+        endif ()
 
         add_test(
             NAME test-mcp

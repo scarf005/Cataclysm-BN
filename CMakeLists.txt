@@ -797,6 +797,7 @@ if (CCACHE_FOUND AND CATA_CCACHE)
 endif ()
 
 include(build-scripts/EngineClientJson.cmake)
+include(build-scripts/SharedPch.cmake)
 
 add_subdirectory(src)
 add_subdirectory(data)
