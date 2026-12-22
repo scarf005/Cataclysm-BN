@@ -244,9 +244,15 @@ auto change_places(mapgen_constructor& m, const nlohmann::json& changes) -> void
     });
     rows("fields", [&](const point_omt_ms& p, const nlohmann::json& row) {
         m.remove_all_fields(p);
+        const auto [corner, local] = project_remain<coords::sm>(p);
         for (const auto& field : row.at(2)) {
-            m.add_field(p, field_type_str_id(text(field.at(0))).id(), field.at(1).get<int>(),
+            const auto type = field_type_str_id(text(field.at(0))).id();
+            m.add_field(p, type, field.at(1).get<int>(),
                         time_duration::from_turns(field.at(2).get<int>()));
+            auto* const made = m.submap_at_grid(corner)->get_field(local).find_field(type);
+            if (made != nullptr && field.size() > 3) {
+                made->electricity_conducted = field.at(3).value("electricity_conducted", false);
+            }
         }
     });
     rows("wiped", [&](const point_omt_ms& p, const nlohmann::json& /*row*/) {
