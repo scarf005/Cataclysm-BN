@@ -1880,11 +1880,16 @@ auto character_display::passive_sheet( const Character &you,
     auto state = display_state{ .you = you, .lists = lists, .passive = true };
     // `row` names a line, or the tab to show from its first line.
     for( const auto shown : display_tabs ) {
+        const auto ids = line_ids( { .you = you, .tab = shown, .lists = lists } );
         if( tab_key( shown ) == row ) {
             state.tab = shown;
+            // As the screen itself, past the heading over the first skills.
+            const auto first = std::ranges::find_if( ids, []( const std::string & id ) {
+                return !id.starts_with( "category:" );
+            } );
+            state.line = first == ids.end() ? 0 : static_cast<unsigned>( first - ids.begin() );
             break;
         }
-        const auto ids = line_ids( { .you = you, .tab = shown, .lists = lists } );
         if( const auto found = std::ranges::find( ids, row ); found != ids.end() ) {
             state.tab = shown;
             state.line = static_cast<unsigned>( found - ids.begin() );
