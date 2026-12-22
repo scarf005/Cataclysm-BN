@@ -47,8 +47,12 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <string>
+#include <tuple>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 static const activity_id ACT_WAIT_WEATHER("ACT_WAIT_WEATHER");
@@ -153,46 +157,87 @@ inline void proc_weather_sum(
     data.sunlight += tick_sunlight * to_turns<int>(tick_size);
 }
 
-auto current_weather(const tripoint_abs_ms& location, const time_point& t)
-    -> const weather_type_id& {
-    const weather_manager& weather = get_weather();
-    const auto wgen = weather.get_cur_weather_gen();
-    if (const weather_type_id* omt_override =
+namespace {
+/// The override by a script or the debug menu at @p location, or null.
+auto weather_override_at(const tripoint_abs_ms& location, const time_point& t)
+    -> const weather_type_id* {
+    const auto& weather = get_weather();
+    if (const auto* const omt_override =
             weather.get_omt_weather_override(project_to<coords::omt>(location), t)) {
-        return *omt_override;
+        return omt_override;
     }
-    if (weather.weather_override) { return weather.weather_override; }
-    return wgen.get_weather_conditions(location, t, g->get_seed());
+    return weather.weather_override ? &weather.weather_override : nullptr;
+}
+} // namespace
+
+auto current_weather(const tripoint_abs_ms& location, const time_point& t) -> weather_type_id {
+    if (const auto* const found = weather_override_at(location, t)) { return *found; }
+    // Solar panels and wet artifacts ask every turn at the same place, so ask for a minute at once.
+    constexpr auto ahead = 60;
+    const auto& wgen = get_weather().get_cur_weather_gen();
+    const auto key = std::tuple{
+        location.xy(),
+        wgen.id,
+        g->get_seed(),
+        is_day(calendar::turn),
+        calendar::eternal_season(),
+        calendar::season_length()};
+    thread_local auto known_key = std::optional<std::remove_const_t<decltype(key)>>{};
+    thread_local auto known_start = calendar::turn_zero;
+    thread_local auto known = std::vector<weather_type_id>{};
+    if (known_key != key || t < known_start || t >= known_start + ahead * 1_turns) {
+        known = wgen.types(
+            {.tracks = {{.pos = location.xy(), .start = t, .count = ahead}},
+             .seed = g->get_seed()});
+        known_key = key;
+        known_start = t;
+    }
+    return known.at(to_turns<int>(t - known_start));
 }
 
 auto sum_conditions(const time_point& start, const time_point& end, const tripoint_abs_ms& location)
     -> weather_sum {
-    time_duration tick_size = 0_turns;
     weather_sum data;
-
-    for (time_point t = start; t < end; t += tick_size) {
-        const time_duration diff = end - t;
-        if (diff < 10_turns) {
-            tick_size = 1_turns;
-        } else if (diff > 7_days) {
-            tick_size = 1_hours;
-        } else {
-            tick_size = 1_minutes;
+    // One track for each tick size: hours, then minutes, then turns.
+    auto tracks = std::vector<weather_track>{};
+    for (auto t = start; t < end; t += tracks.back().step) {
+        const auto diff = end - t;
+        const auto tick_size = diff < 10_turns ? 1_turns : diff > 7_days ? 1_hours : 1_minutes;
+        if (tracks.empty() || tracks.back().step != tick_size) {
+            tracks.push_back({.pos = location.xy(), .start = t, .step = tick_size, .count = 0});
         }
+        ++tracks.back().count;
+    }
+    if (tracks.empty()) { return data; }
 
-        weather_type_id wtype = current_weather(location, t);
-        proc_weather_sum(wtype, data, t, tick_size);
-        const weather_manager& weather = get_weather();
-        data.wind_amount +=
-            std::lround(units::to_kmh(get_local_windpower({
-                .windpower = weather.windspeed,
-                // TODO: fix point types
-                .omter = get_overmapbuffer(get_avatar().get_dimension())
-                             .ter(tripoint_abs_omt(project_to<coords::omt>(location))),
-                .location = location,
-                .winddirection = weather.winddirection,
-            })))
-            * to_turns<int>(tick_size);
+    const auto& weather = get_weather();
+    // A few turns come from the minute that current_weather() keeps.
+    const auto types =
+        end - start < 10_turns
+            ? std::vector<weather_type_id>{}
+            : weather.get_cur_weather_gen().types({.tracks = tracks, .seed = g->get_seed()});
+    const auto wind_kmh = std::lround(units::to_kmh(get_local_windpower({
+        .windpower = weather.windspeed,
+        // TODO: fix point types
+        .omter = get_overmapbuffer(get_avatar().get_dimension())
+                     .ter(tripoint_abs_omt(project_to<coords::omt>(location))),
+        .location = location,
+        .winddirection = weather.winddirection,
+    })));
+    auto sample = size_t{0};
+    for (const auto& track : tracks) {
+        for (const auto i : std::views::iota(0, track.count)) {
+            const auto t = track.start + track.step * i;
+            const auto* const found = weather_override_at(location, t);
+            const auto type =
+                found != nullptr ? *found
+                : types.empty()
+                    ? current_weather(location, t)
+                    : types.at(sample);
+            ++sample;
+            proc_weather_sum(type, data, t, track.step);
+            data.wind_amount += wind_kmh * to_turns<int>(track.step);
+        }
     }
     return data;
 }
@@ -761,6 +806,7 @@ auto weather_forecast(const point_abs_sm& abs_sm_pos) -> std::string {
     time_point last_hour = now_hour;
 
     std::array<forecast_period, NUM_FORECAST_PERIODS> periods = {{}};
+    auto hours = std::vector<std::pair<int, time_point>>{};
 
     const auto& wgen = weather.get_cur_weather_gen();
     while (true) {
@@ -778,11 +824,18 @@ auto weather_forecast(const point_abs_sm& abs_sm_pos) -> std::string {
         }
         if (last_idx < 0) { continue; }
 
-        forecast_period& period = periods[last_idx];
+        hours.emplace_back(last_idx, last_hour);
+    }
 
-        w_point w = wgen.get_weather(abs_ms_pos, last_hour, g->get_seed());
-        const weather_type_id& new_type = wgen.get_weather_conditions(w);
-        period.type_counts[new_type] += 1;
+    auto query = weather_query{.seed = g->get_seed()};
+    for (const auto& [_, hour] : hours) {
+        query.tracks.push_back({.pos = abs_ms_pos.xy(), .start = hour});
+    }
+    const auto samples = wgen.points(query);
+    for (const auto i : std::views::iota(size_t{0}, hours.size())) {
+        auto& period = periods.at(hours.at(i).first);
+        const auto& w = samples.at(i);
+        period.type_counts[w.type] += 1;
         period.temp_high = std::max(period.temp_high, w.temperature);
         period.temp_low = std::min(period.temp_low, w.temperature);
     }
@@ -1109,10 +1162,6 @@ auto warm_enough_to_plant(const tripoint_abs_ms& pos) -> bool {
     return (get_weather().get_temperature(pos) >= 10_c || pos.z() < 0);
 }
 
-auto warm_enough_to_plant(const tripoint_abs_omt& pos) -> bool {
-    return (get_weather().get_temperature(pos) >= 10_c || pos.z() < 0);
-}
-
 weather_manager::weather_manager() {
     lightning_active = false;
     weather_override = weather_type_id::NULL_ID();
@@ -1206,13 +1255,13 @@ void weather_manager::update_weather() {
     }
 
     const weather_generator& weather_gen = get_cur_weather_gen();
-    w = weather_gen.get_weather(current_pos, calendar::turn, g->get_seed());
+    w = weather_gen.points({.tracks = {{.pos = current_pos.xy()}}, .seed = g->get_seed()}).at(0);
     weather_type_id old_weather = weather_id;
     if (const weather_type_id* omt_override =
             get_omt_weather_override(project_to<coords::omt>(current_pos), calendar::turn)) {
         weather_id = *omt_override;
     } else {
-        weather_id = weather_override ? weather_override : weather_gen.get_weather_conditions(w);
+        weather_id = weather_override ? weather_override : w.type;
     }
     if (!g->u.has_artifact_with(AEP_BAD_WEATHER)) { weather_override = weather_type_id::NULL_ID(); }
 
@@ -1249,8 +1298,8 @@ void weather_manager::update_weather() {
         get_map().set_seen_cache_dirty(tripoint_bub_ms::zero());
     }
 
-    water_temperature = weather_gen.get_water_temperature(
-        current_pos, calendar::turn, calendar::config, g->get_seed());
+    water_temperature.reset();
+    last_weather_time = calendar::turn;
 
     // Only call on_weather_changed if old_weather was a valid weather type (not initial state)
     if (weather_id != old_weather && old_weather != weather_type_id::NULL_ID()) {
@@ -1348,40 +1397,16 @@ auto weather_manager::get_temperature(const tripoint_abs_ms& location) const -> 
     return units::from_celsius(std::round(units::fahrenheit_to_celsius(base_f + added_f)));
 }
 
-auto weather_manager::get_temperature(const tripoint_abs_omt& location) const
-    -> units::temperature {
-    if (location.z() < 0 && !get_option<bool>("UNDERGROUND_TEMPERATURE_INFLUENCED_BY_SURFACE")) {
-        // Default behavior: underground is always annual average
-        return temperatures::annual_average;
-    }
-
-    auto abs_ms = project_to<coords::ms>(location);
-    w_point w = get_cur_weather_gen().get_weather(abs_ms, calendar::turn, g->get_seed());
-
-    if (location.z() >= 0) {
-        // Surface: full influence from current weather
-        return w.temperature;
-    }
-
-    // Underground: gradual transition to annual average
-    if (location.z() <= -3) {
-        // Deep underground: always annual average (0% surface influence)
-        return temperatures::annual_average;
-    }
-
-    // z=-1: 50%, z=-2: 25%
-    const double influence_factor = location.z() == -1 ? 0.5 : 0.25;
-
-    const double annual_avg_c = units::to_celsius(temperatures::annual_average);
-    const double current_temp_c = units::to_celsius(w.temperature);
-    const double temp_diff_c = current_temp_c - annual_avg_c;
-    const double base_temp_c = annual_avg_c + temp_diff_c * influence_factor;
-
-    return units::from_celsius(base_temp_c);
-}
-
 auto weather_manager::get_water_temperature(const tripoint_abs_ms&) const -> units::temperature {
-    return water_temperature;
+    if (!water_temperature) {
+        const auto track =
+            weather_track{.pos = last_weather_position.xy(), .start = last_weather_time};
+        water_temperature =
+            get_cur_weather_gen()
+                .water_temperatures({.tracks = {track}, .seed = g->get_seed()})
+                .at(0);
+    }
+    return *water_temperature;
 }
 
 void weather_manager::clear_temp_cache() { temperature_cache.clear(); }

@@ -1,12 +1,35 @@
 #pragma once
 
+#include "coordinates.h"
+
 #include <cstddef>
+#include <vector>
 
 enum class temperature_flag : int;
 
 class map;
 class item;
 class vehicle;
+class mapbuffer;
+
+namespace rot
+{
+
+/// Asks once for all outdoor temperatures that the food in some submaps missed. While the object
+/// lives, item::update_rot() takes them from here. Make it before mapbuffer::actualize_submap().
+/// An item that it does not know asks for itself. Inside another batch it does nothing.
+class weather_batch
+{
+    public:
+        weather_batch( mapbuffer &buffer, const std::vector<tripoint_abs_sm> &submaps );
+        weather_batch( const weather_batch & ) = delete;
+        auto operator=( const weather_batch & ) -> weather_batch & = delete;
+        ~weather_batch();
+    private:
+        bool outermost;
+};
+
+} // namespace rot
 
 namespace rot::temp
 {

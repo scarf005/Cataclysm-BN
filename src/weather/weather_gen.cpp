@@ -1,111 +1,28 @@
 #include "weather_gen.h"
 
 #include "cached_options.h"
-#include "cata_utility.h"
+#include "engine_client/calculation.h"
 #include "fstream_utils.h"
-#include "game_constants.h"
 #include "generic_readers.h"
 #include "json.h"
-#include "math/point.h"
-#include "math/rng_seed.h"
-#include "math/simplexnoise.h"
-#include "math_defines.h"
 #include "utils/assign.h"
 #include "utils/generic_factory.h"
-#include "weather.h"
 
 #include <algorithm>
 #include <array>
-#include <cmath>
-#include <cstdint>
+#include <climits>
 #include <functional>
-#include <numeric>
 #include <ostream>
+#include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
-constexpr double tau = M_PI * 2;
-// Out of 24 hours
-constexpr double coldest_hour = 5;
+using nlohmann::json;
 
 generic_factory<weather_pattern> weather_pattern_factory("Weather Patterns", "weather_pattern");
 generic_factory<weather_generator> base_weather_factory("Base Weather", "base_weather");
-
-/// Random factors of the wind formula in get_weather().
-struct wind_draws {
-    int base_mult;
-    int peaks;
-    int season_mult;
-};
-
-/// Input of get_wind_draws().
-struct wind_draw_options {
-    /// World seed.
-    unsigned seed;
-    /// Any time in the hour to draw for.
-    time_point time;
-    /// `base_wind_distrib_peaks` of the base weather.
-    int max_peaks;
-};
-
-/// Draws the random factors of the wind formula for one hour.
-/// Use it in place of the global RNG, so that the random factors change only once per hour and
-/// other RNG calls do not change them. The result depends only on the seed and the hour. The global
-/// RNG is not read or changed.
-/// `base_mult` and `season_mult` are 1 or 2. `peaks` is from the smaller to the larger of 9 and
-/// `max_peaks`, both included.
-/// Example: with `.max_peaks = 100`, `.time` at `turn_zero + 1_hours` and at
-/// `turn_zero + 119_minutes` give the same draws, and `peaks` is from 9 to 100.
-auto get_wind_draws(const wind_draw_options& opts) -> wind_draws {
-    const auto hour = static_cast<std::uint64_t>(
-        to_hours<std::int64_t>(opts.time - calendar::turn_zero));
-    const auto h = splitmix64((std::uint64_t{opts.seed} << 32) ^ hour);
-    const auto lo = std::min(9, opts.max_peaks);
-    const auto hi = std::max(9, opts.max_peaks);
-    return {
-        .base_mult = 1 + static_cast<int>(h & 1),
-        .peaks = lo + static_cast<int>((h >> 2) % static_cast<std::uint64_t>(hi - lo + 1)),
-        .season_mult = 1 + static_cast<int>((h >> 1) & 1),
-    };
-}
-
-/// Input of wind_direction_at().
-struct wind_direction_options {
-    /// World seed.
-    unsigned seed;
-    /// Any time in the block to draw for.
-    time_point time;
-    season_type season;
-};
-
-/// Chances of the 16 wind directions, 22.5 degrees apart, in each season. The index is
-/// `season_type`.
-constexpr auto wind_direction_weights = std::array<std::array<int, 16>, NUM_SEASONS>{{
-    {3, 3, 5, 8, 11, 10, 5, 2, 5, 6, 6, 5, 8, 10, 8, 6},
-    {3, 4, 4, 8, 8, 9, 8, 3, 7, 8, 10, 7, 7, 7, 5, 3},
-    {4, 6, 6, 7, 6, 5, 4, 3, 5, 6, 8, 8, 10, 10, 8, 5},
-    {5, 3, 2, 3, 2, 2, 2, 2, 4, 6, 10, 8, 12, 19, 13, 9},
-}};
-
-/// Draws the wind direction in degrees for a block of 6 hours, from the options only. Use it in
-/// place of the global RNG, so that other RNG calls leave the direction alone. Returns 0 for a
-/// season outside the four.
-/// Example: the same direction for `.time` at `turn_zero + 6_hours` and at `turn_zero + 11_hours`.
-auto wind_direction_at(const wind_direction_options& opts) -> int {
-    if (opts.season < 0 || opts.season >= NUM_SEASONS) { return 0; }
-    const auto hours = to_hours<std::int64_t>(opts.time - calendar::turn_zero);
-    const auto block = static_cast<std::uint64_t>(hours / 6);
-    const auto& weights = wind_direction_weights[opts.season];
-    const auto total = std::ranges::fold_left(weights, 0, std::plus{});
-    auto pick = static_cast<int>(
-        splitmix64(splitmix64(opts.seed) + block) % static_cast<std::uint64_t>(total));
-    auto index = 0;
-    while (pick >= weights[index]) { pick -= weights[index++]; }
-    return static_cast<int>(index * 22.5);
-}
 } // namespace
-
-weather_generator::weather_generator() = default;
 
 template <> bool string_id<weather_pattern>::is_valid() const {
     return weather_pattern_factory.is_valid(*this);
@@ -123,160 +40,221 @@ template <> const weather_generator& string_id<weather_generator>::obj() const {
     return base_weather_factory.obj(*this);
 }
 
-struct weather_gen_common {
-    double x;
-    double y;
-    double z;
-    // Awkward name, but better than `cyf`
-    double cosine_of_gregorian_year_fraction;
-    double year_fraction;
-    unsigned modSEED;
-    season_type season;
-};
+namespace {
 
-static auto get_common_data(
-    const point_abs_ms& location, const time_point& t, const calendar_config& calendar_config,
-    unsigned seed) -> weather_gen_common {
-    weather_gen_common result;
-    // Integer x position / widening factor of the Perlin function.
-    result.x = location.x() / 2000.0;
-    // Integer y position / widening factor of the Perlin function.
-    result.y = location.y() / 2000.0;
-    // Integer turn / widening factor of the Perlin function.
-    result.z = to_days<double>(t - calendar::turn_zero);
-    // Limit the random seed during noise calculation, a large value flattens the noise generator to
-    // zero Windows has a rand limit of 32768, other operating systems can have higher limits
-    result.modSEED = seed % SIMPLEX_NOISE_RANDOM_SEED_LIMIT;
-    // Eternal season = midpoint of initial season all the time
-    const double year_fraction =
-        calendar_config.eternal_season()
-            ? (0.25 * static_cast<double>(calendar_config.initial_season()) + 0.125)
-            : (time_past_new_year(t) / calendar::year_length());
+/// The versioned rules in exp-server.
+constexpr auto calculation_name = "weather.sample/1";
+/// Tracks for one request, so that it fits into a line of the connection.
+constexpr auto max_tracks = size_t{30000};
 
-    result.year_fraction = year_fraction;
-    // We add one-eighth to line it up so that +1 is at
-    // midwinter and -1 at midsummer. (Cataclysm years
-    // start when spring starts. Gregorian years start when
-    // winter starts.)
-    result.cosine_of_gregorian_year_fraction = std::cos(tau * (year_fraction + .125)); // [-1, 1]
-    result.season = season_of_year(t);
+auto to_mc(const units::temperature& t) -> int { return units::to_millidegree_celsius(t); }
 
+/// Limits that a type does not have stay out of the request.
+auto requirements_json(const weather_requirements& r) -> json {
+    auto result = json{
+        {"humidity_and_pressure", r.humidity_and_pressure},
+        {"acidic", r.acidic},
+        {"time",
+         r.time == weather_time_requirement_type::day ? "day"
+         : r.time == weather_time_requirement_type::night
+             ? "night"
+             : "both"},
+        {"required_weathers", json::array()},
+        {"required_weather_patterns", json::object()},
+    };
+    const auto limits = std::array<std::pair<const char*, int>, 6>{{
+        {"pressure_min", r.pressure_min},
+        {"pressure_max", r.pressure_max},
+        {"humidity_min", r.humidity_min},
+        {"humidity_max", r.humidity_max},
+        {"temperature_min", r.temperature_min},
+        {"temperature_max", r.temperature_max},
+    }};
+    for (const auto& [name, limit] : limits) {
+        if (limit != INT_MIN && limit != INT_MAX) { result[name] = limit; }
+    }
+    const auto none = weather_requirements{};
+    if (r.windpower_min != none.windpower_min) {
+        result["wind_min_mps"] = units::to_meters_per_second(r.windpower_min);
+    }
+    if (r.windpower_max != none.windpower_max) {
+        result["wind_max_mps"] = units::to_meters_per_second(r.windpower_max);
+    }
+    for (const auto& id : r.required_weathers) { result["required_weathers"].push_back(id.str()); }
+    for (const auto& [id, least] : r.required_weather_patterns) {
+        result["required_weather_patterns"][id.str()] = least;
+    }
     return result;
 }
 
-static auto apply_weather_patterns(
-    const weather_generator& wg, const weather_gen_common& common, w_point& result) -> void {
-    for (const weather_pattern_id& pattern_id : wg.weather_patterns) {
-        const weather_pattern& pattern = weather_patterns::get(pattern_id);
-        const double noise = raw_noise_4d(
-            common.x * pattern.x_scale, common.y * pattern.y_scale, common.z * pattern.z_scale,
-            common.modSEED + pattern.seed_offset);
-        const double value = pattern.offset + noise * pattern.multiplier;
-        result.pattern_values[pattern.id] = value;
-        result.humidity += pattern.humidity_mod * value;
-        result.pressure += pattern.pressure_mod * value;
-        result.windpower += units::to_kmh(pattern.windpower_mod) * value;
-        result.temperature += units::multiply_any_unit(pattern.temperature_mod, value);
-        if (pattern.acidic && value >= pattern.active_threshold) { result.acidic = true; }
+/// Everything that the rules read from the world and the mods.
+auto climate_json(const weather_generator& wg, const weather_query& query) -> json {
+    auto seasons = json::array();
+    for (const auto& season : wg.season_stats) {
+        seasons.push_back(
+            {{"temperature_mc", to_mc(season.average_temperature)},
+             {"humidity", season.humidity_mod}});
+    }
+    auto result = json{
+        {"seed", query.seed},
+        {"season", to_turns<int>(calendar::season_length())},
+        {"base",
+         {{"seasons", seasons},
+          {"daily_amplitude_mc", to_mc(wg.temperature_daily_amplitude)},
+          {"noise_amplitude_mc", to_mc(wg.temperature_noise_amplitude)},
+          {"humidity", wg.base_humidity},
+          {"pressure", wg.base_pressure},
+          {"acid", wg.base_acid},
+          {"wind_mps", units::to_meters_per_second(wg.base_wind)},
+          {"wind_peaks", wg.base_wind_distrib_peaks},
+          {"wind_season_variation", wg.base_wind_season_variation}}},
+        {"patterns", json::array()},
+        {"kinds", json::array()},
+    };
+    if (query.calendar.eternal_season()) {
+        result["eternal"] = static_cast<int>(query.calendar.initial_season());
+    }
+    return result;
+}
+
+/// The parts that only the weather types and the full sample need.
+auto add_types(const weather_generator& wg, json& climate) -> void {
+    for (const auto& id : wg.weather_patterns) {
+        const auto& p = id.obj();
+        climate["patterns"].push_back(
+            {{"id", id.str()},
+             {"scale", {p.x_scale, p.y_scale, p.z_scale}},
+             {"seed_offset", p.seed_offset},
+             {"multiplier", p.multiplier},
+             {"offset", p.offset},
+             {"humidity", p.humidity_mod},
+             {"pressure", p.pressure_mod},
+             {"wind_mps", units::to_meters_per_second(p.windpower_mod)},
+             {"temperature_mc", to_mc(p.temperature_mod)},
+             {"active_threshold", p.active_threshold},
+             {"acidic", p.acidic}});
+    }
+    for (const auto& id : wg.weather_types) {
+        climate["kinds"].push_back(
+            {{"id", id.str()}, {"requirements", requirements_json(id->requirements)}});
     }
 }
 
-static auto season_temp(const weather_generator& wg, double year_fraction) -> units::temperature {
-    // Interpolate seasons temperature
-    // Scale year_fraction [0, 1) to [0.0, 4.0). So [0.0, 1.0) - spring, [1.0, 2.0) - summer,
-    // [2.0, 3.0) - autumn, [3.0, 4.0) - winter.
-    const double quadrum = year_fraction * 4;
-    const double season_midpoint_quadrum = quadrum - 0.5;
-    constexpr auto num_seasons = static_cast<size_t>(season_type::NUM_SEASONS);
-    const size_t current_season =
-        (static_cast<size_t>(std::floor(season_midpoint_quadrum) + num_seasons)) % num_seasons;
-    const size_t next_season = (current_season + 1) % num_seasons;
-    // 0 - current season just started, 1 - season just ended (shouldn't actually happen)
-    const double t = season_midpoint_quadrum - std::floor(season_midpoint_quadrum);
-    return units::multiply_any_unit(wg.season_stats[current_season].average_temperature, 1.0 - t)
-         + units::multiply_any_unit(wg.season_stats[next_season].average_temperature, t);
+struct sample_request {
+    json climate;
+    const char* want;
+    /// Samples for one request, so that the answer fits into a line of the connection.
+    int limit;
+};
+
+/// Send as few requests as the limits allow. `take` gets each answer and returns the number of
+/// samples in it.
+auto ask(const std::vector<weather_track>& tracks, const sample_request& request,
+         const std::function<auto(const json&)->int>& take) -> void {
+    auto track = tracks.begin();
+    auto done = 0;
+    while (track != tracks.end()) {
+        auto part = json::array();
+        auto samples = 0;
+        while (track != tracks.end() && samples < request.limit && part.size() < max_tracks) {
+            const auto count = std::min(track->count - done, request.limit - samples);
+            if (count > 0) {
+                part.push_back(
+                    {{"x", track->pos.x()},
+                     {"y", track->pos.y()},
+                     {"start", to_turn<int>(track->start + track->step * done)},
+                     {"step", to_turns<int>(track->step)},
+                     {"count", count}});
+                samples += count;
+                done += count;
+            }
+            if (done >= track->count) {
+                ++track;
+                done = 0;
+            }
+        }
+        if (samples == 0) { return; }
+        const auto input = json{
+            {"climate", request.climate},
+            {"tracks", part},
+            {"want", request.want},
+            {"day", is_day(calendar::turn)}};
+        calculation::demand(calculation_name, input, [&](const json& answer) {
+            if (take(answer) != samples) { throw std::runtime_error("wrong number of samples"); }
+        });
+    }
 }
 
-static auto weather_temperature_from_common_data(
-    const weather_generator& wg, const weather_gen_common& common, const time_point& t)
-    -> units::temperature {
-    const double x(common.x);
-    const double y(common.y);
-    const double z(common.z);
-
-    const unsigned modSEED = common.modSEED;
-    const double dayFraction = time_past_midnight(t) / 1_days;
-    // -1 at coldest_hour, +1 twelve hours later
-    const double dayv = std::cos(tau * (dayFraction + .5 - coldest_hour / 24));
-
-    units::temperature season_factor = season_temp(wg, common.year_fraction);
-    const double temperature_celsius =
-        units::to_celsius<double>(season_factor)
-        + dayv * units::to_celsius<double>(wg.temperature_daily_amplitude)
-        + raw_noise_4d(x, y, z, modSEED) * units::to_celsius<double>(wg.temperature_noise_amplitude);
-
-    return units::from_celsius(temperature_celsius);
-}
-
-auto weather_generator::get_weather_temperature(
-    const tripoint_abs_ms& location, const time_point& t, const calendar_config& calendar_config,
-    unsigned seed) const -> units::temperature {
-    return weather_temperature_from_common_data(
-        *this, get_common_data(location.xy(), t, calendar_config, seed), t);
-}
-
-auto weather_generator::get_weather(
-    const tripoint_abs_ms& location, const time_point& t, unsigned seed) const -> w_point {
-    return get_weather(tripoint_abs_ms(location), t, calendar::config, seed);
-}
-
-auto weather_generator::get_weather(
-    const tripoint_abs_ms& location, const time_point& t, const calendar_config& calendar_config,
-    unsigned seed) const -> w_point {
-    const weather_gen_common common = get_common_data(location.xy(), t, calendar_config, seed);
-
-    const double x(common.x);
-    const double y(common.y);
-    const double z(common.z);
-
-    const unsigned modSEED = common.modSEED;
-    // +1 in midwinter, -1 in midsummer
-    const double cgyf = common.cosine_of_gregorian_year_fraction;
-    const season_type season = common.season;
-
-    // Noise factors
-    const units::temperature T(weather_temperature_from_common_data(*this, common, t));
-    double A(raw_noise_4d(x, y, z, modSEED) * 8.0);
-    double W(raw_noise_4d(x / 2.5, y / 2.5, z / 200, modSEED) * 10.0);
-
-    // Humidity variation
-    double mod_h = season_stats[static_cast<size_t>(season)].humidity_mod;
-    // Relative humidity, a percentage.
-    double H = std::min(
-        100.,
-        std::max(
-            0.,
-            base_humidity + mod_h
-                + 100 * (.15 * -cgyf + raw_noise_4d(x, y, z, modSEED + 101) * .2 * (cgyf + 2))));
-
-    // Pressure
-    double P = base_pressure + raw_noise_4d(x, y, z, modSEED + 211) * 10 * (cgyf + 2);
-
-    // Wind power
-    const auto d = get_wind_draws({.seed = seed, .time = t, .max_peaks = base_wind_distrib_peaks});
-    W = std::max(
-        0,
-        static_cast<int>(
-            units::to_kmh(base_wind) * d.base_mult / std::pow((P + W) / 1014.78, d.peaks)
-            + -cgyf * 1.6 / base_wind_season_variation * d.season_mult));
-    const auto wind_desc = get_wind_desc(units::from_kmh(W));
-    const double acid_content = base_acid * A;
-    const auto direction = wind_direction_at({.seed = seed, .time = t, .season = season});
-    auto result = w_point{T, H, P, W, wind_desc, direction, acid_content >= 1.0, {}};
-    apply_weather_patterns(*this, common, result);
-    result.humidity = std::clamp(result.humidity, 0.0, 100.0);
-    result.windpower = std::max(0.0, result.windpower);
+auto ask_temperatures(const weather_generator& wg, const weather_query& query, const char* want)
+    -> std::vector<units::temperature> {
+    auto result = std::vector<units::temperature>{};
+    ask(query.tracks, {.climate = climate_json(wg, query), .want = want, .limit = 250'000},
+        [&](const json& answer) {
+            const auto& values = answer.at("temperature_mc");
+            for (const auto& value : values) {
+                result.push_back(units::from_millidegree_celsius(value.get<int>()));
+            }
+            return static_cast<int>(values.size());
+        });
     return result;
+}
+
+/// `index` is null when no type fits.
+auto type_at(const weather_generator& wg, const json& index) -> weather_type_id {
+    return index.is_null() ? weather_type_id::NULL_ID() : wg.weather_types.at(index.get<size_t>());
+}
+} // namespace
+
+weather_generator::weather_generator() = default;
+
+auto weather_generator::points(const weather_query& query) const -> std::vector<w_point> {
+    auto climate = climate_json(*this, query);
+    add_types(*this, climate);
+    auto result = std::vector<w_point>{};
+    ask(query.tracks, {.climate = climate, .want = "point", .limit = 8000}, [&](const json& answer) {
+        const auto& samples = answer.at("points");
+        for (const auto& sample : samples) {
+            const auto& air = sample.at(0);
+            result.push_back({
+                .temperature = units::from_millidegree_celsius(air.at("temperature_mc").get<int>()),
+                .humidity = air.at("humidity").get<double>(),
+                .pressure = air.at("pressure").get<double>(),
+                .windpower = air.at("wind_kmh").get<double>(),
+                .winddirection = air.at("wind_direction").get<int>(),
+                .acidic = air.at("acidic").get<bool>(),
+                .type = type_at(*this, sample.at(1)),
+            });
+        }
+        return static_cast<int>(samples.size());
+    });
+    return result;
+}
+
+auto weather_generator::types(const weather_query& query) const -> std::vector<weather_type_id> {
+    auto climate = climate_json(*this, query);
+    add_types(*this, climate);
+    auto result = std::vector<weather_type_id>{};
+    ask(query.tracks, {.climate = climate, .want = "kind", .limit = 250'000},
+        [&](const json& answer) {
+            auto samples = 0;
+            for (const auto& run : answer.at("kinds")) {
+                const auto count = run.at(0).get<int>();
+                result.insert(result.end(), count, type_at(*this, run.at(1)));
+                samples += count;
+            }
+            return samples;
+        });
+    return result;
+}
+
+auto weather_generator::temperatures(const weather_query& query) const
+    -> std::vector<units::temperature> {
+    return ask_temperatures(*this, query, "temperature");
+}
+
+auto weather_generator::water_temperatures(const weather_query& query) const
+    -> std::vector<units::temperature> {
+    return ask_temperatures(*this, query, "water");
 }
 
 auto weather_generator::get_default_weather() const -> const weather_type_id& {
@@ -308,99 +286,12 @@ auto weather_generator::choose_representative_weather(
     return best_sample->first;
 }
 
-auto weather_generator::get_weather_conditions(
-    const tripoint_abs_ms& location, const time_point& t, unsigned seed) const
-    -> const weather_type_id& {
-    w_point w(get_weather(location, t, seed));
-    return get_weather_conditions(w);
-}
-
-auto weather_generator::get_weather_conditions(const w_point& w) const -> const weather_type_id& {
-    w_point wp2 = w;
-    const weather_type_id* current_conditions = &weather_type_id::NULL_ID();
-    for (const weather_type_id& type : weather_types) {
-        const weather_requirements& wrequires = type->requirements;
-        weather_requirements rq2 = wrequires;
-        bool test_pressure =
-            wrequires.pressure_max > w.pressure && wrequires.pressure_min < w.pressure;
-        bool test_humidity =
-            wrequires.humidity_max > w.humidity && wrequires.humidity_min < w.humidity;
-        if ((wrequires.humidity_and_pressure && !(test_pressure && test_humidity))
-            || (!wrequires.humidity_and_pressure && !(test_pressure || test_humidity))) {
-            continue;
-        }
-        bool test_temperature =
-            wrequires.temperature_max > units::to_fahrenheit(w.temperature)
-            && wrequires.temperature_min < units::to_fahrenheit(w.temperature);
-        bool test_windspeed =
-            wrequires.windpower_max > units::from_kmh(w.windpower)
-            && wrequires.windpower_min < units::from_kmh(w.windpower);
-        bool test_acidic = !wrequires.acidic || w.acidic;
-        const bool test_patterns = std::ranges::all_of(
-            wrequires.required_weather_patterns,
-            [&w](const std::pair<weather_pattern_id, double>& required_pattern) {
-                const auto iter = w.pattern_values.find(required_pattern.first);
-                return iter != w.pattern_values.end() && iter->second >= required_pattern.second;
-            });
-        if (!(test_temperature && test_windspeed && test_acidic && test_patterns)) { continue; }
-
-        if (!wrequires.required_weathers.empty()) {
-            if (std::ranges::find(wrequires.required_weathers, *current_conditions)
-                == wrequires.required_weathers.end()) {
-                continue;
-            }
-        }
-
-        if (wrequires.time != weather_time_requirement_type::both) {
-            bool day = is_day(calendar::turn);
-            if ((wrequires.time == weather_time_requirement_type::day && !day)
-                || (wrequires.time == weather_time_requirement_type::night && day)) {
-                continue;
-            }
-        }
-        current_conditions = &type;
-    }
-    return current_conditions->obj().id;
-}
-
-auto weather_generator::get_water_temperature(
-    const tripoint_abs_ms& location, const time_point& time, const calendar_config& calendar_config,
-    unsigned seed) const -> units::temperature {
-    // Instead of using a realistic model, we'll just smooth out air temperature
-    // Smooth out both in time and intensity
-    // And add caps - it must stay liquid water
-    constexpr std::array<std::pair<time_duration, double>, 7> measurement_weights = {
-        {{7_days, 0.1},
-         {7_days + 12_hours, 0.1},
-         {3_days, 0.2},
-         {3_days + 12_hours, 0.2},
-         {1_days, 0.2},
-         {0_days + 12_hours, 0.2},
-         {0_days, 0.1}}};
-    const units::temperature weighted_avg = std::accumulate(
-        measurement_weights.begin(), measurement_weights.end(), 0_c,
-        [this, location, time, seed,
-         calendar_config](units::temperature acc, const std::pair<time_duration, double>& pr) {
-            units::temperature weather_temperature =
-                get_weather_temperature(location, time - pr.first, calendar_config, seed);
-            return acc + multiply_any_unit(weather_temperature, pr.second);
-        });
-    // Rescale the range:
-    // For avg air temp<-10C, water is 0C
-    // For avg air temp> 30C, water is 30C
-    // logarithmic_range smoothing for the in-between
-    constexpr int lower_limit = units::to_millidegree_celsius(-10_c);
-    constexpr int upper_limit = units::to_millidegree_celsius(30_c);
-    const int weighted_average_celsius = units::to_millidegree_celsius(weighted_avg);
-    const auto cold_factor = logarithmic_range(lower_limit, upper_limit, weighted_average_celsius);
-    return multiply_any_unit(0_c, cold_factor) + multiply_any_unit(30_c, 1 - cold_factor);
-}
-
-void weather_generator::test_weather(unsigned seed = 1000) const {
-    // Outputs a Cata year's worth of weather data to a CSV file.
-    // Usage:
-    // weather_generator WEATHERGEN; // Instantiate the class.
-    // WEATHERGEN.test_weather(); // Runs this test.
+void weather_generator::test_weather(unsigned seed) const {
+    const auto step = 20_minutes;
+    const auto begin = calendar::turn;
+    const auto count = static_cast<int>(2 * calendar::year_length() / step);
+    const auto samples = points(
+        {.tracks = {{.start = begin, .step = step, .count = count}}, .seed = seed});
     write_to_file(
         "weather.output",
         [&](std::ostream& testfile) {
@@ -408,12 +299,9 @@ void weather_generator::test_weather(unsigned seed = 1000) const {
                         "weatherdesc;windspeed(km/h);winddirection"
                      << '\n';
 
-            const time_point begin = calendar::turn;
-            const time_point end = begin + 2 * calendar::year_length();
-            for (time_point i = begin; i < end; i += 20_minutes) {
-                w_point w = get_weather(tripoint_abs_ms::zero(), i, seed);
-                const weather_type_id& conditions = get_weather_conditions(w);
-
+            auto i = begin - step;
+            for (const auto& w : samples) {
+                i += step;
                 int year =
                     to_turns<int>(i - calendar::turn_zero) / to_turns<int>(calendar::year_length())
                     + 1;
@@ -427,7 +315,7 @@ void weather_generator::test_weather(unsigned seed = 1000) const {
                 }
                 testfile << "|;" << year << ";" << season_of_year(i) << ";" << day << ";" << hour
                          << ";" << minute << ";" << w.temperature << ";" << w.humidity << ";"
-                         << w.pressure << ";" << conditions->name << ";" << w.windpower << ";"
+                         << w.pressure << ";" << w.type->name << ";" << w.windpower << ";"
                          << w.winddirection << '\n';
             }
         },

@@ -19,8 +19,9 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <memory>
-#include <set>
+#include <ranges>
 #include <sstream>
 #include <vector>
 
@@ -75,19 +76,14 @@ TEST_CASE("default season temperatures", "[weather]") {
             std::max(season_stats[current_season].average_temperature,
                      season_stats[next_season].average_temperature)
             + max_offset;
-        constexpr const tripoint_abs_ms pos;
-        for (time_point current_time = start_season_time; current_time < end_season_time;
-             current_time += time_duration::from_hours(1)) {
-            CAPTURE(current_season);
-            const double season_progress =
-                (current_time - start_season_time) / calendar::season_length();
-            CAPTURE(season_progress);
-            int hours_since_season_start = to_hours<int>(current_time - start_season_time);
-            CAPTURE(hours_since_season_start);
-            CHECK(generator.get_weather_temperature(pos, current_time, calendar::config, seed)
-                  >= min_temperature);
-            CHECK(generator.get_weather_temperature(pos, current_time, calendar::config, seed)
-                  <= max_temperature);
+        const auto hours = to_hours<int>(end_season_time - start_season_time);
+        const auto temperatures = generator.temperatures(
+            {.tracks = {{.start = start_season_time, .step = 1_hours, .count = std::max(hours, 0)}},
+             .seed = seed});
+        for (const auto hour : std::views::iota(size_t{0}, temperatures.size())) {
+            CAPTURE(current_season, hour);
+            CHECK(temperatures.at(hour) >= min_temperature);
+            CHECK(temperatures.at(hour) <= max_temperature);
         }
     }
 }
@@ -109,11 +105,11 @@ TEST_CASE("eternal seasons", "[weather]") {
             bool is_initial_season = j == i;
             CAPTURE(initial_season);
             CAPTURE(i);
-            CHECK(generator.get_weather_temperature(tripoint_abs_ms(), mid_season, no_eternal, seed)
-                  == (is_initial_season ? 100_c : 0_c));
-            CHECK(
-                generator.get_weather_temperature(tripoint_abs_ms(), mid_season, yes_eternal, seed)
-                == 100_c);
+            const auto tracks = std::vector<weather_track>{{.start = mid_season}};
+            CHECK(generator.temperatures({.tracks = tracks, .seed = seed, .calendar = no_eternal})
+                  == std::vector{is_initial_season ? 100_c : 0_c});
+            CHECK(generator.temperatures({.tracks = tracks, .seed = seed, .calendar = yes_eternal})
+                  == std::vector{100_c});
         }
     }
 }
@@ -136,12 +132,13 @@ TEST_CASE("water temperatures track season temperatures", "[weather]") {
     const auto winter_calendar =
         calendar_config(calendar::turn_zero, calendar::turn_zero, WINTER, true);
 
-    const auto spring_water_temperature =
-        generator.get_water_temperature(tripoint_abs_ms(), current_time, spring_calendar, 0);
-    const auto summer_water_temperature =
-        generator.get_water_temperature(tripoint_abs_ms(), current_time, summer_calendar, 0);
-    const auto winter_water_temperature =
-        generator.get_water_temperature(tripoint_abs_ms(), current_time, winter_calendar, 0);
+    const auto water_in = [&](const calendar_config& calendar) {
+        const auto tracks = std::vector<weather_track>{{.start = current_time}};
+        return generator.water_temperatures({.tracks = tracks, .calendar = calendar}).at(0);
+    };
+    const auto spring_water_temperature = water_in(spring_calendar);
+    const auto summer_water_temperature = water_in(summer_calendar);
+    const auto winter_water_temperature = water_in(winter_calendar);
 
     CHECK(winter_water_temperature == 0_c);
     CHECK(spring_water_temperature > winter_water_temperature);
@@ -149,37 +146,15 @@ TEST_CASE("water temperatures track season temperatures", "[weather]") {
     CHECK(summer_water_temperature == 30_c);
 }
 
-TEST_CASE("weather_pattern_requirements_gate_weather_selection", "[weather][json]") {
-    const auto basic = weather_type_id("test_weather_basic");
-    const auto patterned = weather_type_id(
-        GENERATE("test_weather_pattern_thresholds", "test_weather_pattern_presence"));
+/// exp-server decides which type fits. Here the requirements only have to arrive from the JSON.
+TEST_CASE("weather types load the weather patterns that they require", "[weather][json]") {
+    using patterns = std::map<weather_pattern_id, double>;
     const auto front = weather_pattern_id("test_weather_front");
     const auto secondary = weather_pattern_id("test_weather_secondary");
-    REQUIRE(patterned.is_valid());
-    const auto& requirements = patterned->requirements.required_weather_patterns;
-    REQUIRE(requirements.contains(front));
-    const auto threshold =
-        patterned == weather_type_id("test_weather_pattern_thresholds") ? 1.0 : 0.0;
-    CHECK(requirements.at(front) == threshold);
-
-    auto generator = weather_generator();
-    generator.weather_types = {basic, patterned};
-    auto sample = w_point();
-    CHECK(generator.get_weather_conditions(sample) == basic);
-
-    sample.pattern_values[secondary] = 2.0;
-    sample.pattern_values[front] = threshold - 0.01;
-    CHECK(generator.get_weather_conditions(sample) == basic);
-
-    sample.pattern_values[front] = threshold;
-    CHECK(generator.get_weather_conditions(sample) == patterned);
-    if (requirements.contains(secondary)) {
-        CHECK(requirements.at(secondary) == 2.0);
-        sample.pattern_values.erase(secondary);
-        CHECK(generator.get_weather_conditions(sample) == basic);
-        sample.pattern_values[secondary] = 1.99;
-        CHECK(generator.get_weather_conditions(sample) == basic);
-    }
+    CHECK(weather_type_id("test_weather_pattern_thresholds")->requirements.required_weather_patterns
+          == patterns{{front, 1.0}, {secondary, 2.0}});
+    CHECK(weather_type_id("test_weather_pattern_presence")->requirements.required_weather_patterns
+          == patterns{{front, 0.0}});
 }
 
 TEST_CASE("region_overlay_changes_base_weather", "[weather][json]") {
@@ -267,13 +242,17 @@ TEST_CASE("weather realism", "[.]")
         hourly_precip.resize(n_days * n_hours, 0);
 
         // Collect generated weather data for a single year.
-        for (time_point i = begin; i < end; i += 1_minutes) {
-            w_point w = wgen.get_weather(tripoint_abs_ms::zero(), i, seed);
+        const auto samples = wgen.points(
+            {.tracks = {{.start = begin, .step = 1_minutes, .count = n_days * n_minutes}},
+             .seed = seed});
+        auto i = begin;
+        for (const auto& w : samples) {
             int day = to_days<int>(time_past_new_year(i));
             int minute = to_minutes<int>(time_past_midnight(i));
             temperature[day][minute] = units::to_fahrenheit(w.temperature);
             int hour = to_hours<int>(time_past_new_year(i));
-            hourly_precip[hour] += precip_mm_per_hour(wgen.get_weather_conditions(w)->precip) / 60;
+            hourly_precip[hour] += precip_mm_per_hour(w.type->precip) / 60;
+            i += 1_minutes;
         }
 
         // Collect daily highs and lows.
@@ -492,63 +471,26 @@ TEST_CASE("field_decay_ages_only_outdoor_fields", "[weather][field]") {
     CHECK(here.get_field_age(indoor, fd_blood) == 0_turns);
 }
 
-/// Checks that get_weather() returns the same windpower for the same seed, place and time, in any
-/// state of the global RNG. Other code uses the global RNG between weather updates, and the wind
-/// speed must not jump when it does.
-/// For each hour of 30 days, call get_weather() after rng_set_engine_seed(1) and again after
-/// rng_set_engine_seed(2). Expect the same windpower both times.
-TEST_CASE("wind_speed_repeats_for_same_seed_and_time", "[weather]") {
-    const auto& wgen = get_weather().get_cur_weather_gen();
-    const auto pos = tripoint_abs_ms::zero();
-    const auto seed = 317'024'741U;
-    for (auto t = calendar::turn_zero; t < calendar::turn_zero + 30_days; t += 1_hours) {
-        CAPTURE(to_hours<int>(t - calendar::turn_zero));
-        rng_set_engine_seed(1);
-        const auto first = wgen.get_weather(pos, t, seed).windpower;
-        rng_set_engine_seed(2);
-        CHECK(wgen.get_weather(pos, t, seed).windpower == first);
-    }
-}
-
-/// Checks that get_weather() gives the wind direction from the seed, the season and the 6-hour
-/// block of the time, and that the weather manager shows the same value.
-/// With seed 37 at the avatar position, expects: 100 calls at one time give one direction and leave
-/// the main engine as it was; the 6 hours of each of 120 blocks give one direction; the 120 blocks
-/// give more than one direction; after set_nextweather(), get_precise().winddirection equals
-/// get_weather() for the same position, time and world seed.
-TEST_CASE("wind_direction_repeats_for_same_seed_and_time", "[weather]") {
+/// The weather that the player sees is the weather of the place, the time and the world seed.
+/// Asking leaves the random numbers of the game alone, so that a replay stays the same.
+TEST_CASE("the weather manager shows the weather of its place and time", "[weather]") {
     clear_all_state();
     const auto restore_turn = restore_on_out_of_scope(calendar::turn);
     auto& weather = get_weather();
-    const auto& wgen = weather.get_cur_weather_gen();
-    const auto pos = get_avatar().abs_pos();
-    const auto seed = 37U;
-    const auto at = [&](const time_point& t) {
-        return wgen.get_weather(pos, t, seed).winddirection;
-    };
-
+    const auto pos = get_avatar().abs_pos().xy();
+    calendar::turn = calendar::turn_zero + 100_hours;
     // NOLINTNEXTLINE(cata-determinism)
     const auto engine = rng_get_engine();
-    const auto first = at(calendar::turn_zero + 10_hours);
-    for (auto i = 0; i < 100; ++i) { CHECK(at(calendar::turn_zero + 10_hours) == first); }
+    const auto sample =
+        weather.get_cur_weather_gen()
+            .points({.tracks = {{.pos = pos}}, .seed = g->get_seed()})
+            .at(0);
     CHECK(rng_get_engine() == engine);
-
-    auto block_directions = std::set<int>{};
-    for (auto block = 0; block < 30 * 4; ++block) {
-        auto in_block = std::set<int>{};
-        for (auto hour = 0; hour < 6; ++hour) {
-            in_block.insert(at(calendar::turn_zero + time_duration::from_hours(block * 6 + hour)));
-        }
-        CAPTURE(block);
-        CHECK(in_block.size() == 1);
-        block_directions.insert(in_block.begin(), in_block.end());
-    }
-    CHECK(block_directions.size() > 1);
-
-    calendar::turn = calendar::turn_zero + 100_hours;
     weather.set_nextweather(calendar::turn);
-    CHECK(weather.get_precise().winddirection
-          == wgen.get_weather(pos, calendar::turn, g->get_seed()).winddirection);
+    CHECK(weather.temperature == sample.temperature);
+    CHECK(weather.weather_id == sample.type);
+    CHECK(weather.get_precise().winddirection == sample.winddirection);
+    CHECK(weather.get_precise().windpower == sample.windpower);
 }
 
 /// Checks that wind speed in JSON reads from a legacy mph number and from a metric unit string.

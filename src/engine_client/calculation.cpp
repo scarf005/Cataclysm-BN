@@ -20,6 +20,7 @@
 #endif
 
 #include "cached_options.h"
+#include "cursesdef.h"
 #include "debug.h"
 #include "engine_client/calculation.h"
 #include "thread_pool.h"
@@ -31,8 +32,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <iostream>
 #include <mutex>
 #include <set>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -344,6 +347,31 @@ auto ask(const std::string& name, const json& input) -> std::expected<json, std:
     }
     thread_local auto link = connection{};
     return link.ask(name, input);
+}
+
+auto demand(
+    const std::string& name, const json& input,
+    const std::function<auto(const json&)->void>& decode) -> void {
+    const auto reason = [&]() -> std::optional<std::string> {
+        const auto answer = ask(name, input);
+        if (!answer) { return answer.error(); }
+        try {
+            decode(*answer);
+        } catch (const std::exception& error) {
+            return std::string("wrong answer: ") + error.what();
+        }
+        return std::nullopt;
+    }();
+    if (!reason) { return; }
+    const auto text = "The calculation " + name + " failed: " + *reason;
+    if (test_mode) { throw std::runtime_error(text); }
+    DebugLog(DL::Error, DC::Main) << text;
+    flush_debug_log();
+    if (!is_pool_worker_thread()) { catacurses::endwin(); }
+    // The client shows this line. An exception could end in a Lua script or a handler that goes on.
+    std::cerr << "mcp: the engine is exiting: " << text << ". The game goes on from the last save."
+              << std::endl;
+    std::_Exit(EXIT_FAILURE);
 }
 
 auto report(const std::string& name, const std::string& reason) -> void {

@@ -8,6 +8,9 @@
 #include "item_category.h"
 #include "itype.h"
 #include "map/map.h"
+#include "map/mapbuffer.h"
+#include "map/mapdata.h"
+#include "map/submap.h"
 #include "options.h"
 #include "rng.h"
 #include "rot.h"
@@ -16,6 +19,11 @@
 #include "weather/weather_gen.h"
 
 #include <algorithm>
+#include <compare>
+#include <iterator>
+#include <map>
+#include <ranges>
+#include <vector>
 
 namespace {
 
@@ -258,6 +266,62 @@ auto rot_location_of(const item& it, const temperature_flag fallback) -> rot_loc
     return {.pos = tripoint_bub_ms::zero(), .flag = fallback};
 }
 
+/// The hours that an item was away from the player: where, and after which time.
+struct missed_time {
+    point_abs_ms pos;
+    time_point since;
+    auto operator<(const missed_time& other) const -> bool {
+        return std::pair{pos, since} < std::pair{other.pos, other.since};
+    }
+};
+
+/// An hour apart from the first hour after `since`, and the rest up to an hour ago.
+auto missed_tracks(const missed_time& missed) -> std::vector<weather_track> {
+    const auto until = calendar::turn - 1_hours;
+    const auto hours = to_hours<int>(until - missed.since);
+    auto result = std::vector<weather_track>{};
+    if (hours > 0) {
+        result.push_back(
+            {.pos = missed.pos, .start = missed.since + 1_hours, .step = 1_hours, .count = hours});
+    }
+    if (missed.since + hours * 1_hours < until) {
+        result.push_back({.pos = missed.pos, .start = until});
+    }
+    return result;
+}
+
+using missed_temperatures = std::map<missed_time, std::vector<units::temperature>>;
+
+/// The answers of the current rot::weather_batch. Null outside of one.
+thread_local auto batch = static_cast<missed_temperatures*>(nullptr);
+/// While set, item::update_rot() only adds to it what it would ask for.
+thread_local auto wanted_by_batch = static_cast<missed_temperatures*>(nullptr);
+
+/// Ask for the temperatures of every entry in one query.
+auto fill(missed_temperatures& wanted) -> void {
+    auto query = weather_query{.seed = g != nullptr ? g->get_seed() : 0};
+    for (const auto& missed : wanted | std::views::keys) {
+        std::ranges::copy(missed_tracks(missed), std::back_inserter(query.tracks));
+    }
+    const auto found = get_weather().get_cur_weather_gen().temperatures(query);
+    auto next = found.begin();
+    for (auto& [missed, temperatures] : wanted) {
+        for (const auto& track : missed_tracks(missed)) {
+            temperatures.insert(temperatures.end(), next, next + track.count);
+            next += track.count;
+        }
+    }
+}
+
+/// Everything in @p it that rots, as item::actualize_rot() finds it.
+auto collect(item& it, const item::rot_context& context) -> void {
+    if (it.goes_bad()) {
+        it.update_rot(context);
+    } else if (!it.type->container || !it.type->container->preserves) {
+        for (auto* const inside : it.contents.all_items_top()) { collect(*inside, context); }
+    }
+}
+
 /// Temperature that update_rot applies right now to an item rotting in @p context.
 auto current_rot_temperature(const item::rot_context& context) -> units::temperature {
     const auto& weather = context.weather == nullptr ? get_weather() : *context.weather;
@@ -307,50 +371,87 @@ auto item::update_rot(const rot_context& context) -> void {
     // note we're also gated by item::processing_speed
     static constexpr auto smallest_interval = 10_minutes;
 
-    const auto& weather = context.weather == nullptr ? get_weather() : *context.weather;
-    const auto temp = current_rot_temperature(context);
+    // Food that is rotten twice over takes no more rot, and a root cellar and the underground have
+    // one temperature, so these need no weather.
+    const auto shelf_life = get_shelf_life();
+    const auto done = !is_corpse() && shelf_life != 0_turns && rot / shelf_life > 2.0;
+    const auto outdoors =
+        !done && context.position.z() >= 0
+        && context.temperature != temperature_flag::TEMP_ROOT_CELLAR;
+    const auto missed = missed_time{.pos = context.position.xy(), .since = last_rot_check};
+    const auto was_away = now - last_rot_check > 1_hours;
+    if (wanted_by_batch != nullptr) {
+        if (was_away && outdoors) { wanted_by_batch->try_emplace(missed); }
+        return;
+    }
 
-    auto time = last_rot_check;
+    const auto temp = current_rot_temperature(context);
     item_internal::scoped_goes_bad_cache _cache(this);
 
-    if (now - time > 1_hours) {
+    if (was_away) {
         // This code is for items that were left out of reality bubble for long time
-
-        const auto& wgen = weather.get_cur_weather_gen();
-        const auto seed = g != nullptr ? g->get_seed() : 0;
+        auto own = missed_temperatures{};
+        const auto known = batch != nullptr && batch->contains(missed);
+        if (outdoors && !known) {
+            own.try_emplace(missed);
+            fill(own);
+        }
+        const auto* const outdoor = outdoors ? &(known ? *batch : own).at(missed) : nullptr;
         // It's a modifier, so we need to subtract 0_f
         const auto local_mod =
             units::from_fahrenheit(g != nullptr && g->new_game ? 0 : context.local_temperature)
             - 0_f;
 
         // Process the past of this item since the last time it was processed
-        while (now - time > 1_hours) {
-            // Get the environment temperature
-            const auto time_delta = std::min(1_hours, now - 1_hours - time);
-            time += time_delta;
-
-            const auto env_temperature_raw = [&]() {
-                if (context.position.z() >= 0) {
-                    const auto weather_temperature = wgen.get_weather_temperature(
-                        context.position, time, calendar::config, seed);
-                    return weather_temperature + local_mod;
-                }
-                return temperatures::annual_average + local_mod;
-            }();
-
-            auto env_temperature_clipped =
-                clip_by_temperature_flag(env_temperature_raw, context.temperature);
-
-            // Calculate item rot
-            rot += calc_rot(time, env_temperature_clipped);
-            last_rot_check = time;
+        auto sample = size_t{0};
+        for (const auto& track : missed_tracks(missed)) {
+            for (const auto i : std::views::iota(0, track.count)) {
+                const auto time = track.start + track.step * i;
+                const auto raw =
+                    outdoor != nullptr ? outdoor->at(sample++) : temperatures::annual_average;
+                rot +=
+                    calc_rot(time, clip_by_temperature_flag(raw + local_mod, context.temperature));
+                last_rot_check = time;
+            }
         }
     }
 
     // Remaining <1 h from above
     // and items that are held near the player
-    if (now - time > smallest_interval) {
+    if (now - last_rot_check > smallest_interval) {
         rot += calc_rot(now, temp);
         last_rot_check = now;
     }
+}
+
+rot::weather_batch::weather_batch(mapbuffer& buffer, const std::vector<tripoint_abs_sm>& submaps)
+    : outermost(batch == nullptr) {
+    if (!outermost) { return; }
+    thread_local auto answers = missed_temperatures{};
+    answers.clear();
+    wanted_by_batch = &answers;
+    for (const auto& pos : submaps) {
+        const auto* const sm = buffer.lookup_submap_in_memory(pos);
+        // actualize_submap() leaves these alone as well.
+        if (sm == nullptr || sm->is_uniform || sm->last_touched == calendar::turn || pos.z() < 0) {
+            continue;
+        }
+        for (const auto i : std::views::iota(0, SEEX * SEEY)) {
+            const auto local = point_sm_ms(i % SEEX, i / SEEX);
+            const auto& items = sm->get_items(local);
+            if (items.empty() || sm->get_furn(local)->has_flag("DONT_REMOVE_ROTTEN")) { continue; }
+            for (auto* const it : items) {
+                if (it != nullptr && it->type != nullptr) {
+                    collect(*it, {.position = project_combine(pos, local)});
+                }
+            }
+        }
+    }
+    wanted_by_batch = nullptr;
+    if (!answers.empty()) { fill(answers); }
+    batch = &answers;
+}
+
+rot::weather_batch::~weather_batch() {
+    if (outermost) { batch = nullptr; }
 }
