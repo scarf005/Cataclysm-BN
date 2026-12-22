@@ -597,3 +597,7 @@ auto oter_get_rotation_string(const oter_id& oter) -> const std::string&;
  * Determine whether provided tile belongs to overmap connection.
  */
 auto belongs_to_connection(const overmap_connection_id& id, const oter_id& oter) -> bool;
+
+/// Asks whether exp-server can make overmaps with the data of these mods, so that nobody finds out
+/// in the middle of a game. Shows what it leaves out, and throws if a world with them cannot start.
+auto check_overmap_generation(const std::vector<mod_id>& mods) -> void;

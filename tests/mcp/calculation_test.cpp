@@ -435,6 +435,20 @@ TEST_CASE("a calculation goes on while the server says that it works", "[calcula
     }
 }
 
+/// Data that would stop generation must not wait until somebody walks to a new overmap.
+TEST_CASE("the data for overmaps is checked when a world loads", "[calculation][overmap]") {
+    auto result = json{{"skipped", {"no such tower"}}, {"refused", json::array()}};
+    const auto server = scripted_server([&](const json& request) {
+        CHECK(request.at("method") == "overmap.check/1");
+        CHECK(request.at("params").at("content").at(0).at("id") == "bn");
+        return line_of(request, {{"result", result}});
+    });
+    const auto check = [] { check_overmap_generation({mod_id("bn")}); };
+    CHECK(capture_debugmsg_during(check).contains("no such tower"));
+    result = {{"skipped", json::array()}, {"refused", {"no such road"}}};
+    CHECK_THROWS_WITH(check(), Catch::Contains("no such road"));
+}
+
 /// An overmap without contents must never replace anything in a save.
 TEST_CASE("an overmap that exp-server refuses is not saved", "[calculation][overmap]") {
     clear_all_state();

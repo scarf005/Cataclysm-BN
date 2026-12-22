@@ -1,6 +1,7 @@
 #include "overmap.h" // IWYU pragma: associated
 
 #include "all_enum_values.h"
+#include "cached_options.h"
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "catalua.h"
@@ -2571,7 +2572,36 @@ auto border(const overmap& om, const point_om_omt& first, const point& step) -> 
     return {{"edge", std::move(edge)}, {"connections_out", std::move(exits)}};
 }
 
+/// The folders of the mods in load order.
+auto content_of(const std::vector<mod_id>& mods) -> nlohmann::json {
+    auto content = nlohmann::json::array();
+    for (const auto& mod : mods) {
+        if (!mod.is_valid()) { continue; }
+        // The server may run in another folder.
+        const auto path = std::filesystem::absolute(mod->path).generic_string();
+        content.push_back({{"id", mod.str()}, {"path", path}});
+    }
+    return content;
+}
 } // namespace
+
+auto check_overmap_generation(const std::vector<mod_id>& mods) -> void {
+    // Tools that only read the data, such as --check-mods, run without the server.
+    if (test_mode && calculation::configured_server().port == 0) { return; }
+    const auto answer = calculation::ask("overmap.check/1", {{"content", content_of(mods)}});
+    auto refused = std::vector<std::string>{};
+    if (!answer) {
+        refused.push_back(answer.error());
+    } else {
+        for (const auto& reason : answer->at("skipped")) {
+            debugmsg("Overmaps come without a part of the data: %s", reason.get<std::string>());
+        }
+        refused = answer->at("refused").get<std::vector<std::string>>();
+    }
+    if (!refused.empty()) {
+        throw std::runtime_error("The world cannot have overmaps: " + join(refused, "\n"));
+    }
+}
 
 auto overmap::populate(const dimension_id& dim_id) -> void {
     // The names of cities and the words of radios. The rest comes from exp-server.
@@ -2600,13 +2630,6 @@ void overmap::generate(const dimension_id& dim_id) {
     }
 
     auto& buffer = get_overmapbuffer(dim_id);
-    auto content = nlohmann::json::array();
-    for (const auto& mod : world_generator->active_world->info->active_mod_order) {
-        if (!mod.is_valid()) { continue; }
-        // The server may run in another folder.
-        const auto path = std::filesystem::absolute(mod->path).generic_string();
-        content.push_back({{"id", mod.str()}, {"path", path}});
-    }
     auto neighbors = nlohmann::json::object();
     const auto add_neighbor =
         [&](const char* side, const point& offset, const point_om_omt& first, const point& step) {
@@ -2621,14 +2644,15 @@ void overmap::generate(const dimension_id& dim_id) {
     // Without an answer the game stops, so an overmap without its contents never reaches a save.
     calculation::demand(
         "overmap.generate/1",
-        {{"content", std::move(content)},
+        {{"content", content_of(world_generator->active_world->info->active_mod_order)},
          {"region", settings->id},
          {"options",
           {{"city_size", get_option<int>("CITY_SIZE")},
            {"city_spacing", get_option<int>("CITY_SPACING")},
            {"specials_density", get_option<float>("SPECIALS_DENSITY")},
            {"specials_spacing", get_option<int>("SPECIALS_SPACING")},
-           {"wander_spawns", get_option<bool>("WANDER_SPAWNS")}}},
+           {"wander_spawns", get_option<bool>("WANDER_SPAWNS")},
+           {"circle_distances", trigdist}}},
          {"seed", g->get_seed()},
          {"attempt", g->get_map_rerolls()},
          {"dimension", dim_id.str()},

@@ -71,6 +71,7 @@ auto limits_of(const std::string& name) -> limits {
     if (name == "overmap.generate/1") {
         return {.answer = 4 * max_line, .patience = std::chrono::seconds(60)};
     }
+    if (name == "overmap.check/1") { return {.patience = std::chrono::seconds(60)}; }
     return {};
 }
 
