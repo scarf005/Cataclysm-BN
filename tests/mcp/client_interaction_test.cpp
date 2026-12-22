@@ -1553,6 +1553,14 @@ auto absolute(const tripoint_bub_ms& at) -> engine_client::position {
     return engine_client::world::position_at(at);
 }
 
+/// Brings what the avatar sees up to date after the map or the avatar changed.
+auto look_again() -> void {
+    auto& here = get_map();
+    get_avatar().recalc_sight_limits();
+    here.build_map_cache(0, true);
+    here.update_visibility_cache(0);
+}
+
 auto offers(const tripoint_bub_ms& at, const std::string& id) -> bool {
     return std::ranges::contains(tile_ids(at), id);
 }
@@ -2114,6 +2122,30 @@ TEST_CASE(
     REQUIRE_FALSE(get_avatar().sees(zombie));
     CHECK_FALSE(engine_client::click_chooses(hidden, {}));
     CHECK_FALSE(engine_client::click_chooses(pickup_test_pos, {}));
+}
+
+/// A sealed container hides its contents even from beside it. The test looks at one that has
+/// nothing else to examine, empty and then full.
+TEST_CASE(
+    "a sealed container beside the avatar does not tell that something is inside",
+    "[client][interaction][mcp][engine_client_contract][tile_action]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    auto& here = get_map();
+    set_time(calendar::turn_zero + 12_hours);
+    const auto& all = furn_t::get_all();
+    const auto sealed = std::ranges::find_if(all, [](const auto& furniture) {
+        return furniture.has_flag("SEALED") && furniture.has_flag("CONTAINER")
+            && furniture.examine == &iexamine::none;
+    });
+    REQUIRE(sealed != all.end());
+    const auto beside = pickup_test_pos + tripoint_east;
+    here.furn_set(beside, sealed->id);
+    look_again();
+    const auto when_empty = tile_ids(beside);
+    here.add_item(beside, item::spawn("test_1kg_cube"));
+    REQUIRE(here.has_items(beside));
+    CHECK(tile_ids(beside) == when_empty);
 }
 
 TEST_CASE(

@@ -822,9 +822,8 @@ bool can_examine_at( const tripoint_bub_ms &p )
     if( here.has_flag( flag_CONSOLE, p ) ) {
         return true;
     }
-    // Beside a container the avatar sees into it; from afar its items must not give themselves away.
-    if( here.has_items( p ) && ( square_dist( p, u.bub_pos() ) <= 1 ||
-                                 here.could_see_items( p, u ) ) ) {
+    // A container hides its items from afar and a sealed one from everywhere: they must not give themselves away.
+    if( here.sees_some_items( p, u ) ) {
         return true;
     }
     const furn_t &xfurn_t = here.furn( p ).obj();
