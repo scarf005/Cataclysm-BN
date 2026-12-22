@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <exception>
 #include <expected>
 #include <functional>
@@ -23,6 +24,9 @@ struct server {
     int port = 0;
     /// Never write it to a log.
     std::string token;
+    /// How long the server may be silent. One that works says so every two seconds, and one that
+    /// died closes the connection, so only a frozen one is silent for longer.
+    std::chrono::milliseconds patience = std::chrono::seconds(60);
 };
 
 /// The server that the environment named at the start of the program.

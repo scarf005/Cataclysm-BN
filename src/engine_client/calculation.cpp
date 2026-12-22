@@ -59,21 +59,13 @@ constexpr auto protocol_version = 1;
 /// The longest request. exp-server has the same limit.
 constexpr auto max_line = size_t{4} * 1024 * 1024;
 
-struct limits {
-    /// The longest line with an answer. exp-server has the same limit.
-    size_t answer = max_line;
-    /// How long the server may be silent. Only a broken one is silent for so long: it says every
-    /// two seconds that a slow calculation goes on, however long that takes on a busy machine.
-    std::chrono::seconds patience = std::chrono::seconds(5);
-};
-
-auto limits_of(const std::string& name) -> limits {
-    if (name == "overmap.generate/1") {
-        return {.answer = 4 * max_line, .patience = std::chrono::seconds(60)};
-    }
-    if (name == "overmap.check/1") { return {.patience = std::chrono::seconds(60)}; }
-    return {};
+/// The longest line with an answer. exp-server has the same limits.
+auto longest_answer(const std::string& name) -> size_t {
+    return name == "overmap.generate/1" ? 4 * max_line : max_line;
 }
+
+/// The system takes a connection even while the server is frozen, so this needs less patience.
+constexpr auto connect_patience = std::chrono::milliseconds(5000);
 
 /// How often a waiting game thread tells the client that it is alive.
 constexpr auto tick = std::chrono::milliseconds(100);
@@ -93,7 +85,8 @@ auto take_variable(const char* name) -> std::string {
 
 auto server_from_environment() -> calculation::server {
     const auto port = take_variable(port_variable);
-    auto found = calculation::server{.port = 0, .token = take_variable(token_variable)};
+    auto found = calculation::server{};
+    found.token = take_variable(token_variable);
     std::from_chars(port.data(), port.data() + port.size(), found.port);
     if (found.port < 1 || found.port > 65535) { found.port = 0; }
     return found;
@@ -104,9 +97,10 @@ const auto initial_server = server_from_environment();
 auto current_server = initial_server;
 /// Counts the calls of use_server(), so that every thread leaves its old connection.
 auto generation = std::atomic<std::uint64_t>{1};
-/// The port refused a connection or did not take it in time. It belongs to one session, so nobody
-/// will listen on it again, and later calculations do not wait for it.
+/// The port refused a connection. It belongs to one session, so nobody will listen on it again.
 auto gone = std::atomic<bool>{false};
+/// The port did not take the last connection in time. The next one gets only a moment.
+auto stuck = std::atomic<bool>{false};
 
 /// Workers cannot show a message, so theirs wait for the main thread.
 auto reports_lock = std::mutex{};
@@ -131,18 +125,23 @@ auto set_blocking(socket_type handle, bool blocking) -> bool {
 #endif
 }
 
+enum class connected { yes, refused, no };
+
 /// Connect within `limit`. Windows has no option for that, so this waits for the socket itself.
 auto connect_within(socket_type handle, const sockaddr_in& address, std::chrono::milliseconds limit)
-    -> bool {
-    if (!set_blocking(handle, false)) { return false; }
+    -> connected {
+    if (!set_blocking(handle, false)) { return connected::no; }
     const auto* const target = reinterpret_cast<const sockaddr*>(&address);
     if (connect(handle, target, sizeof(address)) != 0) {
 #if defined(_WIN32)
-        if (WSAGetLastError() != WSAEWOULDBLOCK) { return false; }
+        constexpr auto refused = WSAECONNREFUSED;
+        if (WSAGetLastError() != WSAEWOULDBLOCK) { return connected::no; }
         auto ready = WSAPOLLFD{.fd = handle, .events = POLLOUT, .revents = 0};
         const auto count = WSAPoll(&ready, 1, static_cast<int>(limit.count()));
 #else
-        if (errno != EINPROGRESS) { return false; }
+        constexpr auto refused = ECONNREFUSED;
+        if (errno == refused) { return connected::refused; }
+        if (errno != EINPROGRESS) { return connected::no; }
         auto ready = pollfd{.fd = handle, .events = POLLOUT, .revents = 0};
         const auto count = poll(&ready, 1, static_cast<int>(limit.count()));
 #endif
@@ -151,10 +150,10 @@ auto connect_within(socket_type handle, const sockaddr_in& address, std::chrono:
         auto* const text = reinterpret_cast<char*>(&error);
         if (count <= 0 || getsockopt(handle, SOL_SOCKET, SO_ERROR, text, &size) != 0
             || error != 0) {
-            return false;
+            return error == refused ? connected::refused : connected::no;
         }
     }
-    return set_blocking(handle, true);
+    return set_blocking(handle, true) ? connected::yes : connected::no;
 }
 
 auto was_interrupted() -> bool {
@@ -205,16 +204,16 @@ public:
         const auto now = generation.load();
         if (now != generation_) { disconnect(); }
         generation_ = now;
-        const auto own = limits_of(name);
-        longest_ = own.answer;
-        patience_ = own.patience;
-        deadline_ = clock_type::now() + patience_;
+        longest_ = longest_answer(name);
+        deadline_ = clock_type::now() + current_server.patience;
         const auto reused = handle_ != no_socket;
         // A repeat keeps the id, so that a server could recognize it.
         const auto request = json{{"id", ++id_}, {"method", name}, {"params", input}};
         auto answer = attempt(request);
-        // The server may have closed an old connection. A second request changes nothing there.
-        if (!answer && reused && handle_ == no_socket && clock_type::now() < deadline_) {
+        // The server may have closed an old connection, or the computer slept and the time ran out.
+        // A second request changes nothing there.
+        if (!answer && reused && handle_ == no_socket) {
+            deadline_ = clock_type::now() + current_server.patience;
             answer = attempt(request);
         }
         return answer;
@@ -256,10 +255,11 @@ private:
         if (!set_option(handle_, {.level = IPPROTO_TCP, .name = TCP_NODELAY}, 1) || !limit_wait()) {
             return broken("could not set up the socket");
         }
-        const auto left = std::chrono::ceil<std::chrono::milliseconds>(
-            deadline_ - clock_type::now());
-        if (!connect_within(handle_, address, left)) {
-            gone = true;
+        const auto limit = stuck ? tick : std::min(connect_patience, current_server.patience);
+        const auto result = connect_within(handle_, address, limit);
+        stuck = result == connected::no;
+        if (result != connected::yes) {
+            if (result == connected::refused) { gone = true; }
             return broken("could not connect to the server");
         }
         const auto hello = exchange(
@@ -273,7 +273,7 @@ private:
         return {};
     }
 
-    /// Let the next call on the socket wait until the deadline at most.
+    /// Let the next send wait until the deadline at most.
     auto limit_wait() -> bool {
         const auto left =
             std::chrono::ceil<std::chrono::milliseconds>(deadline_ - clock_type::now()).count();
@@ -285,8 +285,7 @@ private:
         limit.tv_sec = left / 1000;
         limit.tv_usec = left % 1000 * 1000;
 #endif
-        return set_option(handle_, {.level = SOL_SOCKET, .name = SO_RCVTIMEO}, limit)
-            && set_option(handle_, {.level = SOL_SOCKET, .name = SO_SNDTIMEO}, limit);
+        return set_option(handle_, {.level = SOL_SOCKET, .name = SO_SNDTIMEO}, limit);
     }
 
     auto exchange(json request) -> std::expected<json, std::string> {
@@ -305,7 +304,7 @@ private:
         do {
             if (!receive_line(line, notice)) { return broken("the server did not answer"); }
             reply = json::parse(line, nullptr, false);
-            deadline_ = clock_type::now() + patience_;
+            deadline_ = clock_type::now() + current_server.patience;
         } while (reply.is_object() && reply.value("method", json{}) == "exp.calc.working");
         // The server sends nothing after an answer.
         if (!rest_.empty()) { return broken("the server sent more than an answer"); }
@@ -349,7 +348,7 @@ private:
     auto receive_line(std::string& line, game_client::waiting_notice& notice) -> bool {
         char buffer[16384];
         auto searched = size_t{0};
-        while (limit_wait()) {
+        while (true) {
             if (const auto end = rest_.find('\n', searched); end != std::string::npos) {
                 line.assign(rest_, 0, end);
                 rest_.erase(0, end + 1);
@@ -357,9 +356,13 @@ private:
             }
             searched = rest_.size();
             if (searched >= longest_) { return false; }
-            // Only the game thread may write to the client.
-            if (!is_pool_worker_thread() && !is_readable()) {
-                notice.refresh();
+            // Look once more after the deadline: if the computer slept, the server just woke as
+            // well.
+            const auto late = clock_type::now() >= deadline_;
+            if (!is_readable()) {
+                if (late) { return false; }
+                // Only the game thread may write to the client.
+                if (!is_pool_worker_thread()) { notice.refresh(); }
                 continue;
             }
             const auto count = recv(handle_, buffer, static_cast<int>(sizeof(buffer)), 0);
@@ -367,14 +370,12 @@ private:
             if (count <= 0) { return false; }
             rest_.append(buffer, static_cast<size_t>(count));
         }
-        return false;
     }
 
     socket_type handle_ = no_socket;
     std::uint64_t generation_ = 0;
     std::uint64_t id_ = 0;
     size_t longest_ = max_line;
-    std::chrono::seconds patience_{};
     clock_type::time_point deadline_;
     /// What came after the last whole line.
     std::string rest_;
@@ -389,6 +390,7 @@ auto configured_server() -> const server& { return initial_server; }
 auto use_server(server other) -> void {
     current_server = std::move(other);
     gone = false;
+    stuck = false;
     ++generation;
 }
 

@@ -32,6 +32,7 @@
 #    include <algorithm>
 #    include <atomic>
 #    include <chrono>
+#    include <csignal>
 #    include <fcntl.h>
 #    include <functional>
 #    include <netinet/in.h>
@@ -39,6 +40,7 @@
 #    include <poll.h>
 #    include <string>
 #    include <sys/socket.h>
+#    include <sys/wait.h>
 #    include <thread>
 #    include <unistd.h>
 #    include <utility>
@@ -63,12 +65,14 @@ auto line_of(const json& request, const json& rest) -> std::string {
 /// A server that greets with any token and answers calculations from a script, one connection at a
 /// time. The configured server returns when it is destroyed.
 struct scripted_server {
-    explicit scripted_server(script answer)
+    using duration = std::chrono::milliseconds;
+    explicit scripted_server(script answer, duration patience = std::chrono::seconds(60))
         : scripted_server(
               telling_script([answer = std::move(answer)](const json& request, const auto&) {
                   return answer(request);
-              })) {}
-    explicit scripted_server(telling_script answer) {
+              }),
+              patience) {}
+    explicit scripted_server(telling_script answer, duration patience = std::chrono::seconds(60)) {
         listener = socket(AF_INET, SOCK_STREAM, 0);
         auto address = sockaddr_in{};
         address.sin_family = AF_INET;
@@ -77,7 +81,8 @@ struct scripted_server {
         REQUIRE(bind(listener, reinterpret_cast<const sockaddr*>(&address), size) == 0);
         REQUIRE(listen(listener, 8) == 0);
         REQUIRE(getsockname(listener, reinterpret_cast<sockaddr*>(&address), &size) == 0);
-        calculation::use_server({.port = ntohs(address.sin_port), .token = "secret"});
+        calculation::use_server(
+            {.port = ntohs(address.sin_port), .token = "secret", .patience = patience});
         thread = std::jthread([this, answer = std::move(answer)](const std::stop_token& stop) {
             while (wait_for(listener, stop)) {
                 serve(accept(listener, nullptr, nullptr), answer, stop);
@@ -109,7 +114,11 @@ private:
         ++connections;
         const auto cleanup = on_out_of_scope([peer] { close(peer); });
         const auto tell = [peer](const std::string& text) {
+#    if defined(MSG_NOSIGNAL)
+            send(peer, text.data(), text.size(), MSG_NOSIGNAL);
+#    else
             send(peer, text.data(), text.size(), 0);
+#    endif
         };
         auto line = std::string{};
         auto c = char{};
@@ -311,6 +320,43 @@ TEST_CASE("a calculation survives the loss of an idle connection", "[calculation
     CHECK(ids.at(2) == ids.at(3));
 }
 
+/// A computer that sleeps, or a frozen server, takes longer than the patience. The game must go on
+/// after that, with the answer that came late or with a new one.
+TEST_CASE("a calculation survives a server that was frozen", "[calculation]") {
+    constexpr auto patience = std::chrono::milliseconds(1000);
+    auto asked = 0;
+    auto freeze = std::function<auto()->void>{};
+    const auto server = scripted_server(
+        [&](const json& request) {
+            if (++asked == 2) { freeze(); }
+            return line_of(request, {{"result", asked}});
+        },
+        patience);
+    CHECK(calculation::ask("test/1", nullptr) == json(1));
+    SECTION("without the game") {
+        freeze = [&] { std::this_thread::sleep_for(patience * 3 / 2); };
+        CHECK(calculation::ask("test/1", nullptr) == json(3));
+        CHECK(server.connections == 2);
+    }
+    SECTION("together with the game") {
+        // The child stops this whole program. After that the answer comes within a moment, or on a
+        // busy machine after a repeat.
+        freeze = [&] {
+            const auto parent = getpid();
+            if (fork() == 0) {
+                kill(parent, SIGSTOP);
+                usleep(1'500'000);
+                kill(parent, SIGCONT);
+                _exit(0);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        };
+        CHECK(calculation::ask("test/1", nullptr).has_value());
+        CHECK_NOFAIL(server.connections == 1);
+        wait(nullptr);
+    }
+}
+
 /// The port of a session that ended refuses connections. The wait must be short, and later requests
 /// must not try again.
 TEST_CASE("a calculation fails at once when the server is gone", "[calculation]") {
@@ -334,7 +380,8 @@ TEST_CASE("a calculation fails at once when the server is gone", "[calculation]"
 }
 
 /// A security program can drop connections instead of refusing them. Only the first calculation may
-/// wait for that: at most its 5 seconds, and nothing for the later ones.
+/// wait for that, and only 5 of its 60 seconds. The later ones try for a moment, so that the game
+/// notices when the port takes connections again.
 TEST_CASE("a calculation does not wait twice for a server that takes nobody", "[calculation]") {
     const auto restore = on_out_of_scope([] {
         calculation::use_server(calculation::configured_server());
@@ -357,9 +404,11 @@ TEST_CASE("a calculation does not wait twice for a server that takes nobody", "[
     }
     calculation::use_server({.port = ntohs(address.sin_port), .token = "secret"});
     const auto start = std::chrono::steady_clock::now();
-    CHECK_FALSE(calculation::ask("test/1", nullptr).has_value());
-    CHECK(calculation::ask("test/1", nullptr).error() == "the server is gone");
-    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(8));
+    CHECK(calculation::ask("test/1", nullptr).error() == "could not connect to the server");
+    const auto again = std::chrono::steady_clock::now();
+    CHECK(again - start < std::chrono::seconds(7));
+    CHECK(calculation::ask("test/1", nullptr).error() == "could not connect to the server");
+    CHECK(std::chrono::steady_clock::now() - again < std::chrono::seconds(1));
 }
 
 /// An overmap can be longer than any other answer. Each name has its own limit.
@@ -405,34 +454,38 @@ TEST_CASE("the wait for an overmap is long and ends with the server", "[calculat
     }
 }
 
-/// Each line that says that the work goes on renews the time. The first ones take longer than the 5
-/// seconds of this calculation, and the last one may share a packet with the answer.
+/// Each line that says that the work goes on renews the time. Together they take longer than
+/// the patience, and the last one may share a packet with the answer.
 TEST_CASE("a calculation goes on while the server says that it works", "[calculation]") {
     const auto working = std::string("{\"jsonrpc\":\"2.0\",\"method\":\"exp.calc.working\"}\n");
     const auto start = std::chrono::steady_clock::now();
     const auto waited = [&] { return std::chrono::steady_clock::now() - start; };
     SECTION("until the answer") {
-        const auto server = scripted_server([&](const json& request, const auto& tell) {
-            for (auto i = 0; i < 2; ++i) {
-                std::this_thread::sleep_for(std::chrono::seconds(3));
-                tell(working);
-            }
-            return working + line_of(request, {{"result", 1}});
-        });
+        const auto server = scripted_server(
+            telling_script([&](const json& request, const auto& tell) {
+                for (auto i = 0; i < 2; ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+                    tell(working);
+                }
+                return working + line_of(request, {{"result", 1}});
+            }),
+            std::chrono::seconds(2));
         CHECK(calculation::ask("test/1", nullptr) == json(1));
-        CHECK(waited() >= std::chrono::seconds(6));
+        CHECK(waited() >= std::chrono::milliseconds(2400));
         CHECK(calculation::ask("test/1", nullptr) == json(1));
         CHECK(server.connections == 1);
     }
     SECTION("until the server falls silent") {
-        const auto server = scripted_server([&](const json&, const auto& tell) {
-            tell(working);
-            std::this_thread::sleep_for(std::chrono::seconds(7));
-            return std::string{};
-        });
+        const auto server = scripted_server(
+            telling_script([&](const json&, const auto& tell) {
+                tell(working);
+                std::this_thread::sleep_for(std::chrono::seconds(4));
+                return std::string{};
+            }),
+            std::chrono::seconds(2));
         CHECK(calculation::ask("test/1", nullptr).error() == "the server did not answer");
-        CHECK(waited() >= std::chrono::seconds(5));
-        CHECK(waited() < std::chrono::seconds(7));
+        CHECK(waited() >= std::chrono::seconds(2));
+        CHECK(waited() < std::chrono::seconds(4));
     }
 }
 
