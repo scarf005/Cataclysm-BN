@@ -1286,46 +1286,6 @@ void map::vehmove() {
     });
 }
 
-auto map::vehproceed(VehicleList& vehicle_list) -> bool {
-    wrapped_vehicle* cur_veh = nullptr;
-    float max_of_turn = 0;
-    // First horizontal movement
-    for (wrapped_vehicle& vehs_v : vehicle_list) {
-        if (vehs_v.v->of_turn > max_of_turn) {
-            cur_veh = &vehs_v;
-            max_of_turn = cur_veh->v->of_turn;
-        }
-    }
-
-    // Then vertical-only movement
-    if (cur_veh == nullptr) {
-        for (wrapped_vehicle& vehs_v : vehicle_list) {
-            if (vehs_v.v->is_falling
-                || (vehs_v.v->is_aircraft() && vehs_v.v->get_z_change() != 0)) {
-                cur_veh = &vehs_v;
-                break;
-            }
-        }
-    }
-
-    if (cur_veh == nullptr) { return false; }
-
-    cur_veh->v = cur_veh->v->act_on_map();
-    if (cur_veh->v == nullptr) { vehicle_list = get_vehicles(); }
-
-    // confirm that veh_in_active_range is still correct for each z-level
-    for (int zlev = -OVERMAP_DEPTH; zlev <= OVERMAP_HEIGHT; ++zlev) {
-        level_cache& cache = get_cache(zlev);
-
-        // Check if any vehicles exist in the active range for this z-level
-        cache.veh_in_active_range =
-            cache.veh_in_active_range
-            && std::ranges::any_of(cache.veh_exists_at, [](bool veh_exists) { return veh_exists; });
-    }
-
-    return true;
-}
-
 static auto sees_veh(const Creature& c, vehicle& veh, bool force_recalc) -> bool {
     const auto& veh_points = veh.get_points(force_recalc);
     return std::ranges::any_of(veh_points, [&c](const tripoint_abs_ms& pt) {
@@ -3232,16 +3192,6 @@ auto map::is_sheltered(const tripoint_bub_ms& p) const -> bool {
         sm->rebuild_outside_cache(above, project_to<coords::sm>(p));
     }
     return sm->sheltered_cache[l.x()][l.y()];
-}
-
-auto map::get_transparency(const tripoint_bub_ms& p) const -> float {
-    point_sm_ms l;
-    submap* sm = get_submap_at(p, l);
-    if (!sm) { return LIGHT_TRANSPARENCY_SOLID; }
-    if (sm->transparency_dirty) {
-        sm->rebuild_transparency_cache(*this, project_to<coords::sm>(p));
-    }
-    return sm->transparency_cache[l.x()][l.y()];
 }
 
 auto map::is_last_ter_wall(
@@ -7877,19 +7827,6 @@ auto map::apply_boundary_overlay(submap& sm, const tripoint_abs_sm& pos) -> void
         });
 }
 
-void map::loadn(const point_bub_sm& grid, const bool update_vehicles) {
-    const auto actualize_loaded_grid = [&](const tripoint_bub_sm& grid_pos) {
-        const auto abs_pos =
-            tripoint_abs_sm(abs_sub.x() + grid_pos.x(), abs_sub.y() + grid_pos.y(), grid_pos.z());
-        MAPBUFFER_REGISTRY.get(bound_dimension_).actualize_submap(abs_pos);
-    };
-    for (const auto gridz : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
-        const auto grid_pos = tripoint_bub_sm(grid, gridz);
-        loadn(grid_pos, update_vehicles);
-        actualize_loaded_grid(grid_pos);
-    }
-}
-
 auto map::get_submaps_with_active_items() const -> std::set<tripoint_abs_sm> {
     return get_mapbuffer().get_submaps_with_active_items();
 }
@@ -9459,16 +9396,6 @@ auto map::find_furnitures_with_flag_in_omt(const tripoint_bub_ms& p, const std::
     return furn_locs;
 };
 
-auto map::find_furnitures_with_flag_in_radius(
-    const tripoint_bub_ms& center, size_t radius, const std::string& flag, size_t radiusz)
-    -> std::list<tripoint_bub_ms> {
-    std::list<tripoint_bub_ms> furn_locs;
-    for (const auto& furn_loc : points_in_radius(center, radius, radiusz)) {
-        if (has_flag_furn(flag, furn_loc)) { furn_locs.push_back(furn_loc); }
-    }
-    return furn_locs;
-}
-
 auto map::find_furnitures_or_vparts_with_flag_in_radius(
     const tripoint_bub_ms& center, size_t radius, const std::string& flag, size_t radiusz)
     -> std::list<tripoint_bub_ms> {
@@ -9642,18 +9569,6 @@ auto map::check_and_set_seen_cache(const tripoint_bub_ms& p) const -> bool {
     if (!ch.map_memory_seen_cache[offset]) {
         ch.map_memory_seen_cache.set(offset);
         return true;
-    }
-    return false;
-}
-
-auto map::is_map_cache_valid(const int zlev) -> bool {
-    if (inbounds_z(zlev)) {
-        level_cache& ch = get_cache(zlev);
-        // NOTE: Purposely excludes visibility cache, that is handled seperately in the game loop
-        return ch.floor_cache_dirty.any() || ch.transparency_cache_dirty.any()
-            || ch.absorption_cache_dirty.any() || ch.sound_wall_cache_dirty.any()
-            || ch.seen_cache_dirty || ch.lightmap_dirty || ch.outside_cache_dirty.any()
-            || ch.suspension_cache_dirty;
     }
     return false;
 }

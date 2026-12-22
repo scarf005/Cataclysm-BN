@@ -314,10 +314,6 @@ public:
         view_center = p;
         return *this;
     }
-    constexpr auto center_at_avatar() -> drawsq_params& {
-        view_center = tripoint_bub_ms(tripoint_min);
-        return *this;
-    }
     auto center() const -> tripoint_bub_ms;
     //@}
 };
@@ -529,12 +525,6 @@ struct sound_instance_cache {
     // vector accesses DOES NOT REFLECT ACTUAL LOADED-AREA DIMENSIONS.
     // auto idx(int x, int y) const -> int { return x * (2 * flood_radius) + y; }
 
-    // Returns corresponding flood envelope volume index provided a relative point.
-    // Use carefully.
-    auto env_index(const point_rel_ms& p) const -> int {
-        return ((p.x()) * ((2 * flood_radius) + 1) + (p.y()));
-    }
-
     // Returns the corresponding flood envelope volume index provided a bubble point.
     auto p_to_env_index(const point_bub_ms& p) const -> int {
         return ((p.x() - offset_x) * ((2 * flood_radius) + 1) + (p.y() - offset_y));
@@ -557,12 +547,6 @@ struct sound_instance_cache {
         return (tp.x() - offset_x) >= 0 && (tp.y() - offset_y) >= 0
             && (tp.x() - offset_x) < get_flood_envelope_by_enum(dist_enum)
             && (tp.y() - offset_y) < get_flood_envelope_by_enum(dist_enum);
-    }
-
-    // Returns true if a given point is on the border of the flood envelope.
-    auto on_envelope_border(const point_bub_ms& p) const -> bool {
-        return (p.x() - offset_x) == 0 || (p.x() - offset_x) == (flood_radius * 2)
-            || (p.y() - offset_y) == 0 || (p.y() - offset_y) == (flood_radius * 2);
     }
 
     // Checks if a bubble tripoint is within the floodfill envelope. Returns the volume if true, -1
@@ -671,14 +655,6 @@ struct sound_cache {
 
     std::vector<sound_instance_cache> sound_instances;
 
-    // Return the radius to flood a sound out to from the provided enum.
-    auto flood_radius_by_enum(const enum sound_vol_for_flood_dist& dist_enum) const -> int {
-        return get_flood_radius_by_enum(dist_enum);
-    }
-    // Return a sorting enum provided a dB volume short.
-    auto flood_dist_enum_by_volume(const short& dB_vol) const -> sound_vol_for_flood_dist {
-        return get_flood_dist_enum(dB_vol);
-    }
     // Generated and checked against while informing monster AI of sounds.
     // MUST be cleared after all monsters are informed of sounds, or if the sound cache gets culled.
     // Wanted this to contain a vector of pointers, but then we would always loose the sounds it
@@ -857,7 +833,6 @@ public:
     auto take_memory_seen_cache_dirty_points(int zlev) -> std::vector<tripoint_bub_ms>;
     auto mark_memory_seen_cache_dirty_all_clean(int zlev) -> void;
 
-    auto is_map_cache_valid(const int zlev) -> bool;
     void invalidate_map_cache(const int zlev);
 
     /// Mark lightmap_dirty for every loaded z-level.
@@ -901,10 +876,6 @@ public:
     auto apparent_light_at(
         const tripoint_bub_ms& p, const visibility_variables& cache, int dist) const -> lit_level;
     auto get_visibility(lit_level ll, const visibility_variables& cache) const -> visibility_type;
-
-    // See field.cpp
-    auto get_wind_blockers(const int& winddirection, const tripoint_bub_ms& pos)
-        -> std::tuple<maptile, maptile, maptile>;
 
     /** Draw a visible part of the map into `w`.
      *
@@ -963,7 +934,6 @@ public:
     auto maptile_at_internal(const tripoint_bub_ms& p) const -> maptile;
 
 private:
-    void create_hot_air(const tripoint_bub_ms& p, int intensity);
     auto burn_body_part(player& u, field_entry& cur, body_part bp, int scale) -> int;
 
 public:
@@ -1153,8 +1123,6 @@ public:
     void destroy_vehicle(vehicle* veh);
     // Vehicle movement
     void vehmove();
-    // Selects a vehicle to move, returns false if no moving vehicles
-    auto vehproceed(VehicleList& vehicle_list) -> bool;
 
     // Vehicles
     auto get_vehicles(const tripoint_bub_sm& start, const tripoint_bub_sm& end) -> VehicleList;
@@ -1379,8 +1347,6 @@ public:
     // True when the tile has some overhead coverage within 3×3 (floor or sheltered tile
     // at z+1).  A tile can be outside yet sheltered (building overhang).
     auto is_sheltered(const tripoint_bub_ms& p) const -> bool;
-    /// Per-submap terrain transparency for game logic (works at any loaded position).
-    auto get_transparency(const tripoint_bub_ms& p) const -> float;
 
     /**
      * Returns whether or not the terrain at the given location can be dived into
@@ -2102,7 +2068,6 @@ private:
 
 protected:
     void loadn(const tripoint_bub_sm& grid, bool update_vehicles, bool incremental = false);
-    void loadn(const point_bub_sm& grid, bool update_vehicles);
     /**
      * Apply the dimension boundary terrain overlay to the edge tiles of @p sm at
      * absolute submap position @p pos.  Only operates when the map has active
@@ -2200,11 +2165,6 @@ protected:
 
     inline auto reality_bubble_2D_bounds() const -> inclusive_rectangle<point_bub_sm> {
         return {point_bub_sm::zero(), point_bub_sm(my_MAPSIZE - 1, my_MAPSIZE - 1)};
-    }
-
-    inline auto reality_bubble_3D_bounds() const -> inclusive_cuboid<tripoint_bub_sm> {
-        return {tripoint_bub_sm(0, 0, -OVERMAP_DEPTH),
-                tripoint_bub_sm(my_MAPSIZE - 1, my_MAPSIZE - 1, OVERMAP_HEIGHT)};
     }
 
     inline auto bubble_submaps() const -> tripoint_range<tripoint_bub_sm> {
@@ -2566,10 +2526,6 @@ public:
     auto find_furnitures_with_flag_in_omt(const tripoint_bub_ms& p, const std::string& flag)
         -> std::vector<tripoint_bub_ms>;
 
-    /**returns positions of furnitures with matching flag in the specified radius*/
-    auto find_furnitures_with_flag_in_radius(
-        const tripoint_bub_ms& center, size_t radius, const std::string& flag, size_t radiusz = 0)
-        -> std::list<tripoint_bub_ms>;
     /**returns positions of furnitures or vehicle parts with matching flag in the specified radius*/
     auto find_furnitures_or_vparts_with_flag_in_radius(
         const tripoint_bub_ms& center, size_t radius, const std::string& flag, size_t radiusz = 0)

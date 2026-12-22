@@ -663,8 +663,6 @@ class item : public location_visitable<item>, public game_object<item>
         /** Gets @ref itype::attacks, modified by this item modifiers (gunmods, DIAMOND etc.) */
         std::map<std::string, attack_statblock> get_attacks() const;
 
-        /** All damage types this item deals when used in melee (no skill modifiers etc. applied). */
-        damage_instance base_damage_melee() const;
         /** All damage types this item deals when thrown (no skill modifiers etc. applied). */
         damage_instance base_damage_thrown() const;
 
