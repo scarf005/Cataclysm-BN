@@ -89,4 +89,11 @@
     "rating": "bad",
     "permanent": true,
   },
+  {
+    "type": "effect_type",
+    "id": "test_clairvoyance",
+    "name": ["Test clairvoyance"],
+    "desc": ["You sense everything nearby."],
+    "flags": ["EFFECT_CLAIRVOYANCE_PLUS"],
+  },
 ]
