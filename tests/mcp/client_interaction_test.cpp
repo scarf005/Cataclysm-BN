@@ -1744,6 +1744,10 @@ TEST_CASE(
     CHECK(sheet->affordances.empty());
     CHECK(sheet->focus_row == "skill:melee");
     CHECK(get_avatar().moves == moves);
+    // A client asks for a tab by the tab's own id, and is shown that tab at its first line.
+    const auto tab = panel("character", "encumbrance");
+    REQUIRE(tab);
+    CHECK(tab->focus_row.starts_with("part:"));
     CHECK_FALSE(panel("inventory", ""));
     CHECK(engine_client::decode_panel_request(R"({"epoch":"e","panel":"character"})"));
     CHECK_FALSE(engine_client::decode_panel_request(R"({"epoch":"e"})"));

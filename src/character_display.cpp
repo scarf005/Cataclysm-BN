@@ -1878,7 +1878,12 @@ auto character_display::passive_sheet( const Character &you,
     const auto lists = display_lists{ .traits = sheet.traits, .bionics = sheet.bionics, .effects = sheet.effects, .skills = sheet.skills };
     // A passive read runs no hook.
     auto state = display_state{ .you = you, .lists = lists, .passive = true };
+    // `row` names a line, or the tab to show from its first line.
     for( const auto shown : display_tabs ) {
+        if( tab_key( shown ) == row ) {
+            state.tab = shown;
+            break;
+        }
         const auto ids = line_ids( { .you = you, .tab = shown, .lists = lists } );
         if( const auto found = std::ranges::find( ids, row ); found != ids.end() ) {
             state.tab = shown;
