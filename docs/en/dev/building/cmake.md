@@ -186,7 +186,7 @@ This will place the executable into `out/build/linux-slim/src/` or `out/build/os
 > [!TIP]
 > To build with [clang-tidy plugin](../workflow/tooling.md#clang-tidy) and tracy profiler support, try `linux-full`.
 >
-> - Use `just build [tiles|curses|all] [--tests] [--no-sound]` to build the game with `linux-full` on Linux and `osx-arm-slim` on macOS (Apple Silicon).
+> - Use `just build [tiles|curses|all] [--tests] [--no-sound]` to build the game with `linux-full` on Linux and `osx-arm-slim` on macOS (Apple Silicon). `just build mcp` builds the headless engine with `linux-headless`.
 > - Add `--tests` to build the tests instead.
 > - Use `just run [tiles|curses] [game args...]` to rebuild and run the game.
 > - Use `just test [tiles|curses] [Catch2 args...]` to rebuild and run the tests with the SDL `offscreen` video driver on any display server.
@@ -422,6 +422,7 @@ Check the [cmake docs](https://cmake.org/cmake/help/latest/manual/cmake-presets.
 | `linux-curses`             | Linux Slim Build (Curses)                           |
 | `linux-slim`               | Linux Slim Build (Tiles, Sounds)                    |
 | `linux-full`               | Linux Full Build (Tiles, Sounds, Clang-Tidy, Tracy) |
+| `linux-headless`           | Linux Headless Engine                               |
 | `linux-cross-aarch64`      |                                                     |
 | `linux-slim-cross-aarch64` |                                                     |
 | `linux-full-cross-aarch64` |                                                     |

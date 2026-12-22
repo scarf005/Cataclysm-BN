@@ -1,6 +1,8 @@
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 
 preset := if os() == "macos" { "osx-arm-slim" } else { "linux-full" }
+# The headless engine alone builds with the options of the shipped engine, so that both share ccache.
+headless := if os() == "linux" { "linux-headless" } else { preset }
 
 default:
     @just --list
@@ -10,7 +12,7 @@ default:
 build *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    frontend=tiles sound=ON tests=false dir=out/build/{{preset}}
+    frontend=tiles sound=ON tests=false preset={{preset}} frontends="-DTILES=ON -DCURSES=ON -DMCP=ON"
     for arg in "$@"; do
         case $arg in
             tiles | curses | mcp | all) frontend=$arg ;;
@@ -29,6 +31,8 @@ build *args:
         mcp) targets=$mcp ;;
         all) targets="$tiles $curses $mcp" ;;
     esac
+    if [[ $frontend == mcp && {{headless}} != "$preset" ]]; then preset={{headless}} frontends=; fi
+    dir=out/build/$preset
     # Drop ccache masquerade dirs so clang resolves to one path in every shell. The preset's ccache launcher still
     # wraps the compiler.
     PATH=$(tr : '\n' <<<"$PATH" | sed '\#/ccache$#d' | paste -sd: -)
@@ -37,11 +41,17 @@ build *args:
         cached=$( (sed -n 's/^SOUND:BOOL=//p' "$cache" 2>/dev/null || true) | tr a-z A-Z)
         [[ $cached =~ ^(OFF|FALSE|NO|N|0)$ ]] && sound=OFF || sound=ON
     fi
-    configure() { cmake --preset {{preset}} -B "$dir" -DTILES=ON -DCURSES=ON -DMCP=ON -DSOUND="$sound" > /dev/null; }
+    configure() { cmake --preset "$preset" -B "$dir" $frontends -DSOUND="$sound" > /dev/null; }
     configure
     # When the compiler path changes, CMake deletes the cache and configures without the preset values.
-    [[ -f $cache && $(< "$cache") == *TILES:BOOL=ON* ]] || configure
-    cmake --build "$dir" --target $targets
+    [[ -f $cache && $(< "$cache") == *MCP:BOOL=ON* ]] || configure
+    # A small build that shares the job pool of the machine with a large one gets one job. Give it four of its own.
+    # CMake checks its globs in every build, so count the steps without the rules that write build.ninja.
+    sed '/^build .*build\.ninja/,/^$/d' "$dir/build.ninja" > "$dir/plan.ninja"
+    steps=$(ninja -C "$dir" -f plan.ninja -n $targets | sed -n '$s,^\[[0-9]*/\([0-9]*\)\].*,\1,p' || true)
+    jobs=()
+    if [[ ${MAKEFLAGS:-} == *jobserver* && ${steps:-0} -le 60 ]]; then unset MAKEFLAGS; jobs=(-j 4); fi
+    cmake --build "$dir" "${jobs[@]}" --target $targets
     echo "binaries: $dir/$($tests && echo tests || echo src)"
 
 # Build and run this checkout's game: just run [tiles|curses|mcp] [game args...].
@@ -56,7 +66,9 @@ run frontend="tiles" *args:
         *) echo "usage: just run [tiles|curses|mcp] [game args...]" >&2; exit 2 ;;
     esac
     {{ quote(just_executable()) }} build "$1" --keep-sound
-    bin=out/build/{{preset}}/src/$bin
+    dir=out/build/{{preset}}
+    [[ $1 != mcp ]] || dir=out/build/{{headless}}
+    bin=$dir/src/$bin
     shift
     exec "$bin" "$@"
 
@@ -72,7 +84,9 @@ test frontend="tiles" *args:
         *) echo "usage: just test [tiles|curses|mcp] [Catch2 args...]" >&2; exit 2 ;;
     esac
     {{ quote(just_executable()) }} build "$1" --tests --keep-sound
-    bin=out/build/{{preset}}/tests/$bin
+    dir=out/build/{{preset}}
+    [[ $1 != mcp ]] || dir=out/build/{{headless}}
+    bin=$dir/tests/$bin
     shift
     # Use the GPU when the PC has one, else the CPU. Set CATA_TEST_COMPUTE_ACCELERATION to choose a backend.
     export CATA_TEST_COMPUTE_ACCELERATION=${CATA_TEST_COMPUTE_ACCELERATION:-auto}
