@@ -78,8 +78,8 @@ auto validate_shape(const command_request& request) -> bool {
     const auto semantic = std::get_if<semantic_operation>(&request.operation);
     if (semantic == nullptr) {
         if (const auto item = std::get_if<item_operation>(&request.operation)) {
-            return valid_id(item->item_id) && item->count > 0
-                && item->count <= maximum_safe_integer;
+            return valid_id(item->item_id) && item->count > 0 && item->count <= maximum_safe_integer
+                && (item->verb != item_verb::act || valid_id(item->action_id));
         }
         if (const auto tile = std::get_if<tile_operation>(&request.operation)) {
             return valid_id(tile->action_id);
@@ -301,6 +301,7 @@ auto item_operation_event(const item_operation& operation) -> input_event {
         .schema_id = std::string(item_schema)
                    + std::string(item_verb_names[static_cast<std::size_t>(operation.verb)]),
         .target_id = operation.item_id,
+        .value = operation.action_id,
         .count = operation.count,
     };
     return result;
@@ -321,24 +322,47 @@ auto item_operation_of(const input_event& event) -> std::optional<item_operation
     const auto verb = item_verb_named(
         std::string_view{semantic->schema_id}.substr(item_schema.size()));
     if (!verb) { return std::nullopt; }
-    return item_operation{.verb = *verb, .item_id = semantic->target_id, .count = *semantic->count};
+    return item_operation{
+        .verb = *verb,
+        .item_id = semantic->target_id,
+        .count = *semantic->count,
+        .action_id = semantic->value};
 }
 
-auto item_operation_stack(const item_operation& operation) -> std::optional<world::item_stack> {
+namespace {
+/// The row of the avatar's items or of those on its square that has the id `item_id`.
+auto stack_named(const std::string& item_id) -> std::optional<world::item_stack> {
     auto stacks = world::item_stacks(get_map(), get_avatar());
-    const auto verb = item_verb_names[static_cast<std::size_t>(operation.verb)];
     for (auto* rows : {&stacks.inventory, &stacks.ground}) {
-        const auto row = std::ranges::find(*rows, operation.item_id, [](const auto& stack) {
+        const auto row = std::ranges::find(*rows, item_id, [](const auto& stack) {
             return stack.row.id;
         });
-        if (row == rows->end()) { continue; }
-        if (operation.count > row->row.count.value_or(0)
-            || !std::ranges::contains(row->row.actions, verb)) {
-            return std::nullopt;
-        }
-        return *row;
+        if (row != rows->end()) { return std::move(*row); }
     }
     return std::nullopt;
+}
+} // namespace
+
+auto item_operation_stack(const item_operation& operation) -> std::optional<world::item_stack> {
+    auto row = stack_named(operation.item_id);
+    if (!row || operation.count > row->row.count.value_or(0)) { return std::nullopt; }
+    const auto offered =
+        operation.verb == item_verb::act
+            ? can_run_item_action(*row, operation.action_id)
+            : std::ranges::contains(
+                  row->row.actions, item_verb_names[static_cast<std::size_t>(operation.verb)]);
+    return offered ? std::move(row) : std::nullopt;
+}
+
+auto describe_item(const item_menu_request& request, const std::string& epoch)
+    -> std::expected<std::vector<item_action>, error> {
+    if (request.epoch != epoch) { return std::unexpected(error::stale_epoch); }
+    if (request.boundary_id != live_boundary_id(epoch)) {
+        return std::unexpected(error::stale_boundary);
+    }
+    const auto row = stack_named(request.item_id);
+    if (!row) { return std::unexpected(error::validation_failed); }
+    return item_actions(*row);
 }
 
 namespace {
@@ -392,6 +416,9 @@ auto run_item_operation(const item_operation& operation) -> bool {
         case item_verb::wield:
         case item_verb::unwield:
             wield_or_store(you, first);
+            break;
+        case item_verb::act:
+            run_item_action(*stack, operation.action_id);
             break;
         case item_verb::wear:
             // The native wear menu takes nothing it would refuse into the inventory.

@@ -100,6 +100,8 @@ auto read_operation(const json& value) -> command_operation {
         const auto counted = *verb == item_verb::pickup || *verb == item_verb::drop;
         if (counted) {
             members(value, {"kind", "item_id", "count"});
+        } else if (*verb == item_verb::act) {
+            members(value, {"kind", "item_id", "action_id"});
         } else {
             members(value, {"kind", "item_id"});
         }
@@ -110,7 +112,8 @@ auto read_operation(const json& value) -> command_operation {
                 counted ? static_cast<std::uint64_t>(integer(
                               value, "count",
                               {.low = 1, .high = static_cast<std::int64_t>(maximum_safe_integer)}))
-                        : 1};
+                        : 1,
+            .action_id = *verb == item_verb::act ? id(value, "action_id") : std::string{}};
     }
     const auto parsed = game_client::parse_interaction_operation(kind);
     // `invoke` is read above.
@@ -245,6 +248,12 @@ auto read_request(const json& value, describe_request& result) -> void {
     result.boundary_id = id(value, "boundary_id");
     result.target = read_position(value.at("pos"));
 }
+auto read_request(const json& value, item_menu_request& result) -> void {
+    members(value, {"epoch", "boundary_id", "item_id"});
+    result.epoch = id(value, "epoch");
+    result.boundary_id = id(value, "boundary_id");
+    result.item_id = id(value, "item_id");
+}
 auto read_request(const json& value, cells_request& result) -> void {
     members(value, {"epoch", "min", "max"});
     result.epoch = id(value, "epoch");
@@ -340,6 +349,10 @@ auto decode_describe_request(std::string_view input)
     -> std::expected<describe_request, decode_error> {
     return decode<describe_request>(input);
 }
+auto decode_item_menu_request(std::string_view input)
+    -> std::expected<item_menu_request, decode_error> {
+    return decode<item_menu_request>(input);
+}
 auto decode_cells_request(std::string_view input) -> std::expected<cells_request, decode_error> {
     return decode<cells_request>(input);
 }
@@ -402,6 +415,19 @@ auto serialize_description(const tile_description& value) -> std::string {
     }
     if (value.click_chooses) { result["click"] = "choose"; }
     return to_wire(result);
+}
+auto serialize_item_actions(const std::vector<item_action>& value) -> std::string {
+    using ordered = nlohmann::ordered_json;
+    auto actions = ordered::array();
+    for (const auto& action : value) {
+        auto& entry = actions.emplace_back(ordered{
+            {"id", action.id},
+            {"label", action.label},
+            {"keys", action.keys},
+            {"group", action.group}});
+        if (action.reason) { entry["reason"] = *action.reason; }
+    }
+    return to_wire(ordered{{"actions", std::move(actions)}});
 }
 auto serialize_receipt(const receipt& value) -> std::expected<std::string, error> {
     if (!valid_id(value.epoch) || !valid_id(value.command_id)) {

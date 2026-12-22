@@ -34,7 +34,9 @@ auto count(census& into, const item& thing, const std::string& place) -> void {
     const auto key = type + "#" + std::to_string(thing.damage());
     into[{key, place}] += thing.count_by_charges() ? thing.charges : 1;
     if (!thing.count_by_charges() && thing.charges > 0) {
-        into[{key + "#charges", place}] += thing.charges;
+        // What a gun is loaded with is the ammunition it was loaded from.
+        const auto ammo = thing.is_gun() ? thing.ammo_current() : itype_id::NULL_ID();
+        into[{ammo.is_null() ? key + "#charges" : ammo.str() + "#0", place}] += thing.charges;
     }
     for (const auto* held : thing.contents.all_items_top()) { count(into, *held, place); }
 }
@@ -277,6 +279,7 @@ auto amounts_around(const tripoint_bub_ms& at) -> std::map<std::string, std::int
 
 auto types_of(const item& thing) -> std::set<std::string> {
     auto result = std::set<std::string>{thing.typeId().str()};
+    if (thing.is_gun()) { result.insert(thing.ammo_current().str()); }
     for (const auto* held : thing.contents.all_items_top()) { result.merge(types_of(*held)); }
     return result;
 }

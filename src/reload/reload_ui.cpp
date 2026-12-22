@@ -282,32 +282,10 @@ auto present(const player& who, item& base, reload_selection::selection_result r
             break;
 
         case reload_selection::selection_outcome::missing_magazine:
-            who.add_msg_if_player(
-                m_info, _("You need a compatible magazine to reload the %s!"), base.tname());
-            break;
-
         case reload_selection::selection_outcome::nothing_to_reload:
-            who.add_msg_if_player(m_info, _("Nothing to reload!"));
+        case reload_selection::selection_outcome::missing_ammunition:
+            who.add_msg_if_player(m_info, *reload_ui::refusal(base, result.outcome));
             break;
-
-        case reload_selection::selection_outcome::missing_ammunition: {
-            auto name = std::string{};
-            if (base.ammo_data()) {
-                name = base.ammo_data()->nname(1);
-            } else if (base.is_watertight_container()) {
-                name = base.is_container_empty() ? "liquid" : base.contents.front().tname();
-            } else if (base.is_container()) {
-                name = base.is_container_empty() ? "items" : base.contents.front().tname();
-            } else {
-                name = enumerate_as_string(
-                    base.ammo_types().begin(), base.ammo_types().end(),
-                    [](const ammotype& ammo_type) { return ammo_type->name(); },
-                    enumeration_conjunction::none);
-            }
-            who.add_msg_if_player(
-                m_info, _("You don't have any %s to reload your %s!"), name, base.tname());
-            break;
-        }
     }
     return item_reload_option();
 }
@@ -434,6 +412,41 @@ auto select_ammo(const player& who, item& base, reload_selection::selection_opti
 auto select_ammo(const player& who, item& base, std::vector<item_reload_option> options)
     -> item_reload_option {
     return present(who, base, reload_selection::prepare(who, std::move(options)));
+}
+
+auto refusal(const item& base, const reload_selection::selection_outcome outcome)
+    -> std::optional<std::string> {
+    switch (outcome) {
+        case reload_selection::selection_outcome::automatic:
+        case reload_selection::selection_outcome::interaction_required:
+        case reload_selection::selection_outcome::empty_supplied:
+            break;
+
+        case reload_selection::selection_outcome::missing_magazine:
+            return string_format(
+                _("You need a compatible magazine to reload the %s!"), base.tname());
+
+        case reload_selection::selection_outcome::nothing_to_reload:
+            return _("Nothing to reload!");
+
+        case reload_selection::selection_outcome::missing_ammunition: {
+            auto name = std::string{};
+            if (base.ammo_data()) {
+                name = base.ammo_data()->nname(1);
+            } else if (base.is_watertight_container()) {
+                name = base.is_container_empty() ? "liquid" : base.contents.front().tname();
+            } else if (base.is_container()) {
+                name = base.is_container_empty() ? "items" : base.contents.front().tname();
+            } else {
+                name = enumerate_as_string(
+                    base.ammo_types().begin(), base.ammo_types().end(),
+                    [](const ammotype& ammo_type) { return ammo_type->name(); },
+                    enumeration_conjunction::none);
+            }
+            return string_format(_("You don't have any %s to reload your %s!"), name, base.tname());
+        }
+    }
+    return std::nullopt;
 }
 
 auto prepare_hotkeys(const itype_id& last_ammo, int opening_key) -> hotkey_state {

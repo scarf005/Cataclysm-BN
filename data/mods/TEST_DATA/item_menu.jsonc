@@ -1,0 +1,41 @@
+[
+  {
+    "id": "test_lamp",
+    "type": "TOOL",
+    "name": { "str": "TEST lamp" },
+    "description": "A lamp whose use turns it on.",
+    "weight": "100 g",
+    "volume": "250 ml",
+    "material": ["plastic"],
+    "symbol": ";",
+    "color": "yellow",
+    "use_action": {
+      "menu_text": "Turn on",
+      "type": "transform",
+      "target": "test_lamp_on",
+      "active": true,
+      "msg": "You turn the lamp on.",
+    },
+  },
+  {
+    "id": "test_lamp_on",
+    "copy-from": "test_lamp",
+    "type": "TOOL",
+    "name": { "str": "TEST lamp (on)", "str_pl": "TEST lamps (on)" },
+    "use_action": {
+      "menu_text": "Turn off",
+      "type": "transform",
+      "target": "test_lamp",
+      "msg": "You turn the lamp off.",
+    },
+  },
+  {
+    "id": "test_unnamed_lamp",
+    "copy-from": "test_lamp",
+    "type": "TOOL",
+    "name": { "str": "TEST lamp without a name for its use" },
+    "ammo": "battery",
+    "max_charges": 10,
+    "use_action": { "type": "transform", "target": "test_lamp_on", "active": true, "msg": "You turn the lamp on." },
+  },
+]

@@ -1,6 +1,9 @@
 #pragma once
 
 #include <functional>
+#include <optional>
+#include <string>
+#include <vector>
 
 class avatar;
 class item;
@@ -31,6 +34,20 @@ enum class hint_rating : int {
     /** Item should display as bright red (kill list) */
     blood
 };
+
+/// One action the item menu offers.
+struct menu_entry {
+    /// Its id in the INVENTORY_ITEM input context.
+    std::string action;
+    hint_rating hint = hint_rating::good;
+    /// Runs the action. Returns false when the menu it was chosen from stays open.
+    std::function < auto() -> bool > on_select;
+    /// A number the menu shows behind the name.
+    std::optional<int> number = std::nullopt;
+};
+
+/// What the item menu offers for @p itm, in its order. The entries refer to both arguments.
+auto menu_entries( avatar &you, item &itm ) -> std::vector<menu_entry>;
 
 hint_rating rate_action_use( const avatar &you, const item &it );
 hint_rating rate_action_read( const avatar &you, const item &it );

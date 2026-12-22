@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <optional>
+#include <string>
 #include <vector>
 
 class item;
@@ -82,6 +83,10 @@ auto select_ammo(const player& who, item& base, reload_selection::selection_opti
  */
 auto select_ammo(const player& who, item& base, std::vector<item_reload_option> options)
     -> item_reload_option;
+
+/// Why `outcome` gives nothing to reload `base` with; none when it does or the player backed out.
+auto refusal(const item& base, reload_selection::selection_outcome outcome)
+    -> std::optional<std::string>;
 
 /** Hotkey bookkeeping across the rows of one reload menu. */
 struct hotkey_state {
