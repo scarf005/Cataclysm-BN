@@ -383,6 +383,35 @@ TEST_CASE("a dimension deleted after a packed save stays away", "[world][sqlite]
     check_dimension_save_records(w, "lab", false);
 }
 
+/// A hook of the save writes a file that the server refuses, so the commit fails. The list of
+/// characters must not name one whose first save has failed.
+TEST_CASE("a character whose first save failed is not in the list", "[world][save]") {
+    clear_all_state();
+    auto* const w = g->get_active_world();
+    const auto old_id = g->u.get_save_id();
+    const auto old_saves = w->info->world_saves;
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    auto hooks = lua["game"]["hooks"].get<sol::table>();
+    const auto old_hooks = hooks["on_game_save"].get<sol::object>();
+    const auto cleanup = on_out_of_scope([&]() {
+        hooks["on_game_save"] = old_hooks;
+        g->u.set_save_id(old_id);
+        w->info->world_saves = old_saves;
+    });
+    g->u.set_save_id("never_saved_" + get_pid_string());
+    const auto save = save_t::from_save_id(g->u.get_save_id());
+    auto save_hooks = lua.create_table();
+    save_hooks[1] = [&](sol::table /*params*/) {
+        CHECK_FALSE(w->write_to_file("../outside.json", write_text, ""));
+    };
+    hooks["on_game_save"] = save_hooks;
+    CHECK_FALSE(g->save(false));
+    CHECK_FALSE(w->info->save_exists(save));
+    hooks["on_game_save"] = old_hooks;
+    CHECK(g->save(false));
+    CHECK(w->info->save_exists(save));
+}
+
 TEST_CASE("delete_dimension_data rejects unsafe dimension ids", "[world]") {
     auto* const w = g->get_active_world();
     REQUIRE(w != nullptr);

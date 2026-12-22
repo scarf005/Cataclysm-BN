@@ -4750,9 +4750,9 @@ bool game::save( bool quitting )
             world_generator->last_world_name = world_generator->active_world->info->world_name;
             world_generator->last_character_name = u.name;
             world_generator->save_last_world_info();
-            world_generator->active_world->info->add_save( save_t::from_save_id( u.get_save_id() ) );
 
             auto duration = world->commit_save_tx();
+            world_generator->active_world->info->add_save( save_t::from_save_id( u.get_save_id() ) );
             moves_since_last_save = 0;
             save_progress::mark_saved();
             add_msg( m_info, _( "World Saved (took %dms)." ), duration );
