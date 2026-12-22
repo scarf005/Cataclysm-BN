@@ -10,7 +10,6 @@
 #include "flag.h"
 #include "game.h"
 #include "input.h"
-#include "inventory.h"
 #include "item.h"
 #include "item_contents.h"
 #include "item_factory.h"

@@ -1,5 +1,4 @@
 #include "../src/map/map.h"
-#include "../src/vehicle/vehicle_part.h"
 #include "../src/vehicle/vpart_position.h"
 #include "avatar.h"
 #include "catch/catch.hpp"
@@ -12,7 +11,6 @@
 #include "type_id.h"
 #include "units/units_utility.h"
 #include "utils/string_formatter.h"
-#include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vehicle_move.h"
 #include "vehicle/vpart_range.h"

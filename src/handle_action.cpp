@@ -37,7 +37,6 @@
 #include "flag.h"
 #include "fstream_utils.h"
 #include "game.h" // IWYU pragma: associated
-#include "game_constants.h"
 #include "game/map_constants.h"
 #include "game_inventory.h"
 #include "game/gamemode.h"
@@ -48,7 +47,6 @@
 #include "input.h"
 #include "int_id.h"
 #include "item.h"
-#include "item_contents.h"
 #include "item_group.h"
 #include "item/item_hauling.h"
 #include "itype.h"
@@ -105,7 +103,6 @@
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vehicle_grab.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vehicle_wait.h"
 #include "vehicle/vpart_position.h"
 #include "vehicle/vpart_range.h"

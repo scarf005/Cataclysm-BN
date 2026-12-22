@@ -2,7 +2,6 @@
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "engine_client/engine_client_component.h"
-#include "engine_client/engine_client_contract.h"
 #include "game.h"
 #include "main_menu.h"
 #include "options_helpers.h"

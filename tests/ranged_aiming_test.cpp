@@ -1,5 +1,4 @@
 #include "../src/map/map.h"
-#include "../src/vehicle/vehicle_part.h"
 #include "avatar.h"
 #include "avatar_action.h"
 #include "ballistics.h"
@@ -11,7 +10,6 @@
 #include "item.h"
 #include "map_helpers.h"
 #include "monster.h"
-#include "npc.h"
 #include "options_helpers.h"
 #include "player.h"
 #include "player_helpers.h"

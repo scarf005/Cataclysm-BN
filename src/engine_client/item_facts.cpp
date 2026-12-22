@@ -6,7 +6,6 @@
 #include "engine_client/engine_client_world.h"
 #include "item.h"
 #include "item_category.h"
-#include "item_contents.h"
 #include "output.h"
 #include "units.h"
 #include "units/units_utility.h"

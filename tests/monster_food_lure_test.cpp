@@ -2,7 +2,6 @@
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
-#include "game.h"
 #include "game/bodypart.h"
 #include "game/monster_food_lure.h"
 #include "item.h"

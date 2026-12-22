@@ -1,6 +1,5 @@
 #include "gates.h"
 
-#include "activity_actor.h"
 #include "activity_actor_definitions.h"
 #include "avatar.h"
 #include "character.h"
@@ -17,7 +16,6 @@
 #include "map/map.h"
 #include "map/mapdata.h"
 #include "messages.h"
-#include "player.h"
 #include "player_activity.h"
 #include "math/point.h"
 #include "utils/algo.h"

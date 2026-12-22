@@ -22,7 +22,6 @@
 #include "ime.h"
 #include "item.h"
 #include "item_category.h"
-#include "item_contents.h"
 #include "item_search.h"
 #include "itype.h"
 #include "npc.h"

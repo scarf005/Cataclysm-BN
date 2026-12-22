@@ -15,7 +15,6 @@
 #include "map/wind_tile.h"
 #include "rng.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_range.h"
 #include "weather/weather.h"
 

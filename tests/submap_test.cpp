@@ -2,12 +2,10 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "game/map_constants.h"
-#include "game_constants.h"
 #include "int_id.h"
 #include "json.h"
 #include "map/field.h"
 #include "map/mapdata.h"
-#include "trap.h"
 #include "type_id.h"
 
 #include <sstream>

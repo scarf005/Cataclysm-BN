@@ -41,7 +41,6 @@
 #include "units.h"
 #include "utils/string_id.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 
 #include <algorithm>

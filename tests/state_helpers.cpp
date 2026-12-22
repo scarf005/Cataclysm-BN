@@ -1,7 +1,6 @@
 #include "state_helpers.h"
 
 #include "../src/map/map.h"
-#include "../src/map/mapbuffer.h"
 #include "../src/map/submap.h"
 #include "../src/map/submap_load_manager.h"
 #include "avatar.h"

@@ -9,7 +9,6 @@
 #include "rng.h"
 #include "math/shape.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 
 #include <queue>

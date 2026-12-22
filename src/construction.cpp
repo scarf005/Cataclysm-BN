@@ -22,7 +22,6 @@
 #include "event/event.h"
 #include "event/event_bus.h"
 #include "game.h"
-#include "game_constants.h"
 #include "game/map_constants.h"
 #include "mod_manager.h"
 #include "utils/generic_factory.h"
@@ -37,7 +36,6 @@
 #include "map/mapdata.h"
 #include "map_iterator.h"
 #include "messages.h"
-#include "mod_manager.h"
 #include "morale_types.h"
 #include "mtype.h"
 #include "npc.h"
@@ -62,7 +60,6 @@
 #include "units_serde.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 
 #include <algorithm>

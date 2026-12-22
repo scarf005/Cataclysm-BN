@@ -4,7 +4,6 @@
 #include <map>
 #include <utility>
 
-#include "activity_actor.h"
 #include "activity_handlers.h"
 #include "utils/assign.h"
 #include "debug.h"

@@ -1,5 +1,4 @@
 #include "../src/map/map.h"
-#include "avatar.h"
 #include "catch/catch.hpp"
 #include "character.h"
 #include "creature.h"

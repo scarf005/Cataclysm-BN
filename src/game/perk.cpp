@@ -5,7 +5,6 @@
 #include "enums.h"
 #include "json.h"
 #include "monster.h"
-#include "mtype.h"
 #include "type_id.h"
 #include "type_id_implement.h"
 #include "utils/assign.h"

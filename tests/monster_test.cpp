@@ -1,5 +1,4 @@
 #include "../src/map/map.h"
-#include "../src/vehicle/vehicle_part.h"
 #include "../src/vehicle/vpart_position.h"
 #include "action_time_scale.h"
 #include "avatar.h"
@@ -8,7 +7,6 @@
 #include "game.h"
 #include "game/map_constants.h"
 #include "game/monster_hallucination.h"
-#include "game_constants.h"
 #include "item.h"
 #include "map/field_type.h"
 #include "map/utils/map_functions.h"

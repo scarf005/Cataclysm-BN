@@ -20,7 +20,6 @@
 #include "input.h"
 #include "item.h"
 #include "item/stow_weapon.h"
-#include "item_contents.h"
 #include "itype.h"
 #include "map/map.h"
 #include "messages.h"

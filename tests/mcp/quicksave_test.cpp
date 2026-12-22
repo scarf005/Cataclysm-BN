@@ -10,7 +10,6 @@
 #include "game.h"
 #include "game/map_constants.h"
 #include "game_client/client_memory.h"
-#include "game_constants.h"
 #include "input.h"
 #include "map/map.h"
 #include "map_helpers.h"

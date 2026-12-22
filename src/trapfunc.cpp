@@ -10,7 +10,6 @@
 #include "enums.h"
 #include "explosion.h"
 #include "game.h"
-#include "game_constants.h"
 #include "game/map_constants.h"
 #include "int_id.h"
 #include "item.h"

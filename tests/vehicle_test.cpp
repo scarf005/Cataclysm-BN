@@ -13,7 +13,6 @@
 #include "game.h"
 #include "game/damage.h"
 #include "game/map_constants.h"
-#include "game_constants.h"
 #include "item.h"
 #include "json.h"
 #include "map_helpers.h"

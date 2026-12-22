@@ -6,7 +6,6 @@
 #include "color.h"
 #include "coordinates.h"
 #include "engine_client/engine_client_component.h"
-#include "engine_client/engine_client_contract.h"
 #include "engine_client/map_perception.h"
 #include "game.h"
 #include "game/mission.h"

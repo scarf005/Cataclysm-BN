@@ -8,7 +8,6 @@
 #include "itype.h"
 #include "map_helpers.h"
 #include "map_iterator.h"
-#include "options.h"
 #include "state_helpers.h"
 #include "type_id.h"
 

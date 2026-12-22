@@ -1,5 +1,4 @@
 #include "../src/map/map.h"
-#include "../src/vehicle/vehicle_part.h"
 #include "avatar.h"
 #include "catch/catch.hpp"
 #include "gun_mode.h"
@@ -11,7 +10,6 @@
 #include "state_helpers.h"
 #include "type_id.h"
 #include "units/units_utility.h"
-#include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vehicle_part.h"
 

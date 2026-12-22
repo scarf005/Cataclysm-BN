@@ -5,7 +5,6 @@
 #include "coordinates.h"
 #include "debug.h"
 #include "game/map_constants.h"
-#include "game_constants.h"
 #include "hanging_rope.h"
 #include "map.h"
 #include "mapbuffer.h"

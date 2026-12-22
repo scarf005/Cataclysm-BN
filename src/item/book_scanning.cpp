@@ -7,7 +7,6 @@
 #include "flag.h"
 #include "item.h"
 #include "item/digital_media.h"
-#include "item_contents.h"
 #include "itype.h"
 #include "player.h"
 #include "player_activity.h"

@@ -15,7 +15,6 @@
 #include "utils/path_info.h"
 #include "math/point.h"
 #include "translations.h"
-#include "ui.h"
 #include "ui_manager.h"
 #include "uistate.h"
 #include "fstream_utils.h"

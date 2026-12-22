@@ -4,7 +4,6 @@
 #include "color.h"
 #include "hsv_color.h"
 #include "item.h"
-#include "magic/magic.h"
 #include "messages.h"
 #include "type_id.h"
 #include "character.h"

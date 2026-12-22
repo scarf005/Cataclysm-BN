@@ -6,7 +6,6 @@
 #include "computer_session.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_contract.h"
-#include "game.h"
 #include "game_client/client_interaction.h"
 #include "game_client/client_memory.h"
 #include "input.h"

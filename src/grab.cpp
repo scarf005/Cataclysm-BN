@@ -8,7 +8,6 @@
 #include "map/map.h"
 #include "messages.h"
 #include "monster.h"
-#include "mtype.h"
 #include "math/point.h"
 #include "rng.h"
 #include "sounds.h"

@@ -10,7 +10,6 @@
 #include "game_constants.h"
 #include "generic_readers.h"
 #include "hsv_color.h"
-#include "init.h"
 #include "item.h"
 #include "item/ammo.h"
 #include "item_group.h"
@@ -19,7 +18,6 @@
 #include "map/mapdata.h"
 #include "options.h"
 #include "output.h"
-#include "player.h"
 #include "requirements.h"
 #include "translations.h"
 #include "type_id.h"
@@ -35,7 +33,6 @@
 #include "vehicle.h"
 #include "vehicle_group.h"
 #include "vehicle_palette.h"
-#include "vehicle_part.h"
 #include "weighted_list.h"
 
 #include <algorithm>

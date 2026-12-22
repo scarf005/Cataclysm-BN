@@ -15,7 +15,6 @@
 
 #include "action.h"
 #include "addiction.h"
-#include "activity_actor.h"
 #include "activity_actor_definitions.h"
 #include "action_time_scale.h"
 // TODO (https://github.com/cataclysmbn/Cataclysm-BN/issues/1612):
@@ -40,7 +39,6 @@
 #include "cloning_utils.h"
 #include "color.h"
 #include "construction.h"
-#include "craft/construction_group.h"
 #include "craft/multicooker_job.h"
 #include "construction_partial.h"
 #include "craft_command.h"
@@ -62,7 +60,6 @@
 #include "fluid_grid.h"
 #include "fungal_effects.h"
 #include "game.h"
-#include "game_constants.h"
 #include "game_inventory.h"
 #include "gates.h"
 #include "handle_liquid.h"
@@ -71,7 +68,6 @@
 #include "int_id.h"
 #include "inventory.h"
 #include "item.h"
-#include "item_contents.h"
 #include "item/item_stack.h"
 #include "iuse.h"
 #include "iuse_actor.h"

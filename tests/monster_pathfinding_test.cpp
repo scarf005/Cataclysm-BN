@@ -9,7 +9,6 @@
 #include "mtype.h"
 #include "pathfinding.h"
 #include "state_helpers.h"
-#include "trap.h"
 #include "type_id.h"
 
 #include <algorithm>

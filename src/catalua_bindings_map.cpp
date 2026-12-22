@@ -24,7 +24,6 @@
 #include "npc.h"
 #include "overmap/overmap.h"
 #include "sol/sol.hpp"
-#include "sounds.h"
 #include "trap.h"
 #include "type_id.h"
 #include "units_angle.h"

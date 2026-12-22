@@ -20,7 +20,6 @@
 #include "flag.h"
 #include "flat_set.h"
 #include "game.h"
-#include "item_contents.h"
 #include "game_constants.h"
 #include "itype.h"
 #include "map/map.h"
@@ -48,7 +47,6 @@
 #include "type_id.h"
 #include "units.h"
 #include "item/vitamin.h"
-#include "weather/weather.h"
 
 #include <algorithm>
 #include <array>

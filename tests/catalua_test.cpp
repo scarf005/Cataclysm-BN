@@ -34,7 +34,6 @@
 #include "game.h"
 #include "game/bodypart.h"
 #include "game/map_constants.h"
-#include "game_constants.h"
 #include "iexamine.h"
 #include "init.h"
 #include "item/harvest.h"

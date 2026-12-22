@@ -73,7 +73,6 @@ void distribution_grid::update( time_point to )
 
 // TODO: Shouldn't be here
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 static itype_id itype_battery( "battery" );
 int distribution_grid::mod_resource( int amt, bool recurse )
 {

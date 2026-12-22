@@ -8,7 +8,6 @@
 #include <string>
 #include <vector>
 
-#include "avatar.h"
 #include "calendar.h"
 #include "color.h"
 #include "debug.h"

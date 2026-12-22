@@ -29,7 +29,6 @@
 constexpr int LUA_API_VERSION = 2;
 
 #include "action_time_scale.h"
-#include "avatar.h"
 #include "bionics.h"
 #include "catalua_console.h"
 #include "catalua/catalua_coord.h"
@@ -39,7 +38,6 @@ constexpr int LUA_API_VERSION = 2;
 #include "catalua/catalua_readonly.h"
 #include "catalua_serde.h"
 #include "catalua_sol.h"
-#include "construction.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "init.h"

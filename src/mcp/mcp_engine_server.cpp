@@ -11,7 +11,6 @@
 #include "game_client/client_input.h"
 #include "game_client/client_memory.h"
 #include "game_client/loading_ui_client.h"
-#include "game_constants.h"
 #include "game_ui.h"
 #include "input.h"
 #include "map/map.h"

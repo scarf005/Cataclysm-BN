@@ -18,7 +18,6 @@
 
 #include "cata_utility.h"
 #include "catacharset.h"
-#include "catalua.h"
 #include "color.h"
 #include "cursesdef.h"
 #include "debug.h"

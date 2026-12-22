@@ -12,7 +12,6 @@
 #include "engine_client/protocol_engine.h"
 #include "game.h"
 #include "game/map_constants.h"
-#include "game_constants.h"
 #include "map/field.h"
 #include "map/mapbuffer.h"
 #include "map_iterator.h"

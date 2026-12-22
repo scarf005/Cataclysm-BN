@@ -8,7 +8,6 @@
 #include "game/map_constants.h"
 #include "utils/enum_conversions.h"
 #include "game.h"
-#include "game_constants.h"
 #include "utils/generic_factory.h"
 #include "int_id.h"
 #include "json.h"

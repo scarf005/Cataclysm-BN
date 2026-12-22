@@ -1,5 +1,4 @@
 #include "../src/map/map.h"
-#include "../src/vehicle/vehicle_part.h"
 #include "../src/vehicle/vpart_position.h"
 #include "cached_options.h"
 #include "calendar.h"
@@ -9,7 +8,6 @@
 #include "coordinates.h"
 #include "game.h"
 #include "game/map_constants.h"
-#include "game_constants.h"
 #include "item.h"
 #include "map/field.h"
 #include "map/lightmap.h"

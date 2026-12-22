@@ -2,7 +2,6 @@
 #include "coordinates.h"
 #include "creature.h"
 #include "game/map_constants.h"
-#include "game_constants.h"
 #include "item.h"
 #include "item_factory.h"
 #include "monattack.h"

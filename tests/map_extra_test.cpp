@@ -10,7 +10,6 @@
 #include "mapgen/mapgen_constructor.h"
 #include "math/point.h"
 #include "math/rng_scope.h"
-#include "overmap/omdata.h"
 #include "rng.h"
 #include "state_helpers.h"
 #include "type_id.h"

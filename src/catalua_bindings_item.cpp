@@ -25,8 +25,6 @@
 #include "map/emit.h"
 #include "martialarts.h"
 #include "item/material.h"
-#include "mod_manager.h"
-#include "mongroup.h"
 #include "mtype.h"
 #include "recipe.h"
 #include "relic.h"

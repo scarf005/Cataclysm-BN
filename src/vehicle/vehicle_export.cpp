@@ -2,7 +2,6 @@
 #include "json_export.h"
 #include "type_id.h"
 #include "utils/string_id.h"
-#include "veh_type.h"
 #include "vehicle.h"
 #include "vehicle/veh_type.h"
 #include "vehicle_part.h"

@@ -1,7 +1,6 @@
 #include "martialarts.h"
 #include "engine_client/engine_client_component.h"
 
-#include "avatar.h"
 #include "character.h"
 #include "character_martial_arts.h"
 #include "color.h"

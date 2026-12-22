@@ -2,7 +2,6 @@
 
 #include "engine_client/calculation.h"
 #include "game/map_constants.h"
-#include "game_constants.h"
 #include "map/mapdata.h"
 #include "mapgen/mapgen_constructor.h"
 #include "type_id.h"

@@ -1,4 +1,3 @@
-#include "../src/map/map.h"
 #include "activity_skip_wait_helpers.h"
 #include "avatar.h"
 #include "catch/catch.hpp"

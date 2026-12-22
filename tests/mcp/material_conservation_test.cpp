@@ -17,9 +17,7 @@
 #include "trap.h"
 #include "uistate.h"
 #include "vehicle/veh_interact.h"
-#include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 
 #include <cstdint>
 #include <map>

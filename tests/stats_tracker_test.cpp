@@ -11,8 +11,6 @@
 #include "event/stats_tracker.h"
 #include "game.h"
 #include "game/map_constants.h"
-#include "game_constants.h"
-#include "map/mapdata.h"
 #include "options_helpers.h"
 #include "type_id.h"
 #include "utils/cata_variant.h"

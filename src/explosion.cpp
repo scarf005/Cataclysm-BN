@@ -9,7 +9,6 @@
 #include "game/bodypart.h"
 #include "calendar.h"
 #include "cata_utility.h"
-#include "catalua.h"
 #include "catalua/catalua_coord.h"
 #include "catalua_hooks.h"
 #include "catalua_sol.h"
@@ -24,11 +23,9 @@
 #include "flat_set.h"
 #include "fragment_cloud.h" // IWYU pragma: associated
 #include "game.h"
-#include "game_constants.h"
 #include "game/map_constants.h"
 #include "int_id.h"
 #include "item.h"
-#include "item_factory.h"
 #include "itype.h"
 #include "json.h"
 #include "math/line.h"
@@ -56,7 +53,6 @@
 #include "sounds.h"
 #include "utils/string_formatter.h"
 #include "translations.h"
-#include "trap.h"
 #include "type_id.h"
 #include "ui_manager.h"
 #include "units.h"
@@ -64,7 +60,6 @@
 #include "units_volume.h"
 #include "utils/algo.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 
 #include <algorithm>

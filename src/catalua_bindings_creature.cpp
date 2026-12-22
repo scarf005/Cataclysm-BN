@@ -7,7 +7,6 @@
 #include "faction.h"
 #include "game/bodypart.h"
 #include "calendar.h"
-#include "catalua.h"
 #include "catalua_bindings.h"
 #include "catalua_bindings_utils.h"
 #include "catalua/catalua_coord.h"

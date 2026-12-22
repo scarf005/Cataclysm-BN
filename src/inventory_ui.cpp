@@ -16,7 +16,6 @@
 #include "game.h"
 #include "game_inventory.h"
 #include "ime.h"
-#include "inventory.h"
 #include "item.h"
 #include "item/item_menu.h"
 #include "item_category.h"

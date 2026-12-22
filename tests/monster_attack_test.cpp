@@ -5,7 +5,6 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "debug.h"
-#include "game.h"
 #include "item.h"
 #include "map_helpers.h"
 #include "mattack_common.h"

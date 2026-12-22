@@ -9,7 +9,6 @@
 #include "item.h"
 #include "item/book_scanning.h"
 #include "item/digital_media.h"
-#include "item_contents.h"
 #include "itype.h"
 #include "json.h"
 #include "map/map.h"

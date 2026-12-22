@@ -1,7 +1,6 @@
 #include "../src/map/map.h"
 #include "../src/overmap/overmap.h"
 #include "../src/overmap/overmapbuffer.h"
-#include "../src/vehicle/vehicle_part.h"
 #include "activity_actor_definitions.h"
 #include "avatar.h"
 #include "avatar_functions.h"

@@ -13,12 +13,10 @@
 #include "item_category.h"
 #include "json.h"
 #include "map/map.h"
-#include "map/mapdata.h"
 #include "math/line.h"
 #include "math/point.h"
 #include "npc.h"
 #include "overmap/omdata.h"
-#include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
 #include "pimpl.h"
 #include "player.h"
@@ -27,7 +25,6 @@
 #include "utils/enum_conversions.h"
 #include "utils/string_id.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 
 #include <algorithm>

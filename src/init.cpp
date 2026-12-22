@@ -84,7 +84,6 @@
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle_group.h"
 #include "vehicle/vehicle_palette.h"
-#include "weather/weather.h"
 #include "worldfactory.h"
 
 #include <algorithm>

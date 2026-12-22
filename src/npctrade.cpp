@@ -7,7 +7,6 @@
 #include "item_category.h"
 #include "map/map_selector.h"
 #include "npc.h"
-#include "player.h"
 #include "skill.h"
 #include "utils/string_utils.h"
 #include "trade_win.h"

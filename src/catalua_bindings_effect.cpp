@@ -2,7 +2,6 @@
 #include "catalua_bindings.h"
 
 #include "catalua_bindings_utils.h"
-#include "catalua.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
 #include "mutation.h"

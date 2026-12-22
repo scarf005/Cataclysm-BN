@@ -11,7 +11,6 @@
 #include "item.h"
 #include "itype.h"
 #include "json.h"
-#include "mapgen/mapgen_functions.h"
 #include "output.h"
 #include "skill.h"
 #include "utils/string_formatter.h"

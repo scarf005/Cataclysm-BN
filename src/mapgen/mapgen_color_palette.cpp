@@ -1,7 +1,6 @@
 #include "mapgen_color_palette.h"
 
 #include "debug.h"
-#include "game_constants.h"
 #include "hsv_color.h"
 #include "json.h"
 #include "map/map.h"

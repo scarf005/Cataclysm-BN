@@ -1,5 +1,4 @@
 #include "../src/map/map.h"
-#include "../src/overmap/omdata.h"
 #include "../src/overmap/overmapbuffer.h"
 #include "avatar.h"
 #include "catch/catch.hpp"

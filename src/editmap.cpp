@@ -2,7 +2,6 @@
 #include "game/map_constants.h"
 #include "game_client/client_interaction.h"
 #include "game_client/client_choice.h"
-#include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/target_screen.h"
 
@@ -15,7 +14,6 @@
 #include "debug_menu.h"
 #include "fstream_utils.h"
 #include "game.h"
-#include "game_constants.h"
 #include "input.h"
 #include "int_id.h"
 #include "item.h"
@@ -29,7 +27,6 @@
 #include "map_iterator.h"
 #include "mapgen/mapgen_constructor.h"
 #include "monster.h"
-#include "mtype.h"
 #include "npc.h"
 #include "options.h"
 #include "output.h"
@@ -37,7 +34,6 @@
 #include "overmap/overmapbuffer.h"
 #include "math/shadowcasting.h"
 #include "scent_map.h"
-#include "math/shadowcasting.h"
 #include "utils/string_formatter.h"
 #include "utils/string_id.h"
 #include "string_input_popup.h"
@@ -48,7 +44,6 @@
 #include "ui_manager.h"
 #include "uistate.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 
 #include <algorithm>

@@ -5,7 +5,6 @@
 #include "map_helpers.h"
 #include "scent_map.h"
 #include "state_helpers.h"
-#include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
 
 void old_scent_map_update(

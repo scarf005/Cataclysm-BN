@@ -8,7 +8,6 @@
 #include "engine_client/calculation.h"
 #include "game/map_constants.h"
 #include "game_client/loading_ui_client.h"
-#include "game_constants.h"
 #include "mapbuffer.h"
 #include "mapbuffer_registry.h"
 #include "mapgen/mapgen_async.h"

@@ -2,7 +2,6 @@
 
 #include "item/ammo_effect.h"
 #include "explosion.h"
-#include "game.h"
 #include "item.h"
 #include "json.h"
 #include "map/map.h"

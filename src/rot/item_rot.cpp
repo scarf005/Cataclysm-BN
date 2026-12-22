@@ -10,7 +10,6 @@
 #include "itype.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
-#include "map/mapdata.h"
 #include "map/submap.h"
 #include "options.h"
 #include "rng.h"

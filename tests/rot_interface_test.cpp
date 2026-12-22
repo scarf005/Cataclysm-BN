@@ -12,7 +12,6 @@
 #include "requirements.h"
 #include "rot_test_state.h"
 #include "units_temperature.h"
-#include "weather/weather.h"
 
 #include <cmath>
 #include <limits>

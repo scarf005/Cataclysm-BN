@@ -5,7 +5,6 @@
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "game.h"
-#include "game_constants.h"
 #include "game/map_constants.h"
 #include "math/line.h"
 #include "map/map.h"

@@ -18,7 +18,6 @@
 #include "itype.h"
 #include "iuse.h"
 #include "iuse_actor.h"
-#include "event/kill_tracker.h"
 #include "math/line.h"
 #include "make_static.h"
 #include "map/field_type.h"
