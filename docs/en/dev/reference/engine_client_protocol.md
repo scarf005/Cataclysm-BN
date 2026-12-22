@@ -80,6 +80,28 @@ Every other `operation.kind` expects `{boundary_id, revision}`. A stale `expect`
 
 Stages: `received`, `validated`, `executing`, `completed`; or `rejected`; or `interrupted`. A failed stage has `error` and `error_text`. Every stage has `stage_text`.
 
+## Item facts
+
+A list row that stands for items has `item`, and so has every entry of `avatar.inventory` and `avatar.ground`. A client lays out its own views from these numbers and ids instead of reading them out of `label`. Every member of `item` describes the whole row.
+
+| Member        | Value                                                                                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `volume_ml`   | Volume in millilitres.                                                                                                                    |
+| `weight_g`    | Weight in grams.                                                                                                                          |
+| `count`       | Charges of a charges item, else items.                                                                                                    |
+| `category`    | `{id, name}`: the item category, with the translated heading of the native lists.                                                         |
+| `slot`        | `wielded`, `worn`, `carried` or `ground`.                                                                                                 |
+| `damage`      | `{current, max}`, only for an item that takes damage. `current` is negative on a reinforced item.                                         |
+| `charge`      | `{current, max}`: ammunition or power loaded, only for a tool, gun or magazine that holds some.                                           |
+| `covers`      | Ids of the body parts the item covers when worn; absent when none.                                                                        |
+| `storage_ml`  | The carry volume the item adds while worn; absent when none. It is no container: the carried items share one volume and belong to no bag. |
+| `capacity_ml` | The most a container holds; absent for other items.                                                                                       |
+| `contents`    | What a container or holster holds: `[{name, look, volume_ml, weight_g, count}]`; absent when empty. These have no row id of their own.    |
+
+`avatar.load` is the carried load against its limits: `{volume_ml, volume_capacity_ml, weight_g, weight_capacity_g}`.
+
+A client treats all of these members as optional: an engine without them sends rows and entries with their text only.
+
 ## Delivery credits
 
 Opt in with `bn.hello` `delivery = {credits, max_hz?}`. A pushed `bn.events` or `bn.command` frame costs one credit. With none left the engine holds frames until `bn.credit`. Past the hold bounds it sends `bn.resync` with reason `backpressure`.

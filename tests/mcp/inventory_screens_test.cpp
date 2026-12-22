@@ -296,6 +296,16 @@ TEST_CASE(
                    CHECK(found->at("look").at("kind").get<std::string>() == "item");
                    CHECK(found->at("look").at("id").get<std::string>() == shirt.typeId().str());
                    CHECK(found->at("look").at("glyph").get<std::string>() == shirt.symbol());
+                   const auto& facts = found->at("item");
+                   CHECK(facts.at("slot").get<std::string>() == "carried");
+                   CHECK(facts.at("count").get<int>() == 1);
+                   CHECK(facts.at("volume_ml").get<int>() == units::to_milliliter(shirt.volume()));
+                   CHECK(facts.at("damage").at("current").get<int>() == shirt.damage());
+                   CHECK(facts.at("covers").get<std::vector<std::string>>().front() == "arm_l");
+                   CHECK_FALSE(facts.contains("storage_ml"));
+                   CHECK_FALSE(facts.contains("contents"));
+                   // A heading stands for no item.
+                   CHECK_FALSE(rows.at(0).contains("item"));
                    return run_action("QUIT");
                });
 }

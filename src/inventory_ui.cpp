@@ -9,6 +9,7 @@
 #include "drop_preview.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_world.h"
+#include "engine_client/item_facts.h"
 #include "flag.h"
 #include "game.h"
 #include "game_inventory.h"
@@ -185,6 +186,7 @@ auto entry_row( const entry_row_options &opts ) -> ec::row
         .color = string_from_color( preset.get_color( entry ) ),
         .markup = caption,
         .look = ec::world::item_appearance( *entry.any_item() ),
+        .item = ec::facts_of( get_player_character(), entry.locations ),
     };
     for( auto cell = size_t{ 1 }; cell < preset.get_cells_count(); ++cell ) {
         result.columns.push_back( {

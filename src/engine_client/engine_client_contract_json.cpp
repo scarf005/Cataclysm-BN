@@ -34,6 +34,11 @@ auto write(json_writer& out, const entity& value) -> void;
 auto write(json_writer& out, const gone_entity& value) -> void;
 auto write(json_writer& out, const avatar_stat& value) -> void;
 auto write(json_writer& out, const inventory_entry& value) -> void;
+auto write(json_writer& out, const item_amount& value) -> void;
+auto write(json_writer& out, const item_category_facts& value) -> void;
+auto write(json_writer& out, const contained_item& value) -> void;
+auto write(json_writer& out, const item_row_facts& value) -> void;
+auto write(json_writer& out, const carry_load& value) -> void;
 auto write(json_writer& out, const mode_value& value) -> void;
 auto write(json_writer& out, const heading& value) -> void;
 auto write(json_writer& out, const sidebar_value& value) -> void;
@@ -403,6 +408,50 @@ auto write(json_writer& out, const avatar_stat& value) -> void {
         member_if(out, "short_label", value.short_label);
     });
 }
+auto write(json_writer& out, const item_amount& value) -> void {
+    out.object([&] {
+        member(out, "current", value.current);
+        member(out, "max", value.max);
+    });
+}
+auto write(json_writer& out, const item_category_facts& value) -> void {
+    out.object([&] {
+        member(out, "id", value.id);
+        member(out, "name", value.name);
+    });
+}
+auto write(json_writer& out, const contained_item& value) -> void {
+    out.object([&] {
+        member(out, "name", value.name);
+        member(out, "look", value.appearance);
+        member(out, "volume_ml", value.volume_ml);
+        member(out, "weight_g", value.weight_g);
+        member(out, "count", value.count);
+    });
+}
+auto write(json_writer& out, const item_row_facts& value) -> void {
+    out.object([&] {
+        member(out, "volume_ml", value.volume_ml);
+        member(out, "weight_g", value.weight_g);
+        member(out, "count", value.count);
+        member(out, "category", value.category);
+        member(out, "slot", value.slot);
+        member_if(out, "damage", value.damage);
+        member_if(out, "charge", value.charge);
+        member_if(out, "covers", value.covers);
+        member_if(out, "storage_ml", value.storage_ml);
+        member_if(out, "capacity_ml", value.capacity_ml);
+        member_if(out, "contents", value.contents);
+    });
+}
+auto write(json_writer& out, const carry_load& value) -> void {
+    out.object([&] {
+        member(out, "volume_ml", value.volume_ml);
+        member(out, "volume_capacity_ml", value.volume_capacity_ml);
+        member(out, "weight_g", value.weight_g);
+        member(out, "weight_capacity_g", value.weight_capacity_g);
+    });
+}
 auto write(json_writer& out, const inventory_entry& value) -> void {
     out.object([&] {
         member(out, "look", value.appearance);
@@ -411,6 +460,7 @@ auto write(json_writer& out, const inventory_entry& value) -> void {
         member_if(out, "id", value.id);
         member_if(out, "count", value.count);
         member_if(out, "slot", value.slot);
+        member(out, "item", value.facts);
         if (value.durability) {
             out.key("durability");
             out.object([&] {
@@ -476,6 +526,7 @@ auto write_avatar(
         if (changed("modes")) { member_if(out, "modes", value.modes); }
         if (changed("ground")) { member_if(out, "ground", value.ground); }
         member_if(out, "activity", value.activity);
+        member(out, "load", value.load);
         member_if(out, "keep", kept);
     });
 }
@@ -776,6 +827,7 @@ auto write(json_writer& out, const row& value) -> void {
         member_if(out, "header", value.header);
         member_if(out, "toggled", value.toggled);
         member_if(out, "look", value.look);
+        member_if(out, "item", value.item);
         member_if(out, "affordance", value.affordance);
     });
 }

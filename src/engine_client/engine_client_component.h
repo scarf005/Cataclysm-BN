@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine_client_contract.h"
+#include "engine_client_state.h"
 #include "game_client/client_interaction.h"
 
 #include <cstdint>
@@ -138,6 +139,8 @@ struct row {
     std::optional<bool> toggled = std::nullopt;
     /// What the row stands for, for a client to draw.
     std::optional<engine_client::look> look = std::nullopt;
+    /// What the game knows of the items of the row, when it stands for items.
+    std::optional<item_row_facts> item = std::nullopt;
     /// The affordance of the screen that runs what the row does, a registered action; empty for
     /// none.
     std::string affordance = {};

@@ -10,6 +10,7 @@
 #include "effect.h"
 #include "engine_client/engine_client_patch.h"
 #include "engine_client/game_session.h"
+#include "engine_client/item_facts.h"
 #include "engine_client/map_perception.h"
 #include "engine_client_event.h"
 #include "engine_client_mode.h"
@@ -1284,8 +1285,9 @@ auto stack_label(const label_options& options) -> std::string {
 }
 
 /// One inventory row for a stack of equal items, named the way the native lists show it.
-auto stack_entry(const std::vector<item*>& items, std::optional<std::string> slot = std::nullopt)
-    -> inventory_entry {
+auto stack_entry(
+    const Character& who, const std::vector<item*>& items,
+    std::optional<std::string> slot = std::nullopt) -> inventory_entry {
     const auto& thing = *items.front();
     // display_name() leads with the colored marker exactly when the native lists show one.
     const auto marker = colorize(thing.damage_symbol() + "\u00A0", thing.damage_color());
@@ -1305,7 +1307,8 @@ auto stack_entry(const std::vector<item*>& items, std::optional<std::string> slo
         .count = static_cast<std::uint64_t>(count),
         .slot = slot,
         .durability = std::move(durability),
-        .label = stack_label({.items = items, .name = name, .slot = slot})};
+        .label = stack_label({.items = items, .name = name, .slot = slot}),
+        .facts = facts_of(who, items)};
 }
 
 /// Gives each row its place in the list, `item:@<list>:<n>`: the same state gives the same ids in
@@ -1364,7 +1367,8 @@ auto capture_avatar(const capture_source& source) -> avatar_value {
              {"pain", _("Pain"), std::to_string(you.get_pain())}},
         .sidebar = capture_sidebar(),
         .modes = engine_modes(),
-        .activity = capture_activity(you)};
+        .activity = capture_activity(you),
+        .load = carry_load_of(you)};
     const auto stacks = item_stacks(here, you);
     result.inventory =
         stacks.inventory | std::views::transform(&item_stack::row) | std::ranges::to<std::vector>();
@@ -1382,15 +1386,15 @@ auto item_stacks(map& here, const avatar& you) -> avatar_item_stacks {
         // they own.
         auto* thing = const_cast<item*>(visited);
         if (you.is_wielding(*thing)) {
-            result.inventory.push_back({stack_entry({thing}, "wielded"), {thing}});
+            result.inventory.push_back({stack_entry(you, {thing}, "wielded"), {thing}});
         } else if (you.is_worn(*thing)) {
-            result.inventory.push_back({stack_entry({thing}, "worn"), {thing}});
+            result.inventory.push_back({stack_entry(you, {thing}, "worn"), {thing}});
         }
         return VisitResponse::NEXT;
     });
     for (const auto* stack : you.inv_const_slice()) {
         if (stack != nullptr) {
-            result.inventory.push_back({stack_entry(*stack, "carried"), *stack});
+            result.inventory.push_back({stack_entry(you, *stack, "carried"), *stack});
         }
     }
     if (here.accessible_items(you.bub_pos())) {
@@ -1413,8 +1417,8 @@ auto item_stacks(map& here, const avatar& you) -> avatar_item_stacks {
                     {.type = thing->typeId(), .name = std::move(name), .items = {thing}});
             }
         }
-        const auto stacked = [](const pile& each) {
-            return item_stack{stack_entry(each.items), each.items};
+        const auto stacked = [&](const pile& each) {
+            return item_stack{stack_entry(you, each.items), each.items};
         };
         result.ground = piles | std::views::transform(stacked) | std::ranges::to<std::vector>();
     }
