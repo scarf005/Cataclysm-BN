@@ -1600,14 +1600,37 @@ static void wear()
     }
 }
 
+namespace
+{
+
+/// The key's action that does what `verb` does.
+auto item_verb_action( const engine_client::item_verb verb ) -> action_id
+{
+    switch( verb ) {
+        case engine_client::item_verb::pickup:
+            return ACTION_PICKUP;
+        case engine_client::item_verb::drop:
+            return ACTION_DROP;
+        case engine_client::item_verb::wield:
+        case engine_client::item_verb::unwield:
+            return ACTION_WIELD;
+        case engine_client::item_verb::wear:
+            return ACTION_WEAR;
+        case engine_client::item_verb::take_off:
+            return ACTION_TAKE_OFF;
+    }
+    return ACTION_NULL;
+}
+
+} // namespace
+
 static void takeoff()
 {
     avatar &u = g->u;
     item *loc = game_menus::inv::take_off( u );
 
     if( loc ) {
-        loc->obtain( u );
-        u.takeoff( *loc );
+        avatar_action::takeoff( u, *loc );
     } else {
         add_msg( _( "Never mind." ) );
     }
@@ -2019,12 +2042,18 @@ bool game::handle_action()
         user_action_counter += 1;
         u.clear_destination();
         destination_preview.clear();
+        const auto before_item_moves = u.moves;
         // The session checked the row as it took the command, so a missing row is a replay that diverged.
         if( !engine_client::run_item_operation( *item ) ) {
             throw std::runtime_error( "Item operation rejected: row " + item->item_id +
                                       " is gone or holds less" );
         }
         u.mod_moves( -current_turn.moves_elapsed() );
+        // As a key's action ends below, so that what it cost is what is shown, and the game mode
+        // gives the lessons the action earns.
+        gamemode->post_action( item_verb_action( item->verb ) );
+        restore_debug_infinite_speed_moves( before_item_moves );
+        u.movecounter = u.is_dead_state() ? 0 : std::max( 0, before_item_moves - u.moves );
         return true;
     }
 
@@ -2584,10 +2613,8 @@ bool game::handle_action()
                 break;
 
             case ACTION_PICKUP:
-                if( u.has_active_mutation( trait_SHELL2 ) ) {
-                    add_msg( m_info, _( "You can't pick anything up while you're in your shell." ) );
-                } else if( u.is_mounted() ) {
-                    add_msg( m_info, _( "You can't pick anything up while you're riding." ) );
+                if( const auto refused = avatar_action::pickup_refusal( u ) ) {
+                    add_msg( m_info, "%s", *refused );
                 } else if( mouse_target ) {
                     pickup( *mouse_target );
                 } else {
@@ -2596,10 +2623,8 @@ bool game::handle_action()
                 break;
 
             case ACTION_PICKUP_ALL:
-                if( u.has_active_mutation( trait_SHELL2 ) ) {
-                    add_msg( m_info, _( "You can't pick anything up while you're in your shell." ) );
-                } else if( u.is_mounted() ) {
-                    add_msg( m_info, _( "You can't pick anything up while you're riding." ) );
+                if( const auto refused = avatar_action::pickup_refusal( u ) ) {
+                    add_msg( m_info, "%s", *refused );
                 } else {
                     pickup_all();
                 }

@@ -1151,4 +1151,21 @@
     "copy-from": "box_small",
     "name": "TEST ammo box",
   },
+  {
+    "id": "test_half_gram",
+    "type": "GENERIC",
+    "category": "spare_parts",
+    "name": { "str": "test half gram speck" },
+    "description": "Half a gram, for weights that only a whole stack makes a gram.",
+    "weight": "500 mg",
+    "volume": "1 ml",
+    "symbol": "*",
+    "color": "white",
+  },
+  {
+    "type": "ARMOR",
+    "id": "test_multi_holster",
+    "copy-from": "survivor_vest",
+    "name": { "str": "test harness of several holsters" },
+  },
 ]

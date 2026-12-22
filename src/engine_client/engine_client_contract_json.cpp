@@ -2,6 +2,7 @@
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_event.h"
 #include "engine_client/engine_client_json_writer.h"
+#include "engine_client/engine_client_panels.h"
 #include "engine_client/screen_lookup.h"
 #include "exp_grid.h"
 #include "translations.h"
@@ -34,6 +35,11 @@ auto write(json_writer& out, const entity& value) -> void;
 auto write(json_writer& out, const gone_entity& value) -> void;
 auto write(json_writer& out, const avatar_stat& value) -> void;
 auto write(json_writer& out, const inventory_entry& value) -> void;
+auto write(json_writer& out, const item_amount& value) -> void;
+auto write(json_writer& out, const item_category_facts& value) -> void;
+auto write(json_writer& out, const contained_item& value) -> void;
+auto write(json_writer& out, const item_row_facts& value) -> void;
+auto write(json_writer& out, const carry_load& value) -> void;
 auto write(json_writer& out, const mode_value& value) -> void;
 auto write(json_writer& out, const heading& value) -> void;
 auto write(json_writer& out, const sidebar_value& value) -> void;
@@ -403,6 +409,59 @@ auto write(json_writer& out, const avatar_stat& value) -> void {
         member_if(out, "short_label", value.short_label);
     });
 }
+auto write(json_writer& out, const item_amount& value) -> void {
+    out.object([&] {
+        member(out, "current", value.current);
+        member(out, "max", value.max);
+    });
+}
+auto write(json_writer& out, const item_category_facts& value) -> void {
+    out.object([&] {
+        member(out, "id", value.id);
+        member(out, "name", value.name);
+    });
+}
+auto write(json_writer& out, const contained_item& value) -> void {
+    out.object([&] {
+        member(out, "name", value.name);
+        member(out, "look", value.appearance);
+        member(out, "volume_ml", value.volume_ml);
+        member(out, "weight_g", value.weight_g);
+        member(out, "count", value.count);
+        member(out, "volume_text", value.volume_text);
+        member(out, "weight_text", value.weight_text);
+    });
+}
+auto write(json_writer& out, const item_row_facts& value) -> void {
+    out.object([&] {
+        member(out, "volume_ml", value.volume_ml);
+        member(out, "weight_g", value.weight_g);
+        member(out, "count", value.count);
+        member(out, "category", value.category);
+        member(out, "slot", value.slot);
+        member_if(out, "damage", value.damage);
+        member_if(out, "charge", value.charge);
+        member_if(out, "covers", value.covers);
+        member_if(out, "storage_ml", value.storage_ml);
+        member_if(out, "capacity_ml", value.capacity_ml);
+        member_if(out, "contents", value.contents);
+        member(out, "volume_text", value.volume_text);
+        member(out, "weight_text", value.weight_text);
+        member_if(out, "storage_text", value.storage_text);
+        member_if(out, "capacity_text", value.capacity_text);
+        member_if(out, "fill_text", value.fill_text);
+    });
+}
+auto write(json_writer& out, const carry_load& value) -> void {
+    out.object([&] {
+        member(out, "volume_ml", value.volume_ml);
+        member(out, "volume_capacity_ml", value.volume_capacity_ml);
+        member(out, "weight_g", value.weight_g);
+        member(out, "weight_capacity_g", value.weight_capacity_g);
+        member(out, "volume_text", value.volume_text);
+        member(out, "weight_text", value.weight_text);
+    });
+}
 auto write(json_writer& out, const inventory_entry& value) -> void {
     out.object([&] {
         member(out, "look", value.appearance);
@@ -411,6 +470,8 @@ auto write(json_writer& out, const inventory_entry& value) -> void {
         member_if(out, "id", value.id);
         member_if(out, "count", value.count);
         member_if(out, "slot", value.slot);
+        member(out, "item", value.facts);
+        member(out, "actions", value.actions);
         if (value.durability) {
             out.key("durability");
             out.object([&] {
@@ -476,6 +537,7 @@ auto write_avatar(
         if (changed("modes")) { member_if(out, "modes", value.modes); }
         if (changed("ground")) { member_if(out, "ground", value.ground); }
         member_if(out, "activity", value.activity);
+        member(out, "load", value.load);
         member_if(out, "keep", kept);
     });
 }
@@ -776,19 +838,22 @@ auto write(json_writer& out, const row& value) -> void {
         member_if(out, "header", value.header);
         member_if(out, "toggled", value.toggled);
         member_if(out, "look", value.look);
+        member_if(out, "item", value.item);
         member_if(out, "affordance", value.affordance);
     });
 }
 /// The rows that go on the wire: a prefix of `rows` of at most `maximum_rows` and
-/// `maximum_list_bytes`, whose first row always goes.
+/// `maximum_list_bytes`, whose first row always goes; all of them when `out` takes lists whole.
 auto write_rows(json_writer& out, const std::vector<row>& rows) -> void {
     out.array([&] {
         const auto start = out.size();
-        for (const auto& entry : rows | std::views::take(maximum_rows)) {
+        const auto most = out.whole_lists ? rows.size() : maximum_rows;
+        for (const auto& entry : rows | std::views::take(most)) {
             const auto before = out.size();
             write(out, entry);
             // Each row counts with one comma, which the first does not have.
-            if (before != start && out.size() - start + 1 > maximum_list_bytes) {
+            if (!out.whole_lists && before != start
+                && out.size() - start + 1 > maximum_list_bytes) {
                 out.rewind(before);
                 break;
             }
@@ -1336,6 +1401,13 @@ auto serialize_boundary(const boundary_state& state) -> std::string {
 auto serialize_screens(const boundary_state& state) -> std::string {
     auto out = json_writer{};
     write_screens(out, state);
+    return out.take();
+}
+// A panel shows no map, so it needs no frame of one.
+auto serialize_screen_view(const screen_view& view) -> std::string {
+    auto out = json_writer{};
+    out.whole_lists = true;
+    write_screen(out, view, bubble_frame{});
     return out.take();
 }
 auto serialize_overmap(const game_client::interaction_overmap& squares) -> std::string {

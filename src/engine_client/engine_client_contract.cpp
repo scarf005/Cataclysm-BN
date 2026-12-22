@@ -3,6 +3,7 @@
 #include "action.h"
 #include "activity_actor_definitions.h"
 #include "avatar.h"
+#include "avatar_action.h"
 #include "catacharset.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/lua_attitude_record.h"
@@ -13,6 +14,7 @@
 #include "game_client/client_memory.h"
 #include "input.h"
 #include "map/map.h"
+#include "messages.h"
 #include "monster.h"
 #include "pickup_token.h"
 #include "player_activity.h"
@@ -42,9 +44,9 @@ static_assert(
     std::is_nothrow_constructible_v<std::expected<command_result, error>, command_result&&>);
 static_assert(std::is_nothrow_constructible_v<std::expected<input_event, error>, input_event&&>);
 
-/// The schemas of the semantic inputs `item_operation_event` makes; no screen has them.
-constexpr auto pickup_schema = std::string_view{"item_operation:pickup"};
-constexpr auto drop_schema = std::string_view{"item_operation:drop"};
+/// The schema of the semantic inputs `item_operation_event` makes is this and the verb's name; no
+/// screen has them.
+constexpr auto item_schema = std::string_view{"item_operation:"};
 
 auto terminal(const command_stage stage) -> bool {
     return stage == command_stage::rejected || stage == command_stage::completed
@@ -290,61 +292,102 @@ auto item_operation_event(const item_operation& operation) -> input_event {
     result.type = input_event_t::interaction;
     result.interaction = game_client::interaction_event{
         .operation = game_client::interaction_operation::set_count,
-        .schema_id = std::string(operation.drop ? drop_schema : pickup_schema),
+        .schema_id = std::string(item_schema)
+                   + std::string(item_verb_names[static_cast<std::size_t>(operation.verb)]),
         .target_id = operation.item_id,
         .count = operation.count,
     };
     return result;
 }
 
+auto item_verb_named(const std::string_view name) -> std::optional<item_verb> {
+    const auto found = std::ranges::find(item_verb_names, name);
+    if (found == item_verb_names.end()) { return std::nullopt; }
+    return static_cast<item_verb>(found - item_verb_names.begin());
+}
+
 auto item_operation_of(const input_event& event) -> std::optional<item_operation> {
     const auto& semantic = event.interaction;
     if (!semantic || semantic->operation != game_client::interaction_operation::set_count
-        || !semantic->count
-        || (semantic->schema_id != drop_schema && semantic->schema_id != pickup_schema)) {
+        || !semantic->count || !semantic->schema_id.starts_with(item_schema)) {
         return std::nullopt;
     }
-    return item_operation{
-        .drop = semantic->schema_id == drop_schema,
-        .item_id = semantic->target_id,
-        .count = *semantic->count};
+    const auto verb = item_verb_named(
+        std::string_view{semantic->schema_id}.substr(item_schema.size()));
+    if (!verb) { return std::nullopt; }
+    return item_operation{.verb = *verb, .item_id = semantic->target_id, .count = *semantic->count};
 }
 
 auto item_operation_stack(const item_operation& operation) -> std::optional<world::item_stack> {
     auto stacks = world::item_stacks(get_map(), get_avatar());
-    auto& rows = operation.drop ? stacks.inventory : stacks.ground;
-    const auto row = std::ranges::find(rows, operation.item_id, [](const auto& stack) {
-        return stack.row.id;
-    });
-    if (row == rows.end() || operation.count > row->row.count.value_or(0)) { return std::nullopt; }
-    return *row;
+    const auto verb = item_verb_names[static_cast<std::size_t>(operation.verb)];
+    for (auto* rows : {&stacks.inventory, &stacks.ground}) {
+        const auto row = std::ranges::find(*rows, operation.item_id, [](const auto& stack) {
+            return stack.row.id;
+        });
+        if (row == rows->end()) { continue; }
+        if (operation.count > row->row.count.value_or(0)
+            || !std::ranges::contains(row->row.actions, verb)) {
+            return std::nullopt;
+        }
+        return *row;
+    }
+    return std::nullopt;
 }
 
 auto run_item_operation(const item_operation& operation) -> bool {
     const auto stack = item_operation_stack(operation);
     if (!stack) { return false; }
     auto& you = get_avatar();
+    auto& first = *stack->items.front();
     const auto count = static_cast<int>(operation.count);
-    if (operation.drop) {
-        // As the native drop menu: the first item of the stack and how much of the stack goes, in
-        // charges for a charges item.
-        you.drop({drop_location(*stack->items.front(), count)}, you.bub_pos());
-        return true;
+    switch (operation.verb) {
+        case item_verb::drop:
+            // The first item of the stack and how much of the stack goes, in charges for a charges
+            // item; what is worn or wielded with the refusals of the inventory's drop key.
+            you.drop_with_refusals(drop_location(first, count), you.bub_pos());
+            break;
+        case item_verb::wield:
+            // The native weapon menu takes nothing it would refuse, so the weapon in hand stays.
+            if (const auto can = you.can_wield(first); !can.success()) {
+                add_msg(m_info, "%s", can.c_str());
+                break;
+            }
+            avatar_action::wield(first);
+            break;
+        case item_verb::unwield:
+            avatar_action::wield(first);
+            break;
+        case item_verb::wear:
+            // The native wear menu takes nothing it would refuse into the inventory.
+            if (const auto can = you.can_wear(first); !can.success()) {
+                add_msg(m_info, "%s", can.c_str());
+                break;
+            }
+            // Obtaining may hand back another item than the one asked for.
+            you.wear_possessed(first.obtain(you));
+            break;
+        case item_verb::take_off:
+            avatar_action::takeoff(you, first);
+            break;
+        case item_verb::pickup: {
+            // As the native pickup menu: the stack's items in order until `count` is taken, a
+            // charges item in charges.
+            auto items = std::vector<item*>{};
+            auto quantities = std::vector<int>{};
+            for (auto left = count; auto* thing : stack->items) {
+                if (left <= 0) { break; }
+                const auto taken = std::min(left, thing->count());
+                items.push_back(thing);
+                quantities.push_back(thing->count_by_charges() ? taken : 0);
+                left -= taken;
+            }
+            auto targets = pickup::optimize_pickup(items, quantities);
+            you.assign_activity(std::make_unique<player_activity>(
+                std::make_unique<pickup_activity_actor>(targets, you.bub_pos())));
+            break;
+        }
     }
-    // As the native pickup menu: the stack's items in order until `count` is taken, a charges item
-    // in charges.
-    auto items = std::vector<item*>{};
-    auto quantities = std::vector<int>{};
-    for (auto left = count; auto* thing : stack->items) {
-        if (left <= 0) { break; }
-        const auto taken = std::min(left, thing->count());
-        items.push_back(thing);
-        quantities.push_back(thing->count_by_charges() ? taken : 0);
-        left -= taken;
-    }
-    auto targets = pickup::optimize_pickup(items, quantities);
-    you.assign_activity(std::make_unique<player_activity>(
-        std::make_unique<pickup_activity_actor>(targets, you.bub_pos())));
     return true;
 }
 
@@ -780,7 +823,7 @@ auto resolve_affordance(const resolve_options& opts) -> std::expected<command_op
         case invoke_kind::pickup:
         case invoke_kind::drop:
             return item_operation{
-                .drop = found.runs == invoke_kind::drop,
+                .verb = found.runs == invoke_kind::drop ? item_verb::drop : item_verb::pickup,
                 .item_id = *args.row,
                 .count = static_cast<std::uint64_t>(*args.count)};
         case invoke_kind::screen: {
@@ -950,8 +993,12 @@ auto command_lifecycle::validate(
     const auto permissions = authority_.current_permissions();
     // The map takes these while it reads input, and all but travel while the avatar lives.
     const auto map_takes = [&](const bool alive) {
-        return permissions.accepts_registered_actions
-            && game_client::active_input_context().category == "DEFAULTMODE"
+        // The direction chooser reads under the map's category; only the map view takes its
+        // actions.
+        const auto input = game_client::active_input_context();
+        return permissions.accepts_registered_actions && input.category == "DEFAULTMODE"
+            && input.context != nullptr
+            && std::ranges::contains(input.context->get_registered_actions_copy(), "inventory")
             && (!alive || !get_avatar().is_dead_state());
     };
     auto resolved = std::expected<input_event, std::string>{input_event{}};
@@ -1005,8 +1052,10 @@ auto command_lifecycle::validate(
         if (!item_operation_stack(*item)) {
             return reject(
                 error::validation_failed,
-                item->drop ? _("You do not have that many of that item to drop.")
-                           : _("There are not that many of that item here to pick up."));
+                item->verb == item_verb::drop ? _("You do not have that many of that item to drop.")
+                : item->verb == item_verb::pickup
+                    ? _("There are not that many of that item here to pick up.")
+                    : _("That cannot be done with this item now."));
         }
         resolved = item_operation_event(*item);
     } else if (const auto tile = std::get_if<tile_operation>(&operation)) {

@@ -117,13 +117,20 @@ TEST_CASE("command operations", "[engine_client_wire]") {
         REQUIRE(pickup);
         const auto* item = std::get_if<item_operation>(&pickup->operation);
         REQUIRE(item);
-        CHECK_FALSE(item->drop);
+        CHECK(item->verb == item_verb::pickup);
         CHECK(item->item_id == "item:1");
         CHECK(item->count == 2);
         const auto drop = decode_command_request(
             command(R"({"kind":"drop","item_id":"item:1","count":1})"));
         REQUIRE(drop);
-        CHECK(std::get<item_operation>(drop->operation).drop);
+        CHECK(std::get<item_operation>(drop->operation).verb == item_verb::drop);
+        const auto wear = decode_command_request(command(R"({"kind":"wear","item_id":"item:1"})"));
+        REQUIRE(wear);
+        CHECK(std::get<item_operation>(wear->operation).verb == item_verb::wear);
+        CHECK(std::get<item_operation>(wear->operation).count == 1);
+        CHECK_FALSE(
+            decode_command_request(command(R"({"kind":"wear","item_id":"item:1","count":2})")));
+        CHECK_FALSE(decode_command_request(command(R"({"kind":"eat","item_id":"item:1"})")));
         CHECK_FALSE(
             decode_command_request(command(R"({"kind":"pickup","item_id":"item:1","count":0})")));
         CHECK_FALSE(decode_command_request(command(R"({"kind":"pickup","count":1})")));

@@ -278,6 +278,9 @@ struct ret_val<edible_rating>::default_success : public
     std::integral_constant<edible_rating, edible_rating::edible> {
 };
 
+/// Puts a detached item where the player chose to put it; hands back one it could not.
+using item_disposal = std::function < auto( detached_ptr<item> && ) -> detached_ptr<item >>;
+
 /** @relates ret_val */
 template<>
 struct ret_val<edible_rating>::default_failure : public
@@ -1255,6 +1258,10 @@ class Character : public Creature, public location_visitable<Character>
          */
         virtual bool dispose_item( item &obj, const std::string &prompt = std::string() );
 
+        /// Ask where to put `obj`, which stays where it is; the returned function puts it there.
+        /// Nullopt when the player backs out.
+        auto choose_disposal( item &obj, const std::string &prompt ) -> std::optional<item_disposal>;
+
         /** dispose_item for detached items. The item will be treated as if it's in the inventory and returned if not handled. */
         detached_ptr<item> dispose_item( detached_ptr<item> &&obj,
                                          const std::string &prompt = std::string() );
@@ -1477,7 +1484,7 @@ class Character : public Creature, public location_visitable<Character>
         units::volume volume_capacity() const;
         units::volume volume_capacity_reduced_by(
             const units::volume &mod,
-            const excluded_stacks &without = {} ) const;
+        const excluded_stacks &without = {} ) const;
 
         bool can_pick_volume( const item &it ) const;
         bool can_pick_volume( units::volume volume ) const;
@@ -1570,6 +1577,8 @@ class Character : public Creature, public location_visitable<Character>
         std::list<item *> get_dependent_worn_items( const item &it ) const;
         /** Drops an item to the specified location */
         void drop( item &loc, const tripoint_bub_ms &where );
+        /// Drops `what.count` of an item, unless it is worn or wielded and may not be put off.
+        void drop_with_refusals( const drop_location &what, const tripoint_bub_ms &where );
         virtual void drop( const drop_locations &what, const tripoint_bub_ms &target, bool stash = false );
 
         virtual bool has_artifact_with( art_effect_passive effect ) const;

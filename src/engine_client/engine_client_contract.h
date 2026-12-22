@@ -7,12 +7,14 @@
 #include "game_client/client_command.h"
 #include "game_client/client_interaction.h"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <expected>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -230,13 +232,19 @@ struct travel_operation {
 /// door beside the avatar the move into it, which opens it. Nullopt when another dimension or
 /// level, or a square outside the terrain window.
 auto travel_click(const travel_operation& operation) -> std::optional<game_client::input_command>;
-/// Picks up `count` of a row of `avatar.ground`, or drops `count` of a row of `avatar.inventory`,
-/// in the row's native units (charges of a charges item, else items), as the native pickup and drop
-/// menus do once the rows are marked and confirmed.
+/// What a client does with a row of `avatar.ground` or `avatar.inventory`, as the native key for
+/// it.
+enum class item_verb : std::uint8_t { pickup, drop, wield, unwield, wear, take_off };
+/// The wire names of `item_verb`, in its order.
+inline constexpr auto item_verb_names =
+    std::array<std::string_view, 6>{"pickup", "drop", "wield", "unwield", "wear", "take_off"};
+auto item_verb_named(std::string_view name) -> std::optional<item_verb>;
+/// Runs `verb` on the row `item_id`. `count` is in the row's native units (charges of a charges
+/// item, else items) and only a pickup or a drop takes more than one.
 struct item_operation {
-    bool drop = false;
+    item_verb verb = item_verb::pickup;
     std::string item_id = {};
-    std::uint64_t count = 0;
+    std::uint64_t count = 1;
 };
 /// The input that wakes the native read for an item or tile operation; the session hands the game
 /// `item_operation_event` or `tile_operation_event` in its place.
@@ -246,11 +254,11 @@ auto item_operation_input() -> game_client::input_command;
 auto item_operation_event(const item_operation& operation) -> input_event;
 /// The item operation `event` carries; nullopt for any other input.
 auto item_operation_of(const input_event& event) -> std::optional<item_operation>;
-/// The row `operation` names, with the items it stands for; nullopt when no such row holds that
-/// much.
+/// The row `operation` names, with the items it stands for; nullopt when no such row offers the
+/// verb and holds that much.
 auto item_operation_stack(const item_operation& operation) -> std::optional<world::item_stack>;
-/// Starts the native pickup or drop activity for `operation`; false when its row is gone or holds
-/// less.
+/// Does `operation` with the native functions its keys use; false when its row is gone, no longer
+/// offers the verb or holds less.
 auto run_item_operation(const item_operation& operation) -> bool;
 /// Takes one of the `tile_actions` of an absolute map square, as the native action on that square
 /// does.

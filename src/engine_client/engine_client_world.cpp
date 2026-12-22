@@ -1,6 +1,7 @@
 #include "engine_client/engine_client_world.h"
 
 #include "avatar.h"
+#include "avatar_action.h"
 #include "bionics.h"
 #include "cached_options.h"
 #include "calendar.h"
@@ -10,6 +11,7 @@
 #include "effect.h"
 #include "engine_client/engine_client_patch.h"
 #include "engine_client/game_session.h"
+#include "engine_client/item_facts.h"
 #include "engine_client/lua_attitude_record.h"
 #include "engine_client/map_perception.h"
 #include "engine_client_event.h"
@@ -1286,9 +1288,26 @@ auto stack_label(const label_options& options) -> std::string {
     return caption;
 }
 
+/// The verbs of a row of items like `thing` in `slot`, or on the ground without one.
+auto actions_of(const item& thing, const std::optional<std::string>& slot)
+    -> std::vector<std::string> {
+    if (slot == "worn") { return {"take_off", "drop"}; }
+    if (slot == "wielded") { return {"unwield", "drop"}; }
+    auto result = std::vector<std::string>{};
+    if (slot) {
+        result.emplace_back("drop");
+    } else if (!avatar_action::pickup_refusal(get_avatar())) {
+        result.emplace_back("pickup");
+    }
+    if (!thing.made_of(LIQUID)) { result.emplace_back("wield"); }
+    if (thing.is_armor()) { result.emplace_back("wear"); }
+    return result;
+}
+
 /// One inventory row for a stack of equal items, named the way the native lists show it.
-auto stack_entry(const std::vector<item*>& items, std::optional<std::string> slot = std::nullopt)
-    -> inventory_entry {
+auto stack_entry(
+    const Character& who, const std::vector<item*>& items,
+    std::optional<std::string> slot = std::nullopt) -> inventory_entry {
     const auto& thing = *items.front();
     // display_name() leads with the colored marker exactly when the native lists show one.
     const auto marker = colorize(thing.damage_symbol() + "\u00A0", thing.damage_color());
@@ -1308,7 +1327,26 @@ auto stack_entry(const std::vector<item*>& items, std::optional<std::string> slo
         .count = static_cast<std::uint64_t>(count),
         .slot = slot,
         .durability = std::move(durability),
-        .label = stack_label({.items = items, .name = name, .slot = slot})};
+        .label = stack_label({.items = items, .name = name, .slot = slot}),
+        .facts = facts_of(who, items),
+        .actions = actions_of(thing, slot)};
+}
+
+/// `items` as the rows they make: the ones the native pickup list shows as one, in their order.
+/// Carried stacks go through it too, because a use may change an item where it lies in one.
+auto grouped(const std::vector<item*>& items) -> std::vector<std::vector<item*>> {
+    auto result = std::vector<std::vector<item*>>{};
+    for (auto* thing : items) {
+        const auto same = std::ranges::find_if(result, [&](const auto& group) {
+            return group.front()->display_stacked_with(*thing);
+        });
+        if (same != result.end()) {
+            same->push_back(thing);
+        } else {
+            result.push_back({thing});
+        }
+    }
+    return result;
 }
 
 /// Gives each row its place in the list, `item:@<list>:<n>`: the same state gives the same ids in
@@ -1367,7 +1405,8 @@ auto capture_avatar(const capture_source& source) -> avatar_value {
              {"pain", _("Pain"), std::to_string(you.get_pain())}},
         .sidebar = capture_sidebar(),
         .modes = engine_modes(),
-        .activity = capture_activity(you)};
+        .activity = capture_activity(you),
+        .load = carry_load_of(you)};
     const auto stacks = item_stacks(here, you);
     result.inventory =
         stacks.inventory | std::views::transform(&item_stack::row) | std::ranges::to<std::vector>();
@@ -1385,41 +1424,23 @@ auto item_stacks(map& here, const avatar& you) -> avatar_item_stacks {
         // they own.
         auto* thing = const_cast<item*>(visited);
         if (you.is_wielding(*thing)) {
-            result.inventory.push_back({stack_entry({thing}, "wielded"), {thing}});
+            result.inventory.push_back({stack_entry(you, {thing}, "wielded"), {thing}});
         } else if (you.is_worn(*thing)) {
-            result.inventory.push_back({stack_entry({thing}, "worn"), {thing}});
+            result.inventory.push_back({stack_entry(you, {thing}, "worn"), {thing}});
         }
         return VisitResponse::NEXT;
     });
     for (const auto* stack : you.inv_const_slice()) {
-        if (stack != nullptr) {
-            result.inventory.push_back({stack_entry(*stack, "carried"), *stack});
+        if (stack == nullptr) { continue; }
+        for (auto& items : grouped(*stack)) {
+            result.inventory.push_back({stack_entry(you, items, "carried"), std::move(items)});
         }
     }
     if (here.accessible_items(you.bub_pos())) {
-        // The native pickup stacks equal items the same way; each stack is one choice there.
-        struct pile {
-            itype_id type;
-            std::string name;
-            std::vector<item*> items;
-        };
-        auto piles = std::vector<pile>{};
-        for (auto* thing : here.i_at(you.bub_pos())) {
-            auto name = remove_color_tags(thing->display_name());
-            const auto same = std::ranges::find_if(piles, [&](const auto& other) {
-                return other.type == thing->typeId() && other.name == name;
-            });
-            if (same != piles.end()) {
-                same->items.push_back(thing);
-            } else {
-                piles.push_back(
-                    {.type = thing->typeId(), .name = std::move(name), .items = {thing}});
-            }
+        const auto lying = here.i_at(you.bub_pos()) | std::ranges::to<std::vector<item*>>();
+        for (auto& items : grouped(lying)) {
+            result.ground.push_back({stack_entry(you, items), std::move(items)});
         }
-        const auto stacked = [](const pile& each) {
-            return item_stack{stack_entry(each.items), each.items};
-        };
-        result.ground = piles | std::views::transform(stacked) | std::ranges::to<std::vector>();
     }
     result.inventory = identified(std::move(result.inventory), "u");
     result.ground = identified(std::move(result.ground), "g");

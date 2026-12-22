@@ -1,6 +1,7 @@
 #include "mcp/mcp_engine_server.h"
 
 #include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_panels.h"
 #include "engine_client/engine_client_wire.h"
 #include "engine_client/engine_client_world.h"
 #include "engine_client/squad_followers.h"
@@ -700,6 +701,20 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         const auto wire = serialize_overmap(overmap_ui::known_squares(
             tripoint_abs_omt(low.x, low.y, low.z), tripoint_abs_omt(high.x, high.y, high.z),
             game_client::overmap_tiles()));
+        if (wire.size() > maximum_inline_bytes) { return fail(error::resource_limit); }
+        return rpc::make_result(request, wire);
+    }
+    if (request.method == "bn.panel.view") {
+        const auto decoded = decode_panel_request(params);
+        if (!decoded) { return invalid(); }
+        const auto current = session_.current();
+        if (!current) { return fail(current.error()); }
+        if (decoded->epoch != current->at.epoch) { return fail(error::stale_epoch); }
+        // The avatar of a menu is not one a panel can describe.
+        if (!current->value.interaction.ready.game_ready) { return fail(error::not_ready); }
+        const auto view = panel_view(*decoded);
+        if (!view) { return fail(view.error()); }
+        const auto wire = serialize_screen_view(*view);
         if (wire.size() > maximum_inline_bytes) { return fail(error::resource_limit); }
         return rpc::make_result(request, wire);
     }

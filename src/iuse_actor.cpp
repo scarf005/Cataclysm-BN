@@ -3082,11 +3082,10 @@ int holster_actor::use( player &p, item &it, bool, const tripoint_bub_ms & ) con
             pos = -2;
         } else {
             pos += ret;
-            if( opts.size() != it.contents.num_item_stacks() ) {
-                ret--;
+            // A negative place is the entry that stows.
+            if( pos >= 0 ) {
+                internal_item = top_contents[pos];
             }
-            auto iter = std::next( top_contents.begin(), ret );
-            internal_item = *iter;
         }
     } else if( !it.contents.empty() ) {
         internal_item = &it.contents.front();

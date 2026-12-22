@@ -18,6 +18,7 @@
 #include "game.h"
 #include "game_client/client_interaction.h"
 #include "inventory_ui.h"
+#include "item_category.h"
 #include "itype.h"
 #include "json.h"
 #include "map/map.h"
@@ -1973,4 +1974,72 @@ TEST_CASE(
     CHECK_FALSE(traits.contains("METABOLISM"));
     CHECK(traits.contains("hair_color"));
     CHECK(traits.contains("eye_color"));
+}
+
+/// A client lays the inventory out from numbers, not names. This captures a wielded pipe, a worn
+/// backpack, stacked hammers, a worn-out shirt, a bottle of water and a loaded flashlight, and
+/// compares each row's facts with the item's own functions, then the character's shared load.
+TEST_CASE("world capture gives the facts of each row's items", "[engine_client_world]") {
+    const auto setup = make_scene();
+    auto& you = get_avatar();
+    you.worn.push_back(item::spawn("test_backpack"));
+    REQUIRE_FALSE(you.wield(item::spawn("test_pipe")));
+    auto& shirt = you.i_add(item::spawn("test_longshirt"));
+    shirt.set_damage(shirt.max_damage() / 2);
+    auto& hammer = you.i_add(item::spawn("hammer"));
+    you.i_add(item::spawn("hammer"));
+    auto bottle = item::spawn("bottle_plastic");
+    bottle->put_in(item::spawn("water_clean", calendar::turn, 1));
+    auto& held_bottle = you.i_add(std::move(bottle));
+    get_map().add_item_or_charges(setup.start, item::spawn("test_screwdriver"));
+    map_perception::acquire();
+    const auto state = ec::world::capture_world();
+    REQUIRE(state.avatar);
+    const auto facts = [](const auto& entries, const std::string& id) {
+        const auto row = std::ranges::find(entries, id, [](const auto& e) {
+            return e.appearance.id;
+        });
+        REQUIRE(row != entries.end());
+        return row->facts;
+    };
+    const auto ml = [](const units::volume v) {
+        return static_cast<std::int64_t>(units::to_milliliter(v));
+    };
+
+    const auto backpack = facts(state.avatar->inventory, "test_backpack");
+    CHECK(backpack.slot == "worn");
+    CHECK(backpack.covers == std::vector<std::string>{"torso"});
+    CHECK(backpack.storage_ml == std::optional{ml(you.worn.front()->get_storage())});
+    CHECK_FALSE(backpack.capacity_ml);
+    CHECK(backpack.contents.empty());
+
+    CHECK(facts(state.avatar->inventory, "test_pipe").slot == "wielded");
+
+    const auto hammers = facts(state.avatar->inventory, "hammer");
+    CHECK(hammers.slot == "carried");
+    CHECK(hammers.count == 2);
+    CHECK(hammers.volume_ml == 2 * ml(hammer.volume()));
+    CHECK(hammers.weight_g == 2 * units::to_gram(hammer.weight()));
+    CHECK(hammers.category.id == hammer.get_category().get_id().str());
+    CHECK(hammers.category.name == hammer.get_category().name());
+    CHECK_FALSE(hammers.storage_ml);
+    CHECK_FALSE(hammers.charge);
+
+    const auto worn_out = facts(state.avatar->inventory, "test_longshirt");
+    REQUIRE(worn_out.damage);
+    CHECK(worn_out.damage->current == shirt.damage());
+    CHECK(worn_out.damage->max == shirt.max_damage());
+
+    const auto water = facts(state.avatar->inventory, "bottle_plastic");
+    CHECK(water.capacity_ml == std::optional{ml(held_bottle.get_container_capacity())});
+    REQUIRE(water.contents.size() == 1);
+    CHECK(water.contents.front().appearance.id == "water_clean");
+    CHECK(water.contents.front().count == 1);
+
+    CHECK(facts(state.avatar->ground, "test_screwdriver").slot == "ground");
+
+    CHECK(state.avatar->load.volume_ml == ml(you.volume_carried()));
+    CHECK(state.avatar->load.volume_capacity_ml == ml(you.volume_capacity()));
+    CHECK(state.avatar->load.weight_g == units::to_gram(you.weight_carried()));
+    CHECK(state.avatar->load.weight_capacity_g == units::to_gram(you.weight_capacity()));
 }

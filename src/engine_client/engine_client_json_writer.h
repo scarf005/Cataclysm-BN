@@ -14,6 +14,8 @@ namespace engine_client {
 /// before the first byte is written.
 class json_writer {
 public:
+    /// Lists go whole, not their first rows: for a document whose rows no other request reads.
+    bool whole_lists = false;
     /// The object whose members `fill` writes.
     template <std::invocable Fill> auto object(Fill&& fill) -> void {
         open('{');

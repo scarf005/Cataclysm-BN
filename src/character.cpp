@@ -3124,6 +3124,12 @@ std::list<item *> Character::get_dependent_worn_items( const item &it ) const
 
 void Character::drop( item &loc, const tripoint_bub_ms &where )
 {
+    drop_with_refusals( drop_location( loc, loc.count() ), where );
+}
+
+void Character::drop_with_refusals( const drop_location &what, const tripoint_bub_ms &where )
+{
+    auto &loc = *what.loc;
     if( is_wielding( loc ) ) {
         const auto ret = can_unwield( loc );
 
@@ -3140,7 +3146,7 @@ void Character::drop( item &loc, const tripoint_bub_ms &where )
         }
     }
 
-    drop( { drop_location( loc, loc.count() ) }, where );
+    drop( { what }, where );
 }
 
 void Character::drop( const drop_locations &what, const tripoint_bub_ms &target,
@@ -4319,7 +4325,8 @@ const SkillLevelMap &Character::get_all_skills() const
 
 const SkillLevel &Character::get_skill_level_object( const skill_id &ident ) const
 {
-    return _skills->get_skill_level_object( ident );
+    // The non-const lookup would add the skill to the ones saved.
+    return std::as_const( *_skills ).get_skill_level_object( ident );
 }
 
 SkillLevel &Character::get_skill_level_object( const skill_id &ident )
@@ -8920,68 +8927,71 @@ bool Character::invoke_item( item *used, const std::string &method, const tripoi
     return false;
 }
 
-detached_ptr<item> Character::dispose_item( detached_ptr<item> &&obj, const std::string &prompt )
+auto Character::choose_disposal( item &obj,
+                                 const std::string &prompt ) -> std::optional<item_disposal>
 {
     uilist menu;
-    menu.text = prompt.empty() ? string_format( _( "Dispose of %s" ), obj->tname() ) : prompt;
+    menu.text = prompt.empty() ? string_format( _( "Dispose of %s" ), obj.tname() ) : prompt;
 
     using dispose_option = struct {
         std::string prompt;
         bool enabled;
         char invlet;
         int moves;
-        std::function<detached_ptr<item>()> action;
+        std::function < detached_ptr<item>( detached_ptr<item> && ) > action;
     };
 
     std::vector<dispose_option> opts;
 
-    const bool bucket = obj->is_bucket_nonempty();
+    const auto bucket = obj.is_bucket_nonempty();
 
     opts.emplace_back( dispose_option{
         bucket ? _( "Spill contents and store in inventory" ) : _( "Store in inventory" ),
-        volume_carried() + obj->volume() <= volume_capacity(), '1',
-        item_handling_cost( *obj ),
-        [this, bucket, &obj] {
-            if( bucket && !obj->spill_contents( *this ) )
-            {
-                return std::move( obj );
+        volume_carried() + obj.volume() <= volume_capacity(), '1',
+        item_handling_cost( obj ),
+        [this, bucket]( detached_ptr<item> &&it )
+        {
+            if( bucket && !it->spill_contents( *this ) ) {
+                return std::move( it );
             }
 
-            moves -= item_handling_cost( *obj );
-            inv.add_item( std::move( obj ), true );
+            moves -= item_handling_cost( *it );
+            inv.add_item( std::move( it ), true );
             inv.unsort();
             return detached_ptr<item>();
         }
     } );
 
     opts.emplace_back( dispose_option{
-        _( "Drop item" ), true, '2', 0, [this, &obj] {
-            put_into_vehicle_or_drop( *this, item_drop_reason::deliberate, std::move( obj ) );
+        _( "Drop item" ), true, '2', 0, [this]( detached_ptr<item> &&it )
+        {
+            put_into_vehicle_or_drop( *this, item_drop_reason::deliberate, std::move( it ) );
             return detached_ptr<item>();
         }
     } );
 
     opts.emplace_back( dispose_option{
         bucket ? _( "Spill contents and wear item" ) : _( "Wear item" ),
-        can_wear( *obj ).success(), '3', item_wear_cost( *obj ),
-        [this, bucket, &obj] {
-            if( bucket && !obj->spill_contents( *this ) )
-            {
-                return std::move( obj );
+        can_wear( obj ).success(), '3', item_wear_cost( obj ),
+        [this, bucket]( detached_ptr<item> &&it )
+        {
+            if( bucket && !it->spill_contents( *this ) ) {
+                return std::move( it );
             }
 
-            return wear_item( std::move( obj ) );
+            return wear_item( std::move( it ) );
         }
     } );
 
     for( auto &e : worn ) {
-        if( e->can_holster( *obj ) ) {
+        if( e->can_holster( obj ) ) {
             auto ptr = dynamic_cast<const holster_actor *>( e->type->get_use( "holster" )->get_actor_ptr() );
             opts.emplace_back( dispose_option{
                 string_format( _( "Store in %s" ), e->tname() ), true, e->invlet,
-                item_store_cost( *obj, *e, false, ptr->draw_cost ),
-                [this, ptr, &e, &obj] {
-                    return ptr->store( *this->as_player(), *e, std::move( obj ) );
+                item_store_cost( obj, *e, false, ptr->draw_cost ),
+                [this, ptr, e]( detached_ptr<item> &&it )
+                {
+                    return ptr->store( *this->as_player(), *e, std::move( it ) );
                 }
             } );
         }
@@ -9006,17 +9016,24 @@ detached_ptr<item> Character::dispose_item( detached_ptr<item> &&obj, const std:
 
     menu.query();
     if( menu.ret >= 0 ) {
-        return opts[menu.ret].action();
+        return opts[menu.ret].action;
     }
-    return std::move( obj );
+    return std::nullopt;
+}
+
+auto Character::dispose_item( detached_ptr<item> &&obj,
+                              const std::string &prompt ) -> detached_ptr<item>
+{
+    const auto chosen = choose_disposal( *obj, prompt );
+    return chosen ? ( *chosen )( std::move( obj ) ) : std::move( obj );
 }
 
 bool Character::dispose_item( item &obj, const std::string &prompt )
 {
-    Character &who = *this;
-    return obj.attempt_detach( [&who, &prompt]( detached_ptr<item> &&it ) {
-        return who.dispose_item( std::move( it ), prompt );
-    } );
+    // Asked before the item leaves its place: a charges item is split off it, and the game may be
+    // saved while the menu waits.
+    const auto chosen = choose_disposal( obj, prompt );
+    return chosen && obj.attempt_detach( *chosen );
 }
 
 bool Character::has_enough_charges( const item &it, bool show_msg ) const

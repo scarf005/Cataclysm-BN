@@ -1974,3 +1974,16 @@ TEST_CASE(
     CHECK_FALSE(rig.hub->controller_fell_behind());
 }
 #endif
+
+/// Before a game is loaded the avatar is not one a panel can describe.
+TEST_CASE("bn.panel.view waits for a game", "[mcp]") {
+    auto boundary = input_boundary{};
+    auto test = fixture{};
+
+    CHECK_FALSE(test.pump(
+        hello
+        + rpc("bn.panel.view",
+              R"({"epoch":")" + test.authority.epoch() + R"(","panel":"character"})", "4")));
+
+    CHECK(contains(answer(test.output.str(), 4).at("error").dump(), "not_ready"));
+}

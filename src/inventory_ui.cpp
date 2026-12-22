@@ -9,6 +9,7 @@
 #include "drop_preview.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_world.h"
+#include "engine_client/item_facts.h"
 #include "flag.h"
 #include "game.h"
 #include "game_inventory.h"
@@ -163,6 +164,8 @@ struct entry_row_options {
     std::string id;
     bool selected = false;
     client_marking marking = client_marking::none;
+    /// Whose items the selector lists.
+    const Character &who;
 };
 
 /// The row of an item entry: its name, the other cells of the preset as columns, and the amount
@@ -185,6 +188,7 @@ auto entry_row( const entry_row_options &opts ) -> ec::row
         .color = string_from_color( preset.get_color( entry ) ),
         .markup = caption,
         .look = ec::world::item_appearance( *entry.any_item() ),
+        .item = ec::facts_of( opts.who, entry.locations ),
     };
     for( auto cell = size_t{ 1 }; cell < preset.get_cells_count(); ++cell ) {
         result.columns.push_back( {
@@ -210,12 +214,14 @@ struct item_rows_options {
     /// The entry under the cursor.
     const inventory_entry &cursor;
     client_marking marking = client_marking::none;
+    /// Whose items the entries are.
+    const Character &who;
 };
 
 /// The rows of the entries under the headings of their categories.
 auto item_rows( const item_rows_options &opts ) -> std::vector<ec::row>
 {
-    const auto &[entries, preset, cursor, marking] = opts;
+    const auto &[entries, preset, cursor, marking, who] = opts;
     auto result = std::vector<ec::row> {};
     auto seen = std::map<std::string, int> {};
     auto category = static_cast<const item_category *>( nullptr );
@@ -229,6 +235,7 @@ auto item_rows( const item_rows_options &opts ) -> std::vector<ec::row>
         }
         result.push_back( entry_row( {
             .preset = preset, .entry = *entry, .id = id, .selected = entry == &cursor, .marking = marking,
+            .who = who,
         } ) );
     }
     return result;
@@ -2213,7 +2220,7 @@ auto inventory_selector::client_screen( const std::string &kind ) -> ec::screen_
         const auto picks = marking == client_marking::none;
         auto items = ec::list( {
             .id = inventory_items,
-            .rows = item_rows( { .entries = entries, .preset = preset, .cursor = cursor, .marking = marking } ),
+            .rows = item_rows( { .entries = entries, .preset = preset, .cursor = cursor, .marking = marking, .who = u } ),
             .selection = picks ? "single" : marking == client_marking::toggle ? "multi" : "count",
             .activate = picks ? inventory_select : "",
             .filterable = true,
@@ -2272,7 +2279,7 @@ auto inventory_selector::client_screen( const std::string &kind ) -> ec::screen_
                 } );
                 const auto base = "marked:" + ( listed != entries.end() ? listed->id :
                                                 "item:" + entry.any_item()->typeId().str() );
-                auto row = entry_row( { .preset = selection_preset, .entry = entry, .id = copy_id( base, seen[base]++ ) } );
+                auto row = entry_row( { .preset = selection_preset, .entry = entry, .id = copy_id( base, seen[base]++ ), .who = u } );
                 row.selectable = false;
                 row.hotkey.clear();
                 rows.push_back( std::move( row ) );
