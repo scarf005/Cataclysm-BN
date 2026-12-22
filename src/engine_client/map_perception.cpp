@@ -495,6 +495,11 @@ auto visible_at(const map& here, const tripoint_bub_ms& p, const sight& view) ->
     return normally_visible(here, p, view);
 }
 
+auto known_ground_at(const map& here, const tripoint_bub_ms& p) -> known_ground {
+    const auto view = current_sight();
+    return {.terrain = known_terrain(here, p, view), .furniture = known_furniture(here, p, view)};
+}
+
 namespace {
 using clear_levels = std::array<bool, static_cast<size_t>(lit_level::BLANK) + 1>;
 

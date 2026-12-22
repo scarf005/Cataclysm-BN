@@ -2,6 +2,7 @@
 
 #include "coordinates.h"
 #include "map_memory.h"
+#include "type_id.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -66,6 +67,14 @@ auto connected_wall_symbol(const map& here, const tripoint_bub_ms& p) -> int;
 auto visible_at(const map& here, const tripoint_bub_ms& p) -> bool;
 /// The same for a pass over many squares, which takes the avatar's sight once.
 auto visible_at(const map& here, const tripoint_bub_ms& p, const sight& view) -> bool;
+
+/// What the avatar knows of the ground of a square: what it sees there, else what it remembers. A
+/// null id where it knows nothing.
+struct known_ground {
+    ter_id terrain{};
+    furn_id furniture{};
+};
+auto known_ground_at(const map& here, const tripoint_bub_ms& p) -> known_ground;
 
 /// Every position ordinary sight shows, found by one pass over the completed visibility caches.
 auto visible_cells(const map& here) -> std::vector<tripoint_bub_ms>;

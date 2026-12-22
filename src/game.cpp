@@ -9447,12 +9447,21 @@ auto dispense_label( const tripoint_bub_ms &lp, const furn_t &furniture ) -> std
            string_format( _( "Can dispense: %s." ), join( dispensable_liquids, ", " ) );
 }
 
-/// What lies below a square that has no floor; nullopt when it has one.
+/// What the avatar knows to lie below a square that has no floor; nullopt when it has one or the avatar does not
+/// know.
 auto below_label( const tripoint_bub_ms &lp ) -> std::optional<std::string>
 {
     auto &m = get_map();
     if( lp.z() <= -OVERMAP_DEPTH || m.has_floor( lp ) ) { return std::nullopt; }
     const auto below = tripoint_bub_ms( lp.xy(), lp.z() - 1 );
+    if( !map_perception::visible_at( m, below ) ) {
+        const auto remembered = map_perception::known_ground_at( m, below );
+        if( remembered.terrain == ter_id() ) { return std::nullopt; }
+        auto tile_below = remembered.terrain->name();
+        if( remembered.furniture != furn_id() ) { tile_below += ", " + remembered.furniture->name(); }
+        // Whether it still holds the avatar up can only be seen.
+        return string_format( _( "Below: %s" ), tile_below );
+    }
     auto tile_below = m.tername( below );
     if( m.has_furn( below ) ) { tile_below += ", " + m.furnname( below ); }
     return m.has_floor_or_support( lp ) ? string_format( _( "Below: %s; Walkable" ), tile_below ) :

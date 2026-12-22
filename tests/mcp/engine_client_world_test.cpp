@@ -1279,8 +1279,19 @@ TEST_CASE(
     CHECK(through->below == 1);
     CHECK(through->known == ec::knowledge::visible);
     CHECK(find_cell(state, at(hidden)) == nullptr);
-    // Once the avatar remembers the ground, that is drawn instead.
+    // Neither does the description of the air.
+    const auto below = [](const tripoint_bub_ms& square) {
+        const auto parts = ec::tile_parts(square);
+        const auto found = std::ranges::find(parts, "below", &ec::tile_part::kind);
+        return found == parts.end() ? std::string{} : found->text;
+    };
+    CHECK(below(air).empty());
+    // Once the avatar remembers the ground, that is drawn instead, and told as remembered: the
+    // furniture put there since is not.
     get_avatar().memorize_tile(map_local_to_abs(here, hidden), "t_floor", 0, 0);
+    here.furn_set(hidden, furn_id("f_table"));
+    CHECK(below(air).contains(ter_id("t_floor")->name()));
+    CHECK_FALSE(below(air).contains(furn_id("f_table")->name()));
     const auto remembered = ec::world::capture_world();
     REQUIRE(find_cell(remembered, at(air)) != nullptr);
     CHECK(find_cell(remembered, at(air))->below == 1);
