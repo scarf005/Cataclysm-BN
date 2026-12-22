@@ -43,6 +43,7 @@
 #include "utils/string_formatter.h"
 #include "main_menu.h"
 #include "utils/mapsharing.h"
+#include "engine_client/calculation.h"
 #include "engine_client/engine_client_session.h"
 #include "engine_client/game_session.h"
 #include "engine_client/protocol_engine.h"
@@ -775,6 +776,12 @@ int main( int argc, char *argv[] )
     }
     world = *started;
 
+    // The weather is there. Without it no world can start, so say it before the player waits.
+    if( !test_mode && calculation::configured_server().port == 0 ) {
+        report_fatal_error( "This program gets its weather from exp-server.\n"
+                            "Start it with: exp-server --calculate-for PROGRAM [ARGUMENT...]" );
+        return 1;
+    }
     if( !test_mode ) { bn::mcp::start_session(); }
     preload_config::load();
 

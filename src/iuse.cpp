@@ -8815,9 +8815,8 @@ int iuse::weather_tool( player *p, item *it, bool, const tripoint_bub_ms & )
         }
         // TODO: Don't output air temp if we aren't near air
         if( g->m.has_flag( TFLAG_SWIMMABLE, p->bub_pos() ) ) {
-            const units::temperature water_temp = weather.get_cur_weather_gen().get_water_temperature(
-                    tripoint_abs_ms( p->abs_pos() ),
-                    calendar::turn, calendar::config, g->get_seed() );
+            const auto water_temp = weather.get_cur_weather_gen().water_temperatures( {
+                .tracks = {{ .pos = p->abs_pos().xy() }}, .seed = g->get_seed() } ).at( 0 );
             p->add_msg_if_player( m_neutral, _( "Water temperature: %s." ),
                                   print_temperature( water_temp ) );
         }

@@ -7434,18 +7434,26 @@ auto mark_level_caches_dirty(map& m, const int zlev) -> void {
     m.set_vehicle_cache_dirty(zlev);
 }
 
+/// Together, so that all their food asks for its weather at once.
+auto actualize_submaps(mapbuffer& buffer, const std::vector<tripoint_abs_sm>& submaps) -> void {
+    const auto batch = rot::weather_batch(buffer, submaps);
+    for (const auto& pos : submaps) { buffer.actualize_submap(pos); }
+}
+
 } // namespace
 
 void map::load(const point_abs_sm& w, const bool update_vehicle, const bool pump_events) {
     funnel_locations_.clear();
     set_abs_sub(w);
+    auto loaded = std::vector<tripoint_abs_sm>{};
     for (const auto p : bubble_submaps()) {
         // Every submap is replaced, so whole levels are marked dirty once below
         // instead of once per submap.
         loadn(p, update_vehicle, true);
-        MAPBUFFER_REGISTRY.get(bound_dimension_).actualize_submap(map_local_to_abs(*this, p));
+        loaded.push_back(map_local_to_abs(*this, p));
         if (pump_events) { inp_mngr.pump_events(); }
     }
+    actualize_submaps(MAPBUFFER_REGISTRY.get(bound_dimension_), loaded);
     for (const auto zlev : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
         mark_level_caches_dirty(*this, zlev);
     }
@@ -7811,6 +7819,7 @@ void map::shift(const point_rel_sm& sp) {
             {
                 ZoneScopedN("shift_grid_slots");
                 ZoneValue(static_cast<uint64_t>(gridz + OVERMAP_DEPTH));
+                auto loaded = std::vector<tripoint_abs_sm>{};
                 for_grid_x([&](int gridx) {
                     for_grid_y([&](int gridy) {
                         if (gridx + sp.x() >= 0 && gridx + sp.x() < my_MAPSIZE
@@ -7823,11 +7832,11 @@ void map::shift(const point_rel_sm& sp) {
                         } else {
                             const auto grid_pos = tripoint_bub_sm(gridx, gridy, gridz);
                             loadn(grid_pos, true, true);
-                            MAPBUFFER_REGISTRY.get(bound_dimension_)
-                                .actualize_submap(map_local_to_abs(*this, grid_pos));
+                            loaded.push_back(map_local_to_abs(*this, grid_pos));
                         }
                     });
                 });
+                actualize_submaps(MAPBUFFER_REGISTRY.get(bound_dimension_), loaded);
             }
             mark_shifted_map_caches_dirty(gridz);
             set_seen_cache_dirty(gridz);

@@ -7092,10 +7092,13 @@ void Character::update_bodytemp( const map &m, const weather_manager &weather )
     body_mods.submerged = !in_vehicle && ter_at_pos->has_flag( TFLAG_DEEP_WATER );
     body_mods.submerged_low = !in_vehicle && ( body_mods.submerged ||
                               ter_at_pos->has_flag( TFLAG_SWIMMABLE ) );
-    const auto water_temperature_raw = units::to_millidegree_celsius(
-                                           weather.get_water_temperature( abs_pos() ) ) / 10;
-    // Rescale so that 0C is BODYTEMP legacy 0 and 30C is BODYTEMP_NORM.
-    body_mods.water_temperature = units::from_legacy_bodypart_temp( water_temperature_raw * 5 / 3 );
+    // Nobody else feels the water, and each new water temperature is a request to exp-server.
+    if( body_mods.submerged_low ) {
+        const auto water_temperature_raw = units::to_millidegree_celsius(
+                                               weather.get_water_temperature( abs_pos() ) ) / 10;
+        // Rescale so that 0C is BODYTEMP legacy 0 and 30C is BODYTEMP_NORM.
+        body_mods.water_temperature = units::from_legacy_bodypart_temp( water_temperature_raw * 5 / 3 );
+    }
 
     const optional_vpart_position vp = m.veh_at( _bub_pos );
     if( vp ) {
