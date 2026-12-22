@@ -17,6 +17,7 @@
 #include "hash_utils.h"
 #include "memory_fast.h"
 #include "pldata.h"
+#include "enchantments/enchantment.h"
 #include "math/point.h"
 #include "translations.h"
 #include "type_id.h"

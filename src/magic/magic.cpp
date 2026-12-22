@@ -23,6 +23,7 @@
 #include "inventory.h"
 #include "item.h"
 #include "json.h"
+#include "magic/spellbook_callback.h"
 #include "map/field.h"
 #include "map/map.h"
 #include "math/line.h"

@@ -117,6 +117,7 @@
 #include "vehicle/vpart_position.h"
 #include "vehicle/vpart_range.h"
 #include "item/vitamin.h"
+#include "magic/magic.h"
 #include "weather/weather.h"
 #include "weather/weather_gen.h"
 

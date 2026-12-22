@@ -6,6 +6,7 @@
 #include "json.h"
 #include "mapgen/map_extras.h"
 #include "game/mission.h"
+#include "magic/magic.h"
 #include "mutation.h"
 #include "profession.h"
 #include "rng.h"

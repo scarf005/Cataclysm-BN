@@ -13,6 +13,7 @@
 #include "enums.h"
 #include "game/bodypart.h"
 #include "json.h"
+#include "magic/magic.h"
 #include "map/map.h"
 #include "math/point.h"
 #include "mutation.h"

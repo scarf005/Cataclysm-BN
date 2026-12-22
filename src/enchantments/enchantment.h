@@ -1,13 +1,13 @@
 #pragma once
 
 #include "calendar.h"
-#include "enchantment_condition.h"
-#include "magic/magic.h"
+#include "magic/fake_spell.h"
 #include "type_id.h"
 
 #include <iomanip>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>

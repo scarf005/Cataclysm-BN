@@ -43,6 +43,7 @@
 #include "json.h"
 #include "magic/magic.h"
 #include "magic/magic_teleporter_list.h"
+#include "magic/spellbook_callback.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/mapdata.h"

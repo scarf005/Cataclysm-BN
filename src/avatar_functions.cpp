@@ -22,6 +22,7 @@
 #include "player_activity.h"
 #include "skill.h"
 #include "trap.h"
+#include "ui.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vehicle_part.h"

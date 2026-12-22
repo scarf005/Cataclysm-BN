@@ -14,6 +14,7 @@
 #include "color.h"
 #include "debug.h"
 #include "enchantments/enchantment.h"
+#include "enchantments/enchantment_condition.h"
 #include "utils/generic_factory.h"
 #include "json.h"
 #include "memory_fast.h"

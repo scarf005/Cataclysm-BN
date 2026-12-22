@@ -21,6 +21,7 @@
 #include "item/fault.h"
 #include "item_contents.h"
 #include "itype.h"
+#include "magic/magic.h"
 #include "map/map.h"
 #include "map/map_selector.h"
 #include "math/point.h"

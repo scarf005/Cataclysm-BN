@@ -72,6 +72,7 @@
 #include "translations.h"
 #include "trap.h"
 #include "type_id.h"
+#include "ui.h"
 #include "ui_manager.h"
 #include "units.h"
 #include "units_angle.h"

@@ -12,6 +12,7 @@
 #include "game_constants.h"
 #include "int_id.h"
 #include "item.h"
+#include "magic/magic.h"
 #include "map/map.h"
 #include "map/mapdata.h"
 #include "map_iterator.h"

@@ -43,6 +43,7 @@ constexpr int LUA_API_VERSION = 2;
 #include "json.h"
 #include "catalua/lua_action_menu.h"
 #include "catalua/lua_sidebar_widgets.h"
+#include "magic/magic.h"
 #include "map/map.h"
 #include "mapgen/mapgen_async.h"
 #include "mapgen/mapgen_constructor.h"

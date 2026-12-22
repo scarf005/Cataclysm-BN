@@ -9,7 +9,7 @@
 
 #include "game/bodypart.h"
 #include "game/damage.h"
-#include "magic/magic.h"
+#include "magic/fake_spell.h"
 #include "mattack_common.h"
 #include "translations.h"
 #include "type_id.h"
