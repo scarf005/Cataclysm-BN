@@ -257,21 +257,24 @@ auto travel_click(const travel_operation& operation) -> std::optional<game_clien
     const auto target = to_bubble(operation.target, current_bubble_frame());
     if (!target) { return std::nullopt; }
     const auto at = tripoint_bub_ms(target->x, target->y, target->z);
+    // Checked first: a client may name any square, and only one the view shows can be reckoned
+    // with.
+    const auto cell = g->click_cell_of(at);
+    if (!cell) { return std::nullopt; }
     const auto& you = get_avatar();
+    const auto& here = get_map();
+    const auto inside = !here.is_outside(you.bub_pos());
     const auto step = at - you.bub_pos();
     // The route planner takes no step into a closed door; native movement opens it, or says that it
     // is locked or that a rider opens nothing.
     if (operation.button == "left" && step.z() == 0
         && square_dist(at.xy().raw(), you.bub_pos().xy().raw()) == 1
-        && (get_map().can_open_door(&you, at, !get_map().is_outside(you.bub_pos()))
-            || get_map().ter(at)->has_flag("LOCKED")
-            || (you.is_mounted() && get_map().ter(at)->open && get_map().impassable(at)))) {
+        && (here.can_open_door(&you, at, inside) || here.ter(at)->has_flag("LOCKED")
+            || (you.is_mounted() && here.ter(at)->open && here.impassable(at)))) {
         return game_client::input_command{
             .action = action_ident(get_movement_action_from_delta(step, iso_rotate::yes)),
             .input_id = game_client::current_input_id()};
     }
-    const auto cell = g->click_cell_of(at);
-    if (!cell) { return std::nullopt; }
     return game_client::input_command{.mouse_position = *cell, .mouse_button = operation.button};
 }
 

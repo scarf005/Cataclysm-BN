@@ -12,11 +12,14 @@
 #include "game_client/client_memory.h"
 #include "game_client/client_memory_scope.h"
 #include "input.h"
+#include "map/map.h"
 #include "map_helpers.h"
+#include "monster.h"
 #include "output.h"
 #include "state_helpers.h"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -373,6 +376,21 @@ TEST_CASE(
         REQUIRE(click);
         CHECK(click->action == "RIGHT");
         CHECK_FALSE(click->mouse_position);
+    }
+    /// The view can be moved away from the avatar; what it does not show takes no click.
+    SECTION("a door outside the terrain window or on another level has no click") {
+        auto& you = get_avatar();
+        const auto center = restore_on_out_of_scope(you.view_offset);
+        you.view_offset = tripoint_rel_ms(tripoint_west * 40);
+        CHECK_FALSE(engine_client::travel_click(target(me + tripoint_east)));
+        CHECK_FALSE(engine_client::travel_click(target(me + tripoint_north)));
+        you.view_offset = tripoint_rel_ms();
+        auto deep = target(me + tripoint_east);
+        deep.target.z = std::numeric_limits<int>::min();
+        for (const auto* const button : {"left", "right"}) {
+            deep.button = button;
+            CHECK_FALSE(engine_client::travel_click(deep));
+        }
     }
     SECTION("a door further away and open floor stay a click") {
         for (const auto& at : {me + tripoint_east * 3, me + tripoint_west}) {
