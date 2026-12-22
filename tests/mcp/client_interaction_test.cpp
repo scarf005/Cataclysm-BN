@@ -2587,7 +2587,7 @@ TEST_CASE(
     const auto screen = screen_guard{};
     const auto guard = pickup_fixture_guard{};
     auto saves = 0;
-    auto parting = parting_save{[&] { ++saves; }};
+    auto parting = bn::mcp::parting_save{[&] { ++saves; }};
 
     SECTION("a prompt that stays open is cancelled a bounded number of times") {
         auto cancels = 0;
@@ -2632,10 +2632,11 @@ TEST_CASE(
     const auto guard = pickup_fixture_guard{};
     const auto wire = [] {
         auto value = engine_client::snapshot{};
-        value.value.world.avatar = engine_client::avatar_value{};
-        value.value.world.avatar->ground = rows_of("bottle_plastic");
-        return std::
-            pair{value.value.world.avatar->ground, engine_client::serialize_snapshot(value)};
+        auto character = engine_client::avatar_value{};
+        character.ground = rows_of("bottle_plastic");
+        auto rows = character.ground;
+        value.value.world.avatar = std::move(character);
+        return std::pair{std::move(rows), engine_client::serialize_snapshot(value)};
     };
 
     SECTION("equal contents make one entry") {

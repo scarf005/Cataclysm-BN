@@ -170,7 +170,7 @@ auto run_branch(const branch_of& of) -> outcome {
 
     auto reads = 0;
     auto behind = false;
-    auto parting = parting_save{[&] { result.saved = owned(around, true); }};
+    auto parting = bn::mcp::parting_save{[&] { result.saved = owned(around, true); }};
     game_client::memory::set_input_provider([&](const int /*timeout*/) {
         if (engine_client::map_reads_input()) {
             if (behind && !result.saved) { parting.cancels_prompt(); }
