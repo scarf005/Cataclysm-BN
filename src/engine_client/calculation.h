@@ -1,0 +1,60 @@
+#pragma once
+
+#include <exception>
+#include <expected>
+#include <functional>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <string>
+
+/// Rules that run in the Rust server and have no C++ version.
+///
+/// exp-server opens a loopback TCP port before it starts this engine and passes the port and a
+/// token in the environment. Tests and tools get them from `exp-server --calculate-for PROGRAM`.
+///
+/// Any thread may ask, also while it holds a lock: the server answers without the game, the client
+/// or another request, and the wait has a limit. A calculation is pure, so asking twice is
+/// harmless. Pass a `seed` from the caller's own random engine to a rule that needs chance.
+namespace calculation {
+
+struct server {
+    /// On the loopback address. 0 means that there is no server.
+    int port = 0;
+    /// Never write it to a log.
+    std::string token;
+};
+
+/// The server that the environment named at the start of the program.
+auto configured_server() -> const server&;
+/// Ask another server from now on. For tests, while no other thread asks.
+auto use_server(server other) -> void;
+
+/// Ask for `name`, which includes the version. Returns the answer or the reason why there is none.
+auto ask(const std::string& name, const nlohmann::json& input)
+    -> std::expected<nlohmann::json, std::string>;
+
+/// Tell the player, once for each calculation, that a part of the game is missing. Log the rest.
+auto report(const std::string& name, const std::string& reason) -> void;
+/// Show what report() could not show from worker threads. Call it on the main thread after their
+/// work.
+auto show_worker_reports() -> void;
+
+/// Ask and decode the answer. `decode` throws if the answer makes no sense, so nothing of it is
+/// used. An empty result was reported. The caller then leaves the world as it is.
+template <typename T>
+auto get(const std::string& name, const nlohmann::json& input,
+         const std::function<auto(const nlohmann::json&)->T>& decode) -> std::optional<T> {
+    const auto answer = ask(name, input);
+    if (!answer) {
+        report(name, answer.error());
+        return std::nullopt;
+    }
+    try {
+        return decode(*answer);
+    } catch (const std::exception& error) {
+        report(name, std::string("wrong answer: ") + error.what());
+        return std::nullopt;
+    }
+}
+
+} // namespace calculation
