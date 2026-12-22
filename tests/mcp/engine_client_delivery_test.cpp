@@ -113,6 +113,15 @@ auto authority() -> std::string {
     return stream.str();
 }
 
+/// The first submap east of the map whose whole overmap tile lies outside it. A tile that reaches
+/// into the map cannot be unloaded.
+auto corpse_submap() -> tripoint_abs_sm {
+    const auto& here = get_map();
+    const auto east = tripoint_abs_sm(here.get_abs_sub() + point_rel_sm(here.getmapsize(), 20), 0);
+    const auto start = project_to<coords::sm>(project_to<coords::omt>(east));
+    return start == east ? east : start + point_rel_sm(2, 0);
+}
+
 /// The avatar waits `turns` turns, each of which draws from the RNG and ends with a publication
 /// to the client, if there is one.
 auto wait_for(const std::string& start, const wait_options& options) -> wait_run {
@@ -134,7 +143,7 @@ auto wait_for(const std::string& start, const wait_options& options) -> wait_run
     g->reset_light_level();
     auto result = wait_run{};
     auto& buffer = here.get_mapbuffer();
-    const auto outside = tripoint_abs_sm(35, 20, 0);
+    const auto outside = corpse_submap();
     const auto corpse_at = project_to<coords::ms>(outside);
     if (options.corpse_outside) {
         // The test map holds only the bubble, so add a resident submap beside it as a larger map
@@ -239,7 +248,7 @@ TEST_CASE(
     CHECK(again.corpse == absent.corpse);
     CHECK(again.state == absent.state);
     CHECK(again.rng == absent.rng);
-    CHECK(get_map().get_mapbuffer().lookup_submap_in_memory(tripoint_abs_sm(35, 20, 0)) == nullptr);
+    CHECK(get_map().get_mapbuffer().lookup_submap_in_memory(corpse_submap()) == nullptr);
 }
 
 TEST_CASE(
