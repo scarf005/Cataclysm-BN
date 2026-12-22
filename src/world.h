@@ -111,6 +111,8 @@ class world
         /// The game is new or completely loaded. The server refuses every write before that, so that a
         /// failed load cannot replace a save.
         auto allow_saves() -> void;
+        /// Go back to the last save before a load. No writes work until allow_saves(), also if this throws.
+        auto reopen() -> void;
 
         /// The writes between start and commit reach the save folder together or not at all. Other
         /// writes reach it at once.
@@ -208,7 +210,8 @@ class world
         uint64_t save_number = 0;
         bool saves_allowed = false;
 
-        auto open() const -> void;
+        /// Open the world if another one is open, or in any case `again`. Returns its number.
+        auto open( bool again ) const -> uint64_t;
         auto request( const std::string &method, nlohmann::json params,
                       std::optional<std::string_view> document = std::nullopt ) const
         -> calculation::world_answer;

@@ -345,7 +345,7 @@ world::world( WORLDINFO *info )
         dbg( DL::Error ) << "Unable to create or open world directory structure: " << info->folder_path();
     }
     if( has_server() ) {
-        open();
+        open( true );
     }
 }
 
@@ -366,26 +366,35 @@ world::~world()
     }
 }
 
-auto world::open() const -> void
+auto world::open( const bool again ) const -> uint64_t
 {
-    opened_world = nullptr;
-    create_database( *info );
-    opened_number = ask( "world.open", {{ "folder", whole_path( info->folder_path() ) }} )
-    .result.at( "world" ).get<uint64_t>();
-    opened_world = this;
-    if( saves_allowed ) {
-        request( "world.loaded", json::object() );
+    // The threads that load the map ask too, and only one of them may open the world.
+    static auto opening = std::mutex{};
+    const auto lock = std::lock_guard( opening );
+    if( again || opened_world != this ) {
+        opened_world = nullptr;
+        create_database( *info );
+        opened_number = ask( "world.open", {{ "folder", whole_path( info->folder_path() ) }} )
+        .result.at( "world" ).get<uint64_t>();
+        if( saves_allowed ) {
+            ask( "world.loaded", {{ "world", opened_number }} );
+        }
+        opened_world = this;
     }
+    return opened_number;
 }
 
 auto world::request( const std::string &method, json params,
                      const std::optional<std::string_view> document ) const -> calculation::world_answer
 {
-    if( opened_world != this ) {
-        open();
-    }
-    params["world"] = opened_number;
+    params["world"] = open( false );
     return ask( method, params, document );
+}
+
+auto world::reopen() -> void
+{
+    saves_allowed = false;
+    open( true );
 }
 
 auto world::allow_saves() -> void

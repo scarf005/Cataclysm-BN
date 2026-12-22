@@ -17316,6 +17316,16 @@ void game::quickload()
     }
 
     if( active_world->info->save_exists( save_t::from_save_id( u.get_save_id() ) ) ) {
+        // Their squares would belong to the game that ends here.
+        submap_loader.drain_lazy_loads();
+        try {
+            // First, because a failure must leave the game as it is.
+            active_world->reopen();
+        } catch( const std::exception &err ) {
+            popup( _( "The last save could not be loaded, and this game can no longer be saved.  Try to load again.\n\n%s" ),
+                   err.what() );
+            return;
+        }
         // Clear all registered dimension slots before reloading (see the same pattern in
         // game::unload_ui_state() for rationale — multiple dimensions may be active).
         MAPBUFFER_REGISTRY.for_each( []( const dimension_id &, mapbuffer & buf ) {
@@ -17323,12 +17333,11 @@ void game::quickload()
         } );
         get_overmapbuffer( current_dimension_id_ ).clear();
         try {
-            // Opens the world at its last save, also if the server refused to save this game.
-            world_generator->set_active_world( active_world->info );
             // Doesn't need to load mod files again for the same world
             setup( false );
         } catch( const std::exception &err ) {
             debugmsg( "Error: %s", err.what() );
+            return;
         }
         load( save_t::from_save_id( u.get_save_id() ) );
     } else {
