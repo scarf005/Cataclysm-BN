@@ -5,7 +5,6 @@
 #include "item.h"
 #include "json.h"
 #include "monster.h"
-#include "mtype.h"
 #include "translations.h"
 #include "utils/assign.h"
 #include "utils/enum_conversions.h"

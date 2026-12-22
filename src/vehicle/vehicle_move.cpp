@@ -1,7 +1,6 @@
 #include "vehicle_move.h" // IWYU pragma: associated
 
 #include "action_time_scale.h"
-#include "avatar.h"
 #include "character.h"
 #include "creature.h"
 #include "debug.h"
@@ -19,6 +18,7 @@
 #include "math_defines.h"
 #include "messages.h"
 #include "monster.h"
+#include "mtype.h"
 #include "options.h"
 #include "player.h"
 #include "point_float.h"

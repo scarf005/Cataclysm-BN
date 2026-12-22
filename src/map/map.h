@@ -3,14 +3,12 @@
 #include "calendar.h"
 #include "cata_dynamic_bitset.h"
 #include "coordinates.h"
-#include "dimension_info.h"
 #include "enums.h"
 #include "filter_utils.h"
 #include "game/bodypart.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "hash_utils.h"
 #include "item/item_stack.h"
-#include "legacy_pathfinding.h"
 #include "lightmap.h"
 #include "mapbuffer_registry.h"
 #include "mapbuffer_view.h"
@@ -18,12 +16,10 @@
 #include "math/line.h"
 #include "math/shadowcasting.h"
 #include "memory_fast.h"
-#include "profile.h"
 #include "sounds.h"
 #include "submap_load_listener.h"
 #include "type_id.h"
 #include "units.h"
-#include "utils/lru_cache.h"
 #include "vehicle/vpart_position.h"
 
 #include <array>
@@ -98,6 +94,7 @@ class map;
 
 enum ter_bitflags : int;
 struct pathfinding_settings;
+enum pf_special : int;
 template <typename T> struct weighted_int_list;
 struct rl_vec2d;
 struct sound_event;
@@ -2442,12 +2439,10 @@ private:
 
 public:
     auto get_mapbuffer() -> mapbuffer& {
-        ZoneScoped;
         if (bound_buffer_ == nullptr) { bound_buffer_ = &MAPBUFFER_REGISTRY.get(bound_dimension_); }
         return *bound_buffer_;
     }
     auto get_mapbuffer() const -> mapbuffer& {
-        ZoneScopedN("const_get_mapbuffer");
         // This sadly will be slower due to the cache renew being unavailable
         if (bound_buffer_ == nullptr) { return MAPBUFFER_REGISTRY.get(bound_dimension_); }
         return *bound_buffer_;

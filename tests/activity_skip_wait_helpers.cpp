@@ -1,7 +1,6 @@
 #include "activity_skip_wait_helpers.h"
 
 #include "../src/map/map.h"
-#include "../src/overmap/overmap.h"
 #include "../src/overmap/overmapbuffer.h"
 #include "action_time_scale.h"
 #include "avatar.h"
@@ -13,6 +12,7 @@
 #include "map/mapbuffer_registry.h"
 #include "map/submap.h"
 #include "map_helpers.h"
+#include "overmap/overmap.h"
 #include "player_activity.h"
 #include "state_helpers.h"
 #include "timed_event.h"

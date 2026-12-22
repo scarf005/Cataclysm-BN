@@ -14,6 +14,7 @@
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_panels.h"
 #include "game.h"
+#include "game_constants.h"
 #include "input.h"
 #include "item.h"
 #include "melee.h"

@@ -1,4 +1,5 @@
 #include "iuse_actor.h"
+#include "game_constants.h"
 #include "item/digital_media.h"
 #include "engine_client/engine_client_presentation.h"
 
@@ -46,7 +47,6 @@
 #include "int_id.h"
 #include "inventory.h"
 #include "item.h"
-#include "item_contents.h"
 #include "item_factory.h"
 #include "item_group.h"
 #include "itype.h"

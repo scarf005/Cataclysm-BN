@@ -10,7 +10,6 @@
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
-#include "player.h"
 #include "player_helpers.h"
 #include "state_helpers.h"
 #include "utils/string_id.h"

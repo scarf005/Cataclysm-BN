@@ -11,7 +11,7 @@
 #include "filesystem.h"
 #include "fluid_grid.h"
 #include "game.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "int_id.h"
 #include "map/map.h"
 #include "map_iterator.h"

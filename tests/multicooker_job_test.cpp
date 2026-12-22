@@ -11,6 +11,7 @@
 #include "map_helpers.h"
 #include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
+#include "overmap/overmapbuffer_registry.h"
 #include "recipe.h"
 #include "state_helpers.h"
 

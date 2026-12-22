@@ -24,7 +24,6 @@
 #include "type_id.h"
 #include "units_angle.h"
 #include "units_volume.h"
-#include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vehicle_part.h"
 #include "weather/weather.h"

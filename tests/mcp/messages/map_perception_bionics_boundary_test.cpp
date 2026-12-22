@@ -13,7 +13,7 @@
 #include "game_client/client_input.h"
 #include "game_client/client_memory.h"
 #include "game_client/client_memory_scope.h"
-#include "init.h"
+#include "game_constants.h"
 #include "input.h"
 #include "json.h"
 #include "map/field_type.h"

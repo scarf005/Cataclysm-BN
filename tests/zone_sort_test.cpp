@@ -4,6 +4,7 @@
 #include "game.h"
 #include "item.h"
 #include "json.h"
+#include "map/legacy_pathfinding.h"
 #include "map/map.h"
 #include "map_helpers.h"
 #include "player_activity.h"

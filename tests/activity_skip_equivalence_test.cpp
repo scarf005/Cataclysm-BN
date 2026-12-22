@@ -5,6 +5,7 @@
 #include "catch/catch.hpp"
 #include "clzones.h"
 #include "game.h"
+#include "game_constants.h"
 #include "item.h"
 #include "map/field.h"
 #include "map/field_type.h"

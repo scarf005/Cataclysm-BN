@@ -5,6 +5,7 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "game.h"
+#include "game/temperatures.h"
 #include "generic_readers.h"
 #include "json.h"
 #include "map_helpers.h"

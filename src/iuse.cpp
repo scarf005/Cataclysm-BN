@@ -49,7 +49,6 @@
 #include "int_id.h"
 #include "inventory.h"
 #include "item.h"
-#include "item_contents.h"
 #include "item/iteminfo_query.h"
 #include "itype.h"
 #include "iuse_actor.h" // For firestarter

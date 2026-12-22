@@ -17,6 +17,7 @@
 #include "event/event_bus.h"
 #include "event/kill_tracker.h"
 #include "game.h"
+#include "game/map_constants.h"
 #include "iexamine.h"
 #include "init.h"
 #include "inventory.h"
@@ -29,6 +30,7 @@
 #include "messages.h"
 #include "monster.h"
 #include "monster_evolution/monster_evolution.h"
+#include "mtype.h"
 #include "npc.h"
 #include "options.h"
 #include "overmap/overmapbuffer.h"
@@ -52,7 +54,6 @@
 #include <vector>
 
 #include "dimension_info.h"
-#include "game_constants.h"
 #include "map_iterator.h"
 #include "overmap/overmap.h"
 #include "overmap/overmap_special.h"

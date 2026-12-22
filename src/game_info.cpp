@@ -3,6 +3,7 @@
 #include <ranges>
 
 #include "game_info.h"
+#include "mod_manager.h"
 #include "options.h"
 #include "get_version.h"
 #include "utils/string_formatter.h"
@@ -14,9 +15,7 @@
 #include "enum_bitset.h"
 #include "utils/enum_conversions.h"
 #include "filesystem.h"
-#include "input.h"
 #include "language.h"
-#include "mod_manager.h"
 #include "output.h"
 #include "utils/path_info.h"
 #include "utils/string_utils.h"

@@ -16,19 +16,6 @@ using weather_pattern_id = string_id<weather_pattern>;
 class weather_generator;
 using base_weather_id = string_id<weather_generator>;
 
-struct w_point {
-    units::temperature temperature = 0_f;
-    double humidity = 0;
-    double pressure = 0;
-    /// Wind speed in km/h.
-    double windpower = 0;
-    /// Where the wind comes from, in degrees.
-    int winddirection = 0;
-    bool acidic = false;
-    /// The type for this air, without the overrides of `weather_manager`.
-    weather_type_id type = weather_type_id::NULL_ID();
-};
-
 /// `count` samples at one place: at `start`, `start + step` and so on. The height does not change
 /// the outdoor air.
 struct weather_track {

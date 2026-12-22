@@ -1,7 +1,7 @@
 #pragma once
 
 #include "coordinates.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "submap_load_listener.h"
 #include "type_id.h"
 #include "vehicle/vpart_position.h"

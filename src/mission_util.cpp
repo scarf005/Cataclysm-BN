@@ -11,7 +11,6 @@
 #include "messages.h"
 #include "game/mission.h"
 #include "npc.h"
-#include "overmap/omdata.h"
 #include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
 #include "math/point.h"

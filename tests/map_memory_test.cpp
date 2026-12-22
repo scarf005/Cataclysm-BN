@@ -2,7 +2,7 @@
 #include "cata_dynamic_bitset.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "json.h"
 #include "map_memory.h"
 #include "utils/lru_cache.h"

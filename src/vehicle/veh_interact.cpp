@@ -21,7 +21,6 @@
 #include "handle_liquid.h"
 #include "item.h"
 #include "item/fault.h"
-#include "item_contents.h"
 #include "itype.h"
 #include "magic/magic.h"
 #include "map/map.h"

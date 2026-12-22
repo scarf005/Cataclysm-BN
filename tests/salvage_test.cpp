@@ -1,7 +1,6 @@
 #include "../src/map/map.h"
 #include "avatar.h"
 #include "catch/catch.hpp"
-#include "game.h"
 #include "item.h"
 #include "item/material.h"
 #include "item_factory.h"

@@ -1,4 +1,5 @@
 #include "activity_handlers.h"
+#include "faction.h"
 #include "item/book_scanning.h"
 
 #include <algorithm>
@@ -29,8 +30,6 @@
 #include "character_martial_arts.h"
 #include "clzones.h"
 #include "color.h"
-#include "construction.h"
-#include "construction_partial.h"
 #include "coordinates.h"
 #include "craft_command.h"
 #include "crafting.h"
@@ -61,7 +60,6 @@
 #include "inventory.h"
 #include "item.h"
 #include "item/item_charge.h"
-#include "item_contents.h"
 #include "item_group.h"
 #include "itype.h"
 #include "iuse.h"

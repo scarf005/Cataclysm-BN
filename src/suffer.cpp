@@ -2,6 +2,7 @@
 #include "addiction.h"
 #include "avatar.h"
 #include "bionics.h"
+#include "faction.h"
 #include "game/bodypart.h"
 #include "calendar.h"
 #include "cata_utility.h"

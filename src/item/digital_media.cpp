@@ -7,7 +7,6 @@
 #include "flag.h"
 #include "item.h"
 #include "item/digital_recipes.h"
-#include "item_contents.h"
 #include "item_group.h"
 #include "itype.h"
 #include "iuse.h"

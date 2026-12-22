@@ -19,7 +19,6 @@
 #include "ime.h"
 #include "input.h"
 #include "output.h"
-#include "player.h"
 #include "string_input_popup.h"
 #include "utils/string_utils.h"
 #include "ui_manager.h"

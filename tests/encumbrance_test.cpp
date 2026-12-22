@@ -2,7 +2,6 @@
 #include "catch/catch.hpp"
 #include "character.h"
 #include "character_encumbrance.h"
-#include "game.h"
 #include "game/bodypart.h"
 #include "item.h"
 #include "item/material.h"

@@ -9,6 +9,7 @@
 #include "catch/catch.hpp"
 #include "game.h"
 #include "game/bodypart.h"
+#include "game/temperatures.h"
 #include "hash_utils.h"
 #include "item.h"
 #include "map/field_type.h"

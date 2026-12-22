@@ -111,13 +111,17 @@ docs:
     build-scripts/fetch-highlight-js.sh
     mdbook serve docs
 
-lint: lint-json lint-dialogue
+lint: lint-json lint-dialogue lint-includes
 
 lint-json:
     build-scripts/lint-json.sh
 
 lint-dialogue:
     tools/dialogue_validator.py data/json/npcs/* data/json/npcs/*/* data/json/npcs/*/*/*
+
+# Fail when more source files reach a costly header than recorded: just lint-includes [--why HEADER|--update].
+lint-includes *args:
+    tools/include_cost.py {{ args }}
 
 hooks-setup:
     prek install

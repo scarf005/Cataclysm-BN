@@ -1,6 +1,7 @@
 #include "item/item_action.h"
 
 #include "avatar.h"
+#include "bionics.h"
 #include "calendar.h"
 #include "catacharset.h"
 #include "clone_ptr.h"
@@ -9,7 +10,6 @@
 #include "flag.h"
 #include "game.h"
 #include "input.h"
-#include "inventory.h"
 #include "item.h"
 #include "item_contents.h"
 #include "item_factory.h"

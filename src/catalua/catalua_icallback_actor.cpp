@@ -12,6 +12,7 @@
 #include "itype.h"
 #include "magic/magic.h"
 #include "monster.h"
+#include "mutation.h"
 #include "player.h"
 #include "recipe.h"
 #include "trap.h"

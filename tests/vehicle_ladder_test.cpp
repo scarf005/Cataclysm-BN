@@ -1,8 +1,6 @@
 #include "../src/map/map.h"
-#include "../src/vehicle/vehicle_part.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
-#include "game_constants.h"
 #include "map/hanging_rope.h"
 #include "map_helpers.h"
 #include "state_helpers.h"
@@ -10,6 +8,7 @@
 #include "units.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
+#include "vehicle/vehicle_part.h"
 
 #include <ranges>
 

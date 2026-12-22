@@ -11,7 +11,6 @@
 #include "profile.h"
 #include "trap.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "weather/weather.h"
 
 #include <algorithm>

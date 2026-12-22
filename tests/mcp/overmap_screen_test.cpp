@@ -13,7 +13,6 @@
 #include "game_client/client_interaction.h"
 #include "game_client/client_memory.h"
 #include "game_client/client_memory_scope.h"
-#include "game_constants.h"
 #include "input.h"
 #include "output.h"
 #include "overmap/overmap_ui.h"

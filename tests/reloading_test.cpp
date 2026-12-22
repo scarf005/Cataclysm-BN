@@ -6,9 +6,7 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "flag.h"
-#include "inventory.h"
 #include "item.h"
-#include "item_contents.h"
 #include "itype.h"
 #include "map/map.h"
 #include "math/point.h"
@@ -22,8 +20,6 @@
 #include "uistate.h"
 #include "units.h"
 #include "value_ptr.h"
-#include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 
 #include <climits>
 #include <map>

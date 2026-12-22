@@ -1,5 +1,7 @@
 #include "melee.h"
+#include "effect.h"
 #include "engine_client/engine_client_component.h"
+#include "faction.h"
 #include "game_client/client_interaction.h"
 #include "game_client/client_choice.h"
 #include "game_client/technique_reference.h"
@@ -30,7 +32,6 @@
 #include "game_inventory.h"
 #include "item.h"
 #include "item/stomach.h"
-#include "item_contents.h"
 #include "itype.h"
 #include "iuse.h"
 #include "iuse_actor.h"
@@ -65,7 +66,6 @@
 #include "ui_manager.h"
 #include "units.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 
 #include <algorithm>

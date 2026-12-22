@@ -6,7 +6,6 @@
 #include "craft_command.h"
 #include "crafting.h"
 #include "enums.h"
-#include "game_constants.h"
 #include "inventory.h"
 #include "item.h"
 #include "locations.h"

@@ -1,5 +1,4 @@
 #include "../src/map/map.h"
-#include "../src/map/mapdata.h"
 #include "avatar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"

@@ -10,7 +10,6 @@
 #include "loading_ui.h"
 #include "make_static.h"
 #include "item/material.h"
-#include "mod_manager.h"
 #include "npc.h"
 #include "output.h"
 #include "ranged.h"
@@ -21,7 +20,6 @@
 #include "units.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "item/vitamin.h"
 
 #include <algorithm>

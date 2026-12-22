@@ -1,7 +1,7 @@
 #include "map_selector.h"
 
 #include "game.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "map.h"
 #include "map_iterator.h"
 #include "rng.h"

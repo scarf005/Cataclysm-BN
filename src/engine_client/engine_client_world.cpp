@@ -35,6 +35,7 @@
 #include "math/tileray.h"
 #include "memory_fast.h"
 #include "monster.h"
+#include "mtype.h"
 #include "mutation.h"
 #include "npc.h"
 #include "options.h"

@@ -7,7 +7,7 @@
 #include "cursesdef.h"
 #include "dimension_info.h"
 #include "enums.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "location_vector.h"
 #include "map/mapbuffer_view.h"
 #include "map/submap_load_listener.h"

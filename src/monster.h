@@ -21,21 +21,16 @@
 #include "creature.h"
 #include "cursesdef.h"
 #include "game/damage.h"
-#include "effect.h"
 #include "enums.h"
 #include "game/location_ptr.h"
 #include "location_vector.h"
-#include "pldata.h"
 #include "coordinates.h"
 #include "math/point.h"
 #include "type_id.h"
 #include "units.h"
-#include "value_ptr.h"
 #include "monster_action.h"
 #include "monster_plan.h"
-#include "mtype.h"
 #include "visitable.h"
-#include "sounds.h"
 
 namespace engine_client
 {
@@ -47,10 +42,13 @@ class JsonObject;
 class JsonOut;
 class effect;
 class item;
+class lua_monster_callback_actor;
 class npc;
 class player;
 struct dealt_projectile_attack;
+struct mtype;
 struct pathfinding_settings;
+struct sound_event;
 struct trap;
 namespace food_lure
 {
@@ -61,7 +59,7 @@ template<typename T>
 class detached_ptr;
 
 
-enum class mon_trigger;
+enum class mon_trigger : int;
 
 class mon_special_attack
 {

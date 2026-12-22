@@ -5,7 +5,6 @@
 #include "bionics.h"
 #include "calendar.h"
 #include "cata_utility.h"
-#include "catalua.h"
 #include "catalua/catalua_coord.h"
 #include "catalua_hooks.h"
 #include "catalua/catalua_impl.h"
@@ -15,8 +14,8 @@
 #include "effect.h"
 #include "engine_client/turn_offload.h"
 #include "game.h"
+#include "game/map_constants.h"
 #include "game/monster_food_lure.h"
-#include "game_constants.h"
 #include "init.h"
 #include "int_id.h"
 #include "math/line.h"
@@ -54,7 +53,6 @@
 #include "trap.h"
 #include "type_id.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 
 #include <algorithm>

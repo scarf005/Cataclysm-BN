@@ -6,7 +6,6 @@
 #include "cata_utility.h"
 #include "item.h"
 #include "item_category.h"
-#include "item_factory.h"
 #include "item/material.h"
 #include "requirements.h"
 #include "skill.h"

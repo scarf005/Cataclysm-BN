@@ -11,7 +11,6 @@
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
-#include "options.h"
 #include "state_helpers.h"
 #include "type_id.h"
 

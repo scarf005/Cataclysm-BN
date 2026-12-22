@@ -12,7 +12,6 @@
 #include "character.h"
 #include "character_turn.h"
 #include "color.h"
-#include "construction_partial.h"
 #include "crafting.h"
 #include "craft/crafting_quality.h"
 #include "distraction_manager.h"

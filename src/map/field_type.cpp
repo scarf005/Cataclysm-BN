@@ -1,6 +1,7 @@
 #include "field_type.h"
 
 #include "debug.h"
+#include "effect.h"
 #include "enums.h"
 #include "game/bodypart.h"
 #include "int_id.h"
@@ -12,6 +13,10 @@
 #include "utils/string_id.h"
 
 #include <cstdlib>
+
+auto field_effect::get_effect(const time_point& start_time) const -> effect {
+    return effect(&id.obj(), get_duration(), bp, intensity, start_time);
+}
 
 namespace io {
 

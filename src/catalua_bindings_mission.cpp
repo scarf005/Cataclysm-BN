@@ -1,8 +1,8 @@
 #include <string>
 
+#include "catalua.h"
 #include "catalua_bindings.h"
 #include "catalua/catalua_coord.h"
-#include "catalua.h"
 #include "catalua_bindings_utils.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
@@ -10,6 +10,7 @@
 #include "avatar.h"
 #include "coordinates.h"
 #include "game/mission.h"
+#include "mtype.h"
 #include "npc.h"
 #include "itype.h"
 #include "type_id.h"

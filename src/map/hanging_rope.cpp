@@ -1,7 +1,6 @@
 #include "hanging_rope.h"
 
 #include "map.h"
-#include "mapdata.h"
 #include "vehicle/vehicle.h"
 
 #include <algorithm>

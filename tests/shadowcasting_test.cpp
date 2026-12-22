@@ -1,7 +1,7 @@
 #include "../src/map/map.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "map/lightmap.h"
 #include "math/line.h" // For rl_dist.
 #include "math/shadowcasting.h"

@@ -8,6 +8,7 @@
 #include "cursesdef.h"
 #include "engine_client/protocol_engine.h"
 #include "game_client/client_memory.h"
+#include "game_constants.h"
 #include "game_ui.h"
 #include "output.h"
 #include "utils/wcwidth.h"

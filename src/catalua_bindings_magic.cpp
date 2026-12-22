@@ -1,7 +1,7 @@
+#include "catalua.h"
 #include "catalua_bindings.h"
 #include "catalua/catalua_coord.h"
 
-#include "catalua.h"
 // Thx Almantuxas
 #include "catalua_bindings_utils.h"
 #include "catalua/catalua_impl.h"

@@ -3,7 +3,6 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "debug.h"
-#include "game.h"
 #include "item.h"
 #include "item/ammo.h"
 #include "messages.h"

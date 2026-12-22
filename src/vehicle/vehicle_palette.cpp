@@ -1,7 +1,6 @@
 #include "vehicle_palette.h"
 
 #include "debug.h"
-#include "game_constants.h"
 #include "hsv_color.h"
 #include "json.h"
 #include "map/map.h"
@@ -15,8 +14,6 @@
 #include "units_angle.h"
 #include "utils/generic_factory.h"
 #include "utils/string_id.h"
-#include "vehicle.h"
-#include "vehicle_part.h"
 #include "vpart_position.h"
 
 #include <cstddef>

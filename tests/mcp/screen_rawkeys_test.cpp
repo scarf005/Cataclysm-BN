@@ -12,8 +12,6 @@
 #include "martialarts.h"
 #include "monster.h"
 #include "monstergenerator.h"
-#include "mtype.h"
-#include "mutation.h"
 #include "player_helpers.h"
 #include "reload/reload_ui.h"
 #include "state_helpers.h"

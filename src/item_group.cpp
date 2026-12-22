@@ -11,7 +11,6 @@
 #include "enums.h"
 #include "flag.h"
 #include "flat_set.h"
-#include "game_constants.h"
 #include "item.h"
 #include "item_factory.h"
 #include "itype.h"

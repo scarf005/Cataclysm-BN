@@ -33,7 +33,6 @@
 #include "sounds.h"
 #include "translations.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_range.h"
 
 #include <algorithm>

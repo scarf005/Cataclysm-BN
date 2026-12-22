@@ -44,7 +44,6 @@
 #include "get_version.h"
 #include "input.h"
 #include "language.h"
-#include "mod_manager.h"
 #include "options.h"
 #include "output.h"
 #include "utils/path_info.h"
@@ -53,7 +52,6 @@
 #include "translations.h"
 #include "type_id.h"
 #include "ui_manager.h"
-#include "worldfactory.h"
 #include "game_info.h"
 
 #if !defined(_MSC_VER)

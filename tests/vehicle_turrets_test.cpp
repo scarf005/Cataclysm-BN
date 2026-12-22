@@ -5,7 +5,6 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "faction.h"
-#include "game.h"
 #include "game/creature_functions.h"
 #include "item.h"
 #include "item/ammo.h"

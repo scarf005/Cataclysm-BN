@@ -23,7 +23,6 @@
 #include "flat_set.h"
 #include "fungal_effects.h"
 #include "game.h"
-#include "game_constants.h"
 #include "gun_mode.h"
 #include "int_id.h"
 #include "item.h"

@@ -6,7 +6,7 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "game.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "item.h"
 #include "itype.h"
 #include "map_helpers.h"

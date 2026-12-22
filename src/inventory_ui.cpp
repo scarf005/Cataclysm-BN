@@ -1,6 +1,7 @@
 #include "inventory_ui.h"
 
 #include "avatar.h"
+#include "bionics.h"
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "character.h"
@@ -15,7 +16,6 @@
 #include "game.h"
 #include "game_inventory.h"
 #include "ime.h"
-#include "inventory.h"
 #include "item.h"
 #include "item/item_menu.h"
 #include "item_category.h"

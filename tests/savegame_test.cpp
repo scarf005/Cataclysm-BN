@@ -5,7 +5,7 @@
 #include "debug.h"
 #include "filesystem.h"
 #include "game.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "json.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
@@ -17,7 +17,6 @@
 #include "trap.h"
 #include "type_id.h"
 #include "world.h"
-#include "worldfactory.h"
 
 #include <filesystem>
 #include <istream>

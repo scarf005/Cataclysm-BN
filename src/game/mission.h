@@ -1,13 +1,13 @@
 #pragma once
 
 #include "calendar.h"
+#include "catalua_type_operators.h"
 #include "character_id.h"
 #include "coordinates.h"
 #include "enums.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "math/point.h"
 #include "npc_favor.h"
-#include "overmap/overmap.h"
 #include "translations.h"
 #include "type_id.h"
 
@@ -154,7 +154,7 @@ auto target_om_ter(
     -> tripoint_abs_omt;
 auto target_om_ter_random(
     const std::string& omter, int reveal_rad, mission* miss, bool must_see, int range,
-    tripoint_abs_omt loc = overmap::invalid_tripoint) -> tripoint_abs_omt;
+    tripoint_abs_omt loc = tripoint_abs_omt{tripoint_min}) -> tripoint_abs_omt;
 void set_reveal(const std::string& terrain, std::vector<std::function<void(mission* miss)>>& funcs);
 void set_reveal_any(const JsonArray& ja, std::vector<std::function<void(mission* miss)>>& funcs);
 auto parse_mission_om_target(const JsonObject& jo) -> mission_target_params;

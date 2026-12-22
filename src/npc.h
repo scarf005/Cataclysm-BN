@@ -23,9 +23,6 @@
 #include "creature.h"
 #include "cursesdef.h"
 #include "enums.h"
-#include "enum_traits.h"
-#include "faction.h"
-#include "game_constants.h"
 #include "int_id.h"
 #include "inventory.h"
 #include "math/line.h"
@@ -47,6 +44,10 @@ class mission;
 class monfaction;
 class monster;
 class npc_class;
+namespace npc_factions
+{
+enum relationship : int;
+} // namespace npc_factions
 class vehicle;
 struct bionic_data;
 struct mission_type;

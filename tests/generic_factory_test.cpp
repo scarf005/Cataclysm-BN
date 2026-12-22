@@ -1,4 +1,3 @@
-#include "avatar.h"
 #include "cached_options.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
@@ -15,7 +14,6 @@
 #include "player_helpers.h"
 #include "state_helpers.h"
 #include "utils/generic_factory.h"
-#include "worldfactory.h"
 #include "xor_rand.h"
 
 #include <algorithm>

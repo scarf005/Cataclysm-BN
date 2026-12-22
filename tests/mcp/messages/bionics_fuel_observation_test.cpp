@@ -10,7 +10,6 @@
 #include "cursesport.h"
 #include "debug.h"
 #include "distribution_grid.h"
-#include "game.h"
 #include "game_client/client_command.h"
 #include "game_client/client_input.h"
 #include "game_client/client_interaction.h"

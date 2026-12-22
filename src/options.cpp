@@ -22,7 +22,6 @@
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "game.h"
-#include "game_constants.h"
 #include "input.h"
 #include "json.h"
 #include "language.h"

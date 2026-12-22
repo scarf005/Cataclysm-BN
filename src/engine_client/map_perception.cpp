@@ -7,6 +7,7 @@
 #include "enums.h"
 #include "exp_grid.h"
 #include "game.h"
+#include "game_constants.h"
 #include "map/field.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
@@ -19,7 +20,6 @@
 #include "thread_pool.h"
 #include "trap.h"
 #include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 #include "vehicle/vpart_range.h"
 

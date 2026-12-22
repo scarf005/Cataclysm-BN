@@ -1,7 +1,6 @@
 #include "fire_spread_loader.h"
 
 #include "cached_options.h"
-#include "game_constants.h"
 #include "map/field.h"
 #include "map/field_type.h"
 #include "map/mapbuffer.h" // also pulls in mapbuffer_registry.h

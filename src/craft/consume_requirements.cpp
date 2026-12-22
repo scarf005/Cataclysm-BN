@@ -3,7 +3,6 @@
 #include "character.h"
 #include "craft_command.h"
 #include "crafting.h"
-#include "game_constants.h"
 #include "inventory.h"
 #include "item.h"
 #include "requirements.h"

@@ -16,7 +16,6 @@
 #include "translations.h"
 #include "trap.h"
 #include "type_id.h"
-#include "veh_type.h"
 #include "vehicle.h"
 #include "vehicle_part.h" // IWYU pragma: associated
 #include "vpart_position.h"

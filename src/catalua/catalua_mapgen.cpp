@@ -10,6 +10,7 @@
 #include "profile.h"
 #include "sol/sol.hpp"
 #include "thread_pool.h"
+#include "weather/weather_gen.h"
 
 #include <cassert>
 

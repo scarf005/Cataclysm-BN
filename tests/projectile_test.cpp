@@ -7,7 +7,7 @@
 #include "dispersion.h"
 #include "game.h"
 #include "game/damage.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "item.h"
 #include "map_helpers.h"
 #include "monster.h"
@@ -16,7 +16,6 @@
 #include "projectile.h"
 #include "state_helpers.h"
 #include "type_id.h"
-#include "vehicle/vehicle.h"
 
 #include <algorithm>
 #include <memory>
