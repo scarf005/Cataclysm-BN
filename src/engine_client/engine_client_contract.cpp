@@ -26,6 +26,7 @@
 #include "player_activity.h"
 #include "translations.h"
 #include "utils/string_formatter.h"
+#include "utils/string_to_double.h"
 
 #include <algorithm>
 #include <array>
@@ -672,16 +673,19 @@ auto offers(const form_field& field, const std::string& value) -> bool {
         return std::ranges::contains(field.options, value, &form_option::id);
     }
     if (field.type == "integer" || field.type == "float") {
-        auto number = 0.0;
-        auto whole = 0LL;
-        const auto* const end = value.data() + value.size();
-        const auto result =
-            field.type == "float"
-                ? std::from_chars(value.data(), end, number)
-                : std::from_chars(value.data(), end, whole);
-        if (field.type == "integer") { number = static_cast<double>(whole); }
-        return result.ec == std::errc{} && result.ptr == end && std::isfinite(number)
-            && (!field.min || number >= *field.min) && (!field.max || number <= *field.max);
+        auto number = std::optional<double>{};
+        if (field.type == "float") {
+            number = string_utils::string_to_double(value);
+        } else {
+            auto whole = 0LL;
+            const auto* const end = value.data() + value.size();
+            const auto result = std::from_chars(value.data(), end, whole);
+            if (result.ec == std::errc{} && result.ptr == end) {
+                number = static_cast<double>(whole);
+            }
+        }
+        return number && std::isfinite(*number) && (!field.min || *number >= *field.min)
+            && (!field.max || *number <= *field.max);
     }
     // A text is as long as the cells it fills: a letter with its combining marks is one, a wide
     // letter two.

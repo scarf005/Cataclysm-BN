@@ -974,9 +974,8 @@ auto interaction_stack(const boundary_state& state) -> std::vector<screen_view> 
     const auto slots = slots_of(state);
     auto result = std::vector<screen_view>{};
     result.reserve(slots.size());
-    for (const auto& [index, entry] : std::views::enumerate(slots)) {
-        result.push_back(
-            screen_of(state, entry, static_cast<std::size_t>(index) + 1 == slots.size()));
+    for (const auto& entry : slots) {
+        result.push_back(screen_of(state, entry, &entry == &slots.back()));
     }
     return result;
 }
