@@ -30,7 +30,7 @@
     {
       "name": "linux-curses",
       "binaryDir": "${sourceDir}/out/build/${presetName}",
-      "displayName": "Linux Slim Build (Curses)",
+      "displayName": "Linux Slim Build (Protocol Engine)",
       "description": "Target Linux.",
       "generator": "Ninja",
       "cacheVariables": {
@@ -42,7 +42,7 @@
         "CMAKE_AR": "llvm-ar",
         "CMAKE_RANLIB": "llvm-ranlib",
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "CURSES": "ON",
+        "MCP": "ON",
         "TILES": "OFF",
         "SOUND": "OFF",
         "LIBBACKTRACE": "ON",
@@ -74,7 +74,6 @@
         "CMAKE_AR": "llvm-ar",
         "CMAKE_RANLIB": "llvm-ranlib",
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "CURSES": "OFF",
         "TILES": "ON",
         "SOUND": "ON",
         "USE_PREFIX_DATA_DIR": "OFF",
@@ -121,7 +120,6 @@
         "CMAKE_RANLIB": "llvm-ranlib",
         "CMAKE_INSTALL_PREFIX": "$env{XDG_DATA_HOME}",
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "CURSES": "OFF",
         "TILES": "ON",
         "SOUND": "ON",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
@@ -258,8 +256,8 @@
     {
       "name": "ci",
       "binaryDir": "${sourceDir}/build",
-      "displayName": "CI Build (Tiles, Curses, Sound)",
-      "description": "CI build configuration for tiles, curses and sound with Clang.",
+      "displayName": "CI Build (Tiles, Sound)",
+      "description": "CI build configuration for tiles and sound with Clang.",
       "generator": "Ninja",
       "cacheVariables": {
         "CMAKE_C_COMPILER": "clang",
@@ -270,7 +268,6 @@
         "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "TILES": "ON",
-        "CURSES": "ON",
         "SOUND": "ON",
         "LOCALIZE": "ON",
         "LANGUAGES": "all",
@@ -307,7 +304,7 @@
     {
       "name": "linux-curses",
       "configurePreset": "linux-curses",
-      "description": "The minimal curses build preset for Linux."
+      "description": "The minimal protocol engine build preset for Linux."
     },
     {
       "name": "linux-headless",
@@ -373,8 +370,8 @@
     {
       "name": "ci",
       "configurePreset": "ci",
-      "targets": [ "cataclysm-bn", "cataclysm-bn-tiles", "cata_test", "cata_test-tiles" ],
-      "description": "CI build for tiles, curses and sound."
+      "targets": [ "cataclysm-bn-tiles", "cata_test-tiles" ],
+      "description": "CI build for tiles and sound."
     }
   ]
 }

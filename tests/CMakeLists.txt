@@ -1,4 +1,4 @@
-if (BUILD_TESTING AND (TILES OR CURSES OR MCP))
+if (BUILD_TESTING AND (TILES OR MCP))
     file(GLOB CATACLYSM_BN_TEST_SOURCES
             ${CMAKE_SOURCE_DIR}/tests/*.cpp)
 
@@ -21,7 +21,7 @@ if (BUILD_TESTING AND (TILES OR CURSES OR MCP))
         set_source_files_properties(catalua_test.cpp PROPERTIES COMPILE_OPTIONS "-O0;-g0")
     endif ()
 
-    # Tests that compile the same for tiles and curses build once for both.
+    # Tests that compile the same for tiles and the protocol engine build once for both.
     add_library(cata_test-common OBJECT ${CATACLYSM_BN_TEST_SHARED_SOURCES})
     target_link_libraries(cata_test-common PUBLIC cataclysm-bn-game)
     target_compile_options(cata_test-common PRIVATE ${CATCH2_COMPILE_OPTIONS})
@@ -54,21 +54,6 @@ if (BUILD_TESTING AND (TILES OR CURSES OR MCP))
         endif ()
         if (COMMAND cata_copy_windows_lavapipe_runtime)
             cata_copy_windows_lavapipe_runtime(cata_test-tiles)
-        endif()
-    endif ()
-
-    if (CURSES)
-        add_executable(cata_test ${CATACLYSM_BN_TEST_FRONTEND_SOURCES})
-        target_link_libraries(cata_test PRIVATE cataclysm-bn-curses cataclysm-bn-common cataclysm-bn-game cata_test-common)
-        target_compile_options(cata_test PRIVATE ${CATCH2_COMPILE_OPTIONS})
-
-        add_test(
-            NAME test
-            COMMAND sh -c "$<TARGET_FILE:cata_test> --rng-seed time"
-            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-
-        if (COMMAND cata_copy_windows_lavapipe_runtime)
-            cata_copy_windows_lavapipe_runtime(cata_test)
         endif()
     endif ()
 

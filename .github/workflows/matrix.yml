@@ -111,7 +111,7 @@ jobs:
     if: ${{ !cancelled() && needs.shader-artifacts.result != 'failure' }}
     # actions: write lets the job delete its old ccache copy.
     permissions: { actions: write, contents: read }
-    name: clang, curses, tiles, i18n
+    name: clang, tiles, i18n
     runs-on: ubuntu-24.04
     container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
     env:
@@ -209,7 +209,7 @@ jobs:
         run: |
           mkdir -p lang/mo
           find build -name '*.so*' > test-files
-          printf '%s\n' build/tests/cata_test build/tests/cata_test-tiles build/tests/cata_test-mcp build/tests/cata_test-mcp-messages >> test-files
+          printf '%s\n' build/tests/cata_test-tiles build/tests/cata_test-mcp build/tests/cata_test-mcp-messages >> test-files
           tar --zstd -cf cata-test.tar.zst -T test-files lang/mo
 
       - name: upload test executable
@@ -241,7 +241,7 @@ jobs:
       fail-fast: false
       matrix:
         group: [1/2, 2/2]
-    name: clang, curses, tiles tests ${{ matrix.group }}
+    name: clang, tiles tests ${{ matrix.group }}
     runs-on: ubuntu-24.04
     container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
     env:
@@ -287,7 +287,7 @@ jobs:
           export LP_NUM_THREADS=2
           sleep 1
 
-          test_bins="build/tests/cata_test build/tests/cata_test-mcp"
+          test_bins="build/tests/cata_test-mcp"
           if [ "$SKIP_TILES" != "true" ]; then
             test_bins="$test_bins build/tests/cata_test-tiles"
           fi
@@ -302,13 +302,13 @@ jobs:
               --gpu-backend=software || status=1
           done
 
-          # Run test with all mods (curses only, once)
+          # Run test with all mods (protocol engine only, once)
           if [ "${{ matrix.group }}" = "1/2" ]; then
             build/tests/cata_test-mcp-messages -w NoTests --rng-seed 424242 || status=1
             blacklist=build-scripts/mod_test_blacklist
             ./build-scripts/get_all_mods.py $blacklist | \
               while read -r mods; do
-                build/tests/cata_test '~*' --user-dir=all_modded --mods="${mods}"
+                build/tests/cata_test-mcp '~*' --user-dir=all_modded --mods="${mods}"
               done
           fi
           exit "$status"

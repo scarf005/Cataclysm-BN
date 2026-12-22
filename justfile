@@ -7,31 +7,30 @@ headless := if os() == "linux" { "linux-headless" } else { preset }
 default:
     @just --list
 
-# Build the game, or its tests with --tests: just build [tiles|curses|mcp|all] [--tests] [--no-sound] [--count].
+# Build the game, or its tests with --tests: just build [tiles|mcp|all] [--tests] [--no-sound] [--count].
 [positional-arguments]
 build *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    frontend=tiles sound=ON tests=false count=false preset={{preset}} frontends="-DTILES=ON -DCURSES=ON -DMCP=ON"
+    frontend=tiles sound=ON tests=false count=false preset={{preset}} frontends="-DTILES=ON -DMCP=ON"
     for arg in "$@"; do
         case $arg in
-            tiles | curses | mcp | all) frontend=$arg ;;
+            tiles | mcp | all) frontend=$arg ;;
             --tests) tests=true ;;
             --no-sound) sound=OFF ;;
             # Say how many steps the build has, and do not start it.
             --count) count=true ;;
             # For just run and just test: reuse the sound setting of the last build to avoid a full rebuild.
             --keep-sound) sound=keep ;;
-            *) echo "usage: just build [tiles|curses|mcp|all] [--tests] [--no-sound] [--count]" >&2; exit 2 ;;
+            *) echo "usage: just build [tiles|mcp|all] [--tests] [--no-sound] [--count]" >&2; exit 2 ;;
         esac
     done
-    tiles=cataclysm-bn-tiles curses=cataclysm-bn mcp=cataclysm-bn-mcp
-    if $tests; then tiles=cata_test-tiles curses=cata_test mcp="cata_test-mcp cata_test-mcp-messages"; fi
+    tiles=cataclysm-bn-tiles mcp=cataclysm-bn-mcp
+    if $tests; then tiles=cata_test-tiles mcp="cata_test-mcp cata_test-mcp-messages"; fi
     case $frontend in
         tiles) targets=$tiles ;;
-        curses) targets=$curses ;;
         mcp) targets=$mcp ;;
-        all) targets="$tiles $curses $mcp" ;;
+        all) targets="$tiles $mcp" ;;
     esac
     if [[ $frontend == mcp && {{headless}} != "$preset" ]]; then preset={{headless}} frontends=; fi
     dir=out/build/$preset
@@ -57,16 +56,15 @@ build *args:
     cmake --build "$dir" "${jobs[@]}" --target $targets
     echo "binaries: $dir/$($tests && echo tests || echo src)"
 
-# Build and run this checkout's game: just run [tiles|curses|mcp] [game args...].
+# Build and run this checkout's game: just run [tiles|mcp] [game args...].
 [positional-arguments]
 run frontend="tiles" *args:
     #!/usr/bin/env bash
     set -euo pipefail
     case $1 in
         tiles) bin=cataclysm-bn-tiles ;;
-        curses) bin=cataclysm-bn ;;
         mcp) bin=cataclysm-bn-mcp ;;
-        *) echo "usage: just run [tiles|curses|mcp] [game args...]" >&2; exit 2 ;;
+        *) echo "usage: just run [tiles|mcp] [game args...]" >&2; exit 2 ;;
     esac
     {{ quote(just_executable()) }} build "$1" --keep-sound
     dir=out/build/{{preset}}
@@ -75,16 +73,15 @@ run frontend="tiles" *args:
     shift
     exec "$bin" "$@"
 
-# Build and run this checkout's tests off-screen: just test [tiles|curses|mcp] [Catch2 args...].
+# Build and run this checkout's tests off-screen: just test [tiles|mcp] [Catch2 args...].
 [positional-arguments]
 test frontend="tiles" *args:
     #!/usr/bin/env bash
     set -euo pipefail
     case $1 in
         tiles) bin=cata_test-tiles ;;
-        curses) bin=cata_test ;;
         mcp) bin=cata_test-mcp ;;
-        *) echo "usage: just test [tiles|curses|mcp] [Catch2 args...]" >&2; exit 2 ;;
+        *) echo "usage: just test [tiles|mcp] [Catch2 args...]" >&2; exit 2 ;;
     esac
     {{ quote(just_executable()) }} build "$1" --tests --keep-sound
     dir=out/build/{{preset}}

@@ -43,11 +43,6 @@ cmake_dependent_option(DYNAMIC_ATLAS
     "Enable dynamic atlas generation" ON
     TILES OFF
 )
-if (TILES)
-    option(CURSES "Build curses version." "OFF")
-else ()
-    option(CURSES "Build curses version." "ON")
-endif ()
 option(MCP "Build the headless protocol engine cataclysm-bn-mcp." "OFF")
 option(SOUND "Support for in-game sounds & music." "OFF")
 option(BACKTRACE "Support for printing stack backtraces on crash" "ON")
@@ -223,7 +218,7 @@ if (USE_OLD_GENERATE_CANONICAL)
     add_definitions(-D_GLIBCXX_USE_OLD_GENERATE_CANONICAL)
 endif ()
 
-if (TILES OR CURSES OR SOUND)
+if (TILES OR SOUND)
     set(CATA_SDL ON CACHE BOOL
         "Link SDL3 core for GPU platform services used by existing game targets." FORCE)
 endif ()
@@ -277,7 +272,6 @@ message(STATUS "GIT_BINARY                    : ${GIT_EXECUTABLE}")
 message(STATUS "DYNAMIC_LINKING               : ${DYNAMIC_LINKING}")
 message(STATUS "TILES                         : ${TILES}")
 message(STATUS "DYNAMIC_ATLAS                 : ${DYNAMIC_ATLAS}")
-message(STATUS "CURSES                        : ${CURSES}")
 message(STATUS "MCP                           : ${MCP}")
 message(STATUS "SOUND                         : ${SOUND}")
 message(STATUS "BACKTRACE                     : ${BACKTRACE}")
@@ -627,24 +621,6 @@ if (TILES)
     endif ()
 endif ()
 
-if (CURSES)
-    # Find the ncurses library for a text based compile
-    message(STATUS "Searching for Curses library --")
-    set(CURSES_NEED_NCURSES TRUE)
-    set(CURSES_NEED_WIDE TRUE)
-    find_package(Curses)
-    if (NOT CURSES_FOUND)
-        message(FATAL_ERROR
-                "This project requires ncurses to be installed to be compiled in text-only mode. \
-                Please install the ncurses development libraries, \
-                or try compiling with -DTILES=1 for a graphical compilation. \
-                See CMake compiling guide for details and more info.")
-    endif ()
-    if (NOT DYNAMIC_LINKING)
-        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DNCURSES_STATIC")
-    endif ()
-endif ()
-
 if (SOUND)
     if (NOT CATA_SDL)
         message(FATAL_ERROR
@@ -819,9 +795,6 @@ if (UNIX AND DYNAMIC_LINKING)
     set(CATA_INSTALL_RPATH "$<IF:$<BOOL:${APPLE}>,@executable_path/lib:@executable_path/lib64,\$ORIGIN/lib:\$ORIGIN/lib64>")
     if (TARGET cataclysm-bn-tiles)
         set_target_properties(cataclysm-bn-tiles PROPERTIES INSTALL_RPATH "${CATA_INSTALL_RPATH}")
-    endif()
-    if (TARGET cataclysm-bn)
-        set_target_properties(cataclysm-bn PROPERTIES INSTALL_RPATH "${CATA_INSTALL_RPATH}")
     endif()
 endif()
 

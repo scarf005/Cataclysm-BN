@@ -16,17 +16,12 @@ list(FILTER CATACLYSM_BN_SOURCES EXCLUDE REGEX "/src/(lua|sol|third-party)/")
 
 list(REMOVE_ITEM CATACLYSM_BN_SOURCES ${MAIN_CPP} ${MESSAGES_CPP})
 
-# Each frontend links its own terminal and sound: curses draws with ncurses or the Windows console and plays SDL
-# sound, tiles draws with the in-memory curses port and plays SDL sound, and the headless protocol engine draws with
-# the curses port into memory and sends its sounds to the client.
+# Each frontend links its own terminal and sound: tiles draws with the in-memory curses port and plays SDL sound,
+# and the headless protocol engine draws with the curses port into memory and sends its sounds to the client.
 set(CURSESPORT_CPP ${CMAKE_SOURCE_DIR}/src/cursesport.cpp)
 set(SDLSOUND_CPP ${CMAKE_SOURCE_DIR}/src/sdlsound.cpp)
-set(CATACLYSM_BN_CURSES_SOURCES ${CMAKE_SOURCE_DIR}/src/ncurses_def.cpp ${CMAKE_SOURCE_DIR}/src/wincurse.cpp ${SDLSOUND_CPP})
-if (WIN32)
-    list(APPEND CATACLYSM_BN_CURSES_SOURCES ${CURSESPORT_CPP})
-endif ()
 file(GLOB CATACLYSM_BN_MCP_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/headless/*.cpp)
-list(REMOVE_ITEM CATACLYSM_BN_SOURCES ${CURSESPORT_CPP} ${CATACLYSM_BN_CURSES_SOURCES})
+list(REMOVE_ITEM CATACLYSM_BN_SOURCES ${CURSESPORT_CPP} ${SDLSOUND_CPP})
 list(FILTER CATACLYSM_BN_SOURCES EXCLUDE REGEX "/src/headless/")
 
 # Lua binding translation units are template-heavy and primarily run at startup;
@@ -202,7 +197,7 @@ target_include_directories(exp-grid INTERFACE ${EXP_GRID_DIR})
 target_link_libraries(exp-grid INTERFACE ${EXP_GRID_LIBRARY})
 
 # Sources that compile the same for every frontend build once for all.
-if (TILES OR CURSES OR MCP)
+if (TILES OR MCP)
     add_library(cataclysm-bn-game OBJECT
             ${CATACLYSM_BN_SHARED_SOURCES}
             ${CATACLYSM_BN_HEADERS})
@@ -308,8 +303,8 @@ if (TILES)
     endif ()
 endif ()
 
-# Frontend sources compiled without TILES, for curses and the headless protocol engine
-if (CURSES OR MCP)
+# Frontend sources compiled without TILES, for the headless protocol engine
+if (MCP)
     add_library(cataclysm-bn-common OBJECT
             ${CATACLYSM_BN_FRONTEND_SOURCES})
     target_link_libraries(cataclysm-bn-common PUBLIC cataclysm-bn-game)
@@ -326,42 +321,6 @@ if (CURSES OR MCP)
     if (NOT TILES)
         cata_shared_pch(cataclysm-bn-common ${CMAKE_SOURCE_DIR}/pch/main_pch.cpp "${CATACLYSM_BN_FRONTEND_SOURCES}")
     endif ()
-endif ()
-
-# Build curses version if requested
-if (CURSES)
-    add_library(cataclysm-bn-curses OBJECT
-            ${CATACLYSM_BN_CURSES_SOURCES})
-    target_link_libraries(cataclysm-bn-curses PUBLIC cataclysm-bn-common)
-
-    if (WIN32)
-        add_executable(cataclysm-bn
-                ${MAIN_CPP}
-                ${MESSAGES_CPP}
-                ${RESOURCE_RC})
-        if (MSVC)
-            # Use only our RT_MANIFEST from resource.rc
-            target_link_options(cataclysm-bn PRIVATE "LINKER:/MANIFEST:NO")
-        endif ()
-    else ()
-        add_executable(cataclysm-bn
-                ${MAIN_CPP}
-                ${MESSAGES_CPP})
-    endif ()
-
-    setup_common_target_properties(cataclysm-bn-curses)
-
-    # Curses-specific setup
-    target_include_directories(cataclysm-bn-curses PUBLIC ${CURSES_INCLUDE_DIR})
-    target_link_libraries(cataclysm-bn-curses PUBLIC ${CURSES_LIBRARIES})
-    target_link_libraries(cataclysm-bn PRIVATE cataclysm-bn-curses cataclysm-bn-common cataclysm-bn-game)
-
-    if (RELEASE)
-        install(TARGETS cataclysm-bn RUNTIME)
-    endif ()
-    if (COMMAND cata_copy_windows_lavapipe_runtime)
-        cata_copy_windows_lavapipe_runtime(cataclysm-bn)
-    endif()
 endif ()
 
 # Build the headless protocol engine if requested
