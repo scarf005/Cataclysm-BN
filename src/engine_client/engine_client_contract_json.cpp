@@ -843,15 +843,17 @@ auto write(json_writer& out, const row& value) -> void {
     });
 }
 /// The rows that go on the wire: a prefix of `rows` of at most `maximum_rows` and
-/// `maximum_list_bytes`, whose first row always goes.
+/// `maximum_list_bytes`, whose first row always goes; all of them when `out` takes lists whole.
 auto write_rows(json_writer& out, const std::vector<row>& rows) -> void {
     out.array([&] {
         const auto start = out.size();
-        for (const auto& entry : rows | std::views::take(maximum_rows)) {
+        const auto most = out.whole_lists ? rows.size() : maximum_rows;
+        for (const auto& entry : rows | std::views::take(most)) {
             const auto before = out.size();
             write(out, entry);
             // Each row counts with one comma, which the first does not have.
-            if (before != start && out.size() - start + 1 > maximum_list_bytes) {
+            if (!out.whole_lists && before != start
+                && out.size() - start + 1 > maximum_list_bytes) {
                 out.rewind(before);
                 break;
             }
@@ -1404,6 +1406,7 @@ auto serialize_screens(const boundary_state& state) -> std::string {
 // A panel shows no map, so it needs no frame of one.
 auto serialize_screen_view(const screen_view& view) -> std::string {
     auto out = json_writer{};
+    out.whole_lists = true;
     write_screen(out, view, bubble_frame{});
     return out.take();
 }
