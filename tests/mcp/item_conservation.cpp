@@ -144,6 +144,8 @@ struct outcome {
     bool costs_when_refused = false;
     /// Liquid was poured out: on the ground it is a wet square, not an item.
     bool poured = false;
+    /// The client fell behind and nothing was saved: the last save stays and this state is gone.
+    bool discarded = false;
     bool stuck = false;
 };
 
@@ -230,6 +232,7 @@ auto run_branch(const branch_of& of) -> outcome {
     game_client::memory::set_input_provider({});
     result.moves_spent = moves + gained - you.get_moves();
     result.after = owned(around, false);
+    result.discarded = behind && !result.saved;
     if (result.poured) {
         result.before = without_liquids(std::move(result.before));
         result.after = without_liquids(std::move(result.after));
@@ -250,6 +253,7 @@ auto broken(const outcome& seen) -> std::vector<std::pair<std::string, std::stri
                 difference(unmoved(seen.before, seen.movable), unmoved(now, seen.movable)));
         }
     };
+    if (seen.discarded) { return result; }
     if (seen.saved) {
         check(*seen.saved, "in the save, ");
     } else {
