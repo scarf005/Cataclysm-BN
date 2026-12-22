@@ -341,10 +341,15 @@ auto session::record_to(const std::string& path) -> void {
 
 auto session::record() -> void {
     if (!recording_) { return; }
-    const auto events = std::exchange(recorded_, {});
     const auto now = current();
     const auto wire = now ? serialize_snapshot(*now) : std::unexpected(now.error());
-    if (!wire) { return; }
+    if (!wire) {
+        // The events wait for the next state that can be written.
+        std::cerr << "contract recording: the state could not be written; its events are kept"
+                  << std::endl;
+        return;
+    }
+    const auto events = std::exchange(recorded_, {});
     auto parts = std::string{};
     for (const auto& part : wire->parts) { parts += (parts.empty() ? "" : ",") + part; }
     *recording_ << R"({"published":)" << serialize_events({.epoch = epoch_, .events = events})

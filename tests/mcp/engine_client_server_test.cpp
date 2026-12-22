@@ -1978,6 +1978,10 @@ TEST_CASE(
 
 /// Before a game is loaded the avatar is not one a panel can describe.
 TEST_CASE("bn.panel.view waits for a game", "[mcp]") {
+    const auto cleanup = on_out_of_scope([was = game_session::running()] {
+        game_session::set_running(was);
+    });
+    game_session::set_running(false);
     auto boundary = input_boundary{};
     auto test = fixture{};
 

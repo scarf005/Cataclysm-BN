@@ -58,6 +58,8 @@ void clear_character(player& dummy, bool debug_storage) {
     // Remove first worn item until there are none left.
     std::vector<detached_ptr<item>> temp;
     while (dummy.takeoff(dummy.i_at(-2), &temp));
+    // One that may not be taken off ends that loop.
+    dummy.worn.clear();
     dummy.inv_clear();
     dummy.remove_primary_weapon();
     dummy.clear_mutations();

@@ -3964,13 +3964,15 @@ bool Character::unwield()
         }
     }
 
-    primary_weapon().on_unwield( *this );
+    auto &held = primary_weapon();
+    const auto query = string_format( _( "Stop wielding %s?" ), held.tname() );
 
-    const std::string query = string_format( _( "Stop wielding %s?" ), primary_weapon().tname() );
-
-    if( !dispose_item( primary_weapon(), query ) ) {
+    if( !dispose_item( held, query ) ) {
         return false;
     }
+
+    // Only a weapon that left the hand was unwielded.
+    held.on_unwield( *this );
 
     inv.unsort();
 
