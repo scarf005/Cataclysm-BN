@@ -5,6 +5,8 @@
 #include "avatar.h"
 #include "avatar_action.h"
 #include "catacharset.h"
+#include "catalua/catalua_icallback_actor.h"
+#include "character_martial_arts.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/lua_attitude_record.h"
 #include "engine_client/screen_lookup.h"
@@ -13,6 +15,10 @@
 #include "game_client/client_interaction_validation.h"
 #include "game_client/client_memory.h"
 #include "input.h"
+#include "item.h"
+#include "item/stow_weapon.h"
+#include "item_contents.h"
+#include "itype.h"
 #include "map/map.h"
 #include "messages.h"
 #include "monster.h"
@@ -335,6 +341,31 @@ auto item_operation_stack(const item_operation& operation) -> std::optional<worl
     return std::nullopt;
 }
 
+namespace {
+/// As the wield key, but the weapon in hand goes into the inventory without a question when that
+/// takes nothing to decide: a client's drop on the carried items has already said where to.
+auto wield_or_store(avatar& you, item& thing) -> void {
+    auto& held = you.primary_weapon();
+    const auto unwields = you.is_wielding(thing);
+    const auto draws = !unwields && thing.get_use("holster") && !thing.contents.empty();
+    // The native action refuses, with its message, what may not be done.
+    if (!you.is_armed() || !you.can_unwield(held).success() || !stores_without_choice(you, held)
+        || (!unwields && !draws && !you.can_wield(thing).success())) {
+        avatar_action::wield(thing);
+        return;
+    }
+    // The native action would hear the new item's script only after the old one is put away.
+    const auto* const script = thing.type->iwieldable_callbacks;
+    if (!unwields && !draws && script != nullptr && !script->call_can_wield(you, thing)) { return; }
+    if (!stow_weapon(you)) { return; }
+    if (!unwields) {
+        avatar_action::wield(thing);
+    } else if (!you.martial_arts_data->selected_is_none()) {
+        you.martial_arts_data->martialart_use_message(you);
+    }
+}
+} // namespace
+
 auto run_item_operation(const item_operation& operation) -> bool {
     const auto stack = item_operation_stack(operation);
     if (!stack) { return false; }
@@ -360,7 +391,7 @@ auto run_item_operation(const item_operation& operation) -> bool {
         }
         case item_verb::wield:
         case item_verb::unwield:
-            avatar_action::wield(first);
+            wield_or_store(you, first);
             break;
         case item_verb::wear:
             // The native wear menu takes nothing it would refuse into the inventory.

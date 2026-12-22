@@ -49,6 +49,7 @@
 #include "item/sealed_charges.h"
 #include "item_contents.h"
 #include "item/item_hauling.h"
+#include "item/stow_weapon.h"
 #include "itype.h"
 #include "iuse.h"
 #include "iuse_actor.h"
@@ -3933,13 +3934,27 @@ ret_val<bool> Character::can_unwield( const item &it ) const
     return ret_val<bool>::make_success();
 }
 
-bool Character::unwield()
+namespace
 {
-    if( primary_weapon().is_null() ) {
+
+/// The inventory of a character, which only derived classes reach.
+struct inventory_access : Character {
+    static auto of( Character &who ) -> location_inventory & { // *NOPAD*
+        return who.*( &inventory_access::inv );
+    }
+};
+
+/// Takes the weapon out of the hand of `who` by `put_away`, which tells whether it left. Unarmed is
+/// done already.
+auto put_weapon_away( Character &who,
+                      const std::function < auto( item & ) -> bool > &put_away ) -> bool
+{
+    auto &held = who.primary_weapon();
+    if( held.is_null() ) {
         return true;
     }
 
-    if( !can_unwield( primary_weapon() ).success() ) {
+    if( !who.can_unwield( held ).success() ) {
         return false;
     }
 
@@ -3947,26 +3962,58 @@ bool Character::unwield()
     // If so it will cause random segfaults on NPC generation
     if( !is_pool_worker_thread() ) {
         // Lua iwieldable can_unwield callback
-        if( const auto *iwield_cb = primary_weapon().type->iwieldable_callbacks ) {
-            if( !iwield_cb->call_can_unwield( *this, primary_weapon() ) ) {
+        if( const auto *iwield_cb = held.type->iwieldable_callbacks ) {
+            if( !iwield_cb->call_can_unwield( who, held ) ) {
                 return false;
             }
         }
     }
 
-    auto &held = primary_weapon();
-    const auto query = string_format( _( "Stop wielding %s?" ), held.tname() );
-
-    if( !dispose_item( held, query ) ) {
+    if( !put_away( held ) ) {
         return false;
     }
 
     // Only a weapon that left the hand was unwielded.
-    held.on_unwield( *this );
+    held.on_unwield( who );
 
-    inv.unsort();
+    who.inv_unsort();
 
     return true;
+}
+
+} // namespace
+
+auto Character::unwield() -> bool
+{
+    return put_weapon_away( *this, [this]( item & held ) {
+        return dispose_item( held, string_format( _( "Stop wielding %s?" ), held.tname() ) );
+    } );
+}
+
+auto stores_without_choice( const Character &who, const item &thing ) -> bool
+{
+    return !thing.is_bucket_nonempty() && who.can_pick_volume( thing );
+}
+
+auto store_in_inventory( Character &who, detached_ptr<item> &&thing ) -> detached_ptr<item>
+{
+    if( thing->is_bucket_nonempty() && !thing->spill_contents( who ) ) {
+        return std::move( thing );
+    }
+
+    who.mod_moves( -who.item_handling_cost( *thing ) );
+    inventory_access::of( who ).add_item( std::move( thing ), true );
+    who.inv_unsort();
+    return detached_ptr<item>();
+}
+
+auto stow_weapon( Character &who ) -> bool
+{
+    return put_weapon_away( who, [&who]( item & held ) {
+        return held.attempt_detach( [&who]( detached_ptr<item> &&it ) {
+            return store_in_inventory( who, std::move( it ) );
+        } );
+    } );
 }
 
 ret_val<bool> Character::can_swap( const item &it ) const
@@ -8949,18 +8996,11 @@ auto Character::choose_disposal( item &obj,
 
     opts.emplace_back( dispose_option{
         bucket ? _( "Spill contents and store in inventory" ) : _( "Store in inventory" ),
-        volume_carried() + obj.volume() <= volume_capacity(), '1',
+        can_pick_volume( obj ), '1',
         item_handling_cost( obj ),
-        [this, bucket]( detached_ptr<item> &&it )
+        [this]( detached_ptr<item> &&it )
         {
-            if( bucket && !it->spill_contents( *this ) ) {
-                return std::move( it );
-            }
-
-            moves -= item_handling_cost( *it );
-            inv.add_item( std::move( it ), true );
-            inv.unsort();
-            return detached_ptr<item>();
+            return store_in_inventory( *this, std::move( it ) );
         }
     } );
 
