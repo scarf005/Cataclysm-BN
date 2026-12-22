@@ -1,5 +1,6 @@
 #include "scenario.h"
 
+#include "bionics.h"
 #include "debug.h"
 #include "utils/generic_factory.h"
 #include "generic_readers.h"

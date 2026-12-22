@@ -9,7 +9,9 @@
 #include <stdexcept>
 #include <vector>
 
+#include "bionics.h"
 #include "catalua/catalua_icallback_actor.h"
+#include "character.h"
 #include "utils/assign.h"
 #include "game/bodypart.h"
 #include "color.h"

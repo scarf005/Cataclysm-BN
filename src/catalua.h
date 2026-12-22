@@ -1,13 +1,18 @@
 #pragma once
 
 #include "calendar.h"
-#include "character.h"
-#include "math/point.h"
+#include "catalua_sol_fwd.h"
+#include "coordinates.h"
 #include "type_id.h"
-#include <memory>
 #include <filesystem>
+#include <iosfwd>
+#include <memory>
 #include <span>
+#include <string>
+#include <vector>
 
+class addiction;
+class Character;
 class lua_monster_callback_actor;
 class Item_factory;
 class item;
