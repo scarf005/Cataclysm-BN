@@ -157,6 +157,12 @@ void clear_avatar() {
     g->u.reset_all_missions();
 }
 
+auto new_avatar() -> void {
+    g->u = avatar();
+    g->u.create(character_type::NOW);
+    g->u.name = "Tom Tom";
+}
+
 control_npc_guard::control_npc_guard(npc& follower)
     : follower(follower),
       id(g->u.getID()),

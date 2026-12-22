@@ -42,6 +42,7 @@
 #include "output.h"
 #include "overmap/overmap_special.h"
 #include "overmap/overmapbuffer_registry.h"
+#include "player_helpers.h"
 #include "pldata.h"
 #include "rng.h"
 #include "state_helpers.h"
@@ -252,8 +253,7 @@ static void init_global_game_state(
     loading_ui ui(false);
     init::load_world_modfiles(ui, g->get_active_world(), SAVE_ARTIFACTS);
 
-    g->u = avatar();
-    g->u.create(character_type::NOW);
+    new_avatar();
 
     g->m = map();
     disable_mapgen = true;
