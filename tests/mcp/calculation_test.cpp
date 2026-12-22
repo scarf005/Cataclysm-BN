@@ -583,13 +583,19 @@ TEST_CASE("weather without an answer gives no value", "[calculation][weather]") 
 /// for itself. A second item with the same past needs no samples of its own.
 TEST_CASE("food of several submaps asks for its weather once", "[calculation][weather][rot]") {
     clear_all_state();
-    const auto restore_turn = restore_on_out_of_scope(calendar::turn);
     auto& here = get_map();
     auto& buffer = MAPBUFFER_REGISTRY.get(here.get_bound_dimension());
     const auto places = std::vector<tripoint_bub_ms>{{60, 60, 0}, {60, 60, 0}, {75, 60, 0}};
     auto submaps = std::vector<tripoint_abs_sm>{};
     for (const auto& pos : places) { submaps.push_back(project_to<coords::sm>(bub_to_abs(pos))); }
     REQUIRE(submaps.at(0) != submaps.at(2));
+    // Runs after the turn is back. A submap from the future does not age in the tests that follow.
+    const auto restore_submaps = on_out_of_scope([&]() {
+        for (const auto& pos : submaps) {
+            buffer.lookup_submap_in_memory(pos)->last_touched = calendar::turn;
+        }
+    });
+    const auto restore_turn = restore_on_out_of_scope(calendar::turn);
     const auto away = [&](const bool together) {
         auto samples = std::vector<int>{};
         const auto server = scripted_server([&](const json& request) {
