@@ -74,8 +74,7 @@ def main():
     print(f"{len(chosen)} sources checked, {failed} with errors")
     if unchecked:
         print(f"not checked, as {build.name} does not build them: {' '.join(sorted(unchecked))}", file=sys.stderr)
-        if not chosen:
-            return 2
+        return 2
     return min(failed, 1)
 
 
