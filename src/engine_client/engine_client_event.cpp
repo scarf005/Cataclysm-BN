@@ -1,5 +1,6 @@
 #include "engine_client/engine_client_event.h"
 
+#include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_json_writer.h"
 #include "profile.h"
 

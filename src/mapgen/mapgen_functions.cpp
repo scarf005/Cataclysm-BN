@@ -36,6 +36,14 @@
 #include <utility>
 #include <vector>
 
+auto mapgen_result::is_generated() const -> bool {
+    return status == mapgen_result_status::generated;
+}
+
+auto mapgen_result::needs_main_thread() const -> bool {
+    return status == mapgen_result_status::needs_main_thread;
+}
+
 static const itype_id itype_hat_hard("hat_hard");
 static const itype_id itype_jackhammer("jackhammer");
 static const itype_id itype_mask_dust("mask_dust");

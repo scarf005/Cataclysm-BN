@@ -5,7 +5,6 @@
 #include "coordinates.h"
 #include "game/damage.h"
 #include "game_constants.h"
-#include "item.h"
 #include "item/active_item_cache.h"
 #include "item/item_stack.h"
 #include "math/point.h"

@@ -66,6 +66,7 @@
 #include "panels.h"
 #include "profession.h"
 #include "craft/recipe_dictionary.h"
+#include "input.h"
 #include "regional_settings.h"
 #include "requirements.h"
 #include "sdl/rotatable_symbols.h"

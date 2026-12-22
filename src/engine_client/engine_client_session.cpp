@@ -1,6 +1,7 @@
 #include "engine_client/engine_client_session.h"
 
 #include "color.h"
+#include "engine_client/engine_client_world.h"
 #include "engine_client/game_session.h"
 #include "game/message_types.h"
 #include "get_version.h"

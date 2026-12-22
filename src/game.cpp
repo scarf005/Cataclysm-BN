@@ -203,6 +203,7 @@
 #include "weather/weather.h"
 #include "world.h"
 #include "game/world_type.h"
+#include "game/save_progress.h"
 #include "worldfactory.h"
 
 #include <algorithm>
@@ -1080,6 +1081,7 @@ bool game::start_game()
 
     seed = rng_bits();
     new_game = true;
+    save_progress::mark_changed();
     saving_blocked_by_failed_load = false;
     next_activity_fixed_window_check_ = calendar::turn_zero;
     activity_fixed_window_force_normal_turn_ = false;
@@ -2319,6 +2321,11 @@ bool game::do_turn()
         autosave();
     }
 
+    // The turn passes without a choice of the player, who may be busy, asleep or slow.
+    if( ( u.activity && *u.activity ) || u.in_sleep_state() || u.moves <= 0 ) {
+        save_progress::mark_changed();
+    }
+
     {
         ZoneScopedN( "do_turn_weather_update" );
         weather.update_weather();
@@ -2410,6 +2417,9 @@ bool game::do_turn()
                     break;
                 }
                 if( u.activity ) {
+                    if( *u.activity ) {
+                        save_progress::mark_changed();
+                    }
                     process_activity();
                 }
             }
@@ -3003,6 +3013,7 @@ auto game::execute_activity_fixed_window_skip( const time_duration &duration ) -
             !u.is_dead_state() ) {
             autosave();
         }
+        save_progress::mark_changed();
         perhaps_add_random_npc();
         if( npcs_dirty || critter_tracker->size() != monster_count ) {
             end_window( "NPC added, cannot skip time" );
@@ -3370,20 +3381,6 @@ void game::autopilot_vehicles()
             v->autopilot_patrol();
         }
     }
-}
-
-void game::catch_a_monster( monster *fish, const tripoint_bub_ms &pos, Character *who,
-                            const time_duration &catch_duration ) // catching function
-{
-    //spawn the corpse, rotten by a part of the duration
-    m.add_item_or_charges( pos, item::make_corpse( fish->type->id, calendar::turn + rng( 0_turns,
-                           catch_duration ) ) );
-    if( u.sees( pos ) ) {
-        u.add_msg_if_player( m_good, _( "You caught a %s." ), fish->type->nname() );
-    }
-    //quietly kill the caught
-    fish->no_corpse_quiet = true;
-    fish->die( who );
 }
 
 static bool cancel_auto_move( Character &who, const std::string &text )
@@ -4547,6 +4544,7 @@ bool game::load( const save_t &name )
     m.invalidate_map_cache( get_levz() );
 
     saving_blocked_by_failed_load = false;
+    save_progress::mark_saved();
     return true;
 }
 
@@ -4716,6 +4714,8 @@ bool game::save( bool quitting )
             world_generator->active_world->info->add_save( save_t::from_save_id( u.get_save_id() ) );
 
             auto duration = world->commit_save_tx();
+            moves_since_last_save = 0;
+            save_progress::mark_saved();
             add_msg( m_info, _( "World Saved (took %dms)." ), duration );
             return true;
         }
@@ -16709,17 +16709,6 @@ void game::update_overmap_seen()
     }
 }
 
-void game::replace_stair_monsters()
-{
-    for( auto &elem : coming_to_stairs ) {
-        elem->staircount = 0;
-        const tripoint_bub_ms pnt( elem->bub_pos().xy(), get_levz() );
-        place_critter_around( elem, pnt, 10 );
-    }
-
-    coming_to_stairs.clear();
-}
-
 // TODO: abstract out the location checking code
 // TODO: refactor so zombies can follow up and down stairs instead of this mess
 void game::update_stair_monsters()
@@ -17250,8 +17239,8 @@ void game::init_autosave()
 
 void game::quicksave()
 {
-    //Don't autosave if the player hasn't done anything since the last autosave/quicksave,
-    if( !moves_since_last_save ) {
+    // Nothing has changed since the last save.
+    if( !save_progress::unsaved() ) {
         return;
     }
     add_msg( m_info, _( "Saving game, this may take a while" ) );
@@ -17263,10 +17252,9 @@ void game::quicksave()
 
     time_t now = time( nullptr ); //timestamp for start of saving procedure
 
-    //perform save
+    // A save that failed leaves the progress unsaved, so that the next quicksave tries again.
     save( false );
-    //Now reset counters for autosaving, so we don't immediately autosave after a quicksave or autosave.
-    moves_since_last_save = 0;
+    // The next autosave waits its interval after a failure too, instead of failing again every few turns.
     last_save_timestamp = now;
 }
 
@@ -17298,6 +17286,10 @@ void game::quickload()
 
 void game::autosave()
 {
+    // Don't autosave if the player hasn't done anything since the last autosave/quicksave.
+    if( !moves_since_last_save ) {
+        return;
+    }
     //Don't autosave if the min-autosave interval has not passed since the last autosave/quicksave.
     if( replay::value( time( nullptr ) < last_save_timestamp + 60 *
                        get_option<int>( "AUTOSAVE_MINUTES" ) ) ) {

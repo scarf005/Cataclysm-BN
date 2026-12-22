@@ -8,6 +8,7 @@
 #include "utils/detached_ptr.h"
 #include "drop_preview.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_state.h"
 #include "engine_client/engine_client_world.h"
 #include "engine_client/item_facts.h"
 #include "flag.h"
@@ -16,6 +17,7 @@
 #include "ime.h"
 #include "inventory.h"
 #include "item.h"
+#include "item/item_menu.h"
 #include "item_category.h"
 #include "item_search.h"
 #include "item/item_stack.h"
@@ -305,6 +307,18 @@ class selection_column_preset : public inventory_selector_preset
 };
 
 static const selection_column_preset selection_preset{};
+
+auto item_menu::show_info( const item &it ) -> void
+{
+    auto this_item = it.info();
+    auto dummy = item_info_data( it.display_name(), {}, this_item, {} );
+    dummy.handle_scrolling = true;
+    draw_item_info( []() -> catacurses::window {
+        const int width = std::min( TERMX, FULL_SCREEN_WIDTH ) + std::max( 0, TERMX - FULL_SCREEN_WIDTH ) * ( 1.0 / 4 );
+        const int height = std::min( TERMY, FULL_SCREEN_HEIGHT ) + std::max( 0, TERMY - FULL_SCREEN_HEIGHT ) * ( 2.0 / 3 );
+        return catacurses::newwin( height, width, point( ( TERMX - width ) / 2, ( TERMY - height ) / 2 ) );
+    }, dummy );
+}
 
 std::string pickup_inventory_preset::get_denial( const item *loc ) const
 {
@@ -920,14 +934,7 @@ void inventory_column::on_input( const inventory_input &input )
     } else if( input.action == "EXAMINE" ) {
         const auto &highlighed =  get_selected().any_item();
 
-        std::vector<iteminfo> this_item = highlighed->info();
-        item_info_data dummy( highlighed->display_name(), {}, this_item, {} );
-        dummy.handle_scrolling = true;
-        draw_item_info( []() -> catacurses::window {
-            const int width = std::min( TERMX, FULL_SCREEN_WIDTH ) + std::max( 0, TERMX - FULL_SCREEN_WIDTH ) * ( 1.0 / 4 );
-            const int height = std::min( TERMY, FULL_SCREEN_HEIGHT ) + std::max( 0, TERMY - FULL_SCREEN_HEIGHT ) * ( 2.0 / 3 );
-            return catacurses::newwin( height, width, point( ( TERMX - width ) / 2, ( TERMY - height ) / 2 ) );
-        }, dummy );
+        item_menu::show_info( *highlighed );
 
         // recalc = true;
         // keepline = true;

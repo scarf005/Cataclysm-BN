@@ -11,6 +11,7 @@
 #include "craft/construction_group.h"
 #include "construction_partial.h"
 #include "coordinates.h"
+#include "craft/consume_requirements.h"
 #include "creature.h"
 #include "debug.h"
 #include "item/drop_token.h"
@@ -2234,29 +2235,20 @@ static bool construction_activity( player &p, const zone_data * /*zone*/,
         return false;
     }
     const construction &built_chosen = act_info.con_idx->obj();
-    std::vector<detached_ptr<item>> used;
     // create the partial construction struct
     std::unique_ptr<partial_con> pc = std::make_unique<partial_con>( src_loc, p.get_dimension() );
     pc->id = built_chosen.id;
     pc->counter = 0;
+    // Use up the components and tools
+    for( detached_ptr<item> &it : crafting::consume_requirements( p, *built_chosen.requirements ) ) {
+        pc->components.push_back( std::move( it ) );
+    }
     map &here = get_map();
     // Set the trap that has the examine function
     if( here.tr_at( src_loc ).loadid == tr_null ) {
         here.trap_set( src_loc, tr_unfinished_construction );
     }
-    // Use up the components
-    for( const std::vector<item_comp> &it : built_chosen.requirements->get_components() ) {
-        std::vector<detached_ptr<item>> tmp = p.consume_items( it, 1, is_crafting_component );
-        used.insert( used.end(), std::make_move_iterator( tmp.begin() ),
-                     std::make_move_iterator( tmp.end() ) );
-    }
-    for( detached_ptr<item> &it : used ) {
-        pc->components.push_back( std::move( it ) );
-    }
     here.partial_con_set( src_loc, std::move( pc ) );
-    for( const std::vector<tool_comp> &it : built_chosen.requirements->get_tools() ) {
-        p.consume_tools( it );
-    }
     p.backlog.emplace_front( std::make_unique<player_activity>( activity_to_restore ) );
     p.assign_activity( std::make_unique<player_activity>( std::make_unique<construction_activity_actor>
                        ( bub_to_abs( src_loc ) ) ) );

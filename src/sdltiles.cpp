@@ -93,6 +93,7 @@
 
 #include "action.h"
 #include "inventory.h"
+#include "item.h"
 #include "map/map.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vehicle_part.h"

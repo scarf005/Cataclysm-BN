@@ -28,6 +28,7 @@
 #include "int_id.h"
 #include "inventory.h"
 #include "item.h"
+#include "item/item_menu.h"
 #include "item_contents.h"
 #include "item_functions.h"
 #include "itype.h"
@@ -1412,6 +1413,20 @@ void avatar_action::plthrow( avatar &you, item *loc,
                          ( *loc, blind_throw_from_pos ) ), false );
 }
 
+auto item_menu::take_for_use( avatar &you, item &it ) -> item & // *NOPAD*
+{
+    if( it.has_flag( flag_ALLOWS_REMOTE_USE ) ) {
+        return it;
+    }
+    const auto obtain_cost = it.obtain_cost( you );
+    auto &taken = it.has_flag( flag_TEMPORARY_ITEM ) ? it : it.obtain( you );
+
+    // TODO: the following comment is inaccurate and this mechanic needs to be rexamined
+    // This method only handles items in the inventory, so refund the obtain cost.
+    you.mod_moves( obtain_cost );
+    return taken;
+}
+
 void avatar_action::use_item( avatar &you, item *loc )
 {
 
@@ -1423,16 +1438,7 @@ void avatar_action::use_item( avatar &you, item *loc )
             return;
         }
 
-        if( !loc->has_flag( flag_ALLOWS_REMOTE_USE ) ) {
-            const int obtain_cost = loc->obtain_cost( you );
-            if( !loc->has_flag( flag_TEMPORARY_ITEM ) ) {
-                loc->obtain( you );
-            }
-
-            // TODO: the following comment is inaccurate and this mechanic needs to be rexamined
-            // This method only handles items in the inventory, so refund the obtain cost.
-            you.mod_moves( obtain_cost );
-        }
+        loc = &item_menu::take_for_use( you, *loc );
     }
 
     avatar_funcs::use_item( you, *loc );
@@ -1601,6 +1607,49 @@ static bool can_reload_item_or_mods( const avatar &you, const item &itm )
     return itm.is_reloadable() && you.can_reload( itm );
 }
 
+namespace
+{
+
+/// Why nothing at all can be loaded into `it` or its mods now; none when something can.
+auto unreloadable_reason( const avatar &u, const item &it ) -> std::optional<std::string>
+{
+    if( can_reload_item_or_mods( u, it ) ) {
+        return std::nullopt;
+    }
+    if( ( it.is_ammo_container() || it.is_magazine() ) && it.ammo_remaining() > 0 &&
+        it.ammo_remaining() == it.ammo_capacity() ) {
+        return string_format( _( "The %s is already fully loaded!" ), it.tname() );
+    }
+    if( it.is_ammo_belt() ) {
+        const auto &linkage = it.type->magazine->linkage;
+        if( linkage && !u.has_charges( *linkage, 1 ) ) {
+            return string_format( _( "You need at least one %s to reload the %s!" ),
+                                  item::nname( *linkage, 1 ), it.tname() );
+        }
+    }
+    if( it.is_container() && it.is_container_full() ) {
+        return string_format( _( "The %s is already full!" ), it.tname() );
+    }
+    return string_format( _( "You can't reload a %s!" ), it.tname() );
+}
+
+} // namespace
+
+auto item_menu::reload_refusal( const avatar &you, item &it ) -> std::optional<std::string>
+{
+    // The native action asks a bow for its favorite ammunition, and holsters and bandoliers for their
+    // contents.
+    if( it.has_flag( flag_RELOAD_AND_SHOOT ) ) {
+        return std::nullopt;
+    }
+    if( auto reason = unreloadable_reason( you, it ) ) {
+        return reason;
+    }
+    if( it.is_holster() || it.is_bandolier() ) {
+        return std::nullopt;
+    }
+    return reload_ui::refusal( it, reload_selection::prepare( you, it, { .prompt = true } ).outcome );
+}
 
 void avatar_action::reload( item &loc, bool prompt, bool empty )
 {
@@ -1613,25 +1662,8 @@ void avatar_action::reload( item &loc, bool prompt, bool empty )
         return;
     }
 
-    if( !can_reload_item_or_mods( u, *it ) ) {
-        if( ( it->is_ammo_container() || it->is_magazine() ) && it->ammo_remaining() > 0 &&
-            it->ammo_remaining() == it->ammo_capacity() ) {
-            add_msg( m_info, _( "The %s is already fully loaded!" ), it->tname() );
-            return;
-        }
-        if( it->is_ammo_belt() ) {
-            const auto &linkage = it->type->magazine->linkage;
-            if( linkage && !u.has_charges( *linkage, 1 ) ) {
-                add_msg( m_info, _( "You need at least one %s to reload the %s!" ),
-                         item::nname( *linkage, 1 ), it->tname() );
-                return;
-            }
-        }
-        if( it->is_container() && it->is_container_full() ) {
-            add_msg( m_info, _( "The %s is already full!" ), it->tname() );
-            return;
-        }
-        add_msg( m_info, _( "You can't reload a %s!" ), it->tname() );
+    if( const auto refusal = unreloadable_reason( u, *it ) ) {
+        add_msg( m_info, *refusal );
         return;
     }
 

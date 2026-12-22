@@ -650,20 +650,6 @@ auto overmapbuffer::groups_at(const tripoint_abs_sm& p) -> std::vector<mongroup*
     return result;
 }
 
-auto overmapbuffer::scents_near(const tripoint_abs_omt& origin)
-    -> std::array<std::array<scent_trace, 3>, 3> {
-    std::array<std::array<scent_trace, 3>, 3> found_traces;
-
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            tripoint_abs_omt iter = origin + point(x, y);
-            found_traces[x + 1][y + 1] = scent_at(iter);
-        }
-    }
-
-    return found_traces;
-}
-
 auto overmapbuffer::scent_at(const tripoint_abs_omt& p) -> scent_trace {
     if (const overmap_with_local_coords om_loc = get_existing_om_global(p)) {
         return om_loc.om->scent_at(p);
@@ -1035,20 +1021,6 @@ auto overmapbuffer::reveal_route(
 
     for (const auto& node : path.nodes) { reveal(base + node.pos, params.radius); }
     return !path.nodes.empty();
-}
-
-auto overmapbuffer::check_ot_existing(
-    const std::string& type, ot_match_type match_type, const tripoint_abs_omt& loc) -> bool {
-    const overmap_with_local_coords om_loc = get_existing_om_global(loc);
-    if (!om_loc) { return false; }
-    return om_loc.om->check_ot(type, match_type, om_loc.local);
-}
-
-auto overmapbuffer::check_overmap_special_type_existing(
-    const overmap_special_id& id, const tripoint_abs_omt& loc) -> bool {
-    const overmap_with_local_coords om_loc = get_existing_om_global(loc);
-    if (!om_loc) { return false; }
-    return om_loc.om->check_overmap_special_type(id, om_loc.local);
 }
 
 auto overmapbuffer::overmap_special_at(const tripoint_abs_omt& loc)

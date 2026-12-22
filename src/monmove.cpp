@@ -35,6 +35,7 @@
 #include "monstergenerator.h"
 #include "game/monster_hallucination.h"
 #include "behavior/monster_oracle.h"
+#include "item.h"
 #include "mtype.h"
 #include "npc.h"
 #include "options.h"
@@ -2983,77 +2984,6 @@ void monster::knock_back_to( const tripoint_bub_ms &to )
         here.creature_on_trap( *this );
     }
     check_dead_state();
-}
-
-/* will_reach() is used for determining whether we'll get to stairs (and
- * potentially other locations of interest).  It is generally permissive.
- * TODO: Pathfinding;
-         Make sure that non-smashing monsters won't "teleport" through windows
-         Injure monsters if they're gonna be walking through pits or whatever
- */
-bool monster::will_reach( const point_bub_ms &p )
-{
-    monster_attitude att = attitude( &g->u );
-    if( att != MATT_FOLLOW && att != MATT_ATTACK && att != MATT_FRIEND && att != MATT_ZLAVE ) {
-        return false;
-    }
-
-    if( digs() || has_flag( MF_AQUATIC ) ) {
-        return false;
-    }
-
-    if( ( has_flag( MF_IMMOBILE ) || has_flag( MF_STATIONARY ) || has_flag( MF_RIDEABLE_MECH ) ) &&
-        ( bub_pos().xy() != p ) ) {
-        return false;
-    }
-
-    auto path = g->m.route( bub_pos(), tripoint_bub_ms( p, bub_pos().z() ),
-                            get_legacy_pathfinding_settings_avoiding_hazards() );
-    if( path.empty() ) {
-        return false;
-    }
-
-    if( has_flag( MF_SMELLS ) && g->scent.get( bub_pos() ) > 0 &&
-        g->scent.get( { p, bub_pos().z() } ) > g->scent.get( bub_pos() ) ) {
-        return true;
-    }
-
-    if( can_hear() && wandf > 0 && rl_dist( wander_pos.xy(), p ) <= 2 &&
-        rl_dist( point_bub_ms( bub_pos().x(), bub_pos().y() ), wander_pos.xy() ) <= wandf ) {
-        return true;
-    }
-
-    if( can_see() && sees( tripoint_bub_ms( p, bub_pos().z() ) ) ) {
-        return true;
-    }
-
-    return false;
-}
-
-int monster::turns_to_reach( const point_bub_ms &p )
-{
-    // HACK: This function is a(n old) temporary hack that should soon be removed
-    auto path = g->m.route( bub_pos(), tripoint_bub_ms( p, bub_pos().z() ),
-                            get_legacy_pathfinding_settings_avoiding_hazards() );
-    if( path.empty() ) {
-        return 999;
-    }
-
-    double turns = 0.;
-    for( size_t i = 0; i < path.size(); i++ ) {
-        const tripoint_bub_ms &next = path[i];
-        if( g->m.impassable( next ) ) {
-            // No bashing through, it looks stupid when you go back and find
-            // the doors intact.
-            return 999;
-        } else if( i == 0 ) {
-            turns += static_cast<double>( calc_movecost( bub_pos(), next ) ) / get_speed();
-        } else {
-            turns += static_cast<double>( calc_movecost( path[i - 1], next ) ) / get_speed();
-        }
-    }
-
-    return static_cast<int>( turns + .9 ); // Halve (to get turns) and round up
 }
 
 void monster::shove_vehicle( const tripoint_bub_ms &remote_destination,

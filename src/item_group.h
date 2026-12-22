@@ -7,14 +7,15 @@
 #include <utility>
 #include <set>
 
-#include "item.h"
+#include "calendar.h"
+#include "utils/detached_ptr.h"
 #include "type_id.h"
 
 struct itype;
 
+class item;
 class JsonObject;
 class JsonValue;
-class time_point;
 
 namespace item_group
 {

@@ -2,6 +2,8 @@
 
 #include "action.h"
 #include "avatar.h"
+#include "engine_client/engine_client_contract.h"
+#include "engine_client/engine_client_state.h"
 #include "engine_client/screen_lookup.h"
 #include "engine_client/squad_followers.h"
 #include "game.h"

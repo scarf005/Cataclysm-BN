@@ -24,6 +24,7 @@
 #include "map_iterator.h"
 #include "math_defines.h"
 #include "event/memorial_logger.h"
+#include "magic/magic.h"
 #include "monster.h"
 #include "options.h"
 #include "output.h"

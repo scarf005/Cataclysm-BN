@@ -118,6 +118,56 @@ TEST_CASE("a shot drawn as a line publishes its whole path at once", "[engine_cl
     }));
 }
 
+TEST_CASE("a shot names the square it started from", "[engine_client_event]") {
+    lit_floor(tripoint_bub_ms(62, 62, 0));
+    const auto animations = override_option("ANIMATIONS", "true");
+    const auto animate = override_option("ANIMATION_PROJECTILES", "true");
+    const auto as_line = GENERATE(true, false);
+    const auto lasers = override_option("BULLETS_AS_LASERS", as_line ? "true" : "false");
+    // A turret's shot starts at the turret, not at whoever fires it.
+    const auto from = GENERATE(tripoint_bub_ms(62, 62, 0), tripoint_bub_ms(62, 65, 0));
+    const auto shoot = [&](const tripoint_bub_ms& at) {
+        auto proj = projectile{};
+        proj.speed = 1000;
+        proj.range = 20;
+        return facts_of([&] {
+            projectile_attack(proj, from, at, dispersion_sources{}, &get_avatar(), nullptr);
+        });
+    };
+    CAPTURE(as_line, from);
+    const auto told = shoot(from + tripoint(7, 0, 0));
+    REQUIRE_FALSE(told.empty());
+    CHECK(std::ranges::all_of(told, [&](const auto& fact) {
+        return fact.type == "projectile.moved"
+            && fact.origin == engine_client::world::position_at(from);
+    }));
+}
+
+TEST_CASE("a shot from out of sight does not name its square", "[engine_client_event]") {
+    const auto you = tripoint_bub_ms(62, 62, 0);
+    lit_floor(you);
+    const auto animations = override_option("ANIMATIONS", "true");
+    const auto animate = override_option("ANIMATION_PROJECTILES", "true");
+    const auto lasers = override_option("BULLETS_AS_LASERS", "true");
+    auto& here = get_map();
+    // A wall beside the avatar hides the shooter behind it, not the squares the shot flies on to.
+    const auto from = you + tripoint(0, -4, 0);
+    for (const auto dx : {-1, 0, 1}) { here.ter_set(you + tripoint(dx, -2, 0), ter_id("t_wall")); }
+    here.invalidate_visibility_caches();
+    here.build_map_cache(0);
+    map_perception::acquire();
+    REQUIRE_FALSE(get_avatar().sees(from));
+    auto proj = projectile{};
+    proj.speed = 1000;
+    proj.range = 20;
+    const auto facts = facts_of([&] {
+        projectile_attack(
+            proj, from, from + tripoint(9, 0, 0), dispersion_sources{}, nullptr, nullptr);
+    });
+    REQUIRE(facts.size() == 1);
+    CHECK_FALSE(facts.front().origin);
+}
+
 TEST_CASE("an explosion publishes its start, shaped blast rings and end", "[engine_client_event]") {
     lit_floor(tripoint_bub_ms(70, 70, 0));
     const auto at = tripoint_bub_ms(70, 70, 0);
@@ -210,6 +260,7 @@ TEST_CASE(
               .group = "multishot:1",
               .cells = {pos(1), pos(2)},
               .appearance = look{.kind = "projectile", .glyph = "*", .color = "red"},
+              .origin = pos(0),
               .duration_ms = 20}});
     const auto bang = stream.publish_presentation(
         {.fact =
@@ -229,6 +280,7 @@ TEST_CASE(
         serialize_events({.epoch = "epoch:a", .events = {*shot, *bang}}));
     CHECK(wire["events"][0]["display"]["duration_ms"] == 20);
     CHECK(wire["events"][0]["data"]["path"].size() == 2);
+    CHECK(wire["events"][0]["data"]["from"]["x"] == 0);
     CHECK(wire["events"][0]["data"]["group"] == "multishot:1");
     CHECK_FALSE(wire["events"][1]["data"].contains("group"));
 }

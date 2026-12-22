@@ -1,6 +1,7 @@
 #pragma once
 
 #include "coordinates.h"
+#include "mapgen_result.h"
 #include "type_id.h"
 
 #include <functional>
@@ -20,23 +21,6 @@ struct tripoint;
 using mapgen_id = std::string;
 using mapgen_update_func = std::function<void(const tripoint_abs_omt& map_pos3, mission* miss)>;
 class JsonObject;
-
-enum class mapgen_result_status : int {
-    not_generated,
-    generated,
-    needs_main_thread,
-};
-
-struct mapgen_result {
-    mapgen_result_status status = mapgen_result_status::not_generated;
-    std::shared_ptr<mapgen_function> selected_mapgen;
-
-    auto is_generated() const -> bool { return status == mapgen_result_status::generated; }
-
-    auto needs_main_thread() const -> bool {
-        return status == mapgen_result_status::needs_main_thread;
-    }
-};
 
 /**
  * Calculates the coordinates of a rotated point.

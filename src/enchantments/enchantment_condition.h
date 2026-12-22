@@ -1,11 +1,19 @@
 #pragma once
 
-#include "calendar.h"
-#include "character.h"
-#include "item.h"
+#include "catalua_sol.h"
+#include "enum_traits.h"
 #include "json.h"
+#include "translations.h"
 #include "type_id.h"
-#include "utils/string_id.h"
+
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+class Character;
+class item;
 
 using cond_params = std::map<std::string, std::string>;
 

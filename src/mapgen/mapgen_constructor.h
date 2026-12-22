@@ -3,7 +3,7 @@
 #include "calendar.h"
 #include "coordinates.h"
 #include "data_vars.h"
-#include "map/map.h"
+#include "enums.h"
 #include "mapgen_functions.h"
 #include "math/point.h"
 #include "type_id.h"
@@ -19,14 +19,19 @@
 #include <variant>
 #include <vector>
 
+class character_id;
 class computer;
 class field_entry;
 class item;
+class map_stack;
 class mapbuffer;
 class mapgendata;
+class optional_vpart_position;
 class submap;
 struct trap;
 class vehicle;
+enum class spawn_disposition;
+enum ter_bitflags : int;
 struct json_source_location;
 struct rl_vec2d;
 template <typename T> class detached_ptr;

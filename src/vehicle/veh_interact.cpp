@@ -10,8 +10,10 @@
 #include "character.h"
 #include "character_functions.h"
 #include "character_id.h"
+#include "craft/consume_requirements.h"
 #include "debug.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_state.h"
 #include "enums.h"
 #include "faction.h"
 #include "game.h"
@@ -21,6 +23,7 @@
 #include "item/fault.h"
 #include "item_contents.h"
 #include "itype.h"
+#include "magic/magic.h"
 #include "map/map.h"
 #include "map/map_selector.h"
 #include "math/point.h"
@@ -3836,18 +3839,20 @@ void veh_interact::complete_vehicle(Character& who) {
                         vpinfo.name());
                 break;
             }
+            // The vehicle may have changed since the work began.
+            if (!veh->can_mount(cursor_pos, part_id)) {
+                debugmsg("complete_vehicle install part fails dx=%d dy=%d dz=%d id=%s",
+                         cursor_pos.x(), cursor_pos.y(), cursor_pos.z(), part_id.c_str());
+                break;
+            }
             detached_ptr<item> base;
             if (using_debug_hammerspace) {
                 base = spawn_debug_install_base(vpinfo);
             } else {
                 // Consume items, extracting the specific base item for the installed part.
-                for (const auto& e : reqs.get_components()) {
-                    for (auto& obj : who.consume_items(e, 1, is_crafting_component)) {
-                        if (obj->typeId() == vpinfo.item) { base = std::move(obj); }
-                    }
+                for (auto& obj : crafting::consume_requirements(who, reqs)) {
+                    if (obj->typeId() == vpinfo.item) { base = std::move(obj); }
                 }
-
-                for (const auto& e : reqs.get_tools()) { who.consume_tools(e); }
             }
             if (!base) {
                 if (!using_debug_hammerspace) {
@@ -3861,13 +3866,7 @@ void veh_interact::complete_vehicle(Character& who) {
 
             who.invalidate_crafting_inventory();
 
-            int partnum =
-                !base->is_null() ? veh->install_part(cursor_pos, part_id, std::move(base)) : -1;
-            if (partnum < 0) {
-                debugmsg("complete_vehicle install part fails dx=%d dy=%d dz=%d id=%s",
-                         cursor_pos.x(), cursor_pos.y(), cursor_pos.z(), part_id.c_str());
-                break;
-            }
+            const auto partnum = veh->install_part(cursor_pos, part_id, std::move(base));
 
             // Need map-relative coordinates to compare to output of look_around.
             // Need to call coord_translate() directly since it's a new part.

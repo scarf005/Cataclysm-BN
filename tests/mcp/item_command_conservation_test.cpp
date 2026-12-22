@@ -5,6 +5,7 @@
 #include "client_screen_support.h"
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_world.h"
+#include "engine_client/item_actions.h"
 #include "item.h"
 #include "item_conservation.h"
 #include "map/map.h"
@@ -13,9 +14,13 @@
 #include "state_helpers.h"
 #include "vehicle/vehicle.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <iostream>
 #include <ranges>
+#include <string>
+#include <string_view>
 
 namespace {
 
@@ -186,6 +191,73 @@ auto item_commands() -> item_conservation::family {
             }};
 }
 
+/// Every carried or lying item's types: loading, unloading and throwing also move what they fill or
+/// empty, and what falls when it no longer fits.
+auto all_types() -> std::set<std::string> {
+    auto result = std::set<std::string>{};
+    auto stacks = engine_client::world::item_stacks(get_map(), get_avatar());
+    std::ranges::copy(stacks.ground, std::back_inserter(stacks.inventory));
+    for (const auto& stack : stacks.inventory) {
+        for (const auto* thing : stack.items) { result.merge(item_conservation::types_of(*thing)); }
+    }
+    return result;
+}
+
+/// The entries of each row's menu that move or mark items. Eating, using, salvaging and taking
+/// apart change amounts by design.
+auto item_menu_commands() -> item_conservation::family {
+    static constexpr auto kept = std::array<
+        std::string_view,
+        7>{"RELOAD", "PART_RELOAD", "UNLOAD", "THROW", "FAVORITE_ADD", "CHANGE_SIDE", "MEND"};
+    return {.name = "item menu", .offered = [] {
+                auto result = std::vector<item_conservation::command>{};
+                auto stacks = engine_client::world::item_stacks(get_map(), get_avatar());
+                std::ranges::copy(stacks.ground, std::back_inserter(stacks.inventory));
+                for (const auto& stack : stacks.inventory) {
+                    // The menu for a liquid offers to drink it first.
+                    if (stack.items.front()->contents_made_of(LIQUID)) { continue; }
+                    for (const auto& action : engine_client::item_actions(stack)) {
+                        if (action.reason || !std::ranges::contains(kept, action.id)) { continue; }
+                        const auto operation = engine_client::item_operation{
+                            .verb = engine_client::item_verb::act,
+                            .item_id = stack.row.id,
+                            .action_id = action.id};
+                        result.push_back(
+                            {.label = action.id + " of " + stack.row.slot.value_or("ground") + " "
+                                    + stack.row.name,
+                             .movable = all_types(),
+                             // The native actions take the item in hand before they ask.
+                             .costs_when_refused = true,
+                             .run = [operation] { engine_client::run_item_operation(operation); }});
+                    }
+                }
+                return result;
+            }};
+}
+
+auto item_menu_states() -> std::vector<item_conservation::state> {
+    auto result = item_states();
+    result.push_back(
+        {"a loaded gun in hand, more shells carried and on the ground", [] {
+             auto& you = reset();
+             auto gun = item::spawn("test_shotgun");
+             gun->ammo_set(itype_id("test_birdshot"), 3);
+             wield(you, std::move(gun));
+             you.i_add(charged("test_birdshot", 20));
+             ground(charged("test_buckshot", 20));
+         }});
+    result.push_back(
+        {"a full inventory and a loaded gun on the ground", [] {
+             auto& you = reset();
+             fill(you);
+             auto gun = item::spawn("test_shotgun");
+             gun->ammo_set(itype_id("test_birdshot"), 3);
+             ground(std::move(gun));
+             ground(charged("test_birdshot", 5));
+         }});
+    return result;
+}
+
 } // namespace
 
 TEST_CASE(
@@ -206,6 +278,37 @@ TEST_CASE(
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started)
             .count();
     std::cout << "conservation: " << seen.runs << " branches, " << seen.behind_runs
+              << " with a client behind, " << seen.cut << " cut, " << seconds << " s" << std::endl;
+
+    auto failures = std::string{};
+    for (const auto& failure : seen.failures) { failures += failure + "\n"; }
+    CAPTURE(seen.runs, seen.cut);
+    INFO(failures);
+    CHECK(seen.failures.empty());
+}
+
+/// Loading, unloading and throwing hand items to native code that asks questions on the way, and a
+/// client can answer or leave at any of them. The test takes every short branch and counts all
+/// items before and after.
+TEST_CASE(
+    "the actions of an item's menu neither create nor lose items",
+    "[client][interaction][mcp][engine_client_contract][conservation]") {
+    // Cleared before and after the screen is on: clearing a character may ask questions.
+    const auto cleared = [] {
+        clear_all_state();
+        clear_character(get_avatar(), false);
+    };
+    cleared();
+    const auto cleanup = on_out_of_scope(cleared);
+    const auto screen = client_screen_test::screen_guard{};
+
+    const auto started = std::chrono::steady_clock::now();
+    const auto seen = item_conservation::
+        explore(item_menu_states(), item_menu_commands(), {.depth = 2, .runs = 60});
+    const auto seconds =
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started)
+            .count();
+    std::cout << "menu conservation: " << seen.runs << " branches, " << seen.behind_runs
               << " with a client behind, " << seen.cut << " cut, " << seconds << " s" << std::endl;
 
     auto failures = std::string{};

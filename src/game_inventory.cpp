@@ -24,6 +24,7 @@
 #include "inventory.h"
 #include "inventory_ui.h"
 #include "item.h"
+#include "item/item_menu.h"
 #include "item_category.h"
 #include "itype.h"
 #include "iuse.h"
@@ -1524,6 +1525,40 @@ item *game_menus::inv::salvage( player &p )
     return inv_internal( p, salvage_inventory_preset( p, p.crafting_inventory() ),
                          _( "Salvage what?" ), 1,
                          _( "You have nothing to salvage." ) );
+}
+
+auto item_menu::verdict_of( avatar &you, const std::string &action,
+                            const item &it ) -> std::optional<verdict>
+{
+    const auto ask = [&it]( const inventory_selector_preset & preset ) {
+        const auto listed = preset.is_shown( &it );
+        return verdict{ .listed = listed, .denial = listed ? preset.get_denial( &it ) : std::string{} };
+    };
+    if( action == "ACTIVATE" ) {
+        return ask( activatable_inventory_preset( you ) );
+    }
+    if( action == "READ" ) {
+        return ask( read_inventory_preset( you ) );
+    }
+    if( action == "EAT" ) {
+        return ask( comestible_inventory_preset( you ) );
+    }
+    if( action == "WEAR" ) {
+        return ask( wear_inventory_preset( you, {} ) );
+    }
+    if( action == "TAKE_OFF" ) {
+        return ask( take_off_inventory_preset( you, {} ) );
+    }
+    if( action == "WIELD" ) {
+        return ask( weapon_inventory_preset( you ) );
+    }
+    if( action == "DISASSEMBLE" ) {
+        return ask( disassemble_inventory_preset( you, you.crafting_inventory() ) );
+    }
+    if( action == "SALVAGE" ) {
+        return ask( salvage_inventory_preset( you, you.crafting_inventory() ) );
+    }
+    return std::nullopt;
 }
 
 class repair_inventory_preset: public inventory_selector_preset

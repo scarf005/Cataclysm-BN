@@ -85,6 +85,7 @@
 #include "math/point.h"
 #include "recipe.h"
 #include "craft/recipe_dictionary.h"
+#include "input.h"
 #include "requirements.h"
 #include "ret_val.h"
 #include "rng.h"

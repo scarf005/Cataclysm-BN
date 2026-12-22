@@ -32,6 +32,7 @@
 #include "utils/string_utils.h"
 #include "translations.h"
 #include "type_id_implement.h"
+#include "ui.h"
 #include "ui_manager.h"
 #include "value_ptr.h"
 
@@ -1624,7 +1625,31 @@ auto style_description_text( const matype_id &style_selected ) -> std::string
     }
     return {};
 }
+
+class ma_style_callback : public uilist_callback
+{
+    private:
+        size_t offset;
+        const std::vector<matype_id> &styles;
+
+    public:
+        ma_style_callback( int style_offset, const std::vector<matype_id> &selectable_styles )
+            : offset( style_offset )
+            , styles( selectable_styles )
+        {}
+
+        auto key( const input_context &ctxt, const input_event &event, int entnum,
+                  uilist *menu ) -> bool override;
+        auto row_details( const uilist &menu, int entry_index ) const -> uilist_row_details override;
+        ~ma_style_callback() override = default;
+};
 } // namespace
+
+auto make_style_callback( const int style_offset,
+                          const std::vector<matype_id> &selectable_styles ) -> std::unique_ptr<uilist_callback>
+{
+    return std::make_unique<ma_style_callback>( style_offset, selectable_styles );
+}
 
 auto ma_style_callback::row_details( const uilist &menu,
                                      const int entry_index ) const -> uilist_row_details

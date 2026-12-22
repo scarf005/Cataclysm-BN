@@ -915,6 +915,23 @@ auto mapbuffer_bounds_view::update(const point_rel_sm& offset) -> void {
     update(begin_ + offset, end_ + offset);
 }
 
+auto mapbuffer_bounds_view::submaps() const -> std::span<const mapbuffer_abs_submap_view> {
+    return submaps_;
+}
+
+auto mapbuffer_bounds_view::submaps(const int zlev) const
+    -> std::span<const mapbuffer_abs_submap_view> {
+    if (zlev < -OVERMAP_DEPTH || zlev > OVERMAP_HEIGHT) { return {}; }
+    const auto index = static_cast<std::size_t>(zlev + OVERMAP_DEPTH);
+    return submaps_by_zlev_[index];
+}
+
+auto mapbuffer_load_region::view() const -> const mapbuffer_bounds_view& { return view_; }
+
+auto mapbuffer_load_region::submaps() const -> std::span<const mapbuffer_abs_submap_view> {
+    return view_.submaps();
+}
+
 mapbuffer_load_region::mapbuffer_load_region(
     mapbuffer& buffer, const load_request_source source, const point_abs_sm& begin,
     const point_abs_sm& end, const mapbuffer_lookup_options options)

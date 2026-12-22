@@ -2,7 +2,7 @@
 
 #include <list>
 
-#include "item.h"
+#include "location_vector.h"
 #include "type_id.h"
 #include "locations.h"
 

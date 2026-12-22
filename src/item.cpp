@@ -6185,21 +6185,6 @@ auto item::set_recoil_bonus( int bonus ) -> void
     recoil_bonus = bonus;
 }
 
-damage_instance item::base_damage_melee() const
-{
-    // TODO: Caching
-    damage_instance ret;
-    for( size_t i = DT_NULL + 1; i < NUM_DT; i++ ) {
-        damage_type dt = static_cast<damage_type>( i );
-        int dam = damage_melee( dt );
-        if( dam > 0 ) {
-            ret.add_damage( dt, dam );
-        }
-    }
-
-    return ret;
-}
-
 damage_instance item::base_damage_thrown() const
 {
     // TODO: Create a separate cache for individual items (for modifiers like diamond etc.)

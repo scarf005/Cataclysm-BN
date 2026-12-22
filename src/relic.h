@@ -5,7 +5,7 @@
 
 #include "coordinates.h"
 #include "utils/json_source_location.h"
-#include "magic/magic.h"
+#include "magic/fake_spell.h"
 #include "enchantments/enchantment.h"
 #include "translations.h"
 

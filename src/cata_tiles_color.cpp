@@ -2,6 +2,7 @@
 #    include "cata_tiles.h"
 #    include "character.h"
 #    include "color.h"
+#    include "item.h"
 #    include "map/field.h"
 #    include "map/map.h"
 #    include "monster.h"

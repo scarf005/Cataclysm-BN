@@ -4,6 +4,7 @@
 #include "catalua.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
+#include "mutation.h"
 
 #include "effect.h"
 #include "map/field_type.h"

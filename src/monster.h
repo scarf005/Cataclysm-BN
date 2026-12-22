@@ -23,7 +23,6 @@
 #include "game/damage.h"
 #include "effect.h"
 #include "enums.h"
-#include "item.h"
 #include "game/location_ptr.h"
 #include "location_vector.h"
 #include "pldata.h"
@@ -239,9 +238,6 @@ class monster : public Creature, public location_visitable<monster>
         bool can_reach_to( const tripoint_bub_ms &p ) const;
         bool will_move_to( const tripoint_bub_ms &p ) const;
         bool can_squeeze_to( const tripoint_bub_ms &p ) const;
-
-        bool will_reach( const point_bub_ms &p ); // Do we have plans to get to (x, y)?
-        int  turns_to_reach( const point_bub_ms &p ); // How long will it take?
 
         // Go in a straight line to p
         void set_dest( const tripoint_bub_ms &p );

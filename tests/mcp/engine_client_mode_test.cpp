@@ -4,6 +4,7 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "engine_client/engine_client_mode.h"
+#include "engine_client/engine_client_state.h"
 #include "engine_client/engine_client_world.h"
 #include "engine_client/game_session.h"
 #include "engine_client/message_feed.h"

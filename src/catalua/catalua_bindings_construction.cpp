@@ -5,6 +5,7 @@
 #include "construction.h"
 #include "craft/construction_category.h"
 #include "craft/construction_group.h"
+#include "map/map.h"
 #include "map/mapdata.h"
 #include "requirements.h"
 #include "skill.h"

@@ -12,6 +12,7 @@
 #include "color.h"
 #include "cursesdef.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_state.h"
 #include "input.h"
 #include "output.h"
 #include "math/point.h"

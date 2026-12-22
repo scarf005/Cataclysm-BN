@@ -5,6 +5,7 @@
 #include "engine_client/engine_client_wire.h"
 #include "engine_client/engine_client_world.h"
 #include "engine_client/squad_followers.h"
+#include "engine_client/tile_description.h"
 #include "game.h"
 #include "game_client/client_input.h"
 #include "game_client/client_memory.h"
@@ -674,6 +675,13 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         const auto text = describe_tile(*decoded, session_.epoch());
         if (!text) { return fail(text.error()); }
         return rpc::make_result(request, serialize_description(*text));
+    }
+    if (request.method == "bn.item.describe") {
+        const auto decoded = decode_item_menu_request(params);
+        if (!decoded) { return invalid(); }
+        const auto actions = describe_item(*decoded, session_.epoch());
+        if (!actions) { return fail(actions.error()); }
+        return rpc::make_result(request, serialize_item_actions(*actions));
     }
     if (request.method == "bn.overmap.cells") {
         const auto decoded = decode_cells_request(params);

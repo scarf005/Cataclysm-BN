@@ -1,7 +1,7 @@
 #pragma once
 
 #include "coordinates.h"
-#include "engine_client/engine_client_state.h"
+#include "engine_client/map_position.h"
 
 #include <string>
 #include <vector>

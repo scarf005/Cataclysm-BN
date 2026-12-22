@@ -32,6 +32,7 @@
 #include "engine_client/engine_client_component.h"
 #include "engine_client/settings_filter.h"
 #include "engine_client/protocol_engine.h"
+#include "map/map.h"
 #include "output.h"
 #include "utils/path_info.h"
 #include "preload_config.h"

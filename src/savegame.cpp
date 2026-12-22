@@ -39,6 +39,8 @@
 #include "ui_manager.h"
 #include "weather/weather.h"
 #include "game/world_type.h"
+#include "item.h"
+#include "map/mapbuffer.h"
 
 #include <algorithm>
 #include <cstdint>

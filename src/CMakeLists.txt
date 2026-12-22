@@ -178,13 +178,19 @@ cata_split_frontend_sources("${CATACLYSM_BN_SOURCES}" CATACLYSM_BN_FRONTEND_SOUR
 
 # New functions that need no game type are Rust, so that another engine can use them as they are.
 set(EXP_GRID_DIR ${CMAKE_SOURCE_DIR}/rust/exp-grid)
+# A cross build names its Rust target. Cargo then writes to a directory of that target.
+set(EXP_GRID_TARGET "" CACHE STRING "Rust target of the exp-grid library, or empty for this machine's own")
+if (EXP_GRID_TARGET)
+    set(EXP_GRID_TARGET_DIR ${EXP_GRID_TARGET}/)
+    set(EXP_GRID_TARGET_FLAG --target ${EXP_GRID_TARGET})
+endif ()
 set(EXP_GRID_LIBRARY
-        ${CMAKE_BINARY_DIR}/rust/release/${CMAKE_STATIC_LIBRARY_PREFIX}exp_grid${CMAKE_STATIC_LIBRARY_SUFFIX})
+        ${CMAKE_BINARY_DIR}/rust/${EXP_GRID_TARGET_DIR}release/${CMAKE_STATIC_LIBRARY_PREFIX}exp_grid${CMAKE_STATIC_LIBRARY_SUFFIX})
 find_program(CARGO cargo REQUIRED)
 file(GLOB EXP_GRID_SOURCES CONFIGURE_DEPENDS ${EXP_GRID_DIR}/src/*.rs)
 add_custom_command(
         OUTPUT ${EXP_GRID_LIBRARY}
-        COMMAND ${CARGO} build --release --locked --quiet --lib
+        COMMAND ${CARGO} build --release --locked --quiet --lib ${EXP_GRID_TARGET_FLAG}
                 --manifest-path ${EXP_GRID_DIR}/Cargo.toml --target-dir ${CMAKE_BINARY_DIR}/rust
         DEPENDS ${EXP_GRID_SOURCES} ${EXP_GRID_DIR}/Cargo.toml ${EXP_GRID_DIR}/Cargo.lock
         COMMENT "Building the Rust library exp-grid"

@@ -11,6 +11,7 @@
 #include "color.h"
 #include "debug.h"
 #include "enchantments/enchantment.h"
+#include "enchantments/enchantment_condition.h"
 #include "enchantments/enchantment_reader.h"
 #include "enums.h"
 #include "utils/generic_factory.h"

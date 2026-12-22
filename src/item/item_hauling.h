@@ -1,8 +1,8 @@
 #pragma once
 
-#include "item.h"
-#include "map/map.h"
-#include "math/point.h"
+#include "coordinates.h"
+
+class item;
 
 // Checks if items at position are haulable
 auto has_haulable_items(const tripoint_bub_ms& pos) -> bool;

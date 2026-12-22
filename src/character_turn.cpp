@@ -24,6 +24,7 @@
 #include "itype.h"
 #include "iuse.h"
 #include "make_static.h"
+#include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/mapbuffer_registry.h"
 #include "map/submap.h"

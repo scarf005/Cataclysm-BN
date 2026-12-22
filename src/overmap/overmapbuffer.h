@@ -254,15 +254,6 @@ public:
     auto get_settings(const tripoint_abs_omt& p) -> const regional_settings&;
     std::string current_region_type;
     /**
-     * Accessors for horde introspection into overmaps.
-     * Probably also useful for NPC overmap-scale navigation.
-     */
-    /**
-     * Returns the 3x3 array of scent values surrounding the origin point.
-     * @param origin is in world-global omt coordinates.
-     */
-    auto scents_near(const tripoint_abs_omt& origin) -> std::array<std::array<scent_trace, 3>, 3>;
-    /**
      * Method to retrieve the scent at a given location.
      **/
     auto scent_at(const tripoint_abs_omt& pos) -> scent_trace;
@@ -663,15 +654,6 @@ public:
     auto check_overmap_special_type(const overmap_special_id& id, const tripoint_abs_omt& loc)
         -> bool;
     auto overmap_special_at(const tripoint_abs_omt&) -> std::optional<overmap_special_id>;
-
-    /**
-     * These versions of the check_* methods will only check existing overmaps, and
-     * return false if the overmap doesn't exist. They do not create new overmaps.
-     */
-    auto check_ot_existing(
-        const std::string& otype, ot_match_type match_type, const tripoint_abs_omt& loc) -> bool;
-    auto check_overmap_special_type_existing(
-        const overmap_special_id& id, const tripoint_abs_omt& loc) -> bool;
 
     /**
      * Adds the given globally unique overmap special to the list of placed specials.

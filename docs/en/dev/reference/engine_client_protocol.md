@@ -32,6 +32,7 @@ Collect the `parts` snapshot parts, then apply `bn.events` in order. A gap, an e
 | `bn.subscribe`           | none                                                      | snapshot header; parts and events follow                                       |
 | `bn.interaction.choices` | `epoch`, `boundary_id`, `component_id`, `offset`, `limit` | `boundary_id`, `component_id`, `total`, `rows` (reads only)                    |
 | `bn.world.describe`      | `epoch`, `boundary_id`, `pos`                             | `parts`, `actions`, `blocked?`, `click?` (reads only)                          |
+| `bn.item.describe`       | `epoch`, `boundary_id`, `item_id`                         | `actions` (reads only)                                                         |
 | `bn.panel.view`          | `epoch`, `panel` (`character`), `row?`                    | the `screen` as it opens, with nothing to invoke                               |
 | `bn.overmap.cells`       | `epoch`, `min`, `max`                                     | `overmap` squares of an overmap level (reads only)                             |
 | `bn.command.submit`      | `epoch`, `expect`, `operation`                            | `command_id`, `stage: "received"`                                              |
@@ -41,6 +42,8 @@ Collect the `parts` snapshot parts, then apply `bn.events` in order. A gap, an e
 Each of the `actions` of a described square is `{id, label, keys, group?, default?}`. `group` is `combat`, `talk`, `use`, `move` or `look`. The action with `default` is what one click on the square does; it is listed first and is never an attack or a shot. `blocked` lists `{label, keys, reason}` of what the avatar sees on the square but cannot do from where they stand. All of a description tells only what the avatar knows: of a square it does not make out, `actions` keeps what it remembers of the way there and the creatures it notices. A hallucination is described as the creature it looks like, but is not offered for examining, as the game finds nothing there.
 
 `click` is `"choose"` when a click on the square opens the menu of its actions instead of travelling there: the avatar sees a hostile creature on it. It is absent when an action has `default`, for a friendly, neutral or unseen creature, and on the avatar's own square. An avatar that cannot tell what a monster intends (the trait `INATTENTIVE`) is asked for every monster that is not friendly.
+
+The `actions` of a described item are the native item menu's for a row of `avatar.inventory` or `avatar.ground`, in the order a menu lists them: the main use first, dropping last. Each is `{id, label, keys, group, reason?}`. An `id` that is an `operation.kind` runs by that operation; `item_action` runs the others. `group` is `take`, `use`, `equip`, `load`, `work`, `info` or `drop`. `reason` says why the action does not work now, and then it cannot be run. What the item is never good for is not listed.
 
 `versions` has to name `"0.3"`. A client that also offers `"0.3.1"` gets that version, in which a cell of an event may have `also`: the `[x, y, z]` of further squares in the dimension of `at` that the cell describes as well. Snapshot parts still name every square as a cell of its own.
 
@@ -82,6 +85,7 @@ Every other `operation.kind` expects `{boundary_id, revision}`. A stale `expect`
 | `pickup`, `drop`      | `item_id`, `count`                       | Pick up from `avatar.ground`, or drop a row of `avatar.inventory`.                   |
 | `wield`, `wear`       | `item_id`                                | Wield or wear a row of `avatar.inventory` or `avatar.ground`.                        |
 | `unwield`, `take_off` | `item_id`                                | Put away the wielded row, or take off a worn one.                                    |
+| `item_action`         | `item_id`, `action_id`                   | Run an action that `bn.item.describe` lists for the row and that is no `kind`.       |
 | `choose`, `set_count` | `choice_id`, and `count` for `set_count` | Run a row of the top screen's list. `choice_id` is the `id` that the row shows.      |
 | `fill`                | `field_id`, `value`, `submit`            | Run the native command of a text field.                                              |
 | `set_target`          | `pos`, `candidate_id?`                   | Move the cursor of a target screen.                                                  |
@@ -114,6 +118,10 @@ The rows of `avatar.inventory` and `avatar.ground` share a frame of bounded size
 Every entry of `avatar.inventory` and `avatar.ground` also has `actions`: the `operation.kind`s of the table above that take its `id` now. They run the same native code as the keys, so time, refusals and safe mode are the same, and a native question opens as a screen. A refusal the list cannot foresee, such as armour that does not fit, is logged as the keys log it. Ids are positions in the list and change with it.
 
 `avatar.load` is the carried load against its limits: `{volume_ml, volume_capacity_ml, weight_g, weight_capacity_g, volume_text, weight_text}`, the texts being the carried amount out of the most in the player's units.
+
+`wield` and `unwield` put the weapon in hand into the inventory when it fits and nothing would spill. Otherwise the native question asks where to.
+
+`avatar.unsaved` says whether leaving now would lose what happened since the last save. It covers what has ended: while a command runs or a screen is open, a client asks before it closes.
 
 A client treats all of these members as optional: an engine without them sends rows and entries with their text only.
 

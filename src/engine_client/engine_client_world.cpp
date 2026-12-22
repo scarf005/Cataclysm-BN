@@ -19,6 +19,7 @@
 #include "exp_grid.h"
 #include "game.h"
 #include "game/panels_utility.h"
+#include "game/save_progress.h"
 #include "game_client/client_render_hooks.h"
 #include "inventory_ui.h"
 #include "item.h"
@@ -1406,7 +1407,8 @@ auto capture_avatar(const capture_source& source) -> avatar_value {
         .sidebar = capture_sidebar(),
         .modes = engine_modes(),
         .activity = capture_activity(you),
-        .load = carry_load_of(you)};
+        .load = carry_load_of(you),
+        .unsaved = save_progress::unsaved()};
     const auto stacks = item_stacks(here, you);
     result.inventory =
         stacks.inventory | std::views::transform(&item_stack::row) | std::ranges::to<std::vector>();

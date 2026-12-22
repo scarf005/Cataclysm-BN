@@ -22,6 +22,7 @@
 #include "inventory.h"
 #include "make_static.h"
 #include "engine_client/map_perception.h"
+#include "item.h"
 #include "options.h"
 #include "output.h"
 #include "utils/string_formatter.h"

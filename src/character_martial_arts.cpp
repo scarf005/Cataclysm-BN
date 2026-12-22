@@ -6,12 +6,14 @@
 #include "character_display.h"
 #include "color.h"
 #include "enums.h"
+#include "input.h"
 #include "json.h"
 #include "martialarts.h"
 #include "messages.h"
 #include "output.h"
 #include "utils/string_id.h"
 #include "translations.h"
+#include "ui.h"
 
 
 static const bionic_id bio_cqb( "bio_cqb" );
@@ -110,8 +112,8 @@ bool character_martial_arts::pick_style( const avatar &you )  // Style selection
                                 you.get_str(), you.get_dex(), you.get_per(), you.get_int(),
                                 character_display::display_empty_handed_base_damage( you ), you.get_dodge(),
                                 ctxt.get_desc( "SHOW_DESCRIPTION" ) );
-    ma_style_callback callback( static_cast<size_t>( STYLE_OFFSET ), selectable_styles );
-    kmenu.callback = &callback;
+    const auto callback = make_style_callback( STYLE_OFFSET, selectable_styles );
+    kmenu.callback = callback.get();
     kmenu.input_category = "MELEE_STYLE_PICKER";
     kmenu.additional_actions.emplace_back( "SHOW_DESCRIPTION", translation() );
     kmenu.desc_enabled = true;

@@ -14,6 +14,7 @@
 #include "game.h"
 #include "iexamine.h"
 #include "inventory_ui.h" // auto inventory blocking
+#include "item.h"
 #include "locations.h"
 #include "map/map.h"
 #include "map/mapdata.h"
@@ -441,18 +442,6 @@ void inventory::form_from_map( const tripoint_bub_ms &origin, int range, const C
     form_from_map( g->m, origin, range, pl, assign_invlet, clear_path );
 }
 
-void inventory::form_from_zone( map &m, std::unordered_set<tripoint_abs_ms> &zone_pts,
-                                const Character *pl,
-                                bool assign_invlet )
-{
-    std::vector<tripoint_bub_ms> pts;
-    pts.reserve( zone_pts.size() );
-    for( const auto &elem : zone_pts ) {
-        pts.push_back( abs_to_bub( elem ) );
-    }
-    form_from_map( m, pts, pl, assign_invlet );
-}
-
 void inventory::form_from_map( map &m, const tripoint_bub_ms &origin, int range,
                                const Character *pl,
                                bool assign_invlet,
@@ -620,36 +609,6 @@ void inventory::form_from_map( map &m, std::vector<tripoint_bub_ms> pts, const C
         }
     }
     pts.clear();
-}
-
-std::vector<detached_ptr<item>> location_inventory::reduce_stack( const int position,
-                             const int quantity )
-{
-    int pos = 0;
-    std::vector<detached_ptr<item>> ret;
-    for( invstack::iterator iter = inv.items.begin(); iter != inv.items.end(); ++iter ) {
-        if( position == pos ) {
-            inv.binned = false;
-            inv.items_type_cached = false;
-            if( quantity >= static_cast<int>( iter->size() ) || quantity < 0 ) {
-                std::vector<item *> stack = *iter;
-                inv.items.erase( iter );
-                for( item *&it : stack ) {
-                    it->remove_location();
-                    ret.push_back( detached_ptr<item>( it ) );
-                }
-            } else {
-                for( int i = 0 ; i < quantity ; i++ ) {
-                    item *it = &inv.remove_item( iter->front() );
-                    it->remove_location();
-                    ret.push_back( detached_ptr<item>( it ) );
-                }
-            }
-            break;
-        }
-        ++pos;
-    }
-    return ret;
 }
 
 item &inventory::remove_item( const item *it )

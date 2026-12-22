@@ -214,12 +214,14 @@ auto serve_waiting_requests() -> std::optional<input_event> {
     while (session.events.empty() && controller() && controller_ready()) {
         const auto leader = controller();
         if (leader->protocol.poll_input(leader->in, leader->out, std::cerr)) { continue; }
+#if !defined(_WIN32)
         // Some other wait that polls, which a cancel would not close; a client that fell behind
         // is let go at a read the map's category takes.
         if (session.hub && session.hub->controller_fell_behind()
             && !engine_client::map_reads_input()) {
             break;
         }
+#endif
         return lose_controller("input ended while an activity was running");
     }
     return std::nullopt;
