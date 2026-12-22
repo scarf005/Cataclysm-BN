@@ -115,7 +115,7 @@ TEST_CASE("morale survives a save, also an old one", "[morale]") {
 
     auto old = std::istringstream(
         R"({"morale":[{"type":"morale_food_good","item_type":"test_pine_nuts","bonus":7,)"
-        R"("duration":60,"decay_start":30,"age":2}]})");
+        R"("duration":60,"decay_start":30,"age":2}], "name":"someone"})");
     again.load(JsonIn(old).get_object());
     CHECK(again.get(MORALE_FOOD_GOOD) == 7);
 }
@@ -137,4 +137,67 @@ TEST_CASE("morale moves with its character", "[morale]") {
     other = std::move(mood);
     CHECK(other.get_level() == 10);
     CHECK(mood.get_level() == 0); // NOLINT(bugprone-use-after-move)
+}
+
+TEST_CASE("a long absence is told in several requests", "[morale]") {
+    auto mood = player_morale{};
+    mood.add(MORALE_BOOK, {.bonus = 10, .duration = 4_hours, .decay_start = 4_hours});
+    // Together these are longer than the longest request, as for someone who was away for years.
+    for (auto n = 0; n < 600'000; ++n) { mood.decay(0_turns); }
+    CHECK(mood.get_level() == 10);
+    mood.decay(5_hours);
+    CHECK(mood.get_level() == 0);
+}
+
+TEST_CASE("a trait gets its morale back after a passing bonus of the same type", "[morale]") {
+    auto mood = player_morale{};
+    const auto causes = morale_causes{.traits = {trait_id("OPTIMISTIC")}};
+    mood.on_mutation_gain(trait_id("OPTIMISTIC"));
+    REQUIRE(mood.check(causes));
+    mood.add(MORALE_PERM_OPTIMIST,
+             {.bonus = 5, .max_bonus = 20, .duration = 1_minutes, .decay_start = 1_minutes});
+    mood.decay(2_minutes);
+    REQUIRE(mood.get(MORALE_PERM_OPTIMIST) == 0);
+    CHECK_FALSE(capture_debugmsg_during([&] { CHECK_FALSE(mood.check(causes)); }).empty());
+    CHECK(mood.get(MORALE_PERM_OPTIMIST) == 9);
+}
+
+TEST_CASE("loading without the bonus of pain keeps the other morale", "[morale]") {
+    auto mood = player_morale{};
+    mood.on_mutation_gain(trait_id("MASOCHIST"));
+    mood.on_perceived_pain(50);
+    REQUIRE(mood.get(MORALE_PERM_MASOCHIST) == 20);
+    auto input = std::istringstream(
+        R"({"morale":[{"type":"morale_food_good","subtype":{"subtype_type":"single"},"bonus":7,)"
+        R"("duration":600,"decay_start":300,"age":2}]})");
+    mood.load(JsonIn(input).get_object());
+    mood.on_perceived_pain(50);
+    CHECK(mood.get(MORALE_PERM_MASOCHIST) == 20);
+    CHECK(mood.check({.traits = {trait_id("MASOCHIST")}, .perceived_pain = 50}));
+    CHECK(mood.get(MORALE_FOOD_GOOD) == 7);
+}
+
+TEST_CASE("a damaged morale in a save loads with one warning", "[morale]") {
+    const auto* const good =
+        R"({"type":"morale_food_good","bonus":7,"duration":600,"decay_start":300,"age":2})";
+    const auto [text, level] = GENERATE_COPY(table<std::string, int>({
+        {R"({"morale":5,"name":"x"})", 0},
+        {R"({"morale":{"type":"morale_book"},"name":"x"})", 0},
+        {R"({"morale":[007],"name":"x"})", 0},
+        {"{\"morale\":[{\"type\":\"\xff\",\"bonus\":3}],\"name\":\"x\"}", 0},
+        {R"({"morale":[")" + std::string(5'000'000, 'x') + R"("],"name":"x"})", 0},
+        {R"({"morale":[1,null,"a",[],{"bonus":4},)" + std::string(good)
+             + R"(,{"type":"morale_book","bonus":"many"},{"type":"morale_book","bonus":1e99},)"
+               R"({"type":"morale_book","bonus":3,"duration":"soon"}],"name":"x"})",
+         7},
+    }));
+    auto mood = player_morale{};
+    auto input = std::istringstream(text);
+    auto warnings = capture_debugmsg_during([&] {
+        mood.load(JsonIn(input).get_object());
+        CHECK(mood.get_level() == level);
+    });
+    CHECK_FALSE(warnings.empty());
+    CHECK(mood.check({}));
+    CHECK(mood.get_level() == level);
 }

@@ -78,17 +78,19 @@ class player_morale
 
     private:
         auto change( nlohmann::json what ) -> void;
+        /// Something other than its cause may have changed a lasting point.
+        auto disturb() -> void;
         /// Send the changes and read the copy. `wish` asks for more.
         auto ask( nlohmann::json wish ) const -> nlohmann::json;
         auto refresh() const -> void;
 
         std::uint64_t id_;
-        std::optional<int> pain_;
+        /// What exp-server has, or nothing if its effect must be computed again.
+        std::optional<int> pain_ = 0;
         /// The causes that fit at the last check, until something else could change lasting morale.
         std::string checked_;
         mutable nlohmann::json changes_ = nlohmann::json::array();
         mutable bool sent_ = false;
-        mutable bool recovered_ = false;
         mutable int level_ = 0;
         mutable std::vector<std::pair<morale_type, int>> values_;
 };

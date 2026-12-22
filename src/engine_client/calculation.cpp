@@ -211,7 +211,7 @@ public:
         const auto request = json{{"id", ++id_}, {"method", name}, {"params", input}};
         auto answer = attempt(request);
         // The server may have closed an old connection, or the computer slept and the time ran out.
-        // A second request changes nothing there.
+        // The server repeats its answer to a step that it has applied.
         if (!answer && reused && handle_ == no_socket) {
             deadline_ = clock_type::now() + current_server.patience;
             answer = attempt(request);

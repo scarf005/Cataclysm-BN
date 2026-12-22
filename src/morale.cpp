@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <random>
 #include <ranges>
 #include <set>
 #include <utility>
@@ -66,7 +67,10 @@ class mood_session
     private:
         auto open() -> void {
             if( session_ != 0 ) { return; }
-            calculation::demand( "morale.open/1", json::object(), [&]( const json & result ) {
+            // A repeat of the request has the same number, so that a late one does not drop the moods.
+            auto entropy = std::random_device{};
+            const auto opening = std::uint64_t{ entropy() } << 32 | entropy();
+            calculation::demand( "morale.open/1", {{"opening", opening}}, [&]( const json & result ) {
                 for( const auto *const kind : {"traits", "effects"} ) {
                     for( const auto &id : result.at( kind ) ) {
                         minded_.emplace( kind, id.get<std::string>() );
@@ -145,7 +149,7 @@ auto name_of( const json &source ) -> std::string
     const auto &from = source.at( "source" );
     if( !from.contains( "item_type" ) ) { return type->describe(); }
     const auto item_type = itype_id( from.at( "item_type" ).get<std::string>() );
-    return type->describe( item_type.is_valid() ? item_type->nname( 1 ) : item_type.str() );
+    return type->describe( item_type->nname( 1 ) );
 }
 
 } // namespace
@@ -164,13 +168,23 @@ auto player_morale::operator=( player_morale &&other ) noexcept -> player_morale
     std::swap( checked_, other.checked_ );
     std::swap( changes_, other.changes_ );
     std::swap( sent_, other.sent_ );
-    std::swap( recovered_, other.recovered_ );
     std::swap( level_, other.level_ );
     std::swap( values_, other.values_ );
     return *this;
 }
 
-auto player_morale::change( json what ) -> void { changes_.push_back( std::move( what ) ); }
+auto player_morale::change( json what ) -> void
+{
+    changes_.push_back( std::move( what ) );
+    // Someone who was away for years catches up without a read, and a request has a longest size.
+    if( changes_.size() >= 1000 ) { refresh(); }
+}
+
+auto player_morale::disturb() -> void
+{
+    checked_.clear();
+    pain_.reset();
+}
 
 auto player_morale::ask( json wish ) const -> json
 {
@@ -179,7 +193,6 @@ auto player_morale::ask( json wish ) const -> json
     changes_ = json::array();
     sent_ = true;
     level_ = answer.at( "level" );
-    recovered_ = answer.at( "recovered" );
     values_.clear();
     for( const auto &value : answer.at( "values" ) ) {
         values_.emplace_back( morale_type( value.at( 0 ).get<std::string>() ), value.at( 1 ).get<int>() );
@@ -202,8 +215,9 @@ auto player_morale::add( const morale_type &type, const morale_bonus &what ) -> 
             debugmsg( "Tried to set a non-permanent morale \"%s\" as permanent.", type.str() );
             return;
         }
-        checked_.clear();
     }
+    // Even a passing bonus takes the place of the lasting one of the same type.
+    if( type->is_permanent() ) { disturb(); }
     change( {
         {"op", "add"},
         {"type", type.str()},
@@ -219,7 +233,7 @@ auto player_morale::remove( const morale_type &type ) -> void
 {
     // Some rules remove a type every minute, whether it is there or not.
     if( changes_.empty() && !has( type ) ) { return; }
-    checked_.clear();
+    disturb();
     change( {{"op", "remove"}, {"type", type.str()}} );
 }
 
@@ -250,7 +264,7 @@ auto player_morale::on_mutation_loss( const trait_id &mid ) -> void
 
 auto player_morale::on_perceived_pain( int pain ) -> void
 {
-    if( pain == pain_.value_or( 0 ) ) { return; }
+    if( pain == pain_ ) { return; }
     checked_.clear();
     pain_ = pain;
     change( {{"op", "pain"}, {"value", pain}} );
@@ -295,15 +309,15 @@ auto player_morale::check( const morale_causes &causes ) -> bool
     for( const auto &now : causes.effects ) {
         if( auto effect = described( now ) ) { what["effects"].push_back( std::move( *effect ) ); }
     }
-    auto text = what.dump();
+    auto text = what.dump( -1, ' ', false, json::error_handler_t::replace );
     // Nothing that this compares has changed since the last time.
     if( text == checked_ ) { return true; }
     what["op"] = "check";
-    change( std::move( what ) );
-    refresh();
+    changes_.push_back( std::move( what ) );
+    const auto recovered = ask( json::object() ).at( "recovered" ).get<bool>();
     pain_ = causes.perceived_pain;
     checked_ = std::move( text );
-    return !recovered_;
+    return !recovered;
 }
 
 auto player_morale::has( const morale_type &type ) const -> bool
@@ -352,9 +366,23 @@ auto player_morale::store( JsonOut &jsout ) const -> void
 auto player_morale::load( const JsonObject &jsin ) -> void
 {
     jsin.allow_omitted_members();
-    if( !jsin.has_array( "morale" ) ) { return; }
-    checked_.clear();
-    change( {{"op", "load"}, {"points", json::parse( jsin.get_array( "morale" ).str() )}} );
+    if( !jsin.has_member( "morale" ) ) { return; }
+    disturb();
+    auto points = json{};
+    if( jsin.has_array( "morale" ) ) {
+        // The text may go on with the comma behind the list.
+        const auto text = jsin.get_array( "morale" ).str();
+        // A million bytes are 5000 points. More would not fit in one request.
+        if( text.size() <= 1'000'000 ) {
+            points = json::parse( text.substr( 0, text.rfind( ']' ) + 1 ), nullptr, false );
+        }
+    }
+    // A damaged save must not end the game. exp-server leaves out the points that it cannot read.
+    if( !points.is_array() ) {
+        debugmsg( "The morale in the save is damaged.  It starts empty." );
+        points = json::array();
+    }
+    change( {{"op", "load"}, {"points", std::move( points )}} );
 }
 
 auto player_morale::display( int focus_eq, int pain_penalty, int fatigue_cap ) const -> void
