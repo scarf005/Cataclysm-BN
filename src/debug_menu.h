@@ -9,7 +9,7 @@
 
 class Character;
 class Creature;
-class itype;
+struct itype;
 class player;
 
 namespace debug_menu

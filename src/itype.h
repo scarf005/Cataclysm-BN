@@ -9,7 +9,7 @@
 #include "data_vars.h"
 #include "enums.h" // point
 #include "explosion.h"
-#include "game_constants.h"
+#include "game/temperatures.h"
 #include "hsv_color.h"
 #include "iuse.h" // use_function
 #include "map/mapdata.h"

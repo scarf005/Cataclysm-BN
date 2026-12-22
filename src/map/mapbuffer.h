@@ -4,7 +4,7 @@
 #include "coordinates.h"
 #include "creature_tracker.h"
 #include "dimension_info.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "location_vector.h"
 #include "mapbuffer_view.h"
 #include "mapgen/mapgen_result.h"

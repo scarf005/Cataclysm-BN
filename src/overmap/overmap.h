@@ -3,7 +3,7 @@
 #include "coordinates.h"
 #include "cube_direction.h"
 #include "enums.h"
-#include "game_constants.h"
+#include "game/map_constants.h"
 #include "mapgen/mapgendata.h"
 #include "math/point.h"
 #include "memory_fast.h"

@@ -12,7 +12,6 @@
 #include "gun_mode.h"
 #include "io_tags.h"
 #include "item_contents.h"
-#include "event/kill_tracker.h"
 #include "location_vector.h"
 #include "pimpl.h"
 #include "utils/string_id.h"
@@ -67,6 +66,7 @@ struct attack_statblock;
 using bodytype_id = std::string;
 using faction_id = string_id<faction>;
 class item_category;
+class kill_tracker;
 struct islot_armor;
 struct use_function;
 

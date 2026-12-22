@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "coordinates.h"
-#include "game_constants.h"
+#include "game/handling_constants.h"
 #include "type_id.h"
 
 class aim_activity_actor;

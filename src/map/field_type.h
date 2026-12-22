@@ -4,7 +4,6 @@
 #include "catacharset.h"
 #include "catalua_type_operators.h"
 #include "color.h"
-#include "effect.h"
 #include "enums.h"
 #include "game/bodypart.h"
 #include "hsv_color.h"
@@ -24,6 +23,7 @@
 #include <vector>
 
 class JsonObject;
+class effect;
 template <typename E> struct enum_traits;
 
 enum phase_id : int;
@@ -89,9 +89,7 @@ struct field_effect {
     auto get_duration() const -> time_duration { return rng(min_duration, max_duration); }
     auto get_message() const -> std::string { return message.translated(); }
     auto get_message_npc() const -> std::string { return message_npc.translated(); }
-    auto get_effect(const time_point& start_time = calendar::turn) const -> effect {
-        return effect(&id.obj(), get_duration(), bp, intensity, start_time);
-    }
+    auto get_effect(const time_point& start_time = calendar::turn) const -> effect;
 };
 
 struct field_intensity_level {

@@ -2,7 +2,7 @@
 #if defined(CATA_SDL)
 
 #    include "coordinates.h"
-#    include "game_constants.h"
+#    include "game/map_constants.h"
 #    include "map/map.h"
 
 #    include <SDL3/SDL_gpu.h>
