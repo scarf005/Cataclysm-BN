@@ -451,9 +451,13 @@ auto composed_canvas() -> interaction_canvas {
     const auto height = screen.width > 0 ? static_cast<int>(screen.cells.size()) / screen.width : 0;
     auto areas = std::vector<rectangle<point>>{};
     for (const auto& area : ui_adaptor::layer_areas()) {
-        areas.push_back(
-            {point(std::max(area.p_min.x, 0), std::max(area.p_min.y, 0)),
-             point(std::min(area.p_max.x, screen.width), std::min(area.p_max.y, height))});
+        const auto shown = rectangle<point>{
+            point(std::max(area.p_min.x, 0), std::max(area.p_min.y, 0)),
+            point(std::min(area.p_max.x, screen.width), std::min(area.p_max.y, height))};
+        // A window beyond the screen covers nothing of it.
+        if (shown.p_min.x < shown.p_max.x && shown.p_min.y < shown.p_max.y) {
+            areas.push_back(shown);
+        }
     }
     if (areas.empty()) { return canvas_of(screen.cells, screen.width); }
     const auto box =
