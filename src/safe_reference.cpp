@@ -188,7 +188,15 @@ void safe_reference<T>::register_load( T *obj, id_type id )
     const std::lock_guard<std::mutex> guard( records_mutex );
     auto search = records_by_id.find( id );
     if( search != records_by_id.end() ) {
-        search->second->target.p = obj;
+        // A reference was read before its object, or the object was unloaded and is back. Without the
+        // pointer the next save would leave out the id. A record belongs to one object at a time.
+        auto *const rec = search->second;
+        const auto old = records_by_pointer.find( rec->target.p );
+        if( old != records_by_pointer.end() && old->second == rec ) {
+            records_by_pointer.erase( old );
+        }
+        rec->target.p = obj;
+        records_by_pointer.insert_or_assign( obj, rec );
     } else {
         auto *rec = new record( obj, id );
         records_by_id.insert( {id, rec} );

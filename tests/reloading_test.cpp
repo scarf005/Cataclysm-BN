@@ -8,6 +8,7 @@
 #include "flag.h"
 #include "item.h"
 #include "itype.h"
+#include "json.h"
 #include "map/map.h"
 #include "math/point.h"
 #include "player.h"
@@ -25,12 +26,40 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
 static const itype_id itype_glock_19("glock_19");
 static const itype_id itype_glockmag("glockmag");
+
+/// Loads an item after a reference to it, and then once more, as a square that comes back does. Its
+/// id must be in the next save each time, or the reference would find nothing after a load.
+TEST_CASE("a loaded item keeps the id that references use", "[safe_reference][item]") {
+    const auto save = [](const item& it) {
+        auto out = std::ostringstream{};
+        auto json = JsonOut(out);
+        it.serialize(json);
+        return out.str();
+    };
+    const auto load = [](const std::string& text) {
+        auto in = std::istringstream(text);
+        auto json = JsonIn(in);
+        auto loaded = item::spawn("rock");
+        loaded->deserialize(json);
+        return loaded;
+    };
+    auto text = save(*item::spawn("rock"));
+    text.insert(1, R"("id":777777,)");
+    const auto reference = safe_reference<item>(uint64_t{777777});
+    const auto first = load(text);
+    CHECK(reference == *first);
+    CHECK(save(*first).contains("777777"));
+    const auto second = load(text);
+    CHECK(reference == *second);
+    CHECK(save(*second).contains("777777"));
+}
 
 TEST_CASE("reload_gun_with_integral_magazine", "[reload],[gun]") {
     clear_all_state();
