@@ -2299,6 +2299,32 @@ TEST_CASE(
     CHECK_FALSE(asks(friendly));
 }
 
+/// In its shell the avatar opens, takes, examines and drives nothing, near or far.
+TEST_CASE(
+    "an avatar in its shell is offered nothing it needs its hands for",
+    "[client][interaction][mcp][engine_client_contract][tile_action]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    auto& here = get_map();
+    auto& you = get_avatar();
+    set_time(calendar::turn_zero + 12_hours);
+    const auto near_car = pickup_test_pos + tripoint_east;
+    const auto far_car = pickup_test_pos + tripoint(0, 3, 0);
+    const auto door = pickup_test_pos + tripoint_north;
+    place_vehicle(near_car, {.controls = true});
+    place_vehicle(far_car, {.controls = true});
+    REQUIRE(here.ter_set(door, ter_id("t_door_c")));
+    look_again();
+    REQUIRE(offers(near_car, "control_vehicle"));
+    REQUIRE(blocks(far_car, "control_vehicle"));
+    you.set_mutation(trait_id("SHELL2"));
+    you.my_mutations[trait_id("SHELL2")].powered = true;
+    CHECK_FALSE(offers(near_car, "control_vehicle"));
+    CHECK_FALSE(offers(near_car, "examine"));
+    CHECK_FALSE(offers(door, "open"));
+    CHECK(engine_client::blocked_tile_actions(far_car).empty());
+}
+
 TEST_CASE(
     "a tile action the square does not offer is rejected before anything runs",
     "[client][interaction][mcp][engine_client_contract][tile_action]") {

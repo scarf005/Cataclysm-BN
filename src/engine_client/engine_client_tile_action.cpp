@@ -8,6 +8,7 @@
 #include "map/map.h"
 #include "math/line.h"
 #include "math/point.h"
+#include "mutation.h"
 #include "npc.h"
 #include "npctalk.h"
 #include "translations.h"
@@ -15,6 +16,8 @@
 
 #include <algorithm>
 #include <ranges>
+
+static const auto trait_SHELL2 = trait_id("SHELL2");
 
 namespace engine_client {
 namespace {
@@ -43,6 +46,8 @@ auto make_primary(std::vector<tile_action>& actions, const std::vector<std::stri
 
 /// Whether the avatar knows of something at `at` that `act` works on, from however far.
 auto can_use(const known_square& known, const action_id act, const tripoint_bub_ms& at) -> bool {
+    // In its shell the avatar is refused each of these actions.
+    if (get_avatar().has_active_mutation(trait_SHELL2)) { return false; }
     if (known.ground) { return can_interact_at(act, at); }
     return act == ACTION_EXAMINE && known.creature() != nullptr;
 }
