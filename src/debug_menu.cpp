@@ -931,7 +931,8 @@ void character_edit_menu( Character &c )
                     .title( _( "Rename save file (WARNING: this will duplicate the save):" ) )
                     .width( 85 )
                     .edit( buf );
-                    if( popup.confirmed() ) {
+                    if( popup.confirmed() &&
+                        g->get_active_world()->rename_player( get_avatar().get_save_id(), buf ) ) {
                         get_avatar().set_save_id( buf );
                     }
                 }

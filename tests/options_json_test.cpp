@@ -133,6 +133,7 @@ TEST_CASE("drops_external_option_values_when_world_closes", "[options][json]") {
     CHECK(get_options().external_overrides.empty());
 
     world_generator->set_active_world(test_world);
+    world_generator->active_world->allow_saves();
     get_options().external_overrides = loaded_values;
 }
 

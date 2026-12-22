@@ -1083,6 +1083,7 @@ bool game::start_game()
     new_game = true;
     save_progress::mark_changed();
     saving_blocked_by_failed_load = false;
+    get_active_world()->allow_saves();
     next_activity_fixed_window_check_ = calendar::turn_zero;
     activity_fixed_window_force_normal_turn_ = false;
     start_calendar();
@@ -1709,14 +1710,22 @@ bool game::cleanup_at_end()
         }
         // Reset NPC factions and disposition
         reset_npc_dispositions();
-        // Save the factions', missions and set the NPC's overmap coordinates
-        // Npcs are saved in the overmap.
-        save_factions_missions_npcs(); //missions need to be saved as they are global for all saves.
-        // save artifacts.
-        save_artifacts();
+        auto *const world = get_active_world();
+        try {
+            world->start_save_tx();
+            // Save the factions', missions and set the NPC's overmap coordinates
+            // Npcs are saved in the overmap.
+            save_factions_missions_npcs(); //missions need to be saved as they are global for all saves.
+            // save artifacts.
+            save_artifacts();
 
-        // and the overmap, and the local map.
-        save_maps(); //Omap also contains the npcs who need to be saved.
+            // and the overmap, and the local map.
+            save_maps(); //Omap also contains the npcs who need to be saved.
+            world->commit_save_tx();
+        } catch( const std::exception &err ) {
+            world->rollback_save_tx();
+            popup( _( "Failed to save game data: %s" ), err.what() );
+        }
     }
 
     if( uquit == QUIT_DIED || uquit == QUIT_SUICIDE ) {
@@ -4307,7 +4316,13 @@ void game::move_save_to_graveyard( const std::string &dirname )
 
     // Close the player SQLite handle before moving files — on Windows, MoveFileExW
     // fails (ERROR_SHARING_VIOLATION) if the file is open without FILE_SHARE_DELETE.
-    get_active_world()->release_player_db();
+    try {
+        get_active_world()->release_player_db();
+    } catch( const std::exception &err ) {
+        // The last save would bring the files back.
+        popup( _( "The save files of %1$s stay where they are: %2$s" ), u.get_save_id(), err.what() );
+        return;
+    }
 
     const auto save_files = get_files_from_path( prefix, save_dir );
     if( save_files.empty() ) {
@@ -4557,6 +4572,7 @@ bool game::load( const save_t &name )
     m.update_visibility_cache( get_levz() );
     m.invalidate_map_cache( get_levz() );
 
+    get_active_world()->allow_saves();
     saving_blocked_by_failed_load = false;
     save_progress::mark_saved();
     return true;
@@ -4704,7 +4720,13 @@ bool game::save( bool quitting )
         return false;
     }
 
-    world->start_save_tx();
+    try {
+        world->start_save_tx();
+    } catch( const std::exception &err ) {
+        // Not in the block below, because a hook of the save can ask for another one.
+        popup( _( "Failed to save game data: %s" ), err.what() );
+        return false;
+    }
 
     try {
         cata::run_on_game_save_hooks( *DynamicDataLoader::get_instance().lua );
@@ -4733,9 +4755,9 @@ bool game::save( bool quitting )
             add_msg( m_info, _( "World Saved (took %dms)." ), duration );
             return true;
         }
-    } catch( std::ios::failure &err ) {
+    } catch( const std::exception &err ) {
         world->rollback_save_tx();
-        popup( _( "Failed to save game data" ) );
+        popup( _( "Failed to save game data: %s" ), err.what() );
         return false;
     } catch( ... ) {
         world->rollback_save_tx();
