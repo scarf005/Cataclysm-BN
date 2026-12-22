@@ -15,6 +15,8 @@
 #include "itype.h"
 #include "iuse_actor.h"
 #include "make_static.h"
+#include "map/lightmap.h"
+#include "map/map.h"
 #include "map/map_selector.h"
 #include "map/submap.h"
 #include "map_iterator.h"

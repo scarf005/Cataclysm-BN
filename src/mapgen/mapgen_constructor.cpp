@@ -17,6 +17,7 @@
 #include "item_group.h"
 #include "map/field.h"
 #include "map/field_type.h"
+#include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/mapdata.h"
 #include "map/submap.h"
