@@ -281,13 +281,11 @@ auto submap_load_manager::erase_desired_retained_omts(const key_set& desired) ->
 auto submap_load_manager::evict_omt_column(const omt_column_key& key) -> void {
     const auto& [dim_id, omt_xy] = key;
     auto& mb = MAPBUFFER_REGISTRY.get(dim_id);
-    const auto was_dirty = dirty_omts_.contains(key);
     std::ranges::for_each(std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1), [&](const auto z) {
         const auto pos = tripoint_abs_omt{omt_xy, z};
         finish_lazy_omt_job(omt_key{dim_id, pos});
-        mb.unload_omt(pos, was_dirty);
+        mb.unload_omt(pos);
     });
-    dirty_omts_.erase(key);
 }
 
 auto submap_load_manager::evict_oldest_retained_omts(std::size_t count) -> void {
@@ -392,12 +390,6 @@ auto submap_load_manager::erase_lazy_omt_job(const omt_key& key) -> void {
     lazy_omt_job_index_.erase(it);
 }
 
-auto submap_load_manager::apply_lazy_omt_result(
-    const omt_key& key, const lazy_omt_load_result& result) -> bool {
-    if (result.generated()) { dirty_omts_.insert({key.first, key.second.xy()}); }
-    return result.generated();
-}
-
 auto submap_load_manager::finish_lazy_omt_job(const omt_key& key) -> bool {
     erase_lazy_omt_job(key);
     const auto it = lazy_omt_futures_.find(key);
@@ -414,7 +406,7 @@ auto submap_load_manager::finish_lazy_omt_job(const omt_key& key) -> bool {
         result = it->second.get();
     }
     result = complete_lazy_omt_result_on_main_thread(key, std::move(result));
-    const auto generated = apply_lazy_omt_result(key, result);
+    const auto generated = result.generated();
     lazy_omt_futures_.erase(it);
     if (generated) {
         auto generated_omt_columns = horizontal_omt_set{};
@@ -433,7 +425,7 @@ auto submap_load_manager::reap_lazy_omt_jobs() -> void {
         auto& [key, future] = entry;
         if (future.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { return false; }
         auto result = complete_lazy_omt_result_on_main_thread(key, future.get());
-        if (apply_lazy_omt_result(key, result)) {
+        if (result.generated()) {
             generated = true;
             generated_omt_columns.emplace(key.first, key.second.xy());
         }
@@ -466,7 +458,7 @@ auto submap_load_manager::start_lazy_omt_job(const omt_key& key) -> lazy_omt_sta
             });
         return {
             .started = true,
-            .generated = apply_lazy_omt_result(key, result),
+            .generated = result.generated(),
         };
     }
 
@@ -486,7 +478,7 @@ auto submap_load_manager::start_lazy_omt_job(const omt_key& key) -> lazy_omt_sta
                     });
                 return {
                     .started = true,
-                    .generated = apply_lazy_omt_result(key, result),
+                    .generated = result.generated(),
                 };
             }
 
@@ -746,7 +738,7 @@ void submap_load_manager::drain_lazy_loads() {
     auto generated_omt_columns = horizontal_omt_set{};
     std::ranges::for_each(lazy_omt_futures_, [&](auto& entry) {
         auto result = complete_lazy_omt_result_on_main_thread(entry.first, entry.second.get());
-        if (apply_lazy_omt_result(entry.first, result)) {
+        if (result.generated()) {
             generated = true;
             generated_omt_columns.emplace(entry.first.first, entry.first.second.xy());
         }
@@ -840,10 +832,6 @@ auto submap_load_manager::update(bool defer_lazy_border_work) -> void {
             new_omts.emplace(key.first, project_to<coords::omt>(key.second));
         }
     }
-
-    // Mark ALL z-levels for newly-simulated horizontal OMTs as dirty: they
-    // will receive game logic and must be saved to disk when evicted.
-    for (const auto& [dim_id, omt_xy] : new_omts) { dirty_omts_.insert({dim_id, omt_xy}); }
 
     // ---- Step 1: parallel disk preload for newly-simulated omts ----
     // preload_omt() is thread-safe.
@@ -1079,7 +1067,6 @@ void submap_load_manager::flush_prev_desired() {
     lazy_omt_focus_.reset();
     lazy_omt_budget_credit_ = 0.0;
     lazy_omt_last_credit_turn_ = -1;
-    dirty_omts_.clear();
 }
 
 void submap_load_manager::add_listener(submap_load_listener* listener) {

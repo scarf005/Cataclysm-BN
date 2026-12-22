@@ -1213,7 +1213,6 @@ void mapbuffer::clear() {
     if (auto* const w = lender()) { w->forget_map_omts(dimension_id_.str()); }
     const auto lock = std::lock_guard(lent_mutex_);
     missing_omts_.clear();
-    looked_up_omts_.clear();
 }
 
 auto mapbuffer::add_submap(const tripoint_abs_sm& p, std::unique_ptr<submap>& sm) -> bool {
@@ -1271,12 +1270,11 @@ void mapbuffer::unload_omt(const tripoint_abs_omt& omt_addr, const bool save) {
         auto contents = submaps_to_store(omt_addr);
         // The server need not hear of a square that it does not have and that has no contents.
         if (!missing_omts_.contains(omt_addr) || !contents.empty()) {
-            if (!save && !looked_up_omts_.contains(omt_addr)) { contents.clear(); }
+            if (!save) { contents.clear(); }
             // Before the submaps go, so that one of the two programs always has the square.
             w->give_back_map_omt(dimension_id_.str(), omt_addr, writer_of(contents));
             missing_omts_.erase(omt_addr);
         }
-        looked_up_omts_.erase(omt_addr);
     }
     for (const auto& p : positions) {
         unregister_submap_vehicles(p);
@@ -1299,11 +1297,6 @@ auto mapbuffer::lookup_submap(const tripoint_abs_sm& p) -> submap* {
         return nullptr;
     }
     auto* const result = lookup_submap_in_memory(p);
-    if (loaded) {
-        // The caller may change it, also far away from the player.
-        const auto lock = std::lock_guard(lent_mutex_);
-        looked_up_omts_.insert(omt_addr);
-    }
     if (loaded && result == nullptr) {
         debugmsg("file did not contain the expected submap %s", p.to_string());
     }

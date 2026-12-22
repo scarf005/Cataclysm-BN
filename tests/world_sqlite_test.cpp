@@ -1,4 +1,5 @@
 #include "avatar.h"
+#include "cached_options.h"
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "catalua/catalua_impl.h"
@@ -15,6 +16,7 @@
 #include "map/mapbuffer.h"
 #include "map/mapbuffer_registry.h"
 #include "map/submap.h"
+#include "map/submap_load_manager.h"
 #include "map_helpers.h"
 #include "map_memory.h"
 #include "monster.h"
@@ -216,11 +218,25 @@ TEST_CASE("a lent square comes back with its changes", "[world][save][mapbuffer]
     w->commit_save_tx();
     buffer.unload_omt(dimension_save_omt, false);
 
-    SECTION("a change after a lookup counts, also if nobody asks to save it") {
-        auto* const sm = buffer.lookup_submap(base);
-        REQUIRE(corner_of(sm) == "t_rock");
-        sm->set_ter(point_sm_ms::zero(), ter_id("t_dirt"));
-        buffer.unload_omt(dimension_save_omt, false);
+    SECTION("a change at the lazy border of the map counts") {
+        const auto restore_cache = restore_on_out_of_scope(retained_omt_cache_length);
+        retained_omt_cache_length = 1;
+        REQUIRE(buffer.preload_omt(dimension_save_omt));
+        auto loader = submap_load_manager{};
+        // The loader keeps one column that nobody wants, so the second one drives out the first.
+        for (const auto x : {0, 2}) {
+            const auto begin = base.xy() + point_rel_sm(x, 0);
+            const auto handle = loader.request_load(
+                load_request_source::lazy_border, dim, begin, begin + point_rel_sm(2, 2));
+            loader.update(true);
+            // As a vehicle that rolls over the edge does.
+            if (auto* const sm = buffer.lookup_submap_in_memory(base)) {
+                sm->set_ter(point_sm_ms::zero(), ter_id("t_dirt"));
+            }
+            loader.release_load(handle);
+            loader.update(true);
+        }
+        loader.update(false);
         REQUIRE(buffer.lookup_submap_in_memory(base) == nullptr);
         CHECK(corner_of(buffer.lookup_submap(base)) == "t_dirt");
     }
@@ -296,8 +312,8 @@ TEST_CASE("a square that is not saved yet stays whole", "[world][save][mapbuffer
         // One submap beyond the west edge, in a square that also has the first column of the
         // bubble.
         here.load(place + point_rel_sm(place.x() % 2 == 0 ? 1 : 0, 0), true);
-        const auto inner = here.get_abs_sub();
-        const auto outer = inner + point_rel_sm(-1, 0);
+        const auto inner = tripoint_abs_sm(here.get_abs_sub(), 0);
+        const auto outer = inner + tripoint_rel_sm(-1, 0, 0);
         const auto omt = project_to<coords::omt>(outer);
         REQUIRE(omt == project_to<coords::omt>(inner));
         if (buffer.lookup_submap_in_memory(outer) == nullptr) {

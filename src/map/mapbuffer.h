@@ -495,8 +495,7 @@ public:
      */
     auto actualize_submap(const tripoint_abs_sm& pos) -> void;
 
-    /// Give a square back to exp-server and free it. Without @p save it goes back as the server
-    /// saw it last, which is right for a square that was never simulated.
+    /// Give a square back to exp-server and free it. Without @p save its changes are dropped.
     void unload_omt(const tripoint_abs_omt& omt_addr, bool save = true);
 
 
@@ -572,8 +571,6 @@ private:
     std::mutex lent_mutex_;
     /// Lent squares that nobody has made yet, or that are uniform. The server has no contents.
     std::set<tripoint_abs_omt> missing_omts_;
-    /// Squares that lookup_submap() loaded. Its callers may have changed them.
-    std::set<tripoint_abs_omt> looked_up_omts_;
     const bool lends_from_server_;
 
 public:
