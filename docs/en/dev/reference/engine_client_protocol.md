@@ -32,6 +32,7 @@ Collect the `parts` snapshot parts, then apply `bn.events` in order. A gap, an e
 | `bn.subscribe`           | none                                                      | snapshot header; parts and events follow                                       |
 | `bn.interaction.choices` | `epoch`, `boundary_id`, `component_id`, `offset`, `limit` | `boundary_id`, `component_id`, `total`, `rows` (reads only)                    |
 | `bn.world.describe`      | `epoch`, `boundary_id`, `pos`                             | `parts`, `actions` (reads only)                                                |
+| `bn.panel.view`          | `epoch`, `panel` (`character`), `row?`                    | the `screen` as it opens, with nothing to invoke                               |
 | `bn.overmap.cells`       | `epoch`, `min`, `max`                                     | `overmap` squares of an overmap level (reads only)                             |
 | `bn.command.submit`      | `epoch`, `expect`, `operation`                            | `command_id`, `stage: "received"`                                              |
 | `bn.command.result`      | `epoch`, `command_id`                                     | latest stage, for recovering a lost notification                               |

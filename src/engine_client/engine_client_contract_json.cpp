@@ -2,6 +2,7 @@
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_event.h"
 #include "engine_client/engine_client_json_writer.h"
+#include "engine_client/engine_client_panels.h"
 #include "engine_client/screen_lookup.h"
 #include "exp_grid.h"
 #include "translations.h"
@@ -1398,6 +1399,12 @@ auto serialize_boundary(const boundary_state& state) -> std::string {
 auto serialize_screens(const boundary_state& state) -> std::string {
     auto out = json_writer{};
     write_screens(out, state);
+    return out.take();
+}
+// A panel shows no map, so it needs no frame of one.
+auto serialize_screen_view(const screen_view& view) -> std::string {
+    auto out = json_writer{};
+    write_screen(out, view, bubble_frame{});
     return out.take();
 }
 auto serialize_overmap(const game_client::interaction_overmap& squares) -> std::string {

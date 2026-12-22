@@ -12,6 +12,7 @@
 #include "debug.h"
 #include "effect.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_panels.h"
 #include "game.h"
 #include "input.h"
 #include "melee.h"
@@ -1185,6 +1186,8 @@ struct display_state {
     player_display_tab tab = player_display_tab::stats;
     unsigned line = 0;
     const display_lists &lists;
+    /// The pane is read without its screen: no Lua hook runs.
+    bool passive = false;
 };
 
 constexpr auto display_tabs = std::array
@@ -1294,8 +1297,11 @@ auto info_text( const display_state &state ) -> std::string
         }
         case player_display_tab::skills: {
             const auto &skills = state.lists.skills;
-            return line < skills.size() &&
-                   !skills[line].is_header ? skill_info_text( you, *skills[line].skill ) : std::string{};
+            if( line >= skills.size() || skills[line].is_header ) {
+                return {};
+            }
+            return state.passive ? skills[line].skill->description() : skill_info_text( you,
+                    *skills[line].skill );
         }
         case player_display_tab::traits: {
             const auto &traits = state.lists.traits;
@@ -1642,11 +1648,23 @@ static std::pair<unsigned, unsigned> calculate_shared_column_win_height(
     return std::make_pair( first_win_size_y_max, second_win_size_y_max );
 }
 
-void character_display::disp_info( Character &ch )
+namespace
+{
+/// What the character sheet lists, gathered from `ch` as the sheet opens; nothing is changed.
+struct sheet_data {
+    std::vector<std::pair<std::string, std::string>> effects;
+    std::vector<trait_id> traits;
+    std::vector<std::pair<bionic, int>> bionics;
+    std::vector<HeaderSkill> skills;
+    std::string race;
+    std::map<std::string, int> speed_effects;
+};
+
+auto gather_sheet( const Character &ch ) -> sheet_data
 {
     std::vector<std::pair<std::string, std::string>> effect_name_and_text;
-    for( auto &elem : ch.get_all_effects() ) {
-        for( auto &_effect_it : elem.second ) {
+    for( const auto &elem : ch.get_all_effects() ) {
+        for( const auto &_effect_it : elem.second ) {
             const std::string tmp = _effect_it.second.disp_name();
             if( _effect_it.second.is_removed() || tmp.empty() ) {
                 continue;
@@ -1726,11 +1744,8 @@ void character_display::disp_info( Character &ch )
         }
     }
 
-    const unsigned int effect_win_size_y_max = 1 + static_cast<unsigned>( effect_name_and_text.size() );
-
     std::vector<trait_id> traitslist = ch.get_mutations( false );
     std::ranges::sort( traitslist, trait_display_sort );
-    const unsigned int trait_win_size_y_max = 1 + static_cast<unsigned>( traitslist.size() );
 
     std::multimap<bionic_id, bionic> bionics_map;
     for( const auto &elem : *ch.my_bionics ) {
@@ -1756,7 +1771,6 @@ void character_display::disp_info( Character &ch )
         constexpr auto less = bionic_sort_less{ bionic_ui_sort_mode::NAME };
         return less( a.first, b.first );
     } );
-    const unsigned int bionics_win_size_y_max = 2 + bionics_list.size();
 
     const std::vector<const Skill *> player_skill = Skill::get_skills_sorted_by(
     [&]( const Skill & a, const Skill & b ) {
@@ -1776,14 +1790,6 @@ void character_display::disp_info( Character &ch )
         }
         skillslist.emplace_back( s, false );
     }
-    const unsigned int skill_win_size_y_max = 1 + skillslist.size();
-    const unsigned int info_win_size_y = 6;
-
-    const unsigned int grid_width = 26;
-    const unsigned int grid_height = 9;
-
-    const unsigned int infooffsetytop = grid_height + 2;
-    unsigned int infooffsetybottom = infooffsetytop + 1 + info_win_size_y;
 
     // Print name and header
     // Post-humanity trumps your pre-Cataclysm life
@@ -1799,20 +1805,10 @@ void character_display::disp_info( Character &ch )
         }
     }
 
-    input_context ctxt( "PLAYER_INFO" );
-    ctxt.register_updown();
-    ctxt.register_action( "NEXT_TAB", to_translation( "Cycle to next category" ) );
-    ctxt.register_action( "PREV_TAB", to_translation( "Cycle to previous category" ) );
-    ctxt.register_action( "QUIT" );
-    ctxt.register_action( "CONFIRM", to_translation( "Toggle skill training / Upgrade stat" ) );
-    ctxt.register_action( "CHANGE_PROFESSION_NAME", to_translation( "Change profession name" ) );
-    ctxt.register_action( "CHANGE_NAME", to_translation( "Change name" ) );
-    ctxt.register_action( "HELP_KEYBINDINGS" );
-
     std::map<std::string, int> speed_effects;
-    for( auto &elem : ch.get_all_effects() ) {
-        for( std::pair<const bodypart_str_id, effect> &_effect_it : elem.second ) {
-            effect &it = _effect_it.second;
+    for( const auto &elem : ch.get_all_effects() ) {
+        for( const auto &_effect_it : elem.second ) {
+            const auto &it = _effect_it.second;
             bool reduced = ch.resists_effect( it );
             int move_adjust = it.get_mod( "SPEED", reduced );
             if( move_adjust != 0 ) {
@@ -1822,6 +1818,102 @@ void character_display::disp_info( Character &ch )
         }
     }
 
+    return { .effects = std::move( effect_name_and_text ), .traits = std::move( traitslist ),
+             .bionics = std::move( bionics_list ), .skills = std::move( skillslist ),
+             .race = std::move( race ), .speed_effects = std::move( speed_effects ) };
+}
+
+/// The sheet as a client is shown it, with the pane and line of `state` focused.
+auto sheet_view( const display_state &state, const std::string &race,
+                 const std::map<std::string, int> &speed_effects ) -> engine_client::screen_view
+{
+    const auto &you = state.you;
+    namespace ec = engine_client;
+    const auto rows = pane_rows( state );
+    // The speed pane: the move cost and speed, then what changes the speed.
+    const auto runcost = you.run_cost( 100 );
+    const auto speed = you.get_speed();
+    auto stats = std::vector<ec::panel_stat> {
+        { .key = "move_cost", .label = trim( _( "Base Move Cost:" ) ), .value = std::to_string( runcost ), .tone = runcost <= 100 ? "good" : "bad" },
+        { .key = "speed", .label = trim( _( "Current Speed:" ) ), .value = std::to_string( speed ), .tone = speed >= 100 ? "good" : "bad" },
+    };
+    for( const auto &entry : speed_lines_of( you, speed_effects ) ) {
+        stats.push_back( { .key = "speed:" + entry.key, .label = entry.label, .value = string_format( "%+d%%", entry.percent ), .tone = entry.percent > 0 ? "good" : "bad" } );
+    }
+    return ec::screen_view{
+        .title = trim( header_text( you, race ) ),
+        .root = ec::panel( {
+            .id = "character",
+            .title = _( title_SPEED ),
+            .stats = std::move( stats ),
+            .child = ec::tabs( {
+                .id = "character:tabs",
+                .tabs = display_tabs | std::views::transform( [&]( const player_display_tab tab )
+                {
+                    return ec::tab_entry{ .id = tab_key( tab ), .label = tab_title( tab ), .selected = tab == state.tab };
+                } ) | std::ranges::to<std::vector>(),
+                .select = "character:tab",
+                .child = ec::split( {
+                    .id = "character:pane", .relation = "detail",
+                    .children = ec::children_of(
+                    ec::list( { .id = "character:rows", .rows = rows, .selection = "single", .activate = "character:pick" } ),
+                    ec::component{ .id = "character:info", .body = ec::text_body{ .markup = info_text( state ) } } ),
+                } ),
+            } ),
+        } ),
+        .affordances = {
+            ec::invoke_affordance( { .id = "character:tab", .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = "character:tabs" } } } ),
+            ec::invoke_affordance( { .id = "character:pick", .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = "character:rows" } }, .role = "select" } ),
+        },
+        .focus_component = "character:rows",
+        .focus_row = state.line < rows.size() ? rows[state.line].id : std::string{},
+    };
+}
+} // namespace
+
+auto character_display::passive_sheet( const Character &you,
+                                       const std::string &row ) -> engine_client::screen_view
+{
+    const auto sheet = gather_sheet( you );
+    const auto lists = display_lists{ .traits = sheet.traits, .bionics = sheet.bionics, .effects = sheet.effects, .skills = sheet.skills };
+    // A passive read runs no hook.
+    auto state = display_state{ .you = you, .lists = lists, .passive = true };
+    for( const auto shown : display_tabs ) {
+        const auto ids = line_ids( { .you = you, .tab = shown, .lists = lists } );
+        if( const auto found = std::ranges::find( ids, row ); found != ids.end() ) {
+            state.tab = shown;
+            state.line = static_cast<unsigned>( found - ids.begin() );
+            break;
+        }
+    }
+    return sheet_view( state, sheet.race, sheet.speed_effects );
+}
+
+void character_display::disp_info( Character &ch )
+{
+    // The names the screen below reads the sheet's data by.
+    auto [effect_name_and_text, traitslist, bionics_list, skillslist, race,
+                                speed_effects] = gather_sheet( ch );
+    const unsigned int effect_win_size_y_max = 1 + static_cast<unsigned>( effect_name_and_text.size() );
+    const unsigned int trait_win_size_y_max = 1 + static_cast<unsigned>( traitslist.size() );
+    const unsigned int bionics_win_size_y_max = 2 + bionics_list.size();
+    const unsigned int skill_win_size_y_max = 1 + skillslist.size();
+    const unsigned int info_win_size_y = 6;
+    const unsigned int grid_width = 26;
+    const unsigned int grid_height = 9;
+    const unsigned int infooffsetytop = grid_height + 2;
+    unsigned int infooffsetybottom = infooffsetytop + 1 + info_win_size_y;
+
+    auto ctxt = input_context( "PLAYER_INFO" );
+    ctxt.register_updown();
+    ctxt.register_action( "NEXT_TAB", to_translation( "Cycle to next category" ) );
+    ctxt.register_action( "PREV_TAB", to_translation( "Cycle to previous category" ) );
+    ctxt.register_action( "QUIT" );
+    ctxt.register_action( "CONFIRM", to_translation( "Toggle skill training / Upgrade stat" ) );
+    ctxt.register_action( "CHANGE_PROFESSION_NAME", to_translation( "Change profession name" ) );
+    ctxt.register_action( "CHANGE_NAME", to_translation( "Change name" ) );
+    ctxt.register_action( "HELP_KEYBINDINGS" );
+
     border_helper borders;
 
     player_display_tab curtab = player_display_tab::stats;
@@ -1830,47 +1922,8 @@ void character_display::disp_info( Character &ch )
     const auto lists = display_lists{ .traits = traitslist, .bionics = bionics_list, .effects = effect_name_and_text, .skills = skillslist };
     const auto screen = engine_client::screen_scope( ctxt, "character", { .role = "screen", .view = [&]( const engine_client::boundary_state & )
     {
-        namespace ec = engine_client;
         const auto state = display_state{ .you = ch, .tab = curtab, .line = line, .lists = lists };
-        const auto rows = pane_rows( state );
-        // The speed pane: the move cost and speed, then what changes the speed.
-        const auto runcost = ch.run_cost( 100 );
-        const auto speed = ch.get_speed();
-        auto stats = std::vector<ec::panel_stat> {
-            { .key = "move_cost", .label = trim( _( "Base Move Cost:" ) ), .value = std::to_string( runcost ), .tone = runcost <= 100 ? "good" : "bad" },
-            { .key = "speed", .label = trim( _( "Current Speed:" ) ), .value = std::to_string( speed ), .tone = speed >= 100 ? "good" : "bad" },
-        };
-        for( const auto &entry : speed_lines_of( ch, speed_effects ) ) {
-            stats.push_back( { .key = "speed:" + entry.key, .label = entry.label, .value = string_format( "%+d%%", entry.percent ), .tone = entry.percent > 0 ? "good" : "bad" } );
-        }
-        return ec::screen_view{
-            .title = trim( header_text( ch, race ) ),
-            .root = ec::panel( {
-                .id = "character",
-                .title = _( title_SPEED ),
-                .stats = std::move( stats ),
-                .child = ec::tabs( {
-                    .id = "character:tabs",
-                    .tabs = display_tabs | std::views::transform( [&]( const player_display_tab tab )
-                    {
-                        return ec::tab_entry{ .id = tab_key( tab ), .label = tab_title( tab ), .selected = tab == curtab };
-                    } ) | std::ranges::to<std::vector>(),
-                    .select = "character:tab",
-                    .child = ec::split( {
-                        .id = "character:pane", .relation = "detail",
-                        .children = ec::children_of(
-                        ec::list( { .id = "character:rows", .rows = rows, .selection = "single", .activate = "character:pick" } ),
-                        ec::component{ .id = "character:info", .body = ec::text_body{ .markup = info_text( state ) } } ),
-                    } ),
-                } ),
-            } ),
-            .affordances = {
-                ec::invoke_affordance( { .id = "character:tab", .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = "character:tabs" } } } ),
-                ec::invoke_affordance( { .id = "character:pick", .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = "character:rows" } }, .role = "select" } ),
-            },
-            .focus_component = "character:rows",
-            .focus_row = line < rows.size() ? rows[line].id : std::string{},
-        };
+        return sheet_view( state, race, speed_effects );
     }
                                                                         } );
 

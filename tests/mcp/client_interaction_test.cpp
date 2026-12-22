@@ -16,6 +16,7 @@
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_event.h"
+#include "engine_client/engine_client_panels.h"
 #include "engine_client/engine_client_session.h"
 #include "engine_client/engine_client_world.h"
 #include "engine_client/game_session.h"
@@ -1726,6 +1727,26 @@ TEST_CASE(
 
     CHECK(you.moves < 1000);
     CHECK(you.movecounter == 1000 - you.moves);
+}
+
+TEST_CASE(
+    "the character sheet is read as a panel without opening it",
+    "[client][interaction][mcp][engine_client_contract]") {
+    const auto guard = screen_guard{};
+    const auto panel = [](const std::string& name, const std::string& row) {
+        return engine_client::panel_view({.panel = name, .row = row});
+    };
+    const auto moves = get_avatar().moves;
+
+    const auto sheet = panel("character", "skill:melee");
+    REQUIRE(sheet);
+    CHECK(sheet->screen_id == "panel:character");
+    CHECK(sheet->affordances.empty());
+    CHECK(sheet->focus_row == "skill:melee");
+    CHECK(get_avatar().moves == moves);
+    CHECK_FALSE(panel("inventory", ""));
+    CHECK(engine_client::decode_panel_request(R"({"epoch":"e","panel":"character"})"));
+    CHECK_FALSE(engine_client::decode_panel_request(R"({"epoch":"e"})"));
 }
 
 TEST_CASE(
