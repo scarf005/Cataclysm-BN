@@ -2,6 +2,7 @@
 
 #include "avatar.h"
 #include "catch/catch.hpp"
+#include "construction_partial.h"
 #include "engine_client/engine_client_contract.h"
 #include "game.h"
 #include "game_client/client_memory.h"
@@ -73,6 +74,9 @@ auto owned(const tripoint_bub_ms& around, const bool loaded) -> census {
             for (const auto* thing : cargo->vehicle().get_items(cargo->part_index())) {
                 add(*thing, "vehicle");
             }
+        }
+        if (const auto* const unfinished = here.partial_con_at(at)) {
+            for (const auto* thing : unfinished->components) { add(*thing, "construction"); }
         }
     }
     std::erase_if(result, [](const auto& entry) { return entry.second == 0; });
@@ -266,6 +270,10 @@ auto broken(const outcome& seen) -> std::vector<std::pair<std::string, std::stri
 }
 
 } // namespace
+
+auto amounts_around(const tripoint_bub_ms& at) -> std::map<std::string, std::int64_t> {
+    return totals(owned(at, false));
+}
 
 auto types_of(const item& thing) -> std::set<std::string> {
     auto result = std::set<std::string>{thing.typeId().str()};

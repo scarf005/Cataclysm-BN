@@ -3836,6 +3836,12 @@ void veh_interact::complete_vehicle(Character& who) {
                         vpinfo.name());
                 break;
             }
+            // The vehicle may have changed since the work began.
+            if (!veh->can_mount(cursor_pos, part_id)) {
+                debugmsg("complete_vehicle install part fails dx=%d dy=%d dz=%d id=%s",
+                         cursor_pos.x(), cursor_pos.y(), cursor_pos.z(), part_id.c_str());
+                break;
+            }
             detached_ptr<item> base;
             if (using_debug_hammerspace) {
                 base = spawn_debug_install_base(vpinfo);
@@ -3861,13 +3867,7 @@ void veh_interact::complete_vehicle(Character& who) {
 
             who.invalidate_crafting_inventory();
 
-            int partnum =
-                !base->is_null() ? veh->install_part(cursor_pos, part_id, std::move(base)) : -1;
-            if (partnum < 0) {
-                debugmsg("complete_vehicle install part fails dx=%d dy=%d dz=%d id=%s",
-                         cursor_pos.x(), cursor_pos.y(), cursor_pos.z(), part_id.c_str());
-                break;
-            }
+            const auto partnum = veh->install_part(cursor_pos, part_id, std::move(base));
 
             // Need map-relative coordinates to compare to output of look_around.
             // Need to call coord_translate() directly since it's a new part.
