@@ -226,6 +226,13 @@ auto read_request(const json& value, credit_request& result) -> void {
     result.frames = static_cast<std::size_t>(
         integer(value, "frames", {.low = 1, .high = static_cast<std::int64_t>(maximum_credits)}));
 }
+auto read_request(const json& value, save_request& result) -> void {
+    members(value, {}, {"close_prompts"});
+    if (value.contains("close_prompts")) {
+        require(value.at("close_prompts").is_boolean());
+        result.close_prompts = value.at("close_prompts").get<bool>();
+    }
+}
 auto read_request(const json& value, hold_request& result) -> void {
     members(value, {"epoch", "screen_id", "affordance_id"});
     result.epoch = id(value, "epoch");
@@ -337,6 +344,9 @@ auto decode_empty_request(std::string_view input) -> std::expected<void, decode_
 }
 auto decode_credit_request(std::string_view input) -> std::expected<credit_request, decode_error> {
     return decode<credit_request>(input);
+}
+auto decode_save_request(std::string_view input) -> std::expected<save_request, decode_error> {
+    return decode<save_request>(input);
 }
 auto decode_hold_request(std::string_view input) -> std::expected<hold_request, decode_error> {
     return decode<hold_request>(input);

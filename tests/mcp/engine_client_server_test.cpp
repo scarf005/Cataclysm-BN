@@ -1648,6 +1648,36 @@ TEST_CASE("a step of an auto-move does not complete its command", "[engine_clien
     CHECK(contains(test.output.str(), R"("stage":"completed")"));
 }
 
+TEST_CASE("bn.save hands the wish to save to the host", "[engine_client_server]") {
+    const auto boundary = input_boundary{};
+    auto authority = session{};
+    REQUIRE(authority.publish_boundary());
+    auto asked = std::vector<bool>{};
+    auto options = bn::mcp::engine_options{.authority = &authority};
+    auto server = bn::mcp::engine_server{
+        {.submit = [](const auto&) { return true; },
+         .has_input = [] { return false; },
+         .save =
+             [&](const bool close_prompts) {
+                 asked.push_back(close_prompts);
+                 return close_prompts;
+             }},
+        std::move(options)};
+    auto in = std::istringstream{
+        rpc("bn.save", "{}", "1") + hello + rpc("bn.save", "{}", "3")
+        + rpc("bn.save", R"({"close_prompts":true})", "4")
+        + rpc("bn.save", R"({"close_prompts":1})", "5")};
+    auto out = std::ostringstream{};
+    auto err = std::ostringstream{};
+    server.pump_until_input({.in = in, .out = out, .err = err});
+
+    // Not before the hello, and not with a value of the wrong type.
+    CHECK(asked == std::vector<bool>{false, true});
+    CHECK(contains(out.str(), R"("id":3,"result":{"saves":false})"));
+    CHECK(contains(out.str(), R"("id":4,"result":{"saves":true})"));
+    CHECK(contains(out.str(), "-32602"));
+}
+
 namespace {
 /// A client with credits whose command has begun executing: the game now runs an activity.
 struct running_activity {

@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <streambuf>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #if defined(_WIN32)
@@ -24,6 +25,9 @@
 #    include <unistd.h>
 #endif
 
+#include "avatar.h"
+#include "calendar.h"
+#include "cata_utility.h"
 #include "catacharset.h"
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/game_session.h"
@@ -56,6 +60,10 @@ struct session_state {
     /// Serves stdio; Windows serves it through `transport` and `output`.
     std::unique_ptr<stdio_hub> hub;
 #endif
+    /// The save a client asked for that has not happened yet.
+    std::optional<parting_save> asked_save;
+    /// It cancels the prompts that are open.
+    bool save_closes_prompts = false;
     bool started = false;
     bool stop = false;
 };
@@ -89,7 +97,14 @@ auto redirect_stdout_to_stderr() -> bool {
 #endif
 }
 
-auto has_input() -> bool { return !state().events.empty(); }
+/// A save was asked for and can be worked on at this input read.
+auto save_due() -> bool {
+    const auto& session = state();
+    return session.asked_save && (session.save_closes_prompts || engine_client::map_reads_input());
+}
+
+/// Whether the game thread has something to do before it waits for the client again.
+auto has_input() -> bool { return !state().events.empty() || save_due(); }
 
 auto submit_events(const std::vector<key_event>& requests) -> bool {
     if (requests.empty() || requests.size() > max_pending_events
@@ -168,30 +183,75 @@ auto controller_ready() -> bool {
 #endif
 }
 
-/// Saves the game being played, as the native save and quit does.
-auto save_game() -> void {
-    // A failed save shows a popup, whose input wait ends here again through the lost controller.
+/// Saves the game being played, as the native save and quit does when the client is `leaving` and
+/// as the quicksave does otherwise. True when it was saved.
+auto save_game(const bool leaving) -> bool {
+    // A failed save shows a popup, whose input wait can end here again through a lost controller.
     static auto saving = false;
-    if (std::exchange(saving, true) || !game_session::running() || g->uquit != QUIT_NO) { return; }
-    std::cerr << (g->save(true) ? "mcp: the game was saved" : "mcp: the game could not be saved")
+    if (saving || !game_session::running() || g->uquit != QUIT_NO) { return false; }
+    const auto restore = restore_on_out_of_scope(saving);
+    saving = true;
+    const auto done = g->save(leaving);
+    std::cerr << (done ? "mcp: the game was saved" : "mcp: the game could not be saved")
               << std::endl;
+    return done;
 }
 
-/// The controller is gone and the game ends with it. A client dropped for falling behind did not
-/// choose to leave, so its game is saved first: returns the input that cancels an open prompt as
-/// long as there is one, and does not return otherwise.
+/// Takes a client's wish to save the game that goes on. False when no save will follow.
+auto ask_save(const bool close_prompts) -> bool {
+    auto& session = state();
+    if (!game_session::running() || g->uquit != QUIT_NO) { return false; }
+    // Saved already, with nothing done and no time passed since.
+    using progress = std::tuple<std::string, time_point, int>;
+    static auto saved = std::optional<progress>{};
+    const auto now = [] {
+        return progress{get_avatar().get_save_id(), calendar::turn, g->get_moves_since_last_save()};
+    };
+    if (saved == now()) { return false; }
+    session.save_closes_prompts = close_prompts;
+    session.asked_save.emplace([now] {
+        if (save_game(false)) { saved = now(); }
+    });
+    return true;
+}
+
+/// Works on the save that is due. Returns the input that cancels an open prompt.
+auto serve_save() -> std::optional<input_event> {
+    auto& session = state();
+    // Taken out first: a failed save opens a popup, which reads input through here.
+    auto asked = std::exchange(session.asked_save, std::nullopt);
+    if (!game_session::running() || !asked->cancels_prompt()) { return std::nullopt; }
+    session.asked_save = std::move(asked);
+    session.events.clear();
+    return input_event(KEY_ESCAPE, input_event_t::keyboard);
+}
+
+auto fell_behind() -> bool {
+#if defined(_WIN32)
+    return false;
+#else
+    return state().hub && state().hub->controller_fell_behind();
+#endif
+}
+
+/// Whether a client that is gone gets its game saved before the engine ends: it was dropped for
+/// falling behind, or asked for a save it did not live to see.
+auto parting_owes_save() -> bool { return fell_behind() || state().asked_save.has_value(); }
+
+/// The controller is gone and the game ends with it. One that is owed a save gets it first: returns
+/// the input that cancels an open prompt as long as there is one, and does not return otherwise.
 auto lose_controller(const std::string& why) -> input_event {
-#if !defined(_WIN32)
-    if (state().hub && state().hub->controller_fell_behind() && game_session::running()) {
-        static auto parting = parting_save{[] {
+    static auto parting = parting_save{[] {
+        if (fell_behind()) {
             std::cerr << "mcp: the client left more output unread than the engine keeps"
                       << std::endl;
-            save_game();
-        }};
+        }
+        save_game(true);
+    }};
+    if (parting_owes_save() && game_session::running()) {
         state().events.clear();
         if (parting.cancels_prompt()) { return input_event(KEY_ESCAPE, input_event_t::keyboard); }
     }
-#endif
     leave(why);
 }
 
@@ -214,14 +274,9 @@ auto serve_waiting_requests() -> std::optional<input_event> {
     while (session.events.empty() && controller() && controller_ready()) {
         const auto leader = controller();
         if (leader->protocol.poll_input(leader->in, leader->out, std::cerr)) { continue; }
-#if !defined(_WIN32)
-        // Some other wait that polls, which a cancel would not close; a client that fell behind
-        // is let go at a read the map's category takes.
-        if (session.hub && session.hub->controller_fell_behind()
-            && !engine_client::map_reads_input()) {
-            break;
-        }
-#endif
+        // Some other wait that polls, which a cancel would not close; a client whose game is saved
+        // first is let go at a read the map's category takes.
+        if (parting_owes_save() && !engine_client::map_reads_input()) { break; }
         return lose_controller("input ended while an activity was running");
     }
     return std::nullopt;
@@ -231,6 +286,11 @@ auto provide_input(const int timeout_ms) -> input_event {
     auto& session = state();
     while (!session.stop) {
         const auto leader = controller();
+        // A poll that is not the map's is some other wait, which a cancel would not close.
+        if (save_due() && (timeout_ms != 0 || engine_client::map_reads_input())) {
+            if (const auto cancel = serve_save()) { return *cancel; }
+            continue;
+        }
         if (!session.events.empty()) {
             const auto request = std::move(session.events.front());
             session.events.pop_front();
@@ -313,6 +373,7 @@ auto start_session() -> void {
 #endif
             },
         .boundary_sent = game_client::memory::draw_owed,
+        .save = ask_save,
     };
 #if defined(_WIN32)
     session.output_buffer = make_fd_output(protocol_fd);
