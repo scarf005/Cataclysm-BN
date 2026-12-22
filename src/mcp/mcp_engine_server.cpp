@@ -710,6 +710,8 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         const auto current = session_.current();
         if (!current) { return fail(current.error()); }
         if (decoded->epoch != current->at.epoch) { return fail(error::stale_epoch); }
+        // The avatar of a menu is not one a panel can describe.
+        if (!current->value.interaction.ready.game_ready) { return fail(error::not_ready); }
         const auto view = panel_view(*decoded);
         if (!view) { return fail(view.error()); }
         const auto wire = serialize_screen_view(*view);
