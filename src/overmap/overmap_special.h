@@ -128,10 +128,6 @@ public:
     auto get_flags() const -> const cata::flat_set<std::string>& { return flags_; }
     auto has_flag(const std::string& flag) const -> bool { return flags_.count(flag); }
     void set_flag(const std::string& flag) { flags_.insert(flag); }
-    auto use_absolute_spawn_loc() const -> bool { return use_absolute_spawn_loc_; }
-    auto at_absolute_spawn_loc(point_abs_om point) const -> bool {
-        return point == absolute_spawn_loc_;
-    }
 
     auto longest_side() const -> int;
     auto all_terrains() const -> std::vector<oter_str_id>;
@@ -156,12 +152,6 @@ public:
     void finalize_mapgen_parameters();
     void check() const;
     std::vector<overmap_special_connection> connections;
-
-    /**
-     * Returns true if this special is allowed to spawn in the given dimension.
-     * @param dim_id           The dimension ID (empty = primary/overworld).
-     * @param dim_inherits_base True if the dimension's world_type has inherit_base_mapgen=true.
-     */
 
 private:
     /// Dimension IDs this special is restricted to.  Empty = primary dimension only.

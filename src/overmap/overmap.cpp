@@ -3844,23 +3844,13 @@ auto om_direction::add(type dir1, type dir2) -> om_direction::type {
     return rotate_internal(dir1, static_cast<int>(dir2));
 }
 
-auto om_direction::turn_left(type dir) -> om_direction::type {
-    return rotate_internal(dir, -static_cast<int>(size) / 4);
-}
-
 auto om_direction::turn_right(type dir) -> om_direction::type {
     return rotate_internal(dir, static_cast<int>(size) / 4);
-}
-
-auto om_direction::turn_random(type dir) -> om_direction::type {
-    return rng(0, 1) ? turn_left(dir) : turn_right(dir);
 }
 
 auto om_direction::opposite(type dir) -> om_direction::type {
     return rotate_internal(dir, static_cast<int>(size) / 2);
 }
-
-auto om_direction::random() -> om_direction::type { return static_cast<type>(rng(0, size - 1)); }
 
 auto om_direction::are_parallel(type dir1, type dir2) -> bool {
     return dir1 == dir2 || dir1 == opposite(dir2);

@@ -77,16 +77,11 @@ auto displace(type dir, int dist = 1) -> point;
  *  @param dir2 second number */
 auto add(type dir1, type dir2) -> type;
 
-/** Turn by 90 degrees to the left, to the right, or randomly (either left or right). */
-auto turn_left(type dir) -> type;
+/// Turn by 90 degrees to the right.
 auto turn_right(type dir) -> type;
-auto turn_random(type dir) -> type;
 
 /** Returns an opposite direction. */
 auto opposite(type dir) -> type;
-
-/** Returns a random direction. */
-auto random() -> type;
 
 /** Whether these directions are parallel. */
 auto are_parallel(type dir1, type dir2) -> bool;
