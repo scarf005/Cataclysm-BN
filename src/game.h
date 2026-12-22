@@ -105,19 +105,16 @@ enum action_id : int;
 
 struct special_game;
 
-class achievements_tracker;
 class avatar;
 class event_bus;
 class faction_manager;
 class kill_tracker;
 class map;
 class map_item_stack;
-class memorial_logger;
 class npc;
 class player;
 class save_t;
 class scenario;
-class stats_tracker;
 template<typename Tripoint>
 class tripoint_range;
 class vehicle;
@@ -1171,10 +1168,7 @@ class game : public submap_load_listener
         pimpl<scent_map> scent_ptr;
         pimpl<timed_event_manager> timed_event_manager_ptr;
         pimpl<event_bus> event_bus_ptr;
-        pimpl<stats_tracker> stats_tracker_ptr;
         pimpl<kill_tracker> kill_tracker_ptr;
-        pimpl<achievements_tracker> achievements_tracker_ptr;
-        pimpl<memorial_logger> memorial_logger_ptr;
         pimpl<spell_events> spell_events_ptr;
         std::map<dimension_id, std::unique_ptr<distribution_grid_tracker>> grid_trackers_;
         pimpl<weather_manager> weather_manager_ptr;
@@ -1186,9 +1180,7 @@ class game : public submap_load_listener
         timed_event_manager &timed_events;
 
         event_bus &events();
-        stats_tracker &stats();
         kill_tracker &get_kill_tracker();
-        memorial_logger &memorial();
         spell_events &spell_events_subscriber();
 
         Creature_tracker *critter_tracker = nullptr;

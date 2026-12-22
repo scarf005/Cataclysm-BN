@@ -228,10 +228,4 @@ auto event::get_variant(const std::string& key) const -> cata_variant {
     return it->second;
 }
 
-auto event::get_variant_or_void(const std::string& key) const -> cata_variant {
-    auto it = data_.find(key);
-    if (it == data_.end()) { return cata_variant(); }
-    return it->second;
-}
-
 } // namespace cata

@@ -1,6 +1,5 @@
 #include "game.h"
 
-#include "event/achievement.h"
 #include "action.h"
 #include "action_time_scale.h"
 #include "active_tile_data_def.h"
@@ -46,7 +45,6 @@
 #include "game/damage.h"
 #include "debug.h"
 #include "utils/dependency_tree.h"
-#include "diary.h"
 #include "distraction_manager.h"
 #include "distribution_grid.h"
 #include "item/drop_token.h"
@@ -118,7 +116,7 @@
 #include "map_iterator.h"
 #include "map_memory.h"
 #include "utils/mapsharing.h"
-#include "event/memorial_logger.h"
+#include "event/records.h"
 #include "mcp/mcp_session.h"
 #include "memory_fast.h"
 #include "messages.h"
@@ -166,11 +164,10 @@
 #include "safemode_ui.h"
 #include "salvage.h"
 #include "scenario.h"
-#include "scores_ui.h"
 #include "sdltiles.h"
+#include "skill.h"
 #include "sounds.h"
 #include "start_location.h"
-#include "event/stats_tracker.h"
 #include "utils/string_formatter.h"
 #include "utils/string_id.h"
 #include "string_input_popup.h"
@@ -501,10 +498,12 @@ bool is_valid_in_w_terrain( point p )
     return p.x >= 0 && p.x < TERRAIN_WINDOW_WIDTH && p.y >= 0 && p.y < TERRAIN_WINDOW_HEIGHT;
 }
 
-static void achievement_attained( const achievement *a )
+/// The memorial log for any language, beside the one that BN reads.
+static constexpr auto log_lines_extension = ".log.jsonl";
+
+static auto diary_file( const avatar &u ) -> std::string
 {
-    g->u.add_msg_if_player( m_good, _( "You completed the achievement \"%s\"." ),
-                            a->name() );
+    return base64_encode( u.get_save_id() + "_diary" ) + ".json";
 }
 
 // This is the main game set-up process.
@@ -512,7 +511,6 @@ game::game() :
     map_ptr( 1 ),
     liveview( *liveview_ptr ),
     scent_ptr( *this, *map_ptr ),
-    achievements_tracker_ptr( *stats_tracker_ptr, *kill_tracker_ptr, achievement_attained ),
     m( *map_ptr ),
     u( *u_ptr ),
     scent( *scent_ptr ),
@@ -546,9 +544,7 @@ game::game() :
     first_redraw_since_waiting_started = true;
     reset_light_level();
     events().subscribe( &*kill_tracker_ptr );
-    events().subscribe( &*stats_tracker_ptr );
-    events().subscribe( &*memorial_logger_ptr );
-    events().subscribe( &*achievements_tracker_ptr );
+    events().subscribe( &records::subscriber() );
     events().subscribe( &*spell_events_ptr );
     world_generator = std::make_unique<worldfactory>();
     // do nothing, everything that was in here is moved to init_data() which is called immediately after g = new game; in main.cpp
@@ -791,10 +787,9 @@ void game::setup( bool load_world_modfiles )
 
     SCT.vSCT.clear(); //Delete pending messages
 
-    stats().clear();
+    records::clear();
     // reset kill counts
     get_kill_tracker().clear();
-    achievements_tracker_ptr->clear();
     // reset follower list
     follower_ids.clear();
     scent.reset();
@@ -1900,7 +1895,7 @@ bool game::cleanup_at_end()
         std::string char_filename = generate_memorial_filename( u.name );
         move_save_to_graveyard( char_filename );
         write_memorial_file( char_filename, sLastWords );
-        memorial().clear();
+        records::clear();
         std::vector<std::string> characters = list_active_saves();
         // remove current player from the active characters list, as they are dead
         std::vector<std::string>::iterator curchar = std::find( characters.begin(),
@@ -2359,6 +2354,7 @@ bool game::do_turn()
         }
     }
 
+    records::flush();
     if( !u.has_effect( effect_sleep ) || uquit == QUIT_WATCH ) {
         if( u.moves > 0 || uquit == QUIT_WATCH ) {
             ZoneScopedN( "do_turn_player_action_loop" );
@@ -4226,9 +4222,10 @@ bool game::is_game_over()
 void game::death_screen()
 {
     gamemode->game_over();
+    records::flush();
     Messages::display_messages();
-    u.get_avatar_diary()->death_entry();
-    show_scores_ui( *achievements_tracker_ptr, stats(), get_kill_tracker() );
+    records::close_diary();
+    records::show_scores();
     disp_NPC_epilogues();
     follower_ids.clear();
     display_faction_epilogues();
@@ -4238,13 +4235,13 @@ void game::win()
 {
     win_screen();
     const time_duration game_duration = calendar::turn - calendar::start_of_game;
-    memorial().add(
-        pgettext( "memorial_male", "Closed the portal in %1$.1f days (%2$d seconds)." ),
-        pgettext( "memorial_female", "Closed the portal in %1$.1f days (%2$d seconds)." ),
-        to_days<float>( game_duration ), to_seconds<int>( game_duration ) );
+    records::remember( "portal_closed_in", {
+        string_format( "%.1f", to_days<float>( game_duration ) ),
+        std::to_string( to_seconds<int>( game_duration ) )
+    } );
     if( !u.is_dead_state() ) {
         Messages::display_messages();
-        show_scores_ui( *achievements_tracker_ptr, stats(), get_kill_tracker() );
+        records::show_scores();
     }
 }
 
@@ -4258,15 +4255,13 @@ void game::win_screen()
         translation t = translation::to_translation( "win_game",
                         "Unfortunately, you had to sacrifice your life to achieve this." );
         msg += colorize( t, c_red ) + '\n';
-        memorial().add(
+        records::remember_text(
             pgettext( "memorial_male", "Sacrificed his life to close the portal." ),
             pgettext( "memorial_female", "Sacrificed her life to close the portal." ) );
     } else {
         translation t = translation::to_translation( "win_game", "You managed to survive the ordeal." );
         msg += colorize( t, c_green ) + '\n';
-        memorial().add(
-            pgettext( "memorial_male", "Safely closed the portal." ),
-            pgettext( "memorial_female", "Safely closed the portal." ) );
+        records::remember( "portal_survived" );
     }
     msg += string_format( _( "It took you %1$.1f days (%2$d seconds)." ),
                           to_days<float>( game_duration ), to_seconds<int>( game_duration ) );
@@ -4456,12 +4451,22 @@ bool game::load( const save_t &name )
         refresh_display();
     }
     u.load_map_memory();
-    u.get_avatar_diary()->load();
 
     get_weather().nextweather = calendar::turn;
 
-    get_active_world()->read_from_file( name.base_path() + SAVE_EXTENSION_LOG,
-                                        std::bind( &memorial_logger::load, &memorial(), _1 ), true );
+    const auto text_of_file = [this]( const std::string & path ) {
+        auto text = std::ostringstream{};
+        if( get_active_world()->file_exist( path ) ) {
+            get_active_world()->read_from_file( path, [&]( std::istream & fin ) {
+                text << fin.rdbuf();
+            }, true );
+        }
+        return text.str();
+    };
+    records::load_files( {
+        .log = text_of_file( name.base_path() + SAVE_EXTENSION_LOG ),
+        .lines = text_of_file( name.base_path() + log_lines_extension ),
+        .diary = text_of_file( diary_file( u ) ) } );
 
 #if defined(CATA_ANDROID_APP)
     get_active_world()->read_from_file( name.base_path() + SAVE_EXTENSION_SHORTCUTS,
@@ -4629,7 +4634,7 @@ bool game::save_player_data()
     const bool saved_map_memory = u.save_map_memory();
     const bool saved_log = world->write_to_player_file( SAVE_EXTENSION_LOG, [&](
     std::ostream & fout ) {
-        fout << memorial().dump();
+        fout << records::saved().log;
     }, _( "player memorial" ) );
 #if defined(CATA_ANDROID_APP)
     const bool saved_shortcuts = world->write_to_player_file( SAVE_EXTENSION_SHORTCUTS, [&](
@@ -4637,8 +4642,14 @@ bool game::save_player_data()
         save_shortcuts( fout );
     }, _( "quick shortcuts" ) );
 #endif
-    const bool saved_diary = u.get_avatar_diary()->store();
-    return saved_data && saved_map_memory && saved_log && saved_diary
+    const auto saved_lines = world->write_to_player_file( log_lines_extension, [](
+    std::ostream & fout ) {
+        fout << records::saved().lines;
+    }, _( "player memorial" ) );
+    const auto saved_diary = world->write_to_file( diary_file( u ), []( std::ostream & fout ) {
+        fout << records::saved().diary;
+    }, _( "diary data" ) );
+    return saved_data && saved_map_memory && saved_log && saved_lines && saved_diary
 #if defined(CATA_ANDROID_APP)
            && saved_shortcuts
 #endif
@@ -4650,19 +4661,9 @@ event_bus &game::events()
     return *event_bus_ptr;
 }
 
-stats_tracker &game::stats()
-{
-    return *stats_tracker_ptr;
-}
-
 kill_tracker &game::get_kill_tracker()
 {
     return *kill_tracker_ptr;
-}
-
-memorial_logger &game::memorial()
-{
-    return *memorial_logger_ptr;
 }
 
 spell_events &game::spell_events_subscriber()
@@ -4762,7 +4763,7 @@ void game::write_memorial_file( const std::string &filename, std::string sLastWo
     std::string path = memorial_active_world_dir + filename + ".txt";
 
     write_to_file( path, [&]( std::ostream & fout ) {
-        memorial().write( fout, sLastWords );
+        fout << records::memorial( sLastWords );
     }, _( "player memorial" ) );
 }
 

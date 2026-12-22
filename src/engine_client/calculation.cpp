@@ -35,6 +35,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <mutex>
+#include <random>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -297,13 +298,8 @@ private:
 
     auto exchange(json request) -> std::expected<json, std::string> {
         request["jsonrpc"] = "2.0";
-        auto line = std::string{};
-        try {
-            line = request.dump() + '\n';
-        } catch (const json::exception& error) {
-            // A name from a mod that is not UTF-8.
-            return std::unexpected(std::string("the request cannot be written: ") + error.what());
-        }
+        // A name of a mod or a text from a damaged file may not be UTF-8.
+        auto line = request.dump(-1, ' ', false, json::error_handler_t::replace) + '\n';
         if (line.size() > max_line) { return std::unexpected("the request is too long"); }
         if (!send_all(line)) { return broken("the server did not take the request"); }
         auto reply = json{};
@@ -432,6 +428,11 @@ auto demand(
     // game. An exception could end in a Lua script or a handler that goes on.
     std::cerr << "mcp: the engine is exiting: " << text << std::endl;
     std::_Exit(EXIT_FAILURE);
+}
+
+auto opening() -> std::uint64_t {
+    static auto source = std::random_device{};
+    return std::uint64_t{source()} << 32 | source();
 }
 
 auto report(const std::string& name, const std::string& reason) -> void {

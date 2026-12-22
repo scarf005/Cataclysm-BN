@@ -12,6 +12,7 @@
 #include "catalua.h"
 #include "catalua/catalua_impl.h"
 #include "engine_client/protocol_engine.h"
+#include "event/records.h"
 #include "game_client/client_render_hooks.h"
 #include "game_client/client_shortcut.h"
 #include "clzones.h"
@@ -290,6 +291,11 @@ void DynamicDataLoader::initialize()
     add( "MONSTER_BLACKLIST", &MonsterGroupManager::LoadMonsterBlacklist );
     add( "MONSTER_WHITELIST", &MonsterGroupManager::LoadMonsterWhitelist );
     add( "speech", &load_speech );
+    for( const auto *const type : {
+             "achievement", "event_statistic", "event_transformation", "score"
+         } ) {
+        add( type, &records::load_definition );
+    }
     add( "ammunition_type", &ammunition_type::load_ammunition_type );
     add( "SCENARIO_BLACKLIST", &scen_blacklist::load_scen_blacklist );
     add( "hit_range", &Creature::load_hit_range );
@@ -557,6 +563,7 @@ void DynamicDataLoader::unload_data()
     emit::reset();
     enchantment_condition::reset();
     faction_template::reset();
+    records::reset_definitions();
     fault::reset();
     harvest_list::reset();
     item_action_generator::generator().reset();
@@ -765,6 +772,7 @@ void DynamicDataLoader::check_consistency( loading_ui &ui )
             { _( "Body parts" ), &body_part_type::check_consistency },
             { _( "Anatomies" ), &anatomy::check_consistency },
             { _( "Factions" ), &faction_template::check_consistency },
+            { _( "Achievements" ), &records::check_definitions },
         }
     };
 

@@ -62,7 +62,7 @@
 #include "map/mapdata.h"
 #include "map_iterator.h"
 #include "martialarts.h"
-#include "event/memorial_logger.h"
+#include "event/records.h"
 #include "memory_fast.h"
 #include "messages.h"
 #include "monattack.h"
@@ -1245,9 +1245,7 @@ static void marloss_common( player &p, item &it, const trait_id &current_color )
         p.add_msg_if_player( m_bad,
                              _( "You feel a familiar warmth, but suddenly it surges into an excruciating burn as you convulse, vomiting, and black out…" ) );
         if( p.is_avatar() ) {
-            g->memorial().add(
-                pgettext( "memorial_male", "Suffered Marloss Rejection." ),
-                pgettext( "memorial_female", "Suffered Marloss Rejection." ) );
+            records::remember( "marloss_rejection" );
         }
         p.vomit();
         p.mod_pain( 90 );

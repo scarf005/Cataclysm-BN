@@ -84,7 +84,6 @@
 #include "rng.h"
 #include "scenario.h"
 #include "skill.h"
-#include "event/stats_tracker.h"
 #include "item/stomach.h"
 #include "utils/string_id.h"
 #include "text_snippets.h"
@@ -4342,42 +4341,6 @@ void cata_variant::deserialize( JsonIn &jsin )
         jsin.error( "Failed to read cata_variant" );
     }
     jsin.end_array();
-}
-
-void event_multiset::serialize( JsonOut &jsout ) const
-{
-    jsout.start_object();
-    std::vector<counts_type::value_type> copy( counts_.begin(), counts_.end() );
-    jsout.member( "event_counts", copy );
-    jsout.end_object();
-}
-
-void event_multiset::deserialize( JsonIn &jsin )
-{
-    JsonObject jo = jsin.get_object();
-    jo.allow_omitted_members();
-    std::vector<std::pair<cata::event::data_type, int>> copy;
-    jo.read( "event_counts", copy );
-    counts_ = { copy.begin(), copy.end() };
-}
-
-void stats_tracker::serialize( JsonOut &jsout ) const
-{
-    jsout.start_object();
-    jsout.member( "data", data );
-    jsout.member( "initial_scores", initial_scores );
-    jsout.end_object();
-}
-
-void stats_tracker::deserialize( JsonIn &jsin )
-{
-    JsonObject jo = jsin.get_object();
-    jo.allow_omitted_members();
-    jo.read( "data", data );
-    for( std::pair<const event_type, event_multiset> &d : data ) {
-        d.second.set_type( d.first );
-    }
-    jo.read( "initial_scores", initial_scores );
 }
 
 void submap::store( JsonOut &jsout ) const

@@ -6,7 +6,6 @@
 #include "faction.h"
 #include "game/damage.h"
 #include "debug.h"
-#include "diary.h"
 #include "distribution_grid.h"
 #include "enchantments/enchantment.h"
 #include "enums.h"

@@ -464,6 +464,8 @@ struct mutation_category_trait {
         std::string junkie_message() const;
         std::string memorial_message_male() const;
         std::string memorial_message_female() const;
+        /// Not translated yet; the context tells the sex.
+        auto memorial_message() const -> const std::string & { return raw_memorial_message; } // *NOPAD*
         std::vector<trait_id> get_mutations() const;
 
         // Mutation category i.e "BIRD", "CHIMERA"

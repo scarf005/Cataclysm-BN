@@ -20,11 +20,11 @@
 #include "game/handling_constants.h"
 #include "item/digital_media.h"
 #include "item/vitamin.h"
-#include "diary.h"
 #include "effect.h"
 #include "enums.h"
 #include "event/event.h"
 #include "event/event_bus.h"
+#include "event/kill_tracker.h"
 #include "faction.h"
 #include "flag.h"
 #include "game.h"
@@ -118,7 +118,6 @@ avatar::avatar()
     show_map_memory = true;
     active_mission = nullptr;
     grab_type = OBJECT_NONE;
-    a_diary = nullptr;
     start_location = start_location_id( "sloc_shelter" );
     movecounter = 0;
 }
@@ -587,14 +586,6 @@ int avatar::time_to_read( const item &book, const Character &reader,
         retval += type->time * ( type->intel - effective_int ) * 100;
     }
     return retval;
-}
-
-diary *avatar::get_avatar_diary()
-{
-    if( a_diary == nullptr ) {
-        a_diary = std::make_unique<diary>();
-    }
-    return a_diary.get();
 }
 
 /**

@@ -23,6 +23,7 @@
 #include <cctype>
 #include <functional>
 #include <nlohmann/json.hpp>
+#include <ranges>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -292,9 +293,6 @@ constexpr auto memorial_lines = std::to_array<memorial_line>({
      translate_marker_context("memorial_male", "Closed the portal in %1$.1f days (%2$d seconds)."),
      translate_marker_context(
          "memorial_female", "Closed the portal in %1$.1f days (%2$d seconds).")},
-    {"portal_sacrifice",
-     translate_marker_context("memorial_male", "Sacrificed their life to close the portal."),
-     translate_marker_context("memorial_female", "Sacrificed their life to close the portal.")},
     {"portal_survived", translate_marker_context("memorial_male", "Safely closed the portal."),
      translate_marker_context("memorial_female", "Safely closed the portal.")},
     {"fell_off_mount", translate_marker_context("memorial_male", "Fell off a mount."),
@@ -509,6 +507,10 @@ auto name_of(const std::string& type, const std::string& id, const int n) -> std
     return id;
 }
 
+auto texts_of(const json& texts) -> std::vector<std::string> {
+    return texts | std::views::transform(text_of) | std::ranges::to<std::vector>();
+}
+
 auto date_of(const json& text) -> std::string {
     const auto date = to_string(time_point::from_turn(text.at("date").get<int>()));
     const auto part = text.value("part", std::string{});
@@ -534,16 +536,16 @@ auto text_of(const json& text) -> std::string {
         return result;
     }
     if (text.contains("say")) {
-        auto args = std::vector<std::string>{};
-        for (const auto& arg : text.value("args", json::array())) { args.push_back(text_of(arg)); }
-        return filled(sentence_of(text.at("say"), text.value("male", true), n), args);
+        return filled(sentence_of(text.at("say"), text.value("male", true), n),
+                      texts_of(text.value("args", json::array())));
     }
     if (text.contains("msg")) {
         const auto msg = text.at("msg").get<std::string>();
         if (msg.empty()) { return msg; }
         const auto context = text.value("ctxt", std::string{});
         if (!text.contains("plural")) {
-            return context.empty() ? _(msg) : pgettext(context.c_str(), msg.c_str());
+            const auto words = context.empty() ? _(msg) : pgettext(context.c_str(), msg.c_str());
+            return text.contains("args") ? filled(words, texts_of(text.at("args"))) : words;
         }
         const auto plural = text.at("plural").get<std::string>();
         return context.empty()

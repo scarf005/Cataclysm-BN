@@ -67,7 +67,7 @@
 #include "martialarts.h"
 #include "item/material.h"
 #include "math_defines.h"
-#include "event/memorial_logger.h"
+#include "event/records.h"
 #include "messages.h"
 #include "game/mission.h"
 #include "monster.h"
@@ -1595,9 +1595,7 @@ void Character::forced_dismount()
             add_msg_if_player( m_bad, _( "You hurt yourself!" ) );
             deal_damage( nullptr, hit, damage_instance( DT_BASH, damage ) );
             if( is_avatar() ) {
-                g->memorial().add(
-                    pgettext( "memorial_male", "Fell off a mount." ),
-                    pgettext( "memorial_female", "Fell off a mount." ) );
+                records::remember( "fell_off_mount" );
             }
             check_dead_state();
         }
@@ -9791,11 +9789,7 @@ static void destroyed_armor_msg( Character &who, const std::string &pre_damage_n
     const bool contents_ok = !container_only || holds_items;
     const bool should_show_popup = show_popup && weight_ok && volume_ok && contents_ok;
     if( who.is_avatar() ) {
-        g->memorial().add(
-            //~ %s is armor name
-            pgettext( "memorial_male", "Worn %s was completely destroyed." ),
-            pgettext( "memorial_female", "Worn %s was completely destroyed." ),
-            pre_damage_name );
+        records::remember( "armor_destroyed", { pre_damage_name } );
         if( should_show_popup ) {
             popup( _( "Your %s is completely destroyed!" ), pre_damage_name );
         }
@@ -11256,8 +11250,7 @@ void Character::fall_asleep()
         if( get_stored_kcal() > max_stored_kcal() * 0.9 &&
             get_thirst() < thirst_levels::thirsty ) {
             if( is_avatar() ) {
-                g->memorial().add( pgettext( "memorial_male", "Entered hibernation." ),
-                                   pgettext( "memorial_female", "Entered hibernation." ) );
+                records::remember( "hibernates" );
             }
 
             add_msg_if_player( _( "You enter hibernation." ) );

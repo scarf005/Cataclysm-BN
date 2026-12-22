@@ -14,12 +14,6 @@ class event;
 } // namespace cata
 
 class kill_tracker: public event_subscriber {
-    /**
-     * to keep track of new kills, we need to access the private members (kills, npc_kills).
-     * we may include getter for those later, and remove friend class diary.
-     */
-    friend class diary;
-
 public:
     /**
      * @param xp_allowed can be set to false to disable Stats Through Kills regardless of game

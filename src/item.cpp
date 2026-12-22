@@ -89,7 +89,7 @@
 #include "rng.h"
 #include "rot.h"
 #include "rot/rot_calculation.h"
-#include "scores_ui.h"
+#include "event/records.h"
 #include "skill.h"
 #include "sol/sol.hpp"
 #include "item/stomach.h"
@@ -11759,7 +11759,7 @@ void item::show_kill_list()
         debugmsg( "Tried to display empty kill list" );
         return;
     }
-    show_kills( *kills );
+    records::show_kills( *kills );
 }
 int item::kill_count()
 {

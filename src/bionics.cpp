@@ -48,7 +48,7 @@
 #include "map/map.h"
 #include "map/mapdata.h"
 #include "map_iterator.h"
-#include "event/memorial_logger.h"
+#include "event/records.h"
 #include "messages.h"
 #include "monster.h"
 #include "morale_types.h"
@@ -2798,10 +2798,8 @@ void Character::bionics_install_failure( const std::string &installer,
                         set_max_power_level( units::from_kilojoule( 0 ) );
                     }
                     if( is_player() ) {
-                        g->memorial().add(
-                            pgettext( "memorial_male", "Lost %d units of power capacity." ),
-                            pgettext( "memorial_female", "Lost %d units of power capacity." ),
-                            units::to_kilojoule( old_power - get_max_power_level() ) );
+                        records::remember( "power_capacity_lost",
+                        { std::to_string( units::to_kilojoule( old_power - get_max_power_level() ) ) } );
                     }
                     // If no faults available and no power capacity, downgrade to second-worst complication.
                 } else {

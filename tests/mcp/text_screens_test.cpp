@@ -5,11 +5,9 @@
 #include "client_screen_support.h"
 #include "computer.h"
 #include "computer_session.h"
-#include "diary.h"
 #include "engine_client/engine_client_component.h"
-#include "event/achievement.h"
 #include "event/kill_tracker.h"
-#include "event/stats_tracker.h"
+#include "event/records.h"
 #include "game.h"
 #include "game/mission.h"
 #include "game_client/technique_reference.h"
@@ -20,8 +18,8 @@
 #include "morale_types.h"
 #include "overmap_helpers.h"
 #include "player_helpers.h"
-#include "scores_ui.h"
 #include "state_helpers.h"
+#include "ui.h"
 
 #include <algorithm>
 #include <optional>
@@ -194,12 +192,11 @@ TEST_CASE(
     "the scores screen publishes its tabs and text and the kill list its text",
     "[text_screens][engine_client_component]") {
     fresh_avatar();
-    auto kills = kill_tracker{};
-    auto stats = stats_tracker{};
-    const auto achievements = achievements_tracker(stats, kills, [](const achievement*) {});
+    const auto kills = kill_tracker{};
+    records::clear();
     const auto guard = screen_guard{};
     auto stage = 0;
-    open_stack([&] { show_scores_ui(achievements, stats, kills); },
+    open_stack([&] { records::show_scores(); },
                [&](const snapshot_t&, const ec::screen_view& screen) {
                    switch (stage++) {
                        case 0:
@@ -212,7 +209,7 @@ TEST_CASE(
                        case 1:
                            CHECK(selected_tab(screen, "scores:tabs") == "kills");
                            CHECK(body_of<ec::text_body>(screen, "scores:text").markup
-                                 == kills.get_kills_text());
+                                 == g->get_kill_tracker().get_kills_text());
                            return run_action("QUIT");
                        default:
                            FAIL("the scores outlived their quit");
@@ -222,7 +219,7 @@ TEST_CASE(
     CHECK(stage == 2);
     stage = 0;
     open_stack(
-        [&] { show_kills(kills); },
+        [&] { records::show_kills(kills); },
         [&](const snapshot_t&, const ec::screen_view& screen) {
             if (stage++ == 0) {
                 CHECK(screen.kind == "kills");
@@ -270,7 +267,7 @@ TEST_CASE(
     "the diary publishes its pages and opens the one a client selects",
     "[text_screens][engine_client_component]") {
     fresh_avatar();
-    auto book = diary{};
+    records::clear();
     const auto turn = std::to_string(to_turn<int>(calendar::turn));
     // Two pages of one turn are told apart by how many of that turn precede them.
     const auto first = "page:" + turn;
@@ -278,7 +275,7 @@ TEST_CASE(
     const auto guard = screen_guard{};
     auto stage = 0;
     open_stack(
-        [&] { diary::show_diary_ui(&book); },
+        [&] { records::show_diary(); },
         [&](const snapshot_t&, const ec::screen_view& screen) {
             switch (stage++) {
                 case 0:

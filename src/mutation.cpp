@@ -22,7 +22,7 @@
 #include "map/mapdata.h"
 #include "map_iterator.h"
 #include "math_defines.h"
-#include "event/memorial_logger.h"
+#include "event/records.h"
 #include "magic/magic.h"
 #include "monster.h"
 #include "options.h"
@@ -1531,9 +1531,7 @@ static mutagen_rejection try_reject_mutagen( Character &you, const item &it, boo
             you.add_msg_if_player( m_good, _( "We decontaminate it with spores." ) );
             g->m.ter_set( you.bub_pos(), t_fungus );
             if( you.is_avatar() ) {
-                g->memorial().add(
-                    pgettext( "memorial_male", "Destroyed a harmful invader." ),
-                    pgettext( "memorial_female", "Destroyed a harmful invader." ) );
+                records::remember( "invader_destroyed" );
             }
             return mutagen_rejection::destroyed;
         } else {
@@ -1562,20 +1560,14 @@ static mutagen_rejection try_reject_mutagen( Character &you, const item &it, boo
                                    _( "It was probably that marloss -- how did you know to call it \"marloss\" anyway?" ) );
             you.add_msg_if_player( m_warning, _( "Best to stay clear of that alien crap in future." ) );
             if( you.is_avatar() ) {
-                g->memorial().add(
-                    pgettext( "memorial_male",
-                              "Burned out a particularly nasty fungal infestation." ),
-                    pgettext( "memorial_female",
-                              "Burned out a particularly nasty fungal infestation." ) );
+                records::remember( "fungus_burned_out" );
             }
         } else {
             you.add_msg_if_player( m_warning,
                                    _( "That was some toxic %s!  Let's stick with Marloss next time, that's safe." ),
                                    it.tname() );
             if( you.is_avatar() ) {
-                g->memorial().add(
-                    pgettext( "memorial_male", "Suffered a toxic marloss/mutagen reaction." ),
-                    pgettext( "memorial_female", "Suffered a toxic marloss/mutagen reaction." ) );
+                records::remember( "toxic_reaction" );
             }
         }
 

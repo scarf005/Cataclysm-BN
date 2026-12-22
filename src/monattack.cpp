@@ -39,7 +39,7 @@
 #include "map_iterator.h"
 #include "martialarts.h"
 #include "item/material.h"
-#include "event/memorial_logger.h"
+#include "event/records.h"
 #include "messages.h"
 #include "mondefense.h"
 #include "game/monfaction.h"
@@ -2202,9 +2202,7 @@ bool mattack::fungus_fortify( monster *z )
                 g->u.set_mutation( trait_THRESH_MARLOSS );
                 g->m.ter_set( g->u.bub_pos(),
                               t_marloss ); // We only show you the door.  You walk through it on your own.
-                g->memorial().add(
-                    pgettext( "memorial_male", "Was shown to the Marloss Gateway." ),
-                    pgettext( "memorial_female", "Was shown to the Marloss Gateway." ) );
+                records::remember( "shown_gateway" );
                 g->u.add_msg_if_player( m_good,
                                         _( "You wake up in a marloss bush.  Almost *cradled* in it, actually, as though it grew there for you." ) );
                 g->u.add_msg_if_player( m_good,

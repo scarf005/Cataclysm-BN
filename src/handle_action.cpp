@@ -31,7 +31,6 @@
 #include "game/damage.h"
 #include "debug.h"
 #include "debug_menu.h"
-#include "diary.h"
 #include "distraction_manager.h"
 #include "faction.h"
 #include "flag.h"
@@ -86,7 +85,7 @@
 #include "rng.h"
 #include "safemode_ui.h"
 #include "salvage.h"
-#include "scores_ui.h"
+#include "event/records.h"
 #include "sdlsound.h"
 #include "sounds.h"
 #include "utils/string_formatter.h"
@@ -3054,11 +3053,11 @@ bool game::handle_action()
                 break;
 
             case ACTION_SCORES:
-                show_scores_ui( *achievements_tracker_ptr, stats(), get_kill_tracker() );
+                records::show_scores();
                 break;
 
             case ACTION_DIARY:
-                diary::show_diary_ui( u.get_avatar_diary() );
+                records::show_diary();
                 break;
 
             case ACTION_FACTIONS:

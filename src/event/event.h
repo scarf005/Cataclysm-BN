@@ -465,8 +465,6 @@ public:
 
     auto get_variant(const std::string& key) const -> cata_variant;
 
-    auto get_variant_or_void(const std::string& key) const -> cata_variant;
-
     template <cata_variant_type Type> auto get(const std::string& key) const {
         return get_variant(key).get<Type>();
     }

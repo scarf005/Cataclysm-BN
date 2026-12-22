@@ -5,8 +5,11 @@
 #    include "calendar.h"
 #    include "cata_utility.h"
 #    include "catch/catch.hpp"
+#    include "client_screen_support.h"
 #    include "debug.h"
 #    include "debug_log_capture.h"
+#    include "engine_client/engine_client_component.h"
+#    include "engine_client/server_screen.h"
 #    include "filesystem.h"
 #    include "game.h"
 #    include "game_client/loading_ui_client.h"
@@ -569,17 +572,58 @@ TEST_CASE("overmaps of several threads do not share a unique special", "[calcula
 }
 
 /// Mods name weather types and patterns, and nothing checks that these names are UTF-8.
-TEST_CASE("a name that is not UTF-8 is an error and no exception", "[calculation]") {
-    auto asked = 0;
+TEST_CASE("a name that is not UTF-8 arrives with a mark in its place", "[calculation]") {
     const auto server = scripted_server([&](const json& request) {
-        ++asked;
-        return line_of(request, {{"result", 1}});
+        return line_of(request, {{"result", request.at("params")}});
     });
-    const auto answer = calculation::ask("test/1", json{{"id", "\xff"}});
-    REQUIRE_FALSE(answer.has_value());
-    CHECK(answer.error().contains("cannot be written"));
-    CHECK(calculation::ask("test/1", nullptr) == json(1));
-    CHECK(asked == 1);
+    CHECK(calculation::ask("test/1", json{{"id", "a\xff"}}) == json{{"id", "a\uFFFD"}});
+}
+
+/// The player may have typed a page of the diary that the server then does not take.
+TEST_CASE("a text that the server refused is offered again", "[calculation][text_screens]") {
+    using namespace client_screen_test;
+    namespace ec = engine_client;
+    const auto guard = screen_guard{};
+    const auto asked = json{
+        {"game", 1},
+        {"context", "DEFAULTMODE"},
+        {"actions", json::array()},
+        {"ask", {{"edit", "old"}}},
+        {"screen",
+         {{"kind", "test"},
+          {"title", "Test"},
+          {"root", {{"id", "test:text"}, {"kind", "text"}, {"markup", ""}}},
+          {"affordances", json::array()}}}};
+    auto acts = 0;
+    const auto server = scripted_server([&](const json& request) {
+        if (request.at("method") == "test.start/1") {
+            return line_of(request, {{"result", asked}});
+        }
+        ++acts;
+        return line_of(request, {{"error", {{"message", "no"}}}});
+    });
+    auto shown = std::vector<std::string>{};
+    auto answers = std::vector<std::string>{"YES", "NO", "NO"};
+    const auto edit = [&](const std::string& typed) {
+        open_stack([] { CHECK_FALSE(server_screen::run("test", json::object()).has_value()); },
+                   [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
+                       const auto* const editor =
+                           screen.root ? ec::find_component(*screen.root, "editor") : nullptr;
+                       if (!editor) {
+                           REQUIRE_FALSE(answers.empty());
+                           const auto answer = answers.front();
+                           answers.erase(answers.begin());
+                           return choose(snapshot, answer);
+                       }
+                       shown.push_back(std::get<ec::form_body>(editor->body).fields.at(0).value);
+                       return invoke_event(screen, "editor:submit", {.text = typed});
+                   });
+    };
+    edit("typed");
+    CHECK(acts == 2);
+    edit("old");
+    CHECK(shown == std::vector<std::string>{"old", "old\ntyped"});
+    CHECK(answers.empty());
 }
 
 /// The request must hold what the mods say, and one query must become as few requests as fit into a

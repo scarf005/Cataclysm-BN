@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <exception>
 #include <expected>
 #include <functional>
@@ -37,6 +38,10 @@ auto use_server(server other) -> void;
 /// Ask for `name`, which includes the version. Returns the answer or the reason why there is none.
 auto ask(const std::string& name, const nlohmann::json& input)
     -> std::expected<nlohmann::json, std::string>;
+
+/// A number for a request that starts something on the server. The server knows a copy of an older
+/// request by it.
+auto opening() -> std::uint64_t;
 
 /// Ask for something that the game cannot go on without: a wrong temperature would spoil food and
 /// harm people without a sign. `decode` throws if the answer makes no sense. After any failure the

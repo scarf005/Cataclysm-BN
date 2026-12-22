@@ -14,7 +14,7 @@
 #include "math/line.h"
 #include "map/map.h"
 #include "map_iterator.h"
-#include "event/memorial_logger.h"
+#include "event/records.h"
 #include "messages.h"
 #include "monster.h"
 #include "morale_types.h"
@@ -76,9 +76,7 @@ void timed_event::actualize()
             if( g->get_levz() >= 0 ) {
                 return;
             }
-            g->memorial().add(
-                pgettext( "memorial_male", "Drew the attention of more dark wyrms!" ),
-                pgettext( "memorial_female", "Drew the attention of more dark wyrms!" ) );
+            records::remember( "dark_wyrms_come" );
             // 50% chance to spawn a dark wyrm near every orifice on the level.
             for( const tripoint_bub_ms &p : g->m.points_on_zlevel() ) {
                 if( g->m.ter( p ) == ter_id( "t_orifice" ) ) {
@@ -215,15 +213,11 @@ void timed_event::actualize()
             if( flood_buf[g->u.bub_pos().x() * flood_sy + g->u.bub_pos().y()] != g->m.ter( g->u.bub_pos() ) ) {
                 if( flood_buf[g->u.bub_pos().x() * flood_sy + g->u.bub_pos().y()] == t_water_sh ) {
                     add_msg( m_warning, _( "Water quickly floods up to your knees." ) );
-                    g->memorial().add(
-                        pgettext( "memorial_male", "Water level reached knees." ),
-                        pgettext( "memorial_female", "Water level reached knees." ) );
+                    records::remember( "water_at_knees" );
                 } else {
                     // Must be deep water!
                     add_msg( m_warning, _( "Water fills nearly to the ceiling!" ) );
-                    g->memorial().add(
-                        pgettext( "memorial_male", "Water level reached the ceiling." ),
-                        pgettext( "memorial_female", "Water level reached the ceiling." ) );
+                    records::remember( "water_at_ceiling" );
                     avatar_action::swim( g->m, g->u, g->u.bub_pos() );
                 }
             }
