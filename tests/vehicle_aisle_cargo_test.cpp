@@ -2,6 +2,7 @@
 #include "activity_handlers.h"
 #include "avatar.h"
 #include "calendar.h"
+#include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "item.h"
 #include "map_helpers.h"
@@ -19,6 +20,8 @@
 /// Players lost crafted and disassembled items this way in a flying airship.
 TEST_CASE("aisle_holds_dropped_items_and_overflows_into_adjacent_cargo", "[vehicle][cargo]") {
     clear_all_state();
+    // `clear_map` leaves the items above the ground.
+    const auto cleanup = on_out_of_scope([] { clear_items(2); });
     auto& here = get_map();
     build_test_map(ter_id("t_pavement"));
 

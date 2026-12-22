@@ -150,11 +150,34 @@ void clear_character(player& dummy, bool debug_storage) {
     dummy.invalidate_crafting_inventory();
 }
 
+namespace {
+
+/// Opens the traps a character remembers, which outlive the traps themselves.
+struct open_character: Character {
+    static auto forget_traps(Character& who) -> void {
+        (who.*&open_character::known_traps).clear();
+    }
+};
+
+} // namespace
+
 void clear_avatar() {
     g->u.grab(OBJECT_NONE);
+    // Clearing the map takes the vehicle away and leaves its driver at the wheel.
+    g->u.controlling_vehicle = false;
+    open_character::forget_traps(g->u);
     g->u.reset_all_missions();
     clear_character(g->u);
     g->u.reset_all_missions();
+    // Saving or loading a game gives the avatar an id. A later test that reads its save would then
+    // set the id a second time.
+    g->u.setID(character_id(), true);
+}
+
+auto new_avatar() -> void {
+    g->u = avatar();
+    g->u.create(character_type::NOW);
+    g->u.name = "Tom Tom";
 }
 
 control_npc_guard::control_npc_guard(npc& follower)

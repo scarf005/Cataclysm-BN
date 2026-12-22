@@ -1500,11 +1500,11 @@ TEST_CASE(
     pack.put_in(item::spawn("test_2x4"));
     CHECK(facts(*pack.contents.all_items_top().front()).slot == "ground");
 
-    const auto gun = item::spawn_temporary("test_shotgun");
-    CHECK(facts(*gun).covers.empty());
+    // A row is always of an item that lies somewhere.
+    CHECK(facts(add_ground_item(itype_id("test_shotgun"))).covers.empty());
 
-    const auto speck = item::spawn_temporary("test_half_gram");
-    CHECK(engine_client::facts_of(you, std::vector<item*>(10, speck)).weight_g == 5);
+    auto& speck = add_ground_item(itype_id("test_half_gram"));
+    CHECK(engine_client::facts_of(you, std::vector<item*>(10, &speck)).weight_g == 5);
 
     const auto pounds = override_option("USE_METRIC_WEIGHTS", "lbs");
     const auto cups = override_option("VOLUME_UNITS", "c");
@@ -3496,7 +3496,8 @@ TEST_CASE(
     const auto guard = pickup_fixture_guard{};
     auto capacity = std::int64_t{0};
     for (const auto _ : std::views::iota(0, 11)) {
-        capacity += add_ground_item(itype_id("cash_card")).ammo_capacity();
+        // An empty card stacks apart from the others, and a new one holds a random amount.
+        capacity += add_ground_item(itype_id("cash_card"), 1).ammo_capacity();
     }
     REQUIRE(capacity > std::numeric_limits<std::int32_t>::max());
 

@@ -419,9 +419,9 @@ auto demand(
     DebugLog(DL::Error, DC::Main) << text;
     flush_debug_log();
     if (!is_pool_worker_thread()) { catacurses::endwin(); }
-    // The client shows this line. An exception could end in a Lua script or a handler that goes on.
-    std::cerr << "mcp: the engine is exiting: " << text << ". The game goes on from the last save."
-              << std::endl;
+    // The client shows this line and says where the saves are, which depends on how it started the
+    // game. An exception could end in a Lua script or a handler that goes on.
+    std::cerr << "mcp: the engine is exiting: " << text << std::endl;
     std::_Exit(EXIT_FAILURE);
 }
 
