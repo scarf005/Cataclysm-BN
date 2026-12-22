@@ -1484,6 +1484,14 @@ void map::generate_lightmap_worker(const int zlev) {
         };
         std::vector<smx_acc> smx_accs(my_MAPSIZE);
 
+        // Under a level whose every tile has a floor, no tile sees the sky that openings let in.
+        const auto under_closed_level =
+            !top_floor
+            && std::ranges::none_of(
+                std::views::iota(0, map_cache.cache_x * map_cache.cache_y), [&](const int i) {
+                    return !prev_map_cache.floor_cache[i] && !prev_map_cache.vehicle_floor_cache[i];
+                });
+
         auto process_smx = [&](int smx) {
             auto& local = smx_accs[smx];
             for (int smy = 0; smy < my_MAPSIZE; ++smy) {
@@ -1517,7 +1525,8 @@ void map::generate_lightmap_worker(const int zlev) {
                         return inbounds_light_neighbour(neighbour) && direct_sky(neighbour);
                     };
 
-                    if (!outside_cache[cur_idx] || (!top_floor && has_floor_above(cur_idx))) {
+                    if (!under_closed_level
+                        && (!outside_cache[cur_idx] || (!top_floor && has_floor_above(cur_idx)))) {
                         // Apply light sources for external/internal divide.
                         // Skip outdoor tiles (outside_cache=true) unless they have a ceiling above
                         // without this guard every z=10 tile (all outside) enters the loop.
@@ -1578,6 +1587,8 @@ void map::generate_lightmap_worker(const int zlev) {
                             map_data_light_color(furniture.obj()).value_or(0u));
                     }
 
+                    // Most submaps have no field, and their tiles need not be read.
+                    if (cur_submap->field_count == 0) { continue; }
                     std::ranges::for_each(cur_submap->get_field(sm_ms), [&](auto& fld) {
                         if (!fld.first.is_valid()) {
                             debugmsg(
@@ -2430,6 +2441,10 @@ auto map::apply_seen_surfaces(const tripoint_bub_ms& origin) -> void {
                 }
             }
         }
+        // A surface is as bright as the tiles around it, so a level with no seen tile has none.
+        if (std::ranges::none_of(cache.seen_cache, [](const float seen) { return seen > 0.0f; })) {
+            continue;
+        }
         const auto raw = cache.seen_cache;
         const auto blocked_diagonal = [&](const point& from, const point& to) {
             return diagonal_blocked(cache, from, to);
@@ -2806,10 +2821,26 @@ void map::build_seen_cache(const tripoint_bub_ms& origin, const int target_z) {
             constexpr int z_lo = -OVERMAP_DEPTH;
             constexpr int z_hi = OVERMAP_HEIGHT;
 
+            // No ray crosses a level whose every tile has a floor, so nothing is seen beyond it.
+            const auto is_closed = [&](const int floor_z) {
+                const auto& c = get_cache_ref(floor_z);
+                return !c.has_any_vehicle_floor
+                    && std::ranges::all_of(c.floor_cache, [](const char f) { return f != 0; });
+            };
+            const auto hide_level = [&](const int z) {
+                std::ranges::fill(get_cache(z).seen_cache, 0.0f);
+            };
+
             // Going down: crossing from z=k to z=k-1 is blocked by floor_cache[k].
             // Accumulate one level at a time so each step is a single OR-sweep.
             std::fill(vert_blocked.begin(), vert_blocked.end(), 0);
+            auto closed = false;
             for (int z = new_origin.z() - 1; z >= z_lo; --z) {
+                closed = closed || is_closed(z + 1);
+                if (closed) {
+                    hide_level(z);
+                    continue;
+                }
                 const auto& fc = get_cache(z + 1).floor_cache;
                 std::ranges::
                     transform(vert_blocked, fc, vert_blocked.begin(), [](char a, char b) -> char {
@@ -2835,7 +2866,13 @@ void map::build_seen_cache(const tripoint_bub_ms& origin, const int target_z) {
 
             // Going up: crossing from z=k-1 to z=k is blocked by floor_cache[k].
             std::fill(vert_blocked.begin(), vert_blocked.end(), 0);
+            closed = false;
             for (int z = new_origin.z() + 1; z <= z_hi; ++z) {
+                closed = closed || is_closed(z);
+                if (closed) {
+                    hide_level(z);
+                    continue;
+                }
                 const auto& fc = get_cache(z).floor_cache;
                 std::ranges::
                     transform(vert_blocked, fc, vert_blocked.begin(), [](char a, char b) -> char {
