@@ -172,6 +172,31 @@ TEST_CASE("visibility_prefetch_matches_fresh_pass_after_change", "[vision]") {
     }
 }
 
+/// Takes away a floor above the player that hides the sky. The next map caches are built without
+/// the lightmap, as in a wait that skips time. The full build after it must show the same as before
+/// there was a floor. The GPU has its own copy of the floors, and an old copy still hides the sky.
+TEST_CASE("a_roof_removed_in_a_build_without_lightmap_hides_nothing", "[vision]") {
+    clear_all_state();
+    auto& here = get_map();
+    const auto p = tripoint_bub_ms(60, 60, 0);
+    g->place_player(p);
+    calendar::turn = calendar::turn_zero + 12_hours;
+    g->reset_light_level();
+    const auto seen_above = [&] {
+        here.build_map_cache(p.z());
+        here.update_visibility_cache(p.z() + 2);
+        return here.access_cache(p.z() + 2).visibility_cache;
+    };
+    const auto above = p + tripoint_above;
+    const auto air = here.ter(above);
+    const auto open = seen_above();
+    here.ter_set(above, ter_id("test_t_explosion_roof"));
+    CHECK((seen_above() != open));
+    here.ter_set(above, air);
+    here.build_map_cache(p.z(), true);
+    CHECK((seen_above() == open));
+}
+
 #if defined(CATA_SDL)
 /// Starts a visibility prefetch with a vehicle camera control at the player and a camera one tile
 /// east. On the GPU path the started pass is reused for the same z-level. It is not reused for the

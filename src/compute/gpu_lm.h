@@ -214,6 +214,8 @@ auto prepare_lighting_transparency_output(prepare_lighting_transparency_output_p
 auto mark_lighting_transparency_level_updated(int zlev) -> void;
 auto lighting_transparency_level_is_valid(int zlev) -> bool;
 auto invalidate_lighting_transparency_levels(std::vector<int> const& levels) -> void;
+/// Makes the next lighting run upload every floor, vehicle floor and vehicle obscured level.
+auto invalidate_lighting_floors() -> void;
 
 struct resident_lighting_visibility_params {
     SDL_GPUDevice* device = nullptr;
