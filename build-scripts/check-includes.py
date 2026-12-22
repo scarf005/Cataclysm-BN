@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import shlex
 import subprocess
 import sys
@@ -32,7 +33,7 @@ def check(entry):
     at = command.index("-o")
     del command[at:at + 2]
     # The commands of CMake name the compiler after the launcher.
-    compiler = next(i for i, word in enumerate(command) if word.endswith(("/clang", "/clang++")))
+    compiler = next(i for i, word in enumerate(command) if re.search(r"(clang|gcc|[cg]\+\+)$", word))
     done = subprocess.run([*command[compiler:], "-fsyntax-only", "-w"], cwd=entry["directory"], capture_output=True,
                           text=True)
     return done.returncode, done.stderr
