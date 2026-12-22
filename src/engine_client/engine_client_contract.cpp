@@ -259,11 +259,12 @@ auto travel_click(const travel_operation& operation) -> std::optional<game_clien
     const auto& you = get_avatar();
     const auto step = at - you.bub_pos();
     // The route planner takes no step into a closed door; native movement opens it, or says that it
-    // is locked.
+    // is locked or that a rider opens nothing.
     if (operation.button == "left" && step.z() == 0
         && square_dist(at.xy().raw(), you.bub_pos().xy().raw()) == 1
         && (get_map().can_open_door(&you, at, !get_map().is_outside(you.bub_pos()))
-            || get_map().ter(at)->has_flag("LOCKED"))) {
+            || get_map().ter(at)->has_flag("LOCKED")
+            || (you.is_mounted() && get_map().ter(at)->open && get_map().impassable(at)))) {
         return game_client::input_command{
             .action = action_ident(get_movement_action_from_delta(step, iso_rotate::yes)),
             .input_id = game_client::current_input_id()};

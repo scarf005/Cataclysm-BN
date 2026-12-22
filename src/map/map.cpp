@@ -4715,6 +4715,8 @@ auto map::open_door(const interacting_entity& who, const tripoint_bub_ms& p, con
 }
 
 struct can_open_while_mounted {
+    /// Tells the avatar why not. Only opening does; asking whether a door opens has to be silent.
+    bool tell = false;
     template <typename T> auto operator()(T u) -> bool {
         constexpr auto is_const_char = std::is_same_v<Character*, T>;
         constexpr auto is_char = std::is_same_v<const Character*, T>;
@@ -4722,7 +4724,10 @@ struct can_open_while_mounted {
             if (u->is_mounted()) {
                 auto mon = u->mounted_creature.get();
                 if (!mon->has_flag(MF_MOUNTABLE_DOORS)) {
-                    u->add_msg_if_player(m_info, _("You can't open things while you're riding."));
+                    if (tell) {
+                        u->add_msg_if_player(
+                            m_info, _("You can't open things while you're riding."));
+                    }
                     return false;
                 }
             }
@@ -4746,9 +4751,9 @@ auto map::can_open_door_ter(
 auto map::open_door_ter(
     const interacting_entity& who, const ter_t& ter, const tripoint_bub_ms& p, const bool inside)
     -> bool {
-    if (!can_open_door_ter(static_variant_cast<const_interacting_entity>(who), ter, p, inside)) {
-        return false;
-    }
+    if (has_flag(str_OPENCLOSE_INSIDE, p) && !inside) { return false; }
+
+    if (!std::visit(can_open_while_mounted{.tell = true}, who)) { return false; }
 
     sound_event se;
     se.origin = p;
@@ -4797,9 +4802,9 @@ auto map::can_open_door_furn(
 auto map::open_door_furn(
     const interacting_entity& who, const furn_t& furn, const tripoint_bub_ms& p, const bool inside)
     -> bool {
-    if (!can_open_door_furn(static_variant_cast<const_interacting_entity>(who), furn, p, inside)) {
-        return false;
-    }
+    if (has_flag(str_OPENCLOSE_INSIDE, p) && !inside) { return false; }
+
+    if (!std::visit(can_open_while_mounted{.tell = true}, who)) { return false; }
 
     sound_event se;
     se.origin = p;
@@ -4846,9 +4851,9 @@ auto map::can_open_door_veh(
 auto map::open_door_veh(
     const interacting_entity& who, const optional_vpart_position& vp, const tripoint_bub_ms& p,
     bool inside) -> bool {
-    if (!can_open_door_veh(static_variant_cast<const_interacting_entity>(who), vp, p, inside)) {
-        return false;
-    }
+    if (vp->vehicle().next_part_to_open(vp->part_index(), !inside) < 0) { return false; }
+
+    if (!std::visit(can_open_while_mounted{.tell = true}, who)) { return false; }
 
     if (std::holds_alternative<Character*>(who)) {
         auto& you = *std::get<Character*>(who);

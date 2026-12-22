@@ -29,6 +29,7 @@
 #include "game_client/client_interaction.h"
 #include "game_client/client_memory.h"
 #include "game_client/client_memory_scope.h"
+#include "iexamine.h"
 #include "input.h"
 #include "inventory_ui.h"
 #include "item.h"
@@ -37,6 +38,9 @@
 #include "magic/magic.h"
 #include "magic/magic_teleporter_list.h"
 #include "map/map.h"
+#include "map/mapbuffer.h"
+#include "map/mapdata.h"
+#include "map/submap.h"
 #include "map_helpers.h"
 #include "messages.h"
 #include "monster.h"
@@ -1545,8 +1549,62 @@ auto tile_ids(const tripoint_bub_ms& at) -> std::vector<std::string> {
          | std::ranges::to<std::vector>();
 }
 
+auto absolute(const tripoint_bub_ms& at) -> engine_client::position {
+    return engine_client::world::position_at(at);
+}
+
 auto offers(const tripoint_bub_ms& at, const std::string& id) -> bool {
     return std::ranges::contains(tile_ids(at), id);
+}
+
+/// Whether the square lists the native action `id` as out of reach; the list names it by its label.
+auto blocks(const tripoint_bub_ms& at, const std::string& id) -> bool {
+    return std::ranges::contains(
+        engine_client::blocked_tile_actions(at),
+        get_default_mode_input_context().get_action_name(id),
+        &engine_client::blocked_action::label);
+}
+
+/// Mounting takes the rider to the horse, so the avatar steps aside for it first.
+auto ride_horse_at(const tripoint_bub_ms& at) -> void {
+    auto& you = get_avatar();
+    you.setpos(at + tripoint_south);
+    you.mount_creature(spawn_test_monster("mon_horse", at));
+    REQUIRE(you.is_mounted());
+    REQUIRE(you.bub_pos() == at);
+}
+
+/// What describing a square must leave as it was.
+struct read_trace {
+    std::size_t messages = 0;
+    unsigned int random = 0;
+    int moves = 0;
+    time_point turn;
+    tripoint_bub_ms place;
+    auto operator==(const read_trace&) const -> bool = default;
+};
+auto trace_now() -> read_trace {
+    const auto feed = Messages::feed_since({});
+    const auto& you = get_avatar();
+    return {
+        .messages = static_cast<std::size_t>(std::ranges::fold_left(
+            feed, 0, [](const int sum, const auto& entry) { return sum + entry.count; })),
+        .random = rng_peek(),
+        .moves = you.moves,
+        .turn = calendar::turn,
+        .place = you.bub_pos()};
+}
+
+/// The whole description a client gets of `at`, by the read that serves it.
+auto describe(const tripoint_bub_ms& at) -> engine_client::tile_description {
+    const auto epoch = std::string{"epoch:test"};
+    const auto result = engine_client::describe_tile(
+        {.epoch = epoch,
+         .boundary_id = engine_client::live_boundary_of(epoch),
+         .target = absolute(at)},
+        epoch);
+    REQUIRE(result);
+    return *result;
 }
 
 /// As the controller delivers a command: the session validates the operation at the native
@@ -1570,10 +1628,6 @@ auto deliver(const engine_client::command_operation& operation)
     return session.delivered(*event);
 }
 
-auto absolute(const tripoint_bub_ms& at) -> engine_client::position {
-    return engine_client::world::position_at(at);
-}
-
 struct vehicle_parts {
     bool controls = false;
     bool horn = false;
@@ -1595,6 +1649,18 @@ auto place_vehicle(const tripoint_bub_ms& at, const vehicle_parts& parts) -> voi
 
 auto logged(const std::string& text) -> bool {
     return std::ranges::contains(Messages::feed_since({}), text, &Messages::feed_entry::text);
+}
+
+/// Has the map view take one native action.
+auto run_map_action(const std::string& id) -> void {
+    const auto running = game_session::running();
+    const auto cleanup = on_out_of_scope([&] {
+        game_client::memory::set_input_provider({});
+        game_session::set_running(running);
+    });
+    game_session::set_running(true);
+    game_client::memory::set_input_provider([&](const int /*timeout*/) { return run_action(id); });
+    handle_action();
 }
 
 /// Runs one turn in which the client takes the tile action `id` on `at`, with the activity it
@@ -1799,6 +1865,102 @@ TEST_CASE(
         REQUIRE(travel != actions.end());
         CHECK_FALSE(travel->label.empty());
         CHECK(travel->keys.empty());
+    }
+}
+
+/// A client describes the square under the mouse at every move of it. The test describes squares
+/// that hold each kind of thing a description reads and compares the game before and after.
+TEST_CASE(
+    "describing a square writes no message, draws no random number and spends no move",
+    "[client][interaction][mcp][engine_client_contract][tile_action]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    const auto restore_terrain = restore_on_out_of_scope<catacurses::window>(g->w_terrain);
+    const auto restore_view = restore_on_out_of_scope<tripoint_bub_ms>(g->ter_view_p);
+    g->w_terrain = catacurses::newwin(21, 21, point_zero);
+    g->ter_view_p = pickup_test_pos;
+    auto& here = get_map();
+    auto& you = get_avatar();
+    set_time(calendar::turn_zero + 12_hours);
+    const auto far_door = pickup_test_pos + tripoint(3, 0, 0);
+    const auto near_door = pickup_test_pos + tripoint_east;
+
+    SECTION("a rider and closed doors, wardrobes and vehicle doors, near and far") {
+        for (const auto& door : {far_door, near_door}) {
+            REQUIRE(here.ter_set(door, ter_id("t_door_c")));
+        }
+        ride_horse_at(pickup_test_pos);
+        here.build_map_cache(0, true);
+        for (const auto& door : {far_door, near_door}) {
+            const auto before = trace_now();
+            const auto text = describe(door);
+            CHECK(trace_now() == before);
+            CHECK(std::ranges::none_of(text.actions, [](const auto& action) {
+                return action.id == "open";
+            }));
+            CHECK_FALSE(blocks(door, "open"));
+        }
+    }
+    SECTION("creatures, items, a fire, a vehicle and a square in the dark") {
+        const auto at = [](const int x, const int y) {
+            return pickup_test_pos + tripoint(x, y, 0);
+        };
+        spawn_test_monster("mon_zombie", at(2, 0));
+        spawn_npc(at(-2, 0), "test_talker").set_attitude(NPCATT_KILL);
+        here.add_item(at(0, 2), item::spawn("glock_19", calendar::start_of_cataclysm, 0));
+        here.add_item(at(0, 2), item::spawn("test_backpack"));
+        here.furn_set(at(0, -2), furn_id("f_brazier"));
+        here.add_field(at(0, -2), fd_fire, 1);
+        place_vehicle(at(3, 3), {.controls = true, .horn = true});
+        for (const auto hour : {12_hours, 0_hours}) {
+            set_time(calendar::turn_zero + hour);
+            here.build_map_cache(0, true);
+            const auto before = trace_now();
+            for (const auto& square : here.points_in_radius(pickup_test_pos, 4)) {
+                CHECK_FALSE(describe(square).parts.empty());
+            }
+            CHECK(trace_now() == before);
+        }
+    }
+}
+
+/// The description asks silently, so the native ways to open a door have to give the reason.
+TEST_CASE(
+    "a rider who tries to open a door is told once why it stays shut",
+    "[client][interaction][mcp][tile_action]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    const auto auto_select = override_option("AUTOSELECT_SINGLE_VALID_TARGET", "true");
+    auto& here = get_map();
+    auto& you = get_avatar();
+    const auto refusal = std::string{"You can't open things while you're riding."};
+    const auto east = pickup_test_pos + tripoint_east;
+    const auto refusals = [&] {
+        const auto feed = Messages::feed_since({});
+        const auto found = std::ranges::find(feed, refusal, &Messages::feed_entry::text);
+        return found == feed.end() ? 0 : found->count;
+    };
+    ride_horse_at(pickup_test_pos);
+
+    SECTION("asking is silent, opening is not") {
+        const auto furniture = GENERATE(false, true);
+        if (furniture) {
+            here.furn_set(east, furn_id("f_canvas_door"));
+        } else {
+            REQUIRE(here.ter_set(east, ter_id("t_door_c")));
+        }
+        Messages::clear_messages();
+        CHECK_FALSE(here.can_open_door(&you, east, true));
+        CHECK(refusals() == 0);
+        CHECK_FALSE(here.open_door(&you, east, true));
+        CHECK(refusals() == 1);
+    }
+    SECTION("the open command gives the reason too") {
+        REQUIRE(here.ter_set(east, ter_id("t_door_c")));
+        Messages::clear_messages();
+        run_map_action("open");
+        CHECK(refusals() == 1);
+        CHECK(here.ter(east) == ter_id("t_door_c"));
     }
 }
 

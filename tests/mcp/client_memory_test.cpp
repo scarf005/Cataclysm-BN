@@ -361,6 +361,19 @@ TEST_CASE(
         CHECK(click->action == "UP");
         CHECK_FALSE(click->mouse_position);
     }
+    /// Asking whether the door opens is silent, so only the move tells the rider why it stays shut.
+    SECTION("a closed door beside a rider is a move into it, which says that riders open nothing") {
+        auto& you = get_avatar();
+        const auto dismount = on_out_of_scope([] { clear_all_state(); });
+        // Mounting takes the rider to the horse, so the avatar steps aside for it first.
+        you.setpos(me + tripoint_south);
+        you.mount_creature(spawn_test_monster("mon_horse", me));
+        REQUIRE(you.is_mounted());
+        const auto click = engine_client::travel_click(target(me + tripoint_east));
+        REQUIRE(click);
+        CHECK(click->action == "RIGHT");
+        CHECK_FALSE(click->mouse_position);
+    }
     SECTION("a door further away and open floor stay a click") {
         for (const auto& at : {me + tripoint_east * 3, me + tripoint_west}) {
             const auto click = engine_client::travel_click(target(at));
