@@ -192,6 +192,8 @@ void clear_map() {
 auto make_open_air_uniform() -> void {
     auto& here = get_map();
     for (const auto z : std::views::iota(1, OVERMAP_HEIGHT + 1)) {
+        // `clear_map` leaves the items up here, and a uniform submap has none.
+        clear_items(z);
         for (const auto y : std::views::iota(0, here.getmapsize())) {
             for (const auto x : std::views::iota(0, here.getmapsize())) {
                 auto* const sm = here.get_submap_at(tripoint_bub_ms(x * SEEX, y * SEEY, z));
