@@ -479,8 +479,17 @@ auto world::read( const json &name, file_read_fn reader ) const -> bool
         return false;
     }
     auto contents = memory_istream( std::move( answer.document ) );
-    reader( contents );
-    return true;
+    try {
+        reader( contents );
+        return true;
+    } catch( const std::exception &err ) {
+        // BN reports a damaged part of the map of a V1 world and makes it again.
+        if( info->world_save_format != save_format::V1 || name.at( "kind" ) == "file" ) {
+            throw;
+        }
+        debugmsg( "Failed to read %s: %s", name.dump(), err.what() );
+        return false;
+    }
 }
 
 auto world::read_json( const json &name, file_read_json_fn reader ) const -> bool

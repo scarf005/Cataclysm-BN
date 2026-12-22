@@ -425,6 +425,21 @@ TEST_CASE("map memory outlives a save that failed", "[world][save][map_memory]")
     CHECK(memory.get_symbol(pos) == 7);
 }
 
+/// BN reports a damaged file of a V1 world and makes the part again.
+TEST_CASE("a damaged file of a V1 world is reported and not loaded", "[world]") {
+    auto place = temporary_world("damaged_", save_format::V1);
+    auto w = world(&place.info);
+    w.allow_saves();
+    write_dimension_save_records(w, "");
+    auto found = true;
+    const auto damaged = [](std::istream&) { throw std::runtime_error("bad save data"); };
+    const auto text = capture_debugmsg_during([&]() {
+        found = w.read_overmap("", dimension_save_om, damaged);
+    });
+    CHECK_FALSE(found);
+    CHECK(text.contains("bad save data"));
+}
+
 TEST_CASE("delete_dimension_data rejects unsafe dimension ids", "[world]") {
     auto* const w = g->get_active_world();
     REQUIRE(w != nullptr);
