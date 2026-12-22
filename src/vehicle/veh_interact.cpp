@@ -10,6 +10,7 @@
 #include "character.h"
 #include "character_functions.h"
 #include "character_id.h"
+#include "craft/consume_requirements.h"
 #include "debug.h"
 #include "engine_client/engine_client_component.h"
 #include "enums.h"
@@ -3847,13 +3848,9 @@ void veh_interact::complete_vehicle(Character& who) {
                 base = spawn_debug_install_base(vpinfo);
             } else {
                 // Consume items, extracting the specific base item for the installed part.
-                for (const auto& e : reqs.get_components()) {
-                    for (auto& obj : who.consume_items(e, 1, is_crafting_component)) {
-                        if (obj->typeId() == vpinfo.item) { base = std::move(obj); }
-                    }
+                for (auto& obj : crafting::consume_requirements(who, reqs)) {
+                    if (obj->typeId() == vpinfo.item) { base = std::move(obj); }
                 }
-
-                for (const auto& e : reqs.get_tools()) { who.consume_tools(e); }
             }
             if (!base) {
                 if (!using_debug_hammerspace) {

@@ -1,14 +1,21 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "catch/catch.hpp"
+#include "client_screen_support.h"
+#include "construction.h"
+#include "construction_partial.h"
+#include "craft/construction_group.h"
 #include "debug.h"
 #include "item.h"
 #include "item_conservation.h"
 #include "map/map.h"
 #include "map_helpers.h"
+#include "mcp/mcp_session.h"
 #include "player_activity.h"
 #include "player_helpers.h"
 #include "state_helpers.h"
+#include "trap.h"
+#include "uistate.h"
 #include "vehicle/veh_interact.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
@@ -16,9 +23,12 @@
 
 #include <cstdint>
 #include <map>
+#include <ranges>
 #include <string>
 
 namespace {
+
+using namespace client_screen_test;
 
 /// Amounts by type, as text that a failed check can show.
 auto as_text(const std::map<std::string, std::int64_t>& amounts) -> std::string {
@@ -36,12 +46,30 @@ auto things() -> std::string { return as_text(item_conservation::amounts_around(
 
 auto reset() -> avatar& {
     clear_all_state();
+    if (get_map().partial_con_at(site)) { get_map().partial_con_remove(site); }
     auto& you = get_avatar();
     clear_character(you, false);
     you.setpos(map_local_to_abs(get_map(), standing));
     you.worn.push_back(item::spawn("test_backpack"));
     set_time(calendar::turn_zero + 12_hours);
     return you;
+}
+
+auto on_ground(const std::string& id, const int amount) -> void {
+    for (const auto _ : std::views::iota(0, amount)) {
+        get_map().add_item(standing, item::spawn(id));
+    }
+}
+
+/// How many components of type `id` lie in the unfinished construction.
+auto built_in(const std::string& id) -> int {
+    const auto* const found = get_map().partial_con_at(site);
+    REQUIRE(found != nullptr);
+    auto amount = 0;
+    for (const auto* thing : found->components) {
+        if (thing->typeId() == itype_id(id)) { ++amount; }
+    }
+    return amount;
 }
 
 /// A vehicle of two frames in a row and the activity that ends by adding a third one.
@@ -65,6 +93,133 @@ auto start_frame_install(avatar& you) -> vehicle& {
 }
 
 } // namespace
+
+/// A construction with several groups of materials asks which to use for each group. This builds a
+/// sign, whose board and posts can both be planks, with every choice for the board, and counts the
+/// materials whenever a menu waits: a save from under it must hold them all. At the end the sign
+/// holds the three pieces of wood it needs, also when both groups use the same type.
+TEST_CASE("construction menus wait before materials are taken", "[construction][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    const auto ui_state = restore_on_out_of_scope<uistatedata>(uistate);
+    uistate = uistatedata{};
+    const auto board = GENERATE(0, 1, 2);
+    CAPTURE(board);
+    auto& you = reset();
+    on_ground("test_plank", 2);
+    on_ground("test_panel", 1);
+    you.i_add(item::spawn("test_plank"));
+    you.i_add(item::spawn("test_plank"));
+    you.invalidate_crafting_inventory();
+    get_map().build_map_cache(0, true);
+    const auto before = things();
+
+    const auto screen = screen_guard{};
+    const auto group = construction_group_str_id("test_plank_sign");
+    auto menus = 0;
+    auto reads = 0;
+    open_stack(
+        [] { construction_menu(false); },
+        [&](const snapshot_t&, const screen_view& top) -> input_event {
+            switch (reads++) {
+                case 0:
+                    return invoke_event(top, "construction:filter", {.text = group->name()});
+                case 1:
+                    return invoke_event(
+                        top, "bn:activate:construction:select", {.row = "group:" + group.str()});
+                case 2:
+                    return run_action("RIGHT");
+                default:
+                    break;
+            }
+            CHECK(things() == before);
+            CHECK(get_map().tr_at(site).is_null());
+            const auto moves_down = reads - 4;
+            if (menus == 0 && moves_down < board) { return run_action("DOWN"); }
+            ++menus;
+            return run_action("CONFIRM");
+        });
+    CHECK(menus > 0);
+    CHECK(things() == before);
+    CHECK(built_in("test_plank") + built_in("test_panel") == 3);
+    CHECK(built_in("test_plank") >= 2);
+    REQUIRE(you.activity);
+    CHECK(you.activity->id() == activity_id("ACT_BUILD"));
+}
+
+/// A client that falls behind while such a menu waits cannot close it, so the engine saves nothing
+/// and the last save stays. This checks that no save happens and that nothing was taken by then.
+TEST_CASE(
+    "a client that falls behind loses no construction materials", "[construction][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    const auto ui_state = restore_on_out_of_scope<uistatedata>(uistate);
+    uistate = uistatedata{};
+    auto& you = reset();
+    on_ground("test_plank", 3);
+    on_ground("test_panel", 1);
+    you.i_add(item::spawn("test_plank"));
+    you.i_add(item::spawn("test_plank"));
+    you.invalidate_crafting_inventory();
+    get_map().build_map_cache(0, true);
+    const auto before = things();
+
+    const auto screen = screen_guard{};
+    const auto group = construction_group_str_id("test_plank_sign");
+    struct client_gone {};
+    auto saves = 0;
+    auto parting = bn::mcp::parting_save{[&] { ++saves; }};
+    auto reads = 0;
+    const auto build = [&] {
+        open_stack(
+            [] { construction_menu(false); },
+            [&](const snapshot_t&, const screen_view& top) -> input_event {
+                switch (reads++) {
+                    case 0:
+                        return invoke_event(top, "construction:filter", {.text = group->name()});
+                    case 1:
+                        return invoke_event(
+                            top, "bn:activate:construction:select",
+                            {.row = "group:" + group.str()});
+                    case 2:
+                        return run_action("RIGHT");
+                    // The board; the menu for the posts is the one that stays open.
+                    case 3:
+                        return run_action("CONFIRM");
+                    default:
+                        break;
+                }
+                if (!parting.cancels_prompt()) { throw client_gone{}; }
+                return input_event(KEY_ESCAPE, input_event_t::keyboard);
+            });
+    };
+    CHECK_THROWS_AS(build(), client_gone);
+    CHECK(saves == 0);
+    CHECK(things() == before);
+}
+
+/// Installing a part asks which welder to use when there are two. This counts what the character
+/// has while that menu waits, and checks that the finished part costs one plank and the charges.
+TEST_CASE("vehicle part menus wait before materials are taken", "[vehicle][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    get_map().add_item(standing, item::spawn("test_charged_welder", calendar::turn, 200));
+    const auto& veh = start_frame_install(you);
+    const auto before = things();
+    auto expected = item_conservation::amounts_around(standing);
+    expected.erase("test_plank#0");
+    expected["test_charged_welder#0#charges"] -= 100;
+
+    const auto screen = screen_guard{};
+    auto menus = 0;
+    open_stack([&] { veh_interact::complete_vehicle(you); },
+               [&](const snapshot_t&, const screen_view&) -> input_event {
+                   ++menus;
+                   CHECK(things() == before);
+                   return run_action("CONFIRM");
+               });
+    CHECK(menus == 1);
+    CHECK(veh.part_count() == 3);
+    CHECK(things() == as_text(expected));
+}
 
 /// The frame next to the new one can be gone when the installation ends. The part has no place
 /// then, and the character must keep the materials and the charges of the tools.
