@@ -95,6 +95,8 @@ private:
     std::chrono::steady_clock::duration activity_period_{};
     /// The earliest time a running activity is published again.
     std::chrono::steady_clock::time_point next_activity_publish_{};
+    /// When the screen at this boundary goes on without input; none for a screen that waits.
+    std::optional<std::chrono::steady_clock::time_point> refresh_at_;
     /// Newest event sequence written to the client since its snapshot.
     engine_client::counter delivered_through_ = 0;
     /// A step of the map the client holds down: while it is held and the map is the screen waiting

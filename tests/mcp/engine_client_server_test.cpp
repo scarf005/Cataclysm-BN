@@ -922,6 +922,24 @@ TEST_CASE("a follower told to guard is shown where they stand", "[mcp][engine_cl
     CHECK(plan.at("legs").front().at("label") == "Guard");
 }
 
+/// The snake of the portable console moves while its player does nothing. A screen that says so
+/// gets a timeout as its input; any other screen waits until the client sends something or leaves.
+TEST_CASE("only a timed screen goes on without its client", "[engine_client_server]") {
+    const auto refresh_ms = GENERATE(0, 1);
+    auto context = input_context("SNAKE");
+    const auto input = game_client::input_context_scope(context, "SNAKE");
+    const auto screen = engine_client::screen_scope(
+        context, "snake",
+        {.role = "screen", .view = [&](const engine_client::boundary_state&) {
+             return engine_client::screen_view{.refresh_ms = refresh_ms};
+         }});
+    game_client::begin_input_boundary();
+    auto client = held_walk{};
+    CHECK(client.prompt() == (refresh_ms > 0));
+    REQUIRE(client.test.queued.size() == (refresh_ms > 0 ? 1 : 0));
+    if (refresh_ms > 0) { CHECK(client.test.queued.front().key == "TIMEOUT"); }
+}
+
 TEST_CASE(
     "a held walk takes one step per prompt until it is released",
     "[engine_client_server][held_walk]") {

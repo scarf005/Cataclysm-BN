@@ -322,7 +322,15 @@ engine_server::engine_server(mcp_host host, engine_options options)
         "Read the screen with bn.observe and play with bn.press, or read bn.interaction and play with bn.interact.";
 }
 
-auto engine_server::begin_boundary(std::ostream& out) -> bool { return publish_boundary(out); }
+auto engine_server::begin_boundary(std::ostream& out) -> bool {
+    const auto published = publish_boundary(out);
+    const auto state = session_.boundary();
+    const auto wait = std::chrono::milliseconds{
+        state && state->stack && !state->stack->empty() ? state->stack->back().refresh_ms : 0};
+    refresh_at_.reset();
+    if (wait.count() > 0) { refresh_at_ = std::chrono::steady_clock::now() + wait; }
+    return published;
+}
 
 auto engine_server::between_frames(std::ostream& out) -> bool {
     // A direct command is not queued until its complete bounded receipt frame is written.
@@ -334,6 +342,13 @@ auto engine_server::between_frames(std::ostream& out) -> bool {
         if (!flush_push(out)) { return false; }
     }
     if (walk_ && !host_.has_input()) { step_walk(); }
+    if (refresh_at_ && host_.wait_input && !host_.has_input()) {
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(
+            *refresh_at_ - std::chrono::steady_clock::now());
+        if (!host_.wait_input(static_cast<int>(left.count()))) {
+            return host_.submit({{.key = "TIMEOUT", .input_id = game_client::current_input_id()}});
+        }
+    }
     return true;
 }
 
