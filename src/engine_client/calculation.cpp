@@ -32,7 +32,6 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
 #include <iostream>
 #include <mutex>
 #include <set>
@@ -63,7 +62,8 @@ constexpr auto max_line = size_t{4} * 1024 * 1024;
 struct limits {
     /// The longest line with an answer. exp-server has the same limit.
     size_t answer = max_line;
-    /// Far above the time of the calculation, so that only a broken server exceeds it.
+    /// How long the server may be silent. Only a broken one is silent for so long: it says every
+    /// two seconds that a slow calculation goes on, however long that takes on a busy machine.
     std::chrono::seconds patience = std::chrono::seconds(5);
 };
 
@@ -206,7 +206,8 @@ public:
         generation_ = now;
         const auto own = limits_of(name);
         longest_ = own.answer;
-        deadline_ = clock_type::now() + own.patience;
+        patience_ = own.patience;
+        deadline_ = clock_type::now() + patience_;
         const auto reused = handle_ != no_socket;
         // A repeat keeps the id, so that a server could recognize it.
         const auto request = json{{"id", ++id_}, {"method", name}, {"params", input}};
@@ -222,6 +223,7 @@ private:
     auto disconnect() -> void {
         if (handle_ != no_socket) { close_socket(handle_); }
         handle_ = no_socket;
+        rest_.clear();
     }
 
     /// After this error the next bytes of the connection could belong to anything.
@@ -297,9 +299,15 @@ private:
         }
         if (line.size() > max_line) { return std::unexpected("the request is too long"); }
         if (!send_all(line)) { return broken("the server did not take the request"); }
-        if (!receive_line(line)) { return broken("the server did not answer"); }
-
-        auto reply = json::parse(line, nullptr, false);
+        auto reply = json{};
+        auto notice = game_client::waiting_notice{};
+        do {
+            if (!receive_line(line, notice)) { return broken("the server did not answer"); }
+            reply = json::parse(line, nullptr, false);
+            deadline_ = clock_type::now() + patience_;
+        } while (reply.is_object() && reply.value("method", json{}) == "exp.calc.working");
+        // The server sends nothing after an answer.
+        if (!rest_.empty()) { return broken("the server sent more than an answer"); }
         if (!reply.is_object() || reply.value("id", json{}) != request.at("id")
             || reply.contains("result") == reply.contains("error")) {
             return broken("the server sent something else than an answer");
@@ -337,12 +345,17 @@ private:
 #endif
     }
 
-    /// The server sends nothing without a request, so an answer ends with the bytes received.
-    auto receive_line(std::string& line) -> bool {
-        line.clear();
+    auto receive_line(std::string& line, game_client::waiting_notice& notice) -> bool {
         char buffer[16384];
-        auto notice = game_client::waiting_notice{};
+        auto searched = size_t{0};
         while (limit_wait()) {
+            if (const auto end = rest_.find('\n', searched); end != std::string::npos) {
+                line.assign(rest_, 0, end);
+                rest_.erase(0, end + 1);
+                return end < longest_;
+            }
+            searched = rest_.size();
+            if (searched >= longest_) { return false; }
             // Only the game thread may write to the client.
             if (!is_pool_worker_thread() && !is_readable()) {
                 notice.refresh();
@@ -350,10 +363,8 @@ private:
             }
             const auto count = recv(handle_, buffer, static_cast<int>(sizeof(buffer)), 0);
             if (count < 0 && was_interrupted()) { continue; }
-            if (count <= 0 || line.size() + static_cast<size_t>(count) > longest_) { return false; }
-            line.append(buffer, static_cast<size_t>(count));
-            const auto* const end = std::memchr(buffer, '\n', static_cast<size_t>(count));
-            if (end != nullptr) { return end == buffer + count - 1; }
+            if (count <= 0) { return false; }
+            rest_.append(buffer, static_cast<size_t>(count));
         }
         return false;
     }
@@ -362,7 +373,10 @@ private:
     std::uint64_t generation_ = 0;
     std::uint64_t id_ = 0;
     size_t longest_ = max_line;
+    std::chrono::seconds patience_{};
     clock_type::time_point deadline_;
+    /// What came after the last whole line.
+    std::string rest_;
 };
 
 } // namespace

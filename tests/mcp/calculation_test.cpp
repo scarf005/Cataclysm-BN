@@ -31,6 +31,7 @@
 #    include <algorithm>
 #    include <atomic>
 #    include <chrono>
+#    include <fcntl.h>
 #    include <functional>
 #    include <netinet/in.h>
 #    include <optional>
@@ -47,6 +48,10 @@ using nlohmann::json;
 
 /// Returns the line to send back for one request. An empty line closes the connection.
 using script = std::function<auto(const json& request)->std::string>;
+/// The same, and `tell` sends a line before that.
+using telling_script = std::function<
+    auto(const json& request, const std::function<auto(const std::string&)->void>& tell)
+        ->std::string>;
 
 auto line_of(const json& request, const json& rest) -> std::string {
     auto reply = json{{"jsonrpc", "2.0"}, {"id", request.at("id")}};
@@ -57,7 +62,12 @@ auto line_of(const json& request, const json& rest) -> std::string {
 /// A server that greets with any token and answers calculations from a script, one connection at a
 /// time. The configured server returns when it is destroyed.
 struct scripted_server {
-    explicit scripted_server(script answer) {
+    explicit scripted_server(script answer)
+        : scripted_server(
+              telling_script([answer = std::move(answer)](const json& request, const auto&) {
+                  return answer(request);
+              })) {}
+    explicit scripted_server(telling_script answer) {
         listener = socket(AF_INET, SOCK_STREAM, 0);
         auto address = sockaddr_in{};
         address.sin_family = AF_INET;
@@ -94,9 +104,12 @@ private:
         return false;
     }
 
-    auto serve(int peer, const script& answer, const std::stop_token& stop) -> void {
+    auto serve(int peer, const telling_script& answer, const std::stop_token& stop) -> void {
         ++connections;
         const auto cleanup = on_out_of_scope([peer] { close(peer); });
+        const auto tell = [peer](const std::string& text) {
+            send(peer, text.data(), text.size(), 0);
+        };
         auto line = std::string{};
         auto c = char{};
         while (wait_for(peer, stop) && recv(peer, &c, 1, 0) == 1) {
@@ -109,9 +122,9 @@ private:
             const auto reply =
                 request.at("method") == "exp.calc.hello"
                     ? line_of(request, {{"result", {{"version", 1}}}})
-                    : answer(request);
+                    : answer(request, tell);
             if (reply.empty()) { return; }
-            send(peer, reply.data(), reply.size(), 0);
+            tell(reply);
         }
     }
 
@@ -337,7 +350,8 @@ TEST_CASE("a calculation does not wait twice for a server that takes nobody", "[
     auto waiting = std::vector<int>{listener};
     const auto cleanup = on_out_of_scope([&] { std::ranges::for_each(waiting, close); });
     for (auto i = 0; i < 4; ++i) {
-        waiting.push_back(socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0));
+        waiting.push_back(socket(AF_INET, SOCK_STREAM, 0));
+        fcntl(waiting.back(), F_SETFL, O_NONBLOCK);
         connect(waiting.back(), reinterpret_cast<const sockaddr*>(&address), size);
     }
     calculation::use_server({.port = ntohs(address.sin_port), .token = "secret"});
@@ -358,7 +372,7 @@ TEST_CASE("only an overmap may be longer than 4 MiB", "[calculation][overmap]") 
     CHECK(answer.has_value() == (length < size_t{16} << 20));
 }
 
-/// The limit for an overmap is a minute, but the end of the server ends the wait at once.
+/// The wait for an overmap goes on while the server says that it works, and ends with the server.
 TEST_CASE("the wait for an overmap is long and ends with the server", "[calculation][overmap]") {
     static auto shown = std::vector<game_client::loading_progress>{};
     shown.clear();
@@ -387,6 +401,37 @@ TEST_CASE("the wait for an overmap is long and ends with the server", "[calculat
         CHECK_FALSE(calculation::ask("overmap.generate/1", nullptr).has_value());
         CHECK(waited() < std::chrono::seconds(3));
         CHECK(shown.empty());
+    }
+}
+
+/// Each line that says that the work goes on renews the time. The first ones take longer than the 5
+/// seconds of this calculation, and the last one may share a packet with the answer.
+TEST_CASE("a calculation goes on while the server says that it works", "[calculation]") {
+    const auto working = std::string("{\"jsonrpc\":\"2.0\",\"method\":\"exp.calc.working\"}\n");
+    const auto start = std::chrono::steady_clock::now();
+    const auto waited = [&] { return std::chrono::steady_clock::now() - start; };
+    SECTION("until the answer") {
+        const auto server = scripted_server([&](const json& request, const auto& tell) {
+            for (auto i = 0; i < 2; ++i) {
+                std::this_thread::sleep_for(std::chrono::seconds(3));
+                tell(working);
+            }
+            return working + line_of(request, {{"result", 1}});
+        });
+        CHECK(calculation::ask("test/1", nullptr) == json(1));
+        CHECK(waited() >= std::chrono::seconds(6));
+        CHECK(calculation::ask("test/1", nullptr) == json(1));
+        CHECK(server.connections == 1);
+    }
+    SECTION("until the server falls silent") {
+        const auto server = scripted_server([&](const json&, const auto& tell) {
+            tell(working);
+            std::this_thread::sleep_for(std::chrono::seconds(7));
+            return std::string{};
+        });
+        CHECK(calculation::ask("test/1", nullptr).error() == "the server did not answer");
+        CHECK(waited() >= std::chrono::seconds(5));
+        CHECK(waited() < std::chrono::seconds(7));
     }
 }
 

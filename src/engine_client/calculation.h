@@ -13,8 +13,8 @@
 /// token in the environment. Tests and tools get them from `exp-server --calculate-for PROGRAM`.
 ///
 /// Any thread may ask, also while it holds a lock: the server answers without the game, the client
-/// or another request, and the wait has a limit for each name. The game thread tells the client
-/// that it waits. A calculation is pure, so asking twice is harmless. Pass a `seed` from the
+/// or another request, and it may be silent only for a limited time. The game thread tells the
+/// client that it waits. A calculation is pure, so asking twice is harmless. Pass a `seed` from the
 /// caller's own random engine to a rule that needs chance.
 namespace calculation {
 
