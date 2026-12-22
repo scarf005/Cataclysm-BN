@@ -41,7 +41,7 @@
 #include "vehicle/vpart_position.h"
 #include "visitable.h"
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #include <SDL3/SDL.h>
 #endif
 
@@ -2828,7 +2828,7 @@ inventory_drop_selector::inventory_drop_selector( player &p,
         const inventory_selector_preset &preset ) :
     inventory_multiselector( p, preset, _( "ITEMS TO DROP" ) )
 {
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     // allow user to type a drop number without dismissing virtual keyboard after each keypress
     ctxt.allow_text_entry = true;
 #endif

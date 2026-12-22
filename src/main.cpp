@@ -78,7 +78,7 @@ class ui_adaptor;
 #include "preload_config.h"
 #include "sdlsound.h"
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_system.h>
 #include <android/log.h>
@@ -251,7 +251,7 @@ int APIENTRY WinMain( HINSTANCE /* hInstance */, HINSTANCE /* hPrevInstance */,
 {
     int argc = __argc;
     char **argv = __argv;
-#elif defined(__ANDROID__)
+#elif defined(CATA_ANDROID_APP)
 extern "C" int SDL_main( int argc, char **argv ) {
 #else
 int main( int argc, char *argv[] )
@@ -282,7 +282,7 @@ int main( int argc, char *argv[] )
         };
     };
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     // Start the standard output logging redirector
     start_logger( "cdda" );
 
@@ -300,7 +300,7 @@ int main( int argc, char *argv[] )
 #endif
 #endif
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     PATH_INFO::init_user_dir( external_storage_path );
 #else
 #   if defined(USE_HOME_DIR) || defined(USE_XDG_DIR)
@@ -818,7 +818,7 @@ int main( int argc, char *argv[] )
         }
     };
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     if( !dir_exist( PATH_INFO::user_dir() ) ) {
         check_dir_good( PATH_INFO::user_dir() );
         std::string external_storage_path( SDL_GetAndroidExternalStoragePath() );

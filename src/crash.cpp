@@ -76,7 +76,7 @@ extern "C" {
         dump_to( minidump_file.c_str() );
 #endif
         std::ostringstream log_text;
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
         // At this point, Android JVM is already doomed
         // No further UI interaction (including the SDL message box)
         // Show a dialogue at next launch
@@ -108,7 +108,7 @@ extern "C" {
             fwrite( log_text.str().data(), 1, log_text.str().size(), file );
             fclose( file );
         }
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
         // Create a placeholder dummy file "config/crash.log.prompt"
         // to let the app show a dialog box at next start
         file = fopen( ( crash_log_file + ".prompt" ).c_str(), "w" );

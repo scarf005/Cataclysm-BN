@@ -9,7 +9,7 @@
 #include <vector>
 #include <optional>
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
 #include <algorithm>
 #include <list>
 #endif
@@ -133,21 +133,21 @@ struct input_event {
     std::string action;
     std::optional<game_client::interaction_event> interaction;
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     // Used exclusively by the quick shortcuts to determine how stale a shortcut is
     int shortcut_last_used_action_counter;
 #endif
 
     input_event() : edit_refresh( false ) {
         type = input_event_t::error;
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
         shortcut_last_used_action_counter = 0;
 #endif
     }
     input_event( int s, input_event_t t )
         : type( t ), edit_refresh( false ) {
         sequence.push_back( s );
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
         shortcut_last_used_action_counter = 0;
 #endif
     }
@@ -158,7 +158,7 @@ struct input_event {
         sequence.push_back( input );
     }
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     input_event( const input_event &other ) = default;
     input_event &operator=( const input_event &other ) = default;
 #endif
@@ -381,14 +381,14 @@ extern input_manager inp_mngr;
 class input_context
 {
     public:
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
         // Whatever's on top is our current input context.
         static std::list<input_context *> input_context_stack;
 #endif
 
         input_context() : registered_any_input( false ), category( "default" ),
             coordinate_input_received( false ), handling_coordinate_input( false ) {
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
             input_context_stack.push_back( this );
             allow_text_entry = false;
 #endif
@@ -397,13 +397,13 @@ class input_context
         // outside that window can be ignored
         input_context( const std::string &category ) : registered_any_input( false ), category( category ),
             coordinate_input_received( false ), handling_coordinate_input( false ) {
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
             input_context_stack.push_back( this );
             allow_text_entry = false;
 #endif
         }
 
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
         input_context( const input_context &other ) : input_context() {
             *this = other;
         }

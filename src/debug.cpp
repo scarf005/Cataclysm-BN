@@ -377,7 +377,7 @@ static void debug_error_prompt(
     } );
 
     auto ctxt = input_context( "DEBUG_MSG" );
-#if defined(__ANDROID__)
+#if defined(CATA_ANDROID_APP)
     ctxt.register_manual_key( 'C' );
     ctxt.register_manual_key( 'I' );
     ctxt.register_manual_key( ' ' );
