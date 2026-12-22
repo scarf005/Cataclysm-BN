@@ -40,6 +40,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <zlib.h>
 
 namespace {
 using nlohmann::json;
@@ -227,8 +228,12 @@ public:
         const auto reused = handle_ != no_socket;
         // A repeat keeps the id, so that the server applies a change of the world only once.
         auto request = json{{"id", ++id_}, {"method", asked.name}, {"params", asked.input}};
-        if (asked.document) { request["bytes"] = asked.document->size(); }
         const auto document = asked.document.value_or(std::string_view{});
+        if (asked.document) {
+            request["bytes"] = document.size();
+            request["crc32"] =
+                crc32_z(0, reinterpret_cast<const Bytef*>(document.data()), document.size());
+        }
         auto answer = attempt(request, document);
         // The server may have closed an old connection. A second request changes nothing there.
         if (!answer && reused && !is_open() && clock_type::now() < deadline_) {

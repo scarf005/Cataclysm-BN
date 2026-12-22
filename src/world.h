@@ -209,7 +209,7 @@ class world
         bool saves_allowed = false;
 
         auto open() const -> void;
-        auto request( const std::string &method, const nlohmann::json &params,
+        auto request( const std::string &method, nlohmann::json params,
                       std::optional<std::string_view> document = std::nullopt ) const
         -> calculation::world_answer;
         auto exists( const nlohmann::json &name ) const -> bool;

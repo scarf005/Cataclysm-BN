@@ -37,6 +37,8 @@ using nlohmann::json;
 
 /// The world that exp-server has open. It has one at a time, and only tests make more.
 auto opened_world = static_cast<const world *>( nullptr );
+/// Its number. Every request repeats it, so that a late one cannot reach the next world.
+auto opened_number = uint64_t {0};
 
 /// The server can have another current folder than this program.
 auto whole_path( const std::string &path ) -> std::string
@@ -360,7 +362,7 @@ world::~world()
     }
     opened_world = nullptr;
     try {
-        ask( "world.close", json::object() );
+        ask( "world.close", {{ "world", opened_number }} );
     } catch( const std::exception &err ) {
         // The server closes it at the latest when this program ends.
         dbg( DL::Error ) << "Unable to close world " << info->folder_path() << ": " << err.what();
@@ -371,19 +373,21 @@ auto world::open() const -> void
 {
     opened_world = nullptr;
     create_database( *info );
-    ask( "world.open", {{ "folder", whole_path( info->folder_path() ) }} );
+    opened_number = ask( "world.open", {{ "folder", whole_path( info->folder_path() ) }} )
+    .result.at( "world" ).get<uint64_t>();
     opened_world = this;
     if( saves_allowed ) {
-        ask( "world.loaded", json::object() );
+        request( "world.loaded", json::object() );
     }
 }
 
-auto world::request( const std::string &method, const json &params,
+auto world::request( const std::string &method, json params,
                      const std::optional<std::string_view> document ) const -> calculation::world_answer
 {
     if( opened_world != this ) {
         open();
     }
+    params["world"] = opened_number;
     return ask( method, params, document );
 }
 
