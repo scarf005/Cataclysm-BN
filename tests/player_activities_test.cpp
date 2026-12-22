@@ -204,11 +204,27 @@ TEST_CASE("fill_liquid_ends_when_its_vehicle_or_tank_is_gone", "[activity][fluid
         vehicle->part_removal_cleanup();
         REQUIRE(vehicle->install_part(tripoint_mnt_veh::zero(), vpart_id("seat"), true) == tank);
     }
+    auto* other = static_cast<class vehicle*>(nullptr);
+    SECTION("another vehicle has the place of the vehicle") {
+        here.destroy_vehicle(vehicle);
+        const auto second = tripoint_mnt_veh(1, 0, 0);
+        other =
+            here.add_vehicle(vproto_id("none"), source + tripoint_rel_ms::west(), 0_degrees, 0, 0);
+        REQUIRE(other);
+        const auto frame = vpart_id("frame_vertical");
+        REQUIRE(other->install_part(tripoint_mnt_veh::zero(), frame, true) >= 0);
+        REQUIRE(other->install_part(second, vpart_id("tank_small"), true) == tank);
+        here.add_vehicle_to_cache(other);
+        REQUIRE(other->bub_part_location(tank) == source);
+        REQUIRE(other->part(tank).ammo_set(itype_id("water_clean"), 200) > 0);
+    }
+    const auto water = other ? other->part(tank).ammo_remaining() : 0;
     const auto message = capture_debugmsg_during([&]() {
         activity_handlers::fill_liquid_do_turn(&activity, &you);
     });
     CHECK(message.contains("Lost track of vehicle source"));
     CHECK(activity.is_null());
+    if (other) { CHECK(other->part(tank).ammo_remaining() == water); }
 }
 
 TEST_CASE("boltcut", "[activity][boltcut]") {
