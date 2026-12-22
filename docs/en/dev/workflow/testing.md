@@ -22,6 +22,17 @@ just test mcp "[weather]"
 
 The game itself has no such variable. Start it with `exp-server --calculate-for PROGRAM`.
 
+## Running every case
+
+To run every case of one or more test programs, split them into parts of about equal length:
+
+```sh
+build-scripts/run-test-parts.py out/build/linux-full/tests/cata_test-mcp
+```
+
+The script remembers how long each case took, prints the failures of all parts at the end, and fails
+if a case did not run exactly once.
+
 ## Playtesting pull requests
 
 Use [`just playtest [--os OS] <PR URL>`](tooling.md#playtesting-pull-requests) to download and launch
