@@ -18,6 +18,7 @@
 #include "catalua_serde.h"
 #include "character.h"
 #include "character_martial_arts.h"
+#include "craft/consume_requirements.h"
 #include "craft_command.h"
 #include "crafting.h"
 #include "creature.h"
@@ -1579,15 +1580,10 @@ void cata::detail::reg_character( sol::state &lua )
             int size = opts.get_or( "count", 1 );
             inventory map_inv;
             map_inv.form_from_map( ch.bub_pos(), range );
-            for( const auto &it : req.get_components() )
-            {
-                auto chosen = ch.select_item_component( it, size, map_inv, true );
-                if( chosen.use_from == usage_from::cancel ) {
-                    return false;
-                }
-                ch.consume_items( chosen, size );
-            }
-            return true;
+            auto cancelled = false;
+            crafting::consume_requirements( ch, { {}, {}, ( req * size ).get_components() },
+            { .nearby = map_inv, .filter = return_true<item>, .cancelled = &cancelled } );
+            return !cancelled;
         } );
 
         DOC( "Consumes items from inventory based on item component list" );

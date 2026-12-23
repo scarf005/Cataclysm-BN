@@ -1,11 +1,15 @@
 #include "avatar.h"
 #include "calendar.h"
+#include "catalua/catalua_impl.h"
+#include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "construction.h"
 #include "construction_partial.h"
 #include "craft/construction_group.h"
+#include "craft/consume_requirements.h"
 #include "debug.h"
+#include "init.h"
 #include "item.h"
 #include "item_conservation.h"
 #include "magic/magic.h"
@@ -14,6 +18,7 @@
 #include "mcp/mcp_session.h"
 #include "player_activity.h"
 #include "player_helpers.h"
+#include "requirements.h"
 #include "state_helpers.h"
 #include "trap.h"
 #include "uistate.h"
@@ -171,8 +176,8 @@ TEST_CASE(
     auto& you = reset();
     on_ground("test_plank", 3);
     on_ground("test_panel", 1);
-    you.i_add(item::spawn("test_plank"));
-    you.i_add(item::spawn("test_plank"));
+    // Three on each side: whatever the board takes, the posts have a choice left.
+    for (const auto _ : std::views::iota(0, 3)) { you.i_add(item::spawn("test_plank")); }
     you.invalidate_crafting_inventory();
     get_map().build_map_cache(0, true);
     const auto before = things();
@@ -287,6 +292,69 @@ TEST_CASE("a spell asks before it takes materials", "[magic][conservation]") {
     CHECK(menus_before_taking([&] { cast.use_components(you); }) == 1);
     CHECK(you.amount_of(itype_id("test_plank")) + you.amount_of(itype_id("test_panel")) == 1);
     CHECK(get_map().i_at(standing).size() == 5);
+}
+
+/// The caster of the same spell has one plank and one panel. The second group can only be the
+/// panel, though more planks lie on the ground.
+TEST_CASE("a spell does not count materials on the ground", "[magic][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    on_ground("test_plank", 5);
+    you.i_add(item::spawn("test_plank"));
+    you.i_add(item::spawn("test_panel"));
+    you.invalidate_crafting_inventory();
+    const auto cast = spell(spell_id("test_spell_with_materials"));
+    CHECK(menus_before_taking([&] { cast.use_components(you); }) == 0);
+    CHECK_FALSE(you.has_amount(itype_id("test_plank"), 1));
+    CHECK_FALSE(you.has_amount(itype_id("test_panel"), 1));
+    CHECK(get_map().i_at(standing).size() == 5);
+}
+
+/// Two tools are needed. The first can only be the welder, which then has too few charges left for
+/// the second, so that must be the torch.
+TEST_CASE("one tool does not pay twice with the same charges", "[crafting][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    const auto welder = itype_id("test_charged_welder");
+    const auto torch = itype_id("test_charged_torch");
+    you.i_add(item::spawn(welder, calendar::turn, 150));
+    you.i_add(item::spawn(torch, calendar::turn, 150));
+    you.invalidate_crafting_inventory();
+    const auto needed = requirement_data({{{welder, 100}}, {{welder, 100}, {torch, 100}}}, {}, {});
+    CHECK(menus_before_taking([&] { crafting::consume_requirements(you, needed); }) == 0);
+    CHECK(you.charges_of(welder) == 50);
+    CHECK(you.charges_of(torch) == 50);
+}
+
+/// A Lua script takes a plank and then a plank or a panel. The player closes the menu for the
+/// second one, so the script is told no, and the first plank must stay too.
+TEST_CASE("a script takes nothing when the player cancels", "[lua][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    for (const auto* const id : {"test_plank", "test_plank", "test_panel"}) {
+        you.i_add(item::spawn(id));
+    }
+    you.invalidate_crafting_inventory();
+    const auto before = things();
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    const auto loaded = lua.safe_script(
+        R"(return function( user )
+            return user:consume_requirement( requirements.get( "test_spell_materials" ), {} )
+        end)",
+        sol::script_pass_on_error);
+    REQUIRE(loaded.valid());
+    const auto take = loaded.get<sol::protected_function>();
+    auto accepted = true;
+    const auto screen = screen_guard{};
+    open_stack(
+        [&] {
+            const auto result = take(static_cast<Character*>(&you));
+            REQUIRE(result.valid());
+            accepted = result.get<bool>();
+        },
+        [&](const snapshot_t&, const screen_view&) -> input_event { return run_action("QUIT"); });
+    CHECK_FALSE(accepted);
+    CHECK(things() == before);
 }
 
 /// A finished liquid dish needs a container. Without one the multi cooker asks whether to go on,
