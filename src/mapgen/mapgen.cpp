@@ -185,11 +185,7 @@ auto mapgen_constructor::generate(
     }
 
     auto rest = std::optional<mapgen_server::rest>{};
-    // A square that is there in part keeps that part, so the C++ generator has to add to it.
-    const auto is_new = std::ranges::none_of(all_submap_offsets(), [&](const point_omt_sm& offset) {
-        return buffer_.lookup_submap_in_memory(project_combine(abs_offset_, offset)) != nullptr;
-    });
-    if (is_remote && is_new) {
+    if (is_remote) {
         ZoneScopedN("generate_remote");
         rest = mapgen_server::make(*this, {.density = density, .when = when});
     }
@@ -515,7 +511,7 @@ struct nested_mapgen_ref {
 using nested_mapgen_ref_list = weighted_int_list<nested_mapgen_ref>;
 
 void call_mapgen_function(std::string name, mapgendata& dat, bool nested, const point_rel_ms& pos) {
-    if (nested ? mapgen_server::nests(name) : mapgen_server::makes(name)) {
+    if (nested ? mapgen_server::changes() : mapgen_server::makes(name)) {
         const auto task =
             nested ? nlohmann::json{{"nest", {{"id", name}, {"at", {pos.x(), pos.y()}}}}}
                    : nlohmann::json{{"map", {{"id", name}}}};
@@ -5801,7 +5797,7 @@ struct remote_update {
 
 /// Let exp-server change a square of the active dimension. Returns nothing if it cannot.
 auto change_remotely(const remote_update& update) -> std::optional<bool> {
-    if (!mapgen_server::updates(update.id) || update.pos == overmap::invalid_tripoint) {
+    if (!mapgen_server::changes() || update.pos == overmap::invalid_tripoint) {
         return std::nullopt;
     }
     auto m = mapgen_constructor(MAPBUFFER_REGISTRY.get(g_active_dimension_id));
@@ -5859,7 +5855,7 @@ auto run_mapgen_update_func(
     const std::string& update_mapgen_id, mapgendata& dat, const bool cancel_on_collision) -> bool {
     const auto update_function = update_mapgen.find(update_mapgen_id);
     if (update_function == update_mapgen.end() || update_function->second.empty()) { return false; }
-    if (mapgen_server::updates(update_mapgen_id)) {
+    if (mapgen_server::changes()) {
         const auto changed = mapgen_server::change(
             dat.m,
             {.task = {{"update", {{"id", update_mapgen_id}, {"verify", cancel_on_collision}}}},

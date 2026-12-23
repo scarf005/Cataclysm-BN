@@ -12,6 +12,7 @@
 #include "game/mission.h"
 #include "item.h"
 #include "json.h"
+#include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/submap.h"
 #include "map_extras.h"
@@ -42,6 +43,7 @@
 #include <functional>
 #include <limits>
 #include <locale>
+#include <memory>
 #include <mutex>
 #include <ranges>
 #include <set>
@@ -186,6 +188,9 @@ auto apply(mapgen_constructor& m, const nlohmann::json& effect, mission* const g
         if (setup.contains("owner")) {
             m.apply_faction_ownership(p, p, faction_id(setup.at("owner").get<std::string>()));
         }
+    } else if (kind == "owner") {
+        m.apply_faction_ownership(
+            p, place("to"), faction_id(effect.at("faction").get<std::string>()));
     } else if (kind == "liquid") {
         const auto type = itype_id(effect.at("kind").get<std::string>());
         const auto charges = effect.at("charges").get<int>();
@@ -220,6 +225,53 @@ template <typename T> auto read(const nlohmann::json& value, T& target) -> void 
     }
 }
 
+/// Tell a vehicle of an answer where it is. A save does not say it, and until the square is in the
+/// buffer nothing else does.
+auto settle(const mapgen_constructor& m, const point_omt_sm& corner, vehicle& veh) -> void {
+    veh.abs_sm_pos = project_combine(m.get_abs_omt(), corner);
+    veh.set_dimension(m.get_bound_dimension());
+    veh.attach();
+    veh.refresh_position();
+}
+
+/// Whether the game uses this square already, and other parts of it know its vehicles.
+auto is_in_use(const mapgen_constructor& m, const point_omt_sm& corner) -> bool {
+    const auto pos = project_combine(m.get_abs_omt(), corner);
+    return m.get_buffer().lookup_submap_in_memory(pos) == m.submap_at_grid(corner);
+}
+
+/// The map around the player, if it has this submap.
+auto map_with(const mapgen_constructor& m, const point_omt_sm& corner) -> map* {
+    auto& here = get_map();
+    const auto is_here =
+        here.get_bound_dimension() == m.get_bound_dimension()
+        && here.inbounds(project_combine(m.get_abs_omt(), corner));
+    return is_here ? &here : nullptr;
+}
+
+/// Take away a vehicle, and whatever points to it.
+auto remove_vehicle(mapgen_constructor& m, const point_omt_sm& corner, vehicle* const veh) -> void {
+    if (is_in_use(m, corner)) {
+        if (auto* const here = map_with(m, corner)) { return here->destroy_vehicle(veh); }
+        m.get_buffer().unregister_vehicle(veh);
+    }
+    m.destroy_vehicle(veh);
+}
+
+auto add_vehicle(mapgen_constructor& m, const point_omt_sm& corner, std::unique_ptr<vehicle> made)
+    -> void {
+    auto* const veh = made.get();
+    auto& sm = *m.submap_at_grid(corner);
+    sm.is_uniform = false;
+    sm.vehicles.push_back(std::move(made));
+    if (!is_in_use(m, corner)) { return; }
+    m.get_buffer().register_vehicle(veh);
+    if (auto* const here = map_with(m, corner)) {
+        here->update_vehicle_list(&sm, m.get_abs_omt().z());
+        here->add_vehicle_to_cache(veh);
+    }
+}
+
 /// Do to a square that is in use what an update asks for. The game may hold pointers to its things,
 /// so nothing else is touched.
 auto change_places(mapgen_constructor& m, const nlohmann::json& changes) -> void {
@@ -231,13 +283,17 @@ auto change_places(mapgen_constructor& m, const nlohmann::json& changes) -> void
     };
     const auto text = [](const nlohmann::json& value) { return value.get<std::string>(); };
 
+    // A vehicle that comes back changed keeps the name that a player may have given to it.
+    auto named = std::set<std::string>{};
+    for (const auto* const veh : m.get_vehicles()) { named.insert(veh->name); }
     if (changes.contains("gone")) {
-        auto gone = std::vector<vehicle*>{};
+        auto gone = std::vector<std::pair<point_omt_sm, vehicle*>>{};
         for (const auto& row : changes.at("gone")) {
-            const auto& vehicles = m.submap_at_grid(corners.at(row.at(0).get<size_t>()))->vehicles;
-            gone.push_back(vehicles.at(row.at(1).get<size_t>()).get());
+            const auto corner = corners.at(row.at(0).get<size_t>());
+            const auto& vehicles = m.submap_at_grid(corner)->vehicles;
+            gone.emplace_back(corner, vehicles.at(row.at(1).get<size_t>()).get());
         }
-        for (auto* const veh : gone) { m.destroy_vehicle(veh); }
+        for (const auto& [corner, veh] : gone) { remove_vehicle(m, corner, veh); }
     }
     rows("terrain", [&](const point_omt_ms& p, const nlohmann::json& row) {
         m.ter_set(p, ter_str_id(text(row.at(2))).id());
@@ -287,9 +343,10 @@ auto change_places(mapgen_constructor& m, const nlohmann::json& changes) -> void
         for (const auto& row : changes.at("vehicles")) {
             auto made = std::make_unique<vehicle>();
             read(row.at(1), *made);
-            auto& sm = *m.submap_at_grid(corners.at(row.at(0).get<size_t>()));
-            sm.is_uniform = false;
-            sm.vehicles.push_back(std::move(made));
+            const auto corner = corners.at(row.at(0).get<size_t>());
+            settle(m, corner, *made);
+            if (!named.contains(made->name)) { made->name = _(made->name); }
+            add_vehicle(m, corner, std::move(made));
         }
     }
     if (changes.contains("spawns")) {
@@ -317,6 +374,10 @@ auto fill(const mapgen_constructor& m, const point_omt_sm& corner, const nlohman
     for (const auto* const name : first) { load(name, save.at(name)); }
     for (const auto& [name, value] : save.items()) {
         if (!std::ranges::contains(first, name)) { load(name, value); }
+    }
+    for (const auto& veh : sm.vehicles) {
+        settle(m, corner, *veh);
+        veh->name = _(veh->name);
     }
 }
 
@@ -355,7 +416,8 @@ auto ask(mapgen_constructor& m, question asked,
         {"dimension", m.get_bound_dimension().str()},
         {"turn", to_turn<int>(asked.when)},
         {"clock",
-         {{"start", to_turn<int>(calendar::start_of_cataclysm)},
+         {{"now", to_turn<int>(calendar::turn)},
+          {"start", to_turn<int>(calendar::start_of_cataclysm)},
           {"evolution", to_turn<int>(monster_evolution::now())},
           {"season", io::enum_to_string(season_of_year(calendar::turn))},
           {"sunrise", to_turn<int>(sunrise(calendar::turn))},
@@ -460,7 +522,7 @@ auto use(nlohmann::json findings) -> nlohmann::json {
 }
 
 auto makes(const std::string& mapgen_id) -> bool {
-    if (!known.is_object() || known.at("leaves").contains(mapgen_id)) { return false; }
+    if (!known.is_object()) { return false; }
     const auto& lua = known.at("lua");
     return std::ranges::find(lua, nlohmann::json(mapgen_id)) == lua.end();
 }
@@ -469,10 +531,22 @@ auto make(mapgen_constructor& m, const square_options& options) -> std::optional
     auto result = std::optional<rest>{};
     ask(m, {.square = {{"density", options.density}}, .when = options.when},
         [&](const nlohmann::json& made) {
-            for (const auto i : std::views::iota(size_t{0}, corners.size())) {
-                fill(m, corners[i], made.at("submaps").at(i));
+            // A new submap is not in the buffer yet.
+            const auto is_kept = [&](const size_t corner) {
+                const auto pos = project_combine(m.get_abs_omt(), corners.at(corner));
+                return m.get_buffer().lookup_submap_in_memory(pos) != nullptr;
+            };
+            if (std::ranges::any_of(std::views::iota(size_t{0}, corners.size()), is_kept)) {
+                DebugLog(DL::Info, DC::MapGen)
+                    << "A part of the square " << m.get_abs_omt() << " was there before";
             }
-            for (const auto& effect : made.at("effects")) { apply(m, effect, nullptr); }
+            for (const auto i : std::views::iota(size_t{0}, corners.size())) {
+                if (!is_kept(i)) { fill(m, corners[i], made.at("submaps").at(i)); }
+            }
+            for (const auto& effect : made.at("effects")) {
+                const auto at = effect.at("at").get<std::array<size_t, 2>>();
+                if (!is_kept(at[1] / SEEY * 2 + at[0] / SEEX)) { apply(m, effect, nullptr); }
+            }
             result = rest{
                 .extras = made.at("rest").at("extras").get<bool>(),
                 .spawns = made.at("rest").at("spawns").get<bool>(),
@@ -481,17 +555,7 @@ auto make(mapgen_constructor& m, const square_options& options) -> std::optional
     return result;
 }
 
-auto updates(const std::string& update_id) -> bool {
-    return known.is_object() && !known.at("updates").contains(update_id);
-}
-
-auto places(const std::string& extra_id) -> bool {
-    return known.is_object() && !known.at("extras").contains(extra_id);
-}
-
-auto nests(const std::string& nested_id) -> bool {
-    return known.is_object() && !known.at("nested").contains(nested_id);
-}
+auto changes() -> bool { return known.is_object(); }
 
 auto change(mapgen_constructor& m, const change_options& options) -> std::optional<bool> {
     auto base = nlohmann::json::array();

@@ -2751,7 +2751,7 @@ auto get_all_function_names() -> std::vector<std::string> { return all_function_
 
 void apply_function(
     const string_id<map_extra>& id, mapgen_constructor& m, const tripoint_abs_omt& abs_omt) {
-    if (mapgen_server::places(id.str())) {
+    if (mapgen_server::changes()) {
         const auto placed = mapgen_server::
             change(m, {.task = {{"extra", {{"id", id.str()}}}}, .when = calendar::turn});
         if (placed) { return; }

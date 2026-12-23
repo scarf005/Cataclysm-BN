@@ -8,11 +8,13 @@
 #    include "catch/catch.hpp"
 #    include "debug.h"
 #    include "debug_log_capture.h"
+#    include "distribution_grid.h"
 #    include "filesystem.h"
 #    include "game.h"
 #    include "game_client/loading_ui_client.h"
 #    include "game_constants.h"
 #    include "item.h"
+#    include "json.h"
 #    include "map/map.h"
 #    include "map/mapbuffer.h"
 #    include "map/mapbuffer_registry.h"
@@ -30,6 +32,8 @@
 #    include "thread_pool.h"
 #    include "trap.h"
 #    include "type_id.h"
+#    include "vehicle/vehicle.h"
+#    include "vehicle/vpart_position.h"
 #    include "weather/weather_gen.h"
 #    include "world.h"
 
@@ -39,9 +43,11 @@
 #    include <csignal>
 #    include <fcntl.h>
 #    include <functional>
+#    include <memory>
 #    include <netinet/in.h>
 #    include <optional>
 #    include <poll.h>
+#    include <sstream>
 #    include <string>
 #    include <sys/socket.h>
 #    include <sys/wait.h>
@@ -171,7 +177,10 @@ auto fake_weather(const json& request) -> std::string {
 
 /// A square of grass with an oak, a later pine, a shrub and a young tree.
 struct planted_tile {
-    planted_tile(): ground(MAPBUFFER_REGISTRY.get(mapbuffer_registry::primary_dimension_id())) {
+    // The grove comes from its own calculation, as in a game where exp-server makes no maps.
+    planted_tile()
+        : before(mapgen_server::use(nullptr)),
+          ground(MAPBUFFER_REGISTRY.get(mapbuffer_registry::primary_dimension_id())) {
         ground.reset_scratch_omt(omt, ter_id("t_grass"), f_null, tr_null);
         ACTIVE_OVERMAP_BUFFER.delete_extra(omt);
         ground.ter_set(point_omt_ms(0, 23), ter_id("t_tree"));
@@ -179,6 +188,9 @@ struct planted_tile {
         ground.ter_set(point_omt_ms(4, 4), ter_id("t_shrub"));
         ground.ter_set(point_omt_ms(5, 5), ter_id("t_tree_young"));
     }
+    planted_tile(const planted_tile&) = delete;
+    auto operator=(const planted_tile&) -> planted_tile& = delete;
+    ~planted_tile() { mapgen_server::use(before); }
 
     auto terrains() const -> std::vector<ter_id> {
         auto found = std::vector<ter_id>{};
@@ -191,6 +203,7 @@ struct planted_tile {
     auto grow() -> void { MapExtras::apply_function("mx_grove", ground, omt); }
     auto recorded() const -> bool { return ACTIVE_OVERMAP_BUFFER.has_extra(omt); }
 
+    json before;
     tripoint_abs_omt omt{90, 90, 0};
     mapgen_constructor ground;
 };
@@ -538,13 +551,14 @@ TEST_CASE("an overmap that exp-server refuses is not saved", "[calculation][over
     CHECK_FALSE(g->get_active_world()->read_overmap(dim.str(), pos, [](std::istream&) {}));
 }
 
-/// exp-server makes a map unless it said that it cannot. What only the game can do comes after it.
+/// exp-server makes every map but those of Lua. What only the game can do comes after it.
 TEST_CASE("a map from exp-server comes with all its parts", "[calculation][mapgen]") {
     clear_all_state();
     const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
     disable_mapgen = false;
-    const auto left_here = GENERATE(false, true);
+    const auto is_lua = GENERATE(false, true);
     const auto refused = GENERATE(false, true);
+    const auto has_part = GENERATE(false, true);
     auto requests = 0;
     const auto server = scripted_server([&](const json& request) {
         ++requests;
@@ -561,8 +575,15 @@ TEST_CASE("a map from exp-server comes with all its parts", "[calculation][mapge
         auto submaps = json::array();
         for (const auto* const ground : {"t_grass", "t_dirt", "t_floor", "t_rock"}) {
             const auto terrain = json::array({json::array({ground, SEEX * SEEY})});
-            const auto furniture = json::array({json::array({3, 4, "f_table"})});
-            submaps.push_back({{"terrain", terrain}, {"furniture", furniture}});
+            const auto furniture = json::array(
+                {json::array({3, 4, "f_table"}), json::array({1, 2, "f_sign"}),
+                 json::array({6, 6, "f_test_battery"})});
+            const auto battery = json{{"last_updated", 0}, {"stored", 7}, {"max_stored", 100}};
+            submaps.push_back(
+                {{"terrain", terrain},
+                 {"furniture", furniture},
+                 {"active_furniture",
+                  json::array({json::array({6, 6}), json::array({"battery", battery})})}});
         }
         const auto sign =
             json{{"at", {13, 2}}, {"effect", "sign"}, {"text", "Closed"}, {"snippet", ""}};
@@ -576,9 +597,8 @@ TEST_CASE("a map from exp-server comes with all its parts", "[calculation][mapge
               {{"cause", "no such rock"}, {"text", "the next map has no such rock"}}}}};
         return line_of(request, {{"result", {{"squares", json::array({made})}}}});
     });
-    auto findings =
-        json{{"leaves", json::object()}, {"lua", json::array()}, {"skipped", json::array()}};
-    if (left_here) { findings["leaves"]["test_random_map"] = "a part is missing"; }
+    auto findings = json{{"lua", json::array()}, {"skipped", json::array()}};
+    if (is_lua) { findings["lua"].push_back("test_random_map"); }
     auto& buffer = MAPBUFFER;
     auto& overmaps = get_overmapbuffer(buffer.get_dimension_id());
     const auto omt = project_to<coords::omt>(get_avatar().abs_pos()) + tripoint_rel_omt(50, 58, 0);
@@ -590,23 +610,121 @@ TEST_CASE("a map from exp-server comes with all its parts", "[calculation][mapge
         overmaps.ter_set(omt, old_terrain);
     });
     overmaps.ter_set(omt, oter_id("test_random_map"));
+    const auto corner = project_to<coords::sm>(omt);
+    if (has_part) {
+        auto part = std::make_unique<submap>(corner + point_east, buffer.get_dimension_id());
+        part->set_all_ter(ter_id("t_sand"));
+        REQUIRE(buffer.add_submap(corner + point_east, part));
+    }
     const auto message = capture_debugmsg_during([&] {
         CHECK(buffer.generate_omt(omt, {}).is_generated());
     });
-    CHECK(requests == (left_here ? 0 : 1));
-    CHECK(message.contains("no such chunk") == (refused && !left_here));
-    if (left_here || refused) { return; }
+    CHECK(requests == (is_lua ? 0 : 1));
+    CHECK(message.contains("no such chunk") == (refused && !is_lua));
+    if (is_lua || refused) { return; }
     CHECK(message.contains("the first map"));
     CHECK_FALSE(message.contains("the next map"));
-    const auto corner = project_to<coords::sm>(omt);
     const auto at = [&](const point& offset) {
         return buffer.lookup_submap_in_memory(corner + offset);
     };
     CHECK(at(point_zero)->get_ter({0, 0}) == ter_id("t_grass"));
-    CHECK(at(point_east)->get_ter({11, 11}) == ter_id("t_dirt"));
+    CHECK(at(point_east)->get_ter({11, 11}) == ter_id(has_part ? "t_sand" : "t_dirt"));
     CHECK(at(point_south)->get_ter({0, 0}) == ter_id("t_floor"));
     CHECK(at(point_south_east)->get_furn({3, 4}) == furn_id("f_table"));
-    CHECK(at(point_east)->get_signage({1, 2}) == "Closed");
+    // The grid of the building finds the batteries, and can take their power.
+    auto& grid = get_distribution_grid_tracker().grid_at(
+        project_to<coords::ms>(corner + point_south_east) + point(6, 6));
+    const auto stored = has_part ? 21 : 28;
+    CHECK(grid.get_resource() == stored);
+    CHECK(grid.mod_resource(-3) == 0);
+    CHECK(grid.get_resource() == stored - 3);
+    CHECK(at(point_east)->get_signage({1, 2}) == (has_part ? "" : "Closed"));
+}
+
+/// A vehicle of an answer is on the map at once: it has an owner, and the next change finds it.
+TEST_CASE("a vehicle from exp-server can be found and wrecked", "[calculation][mapgen][vehicle]") {
+    clear_all_state();
+    const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
+    disable_mapgen = false;
+    const auto save_of = [](const std::string& name) {
+        auto car = vehicle(vproto_id("car"), 0, 0);
+        car.name = name;
+        car.sm_ms_pos = point_sm_ms(6, 6);
+        auto text = std::ostringstream{};
+        auto jsout = JsonOut(text);
+        jsout.write(car);
+        return json::parse(text.str());
+    };
+    const auto owner = [](const std::string& faction) {
+        return json{{"effect", "owner"}, {"at", {12, 12}}, {"to", {23, 23}}, {"faction", faction}};
+    };
+    const auto server = scripted_server([&](const json& request) {
+        const auto& square = request.at("params").at("squares").at(0);
+        CHECK(request.at("params").at("clock").at("now") == to_turn<int>(calendar::turn));
+        auto made = json{{"args", nullptr}, {"faults", json::array()}};
+        if (square.contains("task")) {
+            CHECK(square.at("base").at(3).at("vehicles").size() == 1);
+            const auto wreck = json::array({3, save_of("Wreckage")});
+            made["effects"] = json::array({owner("test_other_owner")});
+            made["changes"] =
+                {{"gone", json::array({json::array({3, 0})})}, {"vehicles", json::array({wreck})}};
+        } else {
+            const auto ground = json::array({json::array({"t_grass", SEEX * SEEY})});
+            const auto empty = json{{"terrain", ground}, {"furniture", json::array()}};
+            made["submaps"] = json::array({empty, empty, empty, empty});
+            made["submaps"][3]["vehicles"] = json::array({save_of("Car")});
+            made["effects"] = json::array({owner("test_owner")});
+            made["rest"] = {{"extras", false}, {"spawns", false}};
+        }
+        return line_of(request, {{"result", {{"squares", json::array({made})}}}});
+    });
+    auto& buffer = MAPBUFFER;
+    auto& overmaps = get_overmapbuffer(buffer.get_dimension_id());
+    // The map around the player has more to keep in step than one that is further away.
+    const auto is_near = GENERATE(false, true);
+    const auto offset = is_near ? tripoint_rel_omt(1, 1, 0) : tripoint_rel_omt(50, 58, 0);
+    const auto omt = project_to<coords::omt>(get_avatar().abs_pos()) + offset;
+    const auto old_terrain = overmaps.ter(omt);
+    const auto before = mapgen_server::use({{"lua", json::array()}, {"skipped", json::array()}});
+    const auto cleanup = on_out_of_scope([&] {
+        mapgen_server::use(before);
+        overmaps.ter_set(omt, old_terrain);
+        clear_all_state();
+    });
+    const auto corner = project_to<coords::sm>(omt) + point_south_east;
+    const auto place = project_to<coords::ms>(corner) + point(6, 6);
+    const auto found = [&] { return veh_pointer_or_null(buffer.veh_at(place)); };
+    auto m = mapgen_constructor(buffer);
+    if (is_near) {
+        // It is there already, so only a change can bring a car.
+        REQUIRE(m.load(omt));
+        auto car = std::make_unique<vehicle>(vproto_id("car"), 0, 0);
+        car->sm_ms_pos = point_sm_ms(6, 6);
+        car->abs_sm_pos = corner;
+        car->attach();
+        car->refresh_position();
+        auto& sm = *buffer.lookup_submap_in_memory(corner);
+        sm.vehicles.push_back(std::move(car));
+        buffer.register_vehicle(sm.vehicles.back().get());
+        get_map().update_vehicle_list(&sm, omt.z());
+        get_map().add_vehicle_to_cache(sm.vehicles.back().get());
+    } else {
+        overmaps.ter_set(omt, oter_id("test_random_map"));
+        CHECK(buffer.generate_omt(omt, {}).is_generated());
+        REQUIRE(found() != nullptr);
+        CHECK(found()->get_owner() == faction_id("test_owner"));
+        REQUIRE(m.load(omt));
+    }
+    MapExtras::apply_function(string_id<map_extra>("mx_null"), m, omt);
+    const auto& vehicles = buffer.lookup_submap_in_memory(corner)->vehicles;
+    REQUIRE(vehicles.size() == 1);
+    CHECK(vehicles.front()->name == "Wreckage");
+    CHECK(found() == vehicles.front().get());
+    CHECK(vehicles.front()->get_owner() == faction_id("test_other_owner"));
+    if (is_near) {
+        const auto seen = get_map().veh_at(abs_to_map_local(get_map(), place));
+        CHECK(veh_pointer_or_null(seen) == vehicles.front().get());
+    }
 }
 
 /// A search makes several overmaps at the same time, so another thread can place a unique special

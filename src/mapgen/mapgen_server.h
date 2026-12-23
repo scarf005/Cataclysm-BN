@@ -13,8 +13,7 @@
 class mapgen_constructor;
 class mission;
 
-/// Maps that exp-server makes from the mapgen data. It names those that this engine still has to
-/// make, and they come from the C++ generator.
+/// Maps that exp-server makes from the mapgen data. This engine makes only those of Lua.
 namespace mapgen_server {
 
 /// The folders of the mods in load order, for calculations that read their data.
@@ -42,17 +41,14 @@ struct square_options {
     time_point when;
 };
 
-/// Fill the empty submaps of `m`. Without an answer the game stops, so that no hole in the map
-/// reaches a save. Nothing changes if exp-server cannot make this one square.
+/// Fill the new submaps of `m`. Those that were there before stay as they are. Without an answer
+/// the game stops, so that no hole in the map reaches a save. Nothing changes if exp-server cannot
+/// make this one square.
 auto make(mapgen_constructor& m, const square_options& options) -> std::optional<rest>;
 
-/// Whether exp-server knows the update with this ID.
-auto updates(const std::string& update_id) -> bool;
-
-/// Whether exp-server can place the map extra with this ID.
-auto places(const std::string& extra_id) -> bool;
-/// Whether exp-server knows the nested chunk with this ID.
-auto nests(const std::string& nested_id) -> bool;
+/// Whether exp-server makes the changes to maps that are there already: updates, map extras and
+/// nested chunks.
+auto changes() -> bool;
 
 struct change_options {
     /// One of `update`, `extra`, `nest` and `map` with its members.
