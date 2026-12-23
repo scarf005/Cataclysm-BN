@@ -374,6 +374,7 @@ void init_global_state_tables( lua_state &state, const std::vector<mod_id> &modl
     gt["monster_ai_functions"] = lua.create_table();
     gt["monster_attitude_functions"] = lua.create_table();
     gt["monster_functions"] = lua.create_table();
+    gt["monster_attack_functions"] = lua.create_table();
     gt["npc_ai_functions"] = lua.create_table();
 
     // enchanter functions
@@ -873,6 +874,22 @@ void reg_lua_icallback_actors( lua_state &state, Item_factory &ifactory )
             break;
         }
         ++it;
+    }
+
+    // Before the JSON loads, which names the attacks by id.
+    const auto mattack_funcs = sol::table( lua.globals()["game"]["monster_attack_functions"] );
+    for( const auto &ref : mattack_funcs ) {
+        std::string key;
+        try {
+            key = ref.first.as<std::string>();
+            if( ref.second.get_type() != sol::type::function ) {
+                throw std::runtime_error( "monster_attack_functions entry must be a function" );
+            }
+            MonsterGenerator::generator().add_attack( std::make_unique<lua_mattack_actor>(
+                        key, ref.second.as<sol::function>() ) );
+        } catch( std::runtime_error &e ) {
+            debugmsg( "Failed to extract monster_attack_functions k='%s': %s", key, e.what() );
+        }
     }
 
     // --- iwieldable registration ---

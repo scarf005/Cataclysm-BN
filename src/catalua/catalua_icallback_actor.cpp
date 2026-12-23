@@ -75,6 +75,34 @@ auto lua_iuse_actor::clone() const -> std::unique_ptr<iuse_actor> {
     return std::make_unique<lua_iuse_actor>(*this);
 }
 
+// --- lua_mattack_actor ---
+
+lua_mattack_actor::lua_mattack_actor(const mattack_id& id, sol::protected_function&& func)
+    : mattack_actor(id),
+      func(std::move(func)) {}
+
+lua_mattack_actor::~lua_mattack_actor() = default;
+
+auto lua_mattack_actor::call(monster& z) const -> bool {
+    try {
+        auto lua = sol::state_view(func.lua_state());
+        auto params = lua.create_table();
+        params["monster"] = &z;
+        auto res = sol::protected_function_result(func(params));
+        check_func_result(res);
+        const auto ret = res.get<bool>();
+        return ret;
+    } catch (std::runtime_error& e) {
+        debugmsg("Failed to run monster_attack_function k='%s': %s", id, e.what());
+    }
+    // As a failed item use counts as used, so that the attack waits out its cooldown.
+    return true;
+}
+
+auto lua_mattack_actor::clone() const -> std::unique_ptr<mattack_actor> {
+    return std::make_unique<lua_mattack_actor>(*this);
+}
+
 // --- lua_icallback_actor_base ---
 
 lua_icallback_actor_base::lua_icallback_actor_base(const std::string& item_id): item_id(item_id) {}

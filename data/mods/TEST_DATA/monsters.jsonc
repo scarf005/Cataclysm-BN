@@ -280,4 +280,20 @@
     "description": "This monster exists only for testing purposes.  It hears dog whistles.",
     "extend": { "flags": ["DOG_WHISTLE"] },
   },
+  {
+    "id": "mon_test_lua_attacker",
+    "copy-from": "debug_mon",
+    "type": "MONSTER",
+    "name": { "str": "Lua attack test monster" },
+    "description": "This monster exists only for testing purposes.",
+    "clairvoyance": 10,
+    "special_attacks": [
+      ["test_lua_attack", 5],
+      ["test_lua_attack_refuses", 5],
+      { "id": "test_lua_attack_fails", "cooldown": 7 },
+      ["DANCE", 5],
+      ["SHRIEK", 5],
+      ["STARE", 5],
+    ],
+  },
 ]

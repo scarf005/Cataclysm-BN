@@ -3,6 +3,7 @@
 #include "catalua_sol.h"
 #include "coordinates.h"
 #include "iuse.h"
+#include "mattack_common.h"
 #include "ret_val.h"
 #include "type_id.h"
 
@@ -35,6 +36,19 @@ public:
     auto can_use(const Character&, const item&, bool, const tripoint_bub_ms&) const
         -> ret_val<bool> override;
     auto clone() const -> std::unique_ptr<iuse_actor> override;
+};
+
+/// A monster special attack that `game.monster_attack_functions` defines.
+class lua_mattack_actor: public mattack_actor {
+private:
+    sol::protected_function func;
+
+public:
+    lua_mattack_actor(const mattack_id& id, sol::protected_function&& func);
+    ~lua_mattack_actor() override;
+    auto call(monster& z) const -> bool override;
+    auto clone() const -> std::unique_ptr<mattack_actor> override;
+    void load_internal(const JsonObject&, const std::string&) override {}
 };
 
 /**

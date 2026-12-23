@@ -14,6 +14,7 @@
 #include "character_id.h"
 #include "creature_tracker.h"
 #include "distribution_grid.h"
+#include "effect.h"
 #include "utils/enum_conversions.h"
 #include "event/event.h"
 #include "faction.h"
@@ -157,9 +158,13 @@ auto lua_sound( const sol::table &opts ) -> void
         .variant = opts.get_or<std::string>( "variant", "default" ),
     };
     // An absent key reads as a null pointer, which an optional of a pointer counts as a value.
-    if( const auto source = opts.get_or<Character *>( "source", nullptr ) ) {
-        const auto *const group = source->get_faction();
-        event.from_player = source->is_avatar();
+    const auto *const source = opts.get_or<Creature *>( "source", nullptr );
+    if( const monster *const mon = source ? source->as_monster() : nullptr ) {
+        event.from_monster = true;
+        event.monfaction = mon->faction.id();
+    } else if( const Character *const who = source ? source->as_character() : nullptr ) {
+        const auto *const group = who->get_faction();
+        event.from_player = who->is_avatar();
         event.from_npc = !event.from_player;
         event.faction = group->id;
         event.monfaction = group->mon_faction;
@@ -1151,7 +1156,7 @@ void cata::detail::reg_game_api( sol::state &lua )
         return sfx::get_heard_volume( pos, volume );
     } );
     DOC( "Makes a sound that creatures hear and react to." );
-    DOC( "Options: `pos`, `volume` in dB, `category` such as `activity`, `text` to describe it, `id` and `variant` of the audio clip, and `source`, the Character who makes it." );
+    DOC( "Options: `pos`, `volume` in dB, `category` such as `activity`, `text` to describe it, `id` and `variant` of the audio clip, and `source`, the Character or Monster who makes it." );
     luna::set_fx( lib, "sound", &lua_sound );
     DOC( "Queues an event for later. Options: `type` such as `spawn_wyrms` or `temple_open`, and `delay`, a TimeDuration." );
     luna::set_fx( lib, "add_timed_event", &lua_add_timed_event );
@@ -1168,6 +1173,13 @@ void cata::detail::reg_game_api( sol::state &lua )
     []( const mtype_id & id, const tripoint_bub_ms & center, int radius ) -> monster * { // *NOPAD*
         return g->place_critter_around( id, center, radius );
     } );
+
+    DOC( "The points up to this far away, nearest first." );
+    luna::set_fx( lib, "closest_points_first", []( const tripoint_bub_ms & center, int radius ) {
+        return closest_points_first( center, radius );
+    } );
+    DOC( "The longest duration that an effect of this type can reach." );
+    luna::set_fx( lib, "get_effect_max_duration", []( const efftype_id & id ) { return id->get_max_duration(); } );
 
     luna::set_fx( lib, "add_npc_follower", []( npc & p ) { g->add_npc_follower( p.getID() ); } );
     luna::set_fx( lib, "remove_npc_follower", []( npc & p ) { g->remove_npc_follower( p.getID() ); } );

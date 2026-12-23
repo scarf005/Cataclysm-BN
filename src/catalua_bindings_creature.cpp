@@ -286,7 +286,9 @@ void cata::detail::reg_creature( sol::state &lua )
 
         SET_FX_T( attitude_to, Attitude( const Creature & ) const );
 
-        luna::set_fx( ut, "sees", []( const Creature & cr, const tripoint_bub_ms & t ) -> bool { return cr.sees( t ); } );
+        luna::set_fx( ut, "sees", sol::overload(
+        []( const Creature & cr, const tripoint_bub_ms & t ) -> bool { return cr.sees( t ); },
+        []( const Creature & cr, const Creature & other ) -> bool { return cr.sees( other ); } ) );
 
         SET_FX_T( sight_range, int( int ) const );
 
@@ -773,6 +775,9 @@ void cata::detail::reg_monster( sol::state &lua )
         SET_FX_T( make_pet, void() );
 
         SET_FX_T( make_ally, void( const monster & ) );
+
+        DOC( "Restarts the full cooldown of a special attack." );
+        SET_FX_T( reset_special, void( const std::string & ) );
 
         SET_FX_T( get_items, const std::vector<item *> &() const );
         luna::set_fx( ut, "add_item", []( monster & m, item * it )

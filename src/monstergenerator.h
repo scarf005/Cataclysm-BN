@@ -64,6 +64,9 @@ class MonsterGenerator
 
         void check_monster_definitions() const;
 
+        /// Adds a special attack, replacing any of the same id.
+        void add_attack( std::unique_ptr<mattack_actor> );
+
         void resolve_lua_monster_callbacks(
             const std::map<std::string, std::unique_ptr<lua_monster_callback_actor>> &actors );
 
@@ -84,7 +87,6 @@ class MonsterGenerator
         void init_defense();
 
         void add_hardcoded_attack( const std::string &type, mon_action_attack f );
-        void add_attack( std::unique_ptr<mattack_actor> );
         void add_attack( const mtype_special_attack &wrapper );
 
         /** Gets an actor object without saving it anywhere */

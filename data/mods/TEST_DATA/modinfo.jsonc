@@ -8,5 +8,6 @@
     "//": "Not really obsolete! Marked as such to prevent it from showing in the main list",
     "obsolete": true,
     "dependencies": ["bn"],
+    "lua_api_version": 2,
   },
 ]

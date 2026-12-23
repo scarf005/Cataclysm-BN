@@ -24,6 +24,9 @@ end
 for name, examine in pairs(require("lua/examine")) do
   game.examine_functions[name] = examine
 end
+for name, attack in pairs(require("lua/monster_attacks")) do
+  game.monster_attack_functions[name] = attack
+end
 for name, use in pairs(require("lua/iuse/items")) do
   game.iuse_functions[name] = use
 end

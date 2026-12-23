@@ -45,7 +45,6 @@
 #include "game/monfaction.h"
 #include "input.h"
 #include "monster.h"
-#include "morale_types.h"
 #include "mtype.h"
 #include "name.h"
 #include "npc.h"
@@ -90,15 +89,12 @@ static const ammo_effect_str_id ammo_effect_APPLY_SAP( "APPLY_SAP" );
 
 static const efftype_id effect_ai_controlled( "ai_controlled" );
 static const efftype_id effect_assisted( "assisted" );
-static const efftype_id effect_attention( "attention" );
 static const efftype_id effect_bite( "bite" );
 static const efftype_id effect_bleed( "bleed" );
 static const efftype_id effect_blind( "blind" );
 static const efftype_id effect_boomered( "boomered" );
-static const efftype_id effect_command_buff( "command_buff" );
 static const efftype_id effect_corroding( "corroding" );
 static const efftype_id effect_countdown( "countdown" );
-static const efftype_id effect_darkness( "darkness" );
 static const efftype_id effect_dazed( "dazed" );
 static const efftype_id effect_deaf( "deaf" );
 static const efftype_id effect_dermatik( "dermatik" );
@@ -123,7 +119,6 @@ static const efftype_id effect_paid( "paid" );
 static const efftype_id effect_paralyzepoison( "paralyzepoison" );
 static const efftype_id effect_pet( "pet" );
 static const efftype_id effect_raising( "raising" );
-static const efftype_id effect_rat( "rat" );
 static const efftype_id effect_shrieking( "shrieking" );
 static const efftype_id effect_slimed( "slimed" );
 static const efftype_id effect_stunned( "stunned" );
@@ -180,8 +175,6 @@ static const mtype_id mon_blob( "mon_blob" );
 static const mtype_id mon_blob_brain( "mon_blob_brain" );
 static const mtype_id mon_blob_large( "mon_blob_large" );
 static const mtype_id mon_blob_small( "mon_blob_small" );
-static const mtype_id mon_breather( "mon_breather" );
-static const mtype_id mon_breather_hub( "mon_breather_hub" );
 static const mtype_id mon_creeper_hub( "mon_creeper_hub" );
 static const mtype_id mon_creeper_vine( "mon_creeper_vine" );
 static const mtype_id mon_defective_robot_nurse( "mon_nursebot_defective" );
@@ -197,7 +190,6 @@ static const mtype_id mon_leech_root_drone( "mon_leech_root_drone" );
 static const mtype_id mon_leech_root_runner( "mon_leech_root_runner" );
 static const mtype_id mon_leech_stalk( "mon_leech_stalk" );
 static const mtype_id mon_manhack( "mon_manhack" );
-static const mtype_id mon_shadow( "mon_shadow" );
 static const mtype_id mon_triffid( "mon_triffid" );
 static const mtype_id mon_turret_searchlight( "mon_turret_searchlight" );
 static const mtype_id mon_zombie_dancer( "mon_zombie_dancer" );
@@ -463,63 +455,6 @@ bool mattack::antqueen( monster *z )
     return true;
 }
 
-bool mattack::shriek( monster *z )
-{
-    Creature *target = z->attack_target();
-    if( target == nullptr ||
-        rl_dist( z->bub_pos(), target->bub_pos() ) > 4 ||
-        !z->sees( *target ) ) {
-        return false;
-    }
-
-    // It takes a while
-    z->moves -= 240;
-    sound_event se;
-    se.origin = z->bub_pos();
-    se.volume = 120;
-    se.category = sounds::sound_t::alert;
-    se.description = _( "a terrible shriek!" );
-    se.from_monster = true;
-    se.monfaction = z->faction.id();
-    se.id = "shout";
-    se.variant = "shriek";
-    sounds::sound( se );
-    return true;
-}
-
-bool mattack::shriek_alert( monster *z )
-{
-    if( !z->can_act() || z->has_effect( effect_shrieking ) ) {
-        return false;
-    }
-
-    Creature *target = z->attack_target();
-
-    if( target == nullptr || rl_dist( z->bub_pos(), target->bub_pos() ) > 15 ||
-        !z->sees( *target ) ) {
-        return false;
-    }
-
-    if( g->u.sees( *z ) ) {
-        add_msg( _( "The %s begins shrieking!" ), z->name() );
-    }
-
-    z->moves -= 150;
-    sound_event se;
-    se.origin = z->bub_pos();
-    se.volume = 120;
-    se.category = sounds::sound_t::alert;
-    se.description = _( "a piercing wail!" );
-    se.from_monster = true;
-    se.monfaction = z->faction.id();
-    se.id = "shout";
-    se.variant = "wail";
-    sounds::sound( se );
-    z->add_effect( effect_shrieking, 1_minutes );
-
-    return true;
-}
-
 bool mattack::shriek_stun( monster *z )
 {
     if( !z->can_act() || !z->has_effect( effect_shrieking ) ) {
@@ -564,73 +499,6 @@ bool mattack::shriek_stun( monster *z )
         }
 
     }
-
-    return true;
-}
-
-bool mattack::howl( monster *z )
-{
-    Creature *target = z->attack_target();
-    if( target == nullptr ||
-        rl_dist( z->bub_pos(), target->bub_pos() ) > 4 ||
-        !z->sees( *target ) ) {
-        return false;
-    }
-
-    // It takes a while
-    z->moves -= 200;
-    sound_event se;
-    se.origin = z->bub_pos();
-    se.volume = 100;
-    se.category = sounds::sound_t::alert;
-    se.description = _( "an ear-piercing howl!" );
-    se.from_monster = true;
-    se.monfaction = z->faction.id();
-    se.id = "shout";
-    se.variant = "howl";
-    sounds::sound( se );
-
-    // TODO: Make this use mon's faction when those are in
-    if( z->friendly != 0 ) {
-        for( monster &other : g->all_monsters() ) {
-            if( other.type != z->type ) {
-                continue;
-            }
-            // Quote KA101: Chance of friendlying other howlers in the area, I'd imagine:
-            // wolves use howls for communication and can convey that the ape is on Team Wolf.
-            if( one_in( 4 ) ) {
-                other.friendly = z->friendly;
-                break;
-            }
-        }
-    }
-
-    return true;
-}
-
-bool mattack::rattle( monster *z )
-{
-    // TODO: Let it rattle at non-player friendlies
-    const int min_dist = z->friendly != 0 ? 1 : 4;
-    Creature *target = &g->u;
-    // Can't use attack_target - the snake has no target
-    if( rl_dist( z->bub_pos(), target->bub_pos() ) > min_dist ||
-        !z->sees( *target ) ) {
-        return false;
-    }
-
-    // It takes a very short while
-    z->moves -= 20;
-    sound_event se;
-    se.origin = z->bub_pos();
-    se.volume = 60;
-    se.category = sounds::sound_t::alert;
-    se.description = _( "a sibilant rattling sound!" );
-    se.from_monster = true;
-    se.monfaction = z->faction.id();
-    se.id = "misc";
-    se.variant = "rattling";
-    sounds::sound( se );
 
     return true;
 }
@@ -1591,27 +1459,6 @@ bool mattack::growplants( monster *z )
     return true;
 }
 
-bool mattack::grow_vine( monster *z )
-{
-    if( z->friendly ) {
-        if( rl_dist( g->u.bub_pos(), z->bub_pos() ) <= 3 ) {
-            // Friendly vines keep the area around you free, so you can move.
-            return false;
-        }
-    }
-    z->moves -= 100;
-    // Attempt to fill up to 8 surrounding tiles.
-    for( int i = 0; i < rng( 1, 8 ); ++i ) {
-        if( monster *const vine = g->place_critter_around( mon_creeper_vine, z->bub_pos(), 1 ) ) {
-            vine->make_ally( *z );
-            // Store position of parent hub in vine goal point.
-            vine->set_goal( z->bub_pos() );
-        }
-    }
-
-    return true;
-}
-
 bool mattack::vine( monster *z )
 {
     int vine_neighbors = 0;
@@ -1875,103 +1722,6 @@ bool mattack::fungus_advanced( monster *z )
 bool mattack::fungus_corporate( monster *z )
 {
     return fungus( z );
-}
-
-bool mattack::fungus_haze( monster *z )
-{
-    //~ That spore sound again
-    sound_event se;
-    se.origin = z->bub_pos();
-    se.volume = 60;
-    se.category = sounds::sound_t::combat;
-    se.description = _( "Pouf!" );
-    se.from_monster = true;
-    se.monfaction = z->faction.id();
-    se.id = "misc";
-    se.variant = "puff";
-    sounds::sound( se );
-    if( g->u.sees( *z ) ) {
-        add_msg( m_info, _( "The %s pulses, and fresh fungal material bursts forth." ), z->name() );
-    }
-    z->moves -= 150;
-    for( const tripoint_bub_ms &dest : g->m.points_in_radius( z->bub_pos(), 3 ) ) {
-        g->m.add_field( dest, fd_fungal_haze, rng( 1, 2 ) );
-    }
-
-    return true;
-}
-
-bool mattack::fungus_big_blossom( monster *z )
-{
-    bool firealarm = false;
-    const auto u_see = g->u.sees( *z );
-    // Fungal fire-suppressor! >:D
-    for( const tripoint_bub_ms &dest : g->m.points_in_radius( z->bub_pos(), 6 ) ) {
-        if( g->m.get_field_intensity( dest, fd_fire ) != 0 ) {
-            firealarm = true;
-        }
-        if( firealarm ) {
-            g->m.remove_field( dest, fd_fire );
-            g->m.remove_field( dest, fd_smoke );
-            g->m.add_field( dest, fd_fungal_haze, 3 );
-        }
-    }
-    // Special effects handled outside the loop
-    if( firealarm ) {
-        if( u_see ) {
-            // Sucks up all the smoke
-            add_msg( m_warning, _( "The %s suddenly inhales!" ), z->name() );
-        }
-        //~Sound of a giant fungal blossom inhaling
-        sound_event in;
-        in.origin = z->bub_pos();
-        in.volume = 80;
-        in.category = sounds::sound_t::combat;
-        in.description = _( "WOOOSH!" );
-        in.from_monster = true;
-        in.monfaction = z->faction.id();
-        in.id = "misc";
-        in.variant = "inhale";
-        sounds::sound( in );
-        if( u_see ) {
-            add_msg( m_bad, _( "The %s discharges an immense flow of spores, smothering the flames!" ),
-                     z->name() );
-        }
-        //~Sound of a giant fungal blossom blowing out the dangerous fire!
-        sound_event se;
-        se.origin = z->bub_pos();
-        se.volume = 80;
-        se.category = sounds::sound_t::combat;
-        se.description = _( "POUFF!" );
-        se.from_monster = true;
-        se.monfaction = z->faction.id();
-        se.id = "misc";
-        se.variant = "exhale";
-        sounds::sound( se );
-        return true;
-    } else {
-        // No fire detected, routine haze-emission
-        //~ That spore sound, much louder
-        sound_event se;
-        se.origin = z->bub_pos();
-        se.volume = 70;
-        se.category = sounds::sound_t::combat;
-        se.description = _( "POUF" );
-        se.from_monster = true;
-        se.monfaction = z->faction.id();
-        se.id = "misc";
-        se.variant = "puff";
-        sounds::sound( se );
-        if( u_see ) {
-            add_msg( m_info, _( "The %s pulses, and fresh fungal material bursts forth!" ), z->name() );
-        }
-        z->moves -= 150;
-        for( const tripoint_bub_ms &dest : g->m.points_in_radius( z->bub_pos(), 12 ) ) {
-            g->m.add_field( dest, fd_fungal_haze, rng( 1, 2 ) );
-        }
-    }
-
-    return true;
 }
 
 bool mattack::fungus_inject( monster *z )
@@ -2524,48 +2274,6 @@ bool mattack::formblob( monster *z )
     return true; // consider returning false to try again immediately if nothing happened?
 }
 
-bool mattack::callblobs( monster *z )
-{
-    if( z->friendly ) {
-        // TODO: handle friendly monsters
-        return false;
-    }
-    // The huge brain blob interposes other blobs between it and any threat.
-    // For the moment just target the player, this gets a bit more complicated
-    // if we want to deal with NPCS and friendly monsters as well.
-    // The strategy is to send about 1/3 of the available blobs after the player,
-    // and keep the rest near the brain blob for protection.
-    auto enemy = g->u.bub_pos();
-    std::list<monster *> allies;
-    std::vector<tripoint_bub_ms> nearby_points = closest_points_first( z->bub_pos(), 3 );
-    for( monster &candidate : g->all_monsters() ) {
-        if( candidate.type->in_species( species_BLOB ) && candidate.type->id != mon_blob_brain ) {
-            // Just give the allies consistent assignments.
-            // Don't worry about trying to make the orders optimal.
-            allies.push_back( &candidate );
-        }
-    }
-    // 1/3 of the available blobs, unless they would fill the entire area near the brain.
-    const int num_guards = std::min( allies.size() / 3, nearby_points.size() );
-    int guards = 0;
-    for( std::list<monster *>::iterator ally = allies.begin();
-         ally != allies.end(); ++ally, ++guards ) {
-        auto post = enemy;
-        if( guards < num_guards ) {
-            // Each guard is assigned a spot in the nearby_points vector based on their order.
-            int assigned_spot = ( nearby_points.size() * guards ) / num_guards;
-            post = nearby_points[ assigned_spot ];
-        }
-        ( *ally )->set_dest( post );
-        if( !( *ally )->has_effect( effect_ai_controlled ) ) {
-            ( *ally )->add_effect( effect_ai_controlled, 1_turns );
-        }
-    }
-    // This is telepathy, doesn't take any moves.
-
-    return true;
-}
-
 bool mattack::jackson( monster *z )
 {
     // Jackson draws nearby zombies into the dance.
@@ -2604,46 +2312,6 @@ bool mattack::jackson( monster *z )
         }
     }
     // This is telepathy, doesn't take any moves.
-    return true;
-}
-
-bool mattack::dance( monster *z )
-{
-    if( g->u.sees( *z ) ) {
-        switch( rng( 1, 10 ) ) {
-            case 1:
-                add_msg( m_neutral, _( "The %s swings its arms from side to side!" ), z->name() );
-                break;
-            case 2:
-                add_msg( m_neutral, _( "The %s does some fancy footwork!" ), z->name() );
-                break;
-            case 3:
-                add_msg( m_neutral, _( "The %s shrugs its shoulders!" ), z->name() );
-                break;
-            case 4:
-                add_msg( m_neutral, _( "The %s spins in place!" ), z->name() );
-                break;
-            case 5:
-                add_msg( m_neutral, _( "The %s crouches on the ground!" ), z->name() );
-                break;
-            case 6:
-                add_msg( m_neutral, _( "The %s looks left and right!" ), z->name() );
-                break;
-            case 7:
-                add_msg( m_neutral, _( "The %s jumps back and forth!" ), z->name() );
-                break;
-            case 8:
-                add_msg( m_neutral, _( "The %s raises its arms in the air!" ), z->name() );
-                break;
-            case 9:
-                add_msg( m_neutral, _( "The %s swings its hips!" ), z->name() );
-                break;
-            case 10:
-                add_msg( m_neutral, _( "The %s claps!" ), z->name() );
-                break;
-        }
-    }
-
     return true;
 }
 
@@ -2959,31 +2627,6 @@ bool mattack::triffid_growth( monster *z )
     z->poly( mon_triffid );
 
     return false;
-}
-
-bool mattack::stare( monster *z )
-{
-    if( z->friendly ) {
-        // TODO: handle friendly monsters
-        return false;
-    }
-    z->moves -= 200;
-    if( z->sees( g->u ) ) {
-        //dimensional effects don't take against dimensionally anchored foes.
-        if( g->u.worn_with_flag( flag_DIMENSIONAL_ANCHOR ) ||
-            g->u.has_effect_with_flag( flag_DIMENSIONAL_ANCHOR ) ) {
-            add_msg( m_warning, _( "You feel a strange reverberation across your body." ) );
-            return true;
-        }
-        if( g->u.sees( *z ) ) {
-            add_msg( m_bad, _( "The %s stares at you, and you shudder." ), z->name() );
-        } else {
-            add_msg( m_bad, _( "You feel like you're being watched, it makes you sick." ) );
-        }
-        g->u.add_effect( effect_attention, 80_minutes );
-    }
-
-    return true;
 }
 
 bool mattack::fear_paralyze( monster *z )
@@ -4273,41 +3916,6 @@ bool mattack::multi_robot( monster *z )
     return true;
 }
 
-bool mattack::ratking( monster *z )
-{
-    if( z->friendly ) {
-        // TODO: handle friendly monsters
-        return false;
-    }
-    // Disable z-level ratting or it can get silly
-    if( rl_dist( z->bub_pos(), g->u.bub_pos() ) > 50 || z->bub_pos().z() != g->u.bub_pos().z() ) {
-        return false;
-    }
-
-    switch( rng( 1, 5 ) ) { // What do we say?
-        case 1:
-            add_msg( m_warning, _( "\"YOU… ARE FILTH…\"" ) );
-            break;
-        case 2:
-            add_msg( m_warning, _( "\"VERMIN… YOU ARE VERMIN…\"" ) );
-            break;
-        case 3:
-            add_msg( m_warning, _( "\"LEAVE NOW…\"" ) );
-            break;
-        case 4:
-            add_msg( m_warning, _( "\"WE… WILL FEAST… UPON YOU…\"" ) );
-            break;
-        case 5:
-            add_msg( m_warning, _( "\"FOUL INTERLOPER…\"" ) );
-            break;
-    }
-    if( rl_dist( z->bub_pos(), g->u.bub_pos() ) <= 10 ) {
-        g->u.add_effect( effect_rat, 3_minutes );
-    }
-
-    return true;
-}
-
 bool mattack::generator( monster *z )
 {
     sound_event se;
@@ -4321,72 +3929,6 @@ bool mattack::generator( monster *z )
     sounds::sound( se );
     if( action_time_scale::once_every_this_tick( 1_minutes ) && z->get_hp() < z->get_hp_max() ) {
         z->heal( 1 );
-    }
-
-    return true;
-}
-
-bool mattack::command_buff( monster *z )
-{
-    size_t aggroed = 0;
-    const Creature *enemy = z->attack_target();
-    if( enemy == nullptr ) {
-        return false;
-    }
-    for( monster &ally : g->all_monsters() ) {
-        if( rl_dist_fast( ally.bub_pos(), z->bub_pos() ) <= 30 &&
-            ally.attitude_to( *z ) == Attitude::A_FRIENDLY ) {
-            time_duration buff_dur = ally.get_effect_dur( effect_command_buff );
-            time_duration half_max_dur = effect_command_buff->get_max_duration() / 2;
-            if( buff_dur < half_max_dur ) {
-                ally.add_effect( effect_command_buff, half_max_dur - buff_dur );
-            }
-
-            if( ally.move_target() != enemy->bub_pos() &&
-                ally.attitude_to( *enemy ) == Attitude::A_HOSTILE ) {
-                ally.set_dest( enemy->bub_pos() );
-                aggroed++;
-            }
-        }
-    }
-
-    if( aggroed > 0 && enemy->is_avatar() ) {
-        if( enemy->sees( *z ) ) {
-            add_msg( m_warning, _( "%s points in your direction." ),  z->disp_name( false, true ) );
-        }
-
-        if( aggroed > 25 ) {
-            add_msg( m_bad, _( "You feel intensely hated for a moment." ) );
-        } else if( aggroed > 5 )        {
-            add_msg( m_warning, _( "You feel an angry presence." ) );
-        }
-    }
-
-    return true;
-}
-
-bool mattack::breathe( monster *z )
-{
-    // It takes a while
-    z->moves -= 100;
-
-    bool able = ( z->type->id == mon_breather_hub );
-    if( !able ) {
-        for( const tripoint_bub_ms &dest : g->m.points_in_radius( z->bub_pos(), 3 ) ) {
-            monster *const mon = g->critter_at<monster>( dest );
-            if( mon && mon->type->id == mon_breather_hub ) {
-                able = true;
-                break;
-            }
-        }
-    }
-    if( !able ) {
-        return true;
-    }
-
-    if( monster *const spawned = g->place_critter_around( mon_breather, z->bub_pos(), 1 ) ) {
-        spawned->reset_special( "BREATHE" );
-        spawned->make_ally( *z );
     }
 
     return true;
@@ -4866,112 +4408,6 @@ bool mattack::parrot_at_danger( monster *parrot )
     }
 
     return false;
-}
-
-bool mattack::darkman( monster *z )
-{
-    if( z->friendly ) {
-        // TODO: handle friendly monsters
-        return false;
-    }
-    // Wont do stuff unless it can see you and is in range
-    if( rl_dist( z->bub_pos(), g->u.bub_pos() ) > 40 ) {
-        return false;
-    }
-    if( !z->sees( g->u ) ) {
-        return true;
-    }
-    if( monster *const shadow = g->place_critter_around( mon_shadow, z->bub_pos(), 1 ) ) {
-        z->moves -= 10;
-        shadow->make_ally( *z );
-        if( g->u.sees( *z ) ) {
-            add_msg( m_warning, _( "A shadow splits from the %s!" ),
-                     z->name() );
-        }
-    }
-    // What do we say?
-    switch( rng( 1, 7 ) ) {
-        case 1:
-            add_msg( _( "\"Stop it please\"" ) );
-            break;
-        case 2:
-            add_msg( _( "\"Let us help you\"" ) );
-            break;
-        case 3:
-            add_msg( _( "\"We wish you no harm\"" ) );
-            break;
-        case 4:
-            add_msg( _( "\"Do not fear\"" ) );
-            break;
-        case 5:
-            add_msg( _( "\"We can help you\"" ) );
-            break;
-        case 6:
-            add_msg( _( "\"We are friendly\"" ) );
-            break;
-        case 7:
-            add_msg( _( "\"Please dont\"" ) );
-            break;
-    }
-    g->u.add_effect( effect_darkness, 1_turns, bodypart_str_id::NULL_ID() );
-
-    return true;
-}
-
-bool mattack::slimespring( monster *z )
-{
-    if( rl_dist( z->bub_pos(), g->u.bub_pos() ) > 30 ) {
-        return false;
-    }
-
-    // This morale buff effect could get spammy
-    if( g->u.get_morale_level() <= 1 ) {
-        switch( rng( 1, 3 ) ) {
-            case 1:
-                //~ Your slimes try to cheer you up!
-                //~ Lowercase is intended: they're small voices.
-                add_msg( m_good, _( "\"hey, it's gonna be all right!\"" ) );
-                g->u.add_morale( MORALE_SUPPORT, 10, 50 );
-                break;
-            case 2:
-                //~ Your slimes try to cheer you up!
-                //~ Lowercase is intended: they're small voices.
-                add_msg( m_good, _( "\"we'll get through this!\"" ) );
-                g->u.add_morale( MORALE_SUPPORT, 10, 50 );
-                break;
-            case 3:
-                //~ Your slimes try to cheer you up!
-                //~ Lowercase is intended: they're small voices.
-                add_msg( m_good, _( "\"i'm here for you!\"" ) );
-                g->u.add_morale( MORALE_SUPPORT, 10, 50 );
-                break;
-        }
-    }
-    if( rl_dist( z->bub_pos(), g->u.bub_pos() ) <= 3 && z->sees( g->u ) ) {
-        if( ( g->u.has_effect( effect_bleed ) ) || ( g->u.has_effect( effect_bite ) ) ) {
-            //~ Lowercase is intended: they're small voices.
-            add_msg( _( "\"let me help!\"" ) );
-            // Yes, your slimespring(s) handle/don't all Bad Damage at the same time.
-            if( g->u.has_effect( effect_bite ) ) {
-                if( one_in( 3 ) ) {
-                    g->u.remove_effect( effect_bite );
-                    add_msg( m_good, _( "The slime cleans you out!" ) );
-                } else {
-                    add_msg( _( "The slime flows over you, but your gouges still ache." ) );
-                }
-            }
-            if( g->u.has_effect( effect_bleed ) ) {
-                if( one_in( 2 ) ) {
-                    g->u.remove_effect( effect_bleed );
-                    add_msg( m_good, _( "The slime seals up your leaks!" ) );
-                } else {
-                    add_msg( _( "The slime flows over you, but your fluids are still leaking." ) );
-                }
-            }
-        }
-    }
-
-    return true;
 }
 
 bool mattack::thrown_by_judo( monster *z )

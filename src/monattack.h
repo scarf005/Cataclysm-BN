@@ -9,11 +9,7 @@ bool none( monster *z );
 bool eat_crop( monster *z );
 bool eat_food( monster *z );
 bool antqueen( monster *z );
-bool shriek( monster *z );
-bool shriek_alert( monster *z );
 bool shriek_stun( monster *z );
-bool howl( monster *z );
-bool rattle( monster *z );
 bool acid( monster *z );
 bool acid_barf( monster *z );
 bool shockstorm( monster *z );
@@ -27,7 +23,6 @@ bool smash( monster *z );
 void smash_specific( monster *z, Creature *target );
 bool science( monster *z );
 bool growplants( monster *z );
-bool grow_vine( monster *z );
 bool vine( monster *z );
 bool spit_sap( monster *z );
 bool triffid_heartbeat( monster *z );
@@ -39,10 +34,6 @@ bool fungus( monster *z );
 bool fungus_advanced( monster *z );
 /// Used by Crazy Cataclysm; spawns SpOreos(tm).
 bool fungus_corporate( monster *z );
-/// Broadly scatter aerobics
-bool fungus_haze( monster *z );
-/// Aerobic & anaerobic, as needed
-bool fungus_big_blossom( monster *z );
 /// Directly inject the spores
 bool fungus_inject( monster *z );
 /// Fungal hedgerow rake & inject
@@ -58,15 +49,12 @@ bool fungal_trail( monster *z );
 bool plant( monster *z );
 bool disappear( monster *z );
 bool formblob( monster *z );
-bool callblobs( monster *z );
 bool jackson( monster *z );
-bool dance( monster *z );
 bool dogthing( monster *z );
 bool vortex( monster *z );
 bool gene_sting( monster *z );
 bool para_sting( monster *z );
 bool triffid_growth( monster *z );
-bool stare( monster *z );
 bool fear_paralyze( monster *z );
 bool nurse_check_up( monster *z );
 bool nurse_assist( monster *z );
@@ -81,9 +69,7 @@ bool copbot( monster *z );
 bool chickenbot( monster *z );
 /// Tazer, flame, M4, MGL, or 120mm!
 bool multi_robot( monster *z );
-bool ratking( monster *z );
 bool generator( monster *z );
-bool breathe( monster *z );
 bool brandish( monster *z );
 bool flesh_golem( monster *z );
 bool absorb_meat( monster *z );
@@ -91,8 +77,6 @@ bool lunge( monster *z );
 bool longswipe( monster *z );
 bool parrot( monster *z );
 bool parrot_at_danger( monster *parrot );
-bool darkman( monster *z );
-bool slimespring( monster *z );
 bool evolve_kill_strike( monster *z );
 bool leech_spawner( monster *z );
 bool mon_leech_evolution( monster *z );
@@ -116,7 +100,6 @@ bool grenadier( monster *z );
 bool grenadier_elite( monster *z );
 bool doot( monster *z );
 bool zombie_fuse( monster *z );
-bool command_buff( monster *z );
 
 void taze( monster *z, Creature *target );
 /// Automated M4
