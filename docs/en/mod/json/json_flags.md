@@ -279,8 +279,6 @@ to find which flags work elsewhere.
 - `BELL` Ring the bell.
 - `BOLTCUTTERS` Use your town key to gain access anywhere.
 - `BREAK_STICK` Breaks long stick into two.
-- `C4` Arm the C4.
-- 'C4_BREACHING' Arm the C4 breaching charge.
 - `CABLE_ATTACH` This item is a cable spool. Use it to try to attach to a vehicle.
 - `CAN_GOO` Release a little blob buddy.
 - `CAPTURE_MONSTER_ACT` Capture and encapsulate a monster. The associated action is also used for
@@ -317,7 +315,6 @@ to find which flags work elsewhere.
 - `MANHACK` Activate a manhack.
 - `MATCHBOMB` Light the matchbomb.
 - `MILITARYMAP` Learn of local military installations, and show roads.
-- `MININUKE` Set the timer and run. Or hit with a hammer (not really).
 - `MOLOTOV_LIT` Throw it, but don't drop it.
 - `MOLOTOV` Light the Molotov cocktail.
 - `MOP` Mop up the mess.
@@ -326,7 +323,6 @@ to find which flags work elsewhere.
 - `NOISE_EMITTER_OFF` Turn the noise emitter on.
 - `NOISE_EMITTER_ON` Turn the noise emitter off.
 - `NONE` Do nothing.
-- `PACK_CBM` Put CBM in special autoclave pouch so that they stay sterile once sterilized.
 - `PHEROMONE` Makes zombies ignore you.
 - `PICK_LOCK` Pick a lock on a door. Speed and success chance are determined by skill, 'LOCKPICK'
   item quality and 'PERFECT_LOCKPICK' item flag
@@ -352,7 +348,6 @@ to find which flags work elsewhere.
 - `SOLARPACK_OFF` Fold solar backpack array.
 - `SOLARPACK` Unfold solar backpack array.
 - `SOLDER_WELD` Solder or weld items, or cauterize wounds.
-- `SPRAY_CAN` Graffiti the town.
 - `SURVIVORMAP` Learn of local points-of-interest that can help you survive, and show roads.
 - `TAZER` Shock someone or something.
 - `TELEPORT` Teleport.
@@ -415,17 +410,14 @@ to find which flags work elsewhere.
 - `IODINE` Adds disease `iodine`.
 - `MARLOSS` "As you eat the berry, you have a near-religious experience, feeling at one with your
   surroundings..."
-- `METH` Adds disease `meth`
 - `NONE` "You can't do anything of interest with your `[x]`."
 - `PKILL` Reduces pain. Adds disease `pkill[n]` where `[n]` is the level of flag `PKILL_[n]` used on
   this comestible.
-- `PLANTBLECH` Causes vomiting if player does not contain plant mutations
 - `POISON` Adds diseases `poison` and `foodpoison`.
 - `PROZAC` Adds disease `took_prozac` if not currently present, otherwise acts as a minor stimulant.
   Rarely has the `took_prozac_bad` adverse effect.
 - `PURIFIER` Removes negative mutations.
 - `ROYAL_JELLY` Alleviates many negative conditions and diseases.
-- `SEWAGE` Causes vomiting and a chance to mutate.
 - `SLEEP` Greatly increases fatigue.
 - `THORAZINE` Removes diseases `hallu`, `visuals`, `high`. Additionally removes disease
   `formication` if disease `dermatik` isn't also present. Has a chance of a negative reaction which
@@ -448,8 +440,7 @@ to find which flags work elsewhere.
 - `NO_COOKING_BUFF` prevents cooking skill from increasing calories of this food when the player cooks it
 - `INEDIBLE` Inedible by default, enabled to eat when in conjunction with (mutation threshold)
   flags: BIRD, CATTLE.
-- `FERTILIZER` Works as fertilizer for farming, of if this consumed with the PLANTBLECH function
-  penalties will be reversed for plants.
+- `FERTILIZER` Works as fertilizer for farming.
 - `FUNGAL_VECTOR` Will give a fungal infection when consumed.
 - `HIDDEN_HALLU` ... Food causes hallucinations, visible only with a certain survival skill level.
 - `HIDDEN_POISON` ... Food displays as poisonous with a certain survival skill level. Note that this
@@ -632,8 +623,6 @@ List of known flags, used in both `terrain.json` and `furniture.json`.
   adjacent furniture with the `AUTODOC_COUCH` flag.
 - `autoclave_empty` Start the autoclave cycle if it contains faulty CBM, and the player has enough
   water.
-- `autoclave_full` Check on the progress of the cycle, and collect sterile CBM once cycle is
-  completed.
 - `bars` Take advantage of AMORPHOUS and slip through the bars.
 - `cardreader` Use the cardreader with a valid card, or attempt to hack.
 - `chainfence` Hop over the chain fence.
@@ -1171,7 +1160,6 @@ Some special attacks are also valid use actions for tools and weapons. See `mons
 examples on how to use these attacks. Also see `monster_attacks.json` for more special attacks, for
 example, impale and scratch.
 
-- `ACID_ACCURATE` Shoots acid that is accurate at long ranges, but less so up close.
 - `ACID_BARF` Barfs corroding, blinding acid.
 - `ACID` Spit acid.
 - `ANTQUEEN` Hatches/grows: `egg > ant > soldier`.
@@ -1191,7 +1179,6 @@ example, impale and scratch.
 - `COPBOT` Cop-bot alerts and then tazes the player.
 - `DANCE` Monster dances.
 - `DARKMAN` Can cause darkness and wraiths to spawn.
-- `DERMATIK_GROWTH` Dermatik larva grows into an adult.
 - `DERMATIK` Attempts to lay dermatik eggs in the player.
 - `DISAPPEAR` Hallucination disappears.
 - `DOGTHING` The dog _thing_ spawns into a tentacle dog.
@@ -1260,10 +1247,8 @@ example, impale and scratch.
 - `STRETCH_BITE` Long ranged bite attack.
 - `SUICIDE` Dies after attacking.
 - `TAZER` Shock the player.
-- `TENTACLE` Lashes a tentacle at the player.
 - `TRIFFID_GROWTH` Young triffid grows into an adult.
 - `TRIFFID_HEARTBEAT` Grows and crumbles root walls around the player, and spawns more monsters.
-- `UPGRADE` Upgrades a regular zombie into a special zombie.
 - `VINE` Attacks with vine.
 - `VORTEX` Forms a vortex/tornado that causes damage and throws creatures around.
 
