@@ -181,7 +181,6 @@ auto item_commands() -> item_conservation::family {
                                 {.label = name + " " + std::to_string(count) + " of "
                                         + row.slot.value_or("ground") + " " + row.name,
                                  .movable = std::move(movable),
-                                 .costs_when_refused = verb == engine_client::item_verb::take_off,
                                  .run = [operation] {
                                      engine_client::run_item_operation(operation);
                                  }});
@@ -340,4 +339,32 @@ TEST_CASE("wielding a loaded holster asks once whether to draw", "[holster][wiel
         });
     CHECK(questions == 1);
     CHECK(you.primary_weapon().typeId() == itype_id("test_multi_holster"));
+}
+
+/// Taking clothes off used up moves before the question whether to drop them for lack of room. A
+/// No must cost nothing, and a Yes must still take the time.
+TEST_CASE("clothes that stay on after all cost no moves", "[wear]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    clear_all_state();
+    clear_character(get_avatar(), false);
+    auto& you = reset();
+    you.worn.push_back(item::spawn("test_longshirt"));
+    auto& shirt = *you.worn.back();
+    fill(you);
+    you.set_moves(1000);
+    const auto drop = GENERATE(false, true);
+    CAPTURE(drop);
+
+    const auto screen = client_screen_test::screen_guard{};
+    auto questions = 0;
+    client_screen_test::open_stack(
+        [&] { avatar_action::takeoff(you, shirt); },
+        [&](const auto&, const auto&) {
+            ++questions;
+            return client_screen_test::run_action(drop ? "YES" : "NO");
+        });
+    CHECK(questions == 1);
+    CHECK((you.get_moves() < 1000) == drop);
+    if (drop) { process_activity(you); }
+    CHECK(you.is_wearing(itype_id("test_longshirt")) != drop);
 }
