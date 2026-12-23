@@ -1,4 +1,5 @@
 #include "avatar.h"
+#include "cached_options.h"
 #include "calendar.h"
 #include "catalua/catalua_impl.h"
 #include "catalua_sol.h"
@@ -10,6 +11,8 @@
 #include "craft/consume_requirements.h"
 #include "debug.h"
 #include "game.h"
+#include "game_client/client_command.h"
+#include "handle_liquid.h"
 #include "init.h"
 #include "item.h"
 #include "item/stow_weapon.h"
@@ -523,4 +526,43 @@ TEST_CASE("the water of a wielded bucket is never lost", "[conservation]") {
     }
     CHECK(saved_after([&] { CHECK(stow_weapon(you) == stowed); }, keys) == as_text(expected));
     CHECK(you.is_armed() != stowed);
+}
+
+/// Liquid that was just made is in no container, so its question comes back until it is poured. A
+/// client that is gone cannot do that: all of it is put on the ground and the game can be saved.
+TEST_CASE("new liquid stays on the ground when the client is gone", "[conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    reset();
+    auto square = standing;
+    auto keys = std::optional<std::string>{};
+    SECTION("the client is gone") {}
+    SECTION("the client is gone, and the character swims") {
+        get_map().ter_set(standing, ter_id("t_water_dp"));
+        square = site;
+        for (const auto& p : get_map().points_in_radius(standing, 1)) {
+            if (p != square) { get_map().ter_set(p, ter_id("t_water_dp")); }
+        }
+    }
+    SECTION("a client that is there is asked again") {
+        keys = std::string{escape} + escape + "g.";
+        // A save that it asks for cancels the question too, which does not mean that it is gone.
+        auto asked = bn::mcp::parting_save{[] {}, false};
+        CHECK(asked.cancels_prompt());
+        CHECK_FALSE(game_client::client_gone());
+    }
+    // More questions than are cancelled before the game is given up.
+    const auto times = keys ? 1 : 40;
+    const auto make = [&] {
+        for (const auto _ : std::views::iota(0, times)) {
+            liquid_handler::handle_all_liquid(
+                item::spawn("water_clean", calendar::turn, 160 / times), PICKUP_RANGE);
+        }
+    };
+    CHECK_FALSE(saved_after(make, keys).empty());
+    auto on_the_ground = 0;
+    for (const auto* const it : get_map().i_at(square)) {
+        if (it->typeId() == itype_id("water_clean")) { on_the_ground += it->charges; }
+    }
+    // Water that somebody pours is only a puddle.
+    CHECK(on_the_ground == (keys ? 0 : 160));
 }

@@ -11,6 +11,7 @@ namespace game_client {
 namespace {
 
 auto input_id = std::uint64_t{0};
+auto gone_client = false;
 
 auto normalized_key(std::string key) -> std::string {
     if (key == "ENTER") { return "RETURN"; }
@@ -28,6 +29,8 @@ auto key_name(const input_command& command) -> std::string {
 
 auto begin_input_boundary() -> void { ++input_id; }
 auto current_input_id() -> std::uint64_t { return input_id; }
+auto client_gone() -> bool { return gone_client; }
+auto set_client_gone(const bool gone) -> void { gone_client = gone; }
 
 auto available_input_actions() -> std::vector<input_action> {
     auto result = std::vector<input_action>{};

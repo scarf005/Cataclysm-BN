@@ -17,13 +17,17 @@ auto start_session() -> void;
 /// would lose.
 class parting_save {
 public:
-    explicit parting_save(std::function<auto()->void> save): save_(std::move(save)) {}
+    /// `gone` is false for a client that is still there and only asked for a save.
+    explicit parting_save(std::function<auto()->void> save, const bool gone = true)
+        : save_(std::move(save)),
+          gone_(gone) {}
     /// For each input read until the save: true while a prompt reads, which the caller cancels;
     /// false once that is over, the game saved if the map came to read.
     auto cancels_prompt() -> bool;
 
 private:
     std::function<auto()->void> save_;
+    bool gone_;
     int cancels_ = 0;
 };
 

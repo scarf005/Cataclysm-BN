@@ -35,6 +35,9 @@ struct input_action {
 /// Called once at each native or replay input read, including raw-key prompts.
 auto begin_input_boundary() -> void;
 auto current_input_id() -> std::uint64_t;
+/// Whether the last input was a cancel in place of a client that is gone. Asking again is useless.
+auto client_gone() -> bool;
+auto set_client_gone(bool gone) -> void;
 auto available_input_actions() -> std::vector<input_action>;
 /// An action of the active context whose bindings stay with the input manager.
 struct input_action_view {

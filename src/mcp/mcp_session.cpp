@@ -306,11 +306,14 @@ auto report_loading(const game_client::loading_progress& progress) -> void {
 
 auto parting_save::cancels_prompt() -> bool {
     constexpr auto maximum_cancels = 32;
-    if (engine_client::map_reads_input()) {
+    const auto at_map = engine_client::map_reads_input();
+    const auto cancels = !at_map && cancels_++ < maximum_cancels;
+    if (gone_) { game_client::set_client_gone(cancels); }
+    if (cancels) { return true; }
+    if (at_map) {
         save_();
         return false;
     }
-    if (cancels_++ < maximum_cancels) { return true; }
     std::cerr << "mcp: a prompt stayed open, so the game was not saved; the last save stays"
               << std::endl;
     return false;
@@ -322,7 +325,7 @@ auto ask_save(const bool close_prompts) -> bool {
     // What an open prompt changes counts only once it is over.
     if (!save_progress::unsaved() && engine_client::map_reads_input()) { return false; }
     session.save_closes_prompts = close_prompts;
-    session.asked_save.emplace([] { save_game(false); });
+    session.asked_save.emplace([] { save_game(false); }, false);
     return true;
 }
 

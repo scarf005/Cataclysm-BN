@@ -6,6 +6,7 @@
 #include "debug.h"
 #include "enums.h"
 #include "fstream_utils.h"
+#include "game_client/client_command.h"
 #include "game_inventory.h"
 #include "iexamine.h"
 #include "item.h"
@@ -128,6 +129,16 @@ void handle_all_liquid( detached_ptr<item> &&liquid, const int radius )
         // handle_liquid allows to pour onto the ground, which will handle all the liquid and
         // set charges to 0. This allows terminating the loop.
         // The result of handle_liquid is ignored, the player *has* to handle all the liquid.
+        if( game_client::client_gone() ) {
+            // Nobody can answer. Pouring would leave only a puddle, so the item itself is put down.
+            auto &here = get_map();
+            for( const auto &p : closest_points_first( get_avatar().bub_pos(), 1 ) ) {
+                if( here.can_put_items_ter_furn( p ) && !here.has_flag( "SWIMMABLE", p ) &&
+                    !here.has_flag( "DESTROY_ITEM", p ) ) {
+                    here.add_item( p, std::move( liquid ) );
+                }
+            }
+        }
         handle_liquid( std::move( liquid ), radius );
     }
 }
