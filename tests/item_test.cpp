@@ -8,6 +8,7 @@
 #include "item.h"
 #include "item/ammo_effect.h"
 #include "itype.h"
+#include "json.h"
 #include "map/field_type.h"
 #include "math_defines.h"
 #include "player_helpers.h"
@@ -23,9 +24,42 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <sstream>
+#include <string>
 #include <type_traits>
 
 static_assert(std::is_same_v<units::volume::value_type, std::int64_t>);
+
+namespace {
+
+auto saved(const item& it) -> std::string {
+    auto out = std::ostringstream();
+    auto json = JsonOut(out);
+    it.serialize(json);
+    return out.str();
+}
+
+auto load(item& it, const std::string& text) -> void {
+    auto in = std::istringstream(text);
+    auto json = JsonIn(in);
+    it.deserialize(json);
+}
+
+} // namespace
+
+/// Lua gives these bonuses. A member written twice makes the save impossible to load.
+TEST_CASE("the_bonuses_of_an_item_survive_a_save", "[item][save]") {
+    auto& source = *item::spawn_temporary("flashlight", calendar::start_of_cataclysm);
+    source.set_melee_damage_bonus(damage_instance(DT_BASH, 3));
+    source.set_ranged_damage_bonus(damage_instance(DT_BASH, 4));
+    source.set_melee_hit_bonus(5);
+
+    auto& loaded = *item::spawn_temporary("flashlight", calendar::start_of_cataclysm);
+    REQUIRE_NOTHROW(load(loaded, saved(source)));
+    CHECK(loaded.get_melee_damage_bonus() == source.get_melee_damage_bonus());
+    CHECK(loaded.get_ranged_damage_bonus() == source.get_ranged_damage_bonus());
+    CHECK(loaded.get_melee_hit_bonus() == 5);
+}
 
 TEST_CASE("item_volume", "[item]") {
     // Need to pick some item here which is count_by_charges and for which each

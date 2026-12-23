@@ -2776,8 +2776,10 @@ void item::io( Archive &archive )
         erase_if( techniques, []( const matec_id & technique ) { return !technique.is_valid(); } );
     }
     {
-        auto serialized_melee = std::vector<damage_instance_serialization::serialized_damage_unit> {};
-        auto serialized_ranged = std::vector<damage_instance_serialization::serialized_damage_unit> {};
+        auto serialized_melee = damage_instance_serialization::serialize_damage_instance(
+                                    melee_damage_bonus );
+        auto serialized_ranged = damage_instance_serialization::serialize_damage_instance(
+                                     ranged_damage_bonus );
 
         archive.io( "melee_damage_bonus", serialized_melee );
         archive.io( "ranged_damage_bonus", serialized_ranged );
@@ -2790,6 +2792,7 @@ void item::io( Archive &archive )
             ranged_damage_bonus = deserialize_damage_instance( serialized_ranged );
         }
     }
+    archive.io( "melee_hit_bonus", melee_hit_bonus, 0 );
     archive.io( "range_bonus", range_bonus, 0 );
     archive.io( "dispersion_bonus", dispersion_bonus, 0 );
     archive.io( "recoil_bonus", recoil_bonus, 0 );
@@ -2980,16 +2983,6 @@ void item::serialize( JsonOut &json ) const
 {
     io::JsonObjectOutputArchive archive( json );
     const_cast<item *>( this )->io( archive );
-
-    if( !melee_damage_bonus.damage_units.empty() ) {
-        json.member( "melee_damage_bonus",
-                     damage_instance_serialization::serialize_damage_instance( melee_damage_bonus ) );
-    }
-
-    if( !ranged_damage_bonus.damage_units.empty() ) {
-        json.member( "ranged_damage_bonus",
-                     damage_instance_serialization::serialize_damage_instance( ranged_damage_bonus ) );
-    }
 
     if( !contents.empty() ) {
         json.member( "contents", contents );
