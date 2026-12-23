@@ -9,7 +9,10 @@ local flag_forage_hallu = JsonFlagId.new("FORAGE_HALLU")
 local flag_forage_poison = JsonFlagId.new("FORAGE_POISON")
 local flag_hidden_hallu = JsonFlagId.new("HIDDEN_HALLU")
 local flag_hidden_poison = JsonFlagId.new("HIDDEN_POISON")
+local flag_irremovable = JsonFlagId.new("IRREMOVABLE")
+local item_battery = ItypeId.new("battery")
 local item_log = ItypeId.new("log")
+local item_mind_scan = ItypeId.new("mind_scan_robofac")
 local item_nail = ItypeId.new("nail")
 local item_plank = ItypeId.new("2x4")
 local item_splinter = ItypeId.new("splinter")
@@ -20,6 +23,7 @@ local morale_haircut = MoraleTypeDataId.new("morale_haircut")
 local morale_play_with_pet = MoraleTypeDataId.new("morale_play_with_pet")
 local morale_shave = MoraleTypeDataId.new("morale_shave")
 local skill_fabrication = SkillId.new("fabrication")
+local skill_firstaid = SkillId.new("firstaid")
 local skill_survival = SkillId.new("survival")
 local trait_stocky_troglo = MutationBranchId.new("STOCKY_TROGLO")
 
@@ -27,6 +31,9 @@ local moves_per_second = 100
 -- The fatigue at which a character is dead tired.
 local fatigue_dead_tired = 383
 local max_planks_per_log = 10
+-- Turning a crank by hand sustains about 7 watts, which is 1 kJ in this many seconds.
+local crank_interval = 144
+local max_skill_to_practice = 99
 
 -- An average sheep gives about 10 pounds of wool.
 local wool_per_sheep = 22
@@ -554,6 +561,193 @@ activities.CHOP_PLANKS_FINISH = function(params)
   end
   if planks < max_planks_per_log // 2 then tell(MsgType.bad, locale.gettext("You waste a lot of the wood.")) end
   user:resume_multi_activity()
+end
+
+---@param params LuaActivityCallbackParams
+activities.WAIT_STAMINA_TURN = function(params)
+  local user = params.user
+  local values = params.activity.values
+  local target = values[1] or user:get_stamina_max()
+  -- The end compares with the stamina at the start.
+  if #values == 1 then params.activity.values = { target, user:get_stamina() } end
+  if user:get_stamina() < target then return end
+  activities.WAIT_STAMINA_FINISH(params)
+  params.activity:set_to_null()
+end
+
+---@param params LuaActivityCallbackParams
+activities.WAIT_STAMINA_FINISH = function(params)
+  local user = params.user
+  local stamina = user:get_stamina()
+  local target, initial = table.unpack(params.activity.values)
+  if target then
+    if stamina < target and stamina <= (initial or stamina) then
+      gdebug.log_error(string.format("waited for %d stamina, but it stays at %d", target, stamina))
+    end
+  elseif not user:is_avatar() then
+    return
+  elseif stamina < user:get_stamina_max() then
+    gapi.add_msg(locale.gettext("You are bored of waiting, so you stop."))
+  else
+    gapi.add_msg(locale.gettext("You finish waiting and feel refreshed."))
+  end
+end
+
+---@param params LuaActivityCallbackParams
+activities.HOTWIRE_CAR_FINISH = function(params)
+  local x, y, skill = table.unpack(params.activity.values)
+  local pos = gapi.abs_to_bub(TripointAbsMs.new(x, y, params.user:get_pos_ms().z))
+  local vehicle = gapi.get_map():get_vehicle_at(pos)
+  if not vehicle then
+    gdebug.log_error("hotwiring: the vehicle is gone")
+    return
+  end
+  if skill > gapi.rng(1, 6) then
+    vehicle:set_locked(false)
+    gapi.add_msg(locale.gettext("This wire will start the engine."))
+  elseif skill > gapi.rng(0, 4) then
+    vehicle:set_locked(false)
+    vehicle:set_alarm_on(vehicle:has_security_working())
+    gapi.add_msg(locale.gettext("This wire will probably start the engine."))
+  elseif vehicle:is_alarm_on() then
+    vehicle:set_locked(false)
+    gapi.add_msg(locale.gettext("By process of elimination, this wire will start the engine."))
+  else
+    vehicle:set_alarm_on(vehicle:has_security_working())
+    gapi.add_msg(locale.gettext("The red wire always starts the engine, doesn't it?"))
+  end
+end
+
+---@param params LuaActivityCallbackParams
+activities.MAKE_ZLAVE_FINISH = function(params)
+  local user = params.user
+  local body
+  for _, item in pairs(gapi.get_map():get_items_at(user:get_pos_ms()):items()) do
+    if item:display_name(1) == params.activity.str_values[1] then body = item end
+  end
+  if not body then
+    gapi.add_msg(MsgType.info, locale.gettext("There's no corpse to make into a zombie slave!"))
+    return
+  end
+
+  local practice = function(min, max)
+    for _, skill in ipairs({ skill_firstaid, skill_survival }) do
+      user:practice(skill, gapi.rng(min, max), max_skill_to_practice, false)
+    end
+  end
+  local tell = function(type, text)
+    if user:is_avatar() then gapi.add_msg(type, text) end
+  end
+  local success = params.activity.values[1]
+  if success > 0 then
+    practice(2, 5)
+    tell(
+      MsgType.good,
+      locale.gettext(
+        "You slice muscles and tendons, and remove body parts until you're confident the zombie won't be able to attack you when it reanimates."
+      )
+    )
+    -- The corpse may still regenerate in another way than planned.
+    body:set_var_str("zlave", one_in(10) and "mutilated" or "zlave")
+  elseif success > -20 then
+    practice(3, 6)
+    tell(
+      MsgType.warning,
+      locale.gettext(
+        "You hack into the corpse and chop off some body parts.  You think the zombie won't be able to attack when it reanimates."
+      )
+    )
+    success = success + gapi.rng(1, 20)
+    body:set_var_str("zlave", success > 0 and not one_in(5) and "zlave" or "mutilated")
+  else
+    practice(1, 8)
+    body:mod_damage(gapi.rng(0, body:get_max_damage() - body:get_damage()), DamageType.DT_STAB)
+    if body:get_damage() == body:get_max_damage() then
+      body:deactivate()
+      tell(MsgType.warning, locale.gettext("You cut up the corpse too much, it is thoroughly pulped."))
+    else
+      tell(
+        MsgType.warning,
+        locale.gettext(
+          "You cut into the corpse trying to make it unable to attack, but you don't think you have it right."
+        )
+      )
+    end
+  end
+end
+
+---The tool stores the interval in turns, the charges and the fatigue as values, and the ammo and two texts as
+---str_values.
+---@param params LuaActivityCallbackParams
+activities.HAND_CRANK_TURN = function(params)
+  local user = params.user
+  local tool = params.activity.tools[1]
+  if not tool then
+    gdebug.log_error("cranking: the tool is gone")
+    params.activity.moves_left = 0
+    return
+  end
+  local interval, charges, fatigue = table.unpack(params.activity.values)
+  local ammo, full_text, tired_text = table.unpack(params.activity.str_values)
+  local stop = function(text, default)
+    params.activity.moves_left = 0
+    gapi.add_msg(MsgType.info, locale.gettext(text and text ~= "" and text or default))
+  end
+  if not interval or interval <= 0 then interval = crank_interval end
+
+  if gapi.once_every(TimeDuration.from_turns(interval)) then
+    fatigue = math.max(0, fatigue or 1)
+    user:mod_fatigue(fatigue)
+    user:mod_stamina(-fatigue * 36)
+    if tool:ammo_capacity(false) > tool:ammo_remaining() then
+      local ammo_type = ammo and ammo ~= "" and ItypeId.new(ammo) or item_battery
+      tool:add_charges(math.max(1, charges or 1), ammo_type)
+    end
+    if tool:ammo_remaining() >= tool:ammo_capacity(false) then
+      stop(full_text, "You've charged the battery completely.")
+    end
+  end
+  if user:get_fatigue() >= fatigue_dead_tired then stop(tired_text, "You're too exhausted to keep cranking.") end
+end
+
+---@param params LuaActivityCallbackParams
+activities.MIND_SPLICER_FINISH = function(params)
+  local card = params.activity.targets[1]
+  if not card then
+    gdebug.log_error("mind splicing: the data card is gone")
+    return
+  end
+  if params.user:is_avatar() then
+    gapi.add_msg(MsgType.info, locale.gettext("…you finally find the memory banks."))
+    gapi.add_msg(MsgType.info, locale.gettext("The kit makes a copy of the data inside the bionic."))
+  end
+  card:clear_items()
+  card:add_item_with_id(item_mind_scan, -1)
+end
+
+---@param params LuaActivityCallbackParams
+activities.TOOLMOD_ADD_FINISH = function(params)
+  local tool = params.activity.tools[1]
+  local mod = params.activity.targets[1]
+  if not tool or not mod then
+    gdebug.log_error("attaching a mod: the tool or the mod is gone")
+    return
+  end
+  if params.user:is_avatar() then
+    local text = locale.gettext("You successfully attached the %1$s to your %2$s.")
+    text = text:gsub("%%1%$s", function() return mod:tname(1, true, 0) end)
+    text = text:gsub("%%2%$s", function() return tool:tname(1, true, 0) end)
+    gapi.add_msg(MsgType.good, text)
+  end
+  mod:set_flag(flag_irremovable)
+  tool:put_in(mod)
+end
+
+---@param params LuaActivityCallbackParams
+activities.TRAIN_SKILL_FINISH = function(params)
+  if params.user:is_avatar() then
+    gapi.add_msg(MsgType.good, locale.gettext("You feel like you've learned a little bit."))
+  end
 end
 
 return activities

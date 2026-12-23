@@ -60,7 +60,6 @@
 #include "int_id.h"
 #include "inventory.h"
 #include "item.h"
-#include "item/item_charge.h"
 #include "item_group.h"
 #include "itype.h"
 #include "iuse.h"
@@ -210,7 +209,6 @@ static const fault_id fault_bionic_nonsterile( "fault_bionic_nonsterile" );
 static const itype_id itype_animal( "animal" );
 static const itype_id itype_battery( "battery" );
 static const itype_id itype_burnt_out_bionic( "burnt_out_bionic" );
-static const itype_id itype_mind_scan_robofac( "mind_scan_robofac" );
 static const itype_id itype_muscle( "muscle" );
 static const itype_id itype_wind( "wind" );
 
@@ -258,7 +256,6 @@ activity_handlers::do_turn_functions = {
     { ACT_GENERIC_GAME, generic_game_do_turn },
     { ACT_START_FIRE, start_fire_do_turn },
     { ACT_TRAIN_SKILL, train_skill_do_turn },
-    { ACT_HAND_CRANK, hand_crank_do_turn },
     { ACT_WEAR, wear_do_turn },
     { ACT_MULTIPLE_FISH, multiple_fish_do_turn },
     { ACT_MULTIPLE_CONSTRUCTION, multiple_construction_do_turn },
@@ -301,7 +298,6 @@ activity_handlers::do_turn_functions = {
     { ACT_TREE_COMMUNION, tree_communion_do_turn },
     { ACT_STUDY_SPELL, study_spell_do_turn},
     { ACT_READ, read_do_turn},
-    { ACT_WAIT_STAMINA, wait_stamina_do_turn }
 };
 
 const std::map< activity_id, std::function<void( player_activity *, player * )> >
@@ -317,8 +313,6 @@ activity_handlers::finish_functions = {
     { ACT_DISSECT, butcher_finish },
     { ACT_FIRSTAID, firstaid_finish },
     { ACT_FISH, fish_finish },
-    { ACT_HOTWIRE_CAR, hotwire_finish },
-    { ACT_MAKE_ZLAVE, make_zlave_finish },
     { ACT_RELOAD, reload_finish },
     { ACT_START_FIRE, start_fire_finish },
     { ACT_TRAIN, train_finish },
@@ -330,12 +324,9 @@ activity_handlers::finish_functions = {
     { ACT_REPAIR_ITEM, repair_item_finish },
     { ACT_MEND_ITEM, mend_item_finish },
     { ACT_GUNMOD_ADD, gunmod_add_finish },
-    { ACT_TOOLMOD_ADD, toolmod_add_finish },
     { ACT_READ, read_finish },
-    { ACT_WAIT_STAMINA, wait_stamina_finish },
     { ACT_TRY_SLEEP, try_sleep_finish },
     { ACT_OPERATION, operation_finish },
-    { ACT_TRAIN_SKILL, train_skill_finish },
     { ACT_ATM, atm_finish },
     { ACT_EAT_MENU, eat_menu_finish },
     { ACT_CONSUME_FOOD_MENU, eat_menu_finish },
@@ -344,7 +335,6 @@ activity_handlers::finish_functions = {
     { ACT_CHOP_TREE, chop_tree_finish },
     { ACT_TRAIN_PET, train_pet_finish },
     { ACT_ROBOT_CONTROL, robot_control_finish },
-    { ACT_MIND_SPLICER, mind_splicer_finish },
     { ACT_SPELLCASTING, spellcasting_finish },
     { ACT_STUDY_SPELL, study_spell_finish }
 };
@@ -1596,103 +1586,6 @@ void activity_handlers::game_do_turn( player_activity *act, player *p )
     }
 }
 
-void activity_handlers::hotwire_finish( player_activity *act, player *p )
-{
-    //Grab this now, in case the vehicle gets shifted
-    if( const optional_vpart_position vp = g->m.veh_at( tripoint_abs_ms( act->values[0],
-                                           act->values[1],
-                                           p->bub_pos().z() ) ) ) {
-        vehicle *const veh = &vp->vehicle();
-        const auto mech_skill = act->values[2];
-        if( mech_skill > rng( 1, 6 ) ) {
-            //success
-            veh->is_locked = false;
-            add_msg( _( "This wire will start the engine." ) );
-        } else if( mech_skill > rng( 0, 4 ) ) {
-            //soft fail
-            veh->is_locked = false;
-            veh->is_alarm_on = veh->has_security_working();
-            add_msg( _( "This wire will probably start the engine." ) );
-        } else if( veh->is_alarm_on ) {
-            veh->is_locked = false;
-            add_msg( _( "By process of elimination, this wire will start the engine." ) );
-        } else {
-            //hard fail
-            veh->is_alarm_on = veh->has_security_working();
-            add_msg( _( "The red wire always starts the engine, doesn't it?" ) );
-        }
-    } else {
-        debugmsg( "process_activity ACT_HOTWIRE_CAR: vehicle not found" );
-    }
-    act->set_to_null();
-}
-
-void activity_handlers::make_zlave_finish( player_activity *act, player *p )
-{
-    act->set_to_null();
-    map_stack items = g->m.i_at( p->bub_pos() );
-    const std::string corpse_name = act->str_values[0];
-    item *body = nullptr;
-
-    for( item *&it : items ) {
-        if( it->display_name() == corpse_name ) {
-            body = it;
-        }
-    }
-
-    if( body == nullptr ) {
-        add_msg( m_info, _( "There's no corpse to make into a zombie slave!" ) );
-        return;
-    }
-
-    int success = act->values[0];
-
-    if( success > 0 ) {
-
-        p->practice( skill_firstaid, rng( 2, 5 ) );
-        p->practice( skill_survival, rng( 2, 5 ) );
-
-        p->add_msg_if_player( m_good,
-                              _( "You slice muscles and tendons, and remove body parts until you're confident the zombie won't be able to attack you when it reanimates." ) );
-
-        body->set_var( "zlave", "zlave" );
-        //take into account the chance that the body yet can regenerate not as we need.
-        if( one_in( 10 ) ) {
-            body->set_var( "zlave", "mutilated" );
-        }
-
-    } else if( success > -20 ) {
-
-        p->practice( skill_firstaid, rng( 3, 6 ) );
-        p->practice( skill_survival, rng( 3, 6 ) );
-
-        p->add_msg_if_player( m_warning,
-                              _( "You hack into the corpse and chop off some body parts.  You think the zombie won't be able to attack when it reanimates." ) );
-
-        success += rng( 1, 20 );
-
-        if( success > 0 && !one_in( 5 ) ) {
-            body->set_var( "zlave", "zlave" );
-        } else {
-            body->set_var( "zlave", "mutilated" );
-        }
-
-    } else {
-
-        p->practice( skill_firstaid, rng( 1, 8 ) );
-        p->practice( skill_survival, rng( 1, 8 ) );
-
-        body->mod_damage( rng( 0, body->max_damage() - body->damage() ), DT_STAB );
-        if( body->damage() == body->max_damage() ) {
-            body->deactivate();
-            p->add_msg_if_player( m_warning, _( "You cut up the corpse too much, it is thoroughly pulped." ) );
-        } else {
-            p->add_msg_if_player( m_warning,
-                                  _( "You cut into the corpse trying to make it unable to attack, but you don't think you have it right." ) );
-        }
-    }
-}
-
 void activity_handlers::pulp_do_turn( player_activity *act, player *p )
 {
     map &here = get_map();
@@ -2044,72 +1937,6 @@ void activity_handlers::vehicle_finish( player_activity *act, player *p )
             }
         }
     }
-}
-
-void activity_handlers::hand_crank_do_turn( player_activity *act, player *p )
-{
-    // Hand-crank chargers seem to range from 2 watt (very common easily verified)
-    // to 10 watt (suspicious claims from some manufacturers) sustained output.
-    // It takes 2.4 minutes to produce 1kj at just slightly under 7 watts (25 kj per hour)
-    // time-based instead of speed based because it's a sustained activity
-    auto &hand_crank_item = *act->get_tools().front();
-    constexpr auto interval_turns_index = 0;
-    constexpr auto charge_amount_index = 1;
-    constexpr auto fatigue_amount_index = 2;
-    constexpr auto ammo_type_index = 0;
-    constexpr auto fully_charged_message_index = 1;
-    constexpr auto exhausted_message_index = 2;
-    auto charge_interval = 144_seconds;
-    auto charge_amount = 1;
-    auto fatigue_amount = 1;
-    auto ammo_type = itype_id( "battery" );
-    auto fully_charged_message = std::string( "You've charged the battery completely." );
-    auto exhausted_message = std::string( "You're too exhausted to keep cranking." );
-
-    if( act->values.size() > interval_turns_index ) {
-        charge_interval = time_duration::from_turns( act->values[interval_turns_index] );
-    }
-    if( act->values.size() > charge_amount_index ) {
-        charge_amount = std::max( 1, act->values[charge_amount_index] );
-    }
-    if( act->values.size() > fatigue_amount_index ) {
-        fatigue_amount = std::max( 0, act->values[fatigue_amount_index] );
-    }
-    if( act->str_values.size() > ammo_type_index &&
-        !act->str_values[ammo_type_index].empty() ) {
-        ammo_type = itype_id( act->str_values[ammo_type_index] );
-    }
-    if( act->str_values.size() > fully_charged_message_index &&
-        !act->str_values[fully_charged_message_index].empty() ) {
-        fully_charged_message = act->str_values[fully_charged_message_index];
-    }
-    if( act->str_values.size() > exhausted_message_index &&
-        !act->str_values[exhausted_message_index].empty() ) {
-        exhausted_message = act->str_values[exhausted_message_index];
-    }
-    if( charge_interval <= 0_turns ) {
-        charge_interval = 144_seconds;
-    }
-
-    if( action_time_scale::once_every_this_tick( charge_interval ) ) {
-        p->mod_fatigue( fatigue_amount );
-        p->mod_stamina( -fatigue_amount * 36 );
-        if( hand_crank_item.ammo_capacity() > hand_crank_item.ammo_remaining() ) {
-            add_charges( hand_crank_item, { .qty = charge_amount, .fallback = ammo_type } );
-            if( hand_crank_item.ammo_remaining() >= hand_crank_item.ammo_capacity() ) {
-                act->moves_left = 0;
-                add_msg( m_info, _( fully_charged_message ) );
-            }
-        } else {
-            act->moves_left = 0;
-            add_msg( m_info, _( fully_charged_message ) );
-        }
-    }
-    if( p->get_fatigue() >= fatigue_levels::dead_tired ) {
-        act->moves_left = 0;
-        add_msg( m_info, _( exhausted_message ) );
-    }
-
 }
 
 
@@ -2838,22 +2665,6 @@ void activity_handlers::gunmod_add_finish( player_activity *act, player *p )
     }
 }
 
-void activity_handlers::toolmod_add_finish( player_activity *act, player *p )
-{
-    act->set_to_null();
-    if( act->targets.size() != 1 || !act->get_tools()[0] || !act->targets[0] ) {
-        debugmsg( "Incompatible arguments to ACT_TOOLMOD_ADD" );
-        return;
-    }
-    item &tool = *act->get_tools()[0];
-    item &mod = *act->targets[0];
-    p->add_msg_if_player( m_good, _( "You successfully attached the %1$s to your %2$s." ),
-                          mod.tname(), tool.tname() );
-
-    mod.set_flag( flag_IRREMOVABLE );
-    tool.put_in( mod.detach() );
-}
-
 void activity_handlers::wear_do_turn( player_activity *act, player *p )
 {
     activity_on_turn_wear( *act, *p );
@@ -3166,38 +2977,6 @@ void activity_handlers::find_mount_do_turn( player_activity *act, player *p )
             p->set_destination( route, std::make_unique<player_activity>( ACT_FIND_MOUNT ) );
         }
     }
-}
-
-void activity_handlers::wait_stamina_do_turn( player_activity *act, player *p )
-{
-    int stamina_threshold = p->get_stamina_max();
-    if( !act->values.empty() ) {
-        stamina_threshold = act->values[0];
-        // remember initial stamina, only for waiting-with-threshold
-        if( act->values.size() == 1 ) {
-            act->values.push_back( p->get_stamina() );
-        }
-    }
-    if( p->get_stamina() >= stamina_threshold ) {
-        wait_stamina_finish( act, p );
-    }
-}
-
-void activity_handlers::wait_stamina_finish( player_activity *act, player *p )
-{
-    if( !act->values.empty() ) {
-        const int stamina_threshold = act->values[0];
-        const int stamina_initial = ( act->values.size() > 1 ) ? act->values[1] : p->get_stamina();
-        if( p->get_stamina() < stamina_threshold && p->get_stamina() <= stamina_initial ) {
-            debugmsg( "Failed to wait until stamina threshold %d reached, only at %d. You may not be regaining stamina.",
-                      act->values.front(), p->get_stamina() );
-        }
-    } else if( p->get_stamina() < p->get_stamina_max() ) {
-        p->add_msg_if_player( _( "You are bored of waiting, so you stop." ) );
-    } else {
-        p->add_msg_if_player( _( "You finish waiting and feel refreshed." ) );
-    }
-    act->set_to_null();
 }
 
 void activity_handlers::try_sleep_do_turn( player_activity *act, player *p )
@@ -3688,12 +3467,6 @@ void activity_handlers::craft_do_turn( player_activity *act, player *p )
             p->cancel_activity();
         }
     }
-}
-
-void activity_handlers::train_skill_finish( player_activity *act, player *p )
-{
-    p->add_msg_if_player( m_good, _( "You feel like you've learned a little bit." ) );
-    act->set_to_null();
 }
 
 void activity_handlers::atm_finish( player_activity *act, player * )
@@ -4369,17 +4142,3 @@ void activity_handlers::study_spell_finish( player_activity *act, player *p )
 }
 
 //This is just used for robofac_intercom_mission_2
-void activity_handlers::mind_splicer_finish( player_activity *act, player *p )
-{
-    act->set_to_null();
-
-    if( act->targets.size() != 1 || !act->targets[0] ) {
-        debugmsg( "Incompatible arguments to: activity_handlers::mind_splicer_finish" );
-        return;
-    }
-    item &data_card = *act->targets[0];
-    p->add_msg_if_player( m_info, _( "…you finally find the memory banks." ) );
-    p->add_msg_if_player( m_info, _( "The kit makes a copy of the data inside the bionic." ) );
-    data_card.contents.clear_items();
-    data_card.put_in( item::spawn( itype_mind_scan_robofac ) );
-}

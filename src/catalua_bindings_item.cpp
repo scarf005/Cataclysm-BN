@@ -21,6 +21,7 @@
 #include "gun_mode.h"
 #include "hsv_color.h"
 #include "item.h"
+#include "item/item_charge.h"
 #include "itype.h"
 #include "map/emit.h"
 #include "martialarts.h"
@@ -544,6 +545,14 @@ void reg_item( sol::state &lua )
         DOC( "`count` sets the item's charges, not the number of items: exactly one item is created." );
         DOC( "For stackable (count-by-charges) items such as ammo, `count` is the stack size. For non-stackable items, pass a negative value (e.g. -1), since a positive one is still applied as charges. Tools spawned with a negative value get their default charges." );
         SET_FX( add_item_with_id );
+        DOC( "Moves another item into this one." );
+        luna::set_fx( ut, "put_in", []( UT_CLASS & c, item & other ) -> void { c.put_in( other.detach() ); } );
+        DOC( "Destroys everything inside this item." );
+        luna::set_fx( ut, "clear_items", []( UT_CLASS & c ) -> void { c.contents.clear_items(); } );
+        DOC( "Adds charges and returns how many fit. Loads `fallback` if the item holds no ammo yet." );
+        luna::set_fx( ut, "add_charges", []( UT_CLASS & c, int qty, const itype_id & fallback ) -> int {
+            return ::add_charges( c, { .qty = qty, .fallback = fallback } );
+        } );
 
         DOC( "Checks item contents for a given item id" );
         SET_FX( has_item_with_id );

@@ -1,5 +1,4 @@
 #include "../src/map/map.h"
-#include "activity_handlers.h"
 #include "avatar.h"
 #include "cached_options.h"
 #include "calendar.h"
@@ -14,6 +13,7 @@
 #include "map_helpers.h"
 #include "monster.h"
 #include "morale_types.h"
+#include "player_activity.h"
 #include "player_helpers.h"
 #include "relic.h"
 #include "type_id.h"
@@ -686,7 +686,7 @@ TEST_CASE("hand_crank_charges_battery_in_tool_without_ammo_type", "[iuse][activi
     tool_ref.type->invoke(you, tool_ref, you.bub_pos());
     REQUIRE(you.activity);
     calendar::turn = calendar::turn_zero + 144_seconds;
-    activity_handlers::hand_crank_do_turn(&*you.activity, &you);
+    you.activity->do_turn(you);
 
     CHECK(tool_ref.ammo_remaining() == 2);
 }

@@ -15,9 +15,11 @@
 #include "player_activity.h"
 #include "state_helpers.h"
 #include "type_id.h"
+#include "vehicle/vehicle.h"
 
 #include <memory>
 #include <sstream>
+#include <vector>
 
 namespace {
 /// Saves and loads the activity, as a game saved in the middle of it, then runs its last turn.
@@ -157,5 +159,28 @@ TEST_CASE("activities_that_end_in_lua", "[lua][activity]") {
         finish_after_reload(you);
         CHECK(here.ter(near).id() == boards->nail_pull_result);
         CHECK(here.i_at(you.bub_pos()).size() == 2);
+    }
+
+    SECTION("waiting for stamina ends once the avatar has it") {
+        const auto rested = GENERATE(false, true);
+        CAPTURE(rested);
+        you.set_stamina(rested ? 3000 : 1000);
+        you.assign_activity(activity_id("ACT_WAIT_STAMINA"), 90000);
+        you.activity->values.push_back(2000);
+        you.activity->do_turn(you);
+        CHECK(you.activity->is_null() == rested);
+        if (!rested) { CHECK(you.activity->values == std::vector{2000, 1000}); }
+    }
+
+    SECTION("hotwiring by a master unlocks the vehicle and leaves the alarm off") {
+        auto* const veh = here.add_vehicle(vproto_id("quad_bike_test"), near, 0_degrees, 100, 0);
+        REQUIRE(veh != nullptr);
+        veh->is_locked = true;
+        const auto pos = bub_to_abs(near);
+        you.assign_activity(activity_id("ACT_HOTWIRE_CAR"), 100);
+        you.activity->values = {pos.x(), pos.y(), 7};
+        finish_after_reload(you);
+        CHECK_FALSE(veh->is_locked);
+        CHECK_FALSE(veh->is_alarm_on);
     }
 }

@@ -200,6 +200,12 @@ auto reg_player_activity( sol::state &lua ) -> void
     luna::set_prop( ut, "str_values", []( const player_activity & act ) -> std::vector<std::string> {
         return act.str_values;
     } );
+    DOC( "Numbers that the game stored when it started the activity. Assign a whole list to change them." );
+    luna::set_prop( ut, "values", []( const player_activity & act ) -> std::vector<int> {
+        return act.values;
+    }, []( player_activity & act, const sol::table & values ) -> void {
+        act.values = values.as<std::vector<int>>();
+    } );
     DOC( "Items this activity works on, such as the corpses to butcher. Leaves out items that no longer exist." );
     luna::set_prop( ut, "targets", []( const player_activity & act ) -> std::vector<item *> {
         return act.targets

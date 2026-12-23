@@ -369,6 +369,18 @@ void cata::detail::reg_map( sol::state &lua )
             if( wrapped.v == nullptr ) { return; }
             wrapped.v->is_locked = locked;
         } );
+        DOC( "Whether the vehicle has an alarm that works." );
+        luna::set_fx( ut, "has_security_working", []( const wrapped_vehicle & wrapped ) -> bool {
+            return wrapped.v != nullptr && wrapped.v->has_security_working();
+        } );
+        DOC( "Whether the alarm sounds." );
+        luna::set_fx( ut, "is_alarm_on", []( const wrapped_vehicle & wrapped ) -> bool {
+            return wrapped.v != nullptr && wrapped.v->is_alarm_on;
+        } );
+        DOC( "Starts or stops the alarm. Does nothing if the handle is invalid." );
+        luna::set_fx( ut, "set_alarm_on", []( wrapped_vehicle & wrapped, const bool on ) {
+            if( wrapped.v != nullptr ) { wrapped.v->is_alarm_on = on; }
+        } );
         DOC( "Returns the charges of the given fuel type left in the vehicle (e.g. ItypeId.new(\"battery\")), or 0 if the handle is invalid." );
         luna::set_fx( ut, "fuel_left", []( const wrapped_vehicle & wrapped, const itype_id & fuel ) -> int {
             if( wrapped.v == nullptr ) { return 0; }
@@ -548,6 +560,12 @@ void cata::detail::reg_map( sol::state &lua )
         } );
 
         DOC( "Returns every vehicle currently on the map." );
+        DOC( "Vehicle with a part on this tile, or nil." );
+        luna::set_fx( ut, "get_vehicle_at", []( const map & m,
+        const tripoint_bub_ms & p ) -> sol::optional<wrapped_vehicle> {
+            auto *const veh = veh_pointer_or_null( m.veh_at( p ) );
+            return veh ? sol::optional<wrapped_vehicle>( wrapped_vehicle{ .pos = veh->bub_ms_location(), .v = veh } ) : sol::nullopt;
+        } );
         luna::set_fx( ut, "get_vehicles", []( map & m ) -> std::vector<wrapped_vehicle> { return m.get_vehicles(); } );
 
         const auto has_vehicle_part_with_feature_at_lua = []( map & m, const tripoint_bub_ms & pos,
