@@ -1,5 +1,6 @@
 #include "activity_handlers.h"
 #include "avatar.h"
+#include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "flag.h"
 #include "item.h"
@@ -7,6 +8,9 @@
 #include "player_activity.h"
 #include "state_helpers.h"
 #include "type_id.h"
+
+#include <set>
+#include <utility>
 
 /// Checks that cleaning a fouled gun adds the unlubricated fault only to a gun that needs lube.
 /// The avatar holds a Glock 19 with the "fault_gun_dirt" fault, a screwdriver, a pipe cleaner,
@@ -47,6 +51,7 @@ TEST_CASE("mending_without_all_materials_changes_nothing", "[mending]") {
     const auto has_all = GENERATE(true, false);
     CAPTURE(has_all);
     clear_all_state();
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
     auto& you = get_avatar();
     you.i_add(item::spawn("test_plank"));
     if (has_all) { you.i_add(item::spawn("test_panel")); }
@@ -62,4 +67,30 @@ TEST_CASE("mending_without_all_materials_changes_nothing", "[mending]") {
     CHECK(act.is_null());
     CHECK(target.has_fault(fault_id("test_fault_loose_plank")) == !has_all);
     CHECK(you.has_amount(itype_id("test_plank"), 1) == !has_all);
+}
+
+/// Mends a fault that a bow and its attached mod both have, with a method that leaves another
+/// fault. Both must lose the first fault: the mod is mended after the fault of the bow is gone.
+TEST_CASE("mending_changes_the_same_fault_of_an_attached_mod", "[mending]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = get_avatar();
+    you.i_add(item::spawn("test_plank"));
+    auto bow = item::spawn("test_compbow");
+    auto mod = item::spawn("test_mod_mult");
+    bow->faults.emplace("test_fault_loose_plank");
+    mod->faults.emplace("test_fault_loose_plank");
+    bow->put_in(std::move(mod));
+    auto& target = you.i_add(std::move(bow));
+
+    auto act = player_activity(activity_id("ACT_MEND_ITEM"));
+    act.name = "test_fault_loose_plank";
+    act.str_values.emplace_back("test_mend_loose_plank_badly");
+    act.targets.emplace_back(target);
+    activity_handlers::mend_item_finish(&act, &you);
+
+    REQUIRE(target.gunmods().size() == 1);
+    const auto left = std::set<fault_id>{fault_id("test_fault_bent_plank")};
+    CHECK((target.faults == left));
+    CHECK((target.gunmods().front()->faults == left));
 }

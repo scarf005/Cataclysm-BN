@@ -1585,7 +1585,7 @@ void activity_handlers::fill_liquid_do_turn( player_activity *act, player *p )
 
         const auto vehicle_at = [&here]( const tripoint_abs_ms & pos ) -> vehicle & { // *NOPAD*
             const auto vp = here.veh_at( pos );
-            // Another vehicle can stand there by now, but hardly with its first part.
+            // Another vehicle can stand there by now. It is taken for the old one only if its first part is on this tile.
             if( !vp || vp->vehicle().abs_part_location( 0 ) != pos )
             {
                 throw std::runtime_error( "Lost track of vehicle source or target for fill_liquid activity" );
@@ -3099,7 +3099,7 @@ void activity_handlers::mend_item_finish( player_activity *act, player *p )
     p->invalidate_crafting_inventory();
 
     const auto mend = [&]( item * target ) -> void {
-        target->faults.erase( *f );
+        target->faults.erase( fault_id( act->name ) );
         if( const auto left = method->fault_left_on( *target ) )
         {
             target->faults.emplace( *left );
