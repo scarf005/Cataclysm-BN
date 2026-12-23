@@ -1,1198 +1,457 @@
 #include "morale.h"
 
+#include "avatar.h"
+#include "debug.h"
+#include "effect.h"
+#include "engine_client/calculation.h"
+#include "engine_client/engine_client_component.h"
+#include "flag.h"
+#include "game.h"
+#include "game/bodypart.h"
+#include "input.h"
+#include "item.h"
+#include "itype.h"
+#include "json.h"
+#include "morale_types.h"
+#include "output.h"
+#include "translations.h"
+#include "ui_manager.h"
+#include "utils/string_formatter.h"
+
 #include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstdlib>
-#include <numeric>
-#include <optional>
+#include <atomic>
+#include <mutex>
+#include <random>
+#include <ranges>
 #include <set>
 #include <utility>
 
-#include "avatar.h"
-#include "game/bodypart.h"
-#include "cata_utility.h"
-#include "catacharset.h"
-#include "character.h"
-#include "color.h"
-#include "cursesdef.h"
-#include "debug.h"
-#include "effect.h"
-#include "engine_client/engine_client_component.h"
-#include "game_constants.h"
-#include "utils/enum_conversions.h"
-#include "enums.h"
-#include "game.h"
-#include "input.h"
-#include "int_id.h"
-#include "item.h"
-#include "make_static.h"
-#include "morale_types.h"
-#include "options.h"
-#include "output.h"
-#include "math/point.h"
-#include "utils/string_formatter.h"
-#include "translations.h"
-#include "ui_manager.h"
+using nlohmann::json;
 
-static const efftype_id effect_cold( "cold" );
-static const efftype_id effect_hot( "hot" );
-static const efftype_id effect_took_prozac( "took_prozac" );
-static const efftype_id effect_took_prozac_bad( "took_prozac_bad" );
-
-static const trait_id trait_BADTEMPER( "BADTEMPER" );
-static const trait_id trait_CENOBITE( "CENOBITE" );
-static const trait_id trait_FLOWERS( "FLOWERS" );
-static const trait_id trait_LEAVES2( "LEAVES2" );
-static const trait_id trait_LEAVES3( "LEAVES3" );
-static const trait_id trait_MASOCHIST( "MASOCHIST" );
-static const trait_id trait_MASOCHIST_MED( "MASOCHIST_MED" );
-static const trait_id trait_OPTIMISTIC( "OPTIMISTIC" );
-static const trait_id trait_ROOTS1( "ROOTS1" );
-static const trait_id trait_ROOTS2( "ROOTS2" );
-static const trait_id trait_ROOTS3( "ROOTS3" );
-static const trait_id trait_UNSTYLISH( "UNSTYLISH" );
-
-namespace io
+namespace
 {
 
-template<>
-std::string enum_to_string<morale_subtype_t>( morale_subtype_t data )
+/// The connection between all characters of this program and their moods in exp-server.
+class mood_session
 {
-    switch( data ) {
-        // *INDENT-OFF*
-        case morale_subtype_t::single: return "single";
-        case morale_subtype_t::by_item: return "by_item";
-        case morale_subtype_t::by_effect: return "by_effect";
-        // *INDENT-ON*
-        case morale_subtype_t::last:
-            break;
-    }
-    debugmsg( "Invalid morale_subtype_t" );
-    abort();
-}
+    public:
+        /// One request after the other, from any thread: map generation makes people, too.
+        auto step( json request ) -> json {
+            const auto guard = std::lock_guard( lock_ );
+            open();
+            request.update( {{"session", session_}, {"step", step_ + 1}, {"gone", gone_}} );
+            auto answer = json{};
+            // A failure throws in a test. The next request then opens a session without the old moods.
+            const auto session = std::exchange( session_, 0 );
+            calculation::demand( "morale.step/1", request, [&]( const json & result ) {
+                answer = result.at( "mood" );
+            } );
+            session_ = session;
+            ++step_;
+            gone_ = json::array();
+            return answer;
+        }
 
-} // namespace io
+        /// Whether exp-server has a rule for this trait or effect of its own.
+        auto minds( const char *kind, const std::string &id ) -> bool {
+            const auto guard = std::lock_guard( lock_ );
+            open();
+            return minded_.contains( {kind, id} );
+        }
 
+        auto forget( std::uint64_t id ) -> void {
+            const auto guard = std::lock_guard( lock_ );
+            gone_.push_back( id );
+        }
 
-// Morale multiplier
-struct morale_mult {
-    morale_mult(): good( 1.0 ), bad( 1.0 ) {}
-    morale_mult( double good, double bad ): good( good ), bad( bad ) {}
-    morale_mult( double both ): good( both ), bad( both ) {}
+    private:
+        auto open() -> void {
+            if( session_ != 0 ) { return; }
+            // A repeat of the request has the same number, so that a late one does not drop the moods.
+            auto entropy = std::random_device{};
+            const auto opening = std::uint64_t{ entropy() } << 32 | entropy();
+            calculation::demand( "morale.open/1", {{"opening", opening}}, [&]( const json & result ) {
+                for( const auto *const kind : {"traits", "effects"} ) {
+                    for( const auto &id : result.at( kind ) ) {
+                        minded_.emplace( kind, id.get<std::string>() );
+                    }
+                }
+                session_ = result.at( "session" );
+            } );
+            step_ = 0;
+            gone_ = json::array();
+        }
 
-    double good;    // For good morale
-    double bad;     // For bad morale
-
-    morale_mult operator * ( const morale_mult &rhs ) const {
-        return morale_mult( *this ) *= rhs;
-    }
-
-    morale_mult &operator *= ( const morale_mult &rhs ) {
-        good *= rhs.good;
-        bad *= rhs.bad;
-        return *this;
-    }
+        std::mutex lock_;
+        std::uint64_t session_ = 0;
+        std::uint64_t step_ = 0;
+        json gone_ = json::array();
+        std::set<std::pair<std::string, std::string>> minded_;
 };
 
-inline double operator * ( double morale, const morale_mult &mult )
+/// Never destroyed, because characters in static storage outlive it otherwise.
+auto moods() -> mood_session & // *NOPAD*
 {
-    return morale * ( ( morale >= 0.0 ) ? mult.good : mult.bad );
+    static auto *const session = new mood_session{};
+    return *session;
 }
 
-inline double operator * ( const morale_mult &mult, double morale )
+auto next_id() -> std::uint64_t
 {
-    return morale * mult;
+    static auto last = std::atomic<std::uint64_t> {0};
+    return ++last;
 }
 
-inline double operator *= ( double &morale, const morale_mult &mult )
+auto garment( const item &it ) -> json
 {
-    morale = morale * mult;
-    return morale;
-}
-
-inline int operator *= ( int &morale, const morale_mult &mult )
-{
-    morale = morale * mult;
-    return morale;
-}
-
-// Commonly used morale multipliers
-namespace morale_mults
-{
-// Optimistic characters focus on the good things in life,
-// and downplay the bad things.
-static const morale_mult optimist( 1.2, 0.8 );
-// Again, those grouchy Bad-Tempered folks always focus on the negative.
-// They can't handle positive things as well.  They're No Fun.  D:
-static const morale_mult badtemper( 0.8, 1.2 );
-// Prozac reduces overall negative morale by 75%.
-static const morale_mult prozac( 1.0, 0.25 );
-// The bad prozac effect reduces good morale by 75%.
-static const morale_mult prozac_bad( 0.25, 1.0 );
-} // namespace morale_mults
-
-std::string player_morale::morale_point::get_name() const
-{
-    if( subtype.has_description() ) {
-        return type.obj().describe( subtype.describe() );
-    } else {
-        return type.obj().describe();
-    }
-}
-
-int player_morale::morale_point::get_net_bonus() const
-{
-    return bonus * ( ( !is_permanent() && age > decay_start ) ?
-                     logarithmic_range( to_turns<int>( decay_start ), to_turns<int>( duration ),
-                                        to_turns<int>( age ) ) : 1 );
-}
-
-int player_morale::morale_point::get_net_bonus( const morale_mult &mult ) const
-{
-    return get_net_bonus() * mult;
-}
-
-bool player_morale::morale_point::is_expired() const
-{
-    // Zero morale bonuses will be shown occasionally anyway
-    return ( !is_permanent() && age >= duration ) || bonus == 0;
-}
-
-bool player_morale::morale_point::is_permanent() const
-{
-    return ( duration == 0_turns );
-}
-
-bool player_morale::morale_point::type_matches( const morale_type &_type ) const
-{
-    return _type == type;
-}
-
-bool player_morale::morale_point::matches( const morale_type &_type,
-        const morale_subtype &_subtype ) const
-{
-    return _type == type && subtype.matches( _subtype );
-}
-
-bool player_morale::morale_point::matches( const morale_point &mp ) const
-{
-    return type == mp.type && subtype.matches( mp.subtype );
-}
-
-void player_morale::morale_point::add( const int new_bonus, const int new_max_bonus,
-                                       time_duration new_duration, time_duration new_decay_start, bool new_cap )
-{
-    new_duration = std::max( 0_turns, new_duration );
-    new_decay_start = std::max( 0_turns, new_decay_start );
-
-    const bool same_sign = ( bonus > 0 ) == ( new_max_bonus > 0 );
-
-    if( new_cap || new_duration == 0_turns ) {
-        duration = new_duration;
-        decay_start = new_decay_start;
-    } else {
-        duration = pick_time( duration, new_duration, same_sign );
-        decay_start = pick_time( decay_start, new_decay_start, same_sign );
-    }
-
-    int sqrt_of_sum_of_squares;
-    if( new_cap || !same_sign ) {
-        // If the morale bonus is capped apply the full bonus
-        // This is because some morale types build up slowly to a cap over time (e.g. MORALE_WET)
-        // If the new bonus is opposing apply the full bonus
-        sqrt_of_sum_of_squares = get_net_bonus() + new_bonus;
-    } else {
-        // Otherwise use the sqrt of sum of squares to nerf stacking
-        sqrt_of_sum_of_squares = std::pow( get_net_bonus(), 2 ) + std::pow( new_bonus, 2 );
-        sqrt_of_sum_of_squares = std::sqrt( sqrt_of_sum_of_squares );
-        sqrt_of_sum_of_squares *= sgn( bonus );
-    }
-
-    bonus = normalize_bonus( sqrt_of_sum_of_squares, new_max_bonus, new_cap );
-    age = 0_turns; // Brand new. The assignment should stay below get_net_bonus() and pick_time().
-}
-
-time_duration player_morale::morale_point::pick_time( const time_duration &current_time,
-        const time_duration &new_time, bool same_sign ) const
-{
-    const time_duration remaining_time = current_time - age;
-    return ( remaining_time <= new_time && same_sign ) ? new_time : remaining_time;
-}
-
-void player_morale::morale_point::set_percent_contribution( double contribution )
-{
-    percent_contribution = contribution;
-}
-
-double player_morale::morale_point::get_percent_contribution() const
-{
-    return percent_contribution;
-}
-void player_morale::morale_point::decay( const time_duration &ticks )
-{
-    if( ticks < 0_turns ) {
-        debugmsg( "The function called with negative ticks %d.", to_turns<int>( ticks ) );
-        return;
-    }
-
-    age += ticks;
-}
-
-int player_morale::morale_point::normalize_bonus( int bonus, int max_bonus, bool capped ) const
-{
-    return ( ( std::abs( bonus ) > std::abs( max_bonus ) && ( max_bonus != 0 ||
-               capped ) ) ? max_bonus : bonus );
-}
-
-bool player_morale::mutation_data::get_active() const
-{
-    return active;
-}
-
-void player_morale::mutation_data::set_active( player_morale &sender, bool new_active )
-{
-    if( active != new_active ) {
-        active = new_active;
-        if( active ) {
-            on_gain( sender );
-        } else {
-            on_loss( sender );
+    auto parts = json{};
+    if( const auto covered = body_part_set( it.get_covered_body_parts() ); covered.any() ) {
+        parts = json::array();
+        for( const auto &bp : g->u.get_all_body_parts() ) {
+            if( covered.test( bp.id() ) ) { parts.push_back( {bp.id().str(), bp->stylish_bonus} ); }
         }
     }
+    return {{"item", it.typeId().str()},
+        {"fancy", it.has_flag( flag_FANCY )},
+        {"super_fancy", it.has_flag( flag_SUPER_FANCY )},
+        {"parts", std::move( parts )}};
 }
 
-void player_morale::mutation_data::clear()
+/// Nothing if the effect cannot change morale.
+auto described( const morale_causes::effect_level &now ) -> std::optional<json>
 {
-    active = false;
-}
-
-player_morale::player_morale() :
-    level( 0 ),
-    level_is_valid( false ),
-    took_prozac( false ),
-    took_prozac_bad( false ),
-    stylish( true ),
-    perceived_pain( 0 )
-{
-    using namespace std::placeholders;
-    // Cannot use 'this' because the object is copyable
-    const auto set_optimist       = std::bind( &player_morale::set_permanent, _1, MORALE_PERM_OPTIMIST,
-                                    _2 );
-    const auto set_badtemper      = std::bind( &player_morale::set_permanent, _1, MORALE_PERM_BADTEMPER,
-                                    _2 );
-    const auto set_stylish        = std::bind( &player_morale::set_stylish, _1, _2 );
-    const auto update_constrained = std::bind( &player_morale::update_constrained_penalty, _1 );
-    const auto update_masochist   = std::bind( &player_morale::update_masochist_bonus, _1 );
-
-    mutations[trait_OPTIMISTIC]    = mutation_data(
-                                         std::bind( set_optimist, _1, 9 ),
-                                         std::bind( set_optimist, _1, 0 ) );
-    mutations[trait_BADTEMPER]     = mutation_data(
-                                         std::bind( set_badtemper, _1, -9 ),
-                                         std::bind( set_badtemper, _1, 0 ) );
-    mutations[trait_UNSTYLISH]       = mutation_data(
-                                           std::bind( set_stylish, _1, false ),
-                                           std::bind( set_stylish, _1, true ) );
-    mutations[trait_FLOWERS]       = mutation_data( update_constrained );
-    mutations[trait_ROOTS1]         = mutation_data( update_constrained );
-    mutations[trait_ROOTS2]        = mutation_data( update_constrained );
-    mutations[trait_ROOTS3]        = mutation_data( update_constrained );
-    mutations[trait_LEAVES2]       = mutation_data( update_constrained );
-    mutations[trait_LEAVES3]       = mutation_data( update_constrained );
-    mutations[trait_MASOCHIST]     = mutation_data( update_masochist );
-    mutations[trait_MASOCHIST_MED] = mutation_data( update_masochist );
-    mutations[trait_CENOBITE]      = mutation_data( update_masochist );
-}
-
-void player_morale::add( morale_type type, const morale_subtype &subtype, int bonus, int max_bonus,
-                         const time_duration &duration, const time_duration &decay_start,
-                         bool capped )
-{
-    if( ( duration == 0_turns ) && !type->is_permanent() ) {
-        std::string full_desc = subtype.has_description()
-                                ? type.obj().describe( subtype.describe() )
-                                : type.obj().describe();
-        debugmsg( "Tried to set a non-permanent morale \"%s\" as permanent.", full_desc );
-        return;
+    const auto &type = now.id->get_morale_type();
+    if( !type && !moods().minds( "effects", now.id.str() ) ) { return std::nullopt; }
+    auto result = json{{"effect", now.id.str()}, {"part", nullptr}, {"intensity", now.intensity}};
+    if( now.part ) {
+        const auto hot = now.id == efftype_id( "hot" );
+        result["part"] = now.part.str();
+        result["modifier"] = hot ? now.part->hot_morale_mod : now.part->cold_morale_mod;
     }
+    if( type ) {
+        const auto lasts = type->is_permanent();
+        if( !lasts ) {
+            debugmsg( "Effect \"%s\" has the morale type \"%s\", which is not permanent.",
+                      now.id.str(), type.str() );
+        }
+        const auto amount =
+            effect( &*now.id, 1_turns, now.part, now.intensity, calendar::turn_zero )
+            .get_amount( "MORALE" );
+        result["morale"] = {type.str(), lasts ? amount : 0};
+    }
+    return result;
+}
 
-    for( morale_point &m : points ) {
-        if( m.matches( type, subtype ) ) {
-            const int prev_bonus = m.get_net_bonus();
+auto name_of( const json &source ) -> std::string
+{
+    const auto type = morale_type( source.at( "type" ).get<std::string>() );
+    if( !type.is_valid() ) { return type.str(); }
+    const auto &from = source.at( "source" );
+    if( !from.contains( "item_type" ) ) { return type->describe(); }
+    const auto item_type = itype_id( from.at( "item_type" ).get<std::string>() );
+    return type->describe( item_type->nname( 1 ) );
+}
 
-            m.add( bonus, max_bonus, duration, decay_start, capped );
+} // namespace
 
-            if( m.is_expired() ) {
-                remove_expired();
-            } else if( m.get_net_bonus() != prev_bonus ) {
-                invalidate();
-            }
+player_morale::player_morale(): id_( next_id() ) {}
 
+player_morale::~player_morale()
+{
+    if( sent_ ) { moods().forget( id_ ); }
+}
+
+auto player_morale::operator=( player_morale &&other ) noexcept -> player_morale & // *NOPAD*
+{
+    std::swap( id_, other.id_ );
+    std::swap( pain_, other.pain_ );
+    std::swap( checked_, other.checked_ );
+    std::swap( changes_, other.changes_ );
+    std::swap( sent_, other.sent_ );
+    std::swap( level_, other.level_ );
+    std::swap( values_, other.values_ );
+    return *this;
+}
+
+auto player_morale::change( json what ) -> void
+{
+    changes_.push_back( std::move( what ) );
+    // Someone who was away for years catches up without a read, and a request has a longest size.
+    if( changes_.size() >= 1000 ) { refresh(); }
+}
+
+auto player_morale::disturb() -> void
+{
+    checked_.clear();
+    pain_.reset();
+}
+
+auto player_morale::ask( json wish ) const -> json
+{
+    wish.update( {{"id", id_}, {"changes", changes_}} );
+    auto answer = moods().step( std::move( wish ) );
+    changes_ = json::array();
+    sent_ = true;
+    level_ = answer.at( "level" );
+    values_.clear();
+    for( const auto &value : answer.at( "values" ) ) {
+        values_.emplace_back( morale_type( value.at( 0 ).get<std::string>() ), value.at( 1 ).get<int>() );
+    }
+    for( const auto &problem : answer.at( "problems" ) ) {
+        debugmsg( "Morale: %s", problem.get<std::string>() );
+    }
+    return answer;
+}
+
+auto player_morale::refresh() const -> void
+{
+    if( !changes_.empty() ) { ask( json::object() ); }
+}
+
+auto player_morale::add( const morale_type &type, const morale_bonus &what ) -> void
+{
+    if( what.duration == 0_turns ) {
+        if( !type->is_permanent() ) {
+            debugmsg( "Tried to set a non-permanent morale \"%s\" as permanent.", type.str() );
             return;
         }
     }
+    // Even a passing bonus takes the place of the lasting one of the same type.
+    if( type->is_permanent() ) { disturb(); }
+    change( {
+        {"op", "add"},
+        {"type", type.str()},
+        {"item", what.item_type ? json( what.item_type->get_id().str() ) : json{}},
+        {"bonus", what.bonus},
+        {"max_bonus", what.max_bonus},
+        {"duration", to_turns<int>( what.duration )},
+        {"decay_start", to_turns<int>( what.decay_start )},
+        {"capped", what.capped}} );
+}
 
-    morale_point new_morale( type, subtype, bonus, max_bonus, duration, decay_start, capped );
+auto player_morale::remove( const morale_type &type ) -> void
+{
+    // Some rules remove a type every minute, whether it is there or not.
+    if( changes_.empty() && !has( type ) ) { return; }
+    disturb();
+    change( {{"op", "remove"}, {"type", type.str()}} );
+}
 
-    if( !new_morale.is_expired() ) {
-        points.push_back( new_morale );
-        invalidate();
+auto player_morale::clear() -> void
+{
+    checked_.clear();
+    change( {{"op", "clear"}} );
+}
+
+auto player_morale::decay( const time_duration &ticks ) -> void
+{
+    change( {{"op", "decay"}, {"turns", to_turns<int>( ticks )}} );
+}
+
+auto player_morale::on_mutation_gain( const trait_id &mid ) -> void
+{
+    if( !moods().minds( "traits", mid.str() ) ) { return; }
+    checked_.clear();
+    change( {{"op", "trait"}, {"id", mid.str()}, {"active", true}} );
+}
+
+auto player_morale::on_mutation_loss( const trait_id &mid ) -> void
+{
+    if( !moods().minds( "traits", mid.str() ) ) { return; }
+    checked_.clear();
+    change( {{"op", "trait"}, {"id", mid.str()}, {"active", false}} );
+}
+
+auto player_morale::on_perceived_pain( int pain ) -> void
+{
+    if( pain == pain_ ) { return; }
+    checked_.clear();
+    pain_ = pain;
+    change( {{"op", "pain"}, {"value", pain}} );
+}
+
+auto player_morale::on_item_wear( const item &it ) -> void
+{
+    checked_.clear();
+    auto what = garment( it );
+    what["op"] = "wear";
+    change( std::move( what ) );
+}
+
+auto player_morale::on_item_takeoff( const item &it ) -> void
+{
+    checked_.clear();
+    auto what = garment( it );
+    what["op"] = "take_off";
+    change( std::move( what ) );
+}
+
+auto player_morale::on_effect_int_change( const morale_causes::effect_level &now ) -> void
+{
+    auto what = described( now );
+    if( !what ) { return; }
+    checked_.clear();
+    ( *what )["op"] = "effect";
+    change( std::move( *what ) );
+}
+
+auto player_morale::check( const morale_causes &causes ) -> bool
+{
+    auto what = json{
+        {"worn", json::array()},
+        {"traits", json::array()},
+        {"effects", json::array()},
+        {"pain", causes.perceived_pain}};
+    for( const auto *const it : causes.worn ) { what["worn"].push_back( garment( *it ) ); }
+    for( const auto &mid : causes.traits ) {
+        if( moods().minds( "traits", mid.str() ) ) { what["traits"].push_back( mid.str() ); }
     }
-}
-
-void player_morale::add( morale_type type, int bonus, int max_bonus,
-                         const time_duration &duration, const time_duration &decay_start,
-                         bool capped )
-{
-    morale_subtype subtype;
-    add( type, subtype, bonus, max_bonus, duration, decay_start, capped );
-}
-
-void player_morale::add( morale_type type, int bonus, int max_bonus,
-                         const time_duration &duration, const time_duration &decay_start,
-                         bool capped, const itype &item_type )
-{
-    morale_subtype subtype( item_type );
-    add( type, subtype, bonus, max_bonus, duration, decay_start, capped );
-}
-
-void player_morale::add( morale_type type, int bonus, int max_bonus,
-                         const time_duration &duration, const time_duration &decay_start,
-                         bool capped, const efftype_id &effect_type )
-{
-    morale_subtype subtype( effect_type );
-    add( type, subtype, bonus, max_bonus, duration, decay_start, capped );
-}
-
-void player_morale::set_permanent( const morale_type &type, int bonus )
-{
-    set_permanent_typed( type, bonus, morale_subtype() );
-}
-
-void player_morale::set_permanent_typed( const morale_type &type, int bonus,
-        const morale_subtype &subtype )
-{
-    // Hack: should replace instead of remove+readd
-    remove( type, subtype );
-    add( type, subtype, bonus, 0, 0_turns, 0_turns, false );
-}
-
-bool player_morale::has( const morale_type &type ) const
-{
-    return std::ranges::any_of( points, [&type]( const morale_point & m ) {
-        return m.type_matches( type );
-    } );
-}
-
-int player_morale::get( const morale_type &type ) const
-{
-    // TODO: This should be well defined for multiple bonuses of the same type!
-    auto iter = std::ranges::find_if( points, [&type]( const morale_point & m ) {
-        return m.type_matches( type );
-    } );
-    return iter != points.end() ? iter->get_net_bonus() : 0;
-}
-
-void player_morale::remove_if( const std::function<bool( const morale_point & )> &func )
-{
-    const auto new_end = std::remove_if( points.begin(), points.end(), func );
-
-    if( new_end != points.end() ) {
-        points.erase( new_end, points.end() );
-        invalidate();
+    for( const auto &now : causes.effects ) {
+        if( auto effect = described( now ) ) { what["effects"].push_back( std::move( *effect ) ); }
     }
+    auto text = what.dump( -1, ' ', false, json::error_handler_t::replace );
+    // Nothing that this compares has changed since the last time.
+    if( text == checked_ ) { return true; }
+    what["op"] = "check";
+    changes_.push_back( std::move( what ) );
+    const auto recovered = ask( json::object() ).at( "recovered" ).get<bool>();
+    pain_ = causes.perceived_pain;
+    checked_ = std::move( text );
+    return !recovered;
 }
 
-void player_morale::remove( const morale_type &type )
+auto player_morale::has( const morale_type &type ) const -> bool
 {
-    remove_if( [ type ]( const morale_point & m ) -> bool {
-        return m.type_matches( type );
-    } );
+    refresh();
+    return std::ranges::contains( values_ | std::views::keys, type );
 }
 
-void player_morale::remove( const morale_type &type, const morale_subtype &subtype )
+auto player_morale::get( const morale_type &type ) const -> int
 {
-    remove_if( [ &type, &subtype ]( const morale_point & m ) -> bool {
-        return m.matches( type, subtype );
-    } );
+    refresh();
+    const auto found = std::ranges::find( values_, type, &std::pair<morale_type, int>::first );
+    return found == values_.end() ? 0 : found->second;
 }
 
-void player_morale::remove_expired()
+auto player_morale::get_level() const -> int
 {
-    remove_if( []( const morale_point & m ) -> bool {
-        return m.is_expired();
-    } );
+    refresh();
+    return level_;
 }
 
-morale_mult player_morale::get_temper_mult() const
+auto player_morale::store( JsonOut &jsout ) const -> void
 {
-    morale_mult mult;
-
-    if( has( MORALE_PERM_OPTIMIST ) ) {
-        mult *= morale_mults::optimist;
+    jsout.member( "morale" );
+    jsout.start_array();
+    // Someone whose morale never changed, such as most people that map generation makes, has none.
+    const auto known = sent_ || !changes_.empty();
+    for( const auto &point : known ? ask( {{"save", true}} ).at( "points" ) : json::array() ) {
+        const auto &source = point.at( "subtype" );
+        jsout.start_object();
+        jsout.member( "type", point.at( "type" ).get<std::string>() );
+        jsout.member( "subtype" );
+        jsout.start_object();
+        for( const auto& [name, value] : source.items() ) {
+            jsout.member( name, value.get<std::string>() );
+        }
+        jsout.end_object();
+        for( const auto *const name : {"bonus", "duration", "decay_start", "age"} ) {
+            jsout.member( name, point.at( name ).get<int>() );
+        }
+        jsout.end_object();
     }
-    if( has( MORALE_PERM_BADTEMPER ) ) {
-        mult *= morale_mults::badtemper;
-    }
-
-    return mult;
+    jsout.end_array();
 }
 
-void player_morale::calculate_percentage()
+auto player_morale::load( const JsonObject &jsin ) -> void
 {
-    const morale_mult mult = get_temper_mult();
-
-    int sum_of_positive_squares = 0;
-    int sum_of_negative_squares = 0;
-
-    for( const morale_point &m : points ) {
-        const int bonus = m.get_net_bonus( mult );
-        if( bonus > 0 ) {
-            sum_of_positive_squares += bonus * bonus;
-        } else {
-            sum_of_negative_squares += bonus * bonus;
+    jsin.allow_omitted_members();
+    if( !jsin.has_member( "morale" ) ) { return; }
+    disturb();
+    auto points = json{};
+    if( jsin.has_array( "morale" ) ) {
+        // The text may go on with the comma behind the list.
+        const auto text = jsin.get_array( "morale" ).str();
+        // A million bytes are 5000 points. More would not fit in one request.
+        if( text.size() <= 1'000'000 ) {
+            points = json::parse( text.substr( 0, text.rfind( ']' ) + 1 ), nullptr, false );
         }
     }
-
-    for( morale_point &m : points ) {
-        const int bonus = m.get_net_bonus( mult );
-        if( bonus > 0 ) {
-            m.set_percent_contribution( bonus * bonus * 100.0 / sum_of_positive_squares );
-        } else {
-            m.set_percent_contribution( bonus * bonus * 100.0 / sum_of_negative_squares );
-        }
+    // A damaged save must not end the game. exp-server leaves out the points that it cannot read.
+    if( !points.is_array() ) {
+        debugmsg( "The morale in the save is damaged.  It starts empty." );
+        points = json::array();
     }
+    change( {{"op", "load"}, {"points", std::move( points )}} );
 }
 
-int player_morale::get_total_negative_value() const
+auto player_morale::display( int focus_eq, int pain_penalty, int fatigue_cap ) const -> void
 {
-    const morale_mult mult = get_temper_mult();
-    int sum = 0;
-    for( const morale_point &m : points ) {
-        const int bonus = m.get_net_bonus( mult );
-        if( bonus < 0 ) {
-            sum += bonus * bonus;
-        }
-    }
-    return std::sqrt( sum );
-}
-
-int player_morale::get_total_positive_value() const
-{
-    const morale_mult mult = get_temper_mult();
-    int sum = 0;
-    for( const morale_point &m : points ) {
-        const int bonus = m.get_net_bonus( mult );
-        if( bonus > 0 ) {
-            sum += bonus * bonus;
-        }
-
-    }
-    return std::sqrt( sum );
-}
-
-int player_morale::get_level() const
-{
-    if( !level_is_valid ) {
-        const morale_mult mult = get_temper_mult();
-
-        int sum_of_positive_squares = 0;
-        int sum_of_negative_squares = 0;
-
-        for( auto &m : points ) {
-            const int bonus = m.get_net_bonus( mult );
-            if( bonus > 0 ) {
-                sum_of_positive_squares += bonus * bonus;
-            } else {
-                sum_of_negative_squares += bonus * bonus;
-            }
-        }
-
-        level = std::sqrt( sum_of_positive_squares ) - std::sqrt( sum_of_negative_squares );
-
-        if( took_prozac ) {
-            level *= morale_mults::prozac;
-            if( took_prozac_bad ) {
-                level *= morale_mults::prozac_bad;
-            }
-        }
-
-        level_is_valid = true;
-    }
-
-    return level;
-}
-
-void player_morale::decay( const time_duration &ticks )
-{
-    const auto do_decay = [ &ticks ]( morale_point & m ) {
-        m.decay( ticks );
+    namespace ec = engine_client;
+    const auto signed_or_dash = []( int value ) {
+        return value == 0 ? std::string( "-" ) : string_format( "%+d", value );
     };
-
-    std::ranges::for_each( points, do_decay );
-    remove_expired();
-    update_bodytemp_penalty( ticks );
-    invalidate();
-}
-
-void player_morale::display( int focus_eq, int pain_penalty, int fatigue_cap )
-{
-    /*calculates the percent contributions of the morale points,
-     * must be done before anything else in this method
-     */
-    calculate_percentage();
-
-    constexpr int left_padding = 2; // including border
-    constexpr int right_padding = 2; // including border
-    constexpr int middle_padding_min = 2;
-    constexpr int middle_padding_max = 12;
-
-    class morale_line
-    {
-        public:
-            enum class number_format {
-                normal,
-                signed_or_dash,
-                percent,
-            };
-
-            enum class line_color {
-                normal,
-                green_gray_red,
-                red_gray_green,
-            };
-
-            struct separation_line {};
-
-        private:
-            bool sep_line = false;
-            std::string left;
-            std::string right;
-            nc_color color;
-
-        public:
-            morale_line() = default;
-            morale_line( const separation_line ) : sep_line( true ) {}
-            morale_line( const std::string &text, const nc_color &color )
-                : left( text ), color( color ) {}
-            morale_line( const std::string &left, const std::string &right,
-                         const nc_color &color )
-                : left( left ), right( right ), color( color ) {}
-            morale_line( const std::string &text, const int num,
-                         const number_format num_fmt, const line_color col )
-                : left( text ) {
-                switch( num_fmt ) {
-                    case number_format::normal:
-                        right = string_format( "%d", num );
-                        break;
-                    case number_format::signed_or_dash:
-                        if( num == 0 ) {
-                            right = "-";
-                        } else {
-                            right = string_format( "%+d", num );
-                        }
-                        break;
-                    case number_format::percent:
-                        right = string_format( "%d%%", num );
-                        break;
-                }
-                switch( col ) {
-                    case line_color::normal:
-                        color = c_white;
-                        break;
-                    case line_color::green_gray_red:
-                    case line_color::red_gray_green:
-                        if( num == 0 ) {
-                            color = c_dark_gray;
-                        } else if( ( num > 0 ) ^ ( col == line_color::red_gray_green ) ) {
-                            color = c_green;
-                        } else {
-                            color = c_light_red;
-                        }
-                        break;
-                }
+    auto sources = ask( {{"window", true}} ).at( "window" );
+    auto rows = std::vector<ec::row> {};
+    const auto add_group = [&]( bool good, const std::string & label, int total ) {
+        const auto group = std::string( good ? "group:1" : "group:2" );
+        const auto *const color = good ? "c_green" : "c_light_red";
+        const auto add_row = [&]( ec::row row, const std::string & value, const std::string & color ) {
+            row.selectable = false;
+            row.columns = {{.key = "value", .label = _( "Value" ), .value = value, .color = color}};
+            row.color = color;
+            rows.push_back( std::move( row ) );
+        };
+        add_row( {.id = group, .label = label, .header = true}, signed_or_dash( total ),
+                 total == 0 ? "c_dark_gray" : color );
+        auto members = std::vector<std::pair<int, std::string>> {};
+        for( const auto &source : sources.at( "sources" ) ) {
+            if( source.at( "good" ) == good ) {
+                members.emplace_back( -source.at( "percent" ).get<int>(), name_of( source ) );
             }
-
-            auto separator() const -> bool { return sep_line; }
-            auto left_text() const -> std::string { return left; }
-            auto right_text() const -> std::string { return right; }
-            auto text_color() const -> nc_color { return color; }
-
-            int max_width() const {
-                if( sep_line ) {
-                    return 0;
-                } else if( right.empty() ) {
-                    return left_padding + utf8_width( left ) + right_padding;
-                } else {
-                    return left_padding + utf8_width( left ) + middle_padding_max
-                           + utf8_width( right ) + right_padding;
-                }
-            }
-
-            void draw( catacurses::window &w, const int posy ) const {
-                int width = getmaxx( w );
-                if( sep_line ) {
-                    mvwhline( w, point( 0, posy ), LINE_XXXO, 1 );
-                    mvwhline( w, point( 1, posy ), 0, width - 2 );
-                    mvwhline( w, point( width - 1, posy ), LINE_XOXX, 1 );
-                } else {
-                    int text_width = width - left_padding - right_padding;
-                    if( !right.empty() ) {
-                        right_print( w, posy, right_padding, color, right );
-                        text_width -= middle_padding_min + utf8_width( right );
-                    }
-                    trim_and_print( w, point( left_padding, posy ), text_width, color, left );
-                }
-            }
-    };
-
-    // Separate and sort positive and negative morale
-    const morale_mult mult = get_temper_mult();
-    std::vector<morale_point> positive_morale;
-    std::vector<morale_point> negative_morale;
-    for( const morale_point &mp : points ) {
-        const int bonus = mp.get_net_bonus( mult );
-        if( bonus > 0 ) {
-            positive_morale.emplace_back( mp );
-        } else if( bonus < 0 ) {
-            negative_morale.emplace_back( mp );
         }
+        std::ranges::sort( members, localized_compare );
+        for( auto place = 1; const auto& [percent, name] : members ) {
+            add_row( {.id = group + ":" + std::to_string( place++ ), .label = name, .parent_id = group},
+                     string_format( "%d%%", -percent ), percent == 0 ? "c_dark_gray" : color );
+        }
+    };
+    if( !sources.at( "sources" ).empty() ) {
+        add_group( true, _( "Total positive morale" ), sources.at( "good" ) );
+        add_group( false, _( "Total negative morale" ), -sources.at( "bad" ).get<int>() );
     }
-
-    const auto sort_morale = []( const morale_point & lhs, const morale_point & rhs ) -> bool {
-        const int lhs_percent = lhs.get_percent_contribution();
-        const int rhs_percent = rhs.get_percent_contribution();
-        return localized_compare( std::make_pair( -lhs_percent, lhs.get_name() ),
-                                  std::make_pair( -rhs_percent, rhs.get_name() ) );
+    auto stats = std::vector<ec::panel_stat> {};
+    const auto add_stat = [&]( const std::string & label, const std::string & value ) {
+        stats.push_back(
+        {.key = "summary:" + std::to_string( stats.size() ), .label = label, .value = value} );
     };
-    std::ranges::sort( positive_morale, sort_morale );
-    std::ranges::sort( negative_morale, sort_morale );
+    add_stat( _( "Total morale:" ), signed_or_dash( level_ ) );
+    if( pain_penalty != 0 ) { add_stat( _( "Pain level:" ), signed_or_dash( -pain_penalty ) ); }
+    if( fatigue_cap != 0 ) { add_stat( _( "Fatigue Morale Cap:" ), std::to_string( fatigue_cap ) ); }
+    add_stat( _( "Focus trends towards:" ), std::to_string( focus_eq ) );
 
-    // Initialize lines
-    const std::vector<morale_line> top_lines {
-        {},
-        { _( "Morale" ), c_white },
-        { morale_line::separation_line {} },
-
-        positive_morale.empty() &&negative_morale.empty() ?
-        morale_line( _( "Nothing affects your morale" ), c_dark_gray ) :
-        morale_line( _( "Source" ), _( "Value" ), c_light_gray ),
-    };
-
-    struct middle_morale_line {
-        bool is_caption;
-        morale_line ml;
-
-        middle_morale_line( const bool is_caption, const morale_line &ml )
-            : is_caption( is_caption ), ml( ml ) {}
-    };
-
-    std::vector<middle_morale_line> middle_lines;
-    if( !positive_morale.empty() || !negative_morale.empty() ) {
-        middle_lines.emplace_back( true, morale_line(
-                                       _( "Total positive morale" ), get_total_positive_value(),
-                                       morale_line::number_format::signed_or_dash,
-                                       morale_line::line_color::green_gray_red
-                                   ) );
-        for( const morale_point &mp : positive_morale ) {
-            middle_lines.emplace_back( false, morale_line(
-                                           mp.get_name(), mp.get_percent_contribution(),
-                                           morale_line::number_format::percent,
-                                           morale_line::line_color::green_gray_red
-                                       ) );
-        }
-        middle_lines.emplace_back( false, morale_line() );
-        middle_lines.emplace_back( true, morale_line(
-                                       _( "Total negative morale" ), -get_total_negative_value(),
-                                       morale_line::number_format::signed_or_dash,
-                                       morale_line::line_color::green_gray_red
-                                   ) );
-        for( const morale_point &mp : negative_morale ) {
-            middle_lines.emplace_back( false, morale_line(
-                                           mp.get_name(), mp.get_percent_contribution(),
-                                           morale_line::number_format::percent,
-                                           morale_line::line_color::red_gray_green
-                                       ) );
-        }
+    auto ctxt = input_context( "MORALE" );
+    for( const auto *const action : {"UP", "DOWN", "CONFIRM", "QUIT", "HELP_KEYBINDINGS"} ) {
+        ctxt.register_action( action );
     }
-
-    std::vector<morale_line> bottom_lines;
-    bottom_lines.emplace_back( morale_line::separation_line {} );
-    bottom_lines.emplace_back(
-        _( "Total morale:" ), get_level(),
-        morale_line::number_format::signed_or_dash,
-        morale_line::line_color::green_gray_red
-    );
-    if( pain_penalty != 0 ) {
-        bottom_lines.emplace_back(
-            _( "Pain level:" ), -pain_penalty,
-            morale_line::number_format::signed_or_dash,
-            morale_line::line_color::green_gray_red
-        );
-    }
-    if( fatigue_cap ) {
-        bottom_lines.emplace_back(
-            _( "Fatigue Morale Cap:" ), fatigue_cap,
-            morale_line::number_format::normal,
-            morale_line::line_color::red_gray_green
-        );
-    }
-    bottom_lines.emplace_back(
-        _( "Focus trends towards:" ), focus_eq,
-        morale_line::number_format::normal,
-        morale_line::line_color::normal
-    );
-    bottom_lines.emplace_back();
-
-    const auto calc_max_width = []( const int width, const morale_line & ml ) -> int {
-        return std::max( width, ml.max_width() );
-    };
-    const int max_window_width = std::max( {
-        std::accumulate( top_lines.begin(), top_lines.end(), 0, calc_max_width ),
-        std::accumulate( middle_lines.begin(), middle_lines.end(), 0,
-        []( const int width, const middle_morale_line & ml ) -> int {
-            return std::max( width, ml.ml.max_width() );
-        } ),
-        std::accumulate( bottom_lines.begin(), bottom_lines.end(), 0, calc_max_width )
-    } );
-
-    const int static_lines_height = top_lines.size() + bottom_lines.size();
-
-    int win_w = 0;
-    int win_h = 0;
-
-    const int rows_total = middle_lines.size();
-    int rows_visible = 0;
-    int offset = 0;
-
-    catacurses::window w;
-
-    ui_adaptor ui;
-    ui.on_screen_resize( [&]( ui_adaptor & ui ) {
-        win_w = std::min( max_window_width, FULL_SCREEN_WIDTH );
-        win_h = FULL_SCREEN_HEIGHT;
-        const point win( ( TERMX - win_w ) / 2, ( TERMY - win_h ) / 2 );
-
-        rows_visible = std::max( win_h - static_lines_height, 0 );
-        if( rows_total < rows_visible ) {
-            offset = 0;
-        } else if( offset + rows_visible > rows_total ) {
-            offset = rows_total - rows_visible;
-        }
-
-        w = catacurses::newwin( win_h, win_w, win );
-
-        ui.position_from_window( w );
-    } );
-    ui.mark_resize();
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        werase( w );
-
-        draw_border( w );
-
-        int line = 0;
-        for( const morale_line &ml : top_lines ) {
-            ml.draw( w, line );
-            ++line;
-        }
-
-        line = win_h - static_cast<int>( bottom_lines.size() );
-        for( const morale_line &ml : bottom_lines ) {
-            ml.draw( w, line );
-            ++line;
-        }
-
-        bool caption_drawn = false;
-        for( int mid_line = 0; offset + mid_line >= 0; --mid_line ) {
-            if( offset + mid_line < rows_total ) {
-                const middle_morale_line &ml = middle_lines[offset + mid_line];
-                if( ml.is_caption ) {
-                    ml.ml.draw( w, top_lines.size() );
-                    caption_drawn = true;
-                    break;
-                }
-            }
-        }
-        for( int mid_line = caption_drawn ? 1 : 0;
-             mid_line < rows_visible && offset + mid_line < rows_total;
-             ++mid_line ) {
-            if( offset + mid_line >= 0 ) {
-                const middle_morale_line &ml = middle_lines[offset + mid_line];
-                ml.ml.draw( w, static_cast<int>( top_lines.size() ) + mid_line );
-            }
-        }
-
-        draw_scrollbar( w, offset, rows_visible, rows_total,
-                        point( 0, top_lines.size() ), c_white, true );
-
-        wnoutrefresh( w );
-    } );
-
-    input_context ctxt( "MORALE" );
-    ctxt.register_action( "UP" );
-    ctxt.register_action( "DOWN" );
-    ctxt.register_action( "CONFIRM" );
-    ctxt.register_action( "QUIT" );
-    ctxt.register_action( "HELP_KEYBINDINGS" );
-
-    const auto screen = engine_client::screen_scope( ctxt, "morale", { .view = [&]( const engine_client::boundary_state & )
-    {
-        namespace ec = engine_client;
-        // Each total heads the sources after it, which are named by their heading and their place under it.
-        auto rows = std::vector<ec::row> {};
-        auto group = 0;
-        auto member = 0;
-        for( const middle_morale_line &ml : middle_lines ) {
-            if( ml.ml.separator() || ml.ml.left_text().empty() ) {
-                continue;
-            }
-            if( ml.is_caption ) {
-                ++group;
-                member = 0;
-            }
-            const auto id = "group:" + std::to_string( group ) + ( ml.is_caption ? std::string{} : ":" +
-                            std::to_string( ++member ) );
-            rows.push_back( {
-                .id = id, .label = ml.ml.left_text(), .selectable = false,
-                .columns = { { .key = "value", .label = _( "Value" ), .value = ml.ml.right_text(), .color = string_from_color( ml.ml.text_color() ) } },
-                .color = string_from_color( ml.ml.text_color() ),
-                .parent_id = ml.is_caption ? std::nullopt : std::optional{ "group:" + std::to_string( group ) },
-                .header = ml.is_caption,
-            } );
-        }
-        auto stats = std::vector<ec::panel_stat> {};
-        for( const morale_line &ml : bottom_lines ) {
-            if( !ml.separator() && !ml.left_text().empty() ) {
-                stats.push_back( { .key = "summary:" + std::to_string( stats.size() ), .label = ml.left_text(), .value = ml.right_text() } );
-            }
-        }
+    const auto view = [&]( const ec::boundary_state & ) {
         return ec::screen_view{
             .title = _( "Morale" ),
-            .root = ec::panel( {
+            .root = ec::panel(
+            {
                 .id = "morale",
-                .stats = std::move( stats ),
-                .child = ec::list( { .id = "morale:sources", .rows = std::move( rows ), .selection = "none", .empty = _( "Nothing affects your morale" ) } ),
-            } ),
-        };
-    }
-                                                                     } );
-
-    std::string action;
+                .stats = stats,
+                .child = ec::list(
+                {
+                    .id = "morale:sources",
+                    .rows = rows,
+                    .selection = "none",
+                    .empty = _( "Nothing affects your morale" )} )} )};
+    };
+    const auto screen = ec::screen_scope( ctxt, "morale", {.view = view} );
+    auto action = std::string{};
     do {
         ui_manager::redraw();
         action = ctxt.handle_input();
-        if( action == "DOWN" && offset < std::max( 0, rows_total - rows_visible ) ) {
-            offset++;
-        } else if( action == "UP" && offset > 0 ) {
-            offset--;
-        }
     } while( action != "CONFIRM" && action != "QUIT" );
-}
-
-bool player_morale::consistent_with( const player_morale &morale ) const
-{
-    const auto test_points = []( const player_morale & lhs, const player_morale & rhs ) {
-        for( const auto &lhp : lhs.points ) {
-            if( !lhp.is_permanent() ) {
-                continue;
-            }
-
-            const auto iter = std::ranges::find_if( rhs.points,
-            [ &lhp ]( const morale_point & rhp ) {
-                return lhp.matches( rhp );
-            } );
-
-            if( iter == rhs.points.end() || lhp.get_net_bonus() != iter->get_net_bonus() ) {
-                debugmsg( "Morale \"%s\" is inconsistent: lhs %d != rhs %s",
-                          lhp.get_name(), lhp.get_net_bonus(),
-                          ( iter == rhs.points.end() ? "N/A" : std::to_string( iter->get_net_bonus() ).c_str() ) );
-                return false;
-            }
-        }
-
-        return true;
-    };
-
-    if( took_prozac != morale.took_prozac ) {
-        debugmsg( "player_morale::took_prozac is inconsistent." );
-        return false;
-    } else if( took_prozac_bad != morale.took_prozac_bad ) {
-        debugmsg( "player_morale::took_prozac (bad) is inconsistent." );
-        return false;
-    } else if( stylish != morale.stylish ) {
-        debugmsg( "player_morale::stylish is inconsistent." );
-        return false;
-    } else if( perceived_pain != morale.perceived_pain ) {
-        debugmsg( "player_morale::perceived_pain is inconsistent." );
-        return false;
-    }
-
-    return test_points( *this, morale ) && test_points( morale, *this );
-}
-
-void player_morale::clear()
-{
-    points.clear();
-    no_body_part = body_part_data();
-    body_parts.clear();
-    for( auto &m : mutations ) {
-        m.second.clear();
-    }
-    took_prozac = false;
-    took_prozac_bad = false;
-    stylish = true;
-    super_fancy_items.clear();
-
-    invalidate();
-}
-
-void player_morale::invalidate()
-{
-    level_is_valid = false;
-}
-
-bool player_morale::has_mutation( const trait_id &mid )
-{
-    const auto &mutation = mutations.find( mid );
-    return ( mutation != mutations.end() && mutation->second.get_active() );
-}
-
-void player_morale::set_mutation( const trait_id &mid, bool active )
-{
-    const auto &mutation = mutations.find( mid );
-    if( mutation != mutations.end() ) {
-        mutation->second.set_active( *this, active );
-    }
-}
-
-void player_morale::on_mutation_gain( const trait_id &mid )
-{
-    set_mutation( mid, true );
-}
-
-void player_morale::on_mutation_loss( const trait_id &mid )
-{
-    set_mutation( mid, false );
-}
-
-void player_morale::on_stat_change( const std::string &stat, int value )
-{
-    if( stat == "perceived_pain" ) {
-        perceived_pain = value;
-        update_masochist_bonus();
-    }
-}
-
-void player_morale::on_item_wear( const item &it )
-{
-    set_worn( it, true );
-}
-
-void player_morale::on_item_takeoff( const item &it )
-{
-    set_worn( it, false );
-}
-
-
-void player_morale::on_effect_int_change( const efftype_id &eid, int intensity,
-        const bodypart_str_id &bp_id )
-{
-    if( eid == effect_took_prozac && !bp_id ) {
-        set_prozac( intensity != 0 );
-    } else if( eid == effect_took_prozac_bad && !bp_id ) {
-        set_prozac_bad( intensity != 0 );
-    } else if( eid == effect_cold && bp_id ) {
-        body_parts[bp_id].cold = intensity;
-    } else if( eid == effect_hot && bp_id ) {
-        body_parts[bp_id].hot = intensity;
-    }
-
-    const morale_type &mt = eid->get_morale_type();
-    if( mt ) {
-        morale_subtype subtype( eid );
-        if( intensity > 0 ) {
-            effect ugly_hack( &*eid, 1_turns, bp_id, intensity, calendar::turn_zero );
-            int value = ugly_hack.get_amount( "MORALE" );
-            set_permanent_typed( mt, value, subtype );
-        } else {
-            remove( mt, subtype );
-        }
-    }
-}
-
-void player_morale::set_worn( const item &it, bool worn )
-{
-    const bool fancy = it.has_flag( STATIC( flag_id( "FANCY" ) ) );
-    const bool super_fancy = it.has_flag( STATIC( flag_id( "SUPER_FANCY" ) ) );
-    const int sign = ( worn ) ? 1 : -1;
-
-    const auto update_body_part = [&]( body_part_data & bp_data ) {
-        if( fancy || super_fancy ) {
-            bp_data.fancy += sign;
-        }
-        bp_data.covered += sign;
-    };
-
-    const body_part_set covered( it.get_covered_body_parts() );
-
-    if( covered.any() ) {
-        for( const bodypart_id &bp : g->u.get_all_body_parts() ) {
-            if( covered.test( bp.id() ) ) {
-                update_body_part( body_parts[bp] );
-            }
-        }
-    } else {
-        update_body_part( no_body_part );
-    }
-
-    if( super_fancy ) {
-        const auto id = it.typeId();
-        const auto iter = super_fancy_items.find( id );
-
-        if( iter != super_fancy_items.end() ) {
-            iter->second += sign;
-            if( iter->second == 0 ) {
-                super_fancy_items.erase( iter );
-            }
-        } else if( worn ) {
-            super_fancy_items[id] = 1;
-        } else {
-            debugmsg( "Tried to take off \"%s\" which isn't worn.", id.c_str() );
-        }
-    }
-    if( fancy || super_fancy ) {
-        update_stylish_bonus();
-    }
-    update_constrained_penalty();
-}
-
-void player_morale::set_prozac( bool new_took_prozac )
-{
-    if( took_prozac != new_took_prozac ) {
-        took_prozac = new_took_prozac;
-        update_masochist_bonus();
-        invalidate();
-    }
-}
-
-void player_morale::set_prozac_bad( bool new_took_prozac_bad )
-{
-    if( took_prozac_bad != new_took_prozac_bad ) {
-        took_prozac_bad = new_took_prozac_bad;
-        invalidate();
-    }
-}
-
-void player_morale::set_stylish( bool new_stylish )
-{
-    if( stylish != new_stylish ) {
-        stylish = new_stylish;
-        update_stylish_bonus();
-    }
-}
-
-void player_morale::update_stylish_bonus()
-{
-    int bonus = 0;
-
-    if( stylish ) {
-        float tmp_bonus = 0;
-        for( const std::pair<const bodypart_id, body_part_data> &bpt : body_parts ) {
-            if( bpt.second.fancy > 0 ) {
-                tmp_bonus += bpt.first->stylish_bonus;
-            }
-        }
-        bonus = std::min( static_cast<int>( 2 * super_fancy_items.size() ) +
-                          2 * std::min( static_cast<int>( no_body_part.fancy ), 3 ) + static_cast<int>( tmp_bonus ), 20 );
-    }
-    set_permanent( MORALE_PERM_FANCY, bonus );
-}
-
-void player_morale::update_masochist_bonus()
-{
-    const bool amateur_masochist = has_mutation( trait_MASOCHIST );
-    const bool advanced_masochist = has_mutation( trait_MASOCHIST_MED ) ||
-                                    has_mutation( trait_CENOBITE );
-    const bool any_masochist = amateur_masochist || advanced_masochist;
-
-    int bonus = 0;
-
-    if( any_masochist ) {
-        bonus = perceived_pain / 2.5;
-        if( amateur_masochist ) {
-            bonus = std::min( bonus, 25 );
-        }
-        if( took_prozac ) {
-            bonus = bonus / 3;
-        }
-    }
-    set_permanent( MORALE_PERM_MASOCHIST, bonus );
-}
-
-void player_morale::update_bodytemp_penalty( const time_duration &ticks )
-{
-    float max_cold_penalty = 0;
-    float max_hot_penalty = 0;
-    for( const std::pair<const bodypart_id, body_part_data> &bpt : body_parts ) {
-        const bodypart_id bp = bpt.first;
-        max_cold_penalty += body_parts[bp].cold * bp->cold_morale_mod;
-        max_hot_penalty += body_parts[bp].hot * bp->hot_morale_mod;
-    }
-    if( max_cold_penalty != 0 ) {
-        add( MORALE_COLD, -2 * to_turns<int>( ticks ), -std::abs( max_cold_penalty ), 1_minutes, 30_seconds,
-             true );
-    }
-    if( max_hot_penalty != 0 ) {
-        add( MORALE_HOT, -2 * to_turns<int>( ticks ), -std::abs( max_hot_penalty ), 1_minutes, 30_seconds,
-             true );
-    }
-}
-
-void player_morale::update_constrained_penalty()
-{
-    const auto bp_pen = [ this ]( bodypart_id bp, int pen ) -> int {
-        return ( body_parts[bp].covered > 0 ) ? pen : 0;
-    };
-    int pen = 0;
-
-    if( has_mutation( trait_FLOWERS ) ) {
-        pen += bp_pen( bodypart_id( "head" ), 10 );
-    }
-    if( has_mutation( trait_ROOTS1 ) || has_mutation( trait_ROOTS2 ) ||
-        has_mutation( trait_ROOTS3 ) ) {
-        pen += bp_pen( bodypart_id( "foot_l" ), 5 );
-        pen += bp_pen( bodypart_id( "foot_r" ), 5 );
-    }
-    if( has_mutation( trait_LEAVES2 ) || has_mutation( trait_LEAVES3 ) ) {
-        pen += bp_pen( bodypart_id( "arm_l" ), 5 );
-        pen += bp_pen( bodypart_id( "arm_r" ), 5 );
-    }
-    set_permanent( MORALE_PERM_CONSTRAINED, -std::min( pen, 10 ) );
-}
-
-
-// For some reason, moving this to header breaks things
-player_morale::morale_subtype::morale_subtype() = default;
-
-bool player_morale::morale_subtype::has_description() const
-{
-    return subtype_type == morale_subtype_t::by_item;
-}
-
-// TODO: Get rid of this ugly include that is only used here!
-#include "itype.h"
-std::string player_morale::morale_subtype::describe() const
-{
-    switch( subtype_type ) {
-        case morale_subtype_t::by_item:
-            return item_type->nname( 1 );
-        // TODO: Implement (may need passing an entire effect here...)
-        case morale_subtype_t::by_effect:
-        default:
-            debugmsg( "Tried to get description from morale_subtype \"%s\"",
-                      io::enum_to_string<morale_subtype_t>( subtype_type ) );
-            return "ERROR";
-    }
 }

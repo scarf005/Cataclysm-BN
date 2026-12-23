@@ -140,6 +140,18 @@ static auto get_list_of_npcs(const std::string& title) -> std::string {
     return npc_list.str();
 }
 
+TEST_CASE("an npc comes back after years with its morale faded", "[npc][morale]") {
+    clear_all_state();
+    auto away = npc{};
+    create_model(away);
+    away.set_mutation(trait_id("HOARDER"));
+    away.add_morale(morale_type("morale_book"), 20, 20, 1_days, 1_hours);
+    REQUIRE(away.get_morale(morale_type("morale_book")) == 20);
+    on_load_test(away, 0_turns, 800_days);
+    CHECK_FALSE(away.has_morale(morale_type("morale_book")));
+    CHECK(away.get_morale_level() <= 0);
+}
+
 TEST_CASE("on_load-sane-values", "[.]") {
     clear_all_state();
     SECTION("Awake for 10 minutes, gaining hunger/thirst/fatigue") {

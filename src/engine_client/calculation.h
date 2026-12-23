@@ -16,8 +16,10 @@
 ///
 /// Any thread may ask, also while it holds a lock: the server answers without the game, the client
 /// or another request, and it may be silent only for a limited time. The game thread tells the
-/// client that it waits. A calculation is pure, so asking twice is harmless. Pass a `seed` from the
-/// caller's own random engine to a rule that needs chance.
+/// client that it waits. A request may arrive twice when a connection breaks. That is harmless for
+/// a pure rule. One that changes what the server keeps carries a session and a step, and the server
+/// applies each step once. Pass a `seed` from the caller's own random engine to a rule that needs
+/// chance.
 namespace calculation {
 
 struct server {

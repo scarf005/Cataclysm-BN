@@ -9,6 +9,7 @@
 #include "map_helpers.h"
 #include "memory_fast.h"
 #include "monster.h"
+#include "morale_types.h"
 #include "npc.h"
 #include "options_helpers.h"
 #include "player_helpers.h"
@@ -147,6 +148,35 @@ TEST_CASE("control_npc_keeps_body_state_with_the_body", "[npc][control]") {
     CHECK(you.get_grab_type() == OBJECT_NONE);
     CHECK(you.grab_point == tripoint_rel_ms::zero());
     CHECK(horse.mounted_player == &follower);
+}
+
+/// The mood stays with the body, also the part that exp-server has not heard of yet.
+TEST_CASE("control_npc_keeps_morale_with_the_body", "[npc][control][morale]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    auto& follower = spawn_follower(you.bub_pos() + point_east * 2);
+    const auto guard = control_npc_guard(follower);
+    const auto book = morale_type("morale_book");
+    const auto food = morale_type("morale_food_good");
+    you.check_and_recover_morale();
+    follower.check_and_recover_morale();
+    REQUIRE(follower.check_and_recover_morale());
+    you.add_morale(book, 20, 20, 1_hours, 30_minutes);
+    follower.add_morale(food, 7, 7, 1_hours, 30_minutes);
+    REQUIRE(you.get_morale(book) == 20);
+    you.add_morale(food, 3, 3, 1_hours, 30_minutes);
+
+    you.control_npc(follower);
+    CHECK(you.get_morale(food) == 7);
+    CHECK_FALSE(you.has_morale(book));
+    CHECK(follower.get_morale(book) == 20);
+    CHECK(follower.get_morale(food) == 3);
+    CHECK(you.check_and_recover_morale());
+    CHECK(follower.check_and_recover_morale());
+
+    you.control_npc(follower);
+    CHECK(you.get_morale(book) == 20);
+    CHECK(follower.get_morale(food) == 7);
 }
 
 /// Checks that the avatar keeps its mission after control_npc.

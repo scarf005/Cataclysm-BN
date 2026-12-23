@@ -767,7 +767,7 @@ void Character::set_part_hp_cur( const bodypart_id &id, int set )
     }
     Creature::set_part_hp_cur( id, set );
     // chronic pain depends on HP
-    morale->on_stat_change( "perceived_pain", get_perceived_pain() );
+    morale->on_perceived_pain( get_perceived_pain() );
 }
 
 void Character::set_part_hp_max( const bodypart_id &id, int set )
@@ -777,7 +777,7 @@ void Character::set_part_hp_max( const bodypart_id &id, int set )
     }
     Creature::set_part_hp_max( id, set );
     // chronic pain depends on HP
-    morale->on_stat_change( "perceived_pain", get_perceived_pain() );
+    morale->on_perceived_pain( get_perceived_pain() );
 }
 
 void Character::mod_part_hp_cur( const bodypart_id &id, int mod )
@@ -787,7 +787,7 @@ void Character::mod_part_hp_cur( const bodypart_id &id, int mod )
     }
     Creature::mod_part_hp_cur( id, mod );
     // chronic pain depends on HP
-    morale->on_stat_change( "perceived_pain", get_perceived_pain() );
+    morale->on_perceived_pain( get_perceived_pain() );
 }
 
 void Character::mod_part_hp_max( const bodypart_id &id, int mod )
@@ -797,7 +797,7 @@ void Character::mod_part_hp_max( const bodypart_id &id, int mod )
     }
     Creature::mod_part_hp_max( id, mod );
     // chronic pain depends on HP
-    morale->on_stat_change( "perceived_pain", get_perceived_pain() );
+    morale->on_perceived_pain( get_perceived_pain() );
 }
 
 void Character::set_all_parts_hp_cur( int set )
@@ -2757,7 +2757,7 @@ detached_ptr<item> Character::wear_item( detached_ptr<item> &&wear,
     reset_encumbrance();
     // wearing a splint can change perceived pain without directly modifying pain
     // update morale just in case
-    morale->on_stat_change( "perceived_pain", get_perceived_pain() );
+    morale->on_perceived_pain( get_perceived_pain() );
 
     return detached_ptr<item>();
 }
@@ -3892,7 +3892,7 @@ bool Character::takeoff( item &it, std::vector<detached_ptr<item>> *res )
 
     // removing a splint from a broken limb can change perceived pain without directly modifying pain
     // update morale just in case
-    morale->on_stat_change( "perceived_pain", get_perceived_pain() );
+    morale->on_perceived_pain( get_perceived_pain() );
 
     return true;
 }
@@ -11038,11 +11038,9 @@ void Character::add_morale( const morale_type &type, int bonus, int max_bonus,
                             const time_duration &duration, const time_duration &decay_start,
                             bool capped, const itype *item_type )
 {
-    if( item_type != nullptr ) {
-        morale->add( type, bonus, max_bonus, duration, decay_start, capped, *item_type );
-    } else {
-        morale->add( type, bonus, max_bonus, duration, decay_start, capped );
-    }
+    morale->add( type, { .bonus = bonus, .max_bonus = max_bonus, .duration = duration,
+                         .decay_start = decay_start, .capped = capped, .item_type = item_type
+                       } );
 }
 
 bool Character::has_morale( const morale_type &type ) const
@@ -11072,36 +11070,25 @@ bool Character::has_morale_to_read() const
 
 bool Character::check_and_recover_morale()
 {
-    player_morale test_morale;
-
+    auto causes = morale_causes{
+        .traits = get_mutations(),
+        .perceived_pain = get_perceived_pain()
+    };
     for( const item * const &wit : worn ) {
-        test_morale.on_item_wear( *wit );
+        causes.worn.push_back( wit );
     }
-
-    for( const trait_id &mut : get_mutations() ) {
-        test_morale.on_mutation_gain( mut );
-    }
-
     for( const auto &elem : *effects ) {
         for( const std::pair<const bodypart_str_id, effect> &_effect_it : elem.second ) {
             const effect &e = _effect_it.second;
             if( !e.is_removed() ) {
-                test_morale.on_effect_int_change( e.get_id(), e.get_intensity(), e.get_bp() );
+                causes.effects.push_back( { e.get_id(), e.get_intensity(), e.get_bp() } );
             }
         }
     }
 
-    test_morale.on_stat_change( "kcal", get_stored_kcal() );
-    test_morale.on_stat_change( "thirst", get_thirst() );
-    test_morale.on_stat_change( "fatigue", get_fatigue() );
-    test_morale.on_stat_change( "pain", get_pain() );
-    test_morale.on_stat_change( "pkill", get_painkiller() );
-    test_morale.on_stat_change( "perceived_pain", get_perceived_pain() );
-
     apply_persistent_morale();
 
-    if( !morale->consistent_with( test_morale ) ) {
-        *morale = player_morale( test_morale ); // Recover consistency
+    if( !morale->check( causes ) ) {
         add_msg( m_debug, "%s morale was recovered.", disp_name( true ) );
         return false;
     }
@@ -12034,7 +12021,7 @@ void Character::on_effect_int_change( const efftype_id &effect_type, int intensi
         on_stat_change( "perceived_pain", get_perceived_pain() );
     }
 
-    morale->on_effect_int_change( effect_type, intensity, bp );
+    morale->on_effect_int_change( { effect_type, intensity, bp } );
 }
 
 void Character::on_mutation_gain( const trait_id &mid )
@@ -12057,7 +12044,9 @@ void Character::on_mutation_loss( const trait_id &mid )
 
 void Character::on_stat_change( const std::string &stat, int value )
 {
-    morale->on_stat_change( stat, value );
+    if( stat == "perceived_pain" ) {
+        morale->on_perceived_pain( value );
+    }
 }
 
 bool Character::has_opposite_trait( const trait_id &flag ) const

@@ -1,501 +1,203 @@
+#include "avatar.h"
 #include "calendar.h"
 #include "catch/catch.hpp"
-#include "game/bodypart.h"
 #include "item.h"
+#include "json.h"
 #include "morale.h"
 #include "morale_types.h"
+#include "state_helpers.h"
 #include "type_id.h"
 
-const efftype_id drunk("test_drunk");
-const efftype_id hangover("test_hangover");
+#include <array>
+#include <sstream>
+#include <string>
+#include <utility>
 
-const std::vector<bodypart_str_id> temperature_body_parts = {{
-    bodypart_str_id("torso"),
-    bodypart_str_id("head"),
-    bodypart_str_id("eyes"),
-    bodypart_str_id("mouth"),
-    bodypart_str_id("arm_l"),
-    bodypart_str_id("arm_r"),
-    bodypart_str_id("leg_l"),
-    bodypart_str_id("leg_r"),
-    bodypart_str_id("hand_l"),
-    bodypart_str_id("hand_r"),
-    bodypart_str_id("foot_l"),
-    bodypart_str_id("foot_r"),
-}};
+namespace {
 
-TEST_CASE("player_morale", "[morale]") {
-    static const efftype_id effect_cold("cold");
-    static const efftype_id effect_hot("hot");
-    static const efftype_id effect_took_prozac("took_prozac");
+auto saved(const player_morale& mood) -> std::string {
+    auto text = std::ostringstream{};
+    auto out = JsonOut(text);
+    out.start_object();
+    mood.store(out);
+    out.end_object();
+    return text.str();
+}
 
-    player_morale m;
+auto spawn(const char* id) -> const item& {
+    return *item::spawn_temporary(id, calendar::start_of_cataclysm);
+}
 
-    GIVEN("an empty morale") { CHECK(m.get_level() == 0); }
+} // namespace
 
-    GIVEN("temporary morale (food)") {
-        m.add(MORALE_FOOD_GOOD, 20, 40, 20_turns, 10_turns);
-        m.add(MORALE_FOOD_BAD, -10, -20, 20_turns, 10_turns);
+// The rules are in exp-server and have their tests there. These check that each cause gets there
+// with the values of its JSON, and that a read sees every change before it.
 
-        CHECK(m.get(MORALE_FOOD_GOOD) == 20);
-        CHECK(m.get(MORALE_FOOD_BAD) == -10);
-        CHECK(m.get_level() == 10);
+TEST_CASE("morale is read back right after each change", "[morale]") {
+    auto mood = player_morale{};
+    CHECK(mood.get_level() == 0);
+    CHECK_FALSE(mood.has(MORALE_FOOD_GOOD));
 
-        WHEN("it decays") {
-            AND_WHEN("it's just started") {
-                m.decay(10_turns);
-                CHECK(m.get(MORALE_FOOD_GOOD) == 20);
-                CHECK(m.get(MORALE_FOOD_BAD) == -10);
-                CHECK(m.get_level() == 10);
-            }
-            AND_WHEN("it's halfway there") {
-                m.decay(15_turns);
-                CHECK(m.get(MORALE_FOOD_GOOD) == 10);
-                CHECK(m.get(MORALE_FOOD_BAD) == -5);
-                CHECK(m.get_level() == 5);
-            }
-            AND_WHEN("it's finished") {
-                m.decay(20_turns);
-                CHECK(m.get(MORALE_FOOD_GOOD) == 0);
-                CHECK(m.get(MORALE_FOOD_BAD) == 0);
-                CHECK(m.get_level() == 0);
-            }
-        }
+    mood.add(MORALE_FOOD_GOOD,
+             {.bonus = 20, .max_bonus = 40, .duration = 20_turns, .decay_start = 10_turns});
+    mood.add(MORALE_FOOD_BAD,
+             {.bonus = -10, .max_bonus = -20, .duration = 20_turns, .decay_start = 10_turns});
+    CHECK(mood.get(MORALE_FOOD_GOOD) == 20);
+    CHECK(mood.get_level() == 10);
+    mood.decay(15_turns);
+    CHECK(mood.get(MORALE_FOOD_GOOD) == 10);
+    CHECK(mood.get_level() == 5);
+    mood.remove(MORALE_FOOD_GOOD);
+    CHECK(mood.get_level() == -5);
+    mood.clear();
+    CHECK(mood.get_level() == 0);
+}
 
-        WHEN("it gets deleted") {
-            AND_WHEN("good one gets deleted") {
-                m.remove(MORALE_FOOD_GOOD);
-                CHECK(m.get_level() == -10);
-            }
-            AND_WHEN("bad one gets deleted") {
-                m.remove(MORALE_FOOD_BAD);
-                CHECK(m.get_level() == 20);
-            }
-            AND_WHEN("both get deleted") {
-                m.remove(MORALE_FOOD_BAD);
-                m.remove(MORALE_FOOD_GOOD);
-                CHECK(m.get_level() == 0);
-            }
-        }
+TEST_CASE("clothes, traits, pain and effects reach morale", "[morale][effect]") {
+    auto mood = player_morale{};
 
-        WHEN("it gets cleared") {
-            m.clear();
-            CHECK(m.get_level() == 0);
-        }
-
-        WHEN("it's added/subtracted (no cap)") {
-            m.add(MORALE_FOOD_GOOD, 10, 40, 20_turns, 10_turns, false);
-            m.add(MORALE_FOOD_BAD, -10, -20, 20_turns, 10_turns, false);
-
-            CHECK(m.get(MORALE_FOOD_GOOD) == 22);
-            CHECK(m.get(MORALE_FOOD_BAD) == -14);
-            CHECK(m.get_level() == 8);
-        }
-
-        WHEN("it's added/subtracted (with a cap)") {
-            m.add(MORALE_FOOD_GOOD, 5, 10, 20_turns, 10_turns, true);
-            m.add(MORALE_FOOD_BAD, -5, -10, 20_turns, 10_turns, true);
-
-            CHECK(m.get(MORALE_FOOD_GOOD) == 10);
-            CHECK(m.get(MORALE_FOOD_BAD) == -10);
-            CHECK(m.get_level() == 0);
-        }
+    SECTION("fancy clothes") {
+        const auto& gown = spawn("test_ballgown");
+        mood.on_item_wear(gown);
+        CHECK(mood.get_level() == 10);
+        mood.on_mutation_gain(trait_id("UNSTYLISH"));
+        CHECK(mood.get_level() == 0);
+        mood.on_mutation_loss(trait_id("UNSTYLISH"));
+        CHECK(mood.get_level() == 10);
+        mood.on_item_takeoff(gown);
+        CHECK(mood.get_level() == 0);
     }
-
-    GIVEN("persistent morale") {
-        m.set_permanent(MORALE_PERM_MASOCHIST, 5);
-
-        CHECK(m.get(MORALE_PERM_MASOCHIST) == 5);
-
-        WHEN("it decays") {
-            m.decay(100_turns);
-            THEN("nothing happens") {
-                CHECK(m.get(MORALE_PERM_MASOCHIST) == 5);
-                CHECK(m.get_level() == 5);
-            }
-        }
+    SECTION("covered roots") {
+        mood.on_mutation_gain(trait_id("ROOTS1"));
+        mood.on_item_wear(spawn("test_noslip_boots"));
+        CHECK(mood.get(MORALE_PERM_CONSTRAINED) == -10);
     }
-
-    GIVEN("OPTIMISTIC trait") {
-        m.on_mutation_gain(trait_id("OPTIMISTIC"));
-        CHECK(m.get(MORALE_PERM_OPTIMIST) == 9);
-        CHECK(m.get_level() == 10);
-
-        WHEN("lost the trait") {
-            m.on_mutation_loss(trait_id("OPTIMISTIC"));
-            CHECK(m.get(MORALE_PERM_OPTIMIST) == 0);
-            CHECK(m.get_level() == 0);
-        }
+    SECTION("pain") {
+        mood.on_mutation_gain(trait_id("CENOBITE"));
+        mood.on_perceived_pain(120);
+        CHECK(mood.get(MORALE_PERM_MASOCHIST) == 48);
+        mood.on_effect_int_change({efftype_id("took_prozac"), 1});
+        CHECK(mood.get(MORALE_PERM_MASOCHIST) == 16);
     }
-
-    GIVEN("BADTEMPER trait") {
-        m.on_mutation_gain(trait_id("BADTEMPER"));
-        CHECK(m.get(MORALE_PERM_BADTEMPER) == -9);
-        CHECK(m.get_level() == -10);
-
-        WHEN("lost the trait") {
-            m.on_mutation_loss(trait_id("BADTEMPER"));
-            CHECK(m.get(MORALE_PERM_BADTEMPER) == 0);
-            CHECK(m.get_level() == 0);
+    SECTION("cold and heat") {
+        const auto& effect = GENERATE(as<std::string>{}, "cold", "hot");
+        constexpr auto parts = std::array{
+            "torso", "head",  "eyes",   "mouth",  "arm_l",  "arm_r",
+            "leg_l", "leg_r", "hand_l", "hand_r", "foot_l", "foot_r"};
+        for (const auto* const part : parts) {
+            mood.on_effect_int_change({efftype_id(effect), 1, bodypart_str_id(part)});
         }
+        mood.decay(6_minutes);
+        CHECK(mood.get_level() == -10);
     }
-
-    GIVEN("killed an innocent") {
-        m.add(MORALE_KILLED_INNOCENT, -100);
-
-        WHEN("took prozac") {
-            m.on_effect_int_change(effect_took_prozac, 1);
-
-            THEN("it's not so bad") {
-                CHECK(m.get_level() == -25);
-
-                AND_WHEN("the effect ends") {
-                    m.on_effect_int_change(effect_took_prozac, 0);
-
-                    THEN("guilt returns") { CHECK(m.get_level() == -100); }
-                }
-            }
-        }
-    }
-
-    GIVEN("a set of super fancy bride's clothes") {
-        // legs, torso | 8 + 2 | 10
-        // eyes, mouth | 4 + 2 | 6
-        // feet        | 1 + 2 | 3
-        const item& dress_wedding =
-            *item::spawn_temporary("dress_wedding", calendar::start_of_cataclysm);
-        const item& veil_wedding =
-            *item::spawn_temporary("veil_wedding", calendar::start_of_cataclysm);
-        const item& heels = *item::spawn_temporary("heels", calendar::start_of_cataclysm);
-
-        m.on_item_wear(dress_wedding);
-        m.on_item_wear(veil_wedding);
-        m.on_item_wear(heels);
-
-        WHEN("not a stylish person") {
-            m.on_mutation_gain(trait_id("UNSTYLISH"));
-            THEN("just don't care (even if man)") { CHECK(m.get_level() == 0); }
-
-            AND_WHEN("not anymore") {
-                m.on_mutation_loss(trait_id("UNSTYLISH"));
-                CHECK(m.get_level() == 19);
-            }
-        }
-
-        WHEN("a stylish person") {
-
-            CHECK(m.get_level() == 19);
-
-            AND_WHEN("gets naked") {
-                m.on_item_takeoff(heels); // the queen took off her sandal ...
-                CHECK(m.get_level() == 16);
-                m.on_item_takeoff(veil_wedding);
-                CHECK(m.get_level() == 10);
-                m.on_item_takeoff(dress_wedding);
-                CHECK(m.get_level() == 0);
-            }
-            AND_WHEN("wearing yet another wedding gown") {
-                m.on_item_wear(dress_wedding);
-                THEN("it adds nothing") {
-                    CHECK(m.get_level() == 19);
-
-                    AND_WHEN("taking it off") {
-                        THEN("your fanciness remains the same") { CHECK(m.get_level() == 19); }
-                    }
-                }
-            }
-            AND_WHEN("tries to be even fancier") {
-                const item& watch =
-                    *item::spawn_temporary("sf_watch", calendar::start_of_cataclysm);
-                m.on_item_wear(watch);
-                THEN("there's a limit") { CHECK(m.get_level() == 20); }
-            }
-        }
-    }
-
-    GIVEN("masochist trait") {
-        m.on_mutation_gain(trait_id("MASOCHIST"));
-
-        CHECK(m.get(MORALE_PERM_MASOCHIST) == 0);
-
-        WHEN("in pain") {
-            m.on_stat_change("perceived_pain", 10);
-            CHECK(m.get(MORALE_PERM_MASOCHIST) == 4);
-        }
-
-        WHEN("in an insufferable pain") {
-            m.on_stat_change("perceived_pain", 120);
-            THEN("there's a limit") { CHECK(m.get(MORALE_PERM_MASOCHIST) == 25); }
-        }
-    }
-
-    GIVEN("cenobite trait") {
-        m.on_mutation_gain(trait_id("CENOBITE"));
-
-        CHECK(m.get(MORALE_PERM_MASOCHIST) == 0);
-
-        WHEN("in an insufferable pain") {
-            m.on_stat_change("perceived_pain", 120);
-
-            THEN("there's no limit") { CHECK(m.get(MORALE_PERM_MASOCHIST) == 48); }
-
-            AND_WHEN("took prozac") {
-                m.on_effect_int_change(effect_took_prozac, 1);
-                THEN("it spoils all fun") { CHECK(m.get(MORALE_PERM_MASOCHIST) == 16); }
-            }
-        }
-    }
-
-    GIVEN("a humanoid plant") {
-        m.on_mutation_gain(trait_id("PLANT"));
-        m.on_mutation_gain(trait_id("FLOWERS"));
-        m.on_mutation_gain(trait_id("ROOTS1"));
-
-        CHECK(m.get(MORALE_PERM_CONSTRAINED) == 0);
-
-        WHEN("wearing a hat") {
-            const item& hat = *item::spawn_temporary("tinfoil_hat", calendar::start_of_cataclysm);
-
-            m.on_item_wear(hat);
-            THEN("the flowers need sunlight") {
-                CHECK(m.get(MORALE_PERM_CONSTRAINED) == -10);
-
-                AND_WHEN("taking it off again") {
-                    m.on_item_takeoff(hat);
-                    CHECK(m.get(MORALE_PERM_CONSTRAINED) == 0);
-                }
-            }
-        }
-
-        WHEN("wearing a legpouch") {
-            item& legpouch = *item::spawn_temporary("legpouch", calendar::start_of_cataclysm);
-            legpouch.set_side(side::LEFT);
-
-            m.on_item_wear(legpouch);
-            THEN("half of the roots are suffering") { CHECK(m.get(MORALE_PERM_CONSTRAINED) == -5); }
-        }
-
-        WHEN("wearing a pair of boots") {
-            const item& boots = *item::spawn_temporary("boots", calendar::start_of_cataclysm);
-
-            m.on_item_wear(boots);
-            THEN("all of the roots are suffering") { CHECK(m.get(MORALE_PERM_CONSTRAINED) == -10); }
-
-            AND_WHEN("even more constrains") {
-                const item& hat =
-                    *item::spawn_temporary("tinfoil_hat", calendar::start_of_cataclysm);
-
-                m.on_item_wear(hat);
-                THEN("it can't be worse") { CHECK(m.get(MORALE_PERM_CONSTRAINED) == -10); }
-            }
-        }
-    }
-
-    GIVEN("tough temperature conditions") {
-        WHEN("chilly") {
-            for (auto bp : temperature_body_parts) { m.on_effect_int_change(effect_cold, 1, bp); }
-
-            AND_WHEN("no time has passed") { CHECK(m.get_level() == 0); }
-            AND_WHEN("1 turn has passed") {
-                m.decay(1_turns);
-                CHECK(m.get_level() == -2);
-            }
-            AND_WHEN("2 turns have passed") {
-                m.decay(2_turns);
-                CHECK(m.get_level() == -4);
-            }
-            AND_WHEN("3 turns have passed") {
-                m.decay(3_turns);
-                CHECK(m.get_level() == -6);
-            }
-            AND_WHEN("6 minutes have passed") {
-                m.decay(6_minutes);
-                CHECK(m.get_level() == -10);
-            }
-        }
-
-        WHEN("cold") {
-            for (auto bp : temperature_body_parts) { m.on_effect_int_change(effect_cold, 2, bp); }
-
-            AND_WHEN("no time has passed") { CHECK(m.get_level() == 0); }
-            AND_WHEN("1 turn has passed") {
-                m.decay(1_turns);
-                CHECK(m.get_level() == -2);
-            }
-            AND_WHEN("9 turns have passed") {
-                m.decay(9_turns);
-                CHECK(m.get_level() == -18);
-            }
-            AND_WHEN("1 minute has passed") {
-                m.decay(1_minutes);
-                CHECK(m.get_level() == -20);
-            }
-            AND_WHEN("6 minutes have passed") {
-                m.decay(6_minutes);
-                CHECK(m.get_level() == -20);
-            }
-            AND_WHEN("warmed up afterwards") {
-                for (auto bp : temperature_body_parts) {
-                    m.on_effect_int_change(effect_cold, 0, bp);
-                }
-
-                m.decay(1_minutes);
-                CHECK(m.get_level() == 0);
-            }
-        }
-
-        WHEN("warm") {
-            for (auto bp : temperature_body_parts) { m.on_effect_int_change(effect_hot, 1, bp); }
-
-            AND_WHEN("no time has passed") { CHECK(m.get_level() == 0); }
-            AND_WHEN("1 turn has passed") {
-                m.decay(1_turns);
-                CHECK(m.get_level() == -2);
-            }
-            AND_WHEN("2 turns have passed") {
-                m.decay(2_turns);
-                CHECK(m.get_level() == -4);
-            }
-            AND_WHEN("3 turns have passed") {
-                m.decay(3_turns);
-                CHECK(m.get_level() == -6);
-            }
-            AND_WHEN("6 minutes have passed") {
-                m.decay(6_minutes);
-                CHECK(m.get_level() == -10);
-            }
-        }
-
-        WHEN("hot") {
-            for (auto bp : temperature_body_parts) { m.on_effect_int_change(effect_hot, 2, bp); }
-
-            AND_WHEN("no time has passed") { CHECK(m.get_level() == 0); }
-            AND_WHEN("1 turn has passed") {
-                m.decay(1_turns);
-                CHECK(m.get_level() == -2);
-            }
-            AND_WHEN("9 turns have passed") {
-                m.decay(9_turns);
-                CHECK(m.get_level() == -18);
-            }
-            AND_WHEN("1 minute has passed") {
-                m.decay(1_minutes);
-                CHECK(m.get_level() == -20);
-            }
-            AND_WHEN("6 minutes have passed") {
-                m.decay(6_minutes);
-                CHECK(m.get_level() == -20);
-            }
-            AND_WHEN("cooled afterwards") {
-                for (auto bp : temperature_body_parts) {
-                    m.on_effect_int_change(effect_hot, 0, bp);
-                }
-
-                m.decay(1_minutes);
-                CHECK(m.get_level() == 0);
-            }
-        }
-    }
-
-    GIVEN("stacking of bonuses") {
-        m.add(MORALE_FOOD_GOOD, 10, 40, 20_turns, 10_turns);
-        m.add(MORALE_BOOK, 10, 40, 20_turns, 10_turns);
-
-        CHECK(m.get(MORALE_FOOD_GOOD) == 10);
-        CHECK(m.get(MORALE_BOOK) == 10);
-        CHECK(m.get_level() == 14);
-
-        WHEN("a bonus is added") {
-            m.set_permanent(MORALE_PERM_MASOCHIST, 50);
-
-            CHECK(m.get(MORALE_FOOD_GOOD) == 10);
-            CHECK(m.get(MORALE_BOOK) == 10);
-            CHECK(m.get(MORALE_PERM_MASOCHIST) == 50);
-
-            CHECK(m.get_level() == 51);
-        }
-
-        WHEN("a negative bonus is added") {
-            m.add(MORALE_WET, -10, -40, 20_turns, 10_turns);
-
-            CHECK(m.get(MORALE_FOOD_GOOD) == 10);
-            CHECK(m.get(MORALE_BOOK) == 10);
-            CHECK(m.get(MORALE_WET) == -10);
-
-            CHECK(m.get_level() == 4);
-        }
-
-        WHEN("a bonus is lost") {
-            m.remove(MORALE_BOOK);
-
-            CHECK(m.get(MORALE_FOOD_GOOD) == 10);
-            CHECK(m.get(MORALE_BOOK) == 0);
-
-            CHECK(m.get_level() == 10);
-        }
+    SECTION("effects with a morale type") {
+        mood.on_effect_int_change({efftype_id("test_drunk"), 2});
+        CHECK(mood.get_level() == 15);
+        mood.on_effect_int_change({efftype_id("test_hangover"), 1});
+        CHECK(mood.get_level() == 5);
+        mood.on_effect_int_change({efftype_id("test_drunk"), 0});
+        CHECK(mood.get_level() == -10);
     }
 }
 
-TEST_CASE("player_morale_from_effects", "[morale][effect]") {
-    player_morale m;
+TEST_CASE("morale survives a save, also an old one", "[morale]") {
+    auto mood = player_morale{};
+    CHECK(saved(mood) == R"({"morale":[]})");
+    mood.on_effect_int_change({efftype_id("test_drunk"), 1});
+    mood.add(MORALE_FOOD_GOOD, {.bonus = 9, .item_type = &*itype_id("test_pine_nuts")});
+    mood.decay(1_turns);
+    const auto text = saved(mood);
+    auto again = player_morale{};
+    auto input = std::istringstream(text);
+    again.load(JsonIn(input).get_object());
+    CHECK(saved(again) == text);
+    CHECK(again.get_level() == mood.get_level());
 
-    GIVEN("effects with morale bonuses and penalties") {
-        m.on_effect_int_change(drunk, 1);
-        REQUIRE(m.get_level() == 5);
+    auto old = std::istringstream(
+        R"({"morale":[{"type":"morale_food_good","item_type":"test_pine_nuts","bonus":7,)"
+        R"("duration":60,"decay_start":30,"age":2}], "name":"someone"})");
+    again.load(JsonIn(old).get_object());
+    CHECK(again.get(MORALE_FOOD_GOOD) == 7);
+}
 
-        WHEN("intensity increases") {
-            m.on_effect_int_change(drunk, 2);
-            THEN("so does the bonus") {
-                CHECK(m.get_level() == 15);
-                AND_WHEN("intensity increases again") {
-                    m.on_effect_int_change(drunk, 3);
-                    THEN("bonus increases by expected amount") { CHECK(m.get_level() == 25); }
-                }
-            }
-        }
+TEST_CASE("morale starts again from its causes when they do not fit", "[morale]") {
+    auto mood = player_morale{};
+    const auto& boots = spawn("test_noslip_boots");
+    mood.on_item_wear(boots);
+    auto causes = morale_causes{.worn = {&boots}, .traits = {trait_id("OPTIMISTIC")}};
+    CHECK(capture_debugmsg_during([&] { CHECK_FALSE(mood.check(causes)); }) != "");
+    CHECK(mood.get(MORALE_PERM_OPTIMIST) == 9);
+    CHECK(mood.check(causes));
+}
 
-        WHEN("intensity increases and drops back") {
-            m.on_effect_int_change(drunk, 2);
-            m.on_effect_int_change(drunk, 1);
-            THEN("bonus stays the same") { CHECK(m.get_level() == 5); }
-        }
+TEST_CASE("morale moves with its character", "[morale]") {
+    auto mood = player_morale{};
+    mood.add(MORALE_BOOK, {.bonus = 10});
+    auto other = player_morale{};
+    other = std::move(mood);
+    CHECK(other.get_level() == 10);
+    CHECK(mood.get_level() == 0); // NOLINT(bugprone-use-after-move)
+}
 
-        WHEN("a second effect with the same morale type, but negative sign, is added") {
-            m.on_effect_int_change(hangover, 1);
-            THEN("the morale effect is the sum of highest bonus and highest penalty") {
-                CHECK(m.get_level() == -5);
-                AND_WHEN("first effect increases in intensity") {
-                    m.on_effect_int_change(drunk, 2);
-                    THEN("morale effect rises by expected amount") { CHECK(m.get_level() == 5); }
-                }
-                AND_WHEN("second effect increases in intensity") {
-                    m.on_effect_int_change(hangover, 2);
-                    THEN("morale effect drops by expected amount") { CHECK(m.get_level() == -25); }
-                }
-                AND_WHEN("both effect increase in intensity") {
-                    m.on_effect_int_change(drunk, 2);
-                    m.on_effect_int_change(hangover, 2);
-                    THEN("the morale effect is the sum of the new highest bonus and new highest "
-                         "penalty") {
-                        CHECK(m.get_level() == -15);
-                    }
-                }
-            }
-        }
+TEST_CASE("a long absence is told in several requests", "[morale]") {
+    auto mood = player_morale{};
+    mood.add(MORALE_BOOK, {.bonus = 10, .duration = 4_hours, .decay_start = 4_hours});
+    // Together these are longer than the longest request, as for someone who was away for years.
+    for (auto n = 0; n < 600'000; ++n) { mood.decay(0_turns); }
+    CHECK(mood.get_level() == 10);
+    mood.decay(5_hours);
+    CHECK(mood.get_level() == 0);
+}
 
-        WHEN("a second effect with the same morale type is added and the first effect is removed") {
-            m.on_effect_int_change(hangover, 1);
-            m.on_effect_int_change(drunk, 0);
-            THEN("the morale effect is equal to that of the second effect") {
-                CHECK(m.get_level() == -10);
-            }
-        }
-    }
+TEST_CASE("a trait gets its morale back after a passing bonus of the same type", "[morale]") {
+    auto mood = player_morale{};
+    const auto causes = morale_causes{.traits = {trait_id("OPTIMISTIC")}};
+    mood.on_mutation_gain(trait_id("OPTIMISTIC"));
+    REQUIRE(mood.check(causes));
+    mood.add(MORALE_PERM_OPTIMIST,
+             {.bonus = 5, .max_bonus = 20, .duration = 1_minutes, .decay_start = 1_minutes});
+    mood.decay(2_minutes);
+    REQUIRE(mood.get(MORALE_PERM_OPTIMIST) == 0);
+    CHECK_FALSE(capture_debugmsg_during([&] { CHECK_FALSE(mood.check(causes)); }).empty());
+    CHECK(mood.get(MORALE_PERM_OPTIMIST) == 9);
+}
 
-    GIVEN("effect with bonus, item with bonus and independent bonus") {
-        m.on_effect_int_change(drunk, 1);
-        m.add(MORALE_FOOD_GOOD, 10, 0, 1_hours, 1_hours, false, *itype_id("test_pine_nuts"));
-        m.add(MORALE_BOOK, 10);
-        THEN("square root of sum of squares rule applies") { CHECK(m.get_level() == 15); }
-    }
+TEST_CASE("loading without the bonus of pain keeps the other morale", "[morale]") {
+    auto mood = player_morale{};
+    mood.on_mutation_gain(trait_id("MASOCHIST"));
+    mood.on_perceived_pain(50);
+    REQUIRE(mood.get(MORALE_PERM_MASOCHIST) == 20);
+    auto input = std::istringstream(
+        R"({"morale":[{"type":"morale_food_good","subtype":{"subtype_type":"single"},"bonus":7,)"
+        R"("duration":600,"decay_start":300,"age":2}]})");
+    mood.load(JsonIn(input).get_object());
+    mood.on_perceived_pain(50);
+    CHECK(mood.get(MORALE_PERM_MASOCHIST) == 20);
+    CHECK(mood.check({.traits = {trait_id("MASOCHIST")}, .perceived_pain = 50}));
+    CHECK(mood.get(MORALE_FOOD_GOOD) == 7);
+}
+
+TEST_CASE("a damaged morale in a save loads with one warning", "[morale]") {
+    const auto* const good =
+        R"({"type":"morale_food_good","bonus":7,"duration":600,"decay_start":300,"age":2})";
+    const auto [text, level] = GENERATE_COPY(table<std::string, int>({
+        {R"({"morale":5,"name":"x"})", 0},
+        {R"({"morale":{"type":"morale_book"},"name":"x"})", 0},
+        {R"({"morale":[007],"name":"x"})", 0},
+        {"{\"morale\":[{\"type\":\"\xff\",\"bonus\":3}],\"name\":\"x\"}", 0},
+        {R"({"morale":[")" + std::string(5'000'000, 'x') + R"("],"name":"x"})", 0},
+        {R"({"morale":[1,null,"a",[],{"bonus":4},)" + std::string(good)
+             + R"(,{"type":"morale_book","bonus":"many"},{"type":"morale_book","bonus":1e99},)"
+               R"({"type":"morale_book","bonus":3,"duration":"soon"}],"name":"x"})",
+         7},
+    }));
+    auto mood = player_morale{};
+    auto input = std::istringstream(text);
+    auto warnings = capture_debugmsg_during([&] {
+        mood.load(JsonIn(input).get_object());
+        CHECK(mood.get_level() == level);
+    });
+    CHECK_FALSE(warnings.empty());
+    CHECK(mood.check({}));
+    CHECK(mood.get_level() == level);
 }
