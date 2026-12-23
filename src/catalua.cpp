@@ -1353,14 +1353,22 @@ auto run_lua_construction_complete( const construction_id &built, Character &who
     }
 }
 
+auto has_lua_activity_callback( const std::string &callback_id ) -> bool
+{
+    auto *state = get_active_lua_state();
+    return state && get_lua_callback( *state, "activity_functions", callback_id ) != sol::lua_nil;
+}
+
 auto get_lua_activity_on_finish( const player_activity &act ) -> std::string
 {
-    return get_lua_activity_prefixed_value( act, lua_activity_on_finish_prefix );
+    const auto assigned = get_lua_activity_prefixed_value( act, lua_activity_on_finish_prefix );
+    return assigned.empty() ? act.id()->on_finish() : assigned;
 }
 
 auto get_lua_activity_on_turn( const player_activity &act ) -> std::string
 {
-    return get_lua_activity_prefixed_value( act, lua_activity_on_turn_prefix );
+    const auto assigned = get_lua_activity_prefixed_value( act, lua_activity_on_turn_prefix );
+    return assigned.empty() ? act.id()->on_turn() : assigned;
 }
 
 auto run_lua_activity_callback( const std::string &callback_id, player &who,
@@ -1375,6 +1383,8 @@ auto run_lua_activity_callback( const std::string &callback_id, player &who,
         }
         if( !act.coords.empty() ) {
             params["pos"] = act.coords.front();
+        } else if( act.placement != tripoint_abs_ms( tripoint_min ) ) {
+            params["pos"] = act.placement;
         }
     } );
 }

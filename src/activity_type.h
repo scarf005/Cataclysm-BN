@@ -97,6 +97,8 @@ class activity_type
         float rest_amount_ = 0.0f;
         bool suppress_comfort_lines_ = false;
         activity_bubble_effect bubble_effect_ = activity_bubble_effect::none;
+        std::string on_finish_;
+        std::string on_turn_;
 
     public:
         std::vector<activity_req<character_stat>> stats;
@@ -105,6 +107,14 @@ class activity_type
 
         const activity_id &id() const {
             return id_;
+        }
+        /// Key in `game.activity_functions` of the Lua function that ends the activity, or empty.
+        auto on_finish() const -> const std::string & { // *NOPAD*
+            return on_finish_;
+        }
+        /// Key in `game.activity_functions` of the Lua function that runs every turn, or empty.
+        auto on_turn() const -> const std::string & { // *NOPAD*
+            return on_turn_;
         }
         bool rooted() const {
             return rooted_;

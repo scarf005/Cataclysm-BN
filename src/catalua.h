@@ -73,6 +73,9 @@ auto run_lua_addiction_withdrawal( const std::string &callback_id, Character &wh
 /// `game.construction_functions[id]` if it is set for this construction.
 auto run_lua_construction_complete( const construction_id &built, Character &who,
                                     const tripoint_abs_ms &pos ) -> void;
+/// Whether `game.activity_functions` has a function with this key.
+auto has_lua_activity_callback( const std::string &callback_id ) -> bool;
+/// The callback given to `assign_lua_activity`, else the one that the activity type names in JSON.
 auto get_lua_activity_on_finish( const player_activity &act ) -> std::string;
 auto get_lua_activity_on_turn( const player_activity &act ) -> std::string;
 auto run_lua_activity_callback( const std::string &callback_id, player &who,

@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "activity_handlers.h"
+#include "catalua.h"
 #include "utils/assign.h"
 #include "debug.h"
 #include "flag.h"
@@ -78,6 +79,8 @@ void activity_type::load( const JsonObject &jo )
     assign( jo, "verbose_tooltip", result.verbose_tooltip_, false );
     assign( jo, "rest_amount", result.rest_amount_, false );
     assign( jo, "suppress_comfort_lines", result.suppress_comfort_lines_, false );
+    assign( jo, "on_finish", result.on_finish_, false );
+    assign( jo, "on_turn", result.on_turn_, false );
     result.bubble_effect_ = jo.get_enum_value<activity_bubble_effect>( "bubble_size_effect",
                             activity_bubble_effect::none );
     result.time_skip_ = jo.get_bool( "time_skip",
@@ -186,6 +189,15 @@ void activity_type::check_consistency()
             debugmsg( "%s needs a do_turn function or activity actor if it expects a special behaviour.",
                       pair.second.id_.c_str() );
         }
+        for( const auto &callback : {
+                 pair.second.on_finish_, pair.second.on_turn_
+             } ) {
+            if( !callback.empty() && !cata::has_lua_activity_callback( callback ) ) {
+                debugmsg( "%s names the Lua function %s, which game.activity_functions does not have.",
+                          pair.second.id_.c_str(), callback );
+            }
+        }
+
         for( auto &skill : pair.second.skills )
             if( !skill.req.is_valid() ) {
                 debugmsg( "Unknown skill id %s", skill.req.str() );

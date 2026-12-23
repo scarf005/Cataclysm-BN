@@ -6,7 +6,7 @@ something that takes more than just one turn.
 
 ## Adding new activities
 
-1. `player_activities.json` Define properties that apply to all instances of the activity in
+1. `player_activities.jsonc` Define properties that apply to all instances of the activity in
    question.
 
 2. `activity_actor.h` Create a new subclass of `activity_actor` (e.g. move_items_activity_actor) to
@@ -63,6 +63,20 @@ who:assign_lua_activity({
 They check the tools, ask the player to confirm if necessary, and create the drops as usual. Do not
 give them `on_finish`: it replaces the built-in finish step, so the corpse is not butchered.
 
+An activity type can also name the functions in JSON. They run however the activity starts, and a
+saved activity finds them again after a load. The callbacks given to `assign_lua_activity` go first.
+
+```json
+{
+  "id": "ACT_SHAVE",
+  "type": "activity_type",
+  "verb": "shaving",
+  "on_finish": "SHAVE_FINISH"
+}
+```
+
+`on_turn` works the same way. `data/json/lua/activities.lua` has the functions of the base game.
+
 ## JSON Properties
 
 - verb: A descriptive term to describe the activity to be used in the query to stop the activity,
@@ -71,6 +85,9 @@ give them `on_finish`: it replaces the built-in finish step, so the corpse is no
 
 - suspendable (true): If true, the activity can be continued without starting from scratch again.
   This is only possible if `can_resume_with()` returns true.
+
+- on_finish, on_turn (none): Keys in `game.activity_functions` of the Lua functions that run at the
+  end and on every turn of the activity.
 
 - rooted (false): If true, then during the activity, recoil is reduced, and plant mutants sink their
   roots into the ground. Should be true if the activity lasts longer than a few minutes, and can
