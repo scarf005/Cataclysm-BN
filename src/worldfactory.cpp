@@ -289,8 +289,14 @@ void worldfactory::init()
         // load options into the world
         if( !all_worlds[worldname]->load_options() ) {
             all_worlds[worldname]->WORLD_OPTIONS = get_options().get_world_defaults();
-            all_worlds[worldname]->WORLD_OPTIONS["WORLD_END"].setValue( "delete" );
-            all_worlds[worldname]->save();
+            // What the player chose is unknown, so the end of the world asks.
+            all_worlds[worldname]->WORLD_OPTIONS["WORLD_END"].setValue( "query" );
+            // A file that could not be read is kept beside the new one.
+            const auto options = world_dir + "/" + PATH_INFO::worldoptions();
+            if( !file_exist( options ) || ( !file_exist( options + ".unreadable" ) &&
+                                            rename_file( options, options + ".unreadable" ) ) ) {
+                all_worlds[worldname]->save();
+            }
         }
     }
 

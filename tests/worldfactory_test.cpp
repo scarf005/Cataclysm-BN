@@ -1,6 +1,7 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
+#include "debug.h"
 #include "filesystem.h"
 #include "utils/path_info.h"
 #include "world.h"
@@ -121,4 +122,53 @@ TEST_CASE("lists a save once when a temp save file is left over", "[world][save]
     const auto* loaded = factory.get_world(info.world_name);
     REQUIRE(loaded != nullptr);
     CHECK(loaded->world_saves.size() == 1);
+}
+
+TEST_CASE("a world without readable options is not deleted at its end", "[world][save]") {
+    const auto original_savedir = PATH_INFO::savedir();
+    const auto test_savedir = original_savedir + "world_options/";
+    REQUIRE_FALSE(dir_exist(test_savedir));
+    REQUIRE(assure_dir_exist(test_savedir));
+    const auto cleanup = on_out_of_scope([&]() {
+        PATH_INFO::set_savedir(original_savedir);
+        CHECK(remove_tree(test_savedir));
+    });
+    PATH_INFO::set_savedir(test_savedir);
+
+    auto info = WORLDINFO{};
+    info.world_name = "options_world";
+    REQUIRE(info.save());
+    // A folder with neither options nor a save is no world.
+    const auto put = [](const std::string& path, const std::string& text) {
+        REQUIRE(write_to_file(path, [&](std::ostream& out) { out << text; }, "test"));
+    };
+    put(info.folder_path() + "/master.gsav", "{}");
+    const auto options = info.folder_path() + "/" + PATH_INFO::worldoptions();
+    const auto kept = options + ".unreadable";
+    auto factory = worldfactory{};
+    const auto check_asks = [&] {
+        factory.init();
+        const auto* loaded = factory.get_world(info.world_name);
+        REQUIRE(loaded != nullptr);
+        CHECK(loaded->WORLD_OPTIONS.at("WORLD_END").getValue() == "query");
+    };
+
+    SECTION("missing") {
+        REQUIRE(remove_file(options));
+        check_asks();
+        CHECK(file_exist(options));
+        CHECK_FALSE(file_exist(kept));
+    }
+    SECTION("damaged") {
+        put(options, "[{ first");
+        CHECK_FALSE(capture_debugmsg_during(check_asks).empty());
+        CHECK(read_entire_file(kept) == "[{ first");
+        // The new file can be read.
+        check_asks();
+
+        put(options, "[{ second");
+        CHECK_FALSE(capture_debugmsg_during(check_asks).empty());
+        CHECK(read_entire_file(kept) == "[{ first");
+        CHECK(read_entire_file(options) == "[{ second");
+    }
 }
