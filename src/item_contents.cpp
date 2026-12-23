@@ -108,7 +108,12 @@ void item_contents::handle_liquid_or_spill( Character &you )
         if( ( *iter )->made_of( LIQUID ) ) {
             detached_ptr<item> det;
             iter = items.erase( iter, &det );
-            liquid_handler::handle_all_liquid( std::move( det ), 1 );
+            // NOLINTNEXTLINE(bugprone-use-after-move)
+            while( det && liquid_handler::handle_liquid( std::move( det ), 1 ) ) {}
+            if( det ) {
+                // Refused: the rest stays inside.
+                iter = std::next( items.insert( iter, std::move( det ) ) );
+            }
         } else {
             detached_ptr<item> det;
             iter = items.erase( iter, &det );

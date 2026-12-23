@@ -1735,20 +1735,26 @@ static void drop_or_handle( detached_ptr<item> &&newit, Character &who )
 // Called after something that might have opened containers (making them buckets) but not emptied them
 static void empty_buckets( Character &p )
 {
-    // First grab (remove) all items that are non-empty buckets and not wielded
-    std::vector<detached_ptr<item>> buckets;
-    p.remove_items_with( [&p, &buckets]( detached_ptr<item> &&it ) {
+    std::vector<item *> buckets;
+    p.visit_items( [&p, &buckets]( item * it ) {
         if( it->is_bucket_nonempty() && !p.is_wielding( *it ) ) {
-            buckets.push_back( std::move( it ) );
+            buckets.push_back( it );
         }
         return VisitResponse::SKIP;
     } );
-    for( auto &it : buckets ) {
-        for( detached_ptr<item> &in : it->contents.clear_items() ) {
-            drop_or_handle( std::move( in ), p );
+    for( item *const bucket : buckets ) {
+        while( !bucket->contents.empty() ) {
+            auto &content = bucket->contents.front();
+            if( !content.made_of( LIQUID ) || !p.is_avatar() ) {
+                drop_or_handle( content.detach(), p );
+            } else if( !liquid_handler::handle_liquid( content, PICKUP_RANGE ) ) {
+                // Refused: the rest stays in the bucket. Asking again would keep the game from
+                // being saved for a client that is gone.
+                return;
+            }
         }
 
-        drop_or_handle( std::move( it ), p );
+        drop_or_handle( bucket->detach(), p );
     }
 }
 

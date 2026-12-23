@@ -8069,7 +8069,7 @@ bool item::spill_contents( Character &c )
     contents.handle_liquid_or_spill( c );
     on_contents_changed();
 
-    return true;
+    return contents.empty();
 }
 
 bool item::spill_contents( const tripoint_bub_ms &pos )

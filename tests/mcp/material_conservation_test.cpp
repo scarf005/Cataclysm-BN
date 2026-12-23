@@ -9,8 +9,10 @@
 #include "craft/construction_group.h"
 #include "craft/consume_requirements.h"
 #include "debug.h"
+#include "game.h"
 #include "init.h"
 #include "item.h"
+#include "item/stow_weapon.h"
 #include "item_conservation.h"
 #include "magic/magic.h"
 #include "map/map.h"
@@ -31,6 +33,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <ranges>
 #include <string>
 
@@ -427,4 +430,97 @@ TEST_CASE("a vehicle part without a place costs nothing", "[vehicle][conservatio
     CHECK(message.contains("install part fails"));
     CHECK(veh.part_count() == 1);
     CHECK(things() == before);
+}
+
+namespace {
+
+/// Runs `work` and then the map. Its questions get `keys`, or cancels from a client that is gone.
+/// Returns the things in the save that the map makes; empty if a question stayed open.
+auto saved_after(const std::function<auto()->void>& work, const std::optional<std::string>& keys)
+    -> std::string {
+    struct stuck {};
+    auto saved = std::string{};
+    auto parting = bn::mcp::parting_save{[&] { saved = things(); }};
+    auto given = std::size_t{0};
+    const auto screen = screen_guard{};
+    const auto input = on_out_of_scope([] { game_client::memory::set_input_provider({}); });
+    game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        if (engine_client::map_reads_input()) {
+            parting.cancels_prompt();
+        } else if (keys) {
+            if (given == keys->size()) { throw stuck{}; }
+            return input_event((*keys)[given++], input_event_t::keyboard);
+        } else if (!parting.cancels_prompt()) {
+            throw stuck{};
+        }
+        return input_event(KEY_ESCAPE, input_event_t::keyboard);
+    });
+    try {
+        work();
+        auto context = get_default_mode_input_context();
+        context.handle_input(0);
+    } catch (const stuck&) { return {}; }
+    return saved;
+}
+
+constexpr auto escape = "\x1b";
+
+} // namespace
+
+/// Taking a plank asks where to pour the water of each carried bucket. This leaves the question in
+/// each way and checks that the water is in its bucket or was poured, and that the game can be
+/// saved. Before, the question came back after every cancel, with the buckets nowhere.
+TEST_CASE("the water of a carried bucket is never lost", "[crafting][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    you.i_add(item::spawn("test_plank"));
+    for (const auto _ : std::views::iota(0, 2)) {
+        // Filled while carried: picking up a full bucket spills it.
+        auto& bucket = you.i_add(item::spawn("test_bucket"), false);
+        bucket.put_in(item::spawn("water_clean", calendar::turn, 4));
+    }
+    auto expected = item_conservation::amounts_around(standing);
+    expected.erase("test_plank#0");
+    REQUIRE(expected["water_clean#0"] == 8);
+
+    auto keys = std::optional<std::string>{};
+    SECTION("the client is gone") {}
+    SECTION("cancel") { keys = escape; }
+    SECTION("back out of the square to pour on") { keys = std::string{"g"} + escape; }
+    SECTION("pour out one, then cancel") {
+        keys = std::string{"g."} + escape;
+        expected["water_clean#0"] -= 4;
+    }
+    SECTION("pour out both") {
+        keys = "g.g.";
+        expected.erase("water_clean#0");
+    }
+    const auto take_plank = [&] {
+        const auto plank = std::vector{item_comp(itype_id("test_plank"), 1)};
+        CHECK(you.consume_items(plank, 1).size() == 1);
+    };
+    CHECK(saved_after(take_plank, keys) == as_text(expected));
+}
+
+/// Stowing a full bucket asks the same. Whoever leaves the question keeps it in hand, full.
+TEST_CASE("the water of a wielded bucket is never lost", "[conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    auto bucket = item::spawn("test_bucket");
+    bucket->put_in(item::spawn("water_clean", calendar::turn, 4));
+    REQUIRE_FALSE(you.wield(std::move(bucket)));
+    auto expected = item_conservation::amounts_around(standing);
+    REQUIRE(expected["water_clean#0"] == 4);
+
+    auto keys = std::optional<std::string>{};
+    auto stowed = false;
+    SECTION("the client is gone") {}
+    SECTION("cancel") { keys = escape; }
+    SECTION("pour it out") {
+        keys = "g.";
+        stowed = true;
+        expected.erase("water_clean#0");
+    }
+    CHECK(saved_after([&] { CHECK(stow_weapon(you) == stowed); }, keys) == as_text(expected));
+    CHECK(you.is_armed() != stowed);
 }
