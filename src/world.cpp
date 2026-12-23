@@ -80,16 +80,23 @@ auto tell_set_aside( const json &result ) -> void
                                       path->get<std::string>() ) );
     }
     if( const auto repaired = result.find( "repaired" ); repaired != result.end() ) {
-        std::ranges::for_each( *repaired, []( const json & one ) {
-            auto lost = one.at( "lost" ).get<std::vector<std::string>>();
-            const auto count = lost.size();
-            lost.resize( std::min<size_t>( count, 10 ) );
-            const auto places = lost.empty() ? std::string{} :
-                                string_format(
-                                    _( "\n\nLost parts: %1$d\n%2$s" ), count, join( lost, "\n" ) );
+        // At most five names of each kind fit on a small screen.
+        const auto listed = []( const std::string & title, std::vector<std::string> names ) {
+            if( names.empty() ) {
+                return std::string{};
+            }
+            const auto count = names.size();
+            names.resize( std::min<size_t>( count, 5 ) );
+            return string_format( "\n\n%s: %d\n%s", title, count, join( names, "\n" ) );
+        };
+        std::ranges::for_each( *repaired, [&]( const json & one ) {
+            const auto unnamed = one.at( "lost_unnamed" ).get<bool>() ?
+                                 _( "\n\nMore parts may be lost whose names could not be read." ) : "";
             calculation::tell_player( string_format(
                                           _( "Damaged save file repaired:\n%1$s\n\nThe damaged file is kept in:\n%2$s" ),
-                                          one.at( "file" ).get<std::string>(), one.at( "kept" ).get<std::string>() ) + places );
+                                          one.at( "file" ).get<std::string>(), one.at( "kept" ).get<std::string>() )
+                                      + listed( _( "Lost parts" ), one.at( "lost" ) ) + unnamed
+                                      + listed( _( "Parts that may be out of date" ), one.at( "uncertain" ) ) );
         } );
     }
 }
