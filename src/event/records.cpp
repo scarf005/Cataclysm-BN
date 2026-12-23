@@ -220,18 +220,23 @@ auto is_utf8(const std::string& text) -> bool {
     return marked == json(text).dump(-1, ' ', false, json::error_handler_t::ignore);
 }
 
-/// The next save writes over a piece that could not be read whole, so keep the original beside it.
-auto put_aside(const std::string& piece, const std::string& original) -> void {
+/// The next save writes over a piece that could not be read whole, so keep the originals beside it.
+auto put_aside(const std::set<std::string>& damaged, const json& pieces) -> void {
     auto* const world = g->get_active_world();
-    if (!world) { return; }
-    // The same damage gets the same name, however often the save is loaded.
-    const auto file = string_format(
-        ".damaged-%s-%x", piece, static_cast<unsigned>(std::hash<std::string>{}(original)));
-    world->write_to_player_file(
-        file, [&](std::ostream& out) { out << original; }, _("player memorial"));
+    if (!world || damaged.empty()) { return; }
+    auto files = std::string{};
+    for (const auto& piece : damaged) {
+        const auto original = pieces.at(piece).get<std::string>();
+        // The same damage gets the same name, however often the save is loaded.
+        const auto file = string_format(
+            ".damaged-%s-%x", piece, static_cast<unsigned>(std::hash<std::string>{}(original)));
+        world->write_to_player_file(
+            file, [&](std::ostream& out) { out << original; }, _("player memorial"));
+        files += "\n" + file;
+    }
     popup(_("Part of this character's statistics, memorial log or diary could not be read. The "
-            "original is kept in the save folder in a file that ends with \"%s\"."),
-          file);
+            "originals are kept in the save folder in files that end with:%s"),
+          files);
 }
 
 auto open() -> void {
@@ -258,7 +263,7 @@ auto open() -> void {
         own.step = 0;
         damaged.merge(answer.at("damaged").get<std::set<std::string>>());
     });
-    for (const auto& piece : damaged) { put_aside(piece, input.at(piece)); }
+    put_aside(damaged, input);
 }
 
 auto note(json entry) -> void {
