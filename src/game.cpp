@@ -9815,20 +9815,8 @@ void game::print_terrain_info( const tripoint_bub_ms &lp, const catacurses::wind
                             sign_string ) );
     }
 
-    if( lp.z() > -OVERMAP_DEPTH && !m.has_floor( lp ) ) {
-        tripoint_bub_ms below( lp.xy(), lp.z() - 1 );
-        std::string tile_below = m.tername( below );
-        if( m.has_furn( below ) ) {
-            tile_below += ", " + m.furnname( below );
-        }
-
-        if( !m.has_floor_or_support( lp ) ) {
-            fold_and_print( w_look, point( column, ++line ), max_width, c_dark_gray,
-                            _( "Below: %s; No support" ), tile_below );
-        } else {
-            fold_and_print( w_look, point( column, ++line ), max_width, c_dark_gray,
-                            _( "Below: %s; Walkable" ), tile_below );
-        }
+    if( const auto below = below_label( lp ) ) {
+        fold_and_print( w_look, point( column, ++line ), max_width, c_dark_gray, *below );
     }
 
     ++line;
