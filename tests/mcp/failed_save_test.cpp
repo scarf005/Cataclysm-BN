@@ -90,3 +90,45 @@ TEST_CASE("a death that is not saved gets no memorial", "[save][death]") {
         return entry.path().extension() == ".txt";
     }));
 }
+
+/// Stepping through a portal said so before it was known whether the travel works. A save that is
+/// open refuses the travel here; the second section goes to a place in the same dimension.
+TEST_CASE("a portal tells of the step only after the travel", "[iexamine][dimension]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    clear_all_state();
+    auto& here = get_map();
+    auto& you = get_avatar();
+    const auto at = you.bub_pos() + tripoint_rel_ms::east();
+    here.furn_set(at, furn_str_id("t_dimensional_portal"));
+    auto* const portal = active_tiles::furn_at<portal_tile>(bub_to_abs(at));
+    REQUIRE(portal != nullptr);
+    portal->linked = true;
+    portal->dynamic_special = overmap_special_id();
+    portal->target_pos = you.abs_pos() + tripoint_rel_ms(3, 0, 0);
+    const auto start = you.abs_pos();
+    const auto told = [] {
+        return std::ranges::contains(
+            Messages::feed_since({}), "You step through the portal.", &Messages::feed_entry::text);
+    };
+    Messages::clear_messages();
+
+    const auto screen = screen_guard{};
+    const auto examine = [&] {
+        open_stack([&] { iexamine::portal(you, at); },
+                   [](const snapshot_t&, const screen_view&) { return run_action("YES"); });
+    };
+    SECTION("refused") {
+        portal->target_dim_id = dimension_id("pocket_dimension");
+        g->get_active_world()->start_save_tx();
+        const auto end_save = on_out_of_scope([] { g->get_active_world()->rollback_save_tx(); });
+        examine();
+        CHECK(you.abs_pos() == start);
+        CHECK_FALSE(told());
+    }
+    SECTION("done") {
+        portal->target_dim_id = here.get_bound_dimension();
+        examine();
+        CHECK(you.abs_pos() == start + tripoint_rel_ms(3, 0, 0));
+        CHECK(told());
+    }
+}
