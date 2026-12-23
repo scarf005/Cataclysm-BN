@@ -16,6 +16,7 @@
 #    include "engine_client/server_screen.h"
 #    include "filesystem.h"
 #    include "game.h"
+#    include "game/creation.h"
 #    include "game_client/loading_ui_client.h"
 #    include "game_constants.h"
 #    include "item.h"
@@ -29,11 +30,13 @@
 #    include "mapgen/mapgen.h"
 #    include "mapgen/mapgen_constructor.h"
 #    include "mapgen/mapgen_server.h"
+#    include "newcharacter.h"
 #    include "overmap/overmap.h"
 #    include "overmap/overmap_special.h"
 #    include "overmap/overmapbuffer.h"
 #    include "overmap/overmapbuffer_registry.h"
 #    include "rot.h"
+#    include "scenario.h"
 #    include "state_helpers.h"
 #    include "thread_pool.h"
 #    include "trap.h"
@@ -183,6 +186,39 @@ auto fake_weather(const json& request) -> std::string {
 }
 
 } // namespace
+
+/// A bad answer must leave the previous character playable. Send an incomplete template or
+/// fail partway through the points header, after one field has already changed.
+TEST_CASE("a malformed character answer preserves the draft", "[calculation][new_character]") {
+    clear_all_state();
+    const auto restore = restore_on_out_of_scope<const scenario*>(g->scen);
+    g->scen = scenario::generic();
+    auto ch = avatar{};
+    ch.name = "Bea";
+    ch.str_max = 11;
+    auto points = points_left{};
+    points.stat_points = 7;
+    const auto incomplete = GENERATE(false, true);
+    const auto server = scripted_server([&](const json& request) {
+        if (request.at("method") == "creation.define/1") {
+            return line_of(request, {{"result", {{"warnings", json::array()}}}});
+        }
+        if (request.at("method") != "creation.act/1") { return std::string{}; }
+        auto result = request.at("params").at("template");
+        result[0]["stat_points"] = 42;
+        if (incomplete) {
+            result.erase(1);
+        } else {
+            result[0]["trait_points"] = "broken";
+        }
+        return line_of(request, {{"result", result}});
+    });
+    CHECK_FALSE(creation::change(ch, points, "person"));
+    CHECK(ch.name == "Bea");
+    CHECK(ch.str_max == 11);
+    CHECK(points.stat_points == 7);
+    CHECK(g->scen == scenario::generic());
+}
 
 /// Map generation runs on worker threads, which cannot show a message. Their report must reach the
 /// player on the main thread, and only once.

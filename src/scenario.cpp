@@ -360,24 +360,6 @@ bool scenario::scenario_traits_conflict_with_profession_traits( const profession
     return false;
 }
 
-const profession_id &scenario::weighted_random_profession() const
-{
-    // Strategy: 1/3 of the time, return the generic profession (if it's permitted).
-    // Otherwise, the weight of each permitted profession is 2 / ( |point cost| + 2 )
-    const auto choices = permitted_professions();
-    if( one_in( 3 ) && choices.front() == profession::generic()->ident() ) {
-        return profession::generic();
-    }
-
-    while( true ) {
-        const profession_id &candidate = random_entry_ref( choices );
-        if( x_in_y( 2, 2 + std::abs( candidate->point_cost() ) ) ) {
-            return candidate->ident();
-        }
-    }
-    return profession::generic(); // Suppress warnings
-}
-
 std::string scenario::prof_count_str() const
 {
     if( professions.empty() ) {

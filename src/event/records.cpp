@@ -42,6 +42,7 @@
 #include "units.h"
 #include "utils/cata_variant.h"
 #include "utils/enum_conversions.h"
+#include "utils/json_values.h"
 #include "utils/path_info.h"
 #include "world.h"
 #include "worldfactory.h"
@@ -102,34 +103,6 @@ template <typename T> auto json_of(const T& value) -> json {
     auto writer = JsonOut(out);
     writer.write(value);
     return json::parse(out.str());
-}
-
-/// BN's reader takes comments and line breaks in strings, which a strict one refuses.
-auto read(JsonIn& in) -> json {
-    if (in.test_object()) {
-        auto result = json::object();
-        in.start_object();
-        while (!in.end_object()) {
-            const auto name = in.get_member_name();
-            result[name] = read(in);
-        }
-        return result;
-    }
-    if (in.test_array()) {
-        auto result = json::array();
-        in.start_array();
-        while (!in.end_array()) { result.push_back(read(in)); }
-        return result;
-    }
-    if (in.test_string()) { return in.get_string(); }
-    if (in.test_bool()) { return in.get_bool(); }
-    if (in.test_null()) {
-        in.skip_null();
-        return nullptr;
-    }
-    const auto number = in.get_float();
-    const auto whole = static_cast<std::int64_t>(number);
-    return static_cast<double>(whole) == number ? json(whole) : json(number);
 }
 
 template <typename Ids> auto ids_of(Ids&& ids) -> std::vector<std::string> {
@@ -434,7 +407,7 @@ auto subscriber() -> event_subscriber& {
 auto load_definition(const JsonObject& definition) -> void {
     auto text = std::istringstream(definition.str());
     auto reader = JsonIn(text);
-    current().definitions.push_back(read(reader));
+    current().definitions.push_back(read_json(reader));
     current().is_defined = false;
 }
 

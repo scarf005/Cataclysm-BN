@@ -17,12 +17,17 @@
 #include "item/stomach.h"
 #include "item/vitamin.h"
 #include "itype.h"
+#include "magic/magic.h"
 #include "make_static.h"
 #include "map_helpers.h"
+#include "newcharacter.h"
 #include "npc.h"
 #include "pimpl.h"
 #include "player.h"
 #include "player_activity.h"
+#include "pldata.h"
+#include "profession.h"
+#include "scenario.h"
 #include "skill.h"
 #include "type_id.h"
 #include "utils/string_id.h"
@@ -125,6 +130,8 @@ void clear_character(player& dummy, bool debug_storage) {
     dummy.thresh_category = mutation_category_id::NULL_ID();
     dummy.thresh_tier = 0;
     dummy.bio_portal_tap_linked = false;
+    // A spent pool of mana would leave the spells of a later test out of reach.
+    dummy.magic = pimpl<known_magic>();
     dummy.mounted_creature = nullptr;
 
     // Make stats nominal.
@@ -177,7 +184,11 @@ void clear_avatar() {
 
 auto new_avatar() -> void {
     g->u = avatar();
-    g->u.create(character_type::NOW);
+    g->scen = scenario::generic();
+    g->u.prof = profession::generic();
+    g->u.set_body();
+    newcharacter::add_default_mutation_type_traits(g->u);
+    g->u.begin(character_type::NOW);
     g->u.name = "Tom Tom";
 }
 

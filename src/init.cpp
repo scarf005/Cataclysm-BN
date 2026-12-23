@@ -8,6 +8,7 @@
 #include "behavior/behavior.h"
 #include "bionics.h"
 #include "game/bodypart.h"
+#include "game/creation.h"
 #include "cata_utility.h"
 #include "catalua.h"
 #include "catalua/catalua_impl.h"
@@ -520,6 +521,7 @@ void DynamicDataLoader::load_all_from_json( JsonIn &jsin, const std::string &src
         // find type and dispatch single object
         JsonObject jo = jsin.get_object();
         load_object( jo, src, base_path, full_path );
+        creation::keep_definition( jo );
         jo.finish();
         // if there's anything else in the file, it's an error.
         jsin.eat_whitespace();
@@ -532,6 +534,7 @@ void DynamicDataLoader::load_all_from_json( JsonIn &jsin, const std::string &src
         while( !jsin.end_array() ) {
             JsonObject jo = jsin.get_object();
             load_object( jo, src, base_path, full_path );
+            creation::keep_definition( jo );
             jo.finish();
         }
     } else {
@@ -565,6 +568,7 @@ void DynamicDataLoader::unload_data()
     enchantment_condition::reset();
     faction_template::reset();
     records::reset_definitions();
+    creation::reset_definitions();
     fault::reset();
     harvest_list::reset();
     item_action_generator::generator().reset();

@@ -1,12 +1,15 @@
 #include "avatar.h"
 #include "catch/catch.hpp"
+#include "engine_client/calculation.h"
 #include "filesystem.h"
 #include "game.h"
+#include "game/creation.h"
 #include "item.h"
 #include "itype.h"
 #include "json.h"
 #include "mutation.h"
 #include "newcharacter.h"
+#include "options_helpers.h"
 #include "pldata.h"
 #include "profession.h"
 #include "ret_val.h"
@@ -83,23 +86,6 @@ static auto get_sanitized_player() -> avatar {
     return ret;
 }
 
-static auto load_scenario_whitelist(const std::string& scenario_id) -> void {
-    const auto json =
-        std::string(R"({ "subtype": "whitelist", "scenarios": [ ")") + scenario_id + R"(" ] })";
-    auto stream = std::istringstream(json);
-    auto jsin = JsonIn(stream);
-    auto jo = jsin.get_object();
-    scen_blacklist::load_scen_blacklist(jo, "test");
-    scenario::check_definitions();
-}
-
-struct scoped_scenario_blacklist_reset {
-    ~scoped_scenario_blacklist_reset() {
-        reset_scenarios_blacklist();
-        scenario::check_definitions();
-    }
-};
-
 struct failure {
     string_id<profession> prof;
     std::vector<trait_id> mut;
@@ -122,7 +108,6 @@ TEST_CASE("skin_tone_is_mandatory_with_default", "[new_character][traits]") {
     CHECK(mutation_type_exists(skin_tone));
     CHECK(mutation_type_is_mandatory(skin_tone));
     CHECK(mutation_type_swaps_on_conflict(skin_tone));
-    CHECK(mutation_type_random_chance(skin_tone) == 0);
 
     const auto defaults = get_default_mutations_for_types();
     CHECK(std::ranges::any_of(defaults, [&](const auto& default_mutation) {
@@ -188,18 +173,59 @@ TEST_CASE("swapping_skin_tone_refunds_albino_trait_points", "[new_character][tra
     }
 }
 
-TEST_CASE("default_character_respects_scenario_whitelist", "[new_character][scenario]") {
-    const auto whitelisted_scenario = string_id<scenario>("wilderness");
-    [[maybe_unused]] const auto reset_blacklist = scoped_scenario_blacklist_reset{};
-    load_scenario_whitelist(whitelisted_scenario.c_str());
-
-    auto ch = get_sanitized_player();
-    auto points = points_left();
+/// Rolls a character in exp-server and checks that the avatar becomes what the answer says: the
+/// name of the options or any name, points for the chosen pool, and a profession that the scenario
+/// permits. New looks or a new person must leave the rest alone.
+TEST_CASE("exp_server_rolls_characters", "[new_character]") {
+    clear_all_state();
+    const auto name = override_option("DEF_CHAR_NAME", "Ada");
+    const auto old_scenario = restore_on_out_of_scope<const scenario*>(g->scen);
     g->scen = scenario::generic();
+    auto ch = avatar{};
+    auto points = points_left{};
+    points.limit = points_left::ONE_POOL;
 
-    ch.randomize(false, points, true);
+    REQUIRE(creation::roll(ch, points, {.any_scenario = true}));
+    CHECK(ch.name == "Ada");
+    CHECK(points.limit == points_left::ONE_POOL);
+    CHECK(points.is_valid());
+    CHECK(std::ranges::contains(g->scen->permitted_professions(), ch.prof));
+    CHECK_FALSE(ch.get_body().empty());
+    const auto traits = ch.get_base_traits();
+    CHECK_FALSE(traits.empty());
+    CHECK(ch.get_mutations() == traits);
 
-    CHECK(g->scen->ident() == whitelisted_scenario);
+    REQUIRE(creation::change(ch, points, "person"));
+    CHECK(ch.get_base_traits() == traits);
+    REQUIRE(creation::reroll(ch, points, "REROLL_APPEARANCE"));
+    CHECK(points.limit == points_left::ONE_POOL);
+    REQUIRE(creation::roll(ch, points, {.any_name = true}));
+    CHECK(ch.name != "Ada");
+    CHECK_FALSE(creation::reroll(ch, points, "CONFIRM"));
+}
+
+/// Transferred characters start on the overview. It has no appearance reroll.
+TEST_CASE("a transfer refuses an appearance reroll", "[new_character]") {
+    clear_all_state();
+    auto points = points_left{};
+    points.limit = points_left::TRANSFER;
+    CHECK_FALSE(creation::reroll(get_avatar(), points, "REROLL_APPEARANCE"));
+}
+
+/// Takes exp-server away and rolls. The player gets a message, and the character stays the same.
+TEST_CASE("a_roll_without_exp_server_changes_nothing", "[new_character]") {
+    clear_all_state();
+    auto ch = avatar{};
+    ch.name = "Bea";
+    ch.str_max = 11;
+    auto points = points_left{};
+    const auto restore = on_out_of_scope([] {
+        calculation::use_server(calculation::configured_server());
+    });
+    calculation::use_server({});
+    CHECK_FALSE(creation::roll(ch, points, {}));
+    CHECK(ch.name == "Bea");
+    CHECK(ch.str_max == 11);
 }
 
 TEST_CASE("scenario_reset_preserves_or_defaults_hair_style", "[new_character][scenario][traits]") {

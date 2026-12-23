@@ -40,6 +40,7 @@
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "game.h"
+#include "game/creation.h"
 #include "game_constants.h"
 #include "ime.h"
 #include "input.h"
@@ -84,7 +85,6 @@
 #include "vehicle/veh_type.h"
 #include "worldfactory.h"
 
-static const std::string flag_CHALLENGE( "CHALLENGE" );
 static const std::string flag_CITY_START( "CITY_START" );
 static const std::string flag_SECRET( "SECRET" );
 
@@ -99,8 +99,6 @@ static const trait_id trait_XXXL( "XXXL" );
 
 static const trait_flag_str_id flag_MALE_EXCLUSIVE( "MALE_EXCLUSIVE" );
 static const trait_flag_str_id flag_FEMALE_EXCLUSIVE( "FEMALE_EXCLUSIVE" );
-static const trait_flag_str_id flag_MALE_PREFERRED( "MALE_PREFERRED" );
-static const trait_flag_str_id flag_FEMALE_PREFERRED( "FEMALE_PREFERRED" );
 
 static auto profession_age_limits_enabled() -> bool
 {
@@ -132,15 +130,6 @@ static auto random_age_for_profession( const profession &prof ) -> int
 static auto scenario_is_selectable( const scenario &scen, const bool cities_enabled ) -> bool
 {
     return !scen.scen_is_blacklisted() && ( !scen.has_flag( flag_CITY_START ) || cities_enabled );
-}
-
-static auto first_selectable_scenario( const bool cities_enabled ) -> const scenario * // *NOPAD*
-{
-    const auto &scenarios = scenario::get_all();
-    const auto iter = std::ranges::find_if( scenarios, [cities_enabled]( const scenario & scen ) {
-        return scenario_is_selectable( scen, cities_enabled );
-    } );
-    return iter != scenarios.end() ? &( *iter ) : scenario::generic();
 }
 
 static auto first_selectable_scenario( const std::vector<const scenario *> &scenarios,
@@ -432,13 +421,9 @@ auto trait_point_stats( const int num_good, const int num_bad,
 
 } // namespace
 
-void Character::pick_name( bool bUseDefault )
+void Character::pick_name()
 {
-    if( bUseDefault && !get_option<std::string>( "DEF_CHAR_NAME" ).empty() ) {
-        name = get_option<std::string>( "DEF_CHAR_NAME" );
-    } else {
-        name = Name::generate( male );
-    }
+    name = Name::generate( male );
 }
 
 static matype_id choose_ma_style( const character_type type, const std::vector<matype_id> &styles,
@@ -502,232 +487,23 @@ static void learn_spells( const profession &prof, avatar &you )
     }
 }
 
-void avatar::randomize( const bool random_scenario, points_left &points, bool play_now )
-{
-    const int max_stat_points = points.is_freeform() ? 20 : MAX_STAT;
-    const int max_trait_points = get_option<int>( "MAX_TRAIT_POINTS" );
-    // Reset everything to the defaults to have a clean state.
-    *this = avatar();
-
-    male = ( rng( 1, 100 ) > 50 );
-    if( !MAP_SHARING::isSharing() ) {
-        play_now ? pick_name() : pick_name( true );
-    } else {
-        name = MAP_SHARING::getUsername();
-    }
-    // if adjusting min and max height from 145 and 200, make sure to see set_description()
-    init_height = rng( 145, 200 );
-    const auto cities_enabled = get_option<int>( "CITY_SIZE" ) != 0;
-    if( random_scenario ) {
-        std::vector<const scenario *> scenarios;
-        for( const auto &scen : scenario::get_all() ) {
-            if( !scen.has_flag( flag_CHALLENGE ) && scenario_is_selectable( scen, cities_enabled ) ) {
-                scenarios.emplace_back( &scen );
-            }
-        }
-        if( scenarios.empty() ) {
-            g->scen = first_selectable_scenario( cities_enabled );
-        } else {
-            g->scen = random_entry( scenarios );
-        }
-    } else if( !scenario_is_selectable( *g->scen, cities_enabled ) ) {
-        g->scen = first_selectable_scenario( cities_enabled );
-    }
-
-    prof = g->scen->weighted_random_profession();
-    random_start_location = true;
-    // if adjusting min and max age from 16 and 55, make sure to see set_description()
-    set_base_age( random_age_for_profession( *prof ) );
-
-    str_max = rng( 6, HIGH_STAT - 2 );
-    dex_max = rng( 6, HIGH_STAT - 2 );
-    int_max = rng( 6, HIGH_STAT - 2 );
-    per_max = rng( 6, HIGH_STAT - 2 );
-    points.stat_points = points.stat_points - str_max - dex_max - int_max - per_max;
-    points.skill_points = points.skill_points - prof->point_cost() - g->scen->point_cost();
-    // The default for each stat is 8, and that default does not cost any points.
-    // Values below give points back, values above require points. The line above has removed
-    // to many points, therefore they are added back.
-    points.stat_points += 8 * 4;
-
-    int num_gtraits = 0;
-    int num_btraits = 0;
-    int tries = 0;
-    newcharacter::add_traits( *this, points ); // adds mandatory profession/scenario traits.
-    newcharacter::add_perks( *this );
-    for( const trait_id &mut : get_mutations() ) {
-        const mutation_branch &mut_info = mut.obj();
-        if( mut_info.profession ) {
-            continue;
-        }
-        // Scenario/profession traits do not cost any points, but they are counted toward
-        // the limit (MAX_TRAIT_POINTS)
-        if( mut_info.points >= 0 ) {
-            num_gtraits += mut_info.points;
-        } else {
-            num_btraits -= mut_info.points;
-        }
-    }
-
-    /* The loops variable is used to prevent the algorithm running in an infinite loop */
-    unsigned int loops = 0;
-
-    while( loops <= 100000 && ( !points.is_valid() || rng( -3, 20 ) > points.skill_points_left() ) ) {
-        loops++;
-        trait_id rn;
-        if( num_btraits < max_trait_points && one_in( 3 ) ) {
-            tries = 0;
-            do {
-                rn = newcharacter::random_bad_trait();
-                tries++;
-            } while( ( has_trait( rn ) || num_btraits - rn->points > max_trait_points ) &&
-                     tries < 5 );
-
-            if( tries < 5 && !newcharacter::has_conflicting_trait( *this, rn ) ) {
-                toggle_trait( rn );
-                points.trait_points -= rn->points;
-                num_btraits -= rn->points;
-            }
-        } else {
-            switch( rng( 1, 4 ) ) {
-                case 1:
-                    if( str_max > 5 ) {
-                        str_max--;
-                        points.stat_points++;
-                    }
-                    break;
-                case 2:
-                    if( dex_max > 5 ) {
-                        dex_max--;
-                        points.stat_points++;
-                    }
-                    break;
-                case 3:
-                    if( int_max > 5 ) {
-                        int_max--;
-                        points.stat_points++;
-                    }
-                    break;
-                case 4:
-                    if( per_max > 5 ) {
-                        per_max--;
-                        points.stat_points++;
-                    }
-                    break;
-            }
-        }
-    }
-
-    loops = 0;
-    while( points.has_spare() && loops <= 100000 ) {
-        const bool allow_stats = points.stat_points_left() > 0;
-        const bool allow_traits = points.trait_points_left() > 0 && num_gtraits < max_trait_points;
-        int r = rng( 1, 9 );
-        trait_id rn;
-        switch( r ) {
-            case 1:
-            case 2:
-            case 3:
-            case 4:
-                if( allow_traits ) {
-                    rn = newcharacter::random_good_trait();
-                    auto &mdata = rn.obj();
-                    if( !has_trait( rn ) && points.trait_points_left() >= mdata.points &&
-                        num_gtraits + mdata.points <= max_trait_points &&
-                        !newcharacter::has_conflicting_trait( *this, rn ) ) {
-                        toggle_trait( rn );
-                        points.trait_points -= mdata.points;
-                        num_gtraits += mdata.points;
-                    }
-                    break;
-                }
-            /* fallthrough */
-            case 5:
-                if( allow_stats ) {
-                    switch( rng( 1, 4 ) ) {
-                        case 1:
-                            if( str_max < HIGH_STAT ) {
-                                str_max++;
-                                points.stat_points--;
-                            } else if( points.stat_points_left() >= 2 && str_max < max_stat_points ) {
-                                str_max++;
-                                points.stat_points = points.stat_points - 2;
-                            }
-                            break;
-                        case 2:
-                            if( dex_max < HIGH_STAT ) {
-                                dex_max++;
-                                points.stat_points--;
-                            } else if( points.stat_points_left() >= 2 && dex_max < max_stat_points ) {
-                                dex_max++;
-                                points.stat_points = points.stat_points - 2;
-                            }
-                            break;
-                        case 3:
-                            if( int_max < HIGH_STAT ) {
-                                int_max++;
-                                points.stat_points--;
-                            } else if( points.stat_points_left() >= 2 && int_max < max_stat_points ) {
-                                int_max++;
-                                points.stat_points = points.stat_points - 2;
-                            }
-                            break;
-                        case 4:
-                            if( per_max < HIGH_STAT ) {
-                                per_max++;
-                                points.stat_points--;
-                            } else if( points.stat_points_left() >= 2 && per_max < max_stat_points ) {
-                                per_max++;
-                                points.stat_points = points.stat_points - 2;
-                            }
-                            break;
-                    }
-                    break;
-                }
-            /* fallthrough */
-            case 6:
-            case 7:
-            case 8:
-            case 9:
-                const skill_id aSkill = Skill::random_skill();
-                const int level = get_skill_level( aSkill, true );
-
-                if( level < points.skill_points_left() && level < MAX_SKILL && loops > 10000 ) {
-                    points.skill_points -= skill_increment_cost( *this, aSkill );
-                    // For balance reasons, increasing a skill from level 0 gives you 1 extra level for free
-                    set_skill_level( aSkill, ( level == 0 ? 2 : level + 1 ) );
-                }
-                break;
-        }
-        loops++;
-    }
-
-    randomize_cosmetics();
-    set_body();
-}
-
-void Character::clear_cosmetic_traits( std::string mutation_type, trait_id new_trait )
-{
-    for( const mutation_branch &mb : mutation_branch::get_all() ) {
-        if( mb.points == 0 && mb.types.contains( mutation_type ) ) {
-            if( has_trait( mb.id ) && mb.id != new_trait ) {
-                toggle_trait( mb.id );
-            }
-        }
-    }
-}
-
 namespace
 {
 
-auto set_cosmetic_trait( Character &c, std::string mutation_type, const trait_id &trait ) -> void
+auto set_cosmetic_trait( Character &c, const std::string &mutation_type,
+                         const trait_id &trait ) -> void
 {
-    if( trait.is_valid() ) {
-        c.clear_cosmetic_traits( mutation_type, trait );
-
-        if( !c.has_trait( trait ) ) {
-            c.toggle_trait( trait );
+    if( !trait.is_valid() ) {
+        return;
+    }
+    for( const auto &mb : mutation_branch::get_all() ) {
+        if( mb.points == 0 && mb.types.contains( mutation_type ) && mb.id != trait &&
+            c.has_trait( mb.id ) ) {
+            c.toggle_trait( mb.id );
         }
+    }
+    if( !c.has_trait( trait ) ) {
+        c.toggle_trait( trait );
     }
 }
 
@@ -770,17 +546,6 @@ auto restore_or_default_hair_style( avatar &u, const std::optional<trait_id> &ha
 
 } // namespace
 
-void avatar::randomize_cosmetics()
-{
-    std::ranges::for_each( get_all_mutation_type_ids(), [this]( const std::string & type_id ) {
-        const bool mandatory = mutation_type_is_mandatory( type_id );
-        const int chance = mutation_type_random_chance( type_id );
-        if( mandatory || ( chance > 0 && x_in_y( chance, 100 ) ) ) {
-            randomize_cosmetic_trait( type_id );
-        }
-    } );
-}
-
 bool avatar::create( character_type type, const std::string &tempname )
 {
     // TODO: This block should not be needed
@@ -790,7 +555,6 @@ bool avatar::create( character_type type, const std::string &tempname )
 
     prof = profession::generic();
     g->scen = scenario::generic();
-    male = get_option<std::string>( "DEF_CHAR_GENDER" ) == "male";
 
     const bool interactive = type != character_type::NOW &&
                              type != character_type::FULL_RANDOM;
@@ -800,23 +564,22 @@ bool avatar::create( character_type type, const std::string &tempname )
 
     switch( type ) {
         case character_type::CUSTOM:
-            // We can randomize cosmetics for a custom character, it's fine. Not sure I like the idea of a "default" appearance
-            randomize_cosmetics();
-            // don't make them bald!
-            set_default_hair_style( *this );
+            if( !creation::change( *this, points, "custom" ) ) {
+                return false;
+            }
+            // The profession tab takes these when the player gets there.
+            points.skill_points += prof->point_cost();
             break;
         case character_type::RANDOM:
-            //random scenario, default name if exist
-            randomize( true, points );
-            tab = get_max_tabs( prof );
-            break;
         case character_type::NOW:
-            //default world, fixed scenario, random name
-            randomize( false, points, true );
-            break;
         case character_type::FULL_RANDOM:
-            //default world, random scenario, random name
-            randomize( true, points, true );
+            if( !creation::roll( *this, points, {
+            .any_scenario = type != character_type::NOW,
+            .any_name = type != character_type::RANDOM
+        } ) ) {
+                return false;
+            }
+            tab = get_max_tabs( prof );
             break;
         case character_type::TEMPLATE:
             if( !load_template( tempname, points ) ) {
@@ -851,8 +614,9 @@ bool avatar::create( character_type type, const std::string &tempname )
             break;
         }
 
+        const auto last_tab = get_max_tabs( prof );
         if( points.limit == points_left::TRANSFER ) {
-            tab = get_max_tabs( prof );
+            tab = last_tab;
         }
 
         switch( tab ) {
@@ -915,6 +679,8 @@ bool avatar::create( character_type type, const std::string &tempname )
 
         switch( result ) {
             case tab_direction::NONE:
+                // A new character can have other tabs. One past the end would start the game.
+                tab = tab == last_tab ? get_max_tabs( prof ) : std::min( tab, get_max_tabs( prof ) );
                 break;
             case tab_direction::FORWARD:
                 tab++;
@@ -946,7 +712,12 @@ bool avatar::create( character_type type, const std::string &tempname )
     }
 
     save_template( _( "Last Character" ), points );
+    begin( type );
+    return true;
+}
 
+void avatar::begin( const character_type type )
+{
     recalc_hp();
 
     remove_primary_weapon( );
@@ -1053,8 +824,6 @@ bool avatar::create( character_type type, const std::string &tempname )
 
     // Ensure that persistent morale effects (e.g. Optimist) are present at the start.
     apply_persistent_morale();
-
-    return true;
 }
 
 static void draw_character_tabs( const catacurses::window &w, const std::string &sTab,
@@ -1879,20 +1648,8 @@ tab_direction set_traits( avatar &u, points_left &points )
             } else {
                 iCurrentLine[iCurWorkingPage]--;
             }
-        } else if( action == "REROLL_CHARACTER" ) {
-            points.init_from_options();
-            u.randomize( false, points );
-            // Return tab_direction::NONE so we re-enter this tab again, but it forces a complete redrawing of it.
-            return tab_direction::NONE;
-        } else if( action == "REROLL_CHARACTER_WITH_SCENARIO" ) {
-            points.init_from_options();
-            u.randomize( true, points );
-            // Return tab_direction::NONE so we re-enter this tab again, but it forces a complete redrawing of it.
-            return tab_direction::NONE;
-        } else if( action == "REROLL_APPEARANCE" ) {
-            u.randomize_cosmetics();
-            //u.set_body();
-            // Return tab_direction::NONE so we re-enter this tab again, but it forces a complete redrawing of it.
+        } else if( creation::reroll( u, points, action ) ) {
+            // Enter this tab again, which draws all of it.
             return tab_direction::NONE;
         } else if( action == "DOWN" ) {
             iCurrentLine[iCurWorkingPage]++;
@@ -2362,20 +2119,8 @@ tab_direction set_bionics( avatar &u, points_left &points )
             } else {
                 iCurrentLine[iCurWorkingPage]--;
             }
-        } else if( action == "REROLL_CHARACTER" ) {
-            points.init_from_options();
-            u.randomize( false, points );
-            // Return tab_direction::NONE so we re-enter this tab again, but it forces a complete redrawing of it.
-            return tab_direction::NONE;
-        } else if( action == "REROLL_CHARACTER_WITH_SCENARIO" ) {
-            points.init_from_options();
-            u.randomize( true, points );
-            // Return tab_direction::NONE so we re-enter this tab again, but it forces a complete redrawing of it.
-            return tab_direction::NONE;
-        } else if( action == "REROLL_APPEARANCE" ) {
-            u.randomize_cosmetics();
-            //u.set_body();
-            // Return tab_direction::NONE so we re-enter this tab again, but it forces a complete redrawing of it.
+        } else if( creation::reroll( u, points, action ) ) {
+            // Enter this tab again, which draws all of it.
             return tab_direction::NONE;
         } else if( action == "DOWN" ) {
             iCurrentLine[iCurWorkingPage]++;
@@ -4999,28 +4744,16 @@ return error == std::errc{} &&end == text.data() + text.size() ? std::optional{ 
                 default:
                     break;
             }
-        } else if( action == "REROLL_CHARACTER" && allow_reroll ) {
-            points.init_from_options();
-            you.randomize( false, points );
-            // Return tab_direction::NONE so we re-enter this tab again, but it forces a complete redrawing of it.
-            return tab_direction::NONE;
-        } else if( action == "REROLL_CHARACTER_WITH_SCENARIO" && allow_reroll ) {
-            points.init_from_options();
-            you.randomize( true, points );
-            // Return tab_direction::NONE so we re-enter this tab again, but it forces a complete redrawing of it.
+        } else if( allow_reroll && creation::reroll( you, points, action ) ) {
+            // Enter this tab again, which draws all of it.
             return tab_direction::NONE;
         } else if( action == "SAVE_TEMPLATE" ) {
             if( const auto name = query_for_template_name() ) {
                 you.save_template( *name, points );
             }
         } else if( action == "RANDOMIZE_CHAR_DESCRIPTION" ) {
-            you.male = one_in( 2 );
-            if( !MAP_SHARING::isSharing() ) { // Don't allow random names when sharing maps. We don't need to check at the top as you won't be able to edit the name
-                you.pick_name();
-                no_name_entered = you.name.empty();
-            }
-            you.set_base_age( rng( 16, 55 ) );
-            you.set_base_height( rng( 145, 200 ) );
+            creation::change( you, points, "person" );
+            no_name_entered = you.name.empty();
         } else if( action == "CHANGE_GENDER" ) {
             you.male = !you.male;
         } else if( action == "CHOOSE_LOCATION" ) {
@@ -5164,48 +4897,6 @@ void newcharacter::add_perks( Character &ch )
     }
 }
 
-trait_id newcharacter::random_good_trait()
-{
-    std::vector<trait_id> vTraitsGood;
-
-    for( auto &traits_iter : mutation_branch::get_all() ) {
-        if( traits_iter.points > 0 && g->scen->traitquery( traits_iter.id ) &&
-            traits_iter.randomstartingtrait ) {
-            vTraitsGood.push_back( traits_iter.id );
-        }
-    }
-
-    return random_entry( vTraitsGood );
-}
-
-trait_id newcharacter::random_bad_trait()
-{
-    std::vector<trait_id> vTraitsBad;
-
-    for( auto &traits_iter : mutation_branch::get_all() ) {
-        if( traits_iter.points < 0 && g->scen->traitquery( traits_iter.id ) &&
-            traits_iter.randomstartingtrait ) {
-            vTraitsBad.push_back( traits_iter.id );
-        }
-    }
-
-    return random_entry( vTraitsBad );
-}
-
-trait_id Character::get_random_trait( const std::function<bool( const mutation_branch & )> &func )
-{
-    std::vector<trait_id> vTraits;
-
-    for( const mutation_branch &traits_iter : mutation_branch::get_all() ) {
-        if( func( traits_iter ) ) {
-            vTraits.push_back( traits_iter.id );
-        }
-    }
-
-    return random_entry( vTraits );
-}
-
-
 auto newcharacter::add_default_mutation_type_traits( Character &ch ) -> void
 {
     for( const auto &default_mutation : get_default_mutations_for_types() ) {
@@ -5219,30 +4910,6 @@ auto newcharacter::add_default_mutation_type_traits( Character &ch ) -> void
             } else {
                 ch.toggle_trait( default_mutation.trait );
             }
-        }
-    }
-}
-
-void Character::randomize_cosmetic_trait( std::string mutation_type )
-{
-    trait_id trait = get_random_trait( [&]( const mutation_branch & mb ) {
-        if( mb.points != 0 || !mb.types.contains( mutation_type ) ) {
-            return false;
-        }
-        if( male ) {
-            return !mb.flags.contains( flag_FEMALE_EXCLUSIVE ) &&
-                   !mb.flags.contains( flag_FEMALE_PREFERRED );
-        } else {
-            return !mb.flags.contains( flag_MALE_EXCLUSIVE ) &&
-                   !mb.flags.contains( flag_MALE_PREFERRED );
-        }
-    } );
-
-    if( trait.is_valid() ) {
-        clear_cosmetic_traits( mutation_type, trait );
-
-        if( !has_trait( trait ) ) {
-            toggle_trait( trait );
         }
     }
 }
@@ -5296,86 +4963,94 @@ void avatar::save_template( const std::string &name, const points_left &points )
     std::string name_san = ensure_valid_file_name( name );
     write_to_file( PATH_INFO::templatedir() + name_san + ".template", [&]( std::ostream & fout ) {
         JsonOut jsout( fout, true );
-
-        jsout.start_array();
-
-        jsout.start_object();
-        jsout.member( "stat_points", points.stat_points );
-        jsout.member( "trait_points", points.trait_points );
-        jsout.member( "skill_points", points.skill_points );
-        jsout.member( "limit", points.limit );
-        jsout.member( "starting_vehicle", starting_vehicle );
-        jsout.member( "random_start_location", random_start_location );
-        if( !random_start_location ) {
-            jsout.member( "start_location", start_location );
-        }
-        jsout.end_object();
-
-        serialize( jsout );
-
-        jsout.end_array();
+        write_template( jsout, points );
     }, _( "player template" ) );
+}
+
+void avatar::write_template( JsonOut &jsout, const points_left &points ) const
+{
+    jsout.start_array();
+
+    jsout.start_object();
+    jsout.member( "stat_points", points.stat_points );
+    jsout.member( "trait_points", points.trait_points );
+    jsout.member( "skill_points", points.skill_points );
+    jsout.member( "limit", points.limit );
+    jsout.member( "starting_vehicle", starting_vehicle );
+    jsout.member( "random_start_location", random_start_location );
+    if( !random_start_location ) {
+        jsout.member( "start_location", start_location );
+    }
+    jsout.end_object();
+
+    serialize( jsout );
+
+    jsout.end_array();
 }
 
 bool avatar::load_template( const std::string &template_name, points_left &points )
 {
     return read_from_file_json( PATH_INFO::templatedir() + template_name +
     ".template", [&]( JsonIn & jsin ) {
-
-        if( jsin.test_array() ) {
-            // not a legacy template
-            jsin.start_array();
-
-            if( jsin.end_array() ) {
-                return;
-            }
-
-            JsonObject jobj = jsin.get_object();
-
-            points.stat_points = jobj.get_int( "stat_points" );
-            points.trait_points = jobj.get_int( "trait_points" );
-            points.skill_points = jobj.get_int( "skill_points" );
-            points.limit = static_cast<points_left::point_limit>( jobj.get_int( "limit" ) );
-
-            if( jobj.has_member( "starting_vehicle" ) ) {
-                starting_vehicle = vproto_id( jobj.get_string( "starting_vehicle" ) );
-            } else {
-                starting_vehicle = vproto_id::NULL_ID();
-            }
-            random_start_location = jobj.get_bool( "random_start_location", true );
-            const std::string jobj_start_location = jobj.get_string( "start_location", "" );
-
-            // g->scen->allowed_start( loc.ident() ) is checked once scenario loads in avatar::load()
-            for( const auto &loc : start_locations::get_all() ) {
-                if( loc.id.str() == jobj_start_location ) {
-                    random_start_location = false;
-                    this->start_location = loc.id;
-                    break;
-                }
-            }
-
-            if( jsin.end_array() ) {
-                return;
-            }
-        } else {
-            points.stat_points = 0;
-            points.trait_points = 0;
-            points.skill_points = 0;
-        }
-
-        deserialize( jsin );
-
-        // Drop quest progress from the world the template was made in.
-        get_values_map()
-        | std::views::keys
-        | std::views::filter( []( const auto & key ) { return key.starts_with( "npctalk_var_" ); } )
-        | cata::ranges::for_each( [&]( const auto & key ) { remove_value( key ); } );
-
-        if( MAP_SHARING::isSharing() ) {
-            // just to make sure we have the right name
-            name = MAP_SHARING::getUsername();
-        }
+        read_template( jsin, points );
     } );
+}
+
+void avatar::read_template( JsonIn &jsin, points_left &points )
+{
+    if( jsin.test_array() ) {
+        // not a legacy template
+        jsin.start_array();
+
+        if( jsin.end_array() ) {
+            return;
+        }
+
+        auto jobj = jsin.get_object();
+
+        points.stat_points = jobj.get_int( "stat_points" );
+        points.trait_points = jobj.get_int( "trait_points" );
+        points.skill_points = jobj.get_int( "skill_points" );
+        points.limit = static_cast<points_left::point_limit>( jobj.get_int( "limit" ) );
+
+        if( jobj.has_member( "starting_vehicle" ) ) {
+            starting_vehicle = vproto_id( jobj.get_string( "starting_vehicle" ) );
+        } else {
+            starting_vehicle = vproto_id::NULL_ID();
+        }
+        random_start_location = jobj.get_bool( "random_start_location", true );
+        const auto jobj_start_location = jobj.get_string( "start_location", "" );
+
+        // g->scen->allowed_start( loc.ident() ) is checked once scenario loads in avatar::load()
+        for( const auto &loc : start_locations::get_all() ) {
+            if( loc.id.str() == jobj_start_location ) {
+                random_start_location = false;
+                this->start_location = loc.id;
+                break;
+            }
+        }
+
+        if( jsin.end_array() ) {
+            return;
+        }
+    } else {
+        points.stat_points = 0;
+        points.trait_points = 0;
+        points.skill_points = 0;
+    }
+
+    deserialize( jsin );
+
+    // Drop quest progress from the world the template was made in.
+    get_values_map()
+    | std::views::keys
+    | std::views::filter( []( const auto & key ) { return key.starts_with( "npctalk_var_" ); } )
+    | cata::ranges::for_each( [&]( const auto & key ) { remove_value( key ); } );
+
+    if( MAP_SHARING::isSharing() ) {
+        // just to make sure we have the right name
+        name = MAP_SHARING::getUsername();
+    }
 }
 
 void reset_scenario( avatar &u, const scenario *scen )

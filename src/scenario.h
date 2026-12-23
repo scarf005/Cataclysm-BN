@@ -87,7 +87,6 @@ class scenario
 
         vproto_id vehicle() const;
 
-        const profession_id &weighted_random_profession() const;
         std::vector<profession_id> permitted_professions() const;
 
         bool traitquery( const trait_id &trait ) const;

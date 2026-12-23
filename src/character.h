@@ -824,11 +824,6 @@ class Character : public Creature, public location_visitable<Character>
         std::map<bodypart_id, int> get_armor_fire( const std::map<bodypart_id, std::vector<const item *>>
                 &clothing_map ) const;
         // --------------- Mutation Stuff ---------------
-        /** Returns the id of a random trait matching the given predicate */
-        trait_id get_random_trait( const std::function<bool( const mutation_branch & )> &func );
-        void randomize_cosmetic_trait( std::string mutation_type );
-        /** Returns true if character has a conflicting trait to the entered trait. */
-        void clear_cosmetic_traits( std::string mutation_type, trait_id trait );
 
         // In mutation.cpp
         /** Returns true if the player has the entered trait */
@@ -1738,7 +1733,7 @@ class Character : public Creature, public location_visitable<Character>
         std::string extended_description() const override;
         std::vector<std::string> get_apperance_description() const;
         /** Returns a random name from NAMES_* */
-        void pick_name( bool bUseDefault = false );
+        void pick_name();
         /** Get the idents of all base traits. */
         std::vector<trait_id> get_base_traits() const;
         /** Get the idents of all traits/mutations. */

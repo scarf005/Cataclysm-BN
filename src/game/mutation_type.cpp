@@ -17,7 +17,6 @@ struct mutation_type {
     std::string id;
     bool mandatory_one = false;
     bool swap_on_conflict = false;
-    int random_chance = 0;
     trait_id default_trait = trait_id::NULL_ID();
 };
 
@@ -30,7 +29,8 @@ void load_mutation_type(const JsonObject& jsobj) {
     new_type.id = jsobj.get_string("id");
     new_type.mandatory_one = jsobj.get_bool("mandatory_one", false);
     new_type.swap_on_conflict = jsobj.get_bool("swap_on_conflict", false);
-    new_type.random_chance = jsobj.get_int("random_chance", 0);
+    // Only exp-server uses it.
+    jsobj.get_int("random_chance", 0);
     if (jsobj.has_string("default_trait")) {
         new_type.default_trait = trait_id(jsobj.get_string("default_trait"));
     }
@@ -67,11 +67,6 @@ auto mutation_type_swaps_on_conflict(const std::string& id) -> bool {
     return it != mutation_types.end() && (it->second.swap_on_conflict || it->second.mandatory_one);
 }
 
-auto mutation_type_random_chance(const std::string& id) -> int {
-    auto it = mutation_types.find(id);
-    return it != mutation_types.end() ? it->second.random_chance : 0;
-}
-
 auto mutation_type_display_name(const std::string& id) -> std::string {
     if (id == "skin_tone") {
         return _("skin color");
@@ -93,15 +88,6 @@ auto get_default_mutations_for_types() -> std::vector<mutation_type_default> {
               return mutation_type_default{.type_id = type.id, .trait = type.default_trait};
           });
     return defaults | to<std::vector>();
-}
-
-auto get_all_mutation_type_ids() -> std::vector<std::string> {
-    std::vector<std::string> ret;
-    ret.reserve(mutation_types.size());
-    std::ranges::transform(mutation_types, std::back_inserter(ret), [](const auto& kv) {
-        return kv.first;
-    });
-    return ret;
 }
 
 auto get_mutations_in_type(const std::string& id) -> std::vector<trait_id> {

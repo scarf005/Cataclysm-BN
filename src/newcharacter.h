@@ -34,10 +34,6 @@ struct points_left {
 
 namespace newcharacter
 {
-/** Returns the id of a random starting trait that costs >= 0 points */
-trait_id random_good_trait();
-/** Returns the id of a random starting trait that costs < 0 points */
-trait_id random_bad_trait();
 /**
  * Adds mandatory scenario and profession traits unless character already has them.
  * And if they do, refunds the points.
