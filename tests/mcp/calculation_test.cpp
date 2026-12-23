@@ -1,6 +1,8 @@
 #include "engine_client/calculation.h"
 #include "game/temperatures.h"
 
+#include <map>
+
 #if defined(__unix__) || defined(__APPLE__)
 #    include "avatar.h"
 #    include "calendar.h"
@@ -789,7 +791,7 @@ TEST_CASE("a text that the server refused is offered again", "[calculation][text
     using namespace client_screen_test;
     namespace ec = engine_client;
     const auto guard = screen_guard{};
-    const auto asked = json{
+    auto asked = json{
         {"game", 1},
         {"context", "DEFAULTMODE"},
         {"actions", json::array()},
@@ -808,7 +810,7 @@ TEST_CASE("a text that the server refused is offered again", "[calculation][text
         return line_of(request, {{"error", {{"message", "no"}}}});
     });
     auto shown = std::vector<std::string>{};
-    auto answers = std::vector<std::string>{"YES", "NO", "NO"};
+    auto answers = std::vector<std::string>{"YES", "NO", "NO", "NO"};
     const auto edit = [&](const std::string& typed) {
         open_stack([] { CHECK_FALSE(server_screen::run("test", json::object()).has_value()); },
                    [&](const snapshot_t&, const ec::screen_view& screen) {
@@ -824,10 +826,15 @@ TEST_CASE("a text that the server refused is offered again", "[calculation][text
                        return invoke_event(screen, "editor:submit", {.text = typed});
                    });
     };
+    asked["screen"]["focus"] = {"test:text", "monday"};
     edit("typed");
     CHECK(acts == 2);
+    // Another page does not get the text, and the first one still has it.
+    asked["screen"]["focus"] = {"test:text", "tuesday"};
     edit("old");
-    CHECK(shown == std::vector<std::string>{"old", "old\ntyped"});
+    asked["screen"]["focus"] = {"test:text", "monday"};
+    edit("old");
+    CHECK(shown == std::vector<std::string>{"old", "old", "old\ntyped"});
     CHECK(answers.empty());
 }
 
@@ -854,9 +861,21 @@ TEST_CASE(
           == json{{"test_weather_front", 1.0}, {"test_weather_secondary", 2.0}});
     // No limit that a type leaves open.
     CHECK_FALSE(climate.at("kinds").at(0).at("requirements").contains("wind_max_mps"));
-    CHECK(requests.at(1).at("tracks").at(0)
-          == json{{"x", 5}, {"y", -7}, {"start", 3600 + 8000 * 60}, {"step", 60}, {"count", 1000}});
-    CHECK(requests.at(1).at("tracks").at(1).at("count") == 7000);
+    // Each part of a track is only in daylight or only in the dark, at its own time.
+    auto samples = std::map<int, int>{};
+    for (const auto& track : requests.at(1).at("tracks")) {
+        const auto x = track.at("x").get<int>();
+        const auto step = track.at("step").get<int>();
+        CHECK(
+            track.at("start") == (x == 5 ? 3600 + (8000 + samples[x]) * step : samples[x] * step));
+        const auto start = calendar::turn_zero + track.at("start").get<int>() * 1_turns;
+        const auto count = track.at("count").get<int>();
+        CHECK(track.at("day") == is_day(start));
+        CHECK(track.at("day") == is_day(start + (count - 1) * step * 1_turns));
+        samples[x] += count;
+    }
+    CHECK(samples == std::map<int, int>{{5, 1000}, {7, 7000}});
+    CHECK(requests.at(1).at("tracks").size() > 2);
 
     requests.clear();
     const auto air = wgen.temperatures({.tracks = tracks, .seed = 42});

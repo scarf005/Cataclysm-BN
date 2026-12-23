@@ -177,11 +177,7 @@ auto current_weather(const tripoint_abs_ms& location, const time_point& t) -> we
     constexpr auto ahead = 60;
     const auto& wgen = get_weather().get_cur_weather_gen();
     const auto key = std::tuple{
-        location.xy(),
-        wgen.id,
-        g->get_seed(),
-        is_day(calendar::turn),
-        calendar::eternal_season(),
+        location.xy(), wgen.id, g->get_seed(), calendar::eternal_season(),
         calendar::season_length()};
     thread_local auto known_key = std::optional<std::remove_const_t<decltype(key)>>{};
     thread_local auto known_start = calendar::turn_zero;

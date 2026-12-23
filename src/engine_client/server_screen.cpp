@@ -14,6 +14,7 @@
 #include "translations.h"
 #include "ui_manager.h"
 
+#include <map>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -95,18 +96,25 @@ auto read_act(input_context& ctxt) -> std::optional<json> {
     return json{{"action", action}};
 }
 
-/// A text that the player typed and the server did not take. The next editor offers it again.
-auto unsent() -> std::string& {
-    static auto text = std::string{};
-    return text;
+/// The texts that the player typed and the server did not take, by the page they were typed on. The
+/// next editor of that page offers its text again.
+auto unsent() -> std::map<std::string, std::string>& {
+    static auto texts = std::map<std::string, std::string>{};
+    return texts;
+}
+
+/// The page that `answer` shows: its title, which names the character, and the row in focus.
+auto page_of(const json& answer) -> std::string {
+    const auto& screen = answer.at("screen");
+    return json{screen.at("title"), screen.value("focus", json())}.dump();
 }
 
 /// What the player says to a question that the server asks over its screen: the text of an editor,
 /// or yes, no or neither.
-auto answer_to(const json& ask) -> json {
+auto answer_to(const json& ask, const std::string& page) -> json {
     if (ask.contains("edit")) {
         const auto given = ask.at("edit").get<std::string>();
-        const auto& kept = unsent();
+        const auto kept = unsent()[page];
         const auto initial =
             kept.empty() ? given
             : kept.starts_with(given)
@@ -115,7 +123,7 @@ auto answer_to(const json& ask) -> json {
         const auto window = [] { return catacurses::newwin(TERMY / 2, TERMX / 2, point_zero); };
         auto editor = string_editor_window(window, initial);
         const auto [is_done, text] = editor.query_string();
-        unsent() = text == given ? std::string{} : text;
+        unsent()[page] = text == given ? std::string{} : text;
         return {{"action", "EDITED"}, {"done", is_done}, {"text", text}};
     }
     const auto question = ask.at("question").get<std::string>();
@@ -169,10 +177,10 @@ auto server_screen::run(const std::string& family, const nlohmann::json& input)
         auto step = 0;
         while (true) {
             ui_manager::redraw();
+            const auto asked =
+                answer->contains("ask") ? std::optional(ec::page_of(*answer)) : std::nullopt;
             auto act =
-                answer->contains("ask")
-                    ? std::optional(ec::answer_to(answer->at("ask")))
-                    : ec::read_act(ctxt);
+                asked ? std::optional(ec::answer_to(answer->at("ask"), *asked)) : ec::read_act(ctxt);
             if (!act) { continue; }
             act->update({{"game", game}, {"step", ++step}});
             answer = calculation::ask(family + ".act/1", *act);
@@ -182,7 +190,7 @@ auto server_screen::run(const std::string& family, const nlohmann::json& input)
                 answer = calculation::ask(family + ".act/1", *act);
             }
             if (!answer) { return answer; }
-            if (!answer->contains("ask")) { ec::unsent().clear(); }
+            if (asked && !answer->contains("ask")) { ec::unsent().erase(*asked); }
             if (answer->contains("result")) { return answer->at("result"); }
             records::put_words(*answer);
             ctxt = ec::context_of(*answer);

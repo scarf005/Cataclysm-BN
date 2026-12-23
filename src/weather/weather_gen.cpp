@@ -146,7 +146,17 @@ struct sample_request {
     const char* want;
     /// Samples for one request, so that the answer fits into a line of the connection.
     int limit;
+    /// Some types come only by day or only at night, so a track is split where that changes.
+    bool by_daylight = false;
 };
+
+/// How many of the next `count` samples from `start` have the same daylight as the first one.
+auto same_daylight(const time_point& start, const time_duration& step, int count) -> int {
+    const auto day = is_day(start);
+    auto same = 1;
+    while (same < count && is_day(start + step * same) == day) { ++same; }
+    return same;
+}
 
 /// Send as few requests as the limits allow. `take` gets each answer and returns the number of
 /// samples in it.
@@ -158,14 +168,17 @@ auto ask(const std::vector<weather_track>& tracks, const sample_request& request
         auto part = json::array();
         auto samples = 0;
         while (track != tracks.end() && samples < request.limit && part.size() < max_tracks) {
-            const auto count = std::min(track->count - done, request.limit - samples);
+            auto count = std::min(track->count - done, request.limit - samples);
             if (count > 0) {
+                const auto start = track->start + track->step * done;
+                if (request.by_daylight) { count = same_daylight(start, track->step, count); }
                 part.push_back(
                     {{"x", track->pos.x()},
                      {"y", track->pos.y()},
-                     {"start", to_turn<int>(track->start + track->step * done)},
+                     {"start", to_turn<int>(start)},
                      {"step", to_turns<int>(track->step)},
                      {"count", count}});
+                if (request.by_daylight) { part.back()["day"] = is_day(start); }
                 samples += count;
                 done += count;
             }
@@ -212,22 +225,24 @@ auto weather_generator::points(const weather_query& query) const -> std::vector<
     auto climate = climate_json(*this, query);
     add_types(*this, climate);
     auto result = std::vector<w_point>{};
-    ask(query.tracks, {.climate = climate, .want = "point", .limit = 8000}, [&](const json& answer) {
-        const auto& samples = answer.at("points");
-        for (const auto& sample : samples) {
-            const auto& air = sample.at(0);
-            result.push_back({
-                .temperature = units::from_millidegree_celsius(air.at("temperature_mc").get<int>()),
-                .humidity = air.at("humidity").get<double>(),
-                .pressure = air.at("pressure").get<double>(),
-                .windpower = air.at("wind_kmh").get<double>(),
-                .winddirection = air.at("wind_direction").get<int>(),
-                .acidic = air.at("acidic").get<bool>(),
-                .type = type_at(*this, sample.at(1)),
-            });
-        }
-        return static_cast<int>(samples.size());
-    });
+    ask(query.tracks, {.climate = climate, .want = "point", .limit = 8000, .by_daylight = true},
+        [&](const json& answer) {
+            const auto& samples = answer.at("points");
+            for (const auto& sample : samples) {
+                const auto& air = sample.at(0);
+                result.push_back({
+                    .temperature = units::from_millidegree_celsius(
+                        air.at("temperature_mc").get<int>()),
+                    .humidity = air.at("humidity").get<double>(),
+                    .pressure = air.at("pressure").get<double>(),
+                    .windpower = air.at("wind_kmh").get<double>(),
+                    .winddirection = air.at("wind_direction").get<int>(),
+                    .acidic = air.at("acidic").get<bool>(),
+                    .type = type_at(*this, sample.at(1)),
+                });
+            }
+            return static_cast<int>(samples.size());
+        });
     return result;
 }
 
@@ -235,7 +250,7 @@ auto weather_generator::types(const weather_query& query) const -> std::vector<w
     auto climate = climate_json(*this, query);
     add_types(*this, climate);
     auto result = std::vector<weather_type_id>{};
-    ask(query.tracks, {.climate = climate, .want = "kind", .limit = 250'000},
+    ask(query.tracks, {.climate = climate, .want = "kind", .limit = 250'000, .by_daylight = true},
         [&](const json& answer) {
             auto samples = 0;
             for (const auto& run : answer.at("kinds")) {
