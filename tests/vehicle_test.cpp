@@ -746,6 +746,9 @@ TEST_CASE("overlapping_vehicles_make_wreck") {
     check_wreckage(0);
     check_wreckage(OVERMAP_HEIGHT);
     check_wreckage(-OVERMAP_DEPTH);
+    // `clear_map` leaves the items of these levels, which later cases would then see.
+    clear_items(OVERMAP_HEIGHT);
+    clear_items(-OVERMAP_DEPTH);
 }
 
 static void test_coord_translate(
