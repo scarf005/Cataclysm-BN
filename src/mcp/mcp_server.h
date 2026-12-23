@@ -97,6 +97,8 @@ public:
     virtual auto notify_loading(const game_client::loading_progress& progress, std::ostream& out)
         -> void;
 
+    virtual auto open_panel(const std::string& screen) -> void;
+
     /// True when input ended because of an invalid or unreadable stdio frame.
     auto failed() const -> bool;
     /// Why input ended, for the line the engine writes before it exits.

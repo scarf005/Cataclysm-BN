@@ -1,5 +1,10 @@
 #pragma once
 
+namespace engine_client
+{
+struct screen_view;
+}
+
 #include "calendar.h"
 #include "type_id.h"
 
@@ -71,7 +76,7 @@ class player_morale
         /// The first bonus of this type.
         auto get( const morale_type &type ) const -> int;
         auto get_level() const -> int;
-        auto display( int focus_eq, int pain_penalty, int fatigue_cap ) const -> void;
+        auto panel( int focus_eq, int pain_penalty, int fatigue_cap ) const -> engine_client::screen_view;
 
         auto store( JsonOut &jsout ) const -> void;
         auto load( const JsonObject &jsin ) -> void;

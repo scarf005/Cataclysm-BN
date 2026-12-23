@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <optional>
+#include <string>
 
 struct input_event;
 
@@ -11,6 +12,8 @@ namespace bn::mcp {
 /// Protocol requests are serviced synchronously at the game's input boundaries.
 /// Does nothing outside the headless protocol engine.
 auto start_session() -> void;
+/// Give the controller a window without waiting for it to close.
+auto open_panel(const std::string& screen) -> void;
 
 /// Saves the game of a client that fell behind or looks away once nothing holds part of it. A
 /// prompt may hold items it has split off or a liquid it has taken out, which a save from under it

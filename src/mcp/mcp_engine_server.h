@@ -49,6 +49,8 @@ public:
     auto notify_loading(const game_client::loading_progress& progress, std::ostream& out)
         -> void override;
 
+    auto open_panel(const std::string& screen) -> void override;
+
     /// What credit delivery is holding for a client that has no credits left.
     auto held_frames() const -> std::size_t;
     auto held_bytes() const -> std::size_t;

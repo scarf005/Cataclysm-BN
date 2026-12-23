@@ -33,12 +33,21 @@ Collect the `parts` snapshot parts, then apply `bn.events` in order. A gap, an e
 | `bn.interaction.choices` | `epoch`, `boundary_id`, `component_id`, `offset`, `limit` | `boundary_id`, `component_id`, `total`, `rows` (reads only)                    |
 | `bn.world.describe`      | `epoch`, `boundary_id`, `pos`                             | `parts`, `actions`, `blocked?`, `click?` (reads only)                          |
 | `bn.item.describe`       | `epoch`, `boundary_id`, `item_id`                         | `actions` (reads only)                                                         |
-| `bn.panel.view`          | `epoch`, `panel` (`character`), `row?`                    | the `screen` as it opens, with nothing to invoke                               |
+| `bn.panel.view`          | `epoch`, `panel`, `row?`                                  | a character, morale, scores or diary screen independent of the map             |
+| `bn.panel.act`           | `epoch`, `screen_id`, `action`, arguments of the action   | the next diary screen and its optional `ask`                                   |
 | `bn.overmap.cells`       | `epoch`, `min`, `max`                                     | `overmap` squares of an overmap level (reads only)                             |
 | `bn.command.submit`      | `epoch`, `expect`, `operation`                            | `command_id`, `stage: "received"`                                              |
 | `bn.command.result`      | `epoch`, `command_id`                                     | latest stage, for recovering a lost notification                               |
 | `bn.credit`              | `frames`                                                  | `credits` held after the grant                                                 |
 | `bn.save`                | `close_prompts?`                                          | `saves`: whether a save follows                                                |
+
+The client keeps panel windows open across turns and closes them locally. Read `scores` with the
+selected tab id in `row`. Opening `diary` starts an editing session. Keep its latest `screen_id`
+until the next act and discard it when the epoch changes. The engine rejects stale acts. Selecting
+`diary:page` takes a `row` id and optional `activates`. When `ask.edit` is present, `EDITED` takes
+`text` and a boolean `done`. A changed draft with `done: false` asks before saving. Answer
+`ask.question` with one of the offered actions. A `bn.panel.open` notification carries `epoch` and
+`screen` when a menu action opens a window, including a particular item's kill list.
 
 Each of the `actions` of a described square is `{id, label, keys, group?, default?}`. `group` is `combat`, `talk`, `use`, `move` or `look`. The action with `default` is what one click on the square does; it is listed first and is never an attack or a shot. `blocked` lists `{label, keys, reason}` of what the avatar sees on the square but cannot do from where they stand. All of a description tells only what the avatar knows: of a square it does not make out, `actions` keeps what it remembers of the way there and the creatures it notices. A hallucination is described as the creature it looks like, but is not offered for examining, as the game finds nothing there.
 

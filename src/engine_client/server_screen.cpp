@@ -4,7 +4,10 @@
 #include "cursesdef.h"
 #include "engine_client/calculation.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_panels.h"
 #include "event/record_texts.h"
+#include "event/records.h"
+#include "game/save_progress.h"
 #include "input.h"
 #include "math/point.h"
 #include "options.h"
@@ -14,6 +17,7 @@
 #include "translations.h"
 #include "ui_manager.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <utility>
@@ -157,6 +161,108 @@ auto context_of(const json& answer) -> input_context {
 }
 
 } // namespace
+/// Only the next act of the screen the player saw may change the diary. Reading the
+/// map, scores or morale never changes that screen or waits for an answer to its questions.
+auto diary_panel(const panel_request& request) -> std::expected<std::string, error> {
+    struct cursor {
+        std::string id;
+        std::uint64_t game = 0;
+        std::uint64_t step = 0;
+        std::vector<affordance> offered;
+    };
+    static auto current = cursor{};
+    auto input = json::object();
+    const auto start = [](std::size_t selected) {
+        auto page = records::diary_input();
+        page["opening"] = calculation::opening();
+        page["selected"] = selected;
+        return calculation::ask("diary.start/1", page);
+    };
+    const auto& action = request.action;
+    if (!action.empty()) {
+        if (current.id != request.screen_id
+            || !std::ranges::contains(current.offered, action, &affordance::id)) {
+            return std::unexpected(error::validation_failed);
+        }
+        if (action == "NEW_PAGE") { input = records::diary_input(); }
+        input.update({{"game", current.game}, {"step", current.step + 1}, {"action", action}});
+        if (!request.row.empty()) {
+            input.update({{"row", request.row}, {"activates", request.activates}});
+        }
+        if (request.text) { input.update({{"text", *request.text}, {"done", request.done}}); }
+    }
+    auto answer = action.empty() ? start(0) : calculation::ask("diary.act/1", input);
+    if (answer && answer->contains("result")) {
+        const auto& result = answer->at("result");
+        if (!result.value("export", false)) { return std::unexpected(error::validation_failed); }
+        records::export_current_diary();
+        answer = start(result.at("selected").get<std::size_t>());
+    }
+    if (!answer) { return std::unexpected(error::validation_failed); }
+    if (action == "NEW_PAGE" || action == "YES" || (action == "EDITED" && request.done)) {
+        save_progress::mark_changed();
+    }
+    records::put_words(*answer);
+    if (answer->contains("game")) {
+        current.game = answer->at("game");
+        current.step = 0;
+    } else {
+        ++current.step;
+    }
+    auto view = view_of(answer->at("screen"));
+    view.role = "screen";
+    view.screen_id =
+        "panel:diary:" + std::to_string(current.game) + ":" + std::to_string(current.step);
+    const auto offer = [&](const std::string& id, const std::string& label) {
+        view.affordances.push_back(invoke_affordance(
+            {.id = id,
+             .label = label,
+             .keys = key_names(inp_mngr.get_input_for_action(
+                 id, answer->contains("ask") ? "YESNOQUIT" : "DIARY"))}));
+    };
+    if (answer->contains("ask")) {
+        view.affordances.clear();
+        const auto& ask = answer->at("ask");
+        if (ask.contains("edit")) {
+            offer("EDITED", _("Save"));
+            offer("QUIT", _("Cancel"));
+        } else {
+            offer("YES", _("Yes"));
+            offer("NO", _("No"));
+            if (ask.value("cancel", false)) { offer("QUIT", _("Cancel")); }
+        }
+    } else {
+        const auto ctxt = input_context("DIARY");
+        for (const auto* id : {"NEW_PAGE", "DELETE PAGE", "EXPORT_DIARY", "CONFIRM"}) {
+            if (!view.focus_row.empty() || std::string_view(id) == "NEW_PAGE"
+                || std::string_view(id) == "EXPORT_DIARY") {
+                offer(id,
+                      std::string_view(id) == "CONFIRM" ? _("Edit page") : ctxt.get_action_name(id));
+            }
+        }
+    }
+    current.id = view.screen_id;
+    current.offered = view.affordances;
+    auto wire = serialize_screen_view(view);
+    if (answer->contains("ask")) {
+        auto with_prompt = json::parse(wire);
+        with_prompt["ask"] = answer->at("ask");
+        return with_prompt.dump();
+    }
+    return wire;
+}
+
+auto score_panel(const std::string& tab) -> std::expected<screen_view, error> {
+    auto input = records::scores_input();
+    if (!tab.empty()) { input["tab"] = tab; }
+    auto answer = calculation::ask("scores.view/1", input);
+    if (!answer) { return std::unexpected(error::validation_failed); }
+    records::put_words(*answer);
+    auto view = view_of(answer->at("screen"));
+    view.screen_id = "panel:scores";
+    view.role = "screen";
+    return view;
+}
 } // namespace engine_client
 
 auto server_screen::run(const std::string& family, const nlohmann::json& input)

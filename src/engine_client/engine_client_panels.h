@@ -7,6 +7,7 @@
 #    include "engine_client/engine_client_wire.h"
 
 #    include <expected>
+#    include <optional>
 #    include <string>
 #    include <string_view>
 
@@ -18,15 +19,23 @@ namespace engine_client {
 /// game goes on.
 struct panel_request {
     std::string epoch = {};
-    /// `character`.
+    /// Character, morale, scores or diary.
     std::string panel = {};
     /// The row the window's focus is on; empty for the row the screen opens on.
     std::string row = {};
+    std::string screen_id = {};
+    std::string action = {};
+    std::optional<std::string> text = std::nullopt;
+    bool done = false;
+    bool activates = false;
 };
 auto decode_panel_request(std::string_view input) -> std::expected<panel_request, decode_error>;
-/// The screen `request` names as it would open on the avatar, with nothing on it to invoke; nothing
-/// is drawn, run or changed. `validation_failed` for a panel there is none of.
+/// Read a panel at the current turn without opening an engine screen.
 auto panel_view(const panel_request& request) -> std::expected<screen_view, error>;
+auto panel_wire(const panel_request& request) -> std::expected<std::string, error>;
+auto show_panel(const std::string& panel) -> void;
+auto diary_panel(const panel_request& request) -> std::expected<std::string, error>;
+auto score_panel(const std::string& tab) -> std::expected<screen_view, error>;
 auto serialize_screen_view(const screen_view& view) -> std::string;
 
 } // namespace engine_client

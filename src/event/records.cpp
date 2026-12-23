@@ -7,6 +7,7 @@
 #include "debug.h"
 #include "effect.h"
 #include "engine_client/calculation.h"
+#include "engine_client/engine_client_panels.h"
 #include "engine_client/server_screen.h"
 #include "event/event.h"
 #include "event/event_bus.h"
@@ -24,6 +25,7 @@
 #include "magic/magic.h"
 #include "map/mapdata.h"
 #include "martialarts.h"
+#include "mcp/mcp_session.h"
 #include "messages.h"
 #include "monstergenerator.h"
 #include "mtype.h"
@@ -538,25 +540,41 @@ auto flush() -> void {
     });
 }
 
-auto show_scores() -> void {
+auto scores_input() -> json {
     flush();
-    show("scores",
-         {{"turn", to_turn<int>(calendar::turn)},
-          {"kills", g->get_kill_tracker().get_kills_text()}});
+    return {{"turn", to_turn<int>(calendar::turn)},
+            {"kills", g->get_kill_tracker().get_kills_text()}};
 }
 
+auto show_scores() -> void { show("scores", scores_input()); }
+
 auto show_kills(const kill_tracker& kills) -> void {
-    show("kills", {{"text", kills.get_kills_text()}});
+    namespace ec = engine_client;
+    bn::mcp::open_panel(ec::serialize_screen_view(
+        {.screen_id = "panel:kills",
+         .kind = "kills",
+         .role = "screen",
+         .title = _("Kills"),
+         .root = ec::component{
+             .id = "kills:text", .body = ec::text_body{.markup = kills.get_kills_text()}}}));
+}
+
+auto diary_input() -> json {
+    flush();
+    return {{"page", page()}, {"missions", missions()}};
+}
+
+auto export_current_diary() -> void {
+    const auto* const world = g->get_active_world();
+    export_diary(world ? world->info->folder_path() : PATH_INFO::savedir());
 }
 
 auto show_diary() -> void {
-    flush();
-    auto input = json{{"page", page()}, {"missions", missions()}};
+    auto input = diary_input();
     while (true) {
         const auto result = show("diary", input);
         if (!result.value("export", false)) { return; }
-        const auto* const world = g->get_active_world();
-        export_diary(world ? world->info->folder_path() : PATH_INFO::savedir());
+        export_current_diary();
         input["selected"] = result.at("selected");
     }
 }

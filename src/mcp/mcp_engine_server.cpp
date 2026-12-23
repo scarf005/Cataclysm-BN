@@ -320,6 +320,14 @@ auto engine_server::notify_loading(const game_client::loading_progress& progress
     if (!after_response(out)) { failed_ = true; }
 }
 
+auto engine_server::open_panel(const std::string& screen) -> void {
+    if (!hello_ || failed_) { return; }
+    notifications_.push_back(rpc::make_notification(
+        "bn.panel.open",
+        nlohmann::json{{"epoch", session_.epoch()}, {"screen", nlohmann::json::parse(screen)}}
+            .dump()));
+}
+
 auto engine_server::heartbeat(std::ostream& out) -> void {
     if (!hello_ || failed_) { return; }
     notifications_.push_back(
@@ -718,19 +726,20 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         if (wire.size() > maximum_inline_bytes) { return fail(error::resource_limit); }
         return rpc::make_result(request, wire);
     }
-    if (request.method == "bn.panel.view") {
+    if (request.method == "bn.panel.view" || request.method == "bn.panel.act") {
         const auto decoded = decode_panel_request(params);
-        if (!decoded) { return invalid(); }
+        if (!decoded || (request.method == "bn.panel.act") != !decoded->action.empty()) {
+            return invalid();
+        }
         const auto current = session_.current();
         if (!current) { return fail(current.error()); }
         if (decoded->epoch != current->at.epoch) { return fail(error::stale_epoch); }
         // The avatar of a menu is not one a panel can describe.
         if (!current->value.interaction.ready.game_ready) { return fail(error::not_ready); }
-        const auto view = panel_view(*decoded);
-        if (!view) { return fail(view.error()); }
-        const auto wire = serialize_screen_view(*view);
-        if (wire.size() > maximum_inline_bytes) { return fail(error::resource_limit); }
-        return rpc::make_result(request, wire);
+        const auto wire = panel_wire(*decoded);
+        if (!wire) { return fail(wire.error()); }
+        if (wire->size() > maximum_inline_bytes) { return fail(error::resource_limit); }
+        return rpc::make_result(request, *wire);
     }
     if (request.method == "bn.command.submit") {
         const auto decoded = decode_command_request(params);

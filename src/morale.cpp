@@ -7,14 +7,13 @@
 #include "engine_client/engine_client_component.h"
 #include "flag.h"
 #include "game/bodypart.h"
-#include "input.h"
+#include "engine_client/engine_client_panels.h"
 #include "item.h"
 #include "itype.h"
 #include "json.h"
 #include "morale_types.h"
 #include "output.h"
 #include "translations.h"
-#include "ui_manager.h"
 #include "utils/string_formatter.h"
 
 #include <algorithm>
@@ -382,7 +381,8 @@ auto player_morale::load( const JsonObject &jsin ) -> void
     change( {{"op", "load"}, {"points", std::move( points )}} );
 }
 
-auto player_morale::display( int focus_eq, int pain_penalty, int fatigue_cap ) const -> void
+auto player_morale::panel( int focus_eq, int pain_penalty,
+                           int fatigue_cap ) const -> engine_client::screen_view
 {
     namespace ec = engine_client;
     const auto signed_or_dash = []( int value ) {
@@ -427,28 +427,22 @@ auto player_morale::display( int focus_eq, int pain_penalty, int fatigue_cap ) c
     if( fatigue_cap != 0 ) { add_stat( _( "Fatigue Morale Cap:" ), std::to_string( fatigue_cap ) ); }
     add_stat( _( "Focus trends towards:" ), std::to_string( focus_eq ) );
 
-    auto ctxt = input_context( "MORALE" );
-    for( const auto *const action : {"UP", "DOWN", "CONFIRM", "QUIT", "HELP_KEYBINDINGS"} ) {
-        ctxt.register_action( action );
-    }
-    const auto view = [&]( const ec::boundary_state & ) {
-        return ec::screen_view{
-            .title = _( "Morale" ),
-            .root = ec::panel(
+    return ec::screen_view{
+        .kind = "morale",
+        .title = _( "Morale" ),
+        .root = ec::panel(
+        {
+            .id = "morale",
+            .stats = stats,
+            .child = ec::list(
             {
-                .id = "morale",
-                .stats = stats,
-                .child = ec::list(
-                {
-                    .id = "morale:sources",
-                    .rows = rows,
-                    .selection = "none",
-                    .empty = _( "Nothing affects your morale" )} )} )};
-    };
-    const auto screen = ec::screen_scope( ctxt, "morale", {.view = view} );
-    auto action = std::string{};
-    do {
-        ui_manager::redraw();
-        action = ctxt.handle_input();
-    } while( action != "CONFIRM" && action != "QUIT" );
+                .id = "morale:sources",
+                .rows = rows,
+                .selection = "none",
+                .empty = _( "Nothing affects your morale" )} )} )};
+}
+
+void avatar::disp_morale()
+{
+    engine_client::show_panel( "morale" );
 }

@@ -2,6 +2,9 @@
 
 #include "avatar.h"
 #include "engine_client/engine_client_state.h"
+#include "mcp/mcp_session.h"
+#include "messages.h"
+#include "translations.h"
 
 #include <algorithm>
 #include <type_traits>
@@ -37,7 +40,25 @@ auto make_passive(component& value) -> void {
 
 } // namespace
 
+auto panel_wire(const panel_request& request) -> std::expected<std::string, error> {
+    if (request.panel == "diary") { return diary_panel(request); }
+    return panel_view(request).transform(serialize_screen_view);
+}
+
+auto show_panel(const std::string& panel) -> void {
+    const auto wire = panel_wire({.panel = panel});
+    if (wire) { return bn::mcp::open_panel(*wire); }
+    add_msg(_("This screen cannot be shown: %s"), error_text(wire.error()));
+}
+
 auto panel_view(const panel_request& request) -> std::expected<screen_view, error> {
+    if (request.panel == "scores") { return score_panel(request.row); }
+    if (request.panel == "morale") {
+        auto view = get_avatar().morale_panel();
+        view.screen_id = "panel:morale";
+        view.role = "screen";
+        return view;
+    }
     if (request.panel != "character") { return std::unexpected(error::validation_failed); }
     auto view = character_display::passive_sheet(get_avatar(), request.row);
     view.kind = "character_sheet";

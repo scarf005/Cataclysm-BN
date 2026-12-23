@@ -280,6 +280,7 @@ auto server::finish(std::ostream& /*out*/) -> bool { return true; }
 auto server::heartbeat(std::ostream& /*out*/) -> void {}
 auto server::publish_step(std::ostream& /*out*/) -> bool { return !failed_ && !eof_; }
 auto server::publish_activity(std::ostream& /*out*/) -> bool { return !failed_ && !eof_; }
+auto server::open_panel(const std::string& /*screen*/) -> void {}
 auto server::notify_loading(
     const game_client::loading_progress& /*progress*/, std::ostream& /*out*/) -> void {}
 

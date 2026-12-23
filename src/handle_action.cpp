@@ -85,7 +85,7 @@
 #include "rng.h"
 #include "safemode_ui.h"
 #include "salvage.h"
-#include "event/records.h"
+#include "engine_client/engine_client_panels.h"
 #include "sdlsound.h"
 #include "sounds.h"
 #include "utils/string_formatter.h"
@@ -3053,11 +3053,11 @@ bool game::handle_action()
                 break;
 
             case ACTION_SCORES:
-                records::show_scores();
+                engine_client::show_panel( "scores" );
                 break;
 
             case ACTION_DIARY:
-                records::show_diary();
+                engine_client::show_panel( "diary" );
                 break;
 
             case ACTION_FACTIONS:

@@ -269,6 +269,29 @@ auto read_request(const json& value, cells_request& result) -> void {
     result.max = read_position(value.at("max"));
 }
 auto read_request(const json& value, panel_request& result) -> void {
+    if (value.contains("action")) {
+        require(value.contains("epoch") && value.contains("screen_id"));
+        result.epoch = id(value, "epoch");
+        result.panel = "diary";
+        result.screen_id = id(value, "screen_id");
+        result.action = id(value, "action");
+        if (result.action == "diary:page") {
+            members(value, {"epoch", "screen_id", "action", "row"}, {"activates"});
+            result.row = id(value, "row");
+            if (value.contains("activates")) {
+                require(value.at("activates").is_boolean());
+                result.activates = value.at("activates").get<bool>();
+            }
+        } else if (result.action == "EDITED") {
+            members(value, {"epoch", "screen_id", "action", "text", "done"});
+            result.text = text(value, "text");
+            require(value.at("done").is_boolean());
+            result.done = value.at("done").get<bool>();
+        } else {
+            members(value, {"epoch", "screen_id", "action"});
+        }
+        return;
+    }
     members(value, {"epoch", "panel"}, {"row"});
     result.epoch = id(value, "epoch");
     result.panel = id(value, "panel");

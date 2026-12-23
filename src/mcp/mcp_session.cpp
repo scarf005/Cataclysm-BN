@@ -319,6 +319,10 @@ auto parting_save::cancels_prompt() -> bool {
     return false;
 }
 
+auto open_panel(const std::string& screen) -> void {
+    if (const auto leader = controller()) { leader->protocol.open_panel(screen); }
+}
+
 auto ask_save(const bool close_prompts) -> bool {
     auto& session = state();
     if (!game_session::running() || g->uquit != QUIT_NO) { return false; }

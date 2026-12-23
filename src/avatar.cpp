@@ -1,4 +1,5 @@
 #include "avatar.h"
+#include "engine_client/engine_client_component.h"
 #include "engine_client/map_perception.h"
 
 #include "action.h"
@@ -1254,15 +1255,11 @@ bool avatar::is_dead_state() const
     return Character::is_dead_state();
 }
 
-void avatar::disp_morale()
+auto avatar::morale_panel() const -> engine_client::screen_view
 {
-    int equilibrium = character_effects::calc_focus_equilibrium( *this );
-
-    int fatigue_cap = character_effects::calc_morale_fatigue_cap( this->get_fatigue() );
-
-    int pain_penalty = has_trait( trait_CENOBITE ) ? 0 : get_perceived_pain();
-
-    morale->display( equilibrium, pain_penalty, fatigue_cap );
+    const auto pain = has_trait( trait_CENOBITE ) ? 0 : get_perceived_pain();
+    return morale->panel( character_effects::calc_focus_equilibrium( *this ), pain,
+                          character_effects::calc_morale_fatigue_cap( get_fatigue() ) );
 }
 
 int avatar::get_str_base() const

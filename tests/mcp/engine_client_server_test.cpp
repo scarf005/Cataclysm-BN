@@ -1140,6 +1140,24 @@ TEST_CASE("loading notifications reach only a client that said hello", "[engine_
     CHECK(index_of(out, R"("title":"Loading")") < index_of(out, R"("done":true)"));
 }
 
+TEST_CASE("an item kill panel reaches the controller without a command", "[engine_client_server]") {
+    auto boundary = input_boundary{};
+    auto test = fixture{};
+    const auto panel = R"({"kind":"kills","screen_id":"panel:kills","role":"screen"})";
+    test.server.open_panel(panel);
+    REQUIRE(test.authority.publish_boundary());
+    test.pump(hello);
+    CHECK_FALSE(contains(test.output.str(), "bn.panel.open"));
+    test.output.str("");
+    test.server.open_panel(panel);
+    test.server.heartbeat(test.output);
+    const auto out = test.output.str();
+    CHECK(
+        contains(out, R"("method":"bn.panel.open","params":{"epoch":")" + test.authority.epoch()));
+    CHECK(contains(out, R"("screen_id":"panel:kills")"));
+    CHECK_FALSE(contains(out, "bn.command"));
+}
+
 TEST_CASE("a progress heartbeat reaches only a client that said hello", "[engine_client_server]") {
     auto boundary = input_boundary{};
     auto test = fixture{};

@@ -1,5 +1,10 @@
 #pragma once
 
+namespace engine_client
+{
+struct screen_view;
+}
+
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -147,6 +152,7 @@ class avatar : public player
 
         /** Provides the window and detailed morale data */
         void disp_morale();
+        auto morale_panel() const -> engine_client::screen_view;
         /** Resets all missions before saving character to template */
         void reset_all_missions();
 

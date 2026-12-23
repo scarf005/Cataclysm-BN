@@ -3764,7 +3764,7 @@
   {
     "type": "keybinding",
     "id": "EXPORT_DIARY",
-    "name": "Export diary to .txt",
+    "name": "Export diary to .md",
     "category": "DIARY",
     "bindings": [ { "input_method": "keyboard", "key": "e" } ]
   },

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <vector>
 
@@ -58,6 +59,9 @@ auto remember_text(const std::string& male, const std::string& female) -> void;
 /// Send what happened since the last time, and tell the player of new achievements.
 auto flush() -> void;
 
+auto diary_input() -> nlohmann::json;
+auto export_current_diary() -> void;
+auto scores_input() -> nlohmann::json;
 auto show_scores() -> void;
 auto show_kills(const kill_tracker& kills) -> void;
 auto show_diary() -> void;
