@@ -144,7 +144,6 @@ class profession
         bool is_allowed_trait( const trait_id &trait ) const;
         std::vector<trait_id> get_locked_traits() const;
         std::set<trait_id> get_forbidden_traits() const;
-        std::set<trait_id> get_allowed_traits() const;
 
         bool is_locked_bionic( const bionic_id &bionic ) const;
         bool is_forbidden_bionic( const bionic_id &bionic ) const;
@@ -152,11 +151,9 @@ class profession
         bool forbids_bionics() const;
         std::vector<bionic_id> get_locked_bionics() const;
         std::set<bionic_id> get_forbidden_bionics() const;
-        std::set<bionic_id> get_allowed_bionics() const;
 
         bool is_forbidden_spell( const spell_id &spell ) const;
         bool is_allowed_spell( const spell_id &spell ) const;
         bool forbids_spells() const;
         std::set<spell_id> get_forbidden_spells() const;
-        std::set<spell_id> get_allowed_spells() const;
 };

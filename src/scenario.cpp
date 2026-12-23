@@ -101,26 +101,6 @@ const scenario *scenario::generic()
     return &generic_scenario_id.obj();
 }
 
-// Strategy: a third of the time, return the generic scenario.  Otherwise, return a scenario,
-// weighting 0 cost scenario more likely--the weight of a scenario with cost n is 2/(|n|+2),
-// e.g., cost 1 is 2/3rds as likely, cost -2 is 1/2 as likely.
-const scenario *scenario::weighted_random()
-{
-    if( one_in( 3 ) ) {
-        return generic();
-    }
-
-    const auto &list = all_scenarios.get_all();
-    while( true ) {
-        const scenario &scen = random_entry_ref( list );
-
-        if( x_in_y( 2, std::abs( scen.point_cost() ) + 2 ) ) {
-            return &scen;
-        }
-        // else reroll in the while loop.
-    }
-}
-
 const std::vector<scenario> &scenario::get_all()
 {
     return all_scenarios.get_all();

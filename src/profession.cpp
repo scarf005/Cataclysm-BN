@@ -578,29 +578,14 @@ std::set<trait_id> profession::get_forbidden_traits() const
     return _forbidden_traits;
 }
 
-std::set<trait_id> profession::get_allowed_traits() const
-{
-    return _allowed_traits;
-}
-
 std::vector<bionic_id> profession::get_locked_bionics() const
 {
     return _starting_CBMs;
 }
 
-std::set<bionic_id> profession::get_allowed_bionics() const
-{
-    return _allowed_bionics;
-}
-
 bool profession::forbids_bionics() const
 {
     return _forbids_bionics;
-}
-
-std::set<spell_id> profession::get_allowed_spells() const
-{
-    return _allowed_spells;
 }
 
 bool profession::forbids_spells() const

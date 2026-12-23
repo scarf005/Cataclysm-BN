@@ -69,8 +69,6 @@ class scenario
 
         // these should be the only ways used to get at scenario
         static const scenario *generic(); // points to the generic, default profession
-        // return a random scenario, weighted for use w/ random character creation
-        static const scenario *weighted_random();
         static const std::vector<scenario> &get_all();
 
         /** calls @ref check_definition for each scenario */
