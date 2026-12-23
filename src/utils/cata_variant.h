@@ -119,6 +119,11 @@ template <typename T> struct convert_string_id {
     static auto is_valid(const std::string& v) -> bool { return from_string(v).is_valid(); }
 };
 
+// The same for a string_id whose objects only exp-server knows
+template <typename T> struct convert_foreign_id: convert_string_id<T> {
+    static auto is_valid(const std::string& v) -> bool { return !v.empty(); }
+};
+
 // Inherit from this struct to easily implement convert specializations for any
 // int_id type
 template <typename T> struct convert_int_id {
@@ -224,7 +229,7 @@ template <> struct convert<cata_variant_type::itype_id>: convert_string_id<itype
 
 template <> struct convert<cata_variant_type::matype_id>: convert_string_id<matype_id> {};
 
-template <> struct convert<cata_variant_type::mpalette_id>: convert_string_id<mpalette_id> {};
+template <> struct convert<cata_variant_type::mpalette_id>: convert_foreign_id<mpalette_id> {};
 
 template <> struct convert<cata_variant_type::mtype_id>: convert_string_id<mtype_id> {};
 
@@ -241,7 +246,7 @@ struct convert<cata_variant_type::npc_template_id>: convert_string_id<npc_templa
 
 template <> struct convert<cata_variant_type::oter_id>: convert_int_id<oter_id> {};
 
-template <> struct convert<cata_variant_type::palette_id>: convert_string_id<palette_id> {};
+template <> struct convert<cata_variant_type::palette_id>: convert_foreign_id<palette_id> {};
 
 template <> struct convert<cata_variant_type::skill_id>: convert_string_id<skill_id> {};
 

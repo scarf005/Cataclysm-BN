@@ -38,7 +38,7 @@
 #include "magic/magic.h"
 #include "make_static.h"
 #include "map/map.h"
-#include "mapgen/mapgen_functions.h"
+#include "mapgen/mapgen.h"
 #include "martialarts.h"
 #include "game/message_types.h"
 #include "messages.h"
@@ -2882,7 +2882,12 @@ void talk_effect_fun_t::set_mapgen_update( const JsonObject &jo, const std::stri
         update_params.npc_ = d.beta;
         const tripoint_abs_omt omt_pos = mission_util::get_om_terrain_pos( update_params );
         for( const std::string &mapgen_update_id : update_ids ) {
-            run_mapgen_update_func( mapgen_update_id, omt_pos, d.beta->chatbin.mission_selected );
+            mapgen::run_update( {
+                .id = mapgen_update_id,
+                .pos = omt_pos,
+                .goal = d.beta->chatbin.mission_selected,
+                .verify = true,
+            } );
         }
     };
 }

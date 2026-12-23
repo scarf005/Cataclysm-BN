@@ -254,8 +254,6 @@ private:
     struct lazy_omt_load_options {
         bool defer_postprocess_hooks = false;
         bool worker_safe = false;
-        bool use_selected_mapgen = false;
-        std::shared_ptr<mapgen_function> selected_mapgen;
     };
 
     load_request_handle next_handle_ = 1;

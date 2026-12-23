@@ -425,7 +425,7 @@ void start_location::add_map_extra( const tripoint_abs_omt &omtstart,
 {
     mapgen_constructor m( MAPBUFFER_REGISTRY.get( mapbuffer_registry::primary_dimension_id() ) );
     m.load( omtstart );
-    MapExtras::apply_function( map_extra, m, omtstart );
+    MapExtras::apply_function( map_extra, m );
 }
 
 void start_location::handle_heli_crash( player &u ) const

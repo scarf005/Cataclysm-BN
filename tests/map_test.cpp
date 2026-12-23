@@ -32,9 +32,9 @@
 #include "map/mapbuffer_registry.h"
 #include "map/submap_fields.h"
 #include "map_helpers.h"
+#include "mapgen/mapgen_arguments.h"
 #include "mapgen/mapgen_async.h"
 #include "mapgen/mapgen_constructor.h"
-#include "mapgen/mapgendata.h"
 #include "math/point.h"
 #include "math/rng_scope.h"
 #include "messages.h"
@@ -197,10 +197,10 @@ TEST_CASE("mapgen_items_stay_on_sealed_container_tiles", "[mapgen][item][regress
     REQUIRE(tm.has_flag("SEALED", target));
     REQUIRE(tm.has_flag("CONTAINER", target));
 
-    SECTION("mapgen spawn_item places the item on the sealed target tile") {
+    SECTION("mapgen add_item_or_charges places the item on the sealed target tile") {
         const auto item_id = itype_id("sheet_metal");
 
-        tm.spawn_item(target, item_id);
+        CHECK_FALSE(tm.add_item_or_charges(target, item::spawn(item_id)));
 
         auto target_items = tm.i_at(target);
         REQUIRE(target_items.size() == 1);
@@ -2258,8 +2258,7 @@ TEST_CASE("makes_the_same_map_for_a_tile_with_any_game_rng", "[map][rng]") {
     const auto make = [&](const unsigned int engine_seed, const bool worker_safe) {
         buffer.unload_omt(omt, false);
         rng_set_engine_seed(engine_seed);
-        REQUIRE(buffer.generate_omt(omt, {.worker_safe = worker_safe, .selected_mapgen = nullptr})
-                    .is_generated());
+        REQUIRE(buffer.generate_omt(omt, {.worker_safe = worker_safe}).is_generated());
         auto terrain = std::vector<ter_id>{};
         for (const auto offset : {point_zero, point_east, point_south, point_south_east}) {
             const auto* const sm = buffer.lookup_submap_in_memory(sm_pos + offset);
@@ -2338,11 +2337,9 @@ TEST_CASE("gives_a_postprocess_hook_the_same_numbers_on_either_path", "[map][rng
         overmaps.ter_set(omt, old_terrain);
     });
     overmaps.ter_set(omt, oter_id("test_random_map"));
-    REQUIRE(buffer.generate_omt(omt, {.defer_postprocess_hooks = false, .selected_mapgen = nullptr})
-                .is_generated());
+    REQUIRE(buffer.generate_omt(omt, {.defer_postprocess_hooks = false}).is_generated());
     buffer.unload_omt(omt, false);
-    REQUIRE(buffer.generate_omt(omt, {.defer_postprocess_hooks = true, .selected_mapgen = nullptr})
-                .is_generated());
+    REQUIRE(buffer.generate_omt(omt, {.defer_postprocess_hooks = true}).is_generated());
     run_deferred_mapgen_hooks();
     REQUIRE(draws.size() == 2);
     CHECK(draws[0] == draws[1]);

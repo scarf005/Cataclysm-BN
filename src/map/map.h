@@ -1381,27 +1381,9 @@ public:
     /** Returns true if there is a flammable item or field or the furn/terrain is flammable at p */
     auto is_flammable(const tripoint_bub_ms& p) -> bool;
     auto random_outdoor_tile() -> tripoint_bub_ms;
-    // mapgen
-
-    void draw_line_ter(const ter_id& type, const tripoint_bub_ms& p1, const tripoint_bub_ms& p2);
-    void draw_line_furn(const furn_id& type, const tripoint_bub_ms& p1, const tripoint_bub_ms& p2);
     void draw_fill_background(const ter_id& type);
-    void draw_fill_background(ter_id (*f)());
-    void draw_fill_background(const weighted_int_list<ter_id>& f);
-
-    void draw_square_ter(const ter_id& type, const tripoint_bub_ms& p1, const tripoint_bub_ms& p2);
-    void draw_square_furn(
-        const furn_id& type, const tripoint_bub_ms& p1, const tripoint_bub_ms& p2);
-    void draw_square_ter(ter_id (*f)(), const tripoint_bub_ms& p1, const tripoint_bub_ms& p2);
-    void draw_square_ter(
-        const weighted_int_list<ter_id>& f, const tripoint_bub_ms& p1, const tripoint_bub_ms& p2);
     void draw_rough_circle_ter(const ter_id& type, const tripoint_bub_ms& p, int rad);
     void draw_rough_circle_furn(const furn_id& type, const tripoint_bub_ms& p, int rad);
-    void draw_circle_ter(const ter_id& type, const rl_vec2d& p, int zlev, double rad);
-    void draw_circle_ter(const ter_id& type, const tripoint_bub_ms& p, int rad);
-    void draw_circle_furn(const furn_id& type, const tripoint_bub_ms& p, int rad);
-
-    void add_corpse(const tripoint_bub_ms& p);
 
     // Terrain changing functions
     // Change all instances of $from->$to
@@ -1910,18 +1892,10 @@ public:
         const mongroup_id& group, const int chance, const tripoint_bub_ms& p1,
         const tripoint_bub_ms& p2, const float density, const bool individual = false,
         const bool friendly = false, const std::string& name = "NONE", const int mission_id = -1);
-    void place_gas_pump(const tripoint_bub_ms& p, int charges, const itype_id& fuel_type);
-    void place_gas_pump(const tripoint_bub_ms& p, int charges);
-    // 6 liters at 250 ml per charge
-    void place_toilet(const tripoint_bub_ms& p, int charges = 6 * 4);
-    void place_vending(
-        const tripoint_bub_ms& p, const item_group_id& type, bool reinforced = false);
     // places an NPC, if static NPCs are enabled or if force is true
     auto place_npc(
         const tripoint_bub_ms& p, const string_id<npc_template>& type, bool force = false)
         -> character_id;
-    void apply_faction_ownership(
-        const tripoint_bub_ms& p1, const tripoint_bub_ms& p2, const faction_id& id);
     void add_spawn(
         const mtype_id& type, int count, const tripoint_bub_ms& p, bool friendly = false,
         int faction_id = -1, int mission_id = -1, const std::string& name = "NONE") const;
@@ -2030,7 +2004,6 @@ public:
 
     auto getmapsize() const -> int { return my_MAPSIZE; }
 
-    // Not protected/private for mapgen_functions.cpp access
     // Rotates the current map 90*turns degrees clockwise
     // Useful for houses, shops, etc
     // @param turns number of 90 clockwise turns to make

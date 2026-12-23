@@ -11,7 +11,6 @@
 #include "mapbuffer.h"
 #include "mapbuffer_registry.h"
 #include "mapgen/mapgen_async.h"
-#include "mapgen/mapgen_functions.h"
 #include "math/point.h"
 #include "overmap/omdata.h"
 #include "profile.h"
@@ -349,8 +348,6 @@ auto submap_load_manager::load_lazy_omt_zlevel_data(
             {
                 .defer_postprocess_hooks = options.defer_postprocess_hooks,
                 .worker_safe = options.worker_safe,
-                .use_selected_mapgen = options.use_selected_mapgen,
-                .selected_mapgen = options.selected_mapgen,
             });
     }
     return result;
@@ -378,8 +375,6 @@ auto submap_load_manager::complete_lazy_omt_result_on_main_thread(
         {
             .defer_postprocess_hooks = true,
             .worker_safe = false,
-            .use_selected_mapgen = true,
-            .selected_mapgen = result.generation.selected_mapgen,
         });
 }
 
@@ -453,49 +448,11 @@ auto submap_load_manager::start_lazy_omt_job(const omt_key& key) -> lazy_omt_sta
             {
                 .defer_postprocess_hooks = true,
                 .worker_safe = false,
-                .use_selected_mapgen = false,
-                .selected_mapgen = nullptr,
             });
         return {
             .started = true,
             .generated = result.generated(),
         };
-    }
-
-    if (mapgen_has_any_direct_lua_generator()) {
-        const auto terrain_type = get_overmapbuffer(key.first).ter(key.second);
-        const auto mapgen_id = terrain_type->get_mapgen_id();
-        if (mapgen_id_has_direct_lua_generator(mapgen_id)) {
-            const auto selected_mapgen = pick_mapgen_func_at(key.first, key.second);
-            if (mapgen_function_needs_main_thread(selected_mapgen)) {
-                auto result = load_lazy_omt_zlevel_data(
-                    mb, key.second,
-                    {
-                        .defer_postprocess_hooks = true,
-                        .worker_safe = false,
-                        .use_selected_mapgen = true,
-                        .selected_mapgen = selected_mapgen,
-                    });
-                return {
-                    .started = true,
-                    .generated = result.generated(),
-                };
-            }
-
-            lazy_omt_futures_.emplace(
-                key,
-                get_thread_pool().submit_returning([&mb, omt_addr = key.second, selected_mapgen]() {
-                    return load_lazy_omt_zlevel_data(
-                        mb, omt_addr,
-                        {
-                            .defer_postprocess_hooks = true,
-                            .worker_safe = true,
-                            .use_selected_mapgen = true,
-                            .selected_mapgen = selected_mapgen,
-                        });
-                }));
-            return {.started = true};
-        }
     }
 
     lazy_omt_futures_
@@ -505,8 +462,6 @@ auto submap_load_manager::start_lazy_omt_job(const omt_key& key) -> lazy_omt_sta
                 {
                     .defer_postprocess_hooks = true,
                     .worker_safe = true,
-                    .use_selected_mapgen = false,
-                    .selected_mapgen = nullptr,
                 });
         }));
     return {.started = true};
@@ -894,8 +849,6 @@ auto submap_load_manager::update(bool defer_lazy_border_work) -> void {
                         {
                             .defer_postprocess_hooks = true,
                             .worker_safe = false,
-                            .use_selected_mapgen = false,
-                            .selected_mapgen = nullptr,
                         });
                     if (result.is_generated()) {
                         ++generated_zlevels;

@@ -26,7 +26,6 @@
 #include "map_iterator.h"
 #include "mapgen/mapgen.h"
 #include "mapgen/mapgen_constructor.h"
-#include "mapgen/mapgen_functions.h"
 #include "mapgen/mapgen_server.h"
 #include "math/line.h"
 #include "math/rng_scope.h"
@@ -493,12 +492,8 @@ static void load_overmap_terrain_mapgens(
     const JsonObject& jo, const std::string& id_base, const std::string& suffix = "") {
     const std::string fmapkey(id_base + suffix);
     const std::string jsonkey("mapgen" + suffix);
-    register_mapgen_function(fmapkey);
     if (jo.has_array(jsonkey)) {
-        for (JsonObject jio : jo.get_array(jsonkey)) {
-            // NOLINTNEXTLINE(cata-use-named-point-constants)
-            load_and_add_mapgen_function(jio, fmapkey, point_rel_omt::zero(), point_rel_omt(1, 1));
-        }
+        for (JsonObject jio : jo.get_array(jsonkey)) { load_mapgen_of_terrain(jio, fmapkey); }
     }
 }
 
@@ -705,48 +700,6 @@ auto oter_t::get_rotation() const -> int {
 auto oter_t::type_is(const oter_type_id& type_id) const -> bool { return type->id.id() == type_id; }
 
 auto oter_t::type_is(const oter_type_t& type) const -> bool { return this->type == &type; }
-
-auto oter_t::has_connection(om_direction::type dir) const -> bool {
-    // TODO: It's a DAMN UGLY hack. Remove it as soon as possible.
-    static const oter_str_id road_manhole("road_nesw_manhole");
-    if (id == road_manhole) { return true; }
-    return om_lines::has_segment(line, dir);
-}
-
-auto oter_t::is_hardcoded() const -> bool {
-    // TODO: This set only exists because so does the monstrous 'if-else' statement in @ref
-    // map::draw_map(). Get rid of both.
-    static const std::set<std::string> hardcoded_mapgen =
-        {"looted_building", // pseudo-terrain
-         "mine",
-         "mine_down",
-         "mine_finale",
-         "temple",
-         "temple_finale",
-         "temple_stairs"};
-
-    return hardcoded_mapgen.contains(get_mapgen_id());
-}
-
-void overmap_terrains::check_consistency() {
-    for (const auto& elem : terrains.get_all()) {
-        const std::string mid = elem.get_mapgen_id();
-
-        if (mid.empty()) { continue; }
-
-        const bool exists_hardcoded = elem.is_hardcoded();
-
-        if (has_mapgen_for(mid)) {
-            if (test_mode && exists_hardcoded) {
-                debugmsg(
-                    "Mapgen terrain \"%s\" exists in both JSON and a hardcoded function.  Consider removing the latter.",
-                    mid.c_str());
-            }
-        } else if (!exists_hardcoded) {
-            debugmsg("No mapgen terrain exists for \"%s\".", mid.c_str());
-        }
-    }
-}
 
 void overmap_terrains::finalize() {
     if (!region_settings_map.contains("default")) {
@@ -2298,10 +2251,6 @@ auto overmap_special::place(overmap& om, const tripoint_om_omt& origin, om_direc
     return data_->place(om, origin, dir, *this);
 }
 
-auto overmap_special::get_args(const mapgendata& md) const -> mapgen_arguments {
-    return mapgen_params_.get_args(md, mapgen_parameter_scope::overmap_special);
-}
-
 void overmap_special::load(const JsonObject& jo, const std::string& src) {
     const bool strict = is_strict_enabled(src);
     // city_building is just an alias of overmap_special
@@ -2430,11 +2379,6 @@ void overmap_special::finalize() {
         .finalize("overmap special " + id.str(), default_locations_);
 
     for (auto& elem : connections) { elem.finalize(); }
-    std::string context = string_format("overmap_special %s", id.str());
-    for (oter_str_id& t : all_terrains()) {
-        std::string mapgen_id = t->get_mapgen_id();
-        mapgen_params_.check_and_merge(get_map_special_params(mapgen_id), context);
-    }
 }
 
 void overmap_special::check() const {
@@ -2739,20 +2683,6 @@ auto overmap::mapgen_args(const tripoint_om_omt& p) -> std::optional<mapgen_argu
     auto it = mapgen_args_index.find(p);
     if (it == mapgen_args_index.end()) { return nullptr; }
     return &mapgen_arg_storage[it->second];
-}
-
-auto overmap::get_mapgen_args_slot(const tripoint_om_omt& p) -> overmap::mapgen_args_slot {
-    auto it = mapgen_args_index.find(p);
-    if (it == mapgen_args_index.end()) { return {}; }
-    const int idx = it->second;
-    return {&mapgen_arg_storage[idx], &mapgen_args_init_flags_[idx]};
-}
-
-void overmap::sync_mapgen_args_init_flags() {
-    mapgen_args_init_flags_.assign(mapgen_arg_storage.size(), 0);
-    for (size_t i = 0; i < mapgen_arg_storage.size(); ++i) {
-        if (mapgen_arg_storage[i].has_value()) { mapgen_args_init_flags_[i] = 1; }
-    }
 }
 
 auto overmap::seen(const tripoint_om_omt& p) -> bool& {
@@ -4028,7 +3958,6 @@ auto overmap::place_special(
     // Link grid and mapgens
     const int args_index = mapgen_arg_storage.size();
     mapgen_arg_storage.emplace_back();
-    mapgen_args_init_flags_.push_back(0);
     for (const tripoint_om_omt& location : result.omts_used) {
         mapgen_args_index[location] = args_index;
         overmap_special_placements[location] = special.id;
@@ -4513,10 +4442,6 @@ auto oter_get_rotation_dir(const oter_id& oter) -> om_direction::type {
         if (oter.id().str().ends_with(rot_s)) { return rot; }
     }
     return om_direction::type::invalid;
-}
-
-auto oter_get_rotations(const oter_id& oter) -> int {
-    return om_direction::get_num_cw_rotations(oter_get_rotation_dir(oter));
 }
 
 auto oter_get_rotation_string(const oter_id& oter) -> const std::string& {

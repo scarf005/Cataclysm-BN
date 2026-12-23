@@ -1,15 +1,16 @@
 ﻿#include "../src/map/map.h"
-#include "../src/overmap/overmap.h"
 #include "../src/overmap/overmapbuffer.h"
 #include "calendar.h"
+#include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
-#include "enums.h"
 #include "map/mapbuffer_registry.h"
 #include "mapgen/map_extras.h"
 #include "mapgen/mapgen_constructor.h"
 #include "math/point.h"
 #include "math/rng_scope.h"
+#include "overmap/omdata.h"
+#include "overmap/overmap.h"
 #include "rng.h"
 #include "state_helpers.h"
 #include "type_id.h"
@@ -22,8 +23,12 @@
 #include <utility>
 #include <vector>
 
+/// Makes the squares of 40 or more bridges, whose maps roll the minefield one time in five. One of
+/// them must have it.
 TEST_CASE("mx_minefield real spawn", "[.][map_extra][overmap]") {
     clear_all_state();
+    const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
+    disable_mapgen = false;
     // Each bridgehead rolls the extra one time in five: dice of its own keep the outcome the same
     // whatever the cases before it rolled.
     const auto seeded = rng_scope(1);
@@ -68,6 +73,8 @@ TEST_CASE("mx_minefield real spawn", "[.][map_extra][overmap]") {
     CHECK(successes > 0);
 }
 
+/// Lets exp-server put the minefield on a bridgehead between a bridge and a road, in each of the
+/// four directions. The game must note the extra, which it does only if the extra fitted there.
 TEST_CASE("mx_minefield theoretical spawn", "[map_extra][overmap][!mayfail]") {
     clear_all_state();
     overmap& om = ACTIVE_OVERMAP_BUFFER.get(point_abs_om());
@@ -92,18 +99,20 @@ TEST_CASE("mx_minefield theoretical spawn", "[map_extra][overmap][!mayfail]") {
             tm.load(project_combine(om.pos(), center));
 
             const string_id<map_extra> mx_minefield("mx_minefield");
-            const map_extra_pointer mx_func = MapExtras::get_function(mx_minefield.str());
+            MapExtras::apply_function(mx_minefield, tm);
 
-            return mx_func(tm, tm.get_abs_omt());
+            const auto note = std::pair(tm.get_abs_omt().xy(), mx_minefield);
+            return std::ranges::contains(ACTIVE_OVERMAP_BUFFER.get_all_extras(0), note);
         };
 
     // Pick a point in the middle of the overmap so we don't go out of bounds when setting up
-    // our terrains.
-    const tripoint_om_omt target(90, 90, 0);
+    // our terrains. Each direction has a place of its own, so that no note counts for another.
+    auto target = tripoint_om_omt(90, 90, 0);
 
     // Check that for each direction (north, south, east, west) the map extra generates
     // successfully.
     for (om_direction::type dir : om_direction::all) {
+        target += tripoint_rel_omt(5, 0, 0);
         CHECK(setup_terrain_and_generate(target, dir));
     }
 }

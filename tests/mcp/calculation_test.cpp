@@ -43,6 +43,7 @@
 #    include <csignal>
 #    include <fcntl.h>
 #    include <functional>
+#    include <future>
 #    include <memory>
 #    include <netinet/in.h>
 #    include <optional>
@@ -175,128 +176,7 @@ auto fake_weather(const json& request) -> std::string {
     return line_of(request, {{"result", result}});
 }
 
-/// A square of grass with an oak, a later pine, a shrub and a young tree.
-struct planted_tile {
-    // The grove comes from its own calculation, as in a game where exp-server makes no maps.
-    planted_tile()
-        : before(mapgen_server::use(nullptr)),
-          ground(MAPBUFFER_REGISTRY.get(mapbuffer_registry::primary_dimension_id())) {
-        ground.reset_scratch_omt(omt, ter_id("t_grass"), f_null, tr_null);
-        ACTIVE_OVERMAP_BUFFER.delete_extra(omt);
-        ground.ter_set(point_omt_ms(0, 23), ter_id("t_tree"));
-        ground.ter_set(point_omt_ms(1, 0), ter_id("t_tree_pine"));
-        ground.ter_set(point_omt_ms(4, 4), ter_id("t_shrub"));
-        ground.ter_set(point_omt_ms(5, 5), ter_id("t_tree_young"));
-    }
-    planted_tile(const planted_tile&) = delete;
-    auto operator=(const planted_tile&) -> planted_tile& = delete;
-    ~planted_tile() { mapgen_server::use(before); }
-
-    auto terrains() const -> std::vector<ter_id> {
-        auto found = std::vector<ter_id>{};
-        for (auto x = 0; x < 24; ++x) {
-            for (auto y = 0; y < 24; ++y) { found.push_back(ground.ter(point_omt_ms(x, y))); }
-        }
-        return found;
-    }
-
-    auto grow() -> void { MapExtras::apply_function("mx_grove", ground, omt); }
-    auto recorded() const -> bool { return ACTIVE_OVERMAP_BUFFER.has_extra(omt); }
-
-    json before;
-    tripoint_abs_omt omt{90, 90, 0};
-    mapgen_constructor ground;
-};
 } // namespace
-
-/// Grows a grove through the public name of the map extra, as map generation and mods do.
-/// Started by `exp-server --calculate-for`, this asks the real server. Otherwise a script gives the
-/// answer that the real one gives. Either way the last tree in column order must win, the grass
-/// must stay, and the overmap must record the extra. A young tree stays, because no terrain gets
-/// TFLAG_YOUNG.
-TEST_CASE("mx_grove turns trees and shrubs into the last tree", "[calculation][map_extra]") {
-    clear_all_state();
-    auto script_server = std::optional<scripted_server>{};
-    if (calculation::configured_server().port == 0) {
-        script_server.emplace([](const json& request) {
-            const auto& input = request.at("params");
-            CHECK(request.at("method") == "mapgen.grove/1");
-            CHECK(input.at("cells").size() == 576);
-            CHECK(input.at("kinds").at(input.at("cells").at(24).get<int>()).at("tree") == true);
-            CHECK(input.at("kinds").at(input.at("cells").at(100).get<int>()).at("shrub") == true);
-            const auto grove = json{{"kind", input.at("cells").at(24)}, {"cells", {23, 24, 100}}};
-            return line_of(request, {{"result", grove}});
-        });
-    }
-    auto tile = planted_tile{};
-    auto expected = tile.terrains();
-    for (const auto square : {23, 24, 100}) { expected.at(square) = ter_id("t_tree_pine"); }
-    tile.grow();
-    CHECK(tile.terrains() == expected);
-    CHECK(tile.recorded());
-}
-
-/// Without a tree there is no grove: the ground stays and the overmap records nothing.
-/// This is an ordinary answer, so nobody hears of a failure.
-TEST_CASE("mx_grove without a tree changes and records nothing", "[calculation][map_extra]") {
-    clear_all_state();
-    auto script_server = std::optional<scripted_server>{};
-    if (calculation::configured_server().port == 0) {
-        script_server.emplace([](const json& request) {
-            return line_of(request, {{"result", nullptr}});
-        });
-    }
-    auto tile = planted_tile{};
-    tile.ground.ter_set(point_omt_ms(0, 23), ter_id("t_grass"));
-    tile.ground.ter_set(point_omt_ms(1, 0), ter_id("t_grass"));
-    const auto before = tile.terrains();
-    CHECK(capture_debugmsg_during([&] { tile.grow(); }).empty());
-    CHECK(tile.terrains() == before);
-    CHECK_FALSE(tile.recorded());
-}
-
-/// Every wrong answer must leave all 576 squares and the overmap alone and reach the player as an
-/// error. The last answers are right except for one square, which would show a half-written grove.
-TEST_CASE("a failed grove leaves the forest whole and is reported", "[calculation][map_extra]") {
-    clear_all_state();
-    const auto result = [](json value) -> script {
-        return [value = std::move(value)](const json& request) {
-            return line_of(request, {{"result", value}});
-        };
-    };
-    const auto text = [](std::string line) -> script {
-        return [line = std::move(line)](const json&) { return line; };
-    };
-    const auto answers = std::vector<script>{
-        text(""),
-        text("not json\n"),
-        text("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":null}\n"),
-        text("[]\n"),
-        [](const json& request) { return line_of(request, json::object()); },
-        [](const json& request) {
-            return line_of(request, {{"error", {{"code", -32601}, {"message", "unknown"}}}});
-        },
-        [](const json& request) { return line_of(request, {{"result", nullptr}}) + "more\n"; },
-        result(7),
-        result({{"kind", 1}}),
-        result({{"kind", 99}, {"cells", {1}}}),
-        result({{"kind", -1}, {"cells", {1}}}),
-        result({{"kind", 1}, {"cells", {1, 576}}}),
-        result({{"kind", 1}, {"cells", {1, -1}}}),
-        result({{"kind", 1}, {"cells", {1, "2"}}}),
-    };
-    for (auto i = size_t{0}; i < answers.size(); ++i) {
-        CAPTURE(i);
-        const auto server = scripted_server(answers.at(i));
-        auto tile = planted_tile{};
-        const auto before = tile.terrains();
-        const auto message = capture_debugmsg_during([&] { tile.grow(); });
-        CHECK(message.find("mapgen.grove/1") != std::string::npos);
-        CHECK(message.find("secret") == std::string::npos);
-        CHECK(tile.terrains() == before);
-        CHECK_FALSE(tile.recorded());
-    }
-}
 
 /// Map generation runs on worker threads, which cannot show a message. Their report must reach the
 /// player on the main thread, and only once.
@@ -520,6 +400,13 @@ TEST_CASE("the data for overmaps is checked when a world loads", "[calculation][
     CHECK_THROWS_WITH(check(), Catch::Contains("no such road"));
 }
 
+/// The data has no faults.
+const auto no_findings = json{
+    {"skipped", json::array()},
+    {"without_map", json::array()},
+    {"beside_lua", json::object()},
+    {"special_params", json::object()}};
+
 /// Let the configured server open the world, because a scripted one cannot. Its script answers
 /// every request for the world with `no_overmap`.
 auto open_world() -> void { g->get_active_world()->file_exist("none"); }
@@ -565,16 +452,17 @@ TEST_CASE("an overmap that exp-server refuses is not saved", "[calculation][over
     CHECK_FALSE(std::ranges::contains(world_requests, "world.put"));
 }
 
-/// exp-server makes every map but those of Lua. What only the game can do comes after it.
+/// exp-server makes this map. What only the game can do comes after it.
 TEST_CASE("a map from exp-server comes with all its parts", "[calculation][mapgen]") {
     clear_all_state();
     const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
     disable_mapgen = false;
-    const auto is_lua = GENERATE(false, true);
     const auto refused = GENERATE(false, true);
     const auto has_part = GENERATE(false, true);
     auto requests = 0;
+    open_world();
     const auto server = scripted_server([&](const json& request) {
+        if (is_for_world(request)) { return line_of(request, no_overmap); }
         ++requests;
         CHECK(request.at("method") == "mapgen.generate/1");
         const auto& square = request.at("params").at("squares").at(0);
@@ -610,15 +498,12 @@ TEST_CASE("a map from exp-server comes with all its parts", "[calculation][mapge
               {{"cause", "no such rock"}, {"text", "the next map has no such rock"}}}}};
         return line_of(request, {{"result", {{"squares", json::array({made})}}}});
     });
-    auto findings = json{{"lua", json::array()}, {"skipped", json::array()}};
-    if (is_lua) { findings["lua"].push_back("test_random_map"); }
     auto& buffer = MAPBUFFER;
     auto& overmaps = get_overmapbuffer(buffer.get_dimension_id());
     const auto omt = project_to<coords::omt>(get_avatar().abs_pos()) + tripoint_rel_omt(50, 58, 0);
     const auto old_terrain = overmaps.ter(omt);
-    const auto before = mapgen_server::use(findings);
+    mapgen_server::use(no_findings);
     const auto cleanup = on_out_of_scope([&] {
-        mapgen_server::use(before);
         buffer.unload_omt(omt, false);
         overmaps.ter_set(omt, old_terrain);
     });
@@ -632,9 +517,9 @@ TEST_CASE("a map from exp-server comes with all its parts", "[calculation][mapge
     const auto message = capture_debugmsg_during([&] {
         CHECK(buffer.generate_omt(omt, {}).is_generated());
     });
-    CHECK(requests == (is_lua ? 0 : 1));
-    CHECK(message.contains("no such chunk") == (refused && !is_lua));
-    if (is_lua || refused) { return; }
+    CHECK(requests == 1);
+    CHECK(message.contains("no such chunk") == refused);
+    if (refused) { return; }
     CHECK(message.contains("the first map"));
     CHECK_FALSE(message.contains("the next map"));
     const auto at = [&](const point& offset) {
@@ -654,6 +539,53 @@ TEST_CASE("a map from exp-server comes with all its parts", "[calculation][mapge
     CHECK(at(point_east)->get_signage({1, 2}) == (has_part ? "" : "Closed"));
 }
 
+/// The main thread can want a square that a worker makes at that moment. It has to wait and to take
+/// the same map, because a second one would bring its monsters and people again.
+TEST_CASE("two threads do not make the same square", "[calculation][mapgen]") {
+    clear_all_state();
+    const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
+    disable_mapgen = false;
+    auto requests = std::atomic<int>{0};
+    auto is_asked = std::promise<void>{};
+    open_world();
+    const auto server = scripted_server([&](const json& request) {
+        if (is_for_world(request)) { return line_of(request, no_overmap); }
+        if (++requests == 1) {
+            is_asked.set_value();
+            // Time for the main thread to come to the same square.
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
+        const auto ground = json::array({json::array({"t_grass", SEEX * SEEY})});
+        const auto part = json{{"terrain", ground}, {"furniture", json::array()}};
+        const auto made = json{
+            {"args", nullptr},
+            {"faults", json::array()},
+            {"effects", json::array()},
+            {"submaps", json::array({part, part, part, part})}};
+        return line_of(request, {{"result", {{"squares", json::array({made})}}}});
+    });
+    auto& buffer = MAPBUFFER;
+    auto& overmaps = get_overmapbuffer(buffer.get_dimension_id());
+    const auto omt = project_to<coords::omt>(get_avatar().abs_pos()) + tripoint_rel_omt(50, 58, 0);
+    const auto old_terrain = overmaps.ter(omt);
+    const auto cleanup = on_out_of_scope([&] {
+        buffer.unload_omt(omt, false);
+        overmaps.ter_set(omt, old_terrain);
+    });
+    overmaps.ter_set(omt, oter_id("test_random_map"));
+    mapgen_server::use(no_findings);
+    // The scripted server talks to one thread at a time, so this one has to end, unlike a worker.
+    auto worker = std::async(std::launch::async, [&] {
+        return buffer.generate_omt(omt, {.defer_postprocess_hooks = true, .worker_safe = true})
+            .is_generated();
+    });
+    is_asked.get_future().wait();
+    CHECK_FALSE(buffer.generate_omt(omt, {}).is_generated());
+    CHECK(buffer.lookup_submap_in_memory(project_to<coords::sm>(omt)) != nullptr);
+    CHECK(worker.get());
+    CHECK(requests == 1);
+}
+
 /// A vehicle of an answer is on the map at once: it has an owner, and the next change finds it.
 TEST_CASE("a vehicle from exp-server can be found and wrecked", "[calculation][mapgen][vehicle]") {
     clear_all_state();
@@ -671,7 +603,9 @@ TEST_CASE("a vehicle from exp-server can be found and wrecked", "[calculation][m
     const auto owner = [](const std::string& faction) {
         return json{{"effect", "owner"}, {"at", {12, 12}}, {"to", {23, 23}}, {"faction", faction}};
     };
+    open_world();
     const auto server = scripted_server([&](const json& request) {
+        if (is_for_world(request)) { return line_of(request, no_overmap); }
         const auto& square = request.at("params").at("squares").at(0);
         CHECK(request.at("params").at("clock").at("now") == to_turn<int>(calendar::turn));
         auto made = json{{"args", nullptr}, {"faults", json::array()}};
@@ -697,9 +631,7 @@ TEST_CASE("a vehicle from exp-server can be found and wrecked", "[calculation][m
     const auto offset = is_near ? tripoint_rel_omt(1, 1, 0) : tripoint_rel_omt(50, 58, 0);
     const auto omt = project_to<coords::omt>(get_avatar().abs_pos()) + offset;
     const auto old_terrain = overmaps.ter(omt);
-    const auto before = mapgen_server::use({{"lua", json::array()}, {"skipped", json::array()}});
     const auto cleanup = on_out_of_scope([&] {
-        mapgen_server::use(before);
         overmaps.ter_set(omt, old_terrain);
         clear_all_state();
     });
@@ -727,7 +659,7 @@ TEST_CASE("a vehicle from exp-server can be found and wrecked", "[calculation][m
         CHECK(found()->get_owner() == faction_id("test_owner"));
         REQUIRE(m.load(omt));
     }
-    MapExtras::apply_function(string_id<map_extra>("mx_null"), m, omt);
+    MapExtras::apply_function(string_id<map_extra>("mx_test_path_cost"), m);
     const auto& vehicles = buffer.lookup_submap_in_memory(corner)->vehicles;
     REQUIRE(vehicles.size() == 1);
     CHECK(vehicles.front()->name == "Wreckage");

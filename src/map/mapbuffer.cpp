@@ -65,6 +65,7 @@
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <exception>
 #include <functional>
@@ -3190,10 +3191,50 @@ auto mapbuffer::preload_omt(const tripoint_abs_omt& omt_addr) -> bool {
     return true;
 }
 
+namespace {
+
+/// The right of one thread to make a square. A lazy worker and the main thread can want the same
+/// one at the same time, and its monsters, notes and people would come twice.
+class omt_claim {
+public:
+    explicit omt_claim(const mapbuffer& buffer, const tripoint_abs_omt& pos): key_(&buffer, pos) {
+        auto lock = std::unique_lock(mutex_);
+        // A thread that makes a square already must not wait, as others may wait for that one.
+        if (held_ == 0) {
+            is_free_.wait(lock, [&] { return !claimed_.contains(key_); });
+        }
+        is_owner_ = claimed_.insert(key_).second;
+        ++held_;
+    }
+    omt_claim(const omt_claim&) = delete;
+    auto operator=(const omt_claim&) -> omt_claim& = delete;
+    ~omt_claim() {
+        --held_;
+        if (!is_owner_) { return; }
+        const auto lock = std::scoped_lock(mutex_);
+        claimed_.erase(key_);
+        is_free_.notify_all();
+    }
+
+private:
+    using key = std::pair<const mapbuffer*, tripoint_abs_omt>;
+
+    inline static auto mutex_ = std::mutex{};
+    inline static auto is_free_ = std::condition_variable{};
+    inline static auto claimed_ = std::set<key>{};
+    inline static thread_local auto held_ = 0;
+
+    key key_;
+    bool is_owner_ = false;
+};
+
+} // namespace
+
 auto mapbuffer::generate_omt(
     const tripoint_abs_omt& omt_addr, const mapbuffer_generate_omt_options& options)
     -> mapgen_result {
     ZoneScopedN("mapbuffer_generate_omt");
+    const auto claim = omt_claim(*this, omt_addr);
     const auto base = project_to<coords::sm>(omt_addr);
     const auto all_loaded =
         lookup_submap_in_memory(base) && lookup_submap_in_memory(base + point_east)
@@ -3214,7 +3255,6 @@ auto mapbuffer::generate_omt(
         return {
             .status =
                 generated ? mapgen_result_status::generated : mapgen_result_status::not_generated,
-            .selected_mapgen = nullptr,
         };
     }
 
@@ -3226,17 +3266,12 @@ auto mapbuffer::generate_omt(
             {
                 .defer_postprocess_hooks = options.defer_postprocess_hooks,
                 .worker_safe = options.worker_safe,
-                .use_selected_mapgen = true,
-                .selected_mapgen =
-                    options.use_selected_mapgen
-                        ? options.selected_mapgen
-                        : pick_mapgen_func_at(dimension_id_, omt_addr),
             });
         if (generate_result.needs_main_thread()) { return generate_result; }
         if (!generate_result.is_generated()) { return generate_result; }
     }
     run_omt_pillar_post_pass_if_complete(omt_addr.xy());
-    return {.status = mapgen_result_status::generated, .selected_mapgen = nullptr};
+    return {.status = mapgen_result_status::generated};
 }
 
 auto mapbuffer::run_omt_pillar_post_pass_if_complete(const point_abs_omt& omt_pos) -> bool {

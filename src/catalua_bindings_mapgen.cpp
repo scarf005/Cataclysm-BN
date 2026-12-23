@@ -1,6 +1,5 @@
 #include "catalua_bindings.h"
 #include "catalua_bindings_utils.h"
-#include "catalua/catalua_coord.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
 #include "map/map.h"
@@ -43,8 +42,8 @@ void cata::detail::reg_mapgendata( sol::state &lua )
     luna::set_fx( ut, "get_nesw", []( mapgendata & dat, int i ) { return dat.t_nesw[i]; } );
     DOC( "Gets the z-level that it is generated at." );
     luna::set_fx( ut, "zlevel", []( mapgendata & dat ) { return dat.zlevel(); } );
-    DOC( "Sets the direction of the mapgen." );
-    luna::set_fx( ut, "set_dir", []( mapgendata & dat, int i, int j ) { return dat.set_dir( i, j ); } );
+    DOC( "Does nothing. Older generators call it." );
+    luna::set_fx( ut, "set_dir", []( mapgendata &, int, int ) {} );
     DOC( "Gets rotation" );
     luna::set_fx( ut, "get_rotation", []( mapgendata & dat ) { return dat.terrain_type()->get_rotation(); } );
     DOC( "Gets rotation string" );
@@ -53,10 +52,10 @@ void cata::detail::reg_mapgendata( sol::state &lua )
     luna::set_fx( ut, "fill_groundcover", []( mapgendata & dat ) { dat.fill_groundcover(); } );
     DOC( "Generates Nested Mapgen" );
     luna::set_fx( ut, "nest", [&]( mapgendata & dat, std::string nested, const point_rel_ms & pos ) {
-        call_mapgen_function( nested, dat, true, pos );
+        mapgen::nest_in( dat, nested, pos );
     } );
     DOC( "Generates Normal Mapgen" );
     luna::set_fx( ut, "generate", [&]( mapgendata & dat, std::string mapgen ) {
-        call_mapgen_function( mapgen, dat, false, point_rel_ms::zero() );
+        mapgen::generate_in( dat, mapgen );
     } );
 }

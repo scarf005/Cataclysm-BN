@@ -17,7 +17,7 @@
 #include "map/map.h"
 #include "map/mapdata.h"
 #include "map_iterator.h"
-#include "mapgen/mapgen_functions.h"
+#include "mapgen/mapgen.h"
 #include "messages.h"
 #include "monster.h"
 #include "mtype.h"
@@ -1448,7 +1448,7 @@ bool trapfunc::map_regen( const tripoint_bub_ms &p, Creature *c, item * )
             tripoint_abs_omt omt_pos = n->abs_omt_pos();
             const std::string &regen_mapgen = here.tr_at( p ).map_regen_target();
             here.remove_trap( p );
-            if( !run_mapgen_update_func( regen_mapgen, omt_pos, nullptr, false ) ) {
+            if( !mapgen::run_update( { .id = regen_mapgen, .pos = omt_pos } ) ) {
                 popup( _( "Failed to generate the new map" ) );
                 return false;
             }

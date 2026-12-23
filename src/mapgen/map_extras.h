@@ -36,8 +36,6 @@ template <> struct enum_traits<map_extra_method> {
     static constexpr map_extra_method last = map_extra_method::num_map_extra_methods;
 };
 
-using map_extra_pointer = bool (*)(mapgen_constructor&, const tripoint_abs_omt&);
-
 class map_extra {
 public:
     string_id<map_extra> id = string_id<map_extra>::NULL_ID();
@@ -64,22 +62,15 @@ private:
 };
 
 namespace MapExtras {
-using FunctionMap = std::unordered_map<std::string, map_extra_pointer>;
-
-map_extra_pointer get_function(const std::string& name);
-auto all_functions() -> FunctionMap;
+/// The IDs of the extras that have something to place.
 auto get_all_function_names() -> std::vector<std::string>;
 
-void apply_function(
-    const string_id<map_extra>& id, mapgen_constructor& m, const tripoint_abs_omt& abs_sub);
-void apply_function(
-    const std::string& id, mapgen_constructor& m, const tripoint_abs_omt& abs_offset);
+/// Let exp-server add the extra to a square. Not every square has room for every extra.
+auto apply_function(const string_id<map_extra>& id, mapgen_constructor& m) -> void;
 
 /// Record on the overmap that the extra is at this square, and leave a note if the player wants
 /// one.
 auto note_extra(const mapgen_constructor& m, const string_id<map_extra>& id) -> void;
-
-void reset();
 
 void debug_spawn_test();
 

@@ -1622,9 +1622,6 @@ public:
 
     // Called by map.cpp to make sure the real position of each zone_data is accurate
     auto refresh_zones() -> bool;
-
-    // Gets the vehicle space xy bounding box for a vehicle in its current rotation.
-    auto get_bounding_box() -> bounding_box;
     // Retroactively pass time spent outside bubble
     // Funnels, solar panels
     // If batched is used, it will also drain engines and batteries and use plutonium generators

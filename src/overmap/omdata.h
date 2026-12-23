@@ -6,7 +6,6 @@
 #include "cuboid_rectangle.h"
 #include "enum_bitset.h"
 #include "int_id.h"
-#include "mapgen/mapgen_parameter.h"
 #include "math/point.h"
 #include "numeric_interval.h"
 #include "om_direction.h"
@@ -272,11 +271,7 @@ public:
     auto type_is(const oter_type_id& type_id) const -> bool;
     auto type_is(const oter_type_t& type) const -> bool;
 
-    auto has_connection(om_direction::type dir) const -> bool;
-
     auto has_flag(oter_flags flag) const -> bool { return type->has_flag(flag); }
-
-    auto is_hardcoded() const -> bool;
 
     auto is_rotatable() const -> bool { return type->is_rotatable(); }
 

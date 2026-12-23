@@ -16,8 +16,8 @@
 #include "map/mapbuffer.h"
 #include "map/submap.h"
 #include "map_extras.h"
+#include "mapgen_arguments.h"
 #include "mapgen_constructor.h"
-#include "mapgendata.h"
 #include "mod_manager.h"
 #include "monster_evolution/monster_evolution.h"
 #include "npc.h"
@@ -54,8 +54,16 @@
 
 namespace {
 
-/// The maps that this engine makes. Without an answer from exp-server it makes all of them.
-auto known = nlohmann::json{};
+/// What exp-server found in the data of this world.
+auto world_findings = nlohmann::json{};
+
+/// The entry for one ID, or null.
+auto finding(const std::string& kind, const std::string& id) -> const nlohmann::json* {
+    if (!world_findings.is_object()) { return nullptr; }
+    const auto& all = world_findings.at(kind);
+    const auto entry = all.find(id);
+    return entry != all.end() ? &*entry : nullptr;
+}
 
 /// What was wrong with the data in this game so far. Workers make maps too.
 auto reported_mutex = std::mutex{};
@@ -502,7 +510,7 @@ auto content_of(const std::vector<mod_id>& mods) -> nlohmann::json {
 }
 
 auto start_check(const std::vector<mod_id>& mods) -> std::future<nlohmann::json> {
-    known = nullptr;
+    world_findings = nullptr;
     // Tools that only read the data, such as --check-mods, run without the server.
     if (test_mode && calculation::configured_server().port == 0) { return {}; }
     return std::async(std::launch::async, [content = content_of(mods)] {
@@ -512,21 +520,34 @@ auto start_check(const std::vector<mod_id>& mods) -> std::future<nlohmann::json>
     });
 }
 
-auto use(nlohmann::json findings) -> nlohmann::json {
-    if (findings.is_object()) {
-        for (const auto& reason : findings.at("skipped")) {
-            debugmsg("Maps come without a part of the data: %s", reason.get<std::string>());
-        }
+auto use(const nlohmann::json& findings) -> void {
+    for (const auto& reason : findings.at("skipped")) {
+        debugmsg("Maps come without a part of the data: %s", reason.get<std::string>());
     }
+    for (const auto& terrain : findings.at("without_map")) {
+        debugmsg("No mapgen terrain exists for \"%s\".", terrain.get<std::string>());
+    }
+    world_findings = findings;
     const auto lock = std::scoped_lock(reported_mutex);
     reported.clear();
-    return std::exchange(known, std::move(findings));
 }
 
-auto makes(const std::string& mapgen_id) -> bool {
-    if (!known.is_object()) { return false; }
-    const auto& lua = known.at("lua");
-    return std::ranges::find(lua, nlohmann::json(mapgen_id)) == lua.end();
+auto weight_beside_lua(const std::string& terrain) -> int {
+    const auto* const weight = finding("beside_lua", terrain);
+    return weight != nullptr ? weight->get<int>() : 0;
+}
+
+auto params_of(const overmap_special_id& special) -> std::map<std::string, special_param> {
+    auto params = std::map<std::string, special_param>{};
+    const auto* const found = finding("special_params", special.str());
+    if (found == nullptr) { return params; }
+    for (const auto& [name, param] : found->items()) {
+        params[name] = {
+            .type = io::string_to_enum<cata_variant_type>(param.at(0).get<std::string>()),
+            .values = param.at(1).get<std::vector<std::string>>(),
+        };
+    }
+    return params;
 }
 
 auto make(mapgen_constructor& m, const square_options& options) -> bool {
@@ -550,8 +571,6 @@ auto make(mapgen_constructor& m, const square_options& options) -> bool {
                    }
                });
 }
-
-auto changes() -> bool { return known.is_object(); }
 
 auto change(mapgen_constructor& m, const change_options& options) -> std::optional<bool> {
     auto base = nlohmann::json::array();

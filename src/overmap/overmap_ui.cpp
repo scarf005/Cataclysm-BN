@@ -34,6 +34,8 @@
 #include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map_iterator.h"
+#include "mapgen/mapgen_arguments.h"
+#include "mapgen/mapgen_server.h"
 #include "math/line.h"
 #include "messages.h"
 #include "mongroup.h"
@@ -1988,24 +1990,18 @@ static void set_special_args(tripoint_abs_omt& curs) {
         popup(_("No overmap special at this location from which to fetch parameters."));
         return;
     }
-    const overmap_special& special = **s;
-    const mapgen_parameters& params = special.get_params();
     mapgen_arguments args;
-    for (const std::pair<const std::string, mapgen_parameter>& p : params.map) {
-        const std::string param_name = p.first;
-        const mapgen_parameter& param = p.second;
-        std::vector<std::string> possible_values = param.all_possible_values(params);
+    for (auto& [name, param] : mapgen_server::params_of(*s)) {
         uilist arg_menu;
-        arg_menu.title = string_format(_("Select value for mapgen argument %s: "), param_name);
-        for (size_t i = 0; i != possible_values.size(); ++i) {
-            const std::string& v = possible_values[i];
-            arg_menu.addentry(i, true, 0, v);
+        arg_menu.title = string_format(_("Select value for mapgen argument %s: "), name);
+        for (const auto i : std::views::iota(size_t{0}, param.values.size())) {
+            arg_menu.addentry(i, true, 0, param.values[i]);
         }
         arg_menu.query();
 
         if (arg_menu.ret < 0) { return; }
-        args.map[param_name] =
-            cata_variant::from_string(param.type(), std::move(possible_values[arg_menu.ret]));
+        args.map[name] =
+            cata_variant::from_string(param.type, std::move(param.values[arg_menu.ret]));
     }
     *maybe_args = args;
 }

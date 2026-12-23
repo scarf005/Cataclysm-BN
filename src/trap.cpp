@@ -17,7 +17,7 @@
 #include "math/line.h"
 #include "map/map.h"
 #include "map_iterator.h"
-#include "mapgen/mapgen_functions.h"
+#include "mapgen/mapgen.h"
 #include "math/point.h"
 #include "rng.h"
 #include "utils/string_id.h"

@@ -9,7 +9,6 @@
 #include "mapgen/map_extras.h"
 #include "options.h"
 #include "overmap/overmap_special.h"
-#include "rng.h"
 #include "utils/string_formatter.h"
 #include "utils/string_id.h"
 #include "translations.h"
@@ -18,25 +17,8 @@
 #include <initializer_list>
 #include <map>
 #include <memory>
-#include <sstream>
 #include <string>
 #include <utility>
-
-ter_furn_id::ter_furn_id() : ter( t_null ), furn( f_null ) { }
-
-template<typename T>
-void read_and_set_or_throw( const JsonObject &jo, const std::string &member, T &target,
-                            bool required )
-{
-    T tmp;
-    if( !jo.read( member, tmp ) ) {
-        if( required ) {
-            jo.throw_error( string_format( "%s required", member ) );
-        }
-    } else {
-        target = tmp;
-    }
-}
 
 namespace
 {
@@ -52,7 +34,8 @@ auto leave_to_server( const JsonObject &jo,
 }
 
 constexpr auto server_region_members = {
-    "river_scale", "isolated_city", "overmap_forest_settings", "overmap_feature_flag_settings"
+    "river_scale", "isolated_city", "overmap_forest_settings", "overmap_feature_flag_settings",
+    "field_coverage", "forest_mapgen_settings", "overmap_lake_settings"
 };
 constexpr auto server_city_members = {
     "city_size", "city_spacing", "shop_radius", "shop_sigma", "apartment_radius", "apartment_sigma",
@@ -60,145 +43,6 @@ constexpr auto server_city_members = {
 };
 
 } // namespace
-
-static void load_forest_biome_component(
-    const JsonObject &jo, forest_biome_component &forest_biome_component, const bool overlay )
-{
-    read_and_set_or_throw<int>( jo, "chance", forest_biome_component.chance, !overlay );
-    read_and_set_or_throw<int>( jo, "sequence", forest_biome_component.sequence, !overlay );
-    read_and_set_or_throw<bool>( jo, "clear_types", forest_biome_component.clear_types, !overlay );
-
-    if( forest_biome_component.clear_types ) {
-        forest_biome_component.unfinalized_types.clear();
-    }
-
-    if( !jo.has_object( "types" ) ) {
-        if( !overlay ) {
-            jo.throw_error( "types required" );
-        }
-    } else {
-        for( const JsonMember member : jo.get_object( "types" ) ) {
-            if( member.is_comment() ) {
-                continue;
-            }
-            forest_biome_component.unfinalized_types[member.name()] = member.get_int();
-        }
-    }
-}
-
-static void load_forest_biome_terrain_dependent_furniture( const JsonObject &jo,
-        forest_biome_terrain_dependent_furniture &forest_biome_terrain_dependent_furniture,
-        const bool overlay )
-{
-    read_and_set_or_throw<int>( jo, "chance", forest_biome_terrain_dependent_furniture.chance,
-                                !overlay );
-    read_and_set_or_throw<bool>( jo, "clear_furniture",
-                                 forest_biome_terrain_dependent_furniture.clear_furniture, !overlay );
-
-    if( forest_biome_terrain_dependent_furniture.clear_furniture ) {
-        forest_biome_terrain_dependent_furniture.unfinalized_furniture.clear();
-    }
-
-    if( !jo.has_object( "furniture" ) ) {
-        if( !overlay ) {
-            jo.throw_error( "furniture required" );
-        }
-    } else {
-        for( const JsonMember member : jo.get_object( "furniture" ) ) {
-            if( member.is_comment() ) {
-                continue;
-            }
-            forest_biome_terrain_dependent_furniture.unfinalized_furniture[member.name()] = member.get_int();
-        }
-    }
-}
-
-static void load_forest_biome( const JsonObject &jo, forest_biome &forest_biome,
-                               const bool overlay )
-{
-    read_and_set_or_throw<int>( jo, "sparseness_adjacency_factor",
-                                forest_biome.sparseness_adjacency_factor, !overlay );
-    read_and_set_or_throw<item_group_id>( jo, "item_group", forest_biome.item_group, !overlay );
-    read_and_set_or_throw<int>( jo, "item_group_chance", forest_biome.item_group_chance, !overlay );
-    read_and_set_or_throw<int>( jo, "item_spawn_iterations", forest_biome.item_spawn_iterations,
-                                !overlay );
-    read_and_set_or_throw<bool>( jo, "clear_components", forest_biome.clear_components, !overlay );
-    read_and_set_or_throw<bool>( jo, "clear_groundcover", forest_biome.clear_groundcover, !overlay );
-    read_and_set_or_throw<bool>( jo, "clear_terrain_furniture", forest_biome.clear_terrain_furniture,
-                                 !overlay );
-
-    if( forest_biome.clear_components ) {
-        forest_biome.unfinalized_biome_components.clear();
-    }
-
-    if( !jo.has_object( "components" ) ) {
-        if( !overlay ) {
-            jo.throw_error( "components required" );
-        }
-    } else {
-        for( const JsonMember member : jo.get_object( "components" ) ) {
-            if( member.is_comment() ) {
-                continue;
-            }
-            JsonObject component_jo = member.get_object();
-            load_forest_biome_component( component_jo, forest_biome.unfinalized_biome_components[member.name()],
-                                         overlay );
-        }
-    }
-
-    if( forest_biome.clear_groundcover ) {
-        forest_biome.unfinalized_groundcover.clear();
-    }
-
-    if( !jo.has_object( "groundcover" ) ) {
-        if( !overlay ) {
-            jo.throw_error( "groundcover required" );
-        }
-    } else {
-        for( const JsonMember member : jo.get_object( "groundcover" ) ) {
-            if( member.is_comment() ) {
-                continue;
-            }
-            forest_biome.unfinalized_groundcover[member.name()] = member.get_int();
-        }
-    }
-
-    if( !jo.has_object( "terrain_furniture" ) ) {
-        if( !overlay ) {
-            jo.throw_error( "terrain_furniture required" );
-        }
-    } else {
-        for( const JsonMember member : jo.get_object( "terrain_furniture" ) ) {
-            if( member.is_comment() ) {
-                continue;
-            }
-            JsonObject terrain_furniture_jo = member.get_object();
-            load_forest_biome_terrain_dependent_furniture( terrain_furniture_jo,
-                    forest_biome.unfinalized_terrain_dependent_furniture[member.name()], overlay );
-        }
-    }
-}
-
-static void load_forest_mapgen_settings( const JsonObject &jo,
-        forest_mapgen_settings &forest_mapgen_settings,
-        const bool strict,
-        const bool overlay )
-{
-    if( !jo.has_object( "forest_mapgen_settings" ) ) {
-        if( strict ) {
-            jo.throw_error( "\"forest_mapgen_settings\": { … } required for default" );
-        }
-    } else {
-        for( const JsonMember member : jo.get_object( "forest_mapgen_settings" ) ) {
-            if( member.is_comment() ) {
-                continue;
-            }
-            JsonObject forest_biome_jo = member.get_object();
-            load_forest_biome( forest_biome_jo, forest_mapgen_settings.unfinalized_biomes[member.name()],
-                               overlay );
-        }
-    }
-}
 
 static void load_forest_trail_settings( const JsonObject &jo,
                                         forest_trail_settings &forest_trail_settings,
@@ -212,34 +56,10 @@ static void load_forest_trail_settings( const JsonObject &jo,
         JsonObject forest_trail_settings_jo = jo.get_object( "forest_trail_settings" );
         leave_to_server( forest_trail_settings_jo, {
             "chance", "border_point_chance", "minimum_forest_size", "random_point_min",
-            "random_point_max", "random_point_size_scalar", "trailhead_chance", "trailhead_road_distance"
+            "random_point_max", "random_point_size_scalar", "trailhead_chance", "trailhead_road_distance",
+            "trail_center_variance", "trail_width_offset_min", "trail_width_offset_max",
+            "clear_trail_terrain", "trail_terrain"
         } );
-        read_and_set_or_throw<int>( forest_trail_settings_jo, "trail_center_variance",
-                                    forest_trail_settings.trail_center_variance, !overlay );
-        read_and_set_or_throw<int>( forest_trail_settings_jo, "trail_width_offset_min",
-                                    forest_trail_settings.trail_width_offset_min, !overlay );
-        read_and_set_or_throw<int>( forest_trail_settings_jo, "trail_width_offset_max",
-                                    forest_trail_settings.trail_width_offset_max, !overlay );
-        read_and_set_or_throw<bool>( forest_trail_settings_jo, "clear_trail_terrain",
-                                     forest_trail_settings.clear_trail_terrain, !overlay );
-
-        if( forest_trail_settings.clear_trail_terrain ) {
-            forest_trail_settings.unfinalized_trail_terrain.clear();
-        }
-
-        if( !forest_trail_settings_jo.has_object( "trail_terrain" ) ) {
-            if( !overlay ) {
-                forest_trail_settings_jo.throw_error( "trail_terrain required" );
-            }
-        } else {
-            for( const JsonMember member : forest_trail_settings_jo.get_object( "trail_terrain" ) ) {
-                if( member.is_comment() ) {
-                    continue;
-                }
-                forest_trail_settings.unfinalized_trail_terrain[member.name()] = member.get_int();
-            }
-        }
-
         if( !forest_trail_settings_jo.has_object( "trailheads" ) ) {
             if( !overlay ) {
                 forest_trail_settings_jo.throw_error( "trailheads required" );
@@ -250,52 +70,6 @@ static void load_forest_trail_settings( const JsonObject &jo,
                     continue;
                 }
                 forest_trail_settings.trailheads.add( overmap_special_id( member.name() ), member.get_int() );
-            }
-        }
-    }
-}
-
-static void load_overmap_lake_settings( const JsonObject &jo,
-                                        overmap_lake_settings &overmap_lake_settings,
-                                        const bool strict, const bool overlay )
-{
-    if( !jo.has_object( "overmap_lake_settings" ) ) {
-        if( strict ) {
-            jo.throw_error( "\"overmap_lake_settings\": { … } required for default" );
-        }
-    } else {
-        JsonObject overmap_lake_settings_jo = jo.get_object( "overmap_lake_settings" );
-        leave_to_server( overmap_lake_settings_jo, {
-            "noise_threshold_lake", "lake_size_min", "lake_surface_column_oters", "lake_shore_column_oters"
-        } );
-        read_and_set_or_throw<int>( overmap_lake_settings_jo, "lake_depth",
-                                    overmap_lake_settings.lake_depth, !overlay );
-
-        if( !overmap_lake_settings_jo.has_array( "shore_extendable_overmap_terrain" ) ) {
-            if( !overlay ) {
-                overmap_lake_settings_jo.throw_error( "shore_extendable_overmap_terrain required" );
-            }
-        } else {
-            const std::vector<std::string> from_json =
-                overmap_lake_settings_jo.get_string_array( "shore_extendable_overmap_terrain" );
-            overmap_lake_settings.unfinalized_shore_extendable_overmap_terrain.insert(
-                overmap_lake_settings.unfinalized_shore_extendable_overmap_terrain.end(), from_json.begin(),
-                from_json.end() );
-        }
-
-        if( !overmap_lake_settings_jo.has_array( "shore_extendable_overmap_terrain_aliases" ) ) {
-            if( !overlay ) {
-                overmap_lake_settings_jo.throw_error( "shore_extendable_overmap_terrain_aliases required" );
-            }
-        } else {
-            for( JsonObject alias_entry :
-                 overmap_lake_settings_jo.get_array( "shore_extendable_overmap_terrain_aliases" ) ) {
-                shore_extendable_overmap_terrain_alias alias;
-                alias_entry.read( "om_terrain", alias.overmap_terrain );
-                alias_entry.read( "alias", alias.alias );
-                alias.match_type = alias_entry.get_enum_value<ot_match_type>( "om_terrain_match_type",
-                                   ot_match_type::contains );
-                overmap_lake_settings.shore_extendable_overmap_terrain_aliases.emplace_back( alias );
             }
         }
     }
@@ -376,54 +150,6 @@ void load_region_settings( const JsonObject &jo )
     } else if( strict ) {
         jo.throw_error( "Weighted list 'default_groundcover' required for 'default'" );
     }
-
-    if( !jo.has_object( "field_coverage" ) ) {
-        if( strict ) {
-            jo.throw_error( "\"field_coverage\": { … } required for default" );
-        }
-    } else {
-        JsonObject pjo = jo.get_object( "field_coverage" );
-        double tmpval = 0.0f;
-        if( !pjo.read( "percent_coverage", tmpval ) ) {
-            pjo.throw_error( "field_coverage: percent_coverage required" );
-        }
-        new_region.field_coverage.mpercent_coverage = static_cast<int>( tmpval * 10000.0 );
-        if( !pjo.read( "default_ter", new_region.field_coverage.default_ter_str ) ) {
-            pjo.throw_error( "field_coverage: default_ter required" );
-        }
-        tmpval = 0.0f;
-        if( pjo.has_object( "other" ) ) {
-            for( const JsonMember member : pjo.get_object( "other" ) ) {
-                if( member.is_comment() ) {
-                    continue;
-                }
-                new_region.field_coverage.percent_str[member.name()] = member.get_float();
-            }
-        }
-        if( pjo.read( "boost_chance", tmpval ) && tmpval != 0.0f ) {
-            new_region.field_coverage.boost_chance = static_cast<int>( tmpval * 10000.0 );
-            if( !pjo.read( "boosted_percent_coverage", tmpval ) ) {
-                pjo.throw_error( "boost_chance > 0 requires boosted_percent_coverage" );
-            }
-            new_region.field_coverage.boosted_mpercent_coverage = static_cast<int>( tmpval * 10000.0 );
-            if( !pjo.read( "boosted_other_percent", tmpval ) ) {
-                pjo.throw_error( "boost_chance > 0 requires boosted_other_percent" );
-            }
-            new_region.field_coverage.boosted_other_mpercent = static_cast<int>( tmpval * 10000.0 );
-            if( pjo.has_object( "boosted_other" ) ) {
-                for( const JsonMember member : pjo.get_object( "boosted_other" ) ) {
-                    if( member.is_comment() ) {
-                        continue;
-                    }
-                    new_region.field_coverage.boosted_percent_str[member.name()] = member.get_float();
-                }
-            } else {
-                pjo.throw_error( "boost_chance > 0 requires boosted_other { … }" );
-            }
-        }
-    }
-
-    load_forest_mapgen_settings( jo, new_region.forest_composition, strict, false );
 
     load_forest_trail_settings( jo, new_region.forest_trail, strict, false );
 
@@ -543,8 +269,6 @@ void load_region_settings( const JsonObject &jo )
         }
     }
 
-    load_overmap_lake_settings( jo, new_region.overmap_lake, strict, false );
-
     load_region_terrain_and_furniture_settings( jo, new_region.region_terrain_and_furniture, strict,
             false );
 
@@ -612,54 +336,6 @@ void apply_region_overlay( const JsonObject &jo, regional_settings &region )
         }
     }
 
-    JsonObject fieldjo = jo.get_object( "field_coverage" );
-    double tmpval = 0.0f;
-    if( fieldjo.read( "percent_coverage", tmpval ) ) {
-        region.field_coverage.mpercent_coverage = static_cast<int>( tmpval * 10000.0 );
-    }
-
-    fieldjo.read( "default_ter", region.field_coverage.default_ter_str );
-
-    for( const JsonMember member : fieldjo.get_object( "other" ) ) {
-        if( member.is_comment() ) {
-            continue;
-        }
-        region.field_coverage.percent_str[member.name()] = member.get_float();
-    }
-
-    if( fieldjo.read( "boost_chance", tmpval ) ) {
-        region.field_coverage.boost_chance = static_cast<int>( tmpval * 10000.0 );
-    }
-    if( fieldjo.read( "boosted_percent_coverage", tmpval ) ) {
-        if( region.field_coverage.boost_chance > 0.0f && tmpval == 0.0f ) {
-            fieldjo.throw_error( "boost_chance > 0 requires boosted_percent_coverage" );
-        }
-
-        region.field_coverage.boosted_mpercent_coverage = static_cast<int>( tmpval * 10000.0 );
-    }
-
-    if( fieldjo.read( "boosted_other_percent", tmpval ) ) {
-        if( region.field_coverage.boost_chance > 0.0f && tmpval == 0.0f ) {
-            fieldjo.throw_error( "boost_chance > 0 requires boosted_other_percent" );
-        }
-
-        region.field_coverage.boosted_other_mpercent = static_cast<int>( tmpval * 10000.0 );
-    }
-
-    for( const JsonMember member : fieldjo.get_object( "boosted_other" ) ) {
-        if( member.is_comment() ) {
-            continue;
-        }
-        region.field_coverage.boosted_percent_str[member.name()] = member.get_float();
-    }
-
-    if( region.field_coverage.boost_chance > 0.0f &&
-        region.field_coverage.boosted_percent_str.empty() ) {
-        fieldjo.throw_error( "boost_chance > 0 requires boosted_other { … }" );
-    }
-
-    load_forest_mapgen_settings( jo, region.forest_composition, false, true );
-
     load_forest_trail_settings( jo, region.forest_trail, false, true );
 
     for( const JsonMember zone : jo.get_object( "map_extras" ) ) {
@@ -701,224 +377,14 @@ void apply_region_overlay( const JsonObject &jo, regional_settings &region )
         load_building_types( "finales", region.city_spec.finales );
     }
 
-    load_overmap_lake_settings( jo, region.overmap_lake, false, true );
-
     load_region_terrain_and_furniture_settings( jo, region.region_terrain_and_furniture, false, true );
 
     jo.read( "display_oter", region.display_oter );
 }
 
-void groundcover_extra::finalize()   // FIXME: return bool for failure
-{
-    default_ter = ter_id( default_ter_str );
-
-    ter_furn_id tf_id;
-    int wtotal = 0;
-    int btotal = 0;
-
-    for( std::map<std::string, double>::const_iterator it = percent_str.begin();
-         it != percent_str.end(); ++it ) {
-        tf_id.ter = t_null;
-        tf_id.furn = f_null;
-        if( it->second < 0.0001 ) {
-            continue;
-        }
-        const ter_str_id tid( it->first );
-        const furn_str_id fid( it->first );
-        if( tid.is_valid() ) {
-            tf_id.ter = tid.id();
-        } else if( fid.is_valid() ) {
-            tf_id.furn = fid.id();
-        } else {
-            debugmsg( "No clue what '%s' is!  No such terrain or furniture", it->first.c_str() );
-            continue;
-        }
-        wtotal += static_cast<int>( it->second * 10000.0 );
-        weightlist[ wtotal ] = tf_id;
-    }
-
-    for( std::map<std::string, double>::const_iterator it = boosted_percent_str.begin();
-         it != boosted_percent_str.end(); ++it ) {
-        tf_id.ter = t_null;
-        tf_id.furn = f_null;
-        if( it->second < 0.0001 ) {
-            continue;
-        }
-        const ter_str_id tid( it->first );
-        const furn_str_id fid( it->first );
-
-        if( tid.is_valid() ) {
-            tf_id.ter = tid.id();
-        } else if( fid.is_valid() ) {
-            tf_id.furn = fid.id();
-        } else {
-            debugmsg( "No clue what '%s' is!  No such terrain or furniture", it->first.c_str() );
-            continue;
-        }
-        btotal += static_cast<int>( it->second * 10000.0 );
-        boosted_weightlist[ btotal ] = tf_id;
-    }
-
-    if( wtotal > 1000000 ) {
-        std::stringstream ss;
-        for( auto it = percent_str.begin(); it != percent_str.end(); ++it ) {
-            if( it != percent_str.begin() ) {
-                ss << '+';
-            }
-            ss << it->second;
-        }
-        debugmsg( "plant coverage total (%s=%de-4) exceeds 100%%", ss.str(), wtotal );
-    }
-    if( btotal > 1000000 ) {
-        std::stringstream ss;
-        for( auto it = boosted_percent_str.begin(); it != boosted_percent_str.end(); ++it ) {
-            if( it != boosted_percent_str.begin() ) {
-                ss << '+';
-            }
-            ss << it->second;
-        }
-        debugmsg( "boosted plant coverage total (%s=%de-4) exceeds 100%%", ss.str(), btotal );
-    }
-
-    tf_id.furn = f_null;
-    tf_id.ter = default_ter;
-    weightlist[ 1000000 ] = tf_id;
-    boosted_weightlist[ 1000000 ] = tf_id;
-
-    percent_str.clear();
-    boosted_percent_str.clear();
-}
-
-ter_furn_id groundcover_extra::pick( bool boosted ) const
-{
-    if( boosted ) {
-        return boosted_weightlist.lower_bound( rng( 0, 1000000 ) )->second;
-    }
-    return weightlist.lower_bound( rng( 0, 1000000 ) )->second;
-}
-
-void forest_biome_component::finalize()
-{
-    for( const std::pair<const std::string, int> &pr : unfinalized_types ) {
-        ter_furn_id tf_id;
-        tf_id.ter = t_null;
-        tf_id.furn = f_null;
-        const ter_str_id tid( pr.first );
-        const furn_str_id fid( pr.first );
-        if( tid.is_valid() ) {
-            tf_id.ter = tid.id();
-        } else if( fid.is_valid() ) {
-            tf_id.furn = fid.id();
-        } else {
-            continue;
-        }
-        types.add( tf_id, pr.second );
-    }
-}
-
-void forest_biome_terrain_dependent_furniture::finalize()
-{
-    for( const std::pair<const std::string, int> &pr : unfinalized_furniture ) {
-        const furn_str_id fid( pr.first );
-        if( !fid.is_valid() ) {
-            continue;
-        }
-        furniture.add( fid.id(), pr.second );
-    }
-}
-
-ter_furn_id forest_biome::pick() const
-{
-    // Iterate through the biome components (which have already been put into sequence), roll for the
-    // one_in chance that component contributes a feature, and if so pick that feature and return it.
-    // If a given component does not roll as success, proceed to the next feature in sequence until
-    // a feature is picked or none are picked, in which case an empty feature is returned.
-    const ter_furn_id *result = nullptr;
-    for( auto &pr : biome_components ) {
-        if( one_in( pr.chance ) ) {
-            result = pr.types.pick();
-            break;
-        }
-    }
-
-    if( result == nullptr ) {
-        return ter_furn_id();
-    }
-
-    return *result;
-}
-
-void forest_biome::finalize()
-{
-    for( auto &pr : unfinalized_biome_components ) {
-        pr.second.finalize();
-        biome_components.push_back( pr.second );
-    }
-
-    std::sort( biome_components.begin(), biome_components.end(), []( const forest_biome_component & a,
-    const forest_biome_component & b ) {
-        return a.sequence < b.sequence;
-    } );
-
-    for( const std::pair<const std::string, int> &pr : unfinalized_groundcover ) {
-        const ter_str_id tid( pr.first );
-        if( !tid.is_valid() ) {
-            continue;
-        }
-        groundcover.add( tid.id(), pr.second );
-    }
-
-    for( auto &pr : unfinalized_terrain_dependent_furniture ) {
-        pr.second.finalize();
-        const ter_id t( pr.first );
-        terrain_dependent_furniture[t] = pr.second;
-    }
-}
-
-void forest_mapgen_settings::finalize()
-{
-    for( auto &pr : unfinalized_biomes ) {
-        pr.second.finalize();
-        const oter_id ot( pr.first );
-        biomes[ot] = pr.second;
-    }
-}
-
 void forest_trail_settings::finalize()
 {
-    for( const std::pair<const std::string, int> &pr : unfinalized_trail_terrain ) {
-        const ter_str_id tid( pr.first );
-        if( !tid.is_valid() ) {
-            debugmsg( "Tried to add invalid terrain %s to forest_trail_settings trail_terrain.", tid.c_str() );
-            continue;
-        }
-        trail_terrain.add( tid.id(), pr.second );
-    }
-
     trailheads.finalize();
-}
-
-void overmap_lake_settings::finalize()
-{
-
-    for( const std::string &oid : unfinalized_shore_extendable_overmap_terrain ) {
-        const oter_str_id ot( oid );
-        if( !ot.is_valid() ) {
-            debugmsg( "Tried to add invalid overmap terrain %s to overmap_lake_settings shore_extendable_overmap_terrain.",
-                      ot.c_str() );
-            continue;
-        }
-        shore_extendable_overmap_terrain.emplace_back( ot.id() );
-    }
-
-    for( shore_extendable_overmap_terrain_alias &alias : shore_extendable_overmap_terrain_aliases ) {
-        if( std::find( shore_extendable_overmap_terrain.begin(), shore_extendable_overmap_terrain.end(),
-                       alias.alias ) == shore_extendable_overmap_terrain.end() ) {
-            debugmsg( " %s was referenced as an alias in overmap_lake_settings shore_extendable_overmap_terrain_alises, but the value is not present in the shore_extendable_overmap_terrain.",
-                      alias.alias.c_str() );
-            continue;
-        }
-    }
 }
 
 void region_terrain_and_furniture_settings::finalize()
@@ -989,12 +455,9 @@ void regional_settings::finalize()
             default_groundcover.add( pr.obj.id(), pr.weight );
         }
 
-        field_coverage.finalize();
         default_groundcover_str.reset();
         city_spec.finalize();
-        forest_composition.finalize();
         forest_trail.finalize();
-        overmap_lake.finalize();
         region_terrain_and_furniture.finalize();
         get_options().add_value( "DEFAULT_REGION", id, no_translation( id ) );
     }

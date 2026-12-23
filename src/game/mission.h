@@ -165,11 +165,11 @@ void set_assign_om_target(
 /// `update_id` names the update for exp-server, such as `MISSION_X/start/0`.
 auto set_update_mapgen(
     const JsonObject& jo, std::vector<std::function<auto(mission* miss)->void>>& funcs,
-    const std::string& update_id) -> bool;
+    const std::string& update_id) -> void;
 /// `phase` is the ID of the mission and its phase, such as `MISSION_X/start`.
 auto load_funcs(
     const JsonObject& jo, std::vector<std::function<auto(mission* miss)->void>>& funcs,
-    const std::string& phase) -> bool;
+    const std::string& phase) -> void;
 } // namespace mission_util
 
 struct mission_goal_condition_context {
@@ -264,13 +264,11 @@ public:
 
     auto test_goal_condition(const mission_goal_condition_context& d) const -> bool;
 
-    static void reset();
-    static void finalize_all();
     void check() const;
 
     auto parse_funcs(
         const JsonObject& jo, std::function<auto(mission*)->void>& phase_func,
-        const std::string& phase) -> bool;
+        const std::string& phase) -> void;
     void load(const JsonObject& jo, const std::string& src);
 
     /**
