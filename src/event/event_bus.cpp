@@ -2,6 +2,7 @@
 
 #include "debug.h"
 #include "options.h"
+#include "thread_pool.h"
 
 #include <algorithm>
 
@@ -46,5 +47,15 @@ void event_bus::unsubscribe(event_subscriber* s) {
 }
 
 void event_bus::send(const cata::event& e) const {
+    if (is_pool_worker_thread()) {
+        const auto lock = std::lock_guard(held_mutex);
+        held.push_back(e);
+        return;
+    }
     for (event_subscriber* s : subscribers) { s->notify(e); }
+}
+
+auto event_bus::take_held() -> std::vector<cata::event> {
+    const auto lock = std::lock_guard(held_mutex);
+    return std::exchange(held, {});
 }

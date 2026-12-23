@@ -447,6 +447,7 @@ auto check_definitions() -> void {
 }
 
 auto clear() -> void {
+    g->events().take_held();
     auto& own = current();
     own.saved = {};
     own.files.clear();
@@ -522,6 +523,7 @@ auto remember_text(const std::string& male, const std::string& female) -> void {
 }
 
 auto flush() -> void {
+    for (const auto& event : g->events().take_held()) { g->events().send(event); }
     if (!has_server()) { return; }
     auto& own = current();
     note_person();

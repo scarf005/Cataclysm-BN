@@ -5,15 +5,19 @@
 #include "engine_client/message_feed.h"
 #include "event/event.h"
 #include "event/event_bus.h"
+#include "event/kill_tracker.h"
 #include "event/records.h"
 #include "game.h"
 #include "json.h"
 #include "messages.h"
 #include "mutation.h"
+#include "npc.h"
 #include "state_helpers.h"
+#include "thread_pool.h"
 #include "type_id.h"
 
 #include <algorithm>
+#include <atomic>
 #include <sstream>
 #include <string>
 
@@ -55,6 +59,42 @@ TEST_CASE("records_outlive_a_save", "[stats]") {
     members.allow_omitted_members();
     records::load(members);
     CHECK(written() == saved);
+}
+
+/// A worker that makes a map can make an NPC with mutations, and each mutation is an event. Kills
+/// and records belong to the game thread, so it must get these events, and all of them.
+TEST_CASE("events_of_workers_reach_the_game_thread", "[stats][thread_pool]") {
+    REQUIRE(get_thread_pool().num_workers() > 1);
+    clear_all_state();
+    records::clear();
+    g->events().send<event_type::game_start>(g->u.getID());
+    struct watcher: event_subscriber {
+        auto notify(const cata::event& e) -> void override {
+            ++(is_pool_worker_thread() ? on_worker : on_game_thread);
+            if (e.type() == event_type::gains_mutation) { ++mutations; }
+        }
+        std::atomic<int> on_worker = 0;
+        std::atomic<int> on_game_thread = 0;
+        std::atomic<int> mutations = 0;
+    };
+    auto seen = watcher{};
+    g->events().subscribe(&seen);
+
+    const auto before = g->get_kill_tracker().kill_count(mtype_id("mon_zombie"));
+    parallel_for(0, 8, [](int /*task*/) {
+        auto someone = npc();
+        for (auto round = 0; round < 5; ++round) {
+            someone.mutate_category(mutation_category_id("FELINE"));
+            kill_zombie();
+        }
+    });
+    records::flush();
+
+    CHECK(seen.on_worker == 0);
+    CHECK(seen.on_game_thread >= 40);
+    CHECK(seen.mutations > 0);
+    CHECK(g->get_kill_tracker().kill_count(mtype_id("mon_zombie")) == before + 40);
+    records::clear();
 }
 
 /// A long turn sends its events before they grow into a request that exp-server refuses.

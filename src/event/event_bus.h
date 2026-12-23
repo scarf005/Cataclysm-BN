@@ -2,6 +2,7 @@
 
 #include "event/event.h"
 
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -31,13 +32,19 @@ public:
     void subscribe(event_subscriber*);
     void unsubscribe(event_subscriber*);
 
+    /// Subscribers belong to the game thread. An event of a pool worker is held for it.
     void send(const cata::event&) const;
     template <event_type Type, typename... Args> void send(Args&&... args) const {
         send(cata::event::make<Type>(std::forward<Args>(args)...));
     }
 
+    /// The events that workers sent since the last call, for the game thread to send or drop.
+    auto take_held() -> std::vector<cata::event>;
+
 private:
     std::vector<event_subscriber*> subscribers;
+    mutable std::mutex held_mutex;
+    mutable std::vector<cata::event> held;
 };
 
 auto get_event_bus() -> event_bus&;
