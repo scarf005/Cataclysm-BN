@@ -89,6 +89,18 @@ saved activity finds them again after a load. The callbacks given to `assign_lua
 - on_finish, on_turn (none): Keys in `game.activity_functions` of the Lua functions that run at the
   end and on every turn of the activity.
 
+- show_name (false): Shows the name of the activity in its progress window, for an activity whose name
+  is what it works on.
+
+- resume_if_same (none): What must be equal to continue suspended work instead of starting anew. Any of
+  `placement`, `coords`, `str_values` and `tools`. Work whose tool no longer exists is not continued.
+  Without this, `index`, `position`, `name` and `targets` are compared.
+
+- from_actor (none): For an activity that moved from an activity actor to Lua. Names the fields of the
+  actor in old saves: `placement` and `coords` (tiles), `abs_placement` (a tile in absolute
+  coordinates), `tools`, `str_values` (texts, or items, which give their type) and `values` (true or
+  false). The progress is read as well.
+
 - rooted (false): If true, then during the activity, recoil is reduced, and plant mutants sink their
   roots into the ground. Should be true if the activity lasts longer than a few minutes, and can
   always be accomplished without moving your feet.

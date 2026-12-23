@@ -80,6 +80,16 @@ who:assign_lua_activity({
 
 - on_finish, on_turn (없음): 활동이 끝날 때와 매 턴 실행할 Lua 함수의 `game.activity_functions` 키입니다.
 
+- show_name (false): 진행 창에 활동의 이름을 표시합니다. 이름이 작업 대상인 활동에 씁니다.
+
+- resume_if_same (없음): 멈춘 작업을 새로 시작하지 않고 이어서 하려면 같아야 하는 항목입니다.
+  `placement`, `coords`, `str_values`, `tools` 중에서 고릅니다. 도구가 더는 없는 작업은 이어서 하지 않습니다.
+  쓰지 않으면 `index`, `position`, `name`, `targets`를 비교합니다.
+
+- from_actor (없음): activity actor에서 Lua로 옮긴 활동에 씁니다. 옛 세이브의 actor 필드 이름을 적습니다.
+  `placement`와 `coords`는 칸, `abs_placement`는 절대 좌표로 된 칸, `tools`는 도구, `str_values`는 문자열이나
+  아이템(종류를 읽음), `values`는 참과 거짓입니다. 진행 상황도 함께 읽습니다.
+
 - rooted (false): true이면 활동하는 동안 반동이 줄고 식물 돌연변이가 땅에 뿌리를 내립니다. 몇 분 넘게 걸리고 발을 전혀 움직이지
   않고도 할 수 있는 활동이면 true로 설정합니다.
 

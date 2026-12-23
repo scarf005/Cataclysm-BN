@@ -226,6 +226,47 @@ void player_activity::serialize( JsonOut &json ) const
     json.end_object();
 }
 
+auto player_activity::read_actor( const JsonObject &actor_data ) -> void
+{
+    actor_data.allow_omitted_members();
+    auto progress = progress_counter();
+    actor_data.read( "progress", progress );
+    if( progress.empty() ) {
+        return;
+    }
+    moves_total = progress.get_moves_total();
+    moves_left = progress.get_moves_left();
+    name = progress.front().target_name;
+
+    const auto &fields = *type->from_actor();
+    const auto read_tile = [&]( const std::string & field ) {
+        auto pos = tripoint_bub_ms();
+        actor_data.read( field, pos );
+        return bub_to_abs( pos );
+    };
+    if( !fields.placement.empty() ) {
+        placement = read_tile( fields.placement );
+    } else if( !fields.abs_placement.empty() ) {
+        actor_data.read( fields.abs_placement, placement );
+    }
+    std::ranges::transform( fields.coords, std::back_inserter( coords ), read_tile );
+    for( const auto &field : fields.tools ) {
+        actor_data.read( field, tools_.emplace_back() );
+    }
+    for( const auto &field : fields.str_values ) {
+        if( actor_data.has_object( field ) ) {
+            const auto saved_item = actor_data.get_object( field );
+            saved_item.allow_omitted_members();
+            str_values.push_back( saved_item.get_string( "typeid", "" ) );
+        } else {
+            str_values.push_back( actor_data.get_string( field, "" ) );
+        }
+    }
+    for( const auto &field : fields.values ) {
+        values.push_back( actor_data.get_bool( field, false ) );
+    }
+}
+
 void player_activity::deserialize( JsonIn &jsin )
 {
     static const activity_id ACT_MIGRATION_CANCEL( "ACT_MIGRATION_CANCEL" );
@@ -238,6 +279,9 @@ void player_activity::deserialize( JsonIn &jsin )
     }
 
     const bool has_actor = activity_actors::deserialize_functions.contains( type );
+    // The state is in the actor if C++ still ran this activity when the game was saved.
+    const auto from_actor = !has_actor && data.has_object( "actor" ) && type.is_valid() &&
+                            type->from_actor();
 
     // Handle migration of pre-activity_actor activities
     // ACT_MIGRATION_CANCEL will clear the backlog and reset npc state
@@ -258,7 +302,7 @@ void player_activity::deserialize( JsonIn &jsin )
                 }
             }
         }
-    } else {
+    } else if( !from_actor ) {
         data.read( "moves_total", moves_total );
         int ml = data.get_int( "moves_left" );
         if( ml <= 0 ) {
@@ -267,7 +311,7 @@ void player_activity::deserialize( JsonIn &jsin )
             moves_left = ml;
         }
     }
-    if( type != ACT_MIGRATION_CANCEL ) {
+    if( type != ACT_MIGRATION_CANCEL && !from_actor ) {
         data.read( "actor", actor );
     }
     data.read( "index", index );
@@ -284,6 +328,16 @@ void player_activity::deserialize( JsonIn &jsin )
     data.read( "tools", tools_ );
     data.read( "assistants_ids", assistants_ids_ );
 
+    if( from_actor ) {
+        const auto saved = data.get_object( "actor" );
+        saved.allow_omitted_members();
+        if( saved.has_object( "actor_data" ) ) {
+            read_actor( saved.get_object( "actor_data" ) );
+        }
+        if( moves_left <= 0 ) {
+            type = ACT_MIGRATION_CANCEL;
+        }
+    }
 }
 
 void progress_counter::serialize( JsonOut &json ) const

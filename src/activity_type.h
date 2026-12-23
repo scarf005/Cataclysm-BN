@@ -2,6 +2,7 @@
 
 #include <string>
 #include <optional>
+#include <vector>
 
 #include "catalua_type_operators.h"
 #include "enum_traits.h"
@@ -10,6 +11,7 @@
 #include "character_stat.h"
 #include "type_id.h"
 
+class JsonIn;
 class JsonObject;
 class activity_type;
 class player;
@@ -69,6 +71,22 @@ struct activity_req {
     }
 };
 
+/// Names of the fields in which saves made while C++ ran an activity kept its state.
+struct saved_actor_fields {
+    /// Tile in reality bubble coordinates, and the same in absolute ones.
+    std::string placement;
+    std::string abs_placement;
+    /// Tiles in reality bubble coordinates.
+    std::vector<std::string> coords;
+    std::vector<std::string> tools;
+    /// Texts. An item gives its type.
+    std::vector<std::string> str_values;
+    /// Yes or no, as 1 or 0.
+    std::vector<std::string> values;
+
+    void deserialize( JsonIn &jsin );
+};
+
 /** A class that stores constant information that doesn't differ between activities of the same type */
 class activity_type
 {
@@ -99,6 +117,9 @@ class activity_type
         activity_bubble_effect bubble_effect_ = activity_bubble_effect::none;
         std::string on_finish_;
         std::string on_turn_;
+        bool show_name_ = false;
+        std::vector<std::string> resume_if_same_;
+        std::optional<saved_actor_fields> from_actor_;
 
     public:
         std::vector<activity_req<character_stat>> stats;
@@ -115,6 +136,19 @@ class activity_type
         /// Key in `game.activity_functions` of the Lua function that runs every turn, or empty.
         auto on_turn() const -> const std::string & { // *NOPAD*
             return on_turn_;
+        }
+        /// Whether the progress window shows the name of the activity, which is what it works on.
+        auto show_name() const -> bool {
+            return show_name_;
+        }
+        /// What must be equal to resume the activity, see player_activity::can_resume_with. Empty for
+        /// the default comparison.
+        auto resume_if_same() const -> const std::vector<std::string> & { // *NOPAD*
+            return resume_if_same_;
+        }
+        /// How to read a save made while C++ ran the activity.
+        auto from_actor() const -> const std::optional<saved_actor_fields> & { // *NOPAD*
+            return from_actor_;
         }
         bool rooted() const {
             return rooted_;

@@ -18,6 +18,7 @@
 
 class Character;
 class JsonIn;
+class JsonObject;
 class JsonOut;
 class avatar;
 class monster;
@@ -227,6 +228,9 @@ class player_activity
          */
         bool can_resume_with( const player_activity &other, const Character &who ) const;
 
+        /// Whether the JSON of an activity may name `part` in `resume_if_same`.
+        static auto is_comparable_part( const std::string &part ) -> bool;
+
         bool is_distraction_ignored( distraction_type type ) const;
         void ignore_distraction( distraction_type type );
 
@@ -238,5 +242,8 @@ class player_activity
         auto get_tools_mut() -> std::vector<safe_reference<item>>& { return tools_; } // *NOPAD*
 
     private:
+        /// Takes over the state from a save made while a C++ actor ran this activity.
+        auto read_actor( const JsonObject &actor_data ) -> void;
+
         std::vector<safe_reference<item>> tools_;
 };

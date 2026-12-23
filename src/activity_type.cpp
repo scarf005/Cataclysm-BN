@@ -62,6 +62,17 @@ std::string enum_to_string<activity_bubble_effect>( activity_bubble_effect data 
 
 
 
+void saved_actor_fields::deserialize( JsonIn &jsin )
+{
+    const auto jo = jsin.get_object();
+    jo.read( "placement", placement );
+    jo.read( "abs_placement", abs_placement );
+    jo.read( "coords", coords );
+    jo.read( "tools", tools );
+    jo.read( "str_values", str_values );
+    jo.read( "values", values );
+}
+
 void activity_type::load( const JsonObject &jo )
 {
     activity_type result;
@@ -81,6 +92,16 @@ void activity_type::load( const JsonObject &jo )
     assign( jo, "suppress_comfort_lines", result.suppress_comfort_lines_, false );
     assign( jo, "on_finish", result.on_finish_, false );
     assign( jo, "on_turn", result.on_turn_, false );
+    assign( jo, "show_name", result.show_name_, false );
+    jo.read( "resume_if_same", result.resume_if_same_ );
+    for( const auto &part : result.resume_if_same_ ) {
+        if( !player_activity::is_comparable_part( part ) ) {
+            jo.throw_error( string_format( "unknown part '%s'", part ), "resume_if_same" );
+        }
+    }
+    if( jo.has_member( "from_actor" ) ) {
+        jo.read( "from_actor", result.from_actor_.emplace() );
+    }
     result.bubble_effect_ = jo.get_enum_value<activity_bubble_effect>( "bubble_size_effect",
                             activity_bubble_effect::none );
     result.time_skip_ = jo.get_bool( "time_skip",

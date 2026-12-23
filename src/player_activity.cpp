@@ -38,6 +38,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <string_view>
 #include <utility>
 
 using metric = std::pair<units::mass, units::volume>;
@@ -376,6 +377,8 @@ std::optional<std::string> player_activity::get_progress_message( const avatar &
         } else {
             if( !targets.empty() && targets.front().is_accessible() && !targets.front().is_destroyed() ) {
                 target = string_format( ": %s", targets.front()->tname( targets.front()->count() ) );
+            } else if( type->show_name() ) {
+                target = string_format( ": %s", name );
             }
             if( moves_total > 0 ) {
                 progress_desc += string_format( "%.1f%%\n",
@@ -675,6 +678,29 @@ void player_activity::canceled( Character &who )
     }
 }
 
+namespace
+{
+
+struct comparable_part {
+    std::string_view name;
+    bool ( *same )( const player_activity &, const player_activity & );
+};
+
+constexpr auto comparable_parts = std::to_array<comparable_part>(
+{
+    { "placement", []( const auto & a, const auto & b ) { return a.placement == b.placement; } },
+    { "coords", []( const auto & a, const auto & b ) { return a.coords == b.coords; } },
+    { "str_values", []( const auto & a, const auto & b ) { return a.str_values == b.str_values; } },
+    { "tools", []( const auto & a, const auto & b ) { return a.get_tools() == b.get_tools(); } },
+} );
+
+} // namespace
+
+auto player_activity::is_comparable_part( const std::string &part ) -> bool
+{
+    return std::ranges::contains( comparable_parts, part, &comparable_part::name );
+}
+
 bool player_activity::can_resume_with( const player_activity &other, const Character &who ) const
 {
     // Should be used for relative positions
@@ -692,6 +718,14 @@ bool player_activity::can_resume_with( const player_activity &other, const Chara
     // we will correctly return false based on final return statement
     if( actor && other.actor ) {
         return actor->can_resume_with( *other.actor, who );
+    }
+
+    if( const auto &parts = type->resume_if_same(); !parts.empty() ) {
+        // Work whose tool is gone could only stop again.
+        const auto has_tools = std::ranges::all_of( tools_, []( const auto & tool ) { return !!tool; } );
+        return has_tools && std::ranges::all_of( comparable_parts, [&]( const auto & part ) {
+            return !std::ranges::contains( parts, part.name ) || part.same( *this, other );
+        } );
     }
 
     if( id() == ACT_CLEAR_RUBBLE ) {

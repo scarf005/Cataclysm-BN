@@ -78,6 +78,16 @@ who:assign_lua_activity({
 
 - on_finish, on_turn (なし): 終了時と毎ターンに実行するLua関数の `game.activity_functions` のキーです。
 
+- show_name (false): 進行ウィンドウにアクティビティの名前を表示します。名前が作業対象を表すアクティビティで使います。
+
+- resume_if_same (なし): 中断した作業を最初からではなく続きから行うために一致すべき項目です。`placement`、
+  `coords`、`str_values`、`tools` から選びます。道具が存在しなくなった作業は再開しません。省略すると
+  `index`、`position`、`name`、`targets` を比較します。
+
+- from_actor (なし): activity actor から Lua に移したアクティビティで使います。古いセーブにある actor の
+  フィールド名を指定します。`placement` と `coords` はタイル、`abs_placement` は絶対座標のタイル、`tools` は道具、
+  `str_values` は文字列またはアイテム(種類を読み取ります)、`values` は真偽値です。進行状況も読み取ります。
+
 - rooted (false): trueの場合、実行中は反動が減り、植物系の変異者は地面に根を張ります。数分以上かかり、足をまったく動かさずに
   できるアクティビティではtrueにします。
 
