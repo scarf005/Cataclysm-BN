@@ -101,3 +101,23 @@ TEST_CASE("unfinished construction needs the skill to go on", "[construction]") 
         CHECK((get_map().partial_con_at(site) != nullptr) == resume);
     }
 }
+
+/// The first part of a vehicle came from the last thing that the avatar used up anywhere, not from
+/// the frame in the site. Here that is a panel while the site holds a plank, which makes a frame.
+TEST_CASE("a new vehicle gets the frame that was put into it", "[construction][vehicle]") {
+    const auto cleanup = on_out_of_scope([] { reset(); });
+    auto& you = reset();
+    const auto last_used = restore_on_out_of_scope<itype_id>(you.lastconsumed);
+    you.lastconsumed = itype_id("test_panel");
+    start_site("test_vehicle_start", "test_plank", 0);
+
+    const auto screen = screen_guard{};
+    auto where = bub_to_abs(site);
+    open_stack([&] { complete_construction(you, where); },
+               [](const snapshot_t&, const screen_view&) { return run_action("TEXT.QUIT"); });
+    const auto built = get_map().veh_at(site);
+    REQUIRE(built);
+    REQUIRE(built->vehicle().part_count() == 1);
+    CHECK(built->vehicle().part(0).info().item == itype_id("test_plank"));
+    CHECK(get_map().partial_con_at(site) == nullptr);
+}

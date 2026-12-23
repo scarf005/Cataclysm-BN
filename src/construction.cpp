@@ -1891,7 +1891,6 @@ void complete_construction( Character &who, tripoint_abs_ms &where )
     if( here.tr_at( local ).loadid == tr_unfinished_construction ) {
         here.remove_trap( local );
     }
-    here.partial_con_remove( local );
     // Some constructions are allowed to have items left on the tile.
     if( !built.post_flags.contains( "keep_items" ) ) {
         // Move any items that have found their way onto the construction site.
@@ -1945,6 +1944,8 @@ void complete_construction( Character &who, tripoint_abs_ms &where )
     // This comes after clearing the activity, in case the function interrupts
     // activities
     built.post_special( local );
+    // done_vehicle reads the frame from it.
+    here.partial_con_remove( local );
     // npcs will automatically resume backlog, players wont.
     if( who.is_avatar() && !who.backlog.empty() &&
         who.backlog.front()->id() == ACT_MULTIPLE_CONSTRUCTION ) {
@@ -2155,11 +2156,13 @@ void construct::done_vehicle( const tripoint_bub_ms &p )
     }
     veh->name = name;
     veh->set_owner( u );
-    if( u.has_trait( trait_DEBUG_HS ) ) {
+    const auto *site = m.partial_con_at( p );
+    if( u.has_trait( trait_DEBUG_HS ) || !site || site->components.empty() ) {
         // TODO: Allow DEBUG_HS to consume items that don't exist
         veh->install_part( tripoint_mnt_veh( tripoint_zero ), vpart_id( "frame_vertical_2" ) );
     } else {
-        veh->install_part( tripoint_mnt_veh( tripoint_zero ), vpart_from_item( u.lastconsumed ) );
+        veh->install_part( tripoint_mnt_veh( tripoint_zero ),
+                           vpart_from_item( site->components.front()->typeId() ) );
     }
 
     // Update the vehicle cache immediately,

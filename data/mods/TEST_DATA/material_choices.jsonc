@@ -142,4 +142,16 @@
     "pre_special": "check_empty",
     "post_furniture": "f_sign",
   },
+  { "id": "test_vehicle_start", "type": "construction_group", "name": "TEST vehicle start" },
+  {
+    "id": "test_vehicle_start",
+    "type": "construction",
+    "group": "test_vehicle_start",
+    "category": "OTHER",
+    "required_skills": [],
+    "time": "10 m",
+    "components": [[["test_plank", 1]]],
+    "pre_special": "check_empty",
+    "post_special": "done_vehicle",
+  },
 ]
