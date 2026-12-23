@@ -468,6 +468,8 @@ private:
         // A process starts without a description of the first dimension. Loading a save makes one,
         // and the overmap of the next case would print its name.
         loaded_dimensions(*g).erase(dimension_id());
+        // Nor with a world type, which sets the hours of sunrise and sunset.
+        calendar::set_active_world_type("");
         before = take_global_snapshot();
     }
 

@@ -14,15 +14,18 @@
 #include "game/map_constants.h"
 #include "map/field.h"
 #include "map/mapbuffer.h"
+#include "map/mapbuffer_registry.h"
 #include "map_iterator.h"
 #include "npc.h"
 #include "type_id.h"
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
 #include <iterator>
 #include <memory>
 #include <ranges>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -155,6 +158,25 @@ void clear_overmap() {
     ACTIVE_OVERMAP_BUFFER.clear();
 }
 
+namespace {
+/// A case can leave submaps in memory without the ground level of their column, when it generated
+/// or loaded one other level only. The game takes such a column for not loaded and gives it no
+/// turn. Looks only when the number of submaps changed, for it asks for every one of them.
+auto drop_columns_without_ground() -> void {
+    static auto complete = std::size_t{0};
+    if (MAPBUFFER.loaded_submap_count() == complete) { return; }
+    auto lacking = std::set<tripoint_abs_omt>{};
+    MAPBUFFER.for_each_submap([&](const auto& entry) {
+        const auto& pos = entry.first;
+        if (MAPBUFFER.lookup_submap_in_memory(tripoint_abs_sm(pos.xy(), 0)) == nullptr) {
+            lacking.insert(project_to<coords::omt>(pos));
+        }
+    });
+    for (const auto& omt : lacking) { MAPBUFFER.unload_omt(omt, false); }
+    complete = MAPBUFFER.loaded_submap_count();
+}
+} // namespace
+
 void clear_map() {
     // Fields can spread between z-levels and affect later tests' lighting.
     for (auto z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z) { clear_fields(z); }
@@ -167,13 +189,14 @@ void clear_map() {
     for (int z = -2; z <= 0; ++z) { clear_items(z); }
     // Tests that call map::load move the bubble but not its load region. Outside the region, items
     // are not processed and retained submaps of the bubble can be evicted. Cover the whole map,
-    // which is larger than g_mapsize in tests. Move the region before the grid reset, so that
+    // which a case can have made larger. Move the region before the grid reset, so that
     // grids built by its load events do not stay cached.
     if (g->m.has_active_load_region()) {
         const auto begin = g->m.get_abs_sub();
         const auto size = g->m.getmapsize();
         g->m.update_active_load_region(begin, begin + point_rel_sm(size, size));
     }
+    drop_columns_without_ground();
     // A resident submap outside the bubble keeps its active items' processing turns, which a
     // test that sets the clock back would replay differently.
     if (protocol_engine()) {
@@ -230,7 +253,8 @@ auto spawn_test_monster(const std::string& monster_type, const tripoint_bub_ms& 
 // terrain, and no furniture, traps, or items.
 void build_test_map(const ter_id& terrain) {
     for (const tripoint_bub_ms& p : g->m.points_in_rectangle(
-             tripoint_bub_ms::zero(), tripoint_bub_ms(g_mapsize * SEEX, g_mapsize * SEEY, 0))) {
+             tripoint_bub_ms::zero(),
+             tripoint_bub_ms(g_mapsize * SEEX - 1, g_mapsize * SEEY - 1, 0))) {
         g->m.furn_set(p, furn_id("f_null"));
         g->m.ter_set(p, terrain);
         g->m.trap_set(p, trap_id("tr_null"));
@@ -248,7 +272,7 @@ void build_water_test_map(const ter_id& surface, const ter_id& mid, const ter_id
     map& here = get_map();
     for (const tripoint_bub_ms& p : here.points_in_rectangle(
              tripoint_bub_ms::zero(),
-             tripoint_bub_ms(g_mapsize * SEEX, g_mapsize * SEEY, z_bottom))) {
+             tripoint_bub_ms(g_mapsize * SEEX - 1, g_mapsize * SEEY - 1, z_bottom))) {
 
         if (p.z() == z_surface) {
             here.ter_set(p, surface);
