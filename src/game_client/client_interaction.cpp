@@ -435,6 +435,13 @@ auto canvas_of(const std::vector<screen_cell>& cells, const int width) -> intera
     return result;
 }
 
+/// The part of `area` on a screen of the size `screen`, empty when it lies beyond it.
+auto cut_to_screen(const rectangle<point>& area, const point& screen) -> rectangle<point> {
+    const auto from = point(std::max(area.p_min.x, 0), std::max(area.p_min.y, 0));
+    const auto to = point(std::min(area.p_max.x, screen.x), std::min(area.p_max.y, screen.y));
+    return from.x < to.x && from.y < to.y ? rectangle<point>{from, to} : rectangle<point>{};
+}
+
 /// Whether one of the windows `areas` covers the terminal cell `at`.
 auto covered_by(const std::vector<rectangle<point>>& areas, const point& at) -> bool {
     return std::ranges::any_of(areas, [&](const auto& area) {
@@ -451,13 +458,9 @@ auto composed_canvas() -> interaction_canvas {
     const auto height = screen.width > 0 ? static_cast<int>(screen.cells.size()) / screen.width : 0;
     auto areas = std::vector<rectangle<point>>{};
     for (const auto& area : ui_adaptor::layer_areas()) {
-        const auto shown = rectangle<point>{
-            point(std::max(area.p_min.x, 0), std::max(area.p_min.y, 0)),
-            point(std::min(area.p_max.x, screen.width), std::min(area.p_max.y, height))};
+        const auto shown = cut_to_screen(area, point(screen.width, height));
         // A window beyond the screen covers nothing of it.
-        if (shown.p_min.x < shown.p_max.x && shown.p_min.y < shown.p_max.y) {
-            areas.push_back(shown);
-        }
+        if (shown.p_min.x < shown.p_max.x) { areas.push_back(shown); }
     }
     if (areas.empty()) { return canvas_of(screen.cells, screen.width); }
     const auto box =
@@ -483,15 +486,14 @@ auto terminal_canvas(const rectangle<point>& area) -> interaction_canvas {
     const auto& screen = memory::cells_below();
     const auto width = memory::screen_size().x;
     const auto height = width > 0 ? static_cast<int>(screen.size()) / width : 0;
-    const auto from = point(std::max(area.p_min.x, 0), std::max(area.p_min.y, 0));
-    const auto to = point(std::min(area.p_max.x, width), std::min(area.p_max.y, height));
+    const auto [from, to] = cut_to_screen(area, point(width, height));
     auto cells = std::vector<screen_cell>{};
     for (const auto y : std::views::iota(from.y, to.y)) {
         for (const auto x : std::views::iota(from.x, to.x)) {
             cells.push_back(screen[y * width + x]);
         }
     }
-    return canvas_of(cells, std::max(to.x - from.x, 0));
+    return canvas_of(cells, to.x - from.x);
 }
 
 auto overmap_tiles() -> bool { return wire_overmap_tiles; }
