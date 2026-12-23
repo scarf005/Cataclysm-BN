@@ -189,7 +189,11 @@ auto save_game(const bool leaving) -> bool {
     if (saving || !game_session::running() || g->uquit != QUIT_NO) { return false; }
     const auto restore = restore_on_out_of_scope(saving);
     saving = true;
+    const auto input_id = game_client::current_input_id();
     const auto done = g->save(leaving);
+    // A popup of the save read input within the read that waits here. That is a new one from now
+    // on.
+    if (game_client::current_input_id() != input_id) { game_client::begin_input_boundary(); }
     std::cerr << (done ? "mcp: the game was saved" : "mcp: the game could not be saved")
               << std::endl;
     return done;
