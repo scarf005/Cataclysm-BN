@@ -57,8 +57,6 @@ class data_set;
 struct mapbuffer_generate_omt_options {
     bool defer_postprocess_hooks = false;
     bool worker_safe = false;
-    bool use_selected_mapgen = false;
-    std::shared_ptr<mapgen_function> selected_mapgen;
 };
 
 struct mapbuffer_valid_move_options {

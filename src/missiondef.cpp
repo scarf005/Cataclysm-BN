@@ -185,14 +185,8 @@ std::string enum_to_string<mission_goal>( mission_goal data )
 } // namespace io
 
 generic_factory<mission_type> mission_type_factory( "Missions", "mission_definition" );
-static DynamicDataLoader::deferred_json deferred;
 
 IMPLEMENT_STRING_AND_INT_IDS( mission_type, mission_type_factory );
-
-void mission_type::reset()
-{
-    deferred.clear();
-}
 
 template <typename Fun>
 void assign_function( const JsonObject &jo, const std::string &id, Fun &target,
@@ -260,24 +254,12 @@ void mission_type::load( const JsonObject &jo, const std::string &src )
             assign_function( jo, phase, phase_func, mission_function_map );
         } else if( jo.has_member( phase ) ) {
             JsonObject j_start = jo.get_object( phase );
-            if( !parse_funcs( j_start, phase_func ) ) {
-                deferred.emplace_back( jo.get_source_location(), src );
-                jo.allow_omitted_members();
-                j_start.allow_omitted_members();
-                return false;
-            }
+            parse_funcs( j_start, phase_func, id.str() + "/" + phase );
         }
-        return true;
     };
-    if( !parse_phase( "start", start ) ) {
-        return;
-    }
-    if( !parse_phase( "end", end ) ) {
-        return;
-    }
-    if( !parse_phase( "fail", fail ) ) {
-        return;
-    }
+    parse_phase( "start", start );
+    parse_phase( "end", end );
+    parse_phase( "fail", fail );
 
     assign( jo, "deadline_low", deadline_low, false, 1_days );
     assign( jo, "deadline_high", deadline_high, false, 1_days );
@@ -302,11 +284,6 @@ bool mission_type::test_goal_condition( const mission_goal_condition_context &d 
         return goal_condition( d );
     }
     return true;
-}
-
-void mission_type::finalize_all()
-{
-    DynamicDataLoader::get_instance().load_deferred( deferred );
 }
 
 void mission_type::check() const

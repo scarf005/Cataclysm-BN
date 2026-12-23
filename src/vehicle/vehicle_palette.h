@@ -2,7 +2,6 @@
 
 #include "hsv_color.h"
 #include "json.h"
-#include "mapgen/mapgen.h"
 #include "type_id.h"
 #include "units_angle.h"
 #include "utils/string_id.h"

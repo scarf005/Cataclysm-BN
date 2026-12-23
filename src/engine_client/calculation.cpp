@@ -72,7 +72,7 @@ constexpr auto stale_code = -32001;
 auto longest_answer(const std::string& name) -> size_t {
     constexpr auto families = std::array{"records.", "scores.", "kills.", "diary."};
     const auto is_long =
-        name == "overmap.generate/1"
+        name == "overmap.generate/1" || name == "mapgen.generate/1"
         || std::ranges::any_of(families, [&](const auto* const family) {
                return name.starts_with(family);
            });
@@ -522,18 +522,21 @@ auto ask_world(
 auto demand(
     const std::string& name, const json& input,
     const std::function<auto(const json&)->void>& decode) -> void {
+    const auto answer = ask(name, input);
+    if (!answer) { fail("The calculation " + name + " failed: " + answer.error()); }
+    decode_or_fail(name, *answer, decode);
+}
+
+auto decode_or_fail(
+    const std::string& name, const json& answer,
+    const std::function<auto(const json&)->void>& decode) -> void {
     const auto reason = [&]() -> std::optional<std::string> {
-        const auto answer = ask(name, input);
-        if (!answer) { return answer.error(); }
         try {
-            decode(*answer);
-        } catch (const std::exception& error) {
-            return std::string("wrong answer: ") + error.what();
-        }
+            decode(answer);
+        } catch (const std::exception& error) { return error.what(); }
         return std::nullopt;
     }();
-    if (!reason) { return; }
-    fail("The calculation " + name + " failed: " + *reason);
+    if (reason) { fail("The calculation " + name + " failed: wrong answer: " + *reason); }
 }
 
 auto opening() -> std::uint64_t {

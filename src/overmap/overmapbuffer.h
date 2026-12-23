@@ -25,7 +25,6 @@
 class character_id;
 enum class cube_direction : int;
 class map_extra;
-class mapgendata;
 class monster;
 class npc;
 class overmap;
@@ -33,6 +32,7 @@ class overmap_special;
 class throbber_popup;
 class vehicle;
 struct mapgen_arguments;
+struct special_placement;
 struct mongroup;
 struct om_vehicle;
 struct radio_tower;
@@ -214,15 +214,10 @@ public:
     void ter_set(const tripoint_abs_omt& p, const oter_id& id);
     auto join_used_at(const std::pair<tripoint_abs_omt, cube_direction>&) -> std::string*;
     auto mapgen_args(const tripoint_abs_omt&) -> std::optional<mapgen_arguments>*;
-    /**
-     * Thread-safe lazy initializer for overmap_special mapgen arguments.
-     * Returns the arguments for @p p, initializing them from the special's
-     * parameter definitions (using @p md as context) if not yet set.
-     * Returns std::nullopt if no args are defined for this position.
-     */
-    auto get_or_init_mapgen_args(
-        const tripoint_abs_omt& p, const mapgendata& md, const std::string& terrain_type_id)
-        -> std::optional<mapgen_arguments>;
+    /// The special with mapgen arguments that a square belongs to.
+    auto placement_at(const tripoint_abs_omt& p) -> std::optional<special_placement>;
+    /// Give the arguments to all squares of the special. Returns false if it has some already.
+    auto claim_mapgen_args(const tripoint_abs_omt& p, const mapgen_arguments& args) -> bool;
     /**
      * Uses global overmap terrain coordinates.
      */
@@ -593,13 +588,13 @@ private:
      */
     mutable std::mutex extras_mutex_;
     /**
-     * Protects lazy initialization of overmap_special mapgen arguments stored in
-     * overmap::mapgen_arg_storage.  Must be acquired AFTER any @ref mutex operation
-     * completes — in practice get_om_global() acquires+releases @ref mutex internally,
-     * so mapgen_args_mutex_ is acquired only after that returns.
+     * Protects the mapgen arguments of overmap specials, overmap::mapgen_arg_storage. Must be
+     * acquired AFTER any @ref mutex operation completes — in practice get_om_global()
+     * acquires+releases @ref mutex internally, so mapgen_args_mutex_ is acquired only after that
+     * returns.
      *
-     * Separate from @ref mutex so that generation workers can initialize args
-     * concurrently without blocking unrelated overmapbuffer reads.
+     * Separate from @ref mutex so that generation workers can set them concurrently without
+     * blocking unrelated overmapbuffer reads.
      */
     mutable std::mutex mapgen_args_mutex_;
     /**

@@ -7,7 +7,7 @@
 #include "json.h"
 #include "math/line.h"
 #include "map_iterator.h"
-#include "mapgen/mapgen_functions.h"
+#include "mapgen/mapgen.h"
 #include "messages.h"
 #include "game/mission.h"
 #include "npc.h"
@@ -499,15 +499,16 @@ void mission_util::set_assign_om_target( const JsonObject &jo,
     funcs.emplace_back( mission_func );
 }
 
-bool mission_util::set_update_mapgen( const JsonObject &jo,
-                                      std::vector<std::function<void( mission *miss )>> &funcs )
+auto mission_util::set_update_mapgen( const JsonObject &jo,
+                                      std::vector<std::function<void( mission *miss )>> &funcs,
+                                      const std::string &update_id ) -> void
 {
-    bool defer = false;
-    mapgen_update_func update_map = add_mapgen_update_func( jo, defer );
-    if( defer ) {
-        jo.allow_omitted_members();
-        return false;
-    }
+    // exp-server reads the rest of an update that is written out here.
+    jo.allow_omitted_members();
+    const auto id = jo.get_string( "mapgen_update_id", update_id );
+    const auto update_map = [id]( const tripoint_abs_omt & pos, mission * goal ) {
+        mapgen::run_update( { .id = id, .pos = pos, .goal = goal } );
+    };
 
     if( jo.has_member( "om_terrain" ) ) {
         const std::string om_terrain = jo.get_string( "om_terrain" );
@@ -524,11 +525,11 @@ bool mission_util::set_update_mapgen( const JsonObject &jo,
         };
         funcs.emplace_back( mission_func );
     }
-    return true;
 }
 
-bool mission_util::load_funcs( const JsonObject &jo,
-                               std::vector<std::function<void( mission *miss )>> &funcs )
+auto mission_util::load_funcs( const JsonObject &jo,
+                               std::vector<std::function<void( mission *miss )>> &funcs,
+                               const std::string &phase ) -> void
 {
     if( jo.has_string( "reveal_om_ter" ) ) {
         const std::string target_terrain = jo.get_string( "reveal_om_ter" );
@@ -542,26 +543,21 @@ bool mission_util::load_funcs( const JsonObject &jo,
 
     if( jo.has_object( "update_mapgen" ) ) {
         JsonObject update_mapgen = jo.get_object( "update_mapgen" );
-        if( !set_update_mapgen( update_mapgen, funcs ) ) {
-            return false;
-        }
+        set_update_mapgen( update_mapgen, funcs, phase + "/0" );
     } else {
+        auto index = 0;
         for( JsonObject update_mapgen : jo.get_array( "update_mapgen" ) ) {
-            if( !set_update_mapgen( update_mapgen, funcs ) ) {
-                return false;
-            }
+            set_update_mapgen( update_mapgen, funcs, string_format( "%s/%d", phase, index++ ) );
         }
     }
-
-    return true;
 }
 
-bool mission_type::parse_funcs( const JsonObject &jo, std::function<void( mission * )> &phase_func )
+auto mission_type::parse_funcs( const JsonObject &jo,
+                                std::function<void( mission * )> &phase_func,
+                                const std::string &phase ) -> void
 {
     std::vector<std::function<void( mission *miss )>> funcs;
-    if( !mission_util::load_funcs( jo, funcs ) ) {
-        return false;
-    }
+    mission_util::load_funcs( jo, funcs, phase );
 
     /* this is a kind of gross hijack of the dialogue responses effect system, but I don't want to
      * write that code in two places so here it goes.
@@ -590,6 +586,4 @@ bool mission_type::parse_funcs( const JsonObject &jo, std::function<void( missio
             likely_rewards.insert( likely_rewards.end(), rewards.begin(), rewards.end() );
         }
     }
-
-    return true;
 }

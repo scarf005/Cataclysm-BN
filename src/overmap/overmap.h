@@ -4,7 +4,7 @@
 #include "cube_direction.h"
 #include "enums.h"
 #include "game/map_constants.h"
-#include "mapgen/mapgendata.h"
+#include "mapgen/mapgen_arguments.h"
 #include "math/point.h"
 #include "memory_fast.h"
 #include "mongroup.h"
@@ -285,19 +285,6 @@ public:
     auto join_used_at(const om_pos_dir&) -> std::string*;
     auto mapgen_args(const tripoint_om_omt&) -> std::optional<mapgen_arguments>*;
 
-    /** Slot returned by get_mapgen_args_slot for lock-free fast-path access. */
-    struct mapgen_args_slot {
-        std::optional<mapgen_arguments>* args = nullptr;
-        /** Atomic flag: 0 = not yet initialized, 1 = initialized.
-         *  Access via std::atomic_ref<char>; never read/written directly. */
-        char* init_flag = nullptr;
-        explicit operator bool() const noexcept { return args != nullptr; }
-    };
-    auto get_mapgen_args_slot(const tripoint_om_omt& p) -> mapgen_args_slot;
-
-    /** Rebuilds mapgen_args_init_flags_ from mapgen_arg_storage after load. */
-    void sync_mapgen_args_init_flags();
-
     auto seen(const tripoint_om_omt& p) -> bool&;
     auto seen(const tripoint_om_omt& p) const -> bool;
     auto explored(const tripoint_om_omt& p) -> bool&;
@@ -447,10 +434,6 @@ private:
     // to be evaluated.
     std::vector<std::optional<mapgen_arguments>> mapgen_arg_storage;
     std::unordered_map<tripoint_om_omt, int> mapgen_args_index;
-    /** Parallel to mapgen_arg_storage; non-zero means the entry is fully written.
-     *  Stored as plain char so the vector is movable; accessed atomically via
-     *  std::atomic_ref<char> to provide acquire/release ordering. */
-    std::vector<char> mapgen_args_init_flags_;
 
     auto get_default_terrain(int z) const -> oter_id;
 
@@ -575,13 +558,6 @@ auto oter_no_dir(const oter_id& oter) -> std::string;
  * Returns oter rotation direction value.
  */
 auto oter_get_rotation_dir(const oter_id& oter) -> om_direction::type;
-
-/**
- * Returns number of clockwise rotations 0, 1, 2, 3 respectively
- * if the suffix is _north, _east, _south, _west.
- * Returns 0 if there's no suffix.
- */
-auto oter_get_rotations(const oter_id& oter) -> int;
 
 /**
  * Returns the directional suffix or "" if there isn't one.

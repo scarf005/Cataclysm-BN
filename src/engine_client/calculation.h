@@ -58,6 +58,11 @@ auto demand(
     const std::string& name, const nlohmann::json& input,
     const std::function<auto(const nlohmann::json&)->void>& decode) -> void;
 
+/// Decode an answer that came earlier. A failure ends the program as in demand().
+auto decode_or_fail(
+    const std::string& name, const nlohmann::json& answer,
+    const std::function<auto(const nlohmann::json&)->void>& decode) -> void;
+
 struct world_answer {
     nlohmann::json result;
     std::string document;

@@ -163,7 +163,6 @@ static const itype_id itype_vac_sealer("vac_sealer");
 static const itype_id itype_welder("welder");
 static const itype_id itype_butchery("fake_adv_butchery");
 
-static const mtype_id mon_zombie("mon_zombie");
 
 static const skill_id skill_traps("traps");
 
@@ -7407,6 +7406,13 @@ auto actualize_submaps(mapbuffer& buffer, const std::vector<tripoint_abs_sm>& su
 void map::load(const point_abs_sm& w, const bool update_vehicle, const bool pump_events) {
     funnel_locations_.clear();
     set_abs_sub(w);
+    auto columns = std::set<point_abs_omt>{};
+    for (const auto p : bubble_submaps()) {
+        const auto pos = map_local_to_abs(*this, p);
+        if (get_mapbuffer().is_outside_pocket_dimension_bounds(pos)) { continue; }
+        columns.insert(project_to<coords::omt>(pos).xy());
+    }
+    submap_loader.load_or_plan(bound_dimension_, {columns.begin(), columns.end()});
     auto loaded = std::vector<tripoint_abs_sm>{};
     for (const auto p : bubble_submaps()) {
         // Every submap is replaced, so whole levels are marked dirty once below
@@ -9098,23 +9104,6 @@ auto map::get_tile_view_at(const tripoint_bub_ms& p) const
     return submap->tile(l);
 }
 
-void map::draw_line_ter(const ter_id& type, const tripoint_bub_ms& p1, const tripoint_bub_ms& p2) {
-    assert(p1.z() == p2.z());
-    const auto z = p1.z();
-    draw_line(
-        [this, type, z](const point& p) { this->ter_set(tripoint_bub_ms(p.x, p.y, z), type); },
-        p1.xy().raw(), p2.xy().raw());
-}
-
-void map::draw_line_furn(
-    const furn_id& type, const tripoint_bub_ms& p1, const tripoint_bub_ms& p2) {
-    assert(p1.z() == p2.z());
-    const auto z = p1.z();
-    draw_line(
-        [this, type, z](const point& p) { this->furn_set(tripoint_bub_ms(p.x, p.y, z), type); },
-        p1.xy().raw(), p2.xy().raw());
-}
-
 void map::draw_fill_background(const ter_id& type) {
     // Need to explicitly set caches dirty - set_ter would do it before
     const auto z = get_avatar().abs_pos().z();
@@ -9130,52 +9119,6 @@ void map::draw_fill_background(const ter_id& type) {
     });
 }
 
-void map::draw_fill_background(ter_id (*f)()) {
-    draw_square_ter(f, tripoint_bub_ms{0, 0, -OVERMAP_DEPTH},
-                    tripoint_bub_ms(SEEX * my_MAPSIZE - 1, SEEY * my_MAPSIZE - 1, OVERMAP_HEIGHT));
-}
-void map::draw_fill_background(const weighted_int_list<ter_id>& f) {
-    draw_square_ter(f, tripoint_bub_ms{0, 0, -OVERMAP_DEPTH},
-                    tripoint_bub_ms(SEEX * my_MAPSIZE - 1, SEEY * my_MAPSIZE - 1, OVERMAP_HEIGHT));
-}
-
-void map::draw_square_ter(
-    const ter_id& type, const tripoint_bub_ms& p1, const tripoint_bub_ms& p2) {
-    assert(p1.z() == p2.z());
-    const auto z = p1.z();
-    draw_square(
-        [this, type, z](const point& p) { this->ter_set(tripoint_bub_ms(p.x, p.y, z), type); },
-        p1.xy().raw(), p2.xy().raw());
-}
-
-void map::draw_square_furn(
-    const furn_id& type, const tripoint_bub_ms& p1, const tripoint_bub_ms& p2) {
-    assert(p1.z() == p2.z());
-    const auto z = p1.z();
-    draw_square(
-        [this, type, z](const point& p) { this->furn_set(tripoint_bub_ms(p.x, p.y, z), type); },
-        p1.xy().raw(), p2.xy().raw());
-}
-
-void map::draw_square_ter(ter_id (*f)(), const tripoint_bub_ms& p1, const tripoint_bub_ms& p2) {
-    assert(p1.z() == p2.z());
-    const auto z = p1.z();
-    draw_square([this, f, z](const point& p) { this->ter_set(tripoint_bub_ms(p.x, p.y, z), f()); },
-                p1.xy().raw(), p2.xy().raw());
-}
-
-void map::draw_square_ter(
-    const weighted_int_list<ter_id>& f, const tripoint_bub_ms& p1, const tripoint_bub_ms& p2) {
-    assert(p1.z() == p2.z());
-    const auto z = p1.z();
-    draw_square(
-        [this, f, z](const point& p) {
-            const ter_id* tid = f.pick();
-            this->ter_set(tripoint_bub_ms(p.x, p.y, z), tid != nullptr ? *tid : t_null);
-        },
-        p1.xy().raw(), p2.xy().raw());
-}
-
 void map::draw_rough_circle_ter(const ter_id& type, const tripoint_bub_ms& p, int rad) {
     const auto z = p.z();
     draw_rough_circle(
@@ -9188,46 +9131,6 @@ void map::draw_rough_circle_furn(const furn_id& type, const tripoint_bub_ms& p, 
     draw_rough_circle(
         [this, type, z](const point& p) { this->furn_set(tripoint_bub_ms(p.x, p.y, z), type); },
         p.xy().raw(), rad);
-}
-
-void map::draw_circle_ter(const ter_id& type, const rl_vec2d& p, int zlev, double rad) {
-    draw_circle(
-        [this, type, zlev](const point& p) {
-            this->ter_set(tripoint_bub_ms(p.x, p.y, zlev), type);
-        },
-        p, rad);
-}
-
-void map::draw_circle_ter(const ter_id& type, const tripoint_bub_ms& p, int rad) {
-    const auto z = p.z();
-    draw_circle(
-        [this, type, z](const point& p) { this->ter_set(tripoint_bub_ms(p.x, p.y, z), type); },
-        p.xy().raw(), rad);
-}
-
-void map::draw_circle_furn(const furn_id& type, const tripoint_bub_ms& p, int rad) {
-    const auto z = p.z();
-    draw_circle(
-        [this, type, z](const point& p) { this->furn_set(tripoint_bub_ms(p.x, p.y, z), type); },
-        p.xy().raw(), rad);
-}
-
-void map::add_corpse(const tripoint_bub_ms& p) {
-    detached_ptr<item> body;
-
-    const bool isReviveSpecial = one_in(10);
-
-    if (!isReviveSpecial) {
-        body = item::make_corpse();
-    } else {
-        body = item::make_corpse(mon_zombie);
-        body->set_flag(flag_REVIVE_SPECIAL);
-    }
-
-    put_items_from_loc(item_group_id("default_zombie_clothes"), p);
-    if (one_in(3)) { put_items_from_loc(item_group_id("default_zombie_items"), p); }
-
-    add_item_or_charges(p, std::move(body));
 }
 
 auto map::get_field(const tripoint_bub_ms& p) -> field& { return field_at(p); }

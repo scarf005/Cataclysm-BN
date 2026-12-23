@@ -90,7 +90,6 @@
 #include "item/vitamin.h"
 #include "weather/weather.h"
 #include "weather/weather_gen.h"
-#include "weighted_list.h"
 
 #include <algorithm>
 #include <array>
@@ -116,9 +115,6 @@
 #include <vector>
 
 static const mtype_id mon_generator( "mon_generator" );
-
-extern std::map<std::string, weighted_int_list<std::shared_ptr<mapgen_function_json_nested>> >
-        nested_mapgen;
 
 #if defined(TILES)
 #include "sdl/sdl_wrappers.h"
@@ -515,9 +511,9 @@ void spawn_nested_mapgen()
 {
     uilist nest_menu;
     std::vector<std::string> nest_str;
-    for( auto &nested : nested_mapgen ) {
-        nest_menu.addentry( -1, true, -1, nested.first );
-        nest_str.push_back( nested.first );
+    for( const std::string &nested : mapgen::all_nested_ids() ) {
+        nest_menu.addentry( -1, true, -1, nested );
+        nest_str.push_back( nested );
     }
     nest_menu.query();
     const int nest_choice = nest_menu.ret;
@@ -533,14 +529,10 @@ void spawn_nested_mapgen()
         mapgen_constructor target_map( MAPBUFFER_REGISTRY.get( get_map().get_bound_dimension() ) );
         target_map.load( abs_omt );
         const auto local_ms = project_remain<coords::omt>( abs_ms ).remainder;
-        mapgendata md( abs_omt, target_map, 0.0f, calendar::turn, nullptr,
-                       get_overmapbuffer( target_map.get_bound_dimension() ) );
-        const auto &ptr = nested_mapgen[nest_str[nest_choice]].pick();
-        if( ptr == nullptr ) {
-            return;
-        }
+        auto md = mapgendata( abs_omt, target_map, calendar::turn,
+                              get_overmapbuffer( target_map.get_bound_dimension() ) );
         const auto nested_offset = point_rel_ms( local_ms.x(), local_ms.y() );
-        ( *ptr )->nest( md, nested_offset, 0 );
+        mapgen::nest_in( md, nest_str[nest_choice], nested_offset );
         g->load_npcs();
         get_map().invalidate_map_cache( g->get_levz() );
     }
@@ -2144,7 +2136,7 @@ void debug()
             l10n_data::reload_catalogues();
             break;
         case DEBUG_MAP_EXTRA: {
-            const std::vector<std::string> &mx_str = MapExtras::get_all_function_names();
+            const auto mx_str = MapExtras::get_all_function_names();
             uilist mx_menu;
             for( const std::string &extra : mx_str ) {
                 mx_menu.addentry( -1, true, -1, extra );
@@ -2156,7 +2148,7 @@ void debug()
                 if( where_omt != overmap::invalid_tripoint ) {
                     mapgen_constructor mx_map( MAPBUFFER_REGISTRY.get( m.get_bound_dimension() ) );
                     mx_map.load( where_omt );
-                    MapExtras::apply_function( mx_str[mx_choice], mx_map, where_omt );
+                    MapExtras::apply_function( string_id<map_extra>( mx_str[mx_choice] ), mx_map );
                     g->load_npcs();
                     m.invalidate_map_cache( g->get_levz() );
                 }

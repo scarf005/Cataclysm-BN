@@ -12,7 +12,6 @@
 #include "game/map_constants.h"
 #include "item.h"
 #include "item_category.h"
-#include "item_factory.h"
 #include "item_group.h"
 #include "map/field.h"
 #include "map/field_type.h"
@@ -21,7 +20,6 @@
 #include "map/mapdata.h"
 #include "map/submap.h"
 #include "mapgendata.h"
-#include "math/line.h"
 #include "math/point.h"
 #include "mongroup.h"
 #include "npc.h"
@@ -29,7 +27,6 @@
 #include "overmap/omdata.h"
 #include "point_float.h"
 #include "rng.h"
-#include "text_snippets.h"
 #include "thread_pool.h"
 #include "trap.h"
 #include "units/units_utility.h"
@@ -41,16 +38,10 @@
 #include "vehicle/vpart_range.h"
 
 #include <algorithm>
-#include <climits>
 #include <memory>
 #include <ranges>
 
 static const trait_id trait_NPC_STATIC_NPC("NPC_STATIC_NPC");
-static const mongroup_id GROUP_BREATHER("GROUP_BREATHER");
-static const mongroup_id GROUP_BREATHER_HUB("GROUP_BREATHER_HUB");
-static const mtype_id mon_zombie("mon_zombie");
-static const itype_id itype_diesel("diesel");
-static const itype_id itype_gasoline("gasoline");
 
 namespace {
 
@@ -233,6 +224,12 @@ auto mapgen_constructor::commit_generated_submaps() -> bool {
     }
     owned_submaps_.clear();
     return true;
+}
+
+auto mapgen_constructor::fill_new_submaps(const ter_id& terrain) -> void {
+    for (const auto& sm : owned_submaps_) {
+        if (sm != nullptr) { sm->set_all_ter(terrain); }
+    }
 }
 
 auto mapgen_constructor::discard_generated_submaps() -> void { owned_submaps_.clear(); }
@@ -425,11 +422,6 @@ auto mapgen_constructor::set_radiation(const point_omt_ms& p, const int value) -
     if (sm != nullptr) { sm->set_radiation(local, value); }
 }
 
-auto mapgen_constructor::adjust_radiation(const point_omt_ms& p, const int delta) -> void {
-    const auto [sm, local] = tile_at(p);
-    if (sm != nullptr) { sm->set_radiation(local, sm->get_radiation(local) + delta); }
-}
-
 auto mapgen_constructor::get_temperature(const point_omt_ms& p) const -> int {
     const auto* const sm = submap_at(p);
     return sm != nullptr ? sm->get_temperature() : 0;
@@ -470,13 +462,6 @@ auto mapgen_constructor::remove_all_fields(const point_omt_ms& p) -> void {
             remove_field(p, iter->first);
         }
     }
-}
-
-auto mapgen_constructor::add_splatter_trail(
-    const field_type_id& type, const point_omt_ms& from, const point_omt_ms& to) -> void {
-    std::ranges::for_each(line_to(from, to), [&](const point_omt_ms& p) {
-        add_field(p, type, 1, 0_turns, false);
-    });
 }
 
 auto mapgen_constructor::add_computer(
@@ -570,21 +555,6 @@ auto mapgen_constructor::add_item_or_charges(
     return std::move(obj);
 }
 
-auto mapgen_constructor::spawn_an_item(
-    const point_omt_ms& p, detached_ptr<item>&& new_item, const int charges, const int damlevel)
-    -> detached_ptr<item> {
-    if (!new_item) { return detached_ptr<item>(); }
-    if (one_in(3) && new_item->has_flag(flag_VARSIZE)) { new_item->set_flag(flag_FIT); }
-    if (charges && new_item->charges > 0) { new_item->charges = charges; }
-    auto spawned_item = item::in_its_container(std::move(new_item));
-    if ((spawned_item->made_of(LIQUID) && has_flag("SWIMMABLE", p))
-        || has_flag("DESTROY_ITEM", p)) {
-        return detached_ptr<item>();
-    }
-    spawned_item->set_damage(damlevel);
-    return add_item_or_charges(p, std::move(spawned_item));
-}
-
 auto mapgen_constructor::spawn_items(
     const point_omt_ms& p, std::vector<detached_ptr<item>> new_items)
     -> std::vector<detached_ptr<item>> {
@@ -595,26 +565,6 @@ auto mapgen_constructor::spawn_items(
         }
     });
     return rejected;
-}
-
-auto mapgen_constructor::spawn_item(
-    const point_omt_ms& p, const itype_id& type_id, const unsigned quantity, const int charges,
-    const time_point& birthday, const int damlevel) -> void {
-    std::ranges::for_each(std::views::iota(0u, quantity), [&](const auto) {
-        spawn_an_item(p, item::spawn(type_id, birthday), charges, damlevel);
-    });
-}
-
-auto mapgen_constructor::put_items_from_loc(
-    const item_group_id& loc, const point_omt_ms& p, const time_point& turn) -> std::vector<item*> {
-    auto items = item_group::items_from(loc, turn);
-    auto ret = std::vector<item*>{};
-    ret.reserve(items.size());
-    std::ranges::transform(items, std::back_inserter(ret), [](const detached_ptr<item>& it) {
-        return &*it;
-    });
-    spawn_items(p, std::move(items));
-    return ret;
 }
 
 auto mapgen_constructor::edit_item_for_spawn_rate(item& itm) -> int {
@@ -651,13 +601,6 @@ auto mapgen_constructor::item_category_spawn_rate(const item& itm) -> float {
     }
 
     return spawn_rate;
-}
-
-auto mapgen_constructor::flammable_items_at(const point_omt_ms& p, const int threshold) -> bool {
-    auto items = i_at(p);
-    return std::ranges::any_of(items, [threshold](const item* const it) {
-        return it != nullptr && it->flammable(threshold);
-    });
 }
 
 auto mapgen_constructor::place_items(
@@ -729,16 +672,6 @@ auto mapgen_constructor::place_items(
     return res;
 }
 
-auto mapgen_constructor::draw_line_ter(
-    const ter_id& type, const point_omt_ms& p1, const point_omt_ms& p2) -> void {
-    draw_line([this, type](const point& p) { ter_set(point_omt_ms(p), type); }, p1.raw(), p2.raw());
-}
-
-auto mapgen_constructor::draw_line_furn(
-    const furn_id& type, const point_omt_ms& p1, const point_omt_ms& p2) -> void {
-    draw_line([this, type](const point& p) { furn_set(point_omt_ms(p), type); }, p1.raw(), p2.raw());
-}
-
 auto mapgen_constructor::draw_fill_background(const ter_id& type) -> void {
     std::ranges::for_each(all_submap_offsets(), [&](const point_omt_sm& offset) {
         auto* const sm = submap_at_grid(offset);
@@ -750,23 +683,8 @@ auto mapgen_constructor::draw_fill_background(const ter_id& type) -> void {
     });
 }
 
-auto mapgen_constructor::draw_fill_background(ter_id (*f)()) -> void {
-    draw_square_ter(f, point_omt_ms::zero(), omt_tile_max());
-}
-
 auto mapgen_constructor::draw_fill_background(const weighted_int_list<ter_id>& f) -> void {
     draw_square_ter(f, point_omt_ms::zero(), omt_tile_max());
-}
-
-auto mapgen_constructor::draw_square_ter(
-    const ter_id& type, const point_omt_ms& p1, const point_omt_ms& p2) -> void {
-    draw_square([this, type](const point& p) { ter_set(point_omt_ms(p), type); }, p1.raw(),
-                p2.raw());
-}
-
-auto mapgen_constructor::draw_square_ter(
-    ter_id (*f)(), const point_omt_ms& p1, const point_omt_ms& p2) -> void {
-    draw_square([this, f](const point& p) { ter_set(point_omt_ms(p), f()); }, p1.raw(), p2.raw());
 }
 
 auto mapgen_constructor::draw_square_ter(
@@ -777,45 +695,6 @@ auto mapgen_constructor::draw_square_ter(
             ter_set(point_omt_ms(p), tid != nullptr ? *tid : t_null);
         },
         p1.raw(), p2.raw());
-}
-
-auto mapgen_constructor::draw_square_furn(
-    const furn_id& type, const point_omt_ms& p1, const point_omt_ms& p2) -> void {
-    draw_square([this, type](const point& p) { furn_set(point_omt_ms(p), type); }, p1.raw(),
-                p2.raw());
-}
-
-auto mapgen_constructor::draw_rough_circle_ter(
-    const ter_id& type, const point_omt_ms& p, const int rad) -> void {
-    draw_rough_circle(
-        [this, type](const point& loc) { ter_set(point_omt_ms(loc), type); }, p.raw(), rad);
-}
-
-auto mapgen_constructor::draw_rough_circle_furn(
-    const furn_id& type, const point_omt_ms& p, const int rad) -> void {
-    draw_rough_circle(
-        [this, type](const point& loc) { furn_set(point_omt_ms(loc), type); }, p.raw(), rad);
-}
-
-auto mapgen_constructor::draw_circle_ter(const ter_id& type, const rl_vec2d& p, const double rad)
-    -> void {
-    draw_circle([this, type](const point& loc) { ter_set(point_omt_ms(loc), type); }, p, rad);
-}
-
-auto mapgen_constructor::draw_circle_ter(const ter_id& type, const point_omt_ms& p, const int rad)
-    -> void {
-    draw_circle([this, type](const point& loc) { ter_set(point_omt_ms(loc), type); }, p.raw(), rad);
-}
-
-auto mapgen_constructor::draw_circle_furn(const furn_id& type, const point_omt_ms& p, const int rad)
-    -> void {
-    draw_circle([this, type](const point& loc) { furn_set(point_omt_ms(loc), type); }, p.raw(), rad);
-}
-
-auto mapgen_constructor::translate(const ter_id& from, const ter_id& to) -> void {
-    std::ranges::for_each(points_on_zlevel(), [&](const point_omt_ms& p) {
-        if (ter(p) == from) { ter_set(p, to); }
-    });
 }
 
 auto mapgen_constructor::rotate(int turns, const bool setpos_safe) -> void {
@@ -904,43 +783,6 @@ auto mapgen_constructor::place_spawns(
                       name);
         }
     }
-}
-
-auto mapgen_constructor::place_gas_pump(
-    const point_omt_ms& p, const int charges, const itype_id& fuel_type) -> void {
-    auto fuel = item::spawn(fuel_type, calendar::start_of_cataclysm);
-    fuel->charges = charges;
-    ter_set(p, fuel->fuel_pump_terrain());
-    add_item(p, std::move(fuel));
-}
-
-auto mapgen_constructor::place_gas_pump(const point_omt_ms& p, const int charges) -> void {
-    place_gas_pump(p, charges, one_in(4) ? itype_diesel : itype_gasoline);
-}
-
-auto mapgen_constructor::place_toilet(const point_omt_ms& p, const int charges) -> void {
-    auto water = item::spawn("water", calendar::start_of_cataclysm);
-    water->charges = charges;
-    add_item(p, std::move(water));
-    furn_set(p, f_toilet);
-}
-
-auto mapgen_constructor::place_vending(
-    const point_omt_ms& p, const item_group_id& type, const bool reinforced) -> void {
-    if (reinforced) {
-        furn_set(p, f_vending_reinforced);
-        place_items(type, 100, p, p, false, calendar::start_of_cataclysm);
-        return;
-    }
-    if (one_in(2)) {
-        furn_set(p, f_vending_o);
-        std::ranges::for_each(points_in_radius(p, 1), [&](const point_omt_ms& loc) {
-            if (one_in(4)) { spawn_item(loc, itype_id("glass_shard"), rng(1, 2)); }
-        });
-        return;
-    }
-    furn_set(p, f_vending_c);
-    place_items(type, 100, p, p, false, calendar::start_of_cataclysm);
 }
 
 auto mapgen_constructor::place_npc(
@@ -1139,15 +981,6 @@ auto mapgen_constructor::destroy_vehicle(vehicle* veh) -> void {
     if (iter != sm->vehicles.end()) { sm->vehicles.erase(iter); }
 }
 
-auto mapgen_constructor::add_corpse(const point_omt_ms& p) -> void {
-    const auto revives = one_in(10);
-    auto body = revives ? item::make_corpse(mon_zombie) : item::make_corpse();
-    if (revives && body) { body->set_flag(flag_REVIVE_SPECIAL); }
-    put_items_from_loc(item_group_id("default_zombie_clothes"), p);
-    if (one_in(3)) { put_items_from_loc(item_group_id("default_zombie_items"), p); }
-    add_item_or_charges(p, std::move(body));
-}
-
 auto mapgen_constructor::spawn_artifact(const point_omt_ms& p) -> void {
     add_item_or_charges(p, item::spawn(new_artifact(), calendar::start_of_cataclysm));
 }
@@ -1171,10 +1004,6 @@ auto mapgen_constructor::make_rubble(
     if (impassable(p)) { ter_set(p, floor_type); }
 
     furn_set(p, rubble_type);
-}
-
-auto mapgen_constructor::make_rubble(const point_omt_ms& p, const furn_id& rubble_type) -> void {
-    make_rubble(p, rubble_type, t_dirt, false);
 }
 
 auto mapgen_constructor::bash(
@@ -1266,112 +1095,6 @@ auto mapgen_constructor::destroy(const point_omt_ms& p) -> void {
     while (count <= 25 && impassable(p)) {
         bash(p, 999, true);
         count++;
-    }
-}
-
-auto mapgen_constructor::create_anomaly(
-    const point_omt_ms& cp, const artifact_natural_property prop, const bool create_rubble)
-    -> void {
-    if (create_rubble) {
-        draw_rough_circle_ter(t_dirt, cp, 11);
-        draw_rough_circle_furn(f_rubble, cp, 5);
-        furn_set(cp, f_null);
-    }
-
-    const auto around = [&](const int radius) {
-        return points_in_rectangle(
-            cp + point_rel_ms(-radius, -radius), cp + point_rel_ms(radius, radius));
-    };
-
-    switch (prop) {
-        case ARTPROP_WRIGGLING:
-        case ARTPROP_MOVING:
-            std::ranges::for_each(around(5), [&](const point_omt_ms& p) {
-                if (furn(p) == f_rubble) { add_field(p, fd_push_items, 1); }
-            });
-            break;
-
-        case ARTPROP_GLOWING:
-        case ARTPROP_GLITTERING:
-            std::ranges::for_each(around(5), [&](const point_omt_ms& p) {
-                if (furn(p) == f_rubble && one_in(2)) { trap_set(p, tr_glow); }
-            });
-            break;
-
-        case ARTPROP_HUMMING:
-        case ARTPROP_RATTLING:
-            std::ranges::for_each(around(5), [&](const point_omt_ms& p) {
-                if (furn(p) == f_rubble && one_in(2)) { trap_set(p, tr_hum); }
-            });
-            break;
-
-        case ARTPROP_WHISPERING:
-        case ARTPROP_ENGRAVED:
-            std::ranges::for_each(around(5), [&](const point_omt_ms& p) {
-                if (furn(p) == f_rubble && one_in(3)) { trap_set(p, tr_shadow); }
-            });
-            break;
-
-        case ARTPROP_BREATHING:
-            std::ranges::for_each(around(1), [&](const point_omt_ms& p) {
-                if (p == cp) {
-                    place_spawns(GROUP_BREATHER_HUB, 1, p, p, 1, true);
-                } else {
-                    place_spawns(GROUP_BREATHER, 1, p, p, 1, true);
-                }
-            });
-            break;
-
-        case ARTPROP_DEAD:
-            std::ranges::for_each(around(5), [&](const point_omt_ms& p) {
-                if (furn(p) == f_rubble) { trap_set(p, tr_drain); }
-            });
-            break;
-
-        case ARTPROP_ITCHY:
-            std::ranges::for_each(around(5), [&](const point_omt_ms& p) {
-                if (furn(p) == f_rubble) { set_radiation(p, rng(0, 10)); }
-            });
-            break;
-
-        case ARTPROP_ELECTRIC:
-        case ARTPROP_CRACKLING:
-            add_field(cp, fd_shock_vent, 3);
-            break;
-
-        case ARTPROP_SLIMY:
-            add_field(cp, fd_acid_vent, 3);
-            break;
-
-        case ARTPROP_WARM:
-            std::ranges::for_each(around(5), [&](const point_omt_ms& p) {
-                if (furn(p) == f_rubble) { add_field(p, fd_fire_vent, 1 + (rl_dist(cp, p) % 3)); }
-            });
-            break;
-
-        case ARTPROP_SCALED:
-            std::ranges::for_each(around(5), [&](const point_omt_ms& p) {
-                if (furn(p) == f_rubble) { trap_set(p, tr_snake); }
-            });
-            break;
-
-        case ARTPROP_FRACTAL:
-            create_anomaly(
-                cp + point_rel_ms(-4, -4),
-                static_cast<artifact_natural_property>(rng(ARTPROP_NULL + 1, ARTPROP_MAX - 1)));
-            create_anomaly(
-                cp + point_rel_ms(4, -4),
-                static_cast<artifact_natural_property>(rng(ARTPROP_NULL + 1, ARTPROP_MAX - 1)));
-            create_anomaly(
-                cp + point_rel_ms(-4, 4),
-                static_cast<artifact_natural_property>(rng(ARTPROP_NULL + 1, ARTPROP_MAX - 1)));
-            create_anomaly(
-                cp + point_rel_ms(4, -4),
-                static_cast<artifact_natural_property>(rng(ARTPROP_NULL + 1, ARTPROP_MAX - 1)));
-            break;
-
-        default:
-            break;
     }
 }
 

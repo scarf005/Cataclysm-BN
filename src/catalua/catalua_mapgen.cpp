@@ -13,8 +13,7 @@
 
 #include <cassert>
 
-mapgen_function_lua::mapgen_function_lua(const std::string& func, int weight)
-    : mapgen_function(weight) {
+mapgen_function_lua::mapgen_function_lua(const std::string& func) {
     sol::state& lua = DynamicDataLoader::get_instance().lua->lua;
     sol::object ref = lua.globals()["game"]["mapgen_functions"][func];
     if (ref.get_type() == sol::type::function) {
@@ -23,7 +22,7 @@ mapgen_function_lua::mapgen_function_lua(const std::string& func, int weight)
     }
 }
 
-void mapgen_function_lua::generate(mapgendata& dat) {
+auto mapgen_function_lua::generate(mapgendata& dat) const -> void {
     ZoneScopedN("mapgen_lua_generate");
     // Lua mapgen must always run on the main thread.
     assert(!is_pool_worker_thread());

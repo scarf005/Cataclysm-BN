@@ -162,10 +162,14 @@ auto assign_mission_target(const mission_target_params& params) -> std::optional
 auto get_om_terrain_pos(const mission_target_params& params) -> tripoint_abs_omt;
 void set_assign_om_target(
     const JsonObject& jo, std::vector<std::function<void(mission* miss)>>& funcs);
+/// `update_id` names the update for exp-server, such as `MISSION_X/start/0`.
 auto set_update_mapgen(
-    const JsonObject& jo, std::vector<std::function<auto(mission* miss)->void>>& funcs) -> bool;
-auto load_funcs(const JsonObject& jo, std::vector<std::function<auto(mission* miss)->void>>& funcs)
-    -> bool;
+    const JsonObject& jo, std::vector<std::function<auto(mission* miss)->void>>& funcs,
+    const std::string& update_id) -> void;
+/// `phase` is the ID of the mission and its phase, such as `MISSION_X/start`.
+auto load_funcs(
+    const JsonObject& jo, std::vector<std::function<auto(mission* miss)->void>>& funcs,
+    const std::string& phase) -> void;
 } // namespace mission_util
 
 struct mission_goal_condition_context {
@@ -260,11 +264,11 @@ public:
 
     auto test_goal_condition(const mission_goal_condition_context& d) const -> bool;
 
-    static void reset();
-    static void finalize_all();
     void check() const;
 
-    auto parse_funcs(const JsonObject& jo, std::function<auto(mission*)->void>& phase_func) -> bool;
+    auto parse_funcs(
+        const JsonObject& jo, std::function<auto(mission*)->void>& phase_func,
+        const std::string& phase) -> void;
     void load(const JsonObject& jo, const std::string& src);
 
     /**

@@ -7558,28 +7558,6 @@ void vehicle::calc_mass_center(bool use_precalc) const {
     }
 }
 
-auto vehicle::get_bounding_box() -> bounding_box {
-    int min_x = INT_MAX;
-    int max_x = INT_MIN;
-    int min_y = INT_MAX;
-    int max_y = INT_MIN;
-
-    set_facing(turn_dir);
-
-    int i_use = 0;
-    for (const auto& p : get_points(true)) {
-        const auto pt = parts[part_at(p - abs_ms_location())].precalc[i_use];
-        if (pt.x() < min_x) { min_x = pt.x(); }
-        if (pt.x() > max_x) { max_x = pt.x(); }
-        if (pt.y() < min_y) { min_y = pt.y(); }
-        if (pt.y() > max_y) { max_y = pt.y(); }
-    }
-    bounding_box b;
-    b.p1 = point(min_x, min_y);
-    b.p2 = point(max_x, max_y);
-    return b;
-}
-
 auto vehicle::get_all_parts() const -> vehicle_part_range {
     return vehicle_part_range(const_cast<vehicle&>(*this));
 }

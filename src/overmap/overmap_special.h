@@ -122,9 +122,6 @@ public:
     /** @returns whether the special at specified tripoint can belong to the specified city. */
     auto can_belong_to_city(const tripoint_om_omt& p, const city& cit) const -> bool;
 
-    auto get_params() const -> const mapgen_parameters& { return mapgen_params_; }
-    auto get_args(const mapgendata&) const -> mapgen_arguments;
-
     auto get_flags() const -> const cata::flat_set<std::string>& { return flags_; }
     auto has_flag(const std::string& flag) const -> bool { return flags_.count(flag); }
     void set_flag(const std::string& flag) { flags_.insert(flag); }
@@ -149,7 +146,6 @@ public:
     bool was_loaded = false;
     void load(const JsonObject& jo, const std::string& src);
     void finalize();
-    void finalize_mapgen_parameters();
     void check() const;
     std::vector<overmap_special_connection> connections;
 
@@ -166,7 +162,6 @@ private:
 
     // These locations are the default values if ones are not specified for the individual OMTs.
     cata::flat_set<overmap_location_id> default_locations_;
-    mapgen_parameters mapgen_params_;
     std::unordered_map<tripoint_rel_omt, overmap_special_id> nested_;
     bool use_absolute_spawn_loc_ = false;
     point_abs_om absolute_spawn_loc_ = point_abs_om(0, 0);

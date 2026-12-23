@@ -77,7 +77,6 @@ public:
 
     void transform(const tripoint_bub_ms& location) const;
     void transform(map& m, const tripoint_bub_ms& location) const;
-    auto transform(mapgen_constructor& m, const point_omt_ms& location) const -> void;
 
     void load(const JsonObject& jo, const std::string&);
 

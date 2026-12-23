@@ -10,8 +10,8 @@
 #include "game_client/loading_ui_client.h"
 #include "mapbuffer.h"
 #include "mapbuffer_registry.h"
+#include "mapgen/mapgen.h"
 #include "mapgen/mapgen_async.h"
-#include "mapgen/mapgen_functions.h"
 #include "math/point.h"
 #include "overmap/omdata.h"
 #include "profile.h"
@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <future>
+#include <map>
 #include <ranges>
 #include <set>
 #include <unordered_set>
@@ -332,6 +333,27 @@ auto submap_load_manager::process_retained_omt_eviction() -> void {
     evict_oldest_retained_omts(budget);
 }
 
+auto submap_load_manager::load_or_plan(
+    const dimension_id& dim, const std::vector<point_abs_omt>& columns) -> void {
+    ZoneScopedN("slm_load_or_plan");
+    auto& mb = MAPBUFFER_REGISTRY.get(dim);
+    auto missing = std::vector<tripoint_abs_omt>{};
+    for (const auto& column : columns) {
+        for (const auto z : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
+            const auto pos = tripoint_abs_omt(column, z);
+            finish_lazy_omt_job({dim, pos});
+            if (!is_omt_zlevel_loaded(mb, pos)) { missing.push_back(pos); }
+        }
+    }
+    auto loads = std::vector<std::future<void>>{};
+    for (const auto& pos : missing) {
+        loads.push_back(get_thread_pool().submit_returning([&mb, pos] { mb.preload_omt(pos); }));
+    }
+    std::ranges::for_each(loads, [](auto& load) { load.get(); });
+    std::erase_if(missing, [&](const auto& pos) { return is_omt_zlevel_loaded(mb, pos); });
+    mapgen::plan(dim, missing);
+}
+
 auto submap_load_manager::load_lazy_omt_zlevel_data(
     mapbuffer& mb, const tripoint_abs_omt& omt_addr, const lazy_omt_load_options& options)
     -> lazy_omt_load_result {
@@ -349,8 +371,6 @@ auto submap_load_manager::load_lazy_omt_zlevel_data(
             {
                 .defer_postprocess_hooks = options.defer_postprocess_hooks,
                 .worker_safe = options.worker_safe,
-                .use_selected_mapgen = options.use_selected_mapgen,
-                .selected_mapgen = options.selected_mapgen,
             });
     }
     return result;
@@ -378,8 +398,6 @@ auto submap_load_manager::complete_lazy_omt_result_on_main_thread(
         {
             .defer_postprocess_hooks = true,
             .worker_safe = false,
-            .use_selected_mapgen = true,
-            .selected_mapgen = result.generation.selected_mapgen,
         });
 }
 
@@ -453,49 +471,11 @@ auto submap_load_manager::start_lazy_omt_job(const omt_key& key) -> lazy_omt_sta
             {
                 .defer_postprocess_hooks = true,
                 .worker_safe = false,
-                .use_selected_mapgen = false,
-                .selected_mapgen = nullptr,
             });
         return {
             .started = true,
             .generated = result.generated(),
         };
-    }
-
-    if (mapgen_has_any_direct_lua_generator()) {
-        const auto terrain_type = get_overmapbuffer(key.first).ter(key.second);
-        const auto mapgen_id = terrain_type->get_mapgen_id();
-        if (mapgen_id_has_direct_lua_generator(mapgen_id)) {
-            const auto selected_mapgen = pick_mapgen_func_at(key.first, key.second);
-            if (mapgen_function_needs_main_thread(selected_mapgen)) {
-                auto result = load_lazy_omt_zlevel_data(
-                    mb, key.second,
-                    {
-                        .defer_postprocess_hooks = true,
-                        .worker_safe = false,
-                        .use_selected_mapgen = true,
-                        .selected_mapgen = selected_mapgen,
-                    });
-                return {
-                    .started = true,
-                    .generated = result.generated(),
-                };
-            }
-
-            lazy_omt_futures_.emplace(
-                key,
-                get_thread_pool().submit_returning([&mb, omt_addr = key.second, selected_mapgen]() {
-                    return load_lazy_omt_zlevel_data(
-                        mb, omt_addr,
-                        {
-                            .defer_postprocess_hooks = true,
-                            .worker_safe = true,
-                            .use_selected_mapgen = true,
-                            .selected_mapgen = selected_mapgen,
-                        });
-                }));
-            return {.started = true};
-        }
     }
 
     lazy_omt_futures_
@@ -505,8 +485,6 @@ auto submap_load_manager::start_lazy_omt_job(const omt_key& key) -> lazy_omt_sta
                 {
                     .defer_postprocess_hooks = true,
                     .worker_safe = true,
-                    .use_selected_mapgen = false,
-                    .selected_mapgen = nullptr,
                 });
         }));
     return {.started = true};
@@ -833,42 +811,13 @@ auto submap_load_manager::update(bool defer_lazy_border_work) -> void {
         }
     }
 
-    // ---- Step 1: parallel disk preload for newly-simulated omts ----
-    // preload_omt() is thread-safe.
-    // Each horizontal OMT drives a z-level loop internally.
-    auto resident_zlevels = std::size_t{0};
-    auto preloaded_zlevels = std::size_t{0};
+    // ---- Step 1: everything that needs no Lua, for all of them at once ----
     {
         ZoneScopedN("slm_preload_new_omts");
-        std::vector<std::future<void>> preload_futures;
-        for (const auto& [dim_id, omt_xy] : new_omts) {
-            auto& mb = MAPBUFFER_REGISTRY.get(dim_id);
-            for (const auto z : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
-                const tripoint_abs_omt omt_addr{omt_xy, z};
-                const omt_key qk{dim_id, omt_addr};
-                finish_lazy_omt_job(qk);
-
-                // Skip omts already fully resident.
-                const tripoint_abs_sm sm_base = project_to<coords::sm>(omt_addr);
-                const bool all_loaded =
-                    mb.lookup_submap_in_memory(sm_base)
-                    && mb.lookup_submap_in_memory((sm_base + point_east))
-                    && mb.lookup_submap_in_memory((sm_base + point_south))
-                    && mb.lookup_submap_in_memory((sm_base + point_south_east));
-                if (all_loaded) {
-                    ++resident_zlevels;
-                    continue;
-                }
-                ++preloaded_zlevels;
-                preload_futures.push_back(get_thread_pool().submit_returning([&mb, omt_addr]() {
-                    mb.preload_omt(omt_addr);
-                }));
-            }
-        }
-        std::ranges::for_each(preload_futures, [](auto& f) { f.get(); });
-    } // slm_preload_new_omts
-    TracyPlot("New Sim OMT Z Resident Hits", static_cast<int64_t>(resident_zlevels));
-    TracyPlot("New Sim OMT Z Preload Attempts", static_cast<int64_t>(preloaded_zlevels));
+        auto columns = std::map<dimension_id, std::vector<point_abs_omt>>{};
+        for (const auto& [dim_id, omt_xy] : new_omts) { columns[dim_id].push_back(omt_xy); }
+        for (const auto& [dim_id, places] : columns) { load_or_plan(dim_id, places); }
+    }
 
     // ---- Step 2: synchronous mapgen on the main thread ----
     // generate_omt() may invoke Lua mapgen.
@@ -882,20 +831,12 @@ auto submap_load_manager::update(bool defer_lazy_border_work) -> void {
             auto& mb = MAPBUFFER_REGISTRY.get(dim_id);
             for (const auto z : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
                 const auto omt_addr = tripoint_abs_omt{omt_xy, z};
-                const auto sm_base = project_to<coords::sm>(omt_addr);
-                const auto all_loaded =
-                    mb.lookup_submap_in_memory(sm_base)
-                    && mb.lookup_submap_in_memory((sm_base + point_east))
-                    && mb.lookup_submap_in_memory((sm_base + point_south))
-                    && mb.lookup_submap_in_memory((sm_base + point_south_east));
-                if (!all_loaded) {
+                if (!is_omt_zlevel_loaded(mb, omt_addr)) {
                     const auto result = mb.generate_omt(
                         omt_addr,
                         {
                             .defer_postprocess_hooks = true,
                             .worker_safe = false,
-                            .use_selected_mapgen = false,
-                            .selected_mapgen = nullptr,
                         });
                     if (result.is_generated()) {
                         ++generated_zlevels;

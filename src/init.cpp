@@ -44,7 +44,7 @@
 #include "mapgen/map_extras.h"
 #include "mapgen/mapgen.h"
 #include "mapgen/mapgen_async.h"
-#include "mapgen/mapgen_color_palette.h"
+#include "mapgen/mapgen_server.h"
 #include "martialarts.h"
 #include "utils/generic_factory.h"
 #include "utils/json_files.h"
@@ -323,8 +323,6 @@ void DynamicDataLoader::initialize()
 
     add( "vehicle",  &vehicle_prototype::load );
     add( "vehicle_group",  &VehicleGroup::load );
-    add( "vehicle_placement",  &VehiclePlacement::load );
-    add( "vehicle_spawn",  &VehicleSpawn::load );
 
     add( "requirement", []( const JsonObject & jo ) {
         requirement_data::load_requirement( jo );
@@ -399,6 +397,10 @@ void DynamicDataLoader::initialize()
     add( "nested_category", &recipe_dictionary::load_nested_category );
     add( "oter_id_migration", &overmap::load_oter_id_migration );
     add( "mapgen", &load_mapgen );
+    // Only exp-server reads these.
+    for( const char *const type : { "palette", "mapgen_color_palette", "vehicle_placement", "vehicle_spawn" } ) {
+        add( type, &load_ignored_type );
+    }
     add( "city_building", &city_buildings::load );
     add( "map_feature_description", &map_feature_descriptions::load_map_feature_descriptions );
 
@@ -434,7 +436,6 @@ void DynamicDataLoader::initialize()
     add( "monster_attack", []( const JsonObject & jo, const std::string & src ) {
         MonsterGenerator::generator().load_monster_attack( jo, src );
     } );
-    add( "palette", mapgen_palette::load );
     add( "rotatable_symbol", &rotatable_symbols::load );
     add( "named_color", &RGBColor::load_named_color );
     add( "vehicle_blacklist", &vehicle_prototype::load_vehicle_blacklist );
@@ -568,10 +569,7 @@ void DynamicDataLoader::unload_data()
     harvest_list::reset();
     item_action_generator::generator().reset();
     item_controller->reset();
-    MapExtras::reset();
     map_feature_descriptions::reset_map_feature_descriptions();
-    mapgen_palette::reset();
-    mission_type::reset();
     monfactions::reset();
     MonsterGenerator::generator().reset();
     MonsterGroup::reset();
@@ -601,8 +599,6 @@ void DynamicDataLoader::unload_data()
     trap::reset();
     unload_talk_topics();
     VehicleGroup::reset();
-    VehiclePlacement::reset();
-    VehicleSpawn::reset();
     l10n_data::unload_mod_catalogues();
     RGBColor::unload_names();
 #if defined(TILES)
@@ -651,23 +647,13 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
             { _( "Overmap terrain" ), &overmap_terrains::finalize },
             { _( "Zone manager" ), &zone_manager::reset_manager },
             { _( "Vehicle prototypes" ), &vehicle_prototype::finalize },
-            {
-                _( "Mapgen weights" ), []()
-                {
 #if defined(TILES)
-                    // Loading the tileset needs this thread, but none of the game data that
-                    // the worker threads are busy with, so it fills the wait for them.
-                    calculate_mapgen_weights( &tileset_loading::load_for_active_world );
-#else
-                    calculate_mapgen_weights();
+            { _( "Tileset" ), &tileset_loading::load_for_active_world },
 #endif
-                }
-            },
             { _( "Monster groups" ), &MonsterGroup::finalize_all },
             { _( "Monster factions" ), &monfactions::finalize },
             { _( "Factions" ), &npc_factions::finalize },
             { _( "Crafting recipes" ), &recipe_dictionary::finalize },
-            { _( "Missions" ), &mission_type::finalize_all },
             { _( "Behaviors" ), &behavior::finalize },
             { _( "Harvest lists" ), &harvest_list::finalize_all },
             { _( "Mutations" ), &mutation_branch::finalize_all },
@@ -745,7 +731,6 @@ void DynamicDataLoader::check_consistency( loading_ui &ui )
             { _( "Engine faults" ), &fault::check_consistency },
             { _( "Vehicle groups" ), &VehicleGroup::check },
             { _( "Mapgen definitions" ), &check_mapgen_definitions },
-            { _( "Mapgen palettes" ), &mapgen_palette::check_definitions },
             {
                 _( "Monster types" ), []()
                 {
@@ -757,7 +742,6 @@ void DynamicDataLoader::check_consistency( loading_ui &ui )
             { _( "Scenarios" ), &scenario::check_definitions },
             { _( "Mutations" ), &mutation_branch::check_consistency },
             { _( "Mutation Categories" ), &mutation_category_trait::check_consistency },
-            { _( "Overmap terrain" ), &overmap_terrains::check_consistency },
             { _( "Regional settings" ), &check_regional_settings },
             { _( "Ammunition types" ), &ammunition_type::check_consistency },
             { _( "NPC classes" ), &npc_class::check_consistency },
@@ -855,6 +839,9 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
 
     cata::reg_lua_icallback_actors( *loader.lua, *item_controller );
 
+    // exp-server reads the same data at the same time, so nobody waits for it.
+    auto maps = mapgen_server::start_check( available );
+
     for( const mod_id &mod : available ) {
         loader.load_data_from_path( mod->path, mod.str(), ui, false );
         ui.proceed();
@@ -882,6 +869,9 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
     }
 
     check_overmap_generation( available );
+    if( maps.valid() ) {
+        mapgen_server::use( maps.get() );
+    }
     loader.check_consistency( ui );
 
     init::load_main_lua_scripts( *loader.lua, packs );

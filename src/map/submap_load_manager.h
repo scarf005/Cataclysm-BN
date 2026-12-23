@@ -106,6 +106,10 @@ public:
      */
     void drain_lazy_loads();
 
+    /// Load the squares of these columns that a save has, and let exp-server make the others, all
+    /// at once. What it makes is not on the map yet: mapbuffer::generate_omt() takes it.
+    auto load_or_plan(const dimension_id& dim, const std::vector<point_abs_omt>& columns) -> void;
+
     /**
      * Return true if the submap at @p pos in @p dim_id is covered by any
      * active load request.
@@ -254,8 +258,6 @@ private:
     struct lazy_omt_load_options {
         bool defer_postprocess_hooks = false;
         bool worker_safe = false;
-        bool use_selected_mapgen = false;
-        std::shared_ptr<mapgen_function> selected_mapgen;
     };
 
     load_request_handle next_handle_ = 1;

@@ -16,11 +16,8 @@
 #include "map/map.h"
 #include "map_iterator.h"
 #include "mapgen/map_extras.h"
-#include "mapgen/mapgen_async.h"
-#include "mapgen/mapgendata.h"
+#include "mapgen/mapgen_arguments.h"
 #include "math/line.h"
-#include "math/rng_scope.h"
-#include "math/rng_seed.h"
 #include "memory_fast.h"
 #include "mongroup.h"
 #include "monster.h"
@@ -47,7 +44,6 @@
 #include "world.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <climits>
@@ -756,56 +752,28 @@ auto overmapbuffer::mapgen_args(const tripoint_abs_omt& p) -> std::optional<mapg
     return om_loc.om->mapgen_args(om_loc.local);
 }
 
-auto overmapbuffer::get_or_init_mapgen_args(
-    const tripoint_abs_omt& p, const mapgendata& md, const std::string& terrain_type_id)
-    -> std::optional<mapgen_arguments> {
-    const overmap_with_local_coords om_loc = get_om_global(p);
-    const auto slot = om_loc.om->get_mapgen_args_slot(om_loc.local);
-    if (!slot) { return std::nullopt; }
+auto overmapbuffer::placement_at(const tripoint_abs_omt& p) -> std::optional<special_placement> {
+    const auto om_loc = get_om_global(p);
+    const auto* const args = om_loc.om->mapgen_args(om_loc.local);
+    const auto id = om_loc.om->overmap_special_at(om_loc.local);
+    if (args == nullptr || !id) { return std::nullopt; }
+    const auto lk = std::lock_guard(mapgen_args_mutex_);
+    return special_placement{
+        .id = *id,
+        .overmap = om_loc.om->pos(),
+        .number = static_cast<int>(args - om_loc.om->mapgen_arg_storage.data()),
+        .args = *args,
+    };
+}
 
-    // Lock-free fast path: args already initialized.
-    // acquire ordering ensures we see all writes made before the release store below.
-#if defined(__cpp_lib_atomic_ref)
-    const bool already_init =
-        std::atomic_ref<char>(*slot.init_flag).load(std::memory_order_acquire) != 0;
-#else
-    const bool already_init = __atomic_load_n(slot.init_flag, __ATOMIC_ACQUIRE) != 0;
-#endif
-    if (already_init) { return *slot.args; }
-
-    // Slow path: first generation from this special — initialize under mutex.
-    auto lk = std::lock_guard(mapgen_args_mutex_);
-#if defined(__cpp_lib_atomic_ref)
-    const bool still_uninit =
-        std::atomic_ref<char>(*slot.init_flag).load(std::memory_order_relaxed) == 0;
-#else
-    const bool still_uninit = __atomic_load_n(slot.init_flag, __ATOMIC_RELAXED) == 0;
-#endif
-    if (still_uninit) {
-        const std::optional<overmap_special_id> s = om_loc.om->overmap_special_at(om_loc.local);
-        if (!s) {
-            debugmsg("mapgen params expected but no overmap special found for terrain %s",
-                     terrain_type_id);
-            return std::nullopt;
-        }
-        // The first tile of the placement to generate makes the arguments of all its tiles, so
-        // draw them from a seed of the placement: its overmap and its index in the storage.
-        const auto scope = rng_scope(rng_seed({
-            .seed = g->get_seed(),
-            .attempt = g->get_map_rerolls(),
-            .dimension = dimension_id_.str(),
-            .pos = tripoint(om_loc.om->pos().raw(),
-                            static_cast<int>(slot.args - om_loc.om->mapgen_arg_storage.data())),
-            .purpose = static_cast<int>(mapgen_rng_use::special_args),
-        }));
-        *slot.args = (**s).get_args(md);
-#if defined(__cpp_lib_atomic_ref)
-        std::atomic_ref<char>(*slot.init_flag).store(1, std::memory_order_release);
-#else
-        __atomic_store_n(slot.init_flag, static_cast<char>(1), __ATOMIC_RELEASE);
-#endif
-    }
-    return *slot.args;
+auto overmapbuffer::claim_mapgen_args(const tripoint_abs_omt& p, const mapgen_arguments& args)
+    -> bool {
+    const auto om_loc = get_om_global(p);
+    auto* const own = om_loc.om->mapgen_args(om_loc.local);
+    const auto lk = std::lock_guard(mapgen_args_mutex_);
+    if (*own) { return false; }
+    *own = args;
+    return true;
 }
 
 auto overmapbuffer::reveal(const point_abs_omt& center, int radius, int z) -> bool {
