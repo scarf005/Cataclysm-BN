@@ -39,13 +39,11 @@
 #include "flat_set.h"
 #include "fluid_grid.h"
 #include "fstream_utils.h"
-#include "fungal_effects.h"
 #include "game.h"
 #include "game/monster_food_lure.h"
 #include "game_constants.h"
 #include "game_inventory.h"
 #include "handle_liquid.h"
-#include "item/harvest.h"
 #include "iexamine.h"
 #include "int_id.h"
 #include "inventory.h"
@@ -63,7 +61,6 @@
 #include "map/mapdata.h"
 #include "map_iterator.h"
 #include "martialarts.h"
-#include "event/records.h"
 #include "memory_fast.h"
 #include "messages.h"
 #include "monattack.h"
@@ -168,19 +165,14 @@ static const efftype_id effect_bleed( "bleed" );
 static const efftype_id effect_blind( "blind" );
 static const efftype_id effect_boomered( "boomered" );
 static const efftype_id effect_bouldering( "bouldering" );
-static const efftype_id effect_cig( "cig" );
 static const efftype_id effect_contacts( "contacts" );
 static const efftype_id effect_corroding( "corroding" );
 static const efftype_id effect_crushed( "crushed" );
-static const efftype_id effect_datura( "datura" );
 static const efftype_id effect_dazed( "dazed" );
 static const efftype_id effect_well_fed( "well_fed" );
 static const efftype_id effect_docile( "docile" );
 static const efftype_id effect_downed( "downed" );
-static const efftype_id effect_drunk( "drunk" );
 static const efftype_id effect_earphones( "earphones" );
-static const efftype_id effect_foodpoison( "foodpoison" );
-static const efftype_id effect_fungus( "fungus" );
 static const efftype_id effect_glowing( "glowing" );
 static const efftype_id effect_glowy_led( "glowy_led" );
 static const efftype_id effect_happy( "happy" );
@@ -192,76 +184,45 @@ static const efftype_id effect_infected( "infected" );
 static const efftype_id effect_lack_sleep( "lack_sleep" );
 static const efftype_id effect_laserlocked( "laserlocked" );
 static const efftype_id effect_lying_down( "lying_down" );
-static const efftype_id effect_melatonin_supplements( "melatonin" );
 static const efftype_id effect_monster_armor( "monster_armor" );
 static const efftype_id effect_music( "music" );
 static const efftype_id effect_onfire( "onfire" );
 static const efftype_id effect_pet( "pet" );
-static const efftype_id effect_pet_bonded( "pet_bonded" );
-static const efftype_id effect_poison( "poison" );
 static const efftype_id effect_ridden( "ridden" );
 static const efftype_id effect_riding( "riding" );
-static const efftype_id effect_run( "run" );
 static const efftype_id effect_sad( "sad" );
 static const efftype_id effect_saddled( "monster_saddled" );
 static const efftype_id effect_sap( "sap" );
-static const efftype_id effect_shakes( "shakes" );
 static const efftype_id effect_sleep( "sleep" );
 static const efftype_id effect_slimed( "slimed" );
 static const efftype_id effect_spores( "spores" );
-static const efftype_id effect_stimpack( "stimpack" );
 static const efftype_id effect_strong_antibiotic( "strong_antibiotic" );
 static const efftype_id effect_stunned( "stunned" );
 static const efftype_id effect_teleglow( "teleglow" );
 static const efftype_id effect_tied( "tied" );
-static const efftype_id effect_took_antiasthmatic( "took_antiasthmatic" );
-static const efftype_id effect_took_flumed( "took_flumed" );
-static const efftype_id effect_took_xanax( "took_xanax" );
-static const efftype_id effect_valium( "valium" );
 static const efftype_id effect_weak_antibiotic( "weak_antibiotic" );
 static const efftype_id effect_webbed( "webbed" );
-static const efftype_id effect_weed_high( "weed_high" );
 
-static const itype_id itype_advanced_ecig( "advanced_ecig" );
-static const itype_id itype_afs_atomic_smartphone( "afs_atomic_smartphone" );
-static const itype_id itype_afs_atomic_smartphone_music( "afs_atomic_smartphone_music" );
-static const itype_id itype_afs_wraitheon_smartphone( "afs_wraitheon_smartphone" );
-static const itype_id itype_afs_atomic_wraitheon_music( "afs_atomic_wraitheon_music" );
 static const itype_id itype_arrow_flamming( "arrow_flamming" );
 static const itype_id itype_battery( "battery" );
 static const itype_id itype_barometer( "barometer" );
 static const itype_id itype_canister_empty( "canister_empty" );
-static const itype_id itype_cig( "cig" );
-static const itype_id itype_cigar( "cigar" );
 static const itype_id itype_cow_bell( "cow_bell" );
-static const itype_id itype_data_card( "data_card" );
 static const itype_id itype_e_handcuffs( "e_handcuffs" );
-static const itype_id itype_ecig( "ecig" );
 static const itype_id itype_fire( "fire" );
 static const itype_id itype_firecracker_act( "firecracker_act" );
 static const itype_id itype_firecracker_pack_act( "firecracker_pack_act" );
 static const itype_id itype_geiger_off( "geiger_off" );
 static const itype_id itype_geiger_on( "geiger_on" );
 static const itype_id itype_debug_grenade_act( "debug_grenade_act" );
-static const itype_id itype_handrolled_cig( "handrolled_cig" );
 static const itype_id itype_hygrometer( "hygrometer" );
-static const itype_id itype_joint( "joint" );
 static const itype_id itype_log( "log" );
-static const itype_id itype_mp3( "mp3" );
-static const itype_id itype_mp3_on( "mp3_on" );
-static const itype_id itype_multi_cooker( "multi_cooker" );
-static const itype_id itype_multi_cooker_filled( "multi_cooker_filled" );
-static const itype_id itype_nicotine_liquid( "nicotine_liquid" );
 static const itype_id itype_noise_emitter( "noise_emitter" );
 static const itype_id itype_noise_emitter_on( "noise_emitter_on" );
 static const itype_id itype_radio( "radio" );
 static const itype_id itype_radio_car( "radio_car" );
 static const itype_id itype_radio_car_on( "radio_car_on" );
 static const itype_id itype_radio_on( "radio_on" );
-static const itype_id itype_rmi2_corpse( "rmi2_corpse" );
-static const itype_id itype_smart_phone( "smart_phone" );
-static const itype_id itype_smartphone_music( "smartphone_music" );
-static const itype_id itype_soldering_iron( "soldering_iron" );
 static const itype_id itype_spiral_stone( "spiral_stone" );
 static const itype_id itype_thermometer( "thermometer" );
 static const itype_id itype_towel( "towel" );
@@ -270,42 +231,21 @@ static const itype_id itype_towel_wet( "towel_wet" );
 static const itype_id itype_UPS( "UPS" );
 static const itype_id itype_water( "water" );
 static const itype_id itype_water_clean( "water_clean" );
-static const itype_id itype_wax( "wax" );
 static const itype_id itype_weather_reader( "weather_reader" );
 
 static const skill_id skill_computer( "computer" );
-static const skill_id skill_cooking( "cooking" );
-static const skill_id skill_electronics( "electronics" );
-static const skill_id skill_fabrication( "fabrication" );
-static const skill_id skill_firstaid( "firstaid" );
 static const skill_id skill_mechanics( "mechanics" );
 static const skill_id skill_melee( "melee" );
 static const skill_id skill_survival( "survival" );
 
-static const trait_id trait_ACIDBLOOD( "ACIDBLOOD" );
-static const trait_id trait_ACIDPROOF( "ACIDPROOF" );
-static const trait_id trait_ALCMET( "ALCMET" );
 static const trait_id trait_EATDEAD( "EATDEAD" );
 static const trait_id trait_HYPEROPIC( "HYPEROPIC" );
 static const trait_id trait_ILLITERATE( "ILLITERATE" );
-static const trait_id trait_LIGHTWEIGHT( "LIGHTWEIGHT" );
-static const trait_id trait_M_DEPENDENT( "M_DEPENDENT" );
-static const trait_id trait_MARLOSS( "MARLOSS" );
-static const trait_id trait_MARLOSS_AVOID( "MARLOSS_AVOID" );
-static const trait_id trait_MARLOSS_BLUE( "MARLOSS_BLUE" );
-static const trait_id trait_MARLOSS_YELLOW( "MARLOSS_YELLOW" );
-static const trait_id trait_MYOPIC( "MYOPIC" );
-static const trait_id trait_NOPAIN( "NOPAIN" );
-static const trait_id trait_POISRESIST( "POISRESIST" );
 static const trait_id trait_PROF_FERAL( "PROF_FERAL" );
 static const trait_id trait_PSYCHOPATH( "PSYCHOPATH" );
 static const trait_id trait_PYROMANIA( "PYROMANIA" );
 static const trait_id trait_SAPROVORE( "SAPROVORE" );
 static const trait_id trait_SPIRITUAL( "SPIRITUAL" );
-static const trait_id trait_THRESH_MARLOSS( "THRESH_MARLOSS" );
-static const trait_id trait_THRESH_MYCUS( "THRESH_MYCUS" );
-static const trait_id trait_TOLERANCE( "TOLERANCE" );
-static const trait_id trait_URSINE_EYE( "URSINE_EYE" );
 static const trait_id trait_WAYFARER( "WAYFARER" );
 static const trait_id trait_WAYFARER_SELF( "WAYFARER_SELF" );
 
@@ -442,685 +382,29 @@ void remove_radio_mod( item &it, player &p )
     it.unset_flag( flag_RADIOCARITEM );
 }
 
+auto iuse::unlocked_mutations( const Character &who ) -> std::vector<trait_id>
+{
+    using namespace std::views;
+    // Old characters may lack the category of their threshold.
+    const auto category = who.thresh_category.is_null() ? who.get_highest_category()
+                          : who.thresh_category;
+    const auto is_base_locked = !get_option<bool>( "canmutprofmut" );
+    const auto is_locked = [&]( const mutation_branch & it ) -> bool {
+        return ( is_base_locked && who.has_base_trait( it.id ) ) ||
+        ( who.crossed_threshold() && who.thresh_tier > it.threshold_tier &&
+          std::ranges::contains( it.category, category ) );
+    };
+    return mutation_branch::get_all()
+    | filter( [&]( const auto & it ) { return who.has_trait( it.id ) && !is_locked( it ); } )
+    | transform( &mutation_branch::id )
+    | std::ranges::to<std::vector<trait_id>>();
+}
+
 /* iuse methods return the number of charges expended, which is usually it->charges_to_use().
  * Some items that don't normally use charges return 1 to indicate they're used up.
  * Regardless, returning 0 indicates the item has not been used up,
  * though it may have been successfully activated.
  */
-int iuse::honeycomb( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    g->m.spawn_item( p->bub_pos(), itype_wax, 2 );
-    return it->type->charges_to_use();
-}
-
-int iuse::xanax( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    p->add_msg_if_player( _( "You take some %s." ), it->tname() );
-    p->add_effect( effect_took_xanax, 90_minutes );
-    return it->type->charges_to_use();
-}
-
-static constexpr time_duration alc_strength( const int strength, const time_duration &weak,
-        const time_duration &medium, const time_duration &strong )
-{
-    return strength == 0 ? weak : strength == 1 ? medium : strong;
-}
-
-static int alcohol( player &p, const item &it, const int strength )
-{
-    // Weaker characters are cheap drunks
-    /** @EFFECT_STR_MAX reduces drunkenness duration */
-    time_duration duration = alc_strength( strength, 22_minutes, 34_minutes,
-                                           45_minutes ) - ( alc_strength( strength, 36_seconds, 1_minutes, 72_seconds ) * p.str_max );
-    if( p.has_trait( trait_ALCMET ) ) {
-        duration = alc_strength( strength, 6_minutes, 14_minutes, 18_minutes ) - ( alc_strength( strength,
-                   36_seconds, 1_minutes, 1_minutes ) * p.str_max );
-        // Metabolizing the booze improves the nutritional value;
-        // might not be healthy, and still causes Thirst problems, though
-        p.mod_stored_kcal( 10 * ( std::abs( it.get_comestible() ? it.type->comestible->stim : 0 ) ) );
-        // Metabolizing it cancels out the depressant
-        p.mod_stim( std::abs( it.get_comestible() ? it.get_comestible()->stim : 0 ) );
-    } else if( p.has_trait( trait_TOLERANCE ) ) {
-        duration -= alc_strength( strength, 9_minutes, 16_minutes, 24_minutes );
-    } else if( p.has_trait( trait_LIGHTWEIGHT ) ) {
-        duration += alc_strength( strength, 9_minutes, 16_minutes, 24_minutes );
-    }
-    p.add_effect( effect_drunk, duration );
-    return it.type->charges_to_use();
-}
-
-int iuse::alcohol_weak( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    return alcohol( *p, *it, 0 );
-}
-
-int iuse::alcohol_medium( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    return alcohol( *p, *it, 1 );
-}
-
-int iuse::alcohol_strong( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    return alcohol( *p, *it, 2 );
-}
-
-int iuse::fungicide( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-
-    const bool has_fungus = p->has_effect( effect_fungus );
-    const bool has_spores = p->has_effect( effect_spores );
-
-    if( p->is_npc() && !has_fungus && !has_spores ) {
-        return 0;
-    }
-
-    p->add_msg_player_or_npc( _( "You use your fungicide." ), _( "<npcname> uses some fungicide" ) );
-    if( has_fungus && ( one_in( 3 ) ) ) {
-        p->remove_effect( effect_fungus );
-        p->add_msg_if_player( m_warning,
-                              _( "You feel a burning sensation under your skin that quickly fades away." ) );
-    }
-    if( has_spores && ( one_in( 2 ) ) ) {
-        if( !p->has_effect( effect_fungus ) ) {
-            p->add_msg_if_player( m_warning, _( "Your skin grows warm for a moment." ) );
-        }
-        p->remove_effect( effect_spores );
-        int spore_count = rng( 1, 6 );
-        for( const tripoint_bub_ms &dest : g->m.points_in_radius( p->bub_pos(), 1 ) ) {
-            if( spore_count == 0 ) {
-                break;
-            }
-            if( dest == p->bub_pos() ) {
-                continue;
-            }
-            if( g->m.passable( dest ) && !get_map().obstructed_by_vehicle_rotation( p->bub_pos(), dest ) &&
-                x_in_y( spore_count, 8 ) ) {
-                if( monster *const mon_ptr = g->critter_at<monster>( dest ) ) {
-                    monster &critter = *mon_ptr;
-                    if( g->u.sees( dest ) &&
-                        !critter.type->in_species( FUNGUS ) ) {
-                        add_msg( m_warning, _( "The %s is covered in tiny spores!" ),
-                                 critter.name() );
-                    }
-                    if( !critter.make_fungus() ) {
-                        critter.die( p ); // counts as kill by player
-                    }
-                } else {
-                    g->place_critter_at( mon_spore, dest );
-                }
-                spore_count--;
-            }
-        }
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::vaccine( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    p->add_msg_if_player( _( "You inject the vaccine." ) );
-    p->add_msg_if_player( m_good, _( "You feel tough." ) );
-    p->mod_healthy_mod( 200, 200 );
-    p->mod_pain( 3 );
-    p->i_add( item::spawn( "syringe", it->birthday() ) );
-    return it->type->charges_to_use();
-}
-
-int iuse::antiasthmatic( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    p->add_msg_if_player( m_good,
-                          _( "You no longer need to worry about asthma attacks, at least for a while." ) );
-    p->add_effect( effect_took_antiasthmatic, 1_days, bodypart_str_id::NULL_ID() );
-    return it->type->charges_to_use();
-}
-
-int iuse::sleep( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    p->add_msg_if_player( m_warning, _( "You feel sleepy…" ) );
-    return it->type->charges_to_use();
-}
-
-int iuse::datura( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_npc() ) {
-        return 0;
-    }
-
-    p->add_effect( effect_datura, rng( 3_hours, 13_hours ) );
-    p->add_msg_if_player( _( "You eat the datura seed." ) );
-    if( p->has_trait( trait_SPIRITUAL ) ) {
-        p->add_morale( MORALE_FOOD_GOOD, 36, 72, 2_hours, 1_hours, false, it->type );
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::flumed( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    p->add_effect( effect_took_flumed, 10_hours );
-    p->add_msg_if_player( _( "You take some %s" ), it->tname() );
-    return it->type->charges_to_use();
-}
-
-int iuse::flusleep( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    p->add_effect( effect_took_flumed, 12_hours );
-    p->add_msg_if_player( _( "You take some %s" ), it->tname() );
-    p->add_msg_if_player( m_warning, _( "You feel sleepy…" ) );
-    return it->type->charges_to_use();
-}
-
-int iuse::blech( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    // TODO: Add more effects?
-    if( it->made_of( LIQUID ) ) {
-        if( !p->query_yn( _( "This looks unhealthy, sure you want to drink it?" ) ) ) {
-            return 0;
-        }
-    } else { //Assume that if a blech consumable isn't a drink, it will be eaten.
-        if( !p->query_yn( _( "This looks unhealthy, sure you want to eat it?" ) ) ) {
-            return 0;
-        }
-    }
-
-    if( it->has_flag( flag_ACID ) && ( p->has_trait( trait_ACIDPROOF ) ||
-                                       p->has_trait( trait_ACIDBLOOD ) ) ) {
-        p->add_msg_if_player( m_bad, _( "Blech, that tastes gross!" ) );
-        //reverse the harmful values of drinking this acid.
-        double multiplier = -1;
-        p->mod_stored_kcal( 10 * p->nutrition_for( *it ) * multiplier );
-        p->mod_thirst( -it->get_comestible()->quench * multiplier + 20 );
-        p->mod_healthy_mod( it->get_comestible()->healthy * multiplier,
-                            it->get_comestible()->healthy * multiplier );
-        p->add_morale( MORALE_FOOD_BAD, it->get_comestible_fun() * multiplier, 60, 1_hours, 30_minutes,
-                       false, it->type );
-    } else {
-        p->add_msg_if_player( m_bad, _( "Blech, that burns your throat!" ) );
-        p->mod_pain( rng( 32, 64 ) );
-        p->add_effect( effect_poison, 15_minutes );
-        p->apply_damage( nullptr, bodypart_id( "torso" ), rng( 4, 12 ) );
-        p->vomit();
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::blech_because_unclean( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !p->is_npc()  && !p->has_enchantment_flag( enchantment_flag_id( "CONSUME_UNCLEAN" ) ) ) {
-        if( it->made_of( LIQUID ) ) {
-            if( !p->query_yn( _( "This looks unclean, sure you want to drink it?" ) ) ) {
-                return 0;
-            }
-        } else { //Assume that if a blech consumable isn't a drink, it will be eaten.
-            if( !p->query_yn( _( "This looks unclean, sure you want to eat it?" ) ) ) {
-                return 0;
-            }
-        }
-    }
-    return it->type->charges_to_use();
-}
-
-// Helper to handle the logic of removing some random mutations.
-static void do_purify( player &p )
-{
-    std::vector<trait_id> valid; // Which flags the player has
-    // We should use the actual thresh category if present, but old characters might not have it
-    // So if they don't have it then we default to old behavior of highest category
-    mutation_category_id thresh = p.thresh_category != mutation_category_id::NULL_ID() ?
-                                  p.thresh_category : p.get_highest_category();
-    for( auto &traits_iter : mutation_branch::get_all() ) {
-        if( p.has_trait( traits_iter.id ) && ( !p.has_base_trait( traits_iter.id ) ||
-                                               get_option<bool>( "canmutprofmut" ) ) ) {
-            //Looks for active mutation
-            bool threshlocked = false;
-            for( auto cat : traits_iter.category ) {
-                if( ( cat == thresh ) && p.crossed_threshold() && ( p.thresh_tier > traits_iter.threshold_tier ) ) {
-                    // We shouldn't be able to get rid of mutations that we have a threshold from
-                    threshlocked = true;
-                    break;
-                }
-            }
-            if( !threshlocked ) {
-                valid.push_back( traits_iter.id );
-            }
-        }
-    }
-    if( valid.empty() ) {
-        p.add_msg_if_player( _( "You feel cleansed." ) );
-        return;
-    }
-    int num_cured = rng( 1, valid.size() );
-    num_cured = std::min( 4, num_cured );
-    for( int i = 0; i < num_cured && !valid.empty(); i++ ) {
-        const trait_id id = random_entry_removed( valid );
-        if( id->purifiable ) {
-            p.remove_mutation( id );
-        } else {
-            p.add_msg_if_player( m_warning, _( "You feel a slight itching inside, but it passes." ) );
-        }
-    }
-}
-
-int iuse::purifier( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    mutagen_attempt checks =
-        mutagen_common_checks( *p, *it, false, mutagen_technique::consumed_purifier );
-    if( !checks.allowed ) {
-        return checks.charges_used;
-    }
-
-    do_purify( *p );
-    return it->type->charges_to_use();
-}
-
-int iuse::purify_iv( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    mutagen_attempt checks =
-        mutagen_common_checks( *p, *it, false, mutagen_technique::injected_purifier );
-    if( !checks.allowed ) {
-        return checks.charges_used;
-    }
-    // We should use the actual thresh category if present, but old characters might not have it
-    // So if they don't have it then we default to old behavior of highest category
-    mutation_category_id thresh = p->thresh_category != mutation_category_id::NULL_ID() ?
-                                  p->thresh_category : p->get_highest_category();
-    std::vector<trait_id> valid; // Which flags the player has
-    for( auto &traits_iter : mutation_branch::get_all() ) {
-        if( p->has_trait( traits_iter.id ) && ( !p->has_base_trait( traits_iter.id ) ||
-                                                get_option<bool>( "canmutprofmut" ) ) ) {
-            //Looks for active mutation
-            bool threshlocked = false;
-            for( auto cat : traits_iter.category ) {
-                if( ( cat == thresh ) && p->crossed_threshold() &&
-                    ( p->thresh_tier > traits_iter.threshold_tier ) ) {
-                    // We shouldn't be able to get rid of mutations that we have a threshold from
-                    threshlocked = true;
-                    break;
-                }
-            }
-            if( !threshlocked ) {
-                valid.push_back( traits_iter.id );
-            }
-        }
-    }
-    if( valid.empty() ) {
-        p->add_msg_if_player( _( "You feel cleansed." ) );
-        return it->type->charges_to_use();
-    }
-    int num_cured = rng( 4,
-                         valid.size() ); //Essentially a double-strength purifier, but guaranteed at least 4.  Double-edged and all
-    if( num_cured > 8 ) {
-        num_cured = 8;
-    }
-    for( int i = 0; i < num_cured && !valid.empty(); i++ ) {
-        const trait_id id = random_entry_removed( valid );
-        if( id->purifiable ) {
-            p->remove_mutation( id );
-        } else {
-            p->add_msg_if_player( m_warning, _( "You feel a distinct burning inside, but it passes." ) );
-        }
-        if( !( p->has_trait( trait_NOPAIN ) ) ) {
-            p->mod_pain( 2 * num_cured ); //Hurts worse as it fixes more
-            p->add_msg_if_player( m_warning, _( "Feels like you're on fire, but you're OK." ) );
-        }
-        p->mod_stored_nutr( 2 * num_cured );
-        p->mod_thirst( 2 * num_cured );
-        p->mod_fatigue( 2 * num_cured );
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::purify_smart( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    mutagen_attempt checks =
-        mutagen_common_checks( *p, *it, false, mutagen_technique::injected_smart_purifier );
-    if( !checks.allowed ) {
-        return checks.charges_used;
-    }
-
-    // We should use the actual thresh category if present, but old characters might not have it
-    // So if they don't have it then we default to old behavior of highest category
-    mutation_category_id thresh = p->thresh_category != mutation_category_id::NULL_ID() ?
-                                  p->thresh_category : p->get_highest_category();
-    std::vector<trait_id> valid; // Which flags the player has
-    std::vector<std::string> valid_names; // Which flags the player has
-    for( auto &traits_iter : mutation_branch::get_all() ) {
-        if( p->has_trait( traits_iter.id ) && ( !p->has_base_trait( traits_iter.id ) ||
-                                                get_option<bool>( "canmutprofmut" ) ) &&
-            traits_iter.id->purifiable ) {
-            //Looks for active mutation
-            bool threshlocked = false;
-            for( auto cat : traits_iter.category ) {
-                if( ( cat == thresh ) && p->crossed_threshold() &&
-                    ( p->thresh_tier > traits_iter.threshold_tier ) ) {
-                    // We shouldn't be able to get rid of mutations that we have a threshold from
-                    threshlocked = true;
-                    break;
-                }
-            }
-            if( !threshlocked ) {
-                valid.push_back( traits_iter.id );
-                valid_names.push_back( traits_iter.id->name() );
-            }
-        }
-    }
-    if( valid.empty() ) {
-        p->add_msg_if_player( _( "You don't have any mutations to purify." ) );
-        return 0;
-    }
-
-    int mutation_index = uilist( _( "Choose a mutation to purify" ), valid_names );
-    if( mutation_index < 0 ) {
-        return 0;
-    }
-
-    p->add_msg_if_player(
-        _( "You inject the purifier.  The liquid thrashes inside the tube and goes down reluctantly." ) );
-
-    p->remove_mutation( valid[mutation_index] );
-    valid.erase( valid.begin() + mutation_index );
-
-    p->mod_pain( 3 );
-
-    p->i_add( item::spawn( "syringe", it->birthday() ) );
-    return it->type->charges_to_use();
-}
-
-static void spawn_spores( const player &p )
-{
-    int spores_spawned = 0;
-    map &here = get_map();
-    fungal_effects fe( *g, here );
-    for( const tripoint_bub_ms &dest : closest_points_first( p.bub_pos(), 4 ) ) {
-        if( here.impassable( dest ) ) {
-            continue;
-        }
-        float dist = rl_dist( dest, p.bub_pos() );
-        if( x_in_y( 1, dist ) ) {
-            fe.marlossify( dest );
-        }
-        if( g->critter_at( dest ) != nullptr ) {
-            continue;
-        }
-        if( one_in( 10 + 5 * dist ) && one_in( spores_spawned * 2 ) ) {
-            if( monster *const spore = g->place_critter_at( mon_spore, dest ) ) {
-                spore->friendly = -1;
-                spores_spawned++;
-            }
-        }
-    }
-}
-
-static void marloss_common( player &p, item &it, const trait_id &current_color )
-{
-    static const std::map<trait_id, addiction_type_id> mycus_colors = {{
-            { trait_MARLOSS_BLUE, addiction_id_from_legacy( add_type::MARLOSS_B ) }, { trait_MARLOSS_YELLOW, addiction_id_from_legacy( add_type::MARLOSS_Y ) }, { trait_MARLOSS, addiction_id_from_legacy( add_type::MARLOSS_R ) }
-        }
-    };
-
-    if( p.has_trait( current_color ) || p.has_trait( trait_THRESH_MARLOSS ) ) {
-        p.add_msg_if_player( m_good,
-                             _( "As you eat the %s, you have a near-religious experience, feeling at one with your surroundings…" ),
-                             it.tname() );
-        p.add_morale( MORALE_MARLOSS, 100, 1000 );
-        for( const std::pair<const trait_id, addiction_type_id> &pr : mycus_colors ) {
-            if( pr.first != current_color ) {
-                p.add_addiction( pr.second, 50 );
-            }
-        }
-
-        p.set_stored_kcal( p.max_stored_kcal() );
-        spawn_spores( p );
-        return;
-    }
-
-    int marloss_count = std::count_if( mycus_colors.begin(), mycus_colors.end(),
-    [&p]( const std::pair<trait_id, addiction_type_id> &pr ) {
-        return p.has_trait( pr.first );
-    } );
-
-    /* If we're not already carriers of current type of Marloss, roll for a random effect:
-     * 1 - Mutate
-     * 2 - Mutate
-     * 3 - Mutate
-     * 4 - Purify
-     * 5 - Purify
-     * 6 - Cleanse radiation + Purify
-     * 7 - Fully satiate
-     * 8 - Vomit
-     * 9-12 - Give Marloss mutation
-     */
-    int effect = rng( 1, 12 );
-    if( effect <= 3 ) {
-        p.add_msg_if_player( _( "It tastes extremely strange!" ) );
-        p.mutate();
-        // Gruss dich, mutation drain, missed you!
-        p.mod_pain( 2 * rng( 1, 5 ) );
-        p.mod_stored_nutr( 10 );
-        p.mod_thirst( 10 );
-        p.mod_fatigue( 5 );
-    } else if( effect <= 6 ) { // Radiation cleanse is below
-        p.add_msg_if_player( m_good, _( "You feel better all over." ) );
-        p.mod_painkiller( 30 );
-        iuse::purifier( &p, &it, false, p.bub_pos() );
-        if( effect == 6 ) {
-            p.set_rad( 0 );
-        }
-    } else if( effect == 7 ) {
-        p.add_msg_if_player( m_good, _( "It is delicious, and very filling!" ) );
-        p.set_stored_kcal( p.max_stored_kcal() );
-    } else if( effect == 8 ) {
-        p.add_msg_if_player( m_bad, _( "You take one bite, and immediately vomit!" ) );
-        p.vomit();
-    } else if( p.crossed_threshold() || p.has_trait( trait_PROF_FERAL ) ) {
-        // Mycus Rejection.  Goo already present fights off the fungus.
-        p.add_msg_if_player( m_bad,
-                             _( "You feel a familiar warmth, but suddenly it surges into an excruciating burn as you convulse, vomiting, and black out…" ) );
-        if( p.is_avatar() ) {
-            records::remember( "marloss_rejection" );
-        }
-        p.vomit();
-        p.mod_pain( 90 );
-        p.hurtall( rng( 40, 65 ), nullptr ); // No good way to say "lose half your current HP"
-        /** @EFFECT_INT slightly reduces sleep duration when eating mycus+goo */
-        p.fall_asleep( 10_hours - p.int_cur *
-                       1_minutes ); // Hope you were eating someplace safe.  Mycus v. Goo in your guts is no joke.
-        for( const std::pair<const trait_id, addiction_type_id> &pr : mycus_colors ) {
-            p.unset_mutation( pr.first );
-            p.rem_addiction( pr.second );
-        }
-        p.set_mutation(
-            trait_MARLOSS_AVOID ); // And if you survive it's etched in your RNA, so you're unlikely to repeat the experiment.
-    } else if( marloss_count >= 2 ) {
-        p.add_msg_if_player( m_bad,
-                             _( "You feel a familiar warmth, but suddenly it surges into painful burning as you convulse and collapse to the ground…" ) );
-        /** @EFFECT_INT reduces sleep duration when eating wrong color marloss */
-        p.fall_asleep( 40_minutes - 1_minutes * p.int_cur / 2 );
-        for( const std::pair<const trait_id, addiction_type_id> &pr : mycus_colors ) {
-            p.unset_mutation( pr.first );
-            p.rem_addiction( pr.second );
-        }
-
-        p.set_mutation( trait_THRESH_MARLOSS );
-        g->m.ter_set( p.bub_pos(), t_marloss );
-        g->events().send<event_type::crosses_marloss_threshold>( p.getID() );
-        p.add_msg_if_player( m_good,
-                             _( "You wake up in a marloss bush.  Almost *cradled* in it, actually, as though it grew there for you." ) );
-        p.add_msg_if_player( m_good,
-                             //~ Beginning to hear the Mycus while conscious: that's it speaking
-                             _( "unity.  together we have reached the door.  we provide the final key.  now to pass through…" ) );
-    } else {
-        p.add_msg_if_player( _( "You feel a strange warmth spreading throughout your body…" ) );
-        p.set_mutation( current_color );
-        // Give us addictions to the other two colors, but cure one for current color
-        for( const std::pair<const trait_id, addiction_type_id> &pr : mycus_colors ) {
-            if( pr.first == current_color ) {
-                p.rem_addiction( pr.second );
-            } else {
-                p.add_addiction( pr.second, 60 );
-            }
-        }
-    }
-}
-
-static bool marloss_prevented( const player &p )
-{
-    if( p.is_npc() ) {
-        return true;
-    }
-    if( p.has_trait( trait_MARLOSS_AVOID ) ) {
-        p.add_msg_if_player( m_warning,
-                             //~ "Uh-uh" is a sound used for "nope", "no", etc.
-                             _( "After what happened that last time?  uh-uh.  You're not eating that alien poison." ) );
-        return true;
-    }
-    if( p.has_trait( trait_THRESH_MYCUS ) ) {
-        p.add_msg_if_player( m_info,
-                             _( "We no longer require this scaffolding.  We reserve it for other uses." ) );
-        return true;
-    }
-
-    return false;
-}
-
-int iuse::marloss( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( marloss_prevented( *p ) ) {
-        return 0;
-    }
-
-    g->events().send<event_type::consumes_marloss_item>( p->getID(), it->typeId() );
-
-    marloss_common( *p, *it, trait_MARLOSS );
-    return it->type->charges_to_use();
-}
-
-int iuse::marloss_seed( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !query_yn( _( "Sure you want to eat the %s?  You could plant it in a mound of dirt." ),
-                   colorize( it->tname(), it->color_in_inventory() ) ) ) {
-        return 0; // Save the seed for later!
-    }
-
-    if( marloss_prevented( *p ) ) {
-        return 0;
-    }
-
-    g->events().send<event_type::consumes_marloss_item>( p->getID(), it->typeId() );
-
-    marloss_common( *p, *it, trait_MARLOSS_BLUE );
-    return it->type->charges_to_use();
-}
-
-int iuse::marloss_gel( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( marloss_prevented( *p ) ) {
-        return 0;
-    }
-
-    g->events().send<event_type::consumes_marloss_item>( p->getID(), it->typeId() );
-
-    marloss_common( *p, *it, trait_MARLOSS_YELLOW );
-    return it->type->charges_to_use();
-}
-
-int iuse::mycus( player *p, item *it, bool t, const tripoint_bub_ms &pos )
-{
-    if( p->is_npc() ) {
-        return it->type->charges_to_use();
-    }
-    // Welcome our guide.  Welcome.  To. The Mycus.
-    if( p->has_trait( trait_THRESH_MARLOSS ) ) {
-        g->events().send<event_type::crosses_mycus_threshold>( p->getID() );
-        p->add_msg_if_player( m_neutral,
-                              _( "It tastes amazing, and you finish it quickly." ) );
-        p->add_msg_if_player( m_good, _( "You feel better all over." ) );
-        p->mod_painkiller( 30 );
-        purifier( p, it, t, pos ); // Clear out some of that goo you may have floating around
-        p->set_rad( 0 );
-        p->healall( 4 ); // Can't make you a whole new person, but not for lack of trying
-        p->add_msg_if_player( m_good,
-                              _( "As it settles in, you feel ecstasy radiating through every part of your body…" ) );
-        p->add_morale( MORALE_MARLOSS, 1000, 1000 ); // Last time you'll ever have it this good.  So enjoy.
-        p->add_msg_if_player( m_good,
-                              _( "Your eyes roll back in your head.  Everything dissolves into a blissful haze…" ) );
-        /** @EFFECT_INT slightly reduces sleep duration when eating mycus */
-        p->fall_asleep( 5_hours - p->int_cur * 1_minutes );
-        p->unset_mutation( trait_THRESH_MARLOSS );
-        p->set_mutation( trait_THRESH_MYCUS );
-        // Cleanse fungal infections
-        p->remove_effect( effect_fungus );
-        p->remove_effect( effect_spores );
-        g->invalidate_main_ui_adaptor();
-        //~ The Mycus does not use the term (or encourage the concept of) "you".  The PC is a local/native organism, but is now the Mycus.
-        //~ It still understands the concept, but uninitelligent fungaloids and mind-bent symbiotes should not need it.
-        //~ We are the Mycus.
-        popup( _( "We welcome into us.  We have endured long in this forbidding world." ) );
-        p->add_msg_if_player( " " );
-        p->add_msg_if_player( m_good,
-                              _( "A sea of white caps, waving gently.  A haze of spores wafting silently over a forest." ) );
-        g->invalidate_main_ui_adaptor();
-        popup( _( "The natives have a saying: \"E Pluribus Unum.\"  Out of many, one." ) );
-        p->add_msg_if_player( " " );
-        p->add_msg_if_player( m_good,
-                              _( "The blazing pink redness of the berry.  The juices spreading across your tongue, the warmth draping over us like a lover's embrace." ) );
-        g->invalidate_main_ui_adaptor();
-        popup( _( "We welcome the union of our lines in our local guide.  We will prosper, and unite this world.  Even now, our fruits adapt to better serve local physiology." ) );
-        p->add_msg_if_player( " " );
-        p->add_msg_if_player( m_good,
-                              _( "The sky-blue of the seed.  The nutty, creamy flavors intermingling with the berry, a memory that will never leave us." ) );
-        g->invalidate_main_ui_adaptor();
-        popup( _( "As, in time, shall we adapt to better welcome those who have not received us." ) );
-        p->add_msg_if_player( " " );
-        p->add_msg_if_player( m_good,
-                              _( "The amber-yellow of the sap.  Feel it flowing through our veins, taking the place of the strange, thin red gruel called \"blood.\"" ) );
-        g->invalidate_main_ui_adaptor();
-        popup( _( "We are the Mycus." ) );
-        /*p->add_msg_if_player( m_good,
-                              _( "We welcome into us.  We have endured long in this forbidding world." ) );
-        p->add_msg_if_player( m_good,
-                              _( "The natives have a saying: \"E Pluribus Unum\"  Out of many, one." ) );
-        p->add_msg_if_player( m_good,
-                              _( "We welcome the union of our lines in our local guide.  We will prosper, and unite this world." ) );
-        p->add_msg_if_player( m_good, _( "Even now, our fruits adapt to better serve local physiology." ) );
-        p->add_msg_if_player( m_good,
-                              _( "As, in time, shall we adapt to better welcome those who have not received us." ) );*/
-        fungal_effects fe( *g, g->m );
-        for( const tripoint_bub_ms &nearby_pos : g->m.points_in_radius( p->bub_pos(), 3 ) ) {
-            fe.marlossify( nearby_pos );
-        }
-        p->rem_addiction( addiction_id_from_legacy( add_type::MARLOSS_R ) );
-        p->rem_addiction( addiction_id_from_legacy( add_type::MARLOSS_B ) );
-        p->rem_addiction( addiction_id_from_legacy( add_type::MARLOSS_Y ) );
-    } else if( p->has_trait( trait_THRESH_MYCUS ) &&
-               !p->has_trait( trait_M_DEPENDENT ) ) { // OK, now set the hook.
-        if( !one_in( 3 ) ) {
-            p->mutate_category( mutation_category_id( "MYCUS" ) );
-            p->mod_stored_nutr( 10 );
-            p->mod_thirst( 10 );
-            p->mod_fatigue( 5 );
-            p->add_morale( MORALE_MARLOSS, 25, 200 ); // still covers up mutation pain
-        }
-    } else if( p->has_trait( trait_THRESH_MYCUS ) ) {
-        p->mod_painkiller( 5 );
-        p->mod_stim( 5 );
-    } else { // In case someone gets one without having been adapted first.
-        // Marloss is the Mycus' method of co-opting humans.  Mycus fruit is for symbiotes' maintenance and development.
-        p->add_msg_if_player(
-            _( "This tastes really weird!  You're not sure it's good for you…" ) );
-        p->mutate();
-        p->mod_pain( 2 * rng( 1, 5 ) );
-        p->mod_stored_nutr( 10 );
-        p->mod_thirst( 10 );
-        p->mod_fatigue( 5 );
-        p->vomit(); // no hunger/quench benefit for you
-        p->mod_healthy_mod( -8, -50 );
-    }
-    return it->type->charges_to_use();
-}
-
 int iuse::petfood( player *p, item *it, bool, const tripoint_bub_ms & )
 {
     if( !it->is_comestible() ) {
@@ -2982,6 +2266,30 @@ int iuse::debug_grenade( player *p, item *it, bool, const tripoint_bub_ms & )
     return it->type->charges_to_use();
 }
 
+namespace
+{
+
+/// Removes up to four random mutations, as a purifier does.
+auto do_purify( player &p ) -> void
+{
+    auto valid = iuse::unlocked_mutations( p );
+    if( valid.empty() ) {
+        p.add_msg_if_player( _( "You feel cleansed." ) );
+        return;
+    }
+    const auto num_cured = std::min( 4, rng( 1, valid.size() ) );
+    for( auto i = 0; i < num_cured; i++ ) {
+        const auto id = random_entry_removed( valid );
+        if( id->purifiable ) {
+            p.remove_mutation( id );
+        } else {
+            p.add_msg_if_player( m_warning, _( "You feel a slight itching inside, but it passes." ) );
+        }
+    }
+}
+
+} // namespace
+
 int iuse::debug_grenade_act( player *p, item *it, bool t, const tripoint_bub_ms &pos )
 {
     if( pos.x() == -999 || pos.y() == -999 ) {
@@ -3812,155 +3120,6 @@ int iuse::call_of_tindalos( player *p, item *it, bool, const tripoint_bub_ms & )
     return it->type->charges_to_use();
 }
 
-int iuse::blood_draw( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_npc() ) {
-        return 0;    // No NPCs for now!
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    if( !it->contents.empty() ) {
-        p->add_msg_if_player( m_info, _( "That %s is full!" ), it->tname() );
-        return 0;
-    }
-
-    const mtype *mt = nullptr;
-    bool drew_blood = false;
-    bool acid_blood = false;
-    for( auto &map_it : g->m.i_at( p->bub_pos() ) ) {
-        if( map_it->is_corpse() ) {
-            bool has_blood = false;
-            mt = map_it->get_mtype();
-            if( mt != nullptr ) {
-                for( const harvest_entry &entry : mt->harvest.obj() ) {
-                    if( entry.type == "blood" ) {
-                        has_blood = true;
-                    }
-                }
-            }
-            if( !has_blood ) {
-                p->add_msg_if_player( m_info, _( "The %s doesn't seem to have any blood to draw." ),
-                                      map_it->tname() );
-                break;
-            }
-            if( map_it->has_flag( flag_BLED ) ) {
-                p->add_msg_if_player( m_info, _( "That %s has already been bled dry." ), map_it->tname() );
-                break;
-            }
-            if( query_yn( _( "Draw blood from %s?" ),
-                          colorize( map_it->tname(), map_it->color_in_inventory() ) ) ) {
-                // No real way to track and deplete the max potential yield of blood so just randomize
-                if( one_in( 10 ) ) {
-                    map_it->set_flag( flag_BLED );
-                    p->add_msg_if_player( m_info, _( "You drained the last dregs of blood from the %s…" ),
-                                          map_it->tname() );
-                } else {
-                    p->add_msg_if_player( m_info, _( "You drew blood from the %s…" ), map_it->tname() );
-                }
-                drew_blood = true;
-                auto bloodtype( map_it->get_mtype()->bloodType() );
-                if( bloodtype.obj().has_acid ) {
-                    acid_blood = true;
-                } else {
-                    // Checking again here to actually get the detached_ptr
-                    for( const harvest_entry &entry : mt->harvest.obj() ) {
-                        if( entry.type == "blood" ) {
-                            detached_ptr<item> blood = item::spawn( entry.drop, map_it->birthday() );
-
-                            if( !liquid_handler::handle_liquid( std::move( blood ), 1 ) ) {
-                                // NOLINTNEXTLINE(bugprone-use-after-move)
-                                it->put_in( std::move( blood ) );
-                            }
-                            return it->type->charges_to_use();
-                        }
-                    }
-                }
-                break;
-            }
-        }
-    }
-
-    if( !drew_blood && query_yn( _( "Draw your own blood?" ) ) ) {
-        p->add_msg_if_player( m_info, _( "You drew your own blood…" ) );
-        drew_blood = true;
-        detached_ptr<item> blood = item::spawn( "blood", calendar::turn );
-        if( p->has_trait( trait_ACIDBLOOD ) ) {
-            acid_blood = true;
-        }
-        p->mod_stored_nutr( 10 );
-        p->mod_thirst( 10 );
-        p->mod_pain( 3 );
-        if( !liquid_handler::handle_liquid( std::move( blood ), 1 ) ) {
-            // NOLINTNEXTLINE(bugprone-use-after-move)
-            it->put_in( std::move( blood ) );
-        }
-        return it->type->charges_to_use();
-    }
-
-    if( acid_blood ) {
-        detached_ptr<item> acid = item::spawn( "acid", calendar::turn );
-        if( one_in( 3 ) ) {
-            if( it->inc_damage( DT_ACID ) ) {
-                p->add_msg_if_player( m_info, _( "…but acidic blood melts the %s, destroying it!" ),
-                                      it->tname() );
-                it->detach();
-                return 0;
-            }
-            p->add_msg_if_player( m_info, _( "…but acidic blood damages the %s!" ), it->tname() );
-        }
-        if( !liquid_handler::handle_liquid( std::move( acid ), 1 ) ) {
-            // NOLINTNEXTLINE(bugprone-use-after-move)
-            it->put_in( std::move( acid ) );
-        }
-        return it->type->charges_to_use();
-    }
-
-    return it->type->charges_to_use();
-}
-
-//This is just used for robofac_intercom_mission_2
-int iuse::mind_splicer( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    for( auto &map_it : g->m.i_at( p->bub_pos() ) ) {
-        if( map_it->typeId() == itype_rmi2_corpse &&
-            query_yn( _( "Use the mind splicer kit on the %s?" ), colorize( map_it->tname(),
-                      map_it->color_in_inventory() ) ) ) {
-
-            auto filter = []( const item & it ) {
-                return it.typeId() == itype_data_card;
-            };
-            avatar *you = p->as_avatar();
-            item *loc = nullptr;
-            if( you != nullptr ) {
-                loc = game_menus::inv::titled_filter_menu( filter, *you, _( "Select storage media" ) );
-            }
-            if( !loc ) {
-                add_msg( m_info, _( "Nevermind." ) );
-                return 0;
-            }
-            item &data_card = *loc;
-            ///\EFFECT_DEX makes using the mind splicer faster
-            ///\EFFECT_FIRSTAID makes using the mind splicer faster
-            const time_duration time = std::max( 150_minutes - 20_minutes * ( p->get_skill_level(
-                    skill_firstaid ) - 1 ) - 10_minutes * ( p->get_dex() - 8 ), 30_minutes );
-
-            std::unique_ptr<player_activity> act = std::make_unique<player_activity>( ACT_MIND_SPLICER,
-                                                   to_moves<int>( time ) );
-            act->targets.emplace_back( &data_card );
-            p->assign_activity( std::move( act ) );
-            return it->type->charges_to_use();
-        }
-    }
-    add_msg( m_info, _( "There's nothing to use the %s on here." ), it->tname() );
-    return 0;
-}
-
 void iuse::cut_log_into_planks( player &p )
 {
     if( p.is_mounted() ) {
@@ -4789,79 +3948,6 @@ int iuse::unfold_generic( player *p, item *it, bool, const tripoint_bub_ms & )
 
     p->moves -= it->get_var( "moves", to_turns<int>( 5_seconds ) );
     return 1;
-}
-
-int iuse::adrenaline_injector( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_npc() && p->get_effect_dur( effect_adrenaline ) >= 3_minutes ) {
-        return 0;
-    }
-
-    p->moves -= to_moves<int>( 1_seconds );
-    p->add_msg_player_or_npc( _( "You inject yourself with adrenaline." ),
-                              _( "<npcname> injects themselves with adrenaline." ) );
-
-    p->i_add( item::spawn( "syringe", it->birthday() ) );
-    if( p->has_effect( effect_adrenaline ) ) {
-        p->add_msg_if_player( m_bad, _( "Your heart spasms!" ) );
-        // Note: not the mod, the health
-        p->mod_healthy( -20 );
-    }
-
-    p->add_effect( effect_adrenaline, 2_minutes );
-
-    return it->type->charges_to_use();
-}
-
-int iuse::stimpack( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->get_item_position( it ) >= -1 ) {
-        p->add_msg_if_player( m_info,
-                              _( "You must wear the stimulant delivery system before you can activate it." ) );
-        return 0;
-    }
-
-    if( !it->ammo_sufficient() ) {
-        p->add_msg_if_player( m_info, _( "The stimulant delivery system is empty." ) );
-        return 0;
-    } else {
-        p->add_msg_if_player( _( "You inject yourself with the stimulants." ) );
-        // Intensity is 2 here because intensity = 1 is the comedown
-        p->add_effect( effect_stimpack, 25_minutes, bodypart_str_id::NULL_ID(), 2 );
-        p->mod_painkiller( 2 );
-        p->mod_stim( 20 );
-        p->mod_fatigue( -100 );
-        p->set_stamina( p->get_stamina_max() );
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::radglove( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->get_item_position( it ) >= -1 ) {
-        p->add_msg_if_player( m_info,
-                              _( "You must wear the radiation biomonitor before you can activate it." ) );
-        return 0;
-    } else if( !it->units_sufficient( *p ) ) {
-        p->add_msg_if_player( m_info, _( "The radiation biomonitor needs batteries to function." ) );
-        return 0;
-    } else {
-        p->add_msg_if_player( _( "You activate your radiation biomonitor." ) );
-        if( p->get_rad() >= 1 ) {
-            p->add_msg_if_player( m_warning, _( "You are currently irradiated." ) );
-            p->add_msg_player_or_say( m_info,
-                                      _( "Your radiation level: %d mSv." ),
-                                      _( "It says here that my radiation level is %d mSv." ),
-                                      p->get_rad() );
-        } else {
-            p->add_msg_player_or_say( m_info,
-                                      _( "You are not currently irradiated." ),
-                                      _( "It says I'm not irradiated" ) );
-        }
-        p->add_msg_if_player( _( "Have a nice day!" ) );
-    }
-
-    return it->type->charges_to_use();
 }
 
 int iuse::talking_doll( player *p, item *it, bool, const tripoint_bub_ms & )

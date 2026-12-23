@@ -27,8 +27,10 @@ end
 for name, attack in pairs(require("lua/monster_attacks")) do
   game.monster_attack_functions[name] = attack
 end
-for name, use in pairs(require("lua/iuse/items")) do
-  game.iuse_functions[name] = use
+for _, uses in ipairs({ require("lua/iuse/items"), require("lua/iuse/mutagens") }) do
+  for name, use in pairs(uses) do
+    game.iuse_functions[name] = use
+  end
 end
 game.bionic_functions["bio_minirose"] = { on_activate = function(...) return mod.minirose.on_activate(...) end }
 

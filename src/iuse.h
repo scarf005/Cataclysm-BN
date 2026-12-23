@@ -24,28 +24,9 @@ struct tripoint;
 namespace iuse
 {
 // FOOD AND DRUGS (ADMINISTRATION)
-int honeycomb( player *, item *, bool, const tripoint_bub_ms & );
-int alcohol_weak( player *, item *, bool, const tripoint_bub_ms & );
-int alcohol_medium( player *, item *, bool, const tripoint_bub_ms & );
-int alcohol_strong( player *, item *, bool, const tripoint_bub_ms & );
-int xanax( player *, item *, bool, const tripoint_bub_ms & );
-int fungicide( player *, item *, bool, const tripoint_bub_ms & );
-int vaccine( player *, item *, bool, const tripoint_bub_ms & );
-int sleep( player *, item *, bool, const tripoint_bub_ms & );
-int datura( player *, item *, bool, const tripoint_bub_ms & );
-int flumed( player *, item *, bool, const tripoint_bub_ms & );
-int flusleep( player *, item *, bool, const tripoint_bub_ms & );
-int blech( player *, item *, bool, const tripoint_bub_ms & );
-int blech_because_unclean( player *, item *, bool, const tripoint_bub_ms & );
-int purifier( player *, item *, bool, const tripoint_bub_ms & );
-int purify_iv( player *, item *, bool, const tripoint_bub_ms & );
-int purify_smart( player *, item *, bool, const tripoint_bub_ms & );
-int marloss( player *, item *, bool, const tripoint_bub_ms & );
-int marloss_seed( player *, item *, bool, const tripoint_bub_ms & );
-int marloss_gel( player *, item *, bool, const tripoint_bub_ms & );
-int mycus( player *, item *, bool, const tripoint_bub_ms & );
+/// Mutations that neither the start of the character nor a threshold holds in place.
+auto unlocked_mutations( const Character &who ) -> std::vector<trait_id>;
 int petfood( player *, item *, bool, const tripoint_bub_ms & );
-int antiasthmatic( player *, item *, bool, const tripoint_bub_ms & );
 // TOOLS
 int amputate( player *, item *, bool, const tripoint_bub_ms & );
 int extinguisher( player *, item *, bool, const tripoint_bub_ms & );
@@ -95,8 +76,6 @@ int gasmask( player *, item *, bool, const tripoint_bub_ms & );
 int portable_game( player *, item *, bool, const tripoint_bub_ms & );
 int vortex( player *, item *, bool, const tripoint_bub_ms & );
 int call_of_tindalos( player *, item *, bool, const tripoint_bub_ms & );
-int blood_draw( player *, item *, bool, const tripoint_bub_ms & );
-int mind_splicer( player *, item *, bool, const tripoint_bub_ms & );
 void cut_log_into_planks( player & );
 int lumber( player *, item *, bool, const tripoint_bub_ms & );
 int chop_tree( player *, item *, bool, const tripoint_bub_ms & );
@@ -107,8 +86,6 @@ int boltcutters( player *, item *, bool, const tripoint_bub_ms & );
 int mop( player *, item *, bool, const tripoint_bub_ms & );
 int towel( player *, item *, bool, const tripoint_bub_ms & );
 int unfold_generic( player *, item *, bool, const tripoint_bub_ms & );
-int adrenaline_injector( player *, item *, bool, const tripoint_bub_ms & );
-int stimpack( player *, item *, bool, const tripoint_bub_ms & );
 int talking_doll( player *, item *, bool, const tripoint_bub_ms & );
 int bell( player *, item *, bool, const tripoint_bub_ms & );
 int seed( player *, item *, bool, const tripoint_bub_ms & );
@@ -123,7 +100,6 @@ int gunmod_attach( player *, item *, bool, const tripoint_bub_ms & );
 int toolmod_attach( player *, item *, bool, const tripoint_bub_ms & );
 int unpack_item( player *, item *, bool, const tripoint_bub_ms & );
 int pack_item( player *, item *, bool, const tripoint_bub_ms & );
-int radglove( player *, item *, bool, const tripoint_bub_ms & );
 int robotcontrol( player *, item *, bool, const tripoint_bub_ms & );
 // Helper for validating a potential taget of robot control
 bool robotcontrol_can_target( player *, const monster & );

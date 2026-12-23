@@ -135,23 +135,6 @@ void fungal_effects::create_spores( const tripoint_bub_ms &p, Creature *origin )
     }
 }
 
-void fungal_effects::marlossify( const tripoint_bub_ms &p )
-{
-    auto &terrain = m.ter( p ).obj();
-    if( one_in( 25 ) && ( terrain.movecost != 0 && !m.has_furn( p ) )
-        && !terrain.has_flag( TFLAG_DEEP_WATER ) ) {
-        m.ter_set( p, t_marloss );
-        return;
-    }
-    for( int i = 0; i < 25; i++ ) {
-        bool is_fungi = m.has_flag_ter( flag_FUNGUS, p );
-        spread_fungus( p );
-        if( is_fungi ) {
-            return;
-        }
-    }
-}
-
 void fungal_effects::spread_fungus_one_tile( const tripoint_bub_ms &p, const int growth )
 {
     bool converted = false;

@@ -22,7 +22,9 @@
 #include "faction.h"
 #include "event/event_bus.h"
 #include "event/kill_tracker.h"
+#include "event/records.h"
 #include "game.h"
+#include "game_inventory.h"
 #include "game/map_constants.h"
 #include "handle_liquid.h"
 #include "iexamine.h"
@@ -65,6 +67,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "dimension_info.h"
@@ -167,6 +170,19 @@ auto lua_sound( const sol::table &opts ) -> void
         event.monfaction = group->mon_faction;
     }
     sounds::sound( event );
+}
+
+/// Lets the player choose an item, from the options table of gapi.choose_item.
+auto lua_choose_item( const sol::table &opts ) -> item * // *NOPAD*
+{
+    static constexpr auto known = std::to_array<std::string_view>( { "title", "filter" } );
+    cata::reject_unknown_options( "gapi.choose_item", opts, known );
+    const auto filter = opts.get<sol::protected_function>( "filter" );
+    return game_menus::inv::titled_filter_menu( [&filter]( const item & it ) -> bool {
+        auto result = sol::protected_function_result( filter( &it ) );
+        check_func_result( result );
+        return result.get<bool>();
+    }, get_avatar(), opts.get<std::string>( "title" ) );
 }
 
 auto place_lua_monster_around( const mtype_id &id, const tripoint_bub_ms &center,
@@ -1057,10 +1073,12 @@ void cata::detail::reg_game_api( sol::state &lua )
     []( const tripoint & p, sol::optional<bool> allow_hallucination ) -> Creature * {
         return g->critter_at<Creature>( tripoint_bub_ms( p ), allow_hallucination.value_or( false ) );
     } ) );
-    DOC( "Asks the player what to do with a liquid, such as drinking it or filling a container. Returns the charges that are left, which the caller has to keep." );
-    luna::set_fx( lib, "handle_liquid", []( detached_ptr<item> &liquid ) -> int {
-        liquid_handler::handle_liquid( std::move( liquid ) );
-        return liquid ? liquid->charges : 0;
+    DOC( "Asks the player what to do with a liquid, such as drinking it or filling a container. Returns the charges that are left, which the caller has to keep, and whether the player chose something to do." );
+    DOC( "`radius` is how far away a container can be. Defaults to 0." );
+    luna::set_fx( lib, "handle_liquid", []( detached_ptr<item> &liquid,
+    sol::optional<int> radius ) -> std::tuple<int, bool> {
+        const auto handled = liquid_handler::handle_liquid( std::move( liquid ), radius.value_or( 0 ) );
+        return { liquid ? liquid->charges : 0, handled };
     } );
     luna::set_fx( lib, "get_monster_at", sol::overload(
     []( const tripoint_bub_ms & p, sol::optional<bool> allow_hallucination ) -> monster * {
@@ -1167,7 +1185,15 @@ void cata::detail::reg_game_api( sol::state &lua )
     DOC( "Asks a yes or no question. With the option FORCE_CAPITAL_YN, only capital letters answer it." );
     luna::set_fx( lib, "query_yn", []( const std::string & text ) -> bool { return query_yn( text ); } );
     DOC( "Shows a text that the confirm or cancel key closes." );
-    luna::set_fx( lib, "popup", []( const std::string & text ) { popup( text ); } );
+    luna::set_fx( lib, "popup", []( const std::string & text ) {
+        // Shows what changed behind the popup, such as new messages.
+        g->invalidate_main_ui_adaptor();
+        popup( text );
+    } );
+    DOC( "Lets the player choose one of the items at hand. Options: `title`, and `filter`, which gets an Item and returns whether to offer it. Returns nil if the player chooses none." );
+    luna::set_fx( lib, "choose_item", &lua_choose_item );
+    DOC( "Adds a line to the memorial log that no event stands for, by its id in `src/event/record_texts.cpp`." );
+    luna::set_fx( lib, "remember", []( const std::string & id ) { records::remember( id ); } );
     DOC( "A volume as a number in the units that the player chose." );
     luna::set_fx( lib, "format_volume", []( const units::volume & volume ) { return format_volume( volume ); } );
     DOC( "The short name of the volume units that the player chose." );

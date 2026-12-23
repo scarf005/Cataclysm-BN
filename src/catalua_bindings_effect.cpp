@@ -74,6 +74,8 @@ void cata::detail::reg_field_type( sol::state &lua )
             luna::no_constructor
         );
         SET_MEMB_RO( moppable );
+        DOC( "Whether the field is acid, or gives it off." );
+        SET_MEMB_RO( has_acid );
     }
 #undef UT_CLASS
 }

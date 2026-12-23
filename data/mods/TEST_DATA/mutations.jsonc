@@ -8,4 +8,12 @@
     "valid": false,
     "category": ["URSINE"],
   },
+  {
+    // `valid` keeps it out of the random mutations of other tests.
+    "type": "mutation",
+    "id": "TEST_PURIFIABLE_FANGS",
+    "copy-from": "FANGS",
+    "name": { "str": "Test Fangs" },
+    "valid": false,
+  },
 ]

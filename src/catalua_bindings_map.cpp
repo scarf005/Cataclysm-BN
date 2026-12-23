@@ -18,6 +18,7 @@
 #include "distribution_grid.h"
 #include "utils/enum_conversions.h"
 #include "enums.h"
+#include "fungal_effects.h"
 #include "game.h"
 #include "item.h"
 #include "map/field.h"
@@ -630,6 +631,15 @@ void cata::detail::reg_map( sol::state &lua )
         } );
         DOC( "Returns every vehicle currently on the map." );
         luna::set_fx( ut, "get_vehicles", []( map & m ) -> std::vector<wrapped_vehicle> { return m.get_vehicles(); } );
+        DOC( "Whether creatures can walk on the tile, with its furniture and vehicle parts. Ignores creatures there." );
+        luna::set_fx( ut, "is_passable",
+                      sol::resolve<bool( const tripoint_bub_ms & ) const>( &map::passable ) );
+        DOC( "Whether a vehicle that stands at an angle closes the diagonal way between two adjacent tiles." );
+        luna::set_fx( ut, "is_obstructed_by_vehicle",
+                      sol::resolve<bool( const tripoint_bub_ms &, const tripoint_bub_ms & ) const>
+                      ( &map::obstructed_by_vehicle_rotation ) );
+        DOC( "Lets fungus grow on a tile, more likely the more fungus is around." );
+        luna::set_fx( ut, "spread_fungus", []( map & m, const tripoint_bub_ms & p ) { fungal_effects( *g, m ).spread_fungus( p ); } );
         DOC( "Bashes a tile `tries` times with this power." );
         luna::set_fx( ut, "batter", []( map & m, const tripoint_bub_ms & p, const int power,
         const int tries ) {

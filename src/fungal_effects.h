@@ -17,7 +17,6 @@ class fungal_effects
         fungal_effects( const fungal_effects & ) = delete;
         fungal_effects( fungal_effects && ) = delete;
 
-        void marlossify( const tripoint_bub_ms &p );
         /** Makes spores at p. source is used for kill counting */
         void create_spores( const tripoint_bub_ms &p, Creature *origin = nullptr );
         void fungalize( const tripoint_bub_ms &p, Creature *origin = nullptr, double spore_chance = 0.0 );

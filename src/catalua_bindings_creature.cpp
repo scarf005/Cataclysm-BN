@@ -312,6 +312,8 @@ void cata::detail::reg_creature( sol::state &lua )
         SET_FX_T( is_on_ground, bool() const );
         SET_FX_T( is_underwater, bool() const );
         SET_FX_T( set_underwater, void( bool x ) );
+        DOC( "Kills the creature. The kill counts for `killer`, if there is one." );
+        SET_FX_T( die, void( Creature * killer ) );
         SET_FX_T( is_warm, bool() const );
         SET_FX_T( in_species, bool( const species_id & ) const );
 
@@ -848,6 +850,8 @@ void cata::detail::reg_character( sol::state &lua )
         SET_MEMB_RO( str_cur );
         SET_MEMB_RO( dex_cur );
         SET_MEMB_RO( int_cur );
+        DOC( "Strength without enchantments and temporary changes." );
+        SET_MEMB_RO( str_max );
         SET_FX_T( get_str, int() const );
         SET_FX_T( get_dex, int() const );
         SET_FX_T( get_per, int() const );
@@ -892,6 +896,8 @@ void cata::detail::reg_character( sol::state &lua )
         SET_FX_T( get_sleep_deprivation, int() const );
 
         SET_FX_T( mod_stored_kcal, void( int ) );
+        DOC( "Food value of the item to this character, in units of which 288 are a day of food." );
+        SET_FX_T( nutrition_for, int( const item & ) const );
         SET_FX_T( mod_thirst, void( int ) );
         SET_FX_T( mod_fatigue, void( int ) );
         SET_FX_T( mod_sleep_deprivation, void( int ) );
@@ -1278,6 +1284,16 @@ void cata::detail::reg_character( sol::state &lua )
         SET_FX_T( clear_mutations, void() );
 
         SET_FX_T( crossed_threshold, bool() const );
+        DOC( "Mutations that neither the start of the character nor a threshold holds in place. A purifier can remove those that are `purifiable`." );
+        luna::set_fx( ut, "get_unlocked_mutations", &iuse::unlocked_mutations );
+        DOC( "Records that the character takes a mutagen or purifier, and lets the body reject it, with the harm and the messages of that." );
+        DOC( "`technique` is how, such as `consumed_mutagen` or `injected_purifier`. Returns nil if the dose works, or the charges that the rejected dose used up." );
+        luna::set_fx( ut, "take_mutagen", []( UT_CLASS & c, const item & dose,
+        const std::string & technique ) -> sol::optional<int> {
+            const auto attempt = mutagen_common_checks( c, dose, false,
+                    io::string_to_enum<mutagen_technique>( technique ) );
+            return attempt.allowed ? sol::nullopt : sol::make_optional( attempt.charges_used );
+        } );
 
         DOC( "Adds an addiction to the character. Accepts an AddictionType enum value"
              " or an addiction type id string, e.g. \"alcohol\"." );
@@ -1672,6 +1688,8 @@ void cata::detail::reg_character( sol::state &lua )
         } );
         DOC( "Uses up charges of this exact item. Returns true if that destroyed the item." );
         SET_FX_T( consume_charges, bool( item &, int ) );
+        DOC( "Where the character has the item: 0 or more in the inventory, -1 wielded, -2 or less worn. The lowest integer if nowhere." );
+        SET_FX_T( get_item_position, int( const item * ) const );
         DOC( "Shows the first text for the avatar, or the second for an NPC in sight. `<npcname>` becomes the name of the NPC." );
         luna::set_fx( ut, "add_msg_player_or_npc", []( const UT_CLASS & c, game_message_type type,
         const std::string & player_text, const std::string & npc_text ) -> void {

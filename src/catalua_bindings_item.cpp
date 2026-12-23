@@ -10,6 +10,7 @@
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
 #include "character.h"
+#include "color.h"
 #include "game/disease.h"
 #include "mod_manager.h"
 #include "mongroup.h"
@@ -323,6 +324,8 @@ void reg_item( sol::state &lua )
 
         DOC( "Display name with all bells and whistles like ammo and prefixes" );
         SET_FX( display_name );
+        DOC( "Name in the color that the inventory shows it in." );
+        luna::set_fx( ut, "get_colored_name", []( const UT_CLASS & it ) -> std::string { return colorize( it.tname(), it.color_in_inventory() ); } );
 
         DOC( "Weight of the item. The first `bool` is whether including contents, second `bool` is whether it is `integral_weight`." );
         luna::set_fx( ut, "weight", [](
@@ -538,6 +541,8 @@ void reg_item( sol::state &lua )
         SET_FX( ammo_required );
         DOC( "Whether the item holds enough ammo or charges for `qty` uses. Defaults to 1." );
         luna::set_fx( ut, "ammo_sufficient", []( const UT_CLASS & it, sol::optional<int> qty ) -> bool { return it.ammo_sufficient( qty.value_or( 1 ) ); } );
+        DOC( "Whether the item has the charges for one use, counting a UPS that the character has if the item draws from it." );
+        luna::set_fx( ut, "units_sufficient", []( const UT_CLASS & it, const Character & who ) -> bool { return it.units_sufficient( who ); } );
         SET_FX( ammo_current );
 
         DOC( "The tile that the item is on, or that its owner stands on." );
@@ -559,7 +564,9 @@ void reg_item( sol::state &lua )
         DOC( "For stackable (count-by-charges) items such as ammo, `count` is the stack size. For non-stackable items, pass a negative value (e.g. -1), since a positive one is still applied as charges. Tools spawned with a negative value get their default charges." );
         SET_FX( add_item_with_id );
         DOC( "Moves another item into this one." );
-        luna::set_fx( ut, "put_in", []( UT_CLASS & c, item & other ) -> void { c.put_in( other.detach() ); } );
+        luna::set_fx( ut, "put_in", sol::overload(
+        []( UT_CLASS & c, detached_ptr<item> &other ) -> void { c.put_in( std::move( other ) ); },
+        []( UT_CLASS & c, item & other ) -> void { c.put_in( other.detach() ); } ) );
         DOC( "Destroys everything inside this item." );
         luna::set_fx( ut, "clear_items", []( UT_CLASS & c ) -> void { c.contents.clear_items(); } );
         DOC( "Adds charges and returns how many fit. Loads `fallback` if the item holds no ammo yet." );
