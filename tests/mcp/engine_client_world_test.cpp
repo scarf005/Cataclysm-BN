@@ -19,6 +19,7 @@
 #include "game_client/client_interaction.h"
 #include "inventory_ui.h"
 #include "item.h"
+#include "item/drop_token.h"
 #include "item_category.h"
 #include "itype.h"
 #include "json.h"
@@ -2073,4 +2074,34 @@ TEST_CASE(
     REQUIRE(state.entities.size() == 1);
     CHECK_FALSE(state.entities.begin()->second.attitude);
     CHECK_FALSE(state.entities.begin()->second.aware);
+}
+
+/// The original pickup menu keeps what was dropped in a bag apart from the same thing dropped
+/// alone, as long as the bag is there. A client must be able to choose between them, too. The rows
+/// keep the order of the items, and the new pickup menu shows one row for both.
+TEST_CASE("world capture keeps apart what was dropped in a bag", "[engine_client_world]") {
+    const auto setup = make_scene();
+    auto& here = get_map();
+    const auto drop = [&](const std::string& type, const int number, const int parent) {
+        auto thing = item::spawn(type);
+        *thing->drop_token = item_drop_token(calendar::turn, number, parent);
+        here.add_item(setup.start, std::move(thing));
+    };
+    drop("test_longshirt", 1, 1);
+    drop("test_backpack", 2, 2);
+    drop("test_longshirt", 3, 2);
+    const auto rows = [&] {
+        return ec::world::item_stacks(here, get_avatar()).ground
+             | std::views::transform([](const auto& stack) {
+                   return stack.items.front()->typeId().str();
+               })
+             | std::ranges::to<std::vector<std::string>>();
+    };
+    {
+        const auto original = override_option("NEW_PICKUP_MENU", "false");
+        CHECK(rows()
+              == std::vector<std::string>{"test_longshirt", "test_backpack", "test_longshirt"});
+    }
+    const auto renewed = override_option("NEW_PICKUP_MENU", "true");
+    CHECK(rows() == std::vector<std::string>{"test_longshirt", "test_backpack"});
 }
