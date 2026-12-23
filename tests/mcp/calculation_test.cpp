@@ -622,14 +622,14 @@ TEST_CASE("a text that the server refused is offered again", "[calculation][text
     auto answers = std::vector<std::string>{"YES", "NO", "NO"};
     const auto edit = [&](const std::string& typed) {
         open_stack([] { CHECK_FALSE(server_screen::run("test", json::object()).has_value()); },
-                   [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
+                   [&](const snapshot_t&, const ec::screen_view& screen) {
                        const auto* const editor =
                            screen.root ? ec::find_component(*screen.root, "editor") : nullptr;
                        if (!editor) {
                            REQUIRE_FALSE(answers.empty());
                            const auto answer = answers.front();
                            answers.erase(answers.begin());
-                           return choose(snapshot, answer);
+                           return run_action(answer);
                        }
                        shown.push_back(std::get<ec::form_body>(editor->body).fields.at(0).value);
                        return invoke_event(screen, "editor:submit", {.text = typed});
