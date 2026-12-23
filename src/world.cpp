@@ -13,6 +13,7 @@
 #include "output.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "utils/path_info.h"
+#include "utils/string_utils.h"
 #include "worldfactory.h"
 #include "utils/memory_stream.h"
 
@@ -77,6 +78,19 @@ auto tell_set_aside( const json &result ) -> void
         calculation::tell_player( string_format(
                                       _( "Something else changed the world after its last save, so that save was not used.  It is kept in:\n%s" ),
                                       path->get<std::string>() ) );
+    }
+    if( const auto repaired = result.find( "repaired" ); repaired != result.end() ) {
+        std::ranges::for_each( *repaired, []( const json & one ) {
+            auto lost = one.at( "lost" ).get<std::vector<std::string>>();
+            const auto count = lost.size();
+            lost.resize( std::min<size_t>( count, 10 ) );
+            const auto places = lost.empty() ? std::string{} :
+                                string_format(
+                                    _( "\n\nLost parts: %1$d\n%2$s" ), count, join( lost, "\n" ) );
+            calculation::tell_player( string_format(
+                                          _( "Damaged save file repaired:\n%1$s\n\nThe damaged file is kept in:\n%2$s" ),
+                                          one.at( "file" ).get<std::string>(), one.at( "kept" ).get<std::string>() ) + places );
+        } );
     }
 }
 
