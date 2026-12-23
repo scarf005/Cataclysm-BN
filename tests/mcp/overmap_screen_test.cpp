@@ -4,10 +4,12 @@
 #include "coordinates.h"
 #include "cursesdef.h"
 #include "cursesport.h"
+#include "dimension_info.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_state.h"
 #include "game.h"
+#include "game/world_type.h"
 #include "game_client/client_command.h"
 #include "game_client/client_input.h"
 #include "game_client/client_interaction.h"
@@ -480,12 +482,16 @@ TEST_CASE(
                           world.center.x() + 200, world.center.y() + 3, world.center.z()});
                 CHECK(om.notes_title == "List Notes");
                 // The sidebar's own words about the mission, as the native sidebar prints them.
-                CHECK(
-                    om.legend
-                    == std::vector<std::string>{
-                        "Distance to active mission:", "200 tiles",
-                        std::format("LEVEL {}, {}", world.center.z(),
-                                    overmap_ui::fmt_omt_coords(world.center))});
+                auto legend = std::vector<std::string>{
+                    "Distance to active mission:", "200 tiles",
+                    std::format("LEVEL {}, {}", world.center.z(),
+                                overmap_ui::fmt_omt_coords(world.center))};
+                // Only a game that was started or loaded, as by an earlier case, names its
+                // dimension.
+                if (const auto* const dimension = g->get_current_dimension_info()) {
+                    legend.insert(legend.begin() + 2, dimension->world_type->name.translated());
+                }
+                CHECK(om.legend == legend);
                 return run_action("TOGGLE_CITY_LABELS");
             }
             case 1:
