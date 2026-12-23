@@ -221,6 +221,10 @@ TEST_CASE("flung creatures stop at the reality bubble edge", "[throwing][bubble]
     clear_map();
 
     auto& here = get_map();
+    // On a map larger than the bubble, so that the edge of the map cannot stop the creature.
+    const auto old_size = keep_map_size();
+    here.resize(g_mapsize + 2);
+    here.load(here.get_abs_sub(), false);
     const auto bubble_mapsize = 2 * g_reality_bubble_size + 3;
     const auto bubble_edge_x = SEEX * bubble_mapsize - 1;
     const auto bubble_mid_y = SEEY * bubble_mapsize / 2;
@@ -229,7 +233,9 @@ TEST_CASE("flung creatures stop at the reality bubble edge", "[throwing][bubble]
 
     here.ter_set(start, ter_id("t_floor"));
     here.ter_set(edge, ter_id("t_floor"));
+    here.ter_set(edge + tripoint_east, ter_id("t_floor"));
     REQUIRE(is_in_reality_bubble_bounds(edge));
+    REQUIRE(here.inbounds(edge + tripoint_east));
 
     auto& zombie = spawn_test_monster("mon_zombie", start);
 

@@ -307,16 +307,12 @@ static auto can_catch_player(
         test_player.mod_moves(target_speed);
         while (test_player.moves >= 0) {
             test_player.setpos(test_player.bub_pos() + direction_of_flight);
-            if (test_player.bub_pos().x() < SEEX * int(g_mapsize / 2)
-                || test_player.bub_pos().y() < SEEY * int(g_mapsize / 2)
-                || test_player.bub_pos().x() >= SEEX * (1 + int(g_mapsize / 2))
-                || test_player.bub_pos().y() >= SEEY * (1 + int(g_mapsize / 2))) {
-                auto offset = center - test_player.bub_pos();
-                test_player.setpos(center);
-                test_monster.setpos(test_monster.bub_pos() + offset);
-                // Verify that only the player and one monster are present.
-                REQUIRE(g->num_creatures() == 2);
-            }
+            // Move both back by the same way, so that the chase stays on the map.
+            const auto offset = center - test_player.bub_pos();
+            test_player.setpos(center);
+            test_monster.setpos(test_monster.bub_pos() + offset);
+            // Verify that only the player and one monster are present.
+            REQUIRE(g->num_creatures() == 2);
             const int move_cost = get_map().combined_movecost(
                 test_player.bub_pos(), test_player.bub_pos() + direction_of_flight, nullptr, 0);
             tracker.push_back(

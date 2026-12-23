@@ -14,6 +14,8 @@
 #include "state_helpers.h"
 #include "type_id.h"
 
+#include <ranges>
+
 TEST_CASE("solar_cache_uses_date_sensitive_hour", "[vision][zlevel][sun]") {
     clear_all_state();
 
@@ -157,7 +159,8 @@ TEST_CASE("map_cache_build_clears_seen_cache_dirty", "[vision][zlevel]") {
 
 /// Moves the player 4 submaps east without shifting the map, so the player's reality bubble origin
 /// and the map origin differ. After a visibility update at noon, the overmap tile at map submap 1
-/// is seen and the tile at map submap 12 stays unseen.
+/// is seen, and a tile inside the map behind walls stays unseen. Four submaps west of the walled
+/// tile lies ground in plain view, so an answer stored by the other origin would land on it.
 TEST_CASE("visibility_marks_seen_overmap_tiles_where_the_map_is", "[vision]") {
     clear_all_state();
     auto& here = get_map();
@@ -167,11 +170,19 @@ TEST_CASE("visibility_marks_seen_overmap_tiles_where_the_map_is", "[vision]") {
     g->reset_light_level();
 
     auto& overmaps = get_overmapbuffer(here.get_bound_dimension());
-    const auto omt_at = [&](const int sm_x) {
-        return project_to<coords::omt>(map_local_to_abs(here, tripoint_bub_sm(sm_x, 5, 0)));
+    const auto omt_at = [&](const point_bub_sm& at) {
+        return project_to<coords::omt>(map_local_to_abs(here, tripoint_bub_sm(at, 0)));
     };
-    const auto seen_tile = omt_at(1);
-    const auto unseen_tile = omt_at(12);
+    const auto seen_tile = omt_at({1, 5});
+    const auto unseen_tile = omt_at({6, 2});
+    const auto corner = abs_to_map_local(here, project_to<coords::ms>(unseen_tile));
+    for (const auto x : std::views::iota(-1, 2 * SEEX + 1)) {
+        for (const auto y : std::views::iota(-1, 2 * SEEY + 1)) {
+            if (x == -1 || y == -1 || x == 2 * SEEX || y == 2 * SEEY) {
+                here.ter_set(corner + point(x, y), ter_id("t_wall"));
+            }
+        }
+    }
     overmaps.set_seen(seen_tile, false);
     overmaps.set_seen(unseen_tile, false);
 
