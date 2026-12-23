@@ -4,7 +4,6 @@
 #include "avatar_action.h"
 #include "calendar.h"
 #include "catch/catch.hpp"
-#include "game.h"
 #include "item.h"
 #include "map_helpers.h"
 #include "player_activity.h"
@@ -23,7 +22,7 @@
 
 TEST_CASE("reload_on_vehicle_cargo", "[magazine][visitable][item][item_location][reload]") {
     clear_all_state();
-    const auto z = g->u.abs_pos().z();
+    const auto z = get_avatar().abs_pos().z();
     // Spawn an avatar...
     auto& who = get_avatar();
 

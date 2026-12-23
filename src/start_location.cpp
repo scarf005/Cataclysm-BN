@@ -7,7 +7,6 @@
 #include "debug.h"
 #include "game/map_constants.h"
 #include "utils/enum_conversions.h"
-#include "game.h"
 #include "utils/generic_factory.h"
 #include "int_id.h"
 #include "json.h"
@@ -162,9 +161,9 @@ static void board_up( map &m, const tripoint_range<tripoint_bub_ms> &range )
             continue;
         }
         // If the furniture is movable and the character can move it, use it to barricade
-        // g->u is workable here as NPCs by definition are not starting the game.  (Let's hope.)
+        // get_avatar() is workable here as NPCs by definition are not starting the game.  (Let's hope.)
         ///\EFFECT_STR determines what furniture might be used as a starting area barricade
-        if( m.furn( p ).obj().is_movable() && m.furn( p ).obj().move_str_req < g->u.get_str() ) {
+        if( m.furn( p ).obj().is_movable() && m.furn( p ).obj().move_str_req < get_avatar().get_str() ) {
             if( m.furn( p ).obj().movecost == 0 ) {
                 // Obstacles are better, prefer them
                 furnitures1.push_back( p );
@@ -329,7 +328,7 @@ static int rate_location( map &m, const tripoint_bub_ms &p, const bool must_be_i
 void start_location::place_player( player &u, const int &z ) const
 {
     // Need the "real" map with it's inside/outside cache and the like.
-    map &m = g->m;
+    auto &m = get_map();
     // Start us off somewhere in the center of the map
     u.setpos( tripoint_bub_ms( g_half_mapsize_x, g_half_mapsize_y, z ) );
     m.invalidate_map_cache( z );
@@ -392,13 +391,13 @@ void start_location::place_player( player &u, const int &z ) const
 void start_location::burn( const tripoint_abs_omt &/*omtstart*/, const size_t count,
                            const int rad ) const
 {
-    // Ignite flammable interior tiles on the live reality-bubble map (g->m). A
+    // Ignite flammable interior tiles on the live reality-bubble map (get_map()). A
     // throwaway single-z detached map cannot model the z+1 roof level its outside cache
     // depends on, so build_outside_cache() ends up marking every tile "outside" and
-    // burn() selects nothing (see #9169). g->m is a full multi-z map, so its outside
+    // burn() selects nothing (see #9169). get_map() is a full multi-z map, so its outside
     // cache is computed correctly here, mirroring how the sibling place_player() works.
     map &m = get_map();
-    const tripoint_bub_ms u = g->u.bub_pos();
+    const auto u = get_avatar().bub_pos();
     // Make sure the outside cache is current for the player's z (a no-op if already built).
     m.build_outside_cache( u.z() );
     const tripoint_bub_ms from( u.x() - SEEX, u.y() - SEEY, u.z() );

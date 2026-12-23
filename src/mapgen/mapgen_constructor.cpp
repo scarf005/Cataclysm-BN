@@ -9,7 +9,6 @@
 #include "data_vars.h"
 #include "debug.h"
 #include "flag.h"
-#include "game.h"
 #include "game/map_constants.h"
 #include "item.h"
 #include "item_category.h"

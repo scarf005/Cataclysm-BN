@@ -3,7 +3,6 @@
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
-#include "game.h"
 #include "game/monster_food_lure.h"
 #include "game/monster_plans.h"
 #include "map/map.h"
@@ -60,7 +59,7 @@ TEST_CASE("gives_monster_plans_the_same_random_numbers_on_any_thread", "[monster
     clear_all_state();
     set_time(calendar::turn_zero + 12_hours);
     const auto center = tripoint_bub_ms(60, 60, 0);
-    g->u.setpos(center);
+    get_avatar().setpos(center);
     auto ants = std::vector<monster*>{};
     for (const auto x : {-3, -2, 2, 3}) {
         for (const auto y : {-3, -2, 2, 3}) {

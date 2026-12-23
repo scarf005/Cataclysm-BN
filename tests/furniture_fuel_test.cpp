@@ -1,7 +1,6 @@
 #include "../src/map/map.h"
 #include "avatar.h"
 #include "catch/catch.hpp"
-#include "game.h"
 #include "iexamine.h"
 #include "item.h"
 #include "itype.h"
@@ -23,12 +22,12 @@ TEST_CASE("uses every fuel of the ammo types of a furniture tool", "[crafting][f
     clear_all_state();
     auto& you = get_avatar();
     const auto forge = you.bub_pos() + point_east;
-    g->m.furn_set(forge, furn_str_id("test_f_fuel_forge"));
-    g->m.add_item(forge, item::spawn("charcoal", calendar::turn, 30));
-    g->m.add_item(forge, item::spawn("coal_lump", calendar::turn, 20));
+    get_map().furn_set(forge, furn_str_id("test_f_fuel_forge"));
+    get_map().add_item(forge, item::spawn("charcoal", calendar::turn, 30));
+    get_map().add_item(forge, item::spawn("coal_lump", calendar::turn, 20));
     const auto fuel_left = [&] {
         auto charges = 0;
-        for (const auto* it : g->m.i_at(forge)) { charges += it->charges; }
+        for (const auto* it : get_map().i_at(forge)) { charges += it->charges; }
         return charges;
     };
 
@@ -36,7 +35,7 @@ TEST_CASE("uses every fuel of the ammo types of a furniture tool", "[crafting][f
     CHECK(you.crafting_inventory().charges_of(itype_id("test_fuel_forge_tool")) == 50);
 
     auto quantity = 40;
-    g->m.use_charges(you.bub_pos(), 1, itype_id("test_fuel_forge_tool"), quantity);
+    get_map().use_charges(you.bub_pos(), 1, itype_id("test_fuel_forge_tool"), quantity);
     CHECK(quantity == 0);
     CHECK(fuel_left() == 10);
 

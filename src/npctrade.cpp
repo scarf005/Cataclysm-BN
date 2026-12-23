@@ -2,7 +2,6 @@
 
 #include "avatar.h"
 #include "faction.h"
-#include "game.h"
 #include "item.h"
 #include "item_category.h"
 #include "map/map_selector.h"
@@ -208,8 +207,8 @@ auto npc_trading::setup_trade_state( trade_state &state, int cost, npc &np ) -> 
     // Note that the NPC's barter skill is factored into these prices.
     // TODO: Recalc item values every time a new item is selected
     // Trading is not linear - starving NPC may pay $100 for 3 jerky, but not $100000 for 300 jerky
-    state.theirs = npc_trading::init_buying( g->u, np, true );
-    state.yours = npc_trading::init_buying( np, g->u, false );
+    state.theirs = npc_trading::init_buying( get_avatar(), np, true );
+    state.yours = npc_trading::init_buying( np, get_avatar(), false );
 
     if( np.will_exchange_items_freely() ) {
         state.your_balance = 0;
@@ -272,13 +271,13 @@ auto npc_trading::trade( npc &np, int cost, const std::string &deal ) -> bool
     if( traded ) {
         auto practice = 0;
 
-        npc_trading::transfer_items( state.yours, g->u, np, false );
-        npc_trading::transfer_items( state.theirs, np, g->u, true );
+        npc_trading::transfer_items( state.yours, get_avatar(), np, false );
+        npc_trading::transfer_items( state.theirs, np, get_avatar(), true );
 
         // NPCs will remember debts, to the limit that they'll extend credit or previous debts
         if( !np.will_exchange_items_freely() ) {
             npc_trading::update_npc_owed( state, np );
-            g->u.practice( skill_barter, practice / 10000 );
+            get_avatar().practice( skill_barter, practice / 10000 );
         }
     }
     return traded;
