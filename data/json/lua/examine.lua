@@ -1,6 +1,6 @@
 -- Examine actions, by the name that terrain and furniture give in `examine_action`.
 
-local effect_amorphous = MutationBranchId.new("AMORPHOUS")
+local trait_amorphous = MutationBranchId.new("AMORPHOUS")
 local skill_fabrication = SkillId.new("fabrication")
 local body_torso = BodyPartTypeId.new("torso")
 local body_head = BodyPartTypeId.new("head")
@@ -61,53 +61,58 @@ local tell = function(user, text)
 end
 
 -- Kilns and arc furnaces turn what lies in them into something else over some hours.
-local kiln = {
-  full_of = { f_kiln_empty = "f_kiln_full", f_kiln_metal_empty = "f_kiln_metal_full" },
-  materials = { MaterialTypeId.new("wood"), MaterialTypeId.new("bone"), MaterialTypeId.new("bone_heavy") },
-  product = ItypeId.new("charcoal"),
-  unfinished = ItypeId.new("unfinished_charcoal"),
-  fire = ItypeId.new("fire"),
-  charges = 1,
-  duration = TimeDuration.from_hours(6),
-  has_product = {
-    locale.gettext("This kiln already contains charcoal."),
-    locale.gettext("Remove it before firing the kiln again."),
-  },
-  wrong_item = locale.gettext("This kiln contains %s, which can't be made into charcoal!"),
-  no_material = locale.gettext("This kiln is empty.  Fill it with wood or bone and try again."),
-  too_small = locale.gettext("The batch in this kiln is too small to yield any charcoal."),
-  no_fire = locale.gettext("This kiln is ready to be fired, but you have no fire source."),
-  ready = locale.gettext("This kiln contains %s %s of material, and is ready to be fired."),
-  confirm = locale.gettext("Fire the kiln?"),
-  started = locale.gettext("You fire the charcoal kiln."),
-  empty = locale.gettext("This kiln is empty…"),
-  there = locale.gettext("There's a charcoal kiln there."),
-  finished = locale.gettext("It has finished burning, yielding %d charcoal."),
-}
+-- These are functions so that the texts follow a change of the language.
+local kiln = function()
+  return {
+    full_of = { f_kiln_empty = "f_kiln_full", f_kiln_metal_empty = "f_kiln_metal_full" },
+    materials = { MaterialTypeId.new("wood"), MaterialTypeId.new("bone"), MaterialTypeId.new("bone_heavy") },
+    product = ItypeId.new("charcoal"),
+    unfinished = ItypeId.new("unfinished_charcoal"),
+    fire = ItypeId.new("fire"),
+    charges = 1,
+    duration = TimeDuration.from_hours(6),
+    has_product = {
+      locale.gettext("This kiln already contains charcoal."),
+      locale.gettext("Remove it before firing the kiln again."),
+    },
+    wrong_item = locale.gettext("This kiln contains %s, which can't be made into charcoal!"),
+    no_material = locale.gettext("This kiln is empty.  Fill it with wood or bone and try again."),
+    too_small = locale.gettext("The batch in this kiln is too small to yield any charcoal."),
+    no_fire = locale.gettext("This kiln is ready to be fired, but you have no fire source."),
+    ready = locale.gettext("This kiln contains %s %s of material, and is ready to be fired."),
+    confirm = locale.gettext("Fire the kiln?"),
+    started = locale.gettext("You fire the charcoal kiln."),
+    empty = locale.gettext("This kiln is empty…"),
+    there = locale.gettext("There's a charcoal kiln there."),
+    finished = locale.gettext("It has finished burning, yielding %d charcoal."),
+  }
+end
 
-local arcfurnace = {
-  full_of = { f_arcfurnace_empty = "f_arcfurnace_full" },
-  materials = { MaterialTypeId.new("cac2powder") },
-  product = ItypeId.new("chem_carbide"),
-  unfinished = ItypeId.new("unfinished_cac2"),
-  fire = ItypeId.new("UPS"),
-  charges = 1250,
-  duration = TimeDuration.from_hours(2),
-  has_product = {
-    locale.gettext("This furnace already contains calcium carbide."),
-    locale.gettext("Remove it before activating the arc furnace again."),
-  },
-  wrong_item = locale.gettext("This furnace contains %s, which can't be made into calcium carbide!"),
-  no_material = locale.gettext("This furance is empty.  Fill it with powdered coke and lime mix, and try again."),
-  too_small = locale.gettext("The batch in this furance is too small to yield usable calcium carbide."),
-  no_fire = locale.gettext("This furnace is ready to be turned on, but you lack a UPS with sufficient power."),
-  ready = locale.gettext("This furnace contains %s %s of material, and is ready to be turned on."),
-  confirm = locale.gettext("Turn on the furnace?"),
-  started = locale.gettext("You turn on the furnace."),
-  empty = locale.gettext("This furnace is empty…"),
-  there = locale.gettext("There's an arc furnace there."),
-  finished = locale.gettext("It has finished burning, yielding %d calcium carbide."),
-}
+local arcfurnace = function()
+  return {
+    full_of = { f_arcfurnace_empty = "f_arcfurnace_full" },
+    materials = { MaterialTypeId.new("cac2powder") },
+    product = ItypeId.new("chem_carbide"),
+    unfinished = ItypeId.new("unfinished_cac2"),
+    fire = ItypeId.new("UPS"),
+    charges = 1250,
+    duration = TimeDuration.from_hours(2),
+    has_product = {
+      locale.gettext("This furnace already contains calcium carbide."),
+      locale.gettext("Remove it before activating the arc furnace again."),
+    },
+    wrong_item = locale.gettext("This furnace contains %s, which can't be made into calcium carbide!"),
+    no_material = locale.gettext("This furance is empty.  Fill it with powdered coke and lime mix, and try again."),
+    too_small = locale.gettext("The batch in this furance is too small to yield usable calcium carbide."),
+    no_fire = locale.gettext("This furnace is ready to be turned on, but you lack a UPS with sufficient power."),
+    ready = locale.gettext("This furnace contains %s %s of material, and is ready to be turned on."),
+    confirm = locale.gettext("Turn on the furnace?"),
+    started = locale.gettext("You turn on the furnace."),
+    empty = locale.gettext("This furnace is empty…"),
+    there = locale.gettext("There's an arc furnace there."),
+    finished = locale.gettext("It has finished burning, yielding %d calcium carbide."),
+  }
+end
 
 ---@param item Item
 ---@param materials MaterialTypeId[]
@@ -132,9 +137,10 @@ end
 ---@param milliliters integer
 local charges_in = function(id, milliliters) return id:obj():charges_per_volume(Volume.from_milliliter(milliliters)) end
 
-local start_oven = function(oven)
+local start_oven = function(get_oven)
   ---@param params ExamineParams
   return function(params)
+    local oven = get_oven()
     local user, pos = params.user, params.pos
     local map = gapi.get_map()
     local full = oven.full_of[furn_at(map, pos)]
@@ -185,9 +191,10 @@ local start_oven = function(oven)
   end
 end
 
-local empty_oven = function(oven)
+local empty_oven = function(get_oven)
   ---@param params ExamineParams
   return function(params)
+    local oven = get_oven()
     local pos = params.pos
     local map = gapi.get_map()
     local empty = nil
@@ -348,7 +355,7 @@ end
 ---@param params ExamineParams
 examine.bars = function(params)
   local user, pos = params.user, params.pos
-  if not user:has_trait(effect_amorphous) then return look(params) end
+  if not user:has_trait(trait_amorphous) then return look(params) end
   local map = gapi.get_map()
   local encumbered = function(part) return user:get_part_encumbrance(part) >= 10 end
   -- Most likely places for rigid gear that would catch on the bars.
