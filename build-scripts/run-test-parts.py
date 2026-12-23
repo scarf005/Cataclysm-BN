@@ -30,7 +30,7 @@ import time
 
 # Files whose cases compare GPU compute with the CPU, or return early without a device.
 GPU_FILES = {"vision_test", "shadowcasting_test", "zlevel_visibility_cache_test",
-             "visibility_prefetch_test", "engine_client_world_test"}
+             "visibility_prefetch_test", "engine_client_world_test", "desktop_map_vision_test"}
 START_SECONDS = 8.0  # loading the game data, for each process
 UNKNOWN_SECONDS = 0.3
 DURATION = re.compile(r"^(\d+\.\d+) s: (.*)$")
@@ -93,10 +93,17 @@ class JobPool:
             self.free_job = True
 
 
+def list_with(program, *options):
+    """The text of a listing. Catch exits with the number of cases, so only a signal is an error."""
+    done = subprocess.run([program, *options, "~[.]"], stdout=subprocess.PIPE, text=True, check=False)
+    if done.returncode < 0:
+        sys.exit(f"{program}: ended by signal {-done.returncode} while it listed its cases")
+    return done.stdout
+
+
 def list_cases(program):
     """The visible cases of a program as (file, name), in the order of the program."""
-    text = subprocess.run([program, "--list-tests", "--filenames-as-tags", "~[.]"],
-                          stdout=subprocess.PIPE, text=True, check=False).stdout
+    text = list_with(program, "--list-tests", "--filenames-as-tags")
     cases, name = [], ""
     for line in text.splitlines()[1:]:
         if line.startswith("      "):
@@ -108,9 +115,9 @@ def list_cases(program):
                 name += " " + line.strip()  # Catch wraps long names
         elif line.startswith("  "):
             name = line.strip()
-    names = subprocess.run([program, "--list-test-names-only", "~[.]"],
-                           stdout=subprocess.PIPE, text=True, check=False).stdout.splitlines()
-    names = [n for n in names if n.strip()]
+    names = [n for n in list_with(program, "--list-test-names-only").splitlines() if n.strip()]
+    if not names:
+        sys.exit(f"{program}: no cases listed")
     if len(names) != len(cases):
         sys.exit(f"{program}: {len(names)} names but {len(cases)} cases with a file tag")
     # The second list has the exact names; both have the same order.
@@ -277,7 +284,8 @@ def run_parts(parts, args, folder):
     signal.signal(signal.SIGCHLD, lambda *_: None)
     signal.set_wakeup_fd(wakeup)
     # An interrupted script returns its jobs too.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit("terminated"))
+    for sign in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sign, lambda *_: sys.exit("terminated"))
     try:
         while waiting or active:
             while waiting and pool.take():
