@@ -477,6 +477,8 @@ namespace calculation {
 
 auto configured_server() -> const server& { return initial_server; }
 
+auto can_ask() -> bool { return thread_link() != nullptr; }
+
 auto use_server(server other) -> void {
     current_server = std::move(other);
     gone = false;

@@ -35,6 +35,8 @@ struct server {
 
 /// The server that the environment named at the start of the program.
 auto configured_server() -> const server&;
+/// Whether this thread still has a connection. It ends before the globals are destroyed.
+auto can_ask() -> bool;
 /// Ask another server from now on. For tests, while no other thread asks.
 auto use_server(server other) -> void;
 

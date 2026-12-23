@@ -7,6 +7,7 @@
 #include "map/mapbuffer_registry.h"
 #include "map/submap_load_manager.h"
 #include "overmap/overmapbuffer.h"
+#include "worldfactory.h"
 
 [[ noreturn ]]
 void exit_handler( int status )
@@ -14,6 +15,10 @@ void exit_handler( int status )
     // A worker that still makes a map reads the data.
     submap_loader.drain_lazy_loads();
     DynamicDataLoader::get_instance().unload_data();
+    // Not in the destructor of a global: this thread has no connection to the server by then.
+    if( world_generator ) {
+        world_generator->set_active_world( nullptr );
+    }
     deinitDebug();
     g.reset();
     // Items look themselves up in a static list when they die, so they must not outlive main.

@@ -381,6 +381,10 @@ world::world( WORLDINFO *info )
 
 world::~world()
 {
+    // The program ends without exit_handler(). The server closes the world after it.
+    if( !calculation::can_ask() ) {
+        return;
+    }
     if( save_tx_start_ts != 0 ) {
         dbg( DL::Error ) << "Save transaction was not committed before world destruction";
     }
