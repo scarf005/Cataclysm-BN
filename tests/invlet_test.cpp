@@ -13,6 +13,7 @@
 #include "player_activity.h"
 #include "state_helpers.h"
 #include "type_id.h"
+#include "vehicle/vehicle.h"
 #include "visitable.h"
 
 #include <cstddef>
@@ -732,4 +733,35 @@ TEST_CASE("invlet_favourites_retains_order_on_insertion", "[invlet]") {
     fav.set('b', itype_id("a"));
     verify_invlet_consistency(fav);
     CHECK(fav.invlets_for(itype_id("a")) == "abc");
+}
+
+/// Collecting the things around for a list of materials took the letters away from the items that
+/// lie there. Their letters must stay, on the ground and in a vehicle.
+TEST_CASE("looking at things nearby keeps their letters", "[invlet]") {
+    clear_all_state();
+    auto& here = get_map();
+    auto& you = get_avatar();
+    const auto near = you.bub_pos() + tripoint_rel_ms::east();
+    auto* const veh = here.add_vehicle(vproto_id("none"), near, 0_degrees, 0, 0);
+    REQUIRE(veh != nullptr);
+    REQUIRE(veh->install_part(tripoint_mnt_veh::zero(), vpart_id("frame_vertical"), true) >= 0);
+    const auto cargo =
+        veh->install_part(tripoint_mnt_veh::zero(), vpart_id("test_small_cargo_space"), true);
+    REQUIRE(cargo >= 0);
+    here.add_vehicle_to_cache(veh);
+    const auto lettered = [] {
+        auto thing = item::spawn("test_pipe");
+        thing->invlet = 'z';
+        return thing;
+    };
+    here.add_item(you.bub_pos(), lettered());
+    REQUIRE_FALSE(veh->add_item(cargo, lettered()));
+
+    auto nearby = inventory{};
+    nearby.form_from_map(you.bub_pos(), 2, &you);
+    CHECK(nearby.amount_of(itype_id("test_pipe")) == 2);
+    REQUIRE(here.i_at(you.bub_pos()).size() == 1);
+    CHECK((*here.i_at(you.bub_pos()).begin())->invlet == 'z');
+    CHECK((*veh->get_items(cargo).begin())->invlet == 'z');
+    clear_all_state();
 }
