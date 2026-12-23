@@ -152,4 +152,15 @@
     "required_str": -1,
     "flags": ["BLOCKSDOOR"],
   },
+  {
+    "type": "furniture",
+    "id": "f_test_compactor",
+    "name": "test compactor",
+    "description": "Names the examine action of a compactor without the lua: prefix.",
+    "symbol": "&",
+    "color": "green",
+    "move_cost_mod": -1,
+    "required_str": -1,
+    "examine_action": "recycle_compactor",
+  },
 ]

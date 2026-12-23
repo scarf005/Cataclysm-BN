@@ -21,8 +21,10 @@ game.activity_functions["PLUMBING_FINISH_WASH"] = function(...) return mod.plumb
 for name, finish in pairs(require("lua/activities")) do
   game.activity_functions[name] = finish
 end
-for name, examine in pairs(require("lua/examine")) do
-  game.examine_functions[name] = examine
+for _, file in ipairs({ "lua/examine", "lua/examine_machines", "lua/examine_tiles" }) do
+  for name, examine in pairs(require(file)) do
+    game.examine_functions[name] = examine
+  end
 end
 for name, attack in pairs(require("lua/monster_attacks")) do
   game.monster_attack_functions[name] = attack

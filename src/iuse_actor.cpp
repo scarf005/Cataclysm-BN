@@ -5065,30 +5065,6 @@ int deploy_tent_actor::use( player &p, item &it, bool, const tripoint_bub_ms & )
     return 1;
 }
 
-bool deploy_tent_actor::check_intact( const tripoint_bub_ms &center ) const
-{
-    map &here = get_map();
-    for( const tripoint_bub_ms &dest : here.points_in_radius( center, radius ) ) {
-        const furn_id fid = here.furn( dest );
-        if( dest == center && floor_center ) {
-            if( fid != *floor_center ) {
-                return false;
-            }
-        } else if( square_dist( dest, center ) < radius ) {
-            // So we are inside the tent
-            if( fid != floor ) {
-                return false;
-            }
-        } else {
-            // We are on the border of the tent
-            if( fid != wall && fid != door_opened && fid != door_closed ) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
 void weigh_self_actor::info( const item &, std::vector<iteminfo> &dump ) const
 {
     dump.emplace_back( "DESCRIPTION",

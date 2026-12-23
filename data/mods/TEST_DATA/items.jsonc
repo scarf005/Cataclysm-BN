@@ -1339,4 +1339,35 @@
     "copy-from": "mind_splicer",
     "name": { "str": "test mind splicer" },
   },
+  {
+    "type": "COMESTIBLE",
+    "id": "test_brew",
+    "copy-from": "brew_hb_beer",
+    "name": { "str": "test brew" },
+    "brewable": { "time": "9 hours", "results": ["test_brewed", "test_dregs"] },
+  },
+  {
+    "type": "COMESTIBLE",
+    "id": "test_brewed",
+    "copy-from": "hb_beer",
+    "name": { "str": "test beer" },
+  },
+  {
+    "type": "COMESTIBLE",
+    "id": "test_dregs",
+    "copy-from": "yeast",
+    "name": { "str": "test dregs" },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_steel_scrap",
+    "copy-from": "pipe",
+    "name": { "str": "test steel scrap" },
+  },
+  {
+    "type": "TOOL",
+    "id": "test_marker",
+    "copy-from": "permanent_marker",
+    "name": { "str": "test marker" },
+  },
 ]

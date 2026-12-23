@@ -14,7 +14,6 @@
 #include <utility>
 
 #include "action.h"
-#include "addiction.h"
 #include "activity_actor_definitions.h"
 #include "activity/tile_work.h"
 #include "action_time_scale.h"
@@ -87,7 +86,6 @@
 #include "map_iterator.h"
 #include "item/material.h"
 #include "messages.h"
-#include "mongroup.h"
 #include "monster.h"
 #include "mtype.h"
 #include "mutation.h"
@@ -144,11 +142,9 @@ static const efftype_id effect_earphones( "earphones" );
 static const efftype_id effect_grabbed( "grabbed" );
 static const efftype_id effect_infected( "infected" );
 static const efftype_id effect_pblue( "pblue" );
-static const efftype_id effect_pkill2( "pkill2" );
 static const efftype_id effect_sleep( "sleep" );
 static const efftype_id effect_strong_antibiotic( "strong_antibiotic" );
 static const efftype_id effect_stunned( "stunned" );
-static const efftype_id effect_teleglow( "teleglow" );
 static const efftype_id effect_weak_antibiotic( "weak_antibiotic" );
 static const efftype_id effect_zapped( "zapped" );
 
@@ -176,24 +172,15 @@ static const itype_id itype_id_industrial( "id_industrial" );
 static const itype_id itype_id_military( "id_military" );
 static const itype_id itype_id_science( "id_science" );
 static const itype_id itype_leg_splint( "leg_splint" );
-static const itype_id itype_maple_sap( "maple_sap" );
 static const itype_id itype_marloss_berry( "marloss_berry" );
 static const itype_id itype_marloss_seed( "marloss_seed" );
 static const itype_id itype_mycus_fruit( "mycus_fruit" );
-static const itype_id itype_nail( "nail" );
-static const itype_id itype_plut_generator_item( "plut_generator_item" );
-static const itype_id itype_sheet( "sheet" );
-static const itype_id itype_stick( "stick" );
-static const itype_id itype_string_36( "string_36" );
-static const itype_id itype_tree_spile( "tree_spile" );
-static const itype_id itype_dna( "dna" );
 static const itype_id itype_embryo( "embryo" );
 static const itype_id itype_embryo_empty( "embryo_empty" );
 
 static const trap_str_id tr_unfinished_construction( "tr_unfinished_construction" );
 
 static const skill_id skill_computer( "computer" );
-static const skill_id skill_cooking( "cooking" );
 static const skill_id skill_electronics( "electronics" );
 static const skill_id skill_firstaid( "firstaid" );
 static const skill_id skill_mechanics( "mechanics" );
@@ -202,13 +189,11 @@ static const skill_id skill_survival( "survival" );
 static const ter_str_id t_dimensional_portal( "t_dimensional_portal" );
 static const ter_str_id t_web_bridge( "t_web_bridge" );
 
-static const trait_id trait_ARACHNID_ARMS_OK( "ARACHNID_ARMS_OK" );
 static const trait_id trait_BADKNEES( "BADKNEES" );
 static const trait_id trait_BEAK_HUM( "BEAK_HUM" );
 static const trait_id trait_BURROW( "BURROW" );
 static const trait_id trait_DEBUG_HS( "DEBUG_HS" );
 static const trait_id trait_ILLITERATE( "ILLITERATE" );
-static const trait_id trait_INSECT_ARMS_OK( "INSECT_ARMS_OK" );
 static const trait_id trait_M_DEFENDER( "M_DEFENDER" );
 static const trait_id trait_M_DEPENDENT( "M_DEPENDENT" );
 static const trait_id trait_M_FERTILE( "M_FERTILE" );
@@ -240,12 +225,10 @@ static const itype_id itype_toolset( "toolset" );
 
 static const std::string flag_AUTODOC( "AUTODOC" );
 static const std::string flag_AUTODOC_COUCH( "AUTODOC_COUCH" );
-static const std::string flag_BARRICADABLE_WINDOW_CURTAINS( "BARRICADABLE_WINDOW_CURTAINS" );
 static const std::string flag_CLIMBABLE( "CLIMBABLE" );
 static const std::string flag_CLIMB_SIMPLE( "CLIMB_SIMPLE" );
 static const std::string flag_GROWTH_HARVEST( "GROWTH_HARVEST" );
 static const std::string flag_OPENCLOSE_INSIDE( "OPENCLOSE_INSIDE" );
-static const std::string flag_WALL( "WALL" );
 
 // @TODO maybe make this a property of the item (depend on volume/type)
 static const time_duration milling_time = 6_hours;
@@ -275,175 +258,6 @@ auto consume_fluid_grid_requirements( player &p, const requirement_data &require
 void iexamine::none( player &/*p*/, const tripoint_bub_ms &examp )
 {
     add_msg( _( "That is a %s." ), get_map().name( examp ) );
-}
-
-/**
- * UI FOR LAB_FINALE NANO FABRICATOR.
- */
-void iexamine::nanofab( player &p, const tripoint_bub_ms &examp )
-{
-    bool table_exists = false;
-    tripoint_bub_ms spawn_point;
-    map &here = get_map();
-    for( const auto &valid_location : here.points_in_radius( examp, 1 ) ) {
-        if( here.has_flag( "NANOFAB_BODY", valid_location ) ) {
-            spawn_point = valid_location;
-            table_exists = true;
-            break;
-        }
-    }
-    if( !table_exists ) {
-        return;
-    }
-
-    auto nanofab_template = g->inv_map_splice( []( const item & e ) {
-        return e.has_var( "NANOFAB_GROUP_ID" ) || e.has_var( "NANOFAB_ITEM_ID" );
-    }, _( "Introduce nanofabricator template:" ), PICKUP_RANGE,
-    _( "You don't have any usable templates." ) );
-
-    if( !nanofab_template ) {
-        return;
-    }
-
-    std::vector<std::string> recipe_ids;
-
-    if( nanofab_template->has_var( "NANOFAB_GROUP_ID" ) ) {
-        // Preferred behavior: build from group
-        item_group_id group_id( nanofab_template->get_var( "NANOFAB_GROUP_ID" ) );
-        std::set<const itype *> all_items = item_group::every_possible_item_from( group_id );
-        for( const itype *it : all_items ) {
-            recipe_ids.push_back( it->get_id().str() );
-        }
-    } else if( nanofab_template->has_var( "NANOFAB_ITEM_ID" ) ) {
-        // Fallback for old templates: use single stored recipe
-        recipe_ids.push_back( nanofab_template->get_var( "NANOFAB_ITEM_ID" ) );
-    }
-
-    if( recipe_ids.empty() ) {
-        return;
-    }
-
-    std::string chosen_recipe;
-    if( recipe_ids.size() > 1 ) {
-        uilist menu;
-        menu.text = _( "Choose a recipe:" );
-        for( size_t i = 0; i < recipe_ids.size(); ++i ) {
-            itype_id item = itype_id( recipe_ids[i] );
-            const auto volume_ratio = item->volume / 250_ml;
-            const auto min_charge_units = decltype( volume_ratio ) { 1 };
-            const auto max_charge_units = decltype( volume_ratio ) { INT_MAX / 5 };
-            const auto charge_units = std::clamp( volume_ratio, min_charge_units, max_charge_units );
-            auto button_text = string_format( "%s [%d]", item->nname( 1 ),
-                                              static_cast<int>( charge_units * 5 ) );
-            menu.addentry( i, true, -1, button_text );
-        }
-        menu.query();
-
-        if( menu.ret >= 0 && static_cast<size_t>( menu.ret ) < recipe_ids.size() ) {
-            chosen_recipe = recipe_ids[ menu.ret ];
-        }
-    } else {
-        chosen_recipe = recipe_ids.front();
-    }
-
-    if( chosen_recipe.empty() ) {
-        return;
-    }
-
-    int item_count = 1;
-
-    detached_ptr<item> new_item = item::spawn( itype_id( chosen_recipe ), calendar::turn );
-
-    if( new_item->made_of( LIQUID ) ) {
-        const int amount = string_input_popup()
-                           .title( _( "Dispense how many units?" ) )
-                           .width( 5 )
-                           .text( std::to_string( 1 ) )
-                           .only_digits( true )
-                           .query_int();
-        item_count = amount;
-
-        new_item = item::spawn( itype_id( chosen_recipe ), calendar::turn, item_count );
-    }
-
-    const auto volume_ratio = new_item->volume() / 250_ml;
-    const auto requested_qty = std::max( volume_ratio, decltype( volume_ratio ) { 1 } );
-    const auto qty = static_cast<int>( std::min( requested_qty, decltype( requested_qty ) { INT_MAX } ) );
-    auto reqs = *requirement_id( "nanofabricator" ) * qty;
-
-    if( !reqs.can_make_with_inventory( p.crafting_inventory(), is_crafting_component ) ) {
-        popup( "%s", reqs.list_missing() );
-        return;
-    }
-
-    crafting::consume_requirements( p, reqs );
-    p.invalidate_crafting_inventory();
-
-    if( new_item->is_armor() && new_item->has_flag( flag_VARSIZE ) ) {
-        new_item->set_flag( flag_FIT );
-    }
-
-    // we're sticking an item from our inventory under the nanofabrication dispenser
-    if( new_item->made_of( LIQUID ) ) {
-        liquid_handler::handle_all_liquid( std::move( new_item ), PICKUP_RANGE );  // let it own the pointer
-        return;
-    }
-
-    here.add_item_or_charges( spawn_point, std::move( new_item ) );
-}
-
-/**
- * UI FOR LAB_FINALE SUPERALLOY FORGE.
- */
-void iexamine::nanoforge( player &p, const tripoint_bub_ms &examp )
-{
-    if( !query_yn(
-            _( "Use the superalloy forge? Requires 1 sheet metal and 5 nanomaterial canisters." ) ) ) {
-        none( p, examp );
-        return;
-    }
-
-    bool table_exists = false;
-    tripoint_bub_ms spawn_point;
-    map &here = get_map();
-    for( const auto &valid_location : here.points_in_radius( examp, 1 ) ) {
-        if( here.has_flag( "NANOFORGE_BODY", valid_location ) ) {
-            spawn_point = valid_location;
-            table_exists = true;
-            break;
-        }
-    }
-    if( !table_exists ) {
-        return;
-    }
-
-    std::vector<std::string> recipe_ids;
-    recipe_ids.push_back( "alloy_sheet" );
-
-    if( recipe_ids.empty() ) {
-        return;
-    }
-
-    std::string chosen_recipe = recipe_ids.front();;
-
-    if( chosen_recipe.empty() ) {
-        return;
-    }
-
-    detached_ptr<item> new_item = item::spawn( itype_id( chosen_recipe ), calendar::turn );
-
-    auto qty = 1;
-    auto reqs = *requirement_id( "superalloy_forge" ) * qty;
-
-    if( !reqs.can_make_with_inventory( p.crafting_inventory(), is_crafting_component ) ) {
-        popup( "%s", reqs.list_missing() );
-        return;
-    }
-
-    crafting::consume_requirements( p, reqs );
-    p.invalidate_crafting_inventory();
-
-    here.add_item_or_charges( spawn_point, std::move( new_item ) );
 }
 
 /**
@@ -1251,84 +1065,6 @@ void iexamine::cardreader( player &p, const tripoint_bub_ms &examp )
     }
 }
 
-void iexamine::cardreader_robofac( player &p, const tripoint_bub_ms &examp )
-{
-    itype_id card_type = itype_id_science;
-    if( p.has_amount( card_type, 1 ) && query_yn( _( "Swipe your ID card?" ) ) ) {
-        p.mod_moves( -100 );
-        p.use_amount( card_type, 1 );
-        add_msg( m_bad, _( "The card reader short circuits!" ) );
-        get_map().ter_set( examp, t_card_reader_broken );
-        intercom( p, examp );
-    } else {
-        add_msg( _( "You have never seen this card reader model before.  Hacking it seems impossible." ) );
-    }
-}
-
-void iexamine::cardreader_foodplace( player &p, const tripoint_bub_ms &examp )
-{
-    bool open = false;
-    if( ( p.is_wearing( itype_id( "foodperson_mask" ) ) ||
-          p.is_wearing( itype_id( "foodperson_mask_on" ) ) ) &&
-        query_yn( _( "Press mask on the reader?" ) ) ) {
-        p.mod_moves( -100 );
-        map &here = get_map();
-        for( const tripoint_bub_ms &tmp : here.points_in_radius( examp, 3 ) ) {
-            if( here.ter( tmp ) == t_door_metal_locked ) {
-                here.ter_set( tmp, t_door_metal_c );
-                open = true;
-            }
-        }
-        if( open ) {
-            add_msg( _( "You press your face on the reader." ) );
-            add_msg( m_good, _( "The nearby doors are unlocked." ) );
-            sound_event se;
-            se.origin = examp;
-            se.volume = 50;
-            se.category = sounds::sound_t::electronic_speech;
-            se.description =  _( "\"Hello Foodperson.  Welcome home.\"" );
-            se.id = "speech";
-            se.variant = "welcome";
-            sounds::sound( se );
-        } else {
-            add_msg( _( "The nearby doors are already unlocked." ) );
-            if( query_yn( _( "Lock doors?" ) ) ) {
-                for( const tripoint_bub_ms &tmp : here.points_in_radius( examp, 3 ) ) {
-                    if( here.ter( tmp ) == t_door_metal_o || here.ter( tmp ) == t_door_metal_c ) {
-                        if( p.bub_pos() == tmp ) {
-                            p.add_msg_if_player( m_bad, _( "You are in the way of the door, move before trying again." ) );
-                        } else {
-                            here.ter_set( tmp, t_door_metal_locked );
-                        }
-                    }
-                }
-            }
-        }
-    } else if( p.has_amount( itype_id( "foodperson_mask" ), 1 ) ||
-               p.has_amount( itype_id( "foodperson_mask_on" ), 1 ) ) {
-        sound_event se;
-        se.origin = examp;
-        se.volume = 50;
-        se.category = sounds::sound_t::electronic_speech;
-        se.description = _( "\"FOODPERSON DETECTED.  Please make yourself presentable.\"" );
-        se.id = "speech";
-        se.variant = "welcome";
-        sounds::sound( se );
-    } else {
-        sound_event se;
-        se.origin = examp;
-        se.volume = 50;
-        se.category = sounds::sound_t::electronic_speech;
-        se.description = _( "\"Your face is inadequate.  Please go away.\"" );
-        se.id = "speech";
-        se.variant = "welcome";
-        sounds::sound( se );
-        if( query_yn( _( "Attempt to hack this card-reader?" ) ) ) {
-            try_start_hacking( p, examp );
-        }
-    }
-}
-
 void iexamine::intercom( player &p, const tripoint_bub_ms &examp )
 {
     const std::vector<npc *> intercom_npcs = g->get_npcs_if( [examp]( const npc & npc_ ) {
@@ -1367,56 +1103,6 @@ void iexamine::rubble( player &p, const tripoint_bub_ms &examp )
     return;
 }
 
-/**
- * Prompt climbing over fence. Calculates move cost, applies it to player and, moves them.
- */
-void iexamine::chainfence( player &p, const tripoint_bub_ms &examp )
-{
-    // We're not going to do anything if we're already on that point.
-    // Also prompt the player before taking an action.
-    if( p.bub_pos() == examp || !query_yn( _( "Climb obstacle?" ) ) ) {
-        none( p, examp );
-        return;
-    }
-
-    map &here = get_map();
-    if( here.has_flag( flag_CLIMB_SIMPLE, examp ) &&
-        p.mutation_value( "movecost_obstacle_modifier" ) <= 0.5f ) {
-        add_msg( _( "You vault over the obstacle with ease." ) );
-        p.moves -= 100; // Not tall enough to warrant spider-climbing, so only relevant trait.
-    } else if( here.has_flag( flag_CLIMB_SIMPLE, examp ) ) {
-        add_msg( _( "You vault over the obstacle." ) );
-        p.moves -= 300; // Most common move cost for barricades pre-change.
-    } else if( p.has_trait( trait_ARACHNID_ARMS_OK ) &&
-               !p.wearing_something_on( bodypart_id( "torso" ) ) ) {
-        add_msg( _( "Climbing this obstacle is trivial for one such as you." ) );
-        p.moves -= 75; // Yes, faster than walking.  6-8 limbs are impressive.
-    } else if( p.has_trait( trait_INSECT_ARMS_OK ) &&
-               !p.wearing_something_on( bodypart_id( "torso" ) ) ) {
-        add_msg( _( "You quickly scale the fence." ) );
-        p.moves -= 90;
-    } else if( p.mutation_value( "movecost_obstacle_modifier" ) <= 0.5f ) {
-        add_msg( _( "This obstacle is no match for your freerunning abilities." ) );
-        p.moves -= 100;
-    } else {
-        p.moves -= 400;
-        ///\EFFECT_DEX decreases chances of slipping while climbing
-        int climb = p.dex_cur;
-        if( p.has_trait( trait_BADKNEES ) ) {
-            climb = climb / 2;
-        }
-        if( g->slip_down() ) {
-            return;
-        }
-        p.moves += climb * 10;
-        sfx::play_variant_sound( "plmove", "clear_obstacle", sfx::get_heard_volume( g->u.bub_pos(), 60 ) );
-    }
-    if( p.in_vehicle ) {
-        here.unboard_vehicle( p.bub_pos() );
-    }
-    p.setpos( examp );
-}
-
 void iexamine::deployed_furniture( player &p, const tripoint_bub_ms &pos )
 {
     map &here = get_map();
@@ -1426,72 +1112,6 @@ void iexamine::deployed_furniture( player &p, const tripoint_bub_ms &pos )
     p.add_msg_if_player( m_info, _( "You take down the %s." ),
                          here.furn( pos ).obj().name() );
     map_funcs::take_down_deployed_furniture( pos, pos );
-}
-
-static std::pair<itype_id, const deploy_tent_actor *> find_tent_itype( const furn_str_id &id )
-{
-    const itype_id &iid = id->deployed_item;
-    if( iid.is_valid() ) {
-        const itype &type = *iid;
-        for( const auto &pair : type.use_methods ) {
-            const auto actor = dynamic_cast<const deploy_tent_actor *>( pair.second.get_actor_ptr() );
-            if( !actor ) {
-                continue;
-            }
-            if( ( actor->floor_center && *actor->floor_center == id ) || ( !actor->floor_center &&
-                    actor->floor == id ) ) {
-                return std::make_pair( iid, actor );
-            }
-        }
-    }
-    return std::make_pair( iid, nullptr );
-}
-
-/**
- * Determine structure's type and prompts its removal.
- */
-void iexamine::portable_structure( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    const furn_str_id fid = here.furn( examp ).id();
-    const std::pair<itype_id, const deploy_tent_actor *> tent_item_type = find_tent_itype( fid );
-    if( tent_item_type.first.is_null() ) {
-        debugmsg( "unknown furniture %s: don't know how to transform it into an item", fid.str() );
-        return;
-    }
-
-    itype_id dropped = tent_item_type.first;
-    std::string name = item::nname( dropped );
-    int radius;
-
-    if( tent_item_type.second ) {
-        const deploy_tent_actor &actor = *tent_item_type.second;
-        if( !actor.check_intact( examp ) ) {
-            if( !actor.broken_type ) {
-                add_msg( _( "The %s is broken and can not be picked up." ), name );
-                none( p, examp );
-                return;
-            }
-            dropped = *actor.broken_type;
-            name = string_format( _( "damaged %s" ), name );
-        }
-        radius = actor.radius;
-
-    } else {
-        radius = std::max( 1, fid->bash.collapse_radius );
-    }
-
-    if( !query_yn( _( "Take down the %s?" ), name ) ) {
-        none( p, examp );
-        return;
-    }
-
-    p.moves -= to_turns<int>( 2_seconds );
-    for( const tripoint_bub_ms &pt : here.points_in_radius( examp, radius ) ) {
-        here.furn_set( pt, f_null );
-    }
-
-    here.add_item_or_charges( examp, item::spawn( dropped, calendar::turn ) );
 }
 
 static auto find_best_prying_tool( player &p ) -> item *
@@ -1873,7 +1493,7 @@ void iexamine::transform( player &p, const tripoint_bub_ms &pos )
                 return;
             }
             case 3: {
-                iexamine::chainfence( p, pos );
+                cata::run_lua_examine( "chainfence", p, pos );
                 return;
             }
             default:
@@ -1933,25 +1553,6 @@ void iexamine::door_peephole( player &p, const tripoint_bub_ms &examp )
 }
 
 /**
- * If it's winter: show msg and return true. Otherwise return false
- */
-static bool dead_plant( bool flower, player &p, const tripoint_bub_ms &examp )
-{
-    if( season_of_year( calendar::turn ) == WINTER ) {
-        if( flower ) {
-            add_msg( m_info, _( "This flower is dead.  You can't get it." ) );
-        } else {
-            add_msg( m_info, _( "This plant is dead.  You can't get it." ) );
-        }
-
-        iexamine::none( p, examp );
-        return true;
-    }
-
-    return false;
-}
-
-/**
  * Helper method to see if player has traits, hunger and mouthwear for drinking nectar.
  */
 static bool can_drink_nectar( const player &p, const item &nectar )
@@ -2003,107 +1604,6 @@ static void handle_harvest( player &p, const std::string &itemid, bool force_dro
         p.add_msg_if_player( _( "You harvest and drop: %s." ), harvest->tname() );
         get_map().add_item_or_charges( p.bub_pos(), std::move( harvest ) );
     }
-}
-
-/**
- * Prompt pick (or drink nectar if able) poppy bud. Not safe for player.
- *
- * Drinking causes: -25 hunger, +20 fatigue, pkill2-70 effect and, 1 in 20 pkiller-1 addiction.
- * Picking w/ env_resist < 5 causes 1 in 3  sleep for 12 min and 4 dmg to each leg
- */
-void iexamine::flower_poppy( player &p, const tripoint_bub_ms &examp )
-{
-    if( dead_plant( true, p, examp ) ) {
-        return;
-    }
-    map &here = get_map();
-    // TODO: Get rid of this section and move it to eating
-    // Two y/n prompts is just too much
-    item &poppy = *item::spawn_temporary( "nectar", calendar::turn, 1 );
-    if( can_drink_nectar( p, poppy ) ) {
-        if( !query_yn( _( "You feel woozy as you explore the %s. Drink?" ),
-                       here.furnname( examp ) ) ) {
-            return;
-        }
-        p.moves -= to_moves<int>( 30_seconds ); // You take your time...
-        add_msg( _( "You slowly suck up the nectar." ) );
-        p.eat( poppy );
-        p.mod_fatigue( 20 );
-        p.add_effect( effect_pkill2, 7_minutes );
-        // Please drink poppy nectar responsibly.
-        if( one_in( 20 ) ) {
-            p.add_addiction( addiction_id_from_legacy( add_type::PKILLER ), 1 );
-        }
-    }
-    if( !query_yn( _( "Pick %s?" ), here.furnname( examp ) ) ) {
-        none( p, examp );
-        return;
-    }
-
-    int resist = p.get_env_resist( bodypart_id( "mouth" ) );
-
-    if( resist < 10 ) {
-        // Can't smell the flowers with a gas mask on!
-        add_msg( m_warning, _( "This flower has a heady aroma." ) );
-    }
-
-    auto recentWeather = sum_conditions( calendar::turn - 10_minutes, calendar::turn, p.abs_pos() );
-
-    // If it has been raining recently, then this event is twice less likely.
-    if( ( ( recentWeather.rain_amount > 1 ) ? one_in( 6 ) : one_in( 3 ) ) && resist < 5 ) {
-        // Should user player::infect, but can't!
-        // player::infect needs to be restructured to return a bool indicating success.
-        add_msg( m_bad, _( "You fall asleep…" ) );
-        p.fall_asleep( 2_hours );
-        add_msg( m_bad, _( "Your legs are covered in the poppy's roots!" ) );
-        p.apply_damage( nullptr, bodypart_id( "leg_l" ), 4 );
-        p.apply_damage( nullptr, bodypart_id( "leg_r" ), 4 );
-        p.moves -= 50;
-    }
-
-    here.furn_set( examp, f_null );
-
-    handle_harvest( p, "poppy_bud", false );
-    handle_harvest( p, "withered", false );
-}
-
-/**
- * Dig up its roots or drink its nectar if you can.
- */
-void iexamine::flower_dahlia( player &p, const tripoint_bub_ms &examp )
-{
-    if( dead_plant( true, p, examp ) ) {
-        return;
-    }
-
-    if( drink_nectar( p ) ) {
-        return;
-    }
-
-    map &here = get_map();
-    bool can_get_root = p.has_quality( qual_DIG ) || p.has_trait( trait_BURROW );
-    if( can_get_root ) {
-        if( !query_yn( _( "Pick %s?" ), here.furnname( examp ) ) ) {
-            none( p, examp );
-            return;
-        }
-    } else {
-        if( !query_yn( _( "You don't have a digging tool to dig up roots.  Pick %s anyway?" ),
-                       here.furnname( examp ) ) ) {
-            none( p, examp );
-            return;
-        }
-    }
-
-    here.furn_set( examp, f_null );
-
-    if( can_get_root ) {
-        handle_harvest( p, "dahlia_root", false );
-    }
-    handle_harvest( p, "seed_dahlia", false );
-    handle_harvest( p, "withered", false );
-    // There was a bud and flower spawn here
-    // But those were useless, don't re-add until they get useful
 }
 
 static bool harvest_common( player &p, const tripoint_bub_ms &examp, bool furn, bool nectar,
@@ -2205,41 +1705,6 @@ void iexamine::harvest_ter( player &p, const tripoint_bub_ms &examp )
         map &here = get_map();
         here.ter_set( examp, here.get_ter_transforms_into( examp ) );
     }
-}
-
-/**
- * Only harvest a plant once per season.  Display message and call iexamine::none.
- */
-void iexamine::harvested_plant( player &p, const tripoint_bub_ms &examp )
-{
-    p.add_msg_if_player( m_info, _( "Nothing can be harvested from this currently." ) );
-    iexamine::none( p, examp );
-}
-
-void iexamine::flower_marloss( player &p, const tripoint_bub_ms &examp )
-{
-    if( season_of_year( calendar::turn ) == WINTER ) {
-        add_msg( m_info, _( "This flower is still alive, despite the harsh conditions…" ) );
-    }
-    map &here = get_map();
-    item &nectar = *item::spawn_temporary( "nectar" );
-    if( can_drink_nectar( p, nectar ) ) {
-        if( !query_yn( _( "You feel out of place as you explore the %s. Drink?" ),
-                       here.furnname( examp ) ) ) {
-            return;
-        }
-        p.moves -= to_moves<int>( 30_seconds ); // Takes 30 seconds
-        add_msg( m_bad, _( "This flower tastes very wrong…" ) );
-        // If you can drink flowers, you're post-thresh and the Mycus does not want you.
-        p.add_effect( effect_teleglow, 10_minutes );
-    }
-    if( !query_yn( _( "Pick %s?" ), here.furnname( examp ) ) ) {
-        none( p, examp );
-        return;
-    }
-    here.furn_set( examp, f_null );
-    here.spawn_item( p.bub_pos(), itype_marloss_seed, 1, 3, calendar::turn );
-    handle_harvest( p, "withered", false );
 }
 
 /**
@@ -2766,212 +2231,6 @@ void iexamine::fireplace( player &p, const tripoint_bub_ms &examp )
         default:
             none( p, examp );
             return;
-    }
-}
-
-void iexamine::fvat_empty( player &p, const tripoint_bub_ms &examp )
-{
-    itype_id brew_type;
-    std::string brew_nname;
-    bool to_deposit = false;
-    static const auto vat_volume = units::from_liter( 50 );
-    bool vat_full = false;
-    bool ferment = false;
-    bool brew_present = false;
-    int charges_on_ground = 0;
-    map &here = get_map();
-    auto items = here.i_at( examp );
-    for( auto item_it = items.begin(); item_it != items.end(); ) {
-        //TODO!: check
-        if( !( *item_it )->is_brewable() || brew_present ) {
-            // This isn't a brew or there was already another kind of brew inside,
-            // so this has to be moved.
-            // This will add items to a space near the vat, because it's flagged as NOITEM.
-            detached_ptr<item> det;
-            item_it = items.erase( item_it, &det );
-            items.insert( std::move( det ) );
-        } else {
-            item_it++;
-            brew_present = true;
-        }
-    }
-    if( !brew_present ) {
-        add_msg( _( "This keg is empty." ) );
-        // TODO: Allow using brews from crafting inventory
-        const auto b_inv = p.items_with( []( const item & it ) {
-            return it.is_brewable();
-        } );
-        if( b_inv.empty() ) {
-            add_msg( m_info, _( "You have no brew to ferment." ) );
-            return;
-        }
-        // Make lists of unique typeids and names for the menu
-        // Code shamelessly stolen from the crop planting function!
-        std::vector<itype_id> b_types;
-        std::vector<std::string> b_names;
-        for( auto &b : b_inv ) {
-            if( !std::ranges::contains( b_types, b->typeId() ) ) {
-                b_types.push_back( b->typeId() );
-                b_names.push_back( item::nname( b->typeId() ) );
-            }
-        }
-        // Choose brew from list
-        int b_index = 0;
-        if( b_types.size() > 1 ) {
-            b_index = uilist( _( "Use which brew?" ), b_names );
-        } else { //Only one brew type was in inventory, so it's automatically used
-            if( !query_yn( _( "Set %s in the vat?" ), b_names[0] ) ) {
-                b_index = -1;
-            }
-        }
-        if( b_index < 0 ) {
-            return;
-        }
-        to_deposit = true;
-        brew_type = b_types[b_index];
-        brew_nname = item::nname( brew_type );
-    } else {
-        item &brew = here.i_at( examp ).only_item();
-        brew_type = brew.typeId();
-        brew_nname = item::nname( brew_type );
-        charges_on_ground = brew.charges;
-        add_msg( _( "This keg contains %s (%d), %0.f%% full." ),
-                 brew.tname(), brew.charges, brew.volume() * 100.0 / vat_volume );
-        enum options { ADD_BREW, REMOVE_BREW, START_FERMENT };
-        uilist selectmenu;
-        selectmenu.text = _( "Select an action" );
-        selectmenu.addentry( ADD_BREW, ( p.charges_of( brew_type ) > 0 ), MENU_AUTOASSIGN,
-                             _( "Add more %s to the vat" ), brew_nname );
-        selectmenu.addentry( REMOVE_BREW, brew.made_of( LIQUID ), MENU_AUTOASSIGN,
-                             _( "Remove %s from the vat" ), brew.tname() );
-        selectmenu.addentry( START_FERMENT, true, MENU_AUTOASSIGN, _( "Start fermenting cycle" ) );
-        selectmenu.query();
-        switch( selectmenu.ret ) {
-            case ADD_BREW: {
-                to_deposit = true;
-                break;
-            }
-            case REMOVE_BREW: {
-                liquid_handler::handle_liquid( **here.i_at( examp ).begin() );
-                return;
-            }
-            case START_FERMENT: {
-                ferment = true;
-                break;
-            }
-            default:
-                add_msg( _( "Never mind." ) );
-                return;
-        }
-    }
-    if( to_deposit ) {
-        detached_ptr<item> brew = item::spawn( brew_type, calendar::start_of_cataclysm );
-        int charges_held = p.charges_of( brew_type );
-        brew->charges = charges_on_ground;
-        for( int i = 0; i < charges_held && !vat_full; i++ ) {
-            p.use_charges( brew_type, 1 );
-            brew->charges++;
-            if( brew->volume() >= vat_volume ) {
-                vat_full = true;
-            }
-        }
-        add_msg( _( "Set %s in the vat." ), brew_nname );
-        add_msg( _( "The keg now contains %s (%d), %0.f%% full." ),
-                 brew->tname(), brew->charges, brew->volume() * 100.0 / vat_volume );
-        here.i_clear( examp );
-        //This is needed to bypass NOITEM
-        here.add_item( examp, std::move( brew ) );
-        p.moves -= to_moves<int>( 20_seconds );
-        if( !vat_full ) {
-            ferment = query_yn( _( "Start fermenting cycle?" ) );
-        }
-    }
-    if( vat_full || ferment ) {
-        here.i_at( examp ).only_item().set_age( 0_turns );
-        here.furn_set( examp, f_fvat_full );
-        if( vat_full ) {
-            add_msg( _( "The vat is full, so you close the lid and start the fermenting cycle." ) );
-        } else {
-            add_msg( _( "You close the lid and start the fermenting cycle." ) );
-        }
-    }
-}
-
-void iexamine::fvat_full( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    map_stack items_here = here.i_at( examp );
-    if( items_here.empty() ) {
-        debugmsg( "fvat_full was empty!" );
-        here.furn_set( examp, f_fvat_empty );
-        return;
-    }
-
-    for( auto it = items_here.begin(); it != items_here.end(); ) {
-        if( !( *it )->made_of( LIQUID ) ) {
-            add_msg( _( "You remove %s from the vat." ), ( *it )->tname() );
-            detached_ptr<item> det;
-            it = here.i_rem( examp, it, &det );
-            here.add_item_or_charges( p.bub_pos(), std::move( det ) );
-        } else {
-            it++;
-        }
-    }
-
-    if( items_here.empty() ) {
-        here.furn_set( examp, f_fvat_empty );
-        return;
-    }
-
-    item &brew_i = **items_here.begin();
-    // Does the vat contain unfermented brew, or already fermented booze?
-    // TODO: Allow "recursive brewing" to continue without player having to check on it
-    if( brew_i.is_brewable() ) {
-        add_msg( _( "There's a vat of %s set to ferment there." ), brew_i.tname() );
-
-        // TODO: change brew_time to return time_duration
-        const time_duration brew_time = brew_i.brewing_time();
-        const time_duration progress = brew_i.age();
-        if( progress < brew_time ) {
-            int hours = to_hours<int>( brew_time - progress );
-            if( hours < 1 ) {
-                add_msg( _( "It will finish brewing in less than an hour." ) );
-            } else {
-                add_msg( vgettext( "It will finish brewing in about %d hour.",
-                                   "It will finish brewing in about %d hours.",
-                                   hours ), hours );
-            }
-            return;
-        }
-
-        if( query_yn( _( "Finish brewing?" ) ) ) {
-            const auto results = brew_i.brewing_results();
-
-            here.i_clear( examp );
-            for( const auto &result : results ) {
-                // TODO: Different age based on settings
-                detached_ptr<item> booze = item::spawn( result, brew_i.birthday(), brew_i.charges );
-                if( booze->made_of( LIQUID ) ) {
-                    add_msg( _( "The %s is now ready for bottling." ), booze->tname() );
-                }
-                here.add_item( examp, std::move( booze ) );
-            }
-
-            p.moves -= to_moves<int>( 5_seconds );
-            p.practice( skill_cooking, std::min( to_minutes<int>( brew_time ) / 10, 100 ) );
-        }
-
-        return;
-    } else {
-        add_msg( _( "There's a vat of fermented %s there." ), brew_i.tname() );
-    }
-
-    const std::string booze_name = brew_i.tname();
-    liquid_handler::handle_liquid( **items_here.begin() );
-    if( items_here.empty() ) {
-        add_msg( _( "You squeeze the last drops of %s from the vat." ), booze_name );
-        here.furn_set( examp, f_fvat_empty );
-        return;
     }
 }
 
@@ -3830,140 +3089,6 @@ void iexamine::tree_hickory( player &p, const tripoint_bub_ms &examp )
     p.moves -= to_moves<int>( 20_seconds ) / ( p.get_skill_level( skill_survival ) + 1 ) + 100;
 }
 
-static item *maple_tree_sap_container()
-{
-    const item &maple_sap = *item::spawn_temporary( itype_maple_sap, calendar::start_of_cataclysm );
-    return g->inv_map_splice( [&]( const item & it ) {
-        return it.get_remaining_capacity_for_liquid( maple_sap, true ) > 0;
-    }, _( "Which container?" ), PICKUP_RANGE );
-}
-
-void iexamine::tree_maple( player &p, const tripoint_bub_ms &examp )
-{
-    if( !p.has_quality( quality_id( "DRILL" ) ) ) {
-        add_msg( m_info, _( "You need a tool to drill the crust to tap this maple tree." ) );
-        return;
-    }
-
-    if( !p.has_quality( quality_id( "HAMMER" ) ) ) {
-        add_msg( m_info,
-                 _( "You need a tool to hammer the spile into the crust to tap this maple tree." ) );
-        return;
-    }
-
-    const inventory &crafting_inv = p.crafting_inventory();
-
-    if( !crafting_inv.has_amount( itype_tree_spile, 1 ) ) {
-        add_msg( m_info, _( "You need a %s to tap this maple tree." ),
-                 item::nname( itype_tree_spile ) );
-        return;
-    }
-
-    std::vector<item_comp> comps;
-    comps.emplace_back( itype_tree_spile, 1 );
-    p.consume_items( comps, 1, is_crafting_component );
-
-    p.mod_moves( -to_moves<int>( 20_seconds ) );
-    map &here = get_map();
-    here.ter_set( examp, t_tree_maple_tapped );
-
-    item *container = maple_tree_sap_container();
-    if( container ) {
-        here.add_item_or_charges( examp, container->detach(), false );
-    } else {
-        add_msg( m_info, _( "No container added.  The sap will just spill on the ground." ) );
-    }
-}
-
-void iexamine::tree_maple_tapped( player &p, const tripoint_bub_ms &examp )
-{
-    bool has_sap = false;
-    item *container = nullptr;
-    int charges = 0;
-
-    const std::string maple_sap_name = item::nname( itype_maple_sap );
-
-    map &here = get_map();
-    map_stack items = here.i_at( examp );
-    if( !items.empty() ) {
-        item &it = items.only_item();
-        if( it.is_bucket() || it.is_watertight_container() ) {
-            container = &it;
-
-            if( !it.is_container_empty() && it.contents.front().typeId() == itype_maple_sap ) {
-                has_sap = true;
-                charges = it.contents.front().charges;
-            }
-        }
-    }
-
-    enum options {
-        REMOVE_TAP,
-        ADD_CONTAINER,
-        HARVEST_SAP,
-        REMOVE_CONTAINER,
-    };
-    uilist selectmenu;
-    selectmenu.addentry( REMOVE_TAP, true, MENU_AUTOASSIGN, _( "Remove tap" ) );
-    selectmenu.addentry( ADD_CONTAINER, !container, MENU_AUTOASSIGN,
-                         _( "Add a container to receive the %s" ), maple_sap_name );
-    selectmenu.addentry( HARVEST_SAP, has_sap, MENU_AUTOASSIGN, _( "Harvest current %s (%d)" ),
-                         maple_sap_name, charges );
-    selectmenu.addentry( REMOVE_CONTAINER, container, MENU_AUTOASSIGN, _( "Remove container" ) );
-
-    selectmenu.text = _( "Select an action" );
-    selectmenu.query();
-
-    switch( selectmenu.ret ) {
-        case REMOVE_TAP: {
-            if( !p.has_quality( quality_id( "HAMMER" ) ) ) {
-                add_msg( m_info, _( "You need a hammering tool to remove the spile from the crust." ) );
-                return;
-            }
-
-            detached_ptr<item> tree_spile = item::spawn( "tree_spile" );
-            add_msg( _( "You remove the %s." ), tree_spile->tname( 1 ) );
-            here.add_item_or_charges( p.bub_pos(), std::move( tree_spile ) );
-
-            if( container ) {
-                here.add_item_or_charges( p.bub_pos(), container->detach() );
-            }
-            here.i_clear( examp );
-
-            p.mod_moves( -to_moves<int>( 20_seconds ) );
-            here.ter_set( examp, t_tree_maple );
-
-            return;
-        }
-
-        case ADD_CONTAINER: {
-            container = maple_tree_sap_container();
-            if( container ) {
-                here.add_item_or_charges( examp, container->detach(), false );
-
-            } else {
-                add_msg( m_info, _( "No container added.  The sap will just spill on the ground." ) );
-            }
-
-            return;
-        }
-
-        case HARVEST_SAP: {
-            liquid_handler::handle_liquid( container->contents.front(), PICKUP_RANGE );
-            return;
-        }
-
-        case REMOVE_CONTAINER: {
-            g->u.assign_activity( std::make_unique<player_activity>( std::make_unique<pickup_activity_actor>(
-            std::vector<pickup::pick_drop_selection> { { container, std::nullopt, {} } }, g->u.bub_pos() ) ) );
-            return;
-        }
-
-        default:
-            return;
-    }
-}
-
 void iexamine::shrub_marloss( player &p, const tripoint_bub_ms &examp )
 {
     if( p.has_trait( trait_THRESH_MYCUS ) ) {
@@ -4021,124 +3146,6 @@ void iexamine::shrub_wildveggies( player &p, const tripoint_bub_ms &examp )
     p.activity->placement = bub_to_abs( examp );
     p.activity->auto_resume = true;
     return;
-}
-
-void iexamine::recycle_compactor( player &, const tripoint_bub_ms &examp )
-{
-    // choose what metal to recycle
-    auto metals = materials::get_compactable();
-    uilist choose_metal;
-    choose_metal.text = _( "Recycle what metal?" );
-    for( auto &m : metals ) {
-        choose_metal.addentry( m.name() );
-    }
-    choose_metal.query();
-    int m_idx = choose_metal.ret;
-    if( m_idx < 0 || m_idx >= static_cast<int>( metals.size() ) ) {
-        add_msg( _( "Never mind." ) );
-        return;
-    }
-    material_type m = metals.at( m_idx );
-
-    map &here = get_map();
-    // check inputs and tally total mass
-    auto inputs = here.i_at( examp );
-    units::mass sum_weight = 0_gram;
-    auto ca = m.compact_accepts();
-    std::set<material_id> accepts( ca.begin(), ca.end() );
-    accepts.insert( m.id );
-    for( auto &input : inputs ) {
-        if( !input->only_made_of( accepts ) ) {
-            //~ %1$s: an item in the compactor , %2$s: desired compactor output material
-            add_msg( _( "You realize this isn't going to work because %1$s is not made purely of %2$s." ),
-                     input->tname(), m.name() );
-            return;
-        }
-        if( input->is_container() && !input->is_container_empty() ) {
-            //~ %1$s: an item in the compactor
-            add_msg( _( "You realize this isn't going to work because %1$s has not been emptied of its contents." ),
-                     input->tname() );
-            return;
-        }
-        sum_weight += input->weight();
-    }
-    if( sum_weight <= 0_gram ) {
-        //~ %1$s: desired compactor output material
-        add_msg( _( "There is no %1$s in the compactor.  Drop some metal items onto it and try again." ),
-                 m.name() );
-        return;
-    }
-
-    // See below for recover_factor (rng(6,9)/10), this
-    // is the normal value of that recover factor.
-    static const double norm_recover_factor = 8.0 / 10.0;
-    const units::mass norm_recover_weight = sum_weight * norm_recover_factor;
-
-    // choose output
-    uilist choose_output;
-    //~ %1$.3f: total mass of material in compactor, %2$s: weight units , %3$s: compactor output material
-    choose_output.text = string_format( _( "Compact %1$.3f %2$s of %3$s into:" ),
-                                        convert_weight( sum_weight ), weight_units(), m.name() );
-    for( auto &ci : m.compacts_into() ) {
-        //TODO!: check
-        auto it = item::spawn_temporary( ci, calendar::start_of_cataclysm, item::solitary_tag{} );
-        const int amount = norm_recover_weight / it->weight();
-        //~ %1$d: number of, %2$s: output item
-        choose_output.addentry( string_format( _( "about %1$d %2$s" ), amount,
-                                               it->tname( amount ) ) );
-    }
-    choose_output.query();
-    int o_idx = choose_output.ret;
-    if( o_idx < 0 || o_idx >= static_cast<int>( m.compacts_into().size() ) ) {
-        add_msg( _( "Never mind." ) );
-        return;
-    }
-
-    // remove items
-    for( auto it = inputs.begin(); it != inputs.end(); ) {
-        it = inputs.erase( it );
-    }
-
-    // produce outputs
-    double recover_factor = rng( 6, 9 ) / 10.0;
-    sum_weight = sum_weight * recover_factor;
-    sound_event se;
-    se.origin = examp;
-    se.volume = 80;
-    se.category = sounds::sound_t::combat;
-    se.description = _( "Ka-klunk!" );
-    se.id = "tool";
-    se.variant = "compactor";
-    sounds::sound( se );
-    bool out_desired = false;
-    bool out_any = false;
-    for( auto it = m.compacts_into().begin() + o_idx; it != m.compacts_into().end(); ++it ) {
-        const units::mass ow = item::spawn_temporary( *it, calendar::start_of_cataclysm, item::solitary_tag{} )->weight();
-        int count = sum_weight / ow;
-        sum_weight -= count * ow;
-        if( count > 0 ) {
-            here.spawn_item( examp, *it, count, 1, calendar::turn );
-            if( !out_any ) {
-                out_any = true;
-                if( it == m.compacts_into().begin() + o_idx ) {
-                    out_desired = true;
-                }
-            }
-        }
-    }
-
-    // feedback to user
-    if( !out_any ) {
-        add_msg( _( "The compactor chews up all the items in its hopper." ) );
-        //~ %1$s: compactor output material
-        add_msg( _( "The compactor beeps: \"No %1$s to process!\"" ), m.name() );
-        return;
-    }
-    if( !out_desired ) {
-        //~ %1$s: compactor output material
-        add_msg( _( "The compactor beeps: \"Insufficient %1$s!\"" ), m.name() );
-        add_msg( _( "It spits out an assortment of smaller pieces instead." ) );
-    }
 }
 
 void iexamine::trap( player &p, const tripoint_bub_ms &examp )
@@ -4739,100 +3746,6 @@ void iexamine::use_furn_fake_item( player &p, const tripoint_bub_ms &examp )
     }
 }
 
-
-void iexamine::curtains( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    const bool closed_window_with_curtains = here.has_flag( flag_BARRICADABLE_WINDOW_CURTAINS, examp );
-    if( here.is_outside( p.bub_pos() ) && ( here.has_flag( flag_WALL, examp ) ||
-                                            closed_window_with_curtains ) ) {
-        locked_object( p, examp );
-        return;
-    }
-
-    const ter_id ter = here.ter( examp );
-
-    // Peek through the curtains, or tear them down.
-    uilist window_menu;
-    window_menu.text = _( "Do what with the curtains?" );
-    window_menu.addentry( 0, ( !ter.obj().close &&
-                               closed_window_with_curtains ), 'p', _( "Peek through the closed curtains." ) );
-    window_menu.addentry( 1, true, 't', _( "Tear down the curtains." ) );
-    window_menu.query();
-    const int choice = window_menu.ret;
-    if( choice == 0 ) {
-        // Peek
-        g->peek( examp - p.bub_pos() );
-        p.add_msg_if_player( _( "You carefully peek through the curtains." ) );
-    } else if( choice == 1 ) {
-        // Mr. Gorbachev, tear down those curtains!
-        if( here.ter( examp )->has_curtains() ) {
-            here.ter_set( examp, here.ter( examp )->curtain_transform );
-        }
-
-        here.spawn_item( p.bub_pos(), itype_nail, 1, 4, calendar::turn );
-        here.spawn_item( p.bub_pos(), itype_sheet, 2, 0, calendar::turn );
-        here.spawn_item( p.bub_pos(), itype_stick, 1, 0, calendar::turn );
-        here.spawn_item( p.bub_pos(), itype_string_36, 1, 0, calendar::turn );
-        p.moves -= to_moves<int>( 10_seconds );
-        p.add_msg_if_player( _( "You tear the curtains and curtain rod off the windowframe." ) );
-    } else {
-        p.add_msg_if_player( _( "Never mind." ) );
-    }
-}
-
-void iexamine::sign( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    std::string existing_signage = here.get_signage( examp );
-    bool previous_signage_exists = !existing_signage.empty();
-
-    // Display existing message, or lack thereof.
-    if( p.has_trait( trait_ILLITERATE ) ) {
-        popup( _( "You're illiterate, and can't read the message on the sign." ) );
-    } else if( previous_signage_exists ) {
-        popup( existing_signage.c_str() );
-    } else {
-        p.add_msg_if_player( m_neutral, _( "Nothing legible on the sign." ) );
-    }
-
-    // Allow chance to modify message.
-    std::vector<tool_comp> tools;
-    std::vector<item *> filter = p.crafting_inventory().items_with( []( const item & it ) {
-        return it.has_flag( flag_WRITE_MESSAGE ) && it.charges > 0;
-    } );
-    tools.reserve( filter.size() );
-    for( const item *writing_item : filter ) {
-        tools.emplace_back( writing_item->typeId(), 1 );
-    }
-
-    if( !tools.empty() ) {
-        // Different messages if the sign already has writing associated with it.
-        std::string query_message = previous_signage_exists ?
-                                    _( "Overwrite the existing message on the sign?" ) :
-                                    _( "Add a message to the sign?" );
-        std::string ignore_message = _( "You leave the sign alone." );
-        if( query_yn( query_message ) ) {
-            std::string signage = string_input_popup()
-                                  .title( _( "Write what?" ) )
-                                  .identifier( "signage" )
-                                  .query_string();
-            if( signage.empty() ) {
-                p.add_msg_if_player( m_neutral, ignore_message );
-            } else {
-                std::string spray_painted_message = previous_signage_exists ?
-                                                    _( "You overwrite the previous message on the sign with your graffiti." ) :
-                                                    _( "You graffiti a message onto the sign." );
-                here.set_signage( examp, signage );
-                p.add_msg_if_player( m_info, spray_painted_message );
-                p.mod_moves( - 20 * signage.length() );
-                p.consume_tools( tools, 1 );
-            }
-        } else {
-            p.add_msg_if_player( m_neutral, ignore_message );
-        }
-    }
-}
 
 static int getNearPumpCount( const tripoint_bub_ms &p )
 {
@@ -6400,132 +5313,6 @@ static void mill_activate( player &p, const tripoint_bub_ms &examp )
     add_msg( _( "You remove the brake on the millstone and it slowly starts to turn." ) );
 }
 
-static void cloning_vat_activate( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    // 86400 = 1 day, so this is 12 hrs per size increment
-    const int turns_to_clone = 43200;
-
-    // filter out faulty carriers
-    auto carriers = p.wielded_items();
-    for( size_t i = 0; i < carriers.size(); ) {
-        item *const carrier = carriers[i];  // already a pointer
-        if( carrier->has_fault( fault_id( "fault_bionic_nonsterile" ) ) ||
-            carrier->typeId() != itype_embryo_empty ) {
-            carriers.erase( carriers.begin() + i ); // erase by iterator
-            // do NOT increment i here
-        } else {
-            i++; // increment only if we didn't erase
-        }
-    }
-    if( carriers.empty() ) {
-        popup( _( "You need a sterilized artificial womb and DNA to begin incubation." ) );
-        return;
-    }
-    if( ( *carriers.begin() )->has_flag( flag_RADIO_MOD ) ) {
-        popup( _( "You need to remove the radio mod first." ) );
-        return;
-    }
-
-    // choose specimen sample
-    auto syringes = p.all_items_with_id( itype_dna );
-    if( syringes.size() == 0 ) {
-        popup( _( "You have no valid specimen samples." ) );
-        return;
-    }
-    uilist specimen_menu;
-    specimen_menu.text = _( "Select specimen sample:" );
-    for( size_t z = 0; z < syringes.size(); z++ ) {
-        const auto specimen_id = mtype_id( syringes[z]->get_var( "specimen_sample" ) );
-        const auto size = std::max( 1, cloning_utils::specimen_required_sample_size( specimen_id ) );
-        specimen_menu.addentry( z, true, MENU_AUTOASSIGN, string_format( "%s [%s]",
-                                syringes[z]->display_name(),
-                                to_string( time_duration::from_turns( turns_to_clone * size ) ) ) );
-    }
-    specimen_menu.query();
-    const int choice = specimen_menu.ret;
-    if( choice < 0 ) {
-        return;
-    }
-
-    // reference to the original detached_ptr
-    auto &selected_syringe = syringes[choice];
-    p.mod_moves( -250 );
-
-    // Only try to remove if the pointer is valid
-    if( !selected_syringe ) {
-        return;
-    }
-    // remove the clean carrier
-    detached_ptr<item> weapon = p.remove_primary_weapon();
-
-    // search for DNA and begin process
-    std::vector<item *> items = p.all_items_with_id( itype_dna );
-    for( size_t x = 0; x < items.size(); x++ ) {
-        if( selected_syringe->get_var( "specimen_sample" ) == items[x]->get_var( "specimen_sample" ) ) {
-            if( items[x]->units_remaining( p ) <= 1 ) {
-                // this consumes the container. need to figure that out
-                detached_ptr<item> garbage = p.i_rem( p.inv_position_by_item( items[x] ) );
-            } else {
-                items[x]->mod_charges( -1 );
-            }
-
-            add_msg( m_info, _( "The cloning vat begins its rapid incubation process." ) );
-            here.furn_set( examp, furn_str_id( "f_cloning_vat_active" ) );
-            detached_ptr<item> result = item::spawn( "fake_cloning_vat_item", calendar::turn );
-
-            // 100 turns = 1 second, so 180000 = 30 min per size increment
-            result->set_var( "specimen_name", selected_syringe->get_var( "specimen_name" ) );
-            result->set_var( "specimen_sample", selected_syringe->get_var( "specimen_sample" ) );
-
-            // cloning vat random upgrade logic
-            if( rng( 1, 100 ) < 90 ) {
-                const mtype_id id( selected_syringe->get_var( "specimen_sample" ) );
-                const mtype &type = id.obj();
-
-                mongroup_id upgrade_group = mongroup_id::NULL_ID();
-                upgrade_group = type.upgrade_group;
-                const auto mons = upgrade_group.obj().monsters;
-
-                if( !mons.empty() ) {
-                    // calculate total weight (sum of frequencies), pick random, then iterate until we find it
-                    int total_freq = 0;
-                    for( const MonsterGroupEntry &entry : mons ) {
-                        total_freq += entry.frequency;
-                    }
-                    int roll = rng( 1, total_freq );
-                    const MonsterGroupEntry *chosen = nullptr;
-                    for( const MonsterGroupEntry &entry : mons ) {
-                        roll -= entry.frequency;
-                        if( roll <= 0 ) {
-                            chosen = &entry;
-                            break;
-                        }
-                    }
-                    const shared_ptr_fast<monster> newmon_ptr = make_shared_fast<monster>
-                            ( mtype_id( chosen->name.str() ) );
-                    monster &newmon = *newmon_ptr;
-
-                    if( chosen ) {
-                        result->set_var( "specimen_sample", chosen->name.str() );
-                        result->set_var( "specimen_name", newmon.name() );
-                    }
-                }
-            }
-
-            const auto specimen_id = mtype_id( selected_syringe->get_var( "specimen_sample" ) );
-            const auto size = std::max( 1, cloning_utils::specimen_required_sample_size( specimen_id ) );
-            result->set_counter( turns_to_clone * size );
-            result->activate();
-            here.add_item( examp, std::move( result ) );
-
-            return;
-        }
-    }
-
-    return;
-}
-
 static void smoker_activate( player &p, const tripoint_bub_ms &examp )
 {
     map &here = get_map();
@@ -7051,92 +5838,6 @@ void iexamine::on_smoke_out( const tripoint_bub_ms &examp, const time_point &sta
     }
 }
 
-void iexamine::cloning_vat_examine( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    const bool active = here.furn( examp ) == furn_str_id( "f_cloning_vat_active" );
-    map_stack items_here = here.i_at( examp );
-
-    if( !active ) {
-        // handle inactive vat: load or unload
-        uilist menu;
-        menu.text = _( "What to do with the cloning vat?" );
-        if( items_here.size() > 0 ) {
-            menu.addentry( _( "Get contents" ) );
-            menu.query();
-            if( menu.ret != 0 ) {
-                return;
-            }
-
-            // get pointer to first item, ask user if they want to wield
-            item *it = *items_here.begin();
-            if( !query_yn( string_format( _( "Take %s from the cloning vat?" ), it->tname().c_str() ) ) ) {
-                return;
-            }
-            // remove from map, store in det
-            detached_ptr<item> det;
-            items_here.erase( items_here.begin(), &det );
-            p.wield( std::move( det ) );
-
-            return;
-        }
-
-        menu.addentry( _( "Begin incubation" ) );
-        menu.query();
-
-        if( menu.ret != 0 ) {
-            return;
-        }
-
-        cloning_vat_activate( p, examp );
-    } else {
-        // handle active vat: cancel process
-        if( items_here.size() == 0 ) {
-            return;
-        }
-
-        const std::string prompt = string_format( _( "Cancel incubation (%s left)" ),
-                                   to_string( time_duration::from_turns( ( *items_here.begin() )->get_counter() ) ) );
-
-        uilist menu;
-        menu.text = _( "What to do with the active cloning vat?" );
-        menu.addentry( prompt );
-        menu.query();
-        if( menu.ret != 0 ) {
-            return;
-        }
-        // Ask using the item's name
-        if( !query_yn( _( "Cancel incubation process?  This will kill the specimen inside." ) ) ) {
-            return;
-        }
-
-        // sounds::sound( examp, 8, sounds::sound_t::alarm, _( "beep!" ), true, "misc", "beep" );
-        sound_event se;
-        se.origin = examp;
-        se.volume = 50;
-        se.category = sounds::sound_t::alarm;
-        se.description = _( "beep!" );
-        se.id = "misc";
-        se.variant = "beep";
-        sounds::sound( se );
-
-        if( items_here.size() > 0 ) {
-            items_here.erase( items_here.begin() );  // delete all items here
-        }
-
-        // cloning vat failure
-        const std::vector<itype_id> item_results{ itype_id( "arm" ), itype_id( "leg" ), itype_id( "fetus" ) };
-        const itype_id &chosen_id = random_entry( item_results );
-        detached_ptr<item> spawned_remains = item::spawn( chosen_id, calendar::turn, 1 );
-        detached_ptr<item> spawned_womb = item::spawn( itype_embryo_empty, calendar::turn, 1 );
-        spawned_womb->faults.emplace( fault_id( "fault_bionic_nonsterile" ) );
-        here.add_item( examp, std::move( spawned_womb ) );
-        here.add_item( examp, std::move( spawned_remains ) );
-
-        here.furn_set( examp, furn_str_id( "f_cloning_vat" ) );
-    }
-}
-
 void iexamine::quern_examine( player &p, const tripoint_bub_ms &examp )
 {
     map &here = get_map();
@@ -7565,12 +6266,6 @@ void iexamine::smoker_options( player &p, const tripoint_bub_ms &examp )
     }
 }
 
-void iexamine::open_safe( player &, const tripoint_bub_ms &examp )
-{
-    add_msg( m_info, _( "You open the unlocked safe." ) );
-    get_map().furn_set( examp, f_safe_o );
-}
-
 void iexamine::workbench( player &, const tripoint_bub_ms & )
 {
     // Dummied out and only used for function equality check
@@ -7933,24 +6628,6 @@ void iexamine::migo_nerve_cluster( player &p, const tripoint_bub_ms &examp )
     }
 }
 
-void iexamine::cardreader_plutgen( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    itype_id card_type = itype_id_military;
-    if( p.has_amount( card_type, 1 ) && query_yn( _( "Swipe your ID card?" ) ) ) {
-        // The duration taken may need modification.
-        p.mod_moves( -100 );
-        p.use_amount( card_type, 1 );
-        add_msg( _( "You insert your ID card." ) );
-        add_msg( m_good,
-                 _( "The plutonium generator beeps twice, then disengages from the surrounding conduits with a series of mechanical clunks." ) );
-        here.ter_set( examp, t_concrete );
-        here.add_item_or_charges( examp, item::spawn( itype_plut_generator_item, calendar::turn ) );
-    } else {
-        add_msg( _( "The plutonium generator has significant security measures in place. Without the necessary ID, you'll have to remove it by hand." ) );
-    }
-}
-
 void iexamine::multicooker( player &p, const tripoint_bub_ms &pos )
 {
     map &here = get_map();
@@ -8130,8 +6807,6 @@ iexamine_function iexamine_function_from_string( const std::string &function_nam
     static const std::map<std::string, iexamine_function> function_map = {{
             { "none", &iexamine::none },
             { "deployed_furniture", &iexamine::deployed_furniture },
-            { "nanofab", &iexamine::nanofab },
-            { "nanoforge", &iexamine::nanoforge },
             { "gaspump", &iexamine::gaspump },
             { "atm", &iexamine::atm },
             { "vending", &iexamine::vending },
@@ -8140,39 +6815,26 @@ iexamine_function iexamine_function_from_string( const std::string &function_nam
             { "toggle_lights", &iexamine::toggle_lights},
             { "controls_gate", &iexamine::controls_gate },
             { "cardreader", &iexamine::cardreader },
-            { "cardreader_robofac", &iexamine::cardreader_robofac },
-            { "cardreader_fp", &iexamine::cardreader_foodplace },
             { "intercom", &iexamine::intercom },
             { "rubble", &iexamine::rubble },
-            { "chainfence", &iexamine::chainfence },
-            { "portable_structure", &iexamine::portable_structure },
             { "safe", &iexamine::safe },
             { "fault", &iexamine::fault },
             { "notify", &iexamine::notify },
             { "transform", &iexamine::transform },
             { "door_peephole", &iexamine::door_peephole },
-            { "flower_poppy", &iexamine::flower_poppy },
             { "fungus", &iexamine::fungus },
-            { "flower_dahlia", &iexamine::flower_dahlia },
-            { "flower_marloss", &iexamine::flower_marloss },
             { "dirtmound", &iexamine::dirtmound },
             { "aggie_plant", &iexamine::aggie_plant },
-            { "fvat_empty", &iexamine::fvat_empty },
-            { "fvat_full", &iexamine::fvat_full },
             { "keg", &iexamine::keg },
             { "harvest_furn_nectar", &iexamine::harvest_furn_nectar },
             { "harvest_furn", &iexamine::harvest_furn },
             { "harvest_ter_nectar", &iexamine::harvest_ter_nectar },
             { "harvest_ter", &iexamine::harvest_ter },
-            { "harvested_plant", &iexamine::harvested_plant },
             { "shrub_marloss", &iexamine::shrub_marloss },
             { "translocator", &iexamine::translocator },
             { "tree_marloss", &iexamine::tree_marloss },
             { "tree_hickory", &iexamine::tree_hickory },
-            { "tree_maple", &iexamine::tree_maple },
-            { "tree_maple_tapped", &iexamine::tree_maple_tapped },
             { "shrub_wildveggies", &iexamine::shrub_wildveggies },
-            { "recycle_compactor", &iexamine::recycle_compactor },
             { "trap", &iexamine::trap },
             { "water_source", &iexamine::water_source },
             { "clean_water_source", &iexamine::clean_water_source },
@@ -8181,8 +6843,6 @@ iexamine_function iexamine_function_from_string( const std::string &function_nam
             { "lua_examine", &iexamine::lua_examine },
             { "reload_furniture", &iexamine::reload_furniture },
             { "use_furn_fake_item", &iexamine::use_furn_fake_item },
-            { "curtains", &iexamine::curtains },
-            { "sign", &iexamine::sign },
             { "pay_gas", &iexamine::pay_gas },
             { "gunsafe_el", &iexamine::gunsafe_el },
             { "locked_object", &iexamine::locked_object },
@@ -8192,16 +6852,13 @@ iexamine_function iexamine_function_from_string( const std::string &function_nam
             { "ledge", &iexamine::ledge },
             { "autodoc", &iexamine::autodoc },
             { "quern_examine", &iexamine::quern_examine },
-            { "cloning_vat_examine", &iexamine::cloning_vat_examine },
             { "smoker_options", &iexamine::smoker_options },
-            { "open_safe", &iexamine::open_safe },
             { "workbench", &iexamine::workbench },
             { "dimensional_portal", &iexamine::dimensional_portal },
             { "check_power", &iexamine::check_power },
             { "power_portal", &iexamine::power_portal },
             { "portal", &iexamine::portal },
             { "migo_nerve_cluster", &iexamine::migo_nerve_cluster },
-            { "cardreader_plutgen", &iexamine::cardreader_plutgen },
             { "multicooker", &iexamine::multicooker },
             { "enchanter", &iexamine::enchanter },
         }

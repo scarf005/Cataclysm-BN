@@ -10,55 +10,11 @@ local arm_l = BodyPartTypeId.new("arm_l")
 local arm_r = BodyPartTypeId.new("arm_r")
 local item_2x4 = ItypeId.new("2x4")
 local item_eye = ItypeId.new("petrified_eye")
-local flag_forage_poison = JsonFlagId.new("FORAGE_POISON")
-local flag_forage_hallu = JsonFlagId.new("FORAGE_HALLU")
-local flag_hidden_poison = JsonFlagId.new("HIDDEN_POISON")
-local flag_hidden_hallu = JsonFlagId.new("HIDDEN_HALLU")
 
-local season_winter = 3
-
-local one_in = function(chance) return gapi.rng(0, chance - 1) == 0 end
-
----@param map Map
----@param pos TripointBubMs
----@return string
-local furn_at = function(map, pos) return map:get_furn_at(pos):str_id():str() end
-
----@param map Map
----@param pos TripointBubMs
----@return string
-local ter_at = function(map, pos) return map:get_ter_at(pos):str_id():str() end
-
----@param map Map
----@param pos TripointBubMs
----@param id string
-local set_furn = function(map, pos, id) map:set_furn_at(pos, FurnId.new(id):int_id()) end
-
----@param map Map
----@param pos TripointBubMs
----@param id string
-local set_ter = function(map, pos, id) map:set_ter_at(pos, TerId.new(id):int_id()) end
-
----@param map Map
----@param pos TripointBubMs
----@return string
-local ter_name = function(map, pos) return map:get_ter_at(pos):obj():name() end
-
----Says what is there, as a tile without an examine action does.
----@param params ExamineParams
-local look = function(params)
-  local map = gapi.get_map()
-  local name = furn_at(map, params.pos) ~= "f_null" and map:get_furn_at(params.pos):obj():name()
-    or ter_name(map, params.pos)
-  gapi.add_msg(string.format(locale.gettext("That is a %s."), name))
-end
-
----Shows a message only if the user is the avatar.
----@param user Character
----@param text string
-local tell = function(user, text)
-  if user:is_avatar() then gapi.add_msg(text) end
-end
+local common = require("lua/examine_common")
+local season_winter, one_in = common.season_winter, common.one_in
+local furn_at, ter_at, set_furn, set_ter = common.furn_at, common.ter_at, common.set_furn, common.set_ter
+local ter_name, look, tell, harvest = common.ter_name, common.look, common.tell, common.harvest
 
 -- Kilns and arc furnaces turn what lies in them into something else over some hours.
 -- These are functions so that the texts follow a change of the language.
@@ -433,32 +389,6 @@ examine.slot_machine = function(params)
     end
     gapi.popup(string.format(text, won))
     user.cash = user.cash + won * 100
-  end
-end
-
----Takes a harvested item, or drops it if it does not fit or `drop` is set.
----@param user Character
----@param id string
----@param drop boolean
-local harvest = function(user, id, drop)
-  local item = gapi.create_item(ItypeId.new(id), -1)
-  if item:has_flag(flag_forage_poison) and one_in(10) then
-    item:set_flag(flag_hidden_poison)
-    item.poison = gapi.rng(2, 7)
-  end
-  if item:has_flag(flag_forage_hallu) and not item:has_flag(flag_hidden_poison) and one_in(10) then
-    item:set_flag(flag_hidden_hallu)
-  end
-  if
-    not drop
-    and user:can_pick_volume(item:volume())
-    and user:can_pick_weight(item:weight(), not gapi.get_option_bool("DANGEROUS_PICKUPS"))
-  then
-    tell(user, string.format(locale.gettext("You harvest: %s."), item:tname(1, true, 0)))
-    user:add_item(item)
-  else
-    tell(user, string.format(locale.gettext("You harvest and drop: %s."), item:tname(1, true, 0)))
-    gapi.get_map():add_item(user:get_pos_ms(), item)
   end
 end
 
