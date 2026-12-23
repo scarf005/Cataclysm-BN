@@ -75,6 +75,10 @@ void apply_function(
 void apply_function(
     const std::string& id, mapgen_constructor& m, const tripoint_abs_omt& abs_offset);
 
+/// Record on the overmap that the extra is at this square, and leave a note if the player wants
+/// one.
+auto note_extra(const mapgen_constructor& m, const string_id<map_extra>& id) -> void;
+
 void reset();
 
 void debug_spawn_test();

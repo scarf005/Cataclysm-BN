@@ -571,10 +571,13 @@ TEST_CASE("a map from exp-server comes with all its parts", "[calculation][mapge
             {"args", nullptr},
             {"effects", {sign}},
             {"rest", {{"extras", false}, {"spawns", false}}},
-            {"faults", json::array()}};
+            {"faults",
+             {{{"cause", "no such rock"}, {"text", "the first map has no such rock"}},
+              {{"cause", "no such rock"}, {"text", "the next map has no such rock"}}}}};
         return line_of(request, {{"result", {{"squares", json::array({made})}}}});
     });
-    auto findings = json{{"leaves", json::object()}, {"lua", json::array()}};
+    auto findings =
+        json{{"leaves", json::object()}, {"lua", json::array()}, {"skipped", json::array()}};
     if (left_here) { findings["leaves"]["test_random_map"] = "a part is missing"; }
     auto& buffer = MAPBUFFER;
     auto& overmaps = get_overmapbuffer(buffer.get_dimension_id());
@@ -593,6 +596,8 @@ TEST_CASE("a map from exp-server comes with all its parts", "[calculation][mapge
     CHECK(requests == (left_here ? 0 : 1));
     CHECK(message.contains("no such chunk") == (refused && !left_here));
     if (left_here || refused) { return; }
+    CHECK(message.contains("the first map"));
+    CHECK_FALSE(message.contains("the next map"));
     const auto corner = project_to<coords::sm>(omt);
     const auto at = [&](const point& offset) {
         return buffer.lookup_submap_in_memory(corner + offset);

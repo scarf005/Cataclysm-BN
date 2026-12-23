@@ -515,6 +515,12 @@ struct nested_mapgen_ref {
 using nested_mapgen_ref_list = weighted_int_list<nested_mapgen_ref>;
 
 void call_mapgen_function(std::string name, mapgendata& dat, bool nested, const point_rel_ms& pos) {
+    if (nested ? mapgen_server::nests(name) : mapgen_server::makes(name)) {
+        const auto task =
+            nested ? nlohmann::json{{"nest", {{"id", name}, {"at", {pos.x(), pos.y()}}}}}
+                   : nlohmann::json{{"map", {{"id", name}}}};
+        if (mapgen_server::change(dat.m, {.task = task, .when = dat.when()})) { return; }
+    }
     if (nested) {
         const auto iter = nested_mapgen.find(name);
         if (iter == nested_mapgen.end()) {
@@ -5802,9 +5808,8 @@ auto change_remotely(const remote_update& update) -> std::optional<bool> {
     m.load(update.pos);
     return mapgen_server::change(
         m,
-        {.id = update.id,
+        {.task = {{"update", {{"id", update.id}, {"verify", update.verify}}}},
          .goal = update.goal,
-         .verify = update.verify,
          .when = calendar::start_of_cataclysm});
 }
 
@@ -5857,50 +5862,12 @@ auto run_mapgen_update_func(
     if (mapgen_server::updates(update_mapgen_id)) {
         const auto changed = mapgen_server::change(
             dat.m,
-            {.id = update_mapgen_id,
+            {.task = {{"update", {{"id", update_mapgen_id}, {"verify", cancel_on_collision}}}},
              .goal = dat.mission(),
-             .verify = cancel_on_collision,
              .when = dat.when()});
         if (changed) { return *changed; }
     }
     return update_function->second[0]->update_map(dat, point_rel_ms::zero(), cancel_on_collision);
-}
-
-auto get_changed_ids_from_update(const std::string& update_mapgen_id)
-    -> std::pair<std::map<ter_id, int>, std::map<furn_id, int>> {
-    const int fake_map_z = -9;
-
-    std::map<ter_id, int> terrains;
-    std::map<furn_id, int> furnitures;
-
-    const auto update_function = update_mapgen.find(update_mapgen_id);
-
-    if (!update_mapgen_id.empty() && update_function == update_mapgen.end()) {
-        debugmsg("Couldn't find mapgen function with id %s", update_mapgen_id);
-        return std::make_pair(terrains, furnitures);
-    }
-
-    if (update_mapgen_id.empty() || update_function->second.empty()) {
-        return std::make_pair(terrains, furnitures);
-    }
-
-    auto scratch_buffer = mapbuffer();
-    auto scratch_map = mapgen_constructor(scratch_buffer);
-    scratch_map.reset_scratch_omt(tripoint_abs_omt(0, 0, fake_map_z), t_dirt, f_null, tr_null);
-
-    mapgendata fake_md(scratch_map, mapgendata::dummy_settings);
-
-    if (update_function->second[0]->update_map(fake_md)) {
-        for (const auto& pos : scratch_map.points_on_zlevel()) {
-            ter_id ter_at_pos = scratch_map.ter(pos);
-            if (ter_at_pos != t_dirt) { terrains[ter_at_pos] += 1; }
-            if (scratch_map.has_furn(pos)) {
-                furn_id furn_at_pos = scratch_map.furn(pos);
-                furnitures[furn_at_pos] += 1;
-            }
-        }
-    }
-    return std::make_pair(terrains, furnitures);
 }
 
 auto run_mapgen_func(const std::string& mapgen_id, mapgendata& dat) -> bool {

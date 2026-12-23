@@ -23,8 +23,8 @@ auto content_of(const std::vector<mod_id>& mods) -> nlohmann::json;
 /// Let exp-server read the data of the world while this engine loads its own.
 /// The end of the load has to wait for the result with use().
 auto start_check(const std::vector<mod_id>& mods) -> std::future<nlohmann::json>;
-/// Let exp-server make the maps that the result allows, from now on. Null stops that. Returns the
-/// result from before.
+/// Let exp-server make the maps that the result allows, from now on. Null stops that. It names the
+/// data that no map can use. Returns the result from before.
 auto use(nlohmann::json findings) -> nlohmann::json;
 
 /// Whether exp-server makes the maps with this mapgen ID.
@@ -49,17 +49,21 @@ auto make(mapgen_constructor& m, const square_options& options) -> std::optional
 /// Whether exp-server knows the update with this ID.
 auto updates(const std::string& update_id) -> bool;
 
+/// Whether exp-server can place the map extra with this ID.
+auto places(const std::string& extra_id) -> bool;
+/// Whether exp-server knows the nested chunk with this ID.
+auto nests(const std::string& nested_id) -> bool;
+
 struct change_options {
-    std::string id;
+    /// One of `update`, `extra`, `nest` and `map` with its members.
+    nlohmann::json task;
     /// The mission that wants the change.
     mission* goal = nullptr;
-    /// Change nothing if a vehicle is in the way.
-    bool verify = false;
     time_point when;
 };
 
-/// Change a square that is there already. Returns false if a vehicle is in the way, and nothing if
-/// exp-server cannot do it.
+/// Change a square that is there already. Returns false if a vehicle is in the way or the extra
+/// does not fit there, and nothing if exp-server cannot do it.
 auto change(mapgen_constructor& m, const change_options& options) -> std::optional<bool>;
 
 } // namespace mapgen_server

@@ -14,6 +14,7 @@
 #include "json.h"
 #include "map/mapbuffer.h"
 #include "map/submap.h"
+#include "map_extras.h"
 #include "mapgen_constructor.h"
 #include "mapgendata.h"
 #include "mod_manager.h"
@@ -41,15 +42,28 @@
 #include <functional>
 #include <limits>
 #include <locale>
+#include <mutex>
 #include <ranges>
+#include <set>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace {
 
 /// The maps that this engine makes. Without an answer from exp-server it makes all of them.
 auto known = nlohmann::json{};
+
+/// What was wrong with the data in this game so far. Workers make maps too.
+auto reported_mutex = std::mutex{};
+auto reported = std::set<std::string>{};
+
+/// Whether nobody has read of this cause yet. The same defect comes with many maps.
+auto is_new(const std::string& cause) -> bool {
+    const auto lock = std::scoped_lock(reported_mutex);
+    return reported.insert(cause).second;
+}
 
 /// The world options as numbers. Words have no meaning for a map.
 auto options_of_world() -> nlohmann::json {
@@ -185,6 +199,8 @@ auto apply(mapgen_constructor& m, const nlohmann::json& effect, mission* const g
         if (added <= 0) {
             m.add_item_or_charges(p, item::spawn(type, calendar::start_of_cataclysm, charges));
         }
+    } else if (kind == "extra") {
+        MapExtras::note_extra(m, string_id<map_extra>(effect.at("id").get<std::string>()));
     } else if (kind == "note") {
         debugmsg("%s at %s", effect.at("text").get<std::string>(), m.get_abs_omt().to_string());
     } else {
@@ -365,9 +381,11 @@ auto ask(mapgen_constructor& m, question asked,
         calculation::demand("mapgen.generate/1", request, [&](const nlohmann::json& answer) {
             const auto& made = answer.at("squares").at(0);
             if (made.contains("refused")) {
-                debugmsg("exp-server cannot make the map of %s: %s",
-                         square.at("terrain").get<std::string>(),
-                         made.at("refused").get<std::string>());
+                const auto reason = made.at("refused").get<std::string>();
+                if (is_new(reason)) {
+                    debugmsg("exp-server cannot make the map of %s: %s",
+                             square.at("terrain").get<std::string>(), reason);
+                }
                 result = false;
                 return;
             }
@@ -382,7 +400,9 @@ auto ask(mapgen_constructor& m, question asked,
             take(made);
             if (made.contains("faults")) {
                 for (const auto& fault : made.at("faults")) {
-                    debugmsg("%s", fault.get<std::string>());
+                    if (is_new(fault.at("cause").get<std::string>())) {
+                        debugmsg("%s", fault.at("text").get<std::string>());
+                    }
                 }
             }
             result = true;
@@ -429,6 +449,13 @@ auto start_check(const std::vector<mod_id>& mods) -> std::future<nlohmann::json>
 }
 
 auto use(nlohmann::json findings) -> nlohmann::json {
+    if (findings.is_object()) {
+        for (const auto& reason : findings.at("skipped")) {
+            debugmsg("Maps come without a part of the data: %s", reason.get<std::string>());
+        }
+    }
+    const auto lock = std::scoped_lock(reported_mutex);
+    reported.clear();
     return std::exchange(known, std::move(findings));
 }
 
@@ -458,6 +485,14 @@ auto updates(const std::string& update_id) -> bool {
     return known.is_object() && !known.at("updates").contains(update_id);
 }
 
+auto places(const std::string& extra_id) -> bool {
+    return known.is_object() && !known.at("extras").contains(extra_id);
+}
+
+auto nests(const std::string& nested_id) -> bool {
+    return known.is_object() && !known.at("nested").contains(nested_id);
+}
+
 auto change(mapgen_constructor& m, const change_options& options) -> std::optional<bool> {
     auto base = nlohmann::json::array();
     for (const auto& corner : corners) {
@@ -471,7 +506,7 @@ auto change(mapgen_constructor& m, const change_options& options) -> std::option
         base.push_back(nlohmann::json::parse(save.str()));
     }
     auto square = nlohmann::json{
-        {"task", {{"update", {{"id", options.id}, {"verify", options.verify}}}}},
+        {"task", options.task},
         {"base", std::move(base)},
         {"taken", taken_by_others(m)},
     };

@@ -27,6 +27,7 @@
 #include "mapgen_async.h"
 #include "mapgen_constructor.h"
 #include "mapgen_functions.h"
+#include "mapgen_server.h"
 #include "mapgendata.h"
 #include "math/line.h"
 #include "math/point.h"
@@ -2750,6 +2751,12 @@ auto get_all_function_names() -> std::vector<std::string> { return all_function_
 
 void apply_function(
     const string_id<map_extra>& id, mapgen_constructor& m, const tripoint_abs_omt& abs_omt) {
+    if (mapgen_server::places(id.str())) {
+        const auto placed = mapgen_server::
+            change(m, {.task = {{"extra", {{"id", id.str()}}}}, .when = calendar::turn});
+        if (placed) { return; }
+    }
+
     bool applied_successfully = false;
 
     const map_extra& extra = id.obj();
@@ -2778,9 +2785,13 @@ void apply_function(
             break;
     }
 
-    if (!applied_successfully) { return; }
+    if (applied_successfully) { note_extra(m, id); }
+}
 
-    overmapbuffer& omap = get_overmapbuffer(m.get_bound_dimension());
+auto note_extra(const mapgen_constructor& m, const string_id<map_extra>& id) -> void {
+    const auto& extra = id.obj();
+    const auto abs_omt = m.get_abs_omt();
+    auto& omap = get_overmapbuffer(m.get_bound_dimension());
     omap.add_extra(abs_omt, id);
 
     // auto_note_settings (unordered_sets) is not thread-safe, so autonote
