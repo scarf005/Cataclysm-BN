@@ -7,6 +7,7 @@
 #include "active_tile_data_def.h"
 #include "activity_actor.h"
 #include "activity_actor_definitions.h"
+#include "activity/tile_work.h"
 #include "animation.h"
 #include "artifact.h"
 #include "avatar.h"
@@ -136,6 +137,7 @@
 #include <utility>
 #include <vector>
 
+static const auto ACT_BOLTCUTTING = activity_id( "ACT_BOLTCUTTING" );
 static const activity_id ACT_BURROW( "ACT_BURROW" );
 static const activity_id ACT_CHOP_LOGS( "ACT_CHOP_LOGS" );
 static const activity_id ACT_CHOP_PLANKS( "ACT_CHOP_PLANKS" );
@@ -143,13 +145,17 @@ static const activity_id ACT_CHOP_TREE( "ACT_CHOP_TREE" );
 static const activity_id ACT_CHURN( "ACT_CHURN" );
 static const activity_id ACT_CLEAR_RUBBLE( "ACT_CLEAR_RUBBLE" );
 static const activity_id ACT_CRAFT( "ACT_CRAFT" );
+static const auto ACT_DIG = activity_id( "ACT_DIG" );
+static const auto ACT_DIG_CHANNEL = activity_id( "ACT_DIG_CHANNEL" );
 static const activity_id ACT_FILL_PIT( "ACT_FILL_PIT" );
 static const activity_id ACT_FISH( "ACT_FISH" );
 static const activity_id ACT_GAME( "ACT_GAME" );
 static const activity_id ACT_GENERIC_GAME( "ACT_GENERIC_GAME" );
+static const auto ACT_HACKSAW = activity_id( "ACT_HACKSAW" );
 static const activity_id ACT_HAIRCUT( "ACT_HAIRCUT" );
 static const activity_id ACT_JACKHAMMER( "ACT_JACKHAMMER" );
 static const activity_id ACT_MIND_SPLICER( "ACT_MIND_SPLICER" );
+static const auto ACT_OXYTORCH = activity_id( "ACT_OXYTORCH" );
 static const activity_id ACT_PICKAXE( "ACT_PICKAXE" );
 static const activity_id ACT_PRY_NAILS( "ACT_PRY_NAILS" );
 static const activity_id ACT_ROBOT_CONTROL( "ACT_ROBOT_CONTROL" );
@@ -2229,6 +2235,29 @@ static digging_moves_and_byproducts dig_pit_moves_and_byproducts( player *p, ite
     return { moves, g->m.ter( pos )->digging_results.result_items.str(), result_terrain };
 }
 
+namespace
+{
+
+struct dig_options {
+    activity_id type;
+    tripoint_bub_ms pos;
+    tripoint_bub_ms deposit;
+    const digging_moves_and_byproducts &work;
+};
+
+auto start_dig( Character &who, const dig_options &opts ) -> void
+{
+    const auto &ter = get_map().ter( opts.pos ).obj();
+    const auto grave = opts.type == ACT_DIG && ter.id == t_grave.id();
+    auto act = std::make_unique<player_activity>( opts.type, opts.work.moves, -1, INT_MIN,
+               grave ? "grave" : ter.name() );
+    act->coords = { bub_to_abs( opts.pos ), bub_to_abs( opts.deposit ) };
+    act->str_values = { opts.work.result_terrain.id().str(), opts.work.byproducts_item_group };
+    who.assign_activity( std::move( act ) );
+}
+
+} // namespace
+
 int iuse::dig( player *p, item *it, bool t, const tripoint_bub_ms & )
 {
     if( !p || t ) {
@@ -2313,13 +2342,9 @@ int iuse::dig( player *p, item *it, bool t, const tripoint_bub_ms & )
     }
     moves_and_byproducts.moves = moves_and_byproducts.moves * ( 10 - helpers.size() ) / 10;
 
-    p->assign_activity( std::make_unique<player_activity>( std::make_unique<dig_activity_actor>(
-                            moves_and_byproducts.moves,
-                            dig_point,
-                            moves_and_byproducts.result_terrain.id().str(),
-                            deposit_point,
-                            moves_and_byproducts.byproducts_item_group
-                        ) ) );
+    start_dig( *p, {
+        .type = ACT_DIG, .pos = dig_point, .deposit = deposit_point, .work = moves_and_byproducts
+    } );
 
     return it->type->charges_to_use();
 }
@@ -2379,13 +2404,9 @@ int iuse::dig_channel( player *p, item *it, bool t, const tripoint_bub_ms & )
     }
     moves_and_byproducts.moves = moves_and_byproducts.moves * ( 10 - helpers.size() ) / 10;
 
-    p->assign_activity( std::make_unique<player_activity>( std::make_unique<dig_channel_activity_actor>(
-                            moves_and_byproducts.moves,
-                            dig_point,
-                            moves_and_byproducts.result_terrain.id().str(),
-                            deposit_point,
-                            moves_and_byproducts.byproducts_item_group
-                        ) ) );
+    start_dig( *p, {
+        .type = ACT_DIG_CHANNEL, .pos = dig_point, .deposit = deposit_point, .work = moves_and_byproducts
+    } );
     return it->type->charges_to_use();
 }
 
@@ -2599,11 +2620,11 @@ int iuse::pick_lock( player *p, item *it, bool, const tripoint_bub_ms &pos )
     std::optional<tripoint_bub_ms> target;
     // Prompt for a target lock to pick, or use the given tripoint
     if( pos == you.bub_pos() ) {
-        target = lockpick_activity_actor::select_location( you );
+        target = tile_work::select_lock( you );
     } else {
         target = pos;
     }
-    if( !target.has_value() || !lockpick_activity_actor::is_pickable( target.value() ) ) {
+    if( !target.has_value() || !tile_work::is_pickable( target.value() ) ) {
         return 0;
     }
 
@@ -2620,8 +2641,7 @@ int iuse::pick_lock( player *p, item *it, bool, const tripoint_bub_ms &pos )
                              ( you.dex_cur + you.get_skill_level( skill_mechanics ) ) * 2300 );
     }
 
-    you.assign_activity( std::make_unique<player_activity>( lockpick_activity_actor::use_item( duration,
-                         *it, bub_to_abs( *target ) ) ) );
+    tile_work::start_lockpick( you, { .pos = *target, .moves = duration, .tool = it } );
     return it->type->charges_to_use();
 }
 
@@ -4099,6 +4119,38 @@ int iuse::chop_logs( player *p, item *it, bool t, const tripoint_bub_ms & )
     return it->type->charges_to_use();
 }
 
+namespace
+{
+
+struct cut_choice {
+    std::string_view kind;
+    /// What the user reads after choosing the own tile.
+    std::vector<std::string> self_messages;
+};
+
+/// Asks for a tile next to the user that the tool can cut.
+auto choose_cut_target( const player &p, const cut_choice &opts ) -> std::optional<tripoint_bub_ms>
+{
+    const auto can_cut = [&]( const tripoint_bub_ms & pos ) {
+        return pos != p.bub_pos() && tile_work::cut_data_at( pos, opts.kind ) != nullptr;
+    };
+    const auto pos = choose_adjacent_highlight( _( "Cut up metal where?" ),
+                     _( "There is no metal to cut up nearby." ), can_cut, false );
+    if( !pos || can_cut( *pos ) ) {
+        return pos;
+    }
+    if( *pos == p.bub_pos() ) {
+        for( const auto &text : opts.self_messages ) {
+            p.add_msg_if_player( m_info, text );
+        }
+    } else {
+        p.add_msg_if_player( m_info, _( "You can't cut that." ) );
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
 int iuse::oxytorch( player *p, item *it, bool, const tripoint_bub_ms & )
 {
     if( p->is_npc() ) {
@@ -4115,37 +4167,14 @@ int iuse::oxytorch( player *p, item *it, bool, const tripoint_bub_ms & )
         return 0;
     }
 
-    map &here = get_map();
-    const std::function<bool( const tripoint_bub_ms & )> f =
-    [&here, p]( const tripoint_bub_ms & pnt ) {
-        if( pnt == p->bub_pos() ) {
-            return false;
-        } else if( here.has_furn( pnt ) ) {
-            return here.furn( pnt )->oxytorch->valid();
-        } else if( !here.ter( pnt )->is_null() ) {
-            return here.ter( pnt )->oxytorch->valid();
-        }
-        return false;
-    };
-
-    const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent_highlight(
-                _( "Cut up metal where?" ), _( "There is no metal to cut up nearby." ), f, false );
-    if( !pnt_ ) {
+    const auto pos = choose_cut_target( *p, {
+        .kind = "oxytorch", .self_messages = { _( "Yuck.  Acetylene gas smells weird." ) }
+    } );
+    if( !pos ) {
         return 0;
     }
-    const tripoint_bub_ms &pnt = *pnt_;
-    if( !f( pnt ) ) {
-        if( pnt == p->bub_pos() ) {
-            p->add_msg_if_player( m_info, _( "Yuck.  Acetylene gas smells weird." ) );
-        } else {
-            p->add_msg_if_player( m_info, _( "You can't cut that." ) );
-        }
-        return 0;
-    }
-    const int fuel_requirement = it->ammo_required() * ( here.has_furn( pnt ) ? to_seconds<int>
-                                 ( here.furn( pnt )->oxytorch->duration() ) : to_seconds<int>( here.ter(
-                                         pnt )->oxytorch->duration() ) );
-
+    const auto fuel_requirement = it->ammo_required() *
+                                  to_seconds<int>( tile_work::cut_data_at( *pos, "oxytorch" )->duration() );
     if( fuel_requirement > it->ammo_remaining() ) {
         p->add_msg_if_player( m_bad,
                               _( "Your %1$s doesn't have enough charges to cut this, %2$s required." ), it->tname(),
@@ -4153,10 +4182,7 @@ int iuse::oxytorch( player *p, item *it, bool, const tripoint_bub_ms & )
         return 0;
     }
 
-    p->assign_activity( std::make_unique<player_activity>( std::make_unique<oxytorch_activity_actor>(
-                            pnt, safe_reference<item>( *it )
-                        ) ) );
-
+    tile_work::start_cut( *p, { .type = ACT_OXYTORCH, .kind = "oxytorch", .pos = *pos, .tool = *it } );
     return 0;
 }
 
@@ -4170,39 +4196,13 @@ int iuse::hacksaw( player *p, item *it, bool t, const tripoint_bub_ms & )
         return 0;
     }
 
-    map &here = get_map();
-    const std::function<bool( const tripoint_bub_ms & )> f =
-    [&here, p]( const tripoint_bub_ms & pnt ) {
-        if( pnt == p->bub_pos() ) {
-            return false;
-        } else if( here.has_furn( pnt ) ) {
-            return here.furn( pnt )->hacksaw->valid();
-        } else if( !here.ter( pnt )->is_null() ) {
-            return here.ter( pnt )->hacksaw->valid();
-        }
-        return false;
-    };
-
-    const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent_highlight(
-                _( "Cut up metal where?" ), _( "There is no metal to cut up nearby." ), f, false );
-    if( !pnt_ ) {
-        return 0;
+    const auto pos = choose_cut_target( *p, {
+        .kind = "hacksaw",
+        .self_messages = { _( "Why would you do that?" ), _( "You're not even chained to a boiler." ) }
+    } );
+    if( pos ) {
+        tile_work::start_cut( *p, { .type = ACT_HACKSAW, .kind = "hacksaw", .pos = *pos, .tool = *it } );
     }
-    const tripoint_bub_ms &pnt = *pnt_;
-    if( !f( pnt ) ) {
-        if( pnt == p->bub_pos() ) {
-            p->add_msg_if_player( m_info, _( "Why would you do that?" ) );
-            p->add_msg_if_player( m_info, _( "You're not even chained to a boiler." ) );
-        } else {
-            p->add_msg_if_player( m_info, _( "You can't cut that." ) );
-        }
-        return 0;
-    }
-
-    p->assign_activity( std::make_unique<player_activity>( std::make_unique<hacksaw_activity_actor>(
-                            pnt, safe_reference<item>( *it )
-                        ) ) );
-
     return 0;
 }
 
@@ -4213,39 +4213,13 @@ int iuse::boltcutters( player *p, item *it, bool, const tripoint_bub_ms & )
         return 0;
     }
 
-    map &here = get_map();
-    const std::function<bool( const tripoint_bub_ms & )> f =
-    [&here, p]( const tripoint_bub_ms & pnt ) {
-        if( pnt == p->bub_pos() ) {
-            return false;
-        } else if( here.has_furn( pnt ) ) {
-            return here.furn( pnt )->boltcut->valid();
-        } else if( !here.ter( pnt )->is_null() ) {
-            return here.ter( pnt )->boltcut->valid();
-        }
-        return false;
-    };
-
-    const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent_highlight(
-                _( "Cut up metal where?" ), _( "There is no metal to cut up nearby." ), f, false );
-    if( !pnt_ ) {
-        return 0;
+    const auto pos = choose_cut_target( *p, {
+        .kind = "boltcut",
+        .self_messages = { _( "You neatly sever all of the veins and arteries in your body.  Oh wait, Never mind." ) }
+    } );
+    if( pos ) {
+        tile_work::start_cut( *p, { .type = ACT_BOLTCUTTING, .kind = "boltcut", .pos = *pos, .tool = *it } );
     }
-    const tripoint_bub_ms &pnt = *pnt_;
-    if( !f( pnt ) ) {
-        if( pnt == p->bub_pos() ) {
-            p->add_msg_if_player( m_info,
-                                  _( "You neatly sever all of the veins and arteries in your body.  Oh wait, Never mind." ) );
-        } else {
-            p->add_msg_if_player( m_info, _( "You can't cut that." ) );
-        }
-        return 0;
-    }
-
-    p->assign_activity( std::make_unique<player_activity>( std::make_unique<boltcutting_activity_actor>(
-                            pnt, safe_reference<item>( *it )
-                        ) ) );
-
     return 0;
 }
 

@@ -8,6 +8,8 @@
 #include "catalua/catalua_impl.h"
 #include "catalua_item_filters.h"
 #include "catalua/catalua_log.h"
+#include "catalua/lua_options.h"
+#include "gates.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
 #include "character.h"
@@ -53,7 +55,6 @@
 
 #include <algorithm>
 #include <array>
-#include <span>
 #include <charconv>
 #include <cmath>
 #include <functional>
@@ -108,23 +109,11 @@ auto add_msg_lua( game_message_type t, sol::variadic_args va ) -> void
     add_msg( t, msg );
 }
 
-/// Fails on a key of `opts` that `function` does not take.
-auto reject_unknown_options( const std::string &function, const sol::table &opts,
-                             const std::span<const std::string_view> known ) -> void
-{
-    for( const auto &[key, value] : opts ) {
-        const auto name = key.is<std::string>() ? key.as<std::string>() : std::string( "?" );
-        if( !std::ranges::contains( known, name ) ) {
-            throw std::invalid_argument( string_format( "%s: unknown option '%s'", function, name ) );
-        }
-    }
-}
-
 /// Queues a timed event, from the options table of gapi.add_timed_event.
 auto lua_add_timed_event( const sol::table &opts ) -> void
 {
-    static constexpr auto known = std::to_array<std::string_view>( { "type", "delay" } );
-    reject_unknown_options( "gapi.add_timed_event", opts, known );
+    static constexpr auto known = std::to_array<std::string_view>( { "type", "delay", "pos", "once" } );
+    cata::reject_unknown_options( "gapi.add_timed_event", opts, known );
     static constexpr auto types = std::to_array<std::pair<std::string_view, timed_event_type>>( {
         { "help", TIMED_EVENT_HELP }, { "wanted", TIMED_EVENT_WANTED },
         { "robot_attack", TIMED_EVENT_ROBOT_ATTACK }, { "spawn_wyrms", TIMED_EVENT_SPAWN_WYRMS },
@@ -139,7 +128,15 @@ auto lua_add_timed_event( const sol::table &opts ) -> void
     if( found == types.end() ) {
         throw std::invalid_argument( string_format( "gapi.add_timed_event: unknown type '%s'", name ) );
     }
-    g->timed_events.add( found->second, calendar::turn + opts.get<time_duration>( "delay" ) );
+    if( opts.get_or( "once", false ) && g->timed_events.queued( found->second ) ) {
+        return;
+    }
+    const auto when = calendar::turn + opts.get<time_duration>( "delay" );
+    if( const auto pos = opts.get<sol::optional<tripoint_abs_sm>>( "pos" ) ) {
+        g->timed_events.add( found->second, when, 0, *pos );
+    } else {
+        g->timed_events.add( found->second, when );
+    }
 }
 
 /// Makes a sound that creatures can hear, from the options table of gapi.sound.
@@ -148,7 +145,7 @@ auto lua_sound( const sol::table &opts ) -> void
     static constexpr auto known = std::to_array<std::string_view>( {
         "pos", "volume", "category", "text", "id", "variant", "source"
     } );
-    reject_unknown_options( "gapi.sound", opts, known );
+    cata::reject_unknown_options( "gapi.sound", opts, known );
     auto event = sound_event{
         .volume = opts.get<short>( "volume" ),
         .origin = opts.get<tripoint_bub_ms>( "pos" ),
@@ -1158,8 +1155,15 @@ void cata::detail::reg_game_api( sol::state &lua )
     DOC( "Makes a sound that creatures hear and react to." );
     DOC( "Options: `pos`, `volume` in dB, `category` such as `activity`, `text` to describe it, `id` and `variant` of the audio clip, and `source`, the Character or Monster who makes it." );
     luna::set_fx( lib, "sound", &lua_sound );
-    DOC( "Queues an event for later. Options: `type` such as `spawn_wyrms` or `temple_open`, and `delay`, a TimeDuration." );
+    DOC( "Queues an event for later. Options: `type` such as `spawn_wyrms` or `temple_open`, `delay`, a TimeDuration, `pos`, the TripointAbsSm it happens at instead of the place of the avatar, and `once` to skip it if one of its type waits already." );
     luna::set_fx( lib, "add_timed_event", &lua_add_timed_event );
+    DOC( "Works the gate whose control is on a tile, at once. Tells the player what happened." );
+    luna::set_fx( lib, "toggle_gate", []( const tripoint_bub_ms & pos ) { gates::toggle_gate( pos ); } );
+    DOC( "Moves all fuel of the tank nearest to a gas station console to the pump that the player chose there. Returns whether it worked, or nil without a tank." );
+    luna::set_fx( lib, "route_station_fuel", []( const tripoint_bub_ms & pos ) -> sol::optional<bool> {
+        const auto done = iexamine::route_station_fuel( pos );
+        return done ? sol::optional<bool>( *done ) : sol::nullopt;
+    } );
     DOC( "Asks a yes or no question. With the option FORCE_CAPITAL_YN, only capital letters answer it." );
     luna::set_fx( lib, "query_yn", []( const std::string & text ) -> bool { return query_yn( text ); } );
     DOC( "Shows a text that the confirm or cancel key closes." );

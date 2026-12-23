@@ -9,6 +9,8 @@
 #include "itype.h"
 #include "magic/magic.h"
 #include "map/mapdata.h"
+#include "activity/tile_work.h"
+#include "iexamine.h"
 #include "item/harvest.h"
 #include "item/material.h"
 #include "game/mission.h"
@@ -33,6 +35,50 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+namespace
+{
+
+/// What a cutting tool does to a tile, or nil.
+template<typename Tile>
+auto lua_cut_data( const Tile &tile, const std::string &kind,
+                   sol::this_state lua ) -> sol::optional<sol::table>
+{
+    const auto *const data = tile_work::cut_data( tile, kind );
+    if( data == nullptr ) {
+        return sol::nullopt;
+    }
+    auto view = sol::state_view( lua );
+    auto byproducts = view.create_table();
+    for( const auto &byproduct : data->byproducts() ) {
+        byproducts.add( view.create_table_with(
+                            "item", byproduct.item, "count", byproduct.count,
+                            "random_min", byproduct.random_min, "random_max", byproduct.random_max ) );
+    }
+    return view.create_table_with(
+               "result", data->result(), "duration", data->duration(),
+               "message", data->message().translated(), "sound", data->sound().translated(),
+               "byproducts", byproducts );
+}
+
+/// What terrain and furniture have in common.
+template<typename Tile>
+auto reg_tile_work( sol::usertype<Tile> &ut ) -> void
+{
+    DOC( "What a cutting tool does to this: `hacksaw`, `boltcut` or `oxytorch`. Nil if it cannot cut this." );
+    DOC( "Keys: `result`, the id left after it, `duration`, `message`, `sound`, and `byproducts`, a list of `item`, `count`, `random_min` and `random_max`." );
+    luna::set_fx( ut, "get_cut_data", &lua_cut_data<Tile> );
+    DOC( "What is left after its lock is picked. Null if it has no lock to pick." );
+    luna::set( ut, "lockpick_result", sol::readonly( &Tile::lockpick_result ) );
+    DOC( "Text to show when its lock opens, or empty." );
+    luna::set_fx( ut, "lockpick_message", []( const Tile & tile ) -> std::string { return tile.lockpick_message.translated(); } );
+    DOC( "Whether examining it runs this action of the base game, such as `cardreader`." );
+    luna::set_fx( ut, "has_examine_action", []( const Tile & tile, const std::string & name ) -> bool {
+        return tile.examine == iexamine_function_from_string( name );
+    } );
+}
+
+} // namespace
 
 auto cata::detail::reg_types( sol::state &lua ) -> void
 {
@@ -319,6 +365,7 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         DOC( "Terrain left after it is filled up." );
         SET_MEMB_RO( fill_result );
         SET_MEMB_RO( fill_minutes );
+        reg_tile_work( ut );
     }
 #undef UT_CLASS
 
@@ -353,6 +400,7 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         luna::set_fx( ut, "plant_transform", []( const furn_t &f ) -> sol::optional<furn_str_id> {
             return f.plant ? sol::make_optional( f.plant->transform ) : sol::nullopt;
         } );
+        reg_tile_work( ut );
     }
 #undef UT_CLASS
 

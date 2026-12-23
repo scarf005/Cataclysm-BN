@@ -4,7 +4,7 @@
 #include "action.h"
 #include "action_time_scale.h"
 #include "active_tile_data_def.h"
-#include "activity_actor_definitions.h"
+#include "activity/tile_work.h"
 #include "faction.h"
 #include "utils/assign.h"
 #include "avatar.h"
@@ -995,11 +995,12 @@ bool Character::activate_bionic( bionic &bio, bool eff_only, bool *close_bionics
         if( !is_avatar() ) {
             return false;
         }
-        std::optional<tripoint_bub_ms> target = lockpick_activity_actor::select_location( g->u );
+        const auto target = tile_work::select_lock( g->u );
         if( target.has_value() ) {
             add_msg_activate();
-            assign_activity( std::make_unique<player_activity>( lockpick_activity_actor::use_bionic(
-                                 item::spawn( bio.info().fake_item ), bub_to_abs( *target ) ) ) );
+            tile_work::start_lockpick( *this, {
+                .pos = *target, .moves = to_moves<int>( 5_seconds ), .fake_tool = bio.info().fake_item
+            } );
             if( close_bionics_ui ) {
                 *close_bionics_ui = true;
             }

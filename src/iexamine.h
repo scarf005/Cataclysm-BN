@@ -110,6 +110,9 @@ void enchanter( player &p, const tripoint_bub_ms &pos );
 detached_ptr<item> pour_into_keg( const tripoint_bub_ms &pos, detached_ptr<item> &&liquid );
 std::optional<tripoint_bub_ms> getGasPumpByNumber( const tripoint_bub_ms &p, int number );
 bool toPumpFuel( const tripoint_bub_ms &src, const tripoint_bub_ms &dst, int units );
+/// Moves all fuel of the nearest tank to the pump that the player chose at the station's console.
+/// Nothing if there is no tank, else whether it worked.
+auto route_station_fuel( const tripoint_bub_ms &pos ) -> std::optional<bool>;
 std::optional<tripoint_bub_ms> getNearFilledGasTank( const tripoint_bub_ms &center,
         int &gas_units );
 

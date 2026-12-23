@@ -1,5 +1,5 @@
 #include "../src/map/map.h"
-#include "activity_actor_definitions.h"
+#include "activity/tile_work.h"
 #include "activity_handlers.h"
 #include "avatar.h"
 #include "calendar.h"
@@ -241,10 +241,12 @@ TEST_CASE("boltcut", "[activity][boltcut]") {
     };
 
     auto setup_activity = [&dummy](item& cutter) -> void {
-        auto act = std::make_unique<
-            boltcutting_activity_actor>(tripoint_bub_ms::zero(), safe_reference<item>(cutter));
-        act->testing = true;
-        dummy.assign_activity(std::make_unique<player_activity>(std::move(act)));
+        tile_work::start_cut(
+            dummy,
+            {.type = ACT_BOLTCUTTING,
+             .kind = "boltcut",
+             .pos = tripoint_bub_ms::zero(),
+             .tool = cutter});
     };
 
     SECTION("boltcut start checks") {
@@ -497,10 +499,9 @@ TEST_CASE("hacksaw", "[activity][hacksaw]") {
     };
 
     auto setup_activity = [&dummy](item& saw) -> void {
-        auto act = std::make_unique<
-            hacksaw_activity_actor>(tripoint_bub_ms::zero(), safe_reference<item>(saw));
-        act->testing = true;
-        dummy.assign_activity(std::make_unique<player_activity>(std::move(act)));
+        tile_work::start_cut(
+            dummy,
+            {.type = ACT_HACKSAW, .kind = "hacksaw", .pos = tripoint_bub_ms::zero(), .tool = saw});
     };
 
     SECTION("hacksaw start checks") {
@@ -751,10 +752,12 @@ TEST_CASE("oxytorch", "[activity][oxytorch]") {
     };
 
     auto setup_activity = [&dummy](item& torch) -> void {
-        auto act = std::make_unique<
-            oxytorch_activity_actor>(tripoint_bub_ms::zero(), safe_reference<item>(torch));
-        act->testing = true;
-        dummy.assign_activity(std::make_unique<player_activity>(std::move(act)));
+        tile_work::start_cut(
+            dummy,
+            {.type = ACT_OXYTORCH,
+             .kind = "oxytorch",
+             .pos = tripoint_bub_ms::zero(),
+             .tool = torch});
     };
 
     SECTION("oxytorch start checks") {
@@ -1003,9 +1006,8 @@ TEST_CASE(
     auto& torch = you.i_add(item::spawn(itype_test_oxytorch));
     torch.ammo_set(itype_oxyacetylene, -1);
     you.wield(torch);
-    auto act = std::make_unique<oxytorch_activity_actor>(target, safe_reference<item>(torch));
-    act->testing = true;
-    you.assign_activity(std::make_unique<player_activity>(std::move(act)));
+    tile_work::
+        start_cut(you, {.type = ACT_OXYTORCH, .kind = "oxytorch", .pos = target, .tool = torch});
 
     process_activity(you);
 
@@ -1044,9 +1046,11 @@ TEST_CASE("opens_the_whole_door_row_when_hacking_a_card_reader", "[activity][hac
     }
     const auto lone_door = reader + point(6, 2);
     here.ter_set(lone_door, locked);
-    you.assign_activity(
-        std::make_unique<player_activity>(std::make_unique<hacking_activity_actor>()));
-    you.activity->placement = bub_to_abs(reader);
+    you.assign_activity(tile_work::make({
+        .type = activity_id("ACT_HACKING"),
+        .moves = to_moves<int>(5_minutes),
+        .pos = reader,
+    }));
 
     process_activity(you);
 

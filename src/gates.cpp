@@ -1,6 +1,6 @@
 #include "gates.h"
 
-#include "activity_actor_definitions.h"
+#include "activity/tile_work.h"
 #include "avatar.h"
 #include "character.h"
 #include "creature.h"
@@ -262,11 +262,9 @@ void gates::toggle_gate( const tripoint_bub_ms &pos, Character &who )
     const gate_data &gate = gates_data.obj( gid );
 
     who.add_msg_if_player( gate.pull_message );
-    who.assign_activity( std::make_unique<player_activity>
-                         ( std::make_unique<toggle_gate_activity_actor>(
-                               gate.moves,
-                               pos
-                           ) ) );
+    who.assign_activity( tile_work::make( {
+        .type = activity_id( "ACT_TOGGLE_GATE" ), .moves = gate.moves, .name = "gate", .pos = pos
+    } ) );
 }
 
 // Doors namespace

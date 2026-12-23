@@ -16,6 +16,7 @@
 #include "action.h"
 #include "addiction.h"
 #include "activity_actor_definitions.h"
+#include "activity/tile_work.h"
 #include "action_time_scale.h"
 // TODO (https://github.com/cataclysmbn/Cataclysm-BN/issues/1612):
 // Remove that include after repair_activity_actor.
@@ -131,6 +132,7 @@ static const activity_id ACT_ATM( "ACT_ATM" );
 static const activity_id ACT_CLEAR_RUBBLE( "ACT_CLEAR_RUBBLE" );
 static const activity_id ACT_CRACKING( "ACT_CRACKING" );
 static const activity_id ACT_FORAGE( "ACT_FORAGE" );
+static const auto ACT_HACKING = activity_id( "ACT_HACKING" );
 static const activity_id ACT_PLANT_SEED( "ACT_PLANT_SEED" );
 
 static const efftype_id effect_antibiotic( "antibiotic" );
@@ -1205,14 +1207,14 @@ static bool try_start_hacking( player &p, const tripoint_bub_ms &examp )
     }
     if( use_bionic ) {
         p.mod_power_level( -25_kJ );
-        p.assign_activity( std::make_unique<player_activity>( std::make_unique<hacking_activity_actor>(
-                               hacking_activity_actor::use_bionic {} ) ) );
     } else {
         p.use_charges( itype_electrohack, 25 );
-        p.assign_activity( std::make_unique<player_activity>
-                           ( std::make_unique<hacking_activity_actor>() ) );
     }
-    p.activity->placement = bub_to_abs( examp );
+    auto act = tile_work::make( {
+        .type = ACT_HACKING, .moves = to_moves<int>( 5_minutes ), .pos = examp
+    } );
+    act->values = { use_bionic };
+    p.assign_activity( std::move( act ) );
     return true;
 }
 
@@ -1686,8 +1688,9 @@ static bool pick_lock( player &p, const tripoint_bub_ms &examp )
         if( p.get_power_level() >= bio_lockpick->power_activate ) {
             p.mod_power_level( -bio_lockpick->power_activate );
             p.add_msg_if_player( m_info, _( "You activate your %s." ), bio_lockpick->name );
-            p.assign_activity( std::make_unique<player_activity>( lockpick_activity_actor::use_bionic(
-                                   item::spawn( bio_lockpick->fake_item ), bub_to_abs( examp ) ) ) );
+            tile_work::start_lockpick( p, {
+                .pos = examp, .moves = to_moves<int>( 5_seconds ), .fake_tool = bio_lockpick->fake_item
+            } );
             return true;
         } else {
             p.add_msg_if_player( m_info, _( "You don't have enough power to activate your %s." ),
@@ -1714,7 +1717,7 @@ void iexamine::locked_object( player &p, const tripoint_bub_ms &examp )
 
     // if the furniture/terrain is also lockpickable
     // try lockpicking first if we're crouched
-    if( lockpick_activity_actor::is_pickable( examp ) && ( p.movement_mode_is( CMM_CROUCH ) ||
+    if( tile_work::is_pickable( examp ) && ( p.movement_mode_is( CMM_CROUCH ) ||
             p.movement_mode_is( CMM_PRONE ) ) ) {
         if( pick_lock( p, examp ) ) {
             return;
@@ -1741,7 +1744,7 @@ void iexamine::locked_object( player &p, const tripoint_bub_ms &examp )
         target = here.tername( examp );
     }
 
-    if( lockpick_activity_actor::is_pickable( examp ) ) {
+    if( tile_work::is_pickable( examp ) ) {
         if( !pick_lock( p, examp ) ) {
             if( prying_tool ) {
                 add_msg( m_info,
@@ -4962,6 +4965,17 @@ std::optional<tripoint_bub_ms> iexamine::getGasPumpByNumber( const tripoint_bub_
         }
     }
     return std::nullopt;
+}
+
+auto iexamine::route_station_fuel( const tripoint_bub_ms &pos ) -> std::optional<bool>
+{
+    auto units = 0;
+    const auto tank = getNearFilledGasTank( pos, units );
+    if( !tank ) {
+        return std::nullopt;
+    }
+    const auto pump = getGasPumpByNumber( pos, uistate.ags_pay_gas_selected_pump );
+    return pump && toPumpFuel( *tank, *pump, units );
 }
 
 bool iexamine::toPumpFuel( const tripoint_bub_ms &src, const tripoint_bub_ms &dst, int units )

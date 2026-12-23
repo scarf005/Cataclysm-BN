@@ -9,6 +9,8 @@ local effect_ai_waiting = EffectTypeId.new("ai_waiting")
 local effect_sheared = EffectTypeId.new("sheared")
 local effect_tied = EffectTypeId.new("tied")
 local effect_well_fed = EffectTypeId.new("well_fed")
+local field_fire = FieldTypeId.new("fd_fire")
+local flag_durable_lockpick = JsonFlagId.new("DURABLE_LOCKPICK")
 local flag_fish_good = JsonFlagId.new("FISH_GOOD")
 local flag_fish_poor = JsonFlagId.new("FISH_POOR")
 local flag_forage_hallu = JsonFlagId.new("FORAGE_HALLU")
@@ -17,8 +19,11 @@ local flag_hidden_hallu = JsonFlagId.new("HIDDEN_HALLU")
 local flag_hidden_item = JsonFlagId.new("HIDDEN_ITEM")
 local flag_hidden_poison = JsonFlagId.new("HIDDEN_POISON")
 local flag_irremovable = JsonFlagId.new("IRREMOVABLE")
+local flag_perfect_lockpick = JsonFlagId.new("PERFECT_LOCKPICK")
 local item_animal = ItypeId.new("animal")
 local item_battery = ItypeId.new("battery")
+local item_bone_human = ItypeId.new("bone_human")
+local item_electrohack = ItypeId.new("electrohack")
 local item_log = ItypeId.new("log")
 local item_mind_scan = ItypeId.new("mind_scan_robofac")
 local item_muscle = ItypeId.new("muscle")
@@ -32,8 +37,10 @@ local morale_feeling_good = MoraleTypeDataId.new("morale_feeling_good")
 local morale_haircut = MoraleTypeDataId.new("morale_haircut")
 local morale_play_with_pet = MoraleTypeDataId.new("morale_play_with_pet")
 local morale_shave = MoraleTypeDataId.new("morale_shave")
+local skill_computer = SkillId.new("computer")
 local skill_fabrication = SkillId.new("fabrication")
 local skill_firstaid = SkillId.new("firstaid")
+local skill_mechanics = SkillId.new("mechanics")
 local skill_survival = SkillId.new("survival")
 local trait_stocky_troglo = MutationBranchId.new("STOCKY_TROGLO")
 
@@ -49,6 +56,21 @@ local fish_chance_in = 600000
 
 -- An average sheep gives about 10 pounds of wool.
 local wool_per_sheep = 22
+
+-- Damage of an item that is worse by one step.
+local damage_per_level = 1000
+
+-- Hacking takes this much battery charge or, from a bionic, this many kilojoules.
+local hack_charges = 25
+local hack_energy = 25
+
+local grave_monsters = {
+  "mon_zombie",
+  "mon_zombie_fat",
+  "mon_zombie_rot",
+  "mon_skeleton",
+  "mon_zombie_crawler",
+}
 
 -- By season_index: spring, summer, autumn, winter.
 local forage_seasons = { [0] = "spring", "summer", "autumn", "winter" }
@@ -149,13 +171,13 @@ end
 local share_work = function(user, moves) return moves * (10 - #user:get_crafting_helpers(3)) // 10 end
 
 ---@param params LuaActivityCallbackParams
----@param opts { id: string, variant: string, volume: integer, clip_volume: integer?, clip_percent: integer?, category: string, text: string }
+---@param opts { id: string, variant: string, volume: integer, clip_volume: integer?, clip_percent: integer?, category: string, text: string, interval: TimeDuration? }
 local make_noise = function(params, opts)
   local pos = gapi.abs_to_bub(params.pos)
   local percent = opts.clip_percent or gapi.get_heard_volume(pos, opts.clip_volume or opts.volume)
   gapi.play_activity_sound(opts.id, opts.variant, percent)
   -- A sound each turn would be too much.
-  if not gapi.once_every(TimeDuration.from_minutes(1)) then return end
+  if not gapi.once_every(opts.interval or TimeDuration.from_minutes(1)) then return end
   gapi.sound({
     pos = pos,
     volume = opts.volume,
@@ -213,6 +235,15 @@ end
 ---@param ... any
 local tell_user = function(user, ...)
   if user:is_avatar() then gapi.add_msg(...) end
+end
+
+---Fills the numbered places of a text, such as `%1$s`, which a translation can reorder.
+---@param text string
+---@param ... string
+---@return string
+local fill = function(text, ...)
+  local values = { ... }
+  return (text:gsub("%%(%d)%$s", function(index) return values[math.tointeger(index)] end))
 end
 
 ---Work on many tiles that sent the fisher here ends by tidying up.
@@ -775,9 +806,7 @@ activities.TOOLMOD_ADD_FINISH = function(params)
   end
   if params.user:is_avatar() then
     local text = locale.gettext("You successfully attached the %1$s to your %2$s.")
-    text = text:gsub("%%1%$s", function() return mod:tname(1, true, 0) end)
-    text = text:gsub("%%2%$s", function() return tool:tname(1, true, 0) end)
-    gapi.add_msg(MsgType.good, text)
+    gapi.add_msg(MsgType.good, fill(text, mod:tname(1, true, 0), tool:tname(1, true, 0)))
   end
   mod:set_flag(flag_irremovable)
   tool:put_in(mod)
@@ -1069,6 +1098,418 @@ end
 activities.TRAIN_SKILL_FINISH = function(params)
   if params.user:is_avatar() then
     gapi.add_msg(MsgType.good, locale.gettext("You feel like you've learned a little bit."))
+  end
+end
+
+---Takes the charges of one turn of work from the tool. Without enough of them the work stops.
+---@param params LuaActivityCallbackParams
+---@return boolean
+local use_tool = function(params)
+  local user = params.user
+  local tool = params.activity.tools[1]
+  if not tool then
+    gdebug.log_warn(params.activity:id_str() .. ": the tool is gone")
+    params.activity:set_to_null()
+    return false
+  end
+  if tool:ammo_sufficient() then
+    tool:ammo_consume(tool:ammo_required(), tool:bub_pos())
+    return true
+  end
+  local name = tool:tname(1, true, 0)
+  if user:is_avatar() then
+    gapi.add_msg(MsgType.bad, fill(locale.gettext("Your %1$s ran out of charges."), name))
+  elseif gapi.get_avatar():sees(user:get_pos_ms()) then
+    gapi.add_msg(fill(locale.gettext("%1$s %2$s ran out of charges."), user:disp_name(false, true), name))
+  end
+  user:cancel_activity()
+  return false
+end
+
+---Turns the tile into what the tool leaves of it. Returns nil if the tool cannot cut what is there now.
+---@param pos TripointBubMs
+---@param kind "hacksaw"|"boltcut"|"oxytorch"
+---@return table?
+local cut_tile = function(pos, kind)
+  local map = gapi.get_map()
+  local furn = map:get_furn_at(pos):obj()
+  local has_furn = furn:str_id():str() ~= "f_null"
+  local tile = has_furn and furn or map:get_ter_at(pos):obj()
+  local data = tile:get_cut_data(kind)
+  if not data or not data.result:is_valid() then
+    gdebug.log_warn(string.format("%s: cannot cut %s", kind, tile:str_id():str()))
+    return nil
+  end
+  if has_furn then
+    map:set_furn_at(pos, data.result:int_id())
+  else
+    map:set_ter_at(pos, data.result:int_id())
+  end
+  return data
+end
+
+---Drops what is left of a cut tile. `on_reject` gets the items that find no room there.
+---@param pos TripointBubMs
+---@param data table
+---@param on_reject? fun(item: Item)
+local drop_byproducts = function(pos, data, on_reject)
+  local drop = function(id, charges)
+    local rest = gapi.get_map():add_item(pos, gapi.create_item(id, charges))
+    if rest and on_reject then on_reject(rest) end
+  end
+  for _, byproduct in ipairs(data.byproducts) do
+    local amount = byproduct.count + gapi.rng(byproduct.random_min, byproduct.random_max)
+    if byproduct.item:obj():is_stackable() then
+      drop(byproduct.item, amount)
+    else
+      for _ = 1, amount do
+        drop(byproduct.item, -1)
+      end
+    end
+  end
+end
+
+---@param user Character
+---@param data table
+local tell_cut = function(user, data)
+  if data.message ~= "" then tell_user(user, MsgType.info, data.message) end
+end
+
+---@param params LuaActivityCallbackParams
+activities.HACKSAW_TURN = function(params)
+  if params.activity.moves_left <= 0 or not use_tool(params) then return end
+  make_noise(params, {
+    id = "tool",
+    variant = "hacksaw",
+    volume = 80,
+    category = "destructive_activity",
+    --~ Sound of a metal sawing tool at work!
+    text = locale.gettext("grnd grnd grnd"),
+  })
+end
+
+---@param params LuaActivityCallbackParams
+activities.HACKSAW_FINISH = function(params)
+  local pos = gapi.abs_to_bub(params.pos)
+  local data = cut_tile(pos, "hacksaw")
+  if not data then return end
+  drop_byproducts(pos, data)
+  tell_cut(params.user, data)
+end
+
+---@param params LuaActivityCallbackParams
+activities.BOLTCUT_TURN = function(params)
+  if params.activity.moves_left > 0 then use_tool(params) end
+end
+
+---@param params LuaActivityCallbackParams
+activities.BOLTCUT_FINISH = function(params)
+  local pos = gapi.abs_to_bub(params.pos)
+  local data = cut_tile(pos, "boltcut")
+  if not data then return end
+  gapi.sound({
+    pos = pos,
+    volume = 60,
+    category = "combat",
+    text = data.sound ~= "" and data.sound or locale.gettext("Snick, snick, gachunk!"),
+    id = "tool",
+    variant = "boltcutters",
+    source = params.user,
+  })
+  drop_byproducts(pos, data)
+  tell_cut(params.user, data)
+end
+
+---@param params LuaActivityCallbackParams
+activities.OXYTORCH_TURN = function(params)
+  if not use_tool(params) then return end
+  make_noise(params, {
+    id = "tool",
+    variant = "oxytorch",
+    volume = 65,
+    category = "destructive_activity",
+    text = locale.gettext("hissssssssss!"),
+    interval = TimeDuration.from_turns(2),
+  })
+end
+
+---@param params LuaActivityCallbackParams
+activities.OXYTORCH_FINISH = function(params)
+  local map = gapi.get_map()
+  local pos = gapi.abs_to_bub(params.pos)
+  local data = cut_tile(pos, "oxytorch")
+  if not data then return end
+  -- A cut wall can reject items with no free tile nearby. The rest lands at the feet of the worker.
+  drop_byproducts(pos, data, function(item) map:add_item_unchecked(params.user:get_pos_ms(), item) end)
+  if one_in(2) and map:has_flammable_items_at(pos) then
+    map:add_field_at(pos, field_fire:int_id(), 1, TimeDuration.from_minutes(10))
+  end
+  tell_cut(params.user, data)
+end
+
+---Leaves the dug terrain and its spoil, and tires the digger. The dug tile and the tile for the spoil are
+---coords, the new terrain and the item group of the spoil str_values.
+---@param params LuaActivityCallbackParams
+---@return string name of the new terrain
+local finish_digging = function(params)
+  local map = gapi.get_map()
+  local pos, deposit = table.unpack(params.activity.coords)
+  local result, spoil = table.unpack(params.activity.str_values)
+  pos = gapi.abs_to_bub(pos)
+  map:set_ter_at(pos, TerId.new(result):int_id())
+  map:create_item_group_at(gapi.abs_to_bub(deposit), spoil)
+  tire(params.user, params.activity.moves_total, { kcal = 80, thirst = 720, fatigue = 360, stamina = 10 })
+  return map:get_ter_at(pos):obj():name()
+end
+
+---@param params LuaActivityCallbackParams
+---@param volume integer
+local dig_noise = function(params, volume)
+  if params.activity.moves_left <= 0 then return end
+  make_noise(params, {
+    id = "tool",
+    variant = "shovel",
+    volume = volume,
+    category = "activity",
+    --~ Sound of a shovel digging a pit at work!
+    text = locale.gettext("hsh!"),
+  })
+end
+
+---Opens the coffin of a grave: bones, or something that crawls out of it.
+---@param user Character
+---@param pos TripointBubMs
+---@param deposit TripointBubMs
+local exhume = function(user, pos, deposit)
+  local map = gapi.get_map()
+  local coffin = "f_coffin_c"
+  if one_in(10) then
+    local id = grave_monsters[gapi.rng(1, #grave_monsters)]
+    gapi.place_critter_around(MonsterTypeId.new(id), deposit, 0)
+    coffin = "f_coffin_o"
+    tell_user(user, MsgType.warning, locale.gettext("Something crawls out of the coffin!"))
+  else
+    create_items(pos, item_bone_human, gapi.rng(5, 15))
+  end
+  map:set_furn_at(pos, FurnId.new(coffin):int_id())
+  for _, loot in ipairs({ { "allclothes", 50 }, { "grave", 25 }, { "jewelry_front", 20 } }) do
+    map:scatter_item_group({ pos = pos, group = loot[1], chance = loot[2] })
+  end
+  gapi.send_event("exhumes_grave", { character = user })
+end
+
+---@param params LuaActivityCallbackParams
+activities.DIG_TURN = function(params) dig_noise(params, 60) end
+
+---@param params LuaActivityCallbackParams
+activities.DIG_FINISH = function(params)
+  local pos, deposit = table.unpack(params.activity.coords)
+  pos = gapi.abs_to_bub(pos)
+  local grave = gapi.get_map():get_ter_at(pos):str_id():str() == "t_grave"
+  if grave then exhume(params.user, pos, gapi.abs_to_bub(deposit)) end
+  local name = finish_digging(params)
+  tell_user(
+    params.user,
+    MsgType.good,
+    grave and locale.gettext("You finish exhuming a grave.")
+      or string.format(locale.gettext("You finish digging the %s."), name)
+  )
+end
+
+---@param params LuaActivityCallbackParams
+activities.DIG_CHANNEL_TURN = function(params) dig_noise(params, 70) end
+
+---@param params LuaActivityCallbackParams
+activities.DIG_CHANNEL_FINISH = function(params)
+  local name = finish_digging(params)
+  tell_user(params.user, MsgType.good, string.format(locale.gettext("You finish digging up %s."), name))
+end
+
+---@param params LuaActivityCallbackParams
+activities.TOGGLE_GATE_FINISH = function(params) gapi.toggle_gate(gapi.abs_to_bub(params.pos)) end
+
+---Sounds an alarm at the feet of the user.
+---@param user Character
+---@param volume integer
+---@param category "alarm"|"music"
+local sound_alarm = function(user, volume, category)
+  gapi.sound({
+    pos = user:get_pos_ms(),
+    volume = volume,
+    category = category,
+    text = locale.gettext("an alarm sound!"),
+    id = "environment",
+    variant = "alarm",
+  })
+end
+
+---Sends the police to the user in half an hour, unless they are on their way.
+---@param user Character
+local call_police = function(user)
+  gapi.add_timed_event({
+    type = "wanted",
+    delay = TimeDuration.from_minutes(30),
+    pos = user:abs_pos():to_sm(),
+    once = true,
+  })
+end
+
+---The lock on a tile: what is in the way of it, how to open it and what the player reads then. Nil if
+---there is none to pick.
+---@param pos TripointBubMs
+---@return { open: fun(), message: string, vehicle: Vehicle? }?
+local find_lock = function(pos)
+  local map = gapi.get_map()
+  local furn = map:get_furn_at(pos):obj()
+  local has_furn = furn:str_id():str() ~= "f_null"
+  local vehicle = map:get_vehicle_at(pos)
+  local text = locale.gettext("The lock opens…")
+  if vehicle and not has_furn then
+    if not map:has_vehicle_part_with_feature_at(pos, "DOOR_LOCKING", true) then return nil end
+    return { open = function() map:unlock_vehicle_door_at(pos) end, message = text, vehicle = vehicle }
+  end
+  local tile = has_furn and furn or map:get_ter_at(pos):obj()
+  if tile.lockpick_result:is_null() then return nil end
+  local message = tile:lockpick_message()
+  return {
+    open = function()
+      if has_furn then
+        map:set_furn_at(pos, tile.lockpick_result:int_id())
+      else
+        map:set_ter_at(pos, tile.lockpick_result:int_id())
+      end
+    end,
+    message = message ~= "" and message or text,
+    vehicle = vehicle,
+  }
+end
+
+---Picks a lock with the tool, or with the type of tool in str_values, which stands for a bionic.
+---@param params LuaActivityCallbackParams
+activities.LOCKPICK_FINISH = function(params)
+  local user = params.user
+  local map = gapi.get_map()
+  local pos = gapi.abs_to_bub(params.pos)
+  local tool = params.activity.tools[1]
+  local bionic_tool = params.activity.str_values[1] or ""
+  local pick = tool
+  if not pick and bionic_tool ~= "" and bionic_tool ~= "null" then
+    pick = gapi.create_item(ItypeId.new(bionic_tool), -1)
+  end
+  if not pick then return gdebug.log_warn("picking a lock: the tool is gone") end
+  local lock = find_lock(pos)
+  if not lock then return gdebug.log_warn("picking a lock: there is none") end
+
+  local perfect = pick:has_flag(flag_perfect_lockpick)
+  local skill = user:get_skill_level(skill_mechanics)
+  local quality = pick:get_quality("LOCKPICK") - pick:get_damage() / 2000
+  local pick_roll = math.floor(math.max(0, 5 * (1.3 ^ skill + quality) + user.dex_cur / 4))
+  local lock_roll = gapi.rng(1, 120)
+  local practice = 0
+  local destroyed = false
+  if perfect or pick_roll >= lock_roll then
+    practice = lock_roll
+    lock.open()
+    tell_user(user, MsgType.good, lock.message)
+  elseif lock_roll > 1.5 * pick_roll and not pick:has_flag(flag_durable_lockpick) then
+    destroyed = pick:mod_damage(damage_per_level)
+    tell_user(
+      user,
+      MsgType.bad,
+      destroyed and locale.gettext("The lock stumps your efforts to pick it, and you destroy your tool.")
+        or locale.gettext("The lock stumps your efforts to pick it, and you damage your tool.")
+    )
+  else
+    tell_user(user, MsgType.bad, locale.gettext("The lock stumps your efforts to pick it."))
+  end
+  -- A bionic does all the hard work.
+  if not perfect then practice = practice + 2 ^ skill + 1 end
+  user:practice(skill_mechanics, math.floor(practice), max_skill_to_practice, false)
+
+  if not perfect and lock_roll + gapi.rng(1, 30) > pick_roll then
+    if map:has_flag_at("ALARMED", pos) then
+      sound_alarm(user, 90, "alarm")
+      call_police(user)
+    elseif lock.vehicle and lock.vehicle:has_security_working() then
+      lock.vehicle:set_alarm_on(true)
+    end
+  end
+  if destroyed and tool then tool:detach() end
+end
+
+---@param pos TripointBubMs
+---@param action string
+---@return boolean
+local has_examine_action = function(pos, action)
+  local map = gapi.get_map()
+  return map:get_ter_at(pos):obj():has_examine_action(action) or map:get_furn_at(pos):obj():has_examine_action(action)
+end
+
+---Breaks the hacking tool, or drains the user if a bionic did the work.
+---@param user Character
+---@param bionic boolean
+---@param ruined boolean
+local short_circuit = function(user, bionic, ruined)
+  tell_user(user, locale.gettext("You cause a short circuit!"))
+  if bionic then
+    user:mod_power_level(Energy.from_kilojoule(-hack_energy))
+  else
+    user:use_charges(item_electrohack, hack_charges)
+  end
+  if not ruined then return end
+  if bionic then
+    tell_user(user, MsgType.bad, locale.gettext("Your power is drained!"))
+    user:mod_power_level(Energy.from_kilojoule(-gapi.rng(hack_energy, user:get_power_level():to_kilojoule())))
+  else
+    tell_user(user, MsgType.bad, locale.gettext("Your electrohack is ruined!"))
+    user:use_amount(item_electrohack, 1)
+  end
+end
+
+---The first of the values says whether a bionic does the work.
+---@param params LuaActivityCallbackParams
+activities.HACKING_FINISH = function(params)
+  local user = params.user
+  local map = gapi.get_map()
+  local pos = gapi.abs_to_bub(params.pos)
+  user:practice(skill_computer, 20, max_skill_to_practice, false)
+  -- Four points of intelligence are worth one skill level, counted from 8.
+  local insight = user.int_cur - 8
+  local level = user:get_skill_level(skill_computer) + (insight < 0 and -(-insight // 4) or insight // 4)
+  -- Only skilled supergeniuses never cause a short circuit, but the odds are low with some skill.
+  local success = math.ceil(gapi.normal_roll(level, 5))
+
+  if success < 0 then
+    short_circuit(user, params.activity.values[1] == 1, success <= -5)
+    gapi.send_event("triggers_alarm", { character = user })
+    sound_alarm(user, 120, "music")
+    if pos.z > 0 then call_police(user) end
+  elseif success < 6 then
+    tell_user(user, locale.gettext("You fail the hack, but no alarms are triggered."))
+  elseif has_examine_action(pos, "pay_gas") then
+    local routed = gapi.route_station_fuel(pos)
+    if routed then
+      tell_user(user, locale.gettext("You hack the terminal and route all available fuel to your pump!"))
+      gapi.sound({
+        pos = pos,
+        volume = 40,
+        category = "activity",
+        text = locale.gettext("Glug Glug Glug Glug Glug Glug Glug Glug Glug"),
+        id = "tool",
+        variant = "gaspump",
+        source = user,
+      })
+    elseif routed == false then
+      tell_user(user, locale.gettext("Nothing happens."))
+    end
+  elseif has_examine_action(pos, "cardreader") then
+    tell_user(user, locale.gettext("You activate the panel!"))
+    tell_user(user, MsgType.good, locale.gettext("The nearby doors unlock."))
+    map:set_ter_at(pos, TerId.new("t_card_reader_broken"):int_id())
+    map:open_locked_doors_near(pos)
+  elseif has_examine_action(pos, "gunsafe_el") then
+    tell_user(user, MsgType.good, locale.gettext("The door on the safe swings open."))
+    map:set_furn_at(pos, FurnId.new("f_gunsafe_o"):int_id())
   end
 end
 
