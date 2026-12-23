@@ -144,6 +144,12 @@
   },
   {
     "type": "monstergroup",
+    "name": "GROUP_TEST_NIGHT",
+    "default": "mon_test_evolve_first",
+    "monsters": [{ "monster": "mon_test_evolve_second", "weight": 100, "conditions": ["NIGHT"] }],
+  },
+  {
+    "type": "monstergroup",
     "name": "GROUP_TEST_EVOLVE_REPLACED",
     "default": "mon_test_evolve_first",
     "replace_monster_group": true,

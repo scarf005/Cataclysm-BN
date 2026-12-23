@@ -41,6 +41,7 @@
 #include "options.h"
 #include "output.h"
 #include "panels.h"
+#include "pickup_token.h"
 #include "player_activity.h"
 #include "profile.h"
 #include "translations.h"
@@ -1223,8 +1224,10 @@ auto capture_entities(const capture_source& source) -> std::map<std::string, ent
     ids.forget_expired();
     // The descriptions a client asks for before the next capture read what this one hears.
     const auto record = lua_attitude_scope(lua_attitude_scope::use::record);
+    const auto intent_known = !you.has_trait(trait_INATTENTIVE);
     for (const auto* critter : disclosed_creatures(you)) {
         auto id = ids.id_for(*critter);
+        const auto attitude = Creature::attitude_raw_string(critter->attitude_to(you));
         entities.emplace(
             id,
             entity{
@@ -1234,8 +1237,8 @@ auto capture_entities(const capture_source& source) -> std::map<std::string, ent
                 .name = critter->get_name(),
                 .overlays = overlays_of(*critter, looks),
                 .traits = traits_of(*critter),
-                .attitude = Creature::attitude_raw_string(critter->attitude_to(you)),
-                .aware = critter->sees(you) && !you.has_trait(trait_INATTENTIVE),
+                .attitude = intent_known ? std::optional{attitude} : std::nullopt,
+                .aware = intent_known && critter->sees(you),
                 .health = health_of(*critter)});
     }
     return entities;
@@ -1351,6 +1354,22 @@ auto grouped(const std::vector<item*>& items) -> std::vector<std::vector<item*>>
     return result;
 }
 
+/// The items on a square as rows. The original pickup menu also keeps apart what was dropped in a
+/// bag that lies there.
+auto lying_rows(::item_stack& lying) -> std::vector<std::vector<item*>> {
+    if (get_option<bool>("NEW_PICKUP_MENU")) {
+        return grouped(lying | std::ranges::to<std::vector<item*>>());
+    }
+    auto rows = pickup::flatten(pickup::stack_for_pickup_ui(
+        std::views::iota(lying.begin(), lying.end()) | std::ranges::to<std::vector>()));
+    std::ranges::sort(rows, {}, [](const auto& row) { return row.front(); });
+    return rows | std::views::transform([](const auto& row) {
+               return row | std::views::transform([](const auto& at) { return *at; })
+                    | std::ranges::to<std::vector<item*>>();
+           })
+         | std::ranges::to<std::vector>();
+}
+
 /// Gives each row its place in the list, `item:@<list>:<n>`: the same state gives the same ids in
 /// every session, so a recording can name rows by them.
 auto identified(std::vector<item_stack> rows, const std::string& list) -> std::vector<item_stack> {
@@ -1439,8 +1458,8 @@ auto item_stacks(map& here, const avatar& you) -> avatar_item_stacks {
         }
     }
     if (here.accessible_items(you.bub_pos())) {
-        const auto lying = here.i_at(you.bub_pos()) | std::ranges::to<std::vector<item*>>();
-        for (auto& items : grouped(lying)) {
+        auto lying = here.i_at(you.bub_pos());
+        for (auto& items : lying_rows(lying)) {
             result.ground.push_back({stack_entry(you, items), std::move(items)});
         }
     }

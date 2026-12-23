@@ -308,3 +308,19 @@ TEST_CASE("evolution Lua bindings", "[monster][evolution][lua]") {
         sol::script_pass_on_error);
     if (!result.valid()) { FAIL(result.get<sol::error>().what()); }
 }
+
+/// The night of a day has a part before the sunrise and one after the sunset. A group entry of the
+/// night must come in both and not by day, where the group gives its default monster.
+TEST_CASE("monsters of the night come at night", "[monster][mongroup]") {
+    const auto restore_turn = restore_on_out_of_scope<time_point>(calendar::turn);
+    const auto midnight =
+        calendar::start_of_cataclysm + 1_days - time_past_midnight(calendar::start_of_cataclysm);
+    const auto comes_at = [&](const time_duration& hour) {
+        calendar::turn = midnight + hour;
+        return MonsterGroupManager::GetResultFromGroup(mongroup_id("GROUP_TEST_NIGHT")).front().name
+            == second_stage;
+    };
+    CHECK(comes_at(2_hours));
+    CHECK_FALSE(comes_at(12_hours));
+    CHECK(comes_at(23_hours));
+}

@@ -609,8 +609,10 @@ const inventory &Character::crafting_inventory( const tripoint_bub_ms &src_pos, 
     if( src_pos == tripoint_bub_ms::zero() ) {
         inv_pos = bub_pos();
     }
+    // Which squares count, too: the radius, negative when they need no clear path.
+    const auto reach = clear_path ? radius : -1 - radius;
     const auto cache_hit = cached_time == calendar::turn
-                           && cached_position == inv_pos;
+                           && cached_position == inv_pos && cached_moves == reach;
     if( cache_hit ) {
         return cached_crafting_inventory;
     }
@@ -635,7 +637,7 @@ const inventory &Character::crafting_inventory( const tripoint_bub_ms &src_pos, 
         }
     }
 
-    cached_moves = moves;
+    cached_moves = reach;
     cached_time = calendar::turn;
     cached_position = inv_pos;
     // cache the qualities of the items in cached_crafting_inventory

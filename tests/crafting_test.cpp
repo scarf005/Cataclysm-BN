@@ -14,11 +14,14 @@
 #include "craft_command.h"
 #include "crafting.h"
 #include "distribution_grid.h"
+#include "enchantments/enchanter.h"
 #include "flag.h"
 #include "game.h"
+#include "game_constants.h"
 #include "item.h"
 #include "itype.h"
 #include "iuse.h"
+#include "map/mapdata.h"
 #include "map_helpers.h"
 #include "npc.h"
 #include "options_helpers.h"
@@ -1482,4 +1485,59 @@ TEST_CASE("keeps_every_charge_when_splitting_components_over_a_batch", "[craftin
     }
     CHECK(totals == std::vector{10, 10});
     CHECK(marked_charges == 1);
+}
+
+/// Something can burn or take the components while an item is being enchanted. The test finishes
+/// the activity of every enchanter in the data once without its components, which must enchant
+/// nothing, and once with them.
+TEST_CASE("enchanting_needs_the_components_when_it_ends", "[crafting][enchantment]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    auto& target = you.i_add(item::spawn("test_rock"));
+    auto tried = 0;
+    for (const auto& furniture : furn_t::get_all()) {
+        for (const auto& info : furniture.enchanter) {
+            const auto finish = [&] {
+                auto act = player_activity{};
+                enchant_activity_actor(target, furniture.id, info.id, 100).finish(act, you);
+            };
+            target.erase_var(info.count_var);
+            finish();
+            CHECK(target.get_var(info.count_var, 0) == 0);
+            const auto requirements = enchanter::total_requirements(info) * 20;
+            for (const auto& choice : requirements.get_components()) {
+                const auto& part = choice.front();
+                you.i_add(item::spawn(part.type, calendar::turn, part.count));
+            }
+            finish();
+            CHECK(target.get_var(info.count_var, 0) == 1);
+            ++tried;
+        }
+    }
+    REQUIRE(tried > 0);
+}
+
+/// The inventory for crafting is kept for a turn. A caller that looks only at its own square, such
+/// as a spell, must not get what an earlier caller found further away, nor the other way round. The
+/// same holds for what lies behind a wall, which only some callers may use.
+TEST_CASE("crafting_inventory_is_kept_for_the_squares_it_was_asked_for", "[crafting]") {
+    clear_all_state();
+    clear_map();
+    auto& here = get_map();
+    auto& you = get_avatar();
+    const auto at = you.bub_pos();
+    const auto far = at + tripoint(4, 0, 0);
+    here.add_item_or_charges(far, item::spawn("hammer"));
+    const auto finds = [&](const int radius, const bool clear_path) {
+        return you.crafting_inventory(at, radius, clear_path).has_amount(itype_id("hammer"), 1);
+    };
+    CHECK(finds(PICKUP_RANGE, true));
+    CHECK_FALSE(finds(0, true));
+    CHECK(finds(PICKUP_RANGE, true));
+    for (const auto& p : here.points_in_radius(far, 1)) {
+        if (p != far) { here.ter_set(p, ter_id("t_wall")); }
+    }
+    you.invalidate_crafting_inventory();
+    CHECK(finds(PICKUP_RANGE, false));
+    CHECK_FALSE(finds(PICKUP_RANGE, true));
 }

@@ -490,6 +490,8 @@ TEST_CASE(
                            CHECK(screen.focus_component == "aim:left:items");
                            CHECK(has_row(screen, "aim:left:items", cube_row));
                            CHECK(has_row(screen, "aim:right:items", bit_row));
+                           CHECK(row_named(screen, "aim:left:items", cube_row).item);
+                           CHECK(row_named(screen, "aim:right:items", bit_row).item);
                            CHECK(offers(screen, "MOVE_ITEM_STACK"));
                            REQUIRE(offers(screen, "aim:right:select"));
                            return invoke_event(screen, "aim:right:select", {.row = bit_row});

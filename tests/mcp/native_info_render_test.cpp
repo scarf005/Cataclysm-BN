@@ -1,3 +1,5 @@
+#include "avatar.h"
+#include "calendar.h"
 #include "catch/catch.hpp"
 #include "cursesdef.h"
 #include "cursesport.h"
@@ -13,7 +15,9 @@
 #include "state_helpers.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <format>
+#include <ranges>
 #include <string>
 #include <vector>
 
@@ -180,4 +184,36 @@ TEST_CASE("the native look panel prints a crowded tile as it always did", "[nati
         " <11>More items here…",
     };
     CHECK(print_tile(at, 14) == short_window);
+}
+
+/// Open air tells what lies below only when the avatar sees or remembers it. The avatar stands on a
+/// platform whose edge hides the ground beside it.
+TEST_CASE("the native look panel does not tell of ground out of sight below", "[native_info]") {
+    const auto square = fixed_square{};
+    auto& here = get_map();
+    auto& you = get_avatar();
+    const auto platform = square.at + tripoint_above;
+    const auto air = platform + tripoint(3, 0, 0);
+    for (const auto x : std::views::iota(-6, 7)) {
+        for (const auto y : std::views::iota(-6, 7)) {
+            const auto solid = std::abs(x) <= 1 && std::abs(y) <= 1;
+            here.ter_set(platform + tripoint(x, y, 0), ter_id(solid ? "t_floor" : "t_open_air"));
+        }
+    }
+    here.ter_set(square.at + tripoint(2, 0, 0), ter_id("t_wall"));
+    calendar::turn = calendar::turn_zero + 12_hours;
+    g->reset_light_level();
+    you.setpos(platform);
+    you.clear_map_memory();
+    const auto tells = [&](const tripoint_bub_ms& at) {
+        here.invalidate_map_cache(0);
+        here.build_map_cache(at.z());
+        here.update_visibility_cache(at.z());
+        return std::ranges::any_of(print_tile(at, 48), [](const auto& line) {
+            return line.contains("Below:");
+        });
+    };
+    CHECK_FALSE(tells(air));
+    here.ter_set(square.at + tripoint(2, 0, 0), ter_id("t_floor"));
+    CHECK(tells(air));
 }

@@ -1,9 +1,12 @@
 #include "avatar.h"
+#include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "game.h"
 #include "item.h"
 #include "itype.h"
+#include "iuse_actor.h"
+#include "map/map.h"
 #include "monster.h"
 #include "mtype.h"
 #include "player.h"
@@ -11,9 +14,11 @@
 #include "state_helpers.h"
 #include "type_id.h"
 #include "utils/string_id.h"
+#include "world.h"
 
 #include <climits>
 #include <memory>
+#include <optional>
 
 static auto find_adjacent_monster(const tripoint_bub_ms& pos) -> monster* {
     tripoint_bub_ms target = pos;
@@ -64,4 +69,35 @@ TEST_CASE("deploying_a_filled_kiln_is_refused", "[iuse_actor]") {
     CHECK(deploy->can_use(you, held, false, you.bub_pos()).success());
     held.put_in(item::spawn("water", calendar::turn, 10));
     CHECK_FALSE(deploy->can_use(you, held, false, you.bub_pos()).success());
+}
+
+/// An item that takes the avatar to another dimension uses its charges only for a journey. The test
+/// uses one that leads nowhere, one that is too far away, both kinds in a world saved in the format
+/// that has no dimensions, one that works, and that one again in the dimension it leads to.
+TEST_CASE("dimension_travel_uses_charges_only_for_a_journey", "[iuse_actor]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    auto& device = you.i_add(item::spawn("test_rock"));
+    const auto origin = player_reality_bubble_origin();
+    const auto cleanup = on_out_of_scope([&]() {
+        g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, origin);
+        g->delete_dimension(dimension_id("pocket_dimension"));
+        clear_all_state();
+    });
+    auto actor = iuse_dimension_travel{};
+    actor.need_charges = 3;
+    CHECK(actor.use(you, device, false, you.bub_pos()) == 0);
+    actor.destination = world_type_id("pocket_dimension");
+    CHECK(actor.use(you, device, false, you.bub_pos() + tripoint(5, 0, 0)) == 0);
+    {
+        auto& format = g->get_active_world()->info->world_save_format;
+        const auto restore = restore_on_out_of_scope<save_format>(format);
+        format = save_format::V1;
+        CHECK(actor.use(you, device, false, you.bub_pos()) == 0);
+        CHECK(iuse_pocket_dimension{}.use(you, device, false, you.bub_pos()) == 0);
+    }
+    REQUIRE(g->get_current_dimension_id() == dimension_id());
+    CHECK(actor.use(you, device, false, you.bub_pos()) == 3);
+    REQUIRE(g->get_current_dimension_id() == dimension_id("pocket_dimension"));
+    CHECK(actor.use(you, device, false, you.bub_pos()) == 0);
 }

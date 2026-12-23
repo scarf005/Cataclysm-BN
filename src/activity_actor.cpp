@@ -2740,7 +2740,14 @@ void enchant_activity_actor::finish( player_activity &act, Character &who )
         enchanter::total_requirements( info )
         * std::max(
             1, ( info.volume_batch_effect ? int( target->base_volume() / info.volume_per_batch ) : 1 ) );
+    who.invalidate_crafting_inventory();
+    if( !total_reqs.can_make_with_inventory( who.crafting_inventory(), return_true<item> ) ) {
+        who.add_msg_if_player( m_info, _( "You have insufficient items to make this enchantment." ) );
+        act.set_to_null();
+        return;
+    }
     crafting::consume_requirements( who, total_reqs, return_true<item> );
+    who.invalidate_crafting_inventory();
     target->add_enchantment( info.to_enchant_with );
     target->set_var( info.count_var, target->get_var<int>( info.count_var, 0 ) + 1 );
     if( info.applied_flag_id.is_valid() ) { target->set_flag( info.applied_flag_id ); }

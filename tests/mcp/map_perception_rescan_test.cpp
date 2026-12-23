@@ -1,5 +1,6 @@
 #include "avatar.h"
 #include "calendar.h"
+#include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "engine_client/game_session.h"
 #include "engine_client/map_perception.h"
@@ -11,6 +12,7 @@
 #include "map/submap.h"
 #include "map_helpers.h"
 #include "options_helpers.h"
+#include "preload_config.h"
 #include "state_helpers.h"
 #include "trap.h"
 #include "weather/weather.h"
@@ -242,4 +244,32 @@ TEST_CASE(
     const auto& cache = here.access_cache(0);
     const auto sm = project_to<coords::sm>(curtains);
     CHECK(cache.transparency_cache_dirty[static_cast<size_t>(cache.bidx(sm.x(), sm.y()))]);
+}
+
+/// A canvas floor also is the roof of its square, so it hides the square from above. The avatar
+/// stands still on a roof beside open air while the canvas is laid and taken away below: no light
+/// or position changes, only the floor, and the level below must be looked at again. The GPU looks
+/// at every level anyway, so this computes on the CPU.
+TEST_CASE("a canvas floor laid below is seen without moving", "[map_perception][zlevel][mcp]") {
+    const auto device = preload_config::get_compute_accel();
+    const auto restore = on_out_of_scope([device]() { preload_config::set_compute_accel(device); });
+    preload_config::set_compute_accel(preload_config::compute_accel::cpu);
+    acquire_on_open_ground();
+    make_open_air_uniform();
+    auto& here = get_map();
+    auto& you = get_avatar();
+    const auto roof = you.bub_pos() + tripoint_above;
+    here.ter_set(roof, ter_id("t_strong_roof"));
+    you.setpos(roof);
+    here.invalidate_map_cache(roof.z());
+    const auto below = roof + tripoint(1, 0, -1);
+    const auto seen = [&] {
+        map_perception::acquire();
+        return map_perception::visible_at(here, below);
+    };
+    REQUIRE(seen());
+    here.furn_set(below, furn_id("test_f_canvas_floor"));
+    CHECK_FALSE(seen());
+    here.furn_set(below, furn_id("f_null"));
+    CHECK(seen());
 }

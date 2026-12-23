@@ -399,4 +399,14 @@
       "ter_set": "t_null",
     },
   },
+  {
+    "type": "terrain",
+    "id": "test_t_tree_young",
+    "name": "TEST young tree",
+    "description": "A young tree.",
+    "symbol": "1",
+    "color": "green",
+    "move_cost": 4,
+    "flags": ["TRANSPARENT", "YOUNG"],
+  },
 ]

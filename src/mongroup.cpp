@@ -148,7 +148,8 @@ std::vector<MonsterGroupResult> MonsterGroupManager::GetResultFromGroup(
                 if( elem == "DAY" ) {
                     valid_times_of_day.emplace_back( sunrise, sunset );
                 } else if( elem == "NIGHT" ) {
-                    valid_times_of_day.emplace_back( sunset, sunrise );
+                    valid_times_of_day.emplace_back( sunrise - 1_days, sunrise );
+                    valid_times_of_day.emplace_back( sunset, sunset + 1_days );
                 } else if( elem == "DUSK" ) {
                     valid_times_of_day.emplace_back( sunset - 1_hours, sunset + 1_hours );
                 } else if( elem == "DAWN" ) {
