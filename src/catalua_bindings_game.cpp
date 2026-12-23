@@ -37,18 +37,22 @@
 #include "mtype.h"
 #include "npc.h"
 #include "options.h"
+#include "output.h"
 #include "overmap/overmapbuffer.h"
 #include "rng.h"
 #include "scenario.h"
 #include "sounds.h"
+#include "timed_event.h"
 #include "utils/string_utils.h"
 #include "sol/forward.hpp"
 #include "sol/sol.hpp"
 #include "units_temperature.h"
+#include "units/units_utility.h"
 #include "weather/weather.h"
 
 #include <algorithm>
 #include <array>
+#include <span>
 #include <charconv>
 #include <cmath>
 #include <functional>
@@ -103,18 +107,47 @@ auto add_msg_lua( game_message_type t, sol::variadic_args va ) -> void
     add_msg( t, msg );
 }
 
+/// Fails on a key of `opts` that `function` does not take.
+auto reject_unknown_options( const std::string &function, const sol::table &opts,
+                             const std::span<const std::string_view> known ) -> void
+{
+    for( const auto &[key, value] : opts ) {
+        const auto name = key.is<std::string>() ? key.as<std::string>() : std::string( "?" );
+        if( !std::ranges::contains( known, name ) ) {
+            throw std::invalid_argument( string_format( "%s: unknown option '%s'", function, name ) );
+        }
+    }
+}
+
+/// Queues a timed event, from the options table of gapi.add_timed_event.
+auto lua_add_timed_event( const sol::table &opts ) -> void
+{
+    static constexpr auto known = std::to_array<std::string_view>( { "type", "delay" } );
+    reject_unknown_options( "gapi.add_timed_event", opts, known );
+    static constexpr auto types = std::to_array<std::pair<std::string_view, timed_event_type>>( {
+        { "help", TIMED_EVENT_HELP }, { "wanted", TIMED_EVENT_WANTED },
+        { "robot_attack", TIMED_EVENT_ROBOT_ATTACK }, { "spawn_wyrms", TIMED_EVENT_SPAWN_WYRMS },
+        { "amigara", TIMED_EVENT_AMIGARA }, { "amigara_whispers", AMIGARA_WHISPERS },
+        { "roots_die", TIMED_EVENT_ROOTS_DIE }, { "temple_open", TIMED_EVENT_TEMPLE_OPEN },
+        { "temple_flood", TIMED_EVENT_TEMPLE_FLOOD }, { "temple_spawn", TIMED_EVENT_TEMPLE_SPAWN },
+        { "dim", TIMED_EVENT_DIM }, { "artifact_light", TIMED_EVENT_ARTIFACT_LIGHT }
+    } );
+    const auto name = opts.get<std::string>( "type" );
+    const auto *const found = std::ranges::find( types, name,
+                              &std::pair<std::string_view, timed_event_type>::first );
+    if( found == types.end() ) {
+        throw std::invalid_argument( string_format( "gapi.add_timed_event: unknown type '%s'", name ) );
+    }
+    g->timed_events.add( found->second, calendar::turn + opts.get<time_duration>( "delay" ) );
+}
+
 /// Makes a sound that creatures can hear, from the options table of gapi.sound.
 auto lua_sound( const sol::table &opts ) -> void
 {
     static constexpr auto known = std::to_array<std::string_view>( {
         "pos", "volume", "category", "text", "id", "variant", "source"
     } );
-    for( const auto &[key, value] : opts ) {
-        const auto name = key.is<std::string>() ? key.as<std::string>() : std::string( "?" );
-        if( !std::ranges::contains( known, name ) ) {
-            throw std::invalid_argument( string_format( "gapi.sound: unknown option '%s'", name ) );
-        }
-    }
+    reject_unknown_options( "gapi.sound", opts, known );
     auto event = sound_event{
         .volume = opts.get<short>( "volume" ),
         .origin = opts.get<tripoint_bub_ms>( "pos" ),
@@ -123,9 +156,10 @@ auto lua_sound( const sol::table &opts ) -> void
         .id = opts.get_or<std::string>( "id", "" ),
         .variant = opts.get_or<std::string>( "variant", "default" ),
     };
-    if( const auto source = opts.get<sol::optional<Character *>>( "source" ) ) {
-        const auto *const group = ( *source )->get_faction();
-        event.from_player = ( *source )->is_avatar();
+    // An absent key reads as a null pointer, which an optional of a pointer counts as a value.
+    if( const auto source = opts.get_or<Character *>( "source", nullptr ) ) {
+        const auto *const group = source->get_faction();
+        event.from_player = source->is_avatar();
         event.from_npc = !event.from_player;
         event.faction = group->id;
         event.monfaction = group->mon_faction;
@@ -1119,6 +1153,21 @@ void cata::detail::reg_game_api( sol::state &lua )
     DOC( "Makes a sound that creatures hear and react to." );
     DOC( "Options: `pos`, `volume` in dB, `category` such as `activity`, `text` to describe it, `id` and `variant` of the audio clip, and `source`, the Character who makes it." );
     luna::set_fx( lib, "sound", &lua_sound );
+    DOC( "Queues an event for later. Options: `type` such as `spawn_wyrms` or `temple_open`, and `delay`, a TimeDuration." );
+    luna::set_fx( lib, "add_timed_event", &lua_add_timed_event );
+    DOC( "Asks a yes or no question. With the option FORCE_CAPITAL_YN, only capital letters answer it." );
+    luna::set_fx( lib, "query_yn", []( const std::string & text ) -> bool { return query_yn( text ); } );
+    DOC( "Shows a text that the confirm or cancel key closes." );
+    luna::set_fx( lib, "popup", []( const std::string & text ) { popup( text ); } );
+    DOC( "A volume as a number in the units that the player chose." );
+    luna::set_fx( lib, "format_volume", []( const units::volume & volume ) { return format_volume( volume ); } );
+    DOC( "The short name of the volume units that the player chose." );
+    luna::set_fx( lib, "volume_units_abbr", []() -> std::string { return volume_units_abbr(); } );
+    DOC( "Like place_monster_around, but the monster does not start out evolved." );
+    luna::set_fx( lib, "place_critter_around",
+    []( const mtype_id & id, const tripoint_bub_ms & center, int radius ) -> monster * { // *NOPAD*
+        return g->place_critter_around( id, center, radius );
+    } );
 
     luna::set_fx( lib, "add_npc_follower", []( npc & p ) { g->add_npc_follower( p.getID() ); } );
     luna::set_fx( lib, "remove_npc_follower", []( npc & p ) { g->remove_npc_follower( p.getID() ); } );

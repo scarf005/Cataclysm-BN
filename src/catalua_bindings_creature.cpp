@@ -1642,6 +1642,25 @@ void cata::detail::reg_character( sol::state &lua )
             auto used = item::count_by_charges( what ) ? c.use_charges( what, 1 ) : c.use_amount( what, 1 );
             return used.empty() ? detached_ptr<item>() : std::move( used.front() );
         } );
+        DOC( "Whether this many charges are at hand. `fire` and `UPS` count every source of them." );
+        luna::set_fx( ut, "has_charges", []( const UT_CLASS & c, const itype_id & what, int qty ) -> bool {
+            return c.has_charges( what, qty );
+        } );
+        DOC( "Uses up this many items of a type that the character carries." );
+        luna::set_fx( ut, "use_amount", []( UT_CLASS & c, const itype_id & what, int qty )
+        {
+            return c.use_amount( what, qty );
+        } );
+        DOC( "Uses up this many items as a crafting component, from the inventory or nearby." );
+        luna::set_fx( ut, "consume_component", []( UT_CLASS & c, const itype_id & what, int count )
+        {
+            c.consume_items( std::vector<item_comp> { item_comp( what, count ) }, 1, is_crafting_component );
+        } );
+        DOC( "Adds a detached item to the inventory, or drops it if it does not fit." );
+        luna::set_fx( ut, "i_add_or_drop", []( UT_CLASS & c, detached_ptr<item> &i )
+        {
+            c.i_add_or_drop( std::move( i ) );
+        } );
         DOC( "Uses up charges of this exact item. Returns true if that destroyed the item." );
         SET_FX_T( consume_charges, bool( item &, int ) );
         DOC( "Shows the first text for the avatar, or the second for an NPC in sight. `<npcname>` becomes the name of the NPC." );

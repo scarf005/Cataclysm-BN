@@ -150,7 +150,6 @@ static const efftype_id effect_teleglow( "teleglow" );
 static const efftype_id effect_weak_antibiotic( "weak_antibiotic" );
 static const efftype_id effect_zapped( "zapped" );
 
-static const itype_id itype_2x4( "2x4" );
 static const itype_id itype_arm_splint( "arm_splint" );
 static const itype_id itype_battery( "battery" );
 static const itype_id itype_bot_broken_cyborg( "bot_broken_cyborg" );
@@ -158,7 +157,6 @@ static const itype_id itype_bot_prototype_cyborg( "bot_prototype_cyborg" );
 static const itype_id itype_cash_card( "cash_card" );
 static const itype_id itype_money_bundle( "money_bundle" );
 static const itype_id itype_charcoal( "charcoal" );
-static const itype_id itype_chem_carbide( "chem_carbide" );
 static const itype_id itype_coal_lump( "coal_lump" );
 static const itype_id itype_water( "water" );
 static const itype_id itype_water_clean( "water_clean" );
@@ -181,15 +179,11 @@ static const itype_id itype_marloss_berry( "marloss_berry" );
 static const itype_id itype_marloss_seed( "marloss_seed" );
 static const itype_id itype_mycus_fruit( "mycus_fruit" );
 static const itype_id itype_nail( "nail" );
-static const itype_id itype_petrified_eye( "petrified_eye" );
 static const itype_id itype_plut_generator_item( "plut_generator_item" );
 static const itype_id itype_sheet( "sheet" );
 static const itype_id itype_stick( "stick" );
 static const itype_id itype_string_36( "string_36" );
 static const itype_id itype_tree_spile( "tree_spile" );
-static const itype_id itype_unfinished_cac2( "unfinished_cac2" );
-static const itype_id itype_unfinished_charcoal( "unfinished_charcoal" );
-static const itype_id itype_UPS( "UPS" );
 static const itype_id itype_dna( "dna" );
 static const itype_id itype_embryo( "embryo" );
 static const itype_id itype_embryo_empty( "embryo_empty" );
@@ -199,7 +193,6 @@ static const trap_str_id tr_unfinished_construction( "tr_unfinished_construction
 static const skill_id skill_computer( "computer" );
 static const skill_id skill_cooking( "cooking" );
 static const skill_id skill_electronics( "electronics" );
-static const skill_id skill_fabrication( "fabrication" );
 static const skill_id skill_firstaid( "firstaid" );
 static const skill_id skill_mechanics( "mechanics" );
 static const skill_id skill_survival( "survival" );
@@ -207,7 +200,6 @@ static const skill_id skill_survival( "survival" );
 static const ter_str_id t_dimensional_portal( "t_dimensional_portal" );
 static const ter_str_id t_web_bridge( "t_web_bridge" );
 
-static const trait_id trait_AMORPHOUS( "AMORPHOUS" );
 static const trait_id trait_ARACHNID_ARMS_OK( "ARACHNID_ARMS_OK" );
 static const trait_id trait_BADKNEES( "BADKNEES" );
 static const trait_id trait_BEAK_HUM( "BEAK_HUM" );
@@ -1423,34 +1415,6 @@ void iexamine::chainfence( player &p, const tripoint_bub_ms &examp )
     p.setpos( examp );
 }
 
-/**
- * If player has amorphous trait, slip through the bars.
- */
-void iexamine::bars( player &p, const tripoint_bub_ms &examp )
-{
-    if( !( p.has_trait( trait_AMORPHOUS ) ) ) {
-        none( p, examp );
-        return;
-    }
-    map &here = get_map();
-    if( ( ( p.encumb( body_part_torso ) ) >= 10 ) && ( ( p.encumb( body_part_head ) ) >= 10 ) &&
-        ( p.encumb( body_part_foot_l ) >= 10 ||
-          p.encumb( body_part_foot_r ) >=
-          10 ) ) { // Most likely places for rigid gear that would catch on the bars.
-        add_msg( m_info,
-                 _( "Your amorphous body could slip though the %s, but your cumbersome gear can't." ),
-                 here.tername( examp ) );
-        return;
-    }
-    if( !query_yn( _( "Slip through the %s?" ), here.tername( examp ) ) ) {
-        none( p, examp );
-        return;
-    }
-    p.moves -= to_turns<int>( 2_seconds );
-    add_msg( _( "You slide right between the bars." ) );
-    p.setpos( examp );
-}
-
 void iexamine::deployed_furniture( player &p, const tripoint_bub_ms &pos )
 {
     map &here = get_map();
@@ -1526,99 +1490,6 @@ void iexamine::portable_structure( player &p, const tripoint_bub_ms &examp )
     }
 
     here.add_item_or_charges( examp, item::spawn( dropped, calendar::turn ) );
-}
-
-/**
- * If there is a 2x4 around, prompt placing it across pit.
- */
-void iexamine::pit( player &p, const tripoint_bub_ms &examp )
-{
-    const inventory &crafting_inv = p.crafting_inventory();
-    if( !crafting_inv.has_amount( itype_2x4, 1 ) ) {
-        none( p, examp );
-        return;
-    }
-    std::vector<item_comp> planks;
-    planks.emplace_back( itype_2x4, 1 );
-
-    map &here = get_map();
-    if( query_yn( _( "Place a plank over the pit?" ) ) ) {
-        p.consume_items( planks, 1, is_crafting_component );
-        if( here.ter( examp ) == t_pit ) {
-            here.ter_set( examp, t_pit_covered );
-        } else if( here.ter( examp ) == t_pit_spiked ) {
-            here.ter_set( examp, t_pit_spiked_covered );
-        } else if( here.ter( examp ) == t_pit_glass ) {
-            here.ter_set( examp, t_pit_glass_covered );
-        }
-        add_msg( _( "You place a plank of wood over the pit." ) );
-        p.mod_moves( -to_turns<int>( 1_seconds ) );
-    }
-}
-
-/**
- * Prompt removing the 2x4 placed across the pit
- */
-void iexamine::pit_covered( player &p, const tripoint_bub_ms &examp )
-{
-    if( !query_yn( _( "Remove cover?" ) ) ) {
-        none( p, examp );
-        return;
-    }
-
-    map &here = get_map();
-    add_msg( _( "You remove the plank." ) );
-    here.add_item_or_charges( p.bub_pos(), item::spawn( "2x4", calendar::turn ) );
-
-    if( here.ter( examp ) == t_pit_covered ) {
-        here.ter_set( examp, t_pit );
-    } else if( here.ter( examp ) == t_pit_spiked_covered ) {
-        here.ter_set( examp, t_pit_spiked );
-    } else if( here.ter( examp ) == t_pit_glass_covered ) {
-        here.ter_set( examp, t_pit_glass );
-    }
-    p.mod_moves( -to_turns<int>( 1_seconds ) );
-}
-
-/**
- * Loop prompt to bet $10.
- */
-void iexamine::slot_machine( player &p, const tripoint_bub_ms & )
-{
-    const int price = 10;
-    auto cents = []( int x ) {
-        return x * 100;
-    };
-    bool played = false;
-    while( true ) {
-        if( p.cash < cents( price ) ) {
-            add_msg( m_info, _( "You need $%d to play." ), price );
-            break;
-        }
-        if( !query_yn( played ? _( "Play again for $%d?" ) : _( "Insert $%d?" ), price ) ) {
-            break;
-        }
-        p.cash -= cents( price );
-        played = true;
-        int won;
-        if( one_in( 5 ) ) {
-            won = price;
-            popup( _( "Three cherries… you get your money back!" ) );
-        } else if( one_in( 20 ) ) {
-            won = 50;
-            popup( _( "Three bells… you win $%d!" ), won );
-        } else if( one_in( 50 ) ) {
-            won = 200;
-            popup( _( "Three stars… you win $%d!" ), won );
-        } else if( one_in( 1000 ) ) {
-            won = 3000;
-            popup( _( "JACKPOT!  You win $%d!" ), won );
-        } else {
-            won = 0;
-            popup( _( "No win." ) );
-        }
-        p.cash += cents( won );
-    }
 }
 
 static auto find_best_prying_tool( player &p ) -> item *
@@ -2020,71 +1891,6 @@ void iexamine::transform( player &p, const tripoint_bub_ms &pos )
 }
 
 /**
- * Spawn 1d4 wyrms and sink pedestal into ground.
- */
-void iexamine::pedestal_wyrm( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    map_stack items = here.i_at( examp );
-    if( !items.empty() ) {
-        if( items.only_item().typeId() == itype_petrified_eye &&
-            query_yn( _( "Remove the petrified eye from the pedestal?" ) ) ) {
-            here.i_clear( examp );
-
-            p.i_add_or_drop( item::spawn( itype_petrified_eye ) );
-
-            // Send in a few wyrms to start things off.
-            get_event_bus().send<event_type::awakes_dark_wyrms>();
-            for( const tripoint_bub_ms &p : here.points_on_zlevel() ) {
-                if( here.ter( p ) == ter_id( "t_orifice" ) ) {
-                    g->place_critter_around( mon_dark_wyrm, p, 1 );
-                }
-            }
-
-            sound_event se;
-            se.origin = examp;
-            se.volume = 100;
-            se.category = sounds::sound_t::combat;
-            se.description = _( "an ominous grinding noise…" );
-            se.id = "misc";
-            se.variant = "stones_grinding";
-            sounds::sound( se );
-            add_msg( _( "The pedestal sinks into the ground…" ) );
-            here.ter_set( examp, t_rock_floor );
-            g->timed_events.add( TIMED_EVENT_SPAWN_WYRMS, calendar::turn + rng( 30_seconds, 60_seconds ) );
-        } else {
-            none( p, examp );
-            add_msg( _( "You decided to leave the petrified eye on the pedestal…" ) );
-            return;
-        }
-    }
-}
-
-/**
- * Put petrified eye on pedestal causing it to sink into ground and open temple.
- */
-void iexamine::pedestal_temple( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    map_stack items = here.i_at( examp );
-    if( !items.empty() && items.only_item().typeId() == itype_petrified_eye ) {
-        add_msg( _( "The pedestal sinks into the ground…" ) );
-        here.ter_set( examp, t_dirt );
-        here.i_clear( examp );
-        g->timed_events.add( TIMED_EVENT_TEMPLE_OPEN, calendar::turn + 10_seconds );
-    } else if( p.has_amount( itype_petrified_eye, 1 ) &&
-               query_yn( _( "Place your petrified eye on the pedestal?" ) ) ) {
-        p.use_amount( itype_petrified_eye, 1 );
-        add_msg( _( "The pedestal sinks into the ground…" ) );
-        here.ter_set( examp, t_dirt );
-        g->timed_events.add( TIMED_EVENT_TEMPLE_OPEN, calendar::turn + 10_seconds );
-    } else {
-        add_msg( _( "This pedestal is engraved in eye-shaped diagrams, and has a "
-                    "large semi-spherical indentation at the top." ) );
-    }
-}
-
-/**
  * Unlock/open door or attempt to peek through peephole.
  */
 void iexamine::door_peephole( player &p, const tripoint_bub_ms &examp )
@@ -2121,72 +1927,6 @@ void iexamine::door_peephole( player &p, const tripoint_bub_ms &examp )
             p.add_msg_if_player( _( "Never mind." ) );
         }
     }
-}
-
-void iexamine::fswitch( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    if( !query_yn( _( "Flip the %s?" ), here.tername( examp ) ) ) {
-        none( p, examp );
-        return;
-    }
-    ter_id terid = here.ter( examp );
-    p.moves -= to_moves<int>( 1_seconds );
-    tripoint_bub_ms tmp;
-    tmp.z() = examp.z();
-    for( tmp.y() = examp.y(); tmp.y() <= examp.y() + 5; tmp.y()++ ) {
-        for( tmp.x() = 0; tmp.x() < g_mapsize_x; tmp.x()++ ) {
-            if( terid == t_switch_rg ) {
-                if( here.ter( tmp ) == t_rock_red ) {
-                    here.ter_set( tmp, t_floor_red );
-                } else if( here.ter( tmp ) == t_floor_red ) {
-                    here.ter_set( tmp, t_rock_red );
-                } else if( here.ter( tmp ) == t_rock_green ) {
-                    here.ter_set( tmp, t_floor_green );
-                } else if( here.ter( tmp ) == t_floor_green ) {
-                    here.ter_set( tmp, t_rock_green );
-                }
-            } else if( terid == t_switch_gb ) {
-                if( here.ter( tmp ) == t_rock_blue ) {
-                    here.ter_set( tmp, t_floor_blue );
-                } else if( here.ter( tmp ) == t_floor_blue ) {
-                    here.ter_set( tmp, t_rock_blue );
-                } else if( here.ter( tmp ) == t_rock_green ) {
-                    here.ter_set( tmp, t_floor_green );
-                } else if( here.ter( tmp ) == t_floor_green ) {
-                    here.ter_set( tmp, t_rock_green );
-                }
-            } else if( terid == t_switch_rb ) {
-                if( here.ter( tmp ) == t_rock_blue ) {
-                    here.ter_set( tmp, t_floor_blue );
-                } else if( here.ter( tmp ) == t_floor_blue ) {
-                    here.ter_set( tmp, t_rock_blue );
-                } else if( here.ter( tmp ) == t_rock_red ) {
-                    here.ter_set( tmp, t_floor_red );
-                } else if( here.ter( tmp ) == t_floor_red ) {
-                    here.ter_set( tmp, t_rock_red );
-                }
-            } else if( terid == t_switch_even ) {
-                if( ( tmp.y() - examp.y() ) % 2 == 1 ) {
-                    if( here.ter( tmp ) == t_rock_red ) {
-                        here.ter_set( tmp, t_floor_red );
-                    } else if( here.ter( tmp ) == t_floor_red ) {
-                        here.ter_set( tmp, t_rock_red );
-                    } else if( here.ter( tmp ) == t_rock_green ) {
-                        here.ter_set( tmp, t_floor_green );
-                    } else if( here.ter( tmp ) == t_floor_green ) {
-                        here.ter_set( tmp, t_rock_green );
-                    } else if( here.ter( tmp ) == t_rock_blue ) {
-                        here.ter_set( tmp, t_floor_blue );
-                    } else if( here.ter( tmp ) == t_floor_blue ) {
-                        here.ter_set( tmp, t_rock_blue );
-                    }
-                }
-            }
-        }
-    }
-    add_msg( m_warning, _( "You hear the rumble of rock shifting." ) );
-    g->timed_events.add( TIMED_EVENT_TEMPLE_SPAWN, calendar::turn + 3_turns );
 }
 
 /**
@@ -2322,33 +2062,6 @@ void iexamine::flower_poppy( player &p, const tripoint_bub_ms &examp )
 
     handle_harvest( p, "poppy_bud", false );
     handle_harvest( p, "withered", false );
-}
-
-/**
- * Prompt pick cactus pad. Not safe for player.
- */
-void iexamine::flower_cactus( player &p, const tripoint_bub_ms &examp )
-{
-    if( dead_plant( true, p, examp ) ) {
-        return;
-    }
-
-    map &here = get_map();
-    if( !query_yn( _( "Pick %s?" ), here.furnname( examp ) ) ) {
-        none( p, examp );
-        return;
-    }
-
-    if( one_in( 6 ) ) {
-        add_msg( m_bad, _( "The cactus' nettles sting you!" ) );
-        p.apply_damage( nullptr, bodypart_id( "arm_l" ), 4 );
-        p.apply_damage( nullptr, bodypart_id( "arm_r" ), 4 );
-    }
-
-    here.furn_set( examp, f_null );
-
-    handle_harvest( p, "cactus_pad", false );
-    handle_harvest( p, "seed_cactus", false );
 }
 
 /**
@@ -2524,61 +2237,6 @@ void iexamine::flower_marloss( player &p, const tripoint_bub_ms &examp )
     here.furn_set( examp, f_null );
     here.spawn_item( p.bub_pos(), itype_marloss_seed, 1, 3, calendar::turn );
     handle_harvest( p, "withered", false );
-}
-
-/**
- * Spawn spiders from a spider egg sack in radius 1 around the egg sack.
- * Transforms the egg sack furniture into a ruptured egg sack (f_egg_sacke).
- * Also spawns eggs.
- * @param p The player
- * @param examp Location of egg sack
- * @param montype The monster type of the created spiders.
- */
-void iexamine::egg_sack_generic( player &p, const tripoint_bub_ms &examp,
-                                 const mtype_id &montype )
-{
-    map &here = get_map();
-    const std::string old_furn_name = here.furnname( examp );
-    if( !query_yn( _( "Harvest the %s?" ), old_furn_name ) ) {
-        none( p, examp );
-        return;
-    }
-    here.furn_set( examp, f_egg_sacke );
-    int monster_count = 0;
-    if( one_in( 2 ) ) {
-        for( const tripoint_bub_ms &nearby_pos : closest_points_first( examp, 1 ) ) {
-            if( !one_in( 3 ) ) {
-                continue;
-            } else if( g->place_critter_at( montype, nearby_pos ) ) {
-                monster_count++;
-            }
-        }
-    }
-    int roll = rng( 4, 20 );
-    bool drop_eggs = monster_count >= 1;
-    for( int i = 0; i < roll; i++ ) {
-        handle_harvest( p, "spider_egg", drop_eggs );
-    }
-    if( monster_count == 1 ) {
-        add_msg( m_warning, _( "A spiderling bursts from the %s!" ), old_furn_name );
-    } else if( monster_count >= 1 ) {
-        add_msg( m_warning, _( "Spiderlings burst from the %s!" ), old_furn_name );
-    }
-}
-
-void iexamine::egg_sackbw( player &p, const tripoint_bub_ms &examp )
-{
-    egg_sack_generic( p, examp, mon_spider_widow_giant_s );
-}
-
-void iexamine::egg_sackcs( player &p, const tripoint_bub_ms &examp )
-{
-    egg_sack_generic( p, examp, mon_spider_cellar_giant_s );
-}
-
-void iexamine::egg_sackws( player &p, const tripoint_bub_ms &examp )
-{
-    egg_sack_generic( p, examp, mon_spider_web_s );
 }
 
 /**
@@ -3001,270 +2659,6 @@ void iexamine::aggie_plant( player &p, const tripoint_bub_ms &examp )
         }
     }
 }
-
-// Highly modified fermenting vat functions
-void iexamine::kiln_empty( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    furn_id cur_kiln_type = here.furn( examp );
-    furn_id next_kiln_type = f_null;
-    if( cur_kiln_type == f_kiln_empty ) {
-        next_kiln_type = f_kiln_full;
-    } else if( cur_kiln_type == f_kiln_metal_empty ) {
-        next_kiln_type = f_kiln_metal_full;
-    } else {
-        debugmsg( "Examined furniture has action kiln_empty, but is of type %s",
-                  here.furn( examp ).id().c_str() );
-        return;
-    }
-
-    static const std::set<material_id> kilnable{ material_id( "wood" ), material_id( "bone" ), material_id( "bone_heavy" ) };
-    bool fuel_present = false;
-    auto items = here.i_at( examp );
-    for( const item * const &i : items ) {
-        if( i->typeId() == itype_charcoal ) {
-            add_msg( _( "This kiln already contains charcoal." ) );
-            add_msg( _( "Remove it before firing the kiln again." ) );
-            return;
-        } else if( i->made_of_any( kilnable ) ) {
-            fuel_present = true;
-        } else {
-            add_msg( m_bad, _( "This kiln contains %s, which can't be made into charcoal!" ), i->tname( 1,
-                     false ) );
-            return;
-        }
-    }
-
-    if( !fuel_present ) {
-        add_msg( _( "This kiln is empty.  Fill it with wood or bone and try again." ) );
-        return;
-    }
-
-    ///\EFFECT_FABRICATION decreases loss when firing a kiln
-    const int skill = p.get_skill_level( skill_fabrication );
-    int loss = 60 - 2 *
-               skill; // We can afford to be inefficient - logs and skeletons are cheap, charcoal isn't
-
-    // Burn stuff that should get charred, leave out the rest
-    units::volume total_volume = 0_ml;
-    for( const item * const &i : items ) {
-        total_volume += i->volume();
-    }
-
-    units::volume char_volume = ( 100 - loss ) * total_volume / 100;
-    int char_charges = itype_unfinished_charcoal->charges_per_volume( char_volume );
-    if( char_charges < 1 ) {
-        add_msg( _( "The batch in this kiln is too small to yield any charcoal." ) );
-        return;
-    }
-
-    if( !p.has_charges( itype_fire, 1 ) ) {
-        add_msg( _( "This kiln is ready to be fired, but you have no fire source." ) );
-        return;
-    } else {
-        add_msg( _( "This kiln contains %s %s of material, and is ready to be fired." ),
-                 format_volume( total_volume ), volume_units_abbr() );
-        if( !query_yn( _( "Fire the kiln?" ) ) ) {
-            return;
-        }
-    }
-
-    p.use_charges( itype_fire, 1 );
-    here.i_clear( examp );
-    here.furn_set( examp, next_kiln_type );
-    detached_ptr<item> result = item::spawn( itype_unfinished_charcoal, calendar::turn );
-    result->charges = char_charges;
-    here.add_item( examp, std::move( result ) );
-    add_msg( _( "You fire the charcoal kiln." ) );
-}
-
-void iexamine::kiln_full( player &, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    furn_id cur_kiln_type = here.furn( examp );
-    furn_id next_kiln_type = f_null;
-    if( cur_kiln_type == f_kiln_full ) {
-        next_kiln_type = f_kiln_empty;
-    } else if( cur_kiln_type == f_kiln_metal_full ) {
-        next_kiln_type = f_kiln_metal_empty;
-    } else {
-        debugmsg( "Examined furniture has action kiln_full, but is of type %s",
-                  here.furn( examp ).id().c_str() );
-        return;
-    }
-
-    map_stack items = here.i_at( examp );
-    if( items.empty() ) {
-        add_msg( _( "This kiln is empty…" ) );
-        here.furn_set( examp, next_kiln_type );
-        return;
-    }
-    add_msg( _( "There's a charcoal kiln there." ) );
-    const time_duration firing_time = 6_hours; // 5 days in real life
-    const time_duration time_left = firing_time - items.only_item().age();
-    if( time_left > 0_turns ) {
-        int hours = to_hours<int>( time_left );
-        int minutes = to_minutes<int>( time_left ) + 1;
-        if( minutes > 60 ) {
-            add_msg( vgettext( "It will finish burning in about %d hour.",
-                               "It will finish burning in about %d hours.",
-                               hours ), hours );
-        } else if( minutes > 30 ) {
-            add_msg( _( "It will finish burning in less than an hour." ) );
-        } else {
-            add_msg( _( "It should take about %d minutes to finish burning." ), minutes );
-        }
-        return;
-    }
-
-    units::volume total_volume = 0_ml;
-    // Burn stuff that should get charred, leave out the rest
-    for( auto item_it = items.begin(); item_it != items.end(); ) {
-        if( ( *item_it )->typeId() == itype_unfinished_charcoal ||
-            ( *item_it )->typeId() == itype_charcoal ) {
-            total_volume += ( *item_it )->volume();
-            item_it = items.erase( item_it );
-        } else {
-            item_it++;
-        }
-    }
-    detached_ptr<item> result = item::spawn( itype_charcoal, calendar::turn );
-    result->charges = itype_charcoal->charges_per_volume( total_volume );
-    add_msg( _( "It has finished burning, yielding %d charcoal." ), result->charges );
-    here.add_item( examp, std::move( result ) );
-    here.furn_set( examp, next_kiln_type );
-}
-//arc furnance start
-void iexamine::arcfurnace_empty( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    furn_id cur_arcfurnace_type = here.furn( examp );
-    furn_id next_arcfurnace_type = f_null;
-    if( cur_arcfurnace_type == f_arcfurnace_empty ) {
-        next_arcfurnace_type = f_arcfurnace_full;
-    } else {
-        debugmsg( "Examined furniture has action arcfurnace_empty, but is of type %s",
-                  here.furn( examp ).id().c_str() );
-        return;
-    }
-
-    static const std::set<material_id> arcfurnaceable{ material_id( "cac2powder" ) };
-    bool fuel_present = false;
-    auto items = here.i_at( examp );
-    for( const item * const &i : items ) {
-        if( i->typeId() == itype_chem_carbide ) {
-            add_msg( _( "This furnace already contains calcium carbide." ) );
-            add_msg( _( "Remove it before activating the arc furnace again." ) );
-            return;
-        } else if( i->made_of_any( arcfurnaceable ) ) {
-            fuel_present = true;
-        } else {
-            add_msg( m_bad, _( "This furnace contains %s, which can't be made into calcium carbide!" ),
-                     i->tname( 1, false ) );
-            return;
-        }
-    }
-
-    if( !fuel_present ) {
-        add_msg( _( "This furance is empty.  Fill it with powdered coke and lime mix, and try again." ) );
-        return;
-    }
-
-    ///\EFFECT_FABRICATION decreases loss when firing a furnace
-    const int skill = p.get_skill_level( skill_fabrication );
-    int loss = 60 - 2 *
-               skill; // Inefficency is still fine, coal and limestone is abundant
-
-    // Burn stuff that should get charred, leave out the rest
-    units::volume total_volume = 0_ml;
-    for( const item * const &i : items ) {
-        total_volume += i->volume();
-    }
-
-    units::volume char_volume = ( 100 - loss ) * total_volume / 100;
-    int char_charges = itype_unfinished_cac2->charges_per_volume( char_volume );
-    if( char_charges < 1 ) {
-        add_msg( _( "The batch in this furance is too small to yield usable calcium carbide." ) );
-        return;
-    }
-    //arc furnaces require a huge amount of current, so 1 full storage battery would work as a stand in
-    if( !p.has_charges( itype_UPS, 1250 ) ) {
-        add_msg( _( "This furnace is ready to be turned on, but you lack a UPS with sufficient power." ) );
-        return;
-    } else {
-        add_msg( _( "This furnace contains %s %s of material, and is ready to be turned on." ),
-                 format_volume( total_volume ), volume_units_abbr() );
-        if( !query_yn( _( "Turn on the furnace?" ) ) ) {
-            return;
-        }
-    }
-
-    p.use_charges( itype_UPS, 1250 );
-    here.i_clear( examp );
-    here.furn_set( examp, next_arcfurnace_type );
-    detached_ptr<item> result = item::spawn( itype_unfinished_cac2, calendar::turn );
-    result->charges = char_charges;
-    here.add_item( examp, std::move( result ) );
-    add_msg( _( "You turn on the furnace." ) );
-}
-
-void iexamine::arcfurnace_full( player &, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    furn_id cur_arcfurnace_type = here.furn( examp );
-    furn_id next_arcfurnace_type = f_null;
-    if( cur_arcfurnace_type == f_arcfurnace_full ) {
-        next_arcfurnace_type = f_arcfurnace_empty;
-    } else {
-        debugmsg( "Examined furniture has action arcfurnace_full, but is of type %s",
-                  here.furn( examp ).id().c_str() );
-        return;
-    }
-
-    map_stack items = here.i_at( examp );
-    if( items.empty() ) {
-        add_msg( _( "This furnace is empty…" ) );
-        here.furn_set( examp, next_arcfurnace_type );
-        return;
-    }
-    add_msg( _( "There's an arc furnace there." ) );
-    const time_duration firing_time = 2_hours; // Arc furnaces work really fast in reality
-    const time_duration time_left = firing_time - items.only_item().age();
-    if( time_left > 0_turns ) {
-        int hours = to_hours<int>( time_left );
-        int minutes = to_minutes<int>( time_left ) + 1;
-        if( minutes > 60 ) {
-            add_msg( vgettext( "It will finish burning in about %d hour.",
-                               "It will finish burning in about %d hours.",
-                               hours ), hours );
-        } else if( minutes > 30 ) {
-            add_msg( _( "It will finish burning in less than an hour." ) );
-        } else {
-            add_msg( _( "It should take about %d minutes to finish burning." ), minutes );
-        }
-        return;
-    }
-
-    units::volume total_volume = 0_ml;
-    // Burn stuff that should get charred, leave out the rest
-    for( auto item_it = items.begin(); item_it != items.end(); ) {
-        if( ( *item_it )->typeId() == itype_unfinished_cac2 ||
-            ( *item_it )->typeId() == itype_chem_carbide ) {
-            total_volume += ( *item_it )->volume();
-            item_it = items.erase( item_it );
-        } else {
-            item_it++;
-        }
-    }
-
-    detached_ptr<item> result = item::spawn( itype_chem_carbide, calendar::turn );
-    result->charges = itype_chem_carbide->charges_per_volume( total_volume );
-
-    add_msg( _( "It has finished burning, yielding %d calcium carbide." ), result->charges );
-    here.add_item( examp, std::move( result ) );
-    here.furn_set( examp, next_arcfurnace_type );
-}
-//arc furnace end
 
 void iexamine::autoclave_empty( player &p, const tripoint_bub_ms & )
 {
@@ -8737,27 +8131,16 @@ iexamine_function iexamine_function_from_string( const std::string &function_nam
             { "intercom", &iexamine::intercom },
             { "rubble", &iexamine::rubble },
             { "chainfence", &iexamine::chainfence },
-            { "bars", &iexamine::bars },
             { "portable_structure", &iexamine::portable_structure },
-            { "pit", &iexamine::pit },
-            { "pit_covered", &iexamine::pit_covered },
-            { "slot_machine", &iexamine::slot_machine },
             { "safe", &iexamine::safe },
             { "fault", &iexamine::fault },
             { "notify", &iexamine::notify },
             { "transform", &iexamine::transform },
-            { "pedestal_wyrm", &iexamine::pedestal_wyrm },
-            { "pedestal_temple", &iexamine::pedestal_temple },
             { "door_peephole", &iexamine::door_peephole },
-            { "fswitch", &iexamine::fswitch },
             { "flower_poppy", &iexamine::flower_poppy },
-            { "flower_cactus", &iexamine::flower_cactus },
             { "fungus", &iexamine::fungus },
             { "flower_dahlia", &iexamine::flower_dahlia },
             { "flower_marloss", &iexamine::flower_marloss },
-            { "egg_sackbw", &iexamine::egg_sackbw },
-            { "egg_sackcs", &iexamine::egg_sackcs },
-            { "egg_sackws", &iexamine::egg_sackws },
             { "dirtmound", &iexamine::dirtmound },
             { "aggie_plant", &iexamine::aggie_plant },
             { "fvat_empty", &iexamine::fvat_empty },
@@ -8790,10 +8173,6 @@ iexamine_function iexamine_function_from_string( const std::string &function_nam
             { "gunsafe_el", &iexamine::gunsafe_el },
             { "locked_object", &iexamine::locked_object },
             { "locked_object_pickable", &iexamine::locked_object_pickable },
-            { "kiln_empty", &iexamine::kiln_empty },
-            { "kiln_full", &iexamine::kiln_full },
-            { "arcfurnace_empty", &iexamine::arcfurnace_empty },
-            { "arcfurnace_full", &iexamine::arcfurnace_full },
             { "autoclave_empty", &iexamine::autoclave_empty },
             { "fireplace", &iexamine::fireplace },
             { "ledge", &iexamine::ledge },
@@ -8817,6 +8196,9 @@ iexamine_function iexamine_function_from_string( const std::string &function_nam
     auto iter = function_map.find( function_name );
     if( iter != function_map.end() ) {
         return iter->second;
+    }
+    if( cata::has_lua_examine( function_name ) ) {
+        return &iexamine::lua_examine;
     }
 
     //No match found

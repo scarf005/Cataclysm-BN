@@ -315,6 +315,9 @@ void reg_item( sol::state &lua )
         luna::set_fx( ut, "get_mtype",
         []( const item & it ) { return it.get_mtype() ? it.get_mtype()->id : mtype_id::NULL_ID(); } );
 
+        DOC( "Time since the item was made." );
+        SET_FX_T( age, time_duration() const );
+
         DOC( "Translated item name with prefixes" );
         SET_FX( tname );
 

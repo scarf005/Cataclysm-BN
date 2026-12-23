@@ -53,6 +53,8 @@ void run_mod_main_script( lua_state &state, const mod_id &mod );
 void run_on_game_load_hooks( lua_state &state );
 void run_on_game_save_hooks( lua_state &state );
 void run_on_every_x_hooks( lua_state &state );
+/// Whether `game.examine_functions` has this name.
+auto has_lua_examine( const std::string &callback_id ) -> bool;
 auto run_lua_examine( const std::string &callback_id, player &who,
                       const tripoint_bub_ms &pos ) -> void;
 struct lua_harvest_options {

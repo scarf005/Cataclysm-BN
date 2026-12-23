@@ -1,5 +1,11 @@
 [
   {
+    "type": "TOOL",
+    "id": "test_harvest_ballast",
+    "copy-from": "anvil",
+    "name": { "str": "test ballast" },
+  },
+  {
     "type": "GENERIC",
     "id": "test_amputator",
     "name": "Amputator",

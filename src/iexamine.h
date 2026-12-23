@@ -20,7 +20,6 @@ using seed_tuple = std::tuple<itype_id, std::string, int>;
 namespace iexamine
 {
 
-void egg_sack_generic( player &p, const tripoint_bub_ms &examp, const mtype_id &montype );
 
 void none( player &p, const tripoint_bub_ms &examp );
 
@@ -40,12 +39,8 @@ void cardreader_foodplace( player &p, const tripoint_bub_ms &examp );
 void intercom( player &p, const tripoint_bub_ms &examp );
 void rubble( player &p, const tripoint_bub_ms &examp );
 void chainfence( player &p, const tripoint_bub_ms &examp );
-void bars( player &p, const tripoint_bub_ms &examp );
 void deployed_furniture( player &p, const tripoint_bub_ms &pos );
 void portable_structure( player &p, const tripoint_bub_ms &examp );
-void pit( player &p, const tripoint_bub_ms &examp );
-void pit_covered( player &p, const tripoint_bub_ms &examp );
-void slot_machine( player &p, const tripoint_bub_ms &examp );
 void safe( player &p, const tripoint_bub_ms &examp );
 void gunsafe_el( player &p, const tripoint_bub_ms &examp );
 void harvest_furn_nectar( player &p, const tripoint_bub_ms &examp );
@@ -58,20 +53,13 @@ void locked_object_pickable( player &p, const tripoint_bub_ms &examp );
 void fault( player &p, const tripoint_bub_ms &examp );
 void notify( player &p, const tripoint_bub_ms &pos );
 void transform( player &p, const tripoint_bub_ms &pos );
-void pedestal_wyrm( player &p, const tripoint_bub_ms &examp );
-void pedestal_temple( player &p, const tripoint_bub_ms &examp );
 void door_peephole( player &p, const tripoint_bub_ms &examp );
-void fswitch( player &p, const tripoint_bub_ms &examp );
 void flower_tulip( player &p, const tripoint_bub_ms &examp );
 void flower_spurge( player &p, const tripoint_bub_ms &examp );
 void flower_poppy( player &p, const tripoint_bub_ms &examp );
-void flower_cactus( player &p, const tripoint_bub_ms &examp );
 void flower_bluebell( player &p, const tripoint_bub_ms &examp );
 void flower_dahlia( player &p, const tripoint_bub_ms &examp );
 void flower_marloss( player &p, const tripoint_bub_ms &examp );
-void egg_sackbw( player &p, const tripoint_bub_ms &examp );
-void egg_sackcs( player &p, const tripoint_bub_ms &examp );
-void egg_sackws( player &p, const tripoint_bub_ms &examp );
 void fungus( player &p, const tripoint_bub_ms &examp );
 void dirtmound( player &p, const tripoint_bub_ms &examp );
 void aggie_plant( player &p, const tripoint_bub_ms &examp );
@@ -87,10 +75,6 @@ void water_source( player &p, const tripoint_bub_ms &examp );
 void clean_water_source( player &, const tripoint_bub_ms &examp );
 void liquid_source( player &p, const tripoint_bub_ms &examp );
 auto lua_examine( player &p, const tripoint_bub_ms &examp ) -> void;
-void kiln_empty( player &p, const tripoint_bub_ms &examp );
-void kiln_full( player &p, const tripoint_bub_ms &examp );
-void arcfurnace_empty( player &p, const tripoint_bub_ms &examp );
-void arcfurnace_full( player &p, const tripoint_bub_ms &examp );
 void autoclave_empty( player &p, const tripoint_bub_ms & );
 void fireplace( player &p, const tripoint_bub_ms &examp );
 void fvat_empty( player &p, const tripoint_bub_ms &examp );

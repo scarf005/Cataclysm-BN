@@ -1,4 +1,5 @@
 #include "catalua_bindings_game_internal.h"
+#include "catalua.h"
 #include "catalua_bindings_utils.h"
 #include "catalua/catalua_coord.h"
 #include "catalua_luna_doc.h"
@@ -42,7 +43,13 @@ auto reg_game_api_world_helpers( luna::userlib &lib ) -> void
     DOC( "Run a built-in examine action at a position." );
     luna::set_fx( lib, "call_builtin_examine",
     []( const std::string & examine_id, player & who, const tripoint_bub_ms & pos ) -> void {
-        iexamine_function_from_string( examine_id )( who, pos );
+        if( cata::has_lua_examine( examine_id ) )
+        {
+            cata::run_lua_examine( examine_id, who, pos );
+        } else
+        {
+            iexamine_function_from_string( examine_id )( who, pos );
+        }
     } );
 
     DOC( "Get direction from a relative tripoint coordinate delta." );

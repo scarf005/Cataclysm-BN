@@ -1281,6 +1281,13 @@ void run_on_every_x_hooks( lua_state &state )
     }
 }
 
+auto has_lua_examine( const std::string &callback_id ) -> bool
+{
+    auto *state = get_active_lua_state();
+    return state != nullptr &&
+           get_lua_callback( *state, "examine_functions", callback_id ) != sol::lua_nil;
+}
+
 auto run_lua_examine( const std::string &callback_id, player &who,
                       const tripoint_bub_ms &pos ) -> void
 {
