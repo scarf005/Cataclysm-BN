@@ -1752,6 +1752,7 @@ TEST_CASE(
     here.ter_set(square(-2, 1), ter_id("t_door_locked"));
     here.ter_set(square(-1, -2), ter_id("t_fence"));
     here.ter_set(square(0, -2), ter_id("t_shrub"));
+    here.ter_set(square(-1, -1), ter_id("test_t_tree_young"));
     here.furn_set(square(1, -2), furn_id("f_chair"));
     here.furn_set(square(1, -1), furn_id("f_table"));
     here.furn_set(square(1, 1), furn_id("f_bed"));
@@ -1779,6 +1780,7 @@ TEST_CASE(
     CHECK(terrain_form(-2, 1) == "door");
     CHECK(terrain_form(-1, -2) == "fence");
     CHECK(terrain_form(0, -2) == "plant");
+    CHECK(terrain_form(-1, -1) == "plant");
     CHECK(furniture_form(1, -2) == "seat");
     CHECK(furniture_form(1, -1) == "table");
     CHECK(furniture_form(1, 1) == "bed");
