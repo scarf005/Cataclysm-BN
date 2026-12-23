@@ -224,16 +224,10 @@ public:
         avatar& player_character = get_avatar();
         // If the player is currently working on the removed part, stop them as it's futile now.
         const player_activity& act = *player_character.activity;
-        map& here = get_map();
-        if (act.id() == ACT_VEHICLE && act.moves_left > 0 && act.values.size() > 6) {
-            if (veh_pointer_or_null(here.veh_at(
-                    tripoint_bub_ms(act.values[0], act.values[1], player_character.bub_pos().z())))
-                == &veh) {
-                if (act.values[6] >= part) {
-                    player_character.cancel_activity();
-                    add_msg(m_info, _("The vehicle part you were working on has gone!"));
-                }
-            }
+        if (act.id() == ACT_VEHICLE && act.moves_left > 0 && act.targets.size() > 1
+            && act.targets[1] == veh.part(part).get_base()) {
+            player_character.cancel_activity();
+            add_msg(m_info, _("The vehicle part you were working on has gone!"));
         }
         // TODO: maybe do this for all the nearby NPCs as well?
 
@@ -245,7 +239,7 @@ public:
             }
         }
 
-        here.dirty_vehicle_list.insert(&veh);
+        get_map().dirty_vehicle_list.insert(&veh);
     }
     void spawn_animal_from_part(item& base, const tripoint_bub_ms& loc) override {
         base.release_monster(loc, 1);

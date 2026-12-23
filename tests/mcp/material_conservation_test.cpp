@@ -173,8 +173,9 @@ TEST_CASE("construction menus wait before materials are taken", "[construction][
     CHECK(you.activity->id() == activity_id("ACT_BUILD"));
 }
 
-/// A client that falls behind while such a menu waits cannot close it, so the engine saves nothing
-/// and the last save stays. This checks that no save happens and that nothing was taken by then.
+/// For a client that falls behind while such a menu waits, the engine closes it before it saves.
+/// This checks that no save happens from under the menu, that nothing was taken by then and that no
+/// construction starts.
 TEST_CASE(
     "a client that falls behind loses no construction materials", "[construction][conservation]") {
     const auto cleanup = on_out_of_scope([] { clear_all_state(); });
@@ -218,9 +219,11 @@ TEST_CASE(
                 return input_event(KEY_ESCAPE, input_event_t::keyboard);
             });
     };
-    CHECK_THROWS_AS(build(), client_gone);
+    CHECK_NOTHROW(build());
+    CHECK(reads == 5);
     CHECK(saves == 0);
     CHECK(things() == before);
+    CHECK(get_map().partial_con_at(site) == nullptr);
 }
 
 /// Installing a part asks which welder to use when there are two. This counts what the character
@@ -565,4 +568,48 @@ TEST_CASE("new liquid stays on the ground when the client is gone", "[conservati
     }
     // Water that somebody pours is only a puddle.
     CHECK(on_the_ground == (keys ? 0 : 160));
+}
+
+/// The index of a vehicle part changes when an earlier part is removed, so the end of the work took
+/// the part that had moved into the place of the chosen one. The work is on the second of three
+/// frames here while another one goes: the first, or the chosen one itself.
+TEST_CASE("vehicle work keeps to the part it began with", "[vehicle]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    auto& veh = start_frame_install(you);
+    REQUIRE(veh.install_part(tripoint_mnt_veh(2, 0, 0), vpart_id("test_plank_frame"), true) == 2);
+    get_map().add_vehicle_to_cache(&veh);
+    you.i_add(item::spawn("test_panel"));
+    you.invalidate_crafting_inventory();
+    const auto* const third = &veh.part(2).get_base();
+    const auto at = map_local_to_abs(get_map(), veh.bub_part_location(1));
+    you.activity->index = 'o';
+    you.activity->values = {at.x(), at.y(), at.z(), 1, 0, 0, 1};
+    you.activity->targets.emplace_back();
+    you.activity->targets.emplace_back(veh.part(1).get_base());
+    for (const auto& point : veh.get_points(true)) { you.activity->coord_set.insert(point); }
+
+    SECTION("an earlier part goes") {
+        veh.remove_part(0);
+        veh.part_removal_cleanup();
+        REQUIRE(you.activity->id() == activity_id("ACT_VEHICLE"));
+        veh_interact::complete_vehicle(you);
+        REQUIRE(veh.part_count() == 1);
+        CHECK(&veh.part(0).get_base() == third);
+    }
+    SECTION("the chosen part goes and ends the work") {
+        veh.remove_part(1);
+        CHECK_FALSE(you.activity);
+    }
+    SECTION("the chosen part went without ending the work, as for an NPC") {
+        you.activity->moves_left = 0;
+        veh.remove_part(1);
+        veh.part_removal_cleanup();
+        REQUIRE(you.activity->id() == activity_id("ACT_VEHICLE"));
+        const auto before = things();
+        const auto left = veh.part_count();
+        veh_interact::complete_vehicle(you);
+        CHECK(veh.part_count() == left);
+        CHECK(things() == before);
+    }
 }

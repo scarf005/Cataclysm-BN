@@ -459,3 +459,40 @@ TEST_CASE(
     CHECK(stage == 4);
     CHECK(index == 1);
 }
+
+/// The crafting screen shows an example of the result, whose random text then counted as read. The
+/// printed paper has such texts, and only looking at its recipe must leave the known ones as they
+/// are.
+TEST_CASE("a recipe preview reads no snippet", "[crafting_screens][snippet]") {
+    clear_all_state();
+    const auto ui_state = restore_on_out_of_scope<uistatedata>(uistate);
+    uistate = uistatedata{};
+    const auto flat = override_option("ENABLE_NESTED_CATEGORIES", "false");
+    auto& you = get_avatar();
+    clear_character(you, false);
+    const auto& paper = recipe_id("test_scannable_snippet").obj();
+    you.learn_recipe(&paper);
+    const auto known = you.get_snippets();
+    const auto paper_row = std::string{"recipe:test_scannable_snippet"};
+    const auto guard = screen_guard{};
+    auto stage = 0;
+    open_stack(
+        [&] {
+            auto batch_size = 0;
+            CHECK(select_crafting_recipe(batch_size, you) == nullptr);
+        },
+        [&](const snapshot_t&, const ec::screen_view& screen) {
+            switch (stage++) {
+                case 0:
+                    return invoke_event(screen, "crafting:filter", {.text = paper.result_name()});
+                case 1:
+                    return invoke_event(screen, "crafting:select", {.row = paper_row});
+                default:
+                    CHECK(screen.focus_row == paper_row);
+                    CHECK(has_part(screen, "crafting:result"));
+                    return run_action("QUIT");
+            }
+        });
+    CHECK(stage >= 3);
+    CHECK(you.get_snippets() == known);
+}

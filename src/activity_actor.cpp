@@ -2616,18 +2616,15 @@ void construction_activity_actor::do_turn( player_activity &act, Character &who 
         return;
     }
 
-    pc->counter = progress.front().to_counter();
+    if( !who.has_trait( trait_DEBUG_HS ) && !who.meets_skill_requirements( *pc->id ) ) {
+        add_msg( m_info, _( "%s can't work on this construction anymore." ), who.disp_name() );
+        act.set_to_null();
+        return;
+    }
 
+    pc->counter = progress.front().to_counter();
     if( progress.front().complete() ) {
         progress.pop();
-        return;
-    } else {
-        auto &built = *pc->id;
-        if( !who.has_trait( trait_DEBUG_HS ) && !who.meets_skill_requirements( built ) ) {
-            add_msg( m_info, _( "%s can't work on this construction anymore." ), who.disp_name() );
-            act.set_to_null();
-            return;
-        }
     }
 }
 

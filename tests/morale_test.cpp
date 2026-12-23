@@ -1,6 +1,7 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "catch/catch.hpp"
+#include "game/bodypart.h"
 #include "item.h"
 #include "json.h"
 #include "morale.h"
@@ -12,6 +13,7 @@
 #include <sstream>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -200,4 +202,25 @@ TEST_CASE("a damaged morale in a save loads with one warning", "[morale]") {
     CHECK_FALSE(warnings.empty());
     CHECK(mood.check({}));
     CHECK(mood.get_level() == level);
+}
+
+/// Morale kept the side on which a garment was put on. Leaves dislike clothes on the arms, so after
+/// a change of side and taking the garment off, the first arm still counted as covered.
+TEST_CASE("morale follows a garment to the other side", "[morale]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    you.set_mutation(trait_id("LEAVES2"));
+    you.worn.push_back(item::spawn("test_sided_shield"));
+    auto& shield = *you.worn.back();
+    REQUIRE(shield.set_side(side::LEFT));
+    you.on_item_wear(shield);
+    CHECK(you.get_morale(MORALE_PERM_CONSTRAINED) == -5);
+
+    REQUIRE(you.change_side(shield, false));
+    CHECK(shield.get_side() == side::RIGHT);
+    CHECK(you.get_morale(MORALE_PERM_CONSTRAINED) == -5);
+    auto taken = std::vector<detached_ptr<item>>{};
+    REQUIRE(you.takeoff(shield, &taken));
+    CHECK(you.get_morale(MORALE_PERM_CONSTRAINED) == 0);
+    clear_all_state();
 }

@@ -1414,8 +1414,10 @@ auto avatar_action::pickup_refusal( const Character &you ) -> std::optional<std:
 
 void avatar_action::takeoff( avatar &you, item &loc )
 {
-    loc.obtain( you );
-    you.takeoff( loc );
+    const auto cost = loc.obtain_cost( you );
+    if( you.takeoff( loc ) ) {
+        you.mod_moves( -cost );
+    }
 }
 
 void avatar_action::wield( item &loc )

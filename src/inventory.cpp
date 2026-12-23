@@ -504,7 +504,8 @@ void inventory::form_from_map( map &m, std::vector<tripoint_bub_ms> pts, const C
                     continue;
                 }
                 if( allow_liquids || !i->made_of( LIQUID ) ) {
-                    add_item_by_items_type_cache( *i, false, assign_invlet, false );
+                    // The letter belongs to the item on the ground, which stays there.
+                    add_item_by_items_type_cache( *i, true, assign_invlet, false );
                 }
             }
         }
@@ -532,7 +533,7 @@ void inventory::form_from_map( map &m, std::vector<tripoint_bub_ms> pts, const C
                 }
             }
             if( waterp != nullptr && waterp->charges > 0 ) {
-                add_item_by_items_type_cache( *waterp, false, true, false );
+                add_item_by_items_type_cache( *waterp, true, true, false );
             }
         }
 
@@ -563,7 +564,7 @@ void inventory::form_from_map( map &m, std::vector<tripoint_bub_ms> pts, const C
         if( cargo ) {
             const auto items = veh->get_items( cargo->part_index() );
             for( const auto &it : items ) {
-                add_item_by_items_type_cache( *it, false, false, false );
+                add_item_by_items_type_cache( *it, true, false, false );
             }
         }
 

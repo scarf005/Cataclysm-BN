@@ -1909,8 +1909,8 @@ bool game::cleanup_at_end()
         std::string char_filename = generate_memorial_filename( u.name );
         if( world_saved ) {
             move_save_to_graveyard( char_filename );
+            write_memorial_file( char_filename, sLastWords );
         }
-        write_memorial_file( char_filename, sLastWords );
         records::clear();
         std::vector<std::string> characters = list_active_saves();
         // remove current player from the active characters list, as they are dead

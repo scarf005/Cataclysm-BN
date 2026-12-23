@@ -12,6 +12,9 @@ struct requirement_data;
 
 namespace crafting {
 
+/// Whether `available` holds all of `needed`. Groups of components that share a type need the sum.
+auto has_requirements(const requirement_data& needed, const inventory& available) -> bool;
+
 /// Takes the components and the tool charges of `needed` from `who` and the surroundings, and
 /// returns the components. Asks for every choice before it takes the first item: a save while a
 /// menu waits would lose what is already taken. Without a filter, components are those that pass

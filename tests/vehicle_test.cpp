@@ -15,6 +15,7 @@
 #include "game/map_constants.h"
 #include "item.h"
 #include "json.h"
+#include "json_export.h"
 #include "map_helpers.h"
 #include "mongroup.h"
 #include "monster.h"
@@ -916,4 +917,29 @@ TEST_CASE("autodrives_flying_vehicle_over_open_air", "[vehicle][autodrive]") {
         }
         CHECK(veh_ptr->do_autodrive(you) == autodrive_result::abort);
     }
+}
+
+/// A part that stands in for another one, as a turret in a mount, was exported under its own id
+/// when it shared its tile with other parts. Alone on a tile it already had the right id.
+TEST_CASE("exported vehicles name the part that another one stands for", "[vehicle]") {
+    clear_all_state();
+    auto* const veh =
+        get_map().add_vehicle(vproto_id("none"), tripoint_bub_ms(60, 60, 0), 0_degrees, 0, 0);
+    REQUIRE(veh != nullptr);
+    REQUIRE(veh->install_part(tripoint_mnt_veh::zero(), vpart_id("frame_vertical"), true) == 0);
+    const auto shared = GENERATE(false, true);
+    CAPTURE(shared);
+    if (shared) {
+        REQUIRE(
+            veh->install_part(tripoint_mnt_veh::zero(), vpart_id("test_small_cargo_space"), true)
+            == 1);
+    }
+    veh->part(0).proxy_part_id = vpart_id("test_plank_frame");
+
+    auto text = std::ostringstream{};
+    auto json = JsonOut{text};
+    json_export::vehicle(json, *veh);
+    CHECK(text.str().contains("test_plank_frame"));
+    CHECK_FALSE(text.str().contains("frame_vertical"));
+    clear_all_state();
 }

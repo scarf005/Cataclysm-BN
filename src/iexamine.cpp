@@ -4867,6 +4867,9 @@ void iexamine::trap( player &p, const tripoint_bub_ms &examp )
                 } else {
                     return;
                 }
+            } else if( !p.has_trait( trait_DEBUG_HS ) && !p.meets_skill_requirements( built ) ) {
+                add_msg( m_info, _( "%s can't work on this construction anymore." ), p.disp_name() );
+                return;
             } else {
                 p.assign_activity( std::make_unique<player_activity>( std::make_unique<construction_activity_actor>
                                    ( bub_to_abs( examp ) ) ) );
@@ -8587,8 +8590,6 @@ void iexamine::portal( player &p, const tripoint_bub_ms &examp )
         return;
     }
 
-    p.add_msg_if_player( m_good, _( "You step through the portal." ) );
-
     // Resolve destination world_type.
     auto wt_id = world_type_id( pt->target_dim_id.str() );
     if( pt->target_dim_id.is_empty() ) {
@@ -8600,6 +8601,7 @@ void iexamine::portal( player &p, const tripoint_bub_ms &examp )
 
     if( g->travel_to_dimension( pt->target_dim_id, wt_id, std::nullopt, dest_sm ) ) {
         p.setpos( pt->target_pos );
+        p.add_msg_if_player( m_good, _( "You step through the portal." ) );
     }
 }
 

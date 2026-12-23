@@ -126,6 +126,10 @@ void override_build_times( time_duration time );
 } // namespace constructions
 
 std::optional<construction_id> construction_menu( bool blueprint );
+/// Takes the materials from `builder` and starts the work. Takes nothing and returns false when they
+/// are missing or the player cancels the choice of materials.
+auto start_construction( Character &builder, const construction &con,
+                         const tripoint_bub_ms &where ) -> bool;
 void complete_construction( Character &who, tripoint_abs_ms &where );
 bool can_construct( const construction &con, const tripoint_bub_ms &p );
 bool player_can_build( Character &ch, const inventory &inv, const construction &con );
