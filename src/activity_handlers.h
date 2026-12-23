@@ -180,7 +180,6 @@ void game_do_turn( player_activity *act, player *p );
 void generic_game_do_turn( player_activity *act, player *p );
 void churn_do_turn( player_activity *act, player *p );
 void start_fire_do_turn( player_activity *act, player *p );
-void train_skill_do_turn( player_activity *act, player *p );
 void multiple_chop_planks_do_turn( player_activity *act, player *p );
 void wear_do_turn( player_activity *act, player *p );
 void eat_menu_do_turn( player_activity *act, player *p );
@@ -202,7 +201,6 @@ void travel_do_turn( player_activity *act, player *p );
 void adv_inventory_do_turn( player_activity *act, player *p );
 void armor_layers_do_turn( player_activity *act, player *p );
 void atm_do_turn( player_activity *act, player *p );
-void fish_do_turn( player_activity *act, player *p );
 void cracking_do_turn( player_activity *act, player *p );
 void repair_item_do_turn( player_activity *act, player *p );
 void butcher_do_turn( player_activity *act, player *p );
@@ -224,15 +222,11 @@ do_turn_functions;
 /** activity_finish functions: */
 void butcher_finish( player_activity *act, player *p );
 void firstaid_finish( player_activity *act, player *p );
-void fish_finish( player_activity *act, player *p );
 void longsalvage_finish( player_activity *act, player *p );
 void pulp_finish( player_activity *act, player *p );
 void reload_finish( player_activity *act, player *p );
 void start_fire_finish( player_activity *act, player *p );
-void train_finish( player_activity *act, player *p );
 void vehicle_finish( player_activity *act, player *p );
-void start_engines_finish( player_activity *act, player *p );
-void plant_seed_finish( player_activity *act, player *p );
 void cracking_finish( player_activity *act, player *p );
 void repair_item_finish( player_activity *act, player *p );
 void mend_item_finish( player_activity *act, player *p );
@@ -243,8 +237,6 @@ void operation_finish( player_activity *act, player *p );
 void hand_crank_finish( player_activity *act, player *p );
 void atm_finish( player_activity *act, player *p );
 void eat_menu_finish( player_activity *act, player *p );
-void chop_tree_finish( player_activity *act, player *p );
-void train_pet_finish( player_activity *act, player *p );
 void unload_mag_finish( player_activity *act, player *p );
 void robot_control_finish( player_activity *act, player *p );
 void spellcasting_finish( player_activity *act, player *p );
@@ -275,6 +267,11 @@ void patch_activity_for_vehicle(
 void patch_activity_for_furniture( player_activity &activity,
                                    const tripoint_bub_ms &furniture_position,
                                    const itype_id &itt );
+/// The first tool of the activity, or a stand-in for the furniture or vehicle tool it uses.
+auto get_power_tool( const player_activity &activity ) -> item *; // *NOPAD*
+/// Takes from the furniture or vehicle what the stand-in used since it had `original_charges`.
+auto drain_power_source( const player_activity &activity, item &tool,
+                         int original_charges ) -> void;
 
 } // namespace repair_activity_hack
 

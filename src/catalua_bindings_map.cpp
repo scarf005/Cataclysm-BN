@@ -392,6 +392,31 @@ void cata::detail::reg_map( sol::state &lua )
             if( wrapped.v == nullptr ) { return 0; }
             return wrapped.v->drain( fuel, amount );
         } );
+        DOC( "How many engines there are. The other engine functions count them from 0." );
+        luna::set_fx( ut, "engine_count", []( const wrapped_vehicle & wrapped ) -> int {
+            return wrapped.v == nullptr ? 0 : static_cast<int>( wrapped.v->engines.size() );
+        } );
+        DOC( "Whether the engine is switched on." );
+        luna::set_fx( ut, "is_engine_on", []( const wrapped_vehicle & wrapped, const int e ) -> bool {
+            return wrapped.v != nullptr && wrapped.v->is_engine_on( e );
+        } );
+        DOC( "Whether the engine runs on this fuel." );
+        luna::set_fx( ut, "is_engine_type", []( const wrapped_vehicle & wrapped, const int e,
+                                                const itype_id & fuel ) -> bool { return wrapped.v != nullptr && wrapped.v->is_engine_type( e, fuel ); } );
+        DOC( "Tries to start the engine, with its noise and its damage." );
+        luna::set_fx( ut, "start_engine", []( wrapped_vehicle & wrapped, const int e ) -> bool {
+            return wrapped.v != nullptr && wrapped.v->start_engine( e );
+        } );
+        DOC( "Says whether any engine runs, and updates the engine sound." );
+        luna::set_fx( ut, "set_engine_on", []( wrapped_vehicle & wrapped, const bool on ) {
+            if( wrapped.v == nullptr ) { return; }
+            wrapped.v->engine_on = on;
+            sfx::do_vehicle_engine_sfx();
+        } );
+        DOC( "Whether the vehicle moves." );
+        luna::set_fx( ut, "is_moving", []( const wrapped_vehicle & wrapped ) -> bool {
+            return wrapped.v != nullptr && wrapped.v->velocity != 0;
+        } );
         DOC( "Drains up to `amount` charges from the onboard batteries. Returns the charges actually drained." );
         luna::set_fx( ut, "drain_batteries", []( const wrapped_vehicle & wrapped,
         const int amount ) -> int {
@@ -559,14 +584,21 @@ void cata::detail::reg_map( sol::state &lua )
             return points;
         } );
 
-        DOC( "Returns every vehicle currently on the map." );
         DOC( "Vehicle with a part on this tile, or nil." );
         luna::set_fx( ut, "get_vehicle_at", []( const map & m,
         const tripoint_bub_ms & p ) -> sol::optional<wrapped_vehicle> {
             auto *const veh = veh_pointer_or_null( m.veh_at( p ) );
             return veh ? sol::optional<wrapped_vehicle>( wrapped_vehicle{ .pos = veh->bub_ms_location(), .v = veh } ) : sol::nullopt;
         } );
+        DOC( "Returns every vehicle currently on the map." );
         luna::set_fx( ut, "get_vehicles", []( map & m ) -> std::vector<wrapped_vehicle> { return m.get_vehicles(); } );
+        DOC( "Bashes a tile `tries` times with this power." );
+        luna::set_fx( ut, "batter", []( map & m, const tripoint_bub_ms & p, const int power,
+        const int tries ) {
+            m.batter( p, power, tries );
+        } );
+        DOC( "Lets the structure that rested on a destroyed tile fall." );
+        luna::set_fx( ut, "collapse_at", []( map & m, const tripoint_bub_ms & p ) { m.collapse_at( p, false, true, false ); } );
 
         const auto has_vehicle_part_with_feature_at_lua = []( map & m, const tripoint_bub_ms & pos,
         const std::string & feature, sol::optional<bool> unbroken ) -> bool {

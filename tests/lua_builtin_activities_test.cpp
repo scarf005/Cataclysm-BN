@@ -3,10 +3,12 @@
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
+#include "character_martial_arts.h"
 #include "coordinates.h"
 #include "game.h"
 #include "item.h"
 #include "json.h"
+#include "magic/magic.h"
 #include "map/map.h"
 #include "map/mapdata.h"
 #include "map_helpers.h"
@@ -182,5 +184,86 @@ TEST_CASE("activities_that_end_in_lua", "[lua][activity]") {
         finish_after_reload(you);
         CHECK_FALSE(veh->is_locked);
         CHECK_FALSE(veh->is_alarm_on);
+    }
+}
+
+namespace {
+auto give(avatar& you, const std::string& id) -> item& {
+    you.i_add(item::spawn(id, calendar::turn));
+    return *you.items_with([&](const item& it) { return it.typeId() == itype_id(id); }).front();
+}
+} // namespace
+
+TEST_CASE("planting_training_and_chopping_end_in_lua", "[lua][activity]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+    auto& you = get_avatar();
+    auto& here = get_map();
+    const auto near = you.bub_pos() + tripoint_rel_ms{1, 0, 0};
+
+    SECTION("planting puts the seed in the soil, and nothing once the seed is gone") {
+        const auto has_seed = GENERATE(false, true);
+        CAPTURE(has_seed);
+        here.ter_set(near, ter_str_id("t_dirtmound"));
+        if (has_seed) { give(you, "test_harvest_default"); }
+        you.assign_activity(activity_id("ACT_PLANT_SEED"), 100);
+        you.activity->placement = bub_to_abs(near);
+        you.activity->str_values.emplace_back("test_harvest_default");
+        finish_after_reload(you);
+        CHECK(here.i_at(near).size() == (has_seed ? 1 : 0));
+        CHECK(here.furn(near).id() == furn_str_id(has_seed ? "f_plant_seed" : "f_null"));
+        CHECK(here.ter(near).id() == ter_str_id(has_seed ? "t_dirt" : "t_dirtmound"));
+    }
+
+    SECTION("fishing without water stops, and zone work tidies up") {
+        const auto in_zone = GENERATE(false, true);
+        CAPTURE(in_zone);
+        if (in_zone) { you.assign_activity(activity_id("ACT_MULTIPLE_FISH")); }
+        you.assign_activity(activity_id("ACT_FISH"), to_moves<int>(1_hours));
+        you.activity->placement = bub_to_abs(near);
+        you.activity->do_turn(you);
+        CHECK(
+            you.activity->id() == (in_zone ? activity_id("ACT_TIDY_UP") : activity_id::NULL_ID()));
+        CHECK(you.backlog.empty());
+    }
+
+    SECTION("felling a tree leaves a stump and tires the avatar") {
+        here.ter_set(near, ter_str_id("t_tree"));
+        you.assign_activity(activity_id("ACT_MULTIPLE_CHOP_TREES"));
+        you.assign_activity(activity_id("ACT_CHOP_TREE"), 100);
+        you.activity->placement = bub_to_abs(near);
+        you.activity->add_tool(&give(you, "test_relic_tool"));
+        const auto fatigue = you.get_fatigue();
+        you.activity->moves_left = 0;
+        you.activity->do_turn(you);
+        CHECK(here.ter(near).id() == ter_str_id("t_stump"));
+        CHECK(you.get_fatigue() > fatigue);
+    }
+
+    SECTION("engines of a vehicle that is gone start nothing") {
+        you.controlling_vehicle = true;
+        you.assign_activity(activity_id("ACT_START_ENGINES"), 100);
+        you.activity->placement = bub_to_abs(near);
+        you.activity->values.push_back(1);
+        finish_after_reload(you);
+        CHECK(you.controlling_vehicle);
+    }
+
+    SECTION("training teaches the skill, martial art or spell that the teacher named") {
+        const auto finish_training = [&](const std::string& name) {
+            you.assign_activity(activity_id("ACT_TRAIN"), 100, -1, 0, name);
+            you.activity->values.push_back(1);
+            finish_after_reload(you);
+        };
+        finish_training("fabrication");
+        CHECK(you.get_skill_level(skill_id("fabrication")) == 1);
+        finish_training("test_style_ma1");
+        CHECK(you.martial_arts_data->has_martialart(matype_id("test_style_ma1")));
+        const auto spell = spell_id("test_spell_pew");
+        finish_training(spell.str());
+        REQUIRE(you.magic->knows_spell(spell));
+        const auto xp = you.magic->get_spell(spell).xp();
+        finish_training(spell.str());
+        CHECK(you.magic->get_spell(spell).xp() > xp);
     }
 }

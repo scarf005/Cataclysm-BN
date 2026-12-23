@@ -205,6 +205,8 @@ void cata::detail::reg_spell( sol::state &lua )
         SET_FX_T( gain_levels, void( int ) );
         SET_FX_T( set_level, void( int ) );
         SET_FX_T( get_level, int() const );
+        DOC( "How fast this character learns the spell, to multiply experience with." );
+        SET_FX_T( exp_modifier, float( const Character & ) const );
 
         SET_FX_T( name, std::string() const );
         SET_FX_N_T( description, "desc", std::string() const );

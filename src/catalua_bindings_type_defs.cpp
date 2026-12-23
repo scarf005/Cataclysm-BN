@@ -19,6 +19,7 @@
 #include "mtype.h"
 #include "game/perk.h"
 #include "scenario.h"
+#include "skill.h"
 #include "type_id.h"
 #include "units_volume.h"
 #include "weather/weather.h"
@@ -277,6 +278,13 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
     }
 #undef UT_CLASS
 
+#define UT_CLASS Skill
+    {
+        auto ut = luna::new_usertype<Skill>( lua, luna::no_bases, luna::no_constructor );
+        SET_FX_T( name, std::string() const );
+    }
+#undef UT_CLASS
+
 #define UT_CLASS ter_t
     {
         auto ut = luna::new_usertype<ter_t>( lua, luna::no_bases, luna::no_constructor );
@@ -341,6 +349,10 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         SET_MEMB( transforms_into );
         DOC( "Item group that breaking this gives." );
         luna::set_fx( ut, "bash_drop_group", []( const furn_t &f ) -> std::string { return f.bash.drop_group.str(); } );
+        DOC( "What the furniture turns into when something is planted in it. Nil if nothing can be." );
+        luna::set_fx( ut, "plant_transform", []( const furn_t &f ) -> sol::optional<furn_str_id> {
+            return f.plant ? sol::make_optional( f.plant->transform ) : sol::nullopt;
+        } );
     }
 #undef UT_CLASS
 

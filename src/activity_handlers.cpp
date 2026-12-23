@@ -202,15 +202,11 @@ static const efftype_id effect_narcosis( "narcosis" );
 static const efftype_id effect_pet( "pet" );
 static const efftype_id effect_sleep( "sleep" );
 static const efftype_id effect_under_op( "under_operation" );
-static const efftype_id effect_well_fed( "well_fed" );
 
 static const fault_id fault_bionic_nonsterile( "fault_bionic_nonsterile" );
 
-static const itype_id itype_animal( "animal" );
 static const itype_id itype_battery( "battery" );
 static const itype_id itype_burnt_out_bionic( "burnt_out_bionic" );
-static const itype_id itype_muscle( "muscle" );
-static const itype_id itype_wind( "wind" );
 
 static const zone_type_id zone_type_FARM_PLOT( "FARM_PLOT" );
 
@@ -241,7 +237,6 @@ static const trait_id trait_SPIRITUAL( "SPIRITUAL" );
 static const std::string flag_AUTODOC( "AUTODOC" );
 static const std::string flag_AUTODOC_COUCH( "AUTODOC_COUCH" );
 static const std::string flag_BUTCHER_EQ( "BUTCHER_EQ" );
-static const std::string flag_PLANTABLE( "PLANTABLE" );
 static const std::string flag_TREE( "TREE" );
 
 using namespace activity_handlers;
@@ -255,7 +250,6 @@ activity_handlers::do_turn_functions = {
     { ACT_GAME, game_do_turn },
     { ACT_GENERIC_GAME, generic_game_do_turn },
     { ACT_START_FIRE, start_fire_do_turn },
-    { ACT_TRAIN_SKILL, train_skill_do_turn },
     { ACT_WEAR, wear_do_turn },
     { ACT_MULTIPLE_FISH, multiple_fish_do_turn },
     { ACT_MULTIPLE_CONSTRUCTION, multiple_construction_do_turn },
@@ -276,7 +270,6 @@ activity_handlers::do_turn_functions = {
     { ACT_ARMOR_LAYERS, armor_layers_do_turn },
     { ACT_ATM, atm_do_turn },
     { ACT_CRACKING, cracking_do_turn },
-    { ACT_FISH, fish_do_turn },
     { ACT_REPAIR_ITEM, repair_item_do_turn },
     { ACT_BUTCHER, butcher_do_turn },
     { ACT_BUTCHER_FULL, butcher_do_turn },
@@ -312,13 +305,9 @@ activity_handlers::finish_functions = {
     { ACT_DISMEMBER, butcher_finish },
     { ACT_DISSECT, butcher_finish },
     { ACT_FIRSTAID, firstaid_finish },
-    { ACT_FISH, fish_finish },
     { ACT_RELOAD, reload_finish },
     { ACT_START_FIRE, start_fire_finish },
-    { ACT_TRAIN, train_finish },
-    { ACT_PLANT_SEED, plant_seed_finish },
     { ACT_VEHICLE, vehicle_finish },
-    { ACT_START_ENGINES, start_engines_finish },
     { ACT_PULP, pulp_finish },
     { ACT_CRACKING, cracking_finish },
     { ACT_REPAIR_ITEM, repair_item_finish },
@@ -332,8 +321,6 @@ activity_handlers::finish_functions = {
     { ACT_CONSUME_FOOD_MENU, eat_menu_finish },
     { ACT_CONSUME_DRINK_MENU, eat_menu_finish },
     { ACT_CONSUME_MEDS_MENU, eat_menu_finish },
-    { ACT_CHOP_TREE, chop_tree_finish },
-    { ACT_TRAIN_PET, train_pet_finish },
     { ACT_ROBOT_CONTROL, robot_control_finish },
     { ACT_SPELLCASTING, spellcasting_finish },
     { ACT_STUDY_SPELL, study_spell_finish }
@@ -1828,69 +1815,6 @@ void activity_handlers::start_fire_do_turn( player_activity *act, player *p )
     }
 }
 
-static bool magic_train( player_activity *act, player *p )
-{
-    if( !p ) {
-        return false;
-    }
-    const spell_id &sp_id = spell_id( act->name );
-    if( sp_id.is_valid() ) {
-        const bool knows = g->u.magic->knows_spell( sp_id );
-        if( knows ) {
-            spell &studying = p->magic->get_spell( sp_id );
-            const int expert_multiplier = act->values.empty() ? 0 : act->values[0];
-            const int xp = roll_remainder( studying.exp_modifier( *p ) * expert_multiplier );
-            studying.gain_exp( xp );
-            p->add_msg_if_player( m_good, _( "You learn a little about the spell: %s" ),
-                                  sp_id->name );
-        } else {
-            p->magic->learn_spell( act->name, *p );
-            // you can decline to learn this spell , as it may lock you out of other magic.
-            if( p->magic->knows_spell( sp_id ) ) {
-                add_msg( m_good, _( "You learn %s." ), sp_id->name.translated() );
-            } else {
-                act->set_to_null();
-            }
-        }
-        return true;
-    }
-    return false;
-}
-
-void activity_handlers::train_finish( player_activity *act, player *p )
-{
-    const skill_id sk( act->name );
-    if( sk.is_valid() ) {
-        const Skill &skill = sk.obj();
-        std::string skill_name = skill.name();
-        int old_skill_level = p->get_skill_level( sk );
-        p->get_skill_level_object( sk ).train( 100 * ( old_skill_level + 1 ), true );
-        int new_skill_level = p->get_skill_level( sk );
-        if( old_skill_level != new_skill_level ) {
-            add_msg( m_good, _( "You finish training %s to level %d." ),
-                     skill_name, new_skill_level );
-            g->events().send<event_type::gains_skill_level>( p->getID(), sk, new_skill_level );
-        } else {
-            add_msg( m_good, _( "You get some training in %s." ), skill_name );
-        }
-        act->set_to_null();
-        return;
-    }
-
-    const matype_id &ma_id = matype_id( act->name );
-    if( ma_id.is_valid() ) {
-        const martialart &mastyle = ma_id.obj();
-        // Trained martial arts,
-        g->events().send<event_type::learns_martial_art>( p->getID(), ma_id );
-        p->martial_arts_data->learn_style( mastyle.id, p->is_avatar() );
-    } else if( !magic_train( act, p ) ) {
-        debugmsg( "train_finish without a valid skill or style or spell name" );
-    }
-
-    act->set_to_null();
-    return;
-}
-
 void activity_handlers::vehicle_finish( player_activity *act, player *p )
 {
     map &here = get_map();
@@ -1940,77 +1864,6 @@ void activity_handlers::vehicle_finish( player_activity *act, player *p )
 }
 
 
-
-void activity_handlers::start_engines_finish( player_activity *act, player *p )
-{
-    act->set_to_null();
-    vehicle *veh = g->remoteveh();
-    map &here = get_map();
-    if( !veh ) {
-        veh = veh_pointer_or_null( here.veh_at( act->placement ) );
-        if( !veh ) {
-            return;
-        }
-    }
-
-    int attempted = 0;
-    int non_muscle_attempted = 0;
-    int started = 0;
-    int non_muscle_started = 0;
-    int non_combustion_started = 0;
-    const bool take_control = act->values[0];
-
-    for( size_t e = 0; e < veh->engines.size(); ++e ) {
-        if( veh->is_engine_on( e ) ) {
-            attempted++;
-            if( !veh->is_engine_type( e, itype_muscle ) &&
-                !veh->is_engine_type( e, itype_animal ) && !veh->is_engine_type( e, itype_wind ) ) {
-                non_muscle_attempted++;
-            }
-            if( veh->start_engine( e ) ) {
-                started++;
-                if( !veh->is_engine_type( e, itype_muscle ) &&
-                    !veh->is_engine_type( e, itype_animal ) && !veh->is_engine_type( e, itype_wind ) ) {
-                    non_muscle_started++;
-                } else {
-                    non_combustion_started++;
-                }
-            }
-        }
-    }
-
-    //Did any engines start?
-    veh->engine_on = started;
-    //init working engine noise
-    sfx::do_vehicle_engine_sfx();
-
-    if( attempted == 0 ) {
-        add_msg( m_info, _( "The %s doesn't have an engine!" ), veh->name );
-    } else if( non_muscle_attempted > 0 ) {
-        //Some non-muscle engines tried to start
-        if( non_muscle_attempted == non_muscle_started ) {
-            //All of the non-muscle engines started
-            add_msg( vgettext( "The %s's engine starts up.",
-                               "The %s's engines start up.", non_muscle_started ), veh->name );
-        } else if( non_muscle_started > 0 ) {
-            //Only some of the non-muscle engines started
-            add_msg( vgettext( "One of the %s's engines start up.",
-                               "Some of the %s's engines start up.", non_muscle_started ), veh->name );
-        } else if( non_combustion_started > 0 ) {
-            //Non-combustions "engines" started
-            add_msg( _( "The %s is ready for movement." ), veh->name );
-        } else {
-            //All of the non-muscle engines failed
-            add_msg( m_bad, vgettext( "The %s's engine fails to start.",
-                                      "The %s's engines fail to start.", non_muscle_attempted ), veh->name );
-        }
-    }
-
-    if( take_control && !veh->engine_on && !veh->velocity ) {
-        p->controlling_vehicle = false;
-        add_msg( _( "You let go of the controls." ) );
-    }
-}
 
 void activity_handlers::cracking_finish( player_activity *act, player *p )
 {
@@ -2188,6 +2041,23 @@ void discharge_real_power_source(
 
 } // namespace
 
+auto get_power_tool( const player_activity &activity ) -> item * // *NOPAD*
+{
+    if( const auto type = get_hack_type( activity ) ) {
+        return get_fake_tool( *type, activity );
+    }
+    const auto &tools = activity.get_tools();
+    return tools.empty() || !tools.front() ? nullptr : &*tools.front();
+}
+
+auto drain_power_source( const player_activity &activity, item &tool,
+                         const int original_charges ) -> void
+{
+    if( const auto type = get_hack_type( activity ) ) {
+        discharge_real_power_source( *type, get_position( activity ), tool, original_charges );
+    }
+}
+
 void patch_activity_for_vehicle(
     player_activity &activity,
     const tripoint_bub_ms &veh_part_position,
@@ -2242,92 +2112,6 @@ void patch_activity_for_furniture( player_activity &activity,
 
 } // namespace repair_activity_hack
 } // namespace activity_handlers
-
-void activity_handlers::train_skill_do_turn( player_activity *act, player *p )
-{
-    namespace hack = activity_handlers::repair_activity_hack;
-
-    std::optional<hack::hack_type_t> hack_type = hack::get_hack_type( *act );
-    const tripoint_bub_ms hack_pos = hack_type ? hack::get_position( * act ) : tripoint_bub_ms{};
-    int hack_original_charges = 0;
-    item *main_tool = nullptr;
-    if( hack_type ) {
-        main_tool = hack::get_fake_tool( hack_type.value(), *act );
-        if( main_tool != nullptr ) {
-            hack_original_charges = main_tool ? main_tool->charges : 0;
-        }
-    } else {
-        main_tool = &*act->get_tools().front();
-    }
-    if( main_tool == nullptr ) {
-        debugmsg( "train skill tools array and hack values are empty. this would have caused invalid safe reference error" );
-        act->moves_left = 0;
-        return;
-    }
-    item &skill_training_item = *main_tool;
-    int training_skill_interval = atoi( p->get_value( "training_iuse_skill_interval" ).c_str() );
-
-    if( training_skill_interval <= 0 ) {
-        debugmsg( "training_iuse_skill_interval is invalid ( %d )", training_skill_interval );
-        act->moves_left = 0;
-        return;
-    }
-
-    if( action_time_scale::once_every_this_tick( 1_minutes * training_skill_interval ) ) {
-        // pull metadata. this is probably the easiest way to get this data from the JSON definition
-        std::string training_skill = p->get_value( "training_iuse_skill" );
-        if( training_skill.empty() ) {
-            debugmsg( "training_iuse_skill is empty" );
-            act->moves_left = 0;
-            return;
-        }
-        int training_skill_xp = atoi( p->get_value( "training_iuse_skill_xp" ).c_str() );
-        int training_skill_max_level = atoi( p->get_value( "training_iuse_skill_xp_max_level" ).c_str() );
-        int training_skill_xp_chance = atoi( p->get_value( "training_iuse_skill_xp_chance" ).c_str() );
-        int training_skill_fatigue = atoi( p->get_value( "training_iuse_skill_fatigue" ).c_str() );
-
-        p->mod_fatigue( training_skill_fatigue );
-        p->mod_stamina( -training_skill_fatigue * 36 );
-        if( skill_training_item.ammo_remaining() > 0 ) {
-            skill_training_item.ammo_consume( 1, p->bub_pos() );
-            if( hack_type.has_value() ) {
-                hack::discharge_real_power_source(
-                    hack_type.value(),
-                    hack_pos,
-                    skill_training_item,
-                    hack_original_charges
-                );
-            }
-        } else if( skill_training_item.ammo_required() > 0 ) {
-            act->moves_left = 0;
-            add_msg( m_info, _( "The %s runs out of power." ), skill_training_item.tname() );
-            return;
-        }
-        if( p->get_skill_level( skill_id( training_skill ) ) >= training_skill_max_level ) {
-            act->moves_left = 0;
-            add_msg( m_info, _( "You can no longer learn anything from this." ) );
-            return;
-        }
-        if( rng( 1, 100 ) < training_skill_xp_chance ) {
-            p->practice( skill_id( training_skill ), training_skill_xp,
-                         training_skill_max_level );
-        }
-    }
-
-    // needs rest
-    if( p->get_fatigue() >= fatigue_levels::dead_tired ) {
-        if( hack_type.has_value() ) {
-            hack::discharge_real_power_source(
-                hack_type.value(),
-                hack_pos,
-                skill_training_item,
-                hack_original_charges
-            );
-        }
-        act->moves_left = 0;
-        add_msg( m_info, _( "You're too tired to continue." ) );
-    }
-}
 
 void activity_handlers::repair_item_finish( player_activity *act, player *p )
 {
@@ -2757,86 +2541,6 @@ void activity_handlers::armor_layers_do_turn( player_activity *, player *p )
 void activity_handlers::atm_do_turn( player_activity *, player *p )
 {
     iexamine::atm( *p, p->bub_pos() );
-}
-
-// fish-with-rod fish catching function.
-static void rod_fish( player *p,
-                      const weighted_int_list<std::pair<std::string, int>> &fishables )
-{
-    map &here = get_map();
-    const std::pair<std::string, int> *caught = fishables.pick();
-    if( caught->first.contains( "fish" ) ) {
-        const std::vector<mtype_id> fish_group = MonsterGroupManager::GetMonstersFromGroup(
-                    mongroup_id( "GROUP_FISH" ) );
-        const mtype_id fish_mon = random_entry_ref( fish_group );
-        here.add_item_or_charges(
-            p->bub_pos(), item::make_corpse( fish_mon, calendar::turn +
-                                             rng( 0_turns, 3_hours ) ) );
-
-        p->add_msg_if_player( m_good, _( "You caught a %s." ), fish_mon.obj().nname() );
-    } else {
-        itype_id possible( caught->first );
-        if( possible.is_valid() ) {
-            here.add_item_or_charges( p->bub_pos(), item::spawn( caught->first, calendar::turn,
-                                      caught->second ),
-                                      true );
-            p->add_msg_if_player( m_good, _( "You reeled in %s." ) );
-        }
-    }
-
-    for( item *&elem : here.i_at( p->bub_pos() ) ) {
-        if( elem->is_corpse() && !elem->has_var( "activity_var" ) ) {
-            elem->set_var( "activity_var", p->name );
-        }
-    }
-}
-
-void activity_handlers::fish_do_turn( player_activity *act, player *p )
-{
-    int fishing_mult = iuse::good_fishing_spot( abs_to_bub( act->placement ) );
-    if( fishing_mult == 0 || p->is_blind() ) {
-        act->set_to_null();
-        p->add_msg_if_player( m_info,
-                              _( "You realize fishing here at the moment is pointless, and stop." ) );
-        if( !p->backlog.empty() && p->backlog.front()->id() == ACT_MULTIPLE_FISH ) {
-            p->backlog.clear();
-            p->assign_activity( ACT_TIDY_UP );
-            return;
-        }
-        return;
-    }
-    item &rod = *act->get_tools().front();
-    int fish_chance = 1;
-    int survival_mod = p->get_skill_level( skill_survival );
-    if( rod.has_flag( flag_FISH_POOR ) ) {
-        survival_mod += dice( 1, 8 ); // avg of 4
-    } else if( rod.has_flag( flag_FISH_GOOD ) ) {
-        // Much better chances with a good fishing implement.
-        survival_mod += dice( 3, 6 ); //avg of 10-11
-    }
-    fish_chance += ( survival_mod *  fishing_mult );
-    // no matter the population of fish, your skill and tool limits the ease of catching.
-    fish_chance = std::min( survival_mod * 20, fish_chance );
-    if( x_in_y( fish_chance, 600000 ) ) {//Roughly 1/1000 per turn avg.
-        p->add_msg_if_player( m_good, _( "You feel a tug on your line!" ) );
-        weighted_int_list<std::pair<std::string, int>> caught;
-        caught.add( {"fish", 1}, 1 ); //Hardcoded for now, but can be expanded for magnet fishing or smthn
-        rod_fish( p, caught );
-    }
-    if( action_time_scale::once_every_this_tick( 60_minutes ) ) {
-        p->practice( skill_survival, rng( 1, 3 ) );
-    }
-
-}
-
-void activity_handlers::fish_finish( player_activity *act, player *p )
-{
-    act->set_to_null();
-    p->add_msg_if_player( m_info, _( "You finish fishing" ) );
-    if( !p->backlog.empty() && p->backlog.front()->id() == ACT_MULTIPLE_FISH ) {
-        p->backlog.clear();
-        p->assign_activity( ACT_TIDY_UP );
-    }
 }
 
 void activity_handlers::cracking_do_turn( player_activity *act, player *p )
@@ -3275,40 +2979,6 @@ void activity_handlers::operation_finish( player_activity *act, player *p )
     act->set_to_null();
 }
 
-void activity_handlers::plant_seed_finish( player_activity *act, player *p )
-{
-    map &here = get_map();
-    auto examp = abs_to_bub( act->placement );
-    const itype_id seed_id( act->str_values[0] );
-    std::vector<detached_ptr<item>> used_seed;
-    if( item::count_by_charges( seed_id ) ) {
-        used_seed = p->use_charges( seed_id, 1 );
-    } else {
-        used_seed = p->use_amount( seed_id, 1 );
-    }
-    if( !used_seed.empty() ) {
-        used_seed.front()->set_age( 0_turns );
-        if( used_seed.front()->has_var( "activity_var" ) ) {
-            used_seed.front()->erase_var( "activity_var" );
-        }
-        used_seed.front()->set_flag( flag_HIDDEN_ITEM );
-        here.add_item_or_charges( examp, std::move( used_seed.front() ) );
-        if( here.has_flag_furn( seed_id->seed->required_terrain_flag, examp ) ) {
-            here.furn_set( examp, furn_str_id( here.furn( examp )->plant->transform ) );
-        } else if( seed_id->seed->required_terrain_flag == flag_PLANTABLE ) {
-            here.set( examp, t_dirt, f_plant_seed );
-        } else {
-            here.furn_set( examp, f_plant_seed );
-        }
-        p->add_msg_player_or_npc( _( "You plant some %s." ), _( "<npcname> plants some %s." ),
-                                  item::nname( seed_id ) );
-    }
-    // Go back to what we were doing before
-    // could be player zone activity, or could be NPC multi-farming
-    act->set_to_null();
-    resume_for_multi_activities( *p );
-}
-
 void activity_handlers::tidy_up_do_turn( player_activity *act, player *p )
 {
     generic_multi_activity_handler( *act, *p );
@@ -3481,149 +3151,6 @@ void activity_handlers::eat_menu_finish( player_activity *, player * )
 {
     // Only exists to keep the eat activity alive between turns
     return;
-}
-
-void activity_handlers::chop_tree_finish( player_activity *act, player *p )
-{
-    map &here = get_map();
-    const auto pos = abs_to_bub( act->placement );
-
-    tripoint_rel_ms direction;
-    if( !p->is_npc() ) {
-        if( p->backlog.empty() || p->backlog.front()->id() != ACT_MULTIPLE_CHOP_TREES ) {
-            while( true ) {
-                if( const auto dir = choose_direction(
-                                         _( "Select a direction for the tree to fall in." ) ) ) {
-                    direction = *dir;
-                    break;
-                }
-                // try again
-            }
-        }
-    } else {
-        // Try to safely fell tree
-        std::vector<tripoint_rel_ms> valid_directions;
-
-        for( const auto &elem : here.points_in_radius( pos, 1 ) ) {
-            bool cantuse = false;
-            auto direc = elem - pos;
-            auto proposed_to = pos + point_rel_ms( 3 * direction.x(), 3 * direction.y() );
-            std::vector<tripoint_bub_ms> rough_tree_line = line_to( pos, proposed_to );
-            for( const auto &elem : rough_tree_line ) {
-                // Try not to drop onto a critter
-                if( g->critter_at( elem ) ) {
-                    cantuse = true;
-                    break;
-                }
-
-                ter_t ter = here.ter( elem ).obj();
-                furn_t furn = here.furn( elem ).obj();
-                // Furniture / Terrain test
-                if( elem != pos && ( ter.bash.str_max != -1 || ( furn.id && furn.bash.str_max != -1 ) ) ) {
-                    cantuse = true;
-                    break;
-                }
-                // Vehicle check
-                if( veh_pointer_or_null( here.veh_at( elem ) ) ) {
-                    cantuse = true;
-                    break;
-                }
-            }
-            if( !cantuse ) {
-                // Passed all tests for safe direction, add to the possible routes
-                valid_directions.push_back( direc );
-            }
-        }
-        // Select a random valid direction, or none if empty
-        direction = random_entry( valid_directions, direction );
-    }
-
-    const auto to = pos + 3 * direction.xy() + point( rng( -1, 1 ), rng( -1, 1 ) );
-    std::vector<tripoint_bub_ms> tree = line_to( pos, to, rng( 1, 8 ) );
-    for( const auto &elem : tree ) {
-        here.batter( elem, 300, 5 );
-        here.ter_set( elem, t_trunk );
-    }
-
-    here.ter_set( pos, t_stump );
-    p->add_msg_if_player( m_good, _( "You finish chopping down a tree." ) );
-    here.collapse_at( pos, false, true, false );
-    // sound of falling tree
-    sfx::play_variant_sound( "misc", "timber",
-                             sfx::get_heard_volume( pos, 95 ), false );
-    act->set_to_null();
-
-    // Quality of tool used and assistants can together both reduce intensity of work.
-    if( act->get_tools().empty() ) {
-        debugmsg( "woodcutting item location not set" );
-        return;
-    }
-
-    safe_reference<item> &loc = act->get_tools_mut()[ 0 ];
-    if( !loc ) {
-        debugmsg( "woodcutting item location lost" );
-        return;
-    }
-
-    item *it = &*loc;
-
-    int act_exertion = iuse::chop_moves( *p, *it );
-    p->add_msg_if_player( m_good, _( "You finish chopping down a tree." ) );
-    const std::vector<npc *> helpers = character_funcs::get_crafting_helpers( *p, 3 );
-    act_exertion = act_exertion * ( 10 - helpers.size() ) / 10;
-
-    p->mod_stored_kcal( std::min( -1, -act_exertion / to_moves<int>( 80_seconds ) ) );
-    p->mod_thirst( std::max( 1, act_exertion / to_moves<int>( 12_minutes ) ) );
-    p->mod_fatigue( std::max( 1, act_exertion / to_moves<int>( 6_minutes ) ) );
-    p->mod_stamina( std::min( -1, -act_exertion / to_moves<int>( 10_seconds ) ) );
-
-    resume_for_multi_activities( *p );
-}
-
-void activity_handlers::train_pet_finish( player_activity *act, player *p )
-{
-    auto mon = act->monsters[0].lock();
-    if( mon && mon->type->pet_training &&
-        p->get_skill_level( mon->type->pet_training->skill ) < mon->type->pet_training->min_skill ) {
-        p->add_msg_if_player( m_bad,
-                              _( "You lack the skill to train %s effectively." ),
-                              act->str_values[0] );
-        act->set_to_null();
-        return;
-    }
-    if( !mon ) {
-        act->set_to_null();
-        return;
-    }
-    mon->remove_effect( effect_well_fed );
-    mon->remove_effect( effect_ai_waiting );
-    auto const bonded = p->getID() == mon->bonded_character_id;
-    const skill_id pet_skill = mon->type->pet_training ? mon->type->pet_training->skill :
-                               skill_survival;
-    auto skill_rating = 10 * p->get_skill_level( pet_skill );
-    if( bonded ) { skill_rating *= 2; }
-    if( skill_rating >= 100 || skill_rating >= rng( 0, 100 ) ) {
-        if( mon && mon->type->pet_training ) {
-            mon->training_level = std::min( mon->training_level + 1, mon->type->pet_training->max_level );
-            for( const auto &lf : mon->type->pet_training->level_flags ) {
-                if( lf.level <= mon->training_level ) {
-                    for( const m_flag f : lf.flags ) {
-                        mon->monster_flags.insert( f );
-                    }
-                }
-            }
-            p->add_msg_if_player( m_good,
-                                  _( "Training your %s has paid off!  They are now at training level %d/%d." ),
-                                  act->str_values[0], mon->training_level,
-                                  mon->type->pet_training->max_level );
-        }
-    } else {
-        p->add_msg_if_player( m_neutral,
-                              _( "Training your %s takes time, but they haven't learned anything new yet." ),
-                              act->str_values[0] );
-    }
-    act->set_to_null();
-    mon->on_pet_bonding( p->as_character() );
 }
 
 std::vector<tripoint_bub_ms> get_sorted_tiles_by_distance( const tripoint_bub_ms &coord,

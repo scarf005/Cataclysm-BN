@@ -1,4 +1,3 @@
-#include "activity_handlers.h"
 #include "avatar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
@@ -136,7 +135,8 @@ TEST_CASE("planted_mushroom_cultures_retain_their_traits_when_harvested", "[farm
     here.furn_set(pos, furn_str_id("f_rack_mushroom"));
 
     iexamine::plant_seed(who, pos, itype_id("mushroom_culture"));
-    activity_handlers::plant_seed_finish(who.activity.get(), &who);
+    who.activity->moves_left = 0;
+    who.activity->do_turn(who);
     REQUIRE(here.i_at(pos).size() == 1);
     CHECK(here.i_at(pos).only_item().has_flag(trait));
 

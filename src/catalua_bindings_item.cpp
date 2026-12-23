@@ -339,6 +339,8 @@ void reg_item( sol::state &lua )
         SET_FX( has_var );
         DOC( "Erase variable" );
         SET_FX( erase_var );
+        DOC( "Sets how old the item is." );
+        SET_FX_T( set_age, void( const time_duration & ) );
         DOC( "Erase all variables" );
         SET_FX( clear_vars );
         DOC( "Returns all stored item vars as a table mapping each var name (string) to its raw value (string)." );
@@ -1371,6 +1373,8 @@ void reg_islot( sol::state &lua )
 
         DOC( "Amount of harvested charges of fruits is divided by this number." );
         SET_MEMB_RO( fruit_div );
+        DOC( "Flag that the terrain or furniture to plant in must have." );
+        SET_MEMB_RO( required_terrain_flag );
     }
 #undef UT_CLASS
 

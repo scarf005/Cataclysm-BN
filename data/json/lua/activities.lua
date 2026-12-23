@@ -1,22 +1,32 @@
 -- Turns and ends of the activities that name one of these keys as `on_turn` or `on_finish` in
 -- player_activities.jsonc.
 
+local act_multiple_chop_trees = ActivityTypeId.new("ACT_MULTIPLE_CHOP_TREES")
+local act_multiple_fish = ActivityTypeId.new("ACT_MULTIPLE_FISH")
+local act_tidy_up = ActivityTypeId.new("ACT_TIDY_UP")
 local body_part_mouth = BodyPartTypeId.new("mouth")
 local effect_ai_waiting = EffectTypeId.new("ai_waiting")
 local effect_sheared = EffectTypeId.new("sheared")
 local effect_tied = EffectTypeId.new("tied")
+local effect_well_fed = EffectTypeId.new("well_fed")
+local flag_fish_good = JsonFlagId.new("FISH_GOOD")
+local flag_fish_poor = JsonFlagId.new("FISH_POOR")
 local flag_forage_hallu = JsonFlagId.new("FORAGE_HALLU")
 local flag_forage_poison = JsonFlagId.new("FORAGE_POISON")
 local flag_hidden_hallu = JsonFlagId.new("HIDDEN_HALLU")
+local flag_hidden_item = JsonFlagId.new("HIDDEN_ITEM")
 local flag_hidden_poison = JsonFlagId.new("HIDDEN_POISON")
 local flag_irremovable = JsonFlagId.new("IRREMOVABLE")
+local item_animal = ItypeId.new("animal")
 local item_battery = ItypeId.new("battery")
 local item_log = ItypeId.new("log")
 local item_mind_scan = ItypeId.new("mind_scan_robofac")
+local item_muscle = ItypeId.new("muscle")
 local item_nail = ItypeId.new("nail")
 local item_plank = ItypeId.new("2x4")
 local item_splinter = ItypeId.new("splinter")
 local item_stick_long = ItypeId.new("stick_long")
+local item_wind = ItypeId.new("wind")
 local item_wool_staple = ItypeId.new("wool_staple")
 local morale_feeling_good = MoraleTypeDataId.new("morale_feeling_good")
 local morale_haircut = MoraleTypeDataId.new("morale_haircut")
@@ -34,6 +44,8 @@ local max_planks_per_log = 10
 -- Turning a crank by hand sustains about 7 watts, which is 1 kJ in this many seconds.
 local crank_interval = 144
 local max_skill_to_practice = 99
+-- The chance to catch a fish in a turn is counted in this many.
+local fish_chance_in = 600000
 
 -- An average sheep gives about 10 pounds of wool.
 local wool_per_sheep = 22
@@ -194,6 +206,34 @@ end
 local create_items = function(pos, id, count)
   for _ = 1, count do
     gapi.get_map():create_item_at(pos, id, -1)
+  end
+end
+
+---@param user Character
+---@param ... any
+local tell_user = function(user, ...)
+  if user:is_avatar() then gapi.add_msg(...) end
+end
+
+---Work on many tiles that sent the fisher here ends by tidying up.
+---@param user Character
+local stop_zone_fishing = function(user)
+  if user:get_backlog_activity() ~= act_multiple_fish then return end
+  user:clear_backlog()
+  user:assign_activity(act_tidy_up)
+end
+
+---Lands a fish as a corpse at the feet of the fisher.
+---@param user Character
+local catch_fish = function(user)
+  local map = gapi.get_map()
+  local pos = user:get_pos_ms()
+  local group = monster_groups.get_monsters_from_group(MonsterGroupId.new("GROUP_FISH"))
+  local fish = group[gapi.rng(1, #group)]
+  map:create_corpse_at(pos, fish, gapi.current_turn() + TimeDuration.from_turns(gapi.rng(0, 3 * 60 * 60)))
+  tell_user(user, MsgType.good, string.format(locale.gettext("You caught a %s."), fish:obj():nname(1)))
+  for _, item in pairs(map:get_items_at(pos):items()) do
+    if item:is_corpse() and not item:has_var("activity_var") then mark_result(user, item) end
   end
 end
 
@@ -741,6 +781,288 @@ activities.TOOLMOD_ADD_FINISH = function(params)
   end
   mod:set_flag(flag_irremovable)
   tool:put_in(mod)
+end
+
+---@param params LuaActivityCallbackParams
+activities.PLANT_SEED_FINISH = function(params)
+  local user = params.user
+  local map = gapi.get_map()
+  local pos = gapi.abs_to_bub(params.pos)
+  local id = ItypeId.new(params.activity.str_values[1])
+  local seed_type = id:obj()
+  local seed = user:use_one(id)
+  if seed then
+    seed:set_age(TimeDuration.from_turns(0))
+    seed:erase_var("activity_var")
+    seed:set_flag(flag_hidden_item)
+    map:add_item(pos, seed)
+    local flag = seed_type:slot_seed().required_terrain_flag
+    local planter = map:has_furn_flag_at(flag, pos)
+    local planted = planter and map:get_furn_at(pos):obj():plant_transform() or FurnId.new("f_plant_seed")
+    map:set_furn_at(pos, planted:int_id())
+    -- Seeds for open ground turn the soil back to dirt.
+    if not planter and flag == "PLANTABLE" then map:set_ter_at(pos, TerId.new("t_dirt"):int_id()) end
+    local name = seed_type:get_name(1)
+    user:add_msg_player_or_npc(
+      MsgType.neutral,
+      string.format(locale.gettext("You plant some %s."), name),
+      string.format(locale.gettext("<npcname> plants some %s."), name)
+    )
+  end
+  params.activity:set_to_null()
+  user:resume_multi_activity()
+end
+
+---@param params LuaActivityCallbackParams
+activities.FISH_TURN = function(params)
+  local user = params.user
+  local spot = gapi.good_fishing_spot(gapi.abs_to_bub(params.activity.placement))
+  if spot == 0 or user:is_blind() then
+    params.activity:set_to_null()
+    tell_user(user, MsgType.info, locale.gettext("You realize fishing here at the moment is pointless, and stop."))
+    stop_zone_fishing(user)
+    return
+  end
+  local rod = params.activity.tools[1]
+  if not rod then
+    gdebug.log_error("fishing: the rod is gone")
+    params.activity:set_to_null()
+    return
+  end
+  local skill = user:get_skill_level(skill_survival)
+  if rod:has_flag(flag_fish_poor) then
+    skill = skill + gapi.rng(1, 8)
+  elseif rod:has_flag(flag_fish_good) then
+    for _ = 1, 3 do
+      skill = skill + gapi.rng(1, 6)
+    end
+  end
+  -- Skill and rod limit the catch, however many fish there are.
+  if gapi.x_in_y(math.min(skill * 20, 1 + skill * spot), fish_chance_in) then
+    tell_user(user, MsgType.good, locale.gettext("You feel a tug on your line!"))
+    catch_fish(user)
+  end
+  if gapi.once_every(TimeDuration.from_minutes(60)) then
+    user:practice(skill_survival, gapi.rng(1, 3), max_skill_to_practice, false)
+  end
+end
+
+---@param params LuaActivityCallbackParams
+activities.FISH_FINISH = function(params)
+  params.activity:set_to_null()
+  tell_user(params.user, MsgType.info, locale.gettext("You finish fishing"))
+  stop_zone_fishing(params.user)
+end
+
+---@param params LuaActivityCallbackParams
+activities.CHOP_TREE_FINISH = function(params)
+  local user = params.user
+  local map = gapi.get_map()
+  local pos = gapi.abs_to_bub(params.pos)
+  local direction = TripointRelMs.new(0, 0, 0)
+  if not user:is_npc() then
+    if user:get_backlog_activity() ~= act_multiple_chop_trees then
+      local chosen
+      repeat
+        chosen = gapi.choose_direction(locale.gettext("Select a direction for the tree to fall in."))
+      until chosen
+      direction = chosen
+    end
+  elseif not gapi.get_creature_at(pos) and not map:get_vehicle_at(pos) then
+    -- An NPC lets the tree fall to any of the nine tiles around it.
+    local i = gapi.rng(0, 8)
+    direction = TripointRelMs.new(i % 3 - 1, i // 3 - 1, 0)
+  end
+
+  local to_x = gapi.rng(-1, 1)
+  local to_y = gapi.rng(-1, 1)
+  local to = pos + TripointRelMs.new(3 * direction.x + to_x, 3 * direction.y + to_y, 0)
+  local trunk = TerId.new("t_trunk"):int_id()
+  for _, p in ipairs(gapi.line_to(pos, to, gapi.rng(1, 8))) do
+    map:batter(p, 300, 5)
+    map:set_ter_at(p, trunk)
+  end
+  map:set_ter_at(pos, TerId.new("t_stump"):int_id())
+  local done = locale.gettext("You finish chopping down a tree.")
+  tell_user(user, MsgType.good, done)
+  map:collapse_at(pos)
+  gapi.play_variant_sound("misc", "timber", gapi.get_heard_volume(pos, 95), false)
+  params.activity:set_to_null()
+
+  local tool = params.activity.tools[1]
+  if not tool then
+    gdebug.log_error("chopping a tree: the tool is gone")
+    return
+  end
+  local moves = user:chop_moves(tool)
+  tell_user(user, MsgType.good, done)
+  tire(user, share_work(user, moves), { kcal = 80, thirst = 720, fatigue = 360, stamina = 10 })
+  user:resume_multi_activity()
+end
+
+---@param params LuaActivityCallbackParams
+activities.START_ENGINES_FINISH = function(params)
+  params.activity:set_to_null()
+  local vehicle = gapi.get_remote_vehicle()
+    or (params.pos and gapi.get_map():get_vehicle_at(gapi.abs_to_bub(params.pos)))
+  if not vehicle then return end
+
+  local attempted, fuelled_attempted, started, fuelled_started, other_started = 0, 0, 0, 0, 0
+  for e = 0, vehicle:engine_count() - 1 do
+    if vehicle:is_engine_on(e) then
+      local fuelled = not vehicle:is_engine_type(e, item_muscle)
+        and not vehicle:is_engine_type(e, item_animal)
+        and not vehicle:is_engine_type(e, item_wind)
+      attempted = attempted + 1
+      if fuelled then fuelled_attempted = fuelled_attempted + 1 end
+      if vehicle:start_engine(e) then
+        started = started + 1
+        if fuelled then
+          fuelled_started = fuelled_started + 1
+        else
+          other_started = other_started + 1
+        end
+      end
+    end
+  end
+  vehicle:set_engine_on(started > 0)
+
+  local say = function(text, ...) gapi.add_msg(string.format(text, vehicle:name()), ...) end
+  if attempted == 0 then
+    gapi.add_msg(MsgType.info, string.format(locale.gettext("The %s doesn't have an engine!"), vehicle:name()))
+  elseif fuelled_attempted == 0 then
+    -- Nothing with fuel was switched on.
+  elseif fuelled_attempted == fuelled_started then
+    say(locale.vgettext("The %s's engine starts up.", "The %s's engines start up.", fuelled_started))
+  elseif fuelled_started > 0 then
+    say(locale.vgettext("One of the %s's engines start up.", "Some of the %s's engines start up.", fuelled_started))
+  elseif other_started > 0 then
+    say(locale.gettext("The %s is ready for movement."))
+  else
+    local text = locale.vgettext("The %s's engine fails to start.", "The %s's engines fail to start.", fuelled_attempted)
+    gapi.add_msg(MsgType.bad, string.format(text, vehicle:name()))
+  end
+
+  if params.activity.values[1] ~= 0 and started == 0 and not vehicle:is_moving() then
+    params.user:set_controlling_vehicle(false)
+    gapi.add_msg(locale.gettext("You let go of the controls."))
+  end
+end
+
+---`name` is the skill, martial art or spell that the teacher sells.
+---@param params LuaActivityCallbackParams
+activities.TRAIN_FINISH = function(params)
+  local user = params.user
+  local name = params.activity.name
+  local skill = SkillId.new(name)
+  local style = MartialArtsId.new(name)
+  local spell = SpellTypeId.new(name)
+  if skill:is_valid() then
+    local old = user:get_skill_level(skill)
+    user:get_skill_level_object(skill):train(100 * (old + 1), true)
+    local new = user:get_skill_level(skill)
+    if old ~= new then
+      local text = locale.gettext("You finish training %s to level %d.")
+      gapi.add_msg(MsgType.good, string.format(text, skill:obj():name(), new))
+      gapi.send_event("gains_skill_level", { character = user, skill = name, new_level = new })
+    else
+      gapi.add_msg(MsgType.good, string.format(locale.gettext("You get some training in %s."), skill:obj():name()))
+    end
+  elseif style:is_valid() then
+    gapi.send_event("learns_martial_art", { character = user, martial_art = name })
+    user:learn_style(style)
+  elseif not spell:is_valid() then
+    gdebug.log_error("training finished without a valid skill, style or spell name")
+  elseif gapi.get_avatar():get_magic():knows_spell(spell) then
+    local studying = user:get_magic():get_spell(spell)
+    -- The game counts the experience with single precision before rounding it.
+    local xp = string.unpack("f", string.pack("f", studying:exp_modifier(user) * (params.activity.values[1] or 0)))
+    local whole, rest = math.modf(xp)
+    if rest > 0 and gapi.x_in_y(rest, 1) then whole = whole + 1 end
+    studying:gain_exp(math.tointeger(whole))
+    tell_user(user, MsgType.good, string.format(locale.gettext("You learn a little about the spell: %s"), studying:name()))
+  else
+    user:get_magic():learn_spell(spell, user)
+    -- The player may decline, since a spell can lock out other magic.
+    if user:get_magic():knows_spell(spell) then
+      gapi.add_msg(MsgType.good, string.format(locale.gettext("You learn %s."), user:get_magic():get_spell(spell):name()))
+    end
+  end
+end
+
+---@param params LuaActivityCallbackParams
+activities.TRAIN_PET_FINISH = function(params)
+  local user = params.user
+  local pet = params.activity.monsters[1]
+  if not pet then return end
+  local name = params.activity.str_values[1]
+  local training = pet:get_pet_training()
+  if training and user:get_skill_level(training.skill) < training.min_skill then
+    tell_user(user, MsgType.bad, string.format(locale.gettext("You lack the skill to train %s effectively."), name))
+    return
+  end
+  pet:remove_effect(effect_well_fed)
+  pet:remove_effect(effect_ai_waiting)
+  local rating = 10 * user:get_skill_level(training and training.skill or skill_survival)
+  if pet:is_bonded_to(user) then rating = rating * 2 end
+  if rating < 100 and rating < gapi.rng(0, 100) then
+    local text = locale.gettext("Training your %s takes time, but they haven't learned anything new yet.")
+    tell_user(user, MsgType.neutral, string.format(text, name))
+  elseif training then
+    pet:set_training_level(math.min(pet.training_level + 1, training.max_level))
+    local text = locale.gettext("Training your %s has paid off!  They are now at training level %d/%d.")
+    tell_user(user, MsgType.good, string.format(text, name, pet.training_level, training.max_level))
+  end
+  params.activity:set_to_null()
+  pet:on_pet_bonding(user)
+end
+
+---The character stores what the training item teaches when the training starts.
+---@param params LuaActivityCallbackParams
+activities.TRAIN_SKILL_TURN = function(params)
+  local user = params.user
+  local activity = params.activity
+  local stop = function(text)
+    activity.moves_left = 0
+    if text then gapi.add_msg(MsgType.info, text) end
+  end
+  local fail = function(text)
+    gdebug.log_error(text)
+    stop()
+  end
+  local tool = activity:get_power_tool()
+  if not tool then return fail("training: the tool is gone") end
+  local charges = tool.charges
+  local number = function(key) return math.tointeger(tonumber(user:get_value(key)) or 0) end
+  local interval = number("training_iuse_skill_interval")
+  if interval <= 0 then return fail("training_iuse_skill_interval is invalid") end
+
+  if gapi.once_every(TimeDuration.from_minutes(interval)) then
+    local name = user:get_value("training_iuse_skill")
+    if name == "" then return fail("training_iuse_skill is empty") end
+    local skill = SkillId.new(name)
+    local max_level = number("training_iuse_skill_xp_max_level")
+    local fatigue = number("training_iuse_skill_fatigue")
+    user:mod_fatigue(fatigue)
+    user:mod_stamina(-fatigue * 36)
+    if tool:ammo_remaining() > 0 then
+      tool:ammo_consume(1, user:get_pos_ms())
+      activity:drain_power_source(tool, charges)
+    elseif tool:ammo_required() > 0 then
+      return stop(string.format(locale.gettext("The %s runs out of power."), tool:tname(1, true, 0)))
+    end
+    if user:get_skill_level(skill) >= max_level then
+      return stop(locale.gettext("You can no longer learn anything from this."))
+    end
+    if gapi.rng(1, 100) < number("training_iuse_skill_xp_chance") then
+      user:practice(skill, number("training_iuse_skill_xp"), max_level, false)
+    end
+  end
+
+  if user:get_fatigue() >= fatigue_dead_tired then
+    activity:drain_power_source(tool, charges)
+    stop(locale.gettext("You're too tired to continue."))
+  end
 end
 
 ---@param params LuaActivityCallbackParams

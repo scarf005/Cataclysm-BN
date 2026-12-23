@@ -220,6 +220,13 @@ auto reg_player_activity( sol::state &lua ) -> void
         | std::views::transform( []( const auto & tool ) -> item * { return &*tool; } ) // *NOPAD*
         | std::ranges::to<std::vector<item *>>();
     } );
+    DOC( "The tile that the game stored when it started the activity, if it stored one." );
+    luna::set_prop( ut, "placement", []( const player_activity & act ) -> tripoint_abs_ms { return act.placement; } );
+    DOC( "The tool of a training activity: the first of `tools`, or a stand-in for the furniture or vehicle tool that draws from its power source." );
+    luna::set_fx( ut, "get_power_tool", &activity_handlers::repair_activity_hack::get_power_tool );
+    DOC( "Takes from the furniture or vehicle what the stand-in has used since it had `original_charges`." );
+    luna::set_fx( ut, "drain_power_source",
+                  &activity_handlers::repair_activity_hack::drain_power_source );
     DOC( "Creatures this activity works on. Leaves out those that no longer exist." );
     luna::set_prop( ut, "monsters", []( const player_activity & act ) -> std::vector<monster *> {
         return act.monsters
@@ -546,6 +553,28 @@ void cata::detail::reg_monster( sol::state &lua )
         SET_MEMB_RO( training_level );
         DOC( "Bond level with the character this pet is bonded to." );
         SET_MEMB_RO( pet_bond_level );
+        DOC( "How this kind of pet is trained: `skill`, `min_skill` and `max_level`. Nil if it cannot be." );
+        luna::set_fx( ut, "get_pet_training", []( const monster & m, sol::this_state lua ) -> sol::optional<sol::table> {
+            const auto &training = m.type->pet_training;
+            if( !training ) { return sol::nullopt; }
+            return sol::state_view( lua ).create_table_with( "skill", training->skill,
+                    "min_skill", training->min_skill, "max_level", training->max_level );
+        } );
+        DOC( "Sets the training level and adds the flags that the type gives up to it." );
+        luna::set_fx( ut, "set_training_level", []( monster & m, const int level )
+        {
+            m.training_level = level;
+            if( !m.type->pet_training ) { return; }
+            for( const auto &lf : m.type->pet_training->level_flags ) {
+                if( lf.level <= level ) { m.monster_flags.insert( lf.flags.begin(), lf.flags.end() ); }
+            }
+        } );
+        DOC( "Whether the pet is bonded to this character." );
+        luna::set_fx( ut, "is_bonded_to", []( const monster & m, const Character & who ) -> bool {
+            return who.getID() == m.bonded_character_id;
+        } );
+        DOC( "Lets time spent with this character count towards a bond." );
+        SET_FX( on_pet_bonding );
 
         // Methods
         // I really don't want to break the uniformity, but...
@@ -1394,8 +1423,18 @@ void cata::detail::reg_character( sol::state &lua )
             return res;
         } );
 
-        SET_FX_T( assign_activity,
-                  void( const activity_id &, int, int, int, const std::string & ) );
+        luna::set_fx( ut, "assign_activity", sol::overload(
+        []( UT_CLASS & c, const activity_id & type ) { c.assign_activity( type ); },
+        []( UT_CLASS & c, const activity_id & type, int moves, int index, int pos, const std::string & name )
+        {
+            c.assign_activity( type, moves, index, pos, name );
+        } ) );
+        DOC( "The activity that waits for the current one, or nil." );
+        luna::set_fx( ut, "get_backlog_activity", []( const UT_CLASS & c ) -> sol::optional<activity_id> {
+            return c.backlog.empty() ? sol::nullopt : sol::make_optional( c.backlog.front()->id() );
+        } );
+        DOC( "Forgets the activities that wait for the current one." );
+        luna::set_fx( ut, "clear_backlog", []( UT_CLASS & c ) { c.backlog.clear(); } );
 
         DOC( "Assigns a Lua-backed activity.  " );
         DOC( "The callbacks receive a table with keys `user` (Character), `activity` (PlayerActivity), `name`, `data` and `pos`.  " );
@@ -1598,6 +1637,11 @@ void cata::detail::reg_character( sol::state &lua )
             return c.use_charges( what, qty, [&filter]( const item & it ) { return filter( it ); } );
         } ) );
         SET_FX( use_charges_if_avail );
+        DOC( "Takes one of an item, or one charge of an item counted in charges, ready to place elsewhere. Nil if there is none." );
+        luna::set_fx( ut, "use_one", []( UT_CLASS & c, const itype_id & what ) -> detached_ptr<item> {
+            auto used = item::count_by_charges( what ) ? c.use_charges( what, 1 ) : c.use_amount( what, 1 );
+            return used.empty() ? detached_ptr<item>() : std::move( used.front() );
+        } );
         DOC( "Uses up charges of this exact item. Returns true if that destroyed the item." );
         SET_FX_T( consume_charges, bool( item &, int ) );
         DOC( "Shows the first text for the avatar, or the second for an NPC in sight. `<npcname>` becomes the name of the NPC." );
@@ -1605,6 +1649,12 @@ void cata::detail::reg_character( sol::state &lua )
         const std::string & player_text, const std::string & npc_text ) -> void {
             c.add_msg_player_or_npc( type, player_text, npc_text );
         } );
+        DOC( "Learns a martial art, with the messages for the avatar." );
+        luna::set_fx( ut, "learn_style", []( UT_CLASS & c, const matype_id & style )
+        {
+            c.martial_arts_data->learn_style( style, c.is_avatar() );
+        } );
+        luna::set_fx( ut, "set_controlling_vehicle", []( UT_CLASS & c, const bool on ) { c.controlling_vehicle = on; } );
         DOC( "Goes back to the work on many tiles that assigned the current activity. Returns false if there is none." );
         luna::set_fx( ut, "resume_multi_activity", []( UT_CLASS & c ) -> bool {
             return activity_handlers::resume_for_multi_activities( *c.as_player() );

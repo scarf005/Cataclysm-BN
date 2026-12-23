@@ -63,6 +63,7 @@
 
 #include "dimension_info.h"
 #include "map_iterator.h"
+#include "vehicle/vehicle.h"
 #include "overmap/overmap.h"
 #include "overmap/overmap_place.h"
 #include "overmap/overmap_special.h"
@@ -827,6 +828,18 @@ void cata::detail::reg_game_api( sol::state &lua )
     } );
     DOC( "Returns a counter that changes whenever the traits of a character may change: a mutation is gained or lost, or an enchantment grants or removes one." );
     luna::set_fx( lib, "trait_generation", &character_trait_generation );
+    DOC( "True with the chance `x` in `y`." );
+    luna::set_fx( lib, "x_in_y", []( const double x, const double y ) -> bool { return x_in_y( x, y ); } );
+    DOC( "The points of a straight line, without its start. `t` picks one of the lines between two points." );
+    luna::set_fx( lib, "line_to", []( const tripoint_bub_ms & from, const tripoint_bub_ms & to,
+                                      const int t ) -> std::vector<tripoint_bub_ms> { return line_to( from, to, t ); } );
+    DOC( "How good the water at a tile is for fishing, from 0 for none to 5." );
+    luna::set_fx( lib, "good_fishing_spot", &iuse::good_fishing_spot );
+    DOC( "The vehicle that the avatar controls from afar, or nil." );
+    luna::set_fx( lib, "get_remote_vehicle", []() -> sol::optional<wrapped_vehicle> {
+        auto *const veh = g->remoteveh();
+        return veh ? sol::optional<wrapped_vehicle>( wrapped_vehicle{ .pos = veh->bub_ms_location(), .v = veh } ) : sol::nullopt;
+    } );
     DOC( "Whether a multiple of `interval` passed in this turn. Use it in on_turn, since a turn can cover more than a second." );
     luna::set_fx( lib, "once_every", []( const time_duration & interval ) -> bool { return action_time_scale::once_every_this_tick( interval ); } );
     luna::set_fx( lib, "season_length", []() -> time_duration { return calendar::season_length(); } );
