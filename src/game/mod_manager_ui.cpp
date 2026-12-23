@@ -10,6 +10,9 @@
 
 #include <algorithm>
 #include <exception>
+#include <iterator>
+#include <utility>
+#include <vector>
 
 mod_ui::mod_ui(mod_manager& mman): active_manager(mman), mm_tree(active_manager.get_tree()) {}
 
@@ -142,7 +145,9 @@ static void check_conflict(
 
 static void check_conflicts(
     const mod_id& mod, const std::vector<mod_id>& active_list, std::vector<conflict_pair>& ret) {
-    for (const auto& elem : active_list) { check_conflict(mod, elem, ret); }
+    for (const auto& elem : active_list) {
+        if (elem.is_valid()) { check_conflict(mod, elem, ret); }
+    }
 }
 
 auto mod_ui::try_add(const mod_id& mod_to_add, std::vector<mod_id>& active_list) -> ret_val<bool> {
@@ -176,17 +181,16 @@ auto mod_ui::try_add(const mod_id& mod_to_add, std::vector<mod_id>& active_list)
             fmt_conflicts(conflicts));
     }
 
-    // check to see if mod is a core, and if so check to see if there is already a core in the mod
-    // list
-    if (mod.core) {
-        //  (more than 0 active elements) && (active[0] is a CORE) && active[0] is not the add
-        //  candidate
-        if (!active_list.empty() && active_list[0]->core && active_list[0] != mod_to_add) {
-            // remove existing core
-            try_rem(0, active_list);
+    const auto remove_core = [&] {
+        const auto core = std::ranges::find_if(active_list, [](const mod_id& id) {
+            return id.is_valid() && id->core;
+        });
+        if (core != active_list.end()) {
+            try_rem(std::distance(active_list.begin(), core), active_list);
         }
-
-        // add to start of active_list if it doesn't already exist in it
+    };
+    if (mod.core) {
+        remove_core();
         active_list.insert(active_list.begin(), mod_to_add);
     } else {
         // now check dependencies and add them as necessary
@@ -203,8 +207,8 @@ auto mod_ui::try_add(const mod_id& mod_to_add, std::vector<mod_id>& active_list)
             }
         }
 
-        if (new_core && !active_list.empty()) {
-            try_rem(0, active_list);
+        if (new_core) {
+            remove_core();
             active_list.insert(active_list.begin(), mods_to_add[0]);
             mods_to_add.erase(mods_to_add.begin());
         }
@@ -218,101 +222,32 @@ auto mod_ui::try_add(const mod_id& mod_to_add, std::vector<mod_id>& active_list)
 }
 
 void mod_ui::try_rem(size_t selection, std::vector<mod_id>& active_list) {
-    // first make sure that what we are looking for exists in the list
-    if (selection >= active_list.size()) {
-        // trying to access an out of bounds value! quit early
-        return;
-    }
-    const mod_id sel_string = active_list[selection];
-
-    const MOD_INFORMATION& mod = *active_list[selection];
-
-    std::vector<mod_id> dependents = mm_tree.get_dependents_of_X_as_strings(mod.ident);
-
-    // search through the rest of the active list for mods that depend on this one
-    for (auto& i : dependents) {
-        auto rem = std::ranges::find(active_list, i);
-        if (rem != active_list.end()) { active_list.erase(rem); }
-    }
-    auto rem = std::ranges::find(active_list, sel_string);
-    if (rem != active_list.end()) { active_list.erase(rem); }
+    if (selection >= active_list.size()) { return; }
+    const auto selected = active_list[selection];
+    const auto dependents = mm_tree.get_dependents_of_X_as_strings(selected);
+    std::erase_if(active_list, [&](const mod_id& id) {
+        return id == selected || std::ranges::contains(dependents, id);
+    });
 }
 
 void mod_ui::try_shift(char direction, size_t& selection, std::vector<mod_id>& active_list) {
-    // error catch for out of bounds
-    if (selection >= active_list.size()) { return; }
-
-    // eliminates 'uninitialized variable' warning
-    size_t newsel = 0;
-    size_t oldsel = 0;
-    int selshift = 0;
-
-    // shift up (towards 0)
     if (direction == '+' && can_shift_up(selection, active_list)) {
-        // see if the mod at selection-1 is a) a core, or b) is depended on by this mod
-        newsel = selection - 1;
-        oldsel = selection;
-
-        selshift = -1;
+        std::swap(active_list[selection], active_list[selection - 1]);
+        --selection;
+    } else if (direction == '-' && can_shift_down(selection, active_list)) {
+        std::swap(active_list[selection], active_list[selection + 1]);
+        ++selection;
     }
-    // shift down (towards active_list.size()-1)
-    else if (direction == '-' && can_shift_down(selection, active_list)) {
-        newsel = selection;
-        oldsel = selection + 1;
-
-        selshift = +1;
-    } else {
-        return;
-    }
-
-    mod_id modstring = active_list[newsel];
-    mod_id selstring = active_list[oldsel];
-
-    // we can shift!
-    // switch values!
-    active_list[newsel] = selstring;
-    active_list[oldsel] = modstring;
-
-    selection += selshift;
 }
 
 auto mod_ui::can_shift_up(size_t selection, const std::vector<mod_id>& active_list) -> bool {
-    // error catch for out of bounds
-    if (selection >= active_list.size()) { return false; }
-    // dependencies of this active element
-    std::vector<mod_id> dependencies = mm_tree.get_dependencies_of_X_as_strings(
-        active_list[selection]);
-
-    // figure out if we can move up!
-    if (selection == 0) {
-        // can't move up, don't bother trying
-        return false;
-    }
-    // see if the mod at selection-1 is a) a core, or b) is depended on by this mod
-    int newsel = selection - 1;
-
-    mod_id newsel_id = active_list[newsel];
-    bool newsel_is_dependency = std::ranges::contains(dependencies, newsel_id);
-
-    return !newsel_id->core && !newsel_is_dependency;
+    if (selection == 0 || selection >= active_list.size()) { return false; }
+    const auto& before = active_list[selection - 1];
+    return !(before.is_valid() && before->core)
+        && !std::ranges::
+               contains(mm_tree.get_dependencies_of_X_as_strings(active_list[selection]), before);
 }
 
 auto mod_ui::can_shift_down(size_t selection, const std::vector<mod_id>& active_list) -> bool {
-    // error catch for out of bounds
-    if (selection >= active_list.size()) { return false; }
-    std::vector<mod_id> dependents = mm_tree.get_dependents_of_X_as_strings(active_list[selection]);
-
-    // figure out if we can move down!
-    if (selection == active_list.size() - 1) {
-        // can't move down, don't bother trying
-        return false;
-    }
-    int newsel = selection;
-    int oldsel = selection + 1;
-
-    mod_id modstring = active_list[newsel];
-    mod_id selstring = active_list[oldsel];
-    bool sel_is_dependency = std::ranges::contains(dependents, selstring);
-
-    return !modstring->core && !sel_is_dependency;
+    return selection < active_list.size() && can_shift_up(selection + 1, active_list);
 }

@@ -280,33 +280,52 @@ bool WORLDINFO::save( const bool is_conversion ) const
 
     if( !is_conversion ) {
         const auto savefile = folder_path() + "/" + PATH_INFO::worldoptions();
-        const bool saved = write_to_file( savefile, [&]( std::ostream & fout ) {
-            JsonOut jout( fout );
-
-            jout.start_array();
-
-            for( auto &elem : WORLD_OPTIONS ) {
-                // Skip hidden option because it is set by mod and should not be saved
-                if( !elem.second.getDefaultText().empty() ) {
-                    jout.start_object();
-
-                    jout.member( "info", elem.second.getTooltip() );
-                    jout.member( "default", elem.second.getDefaultText( false ) );
-                    jout.member( "name", elem.first );
-                    jout.member( "value", elem.second.getValue( true ) );
-
-                    jout.end_object();
+        if( has_server() ) {
+            // The server merges these options with entries from mods that are no longer installed.
+            auto values = json::object();
+            for( const auto &[id, option] : WORLD_OPTIONS ) {
+                if( !option.getDefaultText().empty() ) {
+                    values[id] = option.getValue( true );
                 }
             }
-
-            jout.end_array();
-        }, _( "world data" ) );
-        if( !saved ) {
-            return false;
+            try {
+                const auto answer = ask( "world.save_options", {
+                    { "folder", path_parameter( folder_path() ) }, { "options", std::move( values ) },
+                    { "definitions", engine_client::world_options() }
+                } );
+                if( const auto &kept = answer.result.at( "kept" ); kept.is_string() ) {
+                    calculation::tell_player( string_format(
+                                                  _( "The damaged world options file is kept in:\n%s" ), kept.get<std::string>() ) );
+                }
+            } catch( const std::exception &err ) {
+                calculation::tell_player( string_format( _( "Could not save world options: %s" ), err.what() ) );
+                return false;
+            }
+        } else {
+            // Offline mod checks only create temporary worlds.
+            if( file_exist( savefile ) ) {
+                DebugLog( DL::Error, DC::Main ) << "Saving existing world options requires exp-server";
+                return false;
+            }
+            auto initial = json::array();
+            for( const auto &[id, option] : WORLD_OPTIONS ) {
+                if( !option.getDefaultText().empty() ) {
+                    initial.push_back( { { "name", id }, { "value", option.getValue( true ) },
+                        { "info", option.getTooltip() }, { "default", option.getDefaultText( false ) } } );
+                }
+            }
+            if( !write_to_file( savefile, [&]( std::ostream & out ) {
+            out << initial.dump();
+            }, _( "world data" ) ) ) {
+                return false;
+            }
         }
     }
 
-    world_generator->get_mod_manager().save_mods_list( const_cast<WORLDINFO *>( this ) );
+    const auto mods = folder_path() + "/mods.json";
+    if( !file_exist( mods ) && !mod_management::save_mod_list( active_mod_order, mods ) ) {
+        return false;
+    }
 
     // A blank map.sqlite3 remembers the choice of the format for a new world.
     create_database( *this );

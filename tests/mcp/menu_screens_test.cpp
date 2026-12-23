@@ -2,10 +2,13 @@
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "engine_client/engine_client_component.h"
+#include "filesystem.h"
 #include "game.h"
 #include "main_menu.h"
+#include "mod_manager.h"
 #include "options_helpers.h"
 #include "player_helpers.h"
+#include "utils/path_info.h"
 #include "worldfactory.h"
 
 #include <algorithm>
@@ -102,6 +105,53 @@ auto abort_worldgen(const snapshot_t& snapshot) -> input_event {
 }
 
 } // namespace
+
+/// The editor must show a missing mod, let it be selected and preserve its place on save.
+TEST_CASE("editing_world_mods_preserves_missing_entries", "[menu_screens][missing_mod]") {
+    const auto guard = screen_guard{};
+    auto factory = worldfactory{};
+    auto info = WORLDINFO("missing_mod_editor");
+    REQUIRE_FALSE(dir_exist(info.folder_path()));
+    const auto cleanup = on_out_of_scope([&] { CHECK(remove_tree(info.folder_path())); });
+    const auto original =
+        std::vector<mod_id>{mod_id("bn"), mod_id("not_installed_for_test"), mod_id("test_data")};
+    info.active_mod_order = original;
+    REQUIRE(info.save());
+    const auto options = info.folder_path() + "/" + PATH_INFO::worldoptions();
+    const auto before = read_entire_file(options);
+    enum class edit { keep, move, remove, cancel };
+    const auto action = GENERATE(edit::keep, edit::move, edit::remove, edit::cancel);
+    auto step = 0;
+    open_stack([&] { factory.edit_active_world_mods(&info); },
+               [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
+                   if (snapshot.context == "YESNO") {
+                       return choose(snapshot, action == edit::cancel ? "option:1" : yes_row);
+                   }
+                   const auto id = std::string{"mod:not_installed_for_test"};
+                   if (step++ == 0) {
+                       const auto& missing = row_of(screen, "mods:active", id);
+                       REQUIRE(missing.parent_id);
+                       CHECK(missing.parent_id->starts_with("category:missing"));
+                       return invoke_event(screen, "mods:pick_active", {.row = id});
+                   }
+                   if (step == 2) {
+                       CHECK(screen.focus_row == id);
+                       if (action == edit::move) {
+                           return invoke_event(screen, "mods:lower", {.row = id});
+                       }
+                       if (action != edit::keep) { return run_action("CONFIRM"); }
+                   }
+                   return run_action("QUIT");
+               });
+    auto expected = original;
+    if (action == edit::remove) { expected.erase(expected.begin() + 1); }
+    if (action == edit::move) { std::swap(expected[1], expected[2]); }
+    CHECK(info.active_mod_order == expected);
+    info.active_mod_order.clear();
+    factory.get_mod_manager().load_mods_list(&info);
+    CHECK(info.active_mod_order == expected);
+    CHECK(read_entire_file(options) == before);
+}
 
 /// The first tab of world generation lists the mods a world can add beside its load order,
 /// inside the three tabs of world generation. A client moves the cursor into either list by its

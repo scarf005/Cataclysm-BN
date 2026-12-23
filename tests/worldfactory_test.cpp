@@ -4,15 +4,51 @@
 #include "debug.h"
 #include "engine_client/world_profile.h"
 #include "filesystem.h"
+#include "game/mod_load_order.h"
 #include "options.h"
 #include "utils/path_info.h"
 #include "world.h"
 #include "worldfactory.h"
 
+#include <algorithm>
 #include <nlohmann/json.hpp>
 #include <ostream>
 #include <set>
 #include <string>
+
+TEST_CASE("finding_the_core_skips_missing_mods", "[world][missing_mod]") {
+    const auto missing = mod_id("not_installed_for_test");
+    const auto core = mod_id("bn");
+    auto order = std::vector<mod_id>{missing, core, missing};
+    const auto warning = capture_debugmsg_during([&] { order = normalize_mod_load_order(order); });
+    CHECK(warning.empty());
+    CHECK(order == std::vector<mod_id>{core, missing});
+}
+
+/// Change a known option with an uninstalled mod's setting on disk. Its value and metadata
+/// must be available when the mod returns, and an option save must not rewrite the mod list.
+TEST_CASE("saving_world_options_keeps_uninstalled_mod_settings", "[world][missing_mod]") {
+    auto info = WORLDINFO("missing_mod_options");
+    REQUIRE_FALSE(dir_exist(info.folder_path()));
+    REQUIRE(assure_dir_exist(info.folder_path()));
+    const auto cleanup = on_out_of_scope([&] { CHECK(remove_tree(info.folder_path())); });
+    const auto file = info.folder_path() + "/" + PATH_INFO::worldoptions();
+    const auto mods = info.folder_path() + "/mods.json";
+    const auto unknown =
+        nlohmann::json{{"name", "MISSING_MOD_OPTION"}, {"value", "only here"}, {"extra", 7}};
+    REQUIRE(write_to_file(
+        file, [&](std::ostream& out) { out << nlohmann::json::array({unknown}).dump(); }, "test"));
+    const auto order = R"([ "bn", "not_installed_for_test" ])";
+    REQUIRE(write_to_file(mods, [&](std::ostream& out) { out << order; }, "test"));
+    REQUIRE(info.load_options());
+    info.WORLD_OPTIONS.at("CITY_SIZE").setValue(4);
+    REQUIRE(info.save());
+    const auto saved = nlohmann::json::parse(read_entire_file(file));
+    CHECK(std::ranges::contains(saved, unknown));
+    CHECK(read_entire_file(mods) == order);
+    REQUIRE(info.load_options());
+    CHECK(info.WORLD_OPTIONS.at("CITY_SIZE").getValue() == "4");
+}
 
 /// World drafts use the same defaults, bounds and choices as the native option page.
 TEST_CASE("world_window_uses_the_engine_options", "[world][world_profile]") {

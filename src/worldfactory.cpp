@@ -72,7 +72,7 @@ auto mod_label_of( const mod_id &mod ) -> mod_label
 {
     const auto id_text = string_format( _( " [%s]" ), mod.str() );
     if( !mod.is_valid() ) {
-        return { .text = _( "N/A" ) + id_text, .color = c_light_red };
+        return { .text = _( "Missing" ) + id_text, .color = c_light_red };
     }
     const auto &info = *mod;
     if( info.obsolete ) {
@@ -908,9 +908,9 @@ void worldfactory::edit_active_world_mods( WORLDINFO *world )
         return true;
     }, nullptr, true );
 
-    if( save_changes ) {
-        world->active_mod_order = new_mod_order;
-        world->save();
+    if( save_changes && new_mod_order != world->active_mod_order &&
+        mod_management::save_mod_list( new_mod_order, world->folder_path() + "/mods.json" ) ) {
+        world->active_mod_order = std::move( new_mod_order );
     }
 }
 
@@ -926,13 +926,15 @@ int worldfactory::show_modselection_window( const catacurses::window &win,
         const std::function<bool()> &on_backtab,
         bool standalone )
 {
-    {
-        std::vector<mod_id> tmp_mod_order;
-        // clear active_mod_order and re-add all the mods, his ensures
-        // that changes (like changing dependencies) get updated
-        tmp_mod_order.swap( active_mod_order );
-        for( auto &elem : tmp_mod_order ) {
-            mman_ui->try_add( elem, active_mod_order );
+    // Refresh dependencies for new worlds. Rebuilding an existing order would drop absent mods
+    // and installed mods whose dependencies are missing.
+    if( !standalone && std::ranges::all_of( active_mod_order, []( const mod_id & id ) {
+    return id.is_valid();
+    } ) ) {
+        std::vector<mod_id> original;
+        original.swap( active_mod_order );
+        for( const auto &id : original ) {
+            mman_ui->try_add( id, active_mod_order );
         }
     }
 
@@ -1051,23 +1053,9 @@ int worldfactory::show_modselection_window( const catacurses::window &win,
 
     // Helper function for determining the currently selected mod
     const auto get_selected_mod = [&]() -> const MOD_INFORMATION* {
-        if( active_header == 0 )
-        {
-            const std::vector<mod_id> &current_tab_mods = all_tabs[iCurrentTab].mods;
-            if( current_tab_mods.empty() ) {
-                return nullptr;
-            } else {
-                return &current_tab_mods[cursel[0]].obj();
-            }
-        } else if( active_header == 1 )
-        {
-            if( active_mod_order.empty() ) {
-                return nullptr;
-            } else {
-                return &active_mod_order[cursel[1]].obj();
-            }
-        }
-        return nullptr;
+        const auto &list = active_header == 0 ? all_tabs[iCurrentTab].mods : active_mod_order;
+        const auto index = cursel[active_header];
+        return index < list.size() && list[index].is_valid() ? &list[index].obj() : nullptr;
     };
 
     const auto recalc_visible = [&]( const std::string & filter_str, bool show_obsolete ) {

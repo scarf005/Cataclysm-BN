@@ -51,6 +51,7 @@
 #include "utils/json_files.h"
 #include "utils/memory_stream.h"
 #include "game/mission.h"
+#include "game/mod_load_order.h"
 #include "mod_manager.h"
 #include "game/monfaction.h"
 #include "mongroup.h"
@@ -913,7 +914,7 @@ static void clear_loaded_data()
     DynamicDataLoader::get_instance().unload_data();
 }
 
-static auto normalize_mod_load_order( std::vector<mod_id> mods ) -> std::vector<mod_id>
+auto normalize_mod_load_order( std::vector<mod_id> mods ) -> std::vector<mod_id>
 {
     auto found = std::set<mod_id> {};
     mods.erase( std::remove_if( mods.begin(), mods.end(), [&found]( const auto & e ) {
@@ -924,7 +925,9 @@ static auto normalize_mod_load_order( std::vector<mod_id> mods ) -> std::vector<
         return false;
     } ), mods.end() );
 
-    const auto core_iter = std::ranges::find_if( mods, []( const auto & e ) { return e->core; } );
+    const auto core_iter = std::ranges::find_if( mods, []( const auto & e ) {
+        return e.is_valid() && e->core;
+    } );
     if( core_iter != mods.end() ) {
         const auto core_pack = *core_iter;
         mods.erase( core_iter );
