@@ -29,12 +29,6 @@ auto use(nlohmann::json findings) -> nlohmann::json;
 /// Whether exp-server makes the maps with this mapgen ID.
 auto makes(const std::string& mapgen_id) -> bool;
 
-/// What the C++ generator still has to add.
-struct rest {
-    bool extras = false;
-    bool spawns = false;
-};
-
 struct square_options {
     /// The monster density of the overmap terrain around it.
     float density = 0.0f;
@@ -42,9 +36,9 @@ struct square_options {
 };
 
 /// Fill the new submaps of `m`. Those that were there before stay as they are. Without an answer
-/// the game stops, so that no hole in the map reaches a save. Nothing changes if exp-server cannot
-/// make this one square.
-auto make(mapgen_constructor& m, const square_options& options) -> std::optional<rest>;
+/// the game stops, so that no hole in the map reaches a save. Returns false if exp-server cannot
+/// make this one square, and then nothing has changed.
+auto make(mapgen_constructor& m, const square_options& options) -> bool;
 
 /// Whether exp-server makes the changes to maps that are there already: updates, map extras and
 /// nested chunks.

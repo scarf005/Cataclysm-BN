@@ -234,6 +234,11 @@ auto settle(const mapgen_constructor& m, const point_omt_sm& corner, vehicle& ve
     veh.refresh_position();
 }
 
+/// A new vehicle has the name of its prototype. Any other name could be from a player.
+auto translate_name(vehicle& veh, const nlohmann::json& save) -> void {
+    if (save.value("name_is_key", false)) { veh.name = _(veh.name); }
+}
+
 /// Whether the game uses this square already, and other parts of it know its vehicles.
 auto is_in_use(const mapgen_constructor& m, const point_omt_sm& corner) -> bool {
     const auto pos = project_combine(m.get_abs_omt(), corner);
@@ -283,9 +288,6 @@ auto change_places(mapgen_constructor& m, const nlohmann::json& changes) -> void
     };
     const auto text = [](const nlohmann::json& value) { return value.get<std::string>(); };
 
-    // A vehicle that comes back changed keeps the name that a player may have given to it.
-    auto named = std::set<std::string>{};
-    for (const auto* const veh : m.get_vehicles()) { named.insert(veh->name); }
     if (changes.contains("gone")) {
         auto gone = std::vector<std::pair<point_omt_sm, vehicle*>>{};
         for (const auto& row : changes.at("gone")) {
@@ -345,7 +347,7 @@ auto change_places(mapgen_constructor& m, const nlohmann::json& changes) -> void
             read(row.at(1), *made);
             const auto corner = corners.at(row.at(0).get<size_t>());
             settle(m, corner, *made);
-            if (!named.contains(made->name)) { made->name = _(made->name); }
+            translate_name(*made, row.at(1));
             add_vehicle(m, corner, std::move(made));
         }
     }
@@ -375,9 +377,9 @@ auto fill(const mapgen_constructor& m, const point_omt_sm& corner, const nlohman
     for (const auto& [name, value] : save.items()) {
         if (!std::ranges::contains(first, name)) { load(name, value); }
     }
-    for (const auto& veh : sm.vehicles) {
-        settle(m, corner, *veh);
-        veh->name = _(veh->name);
+    for (const auto i : std::views::iota(size_t{0}, sm.vehicles.size())) {
+        settle(m, corner, *sm.vehicles[i]);
+        translate_name(*sm.vehicles[i], save.at("vehicles").at(i));
     }
 }
 
@@ -527,32 +529,26 @@ auto makes(const std::string& mapgen_id) -> bool {
     return std::ranges::find(lua, nlohmann::json(mapgen_id)) == lua.end();
 }
 
-auto make(mapgen_constructor& m, const square_options& options) -> std::optional<rest> {
-    auto result = std::optional<rest>{};
-    ask(m, {.square = {{"density", options.density}}, .when = options.when},
-        [&](const nlohmann::json& made) {
-            // A new submap is not in the buffer yet.
-            const auto is_kept = [&](const size_t corner) {
-                const auto pos = project_combine(m.get_abs_omt(), corners.at(corner));
-                return m.get_buffer().lookup_submap_in_memory(pos) != nullptr;
-            };
-            if (std::ranges::any_of(std::views::iota(size_t{0}, corners.size()), is_kept)) {
-                DebugLog(DL::Info, DC::MapGen)
-                    << "A part of the square " << m.get_abs_omt() << " was there before";
-            }
-            for (const auto i : std::views::iota(size_t{0}, corners.size())) {
-                if (!is_kept(i)) { fill(m, corners[i], made.at("submaps").at(i)); }
-            }
-            for (const auto& effect : made.at("effects")) {
-                const auto at = effect.at("at").get<std::array<size_t, 2>>();
-                if (!is_kept(at[1] / SEEY * 2 + at[0] / SEEX)) { apply(m, effect, nullptr); }
-            }
-            result = rest{
-                .extras = made.at("rest").at("extras").get<bool>(),
-                .spawns = made.at("rest").at("spawns").get<bool>(),
-            };
-        });
-    return result;
+auto make(mapgen_constructor& m, const square_options& options) -> bool {
+    return ask(m, {.square = {{"density", options.density}}, .when = options.when},
+               [&](const nlohmann::json& made) {
+                   // A new submap is not in the buffer yet.
+                   const auto is_kept = [&](const size_t corner) {
+                       const auto pos = project_combine(m.get_abs_omt(), corners.at(corner));
+                       return m.get_buffer().lookup_submap_in_memory(pos) != nullptr;
+                   };
+                   if (std::ranges::any_of(std::views::iota(size_t{0}, corners.size()), is_kept)) {
+                       DebugLog(DL::Info, DC::MapGen)
+                           << "A part of the square " << m.get_abs_omt() << " was there before";
+                   }
+                   for (const auto i : std::views::iota(size_t{0}, corners.size())) {
+                       if (!is_kept(i)) { fill(m, corners[i], made.at("submaps").at(i)); }
+                   }
+                   for (const auto& effect : made.at("effects")) {
+                       const auto at = effect.at("at").get<std::array<size_t, 2>>();
+                       if (!is_kept(at[1] / SEEY * 2 + at[0] / SEEX)) { apply(m, effect, nullptr); }
+                   }
+               });
 }
 
 auto changes() -> bool { return known.is_object(); }

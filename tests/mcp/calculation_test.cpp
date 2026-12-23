@@ -591,7 +591,6 @@ TEST_CASE("a map from exp-server comes with all its parts", "[calculation][mapge
             {"submaps", submaps},
             {"args", nullptr},
             {"effects", {sign}},
-            {"rest", {{"extras", false}, {"spawns", false}}},
             {"faults",
              {{{"cause", "no such rock"}, {"text", "the first map has no such rock"}},
               {{"cause", "no such rock"}, {"text", "the next map has no such rock"}}}}};
@@ -674,7 +673,6 @@ TEST_CASE("a vehicle from exp-server can be found and wrecked", "[calculation][m
             made["submaps"] = json::array({empty, empty, empty, empty});
             made["submaps"][3]["vehicles"] = json::array({save_of("Car")});
             made["effects"] = json::array({owner("test_owner")});
-            made["rest"] = {{"extras", false}, {"spawns", false}};
         }
         return line_of(request, {{"result", {{"squares", json::array({made})}}}});
     });

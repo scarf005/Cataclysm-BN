@@ -184,20 +184,18 @@ auto mapgen_constructor::generate(
         density = density / 100;
     }
 
-    auto rest = std::optional<mapgen_server::rest>{};
-    if (is_remote) {
+    const auto is_made = [&] {
         ZoneScopedN("generate_remote");
-        rest = mapgen_server::make(*this, {.density = density, .when = when});
-    }
-    if (!rest) {
+        return is_remote && mapgen_server::make(*this, {.density = density, .when = when});
+    }();
+    if (!is_made) {
         ZoneScopedN("generate_draw_map");
         auto dat = mapgendata(omt_pos, *this, density, when, nullptr, omap);
         const auto draw_result = draw_map(dat, draw_options);
         if (draw_result.needs_main_thread()) { return draw_result; }
-        rest = mapgen_server::rest{.extras = true, .spawns = true};
     }
 
-    if (rest->extras) {
+    if (!is_made) {
         ZoneScopedN("generate_extras");
         const auto& region_extras = omap.get_settings(omt_pos).region_extras;
         const auto extra_it = region_extras.find(terrain_type->get_extras());
@@ -237,7 +235,7 @@ auto mapgen_constructor::generate(
     }
     const int spawn_count = roll_remainder(density_multiplier);
 
-    if (rest->spawns) {
+    if (!is_made) {
         ZoneScopedN("generate_static_spawns");
         if (spawns.group && x_in_y(odds_after_density, 100)) {
             int pop = spawn_count * rng(spawns.population.min, spawns.population.max);
