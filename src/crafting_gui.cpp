@@ -211,14 +211,6 @@ struct availability {
 
 };
 
-struct list_nested_options {
-    const recipe *rec = nullptr;
-    const inventory *crafting_inv = nullptr;
-    const std::vector<npc *> *helpers = nullptr;
-    Character *crafter = nullptr;
-    int indent = 0;
-};
-
 auto ensure_availability( Character &crafter,
                           const recipe *rec,
                           std::unordered_map<const recipe *, availability> &availability_cache,

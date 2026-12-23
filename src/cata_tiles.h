@@ -902,8 +902,6 @@ class cata_tiles
         bool would_apply_vision_effects( visibility_type visibility ) const;
         bool apply_vision_effects( const tripoint_bub_ms &pos, visibility_type visibility );
 
-        bool draw_block( const tripoint_bub_ms &p, SDL_Color color, int scale );
-
         auto get_overmap_color( overmapbuffer &o, const tripoint_abs_omt &p ) const
         -> color_tint_pair;
         auto get_terrain_color( const ter_t &t, const map &m, const tripoint_bub_ms &p ) const
@@ -1022,7 +1020,6 @@ class cata_tiles
         void void_sct();
 
         void init_draw_zones( const zone_draw_options &options );
-        void draw_zones_frame( std::multimap<point, formatted_text> &overlay_strings );
         void void_zones();
 
         void init_draw_radiation_override( const tripoint_bub_ms &p, int rad );

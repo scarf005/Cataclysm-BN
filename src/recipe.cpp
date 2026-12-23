@@ -26,7 +26,6 @@
 #include <iterator>
 #include <numeric>
 #include <optional>
-#include <sstream>
 
 
 static const itype_id itype_hotplate( "hotplate" );
@@ -590,43 +589,6 @@ std::function<bool( const item & )> recipe::get_component_filter(
                rotten_filter( component ) &&
                magazine_filter( component );
     };
-}
-
-[[maybe_unused]] static std::string dump_requirements(
-    const requirement_data &reqs,
-    int move_cost,
-    const std::map<skill_id, int> &skills )
-{
-    std::ostringstream os;
-    JsonOut jsout( os, /*pretty_print=*/true );
-
-    jsout.start_object();
-
-    jsout.member( "time" );
-    if( move_cost % 100 == 0 ) {
-        dump_to_json_string( time_duration::from_turns( move_cost / 100 ),
-                             jsout, time_duration::units );
-    } else {
-        // cannot precisely represent the value using time_duration format,
-        // write integer instead.
-        jsout.write( move_cost );
-    }
-
-    jsout.member( "skills" );
-    jsout.start_array( /*wrap=*/!skills.empty() );
-    for( const std::pair<const skill_id, int> &p : skills ) {
-        jsout.start_array();
-        jsout.write( p.first );
-        jsout.write( p.second );
-        jsout.end_array();
-    }
-    jsout.end_array();
-
-    jsout.member( "inline" );
-    reqs.dump( jsout );
-
-    jsout.end_object();
-    return os.str();
 }
 
 bool recipe::hot_result() const

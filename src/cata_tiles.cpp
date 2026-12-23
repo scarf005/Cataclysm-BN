@@ -783,87 +783,6 @@ static SDL_Surface_Ptr create_identity_uv_surface( int w, int h, bool offset_mod
     return surf;
 }
 
-/**
- * Chains a UV modifier onto an existing composite.
- * In offset mode, offsets are added together.
- * In normalized mode, the modifier is used to look up coordinates in the composite.
- */
-[[maybe_unused]] static void chain_uv_modifier(
-    SDL_Surface *composite,
-    SDL_Surface *modifier,
-    bool offset_mode )
-{
-    if( !composite || !modifier ) {
-        return;
-    }
-
-    const int w = std::min( composite->w, modifier->w );
-    const int h = std::min( composite->h, modifier->h );
-
-    if( SDL_MUSTLOCK( composite ) ) {
-        SDL_LockSurface( composite );
-    }
-    if( SDL_MUSTLOCK( modifier ) ) {
-        SDL_LockSurface( modifier );
-    }
-
-    // Temporary copy to avoid reading modified values during iteration
-    struct uv_pixel {
-        Uint8 r, g;
-    };
-    std::vector<uv_pixel> temp_pixels( w * h );
-
-    for( int y = 0; y < h; ++y ) {
-        for( int x = 0; x < w; ++x ) {
-            // Read composite pixel
-            Uint8 comp_r, comp_g, comp_b, comp_a;
-            get_pixel_rgba( composite, x, y, comp_r, comp_g, comp_b, comp_a );
-
-            // Read modifier pixel
-            Uint8 mod_r, mod_g, mod_b, mod_a;
-            get_pixel_rgba( modifier, x, y, mod_r, mod_g, mod_b, mod_a );
-
-            uv_pixel &result = temp_pixels[y * w + x];
-
-            if( offset_mode ) {
-                // Add offsets together (can temporarily exceed bounds)
-                int new_r = static_cast<int>( comp_r ) + ( static_cast<int>( mod_r ) - 127 );
-                int new_g = static_cast<int>( comp_g ) + ( static_cast<int>( mod_g ) - 127 );
-                result.r = static_cast<Uint8>( std::clamp( new_r, 0, 255 ) );
-                result.g = static_cast<Uint8>( std::clamp( new_g, 0, 255 ) );
-            } else {
-                // Normalized: the modifier's UV encodes positions relative to its own
-                // dimensions. Convert to composite space (here at origin, so dst=0).
-                int sample_x = modifier->w > 1 ? ( mod_r * ( modifier->w - 1 ) + 127 ) / 255 : 0;
-                int sample_y = modifier->h > 1 ? ( ( 255 - mod_g ) * ( modifier->h - 1 ) + 127 ) / 255 : 0;
-                sample_x = std::clamp( sample_x, 0, composite->w - 1 );
-                sample_y = std::clamp( sample_y, 0, composite->h - 1 );
-
-                Uint8 sampled_r, sampled_g, sampled_b, sampled_a;
-                get_pixel_rgba( composite, sample_x, sample_y, sampled_r, sampled_g, sampled_b, sampled_a );
-
-                result.r = sampled_r;
-                result.g = sampled_g;
-            }
-        }
-    }
-
-    // Copy results back to composite
-    for( int y = 0; y < h; ++y ) {
-        for( int x = 0; x < w; ++x ) {
-            const uv_pixel &p = temp_pixels[y * w + x];
-            set_pixel_rgba( composite, x, y, p.r, p.g, 0, 255 );
-        }
-    }
-
-    if( SDL_MUSTLOCK( composite ) ) {
-        SDL_UnlockSurface( composite );
-    }
-    if( SDL_MUSTLOCK( modifier ) ) {
-        SDL_UnlockSurface( modifier );
-    }
-}
-
 /** Chains a UV modifier onto composite at a specific position. */
 static void chain_uv_modifier_at(
     SDL_Surface *composite,
@@ -5376,41 +5295,6 @@ std::optional<memorized_terrain_tile>
     return get_map_memory_of_at<vpart_info>( p );
 }
 
-bool cata_tiles::draw_block( const tripoint_bub_ms &p, SDL_Color color, int scale )
-{
-    ZoneScoped;
-    SDL_Rect rect;
-    rect.h = tile_width / scale;
-    rect.w = tile_height / scale;
-
-    if( tile_iso ) {
-        rect.h = ( rect.h * 2 ) / 3;
-        rect.w = ( rect.w * 3 ) / 4;
-    }
-    // translate from player-relative to screen relative tile position
-    point screen;
-    if( tile_iso ) {
-        screen.x = ( ( p.x() - o.x() ) - ( o.y() - p.y() ) + screentile_width - 2 ) * tile_width / 2 +
-                   op.x;
-        // y uses tile_width because width is definitive for iso tiles
-        // tile footprints are half as tall as wide, arbitrarily tall
-        screen.y = ( ( p.y() - o.y() ) - ( p.x() - o.x() ) - 4 ) * tile_width / 4 +
-                   screentile_height * tile_height / 2 + // TODO: more obvious centering math
-                   op.y;
-    } else {
-        screen.x = ( p.x() - o.x() ) * tile_width + op.x;
-        screen.y = ( p.y() - o.y() ) * tile_height + op.y;
-    }
-    rect.x = screen.x + ( tile_width - rect.w ) / 2;
-    rect.y = screen.y + ( tile_height - rect.h ) / 2;
-    if( tile_iso ) {
-        rect.y += tile_height / 8;
-    }
-
-    geometry->rect( renderer, point{ rect.x, rect.y }, rect.w, rect.h, color );
-    return true;
-}
-
 bool cata_tiles::draw_terrain( const tripoint_bub_ms &p, const lit_level ll, int &height_3d,
                                const bool ( &invisible )[5], int z_drop )
 {
@@ -7334,54 +7218,6 @@ void cata_tiles::draw_sct_frame( std::multimap<point, formatted_text> &overlay_s
             }
         }
     }
-}
-
-void cata_tiles::draw_zones_frame( std::multimap<point, formatted_text> &overlay_strings )
-{
-    const bool has_custom_points = !zone_points.empty();
-    const auto min_local = has_custom_points ?
-                           point_bub_ms( std::ranges::min( zone_points, {},
-    []( const tripoint_bub_ms & p ) { return p.x(); } ).x(),
-    std::ranges::min( zone_points, {},
-    []( const tripoint_bub_ms & p ) { return p.y(); } ).y() ) :
-        zone_offset.xy() + zone_start.xy();
-    const auto max_local = has_custom_points ?
-                           point_bub_ms( std::ranges::max( zone_points, {},
-    []( const tripoint_bub_ms & p ) { return p.x(); } ).x(),
-    std::ranges::max( zone_points, {},
-    []( const tripoint_bub_ms & p ) { return p.y(); } ).y() ) :
-        zone_offset.xy() + zone_end.xy();
-    const tripoint_bub_ms center_local( ( min_local.x() + max_local.x() ) / 2,
-                                        ( min_local.y() + max_local.y() ) / 2, get_avatar().bub_pos().z() );
-    const auto lookup_local = has_custom_points ?
-                              tripoint_bub_ms( zone_points.front().xy(), zone_points.front().z() ) :
-                              center_local;
-
-    // get_zone_at expects absolute coordinates
-    const zone_data *zone = zone_manager::get_manager().get_zone_at(
-                                bub_to_abs( lookup_local ) );
-
-    if( has_custom_points ) {
-        if( zone ) {
-            overlay_strings.emplace( player_to_screen( center_local.xy() ),
-                                     formatted_text( zone->get_name(), catacurses::white,
-                                             direction::NORTH ) );
-        }
-        return;
-    }
-
-    const point screen_tl = player_to_screen( min_local );
-    const point screen_br = player_to_screen( max_local ) + point( tile_width, tile_height );
-
-    draw_zone_overlay( {
-        .renderer = renderer,
-        .rect = { screen_tl.x, screen_tl.y, screen_br.x - screen_tl.x, screen_br.y - screen_tl.y },
-        .color = zone
-        ? curses_color_to_SDL( zone->get_type().obj().color() )
-        : curses_color_to_SDL( c_light_green ),
-        .overlay_strings = overlay_strings,
-        .name = zone ? zone->get_name() : "",
-    } );
 }
 
 void cata_tiles::draw_footsteps_frame( const tripoint_bub_ms &center )
