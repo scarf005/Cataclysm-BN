@@ -86,8 +86,6 @@
 static const activity_id ACT_RELOAD( "ACT_RELOAD" );
 
 static const ammo_effect_str_id ammo_effect_NO_OVERSHOOT( "NO_OVERSHOOT" );
-static const ammo_effect_str_id ammo_effect_BLINDS_EYES( "BLINDS_EYES" );
-static const ammo_effect_str_id ammo_effect_NO_DAMAGE_SCALING( "NO_DAMAGE_SCALING" );
 static const ammo_effect_str_id ammo_effect_APPLY_SAP( "APPLY_SAP" );
 
 static const efftype_id effect_ai_controlled( "ai_controlled" );
@@ -187,7 +185,6 @@ static const mtype_id mon_breather_hub( "mon_breather_hub" );
 static const mtype_id mon_creeper_hub( "mon_creeper_hub" );
 static const mtype_id mon_creeper_vine( "mon_creeper_vine" );
 static const mtype_id mon_defective_robot_nurse( "mon_nursebot_defective" );
-static const mtype_id mon_dermatik( "mon_dermatik" );
 static const mtype_id mon_fungal_hedgerow( "mon_fungal_hedgerow" );
 static const mtype_id mon_fungal_tendril( "mon_fungal_tendril" );
 static const mtype_id mon_fungal_wall( "mon_fungal_wall" );
@@ -759,36 +756,6 @@ bool mattack::acid_barf( monster *z )
     }
 
     target->on_hit( z, hit );
-
-    return true;
-}
-
-bool mattack::acid_accurate( monster *z )
-{
-    if( !z->can_act() ) {
-        return false;
-    }
-
-    Creature *target = z->attack_target();
-    if( target == nullptr ) {
-        return false;
-    }
-
-    const int range = rl_dist( z->bub_pos(), target->bub_pos() );
-    if( range > 10 || range < 2 || !z->sees( *target ) ) {
-        return false;
-    }
-
-    z->moves -= 50;
-
-    projectile proj;
-    proj.speed = 10;
-    proj.range = 10;
-    proj.add_effect( ammo_effect_BLINDS_EYES );
-    proj.add_effect( ammo_effect_NO_DAMAGE_SCALING );
-    proj.impact.add_damage( DT_ACID, rng( 3, 5 ) );
-    // Make it arbitrarily less accurate at close ranges
-    projectile_attack( proj, z->bub_pos(), target->bub_pos(), dispersion_sources{ 8000.0 * range }, z );
 
     return true;
 }
@@ -2299,64 +2266,6 @@ bool mattack::fungus_fortify( monster *z )
     return true;
 }
 
-bool mattack::impale( monster *z )
-{
-    if( !z->can_act() ) {
-        return false;
-    }
-    Creature *target = z->attack_target();
-    if( target == nullptr || !is_adjacent( z, target, false ) ) {
-        return false;
-    }
-
-    z->moves -= 80;
-    bool uncanny = target->uncanny_dodge();
-    if( uncanny || dodge_check( z, target ) ) {
-        auto msg_type = target == &g->u ? m_warning : m_info;
-        target->add_msg_player_or_npc( msg_type, _( "The %s lunges at you, but you dodge!" ),
-                                       _( "The %s lunges at <npcname>, but they dodge!" ),
-                                       z->name() );
-        if( !uncanny ) {
-            target->on_dodge( z, z->type->melee_skill * 2 );
-        }
-
-        return true;
-    }
-
-    int dam = target->deal_damage( z, bodypart_id( "torso" ), damage_instance( DT_STAB, rng( 10, 20 ),
-                                   rng( 5, 15 ),
-                                   .5 ) ).total_damage();
-    if( dam > 0 ) {
-        auto msg_type = target == &g->u ? m_bad : m_info;
-        target->add_msg_player_or_npc( msg_type,
-                                       //~ 1$s is monster name, 2$s bodypart in accusative
-                                       _( "The %1$s impales your torso!" ),
-                                       //~ 1$s is monster name, 2$s bodypart in accusative
-                                       _( "The %1$s impales <npcname>'s torso!" ),
-                                       z->name() );
-
-        target->on_hit( z, bodypart_id( "torso" ) );
-        if( one_in( 60 / ( dam + 20 ) ) ) {
-            target->add_effect( effect_bleed, rng( 75_turns, 125_turns ), body_part_torso );
-
-        }
-
-        if( rng( 0, 200 + dam ) > 100 ) {
-            target->add_effect( effect_downed, 3_turns );
-        }
-        z->moves -= 80; //Takes extra time for the creature to pull out the protrusion
-    } else {
-        target->add_msg_player_or_npc(
-            _( "The %1$s tries to impale your torso, but fails to penetrate your armor!" ),
-            _( "The %1$s tries to impale <npcname>'s torso, but fails to penetrate their armor!" ),
-            z->name() );
-    }
-
-    target->check_dead_state();
-
-    return true;
-}
-
 bool mattack::dermatik( monster *z )
 {
     if( !z->can_act() ) {
@@ -2436,18 +2345,6 @@ bool mattack::dermatik( monster *z )
     }
 
     return true;
-}
-
-bool mattack::dermatik_growth( monster *z )
-{
-    // Dermatik larva growing into an adult
-    if( g->u.sees( *z ) ) {
-        add_msg( m_warning, _( "The %s dermatik larva grows into an adult!" ),
-                 z->name() );
-    }
-    z->poly( mon_dermatik );
-
-    return false;
 }
 
 bool mattack::fungal_trail( monster *z )
@@ -2770,61 +2667,6 @@ bool mattack::dogthing( monster *z )
     z->poly( mon_headless_dog_thing );
 
     return false;
-}
-
-bool mattack::tentacle( monster *z )
-{
-    if( z->friendly ) {
-        // TODO: handle friendly monsters
-        return false;
-    }
-    Creature *target = z->attack_target();
-    if( target == nullptr || rl_dist( z->bub_pos(), target->bub_pos() ) > 3 || !z->sees( *target ) ) {
-        return false;
-    }
-    game_message_type msg_type = target == &g->u ? m_bad : m_info;
-    target->add_msg_player_or_npc( msg_type,
-                                   _( "The %s lashes its tentacle at you!" ),
-                                   _( "The %s lashes its tentacle at <npcname>!" ),
-                                   z->name() );
-    z->moves -= 100;
-
-    if( target->uncanny_dodge() ) {
-        return true;
-    }
-    // Can we dodge the attack? Uses player dodge function % chance (melee.cpp)
-    if( dodge_check( z, target ) ) {
-        target->add_msg_player_or_npc( _( "You dodge it!" ),
-                                       _( "<npcname> dodges it!" ) );
-        target->on_dodge( z, z->type->melee_skill * 2 );
-        return true;
-    }
-
-    const bodypart_id hit = target->get_random_body_part();
-    const body_part hit_token = hit->token;
-    int dam = rng( 10, 20 );
-    dam = target->deal_damage( z, hit, damage_instance( DT_BASH, dam ) ).total_damage();
-
-    if( dam > 0 ) {
-        target->add_msg_player_or_npc( msg_type,
-                                       //~ 1$s is bodypart name, 2$d is damage value.
-                                       _( "Your %1$s is hit for %2$d damage!" ),
-                                       //~ 1$s is bodypart name, 2$d is damage value.
-                                       _( "<npcname>'s %1$s is hit for %2$d damage!" ),
-                                       body_part_name( hit_token ),
-                                       dam );
-    } else {
-        target->add_msg_player_or_npc(
-            _( "The %1$s lashes its tentacle at your %2$s, but glances off your armor!" ),
-            _( "The %1$s lashes its tentacle at <npcname>'s %2$s, but glances off their armor!" ),
-            z->name(),
-            body_part_name_accusative( hit_token ) );
-    }
-
-    target->on_hit( z, hit );
-    target->check_dead_state();
-
-    return true;
 }
 
 bool mattack::ranged_pull( monster *z )
@@ -4479,62 +4321,6 @@ bool mattack::generator( monster *z )
     sounds::sound( se );
     if( action_time_scale::once_every_this_tick( 1_minutes ) && z->get_hp() < z->get_hp_max() ) {
         z->heal( 1 );
-    }
-
-    return true;
-}
-
-bool mattack::upgrade( monster *z )
-{
-    std::vector<monster *> targets;
-    for( monster &zed : g->all_monsters() ) {
-        // Check this first because it is a relatively cheap check
-        if( zed.can_upgrade() ) {
-            // Then do the more expensive ones
-            if( z->attitude_to( zed ) != Attitude::A_HOSTILE &&
-                within_target_range( z, &zed, 10 ) ) {
-                targets.push_back( &zed );
-            }
-        }
-    }
-    if( targets.empty() ) {
-        // Nobody to upgrade, get MAD!
-        z->anger = 100;
-        return false;
-    } else {
-        // We've got zombies to upgrade now, calm down again
-        z->anger = 5;
-    }
-
-    // Takes one turn
-    z->moves -= z->type->speed;
-
-    monster *target = random_entry( targets );
-
-    std::string old_name = target->name();
-    const auto could_see = g->u.sees( *target );
-    target->hasten_upgrade();
-    target->try_upgrade( false );
-    const auto can_see = g->u.sees( *target );
-    if( g->u.sees( *z ) ) {
-        if( could_see ) {
-            //~ %1$s is the name of the zombie upgrading the other, %2$s is the zombie being upgraded.
-            add_msg( m_warning, _( "A black mist floats from the %1$s around the %2$s." ),
-                     z->name(), old_name );
-        } else {
-            add_msg( m_warning, _( "A black mist floats from the %s." ), z->name() );
-        }
-    }
-    if( target->name() != old_name ) {
-        if( could_see && can_see ) {
-            //~ %1$s is the pre-upgrade monster, %2$s is the post-upgrade monster.
-            add_msg( m_warning, _( "The %1$s becomes a %2$s!" ), old_name,
-                     target->name() );
-        } else if( could_see ) {
-            add_msg( m_warning, _( "The %s vanishes!" ), old_name );
-        } else if( can_see ) {
-            add_msg( m_warning, _( "A %s appears!" ), target->name() );
-        }
     }
 
     return true;

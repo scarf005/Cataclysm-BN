@@ -155,7 +155,6 @@ static const activity_id ACT_PICKAXE( "ACT_PICKAXE" );
 static const activity_id ACT_PRY_NAILS( "ACT_PRY_NAILS" );
 static const activity_id ACT_ROBOT_CONTROL( "ACT_ROBOT_CONTROL" );
 static const activity_id ACT_SHAVE( "ACT_SHAVE" );
-static const activity_id ACT_VIBE( "ACT_VIBE" );
 
 static const efftype_id effect_adrenaline( "adrenaline" );
 static const efftype_id effect_antibiotic( "antibiotic" );
@@ -197,7 +196,6 @@ static const efftype_id effect_lack_sleep( "lack_sleep" );
 static const efftype_id effect_laserlocked( "laserlocked" );
 static const efftype_id effect_lying_down( "lying_down" );
 static const efftype_id effect_melatonin_supplements( "melatonin" );
-static const efftype_id effect_meth( "meth" );
 static const efftype_id effect_monster_armor( "monster_armor" );
 static const efftype_id effect_music( "music" );
 static const efftype_id effect_onfire( "onfire" );
@@ -240,12 +238,9 @@ static const itype_id itype_afs_atomic_smartphone( "afs_atomic_smartphone" );
 static const itype_id itype_afs_atomic_smartphone_music( "afs_atomic_smartphone_music" );
 static const itype_id itype_afs_wraitheon_smartphone( "afs_wraitheon_smartphone" );
 static const itype_id itype_afs_atomic_wraitheon_music( "afs_atomic_wraitheon_music" );
-static const itype_id itype_apparatus( "apparatus" );
 static const itype_id itype_arrow_flamming( "arrow_flamming" );
 static const itype_id itype_battery( "battery" );
 static const itype_id itype_barometer( "barometer" );
-static const itype_id itype_c4armed( "c4armed" );
-static const itype_id itype_c4_breaching_armed( "c4_breaching_armed" );
 static const itype_id itype_canister_empty( "canister_empty" );
 static const itype_id itype_cig( "cig" );
 static const itype_id itype_cigar( "cigar" );
@@ -263,8 +258,6 @@ static const itype_id itype_handrolled_cig( "handrolled_cig" );
 static const itype_id itype_hygrometer( "hygrometer" );
 static const itype_id itype_joint( "joint" );
 static const itype_id itype_log( "log" );
-static const itype_id itype_mask_h20survivor_on( "mask_h20survivor_on" );
-static const itype_id itype_mininuke_act( "mininuke_act" );
 static const itype_id itype_mp3( "mp3" );
 static const itype_id itype_mp3_on( "mp3_on" );
 static const itype_id itype_multi_cooker( "multi_cooker" );
@@ -276,8 +269,6 @@ static const itype_id itype_radio( "radio" );
 static const itype_id itype_radio_car( "radio_car" );
 static const itype_id itype_radio_car_on( "radio_car_on" );
 static const itype_id itype_radio_on( "radio_on" );
-static const itype_id itype_rebreather_on( "rebreather_on" );
-static const itype_id itype_rebreather_xl_on( "rebreather_xl_on" );
 static const itype_id itype_rmi2_corpse( "rmi2_corpse" );
 static const itype_id itype_smart_phone( "smart_phone" );
 static const itype_id itype_smartphone_music( "smartphone_music" );
@@ -305,10 +296,7 @@ static const skill_id skill_survival( "survival" );
 static const trait_id trait_ACIDBLOOD( "ACIDBLOOD" );
 static const trait_id trait_ACIDPROOF( "ACIDPROOF" );
 static const trait_id trait_ALCMET( "ALCMET" );
-static const trait_id trait_CHLOROMORPH( "CHLOROMORPH" );
 static const trait_id trait_EATDEAD( "EATDEAD" );
-static const trait_id trait_GILLS( "GILLS" );
-static const trait_id trait_GILLS_CEPH( "GILLS_CEPH" );
 static const trait_id trait_HYPEROPIC( "HYPEROPIC" );
 static const trait_id trait_ILLITERATE( "ILLITERATE" );
 static const trait_id trait_LIGHTWEIGHT( "LIGHTWEIGHT" );
@@ -327,7 +315,6 @@ static const trait_id trait_SAPROVORE( "SAPROVORE" );
 static const trait_id trait_SPIRITUAL( "SPIRITUAL" );
 static const trait_id trait_THRESH_MARLOSS( "THRESH_MARLOSS" );
 static const trait_id trait_THRESH_MYCUS( "THRESH_MYCUS" );
-static const trait_id trait_THRESH_PLANT( "THRESH_PLANT" );
 static const trait_id trait_TOLERANCE( "TOLERANCE" );
 static const trait_id trait_URSINE_EYE( "URSINE_EYE" );
 static const trait_id trait_WAYFARER( "WAYFARER" );
@@ -472,20 +459,6 @@ void remove_radio_mod( item &it, player &p )
  * Regardless, returning 0 indicates the item has not been used up,
  * though it may have been successfully activated.
  */
-int iuse::sewage( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !p->query_yn( _( "Are you sure you want to drink… this?" ) ) ) {
-        return 0;
-    }
-
-    g->events().send<event_type::eats_sewage>();
-    p->vomit();
-    if( one_in( 4 ) ) {
-        p->mutate();
-    }
-    return it->type->charges_to_use();
-}
-
 int iuse::honeycomb( player *p, item *it, bool, const tripoint_bub_ms & )
 {
     g->m.spawn_item( p->bub_pos(), itype_wax, 2 );
@@ -714,43 +687,6 @@ int iuse::anticonvulsant( player *p, item *it, bool, const tripoint_bub_ms & )
     return it->type->charges_to_use();
 }
 
-int iuse::meth( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    /** @EFFECT_STR reduces duration of meth */
-    time_duration duration = 1_minutes * ( 60 - p->str_cur );
-    if( p->has_amount( itype_apparatus, 1 ) && p->use_charges_if_avail( itype_fire, 1 ) ) {
-        p->add_msg_if_player( m_neutral, _( "You smoke your meth." ) );
-        p->add_msg_if_player( m_good, _( "The world seems to sharpen." ) );
-        p->mod_fatigue( -375 );
-        if( p->has_trait( trait_TOLERANCE ) ) {
-            duration *= 1.2;
-        } else {
-            duration *= ( p->has_trait( trait_LIGHTWEIGHT ) ? 1.8 : 1.5 );
-        }
-        // breathe out some smoke
-        for( int i = 0; i < 3; i++ ) {
-            g->m.add_field( {p->bub_pos().x() + rng( -2, 2 ), p->bub_pos().y() + rng( -2, 2 ), p->bub_pos().z()},
-                            fd_methsmoke, 2 );
-        }
-    } else {
-        p->add_msg_if_player( _( "You snort some crystal meth." ) );
-        p->mod_fatigue( -300 );
-    }
-    if( !p->has_effect( effect_meth ) ) {
-        duration += 1_hours;
-    }
-    if( duration > 0_turns ) {
-        // meth actually inhibits hunger, weaker characters benefit more
-        /** @EFFECT_STR_MAX >4 experiences less hunger benefit from meth */
-        int hungerpen = ( p->str_max < 5 ? 35 : 40 - ( 2 * p->str_max ) );
-        if( hungerpen > 0 ) {
-            p->mod_stored_kcal( 10 * hungerpen );
-        }
-        p->add_effect( effect_meth, duration );
-    }
-    return it->type->charges_to_use();
-}
-
 int iuse::vaccine( player *p, item *it, bool, const tripoint_bub_ms & )
 {
     p->add_msg_if_player( _( "You inject the vaccine." ) );
@@ -964,29 +900,6 @@ int iuse::blech_because_unclean( player *p, item *it, bool, const tripoint_bub_m
         }
     }
     return it->type->charges_to_use();
-}
-
-int iuse::plantblech( player *p, item *it, bool, const tripoint_bub_ms &pos )
-{
-    if( p->has_trait( trait_THRESH_PLANT ) ) {
-        double multiplier = -1;
-        if( p->has_trait( trait_CHLOROMORPH ) ) {
-            multiplier = -3;
-            p->add_msg_if_player( m_good, _( "The meal is revitalizing." ) );
-        } else {
-            p->add_msg_if_player( m_good, _( "Oddly enough, this doesn't taste so bad." ) );
-        }
-
-        //reverses the harmful values of drinking fertilizer
-        p->mod_stored_kcal( -10 * p->nutrition_for( *it ) * multiplier );
-        p->mod_thirst( -it->get_comestible()->quench * multiplier );
-        p->mod_healthy_mod( it->get_comestible()->healthy * multiplier,
-                            it->get_comestible()->healthy * multiplier );
-        p->add_morale( MORALE_FOOD_GOOD, -10 * multiplier, 60, 1_hours, 30_minutes, false, it->type );
-        return it->type->charges_to_use();
-    } else {
-        return blech( p, it, true, pos );
-    }
 }
 
 // Helper to handle the logic of removing some random mutations.
@@ -1960,37 +1873,6 @@ int iuse::unpack_item( player *p, item *it, bool, const tripoint_bub_ms & )
     p->add_msg_if_player( _( "You unpack your %s for use." ), it->tname() );
     it->convert( itype_id( oname ) );
     it->deactivate();
-    return 0;
-}
-
-int iuse::pack_cbm( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    item *bionic = g->inv_map_splice( []( const item & e ) {
-        return e.is_bionic() && e.has_flag( flag_NO_PACKED );
-    }, _( "Choose CBM to pack" ), PICKUP_RANGE, _( "You don't have any CBMs." ) );
-
-    if( !bionic ) {
-        return 0;
-    }
-    if( !bionic->faults.empty() ) {
-        if( p->query_yn( _( "This CBM is faulty.  You should mend it first.  Do you want to try?" ) ) ) {
-            avatar_funcs::mend_item( *p->as_avatar(), *bionic );
-        }
-        return 0;
-    }
-
-    const int success = p->get_skill_level( skill_firstaid ) - rng( 0, 6 );
-    if( success > 0 ) {
-        p->add_msg_if_player( m_good, _( "You carefully prepare the CBM for sterilization." ) );
-        bionic->unset_flag( flag_NO_PACKED );
-    } else {
-        p->add_msg_if_player( m_bad, _( "You fail to properly prepare the CBM." ) );
-    }
-
-    std::vector<item_comp> comps;
-    comps.emplace_back( it->typeId(), 1 );
-    p->consume_items( comps, 1, is_crafting_component );
-
     return 0;
 }
 
@@ -3500,36 +3382,6 @@ int iuse::debug_grenade_act( player *p, item *it, bool t, const tripoint_bub_ms 
     return it->type->charges_to_use();
 }
 
-int iuse::c4( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    int time;
-    bool got_value = query_int( time, _( "Set the timer to (0 to cancel)?" ) );
-    if( !got_value || time <= 0 ) {
-        p->add_msg_if_player( _( "Never mind." ) );
-        return 0;
-    }
-    p->add_msg_if_player( _( "You set the timer to %d." ), time );
-    it->convert( itype_c4armed );
-    it->charges = time;
-    it->activate();
-    return it->type->charges_to_use();
-}
-
-int iuse::c4_breaching( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    int time;
-    bool got_value = query_int( time, _( "Set the timer to (0 to cancel)?" ) );
-    if( !got_value || time <= 0 ) {
-        p->add_msg_if_player( _( "Never mind." ) );
-        return 0;
-    }
-    p->add_msg_if_player( _( "You set the timer to %d." ), time );
-    it->convert( itype_c4_breaching_armed );
-    it->charges = time;
-    it->activate();
-    return it->type->charges_to_use();
-}
-
 int iuse::acidbomb_act( player *p, item *it, bool, const tripoint_bub_ms &pos )
 {
     if( !p->has_item( *it ) ) {
@@ -3747,23 +3599,6 @@ int iuse::firecracker_act( player *p, item *it, bool t, const tripoint_bub_ms &p
     return 0;
 }
 
-int iuse::mininuke( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    int time;
-    bool got_value = query_int( time, _( "Set the timer to ___ turns (0 to cancel)?" ) );
-    if( !got_value || time <= 0 ) {
-        p->add_msg_if_player( _( "Never mind." ) );
-        return 0;
-    }
-    p->add_msg_if_player( _( "You set the timer to %s." ),
-                          to_string( time_duration::from_turns( time ) ) );
-    g->events().send<event_type::activates_mininuke>( p->getID() );
-    it->convert( itype_mininuke_act );
-    it->charges = time;
-    it->activate();
-    return it->type->charges_to_use();
-}
-
 int iuse::pheromone( player *p, item *it, bool, const tripoint_bub_ms &pos )
 {
     if( !it->ammo_sufficient() ) {
@@ -3891,21 +3726,6 @@ int iuse::tazer( player *p, item *it, bool, const tripoint_bub_ms &pos )
     }
 
     return it->type->charges_to_use();
-}
-
-int iuse::tazer2( player *p, item *it, bool b, const tripoint_bub_ms &pos )
-{
-    if( it->ammo_remaining() >= 100 ) {
-        // Instead of having a ctrl+c+v of the function above, spawn a fake tazer and use it
-        // Ugly, but less so than copied blocks
-        item *fake = item::spawn_temporary( "tazer", calendar::start_of_cataclysm );
-        fake->charges = 100;
-        return tazer( p, fake, b, pos );
-    } else {
-        p->add_msg_if_player( m_info, _( "Insufficient power" ) );
-    }
-
-    return 0;
 }
 
 static std::string get_music_description()
@@ -4221,47 +4041,6 @@ int iuse::portable_game( player *p, item *it, bool t, const tripoint_bub_ms & )
         }
     }
     return 0;
-}
-
-int iuse::vibe( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_npc() ) {
-        // Long action
-        // Also, that would be creepy as fuck, seriously
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do… that while mounted." ) );
-        return 0;
-    }
-    if( ( p->is_underwater() ) && ( !( ( p->has_trait( trait_GILLS ) ) ||
-                                       ( p->has_trait( trait_GILLS_CEPH ) ) ||
-                                       ( p->is_wearing( itype_rebreather_on ) ) ||
-                                       ( p->is_wearing( itype_rebreather_xl_on ) ) ||
-                                       ( p->is_wearing( itype_mask_h20survivor_on ) ) ) ) ) {
-        p->add_msg_if_player( m_info, _( "It's waterproof, but oxygen maybe?" ) );
-        return 0;
-    }
-    if( !it->units_sufficient( *p ) ) {
-        p->add_msg_if_player( m_info, _( "The %s's batteries are dead." ), it->tname() );
-        return 0;
-    }
-    if( p->get_fatigue() >= fatigue_levels::dead_tired ) {
-        p->add_msg_if_player( m_info, _( "*Your* batteries are dead." ) );
-        return 0;
-    } else {
-        int moves = to_moves<int>( 20_minutes );
-        if( it->ammo_remaining() > 0 ) {
-            p->add_msg_if_player( _( "You fire up your %s and start getting the tension out." ),
-                                  it->tname() );
-        } else {
-            p->add_msg_if_player( _( "You whip out your %s and start getting the tension out." ),
-                                  it->tname() );
-        }
-        p->assign_activity( ACT_VIBE, moves, -1, 0, "de-stressing" );
-        p->activity->add_tool( it );
-    }
-    return it->type->charges_to_use();
 }
 
 int iuse::vortex( player *p, item *it, bool, const tripoint_bub_ms & )
@@ -5177,15 +4956,6 @@ int iuse::artifact( player *p, item *it, bool, const tripoint_bub_ms & )
         }
     }
     return it->type->charges_to_use();
-}
-
-int iuse::spray_can( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    const std::optional<tripoint_bub_ms> dest_ = choose_adjacent( _( "Spray where?" ) );
-    if( !dest_ ) {
-        return 0;
-    }
-    return handle_ground_graffiti( *p, it, _( "Spray what?" ), dest_.value() );
 }
 
 int iuse::handle_ground_graffiti( player &p, item *it, const std::string &prefix,
@@ -9262,61 +9032,6 @@ int iuse::toggle_ups_charging( player *p, item *it, bool, const tripoint_bub_ms 
         it->item_tags.erase( json_flag_USE_UPS );
         p->add_msg_if_player( _( "You will no longer recharge the %s via UPS." ), it->tname().c_str() );
     }
-
-    return 0;
-}
-
-int iuse::report_grid_charge( player *p, item *, bool, const tripoint_bub_ms &pos )
-{
-    const tripoint_abs_ms pos_abs( bub_to_abs( pos ) );
-    const distribution_grid &gr = get_distribution_grid_tracker().grid_at( pos_abs );
-    const int amt = gr.get_resource();
-    const auto stat = gr.get_power_stat();
-
-    std::string msg = string_format( _( "This electric grid stores %d kJ of electric power." ), amt );
-
-    // format in MW/kW with three-point precision
-    auto display_watt = []( int64_t watts = 0 ) {
-        if( std::abs( watts ) >= 1'000'000 ) {
-            return string_format( "%.3f MW", watts / 1'000'000.0 );
-        } else if( std::abs( watts ) >= 1'000 ) {
-            return string_format( "%.3f kW", watts / 1'000.0 );
-        } else {
-            return string_format( "%d W", watts );
-        }
-    };
-
-    if( stat.gen_w > 0 || stat.use_w > 0 ) {
-        msg += string_format( _( "\nGeneration: %s" ), display_watt( stat.gen_w ) );
-        msg += string_format( _( "\nConsumption: %s" ), display_watt( stat.use_w ) );
-        msg += string_format( _( "\nNet: %s" ), display_watt( stat.net_w() ) );
-    }
-    p->add_msg_if_player( "%s", msg );
-    return 0;
-}
-
-int iuse::report_grid_connections( player *p, item *, bool, const tripoint_bub_ms &pos )
-{
-    tripoint_abs_omt pos_abs = project_to<coords::omt>( tripoint_abs_ms( bub_to_abs( pos ) ) );
-    std::vector<tripoint_rel_omt> connections = get_overmapbuffer(
-                p->get_dimension() ).electric_grid_connectivity_at(
-                pos_abs );
-
-    std::vector<std::string> connection_names;
-    connection_names.reserve( connections.size() );
-    for( const tripoint_rel_omt &delta : connections ) {
-        connection_names.push_back( direction_name( direction_from( delta.raw() ) ) );
-    }
-
-    std::string msg;
-    if( connection_names.empty() ) {
-        msg = _( "This electric grid has no connections." );
-    } else {
-        //~ %s is list of directions
-        msg = string_format( _( "This electric grid has connections: %s." ),
-                             enumerate_as_string( connection_names ) );
-    }
-    p->add_msg_if_player( msg );
 
     return 0;
 }

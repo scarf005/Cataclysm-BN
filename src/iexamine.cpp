@@ -284,42 +284,6 @@ void iexamine::none( player &/*p*/, const tripoint_bub_ms &examp )
 }
 
 /**
- * Pick an appropriate item and apply diamond coating if possible.
- */
-void iexamine::cvdmachine( player &p, const tripoint_bub_ms & )
-{
-    // Select an item to which it is possible to apply a diamond coating
-    auto loc = g->inv_map_splice( []( const item & e ) {
-        return ( e.is_melee( DT_CUT ) || e.is_melee( DT_STAB ) ) && e.made_of( material_id( "steel" ) ) &&
-               !e.has_flag( flag_DIAMOND ) && !e.has_flag( flag_NO_CVD );
-    }, _( "Apply diamond coating" ), 1, _( "You don't have a suitable item to coat with diamond" ) );
-
-    if( !loc ) {
-        return;
-    }
-
-    // Require materials proportional to selected item volume
-    const auto volume_ratio = loc->volume() / units::legacy_volume_factor;
-    const auto volume_qty = std::max( volume_ratio, decltype( volume_ratio ) { 1 } );
-    const auto qty = static_cast<int>( std::min( volume_qty, decltype( volume_qty ) { INT_MAX } ) );
-    auto reqs = *requirement_id( "cvd_diamond" ) * qty;
-
-    if( !reqs.can_make_with_inventory( p.crafting_inventory(), is_crafting_component ) ) {
-        popup( "%s", reqs.list_missing() );
-        return;
-    }
-
-    // Consume materials
-    crafting::consume_requirements( p, reqs );
-    p.invalidate_crafting_inventory();
-
-    // Apply flag to item
-    loc->set_flag( flag_DIAMOND );
-    add_msg( m_good, _( "You apply a diamond coating to your %s" ), loc->type_name() );
-    p.mod_moves( -to_turns<int>( 10_seconds ) );
-}
-
-/**
  * UI FOR LAB_FINALE NANO FABRICATOR.
  */
 void iexamine::nanofab( player &p, const tripoint_bub_ms &examp )
@@ -3310,64 +3274,6 @@ void iexamine::autoclave_empty( player &p, const tripoint_bub_ms & )
     } else {
         add_msg( _( "Never mind." ) );
     }
-}
-
-void iexamine::autoclave_full( player &, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    furn_id cur_autoclave_type = here.furn( examp );
-    furn_id next_autoclave_type = f_null;
-    if( cur_autoclave_type == furn_id( "f_autoclave_full" ) ) {
-        next_autoclave_type = furn_id( "f_autoclave" );
-    } else {
-        debugmsg( "Examined furniture has action autoclave_full, but is of type %s",
-                  here.furn( examp ).id().c_str() );
-        return;
-    }
-
-    map_stack items = here.i_at( examp );
-    bool cbms = std::ranges::all_of( items, []( const item * const & i ) {
-        return i->is_bionic();
-    } );
-
-    bool cbms_not_packed = std::ranges::all_of( items, []( const item * const & i ) {
-        return i->is_bionic() && i->has_flag( flag_NO_PACKED );
-    } );
-
-    if( items.empty() ) {
-        add_msg( _( "This autoclave is empty…" ) );
-        here.furn_set( examp, next_autoclave_type );
-        return;
-    }
-    if( !cbms ) {
-        add_msg( m_bad,
-                 _( "ERROR Autoclave can't process non CBM items." ) );
-        return;
-    }
-    add_msg( _( "The autoclave is running." ) );
-
-    const item &clock = **items.begin();
-    const time_duration Cycle_time = 90_minutes;
-    const time_duration time_left = Cycle_time - clock.age();
-
-    if( time_left > 0_turns ) {
-        add_msg( _( "The cycle will be complete in %s." ), to_string( time_left ) );
-        return;
-    }
-
-    here.furn_set( examp, next_autoclave_type );
-    for( item * const &it : items ) {
-        if( !it->has_flag( flag_NO_PACKED ) ) {
-            it->unset_flag( flag_NO_STERILE );
-        }
-    }
-    add_msg( m_good, _( "The cycle is complete, the CBMs are now sterile." ) );
-
-    if( cbms_not_packed ) {
-        add_msg( m_info,
-                 _( "CBMs in direct contact with the environment will almost immediately become contaminated." ) );
-    }
-    here.furn_set( examp, next_autoclave_type );
 }
 
 void iexamine::fireplace( player &p, const tripoint_bub_ms &examp )
@@ -8816,7 +8722,6 @@ iexamine_function iexamine_function_from_string( const std::string &function_nam
     static const std::map<std::string, iexamine_function> function_map = {{
             { "none", &iexamine::none },
             { "deployed_furniture", &iexamine::deployed_furniture },
-            { "cvdmachine", &iexamine::cvdmachine },
             { "nanofab", &iexamine::nanofab },
             { "nanoforge", &iexamine::nanoforge },
             { "gaspump", &iexamine::gaspump },
@@ -8890,7 +8795,6 @@ iexamine_function iexamine_function_from_string( const std::string &function_nam
             { "arcfurnace_empty", &iexamine::arcfurnace_empty },
             { "arcfurnace_full", &iexamine::arcfurnace_full },
             { "autoclave_empty", &iexamine::autoclave_empty },
-            { "autoclave_full", &iexamine::autoclave_full },
             { "fireplace", &iexamine::fireplace },
             { "ledge", &iexamine::ledge },
             { "autodoc", &iexamine::autodoc },
