@@ -1,3 +1,4 @@
+#include "action_time_scale.h"
 #include "avatar.h"
 #include "cached_options.h"
 #include "catalua_bindings.h"
@@ -13,7 +14,9 @@
 #include "character_id.h"
 #include "creature_tracker.h"
 #include "distribution_grid.h"
+#include "utils/enum_conversions.h"
 #include "event/event.h"
+#include "faction.h"
 #include "event/event_bus.h"
 #include "event/kill_tracker.h"
 #include "game.h"
@@ -35,7 +38,9 @@
 #include "npc.h"
 #include "options.h"
 #include "overmap/overmapbuffer.h"
+#include "rng.h"
 #include "scenario.h"
+#include "sounds.h"
 #include "utils/string_utils.h"
 #include "sol/forward.hpp"
 #include "sol/sol.hpp"
@@ -43,6 +48,7 @@
 #include "weather/weather.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <functional>
@@ -52,6 +58,7 @@
 #include <ranges>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "dimension_info.h"
@@ -93,6 +100,36 @@ auto add_msg_lua( game_message_type t, sol::variadic_args va ) -> void
 
     std::string msg = cata::detail::fmt_lua_va( va );
     add_msg( t, msg );
+}
+
+/// Makes a sound that creatures can hear, from the options table of gapi.sound.
+auto lua_sound( const sol::table &opts ) -> void
+{
+    static constexpr auto known = std::to_array<std::string_view>( {
+        "pos", "volume", "category", "text", "id", "variant", "source"
+    } );
+    for( const auto &[key, value] : opts ) {
+        const auto name = key.is<std::string>() ? key.as<std::string>() : std::string( "?" );
+        if( !std::ranges::contains( known, name ) ) {
+            throw std::invalid_argument( string_format( "gapi.sound: unknown option '%s'", name ) );
+        }
+    }
+    auto event = sound_event{
+        .volume = opts.get<short>( "volume" ),
+        .origin = opts.get<tripoint_bub_ms>( "pos" ),
+        .category = io::string_to_enum<sounds::sound_t>( opts.get<std::string>( "category" ) ),
+        .description = opts.get_or<std::string>( "text", "" ),
+        .id = opts.get_or<std::string>( "id", "" ),
+        .variant = opts.get_or<std::string>( "variant", "default" ),
+    };
+    if( const auto source = opts.get<sol::optional<Character *>>( "source" ) ) {
+        const auto *const group = ( *source )->get_faction();
+        event.from_player = ( *source )->is_avatar();
+        event.from_npc = !event.from_player;
+        event.faction = group->id;
+        event.monfaction = group->mon_faction;
+    }
+    sounds::sound( event );
 }
 
 auto place_lua_monster_around( const mtype_id &id, const tripoint_bub_ms &center,
@@ -790,6 +827,8 @@ void cata::detail::reg_game_api( sol::state &lua )
     } );
     DOC( "Returns a counter that changes whenever the traits of a character may change: a mutation is gained or lost, or an enchantment grants or removes one." );
     luna::set_fx( lib, "trait_generation", &character_trait_generation );
+    DOC( "Whether a multiple of `interval` passed in this turn. Use it in on_turn, since a turn can cover more than a second." );
+    luna::set_fx( lib, "once_every", []( const time_duration & interval ) -> bool { return action_time_scale::once_every_this_tick( interval ); } );
     luna::set_fx( lib, "season_length", []() -> time_duration { return calendar::season_length(); } );
     luna::set_fx( lib, "current_turn", []() -> time_point { return calendar::turn; } );
     luna::set_fx( lib, "turn_zero", []() -> time_point { return calendar::turn_zero; } );
@@ -801,6 +840,8 @@ void cata::detail::reg_game_api( sol::state &lua )
     luna::set_fx( lib, "bodytemp_hot",
                   []() -> int { return units::to_legacy_bodypart_temp( BODYTEMP_HOT ); } );
     luna::set_fx( lib, "rng", sol::resolve<int( int, int )>( &rng ) );
+    DOC( "Random number from a normal distribution." );
+    luna::set_fx( lib, "normal_roll", &normal_roll );
     DOC( "Override weather for all OMTs in a radius around center. Radius is in OMT tiles.  Optionally expires at a given time_point." );
     luna::set_fx( lib, "set_omt_weather_override",
                   []( const tripoint_abs_omt & center, const int radius,
@@ -1056,6 +1097,15 @@ void cata::detail::reg_game_api( sol::state &lua )
                                          units::angle, double, double, bool )>( &sfx::play_variant_sound )
                   ) );
     luna::set_fx( lib, "play_ambient_variant_sound", &sfx::play_ambient_variant_sound );
+    DOC( "Plays an audio clip until the activity of the avatar ends. Creatures do not hear it." );
+    luna::set_fx( lib, "play_activity_sound", &sfx::play_activity_sound );
+    DOC( "Volume in percent at which the avatar hears a sound of `volume` dB from `pos`." );
+    luna::set_fx( lib, "get_heard_volume", []( const tripoint_bub_ms & pos, int volume ) -> int {
+        return sfx::get_heard_volume( pos, volume );
+    } );
+    DOC( "Makes a sound that creatures hear and react to." );
+    DOC( "Options: `pos`, `volume` in dB, `category` such as `activity`, `text` to describe it, `id` and `variant` of the audio clip, and `source`, the Character who makes it." );
+    luna::set_fx( lib, "sound", &lua_sound );
 
     luna::set_fx( lib, "add_npc_follower", []( npc & p ) { g->add_npc_follower( p.getID() ); } );
     luna::set_fx( lib, "remove_npc_follower", []( npc & p ) { g->remove_npc_follower( p.getID() ); } );

@@ -742,7 +742,8 @@ void cata::detail::reg_map( sol::state &lua )
         tripoint_bub_ms bottomright, bool onflat ) { m.place_items( item_group_id( id ), chance, topleft, bottomright, onflat, calendar::start_of_cataclysm ); } );
         luna::set_fx( ut, "rotate", []( map & m, int turns ) { m.rotate( turns ); } );
         luna::set_fx( ut, "make_rubble", []( map & m, tripoint_bub_ms point, furn_id & fid, ter_id & tid ) { m.make_rubble( point, fid, tid ); } );
-        luna::set_fx( ut, "destroy", []( map & m, tripoint_bub_ms point ) { m.destroy( point ); } );
+        luna::set_fx( ut, "destroy", []( map & m, tripoint_bub_ms point, sol::optional<bool> silent ) { m.destroy( point, silent.value_or( false ) ); } );
+        luna::set_fx( ut, "destroy_furn", []( map & m, tripoint_bub_ms point, sol::optional<bool> silent ) { m.destroy_furn( point, silent.value_or( false ) ); } );
         luna::set_fx( ut, "set_temperature", []( map & m, tripoint_bub_ms point, int temp ) { m.set_temperature( point, temp ); } );
     }
 

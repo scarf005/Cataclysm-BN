@@ -302,6 +302,15 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         SET_MEMB( transforms_into );
         SET_MEMB( roof );
         SET_MEMB( heat_radiation );
+        DOC( "Terrain left after its nails are pulled." );
+        SET_MEMB_RO( nail_pull_result );
+        DOC( "Nails, then planks, that pulling its nails gives." );
+        luna::set_fx( ut, "nail_pull_items", []( const ter_t & t ) -> std::vector<int> {
+            return { t.nail_pull_items.begin(), t.nail_pull_items.end() };
+        } );
+        DOC( "Terrain left after it is filled up." );
+        SET_MEMB_RO( fill_result );
+        SET_MEMB_RO( fill_minutes );
     }
 #undef UT_CLASS
 
@@ -330,6 +339,8 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         SET_MEMB( open );
         SET_MEMB( close );
         SET_MEMB( transforms_into );
+        DOC( "Item group that breaking this gives." );
+        luna::set_fx( ut, "bash_drop_group", []( const furn_t &f ) -> std::string { return f.bash.drop_group.str(); } );
     }
 #undef UT_CLASS
 

@@ -4,9 +4,11 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
+#include "game.h"
 #include "item.h"
 #include "json.h"
 #include "map/map.h"
+#include "map/mapdata.h"
 #include "map_helpers.h"
 #include "monster.h"
 #include "morale_types.h"
@@ -99,5 +101,61 @@ TEST_CASE("activities_that_end_in_lua", "[lua][activity]") {
         finish_after_reload(you);
         CHECK(milk == 0);
         CHECK_FALSE(cow.has_effect(efftype_id("tied")));
+    }
+
+    SECTION("digging tires the avatar and goes back to the work on many tiles") {
+        const auto resumes = GENERATE(false, true);
+        CAPTURE(resumes);
+        here.ter_set(near, ter_str_id("t_rock"));
+        you.i_add(item::spawn("test_relic_tool", calendar::turn, 20));
+        auto& tool =
+            *you.items_with([](const item& it) {
+                    return it.typeId() == itype_id("test_relic_tool");
+                })
+                 .front();
+        if (resumes) { you.assign_activity(activity_id("ACT_MULTIPLE_MINE")); }
+        you.assign_activity(activity_id("ACT_PICKAXE"), to_moves<int>(1_hours));
+        you.activity->placement = bub_to_abs(near);
+        you.activity->add_tool(&tool);
+        you.activity->moves_left = 0;
+        const auto fatigue = you.get_fatigue();
+        you.activity->do_turn(you);
+        CHECK(here.ter(near).id() != ter_str_id("t_rock"));
+        CHECK(you.get_fatigue() == fatigue + 20);
+        CHECK(tool.charges == 20 - tool.ammo_required());
+        CHECK(you.activity->id()
+              == (resumes ? activity_id("ACT_MULTIPLE_MINE") : activity_id::NULL_ID()));
+        CHECK(you.backlog.empty());
+    }
+
+    SECTION("playing with a pet that is gone still improves morale") {
+        const auto gone = GENERATE(false, true);
+        CAPTURE(gone);
+        auto& pet = spawn_test_monster("mon_test_bash", near);
+        pet.add_effect(efftype_id("ai_waiting"), 1_hours);
+        you.assign_activity(activity_id("ACT_PLAY_WITH_PET"), 100);
+        you.activity->monsters.push_back(g->shared_from(pet));
+        you.activity->str_values.emplace_back("pet");
+        if (gone) { you.activity->monsters.front().reset(); }
+        you.activity->moves_left = 0;
+        you.activity->do_turn(you);
+        CHECK(you.get_morale(MORALE_PLAY_WITH_PET) >= 3);
+        CHECK(pet.has_effect(efftype_id("ai_waiting")) == gone);
+    }
+
+    SECTION("filling a pit and pulling nails follow the terrain data") {
+        here.ter_set(near, ter_str_id("t_pit"));
+        you.assign_activity(activity_id("ACT_FILL_PIT"), 100);
+        you.activity->placement = bub_to_abs(near);
+        finish_after_reload(you);
+        CHECK(here.ter(near).id() == ter_str_id("t_pit_shallow"));
+
+        const auto boards = ter_str_id("t_window_boarded");
+        here.ter_set(near, boards);
+        you.assign_activity(activity_id("ACT_PRY_NAILS"), 100);
+        you.activity->placement = bub_to_abs(near);
+        finish_after_reload(you);
+        CHECK(here.ter(near).id() == boards->nail_pull_result);
+        CHECK(here.i_at(you.bub_pos()).size() == 2);
     }
 }

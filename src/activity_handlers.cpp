@@ -207,28 +207,17 @@ static const efftype_id effect_well_fed( "well_fed" );
 
 static const fault_id fault_bionic_nonsterile( "fault_bionic_nonsterile" );
 
-static const itype_id itype_2x4( "2x4" );
 static const itype_id itype_animal( "animal" );
 static const itype_id itype_battery( "battery" );
 static const itype_id itype_burnt_out_bionic( "burnt_out_bionic" );
-static const itype_id itype_grapnel( "grapnel" );
-static const itype_id itype_hd_tow_cable( "hd_tow_cable" );
-static const itype_id itype_log( "log" );
 static const itype_id itype_mind_scan_robofac( "mind_scan_robofac" );
 static const itype_id itype_muscle( "muscle" );
-static const itype_id itype_nail( "nail" );
-static const itype_id itype_rope_30( "rope_30" );
-static const itype_id itype_rope_makeshift_30( "rope_makeshift_30" );
-static const itype_id itype_splinter( "splinter" );
-static const itype_id itype_stick_long( "stick_long" );
-static const itype_id itype_vine_30( "vine_30" );
 static const itype_id itype_wind( "wind" );
 
 static const zone_type_id zone_type_FARM_PLOT( "FARM_PLOT" );
 
 static const skill_id skill_computer( "computer" );
 static const skill_id skill_electronics( "electronics" );
-static const skill_id skill_fabrication( "fabrication" );
 static const skill_id skill_firstaid( "firstaid" );
 static const skill_id skill_mechanics( "mechanics" );
 static const skill_id skill_survival( "survival" );
@@ -249,7 +238,6 @@ static const itype_id itype_UPS( "UPS" );
 
 static const trait_id trait_NOPAIN( "NOPAIN" );
 static const trait_id trait_SPIRITUAL( "SPIRITUAL" );
-static const trait_id trait_STOCKY_TROGLO( "STOCKY_TROGLO" );
 
 // not to confuse with item flags (json_flag)
 static const std::string flag_AUTODOC( "AUTODOC" );
@@ -263,15 +251,12 @@ using namespace activity_handlers;
 const std::map< activity_id, std::function<void( player_activity *, player * )> >
 activity_handlers::do_turn_functions = {
     { activity_id( "ACT_SCAN_BOOK" ), scan_book_do_turn },
-    { ACT_BURROW, burrow_do_turn },
     { ACT_CRAFT, craft_do_turn },
     { ACT_FILL_LIQUID, fill_liquid_do_turn },
-    { ACT_PICKAXE, pickaxe_do_turn },
     { ACT_PULP, pulp_do_turn },
     { ACT_GAME, game_do_turn },
     { ACT_GENERIC_GAME, generic_game_do_turn },
     { ACT_START_FIRE, start_fire_do_turn },
-    { ACT_VIBE, vibe_do_turn },
     { ACT_TRAIN_SKILL, train_skill_do_turn },
     { ACT_HAND_CRANK, hand_crank_do_turn },
     { ACT_WEAR, wear_do_turn },
@@ -305,15 +290,9 @@ activity_handlers::do_turn_functions = {
     { ACT_QUARTER, butcher_do_turn },
     { ACT_DISMEMBER, butcher_do_turn },
     { ACT_DISSECT, butcher_do_turn },
-    { ACT_PRY_NAILS, pry_nails_do_turn },
-    { ACT_CHOP_TREE, chop_tree_do_turn },
-    { ACT_CHOP_LOGS, chop_tree_do_turn },
     { ACT_TIDY_UP, tidy_up_do_turn },
-    { ACT_CHOP_PLANKS, chop_tree_do_turn },
     { ACT_TIDY_UP, tidy_up_do_turn },
-    { ACT_JACKHAMMER, jackhammer_do_turn },
     { ACT_FIND_MOUNT, find_mount_do_turn },
-    { ACT_FILL_PIT, fill_pit_do_turn },
     { ACT_MULTIPLE_CHOP_PLANKS, multiple_chop_planks_do_turn },
     { ACT_FERTILIZE_PLOT, fertilize_plot_do_turn },
     { ACT_TRY_SLEEP, try_sleep_do_turn },
@@ -328,7 +307,6 @@ activity_handlers::do_turn_functions = {
 const std::map< activity_id, std::function<void( player_activity *, player * )> >
 activity_handlers::finish_functions = {
     { activity_id( "ACT_SCAN_BOOK" ), scan_book_finish },
-    { ACT_BURROW, burrow_finish },
     { ACT_BUTCHER, butcher_finish },
     { ACT_BUTCHER_FULL, butcher_finish },
     { ACT_FIELD_DRESS, butcher_finish },
@@ -341,11 +319,9 @@ activity_handlers::finish_functions = {
     { ACT_FISH, fish_finish },
     { ACT_HOTWIRE_CAR, hotwire_finish },
     { ACT_MAKE_ZLAVE, make_zlave_finish },
-    { ACT_PICKAXE, pickaxe_finish },
     { ACT_RELOAD, reload_finish },
     { ACT_START_FIRE, start_fire_finish },
     { ACT_TRAIN, train_finish },
-    { ACT_CHURN, churn_finish },
     { ACT_PLANT_SEED, plant_seed_finish },
     { ACT_VEHICLE, vehicle_finish },
     { ACT_START_ENGINES, start_engines_finish },
@@ -355,30 +331,17 @@ activity_handlers::finish_functions = {
     { ACT_MEND_ITEM, mend_item_finish },
     { ACT_GUNMOD_ADD, gunmod_add_finish },
     { ACT_TOOLMOD_ADD, toolmod_add_finish },
-    { ACT_CLEAR_RUBBLE, clear_rubble_finish },
-    { ACT_MEDITATE, meditate_finish },
     { ACT_READ, read_finish },
-    { ACT_WAIT, wait_finish },
-    { ACT_WAIT_WEATHER, wait_weather_finish },
-    { ACT_WAIT_NPC, wait_npc_finish },
     { ACT_WAIT_STAMINA, wait_stamina_finish },
-    { ACT_SOCIALIZE, socialize_finish },
     { ACT_TRY_SLEEP, try_sleep_finish },
     { ACT_OPERATION, operation_finish },
-    { ACT_VIBE, vibe_finish },
     { ACT_TRAIN_SKILL, train_skill_finish },
     { ACT_ATM, atm_finish },
     { ACT_EAT_MENU, eat_menu_finish },
     { ACT_CONSUME_FOOD_MENU, eat_menu_finish },
     { ACT_CONSUME_DRINK_MENU, eat_menu_finish },
     { ACT_CONSUME_MEDS_MENU, eat_menu_finish },
-    { ACT_PRY_NAILS, pry_nails_finish },
     { ACT_CHOP_TREE, chop_tree_finish },
-    { ACT_CHOP_LOGS, chop_logs_finish },
-    { ACT_CHOP_PLANKS, chop_planks_finish },
-    { ACT_JACKHAMMER, jackhammer_finish },
-    { ACT_FILL_PIT, fill_pit_finish },
-    { ACT_PLAY_WITH_PET, play_with_pet_finish },
     { ACT_TRAIN_PET, train_pet_finish },
     { ACT_ROBOT_CONTROL, robot_control_finish },
     { ACT_MIND_SPLICER, mind_splicer_finish },
@@ -397,49 +360,6 @@ bool activity_handlers::resume_for_multi_activities( player &p )
         }
     }
     return false;
-}
-
-void activity_handlers::burrow_do_turn( player_activity *act, player *p )
-{
-    const auto &pos = abs_to_bub( act->placement );
-    sfx::play_activity_sound( "activity", "burrow",
-                              sfx::get_heard_volume( abs_to_bub( act->placement ), 70 ) );
-    if( action_time_scale::once_every_this_tick( 1_minutes ) ) {
-        sound_event se;
-        se.origin = pos;
-        se.volume = 65;
-        se.category = sounds::sound_t::movement;
-        se.description = _( "ScratchCrunchScrabbleScurry." ); //~ Sound of a Rat mutant burrowing!
-        se.id = "activity";
-        se.variant = "burrow";
-        se.from_player = p->is_avatar();
-        se.from_npc = !se.from_player;
-        se.faction = p->get_faction()->id;
-        se.monfaction = p->get_faction()->mon_faction;
-        sounds::sound( se );
-    }
-}
-
-void activity_handlers::burrow_finish( player_activity *act, player *p )
-{
-    auto pos = act->placement; // make a copy to avoid use-after-free
-    map &here = get_map();
-    if( p->is_avatar() ) {
-        int act_exertion = act->moves_total;
-        // Impossible in vanilla since competing thresholds, but allowed in case of mods
-        if( p->has_trait( trait_STOCKY_TROGLO ) ) {
-            act_exertion /= 2;
-        }
-        // Base cost of 1 fatigue per 3 minutes, or 20 fatigue at 8 strength since 60 minutes
-        // Strength, terrain, and helpers accounted for by time calculation
-        p->mod_stored_kcal( std::min( -1, -act_exertion / to_moves<int>( 45_seconds ) ) );
-        p->mod_thirst( std::max( 1, act_exertion / to_moves<int>( 6_minutes ) ) );
-        p->mod_fatigue( std::max( 1, act_exertion / to_moves<int>( 3_minutes ) ) );
-        p->mod_stamina( std::min( -1, -act_exertion / to_moves<int>( 5_seconds ) ) );
-    }
-    act->set_to_null();
-    p->add_msg_if_player( m_good, _( "You finish burrowing." ) );
-    here.destroy( abs_to_bub( pos ), true );
 }
 
 static bool check_butcher_cbm( const int roll )
@@ -1773,67 +1693,6 @@ void activity_handlers::make_zlave_finish( player_activity *act, player *p )
     }
 }
 
-void activity_handlers::pickaxe_do_turn( player_activity *act, player *p )
-{
-    const auto pos = abs_to_bub( act->placement );
-    sfx::play_activity_sound( "tool", "pickaxe", sfx::get_heard_volume( pos, 80 ) );
-    // each turn is too much
-    if( action_time_scale::once_every_this_tick( 1_minutes ) ) {
-        //~ Sound of a Pickaxe at work!
-        sound_event se;
-        se.origin = pos;
-        se.volume = 90;
-        se.category = sounds::sound_t::destructive_activity;
-        se.description = _( "CHNK!  CHNK!  CHNK!" );
-        se.id = "tool";
-        se.variant = "pickaxe";
-        se.from_player = p->is_avatar();
-        se.from_npc = !se.from_player;
-        se.faction = p->get_faction()->id;
-        se.monfaction = p->get_faction()->mon_faction;
-        sounds::sound( se );
-    }
-}
-
-void activity_handlers::pickaxe_finish( player_activity *act, player *p )
-{
-    map &here = get_map();
-    const auto pos = abs_to_bub( act->placement );
-    if( p->is_avatar() ) {
-        int act_exertion = act->moves_total;
-        // Troglodyte mutants can dig longer before tiring
-        if( p->has_trait( trait_STOCKY_TROGLO ) ) {
-            act_exertion /= 2;
-        }
-        // Base cost of 1 fatigue per 3 minutes, or 30 fatigue at 8 strength since 90 minutes
-        // Strength, terrain, and helpers accounted for by time calculation
-        p->mod_stored_kcal( std::min( -1, -act_exertion / to_moves<int>( 45_seconds ) ) );
-        p->mod_thirst( std::max( 1, act_exertion / to_moves<int>( 6_minutes ) ) );
-        p->mod_fatigue( std::max( 1, act_exertion / to_moves<int>( 3_minutes ) ) );
-        p->mod_stamina( std::min( -1, -act_exertion / to_moves<int>( 5_seconds ) ) );
-    }
-    act->set_to_null();
-    p->add_msg_player_or_npc( m_good,
-                              _( "You finish digging." ),
-                              _( "<npcname> finishes digging." ) );
-    if( here.has_flag_furn( TFLAG_MINEABLE, pos ) ) {
-        here.destroy_furn( pos, true );
-    } else {
-        here.destroy( pos, true );
-    }
-    if( !act->get_tools().empty() ) {
-        item &it = *act->get_tools().front();
-        p->consume_charges( it, it.ammo_required() );
-    } else {
-        debugmsg( "pickaxe activity has no tool" );
-    }
-    if( resume_for_multi_activities( *p ) ) {
-        for( item *&elem : here.i_at( pos ) ) {
-            elem->set_var( "activity_var", p->name );
-        }
-    }
-}
-
 void activity_handlers::pulp_do_turn( player_activity *act, player *p )
 {
     map &here = get_map();
@@ -2251,41 +2110,6 @@ void activity_handlers::hand_crank_do_turn( player_activity *act, player *p )
         add_msg( m_info, _( exhausted_message ) );
     }
 
-}
-
-void activity_handlers::vibe_do_turn( player_activity *act, player *p )
-{
-    //Using a vibrator takes time (10 minutes), not speed
-    //Linear increase in morale during action with a small boost at end
-    //Deduct 1 battery charge for every minute in use, or vibrator is much less effective
-    item &vibrator_item = *act->get_tools().front();
-
-    if( p->encumb( body_part_mouth ) >= 30 ) {
-        act->moves_left = 0;
-        add_msg( m_bad, _( "You have trouble breathing, and stop." ) );
-    }
-
-    if( action_time_scale::once_every_this_tick( 1_minutes ) ) {
-        p->mod_fatigue( 1 );
-        if( vibrator_item.ammo_remaining() > 0 ) {
-            vibrator_item.ammo_consume( 1, p->bub_pos() );
-            p->add_morale( MORALE_FEELING_GOOD, 3, 40 );
-            if( vibrator_item.ammo_remaining() == 0 ) {
-                add_msg( m_info, _( "The %s runs out of batteries." ), vibrator_item.tname() );
-            }
-        } else {
-            //twenty minutes to fill
-            p->add_morale( MORALE_FEELING_GOOD, 1, 40 );
-        }
-    }
-    // Dead Tired: different kind of relaxation needed
-    if( p->get_fatigue() >= fatigue_levels::dead_tired ) {
-        act->moves_left = 0;
-        add_msg( m_info, _( "You're too tired to continue." ) );
-    }
-
-    // Vibrator requires that you be able to move around, stretch, etc, so doesn't play
-    // well with roots.  Sorry.  :-(
 }
 
 
@@ -3030,27 +2854,6 @@ void activity_handlers::toolmod_add_finish( player_activity *act, player *p )
     tool.put_in( mod.detach() );
 }
 
-void activity_handlers::clear_rubble_finish( player_activity *act, player *p )
-{
-    const auto &pos = act->placement;
-    map &here = get_map();
-    const auto bub_pos = abs_to_bub( pos );
-    const map_bash_info &bash = here.furn( bub_pos ).obj().bash;
-    p->add_msg_if_player( m_info, _( "You clear up the %s." ),
-                          here.furnname( bub_pos ) );
-    here.spawn_items( bub_pos, item_group::items_from( bash.drop_group, calendar::turn ) );
-    here.furn_set( bub_pos, f_null );
-
-    act->set_to_null();
-}
-
-void activity_handlers::meditate_finish( player_activity *act, player *p )
-{
-    p->add_msg_if_player( m_good, _( "You pause to engage in spiritual contemplation." ) );
-    p->add_morale( MORALE_FEELING_GOOD, 5, 10 );
-    act->set_to_null();
-}
-
 void activity_handlers::wear_do_turn( player_activity *act, player *p )
 {
     activity_on_turn_wear( *act, *p );
@@ -3322,18 +3125,6 @@ void activity_handlers::read_finish( player_activity *act, player *p )
     }
 }
 
-void activity_handlers::wait_finish( player_activity *act, player *p )
-{
-    p->add_msg_if_player( _( "You finish waiting." ) );
-    act->set_to_null();
-}
-
-void activity_handlers::wait_weather_finish( player_activity *act, player *p )
-{
-    p->add_msg_if_player( _( "You finish waiting." ) );
-    act->set_to_null();
-}
-
 void activity_handlers::find_mount_do_turn( player_activity *act, player *p )
 {
     //npc only activity
@@ -3377,12 +3168,6 @@ void activity_handlers::find_mount_do_turn( player_activity *act, player *p )
     }
 }
 
-void activity_handlers::wait_npc_finish( player_activity *act, player *p )
-{
-    p->add_msg_if_player( _( "%s finishes with you…" ), act->str_values[0] );
-    act->set_to_null();
-}
-
 void activity_handlers::wait_stamina_do_turn( player_activity *act, player *p )
 {
     int stamina_threshold = p->get_stamina_max();
@@ -3412,12 +3197,6 @@ void activity_handlers::wait_stamina_finish( player_activity *act, player *p )
     } else {
         p->add_msg_if_player( _( "You finish waiting and feel refreshed." ) );
     }
-    act->set_to_null();
-}
-
-void activity_handlers::socialize_finish( player_activity *act, player *p )
-{
-    p->add_msg_if_player( _( "%s finishes chatting with you." ), act->str_values[0] );
     act->set_to_null();
 }
 
@@ -3717,17 +3496,6 @@ void activity_handlers::operation_finish( player_activity *act, player *p )
     act->set_to_null();
 }
 
-void activity_handlers::churn_finish( player_activity *act, player *p )
-{
-    map &here = get_map();
-    p->add_msg_if_player( _( "You finish churning up the earth here." ) );
-    here.ter_set( abs_to_bub( act->placement ), t_dirtmound );
-    // Go back to what we were doing before
-    // could be player zone activity, or could be NPC multi-farming
-    act->set_to_null();
-    resume_for_multi_activities( *p );
-}
-
 void activity_handlers::plant_seed_finish( player_activity *act, player *p )
 {
     map &here = get_map();
@@ -3922,13 +3690,6 @@ void activity_handlers::craft_do_turn( player_activity *act, player *p )
     }
 }
 
-void activity_handlers::vibe_finish( player_activity *act, player *p )
-{
-    p->add_msg_if_player( m_good, _( "You feel much better." ) );
-    p->add_morale( MORALE_FEELING_GOOD, 10, 40 );
-    act->set_to_null();
-}
-
 void activity_handlers::train_skill_finish( player_activity *act, player *p )
 {
     p->add_msg_if_player( m_good, _( "You feel like you've learned a little bit." ) );
@@ -3947,49 +3708,6 @@ void activity_handlers::eat_menu_finish( player_activity *, player * )
 {
     // Only exists to keep the eat activity alive between turns
     return;
-}
-
-void activity_handlers::pry_nails_do_turn( player_activity *act, player * )
-{
-    const auto bub_loc = abs_to_bub( act->placement );
-    sfx::play_activity_sound( "tool", "hammer", sfx::get_heard_volume( bub_loc, 70 ) );
-}
-
-void activity_handlers::pry_nails_finish( player_activity *act, player *p )
-{
-    map &here = get_map();
-    const auto bub_loc = abs_to_bub( act->placement );
-    const ter_id type = here.ter( bub_loc );
-
-    p->add_msg_if_player( _( "You pry out the nails from the terrain." ) );
-
-    p->practice( skill_fabrication, 1, 1 );
-    here.spawn_item( p->bub_pos(), itype_nail, 1, type->nail_pull_items[0] );
-    here.spawn_item( p->bub_pos(), itype_2x4, type->nail_pull_items[1] );
-    here.ter_set( bub_loc, type->nail_pull_result );
-    act->set_to_null();
-}
-
-void activity_handlers::chop_tree_do_turn( player_activity *act, player *p )
-{
-    const auto pos = abs_to_bub( act->placement );
-    sfx::play_activity_sound( "tool", "axe",
-                              sfx::get_heard_volume( pos, 85 ) );
-    if( action_time_scale::once_every_this_tick( 1_minutes ) ) {
-        //~ Sound of a wood chopping tool at work!
-        sound_event se;
-        se.origin = pos;
-        se.volume = 85;
-        se.category = sounds::sound_t::activity;
-        se.description = _( "CHK!" );
-        se.id = "tool";
-        se.variant = "axe";
-        se.from_player = p->is_avatar();
-        se.from_npc = !se.from_player;
-        se.faction = p->get_faction()->id;
-        se.monfaction = p->get_faction()->mon_faction;
-        sounds::sound( se );
-    }
 }
 
 void activity_handlers::chop_tree_finish( player_activity *act, player *p )
@@ -4087,208 +3805,6 @@ void activity_handlers::chop_tree_finish( player_activity *act, player *p )
     p->mod_stamina( std::min( -1, -act_exertion / to_moves<int>( 10_seconds ) ) );
 
     resume_for_multi_activities( *p );
-}
-
-void activity_handlers::chop_logs_finish( player_activity *act, player *p )
-{
-    map &here = get_map();
-    const auto pos = abs_to_bub( act->placement );
-    int log_quan;
-    int stick_quan;
-    int splint_quan;
-    if( here.ter( pos ) == t_trunk ) {
-        log_quan = rng( 2, 3 );
-        stick_quan = rng( 0, 1 );
-        splint_quan = 0;
-    } else if( here.ter( pos ) == t_stump ) {
-        log_quan = rng( 0, 2 );
-        stick_quan = 0;
-        splint_quan = rng( 5, 15 );
-    } else {
-        log_quan = 0;
-        stick_quan = 0;
-        splint_quan = 0;
-    }
-    for( int i = 0; i != log_quan; ++i ) {
-        detached_ptr<item> obj = item::spawn( itype_log, calendar::turn );
-        obj->set_var( "activity_var", p->name );
-        here.add_item_or_charges( pos, std::move( obj ) );
-    }
-    for( int i = 0; i != stick_quan; ++i ) {
-        detached_ptr<item> obj = item::spawn( itype_stick_long, calendar::turn );
-        obj->set_var( "activity_var", p->name );
-        here.add_item_or_charges( pos, std::move( obj ) );
-    }
-    for( int i = 0; i != splint_quan; ++i ) {
-        detached_ptr<item> obj = item::spawn( itype_splinter, calendar::turn );
-        obj->set_var( "activity_var", p->name );
-        here.add_item_or_charges( pos, std::move( obj ) );
-    }
-    here.ter_set( pos, t_dirt );
-    p->add_msg_if_player( m_good, _( "You finish chopping wood." ) );
-
-    act->set_to_null();
-
-    // Quality of tool used and assistants can together both reduce intensity of work.
-
-    safe_reference<item> &loc = act->get_tools_mut()[ 0 ];
-    if( !loc ) {
-        debugmsg( "woodcutting item location lost" );
-        return;
-    }
-
-    item *it = &*loc;
-    int act_exertion = iuse::chop_moves( *p, *it );
-    const std::vector<npc *> helpers = character_funcs::get_crafting_helpers( *p, 3 );
-    act_exertion = act_exertion * ( 10 - helpers.size() ) / 10;
-
-    p->mod_stored_kcal( std::min( -1, -act_exertion / to_moves<int>( 80_seconds ) ) );
-    p->mod_thirst( std::max( 1, act_exertion / to_moves<int>( 12_minutes ) ) );
-    p->mod_fatigue( std::max( 1, act_exertion / to_moves<int>( 6_minutes ) ) );
-    p->mod_stamina( std::min( -1, -act_exertion / to_moves<int>( 10_seconds ) ) );
-
-    resume_for_multi_activities( *p );
-}
-
-void activity_handlers::chop_planks_finish( player_activity *act, player *p )
-{
-    const int max_planks = 10;
-    /** @EFFECT_FABRICATION increases number of planks cut from a log */
-    int planks = normal_roll( 2 + p->get_skill_level( skill_id( "fabrication" ) ), 1 );
-    int wasted_planks = max_planks - planks;
-    int scraps = rng( wasted_planks, wasted_planks * 3 );
-    planks = std::min( planks, max_planks );
-
-    map &here = get_map();
-    if( planks > 0 ) {
-        here.spawn_item( abs_to_bub( act->placement ), itype_2x4, planks, 0, calendar::turn );
-        p->add_msg_if_player( m_good, _( "You produce %d planks." ), planks );
-    }
-    if( scraps > 0 ) {
-        here.spawn_item( abs_to_bub( act->placement ), itype_splinter, scraps, 0, calendar::turn );
-        p->add_msg_if_player( m_good, _( "You produce %d splinters." ), scraps );
-    }
-    if( planks < max_planks / 2 ) {
-        p->add_msg_if_player( m_bad, _( "You waste a lot of the wood." ) );
-    }
-    act->set_to_null();
-    resume_for_multi_activities( *p );
-}
-
-void activity_handlers::jackhammer_do_turn( player_activity *act, player *p )
-{
-    const auto pos = abs_to_bub( act->placement );
-    sfx::play_activity_sound( "tool", "jackhammer",
-                              sfx::get_heard_volume( pos, 130 ) );
-    if( action_time_scale::once_every_this_tick( 1_minutes ) ) {
-        sound_event se;
-        se.origin = abs_to_bub( act->placement );
-        se.volume = 130;
-        se.category = sounds::sound_t::destructive_activity;
-        se.description = _( "TATATATATATATAT!" );//~ Sound of a jackhammer at work!
-        se.id = "tool";
-        se.variant = "jackhammer";
-        se.from_player = p->is_avatar();
-        se.from_npc = !se.from_player;
-        se.faction = p->get_faction()->id;
-        se.monfaction = p->get_faction()->mon_faction;
-        sounds::sound( se );
-
-    }
-}
-
-void activity_handlers::jackhammer_finish( player_activity *act, player *p )
-{
-    map &here = get_map();
-    const auto pos = abs_to_bub( act->placement );
-
-    if( here.has_flag_furn( TFLAG_MINEABLE, pos ) ) {
-        here.destroy_furn( pos, true );
-    } else {
-        here.destroy( pos, true );
-    }
-
-    if( p->is_avatar() ) {
-        int act_exertion = act->moves_total;
-        // Troglodyte mutants can dig longer before tiring
-        if( p->has_trait( trait_STOCKY_TROGLO ) ) {
-            act_exertion /= 2;
-        }
-        // Base cost of 1 fatigue per 3 minutes, or 10 fatigue at 8 strength since 30 minutes
-        // Strength, terrain, and helpers accounted for by time calculation
-        p->mod_stored_kcal( std::min( -1, -act_exertion / to_moves<int>( 45_seconds ) ) );
-        p->mod_thirst( std::max( 1, act_exertion / to_moves<int>( 6_minutes ) ) );
-        p->mod_fatigue( std::max( 1, act_exertion / to_moves<int>( 3_minutes ) ) );
-        p->mod_stamina( std::min( -1, -act_exertion / to_moves<int>( 5_seconds ) ) );
-    }
-    p->add_msg_player_or_npc( m_good,
-                              _( "You finish drilling." ),
-                              _( "<npcname> finishes drilling." ) );
-    act->set_to_null();
-    if( !act->get_tools().empty() ) {
-        item &it = *act->get_tools().front();
-        p->consume_charges( it, it.ammo_required() );
-    } else {
-        debugmsg( "unable to find tool" );
-    }
-    if( resume_for_multi_activities( *p ) ) {
-        for( item *&elem : here.i_at( pos ) ) {
-            elem->set_var( "activity_var", p->name );
-        }
-    }
-}
-
-void activity_handlers::fill_pit_do_turn( player_activity *act, player *p )
-{
-    sfx::play_activity_sound( "tool", "shovel", 100 );
-    if( action_time_scale::once_every_this_tick( 1_minutes ) ) {
-        //~ Sound of a shovel filling a pit or mound at work!
-        sound_event se;
-        se.origin = abs_to_bub( act->placement );
-        se.volume = 60;
-        se.category = sounds::sound_t::activity;
-        se.description = _( "hsh!" );
-        se.id = "tool";
-        se.variant = "shovel";
-        se.from_player = p->is_avatar();
-        se.from_npc = !se.from_player;
-        se.faction = p->get_faction()->id;
-        se.monfaction = p->get_faction()->mon_faction;
-        sounds::sound( se );
-    }
-}
-
-void activity_handlers::fill_pit_finish( player_activity *act, player *p )
-{
-    const auto &pos = act->placement;
-    map &here = get_map();
-    const auto bub_pos = abs_to_bub( pos );
-    const ter_id ter = here.ter( bub_pos );
-    const ter_id old_ter = ter;
-
-    here.ter_set( bub_pos, old_ter->fill_result );
-    int act_exertion = to_moves<int>( time_duration::from_minutes( old_ter->fill_minutes ) );
-    const int helpersize = character_funcs::get_crafting_helpers( *p, 3 ).size();
-    act_exertion = act_exertion * ( 10 - helpersize ) / 10;
-    p->mod_stored_kcal( std::min( -1, -act_exertion / to_moves<int>( 20_seconds ) ) );
-    p->mod_thirst( std::max( 1, act_exertion / to_moves<int>( 3_minutes ) ) );
-    p->mod_fatigue( std::max( 1, act_exertion / to_moves<int>( 90_seconds ) ) );
-    p->mod_stamina( std::min( -1, -act_exertion / to_moves<int>( 15_seconds ) ) );
-    p->add_msg_if_player( m_good, _( "You finish filling up %s." ), old_ter->name() );
-    act->set_to_null();
-}
-
-void activity_handlers::play_with_pet_finish( player_activity *act, player *p )
-{
-    if( !act->monsters.empty() ) {
-        const auto mon = act->monsters[0].lock();
-        mon->remove_effect( effect_ai_waiting );
-    }
-
-    p->add_morale( MORALE_PLAY_WITH_PET, rng( 3, 10 ), 10, 5_hours, 25_minutes );
-    p->add_msg_if_player( m_good, _( "Playing with your %s has lifted your spirits a bit." ),
-                          act->str_values[0] );
-    act->set_to_null();
 }
 
 void activity_handlers::train_pet_finish( player_activity *act, player *p )

@@ -1,3 +1,4 @@
+#include "activity_handlers.h"
 #include "activity_type.h"
 #include "avatar.h"
 #include "avatar_action.h"
@@ -17,6 +18,7 @@
 #include "catalua_luna_doc.h"
 #include "catalua_serde.h"
 #include "character.h"
+#include "character_functions.h"
 #include "character_martial_arts.h"
 #include "craft/consume_requirements.h"
 #include "craft_command.h"
@@ -37,6 +39,7 @@
 #include "map/map.h"
 #include "game/monfaction.h"
 #include "item.h"
+#include "iuse.h"
 #include "monster.h"
 #include "morale_types.h"
 #include "mtype.h"
@@ -204,6 +207,22 @@ auto reg_player_activity( sol::state &lua ) -> void
         | std::views::transform( []( const auto & target ) -> item * { return &*target; } )
         | std::ranges::to<std::vector<item *>>();
     } );
+    DOC( "Tools that do the work. Leaves out tools that no longer exist." );
+    luna::set_prop( ut, "tools", []( const player_activity & act ) -> std::vector<item *> {
+        return act.get_tools()
+        | std::views::filter( []( const auto & tool ) { return !!tool; } )
+        | std::views::transform( []( const auto & tool ) -> item * { return &*tool; } ) // *NOPAD*
+        | std::ranges::to<std::vector<item *>>();
+    } );
+    DOC( "Creatures this activity works on. Leaves out those that no longer exist." );
+    luna::set_prop( ut, "monsters", []( const player_activity & act ) -> std::vector<monster *> {
+        return act.monsters
+        | std::views::transform( []( const auto & mon ) -> monster * { return mon.lock().get(); } ) // *NOPAD*
+        | std::views::filter( []( const auto * mon ) { return mon != nullptr; } )
+        | std::ranges::to<std::vector<monster *>>();
+    } );
+    DOC( "Ends the activity now, so what follows cannot interrupt it. It also ends after on_finish returns." );
+    luna::set_fx( ut, "set_to_null", &player_activity::set_to_null );
     luna::set_fx( ut, "id", []( const player_activity & act ) -> activity_id { return act.id(); } );
     luna::set_fx( ut, "id_str", []( const player_activity & act ) -> std::string {
         return act.id().str();
@@ -1575,6 +1594,21 @@ void cata::detail::reg_character( sol::state &lua )
         SET_FX( use_charges_if_avail );
         DOC( "Uses up charges of this exact item. Returns true if that destroyed the item." );
         SET_FX_T( consume_charges, bool( item &, int ) );
+        DOC( "Shows the first text for the avatar, or the second for an NPC in sight. `<npcname>` becomes the name of the NPC." );
+        luna::set_fx( ut, "add_msg_player_or_npc", []( const UT_CLASS & c, game_message_type type,
+        const std::string & player_text, const std::string & npc_text ) -> void {
+            c.add_msg_player_or_npc( type, player_text, npc_text );
+        } );
+        DOC( "Goes back to the work on many tiles that assigned the current activity. Returns false if there is none." );
+        luna::set_fx( ut, "resume_multi_activity", []( UT_CLASS & c ) -> bool {
+            return activity_handlers::resume_for_multi_activities( *c.as_player() );
+        } );
+        DOC( "NPCs nearby who help with work, at most `max`." );
+        luna::set_fx( ut, "get_crafting_helpers", []( const UT_CLASS & c, int max ) -> std::vector<npc *> {
+            return character_funcs::get_crafting_helpers( c, max );
+        } );
+        DOC( "Moves that chopping a tree takes with this tool, without helpers." );
+        luna::set_fx( ut, "chop_moves", []( UT_CLASS & c, item & tool ) -> int { return iuse::chop_moves( c, tool ); } );
 
         DOC( "Returns the crafting inventory for this character (includes nearby items)" );
         luna::set_fx( ut, "crafting_inventory", []( UT_CLASS & ch ) -> const inventory & {
