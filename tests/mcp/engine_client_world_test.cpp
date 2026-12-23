@@ -2059,3 +2059,18 @@ TEST_CASE("world capture gives the facts of each row's items", "[engine_client_w
     CHECK(state.avatar->load.weight_g == units::to_gram(you.weight_carried()));
     CHECK(state.avatar->load.weight_capacity_g == units::to_gram(you.weight_capacity()));
 }
+
+/// `INATTENTIVE` hides what a creature means to do, so a client must not learn it either.
+TEST_CASE(
+    "world capture tells an inattentive avatar nothing of a creature's intent",
+    "[engine_client_world]") {
+    const auto setup = make_scene();
+    spawn_test_monster("mon_zombie", setup.start + tripoint(-3, 1, 0));
+    map_perception::acquire();
+    REQUIRE(ec::world::capture_world().entities.begin()->second.attitude == "hostile");
+    get_avatar().set_mutation(trait_id("INATTENTIVE"));
+    const auto state = ec::world::capture_world();
+    REQUIRE(state.entities.size() == 1);
+    CHECK_FALSE(state.entities.begin()->second.attitude);
+    CHECK_FALSE(state.entities.begin()->second.aware);
+}

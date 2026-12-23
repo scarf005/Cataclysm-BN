@@ -6238,9 +6238,9 @@ bool cata_tiles::draw_critter_at( const tripoint_bub_ms &p, lit_level ll, int &h
             }
         }
     }
-    if( result && !is_player ) {
+    if( result && !is_player && !g->u.has_trait( trait_INATTENTIVE ) ) {
         std::string draw_id = "overlay_" + Creature::attitude_raw_string( attitude );
-        if( sees_player && !g->u.has_trait( trait_INATTENTIVE ) ) {
+        if( sees_player ) {
             draw_id += "_sees_player";
         }
         if( tileset_ptr->find_tile_type( draw_id ) ) {

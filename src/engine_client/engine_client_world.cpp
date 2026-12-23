@@ -1223,8 +1223,10 @@ auto capture_entities(const capture_source& source) -> std::map<std::string, ent
     ids.forget_expired();
     // The descriptions a client asks for before the next capture read what this one hears.
     const auto record = lua_attitude_scope(lua_attitude_scope::use::record);
+    const auto intent_known = !you.has_trait(trait_INATTENTIVE);
     for (const auto* critter : disclosed_creatures(you)) {
         auto id = ids.id_for(*critter);
+        const auto attitude = Creature::attitude_raw_string(critter->attitude_to(you));
         entities.emplace(
             id,
             entity{
@@ -1234,8 +1236,8 @@ auto capture_entities(const capture_source& source) -> std::map<std::string, ent
                 .name = critter->get_name(),
                 .overlays = overlays_of(*critter, looks),
                 .traits = traits_of(*critter),
-                .attitude = Creature::attitude_raw_string(critter->attitude_to(you)),
-                .aware = critter->sees(you) && !you.has_trait(trait_INATTENTIVE),
+                .attitude = intent_known ? std::optional{attitude} : std::nullopt,
+                .aware = intent_known && critter->sees(you),
                 .health = health_of(*critter)});
     }
     return entities;
