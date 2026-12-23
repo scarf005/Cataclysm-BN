@@ -24,6 +24,7 @@
 #include "event/event_bus.h"
 #include "event/kill_tracker.h"
 #include "event/records.h"
+#include "game/bodypart.h"
 #include "game.h"
 #include "game_inventory.h"
 #include "game/map_constants.h"
@@ -53,6 +54,7 @@
 #include "rng.h"
 #include "scenario.h"
 #include "sounds.h"
+#include "speech.h"
 #include "timed_event.h"
 #include "utils/string_utils.h"
 #include "sol/forward.hpp"
@@ -191,7 +193,7 @@ auto decibels_from_lua( const sol::object &value ) -> short
 auto lua_sound( const sol::table &opts ) -> void
 {
     static constexpr auto known = std::to_array<std::string_view>( {
-        "pos", "volume", "category", "text", "id", "variant", "source"
+        "pos", "volume", "category", "text", "id", "variant", "source", "movement"
     } );
     cata::reject_unknown_options( "gapi.sound", opts, known );
     auto event = sound_event{
@@ -202,6 +204,7 @@ auto lua_sound( const sol::table &opts ) -> void
         .id = opts.get_or<std::string>( "id", "" ),
         .variant = opts.get_or<std::string>( "variant", "default" ),
     };
+    event.movement_noise = opts.get_or( "movement", false );
     // An absent key reads as a null pointer, which an optional of a pointer counts as a value.
     const auto *const source = opts.get_or<Creature *>( "source", nullptr );
     if( const monster *const mon = source ? source->as_monster() : nullptr ) {
@@ -1256,7 +1259,7 @@ void cata::detail::reg_game_api( sol::state &lua )
         return sfx::get_heard_volume( pos, decibels_from_lua( volume ) );
     } );
     DOC( "Makes a sound that creatures hear and react to." );
-    DOC( "Options: `pos`, `volume` such as `\"60 dB\"`, `category` such as `activity`, `text` to describe it, `id` and `variant` of the audio clip, and `source`, the Character or Monster who makes it." );
+    DOC( "Options: `pos`, `volume` such as `\"60 dB\"`, `category` such as `activity`, `text` to describe it, `id` and `variant` of the audio clip, `source`, the Character or Monster who makes it, and `movement` if it comes from moving." );
     luna::set_fx( lib, "sound", &lua_sound );
     DOC( "Queues an event for later. Options: `type` such as `spawn_wyrms` or `temple_open`, `delay`, a TimeDuration, `pos`, the TripointAbsSm it happens at instead of the place of the avatar, and `once` to skip it if one of its type waits already." );
     luna::set_fx( lib, "add_timed_event", &lua_add_timed_event );
@@ -1295,6 +1298,31 @@ void cata::detail::reg_game_api( sol::state &lua )
     []( const mtype_id & id, const tripoint_bub_ms & center, int radius ) -> monster * { // *NOPAD*
         return g->place_critter_around( id, center, radius );
     } );
+
+    DOC( "Places a monster exactly on a tile, not evolved. Returns nil if there is no room." );
+    luna::set_fx( lib, "place_critter_at", []( const mtype_id & id,
+    const tripoint_bub_ms & pos ) -> monster * { // *NOPAD*
+        return g->place_critter_at( id, pos );
+    } );
+    DOC( "Whether a creature could stand on a tile, and none does." );
+    luna::set_fx( lib, "is_empty", []( const tripoint_bub_ms & pos ) -> bool { return g->is_empty( pos ); } );
+    DOC( "The number of creatures in the active area." );
+    luna::set_fx( lib, "count_creatures", []() -> int { return static_cast<int>( g->num_creatures() ); } );
+    DOC( "The direction from one tile to another." );
+    luna::set_fx( lib, "angle_to", []( const tripoint_bub_ms & from,
+                                       const tripoint_bub_ms & to ) -> units::angle { return coord_to_angle( from, to ); } );
+    DOC( "One of the things that a speaker, such as a monster type, says: a table with the translated `text` and the `volume` in dB." );
+    luna::set_fx( lib, "get_speech", []( const std::string & speaker,
+    sol::this_state lua ) -> sol::table {
+        const auto &speech = get_speech( speaker );
+        return sol::state_view( lua ).create_table_with( "text", speech.text.translated(), "volume", speech.volume );
+    } );
+    DOC( "Translated name of a body part." );
+    luna::set_fx( lib, "body_part_name", []( const bodypart_id & part ) -> std::string { return body_part_name( part ); } );
+    DOC( "Translated name of a body part as the object of a sentence. Some languages change it there." );
+    luna::set_fx( lib, "body_part_name_accusative", []( const bodypart_id & part ) -> std::string { return body_part_name_accusative( part ); } );
+    DOC( "Writes a sentence of the memorial, by its id, into the memorial of the avatar." );
+    luna::set_fx( lib, "add_memorial", []( const std::string & sentence ) -> void { records::remember( sentence ); } );
 
     DOC( "The points up to this far away, nearest first." );
     luna::set_fx( lib, "closest_points_first", []( const tripoint_bub_ms & center, int radius ) {

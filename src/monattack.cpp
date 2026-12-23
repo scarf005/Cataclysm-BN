@@ -263,11 +263,8 @@ static bool sting_shoot( monster *z, Creature *target, damage_instance &dam, flo
     }
 }
 
-// Distance == 1 and on the same z-level or with a clear shot up/down.
-// If allow_zlev is false, don't allow attacking up/down at all.
-// If allow_zlev is true, also allow distance == 1 and on different z-level
-// as long as floor/ceiling doesn't exist.
-static bool is_adjacent( const monster *z, const Creature *target, const bool allow_zlev )
+auto mattack::is_adjacent( const monster *z, const Creature *target,
+                           const bool allow_zlev ) -> bool
 {
     if( target == nullptr ) {
         return false;

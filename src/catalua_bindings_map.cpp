@@ -22,6 +22,7 @@
 #include "game.h"
 #include "item.h"
 #include "map/field.h"
+#include "map/legacy_pathfinding.h"
 #include "map/map.h"
 #include "map_iterator.h"
 #include "map/mapbuffer.h"
@@ -528,6 +529,36 @@ void cata::detail::reg_map( sol::state &lua )
         const std::string & text ) { m.set_signage( p, text ); } );
         DOC( "Makes whoever rides a vehicle on this tile leave it." );
         luna::set_fx( ut, "unboard_vehicle_at", []( map & m, const tripoint_bub_ms & p ) { m.unboard_vehicle( p ); } );
+        DOC( "Whether a tile lies in the loaded part of the world." );
+        luna::set_fx( ut, "is_inbounds", []( const map & m, const tripoint_bub_ms & p ) -> bool { return m.inbounds( p ); } );
+        DOC( "Whether something on a tile can be bashed down." );
+        luna::set_fx( ut, "is_bashable", []( const map & m, const tripoint_bub_ms & p ) -> bool { return m.is_bashable( p ); } );
+        DOC( "The creatures up to this far away on the same level." );
+        luna::set_fx( ut, "get_creatures_in_radius", []( map & m, const tripoint_bub_ms & center,
+        int radius ) -> std::vector<Creature *> {
+            return m.get_creatures_in_radius( center, radius ) | std::ranges::to<std::vector>();
+        } );
+        DOC( "Whether there is a straight line of sight that one could walk along. Options: `from`, `to`, `range`, and `cost_min` and `cost_max`, the limits of the movement cost of each tile." );
+        luna::set_fx( ut, "clear_path", []( const map & m, const sol::table & opts ) -> bool {
+            static constexpr auto known = std::to_array<std::string_view>( { "from", "to", "range", "cost_min", "cost_max" } );
+            cata::reject_unknown_options( "Map:clear_path", opts, known );
+            return m.clear_path( opts.get<tripoint_bub_ms>( "from" ), opts.get<tripoint_bub_ms>( "to" ), opts.get<int>( "range" ),
+                                 opts.get<int>( "cost_min" ), opts.get<int>( "cost_max" ) );
+        } );
+        DOC( "The tiles of the best path, or none. Options: `from`, `to`, `max_dist`, `max_length`, `bash_strength` to go through obstacles, `open_doors`, `avoid_traps` and `climb_stairs`, which is on by default." );
+        luna::set_fx( ut, "route", []( const map & m,
+        const sol::table & opts ) -> std::vector<tripoint_bub_ms> {
+            static constexpr auto known = std::to_array<std::string_view>( { "from", "to", "max_dist", "max_length", "bash_strength", "open_doors", "avoid_traps", "climb_stairs" } );
+            cata::reject_unknown_options( "Map:route", opts, known );
+            auto settings = pathfinding_settings{};
+            settings.max_dist = opts.get<int>( "max_dist" );
+            settings.max_length = opts.get<int>( "max_length" );
+            settings.bash_strength = opts.get_or( "bash_strength", 0 );
+            settings.allow_open_doors = opts.get_or( "open_doors", false );
+            settings.avoid_traps = opts.get_or( "avoid_traps", false );
+            settings.allow_climb_stairs = opts.get_or( "climb_stairs", true );
+            return m.route( opts.get<tripoint_bub_ms>( "from" ), opts.get<tripoint_bub_ms>( "to" ), settings );
+        } );
 
         DOC( "Whether something that burns lies on a tile." );
         luna::set_fx( ut, "has_flammable_items_at", []( map & m, const tripoint_bub_ms & p ) -> bool { return m.flammable_items_at( p ); } );

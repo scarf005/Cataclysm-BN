@@ -111,6 +111,11 @@ void atgm( monster *z, Creature *target );
 void flame( monster *z, Creature *target );
 
 bool dodge_check( monster *z, Creature *target );
+/// Distance == 1 and on the same z-level or with a clear shot up/down.
+/// If allow_zlev is false, don't allow attacking up/down at all.
+/// If allow_zlev is true, also allow distance == 1 and on different z-level
+/// as long as floor/ceiling doesn't exist.
+auto is_adjacent( const monster *z, const Creature *target, bool allow_zlev ) -> bool;
 } //namespace mattack
 
 

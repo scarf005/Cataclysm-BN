@@ -13,6 +13,7 @@
 #include "catalua/catalua_coord.h"
 #include "catalua/catalua_impl.h"
 #include "catalua_item_filters.h"
+#include "catalua/lua_combat.h"
 #include "catalua/catalua_log.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
@@ -40,6 +41,7 @@
 #include "game/monfaction.h"
 #include "item.h"
 #include "iuse.h"
+#include "monattack.h"
 #include "monster.h"
 #include "morale_types.h"
 #include "mtype.h"
@@ -282,6 +284,17 @@ void cata::detail::reg_creature( sol::state &lua )
         SET_FX_T( as_avatar, avatar * () );
 
         SET_FX_T( dodge_roll, float() );
+        DOC( "Whether the creature gets out of the way by reflex, as some bionics allow. May use up its energy, and tells the player." );
+        SET_FX_T( uncanny_dodge, bool() );
+        DOC( "Reacts to a dodged attack of `source`, such as by training and by martial arts. A higher `difficulty` trains more." );
+        DOC_PARAMS( "source", "difficulty" );
+        SET_FX_T( on_dodge, void( Creature *, int ) );
+        DOC( "Reacts to a hit of `source` in melee, such as with thorns. Deals no damage of the hit itself." );
+        luna::set_fx( ut, "on_hit", []( Creature & cr, Creature * source, const bodypart_id & part ) -> void { cr.on_hit( source, part ); } );
+        DOC( "Lets the creature die if its hit points are used up." );
+        SET_FX_T( check_dead_state, void() );
+        DOC( "Tells the player what happens to the creature. Options: `player`, the text if it is the avatar, `npc`, the text if it is someone the avatar sees, with `<npcname>` for the name, and `type`, a MsgType." );
+        luna::set_fx( ut, "add_msg", &cata::lua_combat::add_msg );
         SET_FX_T( stability_roll, float() const );
 
         SET_FX_T( attitude_to, Attitude( const Creature & ) const );
@@ -521,6 +534,7 @@ void cata::detail::reg_creature( sol::state &lua )
         SET_FX_T( set_armor_bullet_bonus, void( int ) );
 
         SET_FX_T( get_speed_base, int() const );
+        SET_FX_T( set_speed_base, void( int ) );
         SET_FX_T( get_speed_bonus, int() const );
         SET_FX_T( get_speed_mult, float() const );
         SET_FX_T( get_block_bonus, int() const );
@@ -780,6 +794,34 @@ void cata::detail::reg_monster( sol::state &lua )
 
         SET_FX_T( make_ally, void( const monster & ) );
 
+        DOC( "Turns the monster into another type. It keeps its share of hit points." );
+        SET_FX_T( poly, void( const mtype_id & ) );
+        DOC( "Moves the monster to a random free tile next to it." );
+        SET_FX_T( stumble, void() );
+        DOC( "Takes the monster out of the game without a corpse, drops or a killer." );
+        luna::set_fx( ut, "vanish", []( monster & m ) -> void {
+            m.no_corpse_quiet = true;
+            m.no_extra_death_drops = true;
+            m.die( nullptr );
+        } );
+
+        DOC( "Whether the monster fights with a weapon and has lost it." );
+        luna::set_fx( ut, "is_disarmed", []( const monster & m ) -> bool {
+            static const auto effect_monster_disarmed = efftype_id( "monster_disarmed" );
+            return m.type->monster_weapon && m.has_effect( effect_monster_disarmed );
+        } );
+        DOC( "Whether the target stands next to the monster, which fits there. With `allow_zlev`, also above or below it through open air." );
+        DOC_PARAMS( "target", "allow_zlev" );
+        luna::set_fx( ut, "is_adjacent", []( const monster & m, const Creature & target, bool allow_zlev ) -> bool {
+            return mattack::is_adjacent( &m, &target, allow_zlev );
+        } );
+        DOC( "Rolls whether the target dodges a blow of the monster." );
+        luna::set_fx( ut, "dodge_check", []( monster & m, Creature & target ) -> bool { return mattack::dodge_check( &m, &target ); } );
+        DOC( "Looks for a creature that a friendly monster can shoot. Options: `range`, `trail` if the projectile leaves a dangerous trail, and `area`, its area of effect. Returns a table with the `target`, or how many were `blocked` by the avatar." );
+        luna::set_fx( ut, "find_hostile_target", &cata::lua_combat::find_hostile_target );
+        DOC( "Fires a gun that is built into the monster and uses up its ammo. Options: `target`, a TripointBubMs, `gun` and `ammo`, their ItypeIds, `strength`, `dexterity`, `intelligence`, `perception` and `skills`, a table of levels by skill id. Returns the number of shots." );
+        luna::set_fx( ut, "fire_gun", &cata::lua_combat::fire_gun );
+
         DOC( "Restarts the full cooldown of a special attack." );
         SET_FX_T( reset_special, void( const std::string & ) );
 
@@ -830,6 +872,8 @@ void cata::detail::reg_character( sol::state &lua )
         SET_MEMB( focus_pool );
         SET_MEMB( cash );
         SET_MEMB( follower_ids );
+        DOC( "Whether the character sits or stands in a vehicle." );
+        SET_MEMB_RO( in_vehicle );
 
         DOC( "Strength of each mutation category, computed from the character's mutations and their prerequisites. Categories without mutations are absent." );
         SET_MEMB( mutation_category_level );
@@ -980,11 +1024,13 @@ void cata::detail::reg_character( sol::state &lua )
 
         SET_FX_T( expose_to_disease, void( diseasetype_id ) );
 
+        DOC( "Whether the character is protected from attacks on the mind. Partial protection works one time in `partial_chance`." );
+        DOC_PARAMS( "partial_chance" );
+        luna::set_fx( ut, "has_psy_protection", []( const UT_CLASS & c, int partial_chance ) -> bool { return has_psy_protection( c, partial_chance ); } );
+
         SET_FX_T( is_quiet, bool() const );
 
         SET_FX_T( is_stealthy, bool() const );
-
-        SET_FX( uncanny_dodge );
 
         SET_FX( get_melee_stamina_cost );
 
@@ -1236,8 +1282,12 @@ void cata::detail::reg_character( sol::state &lua )
         SET_FX_T( is_wielding, bool( const item & ) const );
 
         SET_FX( wielded_items );
+        DOC( "Whether the character fights without a weapon." );
+        SET_FX_N_T( unarmed_attack, "is_unarmed", bool() const );
 
-        SET_FX_T( is_wearing, bool( const item & ) const );
+        luna::set_fx( ut, "is_wearing", sol::overload(
+        []( const UT_CLASS & c, const item & it ) -> bool { return c.is_wearing( it ); },
+        []( const UT_CLASS & c, const itype_id & id ) -> bool { return c.is_wearing( id ); } ) );
 
         SET_FX_T( is_wearing_on_bp, bool( const itype_id &, const bodypart_id & ) const );
 

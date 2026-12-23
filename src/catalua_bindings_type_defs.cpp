@@ -295,6 +295,10 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         SET_MEMB_RO( hp );
         DOC( "Base speed. A human has 100." );
         SET_MEMB_RO( speed );
+        DOC( "Skill in melee." );
+        SET_MEMB_RO( melee_skill );
+        DOC( "Aggression at the start, from -100 to 100." );
+        SET_MEMB_RO( agro );
         SET_MEMB_RO( size );
         SET_MEMB_RO( volume );
         SET_MEMB_RO( weight );
@@ -351,6 +355,8 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         SET_FX( name );
         SET_FX( get_flags );
         SET_FX_T( has_flag, bool( const std::string & ) const );
+        DOC( "Whether one can dig here, as in soil." );
+        SET_FX_T( is_diggable, bool() const );
         SET_FX( set_flag );
         luna::set_fx( ut, "get_light_emitted", []( ter_t & t ) -> int { return t.light_emitted; } );
         luna::set_fx( ut, "set_light_emitted", []( ter_t & t, int val ) -> void { t.light_emitted = val; } );
