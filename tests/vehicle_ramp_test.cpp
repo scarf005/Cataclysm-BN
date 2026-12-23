@@ -57,7 +57,7 @@ static void set_ramp(const int transit_x, bool use_ramp, bool up) {
         // down z0            rDl  rdh .................
         //      z-1   ......  rdl  rUh
         //                    60   61
-        for (int y = 0; y < SEEY * MAPSIZE; y++) {
+        for (int y = 0; y < SEEY * g_mapsize; y++) {
             for (int x = 0; x < transit_x; x++) {
                 const int mid = up ? upper_zlevel : lower_zlevel;
                 here.ter_set(tripoint_bub_ms(x, y, mid - 2), ter_id("t_rock"));
@@ -74,7 +74,7 @@ static void set_ramp(const int transit_x, bool use_ramp, bool up) {
             here.ter_set(ramp_up_high, ter_id("t_ramp_up_high"));
             here.ter_set(ramp_down_low, ter_id("t_ramp_down_low"));
             here.ter_set(ramp_down_high, ter_id("t_ramp_down_high"));
-            for (int x = transit_x + 2; x < SEEX * MAPSIZE; x++) {
+            for (int x = transit_x + 2; x < SEEX * g_mapsize; x++) {
                 here.ter_set(tripoint_bub_ms(x, y, 1), ter_id("t_open_air"));
                 here.ter_set(tripoint_bub_ms(x, y, 0), ter_id("t_pavement"));
                 here.ter_set(tripoint_bub_ms(x, y, -1), ter_id("t_rock"));
