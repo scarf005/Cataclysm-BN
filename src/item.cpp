@@ -1783,7 +1783,8 @@ void item::basic_info( std::vector<iteminfo> &info, const iteminfo_query *parts,
             // Just use the dynamic description
             info.emplace_back( "DESCRIPTION", snippet.value().translated() );
             // only ever do the effect for a snippet the first time you see it
-            if( !get_avatar().has_seen_snippet( snip_id ) ) {
+            // A preview in the crafting screen is no item that you have seen.
+            if( !has_var( "recipe_exemplar" ) && !get_avatar().has_seen_snippet( snip_id ) ) {
                 //note that you have seen the snippet
                 get_avatar().add_snippet( snip_id );
             }
