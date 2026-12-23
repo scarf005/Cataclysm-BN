@@ -13,6 +13,7 @@
 #include "output.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "utils/path_info.h"
+#include "utils/string_utils.h"
 #include "worldfactory.h"
 #include "utils/memory_stream.h"
 
@@ -77,6 +78,26 @@ auto tell_set_aside( const json &result ) -> void
         calculation::tell_player( string_format(
                                       _( "Something else changed the world after its last save, so that save was not used.  It is kept in:\n%s" ),
                                       path->get<std::string>() ) );
+    }
+    if( const auto repaired = result.find( "repaired" ); repaired != result.end() ) {
+        // At most five names of each kind fit on a small screen.
+        const auto listed = []( const std::string & title, std::vector<std::string> names ) {
+            if( names.empty() ) {
+                return std::string{};
+            }
+            const auto count = names.size();
+            names.resize( std::min<size_t>( count, 5 ) );
+            return string_format( "\n\n%s: %d\n%s", title, count, join( names, "\n" ) );
+        };
+        std::ranges::for_each( *repaired, [&]( const json & one ) {
+            const auto unnamed = one.at( "lost_unnamed" ).get<bool>() ?
+                                 _( "\n\nMore parts may be lost whose names could not be read." ) : "";
+            calculation::tell_player( string_format(
+                                          _( "Damaged save file repaired:\n%1$s\n\nThe damaged file is kept in:\n%2$s" ),
+                                          one.at( "file" ).get<std::string>(), one.at( "kept" ).get<std::string>() )
+                                      + listed( _( "Lost parts" ), one.at( "lost" ) ) + unnamed
+                                      + listed( _( "Parts that may be out of date" ), one.at( "uncertain" ) ) );
+        } );
     }
 }
 
