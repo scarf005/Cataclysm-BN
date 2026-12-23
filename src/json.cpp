@@ -1822,10 +1822,12 @@ bool JsonIn::end_array()
         consume_char( *stream );
         end_value();
         return true;
-    } else {
-        // not the end yet, so just return false?
-        return false;
     }
+    // A caller that reads until the end would never stop.
+    if( !stream->good() ) {
+        error( "the file ends inside of an array" );
+    }
+    return false;
 }
 
 void JsonIn::start_object()
@@ -1851,10 +1853,12 @@ bool JsonIn::end_object()
         consume_char( *stream );
         end_value();
         return true;
-    } else {
-        // not the end yet, so just return false?
-        return false;
     }
+    // A caller that reads until the end would never stop.
+    if( !stream->good() ) {
+        error( "the file ends inside of an object" );
+    }
+    return false;
 }
 
 bool JsonIn::test_null()

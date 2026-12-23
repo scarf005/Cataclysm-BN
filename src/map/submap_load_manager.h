@@ -243,7 +243,6 @@ private:
         tripoint_abs_ms pos;
     };
     struct lazy_omt_load_result {
-        bool dirty = false;
         mapgen_result generation;
 
         auto generated() const -> bool { return generation.is_generated(); }
@@ -311,7 +310,6 @@ private:
     auto complete_lazy_omt_result_on_main_thread(const omt_key& key, lazy_omt_load_result result)
         -> lazy_omt_load_result;
     auto erase_lazy_omt_job(const omt_key& key) -> void;
-    auto apply_lazy_omt_result(const omt_key& key, const lazy_omt_load_result& result) -> bool;
     auto finish_lazy_omt_job(const omt_key& key) -> bool;
     auto reap_lazy_omt_jobs() -> void;
     auto start_lazy_omt_job(const omt_key& key) -> lazy_omt_start_result;
@@ -321,16 +319,6 @@ private:
     auto process_or_defer_lazy_border_work(bool defer_lazy_border_work) -> void;
     auto process_lazy_border_work() -> void;
     auto process_lazy_border_preload() -> void;
-
-    /**
-     * Omts that have entered the simulated zone at least once since they
-     * were last evicted.  Only dirty omts are written to disk on eviction;
-     * border-only omts loaded from disk are discarded without saving because
-     * their in-memory content is identical to what is already on disk.  Border
-     * omts generated from scratch or restored from pending writes are marked
-     * dirty so eviction preserves that data.
-     */
-    std::unordered_set<omt_column_key, coord_pair_hash<point_abs_omt>> dirty_omts_;
 
     /** Snapshot of all request bounds from the previous update().
      *  Used to detect steady-state and skip expensive recomputation. */

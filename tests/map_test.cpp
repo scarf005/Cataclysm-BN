@@ -1974,8 +1974,8 @@ TEST_CASE("flammable_fields_can_be_ignited", "[map][field][fire]") {
 }
 
 TEST_CASE("bubble_guard_frees_other_dimension_submap_at_bubble_position") {
-    // Checks that unload_omt and save with delete free a submap from another dimension at a reality
-    // bubble position. The reality bubble is in the primary dimension, so it holds no submap of
+    // Checks that unload_omt frees a submap from another dimension at a reality bubble position.
+    // The reality bubble is in the primary dimension, so it holds no submap of
     // "unload_omt_test_dim". Freeing the "unload_omt_test_dim" submap at the bubble origin must
     // log no error and remove it from memory.
     clear_all_state();
@@ -1987,12 +1987,10 @@ TEST_CASE("bubble_guard_frees_other_dimension_submap_at_bubble_position") {
     REQUIRE(g->m.inbounds(sm_pos));
     auto* const sm = add_absolute_test_submap(buffer, sm_pos, ter_id("t_rock"));
     REQUIRE(sm != nullptr);
-    // save() frees uniform submaps without writing them to disk.
     sm->is_uniform = true;
 
     const auto errors = capture_debugmsg_during([&]() {
-        SECTION("unload_omt") { buffer.unload_omt(project_to<coords::omt>(sm_pos), false); }
-        SECTION("save with delete") { buffer.save(true, false, false); }
+        buffer.unload_omt(project_to<coords::omt>(sm_pos), false);
     });
 
     CHECK(errors.empty());

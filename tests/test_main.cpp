@@ -246,6 +246,7 @@ static void init_global_game_state(
     assert(test_world != nullptr);
     world_generator->set_active_world(test_world);
     assert(world_generator->active_world != nullptr);
+    world_generator->active_world->allow_saves();
 
     calendar::set_eternal_season(get_option<bool>("ETERNAL_SEASON"));
     calendar::set_season_length(get_option<int>("SEASON_LENGTH"));

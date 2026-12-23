@@ -1,12 +1,14 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <exception>
 #include <expected>
 #include <functional>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
+#include <string_view>
 
 /// Rules that run in the Rust server and have no C++ version.
 ///
@@ -27,6 +29,8 @@ struct server {
     /// How long the server may be silent. One that works says so every two seconds, and one that
     /// died closes the connection, so only a frozen one is silent for longer.
     std::chrono::milliseconds patience = std::chrono::seconds(60);
+    /// Which start of the engine this is, for the world. 0 for a server that has no world.
+    std::uint64_t generation = 0;
 };
 
 /// The server that the environment named at the start of the program.
@@ -46,10 +50,25 @@ auto demand(
     const std::string& name, const nlohmann::json& input,
     const std::function<auto(const nlohmann::json&)->void>& decode) -> void;
 
+struct world_answer {
+    nlohmann::json result;
+    std::string document;
+};
+
+/// Ask for or change something in the world that the server keeps. A change is applied once, also
+/// if the connection breaks. Returns what went wrong, such as a full disk. The program ends as in
+/// demand() if the server is gone or has replaced this engine.
+auto ask_world(
+    const std::string& name, const nlohmann::json& input,
+    std::optional<std::string_view> document = std::nullopt)
+    -> std::expected<world_answer, std::string>;
+
 /// Tell the player, once for each calculation, that a part of the game is missing. Log the rest.
 auto report(const std::string& name, const std::string& reason) -> void;
-/// Show what report() could not show from worker threads. Call it on the main thread after their
-/// work.
+/// Show something that the player must know. Any thread may call it.
+auto tell_player(const std::string& text) -> void;
+/// Show what report() and tell_player() could not show from worker threads. Call it on the main
+/// thread after their work.
 auto show_worker_reports() -> void;
 
 /// Ask and decode the answer. `decode` throws if the answer makes no sense, so nothing of it is

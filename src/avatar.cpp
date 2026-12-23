@@ -272,7 +272,12 @@ bool avatar::should_show_map_memory()
 
 bool avatar::save_map_memory()
 {
-    return player_map_memory->save( abs_pos() );
+    return player_map_memory->save();
+}
+
+void avatar::forget_far_map_memory()
+{
+    player_map_memory->forget_far( abs_pos() );
 }
 
 void avatar::load_map_memory()

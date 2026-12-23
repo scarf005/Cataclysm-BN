@@ -852,35 +852,31 @@ void diary::deserialize( std::istream &fin )
 
 void diary::deserialize( JsonIn &jsin )
 {
-    try {
-        JsonObject data = jsin.get_object();
+    auto data = jsin.get_object();
 
-        data.read( "owner", owner );
-        pages.clear();
-        for( JsonObject elem : data.get_array( "pages" ) ) {
-            std::unique_ptr<diary_page> page( new diary_page() );
-            page->m_text = elem.get_string( "text" );
-            elem.read( "turn", page->turn );
-            elem.read( "overmap_position_str", page->overmap_position_str );
-            elem.read( "active", page->mission_active );
-            elem.read( "completed", page->mission_completed );
-            elem.read( "failed", page->mission_failed );
-            elem.read( "kills", page->kills );
-            elem.read( "npc_kills", page->npc_kills );
-            elem.read( "male", page->male );
-            elem.read( "str", page->strength );
-            elem.read( "dex", page->dexterity );
-            elem.read( "int", page->intelligence );
-            elem.read( "per", page->perception );
-            elem.read( "traits", page->traits );
-            elem.read( "bionics", page->bionics );
-            elem.read( "spells", page->known_spells );
-            elem.read( "skill_levels", page->skill_levels );
-            elem.read( "martial_arts", page->known_martial_arts );
-            elem.read( "max_power_level", page->max_power_level );
-            diary::pages.push_back( std::move( page ) );
-        }
-    } catch( const JsonError &e ) {
-
+    data.read( "owner", owner );
+    pages.clear();
+    for( JsonObject elem : data.get_array( "pages" ) ) {
+        auto page = std::make_unique<diary_page>();
+        page->m_text = elem.get_string( "text" );
+        elem.read( "turn", page->turn );
+        elem.read( "overmap_position_str", page->overmap_position_str );
+        elem.read( "active", page->mission_active );
+        elem.read( "completed", page->mission_completed );
+        elem.read( "failed", page->mission_failed );
+        elem.read( "kills", page->kills );
+        elem.read( "npc_kills", page->npc_kills );
+        elem.read( "male", page->male );
+        elem.read( "str", page->strength );
+        elem.read( "dex", page->dexterity );
+        elem.read( "int", page->intelligence );
+        elem.read( "per", page->perception );
+        elem.read( "traits", page->traits );
+        elem.read( "bionics", page->bionics );
+        elem.read( "spells", page->known_spells );
+        elem.read( "skill_levels", page->skill_levels );
+        elem.read( "martial_arts", page->known_martial_arts );
+        elem.read( "max_power_level", page->max_power_level );
+        diary::pages.push_back( std::move( page ) );
     }
 }
