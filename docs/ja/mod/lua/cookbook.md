@@ -1,0 +1,58 @@
+---
+title: Luaスクリプトの例
+---
+
+## モンスターの特殊攻撃
+
+モンスターの特殊攻撃を Lua 関数で作成できます。`game.monster_attack_functions` に攻撃の ID で登録します。
+
+| コールバック | params のフィールド | 戻り値 |
+| ------------ | ------------------- | ------ |
+| (単一)       | `monster`           | `bool` |
+
+関数は `preload.lua` で登録します。ゲームはすべての `preload.lua` を実行した後、JSON を読み込む前にこのテーブルを読み取ります。
+`main.lua` で追加した項目は反映されません。
+
+モンスターの JSON では、`special_attacks` に攻撃の ID とクールダウン（ターン数）を指定します。ID に `lua:` は付けません。
+`[ "my_squeak", 10 ]` と `{ "id": "my_squeak", "cooldown": 10 }` は同じ意味です。Lua、C++、`monster_attacks.json`
+のどこにもない ID を指定すると JSON エラーになります。
+
+```lua
+-- preload.lua
+game.monster_attack_functions["my_squeak"] = function(params)
+    local z = params.monster
+    local target = z:attack_target()
+    if not target or not z:sees(target) then return false end
+    z:mod_moves(-100)
+    gapi.add_msg("Squeak!")
+    return true
+end
+```
+
+```json
+"special_attacks": [ [ "my_squeak", 10 ] ]
+```
+
+ゲームは、クールダウンが終わった攻撃の関数を呼び出します。目標がいるか、攻撃が届くかは関数の中で確認してください。
+
+- 攻撃した場合は `true` を返します。クールダウンが再び始まり、モンスターはその行動で他の特殊攻撃を行いません。
+- 攻撃しなかった場合は `false` を返します。攻撃は使用可能なまま残り、モンスターは同じ行動で他の特殊攻撃を試すことができます。
+
+攻撃しても行動力は自動では減らないため、`z:mod_moves` に負の値を渡します。関数でエラーが起きると、ゲームはエラーを表示し、
+クールダウンを再び開始します。
+
+ゲーム本体の Lua による攻撃は `data/json/lua/monster_attacks.lua` にあります。MOD が同じ ID で関数を登録すると、その ID
+を使うすべてのモンスターの攻撃が置き換わります。元の関数を呼び出すこともできます。
+
+```lua
+local dance = game.monster_attack_functions["DANCE"]
+game.monster_attack_functions["DANCE"] = function(params)
+    gapi.add_msg("音楽が始まります。")
+    return dance(params)
+end
+```
+
+このテーブルにあるのは Lua で書かれた攻撃だけです。`GRAB` のようにまだ C++ にある攻撃も同じ ID で登録して置き換えられますが、
+元の値は `nil` です。
+
+[すべての例（英語）](../../../en/mod/lua/cookbook.md)

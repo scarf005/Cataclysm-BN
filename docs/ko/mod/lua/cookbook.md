@@ -1,0 +1,58 @@
+---
+title: Lua 스크립트 예제
+---
+
+## 몬스터 특수 공격
+
+몬스터의 특수 공격을 Lua 함수로 만들 수 있습니다. `game.monster_attack_functions`에 공격 ID로 등록합니다.
+
+| 콜백   | params 필드 | 반환값 |
+| ------ | ----------- | ------ |
+| (단일) | `monster`   | `bool` |
+
+함수는 `preload.lua`에서 등록합니다. 게임은 모든 `preload.lua`를 실행한 뒤 JSON을 불러오기 전에 이 테이블을 읽습니다.
+`main.lua`에서 추가한 항목은 반영되지 않습니다.
+
+몬스터 JSON의 `special_attacks`에 공격 ID와 재사용 대기시간(턴)을 적습니다. ID 앞에 `lua:`를 붙이지 않습니다.
+`[ "my_squeak", 10 ]`과 `{ "id": "my_squeak", "cooldown": 10 }`은 같은 뜻입니다. Lua, C++, `monster_attacks.json`
+어디에도 없는 ID를 적으면 JSON 오류가 납니다.
+
+```lua
+-- preload.lua
+game.monster_attack_functions["my_squeak"] = function(params)
+    local z = params.monster
+    local target = z:attack_target()
+    if not target or not z:sees(target) then return false end
+    z:mod_moves(-100)
+    gapi.add_msg("Squeak!")
+    return true
+end
+```
+
+```json
+"special_attacks": [ [ "my_squeak", 10 ] ]
+```
+
+게임은 재사용 대기시간이 끝난 공격의 함수를 호출합니다. 목표가 있는지, 공격이 닿는지는 함수가 직접 확인해야 합니다.
+
+- 공격했으면 `true`를 반환합니다. 재사용 대기시간이 다시 시작되고, 몬스터는 그 행동에서 다른 특수 공격을 하지 않습니다.
+- 공격하지 않았으면 `false`를 반환합니다. 공격은 준비된 상태로 남고, 몬스터는 같은 행동에서 다른 특수 공격을 시도할 수 있습니다.
+
+공격해도 행동력이 저절로 줄지 않으므로 `z:mod_moves`에 음수를 넘깁니다. 함수에서 오류가 나면 게임이 오류를 표시하고 재사용
+대기시간을 다시 시작합니다.
+
+게임에 들어 있는 Lua 공격은 `data/json/lua/monster_attacks.lua`에 있습니다. 모드가 같은 ID로 함수를 등록하면 그 ID를 쓰는 모든
+몬스터의 공격이 바뀝니다. 기존 함수도 호출할 수 있습니다.
+
+```lua
+local dance = game.monster_attack_functions["DANCE"]
+game.monster_attack_functions["DANCE"] = function(params)
+    gapi.add_msg("음악이 시작됩니다.")
+    return dance(params)
+end
+```
+
+이 테이블에는 Lua로 만든 공격만 들어 있습니다. `GRAB`처럼 아직 C++에 있는 공격도 같은 ID로 등록해 바꿀 수 있지만, 기존 값은
+`nil`입니다.
+
+[전체 예제(영어)](../../../en/mod/lua/cookbook.md)

@@ -1109,6 +1109,66 @@ itself, so multi-stage crops cannot skip the transform: a callback that turns
 the plant into a _different_ harvestable stage has that stage immediately
 replaced by the new furniture's own default transform.
 
+## Monster Special Attacks
+
+A monster special attack can be a Lua function. Register it by id in
+`game.monster_attack_functions`:
+
+| Callback | params fields | returns |
+| -------- | ------------- | ------- |
+| (single) | `monster`     | `bool`  |
+
+Register the function in `preload.lua`. The game reads the table after all
+`preload.lua` files have run and before it loads the JSON, so an entry that
+`main.lua` adds is too late.
+
+Monster JSON names the id in `special_attacks`, with the cooldown in turns. Use
+the id as it is, without a `lua:` prefix. `[ "my_squeak", 10 ]` and
+`{ "id": "my_squeak", "cooldown": 10 }` mean the same. An id that neither Lua,
+C++ nor `monster_attacks.json` defines is a JSON error.
+
+```lua
+-- In preload.lua
+game.monster_attack_functions["my_squeak"] = function(params)
+    local z = params.monster
+    local target = z:attack_target()
+    if not target or not z:sees(target) then return false end
+    z:mod_moves(-100)
+    gapi.add_msg("Squeak!")
+    return true
+end
+```
+
+```json
+"special_attacks": [ [ "my_squeak", 10 ] ]
+```
+
+The game calls the function when the attack is off cooldown. The function checks
+for itself whether the monster has a target and can reach it.
+
+- Return `true` when the attack happened. The cooldown restarts, and the monster
+  makes no other special attack in that action.
+- Return `false` when it did not happen. The attack stays ready, and the monster
+  can try another special attack in the same action.
+
+An attack costs no moves by itself, so call `z:mod_moves` with a negative number.
+If the function raises an error, the game reports it and restarts the cooldown.
+
+The attacks of the game that are written in Lua are in
+`data/json/lua/monster_attacks.lua`. A mod that registers the same id replaces the
+attack for every monster that names it, and can still call the old function:
+
+```lua
+local dance = game.monster_attack_functions["DANCE"]
+game.monster_attack_functions["DANCE"] = function(params)
+    gapi.add_msg("The music starts.")
+    return dance(params)
+end
+```
+
+The table holds only attacks written in Lua. For an attack that is still in C++,
+such as `GRAB`, a mod can register a replacement, but the old value is `nil`.
+
 ## Custom Addiction Types
 
 1. Define the type in JSON (fields in
