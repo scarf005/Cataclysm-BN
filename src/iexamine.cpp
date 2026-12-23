@@ -4867,6 +4867,9 @@ void iexamine::trap( player &p, const tripoint_bub_ms &examp )
                 } else {
                     return;
                 }
+            } else if( !p.has_trait( trait_DEBUG_HS ) && !p.meets_skill_requirements( built ) ) {
+                add_msg( m_info, _( "%s can't work on this construction anymore." ), p.disp_name() );
+                return;
             } else {
                 p.assign_activity( std::make_unique<player_activity>( std::make_unique<construction_activity_actor>
                                    ( bub_to_abs( examp ) ) ) );

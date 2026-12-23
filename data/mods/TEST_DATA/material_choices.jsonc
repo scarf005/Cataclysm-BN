@@ -130,4 +130,16 @@
     "pre_special": "check_empty",
     "post_furniture": "f_sign",
   },
+  { "id": "test_skilled_sign", "type": "construction_group", "name": "TEST skilled sign" },
+  {
+    "id": "test_skilled_sign",
+    "type": "construction",
+    "group": "test_skilled_sign",
+    "category": "CONSTRUCT",
+    "required_skills": [["fabrication", 4]],
+    "time": "20 m",
+    "components": [[["test_plank", 1]]],
+    "pre_special": "check_empty",
+    "post_furniture": "f_sign",
+  },
 ]
