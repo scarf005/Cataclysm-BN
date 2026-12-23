@@ -5,11 +5,14 @@
 #include "game.h"
 #include "map/mapbuffer.h"
 #include "map/mapbuffer_registry.h"
+#include "map/submap_load_manager.h"
 #include "overmap/overmapbuffer.h"
 
 [[ noreturn ]]
 void exit_handler( int status )
 {
+    // A worker that still makes a map reads the data.
+    submap_loader.drain_lazy_loads();
     DynamicDataLoader::get_instance().unload_data();
     deinitDebug();
     g.reset();

@@ -1991,6 +1991,10 @@ bool game::cleanup_at_end()
     sfx::fade_audio_group( sfx::group::context_themes, 300 );
     sfx::fade_audio_group( sfx::group::fatigue, 300 );
 
+    // A worker that still makes a map would read the data that is unloaded below. Only a save has
+    // waited for them already.
+    submap_loader.drain_lazy_loads();
+
     // Clear dimension tracking state before clearing MAPBUFFER and item types.
     // Metadata must be cleared so stale pointers are not accessed after unload_data().
     fire_loader.clear( submap_loader );

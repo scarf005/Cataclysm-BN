@@ -462,7 +462,8 @@ TEST_CASE("data_reload_clears_factory_side_caches", "[generic_factory][data_relo
     });
 
     // Clear every cached submap and overmap before unload_data() frees itypes, and stats that
-    // point to event transformations.
+    // point to event transformations. A worker that still makes a map reads the data.
+    submap_loader.drain_lazy_loads();
     MAPBUFFER.clear();
     get_active_overmapbuffer().clear();
     g->stats().clear();
