@@ -431,7 +431,7 @@ auto demand(
 }
 
 auto opening() -> std::uint64_t {
-    static auto source = std::random_device{};
+    auto source = std::random_device{};
     return std::uint64_t{source()} << 32 | source();
 }
 

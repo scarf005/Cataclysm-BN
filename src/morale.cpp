@@ -21,7 +21,6 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
-#include <random>
 #include <ranges>
 #include <set>
 #include <utility>
@@ -68,9 +67,8 @@ class mood_session
         auto open() -> void {
             if( session_ != 0 ) { return; }
             // A repeat of the request has the same number, so that a late one does not drop the moods.
-            auto entropy = std::random_device{};
-            const auto opening = std::uint64_t{ entropy() } << 32 | entropy();
-            calculation::demand( "morale.open/1", {{"opening", opening}}, [&]( const json & result ) {
+            calculation::demand( "morale.open/1", {{"opening", calculation::opening()}}, [&](
+                const json & result ) {
                 for( const auto *const kind : {"traits", "effects"} ) {
                     for( const auto &id : result.at( kind ) ) {
                         minded_.emplace( kind, id.get<std::string>() );
