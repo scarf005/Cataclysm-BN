@@ -43,6 +43,7 @@
 #include <functional>
 #include <limits>
 #include <locale>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <ranges>
@@ -51,6 +52,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -397,34 +399,49 @@ struct question {
     time_point when;
 };
 
-/// Ask for one square and take the answer. Without an answer the game stops. Returns false if
-/// exp-server cannot do it, and then nothing has changed.
-auto ask(mapgen_constructor& m, question asked,
-         const std::function<auto(const nlohmann::json& made)->void>& take) -> bool {
-    const auto pos = m.get_abs_omt();
-    auto& omap = get_overmapbuffer(m.get_bound_dimension());
+/// Add to a square its place and all that the overmap knows about it.
+auto place(overmapbuffer& omap, const tripoint_abs_omt& pos, nlohmann::json& square) -> void {
     auto joins = nlohmann::json::object();
     for (const auto side : all_enum_values<cube_direction>()) {
         if (const auto* const join = omap.join_used_at({pos, side})) {
             joins[io::enum_to_string(side)] = *join;
         }
     }
-    auto& square = asked.square;
     square["position"] = {pos.x(), pos.y(), pos.z()};
-    // The caller has seeded the generator, or wants another map each time, such as the map editor.
-    square["draw"] = rng(0, std::numeric_limits<int>::max());
     square["terrain"] = omap.ter(pos).id().str();
     square["around"] = around(omap, pos);
     square["joins"] = std::move(joins);
+    const auto special = omap.placement_at(pos);
+    if (!special) { return; }
+    square["special"] = {
+        {"id", special->id.str()},
+        {"overmap", {special->overmap.x(), special->overmap.y()}},
+        {"number", special->number},
+    };
+    if (!special->args) { return; }
+    auto args = std::ostringstream{};
+    auto jsout = JsonOut(args);
+    special->args->serialize(jsout);
+    square["special"]["args"] = nlohmann::json::parse(args.str());
+}
+
+struct request_options {
+    dimension_id dim;
+    std::string region;
+    time_point when;
+};
+
+/// A request without its squares.
+auto request_for(const request_options& options) -> nlohmann::json {
     const auto& mods = world_generator->active_world->info->active_mod_order;
-    auto request = nlohmann::json{
+    return {
         {"content", mapgen_server::content_of(mods)},
-        {"region", omap.get_settings(pos).id},
+        {"region", options.region},
         {"options", options_of_world()},
         {"seed", g->get_seed()},
         {"attempt", g->get_map_rerolls()},
-        {"dimension", m.get_bound_dimension().str()},
-        {"turn", to_turn<int>(asked.when)},
+        {"dimension", options.dim.str()},
+        {"turn", to_turn<int>(options.when)},
         {"clock",
          {{"now", to_turn<int>(calendar::turn)},
           {"start", to_turn<int>(calendar::start_of_cataclysm)},
@@ -433,51 +450,96 @@ auto ask(mapgen_constructor& m, question asked,
           {"sunrise", to_turn<int>(sunrise(calendar::turn))},
           {"sunset", to_turn<int>(sunset(calendar::turn))}}},
     };
+}
+
+/// Squares that came before make() wanted them.
+struct early_squares {
+    dimension_id dim;
+    time_point when;
+    struct entry {
+        /// What was asked.
+        nlohmann::json square;
+        nlohmann::json made;
+    };
+    std::map<tripoint_abs_omt, entry> entries;
+};
+/// Workers make maps too.
+auto early_mutex = std::mutex{};
+auto early = early_squares{};
+
+/// Take a square that came early, if the question would still be the same.
+auto take_early(const dimension_id& dim, const tripoint_abs_omt& pos, const question& asked)
+    -> std::optional<nlohmann::json> {
+    const auto lock = std::scoped_lock(early_mutex);
+    if (early.dim != dim || early.when != asked.when) { return std::nullopt; }
+    auto found = early.entries.extract(pos);
+    if (found.empty()) { return std::nullopt; }
+    auto& [square, made] = found.mapped();
+    if (square == asked.square) { return std::move(made); }
+    // Another square of the special came between and chose for all. exp-server chooses the same
+    // each time, but Lua may have chosen something else.
+    if (!square.contains("special") || !asked.square.contains("special")) { return std::nullopt; }
+    const auto& special = asked.square.at("special");
+    if (square.at("special").contains("args") || !special.contains("args") || !made.contains("args")
+        || made.at("args") != special.at("args")) {
+        return std::nullopt;
+    }
+    square["special"]["args"] = special.at("args");
+    if (square != asked.square) { return std::nullopt; }
+    made["args"] = nullptr;
+    return std::move(made);
+}
+
+/// Ask for one square and take the answer. Without an answer the game stops. Returns false if
+/// exp-server cannot do it, and then nothing has changed.
+auto ask(mapgen_constructor& m, question asked,
+         const std::function<auto(const nlohmann::json& made)->void>& take) -> bool {
+    static const auto name = std::string("mapgen.generate/1");
+    const auto pos = m.get_abs_omt();
+    const auto dim = m.get_bound_dimension();
+    auto& omap = get_overmapbuffer(dim);
+    auto& square = asked.square;
+    square["draw"] = mapgen_server::draw();
     auto result = std::optional<bool>{};
-    while (!result) {
-        const auto special = omap.placement_at(pos);
-        if (special) {
-            square["special"] = {
-                {"id", special->id.str()},
-                {"overmap", {special->overmap.x(), special->overmap.y()}},
-                {"number", special->number},
-            };
-            if (special->args) {
-                auto args = std::ostringstream{};
-                auto jsout = JsonOut(args);
-                special->args->serialize(jsout);
-                square["special"]["args"] = nlohmann::json::parse(args.str());
+    const auto use = [&](const nlohmann::json& made) {
+        if (made.contains("refused")) {
+            const auto reason = made.at("refused").get<std::string>();
+            if (is_new(reason)) {
+                debugmsg("exp-server cannot make the map of %s: %s",
+                         square.at("terrain").get<std::string>(), reason);
+            }
+            result = false;
+            return;
+        }
+        if (made.contains("args") && !made.at("args").is_null()) {
+            auto args = mapgen_arguments{};
+            auto stream = std::istringstream(made.at("args").dump());
+            auto jsin = JsonIn(stream);
+            args.deserialize(jsin);
+            // Another square of the special came first, maybe with other arguments.
+            if (!omap.claim_mapgen_args(pos, args)) { return; }
+        }
+        take(made);
+        if (made.contains("faults")) {
+            for (const auto& fault : made.at("faults")) {
+                if (is_new(fault.at("cause").get<std::string>())) {
+                    debugmsg("%s", fault.at("text").get<std::string>());
+                }
             }
         }
+        result = true;
+    };
+    while (!result) {
+        place(omap, pos, square);
+        if (const auto made = take_early(dim, pos, asked)) {
+            calculation::decode_or_fail(name, *made, use);
+            continue;
+        }
+        auto request = request_for(
+            {.dim = dim, .region = omap.get_settings(pos).id, .when = asked.when});
         request["squares"] = nlohmann::json::array({square});
-        calculation::demand("mapgen.generate/1", request, [&](const nlohmann::json& answer) {
-            const auto& made = answer.at("squares").at(0);
-            if (made.contains("refused")) {
-                const auto reason = made.at("refused").get<std::string>();
-                if (is_new(reason)) {
-                    debugmsg("exp-server cannot make the map of %s: %s",
-                             square.at("terrain").get<std::string>(), reason);
-                }
-                result = false;
-                return;
-            }
-            if (made.contains("args") && !made.at("args").is_null()) {
-                auto args = mapgen_arguments{};
-                auto stream = std::istringstream(made.at("args").dump());
-                auto jsin = JsonIn(stream);
-                args.deserialize(jsin);
-                // Another square of the special came first, maybe with other arguments.
-                if (!omap.claim_mapgen_args(pos, args)) { return; }
-            }
-            take(made);
-            if (made.contains("faults")) {
-                for (const auto& fault : made.at("faults")) {
-                    if (is_new(fault.at("cause").get<std::string>())) {
-                        debugmsg("%s", fault.at("text").get<std::string>());
-                    }
-                }
-            }
-            result = true;
+        calculation::demand(name, request, [&](const nlohmann::json& answer) {
+            use(answer.at("squares").at(0));
         });
     }
     return *result;
@@ -548,6 +610,42 @@ auto params_of(const overmap_special_id& special) -> std::map<std::string, speci
         };
     }
     return params;
+}
+
+// The caller has seeded the generator, or wants another map each time, such as the map editor.
+auto draw() -> int { return rng(0, std::numeric_limits<int>::max()); }
+
+auto ask_ahead(const plan_options& options) -> void {
+    // A line with an answer has a limit, and a square with many items takes some 100 kB.
+    static constexpr auto most_at_once = size_t{32};
+    auto& omap = get_overmapbuffer(options.dim);
+    auto by_region = std::map<std::string, std::vector<nlohmann::json>>{};
+    for (const auto& planned : options.squares) {
+        auto square = nlohmann::json{{"density", planned.density}, {"draw", planned.draw}};
+        place(omap, planned.pos, square);
+        by_region[omap.get_settings(planned.pos).id].push_back(std::move(square));
+    }
+    auto made = early_squares{.dim = options.dim, .when = options.when, .entries = {}};
+    for (const auto& [region, squares] : by_region) {
+        auto request = request_for({.dim = options.dim, .region = region, .when = options.when});
+        for (const auto& part : squares | std::views::chunk(most_at_once)) {
+            // A single square gains nothing.
+            if (std::ranges::size(part) < 2) { continue; }
+            request["squares"] = nlohmann::json(std::vector(part.begin(), part.end()));
+            calculation::demand("mapgen.generate/1", request, [&](const nlohmann::json& answer) {
+                for (const auto i : std::views::iota(size_t{0}, std::ranges::size(part))) {
+                    const auto& square = part[i];
+                    const auto at = square.at("position").get<std::array<int, 3>>();
+                    made.entries[tripoint_abs_omt(at[0], at[1], at[2])] = {
+                        .square = square,
+                        .made = answer.at("squares").at(i),
+                    };
+                }
+            });
+        }
+    }
+    const auto lock = std::scoped_lock(early_mutex);
+    early = std::move(made);
 }
 
 auto make(mapgen_constructor& m, const square_options& options) -> bool {

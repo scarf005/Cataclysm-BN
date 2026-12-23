@@ -25,6 +25,7 @@
 #include "map_iterator.h"
 #include "map_mutation_hooks.h"
 #include "mapdata.h"
+#include "mapgen/mapgen.h"
 #include "mapgen/mapgen_async.h"
 #include "mapgen/mapgen_constructor.h"
 #include "math/rng_scope.h"
@@ -123,13 +124,7 @@ auto lookup_tile(
 
 auto uniform_terrain_for_omt(const dimension_id& dimension_id, const tripoint_abs_omt& omt_addr)
     -> std::optional<ter_id> {
-    static const oter_id rock("empty_rock");
-    static const oter_id air("open_air");
-
-    const auto terrain_type = get_overmapbuffer(dimension_id).ter(omt_addr);
-    if (terrain_type == air) { return t_open_air; }
-    if (terrain_type == rock) { return t_rock; }
-    return std::nullopt;
+    return mapgen::uniform_terrain(get_overmapbuffer(dimension_id).ter(omt_addr));
 }
 
 auto add_uniform_omt(mapbuffer& dest, const tripoint_abs_sm& base, const ter_id& terrain_type)

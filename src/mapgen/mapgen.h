@@ -4,8 +4,10 @@
 #include "type_id.h"
 
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 class JsonObject;
 class mapgen_function_lua;
@@ -26,6 +28,13 @@ namespace mapgen {
 
 /// Choose how to make a square by the weights of all its generators. Null leaves it to exp-server.
 auto pick_lua_generator(const std::string& terrain) -> std::shared_ptr<mapgen_function_lua>;
+
+/// The terrain of a square that has nothing else, such as the air. No generator makes it.
+auto uniform_terrain(const oter_id& terrain) -> std::optional<ter_id>;
+
+/// Let exp-server make those of these squares that are not in Lua, all at once. The squares stay
+/// missing: mapbuffer::generate_omt() takes the answers.
+auto plan(const dimension_id& dim, const std::vector<tripoint_abs_omt>& places) -> void;
 
 /// Add another map to the square that a generator in Lua makes.
 auto generate_in(mapgendata& dat, const std::string& name) -> void;

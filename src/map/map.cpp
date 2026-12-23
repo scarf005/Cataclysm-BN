@@ -7406,6 +7406,13 @@ auto actualize_submaps(mapbuffer& buffer, const std::vector<tripoint_abs_sm>& su
 void map::load(const point_abs_sm& w, const bool update_vehicle, const bool pump_events) {
     funnel_locations_.clear();
     set_abs_sub(w);
+    auto columns = std::set<point_abs_omt>{};
+    for (const auto p : bubble_submaps()) {
+        const auto pos = map_local_to_abs(*this, p);
+        if (get_mapbuffer().is_outside_pocket_dimension_bounds(pos)) { continue; }
+        columns.insert(project_to<coords::omt>(pos).xy());
+    }
+    submap_loader.load_or_plan(bound_dimension_, {columns.begin(), columns.end()});
     auto loaded = std::vector<tripoint_abs_sm>{};
     for (const auto p : bubble_submaps()) {
         // Every submap is replaced, so whole levels are marked dirty once below

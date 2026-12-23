@@ -520,18 +520,21 @@ auto ask_world(
 auto demand(
     const std::string& name, const json& input,
     const std::function<auto(const json&)->void>& decode) -> void {
+    const auto answer = ask(name, input);
+    if (!answer) { fail("The calculation " + name + " failed: " + answer.error()); }
+    decode_or_fail(name, *answer, decode);
+}
+
+auto decode_or_fail(
+    const std::string& name, const json& answer,
+    const std::function<auto(const json&)->void>& decode) -> void {
     const auto reason = [&]() -> std::optional<std::string> {
-        const auto answer = ask(name, input);
-        if (!answer) { return answer.error(); }
         try {
-            decode(*answer);
-        } catch (const std::exception& error) {
-            return std::string("wrong answer: ") + error.what();
-        }
+            decode(answer);
+        } catch (const std::exception& error) { return error.what(); }
         return std::nullopt;
     }();
-    if (!reason) { return; }
-    fail("The calculation " + name + " failed: " + *reason);
+    if (reason) { fail("The calculation " + name + " failed: wrong answer: " + *reason); }
 }
 
 auto report(const std::string& name, const std::string& reason) -> void {

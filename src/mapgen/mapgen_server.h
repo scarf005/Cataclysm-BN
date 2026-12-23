@@ -44,6 +44,26 @@ struct square_options {
     time_point when;
 };
 
+/// The number that decides how a square looks.
+auto draw() -> int;
+
+struct planned_square {
+    tripoint_abs_omt pos;
+    float density = 0.0f;
+    int draw = 0;
+};
+
+struct plan_options {
+    dimension_id dim;
+    std::vector<planned_square> squares;
+    time_point when;
+};
+
+/// Ask for squares that make() will want next. The workers of exp-server share them, so all take
+/// little longer than the slowest. Answers of an earlier plan are forgotten. make() asks again for
+/// a square whose surroundings have changed since then.
+auto ask_ahead(const plan_options& options) -> void;
+
 /// Fill the new submaps of `m` with a map, its extras and its monsters. Those that were there
 /// before stay as they are. Without an answer the game stops, so that no hole in the map reaches a
 /// save. Returns false if exp-server cannot make this one square, and then nothing has changed.

@@ -324,6 +324,33 @@ auto pick_lua_generator(const std::string& terrain) -> std::shared_ptr<mapgen_fu
     return *generators.pick();
 }
 
+auto uniform_terrain(const oter_id& terrain) -> std::optional<ter_id> {
+    static const auto rock = oter_id("empty_rock");
+    static const auto air = oter_id("open_air");
+    if (terrain == air) { return t_open_air; }
+    if (terrain == rock) { return t_rock; }
+    return std::nullopt;
+}
+
+auto plan(const dimension_id& dim, const std::vector<tripoint_abs_omt>& places) -> void {
+    if (disable_mapgen) { return; }
+    auto& omap = get_overmapbuffer(dim);
+    auto squares = std::vector<mapgen_server::planned_square>{};
+    for (const auto& pos : places) {
+        // The same dice in the same order as in generate(), or the answer would not fit.
+        const auto scope = rng_scope(
+            mapgen_rng_seed({.dim = dim, .omt = pos, .use = mapgen_rng_use::generate}));
+        const auto terrain = omap.ter(pos);
+        if (uniform_terrain(terrain) || pick_lua_generator(terrain->get_mapgen_id())) { continue; }
+        squares.push_back({
+            .pos = pos,
+            .density = density_around(omap, pos),
+            .draw = mapgen_server::draw(),
+        });
+    }
+    mapgen_server::ask_ahead({.dim = dim, .squares = squares, .when = calendar::turn});
+}
+
 auto generate_in(mapgendata& dat, const std::string& name) -> void {
     if (const auto generator = pick_lua_generator(name)) {
         generator->generate(dat);

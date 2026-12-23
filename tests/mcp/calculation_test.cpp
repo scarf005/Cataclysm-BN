@@ -21,6 +21,7 @@
 #    include "map/mapdata.h"
 #    include "map/submap.h"
 #    include "mapgen/map_extras.h"
+#    include "mapgen/mapgen.h"
 #    include "mapgen/mapgen_constructor.h"
 #    include "mapgen/mapgen_server.h"
 #    include "overmap/overmap.h"
@@ -584,6 +585,64 @@ TEST_CASE("two threads do not make the same square", "[calculation][mapgen]") {
     CHECK(buffer.lookup_submap_in_memory(project_to<coords::sm>(omt)) != nullptr);
     CHECK(worker.get());
     CHECK(requests == 1);
+}
+
+/// A shift of the map asks for all of its new squares at once. Each square takes its own answer.
+/// One whose surroundings changed after the question asks again, or it would not fit its
+/// neighbours.
+TEST_CASE("squares that are planned together come with one request", "[calculation][mapgen]") {
+    clear_all_state();
+    const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
+    disable_mapgen = false;
+    const auto has_changed = GENERATE(false, true);
+    auto asked = std::vector<size_t>{};
+    open_world();
+    const auto server = scripted_server([&](const json& request) {
+        if (is_for_world(request)) { return line_of(request, no_overmap); }
+        const auto& squares = request.at("params").at("squares");
+        asked.push_back(squares.size());
+        auto made = json::array();
+        for (const auto& square : squares) {
+            const auto is_west = square.at("position").at(0).get<int>() % 2 == 0;
+            const auto ground = json::array(
+                {json::array({is_west ? "t_grass" : "t_dirt", SEEX * SEEY})});
+            const auto part = json{{"terrain", ground}, {"furniture", json::array()}};
+            made.push_back(
+                {{"args", nullptr},
+                 {"faults", json::array()},
+                 {"effects", json::array()},
+                 {"submaps", json::array({part, part, part, part})}});
+        }
+        return line_of(request, {{"result", {{"squares", made}}}});
+    });
+    auto& buffer = MAPBUFFER;
+    auto& overmaps = get_overmapbuffer(buffer.get_dimension_id());
+    const auto near = project_to<coords::omt>(get_avatar().abs_pos()) + tripoint_rel_omt(50, 58, 0);
+    const auto west = tripoint_abs_omt(near.x() / 2 * 2, near.y(), near.z());
+    const auto places = std::vector{west, west + point_east};
+    const auto beyond = west + tripoint_rel_omt(2, 0, 0);
+    auto old_terrain = std::vector<oter_id>{};
+    for (const auto& pos : {places[0], places[1], beyond}) {
+        old_terrain.push_back(overmaps.ter(pos));
+        overmaps.ter_set(pos, oter_id("test_random_map"));
+    }
+    const auto cleanup = on_out_of_scope([&] {
+        for (const auto& pos : places) { buffer.unload_omt(pos, false); }
+        overmaps.ter_set(places[0], old_terrain[0]);
+        overmaps.ter_set(places[1], old_terrain[1]);
+        overmaps.ter_set(beyond, old_terrain[2]);
+    });
+    mapgen_server::use(no_findings);
+    mapgen::plan(buffer.get_dimension_id(), places);
+    CHECK(asked == std::vector<size_t>{2});
+    if (has_changed) { overmaps.ter_set(beyond, oter_id("open_air")); }
+    for (const auto& pos : places) { CHECK(buffer.generate_omt(pos, {}).is_generated()); }
+    CHECK(asked == (has_changed ? std::vector<size_t>{2, 1} : std::vector<size_t>{2}));
+    const auto ground = [&](const tripoint_abs_omt& pos) {
+        return buffer.lookup_submap_in_memory(project_to<coords::sm>(pos))->get_ter({0, 0});
+    };
+    CHECK(ground(places[0]) == ter_id("t_grass"));
+    CHECK(ground(places[1]) == ter_id("t_dirt"));
 }
 
 /// A vehicle of an answer is on the map at once: it has an owner, and the next change finds it.
