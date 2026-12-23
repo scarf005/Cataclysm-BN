@@ -1,4 +1,4 @@
-//! The C interface of `fields`, declared for C++ in `exp_grid.h`.
+//! The C interface of `fields`, declared for C++ in `exp_fields.h`.
 
 use super::{Block, BlockPos, Clock, Effect, Field, Ground, Kind, Level, Outcome, Rules, SQUARES};
 use std::ffi::c_void;

@@ -2345,3 +2345,35 @@ TEST_CASE("gives_a_postprocess_hook_the_same_numbers_on_either_path", "[map][rng
     REQUIRE(draws.size() == 2);
     CHECK(draws[0] == draws[1]);
 }
+
+/// Every turn of a field with dirty_transparency_cache marks the sight caches, also one that leaves
+/// the field as strong as it was.
+TEST_CASE("a_turn_of_steady_smoke_marks_sight_to_be_rebuilt", "[map][field]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+
+    auto& here = get_map();
+    // Caches are marked only for submaps that the reality bubble asks for.
+    const auto corner = here.get_abs_sub();
+    const auto size = here.getmapsize();
+    here.update_active_load_region(corner, corner + point_rel_sm(size, size));
+    const auto pos = tripoint_bub_ms{65, 65, 0};
+    for (const auto& p : here.points_in_radius(pos, 1)) {
+        here.ter_set(p, p == pos ? t_rock_floor : t_rock);
+        here.furn_set(p, f_null);
+    }
+    REQUIRE(here.add_field(pos, fd_smoke, 3));
+    here.set_field_age(pos, fd_smoke, 1_turns);
+    here.build_map_cache(pos.z(), true);
+
+    const auto smp = project_to<coords::sm>(pos);
+    const auto& cache = here.access_cache(pos.z());
+    const auto submap_bit = static_cast<size_t>(cache.bidx(smp.x(), smp.y()));
+    REQUIRE_FALSE(cache.transparency_cache_dirty.test(submap_bit));
+
+    const auto abs_sm = project_to<coords::sm>(map_local_to_abs(here, pos));
+    process_fields(get_avatar().get_dimension(), MAPBUFFER, {abs_sm});
+
+    REQUIRE(here.get_field_intensity(pos, fd_smoke) == 3);
+    CHECK(cache.transparency_cache_dirty.test(submap_bit));
+}

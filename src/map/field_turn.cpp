@@ -231,7 +231,8 @@ struct loader {
     }
 };
 
-/// Replaces the fields of a square. Returns whether what can be seen through it may have changed.
+/// Replaces the fields of a square. Returns whether the sight caches have to be rebuilt: what can
+/// be seen through it may have changed, or a field is there that marks them every turn.
 auto write_square(submap& sm, const point_sm_ms& local, std::span<const exp_field> fields) -> bool {
     auto& current = sm.get_field(local);
     auto dirty = false;
@@ -263,6 +264,7 @@ auto write_square(submap& sm, const point_sm_ms& local, std::span<const exp_fiel
             dirty |= shades(type);
         }
         const auto level = field.alive ? field.level : 0;
+        dirty |= field.alive && type->dirty_transparency_cache;
         dirty |= entry->get_field_intensity() != field.level && shades(type);
         entry->set_field_intensity(level);
         entry->set_field_age(time_duration::from_turns(field.age));
