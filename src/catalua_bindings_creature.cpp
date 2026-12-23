@@ -846,6 +846,8 @@ void cata::detail::reg_character( sol::state &lua )
 
         DOC( "Current strength, which most effects of strength read." );
         SET_MEMB_RO( str_cur );
+        SET_MEMB_RO( dex_cur );
+        SET_MEMB_RO( int_cur );
         SET_FX_T( get_str, int() const );
         SET_FX_T( get_dex, int() const );
         SET_FX_T( get_per, int() const );

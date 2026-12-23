@@ -4,6 +4,10 @@
 #include "catalua_bindings_coords_common.h"
 #include "catalua_bindings_utils.h"
 #include "catalua/catalua_coord.h"
+#include "catalua/lua_options.h"
+#include "gates.h"
+#include "item_group.h"
+#include "vehicle/vehicle_part.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
 #include "coordinates.h"
@@ -33,8 +37,10 @@
 #include "weather/weather.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iterator>
+#include <string_view>
 
 LUNA_VAL( wrapped_vehicle, "WrappedVehicle" )
 
@@ -493,6 +499,33 @@ void cata::detail::reg_map( sol::state &lua )
         const std::string & group ) -> std::vector<item *> {
             return m.put_items_from_loc( item_group_id( group ), p, calendar::turn );
         } );
+
+        DOC( "Places new items of an item group on a tile, the way map generation does: `chance` is how often, in percent, and the item spawn rates of the world apply." );
+        DOC( "Options: `pos`, `group` and `chance`." );
+        luna::set_fx( ut, "scatter_item_group", []( map & m, const sol::table & opts ) {
+            static constexpr auto known = std::to_array<std::string_view>( { "pos", "group", "chance" } );
+            cata::reject_unknown_options( "Map:scatter_item_group", opts, known );
+            const auto pos = opts.get<tripoint_bub_ms>( "pos" );
+            m.place_items( item_group_id( opts.get<std::string>( "group" ) ), opts.get<int>( "chance" ), pos,
+                           pos,
+                           false, calendar::turn );
+        } );
+
+        DOC( "Whether something that burns lies on a tile." );
+        luna::set_fx( ut, "has_flammable_items_at", []( map & m, const tripoint_bub_ms & p ) -> bool { return m.flammable_items_at( p ); } );
+
+        DOC( "Unlocks the vehicle door on a tile. Returns false if it has no working lock." );
+        luna::set_fx( ut, "unlock_vehicle_door_at", []( map & m, const tripoint_bub_ms & p ) -> bool {
+            const auto lock = vehicle_part_with_feature_at( m, p, "DOOR_LOCKING", true );
+            if( lock )
+            {
+                lock->part().enabled = false;
+            }
+            return lock.has_value();
+        } );
+
+        DOC( "Unlocks the locked metal doors near a tile, and each row of such doors that starts there. Returns whether it opened one." );
+        luna::set_fx( ut, "open_locked_doors_near", []( map & m, const tripoint_bub_ms & p ) -> bool { return doors::open_locked_door_rows( m, p ); } );
 
         DOC( "Spawns a random artifact at a position on the map." );
         luna::set_fx( ut, "spawn_artifact_at", []( map & m, const tripoint_bub_ms & p ) -> void {

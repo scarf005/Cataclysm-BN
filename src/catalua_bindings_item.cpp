@@ -540,6 +540,14 @@ void reg_item( sol::state &lua )
         luna::set_fx( ut, "ammo_sufficient", []( const UT_CLASS & it, sol::optional<int> qty ) -> bool { return it.ammo_sufficient( qty.value_or( 1 ) ); } );
         SET_FX( ammo_current );
 
+        DOC( "The tile that the item is on, or that its owner stands on." );
+        luna::set_fx( ut, "bub_pos", []( const UT_CLASS & it ) -> tripoint_bub_ms { return it.bub_pos(); } );
+        DOC( "Takes the item out of wherever it is. Drop what this returns to destroy the item." );
+        luna::set_fx( ut, "detach", []( UT_CLASS & it ) -> detached_ptr<item> { return it.detach(); } );
+        DOC( "Level of a tool quality such as `LOCKPICK`. INT_MIN if the item does not have it." );
+        luna::set_fx( ut, "get_quality", []( const UT_CLASS & it, const std::string & id ) -> int {
+            return it.get_quality( quality_id( id ) );
+        } );
         SET_FX( ammo_consume );
         SET_FX( ammo_set );
         SET_FX( ammo_unset );
