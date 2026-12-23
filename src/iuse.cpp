@@ -83,6 +83,7 @@
 #include "pldata.h"
 #include "math/point.h"
 #include "recipe.h"
+#include "craft/consume_requirements.h"
 #include "craft/recipe_dictionary.h"
 #include "input.h"
 #include "requirements.h"
@@ -9437,8 +9438,7 @@ int iuse::modify_grid_connections( player *p, item *it, bool, const tripoint_bub
                                          rhs_locations.size() );
         }
 
-        if( !requirement_add_grid_connection->can_make_with_inventory( crafting_inv,
-                is_crafting_component ) ) {
+        if( !reqs.can_make_with_inventory( crafting_inv, is_crafting_component ) ) {
             popup( string_format( _( "%s\n%s\n%s" ),
                                   grid_connection_string,
                                   reqs.list_missing(),
@@ -9458,12 +9458,7 @@ int iuse::modify_grid_connections( player *p, item *it, bool, const tripoint_bub
         }
 
 
-        for( const auto &e : reqs.get_components() ) {
-            p->consume_items( e );
-        }
-        for( const auto &e : reqs.get_tools() ) {
-            p->consume_tools( e );
-        }
+        crafting::consume_requirements( *p, reqs );
         p->invalidate_crafting_inventory();
 
         bool success = get_overmapbuffer( p->get_dimension() ).add_grid_connection( pos_abs,
@@ -9553,12 +9548,7 @@ auto iuse::modify_fluid_grid_connections( player *p, item *it, bool,
             return 0;
         }
 
-        std::ranges::for_each( reqs.get_components(), [&]( const auto & e ) {
-            p->consume_items( e );
-        } );
-        std::ranges::for_each( reqs.get_tools(), [&]( const auto & e ) {
-            p->consume_tools( e );
-        } );
+        crafting::consume_requirements( *p, reqs );
         p->invalidate_crafting_inventory();
 
         const auto success = fluid_grid::add_grid_connection( pos_abs, destination_pos_abs );

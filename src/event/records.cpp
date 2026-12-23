@@ -76,6 +76,8 @@ struct state {
 
     /// What the next session starts from, and what the last save got.
     pieces saved;
+    /// The file in the save folder that each piece came from.
+    std::map<std::string, std::string> files = {};
     json kills = json::object();
     /// 0 while exp-server has nothing of this game.
     std::uint64_t session = 0;
@@ -220,23 +222,23 @@ auto is_utf8(const std::string& text) -> bool {
     return marked == json(text).dump(-1, ' ', false, json::error_handler_t::ignore);
 }
 
-/// The next save writes over a piece that could not be read whole, so keep the originals beside it.
-auto put_aside(const std::set<std::string>& damaged, const json& pieces) -> void {
-    auto* const world = g->get_active_world();
-    if (!world || damaged.empty()) { return; }
-    auto files = std::string{};
+/// The next save writes over a piece that could not be read whole, so the world keeps the original.
+auto report_damaged(const std::set<std::string>& damaged) -> void {
+    if (damaged.empty()) { return; }
+    auto files = std::set<std::string>{};
     for (const auto& piece : damaged) {
-        const auto original = pieces.at(piece).get<std::string>();
-        // The same damage gets the same name, however often the save is loaded.
-        const auto file = string_format(
-            ".damaged-%s-%x", piece, static_cast<unsigned>(std::hash<std::string>{}(original)));
-        world->write_to_player_file(
-            file, [&](std::ostream& out) { out << original; }, _("player memorial"));
-        files += "\n" + file;
+        const auto found = current().files.find(piece);
+        if (found != current().files.end()) { files.insert(found->second); }
     }
-    popup(_("Part of this character's statistics, memorial log or diary could not be read. The "
-            "originals are kept in the save folder in files that end with:%s"),
-          files);
+    auto names = std::string{};
+    for (const auto& file : files) {
+        g->get_active_world()->keep_unreadable(file);
+        names += "\n" + file;
+    }
+    debugmsg(
+        "Part of this character's statistics, memorial log or diary could not be read.  The next save "
+        "keeps the original of each file, with the ending .unreadable:%s",
+        names);
 }
 
 auto open() -> void {
@@ -263,7 +265,7 @@ auto open() -> void {
         own.step = 0;
         damaged.merge(answer.at("damaged").get<std::set<std::string>>());
     });
-    put_aside(damaged, input);
+    report_damaged(damaged);
 }
 
 auto note(json entry) -> void {
@@ -447,6 +449,7 @@ auto check_definitions() -> void {
 auto clear() -> void {
     auto& own = current();
     own.saved = {};
+    own.files.clear();
     own.kills = json::object();
     own.who = nullptr;
     own.session = 0;
@@ -469,8 +472,9 @@ auto load(const JsonObject& save) -> void {
     own.kills = json_of(g->get_kill_tracker());
 }
 
-auto load_files(const pieces& files) -> void {
+auto load_files(const pieces& files, std::map<std::string, std::string> names) -> void {
     auto& saved = current().saved;
+    current().files = std::move(names);
     saved.log = files.log;
     saved.lines = files.lines;
     saved.diary = files.diary;

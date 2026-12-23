@@ -34,7 +34,9 @@ def changed_files(base):
     """The files that differ from the point where this branch left BASE, also uncommitted and new ones."""
     start = output("git", "merge-base", base, "HEAD").strip()
     files = output("git", "diff", "--name-only", start).splitlines()
-    return files + output("git", "ls-files", "--others", "--exclude-standard").splitlines()
+    files += output("git", "ls-files", "--others", "--exclude-standard").splitlines()
+    # What used deleted code had to change too. Deleted data still counts.
+    return [f for f in files if (ROOT / f).exists() or not re.match(r"(src|tests)/.*\.(cpp|h|hpp)$", f)]
 
 
 def dependencies(build):

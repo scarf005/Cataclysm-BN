@@ -2516,6 +2516,12 @@ auto invalidate_lighting_transparency_levels(std::vector<int> const& levels) -> 
     refresh_transparency_valid_flag();
 }
 
+auto invalidate_lighting_floors() -> void {
+    retire_pending_visibility_work();
+    auto& inputs = s_lighting_resources.inputs;
+    inputs.floor_valid = inputs.vehicle_floor_valid = inputs.vehicle_obscured_valid = false;
+}
+
 auto resident_lighting_ready_for_visibility(resident_lighting_visibility_params const& p) -> bool {
     if (p.device == nullptr || p.cache_x <= 0 || p.cache_y <= 0 || p.z_count <= 0) { return false; }
 

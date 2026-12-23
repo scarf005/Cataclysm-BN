@@ -6,7 +6,6 @@
 #include "craft/multicooker_job.h"
 #include "data_vars.h"
 #include "distribution_grid.h"
-#include "game.h"
 #include "map/map.h"
 #include "map_helpers.h"
 #include "overmap/overmap.h"
@@ -37,7 +36,7 @@ auto set_up_cooker(const furn_str_id& cooker) -> cooker_setup {
     auto om = ACTIVE_OVERMAP_BUFFER.get_om_global(project_to<coords::omt>(here.get_abs_sub()));
     om.om->set_electric_grid_connections(om.local, {});
 
-    const auto z = g->u.abs_pos().z();
+    const auto z = get_avatar().abs_pos().z();
     const auto cooker_pos = tripoint_bub_ms(13, 10, z);
     const auto battery_pos = tripoint_bub_ms(14, 10, z);
     here.furn_set(cooker_pos, cooker);

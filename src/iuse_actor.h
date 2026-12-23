@@ -1634,8 +1634,9 @@ class iuse_pocket_dimension : public iuse_actor
     private:
 
         void initialize_pocket( item &it ) const;
-        void enter_pocket( player &p, item &it ) const;
-        void exit_pocket( player &p, item &it ) const;
+        /// These return false if the travel failed. The player has not moved then.
+        auto enter_pocket( player &p, item &it ) const -> bool;
+        auto exit_pocket( player &p, item &it ) const -> bool;
 };
 
 /**

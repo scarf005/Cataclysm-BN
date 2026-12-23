@@ -9,7 +9,6 @@
 #include "data_vars.h"
 #include "debug.h"
 #include "flag.h"
-#include "game.h"
 #include "game/map_constants.h"
 #include "item.h"
 #include "item_category.h"
@@ -744,7 +743,9 @@ auto mapgen_constructor::draw_fill_background(const ter_id& type) -> void {
     std::ranges::for_each(all_submap_offsets(), [&](const point_omt_sm& offset) {
         auto* const sm = submap_at_grid(offset);
         if (sm == nullptr) { return; }
-        sm->is_uniform = true;
+        // An older submap has something that mapgen would not make again.
+        sm->is_uniform =
+            buffer_.lookup_submap_in_memory(project_combine(abs_offset_, offset)) != sm;
         sm->set_all_ter(type);
     });
 }

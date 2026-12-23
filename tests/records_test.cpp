@@ -1,18 +1,17 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "catch/catch.hpp"
+#include "debug.h"
 #include "engine_client/message_feed.h"
 #include "event/event.h"
 #include "event/event_bus.h"
 #include "event/records.h"
-#include "filesystem.h"
 #include "game.h"
 #include "json.h"
 #include "messages.h"
 #include "mutation.h"
 #include "state_helpers.h"
 #include "type_id.h"
-#include "world.h"
 
 #include <algorithm>
 #include <sstream>
@@ -107,22 +106,19 @@ TEST_CASE("the_log_stays_readable_for_an_older_version", "[stats]") {
     CHECK(records::save().log == older);
 }
 
-/// A damaged file costs what cannot be read. The game goes on and keeps the original.
+/// A damaged file costs what cannot be read. The game goes on.
 TEST_CASE("a_damaged_file_does_not_end_the_game", "[stats]") {
     clear_all_state();
-    const auto kept = [] {
-        return get_files_from_path(".damaged-", g->get_active_world()->info->folder_path());
-    };
-    for (const auto& file : kept()) { remove_file(file); }
     records::clear();
     records::load_files(
         {.log = "| 1 | field | caf\xe9\n",
          .lines = "{\"turn\n",
          .diary = R"({"owner":"Ann","pages":[{"text":"one","turn":1},{"text":"tw)"});
+    const auto text = capture_debugmsg_during([] { records::flush(); });
+    CHECK(text.contains("could not be read"));
     const auto& saved = records::save();
     CHECK(saved.log == "| 1 | field | caf\uFFFD\n");
     CHECK(saved.diary.find("\"one\"") != std::string::npos);
-    CHECK(kept().size() == 3);
 }
 
 /// The reader of BN takes comments and tabs in a string. A mod may have both.

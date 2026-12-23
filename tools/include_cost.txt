@@ -1,27 +1,27 @@
- 292 src/game.h
- 399 src/character.h
- 361 src/item.h
+ 254 src/game.h
+ 400 src/character.h
+ 362 src/item.h
  183 src/monster.h
- 402 src/inventory.h
- 306 src/avatar.h
+ 403 src/inventory.h
+ 307 src/avatar.h
  131 src/npc.h
-  56 src/mutation.h
-  57 src/bionics.h
-  98 src/mtype.h
+  59 src/mutation.h
+  58 src/bionics.h
+  99 src/mtype.h
  176 src/itype.h
-  59 src/game_constants.h
+  60 src/game_constants.h
  193 src/options.h
  186 src/input.h
   49 src/world.h
-  56 src/effect.h
-  99 src/enchantments/enchantment.h
- 148 src/magic/fake_spell.h
- 306 src/map/map.h
-  66 src/map/mapbuffer.h
-  53 src/map/submap.h
- 388 src/map/mapdata.h
-  50 src/overmap/overmap.h
- 106 src/overmap/overmapbuffer.h
+  57 src/effect.h
+ 101 src/enchantments/enchantment.h
+ 150 src/magic/fake_spell.h
+ 308 src/map/map.h
+  67 src/map/mapbuffer.h
+  54 src/map/submap.h
+ 390 src/map/mapdata.h
+  51 src/overmap/overmap.h
+ 107 src/overmap/overmapbuffer.h
   95 src/weather/weather.h
   34 src/weather/weather_gen.h
  150 src/vehicle/vehicle.h

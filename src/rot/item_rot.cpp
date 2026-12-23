@@ -409,8 +409,8 @@ auto item::update_rot(const rot_context& context) -> void {
 
     if (was_away) {
         // This code is for items that were left out of reality bubble for long time
-        // The batch cannot expect what a corpse leaves when it rots away. Those pieces have no
-        // place yet, so all of them ask for the same.
+        // The batch cannot expect what a corpse leaves when it rots away. Those pieces have the
+        // place and the age of the corpse, so all of them ask for the same.
         auto& answers = batch != nullptr ? *batch : answers_of_this_turn();
         if (outdoors && !answers.contains(missed)) {
             auto wanted = missed_temperatures{{missed, {}}};

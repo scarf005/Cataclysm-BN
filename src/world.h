@@ -1,17 +1,24 @@
 #pragma once
 
 #include <functional>
+#include <cstdint>
 #include <memory>
+#include <nlohmann/json_fwd.hpp>
+#include <optional>
 #include <string>
+#include <string_view>
 #include "json.h"
 #include "options.h"
 #include "type_id.h"
 #include "coordinates.h"
 #include "fstream_utils.h"
 
+namespace calculation
+{
+struct world_answer;
+} // namespace calculation
+
 class avatar;
-class sqlite_map_db;
-struct sqlite3;
 
 class save_t
 {
@@ -86,28 +93,38 @@ struct WORLDINFO {
         void load_legacy_options( std::istream &fin );
 };
 
+/// Finish or undo conversions that ended early in a folder of worlds.
+auto recover_worlds( const std::string &saves ) -> void;
+/// Give a V1 world the current format, and keep the old one in the folder `backup`. Throws.
+auto convert_world( const std::string &folder, const std::string &backup ) -> void;
+
+/// The save folder of a game. exp-server alone reads and writes it, and has one world open at a time.
 class world
 {
     public:
+        /// Throws if the server cannot open the world, for example while another game has it.
         world( WORLDINFO *info );
         ~world();
 
         WORLDINFO *info;
 
-        /**
-         * Right now, each file write is independent of the others. Once we start
-         * migrating to SQLite, each save would happen in a single transaction. This
-         * gives two benefits: (1) atomicity, and (2) performance.
-         *
-         * When using the V1 non-sqlite save system, this merely records some metadata
-         * so we can print how long the save took.
-         */
+        /// The game is new or completely loaded. The server refuses every write before that, so that a
+        /// failed load cannot replace a save.
+        auto allow_saves() -> void;
+        /// Go back to the last save before a load. No writes work until allow_saves(), also if this throws.
+        auto reopen() -> void;
+
+        /// The writes between start and commit reach the save folder together or not at all. Other
+        /// writes reach it at once.
         /**@{*/
         void start_save_tx();
         int64_t commit_save_tx();
         auto rollback_save_tx() -> void;
         auto is_save_tx_active() const -> bool { return save_tx_start_ts != 0; }
+        /// Let go of the files of the character, so that they can be moved.
         void release_player_db();
+        /// The character gets another save id and keeps what it knows of the map.
+        auto rename_player( const std::string &from, const std::string &to ) -> bool;
         /**@}*/
 
         /*
@@ -116,13 +133,24 @@ class world
          * scattering it throughout the codebase.
          */
         // Dimension-aware overloads.
-        // dim_id == "" → primary path; dim_id != "" → "dimensions/<dim_id>/..." subdir.
+        // dim_id == "" is the main world.
         // Obtain dim_id from the owning buffer, not global state.
 
         bool read_map_omt( const std::string &dim_id, const tripoint_abs_omt &omt_addr,
                            file_read_json_fn reader ) const;
         bool write_map_omt( const std::string &dim_id, const tripoint_abs_omt &omt_addr,
                             file_write_fn writer ) const;
+
+        /// Borrow a square. The server does not lend it again before it is given back. Returns false if
+        /// nobody has made it yet: it belongs to the caller then.
+        auto borrow_map_omt( const std::string &dim_id, const tripoint_abs_omt &omt_addr,
+                             file_read_json_fn reader ) const -> bool;
+        /// Without a writer the square is as the server saw it last: when it lent the square, or when
+        /// the last save put it.
+        auto give_back_map_omt( const std::string &dim_id, const tripoint_abs_omt &omt_addr,
+                                file_write_fn writer ) const -> void;
+        /// All squares of a dimension are gone from memory, and changes since the last save do not count.
+        auto forget_map_omts( const std::string &dim_id ) const -> void;
 
         bool overmap_exists( const std::string &dim_id, const point_abs_om &p ) const;
         bool read_overmap( const std::string &dim_id, const point_abs_om &p,
@@ -141,22 +169,8 @@ class world
 
         // Legacy overloads without dim_id — do not call from background threads.
 
-        /** @deprecated Use read_map_omt(dim_id, ...) */ // NOLINT(cata-text-style)
-        bool read_map_omt( const tripoint_abs_omt &omt_addr, file_read_json_fn reader ) const;
-        /** @deprecated Use write_map_omt(dim_id, ...) */ // NOLINT(cata-text-style)
-        bool write_map_omt( const tripoint_abs_omt &om_addr, file_write_fn writer ) const;
-
         /** @deprecated Use overmap_exists(dim_id, ...) */ // NOLINT(cata-text-style)
         bool overmap_exists( const point_abs_om &p ) const;
-        /** @deprecated Use read_overmap(dim_id, ...) */ // NOLINT(cata-text-style)
-        bool read_overmap( const point_abs_om &p, file_read_fn reader ) const;
-        /** @deprecated Use read_overmap_player_visibility(dim_id, ...) */ // NOLINT(cata-text-style)
-        bool read_overmap_player_visibility( const point_abs_om &p, file_read_fn reader );
-        /** @deprecated Use write_overmap(dim_id, ...) */ // NOLINT(cata-text-style)
-        bool write_overmap( const point_abs_om &p, file_write_fn writer ) const;
-        /** @deprecated Use write_overmap_player_visibility(dim_id, ...) */ // NOLINT(cata-text-style)
-        bool write_overmap_player_visibility( const point_abs_om &p, file_write_fn writer );
-
         /** @deprecated Use read_player_mm_omt(dim_id, ...) */ // NOLINT(cata-text-style)
         bool read_player_mm_omt( const tripoint_abs_mmr &p, file_read_json_fn reader );
         /** @deprecated Use write_player_mm_omt(dim_id, ...) */ // NOLINT(cata-text-style)
@@ -177,7 +191,6 @@ class world
          * Generic file operations, acting as a catch-all for miscellaneous save files
          * living in the root of the world directory.
          */
-        bool assure_dir_exist( const std::string &path ) const;
         bool file_exist( const std::string &path ) const;
 
         /**
@@ -198,29 +211,28 @@ class world
                              bool optional = true ) const;
         bool read_from_file_json( const std::string &path, file_read_json_fn reader,
                                   bool optional = true ) const;
+        /// The next save keeps a copy of this file, whose damage showed only after it was read.
+        auto keep_unreadable( const std::string &path ) const -> void;
         auto has_dimension_data( const std::string &dim_id ) -> bool;
         auto delete_dimension_data( const std::string &dim_id ) -> bool;
-
-        /**
-         * Convert (copy) the save data from the old format to the new format.
-         * This should only be called from `worldfactory`.
-         */
-        void convert_from_v1( const std::unique_ptr<WORLDINFO> &old_world );
 
     private:
         /** If non-zero, indicates we're in the middle of a save event */
         int64_t save_tx_start_ts = 0;
+        /// The open save on the server.
+        uint64_t save_number = 0;
+        bool saves_allowed = false;
 
-        std::string overmap_terrain_filename( const point_abs_om &p ) const;
-        std::string overmap_player_filename( const point_abs_om &p ) const;
-        std::string get_player_path() const;
-        auto get_player_paths() const -> std::vector<std::string>;
-
-        std::unique_ptr<sqlite_map_db> map_db;
-
-        sqlite3 *save_db = nullptr;
-        std::string last_save_id = "";
-        sqlite3 *get_player_db();
-        auto write_to_player_db( const std::string &path, file_write_fn writer ) -> void;
+        /// Open the world if another one is open, or in any case `again`. Returns its number.
+        auto open( bool again ) const -> uint64_t;
+        auto request( const std::string &method, nlohmann::json params,
+                      std::optional<std::string_view> document = std::nullopt ) const
+        -> calculation::world_answer;
+        auto exists( const nlohmann::json &name ) const -> bool;
+        auto read( const nlohmann::json &name, file_read_fn reader ) const -> bool;
+        /// Read what the server had under this name. Tells the server if that is damaged.
+        auto parse( const nlohmann::json &name, calculation::world_answer answer,
+                    file_read_fn reader ) const -> bool;
+        auto read_json( const nlohmann::json &name, file_read_json_fn reader ) const -> bool;
+        auto write( const nlohmann::json &name, file_write_fn writer ) const -> bool;
 };
-

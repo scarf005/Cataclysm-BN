@@ -6,7 +6,6 @@
 #include "engine_client/calculation.h"
 #include "engine_client/engine_client_component.h"
 #include "flag.h"
-#include "game.h"
 #include "game/bodypart.h"
 #include "input.h"
 #include "item.h"
@@ -105,7 +104,7 @@ auto garment( const item &it ) -> json
     auto parts = json{};
     if( const auto covered = body_part_set( it.get_covered_body_parts() ); covered.any() ) {
         parts = json::array();
-        for( const auto &bp : g->u.get_all_body_parts() ) {
+        for( const auto &bp : get_avatar().get_all_body_parts() ) {
             if( covered.test( bp.id() ) ) { parts.push_back( {bp.id().str(), bp->stylish_bonus} ); }
         }
     }

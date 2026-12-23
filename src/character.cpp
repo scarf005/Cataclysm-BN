@@ -12714,6 +12714,8 @@ void Character::set_destination( const std::vector<tripoint_bub_ms> &route )
 void Character::set_destination( const std::vector<tripoint_bub_ms> &route,
                                  std::unique_ptr<player_activity> new_destination_activity )
 {
+    // The last step of an earlier walk is no place to expect the character at.
+    if( auto_move_route.empty() ) { next_expected_position = std::nullopt; }
     auto_move_route = route;
     set_destination_activity( std::move( new_destination_activity ) );
     destination_point.emplace( bub_to_abs( route.back() ) );

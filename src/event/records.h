@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -40,8 +41,9 @@ auto check_definitions() -> void;
 auto clear() -> void;
 /// Take the statistics and achievements of a save, after its kills.
 auto load(const JsonObject& save) -> void;
-/// The rest of the same save.
-auto load_files(const pieces& files) -> void;
+/// The rest of the same save. `names` has the file in the save folder that each piece came from, by
+/// the name of the member of `pieces`; a damaged one is reported and kept.
+auto load_files(const pieces& files, std::map<std::string, std::string> names = {}) -> void;
 /// The state for a save, with everything that happened so far.
 auto save() -> const pieces&;
 /// What the last `save` returned.

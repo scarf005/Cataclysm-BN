@@ -58,7 +58,9 @@ void safe_reference<T>::deserialize_global( const JsonArray &jsin )
 
 void reset_save_ids( uint32_t prefix, bool quitting )
 {
-    save_id_prefix = prefix;
+    // Two saves in one second must not give the same ids.
+    const auto last = static_cast<uint32_t>( save_id_prefix >> 32 );
+    save_id_prefix = std::max( prefix, last + 1 );
     save_id_prefix <<= 32;
     save_and_quit = quitting;
     safe_reference<item>::next_id = 1;
@@ -188,7 +190,17 @@ void safe_reference<T>::register_load( T *obj, id_type id )
     const std::lock_guard<std::mutex> guard( records_mutex );
     auto search = records_by_id.find( id );
     if( search != records_by_id.end() ) {
-        search->second->target.p = obj;
+        // A reference was read before its object, or the object was unloaded and is back. Without the
+        // pointer the next save would leave out the id. A record belongs to one object at a time.
+        auto *const rec = search->second;
+        const auto old = records_by_pointer.find( rec->target.p );
+        if( old != records_by_pointer.end() && old->second == rec ) {
+            records_by_pointer.erase( old );
+        }
+        rec->target.p = obj;
+        // It counts as destroyed while it is unloaded.
+        rec->id = id;
+        records_by_pointer.insert_or_assign( obj, rec );
     } else {
         auto *rec = new record( obj, id );
         records_by_id.insert( {id, rec} );
@@ -202,10 +214,7 @@ auto safe_reference<T>::lookup_id( const T *obj ) -> safe_reference<T>::id_type
     const std::lock_guard<std::mutex> guard( records_mutex );
     auto search = records_by_pointer.find( obj );
     if( search != records_by_pointer.end() ) {
-        if( search->second->id == ID_NONE ) {
-            search->second->id = generate_new_id();
-        }
-        return search->second->id;
+        return id_of( search->second );
     }
     return ID_NONE;
 }
@@ -229,6 +238,8 @@ void safe_reference<T>::mark_deallocated( T *obj )
     if( search == records_by_pointer.end() ) {
         return;
     }
+    // Another object can get the same address.
+    search->second->target.p = nullptr;
     records_by_pointer.erase( search );
 }
 

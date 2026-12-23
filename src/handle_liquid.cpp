@@ -6,7 +6,6 @@
 #include "debug.h"
 #include "enums.h"
 #include "fstream_utils.h"
-#include "game.h"
 #include "game_inventory.h"
 #include "iexamine.h"
 #include "item.h"
@@ -190,9 +189,9 @@ auto get_liquid_target( item &liquid, const int radius, liquid_dest_opt &target 
 
     std::vector<std::function<void()>> actions;
 
-    if( g->u.can_consume( liquid ) && ( !liquid.is_loaded() ||
-                                        liquid.where() != item_location_type::monster ) ) {
-        if( g->u.can_consume_for_bionic( liquid ) ) {
+    if( get_avatar().can_consume( liquid ) && ( !liquid.is_loaded() ||
+            liquid.where() != item_location_type::monster ) ) {
+        if( get_avatar().can_consume_for_bionic( liquid ) ) {
             menu.addentry( -1, true, 'e', _( "Fuel bionic with it" ) );
         } else {
             menu.addentry( -1, true, 'e', _( "Consume it" ) );
@@ -205,7 +204,7 @@ auto get_liquid_target( item &liquid, const int radius, liquid_dest_opt &target 
     // This handles containers found anywhere near the player, including on the map and in vehicle storage.
     menu.addentry( -1, true, 'c', _( "Pour into a container" ) );
     actions.emplace_back( [&]() {
-        target.it = game_menus::inv::container_for( g->u, liquid, radius );
+        target.it = game_menus::inv::container_for( get_avatar(), liquid, radius );
         item *const cont = target.it;
 
         if( cont == nullptr || cont->is_null() ) {
@@ -223,7 +222,7 @@ auto get_liquid_target( item &liquid, const int radius, liquid_dest_opt &target 
     } );
     // This handles liquids stored in vehicle parts directly (e.g. tanks).
     std::set<vehicle *> opts;
-    for( const auto &e : here.points_in_radius( g->u.bub_pos(), 1 ) ) {
+    for( const auto &e : here.points_in_radius( get_avatar().bub_pos(), 1 ) ) {
         auto veh = veh_pointer_or_null( here.veh_at( e ) );
         if( veh ) {
             vehicle_part_range vpr = veh->get_all_parts();
@@ -259,7 +258,7 @@ auto get_liquid_target( item &liquid, const int radius, liquid_dest_opt &target 
         }
     }
 
-    for( auto &target_pos : here.points_in_radius( g->u.bub_pos(), 1 ) ) {
+    for( auto &target_pos : here.points_in_radius( get_avatar().bub_pos(), 1 ) ) {
         if( !iexamine::has_keg( target_pos ) ) {
             continue;
         }
@@ -267,7 +266,7 @@ auto get_liquid_target( item &liquid, const int radius, liquid_dest_opt &target 
             liquid.bub_pos() == target_pos ) {
             continue;
         }
-        const std::string dir = direction_name( direction_from( g->u.bub_pos(), target_pos ) );
+        const auto dir = direction_name( direction_from( get_avatar().bub_pos(), target_pos ) );
         menu.addentry( -1, true, MENU_AUTOASSIGN, _( "Pour into an adjacent keg (%s)" ), dir );
         actions.emplace_back( [ &, target_pos]() {
             target.pos = target_pos;
@@ -370,21 +369,21 @@ static auto perform_liquid_transfer( item &liquid,
             liquid.attempt_split( 0, [&target]( detached_ptr<item> &&it ) {
                 return get_player_character().pour_into( *target.it, std::move( it ) );
             } );
-            g->u.mod_moves( -100 );
+            get_avatar().mod_moves( -100 );
             return { .handled = true, .continue_handling = false };
         case LD_VEH:
             liquid.attempt_split( 0, [&target]( detached_ptr<item> &&det ) {
-                return g->u.pour_into( *target.veh, std::move( det ) );
+                return get_avatar().pour_into( *target.veh, std::move( det ) );
             } );
 
-            g->u.mod_moves( -1000 ); // consistent with veh_interact::do_refill activity
+            get_avatar().mod_moves( -1000 ); // consistent with veh_interact::do_refill activity
 
             return { .handled = true, .continue_handling = false };
         case LD_KEG:
             liquid.attempt_split( 0, [&target]( detached_ptr<item> &&det ) {
                 return iexamine::pour_into_keg( target.pos, std::move( det ) );
             } );
-            g->u.mod_moves( -100 );
+            get_avatar().mod_moves( -100 );
             return { .handled = true, .continue_handling = false };
         case LD_GROUND:
             if( target.amount > 0 && target.amount < liquid.charges ) {
@@ -395,7 +394,7 @@ static auto perform_liquid_transfer( item &liquid,
             } else {
                 here.add_item_or_charges( target.pos, liquid.detach() );
             }
-            g->u.mod_moves( -100 );
+            get_avatar().mod_moves( -100 );
             return { .handled = true, .continue_handling = false };
         case LD_NULL:
         default:
@@ -457,26 +456,26 @@ static auto perform_liquid_transfer( const tripoint_bub_ms &pos,
     map &here = get_map();
     switch( target.dest_opt ) {
         case LD_CONSUME:
-            g->u.consume_item( here.water_from( pos ) );
+            get_avatar().consume_item( here.water_from( pos ) );
             return { .handled = true, .continue_handling = false };
         case LD_ITEM:
-            g->u.assign_activity( activity_id( "ACT_FILL_LIQUID" ) );
-            serialize_liquid_source( *g->u.activity, pos );
-            serialize_liquid_target( *g->u.activity, *target.it );
-            serialize_liquid_amount( *g->u.activity, target.amount );
+            get_avatar().assign_activity( activity_id( "ACT_FILL_LIQUID" ) );
+            serialize_liquid_source( *get_avatar().activity, pos );
+            serialize_liquid_target( *get_avatar().activity, *target.it );
+            serialize_liquid_amount( *get_avatar().activity, target.amount );
             return { .handled = true, .continue_handling = false };
         case LD_VEH:
-            g->u.assign_activity( activity_id( "ACT_FILL_LIQUID" ) );
-            serialize_liquid_source( *g->u.activity, pos );
-            serialize_liquid_target( *g->u.activity, *target.veh );
-            serialize_liquid_amount( *g->u.activity, target.amount );
+            get_avatar().assign_activity( activity_id( "ACT_FILL_LIQUID" ) );
+            serialize_liquid_source( *get_avatar().activity, pos );
+            serialize_liquid_target( *get_avatar().activity, *target.veh );
+            serialize_liquid_amount( *get_avatar().activity, target.amount );
             return { .handled = true, .continue_handling = false };
         case LD_KEG:
         case LD_GROUND:
-            g->u.assign_activity( activity_id( "ACT_FILL_LIQUID" ) );
-            serialize_liquid_source( *g->u.activity, pos );
-            serialize_liquid_target( *g->u.activity, target.pos );
-            serialize_liquid_amount( *g->u.activity, target.amount );
+            get_avatar().assign_activity( activity_id( "ACT_FILL_LIQUID" ) );
+            serialize_liquid_source( *get_avatar().activity, pos );
+            serialize_liquid_target( *get_avatar().activity, target.pos );
+            serialize_liquid_amount( *get_avatar().activity, target.amount );
             return { .handled = true, .continue_handling = false };
         case LD_NULL:
         default:
@@ -490,27 +489,27 @@ static auto perform_liquid_transfer( vehicle *veh, int part_id,
     switch( target.dest_opt ) {
         case LD_CONSUME:
             liquid.attempt_split( 0, []( detached_ptr<item> &&it ) {
-                return g->u.consume_item( std::move( it ) );
+                return get_avatar().consume_item( std::move( it ) );
             } );
             return { .handled = true, .continue_handling = false };
         case LD_ITEM:
-            g->u.assign_activity( activity_id( "ACT_FILL_LIQUID" ) );
-            serialize_liquid_source( *g->u.activity, *veh, part_id );
-            serialize_liquid_target( *g->u.activity, *target.it );
-            serialize_liquid_amount( *g->u.activity, target.amount );
+            get_avatar().assign_activity( activity_id( "ACT_FILL_LIQUID" ) );
+            serialize_liquid_source( *get_avatar().activity, *veh, part_id );
+            serialize_liquid_target( *get_avatar().activity, *target.it );
+            serialize_liquid_amount( *get_avatar().activity, target.amount );
             return { .handled = true, .continue_handling = false };
         case LD_VEH:
-            g->u.assign_activity( activity_id( "ACT_FILL_LIQUID" ) );
-            serialize_liquid_source( *g->u.activity, *veh, part_id );
-            serialize_liquid_target( *g->u.activity, *target.veh );
-            serialize_liquid_amount( *g->u.activity, target.amount );
+            get_avatar().assign_activity( activity_id( "ACT_FILL_LIQUID" ) );
+            serialize_liquid_source( *get_avatar().activity, *veh, part_id );
+            serialize_liquid_target( *get_avatar().activity, *target.veh );
+            serialize_liquid_amount( *get_avatar().activity, target.amount );
             return { .handled = true, .continue_handling = false };
         case LD_KEG:
         case LD_GROUND:
-            g->u.assign_activity( activity_id( "ACT_FILL_LIQUID" ) );
-            serialize_liquid_source( *g->u.activity, *veh, part_id );
-            serialize_liquid_target( *g->u.activity, target.pos );
-            serialize_liquid_amount( *g->u.activity, target.amount );
+            get_avatar().assign_activity( activity_id( "ACT_FILL_LIQUID" ) );
+            serialize_liquid_source( *get_avatar().activity, *veh, part_id );
+            serialize_liquid_target( *get_avatar().activity, target.pos );
+            serialize_liquid_amount( *get_avatar().activity, target.amount );
             return { .handled = true, .continue_handling = false };
         case LD_NULL:
         default:

@@ -58,6 +58,29 @@ TEST_CASE(
     }
 }
 
+/// Rots a deer away in a freezer and in the open, ten days after its death. The meat it leaves is
+/// fresh in the freezer and older in the open.
+TEST_CASE("Pieces of a decayed corpse rot at its square", "[rot][corpse]") {
+    const auto state = rot_test_state(101_days);
+    const auto frozen = GENERATE(true, false);
+    CAPTURE(frozen);
+    auto& here = get_map();
+    const auto pos = tripoint_bub_ms(60, 60, 0);
+    if (frozen) { here.furn_set(pos, furn_id("test_f_freezer")); }
+    auto corpse = item::make_corpse(mtype_id("test_mon_deer"), calendar::turn - 10_days);
+    corpse->set_relative_rot(11.0);
+    here.add_item(pos, std::move(corpse));
+    auto& buffer = MAPBUFFER_REGISTRY.get(here.get_bound_dimension());
+    const auto sm_pos = project_to<coords::sm>(bub_to_abs(pos));
+    buffer.lookup_submap_in_memory(sm_pos)->last_touched = calendar::turn - 1_turns;
+    buffer.actualize_submap(sm_pos);
+    const auto left = here.i_at(pos);
+    CHECK(std::ranges::none_of(left, &item::is_corpse));
+    const auto meat = std::ranges::find(left, itype_id("meat"), &item::typeId);
+    REQUIRE(meat != left.end());
+    CHECK(((*meat)->get_relative_rot() == 0) == frozen);
+}
+
 TEST_CASE(
     "Perishable items placed by mapgen are fresh when the map is generated",
     "[rot][open_issue][mapgen][issue_9834]") {

@@ -2,7 +2,6 @@
 
 #include "avatar.h"
 #include "effect.h"
-#include "game.h"
 #include "item.h"
 #include "itype.h"
 #include "map/map.h"
@@ -267,7 +266,7 @@ auto process_feeding(monster& mon) -> bool {
         }
         const auto started = mon.get_effect(effect_mon_feeding).get_start_time();
         if (calendar::turn - started < feeding_time) { return true; }
-        if (g->u.sees(mon)) {
+        if (get_avatar().sees(mon)) {
             add_msg(_("The %1$s finishes eating the %2$s."), mon.name(), food->tname());
         }
         eat_one(mon.bub_pos(), *food);
@@ -276,7 +275,7 @@ auto process_feeding(monster& mon) -> bool {
         return true;
     }
     if (food == nullptr) { return false; }
-    if (g->u.sees(mon)) {
+    if (get_avatar().sees(mon)) {
         add_msg(_("The %1$s starts eating the %2$s."), mon.name(), food->tname());
     }
     // Margin so that the effect cannot run out before the meal completes.

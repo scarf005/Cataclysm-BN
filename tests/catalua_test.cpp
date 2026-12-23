@@ -1791,31 +1791,16 @@ TEST_CASE("lua_dimension_failed_travel_save_can_retry", "[lua][sqlite]") {
     auto* const active_world = g->get_active_world();
     REQUIRE(active_world != nullptr);
     const auto metadata_path = active_world->info->folder_path() + "/dimension_data.gsav";
-    auto* db = static_cast<sqlite3*>(nullptr);
+    // The server writes a save to this file first.
+    const auto journal_path = active_world->info->folder_path() + "/.exp-save.sqlite3";
+    // A folder in the place of a file makes every write to it fail.
+    const auto& blocked_path = metadata_failure ? metadata_path : journal_path;
     const auto restore_failure = on_out_of_scope([&]() {
-        if (dir_exist(metadata_path)) { remove_directory(metadata_path); }
-        if (db) {
-            CHECK(sqlite3_exec(db, "DROP TRIGGER IF EXISTS fail_dimension_travel", nullptr, nullptr,
-                               nullptr)
-                  == SQLITE_OK);
-            sqlite3_close(db);
-        }
+        if (dir_exist(blocked_path)) { remove_directory(blocked_path); }
         active_world->rollback_save_tx();
     });
-    if (metadata_failure) {
-        if (file_exist(metadata_path)) { REQUIRE(remove_file(metadata_path)); }
-        REQUIRE(assure_dir_exist(metadata_path));
-    } else {
-        const auto map_db_path = active_world->info->folder_path() + "/map.sqlite3";
-        REQUIRE(sqlite3_open(map_db_path.c_str(), &db) == SQLITE_OK);
-        REQUIRE(
-            sqlite3_exec(
-                db,
-                "CREATE TRIGGER fail_dimension_travel BEFORE INSERT ON files "
-                "BEGIN SELECT RAISE(ABORT, 'forced travel save failure'); END;",
-                nullptr, nullptr, nullptr)
-            == SQLITE_OK);
-    }
+    if (file_exist(blocked_path)) { REQUIRE(remove_file(blocked_path)); }
+    REQUIRE(assure_dir_exist(blocked_path));
     auto lua = make_lua_state();
     lua["opts"] = lua.create_table_with(
         "dimension_id", dim.str(), "world_type", "pocket_dimension", "target_omt",
@@ -1829,14 +1814,8 @@ TEST_CASE("lua_dimension_failed_travel_save_can_retry", "[lua][sqlite]") {
         CHECK(g->get_current_dimension_id() == original_dimension);
         CHECK(get_avatar().abs_pos() == original_pos);
     });
-    CHECK(errors
-          == (metadata_failure ? "" : "Failed to execute query: forced travel save failure\n\n"));
-    if (metadata_failure) {
-        REQUIRE(remove_directory(metadata_path));
-    } else {
-        REQUIRE(sqlite3_exec(db, "DROP TRIGGER fail_dimension_travel", nullptr, nullptr, nullptr)
-                == SQLITE_OK);
-    }
+    CHECK(errors.empty());
+    REQUIRE(remove_directory(blocked_path));
     const auto retried = lua.safe_script("return gapi.place_player_dimension_at(opts)");
     REQUIRE(retried.valid());
     CHECK(retried.get<bool>());

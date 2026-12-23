@@ -613,7 +613,7 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                 auto &conn = electric_grid_connections[origin];
                 while( !jsin.end_array() ) {
                     tripoint offset;
-                    jsin.read( offset );
+                    jsin.read( offset, true );
                     for( size_t i = 0; i < conn.size(); i++ ) {
                         if( offset == six_cardinal_directions[i] ) {
                             conn.set( i, true );
@@ -632,7 +632,7 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                 auto &conn = fluid_connections[origin];
                 while( !jsin.end_array() ) {
                     auto offset = tripoint{};
-                    jsin.read( offset );
+                    jsin.read( offset, true );
                     const auto iter = std::ranges::find( six_cardinal_directions, offset );
                     if( iter != six_cardinal_directions.end() ) {
                         const auto index = std::distance( six_cardinal_directions.begin(), iter );
@@ -1394,38 +1394,34 @@ void game::unserialize_master( std::istream &fin )
         ui_manager::redraw();
         refresh_display();
     }
-    try {
-        // single-pass parsing example
-        JsonIn jsin( fin );
-        jsin.start_object();
-        while( !jsin.end_object() ) {
-            std::string name = jsin.get_member_name();
-            if( name == "next_mission_id" ) {
-                next_mission_id = jsin.get_int();
-            } else if( name == "next_npc_id" ) {
-                next_npc_id.deserialize( jsin );
-            } else if( name == "active_missions" ) {
-                mission::unserialize_all( jsin );
-            } else if( name == "factions" ) {
-                jsin.read( *faction_manager_ptr );
-            } else if( name == "seed" ) {
-                jsin.read( seed );
-            } else if( name == "map_rerolls" ) {
-                jsin.read( map_rerolls_ );
-            } else if( name == "evolution_day_offset" ) {
-                monster_evolution::set_day_offset( jsin.get_int() );
-            } else if( name == "placed_unique_specials" ) {
-                get_overmapbuffer( current_dimension_id_ ).deserialize_placed_unique_specials( jsin );
-            } else if( name == "weather" ) {
-                JsonObject w = jsin.get_object();
-                w.read( "lightning", get_weather().lightning_active );
-            } else {
-                // silently ignore anything else
-                jsin.skip_value();
-            }
+    // single-pass parsing example
+    auto jsin = JsonIn( fin );
+    jsin.start_object();
+    while( !jsin.end_object() ) {
+        auto name = jsin.get_member_name();
+        if( name == "next_mission_id" ) {
+            next_mission_id = jsin.get_int();
+        } else if( name == "next_npc_id" ) {
+            next_npc_id.deserialize( jsin );
+        } else if( name == "active_missions" ) {
+            mission::unserialize_all( jsin );
+        } else if( name == "factions" ) {
+            jsin.read( *faction_manager_ptr, true );
+        } else if( name == "seed" ) {
+            jsin.read( seed );
+        } else if( name == "map_rerolls" ) {
+            jsin.read( map_rerolls_ );
+        } else if( name == "evolution_day_offset" ) {
+            monster_evolution::set_day_offset( jsin.get_int() );
+        } else if( name == "placed_unique_specials" ) {
+            get_overmapbuffer( current_dimension_id_ ).deserialize_placed_unique_specials( jsin );
+        } else if( name == "weather" ) {
+            auto w = jsin.get_object();
+            w.read( "lightning", get_weather().lightning_active );
+        } else {
+            // silently ignore anything else
+            jsin.skip_value();
         }
-    } catch( const JsonError &e ) {
-        debugmsg( "error loading %s: %s", SAVE_MASTER, e.c_str() );
     }
 }
 
@@ -1441,23 +1437,19 @@ void game::unserialize_dimension_data( std::istream &fin )
         ui_manager::redraw();
         refresh_display();
     }
-    try {
-        // Parse dimension-specific data from JSON
-        JsonIn jsin( fin );
-        jsin.start_object();
-        while( !jsin.end_object() ) {
-            std::string name = jsin.get_member_name();
-            if( name == "region_type" ) {
-                // Load the region type for this dimension
-                jsin.read( get_overmapbuffer( current_dimension_id_ ).current_region_type );
-            } else {
-                // Skip unknown members for forward/backward compatibility
-                // (e.g., DDA's "overmapbuffer", "weather", "placed_unique_specials")
-                jsin.skip_value();
-            }
+    // Parse dimension-specific data from JSON
+    auto jsin = JsonIn( fin );
+    jsin.start_object();
+    while( !jsin.end_object() ) {
+        auto name = jsin.get_member_name();
+        if( name == "region_type" ) {
+            // Load the region type for this dimension
+            jsin.read( get_overmapbuffer( current_dimension_id_ ).current_region_type );
+        } else {
+            // Skip unknown members for forward/backward compatibility
+            // (e.g., DDA's "overmapbuffer", "weather", "placed_unique_specials")
+            jsin.skip_value();
         }
-    } catch( const JsonError &e ) {
-        debugmsg( "error loading %s: %s", SAVE_DIMENSION_DATA, e.c_str() );
     }
 }
 
@@ -1541,7 +1533,7 @@ void faction_manager::deserialize( JsonIn &jsin )
         while( !jsin.end_object() ) {
             faction add_fac;
             add_fac.id = faction_id( jsin.get_member_name() );
-            jsin.read( add_fac );
+            jsin.read( add_fac, true );
             faction *old_fac = get( add_fac.id, false );
             if( old_fac ) {
                 *old_fac = add_fac;
@@ -1556,7 +1548,7 @@ void faction_manager::deserialize( JsonIn &jsin )
         jsin.start_array();
         while( !jsin.end_array() ) {
             faction add_fac;
-            jsin.read( add_fac );
+            jsin.read( add_fac, true );
             faction *old_fac = get( add_fac.id, false );
             if( old_fac ) {
                 *old_fac = add_fac;

@@ -507,11 +507,25 @@ TEST_CASE("the data for overmaps is checked when a world loads", "[calculation][
     CHECK_THROWS_WITH(check(), Catch::Contains("no such road"));
 }
 
+/// Let the configured server open the world, because a scripted one cannot. Its script answers
+/// every request for the world with `no_overmap`.
+auto open_world() -> void { g->get_active_world()->file_exist("none"); }
+const auto no_overmap = json{{"result", {{"found", false}}}};
+auto is_for_world(const json& request) -> bool {
+    return request.at("method").get<std::string>().starts_with("world.");
+}
+
 /// An overmap without contents must never replace anything in a save.
 TEST_CASE("an overmap that exp-server refuses is not saved", "[calculation][overmap]") {
     clear_all_state();
     const auto wrong = GENERATE(as<std::string>{}, "refused", "not an overmap", "half an overmap");
+    auto world_requests = std::vector<std::string>{};
+    open_world();
     const auto server = scripted_server([&](const json& request) {
+        if (is_for_world(request)) {
+            world_requests.push_back(request.at("method"));
+            return line_of(request, no_overmap);
+        }
         if (request.at("method") != "overmap.generate/1") { return std::string{}; }
         if (wrong == "refused") {
             return line_of(request, {{"error", {{"code", -32602}, {"message", "no such mod"}}}});
@@ -535,7 +549,7 @@ TEST_CASE("an overmap that exp-server refuses is not saved", "[calculation][over
     if (wrong == "refused") { CHECK(message.contains("no such mod")); }
     if (wrong == "half an overmap") { CHECK(message.contains("faults")); }
     om->save(dim);
-    CHECK_FALSE(g->get_active_world()->read_overmap(dim.str(), pos, [](std::istream&) {}));
+    CHECK_FALSE(std::ranges::contains(world_requests, "world.put"));
 }
 
 /// A search makes several overmaps at the same time, so another thread can place a unique special
@@ -550,7 +564,9 @@ TEST_CASE("overmaps of several threads do not share a unique special", "[calcula
     const auto dim = dimension_id("overmap_unique_" + get_pid_string());
     auto& buffer = get_overmapbuffer(dim);
     auto taken = std::vector<json>{};
+    open_world();
     const auto server = scripted_server([&](const json& request) {
+        if (is_for_world(request)) { return line_of(request, no_overmap); }
         taken.push_back(request.at("params").at("unique_specials"));
         const auto is_first = taken.size() == 1;
         if (is_first) { buffer.add_unique_special(unique->id); }

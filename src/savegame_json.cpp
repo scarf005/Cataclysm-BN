@@ -4620,7 +4620,7 @@ void submap::load( JsonIn &jsin, const std::string &member_name, int version,
             jsin.start_array();
             while( !jsin.end_array() ) {
                 detached_ptr<item> tmp;
-                jsin.read( tmp );
+                jsin.read( tmp, true );
 
                 if( tmp->is_emissive() ) {
                     update_lum_add( p, *tmp );
@@ -4774,7 +4774,7 @@ void submap::load( JsonIn &jsin, const std::string &member_name, int version,
             jsin.start_array();
             while( !jsin.end_array() ) {
                 detached_ptr<item> tmp;
-                jsin.read( tmp );
+                jsin.read( tmp, true );
                 pc->components.push_back( std::move( tmp ) );
             }
             partial_constructions[sm_pt] = std::move( pc );
@@ -4784,7 +4784,7 @@ void submap::load( JsonIn &jsin, const std::string &member_name, int version,
             jsin.start_array();
             while( !jsin.end_array() ) {
                 point loc;
-                jsin.read( loc );
+                jsin.read( loc, true );
                 auto new_comp_it = computers.emplace( loc, computer( "BUGGED_COMPUTER", -100 ) ).first;
                 jsin.read( new_comp_it->second );
             }
@@ -4798,7 +4798,7 @@ void submap::load( JsonIn &jsin, const std::string &member_name, int version,
         jsin.start_array();
         while( !jsin.end_array() ) {
             point_sm_ms p;
-            jsin.read( p );
+            jsin.read( p, true );
             auto &atd = active_furniture[p];
             atd.deserialize( jsin );
             // Saves before version 30 store wind turbines as `steady_consumer`.
@@ -4814,7 +4814,7 @@ void submap::load( JsonIn &jsin, const std::string &member_name, int version,
         jsin.start_array();
         while( !jsin.end_array() ) {
             point_sm_ms loc;
-            jsin.read( loc );
+            jsin.read( loc, true );
             auto &vars = frn_vars[loc];
             jsin.read( vars );
         }
@@ -4822,7 +4822,7 @@ void submap::load( JsonIn &jsin, const std::string &member_name, int version,
         jsin.start_array();
         while( !jsin.end_array() ) {
             point_sm_ms loc;
-            jsin.read( loc );
+            jsin.read( loc, true );
             auto &vars = ter_vars[loc];
             jsin.read( vars );
         }
@@ -4831,7 +4831,7 @@ void submap::load( JsonIn &jsin, const std::string &member_name, int version,
         while( !jsin.end_array() ) {
             point_sm_ms p;
             time_point t;
-            jsin.read( p );
+            jsin.read( p, true );
             jsin.read( t );
             transformer_last_run[p] = t;
         }
