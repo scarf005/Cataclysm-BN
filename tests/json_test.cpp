@@ -1013,9 +1013,17 @@ TEST_CASE("json_reader_reuses_values_skipped_by_another_reader", "[json]") {
 }
 
 /// JsonObject sorts its members, so it checks for duplicate names itself. A file with two "b"
-/// members must give an error.
+/// members must give an error. So must a damage bonus twice, except as older versions wrote it: an
+/// empty list and then the real one.
 TEST_CASE("json_object_rejects_duplicate_members", "[json]") {
-    auto stream = memory_istream(R"({ "b": 1, "a": 2, "b": 3 })");
+    const auto text = GENERATE(
+        R"({ "b": 1, "a": 2, "b": 3 })", R"({ "b": [], "a": 2, "b": [ 3 ] })",
+        R"({ "melee_damage_bonus": [ 1 ], "melee_damage_bonus": [ 2 ] })",
+        R"({ "melee_damage_bonus": [], "melee_damage_bonus": [] })",
+        R"({ "melee_damage_bonus": [], "melee_damage_bonus": 2 })",
+        R"({ "ranged_damage_bonus": [], "ranged_damage_bonus": [ 1 ], "ranged_damage_bonus": [ 2 ] })");
+    CAPTURE(text);
+    auto stream = memory_istream(text);
     auto jsin = JsonIn(stream);
     CHECK_THROWS_WITH(jsin.get_object(), Catch::Contains("duplicate entry in json object"));
 }

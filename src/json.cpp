@@ -236,6 +236,28 @@ static std::string utf16_to_utf8( uint32_t ch )
     return out;
 }
 
+namespace
+{
+
+/// Older versions wrote these item members twice: an empty list and then the real one.
+auto is_doubled_bonus( JsonIn &jsin, const json_member_position &first, const int second ) -> bool
+{
+    const auto is_empty = [&jsin]( const int offset ) {
+        jsin.seek( offset );
+        if( !jsin.test_array() ) {
+            return false;
+        }
+        jsin.start_array();
+        return jsin.end_array();
+    };
+    const auto result = ( first.name == "melee_damage_bonus" || first.name == "ranged_damage_bonus" ) &&
+                        is_empty( first.offset ) && !is_empty( second );
+    jsin.seek( second );
+    return result && jsin.test_array();
+}
+
+} // namespace
+
 /* class JsonObject
  * represents a JSON object,
  * providing access to the underlying data.
@@ -251,10 +273,13 @@ JsonObject::JsonObject( JsonIn &j )
         const auto p = jsin->tell();
         const auto iter = std::ranges::lower_bound( positions, n, std::less<>(),
                           &json_member_position::name );
-        if( iter != positions.end() && iter->name == n ) {
+        if( iter == positions.end() || iter->name != n ) {
+            positions.insert( iter, json_member_position{ .name = std::move( n ), .offset = p } );
+        } else if( is_doubled_bonus( j, *iter, p ) ) {
+            iter->offset = p;
+        } else {
             j.error( "duplicate entry in json object" );
         }
-        positions.insert( iter, json_member_position{ .name = std::move( n ), .offset = p } );
         jsin->skip_value();
     }
     visited_members.assign( positions.size(), false );

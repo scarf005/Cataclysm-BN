@@ -123,6 +123,33 @@ TEST_CASE("the_bonuses_of_an_item_survive_a_save", "[item][save]") {
     CHECK(loaded.get_melee_hit_bonus() == 5);
 }
 
+/// Older versions wrote each damage bonus twice: an empty list and then the real one.
+TEST_CASE("an_item_saved_with_its_damage_bonuses_twice_loads", "[item][save]") {
+    const auto old_text = std::string(
+        R"({"typeid":"flashlight","item_vars":{"magazine_converted":"1"},)"
+        R"("melee_damage_bonus":[],"ranged_damage_bonus":[],"melee_damage_bonus":)"
+        R"([[3,3.000000,0.000000,1.000000,1.000000]],"ranged_damage_bonus":)"
+        R"([[3,4.000000,0.000000,1.000000,1.000000]]})");
+    const auto has_bonuses = [](const item& it) {
+        CHECK(it.typeId() == itype_id("flashlight"));
+        CHECK(it.get_melee_damage_bonus() == damage_instance(DT_BASH, 3));
+        CHECK(it.get_ranged_damage_bonus() == damage_instance(DT_BASH, 4));
+    };
+
+    auto& loaded = *item::spawn_temporary("rock", calendar::start_of_cataclysm);
+    REQUIRE_NOTHROW(load(loaded, old_text));
+    has_bonuses(loaded);
+
+    auto& bag = *item::spawn_temporary("rock", calendar::start_of_cataclysm);
+    REQUIRE_NOTHROW(load(
+        bag,
+        R"({"typeid":"backpack","melee_damage_bonus":[],"ranged_damage_bonus":[],)"
+        R"("contents":{"items":[)"
+            + old_text + "]}}"));
+    REQUIRE(bag.contents.num_item_stacks() == 1);
+    has_bonuses(bag.contents.front());
+}
+
 TEST_CASE("item_volume", "[item]") {
     // Need to pick some item here which is count_by_charges and for which each
     // charge is at least 1_ml.  Battery works for now.
