@@ -1,6 +1,7 @@
 #include "inventory_ui.h"
 
 #include "avatar.h"
+#include "avatar_action.h"
 #include "bionics.h"
 #include "cata_utility.h"
 #include "catacharset.h"
@@ -1991,7 +1992,10 @@ bool inventory_selector::wield( inventory_entry &entry )
     bool wield_result = u.can_wield( *item ).success();
     if( wield_result ) {
         remove_item( item );
-        u.wield( *item );
+        // It asks whether to draw what a holster holds.
+        if( !u.is_wielding( *item ) ) {
+            avatar_action::wield( *item );
+        }
     } else {
         popup_getkey( u.can_wield( *item ).c_str() );
     }

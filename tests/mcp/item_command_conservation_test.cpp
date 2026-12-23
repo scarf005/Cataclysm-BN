@@ -1,4 +1,5 @@
 #include "avatar.h"
+#include "avatar_action.h"
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
@@ -316,4 +317,27 @@ TEST_CASE(
     CAPTURE(seen.runs, seen.cut);
     INFO(failures);
     CHECK(seen.failures.empty());
+}
+
+/// Wielding a holster asked whether to draw what it holds, and after No the same question came
+/// again from a second place. One No must be enough to hold the holster itself.
+TEST_CASE("wielding a loaded holster asks once whether to draw", "[holster][wield]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    clear_all_state();
+    clear_character(get_avatar(), false);
+    auto& you = reset();
+    auto vest = item::spawn("test_multi_holster");
+    vest->put_in(item::spawn("glock_19"));
+    auto& carried = you.i_add(std::move(vest));
+
+    const auto screen = client_screen_test::screen_guard{};
+    auto questions = 0;
+    client_screen_test::open_stack(
+        [&] { avatar_action::wield(carried); },
+        [&](const auto&, const auto&) {
+            ++questions;
+            return client_screen_test::run_action("NO");
+        });
+    CHECK(questions == 1);
+    CHECK(you.primary_weapon().typeId() == itype_id("test_multi_holster"));
 }
