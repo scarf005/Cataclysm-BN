@@ -218,7 +218,7 @@ pub struct Block {
     listed: [bool; SQUARES],
     /// The squares whose fields the caller has to take back.
     pub changed: [bool; SQUARES],
-    /// Whether time passes here. A field that reaches such a block takes part in the same turn.
+    /// Whether the turn also processes this block if a field reaches it, though it is not due.
     pub active: bool,
 }
 

@@ -43,8 +43,10 @@ void create_burnproducts(
 
 /**
  * Process one turn of the fields of the listed submaps of a mapbuffer, inside the reality bubble or
- * outside it, and of the simulated submaps that they reach. game::world_tick() calls this once a
- * turn for each simulated dimension, with its submaps that have fields.
+ * outside it. A simulated submap that had no fields takes part once a field reaches it. One that
+ * has fields but is not listed only receives them: the caller ages it in another way.
+ * game::world_tick() calls this once a turn for each simulated dimension, with all its submaps
+ * that have fields.
  *
  * The rules are in rust/exp-grid/src/fields.rs: aging and decay, fire, gas, electricity, vents,
  * bees and radiation. C++ burns the items and changes the map.

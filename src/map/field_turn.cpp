@@ -230,7 +230,8 @@ struct loader {
         }
         out->fields = self.fields.data();
         out->field_count = self.fields.size();
-        out->active = submap_loader.is_simulated(self.dim, pos_of(at));
+        // A submap that has fields but is not due is one that the caller ages in another way.
+        out->active = sm->field_count == 0 && submap_loader.is_simulated(self.dim, pos_of(at));
         return true;
     }
 };
