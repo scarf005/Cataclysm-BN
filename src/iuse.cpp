@@ -149,7 +149,6 @@ static const activity_id ACT_GAME( "ACT_GAME" );
 static const activity_id ACT_GENERIC_GAME( "ACT_GENERIC_GAME" );
 static const activity_id ACT_HAIRCUT( "ACT_HAIRCUT" );
 static const activity_id ACT_JACKHAMMER( "ACT_JACKHAMMER" );
-static const activity_id ACT_MEDITATE( "ACT_MEDITATE" );
 static const activity_id ACT_MIND_SPLICER( "ACT_MIND_SPLICER" );
 static const activity_id ACT_PICKAXE( "ACT_PICKAXE" );
 static const activity_id ACT_PRY_NAILS( "ACT_PRY_NAILS" );
@@ -157,16 +156,12 @@ static const activity_id ACT_ROBOT_CONTROL( "ACT_ROBOT_CONTROL" );
 static const activity_id ACT_SHAVE( "ACT_SHAVE" );
 
 static const efftype_id effect_adrenaline( "adrenaline" );
-static const efftype_id effect_antibiotic( "antibiotic" );
-static const efftype_id effect_asthma( "asthma" );
 static const efftype_id effect_attention( "attention" );
 static const efftype_id effect_beartrap( "beartrap" );
 static const efftype_id effect_bleed( "bleed" );
 static const efftype_id effect_blind( "blind" );
-static const efftype_id effect_bloodworms( "bloodworms" );
 static const efftype_id effect_boomered( "boomered" );
 static const efftype_id effect_bouldering( "bouldering" );
-static const efftype_id effect_brainworms( "brainworms" );
 static const efftype_id effect_cig( "cig" );
 static const efftype_id effect_contacts( "contacts" );
 static const efftype_id effect_corroding( "corroding" );
@@ -174,24 +169,20 @@ static const efftype_id effect_crushed( "crushed" );
 static const efftype_id effect_datura( "datura" );
 static const efftype_id effect_dazed( "dazed" );
 static const efftype_id effect_well_fed( "well_fed" );
-static const efftype_id effect_dermatik( "dermatik" );
 static const efftype_id effect_docile( "docile" );
 static const efftype_id effect_downed( "downed" );
 static const efftype_id effect_drunk( "drunk" );
 static const efftype_id effect_earphones( "earphones" );
 static const efftype_id effect_foodpoison( "foodpoison" );
-static const efftype_id effect_formication( "formication" );
 static const efftype_id effect_fungus( "fungus" );
 static const efftype_id effect_glowing( "glowing" );
 static const efftype_id effect_glowy_led( "glowy_led" );
-static const efftype_id effect_hallu( "hallu" );
 static const efftype_id effect_happy( "happy" );
 static const efftype_id effect_harnessed( "harnessed" );
 static const efftype_id effect_has_bag( "has_bag" );
 static const efftype_id effect_haslight( "haslight" );
 static const efftype_id effect_in_pit( "in_pit" );
 static const efftype_id effect_infected( "infected" );
-static const efftype_id effect_jetinjector( "jetinjector" );
 static const efftype_id effect_lack_sleep( "lack_sleep" );
 static const efftype_id effect_laserlocked( "laserlocked" );
 static const efftype_id effect_lying_down( "lying_down" );
@@ -199,7 +190,6 @@ static const efftype_id effect_melatonin_supplements( "melatonin" );
 static const efftype_id effect_monster_armor( "monster_armor" );
 static const efftype_id effect_music( "music" );
 static const efftype_id effect_onfire( "onfire" );
-static const efftype_id effect_paincysts( "paincysts" );
 static const efftype_id effect_pet( "pet" );
 static const efftype_id effect_pet_bonded( "pet_bonded" );
 static const efftype_id effect_poison( "poison" );
@@ -212,23 +202,16 @@ static const efftype_id effect_sap( "sap" );
 static const efftype_id effect_shakes( "shakes" );
 static const efftype_id effect_sleep( "sleep" );
 static const efftype_id effect_slimed( "slimed" );
-static const efftype_id effect_smoke( "smoke" );
 static const efftype_id effect_spores( "spores" );
 static const efftype_id effect_stimpack( "stimpack" );
 static const efftype_id effect_strong_antibiotic( "strong_antibiotic" );
 static const efftype_id effect_stunned( "stunned" );
-static const efftype_id effect_tapeworm( "tapeworm" );
-static const efftype_id effect_teargas( "teargas" );
 static const efftype_id effect_teleglow( "teleglow" );
 static const efftype_id effect_tied( "tied" );
 static const efftype_id effect_took_antiasthmatic( "took_antiasthmatic" );
 static const efftype_id effect_took_flumed( "took_flumed" );
-static const efftype_id effect_took_prozac( "took_prozac" );
-static const efftype_id effect_took_prozac_bad( "took_prozac_bad" );
-static const efftype_id effect_took_thorazine( "took_thorazine" );
 static const efftype_id effect_took_xanax( "took_xanax" );
 static const efftype_id effect_valium( "valium" );
-static const efftype_id effect_visuals( "visuals" );
 static const efftype_id effect_weak_antibiotic( "weak_antibiotic" );
 static const efftype_id effect_webbed( "webbed" );
 static const efftype_id effect_weed_high( "weed_high" );
@@ -332,7 +315,6 @@ static const auto requirement_add_fluid_grid_connection =
 static const species_id FUNGUS( "FUNGUS" );
 static const species_id HALLUCINATION( "HALLUCINATION" );
 static const species_id INSECT( "INSECT" );
-static const species_id ZOMBIE( "ZOMBIE" );
 
 static const mongroup_id GROUP_FISH( "GROUP_FISH" );
 
@@ -516,38 +498,6 @@ int iuse::alcohol_strong( player *p, item *it, bool, const tripoint_bub_ms & )
     return alcohol( *p, *it, 2 );
 }
 
-int iuse::antibiotic( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    p->add_msg_player_or_npc( m_neutral,
-                              _( "You take some antibiotics." ),
-                              _( "<npcname> takes some antibiotics." ) );
-    if( p->has_effect( effect_infected ) && !p->has_effect( effect_antibiotic ) ) {
-        p->add_msg_if_player( m_good,
-                              _( "Maybe just placebo effect, but you feel a little better as the dose settles in." ) );
-    }
-    p->add_effect( effect_antibiotic, 12_hours );
-    return it->type->charges_to_use();
-}
-
-int iuse::eyedrops( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-    if( it->charges < it->type->charges_to_use() ) {
-        p->add_msg_if_player( _( "You're out of %s." ), it->tname() );
-        return 0;
-    }
-    p->add_msg_if_player( _( "You use your %s." ), it->tname() );
-    p->moves -= to_moves<int>( 10_seconds );
-    if( p->has_effect( effect_boomered ) ) {
-        p->remove_effect( effect_boomered );
-        p->add_msg_if_player( m_good, _( "You wash the slime from your eyes." ) );
-    }
-    return it->type->charges_to_use();
-}
-
 int iuse::fungicide( player *p, item *it, bool, const tripoint_bub_ms & )
 {
     if( p->is_underwater() ) {
@@ -598,71 +548,6 @@ int iuse::fungicide( player *p, item *it, bool, const tripoint_bub_ms & )
                 }
                 spore_count--;
             }
-        }
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::antifungal( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-    p->add_msg_if_player( _( "You take some antifungal medication." ) );
-    if( p->has_effect( effect_fungus ) ) {
-        p->remove_effect( effect_fungus );
-        p->add_msg_if_player( m_warning,
-                              _( "You feel a burning sensation under your skin that quickly fades away." ) );
-    }
-    if( p->has_effect( effect_spores ) ) {
-        if( !p->has_effect( effect_fungus ) ) {
-            p->add_msg_if_player( m_warning, _( "Your skin grows warm for a moment." ) );
-        }
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::antiparasitic( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-    p->add_msg_if_player( _( "You take some antiparasitic medication." ) );
-    if( p->has_effect( effect_dermatik ) ) {
-        p->remove_effect( effect_dermatik );
-        p->add_msg_if_player( m_good, _( "The itching sensation under your skin fades away." ) );
-    }
-    if( p->has_effect( effect_tapeworm ) ) {
-        p->remove_effect( effect_tapeworm );
-        if( p->has_trait( trait_NOPAIN ) ) {
-            p->add_msg_if_player( m_good, _( "Your bowels clench as something inside them dies." ) );
-        } else {
-            p->add_msg_if_player( m_mixed, _( "Your bowels spasm painfully as something inside them dies." ) );
-            p->mod_pain( rng( 8, 24 ) );
-        }
-    }
-    if( p->has_effect( effect_bloodworms ) ) {
-        p->remove_effect( effect_bloodworms );
-        p->add_msg_if_player( _( "Your skin prickles and your veins itch for a few moments." ) );
-    }
-    if( p->has_effect( effect_brainworms ) ) {
-        p->remove_effect( effect_brainworms );
-        if( p->has_trait( trait_NOPAIN ) ) {
-            p->add_msg_if_player( m_good, _( "The pressure inside your head feels better already." ) );
-        } else {
-            p->add_msg_if_player( m_mixed,
-                                  _( "Your head pounds like a sore tooth as something inside of it dies." ) );
-            p->mod_pain( rng( 8, 24 ) );
-        }
-    }
-    if( p->has_effect( effect_paincysts ) ) {
-        p->remove_effect( effect_paincysts );
-        if( p->has_trait( trait_NOPAIN ) ) {
-            p->add_msg_if_player( m_good, _( "The stiffness in your joints goes away." ) );
-        } else {
-            p->add_msg_if_player( m_good, _( "The pain in your joints goes away." ) );
         }
     }
     return it->type->charges_to_use();
@@ -726,61 +611,6 @@ int iuse::poison( player *p, item *it, bool, const tripoint_bub_ms & )
     return it->type->charges_to_use();
 }
 
-int iuse::meditate( player *p, item *it, bool t, const tripoint_bub_ms & )
-{
-    if( !p || t ) {
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    if( p->has_trait( trait_SPIRITUAL ) ) {
-        const int moves = to_moves<int>( 20_minutes );
-        p->assign_activity( ACT_MEDITATE, moves );
-    } else {
-        p->add_msg_if_player( _( "This %s probably meant a lot to someone at one time." ),
-                              it->tname() );
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::thorazine( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->has_effect( effect_took_thorazine ) ) {
-        p->remove_effect( effect_took_thorazine );
-        p->mod_fatigue( 15 );
-    }
-    p->add_effect( effect_took_thorazine, 12_hours );
-    p->mod_fatigue( 5 );
-    p->remove_effect( effect_hallu );
-    p->remove_effect( effect_visuals );
-    if( !p->has_effect( effect_dermatik ) ) {
-        p->remove_effect( effect_formication );
-    }
-    if( one_in( 50 ) ) { // adverse reaction
-        p->add_msg_if_player( m_bad, _( "You feel completely exhausted." ) );
-        p->mod_fatigue( 50 );
-    } else {
-        p->add_msg_if_player( m_warning, _( "You feel a bit wobbly." ) );
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::prozac( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !p->has_effect( effect_took_prozac ) ) {
-        p->add_effect( effect_took_prozac, 12_hours );
-    } else {
-        p->mod_stim( 3 );
-    }
-    if( one_in( 16 ) ) { // adverse reaction, same duration as prozac effect.
-        p->add_msg_if_player( m_warning, _( "You suddenly feel hollow inside." ) );
-        p->add_effect( effect_took_prozac_bad, p->get_effect_dur( effect_took_prozac ) );
-    }
-    return it->type->charges_to_use();
-}
-
 int iuse::sleep( player *p, item *it, bool, const tripoint_bub_ms & )
 {
     p->add_msg_if_player( m_warning, _( "You feel sleepy…" ) );
@@ -813,42 +643,6 @@ int iuse::flusleep( player *p, item *it, bool, const tripoint_bub_ms & )
     p->add_effect( effect_took_flumed, 12_hours );
     p->add_msg_if_player( _( "You take some %s" ), it->tname() );
     p->add_msg_if_player( m_warning, _( "You feel sleepy…" ) );
-    return it->type->charges_to_use();
-}
-
-int iuse::inhaler( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    p->add_msg_player_or_npc( m_neutral, _( "You take a puff from your inhaler." ),
-                              _( "<npcname> takes a puff from their inhaler." ) );
-    if( !p->remove_effect( effect_asthma ) ) {
-        p->mod_fatigue( -3 ); // if we don't have asthma can be used as stimulant
-        if( one_in( 20 ) ) {   // with a small but significant risk of adverse reaction
-            p->add_effect( effect_shakes, rng( 2_minutes, 5_minutes ) );
-        }
-    }
-    p->add_effect( effect_took_antiasthmatic, rng( 1_hours, 2_hours ) );
-    p->remove_effect( effect_smoke );
-    return it->type->charges_to_use();
-}
-
-int iuse::oxygen_bottle( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    p->moves -= to_moves<int>( 10_seconds );
-    p->add_msg_player_or_npc( m_neutral, string_format( _( "You breathe deeply from the %s" ),
-                              it->tname() ),
-                              string_format( _( "<npcname> breathes from the %s" ),
-                                      it->tname() ) );
-    if( p->has_effect( effect_smoke ) ) {
-        p->remove_effect( effect_smoke );
-    } else if( p->has_effect( effect_teargas ) ) {
-        p->remove_effect( effect_teargas );
-    } else if( p->has_effect( effect_asthma ) ) {
-        p->remove_effect( effect_asthma );
-    } else if( p->get_stim() < 16 ) {
-        p->mod_stim( 8 );
-        p->mod_painkiller( 2 );
-    }
-    p->mod_painkiller( 2 );
     return it->type->charges_to_use();
 }
 
@@ -3599,51 +3393,6 @@ int iuse::firecracker_act( player *p, item *it, bool t, const tripoint_bub_ms &p
     return 0;
 }
 
-int iuse::pheromone( player *p, item *it, bool, const tripoint_bub_ms &pos )
-{
-    if( !it->ammo_sufficient() ) {
-        return 0;
-    }
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-
-    if( pos.x() == -999 || pos.y() == -999 ) {
-        return 0;
-    }
-
-    p->add_msg_player_or_npc( _( "You squeeze the pheromone ball…" ),
-                              _( "<npcname> squeezes the pheromone ball…" ) );
-
-    p->moves -= 15;
-
-    int converts = 0;
-    for( const tripoint_bub_ms &dest : g->m.points_in_radius( pos, 4 ) ) {
-        monster *const mon_ptr = g->critter_at<monster>( dest, true );
-        if( !mon_ptr ) {
-            continue;
-        }
-        monster &critter = *mon_ptr;
-        if( critter.type->in_species( ZOMBIE ) && critter.friendly == 0 &&
-            rng( 0, 500 ) > critter.get_hp() ) {
-            converts++;
-            critter.anger = 0;
-        }
-    }
-
-    if( g->u.sees( *p ) ) {
-        if( converts == 0 ) {
-            add_msg( _( "…but nothing happens." ) );
-        } else if( converts == 1 ) {
-            add_msg( m_good, _( "…and a nearby zombie becomes passive!" ) );
-        } else {
-            add_msg( m_good, _( "…and several nearby zombies become passive!" ) );
-        }
-    }
-    return it->type->charges_to_use();
-}
-
 int iuse::portal( player *p, item *it, bool, const tripoint_bub_ms & )
 {
     if( !it->ammo_sufficient() ) {
@@ -4069,33 +3818,6 @@ int iuse::vortex( player *p, item *it, bool, const tripoint_bub_ms & )
     // Only reachable when no monster has been spawned.
     p->add_msg_if_player( m_warning, _( "Air swirls around you for a moment." ) );
     it->convert( itype_spiral_stone );
-    return it->type->charges_to_use();
-}
-
-int iuse::dog_whistle( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-    p->add_msg_if_player( _( "You blow your dog whistle." ) );
-    for( monster &critter : g->all_monsters() ) {
-        if( critter.friendly != 0 && ( critter.has_flag( MF_DOGFOOD ) ||
-                                       critter.has_flag( MF_DOG_WHISTLE ) ) ) {
-            bool u_see = g->u.sees( critter );
-            if( critter.has_effect( effect_docile ) ) {
-                if( u_see ) {
-                    p->add_msg_if_player( _( "Your %s looks ready to attack." ), critter.name() );
-                }
-                critter.remove_effect( effect_docile );
-            } else {
-                if( u_see ) {
-                    p->add_msg_if_player( _( "Your %s goes docile." ), critter.name() );
-                }
-                critter.add_effect( effect_docile, 1_turns );
-            }
-        }
-    }
     return it->type->charges_to_use();
 }
 
@@ -5154,28 +4876,6 @@ int iuse::adrenaline_injector( player *p, item *it, bool, const tripoint_bub_ms 
 
     p->add_effect( effect_adrenaline, 2_minutes );
 
-    return it->type->charges_to_use();
-}
-
-int iuse::jet_injector( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !it->ammo_sufficient() ) {
-        p->add_msg_if_player( m_info, _( "The jet injector is empty." ) );
-        return 0;
-    } else {
-        p->add_msg_if_player( _( "You inject yourself with the jet injector." ) );
-        // Intensity is 2 here because intensity = 1 is the comedown
-        p->add_effect( effect_jetinjector, 20_minutes, bodypart_str_id::NULL_ID(), 2 );
-        p->mod_painkiller( 20 );
-        p->mod_stim( 10 );
-        p->healall( 20 );
-    }
-
-    if( p->has_effect( effect_jetinjector ) ) {
-        if( p->get_effect_dur( effect_jetinjector ) > 20_minutes ) {
-            p->add_msg_if_player( m_warning, _( "Your heart is beating alarmingly fast!" ) );
-        }
-    }
     return it->type->charges_to_use();
 }
 

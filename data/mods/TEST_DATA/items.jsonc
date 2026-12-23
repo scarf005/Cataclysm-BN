@@ -1205,4 +1205,34 @@
     "name": { "str": "test pipe that stays in hand" },
     "extend": { "flags": ["NO_UNWIELD"] },
   },
+  {
+    "type": "TOOL",
+    "id": "test_pheromone",
+    "copy-from": "pheromone",
+    "name": { "str": "test pheromone ball" },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_dog_whistle",
+    "copy-from": "dog_whistle",
+    "name": { "str": "test dog whistle" },
+  },
+  {
+    "type": "TOOL",
+    "id": "test_jet_injector",
+    "copy-from": "rx12_injector",
+    "name": { "str": "test jet injector" },
+  },
+  {
+    "type": "ARMOR",
+    "id": "test_relic",
+    "copy-from": "small_relic",
+    "name": { "str": "test relic" },
+  },
+  {
+    "type": "COMESTIBLE",
+    "id": "test_antibiotics",
+    "copy-from": "antibiotics",
+    "name": { "str": "test antibiotics" },
+  },
 ]

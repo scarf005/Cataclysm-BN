@@ -272,4 +272,12 @@
     "name": { "str": "food seeker test monster" },
     "description": "This monster exists only for testing purposes.  It walks to food in its diet.",
   },
+  {
+    "id": "mon_test_whistle_dog",
+    "copy-from": "debug_mon",
+    "type": "MONSTER",
+    "name": { "str": "whistle test dog" },
+    "description": "This monster exists only for testing purposes.  It hears dog whistles.",
+    "extend": { "flags": ["DOG_WHISTLE"] },
+  },
 ]
