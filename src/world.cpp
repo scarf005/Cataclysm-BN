@@ -1,4 +1,7 @@
 #include "world.h"
+#include "engine_client/world_profile.h"
+#include "utils/mapsharing.h"
+#include "utils/string_id.h"
 
 #include "avatar.h"
 #include "cata_utility.h"
@@ -121,6 +124,36 @@ auto create_database( const WORLDINFO &info ) -> void
 }
 
 } // namespace
+
+auto engine_client::define_worlds() -> void
+{
+    if( !has_server() || !world_generator || calculation::configured_server().generation == 0 ) {
+        return;
+    }
+    // A popup while answering the greeting would wait for input from the same client.
+    try {
+        const auto sources = json{
+            { "mods", path_parameter( PATH_INFO::moddir() ) },
+            { "user_mods", path_parameter( PATH_INFO::user_moddir() ) },
+            { "replacements", path_parameter( PATH_INFO::mods_replacements() ) },
+            { "default_mods", path_parameter( PATH_INFO::mods_dev_default() ) },
+            { "user_default_mods", path_parameter( PATH_INFO::mods_user_default() ) }
+        };
+        auto mods = json::object();
+        for( const auto &mod : world_generator->get_mod_manager().all_mods() ) {
+            mods[mod.str()] = { mod->name(), mod->description() };
+        }
+        const auto facts = json{
+            { "saves", path_parameter( PATH_INFO::savedir() ) },
+            { "last", path_parameter( PATH_INFO::lastworld() ) },
+            { "sources", sources }, { "options", world_options() }, { "mods", std::move( mods ) },
+            { "player", MAP_SHARING::isSharing() ? json( MAP_SHARING::getUsername() ) : json( nullptr ) }
+        };
+        ask_silently( "worlds.define", facts );
+    } catch( const std::exception &error ) {
+        DebugLog( DL::Error, DC::Main ) << "Could not register worlds: " << error.what();
+    }
+}
 
 auto recover_worlds( const std::string &saves ) -> void
 {

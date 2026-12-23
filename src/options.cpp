@@ -1,4 +1,6 @@
 #include "options.h"
+#include "engine_client/world_profile.h"
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1698,6 +1700,32 @@ auto options_manager::load_option_definitions() -> void
     }
 }
 
+namespace
+{
+/// Bounds and migrations belong to the definitions. The values and language may change after init().
+auto world_domains = nlohmann::json::array();
+} // namespace
+
+auto engine_client::world_options() -> nlohmann::json
+{
+    auto result = world_domains;
+    const auto defaults = get_options().get_world_defaults();
+    for( auto &item : result ) {
+        const auto &opt = defaults.at( item.at( "id" ).get<std::string>() );
+        item["default"] = opt.getValue( true );
+        item["title"] = opt.getMenuText();
+        item["tooltip"] = opt.getTooltip();
+        item["default_text"] = opt.getDefaultText( false );
+        if( opt.getType() == "string_select" ) {
+            item["items"] = nlohmann::json::array();
+            for( const auto &choice : opt.getItems() ) {
+                item["items"].push_back( { choice.first, choice.second.translated() } );
+            }
+        }
+    }
+    return result;
+}
+
 void options_manager::init()
 {
     options.clear();
@@ -1716,8 +1744,49 @@ void options_manager::init()
     load_option_definitions();
     add_options_general();
 
+    world_domains.clear();
     for( Page &p : pages_ ) {
         p.removeRepeatedEmptyLines();
+        if( p.id_ != world_default ) {
+            continue;
+        }
+        for( const auto &entry : p.items_ ) {
+            if( entry.type != ItemType::Option ) {
+                continue;
+            }
+            const auto &opt = options.at( entry.data );
+            if( opt.is_hidden() ) {
+                continue;
+            }
+            auto item = nlohmann::json{ { "id", entry.data }, { "type", opt.sType } };
+            if( opt.sType == "int" ) {
+                item["min"] = opt.iMin;
+                item["max"] = opt.iMax;
+                const auto digits = std::to_string( opt.iSet );
+                const auto value = opt.getValue( true );
+                if( value.starts_with( digits ) ) {
+                    item["suffix"] = value.substr( digits.size() );
+                }
+            } else if( opt.sType == "float" ) {
+                item["min"] = opt.fMin;
+                item["max"] = opt.fMax;
+            } else if( opt.sType == "int_map" ) {
+                item["items"] = opt.mIntValues;
+            } else if( opt.sType == "string_select" ) {
+                item["type"] = "select";
+            } else if( opt.sType == "string_input" ) {
+                item["type"] = "text";
+                if( opt.iMaxLength > 0 ) {
+                    item["max_length"] = opt.iMaxLength;
+                }
+            }
+            for( const auto &[id, migration] : mMigrateOption ) {
+                if( migration.first == entry.data ) {
+                    item["earlier"].push_back( { { "id", id }, { "values", migration.second } } );
+                }
+            }
+            world_domains.push_back( std::move( item ) );
+        }
     }
 }
 

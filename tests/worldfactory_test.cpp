@@ -2,13 +2,43 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "debug.h"
+#include "engine_client/world_profile.h"
 #include "filesystem.h"
+#include "options.h"
 #include "utils/path_info.h"
 #include "world.h"
 #include "worldfactory.h"
 
+#include <nlohmann/json.hpp>
 #include <ostream>
+#include <set>
 #include <string>
+
+/// World drafts use the same defaults, bounds and choices as the native option page.
+TEST_CASE("world_window_uses_the_engine_options", "[world][world_profile]") {
+    const auto defaults = get_options().get_world_defaults();
+    const auto definitions = engine_client::world_options();
+    auto seen = std::set<std::string>{};
+    for (const auto& option : definitions) {
+        const auto id = option.at("id").get<std::string>();
+        REQUIRE(seen.insert(id).second);
+        const auto& value = defaults.at(id);
+        CHECK(option.at("default") == value.getValue(true));
+        CHECK(option.at("title") == value.getMenuText());
+        if (id == "CITY_SIZE") {
+            CHECK(option.at("type") == "int");
+            CHECK(option.at("min") == 0);
+            CHECK(option.at("max") == 16);
+        }
+        if (id == "WORLD_END") {
+            CHECK(option.at("type") == "select");
+            CHECK(option.at("items").size() == value.getItems().size());
+            CHECK(option.at("earlier").at(0).at("id") == "DELETE_WORLD");
+        }
+    }
+    CHECK(seen.contains("CITY_SIZE"));
+    CHECK(seen.contains("WORLD_END"));
+}
 
 TEST_CASE(
     "world reset preserves the save format without retaining saved data",

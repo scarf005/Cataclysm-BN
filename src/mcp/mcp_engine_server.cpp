@@ -6,6 +6,7 @@
 #include "engine_client/engine_client_world.h"
 #include "engine_client/squad_followers.h"
 #include "engine_client/tile_description.h"
+#include "engine_client/world_profile.h"
 #include "game.h"
 #include "game/map_constants.h"
 #include "game_client/client_input.h"
@@ -553,6 +554,7 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         // Input still waiting for native delivery or its deferred MCP response cannot transfer
         // authority mid-flight.
         if (pending_response_ || host_.has_input()) { return fail(error::command_busy); }
+        engine_client::define_worlds();
         hello_ = true;
         walk_.reset();
         credits_ = decoded->credits;
