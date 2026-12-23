@@ -61,6 +61,17 @@ TEST_CASE("spell name", "[magic][spell][name]") {
     CHECK(montage_spell.name() == "Sports Training Montage");
 }
 
+/// Loads a spell that copies another one and names neither its class, energy, damage type nor
+/// field. It must have those of the other spell.
+TEST_CASE("a copied spell keeps what it does not name", "[magic][spell][load]") {
+    const auto original = spell(spell_id("test_spell_pew"));
+    const auto copy = spell(spell_id("test_spell_with_materials"));
+    CHECK(copy.spell_class() == original.spell_class());
+    CHECK(copy.energy_source() == original.energy_source());
+    CHECK(copy.id()->dmg_type == original.id()->dmg_type);
+    CHECK(copy.id()->field == original.id()->field);
+}
+
 
 // Spell level
 // -----------

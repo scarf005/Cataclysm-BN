@@ -33,6 +33,7 @@
 #include "coordinates.h"
 #include "craft_command.h"
 #include "crafting.h"
+#include "craft/consume_requirements.h"
 #include "craft/crafting_quality.h"
 #include "creature.h"
 #include "game/damage.h"
@@ -1582,9 +1583,19 @@ void activity_handlers::fill_liquid_do_turn( player_activity *act, player *p )
     map &here = get_map();
     try {
 
+        const auto vehicle_at = [&here]( const tripoint_abs_ms & pos ) -> vehicle & { // *NOPAD*
+            const auto vp = here.veh_at( pos );
+            // Another vehicle can stand there by now. It is taken for the old one only if its first part is on this tile.
+            if( !vp || vp->vehicle().abs_part_location( 0 ) != pos )
+            {
+                throw std::runtime_error( "Lost track of vehicle source or target for fill_liquid activity" );
+            }
+            return vp->vehicle();
+        };
+
         // 1. Prepare source lambda
         liquid_source_type source_type = static_cast<liquid_source_type>( act_ref.values.at( 0 ) );
-        auto transfer = [source_type, &here,
+        auto transfer = [source_type, &here, &vehicle_at,
                      &act_ref]( const std::function < detached_ptr<item>( detached_ptr<item> &&it ) > & cb ) {
             auto pos = act_ref.coords.at( 0 );
             static const units::volume volume_per_second = units::from_liter( 4.0F / 6.0F );
@@ -1613,12 +1624,12 @@ void activity_handlers::fill_liquid_do_turn( player_activity *act, player *p )
                     if( remaining_limit == 0 ) {
                         return true;
                     } else {
-                        const auto vp = here.veh_at( pos );
+                        auto &veh = vehicle_at( pos );
                         const auto tank = act_ref.values.at( 1 );
-                        if( !vp || tank >= vp->vehicle().part_count() || !vp->vehicle().part( tank ).is_tank() ) {
+                        if( tank >= veh.part_count() || !veh.part( tank ).is_tank() ) {
                             throw std::runtime_error( "Lost track of vehicle source for fill_liquid activity" );
                         }
-                        auto &base = vp->vehicle().part( tank ).get_base();
+                        auto &base = veh.part( tank ).get_base();
                         if( base.contents.empty() ) {
                             return true;
                         }
@@ -1643,13 +1654,9 @@ void activity_handlers::fill_liquid_do_turn( player_activity *act, player *p )
         // 2. Transfer charges.
         switch( static_cast<liquid_target_type>( act_ref.values.at( 2 ) ) ) {
             case LTT_VEHICLE:
-                if( const optional_vpart_position vp = here.veh_at( act_ref.coords.at( 1 ) ) ) {
-                    finished = transfer( [&p, &vp]( detached_ptr<item> &&it ) {
-                        return p->pour_into( vp->vehicle(), std::move( it ) );
-                    } );
-                } else {
-                    throw std::runtime_error( "could not find target vehicle for liquid transfer" );
-                }
+                finished = transfer( [&p, &veh = vehicle_at( act_ref.coords.at( 1 ) )]( detached_ptr<item> &&it ) {
+                    return p->pour_into( veh, std::move( it ) );
+                } );
                 break;
             case LTT_MAP: {
                 const auto bub_loc = abs_to_bub( act_ref.coords.at( 1 ) );
@@ -3086,17 +3093,13 @@ void activity_handlers::mend_item_finish( player_activity *act, player *p )
     const requirement_data &reqs = method->requirements.obj();
     if( !reqs.can_make_with_inventory( inv, is_crafting_component ) ) {
         add_msg( m_info, _( "You are currently unable to mend the %s." ), target->tname() );
+        return;
     }
-    for( const auto &e : reqs.get_components() ) {
-        p->consume_items( e );
-    }
-    for( const auto &e : reqs.get_tools() ) {
-        p->consume_tools( e );
-    }
+    crafting::consume_requirements( *p, reqs );
     p->invalidate_crafting_inventory();
 
     const auto mend = [&]( item * target ) -> void {
-        target->faults.erase( *f );
+        target->faults.erase( fault_id( act->name ) );
         if( const auto left = method->fault_left_on( *target ) )
         {
             target->faults.emplace( *left );

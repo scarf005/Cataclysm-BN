@@ -79,6 +79,7 @@
 #include "pldata.h"
 #include "popup.h"
 #include "recipe.h"
+#include "craft/consume_requirements.h"
 #include "craft/recipe_dictionary.h"
 #include "reload/reload.h"
 #include "reload/reload_ui.h"
@@ -6185,15 +6186,15 @@ int multicooker_iuse::use( player &p, item &it, bool t, const tripoint_bub_ms &p
 
         if( mc_take == choice ) {
 
+            const auto dish_name = dish_it->tname( dish_it->charges, false );
+            if( dish_it->made_of( LIQUID ) &&
+                !p.check_eligible_containers_for_crafting( *recipe_id( it.get_var( "RECIPE" ) ), 1 ) ) {
+                p.add_msg_if_player( m_info, _( "You don't have a suitable container to store your %s." ),
+                                     dish_name );
+                return 0;
+            }
             detached_ptr<item> dish = it.remove_item( *dish_it );
-            const std::string dish_name = dish->tname( dish->charges, false );
             if( dish->made_of( LIQUID ) ) {
-                if( !p.check_eligible_containers_for_crafting( *recipe_id( it.get_var( "RECIPE" ) ), 1 ) ) {
-                    p.add_msg_if_player( m_info, _( "You don't have a suitable container to store your %s." ),
-                                         dish_name );
-
-                    return 0;
-                }
                 liquid_handler::handle_all_liquid( std::move( dish ), PICKUP_RANGE );
             } else {
                 p.i_add( std::move( dish ) );
@@ -6286,17 +6287,9 @@ int multicooker_iuse::use( player &p, item &it, bool t, const tripoint_bub_ms &p
                     return 0;
                 }
 
-                std::vector<detached_ptr<item>> used;
-
-                for( const std::vector<item_comp> &component : reqs->get_components() ) {
-                    std::vector<detached_ptr<item>> tmp = p.consume_items( component, batchcount, filter );
-                    used.insert( used.end(), std::make_move_iterator( tmp.begin() ),
-                                 std::make_move_iterator( tmp.end() ) );
-                }
-
                 //add recipe compontents to the multicooker, because we need to reference them later when the item is actually crafted
                 //yes this is a bit weird but its the sanest method to do this
-                for( detached_ptr<item> &item : used ) {
+                for( detached_ptr<item> &item : crafting::consume_requirements( p, { {}, {}, ( *reqs * batchcount ).get_components() } ) ) {
                     it.add_component( std::move( item ) );
                 }
 

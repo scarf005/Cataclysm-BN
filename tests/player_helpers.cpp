@@ -163,6 +163,7 @@ struct open_character: Character {
 
 void clear_avatar() {
     g->u.grab(OBJECT_NONE);
+    g->u.clear_destination();
     // Clearing the map takes the vehicle away and leaves its driver at the wheel.
     g->u.controlling_vehicle = false;
     open_character::forget_traps(g->u);

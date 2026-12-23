@@ -1122,6 +1122,24 @@ TEST_CASE("auto_stair_travel_route_continues_with_vertical_move", "[map][stair][
     you.clear_destination();
 }
 
+/// Walks one step to the end of a route and is then moved elsewhere, as by a teleporter there.
+/// A second walk must begin, though the character is not where the first one ended.
+TEST_CASE("a_walk_starts_after_the_end_of_the_last_one_moved_the_character", "[map][autotravel]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    auto& you = get_avatar();
+    you.setpos(origin);
+    you.set_destination({origin + tripoint_rel_ms::east()});
+    REQUIRE(you.get_next_auto_move_direction() != ACTION_NULL);
+    REQUIRE_FALSE(you.has_destination());
+
+    const auto elsewhere = origin + tripoint_rel_ms::south() * 3;
+    you.setpos(elsewhere);
+    you.set_destination({elsewhere + tripoint_rel_ms::east()});
+    CHECK(you.get_next_auto_move_direction() != ACTION_NULL);
+}
+
 namespace {
 
 /// Builds a room of t_wall around `center` with walls 2 tiles away, and puts `opening` in the

@@ -57,9 +57,11 @@ def main():
             commands.setdefault(os.path.relpath(entry["file"], ROOT), entry)
     chosen = files & commands.keys()
     headers = {f for f in files if f.endswith((".h", ".hpp"))}
+    unchecked = {f for f in files - chosen if re.match(r"(src|tests)/.*\.(cpp|h|hpp)$", f)}
     for deps in sorted(affected.dependencies(build).values(), key=len):
         if deps and deps[0] in commands and (found := headers.intersection(deps)):
             chosen.add(deps[0])
+            unchecked -= found
             if not options.all:
                 headers -= found
 
@@ -70,6 +72,10 @@ def main():
                 failed += 1
                 print(f"== {name}\n{errors}", flush=True)
     print(f"{len(chosen)} sources checked, {failed} with errors")
+    if unchecked:
+        print(f"not checked, as {build.name} does not build them: {' '.join(sorted(unchecked))}", file=sys.stderr)
+        if not chosen:
+            return 2
     return min(failed, 1)
 
 

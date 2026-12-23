@@ -39,6 +39,7 @@
 #include "cloning_utils.h"
 #include "color.h"
 #include "construction.h"
+#include "craft/consume_requirements.h"
 #include "craft/multicooker_job.h"
 #include "construction_partial.h"
 #include "craft_command.h"
@@ -268,12 +269,7 @@ auto check_fluid_grid_requirements( player &p, const requirement_id &requirement
 
 auto consume_fluid_grid_requirements( player &p, const requirement_data &requirements ) -> void
 {
-    for( const auto &component : requirements.get_components() ) {
-        p.consume_items( component, 1, is_crafting_component );
-    }
-    for( const auto &tool : requirements.get_tools() ) {
-        p.consume_tools( tool );
-    }
+    crafting::consume_requirements( p, requirements );
     p.invalidate_crafting_inventory();
 }
 } // namespace
@@ -313,12 +309,7 @@ void iexamine::cvdmachine( player &p, const tripoint_bub_ms & )
     }
 
     // Consume materials
-    for( const auto &e : reqs.get_components() ) {
-        p.consume_items( e, 1, is_crafting_component );
-    }
-    for( const auto &e : reqs.get_tools() ) {
-        p.consume_tools( e );
-    }
+    crafting::consume_requirements( p, reqs );
     p.invalidate_crafting_inventory();
 
     // Apply flag to item
@@ -426,12 +417,7 @@ void iexamine::nanofab( player &p, const tripoint_bub_ms &examp )
         return;
     }
 
-    for( const auto &e : reqs.get_components() ) {
-        p.consume_items( e, 1, is_crafting_component );
-    }
-    for( const auto &e : reqs.get_tools() ) {
-        p.consume_tools( e );
-    }
+    crafting::consume_requirements( p, reqs );
     p.invalidate_crafting_inventory();
 
     if( new_item->is_armor() && new_item->has_flag( flag_VARSIZE ) ) {
@@ -495,12 +481,7 @@ void iexamine::nanoforge( player &p, const tripoint_bub_ms &examp )
         return;
     }
 
-    for( const auto &e : reqs.get_components() ) {
-        p.consume_items( e, 1, is_crafting_component );
-    }
-    for( const auto &e : reqs.get_tools() ) {
-        p.consume_tools( e );
-    }
+    crafting::consume_requirements( p, reqs );
     p.invalidate_crafting_inventory();
 
     here.add_item_or_charges( spawn_point, std::move( new_item ) );
@@ -6806,16 +6787,11 @@ void iexamine::autodoc( player &p, const tripoint_bub_ms &examp )
                                           action_time_scale::activity_turns_for_progress(
                                               to_moves<int>( itemtype->bionic->difficulty * 20_minutes ) ) );
                 patient.introduce_into_anesthesia( duration, installer, needs_anesthesia );
-                bionic->detach();
                 if( needs_anesthesia ) {
-                    for( const auto &e : req_anesth.get_components() ) {
-                        p.consume_items( e, 1, is_crafting_component );
-                    }
-                    for( const auto &e : req_anesth.get_tools() ) {
-                        p.consume_tools( e );
-                    }
-                    p.invalidate_crafting_inventory();
+                    crafting::consume_requirements( p, req_anesth );
                 }
+                bionic->detach();
+                p.invalidate_crafting_inventory();
                 installer.mod_moves( -to_moves<int>( 1_minutes ) );
                 patient.install_bionics( ( *itemtype ), installer, true, has_install_program ? 10 : -1 );
 
@@ -8808,9 +8784,7 @@ void iexamine::multicooker( player &p, const tripoint_bub_ms &pos )
                 return;
             }
 
-            for( const auto &component : reqs->get_components() ) {
-                p.consume_items( component, batchcount, filter );
-            }
+            crafting::consume_requirements( p, { {}, {}, ( *reqs * batchcount ).get_components() } );
 
             // The energy check above ran before the components were used, so this cannot fail.
             multicooker::start_job( *vars, grid, *meal, batchcount );
