@@ -4834,7 +4834,10 @@ bool Character::change_side( item &it, bool interactive )
         return false;
     }
 
-    if( !it.swap_side() ) {
+    morale->on_item_takeoff( it );
+    const auto swapped = it.swap_side();
+    morale->on_item_wear( it );
+    if( !swapped ) {
         if( interactive ) {
             add_msg_player_or_npc( m_info,
                                    _( "You cannot swap the side on which your %s is worn." ),
