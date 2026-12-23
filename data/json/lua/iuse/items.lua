@@ -6,14 +6,17 @@ local effect_asthma = EffectTypeId.new("asthma")
 local effect_bloodworms = EffectTypeId.new("bloodworms")
 local effect_boomered = EffectTypeId.new("boomered")
 local effect_brainworms = EffectTypeId.new("brainworms")
+local effect_contacts = EffectTypeId.new("contacts")
 local effect_dermatik = EffectTypeId.new("dermatik")
 local effect_docile = EffectTypeId.new("docile")
+local effect_foodpoison = EffectTypeId.new("foodpoison")
 local effect_formication = EffectTypeId.new("formication")
 local effect_fungus = EffectTypeId.new("fungus")
 local effect_hallu = EffectTypeId.new("hallu")
 local effect_infected = EffectTypeId.new("infected")
 local effect_jetinjector = EffectTypeId.new("jetinjector")
 local effect_paincysts = EffectTypeId.new("paincysts")
+local effect_poison = EffectTypeId.new("poison")
 local effect_shakes = EffectTypeId.new("shakes")
 local effect_smoke = EffectTypeId.new("smoke")
 local effect_spores = EffectTypeId.new("spores")
@@ -23,10 +26,19 @@ local effect_took_antiasthmatic = EffectTypeId.new("took_antiasthmatic")
 local effect_took_prozac = EffectTypeId.new("took_prozac")
 local effect_took_prozac_bad = EffectTypeId.new("took_prozac_bad")
 local effect_took_thorazine = EffectTypeId.new("took_thorazine")
+local effect_valium = EffectTypeId.new("valium")
 local effect_visuals = EffectTypeId.new("visuals")
+local flag_hidden_poison = JsonFlagId.new("HIDDEN_POISON")
 local species_zombie = SpeciesTypeId.new("ZOMBIE")
+local trait_eatdead = MutationBranchId.new("EATDEAD")
+local trait_hyperopic = MutationBranchId.new("HYPEROPIC")
+local trait_lightweight = MutationBranchId.new("LIGHTWEIGHT")
+local trait_myopic = MutationBranchId.new("MYOPIC")
 local trait_nopain = MutationBranchId.new("NOPAIN")
+local trait_poisresist = MutationBranchId.new("POISRESIST")
 local trait_spiritual = MutationBranchId.new("SPIRITUAL")
+local trait_tolerance = MutationBranchId.new("TOLERANCE")
+local trait_ursine_eye = MutationBranchId.new("URSINE_EYE")
 
 local moves_per_second = 100
 
@@ -60,6 +72,60 @@ local dry = function(use)
 end
 
 local items = {}
+
+items.ANTICONVULSANT = function(params)
+  local user = params.user
+  tell(user, MsgType.neutral, locale.gettext("You take some anticonvulsant medication."))
+  -- Strength reduces the duration.
+  local seconds = 8 * 3600 - user.str_cur * gapi.rng(0, 10 * 60)
+  if user:has_trait(trait_tolerance) then seconds = seconds - 3600 end
+  if user:has_trait(trait_lightweight) then seconds = seconds + 2 * 3600 end
+  user:add_effect(effect_valium, TimeDuration.from_seconds(seconds))
+  if user:has_effect(effect_shakes) then
+    user:remove_effect(effect_shakes)
+    tell(user, MsgType.good, locale.gettext("You stop shaking."))
+  end
+  return charges_to_use(params.item)
+end
+
+items.POISON = function(params)
+  local user = params.user
+  if user:has_trait(trait_eatdead) then return charges_to_use(params.item) end
+  -- NPCs have a magical sense of what is inedible.
+  if
+    not params.item:has_flag(flag_hidden_poison)
+    and (user:is_npc() or not gapi.query_yn(locale.gettext("Are you sure you want to eat this?  It looks poisonous…")))
+  then
+    return 0
+  end
+  if not user:has_trait(trait_poisresist) then user:add_effect(effect_poison, TimeDuration.from_minutes(15)) end
+  user:add_effect(effect_foodpoison, TimeDuration.from_hours(3))
+  return charges_to_use(params.item)
+end
+
+items.CONTACTS = dry(function(params)
+  local user = params.user
+  local duration = TimeDuration.from_seconds(gapi.rng(6 * 86400, 8 * 86400))
+  local put_in = function()
+    user:mod_moves(-20 * moves_per_second)
+    user:add_effect(effect_contacts, duration)
+  end
+  if user:has_effect(effect_contacts) then
+    if not gapi.query_yn(locale.gettext("Replace your current lenses?")) then
+      tell(user, MsgType.neutral, string.format(locale.gettext("You don't do anything with your %s."), name_of(params.item)))
+      return 0
+    end
+    tell(user, MsgType.neutral, string.format(locale.gettext("You replace your current %s."), name_of(params.item)))
+    user:remove_effect(effect_contacts)
+  elseif user:has_trait(trait_hyperopic) or user:has_trait(trait_myopic) or user:has_trait(trait_ursine_eye) then
+    tell(user, MsgType.neutral, string.format(locale.gettext("You put the %s in your eyes."), name_of(params.item)))
+  else
+    tell(user, MsgType.info, locale.gettext("Your vision is fine already."))
+    return 0
+  end
+  put_in()
+  return charges_to_use(params.item)
+end)
 
 items.ANTIPARASITIC = dry(function(params)
   local user = params.user

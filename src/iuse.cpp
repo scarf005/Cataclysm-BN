@@ -553,25 +553,6 @@ int iuse::fungicide( player *p, item *it, bool, const tripoint_bub_ms & )
     return it->type->charges_to_use();
 }
 
-int iuse::anticonvulsant( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    p->add_msg_if_player( _( "You take some anticonvulsant medication." ) );
-    /** @EFFECT_STR reduces duration of anticonvulsant medication */
-    time_duration duration = 8_hours - p->str_cur * rng( 0_turns, 10_minutes );
-    if( p->has_trait( trait_TOLERANCE ) ) {
-        duration -= 1_hours;
-    }
-    if( p->has_trait( trait_LIGHTWEIGHT ) ) {
-        duration += 2_hours;
-    }
-    p->add_effect( effect_valium, duration );
-    if( p->has_effect( effect_shakes ) ) {
-        p->remove_effect( effect_shakes );
-        p->add_msg_if_player( m_good, _( "You stop shaking." ) );
-    }
-    return it->type->charges_to_use();
-}
-
 int iuse::vaccine( player *p, item *it, bool, const tripoint_bub_ms & )
 {
     p->add_msg_if_player( _( "You inject the vaccine." ) );
@@ -587,27 +568,6 @@ int iuse::antiasthmatic( player *p, item *it, bool, const tripoint_bub_ms & )
     p->add_msg_if_player( m_good,
                           _( "You no longer need to worry about asthma attacks, at least for a while." ) );
     p->add_effect( effect_took_antiasthmatic, 1_days, bodypart_str_id::NULL_ID() );
-    return it->type->charges_to_use();
-}
-
-int iuse::poison( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( ( p->has_trait( trait_EATDEAD ) ) ) {
-        return it->type->charges_to_use();
-    }
-
-    // NPCs have a magical sense of what is inedible
-    // Players can abuse the crafting menu instead...
-    if( !it->has_flag( flag_HIDDEN_POISON ) &&
-        ( p->is_npc() ||
-          !p->query_yn( _( "Are you sure you want to eat this?  It looks poisonous…" ) ) ) ) {
-        return 0;
-    }
-    if( !p->has_trait( trait_POISRESIST ) ) {
-        p->add_effect( effect_poison, 15_minutes );
-    }
-
-    p->add_effect( effect_foodpoison, 3_hours );
     return it->type->charges_to_use();
 }
 
@@ -4928,36 +4888,6 @@ int iuse::radglove( player *p, item *it, bool, const tripoint_bub_ms & )
     }
 
     return it->type->charges_to_use();
-}
-
-int iuse::contacts( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-    const time_duration duration = rng( 6_days, 8_days );
-    if( p->has_effect( effect_contacts ) ) {
-        if( query_yn( _( "Replace your current lenses?" ) ) ) {
-            p->moves -= to_moves<int>( 20_seconds );
-            p->add_msg_if_player( _( "You replace your current %s." ), it->tname() );
-            p->remove_effect( effect_contacts );
-            p->add_effect( effect_contacts, duration );
-            return it->type->charges_to_use();
-        } else {
-            p->add_msg_if_player( _( "You don't do anything with your %s." ), it->tname() );
-            return 0;
-        }
-    } else if( p->has_trait( trait_HYPEROPIC ) || p->has_trait( trait_MYOPIC ) ||
-               p->has_trait( trait_URSINE_EYE ) ) {
-        p->moves -= to_moves<int>( 20_seconds );
-        p->add_msg_if_player( _( "You put the %s in your eyes." ), it->tname() );
-        p->add_effect( effect_contacts, duration );
-        return it->type->charges_to_use();
-    } else {
-        p->add_msg_if_player( m_info, _( "Your vision is fine already." ) );
-        return 0;
-    }
 }
 
 int iuse::talking_doll( player *p, item *it, bool, const tripoint_bub_ms & )

@@ -1241,4 +1241,23 @@
     "copy-from": "antibiotics",
     "name": { "str": "test antibiotics" },
   },
+  {
+    "type": "COMESTIBLE",
+    "id": "test_poisonous_meat",
+    "copy-from": "dry_meat",
+    "name": { "str": "test poisonous meat" },
+    "use_action": "POISON",
+  },
+  {
+    "type": "COMESTIBLE",
+    "id": "test_contacts",
+    "copy-from": "contacts",
+    "name": { "str": "test contact lenses" },
+  },
+  {
+    "type": "COMESTIBLE",
+    "id": "test_anticonvulsant",
+    "copy-from": "diazepam",
+    "name": { "str": "test anticonvulsant" },
+  },
 ]

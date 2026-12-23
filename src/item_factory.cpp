@@ -1044,7 +1044,6 @@ void Item_factory::init()
     add_iuse( "ALCOHOL_WEAK", &iuse::alcohol_weak );
     add_iuse( "AMPUTATE", &iuse::amputate );
     add_iuse( "ANTIASTHMATIC", &iuse::antiasthmatic );
-    add_iuse( "ANTICONVULSANT", &iuse::anticonvulsant );
     add_iuse( "ARROW_FLAMABLE", &iuse::arrow_flammable );
     add_iuse( "ARTIFACT", &iuse::artifact );
     add_iuse( "AUTOCLAVE", &iuse::autoclave );
@@ -1065,7 +1064,6 @@ void Item_factory::init()
     add_iuse( "CHOP_TREE", &iuse::chop_tree );
     add_iuse( "CHOP_LOGS", &iuse::chop_logs );
     add_iuse( "CLEAR_RUBBLE", &iuse::clear_rubble );
-    add_iuse( "CONTACTS", &iuse::contacts );
     add_iuse( "CROWBAR", &iuse::crowbar );
     add_iuse( "DATURA", &iuse::datura );
     add_iuse( "DIG", &iuse::dig );
@@ -1130,7 +1128,6 @@ void Item_factory::init()
     add_iuse( "PETFOOD", &iuse::petfood );
     add_iuse( "PICK_LOCK", &iuse::pick_lock );
     add_iuse( "PICKAXE", &iuse::pickaxe );
-    add_iuse( "POISON", &iuse::poison );
     add_iuse( "PORTABLE_GAME", &iuse::portable_game );
     add_iuse( "PORTAL", &iuse::portal );
     add_iuse( "PURIFIER", &iuse::purifier );

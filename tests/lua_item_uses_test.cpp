@@ -7,6 +7,7 @@
 #include "map/map.h"
 #include "map_helpers.h"
 #include "monster.h"
+#include "npc.h"
 #include "player_activity.h"
 #include "player_helpers.h"
 #include "rng.h"
@@ -105,4 +106,54 @@ TEST_CASE("antibiotic_takes_effect_for_twelve_hours", "[iuse][lua]") {
     CHECK(use(you, pills) == 1);
 
     CHECK(you.get_effect_dur(efftype_id("antibiotic")) == 12_hours);
+}
+
+TEST_CASE("an npc only eats poison that it cannot see", "[iuse][lua]") {
+    clear_all_state();
+    auto& other = spawn_npc(get_avatar().bub_pos() + point(2, 0), "test_talker");
+    other.clear_mutations();
+    other.i_add(item::spawn(itype_id("test_poisonous_meat")));
+    auto& meat =
+        *other
+             .items_with([](const item& it) {
+                 return it.typeId() == itype_id("test_poisonous_meat");
+             })
+             .front();
+    const auto foodpoison = efftype_id("foodpoison");
+
+    meat.type->invoke(other, meat, other.bub_pos());
+    CHECK_FALSE(other.has_effect(foodpoison));
+
+    meat.set_flag(flag_id("HIDDEN_POISON"));
+    meat.type->invoke(other, meat, other.bub_pos());
+    CHECK(other.get_effect_dur(foodpoison) == 3_hours);
+}
+
+TEST_CASE("contact_lenses_only_help_bad_eyes", "[iuse][lua]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    auto& lenses = give(you, "test_contacts");
+
+    CHECK(use(you, lenses) == 0);
+    CHECK_FALSE(you.has_effect(efftype_id("contacts")));
+
+    you.set_mutation(trait_id("MYOPIC"));
+    CHECK(use(you, lenses) == 1);
+    CHECK(you.get_effect_dur(efftype_id("contacts")) >= 6_days);
+    CHECK(you.get_effect_dur(efftype_id("contacts")) <= 8_days);
+}
+
+TEST_CASE("strength_shortens_anticonvulsant_medication", "[iuse][lua]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    auto& pills = give(you, "test_anticonvulsant");
+    you.str_cur = 0;
+
+    CHECK(use(you, pills) == 1);
+    CHECK(you.get_effect_dur(efftype_id("valium")) == 8_hours);
+
+    you.remove_effect(efftype_id("valium"));
+    you.str_cur = 20;
+    use(you, pills);
+    CHECK(you.get_effect_dur(efftype_id("valium")) < 8_hours);
 }
