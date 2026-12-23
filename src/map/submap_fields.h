@@ -56,3 +56,6 @@ void create_burnproducts(
  */
 auto process_fields(const dimension_id& dim, mapbuffer& mb, std::vector<tripoint_abs_sm> due)
     -> std::vector<tripoint_abs_sm>;
+
+/// Drops what process_fields() keeps of the field types. Call it when they have been loaded.
+auto forget_field_rules() -> void;

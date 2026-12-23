@@ -84,6 +84,10 @@ auto make_rules() -> std::unique_ptr<exp_fields_rule_set, rules_deleter> {
         exp_fields_rules(kinds.data(), kinds.size()));
 }
 
+/// What make_rules() gave for the loaded data. Building it every turn costs more than a turn of a
+/// few fields.
+auto rules = std::unique_ptr<exp_fields_rule_set, rules_deleter>{};
+
 auto has_fuel(const location_vector<item>& items) -> bool {
     return std::ranges::any_of(items.as_vector(), [](const item* it) { return it->flammable(); });
 }
@@ -318,6 +322,8 @@ auto compact_field_cache(submap& sm) -> void {
 
 } // namespace
 
+auto forget_field_rules() -> void { rules.reset(); }
+
 auto process_fields(const dimension_id& dim, mapbuffer& mb, std::vector<tripoint_abs_sm> due)
     -> std::vector<tripoint_abs_sm> {
     ZoneScopedN("process_fields");
@@ -326,7 +332,7 @@ auto process_fields(const dimension_id& dim, mapbuffer& mb, std::vector<tripoint
     places.reserve(due.size());
     for (const auto& p : due) { places.push_back({{p.x(), p.y(), p.z()}}); }
 
-    const auto rules = make_rules();
+    if (!rules) { rules = make_rules(); }
     auto source = loader{.dim = dim, .mb = mb, .fields = {}, .terrain = {}, .furniture = {}};
     const auto high = static_cast<uint64_t>(rng_bits());
     const auto input = exp_fields_turn_input{

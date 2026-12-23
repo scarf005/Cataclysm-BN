@@ -6,6 +6,7 @@
 #include "game/bodypart.h"
 #include "int_id.h"
 #include "json.h"
+#include "submap_fields.h"
 #include "type_id_implement.h"
 #include "utils/assign.h"
 #include "utils/enum_conversions.h"
@@ -303,7 +304,10 @@ void field_type::check() const {
 
 auto field_type::count() -> size_t { return all_field_types.size(); }
 
-void field_types::finalize_all() { set_field_type_ids(); }
+void field_types::finalize_all() {
+    set_field_type_ids();
+    forget_field_rules();
+}
 
 auto field_types::get_all() -> const std::vector<field_type>& { return all_field_types.get_all(); }
 
