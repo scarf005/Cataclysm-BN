@@ -8779,6 +8779,14 @@ void map::build_map_cache(const int zlev, bool skip_lightmap) {
     if (skip_lightmap && use_sdl_gpu_compute && gpu_transparency_dirty) {
         cata_gpu::invalidate_lighting_transparency_levels(gpu_transparency_dirty_levels);
     }
+    // The caches are clean from here on, so a later build would not upload them.
+    if (use_sdl_gpu_compute
+        && (skip_lightmap
+            || std::ranges::none_of(std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1),
+                                    [this](const int z) { return get_cache(z).lightmap_dirty; }))
+        && (gpu_floor_dirty || gpu_vehicle_floor_dirty || gpu_vehicle_obscured_dirty)) {
+        cata_gpu::invalidate_lighting_floors();
+    }
     if (!use_sdl_gpu_compute && gpu_transparency_dirty) { invalidate_lightmap_caches(); }
 #else
     if (gpu_transparency_dirty) { invalidate_lightmap_caches(); }

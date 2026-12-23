@@ -29,7 +29,7 @@ void build_test_map(const ter_id& terrain);
 void build_water_test_map(const ter_id& surface, const ter_id& mid, const ter_id& bottom);
 void set_time(const time_point& time);
 /// Gives the map its size and place back at the end of the scope. Loading a save sizes the map to
-/// the reality bubble, while the tests run on a map of MAPSIZE. Declare it after the cleanup that
+/// the reality bubble, and a case can load one of another size. Declare it after the cleanup that
 /// clears the state, so that the map is whole again when that runs.
 [[nodiscard]] auto keep_map_size() -> on_out_of_scope;
 

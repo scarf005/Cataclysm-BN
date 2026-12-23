@@ -331,14 +331,9 @@ void map_memory::load( const tripoint_abs_ms &pos )
     dbg( DL::Info ) << "[LOAD] Done.";
 }
 
-bool map_memory::save( const tripoint_abs_ms &pos )
+auto map_memory::save() const -> bool
 {
-    const auto sm_center = project_to<coords::sm>( pos );
-
-    clear_cache();
-    replaced();
-
-    dbg( DL::Info ) << "N submaps before save: " << submaps.size();
+    dbg( DL::Info ) << "N submaps to save: " << submaps.size();
 
     // Since mm_submaps are always allocated in regions,
     // we are certain that each region will be filled.
@@ -348,14 +343,6 @@ bool map_memory::save( const tripoint_abs_ms &pos )
         const auto within_reg = project_remain<coords::mmr>( it.first ).remainder;
         regions[reg].submaps[within_reg.x()][within_reg.y()] = it.second;
     }
-    submaps.clear();
-
-    const point mm_hsize_p( g_mapsize, g_mapsize );
-    half_open_rectangle<point_abs_sm> rect_keep( sm_center.xy() - mm_hsize_p,
-            sm_center.xy() + mm_hsize_p );
-
-    dbg( DL::Info ) << "[SAVE] Saving memory map around " << sm_center << ". Keeping submaps within "
-                    << rect_keep.p_min << "->" << rect_keep.p_max;
 
     bool result = true;
 
@@ -373,30 +360,25 @@ bool map_memory::save( const tripoint_abs_ms &pos )
             const bool res = g->get_active_world()->write_player_mm_omt( regp, writer );
             result = result & res;
         }
-        const auto regp_sm = project_to<coords::sm>( regp );
-        half_open_rectangle<point_abs_sm> rect_reg(
-            regp_sm.xy(),
-            regp_sm.xy() + point_rel_sm( MM_REG_SIZE, MM_REG_SIZE )
-        );
-        if( rect_reg.overlaps( rect_keep ) ) {
-            dbg( DL::Info ) << "Keeping mm_region " << regp << " [" << regp_sm << "]";
-            // Put submaps back
-            for( size_t y = 0; y < MM_REG_SIZE; y++ ) {
-                for( size_t x = 0; x < MM_REG_SIZE; x++ ) {
-                    const auto p = regp_sm + point_rel_sm( x, y );
-                    shared_ptr_fast<mm_submap> &sm = reg.submaps[x][y];
-                    submaps.insert( std::make_pair( p, sm ) );
-                }
-            }
-        } else {
-            dbg( DL::Info ) << "Dropping mm_region " << regp << " [" << regp_sm << "]";
-        }
     }
 
     dbg( DL::Info ) << "[SAVE] Done.";
-    dbg( DL::Info ) << "N submaps after save: " << submaps.size();
 
     return result;
+}
+
+void map_memory::forget_far( const tripoint_abs_ms &pos )
+{
+    clear_cache();
+    replaced();
+    const auto center = project_to<coords::sm>( pos ).xy();
+    const auto rect_keep = half_open_rectangle<point_abs_sm>( center - point( g_mapsize, g_mapsize ),
+                           center + point( g_mapsize, g_mapsize ) );
+    std::erase_if( submaps, [&]( const auto & entry ) {
+        const auto start = project_to<coords::sm>( project_to<coords::mmr>( entry.first ) ).xy();
+        const auto end = start + point_rel_sm( MM_REG_SIZE, MM_REG_SIZE );
+        return !half_open_rectangle<point_abs_sm>( start, end ).overlaps( rect_keep );
+    } );
 }
 
 void map_memory::clear()

@@ -59,4 +59,6 @@
     "weight": "1 g",
     "volume": "1 ml",
   },
+  { "type": "furniture", "id": "test_f_freezer", "copy-from": "f_freezer_industrial_on", "name": "TEST freezer" },
+  { "type": "MONSTER", "id": "test_mon_deer", "copy-from": "mon_deer", "name": { "str": "TEST deer" } },
 ]

@@ -233,7 +233,7 @@ TEST_CASE("map_memory_revision_changes_on_every_way_memory_changes", "[map_memor
     changes("clear_memorized_tile", [&] { memory.clear_memorized_tile(pos); });
     changes("clear", [&] { memory.clear(); });
     changes("load", [&] { memory.load(pos); });
-    changes("save", [&] { memory.save(pos); });
+    changes("forget_far", [&] { memory.forget_far(pos); });
     CHECK(map_memory{}.revision() != map_memory{}.revision());
 }
 

@@ -18,6 +18,7 @@
 #include "monster.h"
 #include "output.h"
 #include "state_helpers.h"
+#include "ui_manager.h"
 #include "vehicle/vehicle.h"
 
 #include <algorithm>
@@ -84,6 +85,20 @@ TEST_CASE(
         REQUIRE(boundary->actions.size() == 1);
         CHECK(std::ranges::find(boundary->actions.front().keys, "ESC")
               != boundary->actions.front().keys.end());
+    }
+    SECTION("a window that lies beyond the screen changes nothing") {
+        // Cutting it to the screen leaves a negative size, which must not reach the loop over
+        // cells.
+        auto beyond = ui_adaptor{};
+        beyond.position(point(TERMX + 10, TERMY + 5), point(10, 5));
+        auto context = input_context{"CHARACTER_SCREEN_TEST"};
+        context.register_action("QUIT");
+        const auto input_scope = game_client::input_context_scope{context, "CHARACTER_SCREEN_TEST"};
+        game_client::begin_input_boundary();
+        const auto boundary = engine_client::capture_boundary({.epoch = "epoch:screen"});
+        REQUIRE(boundary);
+        CHECK(engine_client::serialize_boundary(*boundary).find("Strength:    8")
+              != std::string::npos);
     }
     SECTION("the map itself is not a screen") {
         auto context = input_context{"DEFAULTMODE"};

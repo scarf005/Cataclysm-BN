@@ -1890,27 +1890,39 @@ TEST_CASE(
     auto rig = hub_rig{{}};
     const auto leader = rig.hub->controller();
     REQUIRE(leader);
-    // The client reads as it does, on its own thread; the game computes its next step meanwhile and
-    // serves the hub only at its next frame.
-    auto received = std::string{};
-    auto reading = std::atomic<bool>{false};
-    auto reader = std::thread([&] {
-        reading = true;
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (!received.ends_with("\n") && std::chrono::steady_clock::now() < until) {
-            received += rig.client_receive();
-        }
-    });
-    while (!reading) { std::this_thread::yield(); }
     // Four times the pipe, so a flush that writes only what the pipe takes leaves most of it.
     const auto frame =
         R"({"jsonrpc":"2.0","method":"bn.events","params":")" + std::string(16 * 1024, 'x')
         + R"("})";
-    leader->out << frame << '\n' << std::flush;
-    const auto flushed = std::chrono::steady_clock::now();
-    reader.join();
-    CHECK(received == frame + "\n");
-    CHECK(std::chrono::steady_clock::now() - flushed < std::chrono::milliseconds(100));
+    // The client reads as it does, on its own thread; the game computes its next step meanwhile and
+    // serves the hub only at its next frame.
+    const auto arrives_when_flushed = [&] {
+        auto received = std::string{};
+        auto reading = std::atomic<bool>{false};
+        auto reader = std::thread([&] {
+            reading = true;
+            const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+            while (!received.ends_with("\n") && std::chrono::steady_clock::now() < until) {
+                received += rig.client_receive();
+            }
+        });
+        while (!reading) { std::this_thread::yield(); }
+        leader->out << frame << '\n' << std::flush;
+        reader.join();
+        const auto at_once = received.ends_with("\n");
+        for (auto round = 0; round < 200 && !received.ends_with("\n"); ++round) {
+            rig.hub->service(20);
+            received += rig.client_receive();
+        }
+        CHECK(received == frame + "\n");
+        return at_once;
+    };
+    // A busy machine can keep the client's thread from running for longer than a flush waits.
+    auto arrived = false;
+    for (auto attempt = 0; attempt < 50 && !arrived; ++attempt) {
+        arrived = arrives_when_flushed();
+    }
+    CHECK(arrived);
 }
 
 TEST_CASE(

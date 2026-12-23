@@ -253,6 +253,7 @@ void worldfactory::init()
     qualifiers.push_back( SAVE_MASTER );
 
     all_worlds.clear();
+    recover_worlds( PATH_INFO::savedir() );
 
     // get the master files. These determine the validity of a world
     // worlds exist by having an option file
@@ -1896,11 +1897,13 @@ void worldfactory::convert_to_v2( const std::string &worldname )
     std::vector<save_t> world_saves_copy( worldinfo->world_saves );
     old_world->world_saves = worldinfo->world_saves;
 
-    // Rename the world folder perform the move
-    rename_file( worldinfo->folder_path(), old_world->folder_path() );
+    try {
+        convert_world( worldinfo->folder_path(), old_world->folder_path() );
+    } catch( const std::exception &err ) {
+        popup( _( "World '%1$s' could not be converted: %2$s" ), worldname, err.what() );
+        return;
+    }
     worldinfo->world_save_format = save_format::V2_COMPRESSED_SQLITE3;
-    world new_world( worldinfo );
-    new_world.convert_from_v1( old_world );
     add_world( std::move( old_world ) );
 
     // Save the world

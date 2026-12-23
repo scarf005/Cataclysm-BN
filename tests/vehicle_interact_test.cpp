@@ -7,7 +7,6 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "debug.h"
-#include "game.h"
 #include "inventory.h"
 #include "item.h"
 #include "map_helpers.h"
@@ -31,9 +30,9 @@ static const trait_id trait_DEBUG_HS("DEBUG_HS");
 static void test_repair(std::vector<detached_ptr<item>>& tools, bool expect_craftable) {
 
     const tripoint_bub_ms test_origin(60, 60, 0);
-    g->u.setpos(test_origin);
-    g->u.wear_item(item::spawn("backpack"), false);
-    for (detached_ptr<item>& gear : tools) { g->u.i_add(std::move(gear)); }
+    get_avatar().setpos(test_origin);
+    get_avatar().wear_item(item::spawn("backpack"), false);
+    for (detached_ptr<item>& gear : tools) { get_avatar().i_add(std::move(gear)); }
 
     const tripoint_bub_ms vehicle_origin = test_origin + tripoint_rel_ms::south_east();
     vehicle* veh_ptr =
@@ -57,10 +56,10 @@ static void test_repair(std::vector<detached_ptr<item>>& tools, bool expect_craf
 
     requirement_data reqs = vp.repair_requirements();
     // Bust cache on crafting_inventory()
-    g->u.mod_moves(1);
-    inventory crafting_inv = g->u.crafting_inventory();
+    get_avatar().mod_moves(1);
+    auto crafting_inv = get_avatar().crafting_inventory();
     bool can_repair = vp.repair_requirements().can_make_with_inventory(
-        g->u.crafting_inventory(), is_crafting_component);
+        get_avatar().crafting_inventory(), is_crafting_component);
     CHECK(can_repair == expect_craftable);
 }
 

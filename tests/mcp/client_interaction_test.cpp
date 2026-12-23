@@ -77,9 +77,11 @@
 #include "utils/path_info.h"
 #include "utils/string_utils.h"
 #include "vehicle/vehicle.h"
+#include "world.h"
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <nlohmann/json.hpp>
@@ -2773,6 +2775,52 @@ TEST_CASE(
     }
     CHECK_FALSE(save_progress::unsaved());
     CHECK_FALSE(look_away());
+}
+
+/// A client asks for a save while the map waits for a key, and the master file cannot be written.
+/// The error popup reads its input within that read of the map. The map after it must be a new
+/// input boundary: with the popup's own, the command that closed the popup never completes.
+TEST_CASE(
+    "the map after a failed save is a new input boundary",
+    "[client][interaction][mcp][engine_client_contract][save]") {
+    namespace fs = std::filesystem;
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    g->clear_failed_load_save_block();
+    const auto master = fs::path(g->get_active_world()->info->folder_path()) / "master.gsav";
+    const auto kept = fs::path(master.string() + ".kept");
+    const auto had_master = fs::exists(master);
+    if (had_master) { fs::rename(master, kept); }
+    fs::create_directories(master / "in_the_way");
+    const auto running = game_session::running();
+    const auto cleanup = on_out_of_scope([&] {
+        game_client::memory::set_input_provider({});
+        game_session::set_running(running);
+        fs::remove_all(master);
+        if (had_master) { fs::rename(kept, master); }
+    });
+    game_session::set_running(true);
+    save_progress::mark_changed();
+
+    auto popups = std::vector<std::uint64_t>{};
+    auto map_after = std::uint64_t{0};
+    auto saving = false;
+    game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        if (saving) {
+            popups.push_back(game_client::current_input_id());
+        } else {
+            saving = true;
+            CHECK(bn::mcp::ask_save(false));
+            CHECK_FALSE(bn::mcp::serve_save());
+            map_after = game_client::current_input_id();
+        }
+        return input_event(KEY_ESCAPE, input_event_t::keyboard);
+    });
+    auto context = get_default_mode_input_context();
+    context.handle_input(0);
+    CHECK(save_progress::unsaved());
+    REQUIRE_FALSE(popups.empty());
+    CHECK(map_after > popups.back());
 }
 
 TEST_CASE(

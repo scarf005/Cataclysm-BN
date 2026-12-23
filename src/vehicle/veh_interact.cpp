@@ -3989,10 +3989,7 @@ void veh_interact::complete_vehicle(Character& who) {
                         vpinfo.name());
                 break;
             }
-            for (const auto& e : reqs.get_components()) {
-                who.consume_items(e, 1, is_crafting_component);
-            }
-            for (const auto& e : reqs.get_tools()) { who.consume_tools(e); }
+            crafting::consume_requirements(who, reqs);
 
             who.invalidate_crafting_inventory();
 

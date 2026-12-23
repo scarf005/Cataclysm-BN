@@ -163,6 +163,7 @@ struct open_character: Character {
 
 void clear_avatar() {
     g->u.grab(OBJECT_NONE);
+    g->u.clear_destination();
     // Clearing the map takes the vehicle away and leaves its driver at the wheel.
     g->u.controlling_vehicle = false;
     open_character::forget_traps(g->u);
@@ -198,6 +199,7 @@ void process_activity(player& dummy) {
 }
 
 auto spawn_npc(const tripoint_bub_ms& p, const std::string& npc_class) -> npc& {
+    REQUIRE(get_map().inbounds(p));
     const string_id<npc_template> test_npc(npc_class);
     const character_id model_id = g->m.place_npc(p, test_npc, true);
     g->load_npcs();

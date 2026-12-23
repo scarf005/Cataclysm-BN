@@ -5,7 +5,6 @@
 #include "debug.h"
 #include "engine_client/protocol_engine.h"
 #include "enums.h"
-#include "game.h"
 #include "game/creature_functions.h"
 #include "gun_mode.h"
 #include "item.h"
@@ -337,7 +336,8 @@ auto vehicle::turrets_aim(std::vector<vehicle_part*>& turrets) -> bool {
     }
 
     // Get target
-    target_handler::trajectory trajectory = target_handler::mode_turrets(g->u, *this, turrets);
+    target_handler::trajectory trajectory =
+        target_handler::mode_turrets(get_avatar(), *this, turrets);
 
     bool got_target = !trajectory.empty();
     if (got_target) {
@@ -348,7 +348,7 @@ auto vehicle::turrets_aim(std::vector<vehicle_part*>& turrets) -> bool {
         }
 
         ///\EFFECT_INT speeds up aiming of vehicle turrets
-        g->u.moves = std::min(0, g->u.moves - 100 + (5 * g->u.int_cur));
+        get_avatar().moves = std::min(0, get_avatar().moves - 100 + (5 * get_avatar().int_cur));
     }
     return got_target;
 }
@@ -514,8 +514,8 @@ auto vehicle::automatic_fire_turret(vehicle_part& pt) -> int {
         area += area == 1 ? 1 : 2;
     }
 
-    const bool u_see = g->u.sees(pos);
-    const bool u_hear = !g->u.is_deaf();
+    const auto u_see = get_avatar().sees(pos);
+    const auto u_hear = !get_avatar().is_deaf();
     // The current target of the turret.
     auto& target = pt.target;
     if (target.first == target.second) {
@@ -577,7 +577,7 @@ auto vehicle::automatic_fire_turret(vehicle_part& pt) -> int {
 
     shots = gun.fire(*cpu, targ);
 
-    if (shots && u_see && !g->u.sees(abs_to_bub(targ))) {
+    if (shots && u_see && !get_avatar().sees(abs_to_bub(targ))) {
         add_msg(_("The %1$s fires its %2$s!"), name, pt.name());
     }
 

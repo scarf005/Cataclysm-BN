@@ -1,7 +1,6 @@
 #include "avatar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
-#include "game.h"
 #include "item.h"
 #include "melee.h"
 #include "monster.h"
@@ -123,7 +122,7 @@ TEST_CASE("effective damage per second", "[effective][dps]") {
     const auto restore_rng = restore_on_out_of_scope(rng_get_engine());
     clear_all_state();
     reset_dps_rng();
-    avatar& dummy = g->u;
+    auto& dummy = get_avatar();
     clear_character(dummy);
 
     item& clumsy_sword = *item::spawn_temporary("test_clumsy_sword");
@@ -194,7 +193,7 @@ TEST_CASE("effective vs actual damage per second", "[actual][dps]") {
     const auto restore_rng = restore_on_out_of_scope(rng_get_engine());
     clear_all_state();
     reset_dps_rng();
-    avatar& dummy = g->u;
+    auto& dummy = get_avatar();
     clear_character(dummy);
 
     // WE HOPE AND PRAY THIS NEVER BREAKS
@@ -230,7 +229,7 @@ TEST_CASE("accuracy increases success", "[accuracy][dps]") {
     const auto restore_rng = restore_on_out_of_scope(rng_get_engine());
     clear_all_state();
     reset_dps_rng();
-    avatar& dummy = g->u;
+    auto& dummy = get_avatar();
     clear_character(dummy);
 
     monster soldier(mtype_id("mon_zombie_soldier"));

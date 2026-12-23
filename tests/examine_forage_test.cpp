@@ -5,7 +5,6 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "debug.h"
-#include "game.h"
 #include "iexamine.h"
 #include "init.h"
 #include "item.h"

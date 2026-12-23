@@ -37,6 +37,7 @@ TEST_CASE(
     const auto read_map = [](JsonIn& json) { CHECK(json.get_string() == "old map"); };
     {
         auto saved_world = world{&info};
+        saved_world.allow_saves();
         REQUIRE(saved_world.write_to_file(save.base_path() + ".sav", [](std::ostream& out) {
             out << "{}";
         }));
@@ -69,6 +70,7 @@ TEST_CASE(
         CHECK(loaded->active_mod_order == info.active_mod_order);
 
         auto reset_world = world{loaded};
+        reset_world.allow_saves();
         CHECK_FALSE(reset_world.read_map_omt("", omt, read_map));
         REQUIRE(reset_world.write_map_omt("", omt, [](std::ostream& out) {
             out << R"("new map")";
@@ -109,6 +111,7 @@ TEST_CASE("lists a save once when a temp save file is left over", "[world][save]
     REQUIRE(info.save());
     const auto save = save_t::from_save_id("Temp survivor");
     auto saved_world = world{&info};
+    saved_world.allow_saves();
     const auto write_empty = [](std::ostream& out) { out << "{}"; };
     REQUIRE(saved_world.write_to_file(save.base_path() + ".sav", write_empty));
     REQUIRE(saved_world.write_to_file(save.base_path() + ".sav.123.temp", write_empty));

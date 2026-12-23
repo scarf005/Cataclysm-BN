@@ -1,25 +1,35 @@
 #include "avatar.h"
 #include "calendar.h"
+#include "catalua/catalua_impl.h"
+#include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "construction.h"
 #include "construction_partial.h"
 #include "craft/construction_group.h"
+#include "craft/consume_requirements.h"
 #include "debug.h"
+#include "init.h"
 #include "item.h"
 #include "item_conservation.h"
+#include "magic/magic.h"
 #include "map/map.h"
 #include "map_helpers.h"
 #include "mcp/mcp_session.h"
+#include "overmap/overmapbuffer.h"
 #include "player_activity.h"
 #include "player_helpers.h"
+#include "requirements.h"
 #include "state_helpers.h"
 #include "trap.h"
 #include "uistate.h"
 #include "vehicle/veh_interact.h"
+#include "vehicle/veh_utils.h"
 #include "vehicle/vehicle.h"
+#include "vehicle/vehicle_part.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <ranges>
 #include <string>
@@ -90,6 +100,19 @@ auto start_frame_install(avatar& you) -> vehicle& {
     return *veh;
 }
 
+/// Confirms every menu of `work`, checks that nothing is taken while one waits, and counts them.
+auto menus_before_taking(const std::function<auto()->void>& work) -> int {
+    const auto before = things();
+    const auto screen = screen_guard{};
+    auto menus = 0;
+    open_stack(work, [&](const snapshot_t&, const screen_view&) -> input_event {
+        ++menus;
+        CHECK(things() == before);
+        return run_action("CONFIRM");
+    });
+    return menus;
+}
+
 } // namespace
 
 /// A construction with several groups of materials asks which to use for each group. This builds a
@@ -154,8 +177,8 @@ TEST_CASE(
     auto& you = reset();
     on_ground("test_plank", 3);
     on_ground("test_panel", 1);
-    you.i_add(item::spawn("test_plank"));
-    you.i_add(item::spawn("test_plank"));
+    // Three on each side: whatever the board takes, the posts have a choice left.
+    for (const auto _ : std::views::iota(0, 3)) { you.i_add(item::spawn("test_plank")); }
     you.invalidate_crafting_inventory();
     get_map().build_map_cache(0, true);
     const auto before = things();
@@ -217,6 +240,176 @@ TEST_CASE("vehicle part menus wait before materials are taken", "[vehicle][conse
     CHECK(menus == 1);
     CHECK(veh.part_count() == 3);
     CHECK(things() == as_text(expected));
+}
+
+/// Replacing a broken part and removing a part ask which of two welders to use, after a plank or a
+/// panel that leaves no choice. This checks that the menu comes before the material is taken, and
+/// that the work costs one of it and the charges.
+TEST_CASE("repair and removal menus wait before materials are taken", "[vehicle][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    get_map().add_item(standing, item::spawn("test_charged_welder", calendar::turn, 200));
+    auto& veh = start_frame_install(you);
+    you.i_add(item::spawn("test_panel"));
+    you.invalidate_crafting_inventory();
+    auto expected = item_conservation::amounts_around(standing);
+    expected["test_charged_welder#0#charges"] -= 100;
+
+    SECTION("repair") {
+        veh.set_hp(veh.part(1), 0);
+        REQUIRE(veh.part(1).is_broken());
+        const auto before = item_conservation::amounts_around(standing);
+        CHECK(menus_before_taking([&] { veh_utils::repair_part(veh, veh.part(1), you); }) == 1);
+        CHECK(veh.part_count() == 2);
+        CHECK_FALSE(veh.part(1).is_broken());
+        const auto after = item_conservation::amounts_around(standing);
+        CHECK(after.at("test_charged_welder#0#charges")
+              == before.at("test_charged_welder#0#charges") - 100);
+        CHECK_FALSE(you.has_amount(itype_id("test_plank"), 1));
+    }
+    SECTION("removal") {
+        you.activity->index = 'o';
+        you.activity->values[6] = 1;
+        expected.erase("test_panel#0");
+        ++expected["test_plank#0"];
+        CHECK(menus_before_taking([&] { veh_interact::complete_vehicle(you); }) == 1);
+        CHECK(veh.part_count() == 1);
+        CHECK(things() == as_text(expected));
+    }
+}
+
+/// A spell takes its materials from the caster only. The first group of this one is a plank and
+/// the second a plank or a panel, so the menu must come before the first plank is taken, and
+/// materials on the ground must stay.
+TEST_CASE("a spell asks before it takes materials", "[magic][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    on_ground("test_plank", 5);
+    for (const auto* const id : {"test_plank", "test_plank", "test_panel"}) {
+        you.i_add(item::spawn(id));
+    }
+    you.invalidate_crafting_inventory();
+    const auto cast = spell(spell_id("test_spell_with_materials"));
+    CHECK(menus_before_taking([&] { cast.use_components(you); }) == 1);
+    CHECK(you.amount_of(itype_id("test_plank")) + you.amount_of(itype_id("test_panel")) == 1);
+    CHECK(get_map().i_at(standing).size() == 5);
+}
+
+/// The caster of the same spell has one plank and one panel. The second group can only be the
+/// panel, though more planks lie on the ground.
+TEST_CASE("a spell does not count materials on the ground", "[magic][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    on_ground("test_plank", 5);
+    you.i_add(item::spawn("test_plank"));
+    you.i_add(item::spawn("test_panel"));
+    you.invalidate_crafting_inventory();
+    const auto cast = spell(spell_id("test_spell_with_materials"));
+    CHECK(menus_before_taking([&] { cast.use_components(you); }) == 0);
+    CHECK_FALSE(you.has_amount(itype_id("test_plank"), 1));
+    CHECK_FALSE(you.has_amount(itype_id("test_panel"), 1));
+    CHECK(get_map().i_at(standing).size() == 5);
+}
+
+/// Two tools are needed. The first can only be the welder, which then has too few charges left for
+/// the second, so that must be the torch.
+TEST_CASE("one tool does not pay twice with the same charges", "[crafting][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    const auto welder = itype_id("test_charged_welder");
+    const auto torch = itype_id("test_charged_torch");
+    you.i_add(item::spawn(welder, calendar::turn, 150));
+    you.i_add(item::spawn(torch, calendar::turn, 150));
+    you.invalidate_crafting_inventory();
+    const auto needed = requirement_data({{{welder, 100}}, {{welder, 100}, {torch, 100}}}, {}, {});
+    CHECK(menus_before_taking([&] { crafting::consume_requirements(you, needed); }) == 0);
+    CHECK(you.charges_of(welder) == 50);
+    CHECK(you.charges_of(torch) == 50);
+}
+
+/// Connecting two places without a grid costs twice the cable of one. With the cable of one, the
+/// tool must refuse, take nothing and leave them apart.
+TEST_CASE("a grid connection needs all of its cable", "[iuse][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    const auto& cost = requirement_id("add_grid_connection").obj();
+    const auto& cable = cost.get_components().front().front();
+    const auto& solder = cost.get_tools().front().at(1);
+    you.i_add(item::spawn(cable.type, calendar::turn, cable.count));
+    you.i_add(item::spawn(solder.type, calendar::turn, 2 * solder.count));
+    auto& tool = you.i_add(item::spawn("test_grid_tool"));
+    you.invalidate_crafting_inventory();
+    const auto connections = [&] {
+        return get_overmapbuffer(you.get_dimension())
+            .electric_grid_connectivity_at(project_to<coords::omt>(you.abs_pos()));
+    };
+    REQUIRE(connections().empty());
+    const auto before = things();
+    const auto screen = screen_guard{};
+    auto reads = 0;
+    const auto message = capture_debugmsg_during([&] {
+        open_stack([&] { you.invoke_item(&tool, "MODIFY_GRID_CONNECTIONS"); },
+                   [&](const snapshot_t&, const screen_view&) -> input_event {
+                       // The direction, a yes if it asks to go on, and what closes the refusal.
+                       switch (reads++) {
+                           case 0:
+                               return run_action("CONFIRM");
+                           case 1:
+                               return input_event('Y', input_event_t::keyboard);
+                           default:
+                               return input_event(KEY_ESCAPE, input_event_t::keyboard);
+                       }
+                   });
+    });
+    CHECK(message.empty());
+    CHECK(reads > 1);
+    CHECK(connections().empty());
+    CHECK(things() == before);
+}
+
+/// A Lua script takes a plank and then a plank or a panel. The player closes the menu for the
+/// second one, so the script is told no, and the first plank must stay too.
+TEST_CASE("a script takes nothing when the player cancels", "[lua][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    for (const auto* const id : {"test_plank", "test_plank", "test_panel"}) {
+        you.i_add(item::spawn(id));
+    }
+    you.invalidate_crafting_inventory();
+    const auto before = things();
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    const auto loaded = lua.safe_script(
+        R"(return function( user )
+            return user:consume_requirement( requirements.get( "test_spell_materials" ), {} )
+        end)",
+        sol::script_pass_on_error);
+    REQUIRE(loaded.valid());
+    const auto take = loaded.get<sol::protected_function>();
+    auto accepted = true;
+    const auto screen = screen_guard{};
+    open_stack(
+        [&] {
+            const auto result = take(static_cast<Character*>(&you));
+            REQUIRE(result.valid());
+            accepted = result.get<bool>();
+        },
+        [&](const snapshot_t&, const screen_view&) -> input_event { return run_action("QUIT"); });
+    CHECK_FALSE(accepted);
+    CHECK(things() == before);
+}
+
+/// A finished liquid dish needs a container. Without one the multi cooker asks whether to go on,
+/// and after a no the dish must stay in the cooker.
+TEST_CASE("a multi cooker keeps a dish that has no container", "[iuse][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    auto& cooker = you.i_add(item::spawn("multi_cooker"));
+    cooker.put_in(item::spawn("test_broth", calendar::turn, 1));
+    cooker.set_var("RECIPE", "test_broth");
+    REQUIRE(cooker.contents.front().made_of(LIQUID));
+    const auto before = things();
+    CHECK(menus_before_taking([&] { you.invoke_item(&cooker, "multicooker"); }) == 2);
+    CHECK(things() == before);
 }
 
 /// The frame next to the new one can be gone when the installation ends. The part has no place

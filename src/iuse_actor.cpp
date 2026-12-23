@@ -79,6 +79,7 @@
 #include "pldata.h"
 #include "popup.h"
 #include "recipe.h"
+#include "craft/consume_requirements.h"
 #include "craft/recipe_dictionary.h"
 #include "reload/reload.h"
 #include "reload/reload_ui.h"
@@ -6185,15 +6186,15 @@ int multicooker_iuse::use( player &p, item &it, bool t, const tripoint_bub_ms &p
 
         if( mc_take == choice ) {
 
+            const auto dish_name = dish_it->tname( dish_it->charges, false );
+            if( dish_it->made_of( LIQUID ) &&
+                !p.check_eligible_containers_for_crafting( *recipe_id( it.get_var( "RECIPE" ) ), 1 ) ) {
+                p.add_msg_if_player( m_info, _( "You don't have a suitable container to store your %s." ),
+                                     dish_name );
+                return 0;
+            }
             detached_ptr<item> dish = it.remove_item( *dish_it );
-            const std::string dish_name = dish->tname( dish->charges, false );
             if( dish->made_of( LIQUID ) ) {
-                if( !p.check_eligible_containers_for_crafting( *recipe_id( it.get_var( "RECIPE" ) ), 1 ) ) {
-                    p.add_msg_if_player( m_info, _( "You don't have a suitable container to store your %s." ),
-                                         dish_name );
-
-                    return 0;
-                }
                 liquid_handler::handle_all_liquid( std::move( dish ), PICKUP_RANGE );
             } else {
                 p.i_add( std::move( dish ) );
@@ -6286,17 +6287,9 @@ int multicooker_iuse::use( player &p, item &it, bool t, const tripoint_bub_ms &p
                     return 0;
                 }
 
-                std::vector<detached_ptr<item>> used;
-
-                for( const std::vector<item_comp> &component : reqs->get_components() ) {
-                    std::vector<detached_ptr<item>> tmp = p.consume_items( component, batchcount, filter );
-                    used.insert( used.end(), std::make_move_iterator( tmp.begin() ),
-                                 std::make_move_iterator( tmp.end() ) );
-                }
-
                 //add recipe compontents to the multicooker, because we need to reference them later when the item is actually crafted
                 //yes this is a bit weird but its the sanest method to do this
-                for( detached_ptr<item> &item : used ) {
+                for( detached_ptr<item> &item : crafting::consume_requirements( p, { {}, {}, ( *reqs * batchcount ).get_components() } ) ) {
                     it.add_component( std::move( item ) );
                 }
 
@@ -7510,9 +7503,8 @@ void iuse_dimension_travel::dimension_travel( player &p, item &, const tripoint_
         }
     }
 
-    g->travel_to_dimension( target_dim_id, destination, std::nullopt, load_pos );
-
-    if( abs_pos.has_value() ) {
+    if( g->travel_to_dimension( target_dim_id, destination, std::nullopt, load_pos ) &&
+        abs_pos.has_value() ) {
         p.setpos( abs_pos.value() );
     }
 }
@@ -7560,17 +7552,23 @@ int iuse_pocket_dimension::use( player &p, item &it, bool, const tripoint_bub_ms
 
     // Determine if we're inside this pocket or outside
     const auto &current_dim_id = g->get_current_dimension_id();
+    const auto before = pd;
+    auto travelled = false;
 
     // Check if we're inside THIS pocket dimension
     if( current_dim_id == dim_info.id ) {
         // We're inside - exit to return point
-        exit_pocket( p, it );
+        travelled = exit_pocket( p, it );
     } else if( current_dim_id == pd.return_dimension_id ) {
         // We're in the dimension we last entered from - re-enter (ignoring last position)
-        enter_pocket( p, it );
+        travelled = enter_pocket( p, it );
     } else {
         p.add_msg_if_player( m_info,
                              _( "You can only use this to return from or re-enter this pocket." ) );
+        return 0;
+    }
+    if( !travelled ) {
+        pd = before;
         return 0;
     }
 
@@ -7700,10 +7698,10 @@ static tripoint_bub_ms find_safe_spawn( const tripoint_bub_ms &target )
     return target;
 }
 
-void iuse_pocket_dimension::enter_pocket( player &p, item &it ) const
+auto iuse_pocket_dimension::enter_pocket( player &p, item &it ) const -> bool
 {
     if( !it.pocket_dim || !it.pocket_dim->pocket_info.has_value() ) {
-        return;
+        return false;
     }
     auto &dim_info = *it.pocket_dim;
     auto &pd = *dim_info.pocket_info;
@@ -7749,7 +7747,9 @@ void iuse_pocket_dimension::enter_pocket( player &p, item &it ) const
         };
     }
 
-    g->travel_to_dimension( dim_info.id, dim_info.world_type, pd, dest_sm, pre_load );
+    if( !g->travel_to_dimension( dim_info.id, dim_info.world_type, pd, dest_sm, pre_load ) ) {
+        return false;
+    }
 
     // Only make the first entrance safe. If the player makes it dangerous later, that's on them.
     // No sneaky teleporting shenaneigans.
@@ -7760,6 +7760,7 @@ void iuse_pocket_dimension::enter_pocket( player &p, item &it ) const
     }
 
     p.setpos( pd.entry_point );
+    return true;
 }
 
 // ---- iuse_portal_link -------------------------------------------------------
@@ -7841,7 +7842,9 @@ auto iuse_portal_link::use( player &p, item &it, bool, const tripoint_bub_ms & )
             auto wt_id = world_type_id( origin_dim.str() );
             const auto preload_point = project_to<coords::sm>( origin_pos ) - point_rel_sm( g_half_mapsize,
                                        g_half_mapsize );
-            g->travel_to_dimension( origin_dim, wt_id, std::nullopt, preload_point );
+            if( !g->travel_to_dimension( origin_dim, wt_id, std::nullopt, preload_point ) ) {
+                return 0;
+            }
             p.setpos( origin_pos );
             it.erase_var( "origin_stored" );
             return charges_per_use;
@@ -7850,7 +7853,8 @@ auto iuse_portal_link::use( player &p, item &it, bool, const tripoint_bub_ms & )
     }
 
     // Store origin before teleporting if can_return.
-    if( can_return && !it.get_var( "origin_stored", false ) ) {
+    const auto store_origin = can_return && !it.get_var( "origin_stored", false );
+    if( store_origin ) {
         it.set_var( "origin_dim_id", cur_dim.str() );
         it.set_var( "origin_pos_x", player_abs.x() );
         it.set_var( "origin_pos_y", player_abs.y() );
@@ -7867,15 +7871,20 @@ auto iuse_portal_link::use( player &p, item &it, bool, const tripoint_bub_ms & )
     }
     const auto dest_sm = project_to<coords::sm>( linked_pos ) -
                          tripoint_rel_sm( g_half_mapsize, g_half_mapsize, 0 );
-    g->travel_to_dimension( linked_dim, wt_id, std::nullopt, dest_sm );
+    if( !g->travel_to_dimension( linked_dim, wt_id, std::nullopt, dest_sm ) ) {
+        if( store_origin ) {
+            it.erase_var( "origin_stored" );
+        }
+        return 0;
+    }
     p.setpos( linked_pos );
     return charges_per_use;
 }
 
-void iuse_pocket_dimension::exit_pocket( player &p, item &it ) const
+auto iuse_pocket_dimension::exit_pocket( player &p, item &it ) const -> bool
 {
     if( !it.pocket_dim || !it.pocket_dim->pocket_info.has_value() ) {
-        return;
+        return false;
     }
     auto &pd = *it.pocket_dim->pocket_info;
 
@@ -7898,12 +7907,15 @@ void iuse_pocket_dimension::exit_pocket( player &p, item &it ) const
 
     // Travel back to the return dimension (no bounds = infinite dimension).
     // travel_to_dimension clears stale bounds before loading the map.
-    g->travel_to_dimension( return_dimension_id, return_world_type, std::nullopt,
-                            return_preload_point );
+    if( !g->travel_to_dimension( return_dimension_id, return_world_type, std::nullopt,
+                                 return_preload_point ) ) {
+        return false;
+    }
 
     const auto &here = get_map();
     const auto safe = find_safe_spawn( abs_to_map_local( here, return_point ) );
     p.setpos( map_local_to_abs( here, safe ) );
+    return true;
 }
 
 // ---- iuse_paint_stuff -------------------------------------------------------

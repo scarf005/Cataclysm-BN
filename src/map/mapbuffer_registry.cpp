@@ -13,7 +13,7 @@ mapbuffer_registry::mapbuffer_registry() {
     // Eagerly create the primary dimension slot so that code which holds
     // references/pointers to MAPBUFFER.primary() never observes a dangling state.
     auto& primary =
-        *buffers_.emplace(primary_dimension_id(), std::make_unique<mapbuffer>()).first->second;
+        *buffers_.emplace(primary_dimension_id(), std::make_unique<mapbuffer>(true)).first->second;
     primary.set_dimension_id(primary_dimension_id());
 }
 
@@ -21,7 +21,7 @@ auto mapbuffer_registry::get(const dimension_id& dim_id) -> mapbuffer& {
     ZoneScoped;
     auto it = buffers_.find(dim_id);
     if (it == buffers_.end()) {
-        auto result = buffers_.emplace(dim_id, std::make_unique<mapbuffer>());
+        auto result = buffers_.emplace(dim_id, std::make_unique<mapbuffer>(true));
         result.first->second->set_dimension_id(dim_id);
         it = result.first;
         ++generation_;
@@ -52,7 +52,11 @@ auto mapbuffer_registry::has_any_loaded(const dimension_id& dim_id) const -> boo
 }
 
 auto mapbuffer_registry::unload_dimension(const dimension_id& dim_id) -> void {
-    if (buffers_.erase(dim_id) > 0) { ++generation_; }
+    if (auto* const buffer = find(dim_id)) {
+        buffer->clear();
+        buffers_.erase(dim_id);
+        ++generation_;
+    }
 }
 
 auto mapbuffer_registry::for_each(const std::function<void(const dimension_id&, mapbuffer&)>& fn)
@@ -71,19 +75,10 @@ auto mapbuffer_registry::active_dimension_ids() const -> std::vector<dimension_i
     return ids;
 }
 
-void mapbuffer_registry::save_all(bool delete_after_save) {
-    // Snapshot dimension IDs before entering the parallel phase.
-    // We must not iterate buffers_ while it could be mutated.
+void mapbuffer_registry::save_all() {
+    // The buffers are saved in parallel, so copy the ids first.
     const auto dim_ids = active_dimension_ids();
-
-    // Dispatch all dimension saves concurrently. Each buffer's save() is internally
-    // parallelised over OMTs, so this gives a second level of parallelism when
-    // multiple dimensions are loaded.  show_progress=false suppresses UI popup calls
-    // that are not safe off the main thread.
     parallel_for(0, static_cast<int>(dim_ids.size()), [&](int i) {
-        const auto& dim_id = dim_ids[i];
-        const auto is_primary = dim_id == primary_dimension_id();
-        // notify_tracker only for primary; show_progress=false (worker thread).
-        buffers_.at(dim_id)->save(delete_after_save, is_primary, /*show_progress=*/false);
+        buffers_.at(dim_ids[i])->save();
     });
 }

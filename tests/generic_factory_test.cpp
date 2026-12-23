@@ -4,6 +4,7 @@
 #include "construction.h"
 #include "event/stats_tracker.h"
 #include "game.h"
+#include "game/map_constants.h"
 #include "init.h"
 #include "item/clothing_mod.h"
 #include "loading_ui.h"
@@ -448,7 +449,7 @@ TEST_CASE("data_reload_clears_factory_side_caches", "[generic_factory][data_relo
         get_active_overmapbuffer().clear();
         new_avatar();
         g->release_active_load_regions();
-        g->m = map();
+        g->m = map(g_mapsize);
         // Use game::load_map to move the lazy border request to the new map. With a stale border
         // request, the bubble is not simulated and later tests process no items.
         g->load_map(g->m.get_abs_sub());
@@ -461,7 +462,8 @@ TEST_CASE("data_reload_clears_factory_side_caches", "[generic_factory][data_relo
     });
 
     // Clear every cached submap and overmap before unload_data() frees itypes, and stats that
-    // point to event transformations.
+    // point to event transformations. A worker that still makes a map reads the data.
+    submap_loader.drain_lazy_loads();
     MAPBUFFER.clear();
     get_active_overmapbuffer().clear();
     g->stats().clear();

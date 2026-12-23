@@ -43,6 +43,7 @@ class item;
 class JsonIn;
 class npc;
 class vehicle;
+class world;
 enum ter_bitflags : int;
 enum class special_item_type : int;
 struct partial_con;
@@ -183,23 +184,13 @@ private:
  */
 class mapbuffer {
 public:
-    mapbuffer();
+    /// Only the buffers of the registry borrow squares from exp-server. Others are scratch space
+    /// that reads the last known version and never gives anything back.
+    explicit mapbuffer(bool lends_from_server = false);
     ~mapbuffer();
 
-    /** Store all submaps in this instance into savefiles.
-     * @param delete_after_save If true, the saved submaps are removed
-     * from the mapbuffer (and deleted).
-     * @param notify_tracker If true, fire on_submap_unloaded() on the
-     * distribution_grid_tracker for each submap evicted during save.
-     * Pass false when saving a non-primary dimension's mapbuffer so that
-     * the primary tracker is not spuriously updated.
-     * @param show_progress If true (default), show a UI progress popup
-     * during collection. Pass false when save() is called from a
-     * worker thread (e.g. via mapbuffer_registry::save_all parallel path)
-     * because UI functions must only be called on the main thread.
-     **/
-    void save(
-        bool delete_after_save = false, bool notify_tracker = true, bool show_progress = true);
+    /// Put all submaps in memory into the open save. exp-server has the other ones.
+    void save();
 
     /** Delete all buffered submaps. **/
     void clear();
@@ -225,8 +216,8 @@ public:
      * The simulation set is owned by submap_load_manager and may include
      * non-player-bubble load requests.
      * resident_only: return only if already resident in memory.
-     * load_from_disk: load saved/pending data if needed; never generate.
-     * load_or_generate: load saved/pending data first, then generate the
+     * load_from_disk: ask exp-server if needed; never generate.
+     * load_or_generate: ask exp-server first, then generate the
      * containing OMT on miss.
      */
     auto get_submap(const tripoint_abs_sm& p, mapbuffer_lookup_options options = {}) -> submap*;
@@ -474,37 +465,8 @@ public:
         return find_submap_in_memory(p);
     }
 
-    /**
-     * Load a submap from disk (if not already in memory) and return it.
-     * This is the public disk-read counterpart to the internal lookup path,
-     * intended for use by submap_load_manager and related systems.
-     * Returns nullptr if the submap does not exist on disk.
-     */
-    auto load_submap(const tripoint_abs_sm& pos) -> submap*;
-
-    /**
-     * Parallel-safe omt prefetch: reads all submaps in the OMT at
-     * @p omt_addr from disk and adds them to the in-memory buffer.
-     *
-     * May be called concurrently from worker threads for different omt
-     * addresses.  The disk I/O phase runs outside @c submaps_mutex_; the
-     * add phase acquires the mutex briefly per submap.
-     *
-     * If the omt file does not exist (submaps need generation), this is a
-     * no-op; the caller must fall back to the synchronous generation path in
-     * map::loadn().
-     *
-     * Thread-safety note: the dim-aware @c world::read_map_omt overload is
-     * used, so no global (g_active_dimension_id) is read at worker-thread
-     * execution time.  For SQLite-backed saves, the connection must be opened
-     * with SQLITE_OPEN_FULLMUTEX so concurrent worker-thread reads use the
-     * same handle in SQLite's serialized mode.
-     */
-    /**
-     * Returns true if data was loaded from the in-memory write-back cache
-     * (pending_writes_) rather than from disk.  A cache-loaded omt has not yet
-     * been flushed to actual disk files and must be re-saved before eviction.
-     */
+    /// Borrow a square from exp-server and add it. Returns false if it is in memory already, or if
+    /// nobody has made it yet. Any thread may call this, also for one square at the same time.
     auto preload_omt(const tripoint_abs_omt& omt_addr) -> bool;
 
     /**
@@ -533,41 +495,9 @@ public:
      */
     auto actualize_submap(const tripoint_abs_sm& pos) -> void;
 
-    /**
-     * Destroy submaps that were discarded by preload_omt() because the in-memory
-     * version already existed.  Must be called on the main thread after all
-     * preload_omt() futures have been joined.
-     *
-     * safe_reference<T> relies on unsynchronised global statics; destructing
-     * submaps (and their items) on worker threads would race on those statics.
-     * preload_omt() defers such
-     * destruction here instead of letting it happen on the worker.
-     */
-    auto drain_pending_submap_destroy() -> void;
-
-    /// Release committed pending writes, or restore them after a failed save transaction.
-    auto finish_save_tx(bool committed) -> void;
-
-    /**
-     * Evict all submaps in the OMT at @p omt_addr.
-     *
-     * If @p save is true (default), the omt is serialised into the in-memory
-     * write-back cache (@c pending_writes_) before the submap objects are freed.
-     * The cache is flushed to disk only on an explicit save.
-     * Pass @p save = false only for border-preloaded omts that were never
-     * simulated — their in-memory content is identical to what is already on
-     * disk, so no write is needed.
-     *
-     * Does nothing for omts that are fully uniform (they regenerate on demand).
-     */
+    /// Give a square back to exp-server and free it. Without @p save its changes are dropped.
     void unload_omt(const tripoint_abs_omt& omt_addr, bool save = true);
 
-    /**
-     * Move all submaps from this buffer into @p dest, leaving this buffer empty.
-     * Used by the dimension-transition system to migrate submaps between registry slots
-     * without a disk round-trip.
-     */
-    void transfer_all_to(mapbuffer& dest);
 
 private:
     using submap_map_t = std::unordered_map<tripoint_abs_sm, std::unique_ptr<submap>>;
@@ -636,26 +566,12 @@ private:
     /// or add_submap() without deadlocking.
     mutable std::recursive_mutex submaps_mutex_;
 
-    /// Submaps that preload_omt() could not add (duplicate already in memory).
-    /// Their destruction is deferred here and drained on the main thread via
-    /// drain_pending_submap_destroy() to avoid racing on safe_reference<T>
-    /// global statics.
-    mutable std::mutex pending_destroy_mutex_;
-    std::vector<std::unique_ptr<submap>> pending_destroy_submaps_;
-
-    /// Serialised omts awaiting disk flush.  Written by the save=true branch of
-    /// unload_omt() (main thread); read back
-    /// by preload_omt() (worker threads) before falling through to disk.  Flushed
-    /// to disk by save() and discarded by clear(), leaving disk files untouched so
-    /// the player can revert to the pre-session state by quitting without saving.
-    mutable std::mutex pending_writes_mutex_;
-    std::map<tripoint_abs_omt, std::string> pending_writes_;
-    /// Evicted OMTs flushed by the current save, retained until its transaction finishes.
-    std::map<tripoint_abs_omt, std::string> transaction_pending_writes_;
-    /// OMTs that lookup_submap() did not find in memory, in pending writes or on disk.
-    /// lookup_submap() returns nullptr for them without reading the disk again.
-    /// Guarded by @c pending_writes_mutex_. Cleared at the end of save() and finish_save_tx().
+    /// One thread at a time loads a square, chosen by its address.
+    std::array<std::mutex, 64> load_mutexes_;
+    std::mutex lent_mutex_;
+    /// Lent squares that nobody has made yet, or that are uniform. The server has no contents.
     std::set<tripoint_abs_omt> missing_omts_;
+    const bool lends_from_server_;
 
 public:
     auto begin() -> submap_map_t::iterator { return submaps.begin(); }
@@ -716,20 +632,18 @@ public:
     }
 
 private:
-    // There's a very good reason this is private,
-    // if not handled carefully, this can erase in-use submaps and crash the game.
-    void remove_submap(tripoint_abs_sm addr);
     /**
      * Parse the omt JSON stream into @p out without acquiring @c submaps_mutex_
-     * or touching the in-memory map.  Called by both @c deserialize() (which then
-     * adds under the lock) and @c preload_omt() (which runs on a worker thread).
+     * or touching the in-memory map.  Called by @c preload_omt(), also on worker threads.
      */
     void deserialize_into_vec(
         JsonIn& jsin, std::vector<std::pair<tripoint_abs_sm, std::unique_ptr<submap>>>& out,
         const std::function<bool(const tripoint_abs_sm&)>& skip_if = nullptr);
-    void save_omt(
-        const tripoint_abs_omt& omt_addr, std::list<tripoint_abs_sm>& submaps_to_delete,
-        bool delete_after_save);
+    /// The world that lends squares to this buffer, or null.
+    auto lender() const -> world*;
+    /// The submaps of a square that a save needs. None if mapgen makes them again.
+    auto submaps_to_store(const tripoint_abs_omt& omt_addr)
+        -> std::vector<std::pair<tripoint_abs_sm, const submap*>>;
     auto for_each_simulated_submap_position(
         const std::function<void(const tripoint_abs_sm&)>& fn,
         std::optional<int> zlev = std::nullopt) const -> void;

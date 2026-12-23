@@ -7,7 +7,8 @@
 The cases of one source file stay together and in order, as they may share an expensive state. Only a
 file that is longer than a fair share is cut. The files that need a compute device run with software
 GPU compute, all others with CPU compute. At the end the script prints the failures of all parts and
-checks that every case ran.
+checks that every case ran. Each part but the first holds a job of the GNU make job pool that
+MAKEFLAGS names, if any (--jobserver-auth=fifo:PATH), so tests and compilers share the CPU.
 """
 
 import argparse
@@ -17,8 +18,11 @@ import json
 import os
 import pathlib
 import re
+import select
 import shlex
 import shutil
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -26,12 +30,13 @@ import time
 
 # Files whose cases compare GPU compute with the CPU, or return early without a device.
 GPU_FILES = {"vision_test", "shadowcasting_test", "zlevel_visibility_cache_test",
-             "visibility_prefetch_test", "engine_client_world_test"}
+             "visibility_prefetch_test", "engine_client_world_test", "desktop_map_vision_test"}
 START_SECONDS = 8.0  # loading the game data, for each process
 UNKNOWN_SECONDS = 0.3
 DURATION = re.compile(r"^(\d+\.\d+) s: (.*)$")
 COUNT = re.compile(r"^(?:All tests passed \(.* in|test cases: +)(?: )?(\d+)(?: test cases?\)| \|)")
 RULE = "-" * 79
+STARTED = "started: "  # printed by tests/test_main.cpp before each case
 
 
 @dataclasses.dataclass
@@ -53,12 +58,52 @@ class Run:
     seconds: float = 0.0
     cpu: float = 0.0
     status: int = 0
+    hung: str = ""  # why the time limit ended the process
+
+
+class JobPool:
+    """The shared job tokens. One job needs none, as the first job of a build."""
+
+    def __init__(self):
+        found = re.findall(r"--jobserver-auth=fifo:(\S+)", os.environ.get("MAKEFLAGS", ""))
+        self.fifo = None
+        self.held = []
+        self.free_job = True
+        if found and os.path.exists(found[-1]) and stat.S_ISFIFO(os.stat(found[-1]).st_mode):
+            self.fifo = os.open(found[-1], os.O_RDWR | os.O_NONBLOCK)
+
+    def take(self):
+        """True if a job may start. Does not wait."""
+        if self.fifo is None:
+            return True
+        if self.free_job:
+            self.free_job = False
+            return True
+        try:
+            self.held.append(os.read(self.fifo, 1))
+            return True
+        except BlockingIOError:
+            return False
+
+    def give(self):
+        """Ends one job. The tokens go back first, so the last job left is the one without."""
+        if self.held:
+            os.write(self.fifo, self.held.pop())
+        else:
+            self.free_job = True
+
+
+def list_with(program, *options):
+    """The text of a listing. Catch exits with the number of cases, so only a signal is an error."""
+    done = subprocess.run([program, *options, "~[.]"], stdout=subprocess.PIPE, text=True, check=False)
+    if done.returncode < 0:
+        sys.exit(f"{program}: ended by signal {-done.returncode} while it listed its cases")
+    return done.stdout
 
 
 def list_cases(program):
     """The visible cases of a program as (file, name), in the order of the program."""
-    text = subprocess.run([program, "--list-tests", "--filenames-as-tags", "~[.]"],
-                          stdout=subprocess.PIPE, text=True, check=False).stdout
+    text = list_with(program, "--list-tests", "--filenames-as-tags")
     cases, name = [], ""
     for line in text.splitlines()[1:]:
         if line.startswith("      "):
@@ -70,9 +115,9 @@ def list_cases(program):
                 name += " " + line.strip()  # Catch wraps long names
         elif line.startswith("  "):
             name = line.strip()
-    names = subprocess.run([program, "--list-test-names-only", "~[.]"],
-                           stdout=subprocess.PIPE, text=True, check=False).stdout.splitlines()
-    names = [n for n in names if n.strip()]
+    names = [n for n in list_with(program, "--list-test-names-only").splitlines() if n.strip()]
+    if not names:
+        sys.exit(f"{program}: no cases listed")
     if len(names) != len(cases):
         sys.exit(f"{program}: {len(names)} names but {len(cases)} cases with a file tag")
     # The second list has the exact names; both have the same order.
@@ -120,8 +165,10 @@ def split(units, parts):
         best = cost.index(min(cost))
         loads[best] = cost[best]
         runs[best].setdefault(key, []).extend(unit.cases)
-    return [[Run(program, compute, cases) for (program, compute), cases in run.items()]
-            for run in runs], loads
+    # Catch runs the cases in the order of the program, whatever the order of the names file.
+    order = {(u.program, name): i for i, u in enumerate(units) for name in u.cases}
+    return [[Run(program, compute, sorted(cases, key=lambda name: order[program, name]))
+             for (program, compute), cases in run.items()] for run in runs], loads
 
 
 def start(run, args, folder, label):
@@ -137,6 +184,7 @@ def start(run, args, folder, label):
     env["SDL_VIDEO_DRIVER"] = "offscreen"
     env["SDL_AUDIODRIVER"] = "dummy"
     env["CATA_TEST_COMPUTE_ACCELERATION"] = run.compute
+    env["CATA_TEST_SHOW_STARTS"] = "1"
     for name, sub in (("HOME", ""), ("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"),
                       ("XDG_CACHE_HOME", "cache"), ("XDG_STATE_HOME", "state")):
         path = folder / "home" / sub
@@ -144,38 +192,133 @@ def start(run, args, folder, label):
         env[name] = str(path)
     with open(run.log, "wb") as out:
         return subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT, env=env,
-                                stdin=subprocess.DEVNULL)
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+
+
+def stop(processes):
+    """Ends the processes with all their children."""
+    for sign, seconds in ((signal.SIGTERM, 5), (signal.SIGKILL, None)):
+        for process in processes:
+            try:
+                os.killpg(process.pid, sign)
+            except ProcessLookupError:
+                pass
+        for process in processes:
+            try:
+                process.wait(seconds)
+            except subprocess.TimeoutExpired:
+                pass
+
+
+def backtrace(run, process):
+    """What the test program below the server does now, or why that is not known."""
+    if not shutil.which("gdb"):
+        return "gdb is not installed: no backtrace"
+    for entry in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            pid = int(entry.name)
+            if os.getsid(pid) != process.pid or not os.path.samefile(entry / "exe", run.program):
+                continue
+        except OSError:
+            continue
+        command = ["gdb", "-batch", "-nx", "-p", str(pid), "-ex", "thread apply all backtrace 40"]
+        try:
+            text = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  stdin=subprocess.DEVNULL, timeout=120, check=False).stdout
+        except subprocess.TimeoutExpired:
+            return "gdb gave no backtrace in 120 s"
+        trace = run.log.with_suffix(".backtrace")
+        trace.write_bytes(text)
+        # gdb prints the main thread last.
+        frames = text.decode(errors="replace").rsplit("\nThread ", 1)[-1].splitlines()
+        frames = [line[:160] for line in frames if line.startswith("#")][:20]
+        return "\n".join(frames + [f"All threads: {trace}"])
+    return "the test program is gone: no backtrace"
+
+
+class Watch:
+    """Notices that no case or section of a process has ended for the time limit."""
+
+    def __init__(self, limit):
+        self.limit = limit
+        self.sizes, self.ended, self.since = {}, {}, {}
+
+    def check(self, run, process):
+        """Text about the case that hangs, else nothing."""
+        now = time.monotonic()
+        key = process.pid
+        self.since.setdefault(key, now)
+        size = run.log.stat().st_size
+        if size != self.sizes.get(key):
+            self.sizes[key] = size
+            ended = sum(1 for line in run.log.read_text(errors="replace").splitlines()
+                        if DURATION.match(line))
+            if ended != self.ended.get(key):
+                self.ended[key], self.since[key] = ended, now
+        if now - self.since[key] < self.limit:
+            return ""
+        started = [line.removeprefix(STARTED) for line in
+                   run.log.read_text(errors="replace").splitlines() if line.startswith(STARTED)]
+        where = f"in: {started[-1]}" if started else "before the first case"
+        return (f"No case or section ended for {self.limit:.0f} s. The process hangs {where}\n"
+                + backtrace(run, process))
 
 
 def run_parts(parts, args, folder):
-    """Runs the processes of each part one after another, the parts at once."""
-    waiting = [list(part) for part in parts]
-    active = {}
+    """Runs the processes of each part one after another, the parts at once as far as jobs allow."""
+    pool = JobPool()
+    waiting = [(i, list(part)) for i, part in enumerate(parts) if part]
+    active = {}  # process id: (part number, its processes still to run, run, process, start time)
 
-    def next_of(i):
-        if waiting[i]:
-            run = waiting[i].pop(0)
-            label = f"part{i + 1}-{pathlib.Path(run.program).name}-{run.compute}"
-            process = start(run, args, folder, label)
-            active[process.pid] = (i, run, process, time.monotonic())
+    def next_of(i, runs):
+        run = runs.pop(0)
+        label = f"part{i + 1}-{pathlib.Path(run.program).name}-{run.compute}"
+        process = start(run, args, folder, label)
+        active[process.pid] = (i, runs, run, process, time.monotonic())
 
-    for i in range(len(parts)):
-        next_of(i)
+    # The end of a process writes to this pipe, so one poll waits for processes and for jobs.
+    watch = Watch(args.time_limit)
+    ended, wakeup = os.pipe()
+    os.set_blocking(ended, False)
+    os.set_blocking(wakeup, False)
+    signal.signal(signal.SIGCHLD, lambda *_: None)
+    signal.set_wakeup_fd(wakeup)
+    # An interrupted script returns its jobs too.
+    for sign in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sign, lambda *_: sys.exit("terminated"))
     try:
-        while active:
-            pid, status, usage = os.wait3(0)
-            if pid not in active:
-                continue
-            i, run, process, began = active.pop(pid)
-            run.status = process.returncode = os.waitstatus_to_exitcode(status)
-            run.seconds = time.monotonic() - began
-            run.cpu = usage.ru_utime + usage.ru_stime
-            print(f"part {i + 1}: {len(run.cases)} cases, {run.compute}, {run.seconds:.0f} s, "
-                  f"{run.cpu:.0f} s CPU, exit {run.status}", flush=True)
-            next_of(i)
+        while waiting or active:
+            while waiting and pool.take():
+                next_of(*waiting.pop(0))
+            select.select([ended, pool.fifo] if waiting else [ended], [], [],
+                          min(10, args.time_limit / 4))
+            try:
+                os.read(ended, 4096)
+            except BlockingIOError:
+                pass
+            for pid, (i, runs, run, process, began) in list(active.items()):
+                done, status, usage = os.wait4(pid, os.WNOHANG)
+                if not done:
+                    run.hung = run.hung or watch.check(run, process)
+                    if not run.hung:
+                        continue
+                    os.killpg(pid, signal.SIGKILL)
+                    _, status, usage = os.wait4(pid, 0)
+                run.status = process.returncode = os.waitstatus_to_exitcode(status)
+                del active[pid]
+                run.seconds = time.monotonic() - began
+                run.cpu = usage.ru_utime + usage.ru_stime
+                print(f"part {i + 1}: {len(run.cases)} cases, {run.compute}, {run.seconds:.0f} s, "
+                      f"{run.cpu:.0f} s CPU, exit {run.status}", flush=True)
+                if runs:
+                    next_of(i, runs)
+                else:
+                    pool.give()
     finally:
-        for _, _, process, _ in active.values():
-            process.terminate()
+        signal.set_wakeup_fd(-1)
+        stop([entry[3] for entry in active.values()])
+        while pool.held:
+            pool.give()
 
 
 def read_log(run):
@@ -193,7 +336,7 @@ def read_log(run):
             # Catch prints the names of the case and its sections between two rules, then the failure.
             blocks.append((title, block))
             title, block = block, []
-        elif not found:
+        elif not found and not line.startswith(STARTED):
             block.append(line)
         if COUNT.match(line):
             counted = int(COUNT.match(line)[1])
@@ -225,6 +368,8 @@ def main():
     parser.add_argument("--server", default=os.environ.get("EXP_SERVER"),
                         help="exp-server that calculates for the tests (default: EXP_SERVER)")
     parser.add_argument("--seed", type=int, default=424242)
+    parser.add_argument("--time-limit", type=float, default=600,
+                        help="seconds without the end of a case or section after which a process fails")
     parser.add_argument("--out", type=pathlib.Path,
                         help="new folder for logs and worlds, kept afterwards")
     parser.add_argument("--durations", type=pathlib.Path,
@@ -267,6 +412,8 @@ def main():
         known.update({name: round(seconds, 3) for name, seconds in durations.items()})
         seen.update((run.program, name) for name in durations)
         missing = [name for name in run.cases if name not in durations]
+        if run.hung:
+            failures.insert(0, run.hung)
         if missing:
             failures.append(f"{len(missing)} cases did not finish, the first is: {missing[0]}")
         elif counted != len(run.cases):

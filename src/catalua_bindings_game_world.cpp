@@ -2,7 +2,6 @@
 #include "catalua_bindings_utils.h"
 #include "catalua/catalua_coord.h"
 #include "catalua_luna_doc.h"
-#include "game.h"
 #include "iexamine.h"
 #include "math/line.h"
 #include "overmap/overmapbuffer.h"

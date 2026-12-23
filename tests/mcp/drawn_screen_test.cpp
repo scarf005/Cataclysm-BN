@@ -538,3 +538,40 @@ TEST_CASE(
     game_ui::resize_terrain_window({40, 25});
     CHECK(game_client::memory::screen_size() == game_client::memory::minimum_terminal);
 }
+
+/// A client makes its window smaller while a full screen covers a window at the right edge. The
+/// game moves the covered window only when the full screen closes, so until then it lies beyond the
+/// new screen. Checks that the full screen still reaches the client.
+TEST_CASE(
+    "a drawn screen above a window reaches a client that made its window smaller",
+    "[drawn_screen][client][mcp]") {
+    const auto guard = screen_guard{300, 60};
+    auto side = catacurses::window{};
+    auto covered = ui_adaptor{};
+    covered.on_screen_resize([&](ui_adaptor& ui) {
+        side = catacurses::newwin(20, 40, point(TERMX - 40, 0));
+        ui.position_from_window(side);
+    });
+    covered.mark_resize();
+    ui_manager::redraw();
+    REQUIRE(getbegx(side) == 260);
+
+    const auto full = background_pane{[] {
+        mvwprintz(catacurses::stdscr, point(1, 1), c_light_gray, "Caravan");
+        wnoutrefresh(catacurses::stdscr);
+    }};
+    auto context = input_context{"DRAWN_SCREEN_TEST"};
+    context.register_action("QUIT");
+    const auto input_scope = game_client::input_context_scope{context, "DRAWN_SCREEN_TEST"};
+    ui_manager::redraw();
+    game_ui::resize_terrain_window({80, 24});
+    REQUIRE(game_client::memory::screen_size().x < 260);
+    REQUIRE(getbegx(side) == 260);
+
+    game_client::begin_input_boundary();
+    const auto boundary = engine_client::capture_boundary({.epoch = "epoch:screen"});
+    REQUIRE(boundary);
+    CHECK(engine_client::serialize_boundary(*boundary).contains("Caravan"));
+    // The part of the screen the window had is beyond the screen too.
+    CHECK(game_client::terminal_canvas({point(260, 0), point(300, 20)}).rows.empty());
+}

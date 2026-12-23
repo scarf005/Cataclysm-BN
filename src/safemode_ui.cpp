@@ -1035,13 +1035,7 @@ void safemode::load_global()
 void safemode::load( const bool is_character_in )
 {
     is_character = is_character_in;
-    auto loader = [&]( JsonIn & jsin ) {
-        try {
-            deserialize( jsin );
-        } catch( const JsonError &e ) {
-            debugmsg( "Error loading safemode settings: %s", e.c_str() );
-        }
-    };
+    auto loader = [&]( JsonIn & jsin ) { deserialize( jsin ); };
 
     std::ifstream fin;
     if( is_character ) {

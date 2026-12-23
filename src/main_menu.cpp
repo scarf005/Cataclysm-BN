@@ -1088,8 +1088,8 @@ bool main_menu::new_character_tab()
     if( world == nullptr ) {
         return false;
     }
-    world_generator->set_active_world( world );
     try {
+        world_generator->set_active_world( world );
         g->setup();
     } catch( const std::exception &err ) {
         debugmsg( "Error: %s", err.what() );
@@ -1097,6 +1097,7 @@ bool main_menu::new_character_tab()
     }
 
     if( g->gamemode ) {
+        g->get_active_world()->allow_saves();
         bool success = g->gamemode->init();
         if( success ) {
             cleanup.cancel();
@@ -1181,9 +1182,8 @@ bool main_menu::load_character_tab( const std::string &worldname )
     world_generator->last_world_name = world->world_name;
     world_generator->last_character_name = savegames[opt_val].decoded_name();
     world_generator->save_last_world_info();
-    world_generator->set_active_world( world );
-
     try {
+        world_generator->set_active_world( world );
         g->setup();
     } catch( const std::exception &err ) {
         debugmsg( "Error: %s", err.what() );

@@ -153,8 +153,11 @@ class map_memory
         /** Load legacy memory file. TODO: remove after 0.F (or whatever BN will have instead). */
         void load_legacy( JsonIn &jsin );
 
-        /** Save memorized submaps to disk, drop ones far from given global map square pos. */
-        bool save( const tripoint_abs_ms &pos );
+        /// Put the memorized submaps into the save. They stay in memory, because the save can fail.
+        auto save() const -> bool;
+
+        /// Drop what is far from given global map square pos. Call it only after a save has succeeded.
+        void forget_far( const tripoint_abs_ms &pos );
 
         /** Clear all memorized data. */
         void clear();

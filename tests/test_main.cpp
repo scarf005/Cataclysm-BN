@@ -27,6 +27,7 @@
 #include "color.h"
 #include "coordinates.h"
 #include "debug.h"
+#include "dimension_info.h"
 #include "engine_client/calculation.h"
 #include "filesystem.h"
 #include "game.h"
@@ -66,6 +67,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #if defined(_WIN32)
@@ -244,6 +246,7 @@ static void init_global_game_state(
     assert(test_world != nullptr);
     world_generator->set_active_world(test_world);
     assert(world_generator->active_world != nullptr);
+    world_generator->active_world->allow_saves();
 
     calendar::set_eternal_season(get_option<bool>("ETERNAL_SEASON"));
     calendar::set_season_length(get_option<int>("SEASON_LENGTH"));
@@ -253,7 +256,8 @@ static void init_global_game_state(
 
     new_avatar();
 
-    g->m = map();
+    // 11 submaps, the size at the default of Android. Many cases place things by it.
+    g->m = map(g_mapsize);
     disable_mapgen = true;
 
     g->m.load(g->m.get_abs_sub(), false);
@@ -320,6 +324,16 @@ static auto extract_user_dir(std::vector<const char*>& arg_vec) -> std::string {
 }
 
 namespace {
+
+using dimension_infos = std::unordered_map<dimension_id, dimension_info>;
+
+auto loaded_dimensions(game& of) -> dimension_infos&;
+
+/// Reaches the private table of the dimensions a game knows.
+template <auto Member> struct loaded_dimensions_access {
+    friend auto loaded_dimensions(game& of) -> dimension_infos& { return of.*Member; }
+};
+template struct loaded_dimensions_access<&game::loaded_dimensions_>;
 
 /// Global state a test case must leave as it found it, else later tests fail depending on order.
 using global_snapshot = std::map<std::string, std::string>;
@@ -421,6 +435,11 @@ struct CataListener: Catch::TestEventListenerBase {
     auto testCaseStarting(Catch::TestCaseInfo const& info) -> void override {
         TestEventListenerBase::testCaseStarting(info);
         error_seen_before_case = debug_has_error_been_observed();
+        // build-scripts/run-test-parts.py names the case that hangs by the last of these lines.
+        if (std::getenv("CATA_TEST_SHOW_STARTS") != nullptr) {
+            std::printf("started: %s\n", info.name.c_str());
+            std::fflush(stdout);
+        }
     }
 
     /// Names the test case that failed or logged the first error, so CI can report it.
@@ -447,6 +466,11 @@ private:
         // So is where the map lies: a run that moved it would run the next at other world
         // coordinates.
         if (get_map().get_abs_sub() != start_origin) { get_map().load(start_origin, false); }
+        // A process starts without a description of the first dimension. Loading a save makes one,
+        // and the overmap of the next case would print its name.
+        loaded_dimensions(*g).erase(dimension_id());
+        // Nor with a world type, which sets the hours of sunrise and sunset.
+        calendar::set_active_world_type("");
         before = take_global_snapshot();
     }
 

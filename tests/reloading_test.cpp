@@ -2,12 +2,15 @@
 #include "avatar_action.h"
 #include "avatar_functions.h"
 #include "calendar.h"
+#include "cata_arena.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "flag.h"
+#include "game.h"
 #include "item.h"
 #include "itype.h"
+#include "json.h"
 #include "map/map.h"
 #include "math/point.h"
 #include "player.h"
@@ -25,12 +28,117 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
 static const itype_id itype_glock_19("glock_19");
 static const itype_id itype_glockmag("glockmag");
+
+/// Loads an item after a reference to it, and then once more, as a square that comes back does. Its
+/// id must be in the next save each time, or the reference would find nothing after a load.
+TEST_CASE("a loaded item keeps the id that references use", "[safe_reference][item]") {
+    const auto save = [](const item& it) {
+        auto out = std::ostringstream{};
+        auto json = JsonOut(out);
+        it.serialize(json);
+        return out.str();
+    };
+    const auto load = [](const std::string& text) {
+        auto in = std::istringstream(text);
+        auto json = JsonIn(in);
+        auto loaded = item::spawn("rock");
+        loaded->deserialize(json);
+        return loaded;
+    };
+    auto text = save(*item::spawn("rock"));
+    text.insert(1, R"("id":777777,)");
+    const auto reference = safe_reference<item>(uint64_t{777777});
+    const auto first = load(text);
+    CHECK(reference == *first);
+    CHECK(save(*first).contains("777777"));
+    const auto second = load(text);
+    CHECK(reference == *second);
+    CHECK(save(*second).contains("777777"));
+}
+
+/// Unloads an item that a reference points to and loads it again, as when its square leaves the map
+/// and comes back. The reference is older than the item, younger, or belongs to an item without an
+/// id so far. It must find the item, and the item must keep its id.
+TEST_CASE("a reference finds an item that comes back", "[safe_reference][item]") {
+    const auto save = [](const item& it) {
+        auto out = std::ostringstream{};
+        auto json = JsonOut(out);
+        it.serialize(json);
+        return out.str();
+    };
+    const auto load = [](const std::string& text) {
+        auto in = std::istringstream(text);
+        auto json = JsonIn(in);
+        auto loaded = item::spawn("rock");
+        loaded->deserialize(json);
+        return loaded;
+    };
+    auto text = save(*item::spawn("rock"));
+    auto reference = safe_reference<item>();
+    auto found = detached_ptr<item>();
+    SECTION("the reference was read first") {
+        text.insert(1, R"("id":888881,)");
+        reference = safe_reference<item>(uint64_t{888881});
+        found = load(text);
+    }
+    SECTION("the item was read first") {
+        text.insert(1, R"("id":888882,)");
+        found = load(text);
+        reference = safe_reference<item>(*found);
+    }
+    SECTION("both are from this session") {
+        found = item::spawn("rock");
+        reference = safe_reference<item>(*found);
+        text = save(*found);
+        REQUIRE(text.contains(R"("id":)"));
+    }
+    REQUIRE(reference == *found);
+    for (auto i = 0; i < 2; ++i) {
+        text = save(*found);
+        found = detached_ptr<item>();
+        cleanup_arenas();
+        CHECK(reference.is_destroyed());
+        found = load(text);
+        CHECK_FALSE(reference.is_destroyed());
+        CHECK(reference == *found);
+        CHECK(save(*found) == text);
+    }
+}
+
+/// Ends an item and then the last reference to it, and saves. The list of references in the save
+/// must not have the id, and must not read the deleted record, which only a sanitizer sees for
+/// sure.
+TEST_CASE("an item that is gone leaves no reference in a save", "[safe_reference][item]") {
+    const auto merged = GENERATE(false, true);
+    CAPTURE(merged);
+    auto gone = item::spawn("rock");
+    auto other = item::spawn("rock");
+    {
+        const auto reference = safe_reference<item>(*gone);
+        const auto kept = safe_reference<item>(*other);
+        REQUIRE(reference.serialize() != 0);
+        if (merged) {
+            safe_reference<item>::merge(&*other, &*gone);
+            CHECK(reference == kept);
+            CHECK(reference.serialize() == kept.serialize());
+        }
+        gone = detached_ptr<item>();
+        cleanup_arenas();
+        CHECK(reference.is_destroyed() == !merged);
+    }
+    other = detached_ptr<item>();
+    cleanup_arenas();
+    auto out = std::ostringstream{};
+    g->serialize(out);
+    CHECK(out.str().contains("safe_references"));
+}
 
 TEST_CASE("reload_gun_with_integral_magazine", "[reload],[gun]") {
     clear_all_state();

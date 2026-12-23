@@ -736,6 +736,8 @@ void game::reenter_fullscreen()
 void game::setup( bool load_world_modfiles )
 {
     loading_ui ui( true );
+    // Squares give their items ids before the first save, also in the next session.
+    reset_save_ids( time( nullptr ), false );
 
     // Clear all dimension overmapbuffers before reloading JSON data.
     // Each overmapbuffer holds raw `settings` pointers into region_settings_map,
@@ -1081,6 +1083,9 @@ bool game::start_game()
     new_game = true;
     save_progress::mark_changed();
     saving_blocked_by_failed_load = false;
+    get_active_world()->allow_saves();
+    // The files keep their names when the character gets another one.
+    u.set_save_id( u.get_save_id() );
     next_activity_fixed_window_check_ = calendar::turn_zero;
     activity_fixed_window_force_normal_turn_ = false;
     start_calendar();
@@ -1697,6 +1702,7 @@ static std::string generate_memorial_filename( const std::string &char_name )
 
 bool game::cleanup_at_end()
 {
+    auto world_saved = false;
     if( uquit == QUIT_DIED || uquit == QUIT_SUICIDE ) {
         // Put (non-hallucinations) into the overmap so they are not lost.
         for( monster &critter : all_monsters() ) {
@@ -1707,14 +1713,22 @@ bool game::cleanup_at_end()
         }
         // Reset NPC factions and disposition
         reset_npc_dispositions();
-        // Save the factions', missions and set the NPC's overmap coordinates
-        // Npcs are saved in the overmap.
-        save_factions_missions_npcs(); //missions need to be saved as they are global for all saves.
-        // save artifacts.
-        save_artifacts();
-
-        // and the overmap, and the local map.
-        save_maps(); //Omap also contains the npcs who need to be saved.
+        auto *const world = get_active_world();
+        do {
+            try {
+                world->start_save_tx();
+                // The missions and factions, the artifacts, and the maps with the NPCs in them.
+                if( save_factions_missions_npcs() && save_artifacts() && save_maps() ) {
+                    world->commit_save_tx();
+                    world_saved = true;
+                }
+            } catch( const std::exception &err ) {
+                popup( _( "Failed to save game data: %s" ), err.what() );
+            }
+            world->rollback_save_tx();
+        } while( !world_saved &&
+                 query_yn( _( "The world is not saved.  Try again?\n\nWithout this save, the world goes back to the last one, as if %s had not died." ),
+                           u.name ) );
     }
 
     if( uquit == QUIT_DIED || uquit == QUIT_SUICIDE ) {
@@ -1898,18 +1912,20 @@ bool game::cleanup_at_end()
         events().send<event_type::game_over>( is_suicide, sLastWords );
         // Struck the save_player_data here to forestall Weirdness
         std::string char_filename = generate_memorial_filename( u.name );
-        move_save_to_graveyard( char_filename );
+        if( world_saved ) {
+            move_save_to_graveyard( char_filename );
+        }
         write_memorial_file( char_filename, sLastWords );
         memorial().clear();
         std::vector<std::string> characters = list_active_saves();
         // remove current player from the active characters list, as they are dead
         std::vector<std::string>::iterator curchar = std::find( characters.begin(),
                 characters.end(), u.get_save_id() );
-        if( curchar != characters.end() ) {
+        if( world_saved && curchar != characters.end() ) {
             characters.erase( curchar );
         }
 
-        if( characters.empty() ) {
+        if( world_saved && characters.empty() ) {
             bool queryDelete = false;
             bool queryReset = false;
 
@@ -1952,7 +1968,7 @@ bool game::cleanup_at_end()
             } else if( queryReset || get_option<std::string>( "WORLD_END" ) == "reset" ) {
                 world_generator->delete_world( world_generator->active_world->info->world_name, false );
             }
-        } else if( get_option<std::string>( "WORLD_END" ) != "keep" ) {
+        } else if( world_saved && get_option<std::string>( "WORLD_END" ) != "keep" ) {
             std::string tmpmessage;
             for( auto &character : characters ) {
                 tmpmessage += "\n  ";
@@ -1974,6 +1990,10 @@ bool game::cleanup_at_end()
     sfx::fade_audio_group( sfx::group::time_of_day, 300 );
     sfx::fade_audio_group( sfx::group::context_themes, 300 );
     sfx::fade_audio_group( sfx::group::fatigue, 300 );
+
+    // A worker that still makes a map would read the data that is unloaded below. Only a save has
+    // waited for them already.
+    submap_loader.drain_lazy_loads();
 
     // Clear dimension tracking state before clearing MAPBUFFER and item types.
     // Metadata must be cleared so stale pointers are not accessed after unload_data().
@@ -4291,7 +4311,13 @@ void game::move_save_to_graveyard( const std::string &dirname )
 
     // Close the player SQLite handle before moving files — on Windows, MoveFileExW
     // fails (ERROR_SHARING_VIOLATION) if the file is open without FILE_SHARE_DELETE.
-    get_active_world()->release_player_db();
+    try {
+        get_active_world()->release_player_db();
+    } catch( const std::exception &err ) {
+        // The last save would bring the files back.
+        popup( _( "The save files of %1$s stay where they are: %2$s" ), u.get_save_id(), err.what() );
+        return;
+    }
 
     const auto save_files = get_files_from_path( prefix, save_dir );
     if( save_files.empty() ) {
@@ -4541,6 +4567,7 @@ bool game::load( const save_t &name )
     m.update_visibility_cache( get_levz() );
     m.invalidate_map_cache( get_levz() );
 
+    get_active_world()->allow_saves();
     saving_blocked_by_failed_load = false;
     save_progress::mark_saved();
     return true;
@@ -4605,7 +4632,7 @@ bool game::save_artifacts()
 bool game::save_maps()
 {
     try {
-        // Drain any in-flight load-manager tasks before save so save_omt workers
+        // Drain any in-flight load-manager tasks before the save, so that its threads
         // do not race with background workers calling add_submap().
         submap_loader.drain_lazy_loads();
         save_all_overmapbuffers(); // can throw — saves every loaded dimension's overmapbuffer
@@ -4688,7 +4715,13 @@ bool game::save( bool quitting )
         return false;
     }
 
-    world->start_save_tx();
+    try {
+        world->start_save_tx();
+    } catch( const std::exception &err ) {
+        // Not in the block below, because a hook of the save can ask for another one.
+        popup( _( "Failed to save game data: %s" ), err.what() );
+        return false;
+    }
 
     try {
         cata::run_on_game_save_hooks( *DynamicDataLoader::get_instance().lua );
@@ -4709,17 +4742,18 @@ bool game::save( bool quitting )
             world_generator->last_world_name = world_generator->active_world->info->world_name;
             world_generator->last_character_name = u.name;
             world_generator->save_last_world_info();
-            world_generator->active_world->info->add_save( save_t::from_save_id( u.get_save_id() ) );
 
             auto duration = world->commit_save_tx();
+            u.forget_far_map_memory();
+            world_generator->active_world->info->add_save( save_t::from_save_id( u.get_save_id() ) );
             moves_since_last_save = 0;
             save_progress::mark_saved();
             add_msg( m_info, _( "World Saved (took %dms)." ), duration );
             return true;
         }
-    } catch( std::ios::failure &err ) {
+    } catch( const std::exception &err ) {
         world->rollback_save_tx();
-        popup( _( "Failed to save game data" ) );
+        popup( _( "Failed to save game data: %s" ), err.what() );
         return false;
     } catch( ... ) {
         world->rollback_save_tx();
@@ -16101,6 +16135,9 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
 
     {
         ZoneScopedN( "travel_unload" );
+        const auto in_vehicle = player.in_vehicle;
+        const auto controlling_vehicle = player.controlling_vehicle;
+        auto saved = false;
         unload_npcs();
         for( monster &critter : all_monsters() ) {
             despawn_monster( critter );
@@ -16115,21 +16152,26 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
             active_world->start_save_tx();
             get_overmapbuffer( current_dimension_id_ ).save( current_dimension_id_ );
             MAPBUFFER_REGISTRY.get( old_dim_id ).save();
-            if( !save_dimension_data() ) {
-                active_world->rollback_save_tx();
-                return false;
+            if( save_dimension_data() && player.save_map_memory() ) {
+                active_world->commit_save_tx();
+                saved = true;
             }
-            active_world->commit_save_tx();
         } catch( const std::exception &err ) {
-            active_world->rollback_save_tx();
             popup( _( "Failed to save map data: %s" ), err.what() );
+        }
+        if( !saved ) {
+            active_world->rollback_save_tx();
+            load_npcs();
+            here.spawn_monsters( true );
+            if( in_vehicle ) {
+                here.board_vehicle( player.bub_pos(), &player );
+                player.controlling_vehicle = controlling_vehicle;
+            }
             return false;
         }
     }
 
     add_msg( m_debug, "[DIM] Saved dimension '%s' before leaving", old_dim_id.c_str() );
-
-    player.save_map_memory();
 
     for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; z++ ) {
         here.clear_vehicle_list( z );
@@ -17264,6 +17306,16 @@ void game::quickload()
     }
 
     if( active_world->info->save_exists( save_t::from_save_id( u.get_save_id() ) ) ) {
+        // Their squares would belong to the game that ends here.
+        submap_loader.drain_lazy_loads();
+        try {
+            // First, because a failure must leave the game as it is.
+            active_world->reopen();
+        } catch( const std::exception &err ) {
+            popup( _( "The last save could not be loaded, and this game can no longer be saved.  Try to load again.\n\n%s" ),
+                   err.what() );
+            return;
+        }
         // Clear all registered dimension slots before reloading (see the same pattern in
         // game::unload_ui_state() for rationale — multiple dimensions may be active).
         MAPBUFFER_REGISTRY.for_each( []( const dimension_id &, mapbuffer & buf ) {
@@ -17275,6 +17327,7 @@ void game::quickload()
             setup( false );
         } catch( const std::exception &err ) {
             debugmsg( "Error: %s", err.what() );
+            return;
         }
         load( save_t::from_save_id( u.get_save_id() ) );
     } else {
