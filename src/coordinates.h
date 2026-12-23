@@ -848,14 +848,6 @@ template<typename Point, coords::origin Origin, coords::scale Scale>
 void draw_rough_circle( const std::function<void( coords::coord_point<Point, Origin, Scale> )> &set,
                         coords::coord_point<Point, Origin, Scale> p, int rad );
 
-template<typename Point, coords::origin Origin, coords::scale Scale>
-void draw_circle( const std::function<void( coords::coord_point<Point, Origin, Scale> )> &set,
-                  const rl_vec2d &p, double rad );
-
-template<typename Point, coords::origin Origin, coords::scale Scale>
-void draw_circle( const std::function<void( coords::coord_point<Point, Origin, Scale> )> &set,
-                  coords::coord_point<Point, Origin, Scale> p, int rad );
-
 // Returns a view over every tile position within a single submap, in x-major order.
 // Equivalent to a nested loop over x in [0, SEEX) and y in [0, SEEY).
 //

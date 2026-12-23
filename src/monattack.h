@@ -128,8 +128,6 @@ void taze( monster *z, Creature *target );
 void rifle( monster *z, Creature *target );
 /// Automated MGL
 void frag( monster *z, Creature *target );
-/// Tankbot primary
-void tankgun( monster *z, Creature *target );
 /// ATGM for Beagle
 void atgm( monster *z, Creature *target );
 void flame( monster *z, Creature *target );

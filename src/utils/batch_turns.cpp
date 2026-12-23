@@ -110,25 +110,12 @@ void batch_turns_field(submap& sm, int n) {
         sm.field_cache.end());
 }
 
-void batch_turns_items(submap& sm, int n) {
-    ZoneScoped;
-    if (n <= 0 || sm.active_items.empty()) { return; }
-
-    std::ranges::for_each(
-        sm.active_items.get() | std::views::filter([](const item* it) {
-            return it != nullptr && it->has_explicit_turn_timer();
-        }),
-        [n](item* it) { it->advance_timer(n); });
-}
-
 void run_submap_batch_turns(submap& sm, int n) {
     ZoneScoped;
     TracyPlot("Batch Turns N", static_cast<int64_t>(n));
     if (n <= 0) { return; }
     batch_turns_field(sm, n);
-    // Currently processing items does not work for all types ( charge reducers do not work )
-    // Thus this is currently disfunctional
-    // batch_turns_items( sm, n );
+    // Items do not catch up here: that never worked for all types, such as charge reducers.
     for (const auto& veh_ptr : sm.vehicles) {
         if (veh_ptr) { veh_ptr->update_time(calendar::turn, true); }
     }

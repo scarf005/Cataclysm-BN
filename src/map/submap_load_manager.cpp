@@ -243,14 +243,6 @@ auto submap_load_manager::retained_omt_soft_cap() const -> std::size_t {
     return cache_length * cache_length + current_lazy_border_omt_count();
 }
 
-auto submap_load_manager::retained_omt_hard_cap() const -> std::size_t {
-    return retained_omt_soft_cap() * retained_omt_hard_scale;
-}
-
-auto submap_load_manager::retained_omt_panic_cap() const -> std::size_t {
-    return retained_omt_hard_cap() * retained_omt_panic_scale;
-}
-
 auto submap_load_manager::retained_omt_base_budget() const -> std::size_t {
     const auto cache_length = static_cast<std::size_t>(
         std::clamp(retained_omt_cache_length, 1, 20));

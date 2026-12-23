@@ -153,7 +153,5 @@ auto stomach_contents::get_calories() const -> int { return nutr.kcal; }
 
 void stomach_contents::ate() { last_ate = calendar::turn; }
 
-auto stomach_contents::time_since_ate() const -> time_duration { return calendar::turn - last_ate; }
-
 // sets default stomach contents when starting the game
 void Character::initialize_stomach_contents() { stomach = stomach_contents(); }

@@ -583,8 +583,6 @@ class Character : public Creature, public location_visitable<Character>
         char_encumbrance_data get_encumbrance() const;
         /** Get encumbrance for all body parts as if `new_item` was also worn. */
         char_encumbrance_data get_encumbrance( const item &new_item ) const;
-        /** Get encumbrance penalty per layer & body part */
-        int extra_encumbrance( layer_level level, const bodypart_str_id &bp ) const;
 
         /** Returns true if the character is wearing power armor */
         bool is_wearing_power_armor( bool *hasHelmet = nullptr ) const;
@@ -1442,10 +1440,6 @@ class Character : public Creature, public location_visitable<Character>
          * the player inventory, the weapon slot and the worn items. */
         std::bitset<std::numeric_limits<char>::max()> allocated_invlets() const;
 
-        /**
-         * Whether the player carries an active item of the given item type.
-         */
-        bool has_active_item( const itype_id &id ) const;
         bool has_active_item_with_action( const std::string &use ) const;
         detached_ptr<item> remove_primary_weapon();
         bool has_mission_item( int mission_id ) const;
@@ -1616,10 +1610,6 @@ class Character : public Creature, public location_visitable<Character>
         /** Returns the first worn item with a given flag. */
         const item *item_worn_with_flag( const flag_id &flag,
                                          const bodypart_id &bp = bodypart_str_id::NULL_ID() ) const;
-        /** Returns true if the player is wearing an item with the given flag. */
-        bool worn_with_quality( const quality_id &qual, const bodypart_id &bp ) const;
-        /** Returns the first worn item with a given quality. */
-        const item *item_worn_with_quality( const quality_id &qual, const bodypart_id &bp ) const;
         /** Returns true if the player is wearing an item with the given id. */
         bool worn_with_id( const itype_id &item_id,
                            const bodypart_id &bp = bodypart_str_id::NULL_ID() ) const;
@@ -1929,10 +1919,6 @@ class Character : public Creature, public location_visitable<Character>
         void cancel_activity();
         void cancel_stashed_activity();
         player_activity &get_stashed_activity() const;
-        std::unique_ptr<player_activity> remove_stashed_activity();
-        void set_stashed_activity( std::unique_ptr<player_activity> &&act );
-        void set_stashed_activity( std::unique_ptr<player_activity> &&act,
-                                   std::unique_ptr<player_activity> &&act_back );
         bool has_stashed_activity() const;
         void initialize_stomach_contents();
 
@@ -1940,8 +1926,6 @@ class Character : public Creature, public location_visitable<Character>
         float metabolic_rate_base() const;
         /** Current metabolic rate due to traits, hunger, speed, etc. */
         float metabolic_rate() const;
-        // Your mass + "kg/lbs"
-        std::string get_weight_string() const;
         // gets the max value healthy you can be
         int get_max_healthy() const;
         // calculates the BMI
@@ -2518,13 +2502,6 @@ class Character : public Creature, public location_visitable<Character>
         void suffer_from_artifacts();
         void suffer_from_stimulants( int current_stim );
         void suffer_without_sleep( int sleep_deprivation );
-        /**
-         * Check whether the other creature is in range and can be seen by this creature.
-         * @param critter Creature to check for visibility
-         * @param range The maximal distance (@ref rl_dist), creatures at this distance or less
-         * are included.
-         */
-        bool is_visible_in_range( const Creature &critter, int range ) const;
 
         activity_ptr destination_activity;
         // A unique ID number, assigned by the game class. Values should never be reused.

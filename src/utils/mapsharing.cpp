@@ -20,11 +20,8 @@ void MAP_SHARING::setCompetitive(bool mode) { MAP_SHARING::competitive = mode; }
 auto MAP_SHARING::isCompetitive() -> bool { return MAP_SHARING::competitive; }
 
 void MAP_SHARING::setWorldmenu(bool mode) { MAP_SHARING::worldmenu = mode; }
-auto MAP_SHARING::isWorldmenu() -> bool { return MAP_SHARING::worldmenu; }
 
 auto MAP_SHARING::isAdmin() -> bool { return admins.contains(getUsername()); }
-
-void MAP_SHARING::setAdmins(const std::set<std::string>& names) { MAP_SHARING::admins = names; }
 
 void MAP_SHARING::addAdmin(const std::string& name) {
     MAP_SHARING::admins.insert(name);
@@ -32,10 +29,6 @@ void MAP_SHARING::addAdmin(const std::string& name) {
 }
 
 auto MAP_SHARING::isDebugger() -> bool { return debuggers.contains(getUsername()); }
-
-void MAP_SHARING::setDebuggers(const std::set<std::string>& names) {
-    MAP_SHARING::debuggers = names;
-}
 
 void MAP_SHARING::addDebugger(const std::string& name) { MAP_SHARING::debuggers.insert(name); }
 

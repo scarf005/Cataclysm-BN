@@ -3989,56 +3989,6 @@ void mm_region::deserialize( JsonIn &jsin )
     jsin.end_array();
 }
 
-void map_memory::load_legacy( JsonIn &jsin )
-{
-    struct mig_elem {
-        int symbol;
-        memorized_terrain_tile tile;
-    };
-    std::map<tripoint_abs_ms, mig_elem> elems;
-
-    jsin.start_array();
-    jsin.start_array();
-    while( !jsin.end_array() ) {
-        jsin.start_array();
-        tripoint_abs_ms p;
-        p.x() = jsin.get_int();
-        p.y() = jsin.get_int();
-        p.z() = jsin.get_int();
-        mig_elem &elem = elems[p];
-        elem.tile.tile = jsin.get_string();
-        elem.tile.subtile = jsin.get_int();
-        elem.tile.rotation = jsin.get_int();
-        jsin.end_array();
-    }
-    jsin.start_array();
-    while( !jsin.end_array() ) {
-        jsin.start_array();
-        tripoint_abs_ms p;
-        p.x() = jsin.get_int();
-        p.y() = jsin.get_int();
-        p.z() = jsin.get_int();
-        elems[p].symbol = jsin.get_int();
-        jsin.end_array();
-    }
-    jsin.end_array();
-
-    replaced();
-    for( const std::pair<const tripoint_abs_ms, mig_elem> &elem : elems ) {
-        const auto cp = project_remain<coords::sm>( elem.first );
-        shared_ptr_fast<mm_submap> sm = find_submap( cp.quotient_tripoint );
-        if( !sm ) {
-            sm = allocate_submap( cp.quotient_tripoint );
-        }
-        if( elem.second.tile != mm_submap::default_tile ) {
-            sm->set_tile( cp.remainder, elem.second.tile );
-        }
-        if( elem.second.symbol != mm_submap::default_symbol ) {
-            sm->set_symbol( cp.remainder, elem.second.symbol );
-        }
-    }
-}
-
 void point::deserialize( JsonIn &jsin )
 {
     jsin.start_array();

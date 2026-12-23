@@ -3731,12 +3731,6 @@ double npc_ai::melee_value( const Character &who, const item &weap )
     return std::max( 0.0, my_value );
 }
 
-double npc_ai::unarmed_value( const Character &who )
-{
-    // TODO: Martial arts
-    return melee_value( who, null_item_reference() );
-}
-
 void avatar_funcs::try_disarm_npc( avatar &you, npc &target )
 {
     if( !target.is_armed() ) {

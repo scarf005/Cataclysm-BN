@@ -42,11 +42,6 @@ Trait_list trait_group::traits_from( const Trait_group_tag &gid, bool male )
     return result;
 }
 
-bool trait_group::group_contains_trait( const Trait_group_tag &gid, const trait_id &tid )
-{
-    return mutation_branch::get_group( gid )->has_trait( tid );
-}
-
 void trait_group::load_trait_group( const JsonObject &jsobj, const Trait_group_tag &gid,
                                     const std::string &subtype )
 {

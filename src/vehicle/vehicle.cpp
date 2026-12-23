@@ -1265,8 +1265,6 @@ void vehicle::drive_to_local_target(const tripoint_abs_ms& target, bool follow_p
     selfdrive(point(turn_x, accel_y));
 }
 
-auto vehicle::get_autodrive_target() -> tripoint_abs_ms { return autodrive_local_target; }
-
 auto vehicle::get_angle_from_targ(const tripoint_abs_ms& targ) -> units::angle {
     auto vehpos = abs_ms_location();
     rl_vec2d facevec = face_vec();
@@ -7568,10 +7566,6 @@ auto vehicle::part(int part_num) -> vehicle_part& { return parts[part_num]; }
 
 auto vehicle::cpart(int part_num) const -> const vehicle_part& {
     return const_cast<vehicle_part&>(parts[part_num]);
-}
-
-auto vehicle::valid_part(int part_num) const -> bool {
-    return part_num >= 0 && part_num < static_cast<int>(parts.size());
 }
 
 auto vehicle::advance_precalc_mounts(const tripoint_abs_ms& src) -> std::set<int> {

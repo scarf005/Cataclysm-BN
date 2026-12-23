@@ -297,11 +297,6 @@ public:
 
     auto get_npcs_near(const tripoint_abs_sm& p, int radius) -> std::vector<shared_ptr_fast<npc>>;
     /**
-     * Get all (currently loaded!) npcs that have a companion
-     * mission set.
-     */
-    auto get_companion_mission_npcs(int range = 100) -> std::vector<shared_ptr_fast<npc>>;
-    /**
      * Uses overmap terrain coordinates, this also means radius is
      * in overmap terrain.
      * A radius of 0 returns all npcs that are on that specific
@@ -437,9 +432,6 @@ public:
     using t_extras_vector = std::vector<t_point_with_extra>;
     auto get_all_extras(int z) -> t_extras_vector {
         return get_extras(z, nullptr); // NULL => don't filter extras
-    }
-    auto find_extras(int z, const std::string& pattern) -> t_extras_vector {
-        return get_extras(z, &pattern); // filter with pattern
     }
     /**
      * Signal nearby hordes to move to given location.

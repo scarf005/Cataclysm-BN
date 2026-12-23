@@ -586,7 +586,6 @@ public:
     void autopilot_patrol();
     auto get_angle_from_targ(const tripoint_abs_ms& targ) -> units::angle;
     void drive_to_local_target(const tripoint_abs_ms& target, bool follow_protocol);
-    auto get_autodrive_target() -> tripoint_abs_ms;
     // Drive automatically towards some destination for one turn.
     auto do_autodrive(Character& driver) -> autodrive_result;
     // Stop any kind of automatic vehicle control and apply the brakes.
@@ -1653,8 +1652,6 @@ public:
     auto part(int part_num) -> vehicle_part&;
     // Same as vehicle::part() except with const binding
     auto cpart(int part_num) const -> const vehicle_part&;
-    // Determines whether the given part_num is valid for this vehicle
-    auto valid_part(int part_num) const -> bool;
     // Updates the internal precalculated mount offsets after the vehicle has been displaced
     // used in map::displace_vehicle()
     auto advance_precalc_mounts(const tripoint_abs_ms& src) -> std::set<int>;

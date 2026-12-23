@@ -80,13 +80,6 @@ class distribution_grid
         /// including any grids linked via grid_link_tile portals.
         auto get_power_stat() const -> power_stat;
 
-        /**
-         * Apply a net power delta (in watt-turns) to this grid's batteries.
-         * Positive @p delta_w charges, negative discharges.  Clamps to int
-         * before forwarding to mod_resource() to handle large batch values.
-         */
-        void apply_net_power( int64_t delta_w );
-
     private:
         /// Local-only stat (no portal chaining). Used internally by get_power_stat().
         auto get_power_stat_local() const -> power_stat;

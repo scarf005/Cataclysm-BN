@@ -210,7 +210,6 @@ class mod_manager
          */
         void add_mods( std::vector<MOD_INFORMATION> &&list );
 
-        void remove_mod( const mod_id &ident );
         void remove_invalid_mods( t_mod_list &mods ) const;
         void load_replacement_mods( const std::string &path );
 

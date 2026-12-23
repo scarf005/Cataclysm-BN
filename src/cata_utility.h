@@ -64,18 +64,6 @@ requires std::is_integral_v<T> {
 }
 
 /**
- * Determine whether a value is between two given boundaries.
- *
- * @param test Value to be tested.
- * @param down Lower boundary for value.
- * @param up Upper boundary for value.
- *
- * @return True if test value is greater than lower boundary and less than upper
- *         boundary, otherwise returns false.
- */
-bool isBetween( int test, int down, int up );
-
-/**
  * Basic logistic function.
  *
  * Calculates the value at a single point on a standard logistic curve.
@@ -406,14 +394,6 @@ struct variant_cast_impl<Static, std::variant<Ts...>> {
     }
 };
 } // namespace detail
-
-/// If the value on source variant does have a valid destination type on destination, throws std::bad_variant_access
-template<typename T, typename U>
-auto dynamic_variant_cast( const U &from ) -> T
-{
-    auto caster = detail::variant_cast_impl<false, T> {};
-    return caster( from );
-}
 
 /// All types on source variant must have a valid destination type on destination, checked at compile time
 template<typename T, typename U>

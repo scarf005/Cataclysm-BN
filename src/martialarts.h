@@ -28,10 +28,6 @@ class weapon_category
 
         static const std::vector<weapon_category> &get_all();
 
-        const weapon_category_id &getId() const {
-            return id;
-        }
-
         const translation &name() const {
             return name_;
         }
@@ -281,8 +277,6 @@ class martialart
         bool weapon_valid( const item &it ) const;
         // Getter for Character style change message
         std::string get_initiate_avatar_message() const;
-        // Getter for NPC style change message
-        std::string get_initiate_npc_message() const;
 
         matype_id id;
         bool was_loaded = false;

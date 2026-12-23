@@ -115,7 +115,6 @@ inline void wprintw( const window &win, const char *const fmt, Args &&... args )
     return wprintw( win, string_format( fmt, std::forward<Args>( args )... ) );
 }
 
-void resizeterm();
 void werase( const window &win );
 void init_pair( short pair, base_color f, base_color b );
 void wmove( const window &win, point p );

@@ -62,7 +62,6 @@ public:
     auto get_dependencies_of_X_as_nodes(mod_id key) const -> std::vector<dependency_node*>;
     // Downward by key
     auto get_dependents_of_X_as_strings(mod_id key) const -> std::vector<mod_id>;
-    auto get_dependents_of_X_as_nodes(mod_id key) const -> std::vector<dependency_node*>;
 
     auto is_available(mod_id key) const -> bool;
     auto get_node(mod_id key) const -> dependency_node*;

@@ -105,28 +105,8 @@ struct uilist_entry {
         return *this;
     }
 
-    uilist_entry &with_hotkey( int K ) {
-        hotkey = K;
-        return *this;
-    }
-
     uilist_entry &with_enabled( bool E ) {
         enabled = E;
-        return *this;
-    }
-
-    uilist_entry &with_descr( std::string s ) {
-        desc = std::move( s );
-        return *this;
-    }
-
-    uilist_entry &with_ctxt( std::string s ) {
-        ctxt = std::move( s );
-        return *this;
-    }
-
-    uilist_entry &with_hk_color( nc_color c ) {
-        hotkey_color = c;
         return *this;
     }
 
@@ -302,10 +282,6 @@ class uilist // NOLINT(cata-xy)
          * Repopulate filtered entries list (fentries) and set fselected accordingly.
          */
         void filterlist();
-        /**
-         * Filter by predicate. Index of uilist_entry in a vector will be passed in.
-         */
-        void filterpredicate( const std::function<bool( int )> &predicate );
         /**
          * Clear current filter string and repopulate filtered entries.
          */

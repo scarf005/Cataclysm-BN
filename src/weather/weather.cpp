@@ -1002,29 +1002,6 @@ auto get_wind_color(units::speed wind) -> nc_color {
     return windcolor;
 }
 
-auto get_shortdirstring(int angle) -> std::string {
-    std::string dirstring;
-    int dirangle = angle;
-    if (dirangle <= 23 || dirangle > 338) {
-        dirstring = _("N");
-    } else if (dirangle <= 68) {
-        dirstring = _("NE");
-    } else if (dirangle <= 113) {
-        dirstring = _("E");
-    } else if (dirangle <= 158) {
-        dirstring = _("SE");
-    } else if (dirangle <= 203) {
-        dirstring = _("S");
-    } else if (dirangle <= 248) {
-        dirstring = _("SW");
-    } else if (dirangle <= 293) {
-        dirstring = _("W");
-    } else {
-        dirstring = _("NW");
-    }
-    return dirstring;
-}
-
 auto get_dirstring(int angle) -> std::string {
     // Convert angle to cardinal directions
     std::string dirstring;

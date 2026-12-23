@@ -1434,15 +1434,6 @@ auto overmapbuffer::get_overmaps_near(const point_abs_sm& p, const int radius)
     return get_overmaps_near(tripoint_abs_sm(p, 0), radius);
 }
 
-auto overmapbuffer::get_companion_mission_npcs(int range) -> std::vector<shared_ptr_fast<npc>> {
-    std::vector<shared_ptr_fast<npc>> available;
-    // TODO: this is an arbitrary radius, replace with something sane.
-    for (const auto& npc_ : get_npcs_near_player(range)) {
-        if (npc_->has_companion_mission()) { available.push_back(npc_); }
-    }
-    return available;
-}
-
 // If z == INT_MIN, allow all z-levels
 auto overmapbuffer::get_npcs_near(const tripoint_abs_sm& p, int radius)
     -> std::vector<shared_ptr_fast<npc>> {

@@ -16,7 +16,6 @@ public:
     // Test if oter meets the terrain restrictions.
     auto test(const oter_id& oter) const -> bool;
     auto get_all_terrains() const -> std::vector<oter_type_id>;
-    auto get_random_terrain() const -> oter_type_id;
 
 public:
     // Used by generic_factory

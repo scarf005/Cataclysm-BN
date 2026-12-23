@@ -295,8 +295,6 @@ private:
 
     auto current_lazy_border_omt_count() const -> std::size_t;
     auto retained_omt_soft_cap() const -> std::size_t;
-    auto retained_omt_hard_cap() const -> std::size_t;
-    auto retained_omt_panic_cap() const -> std::size_t;
     auto retained_omt_base_budget() const -> std::size_t;
     auto retain_omt(const omt_column_key& key) -> void;
     auto erase_retained_omt(const omt_column_key& key) -> void;

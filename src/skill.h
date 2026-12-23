@@ -69,10 +69,6 @@ class Skill
         std::string description() const {
             return _description.translated();
         }
-        int get_companion_skill_practice( const std::string &companion_skill ) const {
-            return _companion_skill_practice.find( companion_skill ) == _companion_skill_practice.end() ? 0 :
-                   _companion_skill_practice.at( companion_skill );
-        }
         skill_displayType_id display_category() const {
             return _display_type;
         }
@@ -144,10 +140,6 @@ class SkillLevel
 
         int exercise( bool raw = false ) const {
             return raw ? _exercise : _exercise / ( ( _level + 1 ) * ( _level + 1 ) );
-        }
-
-        int exercised_level() const {
-            return level() * level() * 100 + exercise();
         }
 
         void train( int amount, bool skip_scaling = false );

@@ -144,17 +144,6 @@ bool remove_tree( const std::string &path )
     return true;
 }
 
-const char *cata_files::eol()
-{
-#if defined(_WIN32)
-    // NOLINTNEXTLINE(cata-text-style): carriage return is necessary here
-    static const char local_eol[] = "\r\n";
-#else
-    static const char local_eol[] = "\n";
-#endif
-    return local_eol;
-}
-
 std::string read_entire_file( const std::string &path )
 {
     cata_ifstream infile;
@@ -186,13 +175,6 @@ std::string read_entire_file( const std::string &path )
 
 namespace
 {
-
-// TODO: move elsewhere.
-template <typename T, size_t N>
-inline size_t sizeof_array( T const( & )[N] ) noexcept
-{
-    return N;
-}
 
 //--------------------------------------------------------------------------------------------------
 // For non-empty path, call function for each file at path.

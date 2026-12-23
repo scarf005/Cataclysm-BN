@@ -433,9 +433,6 @@ class ExplosionProcess
         static bool dist_comparator( dist_point_pair a, dist_point_pair b ) {
             return a.first < b.first;
         };
-        static bool time_comparator( const time_event_pair &a, const time_event_pair &b ) {
-            return a.first < b.first;
-        };
 
         void update_timings() {
             if( !is_animated() ) {

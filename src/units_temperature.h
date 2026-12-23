@@ -13,26 +13,6 @@ constexpr double fahrenheit_to_celsius( double fahrenheit )
 }
 
 /**
- * Convert a temperature from degrees Fahrenheit to Kelvin.
- *
- * @return Temperature in degrees K.
- */
-constexpr double fahrenheit_to_kelvin( double fahrenheit )
-{
-    return fahrenheit_to_celsius( fahrenheit ) + 273.15;
-}
-
-/**
- * Convert a temperature from Kelvin to degrees Fahrenheit.
- *
- * @return Temperature in degrees C.
- */
-constexpr double kelvin_to_fahrenheit( double kelvin )
-{
-    return 1.8 * ( kelvin - 273.15 ) + 32;
-}
-
-/**
  * Convert a temperature from Celsius to degrees Fahrenheit.
  *
  * @return Temperature in degrees F.

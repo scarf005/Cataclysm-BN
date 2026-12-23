@@ -20,9 +20,6 @@
 static constexpr int MAX_FAC_NAME_SIZE = 40;
 
 std::string fac_ranking_text( int val );
-std::string fac_respect_text( int val );
-std::string fac_wealth_text( int val, int size );
-std::string fac_combat_ability_text( int val );
 
 class JsonIn;
 class JsonObject;
@@ -106,8 +103,6 @@ class faction : public faction_template
 
         LUA_TYPE_OPS( faction, id );
 
-        std::string food_supply_text();
-        nc_color food_supply_color();
 
         auto relationship_flags_with( const faction_id &other_id ) const
         -> const std::bitset<npc_factions::rel_types> *;

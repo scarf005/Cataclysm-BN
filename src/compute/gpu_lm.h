@@ -156,7 +156,7 @@ auto compute_light_radius(float luminance) -> float;
 
 // ---------------------------------------------------------------------------
 // run_gpu_lighting_params
-// Input to run_gpu_lighting.  Uses an options struct because there are more
+// Input to begin_gpu_lighting.  Uses an options struct because there are more
 // than three parameters.
 // ---------------------------------------------------------------------------
 struct run_gpu_lighting_params {
@@ -261,10 +261,6 @@ auto begin_gpu_lighting(SDL_GPUDevice* device, run_gpu_lighting_params const& p)
 // requested CPU cache data, and commit resident input/output validity.
 auto finish_gpu_lighting(SDL_GPUDevice* device, gpu_lighting_work const& work) -> bool;
 
-// Synchronous compatibility wrapper for callers that still need completed CPU
-// data before returning.
-auto run_gpu_lighting(SDL_GPUDevice* device, run_gpu_lighting_params const& p) -> bool;
-
 // ---------------------------------------------------------------------------
 // run_gpu_visibility_params
 // Input to the final visibility classification compute pass.
@@ -311,53 +307,6 @@ auto adopt_gpu_visibility(SDL_GPUDevice* device, run_gpu_visibility_params const
 /// Finish a submitted visibility pass and unpack the downloaded lit_level values
 /// into level_cache::visibility_cache for every z-level.
 auto finish_gpu_visibility(SDL_GPUDevice* device, gpu_visibility_work const& work) -> bool;
-
-// Synchronous compatibility wrapper for current callers.
-auto run_gpu_visibility(SDL_GPUDevice* device, run_gpu_visibility_params const& p) -> bool;
-
-struct GpuSightPair {
-    int32_t from_x;
-    int32_t from_y;
-    int32_t from_z_idx;
-    int32_t to_x;
-    int32_t to_y;
-    int32_t to_z_idx;
-    int32_t range;
-    uint32_t _pad;
-};
-static_assert(sizeof(GpuSightPair) == 32);
-
-struct run_gpu_sight_pairs_params {
-    map const* m = nullptr;
-    std::vector<GpuSightPair> const* pairs = nullptr;
-    std::vector<uint32_t>* results = nullptr;
-    int zlev = 0;
-};
-
-struct begin_gpu_sight_pairs_params {
-    map const* m = nullptr;
-    std::vector<GpuSightPair> const* pairs = nullptr;
-    int zlev = 0;
-};
-
-struct resident_sight_pair_inputs_params {
-    SDL_GPUDevice* device = nullptr;
-    map const* m = nullptr;
-    std::vector<GpuSightPair> const* pairs = nullptr;
-    int zlev = 0;
-};
-
-struct gpu_sight_pairs_work {
-    uint64_t id = 0;
-};
-
-auto resident_lighting_ready_for_sight_pairs(resident_sight_pair_inputs_params const& p) -> bool;
-auto begin_gpu_sight_pairs(SDL_GPUDevice* device, begin_gpu_sight_pairs_params const& p)
-    -> gpu_sight_pairs_work;
-auto finish_gpu_sight_pairs(
-    SDL_GPUDevice* device, gpu_sight_pairs_work const& work, std::vector<uint32_t>& results)
-    -> bool;
-auto run_gpu_sight_pairs(SDL_GPUDevice* device, run_gpu_sight_pairs_params const& p) -> bool;
 
 // Release all GPU pipeline objects owned by the lm module.
 // Called from cata_gpu::shutdown() before the device is destroyed.

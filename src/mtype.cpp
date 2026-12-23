@@ -147,16 +147,6 @@ std::vector<std::string> mtype::species_descriptions() const
     return ret;
 }
 
-bool mtype::same_species( const mtype &other ) const
-{
-    for( auto &s : species_ptrs ) {
-        if( other.in_species( *s ) ) {
-            return true;
-        }
-    }
-    return false;
-}
-
 field_type_id mtype::bloodType() const
 {
     if( has_flag( MF_ACID_BLOOD ) )
@@ -232,12 +222,6 @@ itype_id mtype::get_meat_itype() const
         }
     }
     return itype_id::NULL_ID();
-}
-
-int mtype::get_meat_chunks_count() const
-{
-    const float ch = to_gram( weight ) * ( 0.40f - 0.02f * std::log10( to_gram( weight ) ) );
-    return static_cast<int>( ch / to_gram( get_meat_itype()->weight ) );
 }
 
 std::string mtype::get_description() const

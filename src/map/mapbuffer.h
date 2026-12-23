@@ -170,7 +170,6 @@ public:
         -> std::optional<mapbuffer_abs_tile_with_vehicle_view>;
     auto get_submap_view(const tripoint_abs_sm& p) const
         -> std::optional<mapbuffer_abs_submap_view>;
-    auto get_omt_view(const tripoint_abs_omt& p) const -> std::optional<mapbuffer_abs_omt_view>;
 
 private:
     mapbuffer* buffer_ = nullptr;
@@ -230,9 +229,6 @@ public:
         -> std::optional<mapbuffer_abs_omt_view>;
     auto for_each_simulated_submap(const std::function<void(const tripoint_abs_sm&, submap&)>& fn)
         -> void;
-    auto simulated_submap_positions() const -> std::vector<tripoint_abs_sm>;
-    auto simulated_submap_views() -> std::vector<mapbuffer_abs_submap_view>;
-    auto simulated_submap_views(int zlev) -> std::vector<mapbuffer_abs_submap_view>;
     auto mark_submap_caches_dirty(const mapbuffer_mark_submap_caches_dirty_options& options)
         -> void;
     auto clear_spawns(const mapbuffer_submap_bounds_mutation_options& options) -> void;
@@ -390,7 +386,6 @@ public:
     auto refresh_active_item_submap_index(
         const tripoint_abs_sm& p, mapbuffer_lookup_options options = {}) -> bool;
     auto forget_active_item_submap_index(const tripoint_abs_sm& p) -> void;
-    auto clear_active_item_submap_index() -> void;
     /// A copy, for worker threads add submaps meanwhile.
     auto get_submaps_with_active_items() const -> std::set<tripoint_abs_sm>;
     auto get_active_items_in_radius(
@@ -399,7 +394,6 @@ public:
         const tripoint_abs_ms& p, mapbuffer_lookup_options options = {}) -> bool;
     auto refresh_luminous_item_submap_index(
         const tripoint_abs_sm& p, mapbuffer_lookup_options options = {}) -> bool;
-    auto forget_luminous_item_submap_index(const tripoint_abs_sm& p) -> void;
     /// A copy, for worker threads add submaps meanwhile.
     auto get_submaps_with_luminous_items() const -> std::set<tripoint_abs_sm>;
 

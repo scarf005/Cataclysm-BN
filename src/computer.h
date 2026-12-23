@@ -111,7 +111,6 @@ class computer
         computer( const std::string &new_name, int new_security );
 
         // Initialization
-        void set_security( int Security );
         void add_option( const computer_option &opt );
         void add_option( const std::string &opt_name, computer_action action, int security );
         void add_failure( const computer_failure &failure );

@@ -695,10 +695,6 @@ auto enchantment::calc_bonus(enchantment_value_id value, double base, bool round
     return ret;
 }
 
-auto enchantment::mult_bonus(enchantment_value_id value_type, int base_value) const -> int {
-    return get_value_multiply(value_type) * base_value;
-}
-
 void enchantment::activate_effects(Character& you) const {
     for (const std::pair<efftype_id, int> eff : ench_effects) {
         you.add_effect(eff.first, 1_seconds, bodypart_str_id::NULL_ID(), eff.second);
@@ -787,21 +783,6 @@ bool enchantment::operator<(const enchantment& rhs) const {
                     rhs.hit_you_effect, rhs.intermittent_activation, rhs.conditions,
                     rhs.immune_effects, rhs.immune_fields, rhs.flags, rhs.special_visions);
 }
-
-namespace {
-
-template <float mutation_branch::* First>
-auto is_set_value(const trait_id& mut, float val) -> bool {
-    return (*mut).*First == val;
-}
-
-template <float mutation_branch::* First, float mutation_branch::*... Rest,
-          std::enable_if_t<(sizeof...(Rest) > 0), bool> NonEmpty = false>
-auto is_set_value(const trait_id& mut, float val) -> bool {
-    return (*mut).*First == val && is_set_value<Rest...>(mut, val);
-}
-
-} // namespace
 
 void enchantment::finalize() {
     const char* ench_desc = id.is_empty() ? "An inline enchantment" : "Enchantment";

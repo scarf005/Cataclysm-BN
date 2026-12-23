@@ -58,11 +58,6 @@ int modulo( int v, int m )
     return r >= 0 ? r : r + ( m * ( 1 - r / m ) );
 }
 
-bool isBetween( int test, int down, int up )
-{
-    return test > down && test < up;
-}
-
 // --- Library functions ---
 // This stuff could be moved elsewhere, but there
 // doesn't seem to be a good place to put it right now.

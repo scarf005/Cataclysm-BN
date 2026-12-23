@@ -886,25 +886,6 @@ auto sfx::stop_sound_effect_fade( const channel channel, const int duration ) ->
     }
 }
 
-auto sfx::stop_sound_effect_timed( const channel channel, const int time ) -> void
-{
-    if( protocol_engine() ) {
-        if( channel != channel::any ) { engine_client::presentation::record_channel_stop( channel, time ); }
-        return;
-    }
-    if( test_mode ) {
-        return;
-    }
-    if( channel == channel::any ) {
-        return;
-    }
-    const int idx = static_cast<int>( channel );
-    if( channel_tracks[idx] ) {
-        // SDL3_mixer has no expire-after-N-ms equivalent; treat time as fade-out duration
-        MIX_StopTrack( channel_tracks[idx], ms_to_frames( time ) );
-    }
-}
-
 auto sfx::set_channel_volume( const channel channel, const int volume ) -> int
 {
     if( protocol_engine() ) {

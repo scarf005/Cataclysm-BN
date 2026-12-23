@@ -734,17 +734,8 @@ class item : public location_visitable<item>, public game_object<item>
         /**
          * Returns true if this item is currently active and uses an explicit
          * per-turn integer countdown counter (itype::countdown_interval > 0).
-         * Used by batch_turns_items() to identify items that need timer advance.
          */
         bool has_explicit_turn_timer() const;
-
-        /**
-         * Advance the item's countdown counter by @p n turns (batch catchup).
-         * Clamps the counter at 0; does NOT fire the countdown_action — that
-         * happens on the next normal in-bubble process_items() call.
-         * No-op if has_explicit_turn_timer() is false.
-         */
-        void advance_timer( int n );
 
         /**
          * Consumes specified charges (or fewer) from this and any contained items
@@ -1305,7 +1296,6 @@ class item : public location_visitable<item>, public game_object<item>
         void process_artifact( player *carrier );
         void process_relic( Character *carrier );
 
-        bool destroyed_at_zero_charges() const;
         // Most of the is_whatever() functions call the same function in our itype
         bool is_null() const; // True if type is NULL, or points to the null item (id == 0)
         bool is_comestible() const;
@@ -1335,7 +1325,6 @@ class item : public location_visitable<item>, public game_object<item>
         bool is_transformable() const;
         bool is_artifact() const;
         bool is_relic( bool not_itype = false ) const;
-        bool is_pocket_dimension_key() const;
         bool is_bucket() const;
         bool is_bucket_nonempty() const;
 
@@ -1366,8 +1355,6 @@ class item : public location_visitable<item>, public game_object<item>
 
         /** Returns energy of one charge of this item as fuel for an engine. */
         float fuel_energy() const;
-        /** Returns the id of the terrain that pumps this fuel, if any. */
-        ter_id fuel_pump_terrain() const;
         bool has_explosion_data() const;
         struct fuel_explosion get_explosion_data();
         float get_kcal_mult() const;
@@ -2673,7 +2660,6 @@ class item : public location_visitable<item>, public game_object<item>
         int kill_count();
 };
 
-bool item_compare_by_charges( const item &left, const item &right );
 bool item_ptr_compare_by_charges( const item *left, const item *right );
 
 /**
@@ -2742,10 +2728,6 @@ struct cable_connection_data {
 
     bool character_connected() const {
         return con1.is_character() || con2.is_character();
-    }
-
-    bool has_map_connection() const {
-        return con1.map_point() || con2.map_point();
     }
 
     bool intermap_connection() const {

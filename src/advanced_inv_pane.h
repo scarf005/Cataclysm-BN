@@ -55,9 +55,6 @@ class advanced_inventory_pane
         aim_location get_area() const {
             return area;
         }
-        bool prev_in_vehicle() const {
-            return prev_viewing_cargo;
-        }
         bool in_vehicle() const {
             return viewing_cargo;
         }

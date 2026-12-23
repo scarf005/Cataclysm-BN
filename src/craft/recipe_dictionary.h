@@ -25,9 +25,6 @@ public:
     /** Returns all recipes that can be automatically learned */
     auto all_autolearn() const -> const std::set<const recipe*>& { return autolearn; }
 
-    /** Returns all blueprints */
-    auto all_blueprints() const -> const std::set<const recipe*>& { return blueprints; }
-
     auto size() const -> size_t;
     auto begin() const -> std::map<recipe_id, recipe>::const_iterator;
     auto end() const -> std::map<recipe_id, recipe>::const_iterator;

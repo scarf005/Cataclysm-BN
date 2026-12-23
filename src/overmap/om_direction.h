@@ -32,15 +32,6 @@ constexpr auto get_suffix(type dir) -> const std::string& {
     }
 }
 
-/** Returns number of clockwise rotations needed to reach this direction from 'north'. */
-constexpr auto get_num_cw_rotations(type dir) -> int {
-    if (dir == type::invalid) {
-        return invalid_dir_rotations;
-    } else {
-        return all_cw_rotations[static_cast<size_t>(dir)];
-    }
-}
-
 /** Returns number of counterclockwise rotations needed to reach this direction from 'north'. */
 constexpr auto get_num_ccw_rotations(type dir) -> int {
     if (dir == type::invalid) {

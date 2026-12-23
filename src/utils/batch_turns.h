@@ -23,16 +23,7 @@ class submap;
 void batch_turns_field(submap& sm, int n);
 
 /**
- * Advance explicit per-turn item countdown counters by @p n turns.
- * Only affects items whose itype has countdown_interval > 0 and are currently
- * active.  Counters clamp at 0; the countdown_action fires on the next
- * normal in-bubble process_items() call (not here, to avoid side-effects
- * in out-of-bubble context).
- */
-void batch_turns_items(submap& sm, int n);
-
-/**
- * Convenience wrapper: calls batch_turns_field, batch_turns_items, and
+ * Convenience wrapper: calls batch_turns_field and
  * vehicle::update_time for every vehicle on the submap.  Intended for use
  * immediately before submap actualization.
  */

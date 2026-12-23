@@ -679,16 +679,6 @@ void player_activity::canceled( Character &who )
     }
 }
 
-template <typename T>
-bool containers_equal( const T &left, const T &right )
-{
-    if( left.size() != right.size() ) {
-        return false;
-    }
-
-    return std::equal( left.begin(), left.end(), right.begin() );
-}
-
 bool player_activity::can_resume_with( const player_activity &other, const Character &who ) const
 {
     // Should be used for relative positions
@@ -745,18 +735,6 @@ bool player_activity::is_distraction_ignored( distraction_type type ) const
 void player_activity::ignore_distraction( distraction_type type )
 {
     ignored_distractions.emplace( type );
-}
-
-void player_activity::allow_distractions()
-{
-    ignored_distractions.clear();
-}
-
-void player_activity::inherit_distractions( const player_activity &other )
-{
-    for( auto &type : other.ignored_distractions ) {
-        ignore_distraction( type );
-    }
 }
 
 

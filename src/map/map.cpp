@@ -3358,15 +3358,6 @@ auto map::has_adjacent_furniture_with(
     return false;
 }
 
-auto map::has_adjacent_terrain_with(
-    const tripoint_bub_ms& p, const std::function<bool(const ter_t&)>& filter) -> bool {
-    for (const auto& adj : points_in_radius(p, 1)) {
-        if (filter(ter(adj).obj())) { return true; }
-    }
-
-    return false;
-}
-
 auto map::has_nearby(
     const tripoint_bub_ms& p, const std::function<bool(map& m, const tripoint_bub_ms& p)>& pred,
     int radius) -> bool {
@@ -3389,15 +3380,6 @@ auto map::has_nearby_table(const tripoint_bub_ms& p, int radius) -> bool {
         const optional_vpart_position vp = veh_at(p);
         if (has_flag("FLAT_SURF", pt)) { return true; }
         if (vp && (vp->vehicle().has_part("FLAT_SURF"))) { return true; }
-    }
-    return false;
-}
-
-auto map::has_nearby_chair(const tripoint_bub_ms& p, int radius) -> bool {
-    for (const tripoint_bub_ms& pt : points_in_radius(p, radius)) {
-        const optional_vpart_position vp = veh_at(pt);
-        if (has_flag("CAN_SIT", pt)) { return true; }
-        if (vp && vp->vehicle().has_part("SEAT")) { return true; }
     }
     return false;
 }
@@ -5523,7 +5505,6 @@ auto map::process_items(const std::function<auto(const submap&)->int>& turns_for
     auto total_rottable_active_items = int64_t{0};
 
     // Process vehicle items from in-bubble submaps via per-z-level caches.
-    // Out-of-bubble vehicle items are handled by batch_turns_items().
     {
         ZoneScopedN("process_items_vehicles");
         std::set<submap*> veh_submaps;
@@ -7465,18 +7446,6 @@ static inline void shift_tripoint_set(
     }
 }
 
-template <typename T>
-static inline void shift_tripoint_map(
-    std::map<tripoint_bub_ms, T>& map, const point_rel_ms& offset,
-    const half_open_rectangle<point_bub_ms>& boundaries) {
-    std::map<tripoint_bub_ms, T> old_map = std::move(map);
-    map.clear();
-    for (const std::pair<tripoint_bub_ms, T>& pr : old_map) {
-        tripoint_bub_ms new_pt = pr.first + offset;
-        if (boundaries.contains(new_pt.xy())) { map.emplace(new_pt, pr.second); }
-    }
-}
-
 void map::shift_vehicle_z(vehicle& veh, int z_shift) {
     auto src = veh.abs_sm_pos;
     auto dst = src + tripoint_rel_sm(0, 0, z_shift);
@@ -8221,10 +8190,6 @@ auto map::inbounds(const tripoint_abs_sm& p) const -> bool {
 auto map::inbounds(const point_bub_sm& p) const -> bool {
     const auto max_xy = my_MAPSIZE;
     return p.x() >= 0 && p.x() < max_xy && p.y() >= 0 && p.y() < max_xy;
-}
-
-auto map::is_position_simulated(const tripoint_bub_sm& p) const -> bool {
-    return submap_loader.is_simulated(bound_dimension_, map_local_to_abs(*this, p));
 }
 
 void map::set_graffiti(const tripoint_bub_ms& p, const std::string& contents) {
@@ -9480,14 +9445,6 @@ void map::set_pathfinding_cache_dirty(const tripoint_bub_ms& p) {
         .zlev = abs_sm.z(),
         .pathfinding = true,
     });
-}
-
-auto map::get_pf_special(const tripoint_bub_ms& p) const -> pf_special {
-    point_sm_ms l;
-    submap* sm = get_submap_at(p, l);
-    if (!sm) { return PF_WALL; }
-    if (sm->pf_dirty) { sm->rebuild_pf_cache(*this, project_to<coords::sm>(p)); }
-    return sm->pf_special_cache[l.x()][l.y()];
 }
 
 auto map::check_seen_cache(const tripoint_bub_ms& p) const -> bool {

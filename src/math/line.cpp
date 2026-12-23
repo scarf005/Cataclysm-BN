@@ -69,16 +69,6 @@ auto rl_dist_lookup_table::distance_3d(const int dx, const int dy, const int dz)
     return distances_3d_[index_3d(std::abs(dx), std::abs(dy), std::abs(dz))];
 }
 
-auto rl_dist_lookup_table::row_2d(const int dy) const -> std::span<const uint16_t> {
-    const auto row_start = distances_2d_.data() + index_2d(0, std::abs(dy));
-    return {row_start, static_cast<size_t>(dimensions_.max_dx + 1)};
-}
-
-auto rl_dist_lookup_table::row_3d(const int dy, const int dz) const -> std::span<const uint16_t> {
-    const auto row_start = distances_3d_.data() + index_3d(0, std::abs(dy), std::abs(dz));
-    return {row_start, static_cast<size_t>(dimensions_.max_dx + 1)};
-}
-
 auto rl_dist_lookup_table::index_2d(const int dx, const int dy) const -> size_t {
     return static_cast<size_t>(dy) * static_cast<size_t>(dimensions_.max_dx + 1)
          + static_cast<size_t>(dx);
@@ -350,12 +340,6 @@ auto octile_dist(point loc1, point loc2, int multiplier) -> int {
     const int mind = std::min(d.x, d.y);
     // sqrt(2) is approximately 99 / 70
     return (d.x + d.y - 2 * mind) * multiplier + mind * multiplier * 99 / 70;
-}
-
-auto octile_dist_exact(point loc1, point loc2) -> float {
-    const point d = (loc1 - loc2).abs();
-    const int mind = std::min(d.x, d.y);
-    return d.x + d.y - 2 * mind + mind * M_SQRT2;
 }
 
 auto atan2(point p) -> units::angle { return units::atan2(p.y, p.x); }
@@ -818,10 +802,6 @@ auto rl_vec3d::rotated(float angle) const -> rl_vec3d {
 auto rl_vec2d::dot_product(const rl_vec2d& v) const -> float { return x * v.x + y * v.y; }
 
 auto rl_vec3d::dot_product(const rl_vec3d& v) const -> float { return x * v.x + y * v.y + z * v.z; }
-
-auto rl_vec3d::cross_product(const rl_vec3d& v) const -> rl_vec3d {
-    return rl_vec3d(y * v.z - v.y * z, z * v.x - v.z * x, x * v.y - v.x * y);
-}
 
 auto rl_vec2d::is_null() const -> bool { return !(x || y); }
 

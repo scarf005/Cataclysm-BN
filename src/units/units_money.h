@@ -36,16 +36,6 @@ constexpr auto to_cent(const quantity<value_type, money_in_cent_tag>& v) -> valu
     return v / from_cent<value_type>(1);
 }
 
-template <typename value_type>
-constexpr auto to_usd(const quantity<value_type, money_in_cent_tag>& v) -> value_type {
-    return to_cent(v) / 100.0;
-}
-
-template <typename value_type>
-constexpr auto to_kusd(const quantity<value_type, money_in_cent_tag>& v) -> value_type {
-    return to_usd(v) / 1000.0;
-}
-
 } // namespace units
 
 constexpr auto operator""_cent(const unsigned long long v) -> units::money {

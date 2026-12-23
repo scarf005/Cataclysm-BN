@@ -47,11 +47,6 @@ IMPLEMENT_STRING_AND_INT_IDS( trap, trap_factory );
 
 static std::vector<const trap *> funnel_traps;
 
-const std::vector<const trap *> &trap::get_funnels()
-{
-    return funnel_traps;
-}
-
 void trap::resolve_lua_callbacks(
     const std::map<std::string, std::unique_ptr<lua_itrap_actor>> &actors )
 {

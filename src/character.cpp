@@ -1298,27 +1298,9 @@ player_activity &Character::get_stashed_activity() const
     return *stashed_outbounds_activity;
 }
 
-void Character::set_stashed_activity( std::unique_ptr<player_activity> &&act )
-{
-    set_stashed_activity( std::move( act ), std::make_unique<player_activity>() );
-}
-
-void Character::set_stashed_activity( std::unique_ptr<player_activity> &&act,
-                                      std::unique_ptr<player_activity> &&act_back )
-{
-    stashed_outbounds_activity = std::move( act );
-    stashed_outbounds_backlog = act_back ? std::move( act_back ) : std::make_unique<player_activity>();
-}
-
 bool Character::has_stashed_activity() const
 {
     return static_cast<bool>( *stashed_outbounds_activity );
-}
-
-std::unique_ptr<player_activity> Character::remove_stashed_activity()
-{
-    std::unique_ptr<player_activity> ret = stashed_outbounds_activity.release();
-    return ret;
 }
 
 void Character::assign_stashed_activity()
@@ -3194,13 +3176,6 @@ bool Character::has_active_item_with_action( const std::string &use ) const
     } );
 }
 
-bool Character::has_active_item( const itype_id &id ) const
-{
-    return has_item_with( [id]( const item & it ) {
-        return it.is_active() && it.typeId() == id;
-    } );
-}
-
 
 bool Character::has_mission_item( int mission_id ) const
 {
@@ -4206,25 +4181,6 @@ const item *Character::item_worn_with_id( const itype_id &item_id, const bodypar
     return nullptr;
 }
 
-bool Character::worn_with_quality( const quality_id &qual, const bodypart_id &bp ) const
-{
-    return std::ranges::any_of( worn, [&qual, bp]( const item * const & it ) {
-        return it->get_quality( qual ) > 0 &&
-               ( bp == bodypart_str_id::NULL_ID() || it->covers( bp ) );
-    } );
-}
-
-const item *Character::item_worn_with_quality( const quality_id &qual, const bodypart_id &bp ) const
-{
-    for( const item * const &it : worn ) {
-        if( it->get_quality( qual ) > 0 &&
-            ( bp == bodypart_str_id::NULL_ID() || it->covers( bp ) ) ) {
-            return it;
-        }
-    }
-    return nullptr;
-}
-
 static auto get_enchantment_mut_visible(
     const trait_id &, const Character &,
     const enchantment &, const enchantment_source &src
@@ -4866,16 +4822,6 @@ char_encumbrance_data Character::get_encumbrance() const
 char_encumbrance_data Character::get_encumbrance( const item &new_item ) const
 {
     return calc_encumbrance( new_item );
-}
-
-int Character::extra_encumbrance( layer_level level, const bodypart_str_id &bp ) const
-{
-    auto iter = encumbrance_cache->elems.find( bp );
-    if( iter != encumbrance_cache->elems.end() ) {
-        return iter->second.layer_penalty_details[static_cast<int>( level )].total;
-    }
-
-    return 0;
 }
 
 bool Character::change_side( item &it, bool interactive )
@@ -5768,13 +5714,6 @@ void Character::reset_bonuses()
     int_bonus = 0;
 
     Creature::reset_bonuses();
-}
-
-std::string Character::get_weight_string() const
-{
-    double weight = convert_weight( bodyweight() );
-    int display_weight = static_cast<int>( std::round( weight ) );
-    return std::to_string( display_weight ) + " " + weight_units();
 }
 
 int Character::get_max_healthy() const
@@ -12378,11 +12317,6 @@ bool Character::sees_with_infrared( const Creature &critter ) const
 
     return here.sees( bub_pos(), critter.bub_pos(),
                       sight_range( current_daylight_level( calendar::turn ) ) );
-}
-
-bool Character::is_visible_in_range( const Creature &critter, const int range ) const
-{
-    return sees( critter ) && rl_dist( bub_pos(), critter.bub_pos() ) <= range;
 }
 
 std::vector<Creature *> Character::get_visible_creatures( const int range ) const

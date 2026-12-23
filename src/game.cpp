@@ -4702,11 +4702,6 @@ kill_tracker &game::get_kill_tracker()
     return *kill_tracker_ptr;
 }
 
-spell_events &game::spell_events_subscriber()
-{
-    return *spell_events_ptr;
-}
-
 bool game::save_uistate_data() const
 {
     return get_active_world()->write_to_file( "uistate.json", [&]( std::ostream & fout ) {
@@ -5670,12 +5665,6 @@ character_id game::assign_npc_id()
     character_id ret = next_npc_id;
     ++next_npc_id;
     return ret;
-}
-
-Creature *game::is_hostile_nearby()
-{
-    auto distance = ( safe_mode_proximity <= 0 ) ? g_max_view_distance : safe_mode_proximity;
-    return is_hostile_within( distance );
 }
 
 Creature *game::is_hostile_very_close()

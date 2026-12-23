@@ -357,20 +357,6 @@ tripoint_abs_omt mission_util::get_om_terrain_pos( const mission_target_params &
     return target_pos;
 }
 
-/**
- * Set target of mission to closest overmap terrain of that type,
- * reveal the area around it (uses reveal with reveal_rad),
- * and returns the mission target.
-*/
-tripoint_abs_omt mission_util::target_om_ter(
-    const std::string &omter, int reveal_rad, mission *miss, bool must_see, int target_z )
-{
-    auto &omb = get_overmapbuffer( miss->get_dimension() );
-    const tripoint_abs_omt place = reveal_om_ter( omter, reveal_rad, must_see, omb, target_z );
-    miss->set_target( place );
-    return place;
-}
-
 tripoint_abs_omt mission_util::target_om_ter_random( const std::string &omter, int reveal_rad,
         mission *miss, bool must_see, int range, tripoint_abs_omt loc )
 {

@@ -192,8 +192,6 @@ public:
 
     auto distance_2d(int dx, int dy) const -> int;
     auto distance_3d(int dx, int dy, int dz) const -> int;
-    auto row_2d(int dy) const -> std::span<const uint16_t>;
-    auto row_3d(int dy, int dz) const -> std::span<const uint16_t>;
 
 private:
     auto index_2d(int dx, int dy) const -> size_t;
@@ -257,7 +255,6 @@ auto manhattan_dist(point loc1, point loc2) -> int;
 // Travel distance between 2 points on a square grid, assuming diagonal moves
 // cost sqrt(2) and cardinal moves cost 1.
 auto octile_dist(point loc1, point loc2, int multiplier = 1) -> int;
-auto octile_dist_exact(point loc1, point loc2) -> float;
 
 // get angle of direction represented by point
 auto atan2(point) -> units::angle;

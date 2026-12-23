@@ -464,12 +464,6 @@ struct mtype {
 
         mtype();
         /**
-         * Check if this type is of the same species as the other one, because
-         * species is a set and can contain several species, one entry that is
-         * in both monster types fulfills that test.
-         */
-        bool same_species( const mtype &other ) const;
-        /**
          * If this is not empty, the monster can be converted into an item
          * of this type (if it's friendly).
          */
@@ -532,7 +526,6 @@ struct mtype {
         // The item id of the meat items that are produced by this monster (or "null")
         // if there is no matching item type. e.g. "veggy" for plant monsters.
         itype_id get_meat_itype() const;
-        int get_meat_chunks_count() const;
         std::string get_description() const;
         std::string get_footsteps() const;
         void set_strategy();

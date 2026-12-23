@@ -23,13 +23,7 @@ struct scent_block {
 
     scent_block(const tripoint_bub_sm& sub, scent_map& scents);
 
-    void commit_modifications();
-
     auto index(const tripoint_bub_ms& p) const -> point {
         return -origin.xy().raw() + p.xy().raw();
     }
-
-    // We should be working entirely within the range, so don't range check here
-    void apply_gas(const tripoint_bub_ms& p, const int nintensity = 0);
-    void apply_slime(const tripoint_bub_ms& p, int intensity);
 };

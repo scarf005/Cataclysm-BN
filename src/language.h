@@ -129,7 +129,6 @@ namespace l10n_data
 const cata_libintl::trans_library &get_library();
 
 void reload_catalogues();
-void unload_catalogues();
 void load_mod_catalogues();
 void unload_mod_catalogues();
 } // namespace l10n_data

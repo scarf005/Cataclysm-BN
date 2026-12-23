@@ -2664,11 +2664,6 @@ void Creature::describe_infrared( std::vector<std::string> &buf ) const
     buf.push_back( string_format( _( "It is %s in size." ), size_str ) );
 }
 
-void Creature::describe_specials( std::vector<std::string> &buf ) const
-{
-    buf.emplace_back( _( "You sense a creature here." ) );
-}
-
 const effects_map &Creature::get_effects() const
 {
     return *effects;

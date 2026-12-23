@@ -63,7 +63,6 @@ std::string as_norm_dir( const std::string &path );
 
 namespace cata_files
 {
-const char *eol();
 } // namespace cata_files
 
 //--------------------------------------------------------------------------------------------------

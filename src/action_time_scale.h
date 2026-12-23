@@ -29,30 +29,14 @@ inline auto scaled_tick_action_factor( const char *option_id ) -> int
            get_option<int>( option_id );
 }
 
-inline auto player_action_factor() -> int
-{
-    return scaled_action_factor( "PLAYER_ACTION_SCALE" );
-}
-
 inline auto player_tick_action_factor() -> int
 {
     return scaled_tick_action_factor( "PLAYER_ACTION_SCALE" );
 }
 
-inline auto npc_action_factor() -> int
-{
-    return scaled_action_factor( "NPC_ACTION_SCALE" );
-}
-
 inline auto npc_tick_action_factor() -> int
 {
     return scaled_tick_action_factor( "NPC_ACTION_SCALE" );
-}
-
-template<typename CharacterLike>
-inline auto character_action_factor( const CharacterLike &who ) -> int
-{
-    return who.is_npc() ? npc_action_factor() : player_action_factor();
 }
 
 template<typename CharacterLike>
@@ -69,11 +53,6 @@ inline auto monster_action_factor() -> int
 inline auto monster_tick_action_factor() -> int
 {
     return scaled_tick_action_factor( "MONSTER_SPEED" );
-}
-
-inline auto vehicle_control_factor() -> int
-{
-    return scaled_action_factor( "VEHICLE_CONTROL_SCALE" );
 }
 
 inline auto vehicle_control_tick_factor() -> int

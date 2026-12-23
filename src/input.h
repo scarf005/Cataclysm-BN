@@ -154,10 +154,6 @@ struct input_event {
 
     int get_first_input() const;
 
-    void add_input( const int input ) {
-        sequence.push_back( input );
-    }
-
 #if defined(CATA_ANDROID_APP)
     input_event( const input_event &other ) = default;
     input_event &operator=( const input_event &other ) = default;

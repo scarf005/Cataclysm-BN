@@ -89,10 +89,6 @@ struct mapgen_rng_seed_options {
 /// the work, or on the client: tiles makes the edge of the loaded area while it draws.
 auto mapgen_rng_seed(const mapgen_rng_seed_options& opts) -> unsigned int;
 
-/** Returns true if any on_mapgen_postprocess Lua hooks are registered.
- *  Safe to call from any thread (relaxed atomic load). */
-auto mapgen_hooks_registered() -> bool;
-
 /** Push an autonote entry from a worker thread (thread-safe). */
 void push_deferred_autonote(deferred_autonote entry);
 

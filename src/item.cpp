@@ -7386,11 +7386,6 @@ bool item::reinforceable() const
     } );
 }
 
-bool item::destroyed_at_zero_charges() const
-{
-    return ( is_ammo() || is_food() );
-}
-
 bool item::is_gun() const
 {
     return !!type->gun;
@@ -7713,11 +7708,6 @@ float item::fuel_energy() const
     return is_fuel() ? type->fuel->energy : 0.0f;
 }
 
-ter_id item::fuel_pump_terrain() const
-{
-    return is_fuel() ? type->fuel->pump_terrain : t_null;
-}
-
 bool item::has_explosion_data() const
 {
     return is_fuel() ? type->fuel->has_explode_data : false;
@@ -7826,11 +7816,6 @@ bool item::is_reloadable_helper( const itype_id &ammo, bool now ) const
 bool item::is_craft() const
 {
     return craft_data_ != nullptr;
-}
-
-bool item::is_pocket_dimension_key() const
-{
-    return !!pocket_dim;
 }
 
 bool item::is_funnel_container( units::volume &bigger_than ) const
@@ -9697,18 +9682,6 @@ bool item::has_explicit_turn_timer() const
     return is_active() && item_counter > 0 && type->countdown_interval > 0;
 }
 
-void item::advance_timer( int n )
-{
-    if( !has_explicit_turn_timer() || n <= 0 ) {
-        return;
-    }
-    // Decrement counter, clamping at 0.  The countdown_action is deliberately
-    // NOT fired here — it will trigger on the next normal process_items() call
-    // when the submap re-enters the reality bubble, avoiding side-effects in
-    // out-of-bubble context (explosions, spawns, etc.).
-    item_counter = std::max( 0, item_counter - n );
-}
-
 void item::set_charges( int value )
 {
     if( value < 0 ) {
@@ -9989,11 +9962,6 @@ bool item_ptr_compare_by_charges( const item *left, const item *right )
     } else {
         return right->contents.front().charges < left->contents.front().charges;
     }
-}
-
-bool item_compare_by_charges( const item &left, const item &right )
-{
-    return item_ptr_compare_by_charges( &left, &right );
 }
 
 static const std::string USED_BY_IDS( "USED_BY_IDS" );

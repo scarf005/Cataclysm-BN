@@ -320,13 +320,6 @@ class zone_data
         static std::string make_type_hash( const zone_type_id &_type, const faction_id &_fac ) {
             return make_type_hash( _type, _fac, dimension_id() );
         }
-        static zone_type_id unhash_type( const std::string &hash_type ) {
-            size_t end = hash_type.find( type_fac_hash_str );
-            if( end != std::string::npos && end < hash_type.size() ) {
-                return zone_type_id( hash_type.substr( 0, end ) );
-            }
-            return zone_type_id( "" );
-        }
         std::string get_name() const {
             return name;
         }
@@ -335,9 +328,6 @@ class zone_data
         }
         const dimension_id &get_dimension() const { // *NOPAD*
             return dim_id;
-        }
-        std::string get_type_hash() const {
-            return make_type_hash( type, faction, dim_id );
         }
         const zone_type_id &get_type() const {
             return type;
@@ -434,14 +424,12 @@ class zone_manager
         }
         std::string get_name_from_type( const zone_type_id &type ) const;
         bool has_type( const zone_type_id &type ) const;
-        bool has_defined( const zone_type_id &type, const faction_id &fac = your_fac ) const;
         void cache_data();
         void cache_vzones();
         bool has( const zone_type_id &type, const tripoint_abs_ms &where,
                   const faction_id &fac = your_fac ) const;
         bool has_near( const zone_type_id &type, const tripoint_abs_ms &where, int range = MAX_DISTANCE,
                        const faction_id &fac = your_fac ) const;
-        bool has_loot_dest_near( const tripoint_abs_ms &where ) const;
         bool custom_loot_has( const tripoint_abs_ms &where, const item *it ) const;
         std::unordered_set<tripoint_abs_ms> get_near( const zone_type_id &type,
                 const tripoint_abs_ms &where,

@@ -2724,25 +2724,6 @@ auto overmap::is_path(const tripoint_om_omt& p) const -> bool {
     return layer[p.z() + OVERMAP_DEPTH].path[p.x()][p.y()];
 }
 
-auto overmap::mongroup_check(const mongroup& candidate) const -> bool {
-    const auto matching_range = zg.equal_range(
-        project_remain<coords::om>(candidate.abs_pos).remainder_tripoint);
-    return std::find_if(matching_range.first, matching_range.second,
-                        [candidate](const std::pair<tripoint_om_sm, mongroup>& match) {
-                            // This is extra strict since we're using it to test serialization.
-                            return candidate.type == match.second.type
-                                && candidate.abs_pos == match.second.abs_pos
-                                && candidate.radius == match.second.radius
-                                && candidate.population == match.second.population
-                                && candidate.target == match.second.target
-                                && candidate.interest == match.second.interest
-                                && candidate.dying == match.second.dying
-                                && candidate.horde == match.second.horde
-                                && candidate.diffuse == match.second.diffuse;
-                        })
-        != matching_range.second;
-}
-
 auto overmap::monster_check(const std::pair<tripoint_om_sm, monster>& candidate) const -> bool {
     const auto matching_range = monster_map->equal_range(candidate.first);
     return std::find_if(matching_range.first, matching_range.second,
@@ -2929,18 +2910,6 @@ void overmap::delete_extra(const tripoint_om_omt& p) {
     add_extra(p, string_id<map_extra>::NULL_ID());
 }
 
-auto overmap::find_extras(const int z, const std::string& text) -> std::vector<point_abs_omt> {
-    std::vector<point_abs_omt> extra_locations;
-    map_layer& this_layer = layer[z + OVERMAP_DEPTH];
-    for (const auto& extra : this_layer.extras) {
-        const std::string extra_text = extra.id.c_str();
-        if (match_include_exclude(extra_text, text)) {
-            extra_locations.push_back(project_combine(pos(), extra.p));
-        }
-    }
-    return extra_locations;
-}
-
 auto overmap::inbounds(const tripoint_om_omt& p, int clearance) -> bool {
     static constexpr tripoint_om_omt overmap_boundary_min(0, 0, -OVERMAP_DEPTH);
     static constexpr tripoint_om_omt overmap_boundary_max(OMAPX, OMAPY, OVERMAP_HEIGHT + 1);
@@ -3035,19 +3004,6 @@ static void elevate_bridges(
     }
 }
 
-auto overmap::find_terrain(const std::string& term, int zlevel) -> std::vector<point_abs_omt> {
-    std::vector<point_abs_omt> found;
-    for (int x = 0; x < OMAPX; x++) {
-        for (int y = 0; y < OMAPY; y++) {
-            tripoint_om_omt p(x, y, zlevel);
-            if (seen(p) && lcmatch(ter(p)->get_name(), term)) {
-                found.push_back(project_combine(pos(), p.xy()));
-            }
-        }
-    }
-    return found;
-}
-
 auto overmap::get_nearest_city(const tripoint_om_omt& p) const -> const city& {
     int distance = 999;
     const city* res = nullptr;
@@ -3096,9 +3052,6 @@ void overmap::process_mongroups() {
 
 void overmap::clear_mon_groups() { zg.clear(); }
 
-void overmap::clear_overmap_special_placements() { overmap_special_placements.clear(); }
-void overmap::clear_cities() { cities.clear(); }
-void overmap::clear_connections_out() { connections_out.clear(); }
 
 static std::map<std::string, std::string> oter_id_migrations;
 
@@ -4415,26 +4368,6 @@ template <> auto enum_to_string<ot_match_type>(ot_match_type data) -> std::strin
 } // namespace io
 
 constexpr tripoint_abs_omt overmap::invalid_tripoint;
-
-auto oter_no_dir(const oter_id& oter) -> std::string {
-    std::string base_oter_id = oter.id().c_str();
-    size_t oter_len = base_oter_id.size();
-    if (oter_len > 7) {
-        if (base_oter_id.substr(oter_len - 6, 6) == "_south") {
-            return base_oter_id.substr(0, oter_len - 6);
-        } else if (base_oter_id.substr(oter_len - 6, 6) == "_north") {
-            return base_oter_id.substr(0, oter_len - 6);
-        }
-    }
-    if (oter_len > 6) {
-        if (base_oter_id.substr(oter_len - 5, 5) == "_west") {
-            return base_oter_id.substr(0, oter_len - 5);
-        } else if (base_oter_id.substr(oter_len - 5, 5) == "_east") {
-            return base_oter_id.substr(0, oter_len - 5);
-        }
-    }
-    return base_oter_id;
-}
 
 auto oter_get_rotation_dir(const oter_id& oter) -> om_direction::type {
     for (const om_direction::type& rot : om_direction::all) {

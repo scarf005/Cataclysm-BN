@@ -43,13 +43,6 @@ void tileray::init(units::angle adir) {
     infinite = true;
 }
 
-void tileray::clear_advance() {
-    leftover = 0;
-    last_d = point_rel_ms::zero();
-    ;
-    steps = 0;
-}
-
 auto tileray::dx() const -> int { return last_d.x(); }
 
 auto tileray::dy() const -> int { return last_d.y(); }

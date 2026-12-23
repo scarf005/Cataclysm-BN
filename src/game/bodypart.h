@@ -200,7 +200,6 @@ public:
     auto get_id() const -> bodypart_id;
     auto get_str_id() const -> bodypart_str_id;
 
-    void set_hp_to_max();
     auto is_at_max_hp() const -> bool;
 
     auto get_hp_cur() const -> int;
@@ -218,8 +217,6 @@ public:
     void mod_hp_cur(int mod);
     void mod_hp_max(int mod);
     void mod_healed_total(int mod);
-    void mod_damage_bandaged(int mod);
-    void mod_damage_disinfected(int mod);
 
     auto get_temp_cur() const -> units::temperature { return temp_cur; }
     auto set_temp_cur(units::temperature set) -> void { temp_cur = set; }
@@ -330,11 +327,6 @@ auto encumb_text(body_part bp) -> std::string;
  */
 auto random_body_part(bool main_parts_only = false) -> bodypart_str_id;
 
-/** Returns the matching main body_part that corresponds to the input; i.e. returns bp_arm_l from
- * bp_hand_l. */
-auto mutate_to_main_part(body_part bp) -> body_part;
-/** Returns the opposite body part (limb on the other side) */
-auto opposite_body_part(body_part bp) -> body_part;
 
 /** Returns the matching body_part token from the corresponding body_part string. */
 auto get_body_part_token(const std::string& id) -> body_part;

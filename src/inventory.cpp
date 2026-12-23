@@ -1036,26 +1036,6 @@ std::vector<item *> inventory::active_items()
     return ret;
 }
 
-enchantment inventory::get_active_enchantment_cache( const Character &owner ) const
-{
-    enchantment temp_cache;
-    for( const std::vector<item *> &elem : items ) {
-        for( const item * const &check_item : elem ) {
-            for( const enchantment &ench : check_item->get_enchantments( true ) ) {
-                if( ench.is_active( owner, *check_item ) ) {
-                    temp_cache.force_add( ench );
-                }
-            }
-            for( const enchantment &ench : check_item->get_enchantments( false ) ) {
-                if( ench.is_active( owner, *check_item ) ) {
-                    temp_cache.force_add( ench );
-                }
-            }
-        }
-    }
-    return temp_cache;
-}
-
 void inventory::update_quality_cache()
 {
     quality_cache.clear();
@@ -1505,11 +1485,6 @@ const itype_bin &location_inventory::get_binned_items() const
 void location_inventory::update_invlet_cache_with_item( item &newit )
 {
     return inv.update_invlet_cache_with_item( newit );
-}
-
-enchantment location_inventory::get_active_enchantment_cache( const Character &owner ) const
-{
-    return inv.get_active_enchantment_cache( owner );
 }
 
 int location_inventory::count_item( const itype_id &item_type ) const

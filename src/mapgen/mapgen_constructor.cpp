@@ -232,8 +232,6 @@ auto mapgen_constructor::fill_new_submaps(const ter_id& terrain) -> void {
     }
 }
 
-auto mapgen_constructor::discard_generated_submaps() -> void { owned_submaps_.clear(); }
-
 auto mapgen_constructor::points_on_zlevel() const -> point_range<point_omt_ms> {
     return {point_omt_ms::zero(), omt_tile_max()};
 }

@@ -278,13 +278,6 @@ auto dependency_tree::get_dependents_of_X_as_strings(mod_id key) const -> std::v
     return std::vector<mod_id>();
 }
 
-auto dependency_tree::get_dependents_of_X_as_nodes(mod_id key) const
-    -> std::vector<dependency_node*> {
-    const auto iter = master_node_map.find(key);
-    if (iter != master_node_map.end()) { return iter->second.get_dependents_as_nodes(); }
-    return std::vector<dependency_node*>();
-}
-
 auto dependency_tree::is_available(mod_id key) const -> bool {
     const auto iter = master_node_map.find(key);
     if (iter != master_node_map.end()) { return iter->second.is_available(); }

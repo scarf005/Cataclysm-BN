@@ -146,13 +146,6 @@ class utf8_wrapper
         const char *c_str() const {
             return _data.c_str();
         }
-        /**
-         * Return a substring at most maxlength width (display width).
-         * If the string had to shortened, an ellipsis (...) is added. The
-         * string with the ellipsis will be exactly maxlength displayed
-         * characters.
-         */
-        std::string shorten( size_t maxlength ) const;
     protected:
         std::string _data;
         size_t _length;

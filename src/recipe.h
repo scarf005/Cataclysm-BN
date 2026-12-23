@@ -132,9 +132,6 @@ class recipe
         std::string required_skills_string( const Character *, bool include_primary_skill,
                                             bool print_skill_level ) const;
 
-        // This is used by the basecamp bulletin board.
-        std::string required_all_skills_string() const;
-
 
         // Create a string to describe the time savings of batch-crafting, if any.
         // Format: "N% at >M units" or "none"
@@ -151,8 +148,6 @@ class recipe
         bool has_byproducts() const;
 
         int batch_time( int batch, float multiplier, size_t assistants ) const;
-        time_duration batch_duration( int batch = 1, float multiplier = 1.0,
-                                      size_t assistants = 0 ) const;
 
         bool has_flag( const std::string &flag_name ) const;
 

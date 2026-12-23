@@ -2473,13 +2473,6 @@ void monster::trigger_character_aggro( const char *reason )
     aggro_character = true;
 }
 
-void monster::trigger_character_aggro_chance( int chance, const char *reason )
-{
-    if( x_in_y( chance, 100 ) ) {
-        trigger_character_aggro( reason );
-    }
-}
-
 bool monster::is_underwater() const
 {
     return Creature::is_underwater() && can_submerge();

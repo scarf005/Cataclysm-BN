@@ -679,8 +679,6 @@ auto mapbuffer_abs_tile_view::abs_pos() const -> tripoint_abs_ms {
     return project_combine(abs_sm_, local_);
 }
 
-auto mapbuffer_abs_tile_view::abs_submap_pos() const -> tripoint_abs_sm { return abs_sm_; }
-
 auto mapbuffer_abs_tile_view::submap_pos() const -> point_sm_ms { return local_; }
 
 auto mapbuffer_abs_tile_view::get_ter() const -> ter_id { return sm_->get_ter(local_); }
@@ -724,11 +722,6 @@ auto mapbuffer_abs_tile_view::passable_ter_furn() const -> bool {
 auto mapbuffer_abs_tile_view::move_cost_with_vehicle(const optional_vpart_position& vp) const
     -> int {
     return move_cost_from_tile_parts(get_ter(), get_furn(), vp);
-}
-
-auto mapbuffer_abs_tile_view::passable_with_vehicle(const optional_vpart_position& vp) const
-    -> bool {
-    return move_cost_with_vehicle(vp) != 0;
 }
 
 auto mapbuffer_abs_tile_view::has_flag(ter_bitflags flag) const -> bool {
@@ -1021,11 +1014,6 @@ auto mapbuffer_abs_tile_reader::get_tile_with_vehicle(const tripoint_abs_ms& p) 
 auto mapbuffer_abs_tile_reader::get_submap_view(const tripoint_abs_sm& p) const
     -> std::optional<mapbuffer_abs_submap_view> {
     return buffer_->get_abs_submap_view(p, options_);
-}
-
-auto mapbuffer_abs_tile_reader::get_omt_view(const tripoint_abs_omt& p) const
-    -> std::optional<mapbuffer_abs_omt_view> {
-    return buffer_->get_abs_omt_view(p, options_);
 }
 
 auto mapbuffer::register_submap_vehicles(const tripoint_abs_sm& p, submap& sm) -> void {
@@ -1420,44 +1408,6 @@ auto mapbuffer::for_each_simulated_submap(
         auto* const sm = lookup_submap_in_memory(pos);
         if (sm != nullptr) { fn(pos, *sm); }
     });
-}
-
-auto mapbuffer::simulated_submap_positions() const -> std::vector<tripoint_abs_sm> {
-    auto result = std::vector<tripoint_abs_sm>{};
-    const auto horizontal_positions = submap_loader.simulated_submaps(dimension_id_);
-    result.reserve(
-        horizontal_positions.empty()
-            ? loaded_submap_count()
-            : horizontal_positions.size() * static_cast<std::size_t>(OVERMAP_LAYERS));
-    for_each_simulated_submap_position([&](const tripoint_abs_sm& pos) { result.push_back(pos); });
-    return result;
-}
-
-auto mapbuffer::simulated_submap_views() -> std::vector<mapbuffer_abs_submap_view> {
-    auto result = std::vector<mapbuffer_abs_submap_view>{};
-    const auto positions = simulated_submap_positions();
-    result.reserve(positions.size());
-    const auto options = mapbuffer_lookup_options{.mode = mapbuffer_lookup_mode::resident_only};
-    for (const tripoint_abs_sm& pos : positions) {
-        auto view = get_abs_submap_view(pos, options);
-        if (view) { result.push_back(*view); }
-    }
-    return result;
-}
-
-auto mapbuffer::simulated_submap_views(const int zlev) -> std::vector<mapbuffer_abs_submap_view> {
-    auto result = std::vector<mapbuffer_abs_submap_view>{};
-    const auto horizontal_positions = submap_loader.simulated_submaps(dimension_id_);
-    result.reserve(
-        horizontal_positions.empty() ? loaded_submap_count() : horizontal_positions.size());
-    const auto options = mapbuffer_lookup_options{.mode = mapbuffer_lookup_mode::resident_only};
-    for_each_simulated_submap_position(
-        [&](const tripoint_abs_sm& pos) {
-            auto view = get_abs_submap_view(pos, options);
-            if (view) { result.push_back(*view); }
-        },
-        zlev);
-    return result;
 }
 
 auto mapbuffer::mark_submap_caches_dirty(const mapbuffer_mark_submap_caches_dirty_options& options)
@@ -2662,11 +2612,6 @@ auto mapbuffer::forget_active_item_submap_index(const tripoint_abs_sm& p) -> voi
     submaps_with_active_items_.erase(p);
 }
 
-auto mapbuffer::clear_active_item_submap_index() -> void {
-    const auto lock = std::lock_guard(submaps_mutex_);
-    submaps_with_active_items_.clear();
-}
-
 auto mapbuffer::get_submaps_with_active_items() const -> std::set<tripoint_abs_sm> {
     const auto lock = std::lock_guard(submaps_mutex_);
     return submaps_with_active_items_;
@@ -2694,11 +2639,6 @@ auto mapbuffer::refresh_luminous_item_submap_index(
         submaps_with_luminous_items_.erase(p);
     }
     return true;
-}
-
-auto mapbuffer::forget_luminous_item_submap_index(const tripoint_abs_sm& p) -> void {
-    const auto lock = std::lock_guard(submaps_mutex_);
-    submaps_with_luminous_items_.erase(p);
 }
 
 auto mapbuffer::get_submaps_with_luminous_items() const -> std::set<tripoint_abs_sm> {

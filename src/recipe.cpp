@@ -36,11 +36,6 @@ static const itype_id itype_char_smoker( "char_smoker" );
 
 recipe::recipe() : skill_used( skill_id::NULL_ID() ) {}
 
-time_duration recipe::batch_duration( int batch, float multiplier, size_t assistants ) const
-{
-    return time_duration::from_turns( batch_time( batch, multiplier, assistants ) / 100 );
-}
-
 int recipe::batch_time( int batch, float multiplier, size_t assistants ) const
 {
     // 1.0f is full speed
@@ -525,16 +520,6 @@ std::string recipe::required_skills_string( const Character *c, bool include_pri
         skillList.insert( skillList.begin(), std::pair<skill_id, int>( skill_used, difficulty ) );
     }
     return required_skills_as_string( skillList.begin(), skillList.end(), c, print_skill_level );
-}
-
-std::string recipe::required_all_skills_string() const
-{
-    std::vector<std::pair<skill_id, int>> skillList = sorted_lex( required_skills );
-    // There is primary skill used, add it to the front
-    if( !skill_used.is_null() ) {
-        skillList.insert( skillList.begin(), std::pair<skill_id, int>( skill_used, difficulty ) );
-    }
-    return required_skills_as_string( skillList.begin(), skillList.end() );
 }
 
 std::string recipe::batch_savings_string() const

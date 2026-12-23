@@ -29,9 +29,6 @@ public:
         return turn == other.turn && parent_number == other.drop_number
             && drop_number != other.drop_number;
     }
-    auto is_sibling_of(const item_drop_token& other) const -> bool {
-        return turn == other.turn && parent_number == other.parent_number && !is_child_of(other);
-    }
 
     void serialize(JsonOut& jsout) const;
     void deserialize(JsonIn& jsin);

@@ -1999,17 +1999,6 @@ void sounds::sound( const sound_event &soundevent )
 
 }
 
-template <typename C>
-static void vector_quick_remove( std::vector<C> &source, int index )
-{
-    if( source.size() != 1 ) {
-        // Swap the target and the last element of the vector.
-        // This scrambles the vector, but makes removal O(1).
-        std::iter_swap( source.begin() + index, source.end() - 1 );
-    }
-    source.pop_back();
-}
-
 static int get_signal_for_hordes( const sound_event centr, const short ambient_vol,
                                   const short terrain_absorption, const short alt_adjust )
 {
@@ -3971,7 +3960,6 @@ bool sfx::has_variant_sound( const std::string &, const std::string & )
     return false;
 }
 void sfx::stop_sound_effect_fade( channel, int ) { }
-void sfx::stop_sound_effect_timed( channel, int ) {}
 void sfx::do_player_death_hurt( const player &, bool ) { }
 void sfx::do_fatigue() { }
 void sfx::do_obstacle( const std::string & ) { }

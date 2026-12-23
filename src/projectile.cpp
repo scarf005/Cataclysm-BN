@@ -76,11 +76,6 @@ void projectile::set_custom_explosion( const explosion_data &ex )
     custom_explosion = std::make_unique<explosion_data>( ex );
 }
 
-void projectile::unset_custom_explosion()
-{
-    custom_explosion.reset();
-}
-
 void projectile::deserialize( JsonIn &jsin )
 {
     JsonObject jo = jsin.get_object();

@@ -842,7 +842,6 @@ class monster : public Creature, public location_visitable<monster>
                               mfaction_id target_faction );
 
         void trigger_character_aggro( const char *reason );
-        void trigger_character_aggro_chance( int chance, const char *reason );
 
         location_vector<item> corpse_components; // Hack to make bionic corpses generate CBMs on death
 

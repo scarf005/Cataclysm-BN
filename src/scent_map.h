@@ -73,7 +73,6 @@ class scent_map
         int get( const tripoint_bub_ms &p ) const;
         /**@}*/
         void set_unsafe( const tripoint_bub_ms &p, int value, const scenttype_id &type = scenttype_id() );
-        int get_unsafe( const tripoint_bub_ms &p ) const;
 
         scenttype_id get_type( const tripoint_bub_ms &p ) const;
 

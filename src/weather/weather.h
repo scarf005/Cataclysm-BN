@@ -114,8 +114,6 @@ auto is_sheltered(const map& m, const tripoint_bub_ms& p) -> bool;
 auto is_in_sunlight(const map& m, const tripoint_bub_ms& p, const weather_type_id& weather) -> bool;
 } // namespace weather
 
-auto get_shortdirstring(int angle) -> std::string;
-
 auto get_dirstring(int angle) -> std::string;
 
 auto weather_forecast(const point_abs_sm& abs_sm_pos) -> std::string;

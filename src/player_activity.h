@@ -229,8 +229,6 @@ class player_activity
 
         bool is_distraction_ignored( distraction_type type ) const;
         void ignore_distraction( distraction_type type );
-        void allow_distractions();
-        void inherit_distractions( const player_activity & );
 
         /// Add a tool to the activity. PSEUDO items (fake/temporary items) are automatically skipped.
         void add_tool( item *it );

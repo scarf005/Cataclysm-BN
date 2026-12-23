@@ -561,7 +561,6 @@ void draw_item_filter_rules( const catacurses::window &win, int starty, int heig
  */
 auto item_filter_rules_text( item_filter_type type ) -> std::string;
 
-char rand_char();
 int special_symbol( int sym );
 
 size_t shortcut_print( const catacurses::window &w, point p, nc_color text_color,
@@ -599,8 +598,6 @@ std::pair<std::string, nc_color> get_bar_custom(
     const std::vector<nc_color> &colors = { c_green, c_light_green, c_yellow, c_light_red, c_red} );
 
 std::pair<std::string, nc_color> get_hp_bar( int cur_hp, int max_hp, bool is_mon = false );
-
-std::pair<std::string, nc_color> get_stamina_bar( int cur_stam, int max_stam );
 
 std::pair<std::string, nc_color> get_light_level( float light );
 
@@ -941,12 +938,6 @@ class scrollingcombattext
                 int getPosY() const;
                 direction getDirecton() const {
                     return oDir;
-                }
-                int getInitPosX() const {
-                    return pos.x;
-                }
-                int getInitPosY() const {
-                    return pos.y;
                 }
                 std::string getType() const {
                     return sType;

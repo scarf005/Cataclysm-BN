@@ -73,8 +73,3 @@ std::optional<std::string> get_character_state_for_group(
     // Unknown group_id - return nullopt to indicate it's not supported
     return std::nullopt;
 }
-
-std::vector<std::string> get_supported_modifier_groups()
-{
-    return { "movement_mode", "downed", "lying_down", "activity", "body_size" };
-}

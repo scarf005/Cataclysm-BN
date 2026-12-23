@@ -85,7 +85,6 @@ auto add_liquid_charges( const tripoint_abs_omt &p, const itype_id &liquid_type,
 auto seed_liquid_charges_for_mapgen( const seed_liquid_mapgen_opts &options ) -> int;
 auto drain_liquid_charges( const tripoint_abs_omt &p, const itype_id &liquid_type,
                            int charges ) -> int;
-auto purify_water( const tripoint_abs_omt &p ) -> units::volume;
 auto process_transformers_at( const tripoint_abs_omt &p, time_point to ) -> void;
 auto update( time_point to ) -> void;
 auto bind_dimension( const dimension_id &dim_id ) -> void;

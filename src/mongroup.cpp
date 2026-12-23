@@ -253,16 +253,6 @@ bool MonsterGroupManager::IsMonsterInGroup( const mongroup_id &group, const mtyp
     return group.obj().IsMonsterInGroup( monster );
 }
 
-const mongroup_id &MonsterGroupManager::Monster2Group( const mtype_id &monster )
-{
-    for( auto &g : MonsterGroup::get_all() ) {
-        if( g.IsMonsterInGroup( monster ) ) {
-            return g.id;
-        }
-    }
-    return mongroup_id::NULL_ID();
-}
-
 std::vector<mtype_id> MonsterGroupManager::GetMonstersFromGroup( const mongroup_id &group )
 {
     const MonsterGroup &g = group.obj();
@@ -275,18 +265,6 @@ std::vector<mtype_id> MonsterGroupManager::GetMonstersFromGroup( const mongroup_
         monsters.push_back( elem.name );
     }
     return monsters;
-}
-
-const MonsterGroup &MonsterGroupManager::GetMonsterGroup( const mongroup_id &group )
-{
-    if( group.is_valid() ) {
-        return group.obj();
-    } else {
-        debugmsg( "Unable to get the group '%s'", group.c_str() );
-        // Return a valid group instead of crashing, with the null-monster so it
-        // Is ignored while spawning.
-        return mongroup_id::NULL_ID().obj();
-    }
 }
 
 auto MonsterGroupManager::get_all_group_ids() -> std::vector<mongroup_id>

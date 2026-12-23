@@ -496,13 +496,6 @@ void npc::randomize( const npc_class_id &type )
     }
 }
 
-void npc::randomize_from_faction( faction *fac )
-{
-    // Personality = aggression, bravery, altruism, collector
-    set_fac( fac->id );
-    randomize( npc_class_id::NULL_ID() );
-}
-
 void npc::set_fac( const faction_id &id )
 {
     if( my_fac ) {
@@ -728,21 +721,6 @@ std::string npc::consume_activity_failure_message()
 std::string npc::peek_activity_failure_message() const
 {
     return activity_failure_message;
-}
-
-npc_mission npc::get_previous_mission()
-{
-    return previous_mission;
-}
-
-npc_attitude npc::get_previous_attitude()
-{
-    return previous_attitude;
-}
-
-bool npc::get_known_to_u()
-{
-    return known_to_u;
 }
 
 void npc::set_known_to_u( bool known )
@@ -2115,11 +2093,6 @@ void healing_options::clear_all()
     infect = false;
 }
 
-bool healing_options::all_false()
-{
-    return !any_true();
-}
-
 bool healing_options::any_true()
 {
     return bandage || bleed || bite || infect || disinfect;
@@ -2132,11 +2105,6 @@ void healing_options::set_all()
     bite = true;
     infect = true;
     disinfect = true;
-}
-
-bool npc::has_healing_item( healing_options try_to_fix )
-{
-    return !get_healing_item( try_to_fix, true ).is_null();
 }
 
 healing_options npc::has_healing_options()
@@ -2463,11 +2431,6 @@ float npc::danger_assessment()
 float npc::average_damage_dealt()
 {
     return static_cast<float>( npc_ai::melee_value( *this, primary_weapon() ) );
-}
-
-bool npc::bravery_check( int diff )
-{
-    return ( dice( 10 + personality.bravery, 6 ) >= dice( diff, 4 ) );
 }
 
 bool npc::emergency() const
@@ -3664,23 +3627,9 @@ void npc::reset_companion_mission()
     }
 }
 
-std::optional<tripoint_abs_omt> npc::get_mission_destination() const
-{
-    if( comp_mission.destination ) {
-        return comp_mission.destination;
-    } else {
-        return std::nullopt;
-    }
-}
-
 bool npc::has_companion_mission() const
 {
     return !comp_mission.mission_id.empty();
-}
-
-npc_companion_mission npc::get_companion_mission() const
-{
-    return comp_mission;
 }
 
 attitude_group npc::get_attitude_group( npc_attitude att ) const

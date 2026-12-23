@@ -64,12 +64,6 @@ class visitable
         /** Returns true if any item (including those within a container) matches the filter */
         bool has_item_with( const std::function<bool( const item & )> &filter ) const;
 
-        /** Returns true if this visitable instance directly contains the item. */
-        bool has_item_directly( const item &it ) const;
-
-        /** Returns true if any item directly within the visitable (so excluding those within a container) matches the filter */
-        bool has_item_with_directly( const std::function<bool( const item & )> &filter ) const;
-
         /** Returns true if instance has amount (or more) items of at least quality level */
         bool has_quality( const quality_id &qual, int level = 1, int qty = 1 ) const;
 

@@ -78,11 +78,6 @@ auto field_entry::symbol() const -> std::string { return type.obj().get_symbol(i
 
 auto field_entry::get_field_type() const -> field_type_id { return type; }
 
-auto field_entry::set_field_type(const field_type_id& new_type) -> field_type_id {
-    type = new_type;
-    return type;
-}
-
 auto field_entry::get_max_field_intensity() const -> int { return type.obj().get_max_intensity(); }
 
 auto field_entry::get_field_intensity() const -> int { return intensity; }
@@ -215,12 +210,6 @@ auto field::displayed_field_type() const -> field_type_id { return _displayed_fi
 
 auto field::displayed_description_affix() const -> description_affix {
     return _displayed_field_type.obj().desc_affix;
-}
-
-auto field::total_move_cost() const -> int {
-    int current_cost = 0;
-    for (auto& fld : _field_type_list) { current_cost += fld.second.move_cost(); }
-    return current_cost;
 }
 
 auto field_entry::field_effects() const -> std::vector<field_effect> {

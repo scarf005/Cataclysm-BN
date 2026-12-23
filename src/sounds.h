@@ -323,29 +323,6 @@ static constexpr auto total_check_radius_by_index = std::array<uint8_t, 7>
 //     {total_check_envelope_SILENT, total_check_envelope_NEARLY_SILENT, total_check_envelope_QUIET, total_check_envelope_NORMAL, total_check_envelope_LOUD, total_check_envelope_VERY_LOUD, total_check_envelope_DEAFENING}
 // };
 
-static constexpr auto get_total_check_radius_by_enum( const enum sound_vol_for_flood_dist
-        &dist_enum )
-{
-    switch( dist_enum ) {
-        case sound_vol_for_flood_dist::SILENT:
-            return total_check_radius_SILENT;
-        case sound_vol_for_flood_dist::NEARLY_SILENT:
-            return total_check_radius_NEARLY_SILENT;
-        case sound_vol_for_flood_dist::QUIET:
-            return total_check_radius_QUIET;
-        case sound_vol_for_flood_dist::NORMAL:
-            return total_check_radius_NORMAL;
-        case sound_vol_for_flood_dist::LOUD:
-            return total_check_radius_LOUD;
-        case sound_vol_for_flood_dist::VERY_LOUD:
-            return total_check_radius_VERY_LOUD;
-        case sound_vol_for_flood_dist::DEAFENING:
-            return total_check_radius_DEAFENING;
-        case sound_vol_for_flood_dist::_LAST:
-            return total_check_radius_SILENT;
-    }
-}
-
 // static constexpr auto get_total_checkvar_length(const enum sound_vol_for_flood_dist &dist_enum) {
 //     switch( dist_enum ) {
 //         case sound_vol_for_flood_dist::SILENT:
@@ -472,7 +449,6 @@ void fade_audio_channel( channel channel, int duration );
 bool is_channel_playing( channel channel );
 bool has_variant_sound( const std::string &id, const std::string &variant );
 void stop_sound_effect_fade( channel channel, int duration );
-void stop_sound_effect_timed( channel channel, int time );
 int set_channel_volume( channel channel, int volume );
 void set_channel_3d_position( channel channel, units::angle angle, int distance = 0 );
 int get_channel_volume( channel channel );
@@ -673,26 +649,6 @@ static constexpr std::array<point_bub_ms, 8> get_adjacent_tiles( const point_bub
 //     };
 //     return array;
 // }
-
-// Provides an array of the tripoints adjacent to some bubble tripoint.
-// The index of an adjacent tile is used as the direction index to that tile.
-// [-1 , 1 ] [ 0 , 1 ] [ 1 , 1 ]   [ 0 ] [ 1 ] [ 2 ]
-// [-1 , 0 ] [ 0 , 0 ] [ 1 , 0 ] = [ 7 ] [ @ ] [ 3 ]
-// [-1 , -1] [ 0 , -1] [ 1 , -1]   [ 6 ] [ 5 ] [ 4 ]
-static constexpr std::array<tripoint_bub_ms, 8> get_adjacent_tripoints( const tripoint_bub_ms &p )
-{
-    return std::array<tripoint_bub_ms, 8> { {
-            p + tripoint_rel_ms::north_west(), // Direction 0
-            p + tripoint_rel_ms::north(),      // Direction 1
-            p + tripoint_rel_ms::north_east(), // Direction 2
-            p + tripoint_rel_ms::east(),       // Direction 3
-            p + tripoint_rel_ms::south_east(), // Direction 4
-            p + tripoint_rel_ms::south(),      // Direction 5
-            p + tripoint_rel_ms::south_west(), // Direction 6
-            p + tripoint_rel_ms::west()        // Direction 7
-        }
-    };
-}
 
 // Provides an array of the bubble tripoints adjacent to some submap point.
 // The index of an adjacent tile is used as the direction index to that tile.

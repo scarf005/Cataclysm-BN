@@ -222,22 +222,6 @@ class string_input_popup // NOLINT(cata-xy)
             _string_color = color;
             return *this;
         }
-        /**
-         * Set / get the foreground color of the caret.
-         * Optional, default value is h_light_gray.
-         */
-        string_input_popup &cursor_color( const nc_color &color ) {
-            _cursor_color = color;
-            return *this;
-        }
-        /**
-         * Set / get the foreground color of the dashed line.
-         * Optional, default value is c_light_gray.
-         */
-        string_input_popup &underscore_color( const nc_color &color ) {
-            _underscore_color = color;
-            return *this;
-        }
         /**@}*/
         /**
          * Draws the input box, waits for input (if \p loop is true).

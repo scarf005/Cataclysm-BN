@@ -149,9 +149,6 @@ auto reveal_road(const tripoint_abs_omt& source, const tripoint_abs_omt& dest, o
 auto reveal_om_ter(
     const std::string& omter, int reveal_rad, bool must_see, overmapbuffer& omb, int target_z = 0)
     -> tripoint_abs_omt;
-auto target_om_ter(
-    const std::string& omter, int reveal_rad, mission* miss, bool must_see, int target_z = 0)
-    -> tripoint_abs_omt;
 auto target_om_ter_random(
     const std::string& omter, int reveal_rad, mission* miss, bool must_see, int range,
     tripoint_abs_omt loc = tripoint_abs_omt{tripoint_min}) -> tripoint_abs_omt;

@@ -90,7 +90,6 @@ struct WORLDINFO {
 
         void load_options( JsonIn &jsin );
         bool load_options();
-        void load_legacy_options( std::istream &fin );
 };
 
 /// Finish or undo conversions that ended early in a folder of worlds.

@@ -47,7 +47,6 @@ struct rl_vec3d {
     rl_vec3d normalized() const;
     rl_vec3d rotated( float angle ) const;
     float dot_product( const rl_vec3d &v ) const;
-    rl_vec3d cross_product( const rl_vec3d &v ) const;
     bool is_null() const;
 
     tripoint as_point() const;

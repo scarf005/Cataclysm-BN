@@ -191,14 +191,6 @@ void mod_manager::refresh_mod_list()
     tree->init( mod_dependency_map, mod_conflict_map );
 }
 
-void mod_manager::remove_mod( const mod_id &ident )
-{
-    const auto a = mod_map.find( ident );
-    if( a != mod_map.end() ) {
-        mod_map.erase( a );
-    }
-}
-
 void mod_manager::remove_invalid_mods( t_mod_list &mods ) const
 {
     mods.erase( std::remove_if( mods.begin(), mods.end(), [this]( const mod_id & mod ) {

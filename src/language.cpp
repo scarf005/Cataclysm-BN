@@ -527,12 +527,6 @@ void reload_catalogues()
 
 static bool mod_catalogues_loaded = false;
 
-void unload_catalogues()
-{
-    mod_catalogues_loaded = false;
-    set_library( trans_library::create( {} ) );
-}
-
 void load_mod_catalogues()
 {
     assert( !mod_catalogues_loaded );

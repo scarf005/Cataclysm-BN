@@ -1094,15 +1094,6 @@ class fluid_storage_grid
             sync_storage();
         }
 
-        auto set_capacity( units::volume capacity ) -> void {
-            state.capacity = std::max( capacity, 0_ml );
-            if( state.stored_total() > state.capacity ) {
-                reduce_storage( state, state.stored_total() - state.capacity );
-            }
-            cached_stats.reset();
-            sync_storage();
-        }
-
     private:
         auto ensure_capacity() -> void {
             if( state.capacity > 0_ml ) {
@@ -1552,27 +1543,6 @@ auto drain_liquid_charges( const tripoint_abs_omt &p, const itype_id &liquid_typ
                            int charges ) -> int
 {
     return get_fluid_grid_tracker().storage_at( p ).drain_charges( liquid_type, charges );
-}
-
-auto purify_water( const tripoint_abs_omt &p ) -> units::volume
-{
-    auto &grid = get_fluid_grid_tracker().storage_at( p );
-    auto state = grid.get_state();
-    const auto dirty_iter = state.stored_by_type.find( itype_water );
-    if( dirty_iter == state.stored_by_type.end() ) {
-        return 0_ml;
-    }
-
-    const auto dirty_volume = dirty_iter->second;
-    state.stored_by_type.erase( dirty_iter );
-    if( dirty_volume <= 0_ml ) {
-        grid.set_state( state );
-        return 0_ml;
-    }
-
-    state.stored_by_type[itype_water_clean] += dirty_volume;
-    grid.set_state( state );
-    return dirty_volume;
 }
 
 auto process_transformers_at( const tripoint_abs_omt &p, time_point to ) -> void

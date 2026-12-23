@@ -1003,12 +1003,6 @@ bool zone_manager::has_type( const zone_type_id &type ) const
     return types.contains( type );
 }
 
-bool zone_manager::has_defined( const zone_type_id &type, const faction_id &fac ) const
-{
-    const auto &type_iter = area_cache.find( current_dimension_zone_hash( type, fac ) );
-    return type_iter != area_cache.end();
-}
-
 void zone_manager::cache_data()
 {
     area_cache.clear();
@@ -1122,23 +1116,6 @@ bool zone_manager::has_near( const zone_type_id &type, const tripoint_abs_ms &wh
         }
     }
 
-    return false;
-}
-
-bool zone_manager::has_loot_dest_near( const tripoint_abs_ms &where ) const
-{
-    for( const auto &ztype : get_manager().get_types() ) {
-        const zone_type_id &type = ztype.first;
-        if( type == zone_FARM_PLOT ||
-            type == zone_LOOT_UNSORTED || type == zone_LOOT_IGNORE ||
-            type == zone_CONSTRUCTION_BLUEPRINT ||
-            type == zone_NO_AUTO_PICKUP || type == zone_NO_NPC_PICKUP ) {
-            continue;
-        }
-        if( has_near( type, where ) ) {
-            return true;
-        }
-    }
     return false;
 }
 

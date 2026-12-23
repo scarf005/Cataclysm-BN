@@ -162,18 +162,6 @@ void ui_adaptor::set_cursor( const catacurses::window &w, const point &pos )
 #endif
 }
 
-void ui_adaptor::record_cursor( const catacurses::window &w )
-{
-#if !defined( TILES )
-    cursor_type = cursor::custom;
-    cursor_pos = point( getbegx( w ) + getcurx( w ), getbegy( w ) + getcury( w ) );
-#else
-    // Unimplemented
-    cursor_type = cursor::disabled;
-    static_cast<void>( w );
-#endif
-}
-
 void ui_adaptor::record_term_cursor()
 {
 #if !defined( TILES )

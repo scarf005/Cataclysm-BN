@@ -144,8 +144,6 @@ private:
     // checks if the enchantments have the same active_conditions
     auto stacks_with(const enchantment& rhs) const -> bool;
 
-    auto mult_bonus(enchantment_value_id value_type, int base_value) const -> int;
-
     // performs cooldown and distance checks before casting enchantment spells
     void cast_enchantment_spell(
         Character& caster, const Creature* target, const fake_spell& sp) const;

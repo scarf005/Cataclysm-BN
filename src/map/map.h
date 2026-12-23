@@ -745,17 +745,6 @@ public:
      */
     auto get_bound_dimension() const -> const dimension_id& { return bound_dimension_; }
 
-    /**
-     * Return true if the submap containing local position @p p is actively
-     * simulated (i.e. covered by a non-lazy_border load request).
-     * Use this instead of inbounds() when the question is "should gameplay
-     * logic process this position?" rather than "is this position in the
-     * render-area cache?".
-     */
-    auto is_position_simulated(const tripoint_bub_sm& p) const -> bool;
-    auto is_position_simulated(const tripoint_bub_ms& p) const -> bool {
-        return is_position_simulated(project_to<coords::sm>(p));
-    }
 
     /**
      * Bind this map to a specific dimension.
@@ -1241,10 +1230,6 @@ public:
      */
     auto has_nearby_table(const tripoint_bub_ms& p, int radius = 1) -> bool;
     /**
-     * Check whether a chair or vehicle seat is nearby.
-     */
-    auto has_nearby_chair(const tripoint_bub_ms& p, int radius = 1) -> bool;
-    /**
      * Check if creature can see some items at p. Includes:
      * - check for items at this location (has_items(p))
      * - check for SEALED flag (sealed furniture/terrain makes
@@ -1498,15 +1483,6 @@ public:
      */
     auto has_adjacent_furniture_with(
         const tripoint_bub_ms& p, const std::function<bool(const furn_t&)>& filter) -> bool;
-
-    /**
-     * Returns true if there is terrain for which filter returns true in a 1 tile radius of p.
-     * Pass return_true<ter_t> to detect all adjacent terrain.
-     * @param p the location to check at
-     * @param filter what to filter the terrain by.
-     */
-    auto has_adjacent_terrain_with(
-        const tripoint_bub_ms& p, const std::function<bool(const ter_t&)>& filter) -> bool;
 
     /**
      * Remove moppable fields/items at this location
@@ -2438,10 +2414,6 @@ public:
      */
     sound_cache m_sound_cache;
     // std::vector< sound_instance_cache > sound_instance_caches;
-
-    /// Return the pathfinding flags for a single tile, rebuilding the per-submap
-    /// pf_cache if it has been marked dirty.  Works for any loaded position.
-    auto get_pf_special(const tripoint_bub_ms& p) const -> pf_special;
 
     auto update_visibility_cache(int zlev, const std::function<void()>& while_gpu_pending = {})
         -> void;

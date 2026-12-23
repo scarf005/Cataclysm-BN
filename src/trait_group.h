@@ -29,11 +29,6 @@ Trait_list traits_from( const Trait_group_tag &gid );
 Trait_list traits_from( const Trait_group_tag &gid, bool male );
 
 /**
- * Check whether a particular trait is a member of the given group.
- */
-bool group_contains_trait( const Trait_group_tag &gid, const trait_id &tid );
-
-/**
  * See @ref mutation_branch::load_trait_group
  */
 void load_trait_group( const JsonObject &jsobj, const Trait_group_tag &gid,

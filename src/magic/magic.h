@@ -352,8 +352,6 @@ public:
 
     // how much exp you need for the spell to gain a level
     auto exp_to_next_level() const -> int;
-    // progress to the next level, expressed as a percent
-    auto exp_progress() const -> std::string;
     // how much xp you have total
     auto xp() const -> int;
     // gain some exp
@@ -379,11 +377,9 @@ public:
     auto field_intensity() const -> int;
     // how much damage does the spell do
     auto damage() const -> int;
-    auto get_dealt_damage_instance() const -> dealt_damage_instance;
     auto get_damage_instance() const -> damage_instance;
     // damage with character stats taken into account
     auto damage_as_character(const Character& you) const -> int;
-    auto get_dealt_damage_instance(const Character& you) const -> dealt_damage_instance;
     auto get_damage_instance(const Character& you) const -> damage_instance;
     // how big is the spell's radius
     auto aoe() const -> int;

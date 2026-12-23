@@ -174,7 +174,6 @@ private:
     auto commit_generated_submaps() -> bool;
     /// Fill the submaps that were not there before.
     auto fill_new_submaps(const ter_id& terrain) -> void;
-    auto discard_generated_submaps() -> void;
 
     mapbuffer& buffer_;
     tripoint_abs_omt abs_offset_ = tripoint_abs_omt::zero();

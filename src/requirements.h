@@ -355,18 +355,6 @@ struct requirement_data {
                 const std::vector<item *> &remaining_comps );
 
         /**
-         * Merge similar quality/tool/component lists.
-         * This simplifies the requirement but may make the requirement stricter.
-         */
-        void consolidate();
-
-        /**
-         * Compares if two requiremen_data are the same, but does not compare the requirement ids.
-         * The order inside requirement vectors does not matter.
-         */
-        bool has_same_requirements_as( const requirement_data &that ) const;
-
-        /**
          * Dump to json in inline requirements format
          */
         void dump( JsonOut &jsout ) const;

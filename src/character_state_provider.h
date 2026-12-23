@@ -18,7 +18,4 @@ std::optional<std::string> get_character_state_for_group(
     const std::string &group_id
 );
 
-/** Returns list of supported modifier group IDs. */
-std::vector<std::string> get_supported_modifier_groups();
-
 #endif // CATA_SRC_CHARACTER_STATE_PROVIDER_H

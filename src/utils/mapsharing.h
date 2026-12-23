@@ -19,18 +19,15 @@ void setCompetitive(bool mode);
 auto isCompetitive() -> bool;
 
 void setWorldmenu(bool mode);
-auto isWorldmenu() -> bool;
 
 extern std::set<std::string> admins;
 auto isAdmin() -> bool;
 
-void setAdmins(const std::set<std::string>& names);
 void addAdmin(const std::string& name);
 
 extern std::set<std::string> debuggers;
 auto isDebugger() -> bool;
 
-void setDebuggers(const std::set<std::string>& names);
 void addDebugger(const std::string& name);
 
 void setDefaults();

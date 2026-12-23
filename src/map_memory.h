@@ -150,9 +150,6 @@ class map_memory
         /** Load memorized submaps around given global map square pos. */
         void load( const tripoint_abs_ms &pos );
 
-        /** Load legacy memory file. TODO: remove after 0.F (or whatever BN will have instead). */
-        void load_legacy( JsonIn &jsin );
-
         /// Put the memorized submaps into the save. They stay in memory, because the save can fail.
         auto save() const -> bool;
 

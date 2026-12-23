@@ -170,9 +170,7 @@ class craft_activity_actor final : public activity_actor
 
         const recipe *get_recipe() const { return rec; }
         int get_batch_size() const { return batch_size; }
-        int get_craft_counter() const { return craft_counter; }
         const tripoint_abs_ms &get_location() const { return location; }
-        bool are_tools_prepaid() const { return tools_prepaid; }
 
         act_progress_message get_progress_message( const player_activity &act,
                 const Character &who ) const override;

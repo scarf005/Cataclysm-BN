@@ -303,17 +303,11 @@ auto random_body_part(bool main_parts_only) -> bodypart_str_id {
     return main_parts_only ? part->main_part : part.id();
 }
 
-auto mutate_to_main_part(body_part bp) -> body_part { return get_bp(bp).main_part->token; }
-
-auto opposite_body_part(body_part bp) -> body_part { return get_bp(bp).opposite_part->token; }
-
 bodypart::bodypart(): bodypart(new fake_item_location()) {};
 
 auto bodypart::get_id() const -> bodypart_id { return id; }
 
 auto bodypart::get_str_id() const -> bodypart_str_id { return id; }
-
-void bodypart::set_hp_to_max() { hp_cur = hp_max; }
 
 auto bodypart::is_at_max_hp() const -> bool { return hp_cur == hp_max; }
 
@@ -342,10 +336,6 @@ void bodypart::mod_hp_cur(int mod) { hp_cur += mod; }
 void bodypart::mod_hp_max(int mod) { hp_max += mod; }
 
 void bodypart::mod_healed_total(int mod) { healed_total += mod; }
-
-void bodypart::mod_damage_bandaged(int mod) { damage_bandaged += mod; }
-
-void bodypart::mod_damage_disinfected(int mod) { damage_disinfected += mod; }
 
 auto body_part_set::unify_set(const body_part_set& rhs) -> body_part_set& {
     for (auto i = rhs.parts.begin(); i != rhs.parts.end(); i++) {

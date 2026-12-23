@@ -390,12 +390,6 @@ void catacurses::mvwprintw( const window &win, point p, const std::string &text 
     return printstring( win.get<cata_cursesport::WINDOW>(), text );
 }
 
-//Resizes the underlying terminal after a Window's console resize(maybe?) Not used in TILES
-void catacurses::resizeterm()
-{
-    game_ui::init_ui();
-}
-
 //erases a window of all text and attributes
 void catacurses::werase( const window &win_ )
 {

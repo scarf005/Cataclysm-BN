@@ -52,11 +52,6 @@ public:
     // Returns the field_type_id of the current field entry.
     auto get_field_type() const -> field_type_id;
 
-    // Allows you to modify the field_type_id of the current field entry.
-    // This probably shouldn't be called outside of field::replace_field, as it
-    // breaks the field drawing code and field lookup
-    auto set_field_type(const field_type_id& new_type) -> field_type_id;
-
     // Returns the maximum intensity of the current field entry.
     auto get_max_field_intensity() const -> int;
     // Returns the current intensity of the current field entry.
@@ -186,11 +181,6 @@ public:
     // Returns the vector iterator to end searching through the list.
     auto end() -> std::map<field_type_id, field_entry>::iterator;
     auto end() const -> std::map<field_type_id, field_entry>::const_iterator;
-
-    /**
-     * Returns the total move cost from all fields.
-     */
-    auto total_move_cost() const -> int;
 
 private:
     // A pointer lookup table of all field effects on the current tile.

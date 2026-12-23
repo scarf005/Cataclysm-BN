@@ -166,7 +166,6 @@ int solarpack( player *, item *, bool, const tripoint_bub_ms & );
 int solarpack_off( player *, item *, bool, const tripoint_bub_ms & );
 int weak_antibiotic( player *, item *, bool, const tripoint_bub_ms & );
 int strong_antibiotic( player *, item *, bool, const tripoint_bub_ms & );
-int melatonin_tablet( player *, item *, bool, const tripoint_bub_ms & );
 int coin_flip( player *, item *, bool, const tripoint_bub_ms & );
 int play_game( player *, item *, bool, const tripoint_bub_ms & );
 int magic_8_ball( player *, item *, bool, const tripoint_bub_ms & );

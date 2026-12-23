@@ -20,9 +20,4 @@ inline constexpr auto activity_render_refresh() -> time_duration
     return fixed_window();
 }
 
-inline constexpr auto cache_refresh() -> time_duration
-{
-    return fixed_window();
-}
-
 } // namespace activity_time_cadence

@@ -1196,16 +1196,6 @@ static auto exp_for_level(int level) -> int {
 
 auto spell::exp_to_next_level() const -> int { return exp_for_level(get_level() + 1) - xp(); }
 
-auto spell::exp_progress() const -> std::string {
-    const int level = get_level();
-    const int this_level_xp = exp_for_level(level);
-    const int next_level_xp = exp_for_level(level + 1);
-    const int denominator = next_level_xp - this_level_xp;
-    const float progress =
-        static_cast<float>(xp() - this_level_xp) / std::max(1.0f, static_cast<float>(denominator));
-    return string_format("%i%%", clamp(static_cast<int>(std::round(progress * 100)), 0, 99));
-}
-
 auto spell::exp_modifier(const Character& you) const -> float {
     const float int_modifier = (you.get_int() - 8.0f) / 8.0f;
     const float difficulty_modifier = get_difficulty() / 20.0f;
@@ -1267,12 +1257,6 @@ auto spell::get_damage_instance() const -> damage_instance {
     return dmg;
 }
 
-auto spell::get_dealt_damage_instance() const -> dealt_damage_instance {
-    dealt_damage_instance dmg;
-    dmg.set_damage(dmg_type(), damage());
-    return dmg;
-}
-
 auto spell::get_damage_instance(const Character& you) const -> damage_instance {
     damage_instance dmg;
     // moved out of damage_as_character specifically so that the more modern method works better
@@ -1296,31 +1280,6 @@ auto spell::get_damage_instance(const Character& you) const -> damage_instance {
         }
     }
     dmg.add_damage(dmg_type(), damage_as_character(you));
-    return dmg;
-}
-
-auto spell::get_dealt_damage_instance(const Character& you) const -> dealt_damage_instance {
-    dealt_damage_instance dmg;
-    int bonus_main_damage = 0; // Least jank way to handle legacy code
-    if (!type->melee_dam.empty() || has_flag(spell_flag::ADD_MELEE_DAM)) {
-        item& weapon = you.used_weapon();
-        if (!weapon.is_null()) {
-            if (has_flag(spell_flag::ADD_MELEE_DAM)) {
-                // Legacy code, to be likely removed or reworked later.
-                // Kept mostly the same as before so that balance doesn't go out of whack without
-                // time to correct it. Just take the max, rather than worrying about how to
-                // integrate the other damage types Also assumes that weapons aren't dealing other
-                // damage types (Which is no-longer a good assumption)
-                bonus_main_damage = std::max(
-                    {weapon.damage_melee(DT_STAB), weapon.damage_melee(DT_CUT),
-                     weapon.damage_melee(DT_BASH)});
-            } else {
-                // Adds the relevant damage types to the attack individually
-                for (auto d : type->melee_dam) { dmg.set_damage(d, weapon.damage_melee(d)); }
-            }
-        }
-    }
-    dmg.set_damage(dmg_type(), damage_as_character(you) + bonus_main_damage);
     return dmg;
 }
 

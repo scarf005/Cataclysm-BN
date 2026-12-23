@@ -819,60 +819,6 @@ bool avatar_action::move( avatar &you, map &m, const tripoint_rel_ms &d )
     return false;
 }
 
-bool avatar_action::ramp_move( avatar &you, map &m, const tripoint_bub_ms &dest_loc )
-{
-    if( dest_loc.z() != you.bub_pos().z() ) {
-        // No recursive ramp_moves
-        return false;
-    }
-
-    // We're moving onto a tile with no support, check if it has a ramp below
-    if( !m.has_floor_or_support( dest_loc ) ) {
-        tripoint_bub_ms below( dest_loc.xy(), dest_loc.z() - 1 );
-        if( m.has_flag( TFLAG_RAMP, below ) ) {
-            // But we're moving onto one from above
-            const auto dp = dest_loc - you.bub_pos();
-            move( you, m, tripoint_rel_ms( dp.xy(), -1 ) );
-            // No penalty for misaligned stairs here
-            // Also cheaper than climbing up
-            return true;
-        }
-
-        return false;
-    }
-
-    if( !m.has_flag( TFLAG_RAMP, you.bub_pos() ) ||
-        m.passable( dest_loc ) ) {
-        return false;
-    }
-
-    // Try to find an aligned end of the ramp that will make our climb faster
-    // Basically, finish walking on the stairs instead of pulling self up by hand
-    bool aligned_ramps = false;
-    for( const auto &pt : m.points_in_radius( you.bub_pos(), 1 ) ) {
-        if( rl_dist( pt, dest_loc ) < 2 && m.has_flag( flag_RAMP_END, pt ) ) {
-            aligned_ramps = true;
-            break;
-        }
-    }
-
-    const tripoint_bub_ms above_u( you.bub_pos().x(), you.bub_pos().y(), you.bub_pos().z() + 1 );
-    if( m.has_floor_or_support( above_u ) ) {
-        add_msg( m_warning, _( "You can't climb here - there's a ceiling above." ) );
-        return false;
-    }
-
-    const auto dp = dest_loc - you.bub_pos();
-    const auto old_pos = you.bub_pos();
-    move( you, m, tripoint_rel_ms( dp.xy(), 1 ) );
-    // We can't just take the result of the above function here
-    if( you.bub_pos() != old_pos ) {
-        you.moves -= 50 + ( aligned_ramps ? 0 : 50 );
-    }
-
-    return true;
-}
-
 void avatar_action::swim( map &m, avatar &you, const tripoint_bub_ms &p )
 {
     if( !m.has_flag( flag_SWIMMABLE, p ) ) {

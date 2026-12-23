@@ -181,11 +181,6 @@ void scent_map::set_unsafe( const tripoint_bub_ms &p, int value, const scenttype
     }
 }
 
-int scent_map::get_unsafe( const tripoint_bub_ms &p ) const
-{
-    return raw_scent_at( p.x(), p.y(), p.z() ) - std::abs( gm.get_levz() - p.z() );
-}
-
 scenttype_id scent_map::get_type( const tripoint_bub_ms &p ) const
 {
     scenttype_id id;

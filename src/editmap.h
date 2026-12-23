@@ -60,8 +60,6 @@ class editmap
         void edit_mapgen();
         void cleartmpmap( map &tmpmap );
         void mapgen_preview( const point_abs_ms &tc, uilist &gmenu );
-        vehicle *mapgen_veh_query( const tripoint_abs_omt &omt_tgt );
-        bool mapgen_veh_destroy( const tripoint_abs_omt &omt_tgt, vehicle *car_target );
         void mapgen_retarget();
         int select_shape( shapetype shape, int mode = -1 );
 

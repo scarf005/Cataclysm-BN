@@ -57,6 +57,5 @@ public:
     auto mostly_vertical() const -> bool; // return if ray is mostly vertical
 
     void advance(int num = 1);     // move to the next tile (calculate last dx, dy)
-    void clear_advance();          // clear steps, leftover, last_dx, and last_dy
     auto get_steps() const -> int; // how many steps we advanced
 };

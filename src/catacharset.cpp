@@ -635,12 +635,3 @@ utf8_wrapper &utf8_wrapper::replace_all( const utf8_wrapper &search, const utf8_
 
     return *this;
 }
-
-std::string utf8_wrapper::shorten( size_t maxlength ) const
-{
-    if( display_width() <= maxlength ) {
-        return str();
-    }
-    // 2026 is the utf8 for …
-    return substr_display( 0, maxlength - 1 ).str() + "\u2026";
-}

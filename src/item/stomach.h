@@ -87,9 +87,6 @@ public:
     // changes calorie amount
     void mod_calories(int calories);
 
-    // how long has it been since i ate?
-    // only really relevant for player::stomach
-    auto time_since_ate() const -> time_duration;
     // update last_ate to calendar::turn
     void ate();
 

@@ -43,7 +43,6 @@ public:
     explicit operator bool() const;
 
     auto abs_pos() const -> tripoint_abs_ms;
-    auto abs_submap_pos() const -> tripoint_abs_sm;
     auto submap_pos() const -> point_sm_ms;
 
     auto get_ter() const -> ter_id;
@@ -60,7 +59,6 @@ public:
     auto move_cost_ter_furn() const -> int;
     auto passable_ter_furn() const -> bool;
     auto move_cost_with_vehicle(const optional_vpart_position& vp) const -> int;
-    auto passable_with_vehicle(const optional_vpart_position& vp) const -> bool;
     auto has_flag(ter_bitflags flag) const -> bool;
 
 private:

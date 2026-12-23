@@ -38,9 +38,6 @@ class window;
  *         werase( win );
  *         // Print things
  *         mvwprintw( win, point_zero, "Hello World!" );
- *         // Record the cursor position for screen readers and IME preview to
- *         // correctly function on curses
- *         ui.record_cursor( win );
  *         // Write to frame buffer
  *         wnoutrefresh( win );
  *     } );
@@ -158,13 +155,6 @@ class ui_adaptor
          * the current tiles implementation anyway).
          */
         void set_cursor( const catacurses::window &win, const point &pos );
-        /**
-         * Record the current window cursor position and restore it when drawing
-         * is done. The most recent cursor position is recorded regardless of
-         * whether the terminal cursor is updated by refreshing the window. See
-         * also `set_cursor`.
-         */
-        void record_cursor( const catacurses::window &win );
         /**
          * Record the current terminal cursor position (where the cursor was
          * placed when refreshing the last window) and restore it when drawing

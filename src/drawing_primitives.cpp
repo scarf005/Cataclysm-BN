@@ -51,32 +51,6 @@ void draw_rough_circle( const std::function<void( coords::coord_point<Point, Ori
     }
 }
 
-template<typename Point, coords::origin Origin, coords::scale Scale>
-void draw_circle( const std::function<void( coords::coord_point<Point, Origin, Scale> )> &set,
-                  const rl_vec2d &p, double rad )
-{
-    for( int i = p.x - rad - 1; i <= p.x + rad + 1; i++ ) {
-        for( int j = p.y - rad - 1; j <= p.y + rad + 1; j++ ) {
-            if( ( p.x - i ) * ( p.x - i ) + ( p.y - j ) * ( p.y - j ) <= rad * rad ) {
-                set( coords::coord_point<Point, Origin, Scale>( i, j ) );
-            }
-        }
-    }
-}
-
-template<typename Point, coords::origin Origin, coords::scale Scale>
-void draw_circle( const std::function<void( coords::coord_point<Point, Origin, Scale> )> &set,
-                  coords::coord_point<Point, Origin, Scale> p, int rad )
-{
-    for( int i = p.x() - rad; i <= p.x() + rad; i++ ) {
-        for( int j = p.y() - rad; j <= p.y() + rad; j++ ) {
-            if( trig_dist( p, coords::coord_point<Point, Origin, Scale>( i, j ) ) <= rad ) {
-                set( coords::coord_point<Point, Origin, Scale>( i, j ) );
-            }
-        }
-    }
-}
-
 template void draw_rough_circle( const std::function<void( point_bub_ms )> &, point_bub_ms, int );
 
 void draw_line( const std::function<void( point )> &set, point p1, point p2 )
@@ -108,28 +82,6 @@ void draw_rough_circle( const std::function<void( point )> &set, point p, int ra
     for( int i = p.x - rad; i <= p.x + rad; i++ ) {
         for( int j = p.y - rad; j <= p.y + rad; j++ ) {
             if( trig_dist( p, point( i, j ) ) + rng( 0, 3 ) <= rad ) {
-                set( point( i, j ) );
-            }
-        }
-    }
-}
-
-void draw_circle( const std::function<void( point )> &set, const rl_vec2d &p, double rad )
-{
-    for( int i = p.x - rad - 1; i <= p.x + rad + 1; i++ ) {
-        for( int j = p.y - rad - 1; j <= p.y + rad + 1; j++ ) {
-            if( ( p.x - i ) * ( p.x - i ) + ( p.y - j ) * ( p.y - j ) <= rad * rad ) {
-                set( point( i, j ) );
-            }
-        }
-    }
-}
-
-void draw_circle( const std::function<void( point )> &set, point p, int rad )
-{
-    for( int i = p.x - rad; i <= p.x + rad; i++ ) {
-        for( int j = p.y - rad; j <= p.y + rad; j++ ) {
-            if( trig_dist( p, point( i, j ) ) <= rad ) {
                 set( point( i, j ) );
             }
         }

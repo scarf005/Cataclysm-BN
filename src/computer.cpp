@@ -68,11 +68,6 @@ computer::computer( const std::string &new_name, int new_security )
 {
 }
 
-void computer::set_security( int Security )
-{
-    security = Security;
-}
-
 void computer::add_option( const computer_option &opt )
 {
     options.emplace_back( opt );

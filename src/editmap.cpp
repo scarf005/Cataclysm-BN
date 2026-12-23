@@ -2046,66 +2046,6 @@ void editmap::mapgen_preview( const point_abs_ms &tc, uilist &gmenu )
     preview_buffer.clear();
 }
 
-vehicle *editmap::mapgen_veh_query( const tripoint_abs_omt &omt_tgt )
-{
-    map target_bay( 2 );
-    target_bay.load( project_to<coords::sm>( omt_tgt.xy() ), false );
-
-    std::vector<vehicle *> possible_vehicles;
-    for( int x = 0; x < 2; x++ ) {
-        for( int y = 0; y < 2; y++ ) {
-            const auto pos = tripoint_bub_sm{ x, y, target.z() };
-            submap *destsm = target_bay.get_mapbuffer().lookup_submap_in_memory(
-                                 map_local_to_abs( target_bay, pos ) );
-            for( const auto &vehicle : destsm->vehicles ) {
-                possible_vehicles.push_back( vehicle.get() );
-            }
-        }
-    }
-    if( possible_vehicles.empty() ) {
-        popup( _( "Your mechanic could not find a vehicle at the garage." ) );
-        return nullptr;
-    }
-
-    std::vector<std::string> car_titles;
-    car_titles.reserve( possible_vehicles.size() );
-    for( auto &elem : possible_vehicles ) {
-        car_titles.push_back( elem->name );
-    }
-    if( car_titles.size() == 1 ) {
-        return possible_vehicles[0];
-    }
-    const int choice = uilist( _( "Select the Vehicle" ), car_titles );
-    if( choice >= 0 && static_cast<size_t>( choice ) < possible_vehicles.size() ) {
-        return possible_vehicles[choice];
-    }
-    return nullptr;
-}
-
-bool editmap::mapgen_veh_destroy( const tripoint_abs_omt &omt_tgt, vehicle *car_target )
-{
-    map &here = get_map();
-    map target_bay( 2 );
-    target_bay.load( project_to<coords::sm>( omt_tgt.xy() ), false );
-    for( int x = 0; x < 2; x++ ) {
-        for( int y = 0; y < 2; y++ ) {
-            const auto pos = tripoint_bub_sm{ x, y, target.z() };
-            submap *destsm = target_bay.get_mapbuffer().lookup_submap_in_memory(
-                                 map_local_to_abs( target_bay, pos ) );
-            for( auto &z : destsm->vehicles ) {
-                if( z.get() == car_target ) {
-                    std::unique_ptr<vehicle> old_veh = target_bay.detach_vehicle( z.get() );
-                    here.reset_vehicle_cache( );
-                    here.clear_vehicle_list( omt_tgt.z() );
-                    //Rebuild vehicle_list?
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
-}
-
 /*
  * Move mapgen's target, which is different enough from the standard tile edit to warrant it's own function.
  */

@@ -116,24 +116,6 @@ bool visitable<T>::has_item_with( const std::function<bool( const item & )> &fil
     } ) == VisitResponse::ABORT;
 }
 
-/** @relates visitable */
-template <typename T>
-bool visitable<T>::has_item_directly( const item &it ) const
-{
-    return visit_items( [&it]( const item * node ) {
-        return node == &it ? VisitResponse::ABORT : VisitResponse::SKIP;
-    } ) == VisitResponse::ABORT;
-}
-
-/** @relates visitable */
-template <typename T>
-bool visitable<T>::has_item_with_directly( const std::function<bool( const item & )> &filter ) const
-{
-    return visit_items( [&filter]( const item * node ) {
-        return filter( *node ) ? VisitResponse::ABORT : VisitResponse::SKIP;
-    } ) == VisitResponse::ABORT;
-}
-
 /** Sums the two terms, being careful to not trigger overflow.
  * Doesn't handle underflow.
  *

@@ -170,21 +170,6 @@ void item_contents::on_destroy()
     items.on_destroy();
 }
 
-void item_contents::set_item_defaults()
-{
-    /* For Items with a magazine or battery in its contents */
-    for( item * const &contained_item : items ) {
-        /* for guns and other items defined to have a magazine but don't use "ammo" */
-        if( contained_item->is_magazine() ) {
-            contained_item->ammo_set(
-                contained_item->ammo_default(), contained_item->ammo_capacity() / 2
-            );
-        } else { //Contents are batteries or food
-            contained_item->charges = contained_item->typeId()->charges_default();
-        }
-    }
-}
-
 void item_contents::migrate_item( item &obj, const std::set<itype_id> &migrations )
 {
     for( const itype_id &c : migrations ) {

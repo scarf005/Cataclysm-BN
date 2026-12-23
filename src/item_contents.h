@@ -82,11 +82,6 @@ class item_contents
         bool spill_contents( const tripoint_bub_ms &pos );
         std::vector<detached_ptr<item>> clear_items();
 
-        /**
-         * Sets the items contained to their defaults.
-         */
-        void set_item_defaults();
-
         void handle_liquid_or_spill( Character &you );
         void casings_handle( const std::function < detached_ptr<item>( detached_ptr<item> && ) > &func );
 

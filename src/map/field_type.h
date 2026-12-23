@@ -193,7 +193,6 @@ public:
         return utf32_to_utf8(get_intensity_level(level).symbol);
     }
     auto get_color(int level = 0) const -> nc_color { return get_intensity_level(level).color; }
-    auto get_dangerous(int level = 0) const -> bool { return get_intensity_level(level).dangerous; }
     auto get_transparent(int level = 0) const -> bool {
         return get_intensity_level(level).transparent;
     }

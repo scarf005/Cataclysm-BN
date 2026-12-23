@@ -156,15 +156,6 @@ struct act_progress_message {
     }
 
     /**
-     * The text will be appended to default message.
-     */
-    static act_progress_message make_extra_info( std::string &&text ) {
-        act_progress_message ret;
-        ret.msg_extra_info = std::move( text );
-        return ret;
-    }
-
-    /**
      * There will be no message shown.
      */
     static act_progress_message make_empty() {

@@ -242,8 +242,6 @@ public:
         return utf32_to_utf8(from_land_use_code ? symbol_alt : symbol);
     }
 
-    auto get_uint32_symbol() const -> uint32_t { return symbol; }
-
     auto get_color(const bool from_land_use_code = false) const -> nc_color {
         return from_land_use_code ? type->land_use_code->color : type->color;
     }
@@ -258,7 +256,6 @@ public:
     auto get_rotation() const -> int;
 
     auto get_see_cost() const -> unsigned char { return type->see_cost; }
-    auto get_travel_cost() const -> unsigned char { return type->travel_cost; }
 
     auto get_extras() const -> const std::string& { return type->extras; }
 

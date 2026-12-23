@@ -4,7 +4,6 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "character.h"
-#include "craft/recipe_groups.h"
 #include "debug.h"
 #include "dialogue.h"
 #include "game.h"

@@ -494,7 +494,6 @@ struct healing_options {
     void clear_all();
     void set_all();
     bool any_true();
-    bool all_false();
 };
 
 // Data relevant only for this action
@@ -781,7 +780,6 @@ class npc : public player
         weak_ptr_fast<monster> chosen_mount;
         // Generating our stats, etc.
         void randomize( const npc_class_id &type = npc_class_id::NULL_ID() );
-        void randomize_from_faction( faction *fac );
         void apply_ownership_to_inv();
         // Faction version number
         int get_faction_ver() const;
@@ -915,7 +913,6 @@ class npc : public player
         void drop( const drop_locations &what, const tripoint_bub_ms &target,
                    bool stash ) override;
         bool adjust_worn();
-        bool has_healing_item( healing_options try_to_fix );
         healing_options patient_assessment( const Character &c );
         healing_options has_healing_options();
         healing_options has_healing_options( healing_options try_to_fix );
@@ -952,7 +949,6 @@ class npc : public player
         float danger_assessment();
         // Our guess at how much damage we can deal
         float average_damage_dealt();
-        bool bravery_check( int diff );
         bool emergency() const;
         bool emergency( float danger ) const;
         bool is_active() const;
@@ -1239,8 +1235,6 @@ class npc : public player
         void set_attitude( npc_attitude new_attitude );
         void set_mission( npc_mission new_mission );
         bool has_activity() const;
-        npc_attitude get_previous_attitude();
-        npc_mission get_previous_mission();
         void revert_after_activity();
         void set_suppress_activity_complete_message( bool value );
         bool consume_suppress_activity_complete_message();
@@ -1383,8 +1377,6 @@ class npc : public player
          */
         void npc_update_body();
 
-        bool get_known_to_u();
-
         void set_known_to_u( bool known );
 
         /// Set up (start) a companion mission.
@@ -1396,9 +1388,7 @@ class npc : public player
             const std::string &mission_id, const tripoint_abs_omt &destination );
         /// Unset a companion mission. Precondition: `!has_companion_mission()`
         void reset_companion_mission();
-        std::optional<tripoint_abs_omt> get_mission_destination() const;
         bool has_companion_mission() const;
-        npc_companion_mission get_companion_mission() const;
         attitude_group get_attitude_group( npc_attitude att ) const;
 
     protected:
@@ -1484,8 +1474,6 @@ std::pair<gun_mode_id, std::optional<gun_mode>> best_mode_for_range(
             const Character &who, const item &firing, int dist );
 /** Evaluate item as a melee weapon */
 double melee_value( const Character &who, const item &weap );
-/** Evaluate unarmed melee value */
-double unarmed_value( const Character &who );
 
 } // namespace npc_ai
 

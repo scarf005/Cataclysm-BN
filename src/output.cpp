@@ -1125,33 +1125,6 @@ input_event draw_item_info( const std::function<catacurses::window()> &init_wind
     return ctxt.get_raw_input();
 }
 
-char rand_char()
-{
-    switch( rng( 0, 9 ) ) {
-        case 0:
-            return '|';
-        case 1:
-            return '-';
-        case 2:
-            return '#';
-        case 3:
-            return '?';
-        case 4:
-            return '&';
-        case 5:
-            return '.';
-        case 6:
-            return '%';
-        case 7:
-            return '{';
-        case 8:
-            return '*';
-        case 9:
-            return '^';
-    }
-    return '?';
-}
-
 // this translates symbol y, u, n, b to NW, NE, SE, SW lines correspondingly
 // h, j, c to horizontal, vertical, cross correspondingly
 // L, R, T, B convert to double line ending in a single vertical or horizontal line
@@ -1745,26 +1718,6 @@ std::pair<std::string, nc_color> get_hp_bar( const int cur_hp, const int max_hp,
         return get_bar_custom( fancy_bar_ver, cur_hp, max_hp, 5, extra_resolution );
     }
     return get_bar_custom( fancy_bar_ver, cur_hp, max_hp, 5, extra_resolution );
-}
-
-std::pair<std::string, nc_color> get_stamina_bar( int cur_stam, int max_stam )
-{
-    if( cur_stam == 0 ) {
-        return std::make_pair( "-----", c_light_gray );
-    }
-    const auto colors = { c_cyan, c_light_cyan, c_yellow, c_light_red, c_red };
-
-    const auto bar_style = get_option<std::string>( "HEALTH_STYLE" );
-    if( bar_style == "bar_ascii" ) {
-        return get_bar(
-                   cur_stam, max_stam, 5, true, colors );
-    } else if( bar_style == "bar_alt" ) {
-        return get_bar_custom(
-                   fancy_bar_hor, cur_stam, max_stam, 5, true, colors );
-    } else {
-        return get_bar_custom(
-                   fancy_bar_ver, cur_stam, max_stam, 5, true, colors );
-    }
 }
 
 std::pair<std::string, nc_color> get_light_level( const float light )

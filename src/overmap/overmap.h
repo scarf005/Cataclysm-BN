@@ -272,13 +272,6 @@ public:
         -> tripoint_om_omt {
         return find_random_omt(std::make_pair(omt_base_type, match_type));
     };
-    /**
-     * Return a vector containing the absolute coordinates of
-     * every matching terrain on the current z level of the current overmap.
-     * @returns A vector of terrain coordinates (absolute overmap terrain
-     * coordinates), or empty vector if no matching terrain is found.
-     */
-    auto find_terrain(const std::string& term, int zlevel) -> std::vector<point_abs_omt>;
 
     void ter_set(const tripoint_om_omt& p, const oter_id& id);
     auto ter(const tripoint_om_omt& p) const -> const oter_id&;
@@ -342,13 +335,6 @@ public:
      * coordinates), or empty vector if no matching notes are found.
      */
     auto find_notes(int z, const std::string& text) -> std::vector<point_abs_omt>;
-    /**
-     * Return a vector containing the absolute coordinates of
-     * every matching map extra on the current z level of the current overmap.
-     * @returns A vector of map extra coordinates (absolute overmap terrain
-     * coordinates), or empty vector if no matching map extras are found.
-     */
-    auto find_extras(int z, const std::string& text) -> std::vector<point_abs_omt>;
 
     /**
      * Returns whether or not the location has been generated (e.g. mapgen has run).
@@ -361,9 +347,6 @@ public:
     auto get_settings() const -> const regional_settings& { return *settings; }
 
     void clear_mon_groups();
-    void clear_overmap_special_placements();
-    void clear_cities();
-    void clear_connections_out();
     void place_special_forced(
         const overmap_special_id& special_id, const tripoint_om_omt& p, om_direction::type dir);
 
@@ -371,8 +354,7 @@ private:
     std::multimap<tripoint_om_sm, mongroup> zg;
 
 public:
-    /** Unit test enablers to check if a given mongroup is present. */
-    auto mongroup_check(const mongroup& candidate) const -> bool;
+    /// Unit test enabler to check if a given monster is present.
     auto monster_check(const std::pair<tripoint_om_sm, monster>& candidate) const -> bool;
 
 private:
@@ -548,11 +530,6 @@ auto is_river_or_lake(const oter_id& ter) -> bool;
  * @param match_type is the matching rule to use when comparing the two values.
  */
 auto is_ot_match(const std::string& name, const oter_id& oter, ot_match_type match_type) -> bool;
-
-/**
- * Returns the string of oter without any directional suffix
- */
-auto oter_no_dir(const oter_id& oter) -> std::string;
 
 /**
  * Returns oter rotation direction value.

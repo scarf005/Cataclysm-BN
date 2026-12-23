@@ -666,7 +666,6 @@ class game : public submap_load_listener
         unsigned char light_level( int zlev ) const;
         void reset_light_level();
         character_id assign_npc_id();
-        Creature *is_hostile_nearby();
         Creature *is_hostile_very_close();
         // Keeps the loaded map window aligned with an absolute center.
         auto update_map( Character &who ) -> point_rel_sm;
@@ -1181,7 +1180,6 @@ class game : public submap_load_listener
 
         event_bus &events();
         kill_tracker &get_kill_tracker();
-        spell_events &spell_events_subscriber();
 
         Creature_tracker *critter_tracker = nullptr;
         pimpl<faction_manager> faction_manager_ptr;

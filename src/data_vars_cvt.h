@@ -154,19 +154,9 @@ struct cached_converter {
             return _map.contains( key );
         }
 
-        static void cache_clear() {
-            std::unique_lock lock( listlock );
-            _list.clear();
-            _map.clear();
-        }
-
         static  size_t cache_size() {
             std::shared_lock lock( listlock );
             return _map.size();
-        }
-
-        static constexpr size_t cache_max_size() {
-            return MaxSize;
         }
 };
 
