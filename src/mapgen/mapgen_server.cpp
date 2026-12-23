@@ -342,7 +342,6 @@ auto change_places(mapgen_constructor& m, const nlohmann::json& changes) -> void
     });
     rows("wiped", [&](const point_omt_ms& p, const nlohmann::json& /*row*/) {
         m.delete_graffiti(p);
-        m.set_signage(p, "");
     });
     rows("items", [&](const point_omt_ms& p, const nlohmann::json& row) {
         if (row.at(2).get<bool>()) { m.i_clear(p); }
