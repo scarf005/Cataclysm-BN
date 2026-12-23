@@ -632,16 +632,23 @@ auto ask_ahead(const plan_options& options) -> void {
             // A single square gains nothing.
             if (std::ranges::size(part) < 2) { continue; }
             request["squares"] = nlohmann::json(std::vector(part.begin(), part.end()));
-            calculation::demand("mapgen.generate/1", request, [&](const nlohmann::json& answer) {
+            const auto answer = calculation::ask("mapgen.generate/1", request);
+            if (!answer) {
+                // The answer may be too long for one line. generate() asks for each square alone.
+                DebugLog(DL::Warn, DC::MapGen) << "No squares ahead: " << answer.error();
+                continue;
+            }
+            const auto keep = [&](const nlohmann::json& found) {
                 for (const auto i : std::views::iota(size_t{0}, std::ranges::size(part))) {
                     const auto& square = part[i];
                     const auto at = square.at("position").get<std::array<int, 3>>();
                     made.entries[tripoint_abs_omt(at[0], at[1], at[2])] = {
                         .square = square,
-                        .made = answer.at("squares").at(i),
+                        .made = found.at("squares").at(i),
                     };
                 }
-            });
+            };
+            calculation::decode_or_fail("mapgen.generate/1", *answer, keep);
         }
     }
     const auto lock = std::scoped_lock(early_mutex);

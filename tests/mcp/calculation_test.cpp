@@ -592,18 +592,23 @@ TEST_CASE("two threads do not make the same square", "[calculation][mapgen]") {
 
 /// A shift of the map asks for all of its new squares at once. Each square takes its own answer.
 /// One whose surroundings changed after the question asks again, or it would not fit its
-/// neighbours.
+/// neighbours. When one line cannot hold all answers, each square asks alone.
 TEST_CASE("squares that are planned together come with one request", "[calculation][mapgen]") {
     clear_all_state();
     const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
     disable_mapgen = false;
     const auto has_changed = GENERATE(false, true);
+    const auto is_too_long = GENERATE(false, true);
     auto asked = std::vector<size_t>{};
     open_world();
     const auto server = scripted_server([&](const json& request) {
         if (is_for_world(request)) { return line_of(request, no_overmap); }
         const auto& squares = request.at("params").at("squares");
         asked.push_back(squares.size());
+        if (is_too_long && squares.size() > 1) {
+            return line_of(
+                request, {{"error", {{"code", -32603}, {"message", "the answer is too long"}}}});
+        }
         auto made = json::array();
         for (const auto& square : squares) {
             const auto is_west = square.at("position").at(0).get<int>() % 2 == 0;
@@ -640,7 +645,10 @@ TEST_CASE("squares that are planned together come with one request", "[calculati
     CHECK(asked == std::vector<size_t>{2});
     if (has_changed) { overmaps.ter_set(beyond, oter_id("open_air")); }
     for (const auto& pos : places) { CHECK(buffer.generate_omt(pos, {}).is_generated()); }
-    CHECK(asked == (has_changed ? std::vector<size_t>{2, 1} : std::vector<size_t>{2}));
+    const auto alone = is_too_long ? size_t{2} : has_changed ? size_t{1} : size_t{0};
+    auto expected = std::vector<size_t>{2};
+    expected.resize(1 + alone, 1);
+    CHECK(asked == expected);
     const auto ground = [&](const tripoint_abs_omt& pos) {
         return buffer.lookup_submap_in_memory(project_to<coords::sm>(pos))->get_ter({0, 0});
     };
