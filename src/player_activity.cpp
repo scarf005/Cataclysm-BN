@@ -640,11 +640,7 @@ void player_activity::do_turn( player &p )
         if( actor ) {
             actor->finish( *this, p );
         } else {
-            const auto callback_id = cata::get_lua_activity_on_finish( *this );
-            if( !callback_id.empty() ) {
-                cata::run_lua_activity_callback( callback_id, p, *this );
-                set_to_null();
-            } else if( !type->call_finish( this, &p ) ) {
+            if( !type->call_finish( this, &p ) ) {
                 // "Finish" is never a misnomer for any activity without a finish function
                 set_to_null();
             }

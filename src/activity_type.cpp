@@ -234,20 +234,25 @@ void activity_type::call_do_turn( player_activity *act, player *p ) const
 
 bool activity_type::call_finish( player_activity *act, player *p ) const
 {
+    const auto callback_id = cata::get_lua_activity_on_finish( *act );
     const auto &pair = activity_handlers::finish_functions.find( id_ );
-    if( pair != activity_handlers::finish_functions.end() ) {
+    if( !callback_id.empty() ) {
+        cata::run_lua_activity_callback( callback_id, *p, *act );
+        act->set_to_null();
+    } else if( pair != activity_handlers::finish_functions.end() ) {
         pair->second( act, p );
-        // kill activity sounds at finish
-        sfx::end_activity_sounds();
-        if( !act->get_tools().empty() ) {
-            auto &tool = *act->get_tools().front();
-            if( tool.has_flag( flag_TEMPORARY_ITEM ) ) {
-                g->remove_fake_item( &tool );
-            }
-        }
-        return true;
+    } else {
+        return false;
     }
-    return false;
+    // kill activity sounds at finish
+    sfx::end_activity_sounds();
+    if( !act->get_tools().empty() && act->get_tools().front() ) {
+        auto &tool = *act->get_tools().front();
+        if( tool.has_flag( flag_TEMPORARY_ITEM ) ) {
+            g->remove_fake_item( &tool );
+        }
+    }
+    return true;
 }
 
 void activity_type::reset()

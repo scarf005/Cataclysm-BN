@@ -266,4 +266,13 @@ TEST_CASE("planting_training_and_chopping_end_in_lua", "[lua][activity]") {
         finish_training(spell.str());
         CHECK(you.magic->get_spell(spell).xp() > xp);
     }
+
+    SECTION("a stand-in tool is removed when an activity that ends in Lua ends") {
+        const auto tool = safe_reference<item>(g->add_fake_item(item::spawn("test_relic_tool")));
+        you.assign_activity(activity_id("ACT_SHAVE"), 100);
+        you.activity->add_tool(&*tool);
+        you.activity->moves_left = 0;
+        you.activity->do_turn(you);
+        CHECK_FALSE(tool);
+    }
 }
