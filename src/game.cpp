@@ -3048,12 +3048,16 @@ auto game::execute_activity_fixed_window_skip( const time_duration &duration ) -
                 sfx::do_hearing_loss();
             }
         }
-        std::ranges::for_each( fire_submaps, [&]( const auto & fire_submap ) {
-            const auto &[dim, pos] = fire_submap;
-            auto &mb = MAPBUFFER_REGISTRY.get( dim );
-            if( auto *sm = mb.lookup_submap_in_memory( pos ) ) {
-                process_fields_in_submap( dim, *sm, pos, mb );
-            }
+        MAPBUFFER_REGISTRY.for_each( [&]( const dimension_id & dim, mapbuffer & mb ) {
+            auto due = std::vector<tripoint_abs_sm> {};
+            std::ranges::for_each( fire_submaps, [&]( const auto & fire_submap ) {
+                const auto &[fire_dim, pos] = fire_submap;
+                const auto *sm = fire_dim == dim ? mb.lookup_submap_in_memory( pos ) : nullptr;
+                if( sm != nullptr && sm->field_count > 0 ) {
+                    due.push_back( pos );
+                }
+            } );
+            process_fields( dim, mb, std::move( due ) );
         } );
         add_activity_skip_fire_neighbors( fire_submaps );
         if( is_game_over() ) {
@@ -6346,6 +6350,14 @@ void game::world_tick()
         {
             ZoneScopedN( "world_tick_simulated_submaps" );
             total_loaded_submaps += static_cast<int64_t>( mb.loaded_submap_count() );
+            auto with_fields = std::vector<tripoint_abs_sm> {};
+            mb.for_each_simulated_submap( [&]( const tripoint_abs_sm & pos_sm, const submap & sm ) {
+                if( sm.field_count > 0 ) {
+                    with_fields.push_back( pos_sm );
+                }
+            } );
+            auto burning = process_fields( dim, mb, std::move( with_fields ) );
+            std::ranges::sort( burning );
             mb.for_each_simulated_submap( [&]( const tripoint_abs_sm & pos_sm, submap & sm ) {
                 ++total_simulated_submaps;
 
@@ -6356,11 +6368,7 @@ void game::world_tick()
                 }
                 total_field_count += sm.field_count;
 
-                auto has_fire = false;
-                if( sm.field_count > 0 ) {
-                    ZoneScopedN( "wtd_process_fields" );
-                    has_fire = process_fields_in_submap( dim, sm, pos_sm, mb );
-                }
+                const auto has_fire = std::ranges::binary_search( burning, pos_sm );
                 sm.last_touched = calendar::turn;
 
                 // Furniture field emitters — covers all loaded submaps, not just the bubble.

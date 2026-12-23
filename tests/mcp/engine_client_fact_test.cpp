@@ -859,7 +859,7 @@ auto run_scenario(const scenario_options& options, const std::string& start) -> 
         const auto watch = presentation::field_watch{};
         auto* sm = here.get_submap_at(you_at);
         const auto abs_sm = project_to<coords::sm>(map_local_to_abs(here, you_at));
-        process_fields_in_submap(get_avatar().get_dimension(), *sm, abs_sm, MAPBUFFER);
+        process_fields(get_avatar().get_dimension(), MAPBUFFER, {abs_sm});
     }
     make_noise({.at = you_at + tripoint_east * 3, .volume = 90, .description = "a crash"});
     here.batch_flood_fill_sounds();

@@ -39,7 +39,7 @@ static auto compute_field_decay(
 }
 
 // Uses deterministic linear decay (one intensity drop per half_life turns)
-// instead of the stochastic dice-roll in process_fields_in_submap.
+// instead of the stochastic dice-roll in process_fields.
 // Accepted trade-off for performance; long-run averages converge.
 
 void batch_turns_field(submap& sm, int n) {
@@ -94,7 +94,7 @@ void batch_turns_field(submap& sm, int n) {
         }
     });
 
-    // Compact + deduplicate — mirrors the same fix in process_fields_in_submap.
+    // Compact + deduplicate — mirrors the same fix in process_fields.
     std::bitset<SEEX * SEEY> seen;
     sm.field_cache.erase(
         std::ranges::remove_if(

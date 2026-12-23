@@ -42,30 +42,17 @@ void create_burnproducts(
     std::vector<detached_ptr<item>>& out, const item& fuel, const units::mass& burned_mass);
 
 /**
- * Process all fields in a single loaded submap.
+ * Process one turn of the fields of the listed submaps of a mapbuffer, inside the reality bubble or
+ * outside it, and of the simulated submaps that they reach. game::world_tick() calls this once a
+ * turn for each simulated dimension, with its submaps that have fields.
  *
- * This is the canonical field-processing entry point for ALL loaded submaps,
- * regardless of whether they are inside or outside the player's render bubble.
- * It is called by game::world_tick() every turn for every loaded submap.
+ * The rules are in rust/exp-grid/src/fields.rs: aging and decay, fire, gas, electricity, vents,
+ * bees and radiation. C++ burns the items and changes the map.
  *
- * Handles:
- *   • Field aging and half-life decay.
- *   • Fire: terrain fuel consumption, item burning, intensity growth,
- *     horizontal/z-level spreading.
- *   • Gas fields: simplified spreading (no wind).
- *   • Electricity, fire vents, incendiary, shock vents, acid vents, bees,
- *     push-items, fungicidal gas, radiation, wandering fields.
+ * Not handled, as they need the map around the player: fire damage to vehicles, items that
+ * explode in fire, wind, and monsters and fungus that come from fields.
  *
- * Known omissions (render-context-dependent):
- *   • Vehicle fire damage      (TODO: requires coordinate translation).
- *   • NPC complaints / scent   (player-centric, handled by creature_in_field).
- *   • Transparency cache flush (handled on next in-bubble load, unless already within bubble).
- *   • Monster spawning         (TODO: deferred to submap spawn system).
- *   • Fungal haze spreading    (TODO: requires fungal_effects with map context).
- *   • Item detonation in fire  (TODO: explosion creation needs map).
- *
- * @return  true if any fire field remains alive after processing.
- *          world_tick() uses this to request adjacent submap loading.
+ * @return  the submaps that had fire, which world_tick() loads the neighbours of.
  */
-auto process_fields_in_submap(
-    const dimension_id& dim, submap& sm, const tripoint_abs_sm& pos, mapbuffer& mb) -> bool;
+auto process_fields(const dimension_id& dim, mapbuffer& mb, std::vector<tripoint_abs_sm> due)
+    -> std::vector<tripoint_abs_sm>;

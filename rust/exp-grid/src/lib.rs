@@ -2,6 +2,7 @@
 //! `(x, y)` is at `x * height + y`. Nothing here knows a game, so any engine can call it.
 
 pub mod ffi;
+pub mod fields;
 
 use std::cmp::Ordering;
 use std::collections::HashMap;

@@ -955,13 +955,13 @@ TEST_CASE(
     auto* sm = here.get_submap_at(pos);
     REQUIRE(sm != nullptr);
     const auto abs_sm = project_to<coords::sm>(map_local_to_abs(here, pos));
-    const auto process_fields = [&]() {
-        process_fields_in_submap(get_avatar().get_dimension(), *sm, abs_sm, MAPBUFFER);
+    const auto turn_fields = [&]() {
+        process_fields(get_avatar().get_dimension(), MAPBUFFER, {abs_sm});
     };
 
     if (!fuel_before_fire) {
         REQUIRE(here.add_field(pos, fd_fire, 1));
-        process_fields();
+        turn_fields();
     }
 
     auto gasoline = item::spawn("gasoline", calendar::turn);
@@ -972,12 +972,12 @@ TEST_CASE(
 
     if (fuel_before_fire) {
         REQUIRE(here.add_field(pos, fd_fire, 1));
-        process_fields();
+        turn_fields();
     }
 
     REQUIRE(here.get_field(pos, fd_fire) != nullptr);
     const auto fire_age_before = here.get_field(pos, fd_fire)->get_field_age();
-    process_fields();
+    turn_fields();
 
     CHECK(here.get_field(pos, fuel_field) == nullptr);
     const auto* fire_after = here.get_field(pos, fd_fire);
@@ -1011,7 +1011,7 @@ TEST_CASE("gas_on_a_floor_spreads_sideways_but_not_down", "[map][field]") {
     auto* sm = here.get_submap_at(pos);
     REQUIRE(sm != nullptr);
     const auto abs_sm = project_to<coords::sm>(map_local_to_abs(here, pos));
-    process_fields_in_submap(get_avatar().get_dimension(), *sm, abs_sm, MAPBUFFER);
+    process_fields(get_avatar().get_dimension(), MAPBUFFER, {abs_sm});
 
     const auto neighbours_with_gas =
         std::ranges::count_if(here.points_in_radius(pos, 1), [&](const auto& p) {

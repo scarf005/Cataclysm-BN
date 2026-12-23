@@ -182,7 +182,7 @@ endif ()
 set(EXP_GRID_LIBRARY
         ${CMAKE_BINARY_DIR}/rust/${EXP_GRID_TARGET_DIR}release/${CMAKE_STATIC_LIBRARY_PREFIX}exp_grid${CMAKE_STATIC_LIBRARY_SUFFIX})
 find_program(CARGO cargo REQUIRED)
-file(GLOB EXP_GRID_SOURCES CONFIGURE_DEPENDS ${EXP_GRID_DIR}/src/*.rs)
+file(GLOB_RECURSE EXP_GRID_SOURCES CONFIGURE_DEPENDS ${EXP_GRID_DIR}/src/*.rs)
 add_custom_command(
         OUTPUT ${EXP_GRID_LIBRARY}
         COMMAND ${CARGO} build --release --locked --quiet --lib ${EXP_GRID_TARGET_FLAG}

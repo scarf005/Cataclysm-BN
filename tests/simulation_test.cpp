@@ -59,11 +59,11 @@ static auto plant_field(
 }
 
 // ── Test 1 ────────────────────────────────────────────────────────────────────
-// Verify that process_fields_in_submap() actually processes a fire field that
+// Verify that process_fields() actually processes a fire field that
 // lives in a submap outside the player's reality bubble.
 //
 // The deterministic observable: the universal aging step at the bottom of
-// process_fields_in_submap() increments every field's age by exactly 1_turns
+// process_fields() increments every field's age by exactly 1_turns
 // per call.  A newborn field (age == 0_turns) is suppressed from fire-specific
 // effects on the first tick but is still aged — so after one call the fire must
 // be at 1_turns old.
@@ -79,7 +79,7 @@ TEST_CASE("fire_processes_in_loaded_submap_outside_bubble", "[simulation][field]
     REQUIRE(sm->get_field(fire_pt).find_field(fd_fire) != nullptr);
 
     auto& dummy = get_avatar();
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
 
     const auto* fire = sm->get_field(fire_pt).find_field(fd_fire);
     REQUIRE(fire != nullptr);
@@ -106,10 +106,10 @@ TEST_CASE("adjacent_fire_ignites_fuel_fields", "[simulation][field][fire]") {
     plant_field(*sm, fuel_pt, fuel_field);
 
     auto& dummy = get_avatar();
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
     REQUIRE(sm->get_field(fuel_pt).find_field(fuel_field) != nullptr);
 
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
 
     CHECK(sm->get_field(fuel_pt).find_field(fuel_field) == nullptr);
     const auto* fuel_fire = sm->get_field(fuel_pt).find_field(fd_fire);
@@ -149,14 +149,14 @@ TEST_CASE(
     REQUIRE(sm->field_count == 4);
 
     auto& dummy = get_avatar();
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
     REQUIRE(sm->get_field(fire_pt).find_field(fuel_field) != nullptr);
     REQUIRE(sm->get_field(fire_pt).find_field(inert_field) != nullptr);
     const auto* newborn_fire = sm->get_field(fire_pt).find_field(fd_fire);
     REQUIRE(newborn_fire != nullptr);
     CHECK(newborn_fire->get_field_age() == 1_turns);
 
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
 
     CHECK(sm->get_field(fire_pt).find_field(fuel_field) == nullptr);
     CHECK(sm->get_field(fire_pt).find_field(inert_field) != nullptr);
@@ -190,8 +190,8 @@ TEST_CASE(
     plant_field(*sm, fuel_pt, fuel_field);
 
     auto& dummy = get_avatar();
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
 
     CHECK(sm->get_field(fuel_pt).find_field(fuel_field) != nullptr);
     CHECK(sm->get_field(fuel_pt).find_field(fd_fire) == nullptr);
@@ -223,7 +223,7 @@ TEST_CASE(
     plant_field(*sm, fire_pt, fuel_field);
 
     auto& dummy = get_avatar();
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
 
     CHECK(sm->get_field(fire_pt).find_field(fuel_field) == nullptr);
     const auto* fueled_fire = sm->get_field(fire_pt).find_field(fd_fire);
@@ -255,14 +255,14 @@ TEST_CASE(
     plant_field(*sm, second_fuel_pt, fuel_field);
 
     auto& dummy = get_avatar();
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
 
     CHECK(sm->get_field(first_fuel_pt).find_field(fuel_field) == nullptr);
     CHECK(sm->get_field(second_fuel_pt).find_field(fuel_field) != nullptr);
     REQUIRE(sm->get_field(first_fuel_pt).find_field(fd_fire) != nullptr);
 
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
 
     CHECK(sm->get_field(first_fuel_pt).find_field(fuel_field) == nullptr);
     CHECK(sm->get_field(second_fuel_pt).find_field(fuel_field) == nullptr);
@@ -286,7 +286,7 @@ TEST_CASE("water_puddles_extinguish_fire_on_the_same_tile", "[simulation][field]
     plant_field(*sm, fire_pt, water_field, 3);
 
     auto& dummy = get_avatar();
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
 
     const auto* newborn_fire = sm->get_field(fire_pt).find_field(fd_fire);
     REQUIRE(newborn_fire != nullptr);
@@ -295,7 +295,7 @@ TEST_CASE("water_puddles_extinguish_fire_on_the_same_tile", "[simulation][field]
     REQUIRE(newborn_puddle != nullptr);
     CHECK(newborn_puddle->get_field_intensity() == 3);
 
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
 
     CHECK(sm->get_field(fire_pt).find_field(fd_fire) == nullptr);
     const auto* puddle_after = sm->get_field(fire_pt).find_field(water_field);
@@ -322,10 +322,10 @@ TEST_CASE(
     plant_field(*sm, salt_water_pt, salt_water_field, 2);
 
     auto& dummy = get_avatar();
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
     REQUIRE(sm->get_field(salt_water_pt).find_field(fd_electricity) == nullptr);
 
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
 
     const auto* energized = sm->get_field(salt_water_pt).find_field(fd_electricity);
     REQUIRE(energized != nullptr);
@@ -357,8 +357,8 @@ TEST_CASE(
     plant_field(*first, disconnected, pool, 2);
     plant_field(*first, point_sm_ms(0, 5), fd_electricity, intensity);
     const auto& dim = get_avatar().get_dimension();
-    process_fields_in_submap(dim, *first, FAR_SM_POS, MAPBUFFER);
-    process_fields_in_submap(dim, *first, FAR_SM_POS, MAPBUFFER);
+    process_fields(dim, MAPBUFFER, {FAR_SM_POS});
+    process_fields(dim, MAPBUFFER, {FAR_SM_POS});
     for (const auto x : std::views::iota(1, SEEX + 5)) {
         const auto& sm = x < SEEX ? *first : *second;
         const auto* spark = sm.get_field(point_sm_ms(x % SEEX, 5)).find_field(fd_electricity);
@@ -368,8 +368,8 @@ TEST_CASE(
     CHECK(first->get_field(disconnected).find_field(fd_electricity) == nullptr);
     for (const auto tick : std::views::iota(0, 30)) {
         CAPTURE(tick);
-        process_fields_in_submap(dim, *first, FAR_SM_POS, MAPBUFFER);
-        process_fields_in_submap(dim, *second, next_pos, MAPBUFFER);
+        process_fields(dim, MAPBUFFER, {FAR_SM_POS});
+        process_fields(dim, MAPBUFFER, {next_pos});
     }
     for (const auto x : std::views::iota(1, SEEX + 5)) {
         const auto& sm = x < SEEX ? *first : *second;
@@ -379,8 +379,8 @@ TEST_CASE(
     }
     // A later external discharge can energize the same pool again.
     plant_field(*first, point_sm_ms(0, 5), fd_electricity, intensity);
-    process_fields_in_submap(dim, *first, FAR_SM_POS, MAPBUFFER);
-    process_fields_in_submap(dim, *first, FAR_SM_POS, MAPBUFFER);
+    process_fields(dim, MAPBUFFER, {FAR_SM_POS});
+    process_fields(dim, MAPBUFFER, {FAR_SM_POS});
     CHECK(second->get_field(point_sm_ms(4, 5)).find_field(fd_electricity) != nullptr);
 }
 
@@ -405,7 +405,7 @@ TEST_CASE(
     auto& dummy = get_avatar();
     // Both fields on the source must remain newborn for the entire first tick,
     // even though adding two field types puts the tile in the cache twice.
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
     const auto* source = sm->get_field(pool_tiles.front()).find_field(fd_electricity);
     REQUIRE(source != nullptr);
     CHECK(source->get_field_age() == 1_turns);
@@ -419,12 +419,12 @@ TEST_CASE(
         }
     }
     // The pulse energizes the whole pool once, then its total intensity only decreases.
-    process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+    process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
     auto previous_charge = 3 * static_cast<int>(pool_tiles.size());
     auto spread = false;
     for (const auto tick : std::views::iota(0, 300)) {
         CAPTURE(tick);
-        process_fields_in_submap(dummy.get_dimension(), *sm, FAR_SM_POS, MAPBUFFER);
+        process_fields(dummy.get_dimension(), MAPBUFFER, {FAR_SM_POS});
         auto charge = 0;
         for (const auto x : std::views::iota(0, SEEX)) {
             for (const auto y : std::views::iota(0, SEEY)) {
@@ -499,7 +499,7 @@ TEST_CASE(
 
 // ── Test 3 ────────────────────────────────────────────────────────────────────
 // Verify that fire in a non-primary dimension does not affect the primary
-// dimension when process_fields_in_submap() is called with the secondary
+// dimension when process_fields() is called with the secondary
 // dimension's mapbuffer.
 //
 // This tests the fundamental isolation guarantee of the dimension system:
@@ -522,7 +522,7 @@ TEST_CASE("fire_isolated_between_dimensions", "[simulation][field][dimension]") 
     }
 
     // Process only the secondary dimension.
-    process_fields_in_submap(TEST_DIM_ID, *dim_sm, FAR_SM_POS, dim);
+    process_fields(TEST_DIM_ID, dim, {FAR_SM_POS});
 
     // Fire in the secondary dimension must have aged (processing occurred).
     const auto* dim_fire = dim_sm->get_field(fire_pt).find_field(fd_fire);
