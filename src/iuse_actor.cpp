@@ -7400,10 +7400,11 @@ int iuse_dimension_travel::use( player &p, item &it, bool, const tripoint_bub_ms
 {
     if( g->get_active_world()->info->world_save_format == save_format::V1 ) {
         popup( "Dimensions are currently disfunctional in v1 saves. Please migrate this save to v2 or dont use the feature." );
-        return true;
+        return 0;
     }
+    const auto before = g->get_current_dimension_id();
     dimension_travel( p, it, pos );
-    return need_charges;
+    return g->get_current_dimension_id() == before ? 0 : need_charges;
 }
 
 ret_val<bool> iuse_dimension_travel::can_use( const Character &, const item &it, bool,
@@ -7535,7 +7536,7 @@ int iuse_pocket_dimension::use( player &p, item &it, bool, const tripoint_bub_ms
 {
     if( g->get_active_world()->info->world_save_format == save_format::V1 ) {
         popup( "Dimensions are currently disfunctional in v1 saves. Please migrate this save to v2 or dont use the feature." );
-        return true;
+        return 0;
     }
     // If pocket is not initialized, initialize it on first use
     if( !it.pocket_dim || !it.pocket_dim->pocket_info.has_value() ||
