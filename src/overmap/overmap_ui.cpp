@@ -48,6 +48,7 @@
 #include "overmap.h"
 #include "overmap_label.h"
 #include "overmap_label_note.h"
+#include "overmap_place.h"
 #include "overmap_special.h"
 #include "overmap_types.h"
 #include "overmapbuffer.h"
@@ -1948,13 +1949,15 @@ static void place_ter_or_special(
                     ACTIVE_OVERMAP_BUFFER.ter_set(curs, uistate.place_terrain->id.id());
                     ACTIVE_OVERMAP_BUFFER.set_seen(curs, true);
                 } else {
-                    if (std::optional<std::vector<tripoint_abs_omt>> used_points =
-                            ACTIVE_OVERMAP_BUFFER.place_special(
-                                *uistate.place_special, curs, uistate.omedit_rotation, false,
-                                true)) {
-                        for (const tripoint_abs_omt& pos : *used_points) {
+                    if (const auto placed = ACTIVE_OVERMAP_BUFFER.place_special_at(
+                            {.special = uistate.place_special->id,
+                             .places = {curs},
+                             .dir = uistate.omedit_rotation})) {
+                        for (const auto& pos : placed->tiles) {
                             ACTIVE_OVERMAP_BUFFER.set_seen(pos, true);
                         }
+                    } else {
+                        popup(_("The special could not be placed."));
                     }
                 }
                 break;

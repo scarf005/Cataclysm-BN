@@ -23,6 +23,7 @@
 #include "mtype.h"
 #include "output.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_place.h"
 #include "overmap/overmapbuffer.h"
 #include "pldata.h"
 #include "math/point.h"
@@ -125,7 +126,9 @@ bool defense_game::init()
     g->u.cash = initial_cash;
     // TODO: support multiple defense games? clean up old defense game
     defloc_pos = tripoint_om_omt( 50, 50, 0 );
-    init_map();
+    if( !init_map() ) {
+        return false;
+    }
     caravan();
     return true;
 }
@@ -221,7 +224,7 @@ void defense_game::init_constructions()
     constructions::override_build_times( 1_minutes );
 }
 
-void defense_game::init_map()
+auto defense_game::init_map() -> bool
 {
     background_pane background;
     static_popup popup;
@@ -265,7 +268,12 @@ void defense_game::init_map()
             defloc_special = overmap_special_id( "Mansion_Wild" );
             break;
     }
-    starting_om.place_special_forced( defloc_special, defloc_pos, om_direction::type::north );
+    if( !get_primary_overmapbuffer().place_special_at( {
+    .special = defloc_special, .places = { project_combine( starting_om.pos(), defloc_pos ) }
+    } ) ) {
+        ::popup( _( "The game cannot start, because the defense location could not be placed." ) );
+        return false;
+    }
 
     starting_om.save();
 
@@ -307,6 +315,7 @@ void defense_game::init_map()
                                    mtype_id( "mon_generator" ), g->u.bub_pos(), 2 );
     assert( generator );
     generator->friendly = -1;
+    return true;
 }
 
 void defense_game::init_to_style( defense_style new_style )

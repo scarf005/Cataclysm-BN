@@ -18,6 +18,7 @@
 #include "mapgen/mapgen_constructor.h"
 #include "numeric_interval.h"
 #include "overmap/omdata.h"
+#include "overmap/overmap_place.h"
 #include "overmap/overmap_special.h"
 #include "overmap/overmap_types.h"
 #include "regional_settings.h"
@@ -33,6 +34,21 @@
 #include <set>
 #include <sstream>
 #include <vector>
+
+namespace {
+
+/// Field on the ground, rock below, and no roads or cities.
+auto make_bare(overmap& om) -> void {
+    const auto box = tripoint_range<
+        tripoint_om_omt>({0, 0, -OVERMAP_DEPTH}, {OMAPX - 1, OMAPY - 1, OVERMAP_HEIGHT});
+    for (const auto& p : box) {
+        om.ter_set(p, oter_id(p.z() == 0 ? "field" : p.z() < 0 ? "empty_rock" : "open_air"));
+    }
+    om.cities.clear();
+    om.connections_out.clear();
+}
+
+} // namespace
 
 /// Overmaps from exp-server name the specials that stand for plain overmap terrain in a region's
 /// list of buildings, so this engine has to know them too.
@@ -493,46 +509,35 @@ TEST_CASE("is_ot_match", "[overmap][terrain]") {
     }
 }
 
+/// Checks that specials that grow find room on bare ground and grow to their end. Each trial asks
+/// exp-server for one near a random place of an empty overmap. The overmap fills up, so not all
+/// trials have to succeed.
 TEST_CASE("mutable_overmap_placement", "[overmap][slow]") {
-    const overmap_special& special = *overmap_special_id(GENERATE("test_anthill", "test_crater"));
-    const city cit;
-
-    constexpr auto num_overmaps = 10;
-    constexpr auto num_trials_per_overmap = 25;
-
-    for (auto j = 0; j < num_overmaps; ++j) {
-        // overmap objects are really large, so we don't want them on the
-        // stack.  Use unique_ptr and put it on the heap
-        std::unique_ptr<overmap> om = std::make_unique<overmap>(point_abs_om(point_zero));
-        om_direction::type dir = om_direction::type::north;
-
-        int successes = 0;
-
-        for (auto i = 0; i < num_trials_per_overmap; ++i) {
-            tripoint_om_omt try_pos(rng(0, OMAPX - 1), rng(0, OMAPY - 1), 0);
-
-            // This test can get very spammy, so abort once an error is
-            // observed
-            if (debug_has_error_been_observed()) { return; }
-
-            if (om->can_place_special(special, try_pos, dir, false)) {
-                std::vector<tripoint_om_omt> placed_points =
-                    om->place_special(special, try_pos, dir, cit, false, false);
-                CHECK(!placed_points.empty());
-                ++successes;
-            }
-        }
-
-        CHECK(successes > num_trials_per_overmap / 2);
+    clear_all_state();
+    const auto id = overmap_special_id(GENERATE("test_anthill", "test_crater"));
+    constexpr auto trials = 25;
+    const auto om_pos = point_abs_om(20, 20);
+    auto& om = ACTIVE_OVERMAP_BUFFER.get(om_pos);
+    make_bare(om);
+    auto successes = 0;
+    for (auto i = 0; i < trials; ++i) {
+        const auto center = tripoint_om_omt(rng(20, OMAPX - 21), rng(20, OMAPY - 21), 0);
+        const auto placed = ACTIVE_OVERMAP_BUFFER.place_special_near(
+            {.center = project_combine(om_pos, center), .max_radius = 10, .special = id});
+        if (!placed) { continue; }
+        ++successes;
+        REQUIRE_FALSE(placed->tiles.empty());
+        CHECK(ACTIVE_OVERMAP_BUFFER.check_overmap_special_type(id, placed->tiles.front()));
     }
+    CHECK(successes > trials / 2);
 }
 
-/// Checks that `overmap_origin` limits where `place_special` puts a special.
-/// `place_special( id, center, 0, 3 )` tries the tiles 1 or 2 OMT away from `center`, so the
+/// Checks that `overmap_origin` limits where `place_special_near` puts a special.
+/// A radius of 0 to 3 means the tiles 1 or 2 OMT away from `center`, so the
 /// test fills that 5x5 square with field first. Far from the origin, placement fails. Near it,
 /// the special lands only on origin tiles: [10, 20] for an exact origin, x 30-32 and y 40-41
 /// for a range. The test uses overmap (5, 5): other tests generate submaps on overmap (0, 0),
-/// and `place_special` skips tiles that have submaps.
+/// and `place_special_near` skips tiles that have submaps.
 TEST_CASE("overmap_special_origin_restricts_placement", "[overmap]") {
     clear_all_state();
     const auto om_pos = point_abs_om(5, 5);
@@ -543,7 +548,10 @@ TEST_CASE("overmap_special_origin_restricts_placement", "[overmap]") {
     };
     const auto place_near = [&](const overmap_special_id& id, const tripoint_om_omt& center) {
         for (const auto& p : square(center)) { om.ter_set(p, oter_id("field")); }
-        return ACTIVE_OVERMAP_BUFFER.place_special(id, project_combine(om_pos, center), 0, 3);
+        return ACTIVE_OVERMAP_BUFFER
+            .place_special_near(
+                {.center = project_combine(om_pos, center), .max_radius = 3, .special = id})
+            .has_value();
     };
 
     SECTION("exact origin") {
@@ -576,15 +584,13 @@ TEST_CASE("mutable_placement_rule_connections", "[overmap][mutable_connections]"
                  om_direction::type::west);
     REQUIRE(special_id.is_valid());
     const auto directed = special_id.str() == "test_mutable_directed_connection";
-    auto om = std::make_unique<overmap>(point_abs_om());
+    clear_all_state();
+    const auto om_pos = point_abs_om(20, 21);
+    auto* const om = &ACTIVE_OVERMAP_BUFFER.get(om_pos);
+    make_bare(*om);
     const auto origin = tripoint_om_omt(90, 90, 0);
     const auto endpoint = origin + om_direction::rotate(tripoint_rel_omt(3, 0, 0), rotation);
     const auto road = origin + om_direction::rotate(tripoint_rel_omt(7, 0, 0), rotation);
-    for (auto x = 80; x <= 100; ++x) {
-        for (auto y = 80; y <= 100; ++y) {
-            om->ter_set(tripoint_om_omt(x, y, 0), oter_id("field"));
-        }
-    }
     auto existing_road = false;
     SECTION("connect to an existing road") {
         existing_road = true;
@@ -592,8 +598,10 @@ TEST_CASE("mutable_placement_rule_connections", "[overmap][mutable_connections]"
     }
     SECTION("without an existing road only directed connections make a stub") {}
 
-    const auto placed = om->place_special(*special_id, origin, rotation, city{}, false, true);
-    REQUIRE(placed.size() == 3);
+    const auto placed = ACTIVE_OVERMAP_BUFFER.place_special_at(
+        {.special = special_id, .places = {project_combine(om_pos, origin)}, .dir = rotation});
+    REQUIRE(placed);
+    REQUIRE(placed->tiles.size() == 3);
     CHECK(om->ter(origin) == oter_id("field"));
     CHECK(
         is_ot_match("road", om->ter(endpoint), ot_match_type::type) == (existing_road || directed));
@@ -841,10 +849,8 @@ TEST_CASE("generates_slope_up_below_anthill_entrance", "[overmap][mapgen]") {
             om.ter_set(tripoint_om_omt(x, y, -1), oter_id("empty_rock"));
         }
     }
-    REQUIRE_FALSE(
-        om.place_special(
-              *overmap_special_id(special), origin, om_direction::type::north, city{}, false, true)
-            .empty());
+    REQUIRE(ACTIVE_OVERMAP_BUFFER.place_special_at(
+        {.special = overmap_special_id(special), .places = {project_combine(om.pos(), origin)}}));
     CHECK(om.join_used_at({entrance, cube_direction::above}) != nullptr);
     CHECK(generates_slope_up(om, entrance));
 }

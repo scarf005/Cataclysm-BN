@@ -40,15 +40,8 @@ class character_id;
 class map_extra;
 class monster;
 class npc;
-class overmap_connection;
-class overmap_special;
 struct regional_settings;
-struct specials_overlay;
 template <typename E> struct enum_traits;
-
-namespace pf {
-template <typename Point> struct directed_path;
-} // namespace pf
 
 struct city {
     // location of the city (in overmap terrain coordinates)
@@ -58,8 +51,6 @@ struct city {
     city(const point_om_omt& P = point_om_omt(), int S = -1);
 
     operator bool() const { return size >= 0; }
-
-    auto get_distance_from(const tripoint_om_omt& p) const -> int;
 };
 
 struct om_note {
@@ -209,8 +200,6 @@ template <typename Tripoint> struct pos_dir {
     Tripoint p;
     cube_direction dir;
 
-    auto opposite() const -> pos_dir;
-
     void serialize(JsonOut& jsout) const;
     void deserialize(JsonIn& jsin);
 
@@ -219,10 +208,8 @@ template <typename Tripoint> struct pos_dir {
 };
 
 extern template struct pos_dir<tripoint_om_omt>;
-extern template struct pos_dir<tripoint_rel_omt>;
 
 using om_pos_dir = pos_dir<tripoint_om_omt>;
-using rel_pos_dir = pos_dir<tripoint_rel_omt>;
 
 namespace std {
 template <typename Tripoint> struct hash<pos_dir<Tripoint>> {
@@ -336,19 +323,10 @@ public:
      */
     auto find_notes(int z, const std::string& text) -> std::vector<point_abs_omt>;
 
-    /**
-     * Returns whether or not the location has been generated (e.g. mapgen has run).
-     * @param loc Location to check.
-     * @returns True if param @loc has been generated.
-     */
-    auto is_omt_generated(const tripoint_om_omt& loc) const -> bool;
-
     // TODO: Should depend on coordinates
     auto get_settings() const -> const regional_settings& { return *settings; }
 
     void clear_mon_groups();
-    void place_special_forced(
-        const overmap_special_id& special_id, const tripoint_om_omt& p, om_direction::type dir);
 
 private:
     std::multimap<tripoint_om_sm, mongroup> zg;
@@ -439,14 +417,14 @@ public:
     void unserialize_view(std::istream& fin, const std::string& file_path);
     // Save data in an opened overmap file
     void serialize(std::ostream& fout) const;
+    // Write the part of the save that exp-server needs to place something later
+    void serialize_land(JsonOut& json) const;
     // Save per-player overmap view data.
     void serialize_view(std::ostream& fout) const;
 
 private:
     /// Let exp-server make the overmap.
     void generate(const dimension_id& dim_id);
-
-    auto get_nearest_city(const tripoint_om_omt& p) const -> const city&;
 
     void signal_hordes(const tripoint_abs_sm& p, int sig_power);
     void signal_nemesis(const tripoint_abs_sm& p);
@@ -456,19 +434,7 @@ private:
     void place_nemesis(tripoint_abs_omt p);
     auto remove_nemesis() -> bool; // returns true if nemesis found and removed
 
-    // Connection laying
-    auto lay_out_connection(
-        const overmap_connection& connection, const point_om_omt& source, const point_om_omt& dest,
-        int z, bool must_be_unexplored) const -> pf::directed_path<point_om_omt>;
-
 public:
-    auto build_connection(
-        const overmap_connection& connection, const pf::directed_path<point_om_omt>& path, int z,
-        cube_direction initial_dir = cube_direction::last) -> bool;
-    auto build_connection(
-        const point_om_omt& source, const point_om_omt& dest, int z,
-        const overmap_connection& connection, bool must_be_unexplored,
-        cube_direction initial_dir = cube_direction::last) -> bool;
     // Polishing
     auto check_ot(
         const std::string& otype, ot_match_type match_type, const tripoint_om_omt& p) const -> bool;
@@ -476,36 +442,9 @@ public:
         const overmap_special_id& id, const tripoint_om_omt& location) const -> bool;
     auto overmap_special_at(const tripoint_om_omt& p) const -> std::optional<overmap_special_id>;
 
-    auto random_special_rotation(
-        const overmap_special& special, const tripoint_om_omt& p, bool must_be_unexplored) const
-        -> om_direction::type;
-
-    auto can_place_special(
-        const overmap_special& special, const tripoint_om_omt& p, om_direction::type dir,
-        bool must_be_unexplored) const -> bool;
-
-    auto place_special(
-        const overmap_special& special, const tripoint_om_omt& p, om_direction::type dir,
-        const city& cit, bool must_be_unexplored, bool force) -> std::vector<tripoint_om_omt>;
     void spawn_ores(const tripoint_abs_omt& p);
 
 private:
-    /**
-     * Iterate over given points, placing specials if possible.
-     * @param special The overmap special to place.
-     * @param max Maximum amount of specials to place.
-     * @param points Struct tracking points allowed to spawn special.
-     * @param must_be_unexplored If true, will require that all of the
-     * terrains where the special would be placed are unexplored.
-     * @returns Actual amount of placed specials.
-     **/
-    auto place_special_attempt(
-        const overmap_special& special, const int max, specials_overlay& points,
-        const bool must_be_unexplored) -> int;
-
-    auto place_special_custom(const overmap_special& special, std::vector<tripoint_om_omt>& points)
-        -> int;
-
     void add_mon_group(const mongroup& group);
 
     void load_monster_groups(JsonIn& jsin);
@@ -530,23 +469,6 @@ auto is_river_or_lake(const oter_id& ter) -> bool;
  * @param match_type is the matching rule to use when comparing the two values.
  */
 auto is_ot_match(const std::string& name, const oter_id& oter, ot_match_type match_type) -> bool;
-
-/**
- * Returns oter rotation direction value.
- */
-auto oter_get_rotation_dir(const oter_id& oter) -> om_direction::type;
-
-/**
- * Returns the directional suffix or "" if there isn't one.
- *
- * Returned reference is kept alive during the whole program execution.
- */
-auto oter_get_rotation_string(const oter_id& oter) -> const std::string&;
-
-/**
- * Determine whether provided tile belongs to overmap connection.
- */
-auto belongs_to_connection(const overmap_connection_id& id, const oter_id& oter) -> bool;
 
 /// Asks whether exp-server can make overmaps with the data of these mods, so that nobody finds out
 /// in the middle of a game. Shows what it leaves out, and throws if a world with them cannot start.

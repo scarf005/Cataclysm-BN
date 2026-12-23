@@ -1,0 +1,17 @@
+[
+  {
+    "id": "TEST_MISSION_PLACE",
+    "type": "mission_definition",
+    "name": "Go to the test special",
+    "goal": "MGOAL_GO_TO",
+    "difficulty": 1,
+    "value": 0,
+    "start": {
+      "assign_mission_target": {
+        "om_terrain": "test_special_args_b",
+        "om_special": "test_special_args",
+        "search_range": 25,
+      },
+    },
+  },
+]

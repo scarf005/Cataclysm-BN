@@ -81,6 +81,7 @@ struct talk_topic {
 struct talk_effect_fun_t {
     private:
         std::function<void( const dialogue &d )> function;
+        std::function < auto( const dialogue & ) -> bool > assign;
         std::vector<std::pair<int, itype_id>> likely_rewards;
 
     public:
@@ -126,11 +127,15 @@ struct talk_effect_fun_t {
         void set_u_learn_recipe( const std::string &learned_recipe_id );
         void set_npc_first_topic( const std::string &chat_topic );
 
-        void operator()( const dialogue &d ) const {
-            if( !function ) {
-                return;
+        /// A refused mission stops this response before its following effects and acceptance topic.
+        auto operator()( const dialogue &d ) const -> bool {
+            if( assign ) {
+                return assign( d );
             }
-            return function( d );
+            if( function ) {
+                function( d );
+            }
+            return true;
         }
 };
 

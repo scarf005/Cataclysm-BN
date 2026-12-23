@@ -157,7 +157,8 @@ be revealed, and there is a 1 in 3 chance that the road route to the map tile wi
 The `assign_mission_target` object specifies the criteria for finding (or creating if necessary) a
 particular overmap terrain and designating it as the mission target. Its parameters allow control
 over how it is picked and how some effects (such as revealing the surrounding area) are applied
-afterwards. The `om_terrain` is the only required field.
+afterwards. The `om_terrain` is the only required field. In `start`, a mission without a target is
+refused: it does not start, and none of its other effects happen.
 
 | Identifier                                 | Description                                                                                                              |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |

@@ -94,6 +94,7 @@
 #include "options.h"
 #include "output.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_place.h"
 #include "overmap/overmapbuffer.h"
 #include "pickup.h"
 #include "pimpl.h"
@@ -8529,9 +8530,10 @@ void iexamine::portal( player &p, const tripoint_bub_ms &examp )
         auto &omb = get_overmapbuffer( tdim );
         // Pick an origin far enough from the player so the generated area doesn't overlap.
         const tripoint_abs_omt gen_origin( rng( 50, 100 ), rng( 50, 100 ), 0 );
-        overmap &om = *omb.get_om_global( gen_origin ).om;
-        const tripoint_om_omt local_pos = omb.get_om_global( gen_origin ).local;
-        om.place_special_forced( pt->dynamic_special, local_pos, om_direction::type::north );
+        if( !omb.place_special_at( { .special = pt->dynamic_special, .places = { gen_origin } } ) ) {
+            add_msg( m_bad, _( "The portal flickers and finds no destination." ) );
+            return;
+        }
         // The portal in the generated special sets back-link to this portal's abs_pos.
         pt->target_pos = project_to<coords::ms>( gen_origin );
         pt->linked = true;

@@ -71,14 +71,6 @@ auto add(type dir1, type dir2) -> type;
 /// Turn by 90 degrees to the right.
 auto turn_right(type dir) -> type;
 
-/** Returns an opposite direction. */
-auto opposite(type dir) -> type;
-
-/** Whether these directions are parallel. */
-auto are_parallel(type dir1, type dir2) -> bool;
-
-auto from_cube(cube_direction, const std::string& error_msg) -> type;
-
 } // namespace om_direction
 
 template <> struct enum_traits<om_direction::type> {

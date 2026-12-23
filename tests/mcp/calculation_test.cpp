@@ -32,6 +32,7 @@
 #    include "mapgen/mapgen_server.h"
 #    include "newcharacter.h"
 #    include "overmap/overmap.h"
+#    include "overmap/overmap_place.h"
 #    include "overmap/overmap_special.h"
 #    include "overmap/overmapbuffer.h"
 #    include "overmap/overmapbuffer_registry.h"
@@ -796,7 +797,7 @@ TEST_CASE("overmaps of several threads do not share a unique special", "[calcula
         if (is_for_world(request)) { return line_of(request, no_overmap); }
         taken.push_back(request.at("params").at("unique_specials"));
         const auto is_first = taken.size() == 1;
-        if (is_first) { buffer.add_unique_special(unique->id); }
+        if (is_first) { buffer.claim_unique_specials({unique->id}); }
         auto result = json{{"unique_specials", json::array()}, {"faults", json::array()}};
         if (is_first) { result["unique_specials"].push_back(unique->id.str()); }
         for (auto z = 0; z < OVERMAP_LAYERS; ++z) {
@@ -812,6 +813,103 @@ TEST_CASE("overmaps of several threads do not share a unique special", "[calcula
     CHECK(taken.at(1) == json{unique->id.str()});
     CHECK(om->ter({0, 0, 0}) == oter_id("field"));
     buffer.clear();
+}
+
+/// A completely mapped overmap still fits a request. Invalid coverage must never be mistaken for
+/// empty land, as that could allow a new special to stand on a saved square.
+TEST_CASE("special placement needs valid map coverage", "[calculation][overmap]") {
+    clear_all_state();
+    const auto dim = dimension_id("overmap_coverage_" + get_pid_string());
+    auto& buffer = get_overmapbuffer(dim);
+    const auto pos = point_abs_om(-12, -6);
+    const auto place = project_combine(pos, tripoint_om_omt(10, 20, 0));
+    buffer.get(pos);
+    const auto cleanup = on_out_of_scope([&] { unload_overmapbuffer_dimension(dim); });
+    const auto kind = GENERATE(as<std::string>{}, "dense", "short", "not hex");
+    const auto dense = std::string(OMAPX * OMAPY * OVERMAP_LAYERS / 4, 'f');
+    auto squares = dense;
+    if (kind == "short") { squares.pop_back(); }
+    if (kind == "not hex") { squares.back() = 'g'; }
+    auto asked = std::atomic<bool>{false};
+    const auto server = scripted_server([&](const json& request) {
+        if (is_for_world(request)) {
+            return line_of(request, {{"result", {{"squares", squares}}}});
+        }
+        asked = request.at("params").at("overmaps").at(0).at("mapped").get<std::string>() == dense;
+        return line_of(
+            request,
+            {{"result", {{"special", nullptr}, {"at", nullptr}, {"overmaps", json::array()}}}});
+    });
+    const auto errors = capture_debugmsg_during([&] {
+        CHECK_FALSE(buffer.place_special_at(
+            {.special = overmap_special_id("test_special_args"), .places = {place}}));
+    });
+    CHECK(asked.load() == (kind == "dense"));
+    CHECK(errors.empty() == (kind == "dense"));
+}
+
+/// An answer about two overmaps whose last part makes no sense. Nothing of the first part may stay.
+TEST_CASE("a wrong answer about a special changes nothing", "[calculation][overmap]") {
+    clear_all_state();
+    const auto dim = dimension_id("overmap_wrong_" + get_pid_string());
+    auto& buffer = get_overmapbuffer(dim);
+    const auto spot = special_spot{
+        .special = overmap_special_id("test_special_args"),
+        .places = {tripoint_abs_omt::zero(), tripoint_abs_omt(OMAPX, 0, 0)}};
+    const auto saves = [&] {
+        auto out = std::ostringstream{};
+        for (const auto& place : spot.places) { buffer.get_om_global(place).om->serialize(out); }
+        return out.str();
+    };
+    const auto cases = std::vector<std::pair<std::string, json>>{
+        {"tiles", {{{0, 0, 0}, "no such terrain"}}},
+        {"mapgen_arg_index", {{{0, 0, 0}, 1}}},
+        {"mapgen_arg_index", {{{OMAPX, 0, 0}, 0}}},
+        {"arguments", -1},
+        {"arguments", 1ULL << 32},
+        {"position", {0, 0}},
+        {"unique_specials", {"no such special"}},
+        {"mapgen_arg_storage", json::array()},
+        {"mapgen_arg_index", {{{1ULL << 32, 0, 0}, 0}}},
+        {"fluid_grid_connections", "no grid"},
+        {"monster_groups", "no group"}};
+    for (const auto& wrong : cases) {
+        const auto before = saves();
+        const auto unique = buffer.unique_specials();
+        CAPTURE(wrong.first);
+        const auto server = scripted_server([&](const json& request) {
+            if (is_for_world(request)) { return line_of(request, {{"result", {{"squares", ""}}}}); }
+            auto part = json{
+                {"position", {0, 0}},
+                {"tiles", {{{0, 0, 0}, "test_special_args_a"}}},
+                {"arguments", 1},
+                {"mapgen_arg_index", {{{0, 0, 0}, 0}}},
+                {"connections_out", json::object()},
+                {"unique_specials", json::array()},
+                {"faults", json::array()},
+            };
+            for (const auto* const name :
+                 {"monster_groups", "overmap_special_placements", "electric_grid_connections",
+                  "fluid_grid_connections", "joins_used"}) {
+                part[name] = json::array();
+            }
+            auto other = part;
+            other["position"] = {1, 0};
+            other[wrong.first] = wrong.second;
+            if (wrong.first == "arguments") { other["mapgen_arg_index"] = json::array(); }
+            const auto result =
+                json{{"special", spot.special.str()}, {"at", nullptr}, {"overmaps", {part, other}}};
+            return line_of(request, {{"result", result}});
+        });
+        const auto errors = capture_debugmsg_during([&] {
+            CHECK_FALSE(buffer.place_special_at(spot));
+        });
+        CHECK(errors.contains("wrong answer"));
+        const auto unchanged = saves() == before;
+        CHECK(unchanged);
+        CHECK(buffer.unique_specials() == unique);
+    }
+    unload_overmapbuffer_dimension(dim);
 }
 
 /// Mods name weather types and patterns, and nothing checks that these names are UTF-8.

@@ -1,99 +1,40 @@
 #pragma once
 
 #include "coordinates.h"
-#include "cube_direction.h"
-#include "cuboid_rectangle.h"
 #include "flat_set.h"
-#include "memory_fast.h"
+#include "numeric_interval.h"
 #include "omdata.h"
 #include "type_id.h"
 
-#include <array>
-#include <bitset>
 #include <climits>
-#include <cstddef>
-#include <cstdint>
-#include <list>
-#include <optional>
-#include <set>
+#include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
-struct city;
-
+class JsonIn;
 class JsonObject;
 class overmap_special;
-class overmap;
 
 // LINE_**** corresponds to the ACS_**** macros in ncurses, and are patterned
 // the same way; LINE_NESW, where X indicates a line and O indicates no line
 // (thus, LINE_OXXX looks like 'T'). LINE_ is defined in output.h.  The ACS_
 // macros can't be used here, since ncurses hasn't been initialized yet.
 
-// Overmap specials--these are "special encounters," dungeons, nests, etc.
-// This specifies how often and where they may be placed.
+// Overmap specials--these are "special encounters," dungeons, nests, etc. exp-server places them.
+// The engine knows what the editor of the overmap and pocket dimensions need.
 
-struct overmap_special_spawns: public overmap_spawns {
-    numeric_interval<int> radius;
-
-    auto operator==(const overmap_special_spawns& rhs) const -> bool {
-        return overmap_spawns::operator==(rhs) && radius == rhs.radius;
-    }
-
-    void deserialize(const JsonObject& jo);
-};
-
-// This is the information needed to know whether you can place a particular
-// piece of an overmap_special at a particular location
-struct overmap_special_locations {
-    overmap_special_locations() = default;
-    overmap_special_locations(
-        const tripoint_rel_omt& p, const cata::flat_set<overmap_location_id>& l)
-        : p(p),
-          locations(l) {};
+struct overmap_special_terrain {
     tripoint_rel_omt p;
-    cata::flat_set<overmap_location_id> locations;
-
-    /**
-     * Returns whether this terrain of the special can be placed on the specified terrain.
-     * It's true if oter meets any of locations.
-     */
-    auto can_be_placed_on(const oter_id& oter) const -> bool;
-    void deserialize(JsonIn& jsin);
-};
-
-struct overmap_special_terrain: overmap_special_locations {
-    overmap_special_terrain() = default;
-    overmap_special_terrain(
-        const tripoint_rel_omt& p, const oter_str_id& t,
-        const cata::flat_set<overmap_location_id>& l)
-        : overmap_special_locations{p, l},
-          terrain(t) {};
     oter_str_id terrain;
 
     void deserialize(JsonIn& jsin);
-};
-
-struct overmap_special_connection {
-    tripoint_rel_omt p;
-    std::optional<tripoint_rel_omt> from;
-    cube_direction initial_dir = cube_direction::last;
-    overmap_connection_id connection;
-    bool existing = false;
-
-    void deserialize(const JsonObject& jo);
-    void finalize();
 };
 
 struct overmap_special_placement_constraints {
     numeric_interval<int> city_size{0, INT_MAX};
     numeric_interval<int> city_distance{0, INT_MAX};
     numeric_interval<int> occurrences;
-    std::optional<inclusive_cuboid<tripoint_om_omt>> overmap_origin;
-
-    auto allows_origin(const tripoint_om_omt& p) const -> bool {
-        return !overmap_origin || overmap_origin->contains(p);
-    }
 };
 
 enum class overmap_special_subtype { fixed, mutable_, last };
@@ -102,39 +43,32 @@ template <> struct enum_traits<overmap_special_subtype> {
     static constexpr overmap_special_subtype last = overmap_special_subtype::last;
 };
 
-struct overmap_special_data;
-struct special_placement_result;
-
 class overmap_special {
 public:
     overmap_special() = default;
-    overmap_special(const overmap_special_id& i, const overmap_special_terrain& ter);
+    /// A building of a city that is a single terrain.
+    overmap_special(const overmap_special_id& i, const oter_str_id& building);
     auto get_subtype() const -> overmap_special_subtype { return subtype_; }
 
     auto get_constraints() const -> const overmap_special_placement_constraints& {
         return constraints_;
     }
     auto is_rotatable() const -> bool { return rotatable_; }
+    auto has_connections() const -> bool { return has_connections_; }
     /** Returns terrain at the given point. */
     auto get_terrain_at(const tripoint_rel_omt& p) const -> const oter_str_id&;
     /** @returns true if this special requires a city */
     auto requires_city() const -> bool;
-    /** @returns whether the special at specified tripoint can belong to the specified city. */
-    auto can_belong_to_city(const tripoint_om_omt& p, const city& cit) const -> bool;
 
-    auto get_flags() const -> const cata::flat_set<std::string>& { return flags_; }
     auto has_flag(const std::string& flag) const -> bool { return flags_.count(flag); }
-    void set_flag(const std::string& flag) { flags_.insert(flag); }
 
-    auto longest_side() const -> int;
-    auto all_terrains() const -> std::vector<oter_str_id>;
+    /// The tiles on the ground level, with nested specials. Of a mutable one only the root is
+    /// known.
     auto preview_terrains() const -> std::vector<overmap_special_terrain>;
-    auto required_locations() const -> std::vector<overmap_special_locations>;
+    /// Points whose bounds hold the special and its nested ones. A mutable one can grow out of
+    /// them.
+    auto footprint() const -> std::vector<tripoint_rel_omt>;
 
-    auto place(overmap& om, const tripoint_om_omt& origin, om_direction::type dir) const
-        -> special_placement_result;
-
-    auto get_monster_spawns() const -> const overmap_special_spawns& { return monster_spawns_; }
     auto get_nested_specials() const
         -> const std::unordered_map<tripoint_rel_omt, overmap_special_id>& {
         return nested_;
@@ -145,26 +79,24 @@ public:
     // Used by generic_factory
     bool was_loaded = false;
     void load(const JsonObject& jo, const std::string& src);
-    void finalize();
-    void check() const;
-    std::vector<overmap_special_connection> connections;
+    void check() const {}
 
 private:
-    /// Dimension IDs this special is restricted to.  Empty = primary dimension only.
-    std::vector<std::string> dimensions_;
-    overmap_special_subtype subtype_;
+    void load_mutable(const JsonObject& jo);
+
+    overmap_special_subtype subtype_ = overmap_special_subtype::fixed;
     overmap_special_placement_constraints constraints_;
-    shared_ptr_fast<const overmap_special_data> data_;
-
+    /// All of a fixed special, or the root of a mutable one.
+    std::vector<overmap_special_terrain> terrains_;
+    /// Where a mutable special looks at the ground before it grows.
+    std::vector<tripoint_rel_omt> tested_places_;
+    /// The parts of a mutable special by name, for a copy that changes only the root.
+    std::map<std::string, oter_str_id> pieces_;
+    std::string root_;
     bool rotatable_ = true;
-    overmap_special_spawns monster_spawns_;
+    bool has_connections_ = false;
     cata::flat_set<std::string> flags_;
-
-    // These locations are the default values if ones are not specified for the individual OMTs.
-    cata::flat_set<overmap_location_id> default_locations_;
     std::unordered_map<tripoint_rel_omt, overmap_special_id> nested_;
-    bool use_absolute_spawn_loc_ = false;
-    point_abs_om absolute_spawn_loc_ = point_abs_om(0, 0);
 };
 
 namespace overmap_specials {

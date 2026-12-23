@@ -43,6 +43,7 @@
 #include "game/message_types.h"
 #include "messages.h"
 #include "game/mission.h"
+#include "game/mission_assignment.h"
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
@@ -2439,6 +2440,10 @@ static talk_topic load_inline_topic( const JsonObject &jo )
 
 talk_effect_fun_t::talk_effect_fun_t( talkfunction_ptr ptr )
 {
+    if( ptr == &talk_function::assign_mission ) {
+        assign = []( const dialogue & d ) { return mission_util::accept_offer( *d.beta ); };
+        return;
+    }
     function = [ptr]( const dialogue & d ) {
         npc &p = *d.beta;
         ptr( p );
@@ -2538,13 +2543,8 @@ void talk_effect_fun_t::set_remove_trait( const JsonObject &jo, const std::strin
 
 void talk_effect_fun_t::set_assign_mission( const JsonObject &jo, const std::string &member )
 {
-    std::string mission_name = jo.get_string( member );
-    function = [mission_name]( const dialogue & ) {
-        avatar &player_character = get_avatar();
-
-        const mission_type_id &mission_type = mission_type_id( mission_name );
-        mission *new_mission = mission::reserve_new( mission_type, character_id() );
-        new_mission->assign( player_character );
+    assign = [type = mission_type_id( jo.get_string( member ) )]( const dialogue & ) {
+        return mission_util::start_now( type, character_id() ) != nullptr;
     };
 }
 
@@ -2949,11 +2949,13 @@ void talk_effect_fun_t::set_npc_gets_item( bool to_use )
 
 void talk_effect_fun_t::set_add_mission( const std::string &mission_id )
 {
-    function = [mission_id]( const dialogue & d ) {
-        npc &p = *d.beta;
-        mission *miss = mission::reserve_new( mission_type_id( mission_id ), p.getID() );
-        miss->assign( get_avatar() );
-        p.chatbin.missions_assigned.push_back( miss );
+    assign = [type = mission_type_id( mission_id )]( const dialogue & d ) {
+        auto &p = *d.beta;
+        if( auto *job = mission_util::start_now( type, p.getID() ) ) {
+            p.chatbin.missions_assigned.push_back( job );
+            return true;
+        }
+        return false;
     };
 }
 
@@ -3062,7 +3064,9 @@ talk_topic talk_effect_t::apply( dialogue &d ) const
     mission *miss = d.beta->chatbin.mission_selected;
 
     for( const talk_effect_fun_t &effect : effects ) {
-        effect( d );
+        if( !effect( d ) ) {
+            return talk_topic( "TALK_NONE" );
+        }
     }
     d.beta->op_of_u += opinion;
     if( miss && ( mission_opinion.trust || mission_opinion.fear ||

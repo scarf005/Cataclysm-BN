@@ -2,13 +2,6 @@
 
 #include "enum_traits.h"
 
-#include <functional>
-
-struct tripoint;
-
-namespace om_direction {
-enum class type : int;
-} // namespace om_direction
 
 // We have other direction enums, but for this purpose we need to have one for
 // the six rectilinear directions.  These correspond to the faces of a cube, so
@@ -26,10 +19,3 @@ template <> struct hash<cube_direction> {
     }
 };
 } // namespace std
-
-auto operator+(cube_direction, om_direction::type) -> cube_direction;
-auto operator+(cube_direction, int i) -> cube_direction;
-auto operator-(cube_direction, om_direction::type) -> cube_direction;
-auto operator-(cube_direction, int i) -> cube_direction;
-
-auto displace(cube_direction d) -> tripoint;

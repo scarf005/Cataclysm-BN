@@ -7,11 +7,13 @@
 #include "debug.h"
 #include "event/kill_tracker.h"
 #include "game.h"
+#include "game/mission_assignment.h"
 #include "inventory.h"
 #include "item.h"
 #include "item/material.h"
 #include "item_group.h"
 #include "math/line.h"
+#include "messages.h"
 #include "monster.h"
 #include "npc.h"
 #include "npc_class.h"
@@ -68,6 +70,13 @@ auto mission::reserve_new(const mission_type_id& type, const character_id& npc_i
     // TODO: Warn about overwrite?
     mission& miss = world_missions[tmp.uid] = tmp;
     return &miss;
+}
+
+auto mission_util::start_now(const mission_type_id& type, const character_id& giver) -> mission* {
+    auto* const job = mission::reserve_new(type, giver);
+    if (job->assign(get_avatar())) { return job; }
+    world_missions.erase(job->get_id());
+    return nullptr;
 }
 
 auto mission::find(int id) -> mission* {
@@ -182,15 +191,19 @@ auto mission::reserve_random(
     return mission::reserve_new(type, npc_id);
 }
 
-void mission::assign(avatar& u) {
+auto mission::assign(avatar& u) -> bool {
     if (player_id == u.getID()) {
         debugmsg("strange: player is already assigned to mission %d", uid);
-        return;
+        return false;
     }
     if (player_id.is_valid()) {
         debugmsg("tried to assign mission %d to player, but mission is already assigned to %d", uid,
                  player_id.get_value());
-        return;
+        return false;
+    }
+    if (status == mission_status::yet_to_start && type->find_target && !type->find_target(this)) {
+        add_msg(m_bad, _("There is no place for the mission \"%s\", so it cannot start."), name());
+        return false;
     }
     player_id = u.getID();
     u.on_mission_assignment(*this);
@@ -213,6 +226,7 @@ void mission::assign(avatar& u) {
             params["mission"] = this;
         });
     }
+    return true;
 }
 
 void mission::fail() {

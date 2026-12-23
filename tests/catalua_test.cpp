@@ -1962,6 +1962,38 @@ TEST_CASE("lua_dimension_places_complete_special_at_overmap_edges", "[lua]") {
     }
 }
 
+/// exp-server does not know the special, so it cannot be placed. The player stays where they are,
+/// and no part of the dimension is left.
+TEST_CASE("lua_dimension_stays_out_of_a_dimension_without_its_special", "[lua]") {
+    clear_all_state();
+    initialize_dimension_test_storage();
+    const auto dim = dimension_id("lua_test_missing_special");
+    const auto cleanup = dimension_test_cleanup({dim});
+    g->place_player_overmap(tripoint_abs_omt::zero());
+    const auto original_dimension = g->get_current_dimension_id();
+    const auto original_pos = get_avatar().abs_pos();
+    const auto special = overmap_specials::create_building_from(oter_type_str_id("crater"));
+    auto lua = make_lua_state();
+    auto opts = lua.create_table();
+    opts["dimension_id"] = dim.str();
+    opts["world_type"] = "pocket_dimension";
+    opts["target_omt"] = tripoint_abs_omt(5, 5, 0);
+    opts["pregen_special_id"] = special.str();
+    lua["opts"] = opts;
+    auto entered = true;
+    const auto errors = capture_debug_errors_during([&] {
+        const auto result = lua.safe_script("return gapi.place_player_dimension_at(opts)");
+        REQUIRE(result.valid());
+        entered = result.get<bool>();
+    });
+    CHECK(errors.contains("overmap.place/1"));
+    CHECK_FALSE(entered);
+    CHECK(g->get_current_dimension_id() == original_dimension);
+    CHECK(get_avatar().abs_pos() == original_pos);
+    CHECK_FALSE(MAPBUFFER_REGISTRY.is_registered(dim));
+    CHECK_FALSE(has_any_overmapbuffer(dim));
+}
+
 TEST_CASE("lua_examine_dimension_travel_reenters_mapgen_and_save_hooks", "[lua]") {
     clear_all_state();
     initialize_dimension_test_storage();

@@ -121,6 +121,7 @@
 #include "memory_fast.h"
 #include "messages.h"
 #include "game/mission.h"
+#include "game/mission_assignment.h"
 #include "monattack.h"
 #include "monexamine.h"
 #include "game/monfaction.h"
@@ -140,6 +141,7 @@
 #include "output.h"
 #include "overmap/omdata.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_place.h"
 #include "overmap/overmap_ui.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
@@ -1328,12 +1330,14 @@ bool game::start_game()
         }
     }
     if( scen->has_flag( "BORDERED" ) ) {
-        overmap &starting_om = get_cur_om();
-        for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; z++ ) {
-            starting_om.place_special_forced( overmap_special_id( "world" ), { 0, 0, z },
-                                              om_direction::type::north );
+        auto walls = special_spot{ .special = overmap_special_id( "world" ), .places = {} };
+        for( const auto z : std::views::iota( -OVERMAP_DEPTH, OVERMAP_HEIGHT + 1 ) ) {
+            walls.places.push_back( project_combine( get_cur_om().pos(), tripoint_om_omt( 0, 0, z ) ) );
         }
-
+        if( !get_overmapbuffer( current_dimension_id_ ).place_special_at( walls ) ) {
+            ::popup( _( "The game cannot start, because the walls around the world could not be placed." ) );
+            return false;
+        }
     }
     for( auto &e : u.inv_dump() ) {
         e->set_owner( g->u );
@@ -1349,15 +1353,13 @@ bool game::start_game()
     }
     // Assign all of this scenario's missions to the player.
     for( const mission_type_id &m : scen->missions() ) {
-        const auto mission = mission::reserve_new( m, character_id() );
-        mission->assign( u );
+        mission_util::start_now( m, character_id() );
     }
 
     // Same for profession missions
     if( !!u.prof ) {
         for( const mission_type_id &m : u.prof->missions() ) {
-            mission *new_mission = mission::reserve_new( m, character_id() );
-            new_mission->assign( u );
+            mission_util::start_now( m, character_id() );
         }
     }
     g->events().send<event_type::game_start>( u.getID() );
@@ -16093,8 +16095,6 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
         return false;
     }
 
-    // For the overworld, effective_wt may still be null; guard all uses below.
-    const struct world_type *target_type = effective_wt.is_valid() ? &effective_wt.obj() : nullptr;
     auto effective_pd_info = pd_info;
     if( !effective_pd_info ) {
         if( auto it = loaded_dimensions_.find( dim_id ); it != loaded_dimensions_.end() ) {
@@ -16119,11 +16119,13 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
     // Snapshot the old dimension state before any mutation.
     const auto old_dim_id = here.get_bound_dimension();
     const auto current_abs_sm = player_reality_bubble_origin();
+    const auto old_player_pos = player.abs_pos();
+    const auto old_kept_pocket = kept_pocket_dimension_id_;
+    const auto in_vehicle = player.in_vehicle;
+    const auto controlling_vehicle = player.controlling_vehicle;
 
     {
         ZoneScopedN( "travel_unload" );
-        const auto in_vehicle = player.in_vehicle;
-        const auto controlling_vehicle = player.controlling_vehicle;
         auto saved = false;
         unload_npcs();
         for( monster &critter : all_monsters() ) {
@@ -16186,65 +16188,83 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
     // being cleared and rebuilt.  Must be set BEFORE activate_dimension_state().
     swapping_dimensions = true;
 
-    // Sequenced critical section: drain → release handles → flush → update ID → clear tracker.
-    // load_map() detects dimension changes by comparing get_dimension_prefix() vs
-    // m.get_bound_dimension(); activate_dimension_state() must complete before bind_dimension()
-    // so that load_map() sees the new ID and correctly re-issues load requests.
-    activate_dimension_state( dim_id, old_dim_id );
-    {
-        auto it = loaded_dimensions_.find( dim_id );
-        if( it != loaded_dimensions_.end() ) {
+    const auto is_new_dimension = !loaded_dimensions_.contains( dim_id );
+    const auto switch_dimension = [&]( const dimension_id & from, const dimension_id & to,
+                                       const world_type_id & type,
+    const std::optional<pocket_dimension_data> &bounds ) {
+        // Sequenced critical section: drain → release handles → flush → update ID → clear tracker.
+        // load_map() detects dimension changes by comparing get_dimension_prefix() vs
+        // m.get_bound_dimension(); activate_dimension_state() must complete before bind_dimension()
+        // so that load_map() sees the new ID and correctly re-issues load requests.
+        activate_dimension_state( to, from );
+        if( const auto it = loaded_dimensions_.find( to ); it != loaded_dimensions_.end() ) {
             calendar::set_active_world_type( it->second.world_type.str() );
         }
-    }
 
-    add_msg( m_debug, "[DIM] Switched active dimension: '%s' → '%s'", old_dim_id, dim_id );
+        add_msg( m_debug, "[DIM] Switched active dimension: '%s' → '%s'", from, to );
 
-    // bind_dimension() redirects all subsequent loadn() / generation calls to
-    // the target MAPBUFFER_REGISTRY slot.  Submaps for old_dim_id stay in their
-    // slot — nothing is lost.
-    here.bind_dimension( dim_id );
-    // Flush the destination dimension's cached overmaps so they are freshly
-    // loaded from disk on demand.  current_dimension_id_ is already the new dim
-    // (set in activate_dimension_state()), so get_overmapbuffer(current_dimension_id_)
-    // correctly targets the new dimension's buffer.
-    get_overmapbuffer( current_dimension_id_ ).clear();
+        // bind_dimension() redirects all subsequent loadn() / generation calls to
+        // the target MAPBUFFER_REGISTRY slot.  Submaps of the other dimension stay in their
+        // slot — nothing is lost.
+        here.bind_dimension( to );
+        // Flush the destination dimension's cached overmaps so they are freshly
+        // loaded from disk on demand.
+        auto &overmaps = get_overmapbuffer( to );
+        overmaps.clear();
 
-    if( !loaded_dimensions_.count( dim_id ) ) {
-        loaded_dimensions_[dim_id] = dimension_info{
-            .id                  = dim_id,
-            .world_type          = effective_wt,
-            .display_name        = target_type ? target_type->name.translated() : dim_id.str(),
-            .pocket_info         = effective_pd_info
-        };
-    }
+        if( !loaded_dimensions_.contains( to ) ) {
+            loaded_dimensions_[to] = dimension_info{
+                .id                  = to,
+                .world_type          = type,
+                .display_name        = type.is_valid() ? type->name.translated() : to.str(),
+                .pocket_info         = bounds
+            };
+        }
 
-    if( target_type && !target_type->region_settings_id.empty() ) {
-        get_overmapbuffer( current_dimension_id_ ).current_region_type = target_type->region_settings_id;
-    } else if( !target_type ) {
-        // Overworld: region type is preserved from initial game setup.
-    } else {
-        debugmsg( "travel_to_dimension: world_type '%s' has empty region_settings_id!",
-                  effective_wt.str() );
-    }
+        // Without a world type this is the overworld: the region type is preserved from initial
+        // game setup.
+        if( type.is_valid() ) {
+            if( type->region_settings_id.empty() ) {
+                debugmsg( "travel_to_dimension: world_type '%s' has empty region_settings_id!",
+                          type.str() );
+            } else {
+                overmaps.current_region_type = type->region_settings_id;
+            }
+        }
 
-    // Load saved dimension-specific data (weather, etc.).  This may override
-    // current_region_type if a dimension_data file already exists.
-    load_dimension_data();
+        // Load saved dimension-specific data (weather, etc.).  This may override
+        // current_region_type if a dimension_data file already exists.
+        load_dimension_data();
 
-    // Clear stale bounds then install the new ones before load_map() so that
-    // loadn() knows which submaps are out-of-bounds for bounded dimensions.
-    here.get_mapbuffer().clear_pocket_info();
-    get_overmapbuffer( current_dimension_id_ ).clear_pocket_info();
-    if( effective_pd_info ) {
-        here.get_mapbuffer().set_pocket_info( *effective_pd_info );
-        get_overmapbuffer( current_dimension_id_ ).set_pocket_info( *effective_pd_info );
-    }
+        // Clear stale bounds then install the new ones before load_map() so that
+        // loadn() knows which submaps are out-of-bounds for bounded dimensions.
+        here.get_mapbuffer().clear_pocket_info();
+        overmaps.clear_pocket_info();
+        if( bounds ) {
+            here.get_mapbuffer().set_pocket_info( *bounds );
+            overmaps.set_pocket_info( *bounds );
+        }
+    };
+    switch_dimension( old_dim_id, dim_id, effective_wt, effective_pd_info );
 
     // Invoke pre-load callback (e.g. place overmap specials) before loading submaps
     // so that submap generation uses the correct overmap terrain types.
-    if( pre_load_callback ) {
+    const auto *placement = pre_load_callback.target<dimension_preload>();
+    const auto entered = !placement || ( *placement )();
+    if( !placement && pre_load_callback ) {
         pre_load_callback();
+    }
+    if( !entered ) {
+        const auto old_info = loaded_dimensions_.find( old_dim_id );
+        const auto is_known = old_info != loaded_dimensions_.end();
+        switch_dimension( dim_id, old_dim_id, is_known ? old_info->second.world_type : world_type_id(),
+                          is_known ? old_info->second.pocket_info : std::nullopt );
+        kept_pocket_dimension_id_ = old_kept_pocket;
+        if( is_new_dimension ) {
+            loaded_dimensions_.erase( dim_id );
+            MAPBUFFER_REGISTRY.unload_dimension( dim_id );
+            unload_overmapbuffer_dimension( dim_id );
+        }
     }
 
     {
@@ -16252,14 +16272,14 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
         // Load at the destination position if provided; fall back to the old position.
         // Loading at the destination avoids a costly incremental map shift in update_map()
         // when the destination is far from the current position.
-        const auto target_load_origin = load_pos.value_or( current_abs_sm );
+        const auto target_load_origin = entered ? load_pos.value_or( current_abs_sm ) : current_abs_sm;
         const auto target_player_pos = project_to<coords::ms>(
                                            target_load_origin + tripoint_rel_sm( g_half_mapsize, g_half_mapsize, 0 ) );
         load_map( target_load_origin.xy(), false );
         player.setpos( target_player_pos );
         debug_assert_player_map_origin( "travel_to_dimension" );
 
-        add_msg( m_debug, "[DIM] Loaded new dimension '%s' map", dim_id );
+        add_msg( m_debug, "[DIM] Loaded dimension '%s' map", current_dimension_id_ );
 
         player.clear_map_memory();
         player.load_map_memory();
@@ -16274,6 +16294,13 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
 
         load_npcs();
         here.spawn_monsters( true );
+        if( !entered ) {
+            player.setpos( old_player_pos );
+            if( in_vehicle ) {
+                here.board_vehicle( player.bub_pos(), &player );
+                player.controlling_vehicle = controlling_vehicle;
+            }
+        }
 
         get_weather().weather_override = weather_type_id::NULL_ID();
         get_weather().set_nextweather( calendar::turn );
@@ -16285,7 +16312,7 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
         debugmsg( "Failed to save dimension data after dimension travel" );
     }
 
-    return true;
+    return entered;
 }
 
 void game::start_hauling( const tripoint_bub_ms &pos )

@@ -110,6 +110,8 @@ namespace {
 /// The unique specials that the overmap on this worker places, while generate() runs it.
 thread_local auto* worker_unique_specials = static_cast<std::unordered_set<overmap_special_id>*>(
     nullptr);
+/// Several threads can make overmaps.
+auto unique_specials_lock = std::mutex{};
 } // namespace
 
 void overmapbuffer::generate(const std::vector<point_abs_om>& locs) {
@@ -405,16 +407,6 @@ auto overmapbuffer::get_existing_om_global(const tripoint_abs_omt& p) -> overmap
     if (om == nullptr) { return overmap_with_local_coords{nullptr, tripoint_om_omt()}; }
 
     return overmap_with_local_coords{om, tripoint_om_omt(local, p.z())};
-}
-
-auto overmapbuffer::is_omt_generated(const tripoint_abs_omt& loc) -> bool {
-    if (overmap_with_local_coords om_loc = get_existing_om_global(loc)) {
-        return om_loc.om->is_omt_generated(om_loc.local);
-    }
-
-    // If the overmap doesn't exist, then for sure the local mapgen
-    // hasn't happened.
-    return false;
 }
 
 auto overmapbuffer::has_note(const tripoint_abs_omt& p) -> bool {
@@ -1009,15 +1001,18 @@ auto overmapbuffer::check_overmap_special_type(
     return om_loc.om->check_overmap_special_type(id, om_loc.local);
 }
 
-void overmapbuffer::add_unique_special(const overmap_special_id& id) {
-    if (contains_unique_special(id)) {
-        debugmsg("Unique overmap special placed more than once: %s", id.str());
+auto overmapbuffer::claim_unique_specials(const std::vector<overmap_special_id>& ids) -> bool {
+    const auto guard = std::lock_guard(unique_specials_lock);
+    if (std::ranges::any_of(ids, [&](const auto& id) { return contains_unique_special(id); })) {
+        return false;
     }
     (worker_unique_specials != nullptr ? *worker_unique_specials : placed_unique_specials)
-        .emplace(id);
+        .insert(ids.begin(), ids.end());
+    return true;
 }
 
 auto overmapbuffer::unique_specials() const -> std::vector<std::string> {
+    const auto guard = std::lock_guard(unique_specials_lock);
     auto ids = std::vector<std::string>();
     for (const auto& id : placed_unique_specials) { ids.push_back(id.str()); }
     if (worker_unique_specials != nullptr) {
@@ -1715,70 +1710,6 @@ auto overmapbuffer::is_safe(const tripoint_abs_omt& p) -> bool {
         if (!mongrp->is_safe()) { return false; }
     }
     return true;
-}
-
-auto overmapbuffer::place_special(
-    const overmap_special& special, const tripoint_abs_omt& origin, om_direction::type dir,
-    const bool must_be_unexplored, const bool force)
-    -> std::optional<std::vector<tripoint_abs_omt>> {
-    const overmap_with_local_coords om_loc = get_om_global(origin);
-
-    // Only place this special if we can actually place it per its criteria, or we're forcing
-    // the placement, which is mostly a debug behavior, since a forced placement may not function
-    // correctly (e.g. won't check correct underlying terrain).
-    if (om_loc.om->can_place_special(special, om_loc.local, dir, must_be_unexplored) || force) {
-        // Get the closest city that is within the overmap because
-        // all of the overmap generation functions only function within
-        // the single overmap. If future generation is hoisted up to the
-        // buffer to spawn overmaps, then this can also be changed accordingly.
-        const city c = om_loc.om->get_nearest_city(om_loc.local);
-        std::vector<tripoint_abs_omt> result;
-        for (const tripoint_om_omt& p :
-             om_loc.om->place_special(special, om_loc.local, dir, c, must_be_unexplored, force)) {
-            result.push_back(project_combine(om_loc.om->pos(), p));
-        }
-        return result;
-    }
-    return std::nullopt;
-}
-
-auto overmapbuffer::place_special(
-    const overmap_special_id& special_id, const tripoint_abs_omt& center, int min_radius,
-    int max_radius) -> bool {
-    // First find the requested special. If it doesn't exist, we're done here.
-    if (!special_id.is_valid()) { return false; }
-    const overmap_special& special = *special_id;
-    const int longest_side = special.longest_side();
-
-    // Get all of the overmaps within the defined radius of the center.
-    for (const auto& om :
-         get_overmaps_near(project_to<coords::sm>(center),
-                           coords::map_squares_per(coords::scale::submap) * max_radius)) {
-
-        // We'll include points that within our radius. We reduce the radius by
-        // the length of the longest side of our special so that we don't end up in a
-        // scenario where one overmap terrain of the special is within the radius but the
-        // rest of it is outside the radius (due to size, rotation, etc), which would
-        // then result in us placing the special but then not finding it later if we
-        // search using the same radius value we used in placing it.
-
-        std::vector<tripoint_om_omt> points_in_range;
-        const int max = std::max(1, max_radius - longest_side);
-        const int min = std::min(max, min_radius + longest_side);
-        for (const tripoint_abs_omt& p : closest_points_first(center, min, max)) {
-            point_abs_om overmap;
-            tripoint_om_omt omt_within_overmap;
-            std::tie(overmap, omt_within_overmap) = project_remain<coords::om>(p);
-            if (overmap == om->pos()) { points_in_range.push_back(omt_within_overmap); }
-        }
-
-        // Attempt to place the specials using filtered points. We
-        // require they be placed in unexplored terrain right now.
-        if (om->place_special_custom(special, points_in_range) > 0) { return true; }
-    }
-
-    // If we got this far, we've failed to make the placement.
-    return false;
 }
 
 auto overmapbuffer::electric_grid_at(const tripoint_abs_omt& p) -> std::set<tripoint_abs_omt> {

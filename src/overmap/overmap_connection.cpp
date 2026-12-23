@@ -6,16 +6,11 @@
 #include "type_id.h"
 #include "type_id_implement.h"
 #include "utils/generic_factory.h"
-#include "weighted_list.h"
 
 #include <algorithm>
-#include <cassert>
 #include <cstddef>
 #include <iterator>
-#include <limits>
 #include <map>
-#include <memory>
-#include <vector>
 namespace {
 
 generic_factory<overmap_connection> connections("Overmap connections", "overmap_connection");
@@ -80,93 +75,10 @@ void overmap_connection::subtype::deserialize(JsonIn& jsin) {
     load(jo);
 }
 
-overmap_connection::overmap_connection(const overmap_connection& other) { *this = other; }
-
-overmap_connection::overmap_connection(overmap_connection&& other) noexcept {
-    *this = std::move(other);
-}
-
-auto overmap_connection::operator=(const overmap_connection& other) -> overmap_connection& {
-    auto _ = std::lock_guard{mutex};
-    auto __ = std::lock_guard{other.mutex};
-
-    id = other.id;
-    was_loaded = other.was_loaded;
-    default_terrain = other.default_terrain;
-    layout = other.layout;
-    subtypes = other.subtypes;
-
-    return *this;
-}
-
-auto overmap_connection::operator=(overmap_connection&& other) noexcept -> overmap_connection& {
-    auto _ = std::lock_guard{mutex};
-    auto __ = std::lock_guard{other.mutex};
-
-    id = other.id;
-    was_loaded = other.was_loaded;
-    default_terrain = other.default_terrain;
-    layout = other.layout;
-    subtypes = std::move(other.subtypes);
-
-    return *this;
-}
-
-auto overmap_connection::pick_subtype_for(const oter_id& ground, const unsigned int randi) const
-    -> const overmap_connection::subtype* {
-    if (!ground) { return nullptr; }
-
-    const auto pick = [&](const weighted_int_list<std::size_t>& candidates) -> const subtype* {
-        const auto* idx = candidates.pick(randi);
-        return idx != nullptr ? &subtypes[*idx] : nullptr;
-    };
-    {
-        auto _ = std::lock_guard{mutex};
-        const auto it = cached_subtypes.find(ground);
-        if (it != cached_subtypes.end()) { return pick(it->second); }
-    }
-
-    // Used below in find_if iteration
-    auto passes = [&ground](const subtype& elem) { return elem.allows_terrain(ground); };
-    // Weighted list for indexes in subtypes
-    // Can't just use the subtype, because then we return a local var pointer
-    // No segfaults if we return the pointer to subtypes
-    weighted_int_list<size_t> weighted_terrain;
-    // Everything is lower then max
-    int min_cost = INT_MAX;
-    // For loop iterating through all instances of subtypes that can be placed here.
-    for (auto iter = std::find_if(subtypes.begin(), subtypes.end(), passes); iter != subtypes.end();
-         iter = std::find_if(++iter, subtypes.end(), passes)) {
-        auto subtype = &*iter;
-        // If it's hardcoded to be set here
-        // We better set it here
-        if (subtype->locations.empty()) {
-            weighted_terrain.clear();
-            weighted_terrain.add(iter - subtypes.begin(), subtype->weight);
-            break;
-        }
-        // Revert if cost is lower, keep if same, ignore if higher
-        if (subtype->basic_cost < min_cost) {
-            weighted_terrain.clear();
-            weighted_terrain.add(iter - subtypes.begin(), subtype->weight);
-            min_cost = subtype->basic_cost;
-        } else if (subtype->basic_cost == min_cost) {
-            weighted_terrain.add(iter - subtypes.begin(), subtype->weight);
-        }
-    }
-    // Null subtypes are fine, and expected from this function.
-    // Null happens when trying to place a road over a cabin for instance.
-    // Cache the candidates, so that long roads are easy. Every thread finds the same candidates.
-    {
-        auto _ = std::lock_guard{mutex};
-        cached_subtypes.emplace(ground, weighted_terrain);
-    }
-    return pick(weighted_terrain);
-}
-
-auto overmap_connection::can_start_at(const oter_id& ground) const -> bool {
-    const overmap_connection::subtype* subtype = overmap_connection::pick_subtype_for(ground);
-    return subtype != nullptr && subtype->allows_turns();
+auto overmap_connection::allows_terrain(const oter_id& ground) const -> bool {
+    return ground && std::ranges::any_of(subtypes, [&](const subtype& elem) {
+               return elem.allows_terrain(ground);
+           });
 }
 
 auto overmap_connection::has(const oter_id& oter) const -> bool {
@@ -199,16 +111,12 @@ void overmap_connection::check() const {
     }
 }
 
-void overmap_connection::finalize() {
-    // cached_subtypes.resize( overmap_terrains::get_all().size() );
-}
-
 namespace overmap_connections {
 
 auto guess_for(const oter_id& oter) -> overmap_connection_id {
     const auto& all = connections.get_all();
     const auto iter = std::ranges::find_if(all, [&oter](const overmap_connection& elem) {
-        return elem.pick_subtype_for(oter) != nullptr;
+        return elem.allows_terrain(oter);
     });
 
     return iter != all.cend() ? iter->id : overmap_connection_id::NULL_ID();

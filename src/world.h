@@ -140,6 +140,10 @@ class world
         bool write_map_omt( const std::string &dim_id, const tripoint_abs_omt &omt_addr,
                             file_write_fn writer ) const;
 
+        /// Saved squares of an overmap as hex bits, excluding unsaved submaps in memory.
+        auto made_map_omts( const std::string &dim_id,
+                            const point_abs_om &om_addr ) const -> std::string;
+
         /// Borrow a square. The server does not lend it again before it is given back. Returns false if
         /// nobody has made it yet: it belongs to the caller then.
         auto borrow_map_omt( const std::string &dim_id, const tripoint_abs_omt &omt_addr,

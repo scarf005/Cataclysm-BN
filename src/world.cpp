@@ -634,6 +634,15 @@ auto world::borrow_map_omt( const std::string &dim_id, const tripoint_abs_omt &o
            parse( name, std::move( answer ), json_reader( name, reader ) );
 }
 
+auto world::made_map_omts( const std::string &dim_id,
+                           const point_abs_om &om_addr ) const -> std::string
+{
+    const auto answer = request( "world.squares", {
+        { "dimension", dim_id }, { "overmap", { om_addr.x(), om_addr.y() } }
+    } );
+    return answer.result.at( "squares" ).get<std::string>();
+}
+
 auto world::give_back_map_omt( const std::string &dim_id, const tripoint_abs_omt &omt_addr,
                                file_write_fn writer ) const -> void
 {

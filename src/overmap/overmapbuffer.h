@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <set>
 #include <shared_mutex>
@@ -28,11 +29,13 @@ class map_extra;
 class monster;
 class npc;
 class overmap;
-class overmap_special;
 class throbber_popup;
 class vehicle;
 struct mapgen_arguments;
+struct placed_special;
 struct special_placement;
+struct special_search;
+struct special_spot;
 struct mongroup;
 struct om_vehicle;
 struct radio_tower;
@@ -413,12 +416,6 @@ public:
      * (x,y) are global overmap coordinates (same as @ref get).
      */
     auto get_existing(const point_abs_om& p) -> overmap*;
-    /**
-     * Returns whether or not the location has been generated (e.g. mapgen has run).
-     * @param loc is in world-global omt coordinates.
-     * @returns True if the location has been generated.
-     */
-    auto is_omt_generated(const tripoint_abs_omt& loc) -> bool;
 
     using t_point_with_note = std::pair<point_abs_omt, std::string>;
     using t_notes_vector = std::vector<t_point_with_note>;
@@ -524,38 +521,18 @@ public:
 
     auto get_description_at(const tripoint_abs_sm& where) -> std::string;
 
-    /**
-     * Place the specified overmap special directly on the map using the provided location and
-     * rotation. Intended to be used when you have a special in hand, the desired location and
-     * rotation are known and the special should be directly placed rather than using the overmap's
-     * placement algorithm.
-     * @param special The overmap special to place.
-     * @param p The location to place the overmap special. Absolute overmap terrain coordinates.
-     * @param dir The direction to rotate the overmap special before placement.
-     * @param must_be_unexplored If true, will require that all of the terrains where the special
-     * would be placed are unexplored.
-     * @param force If true, placement will bypass the checks for valid placement.
-     * @returns If the special was placed, a vector of the points used, else nullopt.
-     */
-    auto place_special(
-        const overmap_special& special, const tripoint_abs_omt& origin, om_direction::type dir,
-        bool must_be_unexplored, bool force) -> std::optional<std::vector<tripoint_abs_omt>>;
-    /**
-     * Place the specified overmap special using the overmap's placement algorithm. Intended to be
-     * used when you have a special that you want placed but it should be placed similarly to as if
-     * it were created during overmap generation.
-     * @param special_id The id of overmap special to place.
-     * @param center Used in conjunction with radius to search the specified and adjacent overmaps
-     * for a valid placement location. Absolute overmap terrain coordinates.
-     * @param min_radius Used in conjunction with center. Absolute overmap terrain units.
-     * @param max_radius Used in conjunction with center. Absolute overmap terrain units.
-     * @returns True if the special was placed, else false.
-     */
-    auto place_special(
-        const overmap_special_id& special_id, const tripoint_abs_omt& center, int min_radius,
-        int max_radius) -> bool;
+    /// Let exp-server put a special at exact places, whatever is there. An empty result means that
+    /// nothing changed.
+    auto place_special_at(const special_spot& spot) -> std::optional<placed_special>;
+    /// Let exp-server put a special somewhere in a ring on the ground level, where no map is yet,
+    /// on an overmap that exists. An empty result means that there is no room, or that the server
+    /// could not do it. Nothing changed then.
+    auto place_special_near(const special_search& search) -> std::optional<placed_special>;
 
 private:
+    auto place_special(nlohmann::json request, const std::vector<overmap*>& oms)
+        -> std::optional<placed_special>;
+
     dimension_id dimension_id_;
     std::shared_mutex mutex;
     /**
@@ -642,10 +619,9 @@ public:
         -> bool;
     auto overmap_special_at(const tripoint_abs_omt&) -> std::optional<overmap_special_id>;
 
-    /**
-     * Adds the given globally unique overmap special to the list of placed specials.
-     */
-    void add_unique_special(const overmap_special_id& id);
+    /// Adds globally unique specials to those that the world has. Returns false and adds none if it
+    /// has one of them already.
+    auto claim_unique_specials(const std::vector<overmap_special_id>& ids) -> bool;
     /**
      * Returns true if the given globally unique overmap special has already been placed.
      */

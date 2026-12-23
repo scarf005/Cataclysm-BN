@@ -56,6 +56,7 @@
 #include "dimension_info.h"
 #include "map_iterator.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_place.h"
 #include "overmap/overmap_special.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "math/point.h"
@@ -341,15 +342,15 @@ auto pregen_special_fits_bounds( const dimension_travel_options &opts ) -> bool
 
     const auto &special = special_id.obj();
     if( special.get_subtype() != overmap_special_subtype::fixed || special.has_flag( "BLOB" ) ||
-        !special.connections.empty() || !special.get_nested_specials().empty() ) {
+        special.has_connections() || !special.get_nested_specials().empty() ) {
         return false;
     }
 
     const auto special_omt = opts.pregen_special_omt.value_or( opts.target_omt );
     const auto local = project_remain<coords::om>( special_omt ).remainder_tripoint;
-    const auto fits_overmap = [&]( const auto & loc ) { return overmap::inbounds( local + loc.p ); };
-    if( !overmap::inbounds( local ) ||
-        !std::ranges::all_of( special.required_locations(), fits_overmap ) ) {
+    const auto footprint = special.footprint();
+    const auto fits_overmap = [&]( const auto & p ) { return overmap::inbounds( local + p ); };
+    if( !overmap::inbounds( local ) || !std::ranges::all_of( footprint, fits_overmap ) ) {
         return false;
     }
 
@@ -370,8 +371,8 @@ auto pregen_special_fits_bounds( const dimension_travel_options &opts ) -> bool
     }
 
     return point_is_in_bounds( special_omt, *opts.bounds_min_omt, *opts.bounds_max_omt ) &&
-    std::ranges::all_of( special.required_locations(), [&]( const auto & loc ) {
-        const auto pos = special_omt + loc.p;
+    std::ranges::all_of( footprint, [&]( const auto & p ) {
+        const auto pos = special_omt + p;
         return point_is_in_bounds( pos, *opts.bounds_min_omt, *opts.bounds_max_omt ) &&
                !overmap_terrain_overlaps( pos );
     } );
@@ -451,7 +452,7 @@ auto get_dimension_load_position( const dimension_travel_options &opts ) -> trip
 }
 
 auto build_dimension_preload_callback( const dimension_travel_options &opts ) ->
-std::function<void()>
+std::function < auto() -> void >
 {
     const auto has_overmap_terrain = opts.overmap_terrain && !opts.overmap_terrain->empty();
     if( !opts.pregen_special_id && !has_overmap_terrain ) {
@@ -465,17 +466,18 @@ std::function<void()>
     const auto overmap_terrain_origin = opts.bounds_min_omt.value_or( opts.target_omt );
     const auto overmap_terrain = opts.overmap_terrain.value_or( std::vector<overmap_terrain_entry> {} );
 
-    return [dim_id, special_id, special_omt, overmap_terrain_origin, overmap_terrain]() {
+    return dimension_preload{ .place = [dim_id, special_id, special_omt, overmap_terrain_origin, overmap_terrain]()
+    {
         auto &dim_omb = get_overmapbuffer( dim_id );
+        if( special_id &&
+            !dim_omb.place_special_at( { .special = *special_id, .places = { special_omt } } ) ) {
+            return false;
+        }
         std::ranges::for_each( overmap_terrain, [&]( const overmap_terrain_entry & entry ) {
             dim_omb.ter_set( overmap_terrain_origin + entry.offset, entry.terrain.id() );
         } );
-        if( special_id ) {
-            auto global_location = dim_omb.get_om_global( special_omt );
-            auto &om = *global_location.om;
-            om.place_special_forced( *special_id, global_location.local, om_direction::type::north );
-        }
-    };
+        return true;
+    } };
 }
 
 auto place_player_dimension_at( const dimension_travel_options &opts ) -> bool

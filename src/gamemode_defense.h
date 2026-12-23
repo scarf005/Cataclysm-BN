@@ -68,7 +68,7 @@ struct defense_game : public special_game {
         void refresh_setup( const catacurses::window &w, int selection );
         void init_mtypes();
         void init_constructions();
-        void init_map();
+        auto init_map() -> bool;
 
         void spawn_wave();
         void caravan();

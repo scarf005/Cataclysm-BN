@@ -645,3 +645,49 @@ TEST_CASE(
     ui::omap::display_editor();
     CHECK(step == 3);
 }
+
+/// Places a special with the editor. Checks that all tiles of it are on the map and known to the
+/// player.
+TEST_CASE("the overmap editor places a special", "[overmap_screen][engine_client_component]") {
+    const auto world = fixed_world{};
+    const auto guard = screen_guard{};
+    auto step = 0;
+    game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        auto snapshot = game_client::current_interaction();
+        if (snapshot.context == "UILIST") {
+            // The specials of the test data are the last ones.
+            constexpr auto last = std::size_t{100};
+            snapshot = game_client::current_interaction(
+                {.offset = snapshot.choice_total - last, .limit = last});
+            const auto special = std::ranges::find(
+                snapshot.choices, "test_special_args", &game_client::interaction_choice::label);
+            REQUIRE(special != snapshot.choices.end());
+            auto input = game_client::input_command{};
+            input.interaction = game_client::interaction_command{
+                .input_id = snapshot.input_id,
+                .operation = game_client::interaction_operation::choose,
+                .target_id = special->id};
+            const auto result =
+                game_client::resolve_input_command(input, game_client::memory::screen_size());
+            REQUIRE(result.has_value());
+            return *result;
+        }
+        switch (step++) {
+            case 0:
+                return run_action("PLACE_SPECIAL");
+            case 1:
+                CHECK(ec::top_screen(captured()).kind == "overmap_editor");
+                return run_action("CONFIRM");
+            default:
+                return run_action("QUIT");
+        }
+    });
+    auto& buffer = ACTIVE_OVERMAP_BUFFER;
+    const auto other = world.center + tripoint_east;
+    buffer.set_seen(other, false);
+    ui::omap::display_editor();
+    CHECK(step == 3);
+    CHECK(buffer.ter(world.center) == oter_id("test_special_args_a"));
+    CHECK(buffer.ter(other) == oter_id("test_special_args_b"));
+    CHECK(buffer.seen(other));
+}

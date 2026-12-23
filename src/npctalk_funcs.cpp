@@ -20,6 +20,7 @@
 #include "map/map.h"
 #include "messages.h"
 #include "game/mission.h"
+#include "game/mission_assignment.h"
 #include "monster.h"
 #include "morale_types.h"
 #include "mutation.h"
@@ -95,17 +96,21 @@ void talk_function::nothing( npc & )
 {
 }
 
+auto mission_util::accept_offer( npc &p ) -> bool
+{
+    auto *const miss = p.chatbin.mission_selected;
+    const auto it = std::ranges::find( p.chatbin.missions, miss );
+    if( !miss || it == p.chatbin.missions.end() || !miss->assign( g->u ) ) {
+        return false;
+    }
+    p.chatbin.missions_assigned.push_back( miss );
+    std::erase( p.chatbin.missions, miss );
+    return true;
+}
+
 void talk_function::assign_mission( npc &p )
 {
-    mission *miss = p.chatbin.mission_selected;
-    if( miss == nullptr ) {
-        debugmsg( "assign_mission: mission_selected == nullptr" );
-        return;
-    }
-    miss->assign( g->u );
-    p.chatbin.missions_assigned.push_back( miss );
-    const auto it = std::ranges::find( p.chatbin.missions, miss );
-    p.chatbin.missions.erase( it );
+    mission_util::accept_offer( p );
 }
 
 void talk_function::mission_success( npc &p )
@@ -854,11 +859,11 @@ void talk_function::player_weapon_drop( npc &/*p*/ )
 
 void talk_function::lead_to_safety( npc &p )
 {
-    const auto mission = mission::reserve_new( mission_type_id( "MISSION_REACH_SAFETY" ),
-                         character_id() );
-    mission->assign( g->u );
-    p.goal = mission->get_target();
-    p.set_attitude( NPCATT_LEAD );
+    if( const auto *job = mission_util::start_now( mission_type_id( "MISSION_REACH_SAFETY" ),
+                          character_id() ) ) {
+        p.goal = job->get_target();
+        p.set_attitude( NPCATT_LEAD );
+    }
 }
 
 bool npc_trading::pay_npc( npc &np, int cost )

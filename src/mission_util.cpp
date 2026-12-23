@@ -12,6 +12,7 @@
 #include "game/mission.h"
 #include "npc.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_place.h"
 #include "overmap/overmapbuffer.h"
 #include "math/point.h"
 #include "popup.h"
@@ -235,13 +236,16 @@ static std::optional<tripoint_abs_omt> find_or_create_om_terrain(
             // If this terrain is part of an overmap special...
             if( params.overmap_special ) {
                 // ...then attempt to place the whole special.
-                const bool placed = omb.place_special( *params.overmap_special, origin_pos,
-                                                       params.min_distance, params.search_range );
-                // If we succeeded in placing the special, then try and find the particular location
-                // we're interested in.
-                if( placed ) {
-                    find_params.seen = std::nullopt;
-                    target_pos = omb.find_closest( origin_pos, find_params );
+                const auto placed = omb.place_special_near( {
+                    .center = origin_pos,
+                    .min_radius = params.min_distance,
+                    .max_radius = params.search_range,
+                    .special = *params.overmap_special,
+                    .terrain = find_params.types.front(),
+                    .level = params.z.value_or( origin_pos.z() ),
+                } );
+                if( placed && placed->found ) {
+                    target_pos = *placed->found;
                 }
             } else if( params.replaceable_overmap_terrain ) {
                 // This terrain wasn't part of an overmap special, but we do have a replacement
@@ -278,8 +282,6 @@ static std::optional<tripoint_abs_omt> find_or_create_om_terrain(
     // If we got here and this is still invalid, it means that we couldn't find it nor create it
     // on any overmap (new or existing) within the allowed search range.
     if( target_pos == overmap::invalid_tripoint ) {
-        debugmsg( "Unable to find and assign mission target %s within %d tiles.",
-                  params.overmap_terrain, find_params.search_range.second );
         return std::nullopt;
     }
     return target_pos;
@@ -342,6 +344,9 @@ tripoint_abs_omt mission_util::get_om_terrain_pos( const mission_target_params &
         std::optional<tripoint_abs_omt> temp_pos = find_or_create_om_terrain( origin_pos, params );
         if( temp_pos ) {
             target_pos = *temp_pos;
+        } else {
+            debugmsg( "Unable to find and assign mission target %s within %d tiles.",
+                      params.overmap_terrain, params.search_range );
         }
     }
 
@@ -473,16 +478,13 @@ void mission_util::set_reveal_any( const JsonArray &ja,
     funcs.emplace_back( mission_func );
 }
 
-void mission_util::set_assign_om_target( const JsonObject &jo,
-        std::vector<std::function<void( mission *miss )>> &funcs )
+auto mission_util::target_finder( const JsonObject &jo ) -> std::function<bool( mission *miss )>
 {
-    mission_target_params p = parse_mission_om_target( jo );
-    const auto mission_func = [p]( mission * miss ) {
-        mission_target_params mtp = p;
-        mtp.mission_pointer = miss;
-        assign_mission_target( mtp );
+    return [p = parse_mission_om_target( jo )]( mission * miss ) {
+        auto params = p;
+        params.mission_pointer = miss;
+        return assign_mission_target( params ).has_value();
     };
-    funcs.emplace_back( mission_func );
 }
 
 auto mission_util::set_update_mapgen( const JsonObject &jo,
@@ -522,9 +524,6 @@ auto mission_util::load_funcs( const JsonObject &jo,
         set_reveal( target_terrain, funcs );
     } else if( jo.has_member( "reveal_om_ter" ) ) {
         set_reveal_any( jo.get_array( "reveal_om_ter" ), funcs );
-    } else if( jo.has_member( "assign_mission_target" ) ) {
-        JsonObject mission_target = jo.get_object( "assign_mission_target" );
-        set_assign_om_target( mission_target, funcs );
     }
 
     if( jo.has_object( "update_mapgen" ) ) {
@@ -543,6 +542,14 @@ auto mission_type::parse_funcs( const JsonObject &jo,
                                 const std::string &phase ) -> void
 {
     std::vector<std::function<void( mission *miss )>> funcs;
+    if( jo.has_member( "assign_mission_target" ) && !jo.has_member( "reveal_om_ter" ) ) {
+        const auto finder = mission_util::target_finder( jo.get_object( "assign_mission_target" ) );
+        if( &phase_func == &start ) {
+            find_target = finder;
+        } else {
+            funcs.emplace_back( finder );
+        }
+    }
     mission_util::load_funcs( jo, funcs, phase );
 
     /* this is a kind of gross hijack of the dialogue responses effect system, but I don't want to

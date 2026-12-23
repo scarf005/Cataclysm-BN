@@ -257,7 +257,19 @@ void mission_type::load( const JsonObject &jo, const std::string &src )
             parse_funcs( j_start, phase_func, id.str() + "/" + phase );
         }
     };
-    parse_phase( "start", start );
+    if( jo.has_member( "start" ) ) {
+        find_target = nullptr;
+    }
+    if( jo.has_string( "start" ) && jo.get_string( "start" ) == "reveal_refugee_center" ) {
+        // This legacy start also needs a target before the mission can be accepted.
+        find_target = []( mission * miss ) {
+            mission_start::reveal_refugee_center( miss );
+            return miss->has_target();
+        };
+        start = mission_start::standard;
+    } else {
+        parse_phase( "start", start );
+    }
     parse_phase( "end", end );
     parse_phase( "fail", fail );
 

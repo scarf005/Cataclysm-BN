@@ -72,6 +72,7 @@
 #include "options.h"
 #include "output.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_place.h"
 #include "overmap/overmap_special.h"
 #include "overmap/overmap_ui.h"
 #include "player.h"
@@ -7630,20 +7631,20 @@ void iuse_pocket_dimension::initialize_pocket( item &it ) const
     overmap_special_id special_id( entry_mapgen );
     if( special_id.is_valid() ) {
         const auto &special = special_id.obj();
-        auto locations = special.required_locations();
+        const auto points = special.footprint();
 
-        if( !locations.empty() ) {
-            // Find min and max coordinates across all locations
-            auto min_pos = locations[0].p;
-            auto max_pos = locations[0].p;
+        if( !points.empty() ) {
+            // Find min and max coordinates across all points
+            auto min_pos = points[0];
+            auto max_pos = points[0];
 
-            std::ranges::for_each( locations, [&]( const auto & loc ) {
-                min_pos.x() = std::min( min_pos.x(), loc.p.x() );
-                min_pos.y() = std::min( min_pos.y(), loc.p.y() );
-                min_pos.z() = std::min( min_pos.z(), loc.p.z() );
-                max_pos.x() = std::max( max_pos.x(), loc.p.x() );
-                max_pos.y() = std::max( max_pos.y(), loc.p.y() );
-                max_pos.z() = std::max( max_pos.z(), loc.p.z() );
+            std::ranges::for_each( points, [&]( const auto & p ) {
+                min_pos.x() = std::min( min_pos.x(), p.x() );
+                min_pos.y() = std::min( min_pos.y(), p.y() );
+                min_pos.z() = std::min( min_pos.z(), p.z() );
+                max_pos.x() = std::max( max_pos.x(), p.x() );
+                max_pos.y() = std::max( max_pos.y(), p.y() );
+                max_pos.z() = std::max( max_pos.z(), p.z() );
             } );
 
             // Set bounds based on the special's extent
@@ -7719,8 +7720,6 @@ auto iuse_pocket_dimension::enter_pocket( player &p, item &it ) const -> bool
     // Player is now inside; clear the exit timestamp.
     pd.last_player_exit = std::nullopt;
 
-    p.add_msg_if_player( m_good, _( "You enter the pocket dimension." ) );
-
     // Compute the map top-left corner so the entry point ends up near the grid center.
     // load_map() treats pos_sm as the top-left corner; the grid center is at
     // pos_sm + (g_half_mapsize, g_half_mapsize).  Placing the entry submap there
@@ -7733,22 +7732,20 @@ auto iuse_pocket_dimension::enter_pocket( player &p, item &it ) const -> bool
     // Build a pre-load callback to place the overmap special BEFORE submaps are generated.
     // This ensures submap generation uses the correct overmap terrain types (e.g. "Cave")
     // instead of the default oter_id(0) which generates field/grass.
-    std::function<void()> pre_load;
+    auto pre_load = std::function < auto() -> void > {};
     if( new_pd ) {
-        pre_load = [&]() {
-            overmap_special_id special_id( entry_mapgen );
-            if( special_id.is_valid() ) {
-                auto &pd_omb = get_overmapbuffer( dim_info.id );
-                const auto proj = project_remain<coords::om>( pd.entry_point );
-                auto &om = pd_omb.get( proj.quotient );
-                om.place_special_forced( special_id, project_to<coords::omt>( proj.remainder_tripoint ),
-                                         om_direction::type::north );
-                pd.terrain_generated = true;
-            }
-        };
+        pre_load = dimension_preload{ .place = [&]()
+        {
+            pd.terrain_generated = get_overmapbuffer( dim_info.id ).place_special_at( {
+                .special = overmap_special_id( entry_mapgen ),
+                .places = { project_to<coords::omt>( pd.entry_point ) },
+            } ).has_value();
+            return pd.terrain_generated;
+        } };
     }
 
     if( !g->travel_to_dimension( dim_info.id, dim_info.world_type, pd, dest_sm, pre_load ) ) {
+        p.add_msg_if_player( m_bad, _( "The pocket dimension throws you out." ) );
         return false;
     }
 
@@ -7760,6 +7757,7 @@ auto iuse_pocket_dimension::enter_pocket( player &p, item &it ) const -> bool
         pd.entry_point = map_local_to_abs( here, safe );
     }
 
+    p.add_msg_if_player( m_good, _( "You enter the pocket dimension." ) );
     p.setpos( pd.entry_point );
     return true;
 }

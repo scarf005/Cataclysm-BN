@@ -1065,13 +1065,9 @@ void overmap::save_monster_groups( JsonOut &jout ) const
     jout.end_array();
 }
 
-void overmap::serialize( std::ostream &fout ) const
+void overmap::serialize_land( JsonOut &json ) const
 {
-    fout << "# version " << savegame_version << '\n';
-
-    JsonOut json( fout, false );
-    json.start_object();
-
+    auto &fout = *json.get_stream();
     json.member( "layers" );
     json.start_array();
     for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
@@ -1111,9 +1107,6 @@ void overmap::serialize( std::ostream &fout ) const
     json.member( "region_id", settings->id );
     fout << '\n';
 
-    save_monster_groups( json );
-    fout << '\n';
-
     json.member( "cities" );
     json.start_array();
     for( auto &i : cities ) {
@@ -1128,6 +1121,18 @@ void overmap::serialize( std::ostream &fout ) const
     fout << '\n';
 
     json.member( "connections_out", connections_out );
+    fout << '\n';
+}
+
+void overmap::serialize( std::ostream &fout ) const
+{
+    fout << "# version " << savegame_version << '\n';
+
+    auto json = JsonOut( fout, false );
+    json.start_object();
+    serialize_land( json );
+
+    save_monster_groups( json );
     fout << '\n';
 
     json.member( "radios" );

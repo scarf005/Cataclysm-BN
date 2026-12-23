@@ -91,8 +91,7 @@ TEST_CASE("mx_minefield theoretical spawn", "[map_extra][overmap][!mayfail]") {
         [&](const tripoint_om_omt& center, om_direction::type bridge_direction) {
             om.ter_set(center, bridgehead);
             om.ter_set(center + om_direction::displace(bridge_direction, 1), bridge);
-            om.ter_set(center + om_direction::displace(om_direction::opposite(bridge_direction), 1),
-                       road);
+            om.ter_set(center + om_direction::displace(bridge_direction, -1), road);
 
             mapgen_constructor tm(
                 MAPBUFFER_REGISTRY.get(mapbuffer_registry::primary_dimension_id()));

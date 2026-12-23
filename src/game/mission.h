@@ -157,13 +157,14 @@ void set_reveal_any(const JsonArray& ja, std::vector<std::function<void(mission*
 auto parse_mission_om_target(const JsonObject& jo) -> mission_target_params;
 auto assign_mission_target(const mission_target_params& params) -> std::optional<tripoint_abs_omt>;
 auto get_om_terrain_pos(const mission_target_params& params) -> tripoint_abs_omt;
-void set_assign_om_target(
-    const JsonObject& jo, std::vector<std::function<void(mission* miss)>>& funcs);
+/// Whether a mission gets the target that `jo` describes.
+auto target_finder(const JsonObject& jo) -> std::function<bool(mission* miss)>;
 /// `update_id` names the update for exp-server, such as `MISSION_X/start/0`.
 auto set_update_mapgen(
     const JsonObject& jo, std::vector<std::function<auto(mission* miss)->void>>& funcs,
     const std::string& update_id) -> void;
-/// `phase` is the ID of the mission and its phase, such as `MISSION_X/start`.
+/// `phase` is the ID of the mission and its phase, such as `MISSION_X/start`. The target of the
+/// mission is left to the caller.
 auto load_funcs(
     const JsonObject& jo, std::vector<std::function<auto(mission* miss)->void>>& funcs,
     const std::string& phase) -> void;
@@ -227,6 +228,8 @@ public:
     mission_type_id follow_up = mission_type_id::NULL_ID();
 
     std::function<bool(const tripoint_abs_omt&)> place = mission_place::always;
+    /// Finds the target of a mission before it starts. Without one the mission does not start.
+    std::function<auto(mission*)->bool> find_target;
     std::function<void(mission*)> start = mission_start::standard;
     std::function<void(mission*)> end = mission_end::standard;
     std::function<void(mission*)> fail = mission_fail::standard;
@@ -376,8 +379,9 @@ public:
     auto set_assigned_player_id(const character_id& id) -> void { player_id = id; }
     /*@}*/
 
-    /** Assigns the mission to the player. */
-    void assign(avatar& u);
+    /// Assigns the mission to the player. A new mission whose place cannot be found is refused: the
+    /// player reads that, the mission stays as it was, and the answer is false.
+    auto assign(avatar& u) -> bool;
 
     /** Called when the mission has failed, calls the mission fail callback. */
     void fail();

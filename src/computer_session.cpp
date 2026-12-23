@@ -25,6 +25,7 @@
 #include "map_iterator.h"
 #include "messages.h"
 #include "game/mission.h"
+#include "game/mission_assignment.h"
 #include "monster.h"
 #include "mtype.h"
 #include "options.h"
@@ -1524,9 +1525,12 @@ void computer_session::action_emerg_ref_center()
     } );
 
     if( !has_mission ) {
-        const auto mission = mission::reserve_new( mission_type, character_id() );
-        mission->assign( g->u );
-        mission_target = mission->get_target();
+        const auto *job = mission_util::start_now( mission_type, character_id() );
+        mission_target = job ? job->get_target() : overmap::invalid_tripoint;
+    }
+    if( mission_target == overmap::invalid_tripoint ) {
+        query_any( _( "REFUGEE CENTER NOT FOUND.  Press any key…" ) );
+        return;
     }
 
     //~555-0164 is a fake phone number in the US, please replace it with a number that will not cause issues in your locale if possible.

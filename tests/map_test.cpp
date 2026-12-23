@@ -44,6 +44,7 @@
 #include "options_helpers.h"
 #include "output.h"
 #include "overmap/om_direction.h"
+#include "overmap/overmap_place.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "player_activity.h"
@@ -2296,8 +2297,8 @@ TEST_CASE("gives_the_tiles_of_a_special_the_same_arguments_in_any_order", "[map]
     const auto args_of_b = [&](const tripoint_abs_omt& first, const tripoint_abs_omt& second) {
         unload();
         overmaps.clear();
-        REQUIRE(overmaps.place_special(
-            *overmap_special_id("test_special_args"), a, om_direction::type::north, false, true));
+        REQUIRE(overmaps.place_special_at(
+            {.special = overmap_special_id("test_special_args"), .places = {a}}));
         REQUIRE(buffer.generate_omt(first, {}).is_generated());
         REQUIRE(buffer.generate_omt(second, {}).is_generated());
         const auto* const args = overmaps.mapgen_args(b);

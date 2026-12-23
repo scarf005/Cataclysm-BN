@@ -251,7 +251,6 @@ public:
     // get_rotation() instead.
     auto get_dir() const -> om_direction::type { return dir; }
 
-    auto get_line() const -> size_t { return line; }
     void get_rotation_and_subtile(int& rotation, int& subtile) const;
     auto get_rotation() const -> int;
 
