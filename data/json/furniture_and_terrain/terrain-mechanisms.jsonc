@@ -4,27 +4,28 @@
     "id": "t_console_broken",
     "name": "broken console",
     "description": "This is a standalone computer terminal.  It doesn't seem to be working.  It's the broken screen and shattered circuit boards that's telling you that.",
+    "looks_like": "t_console",
     "symbol": "6",
     "color": "light_gray",
     "move_cost": 0,
     "coverage": 50,
     "roof": "t_flat_roof",
-    "flags": [ "TRANSPARENT", "NOITEM", "SHORT", "PERMEABLE", "ADV_DECONSTRUCT" ],
+    "flags": ["TRANSPARENT", "NOITEM", "SHORT", "PERMEABLE", "ADV_DECONSTRUCT"],
     "deconstruct": {
       "ter_set": "t_floor",
       "items": [
         { "item": "hard_drive" },
-        { "item": "processor", "count": [ 1, 2 ] },
-        { "item": "RAM", "count": [ 4, 8 ] },
-        { "item": "cable", "charges": [ 4, 6 ] },
+        { "item": "processor", "count": [1, 2] },
+        { "item": "RAM", "count": [4, 8] },
+        { "item": "cable", "charges": [4, 6] },
         { "item": "large_lcd_screen", "count": 1 },
-        { "item": "e_scrap", "count": [ 10, 16 ] },
-        { "item": "circuit", "count": [ 6, 10 ] },
-        { "item": "power_supply", "count": [ 2, 4 ] },
-        { "item": "amplifier", "count": [ 2, 4 ] },
-        { "item": "plastic_chunk", "count": [ 10, 12 ] },
-        { "item": "scrap", "count": [ 6, 8 ] }
-      ]
+        { "item": "e_scrap", "count": [10, 16] },
+        { "item": "circuit", "count": [6, 10] },
+        { "item": "power_supply", "count": [2, 4] },
+        { "item": "amplifier", "count": [2, 4] },
+        { "item": "plastic_chunk", "count": [10, 12] },
+        { "item": "scrap", "count": [6, 8] },
+      ],
     },
     "bash": {
       "str_min": 16,
@@ -34,47 +35,48 @@
       "ter_set": "t_floor",
       "items": [
         { "item": "processor", "prob": 25 },
-        { "item": "RAM", "count": [ 0, 2 ], "prob": 50 },
-        { "item": "cable", "charges": [ 1, 2 ], "prob": 50 },
+        { "item": "RAM", "count": [0, 2], "prob": 50 },
+        { "item": "cable", "charges": [1, 2], "prob": 50 },
         { "item": "large_lcd_screen", "prob": 25 },
-        { "item": "e_scrap", "count": [ 1, 4 ], "prob": 50 },
-        { "item": "circuit", "count": [ 0, 2 ], "prob": 50 },
+        { "item": "e_scrap", "count": [1, 4], "prob": 50 },
+        { "item": "circuit", "count": [0, 2], "prob": 50 },
         { "item": "power_supply", "prob": 25 },
         { "item": "amplifier", "prob": 25 },
-        { "item": "plastic_chunk", "count": [ 4, 10 ], "prob": 50 },
-        { "item": "scrap", "count": [ 2, 6 ], "prob": 50 }
+        { "item": "plastic_chunk", "count": [4, 10], "prob": 50 },
+        { "item": "scrap", "count": [2, 6], "prob": 50 },
       ],
       "//": "Variable reduction since might hit more or less material.",
-      "ranged": { "reduction": [ 8, 16 ], "destroy_threshold": 150, "block_unaimed_chance": "50%" }
-    }
+      "ranged": { "reduction": [8, 16], "destroy_threshold": 150, "block_unaimed_chance": "50%" },
+    },
   },
   {
     "type": "terrain",
     "id": "t_console",
     "name": "computer console",
     "description": "This is a standalone computer terminal.  It can be used to view contents and perform any allowed functions.  It might even be possible to hack it, given the skills.",
+    "looks_like": "f_desk",
     "symbol": "6",
     "color": "blue",
     "move_cost": 0,
     "coverage": 50,
     "light_emitted": 10,
     "roof": "t_flat_roof",
-    "flags": [ "TRANSPARENT", "CONSOLE", "NOITEM", "SHORT", "PERMEABLE", "ADV_DECONSTRUCT" ],
+    "flags": ["TRANSPARENT", "CONSOLE", "NOITEM", "SHORT", "PERMEABLE", "ADV_DECONSTRUCT"],
     "deconstruct": {
       "ter_set": "t_floor",
       "items": [
         { "item": "hard_drive" },
-        { "item": "processor", "count": [ 1, 2 ] },
-        { "item": "RAM", "count": [ 4, 8 ] },
-        { "item": "cable", "charges": [ 4, 6 ] },
+        { "item": "processor", "count": [1, 2] },
+        { "item": "RAM", "count": [4, 8] },
+        { "item": "cable", "charges": [4, 6] },
         { "item": "large_lcd_screen", "count": 1 },
-        { "item": "e_scrap", "count": [ 10, 16 ] },
-        { "item": "circuit", "count": [ 6, 10 ] },
-        { "item": "power_supply", "count": [ 2, 4 ] },
-        { "item": "amplifier", "count": [ 2, 4 ] },
-        { "item": "plastic_chunk", "count": [ 10, 12 ] },
-        { "item": "scrap", "count": [ 6, 8 ] }
-      ]
+        { "item": "e_scrap", "count": [10, 16] },
+        { "item": "circuit", "count": [6, 10] },
+        { "item": "power_supply", "count": [2, 4] },
+        { "item": "amplifier", "count": [2, 4] },
+        { "item": "plastic_chunk", "count": [10, 12] },
+        { "item": "scrap", "count": [6, 8] },
+      ],
     },
     "bash": {
       "str_min": 8,
@@ -84,19 +86,19 @@
       "ter_set": "t_console_broken",
       "items": [
         { "item": "processor", "prob": 25 },
-        { "item": "RAM", "count": [ 0, 2 ], "prob": 50 },
-        { "item": "cable", "charges": [ 1, 2 ], "prob": 50 },
+        { "item": "RAM", "count": [0, 2], "prob": 50 },
+        { "item": "cable", "charges": [1, 2], "prob": 50 },
         { "item": "large_lcd_screen", "prob": 25 },
-        { "item": "e_scrap", "count": [ 1, 4 ], "prob": 50 },
-        { "item": "circuit", "count": [ 0, 2 ], "prob": 50 },
+        { "item": "e_scrap", "count": [1, 4], "prob": 50 },
+        { "item": "circuit", "count": [0, 2], "prob": 50 },
         { "item": "power_supply", "prob": 25 },
         { "item": "amplifier", "prob": 25 },
-        { "item": "plastic_chunk", "count": [ 4, 10 ], "prob": 50 },
-        { "item": "scrap", "count": [ 2, 6 ], "prob": 50 }
+        { "item": "plastic_chunk", "count": [4, 10], "prob": 50 },
+        { "item": "scrap", "count": [2, 6], "prob": 50 },
       ],
       "//": "reduction equal to broken console but destroy_threshold matches str_min since fragile",
-      "ranged": { "reduction": [ 8, 16 ], "destroy_threshold": 8, "block_unaimed_chance": "50%" }
-    }
+      "ranged": { "reduction": [8, 16], "destroy_threshold": 8, "block_unaimed_chance": "50%" },
+    },
   },
   {
     "type": "terrain",
@@ -106,7 +108,7 @@
     "symbol": "6",
     "color": "cyan_red",
     "move_cost": 0,
-    "flags": [ "TRANSPARENT", "NOITEM", "PERMEABLE", "THIN_OBSTACLE" ],
+    "flags": ["TRANSPARENT", "NOITEM", "PERMEABLE", "THIN_OBSTACLE"],
     "examine_action": "controls_gate",
     "bash": {
       "str_min": 18,
@@ -114,8 +116,8 @@
       "sound": "metal screeching!",
       "sound_fail": "clang!",
       "ter_set": "t_floor",
-      "items": [ { "item": "steel_chunk", "count": [ 1, 4 ] }, { "item": "scrap", "count": [ 3, 6 ] } ]
-    }
+      "items": [{ "item": "steel_chunk", "count": [1, 4] }, { "item": "scrap", "count": [3, 6] }],
+    },
   },
   {
     "type": "terrain",
@@ -126,7 +128,7 @@
     "color": "cyan_red",
     "move_cost": 0,
     "roof": "t_flat_roof",
-    "flags": [ "TRANSPARENT", "NOITEM", "PERMEABLE", "THIN_OBSTACLE" ],
+    "flags": ["TRANSPARENT", "NOITEM", "PERMEABLE", "THIN_OBSTACLE"],
     "examine_action": "controls_gate",
     "bash": {
       "str_min": 18,
@@ -134,8 +136,8 @@
       "sound": "metal screeching!",
       "sound_fail": "clang!",
       "ter_set": "t_thconc_floor",
-      "items": [ { "item": "steel_chunk", "count": [ 1, 4 ] }, { "item": "scrap", "count": [ 3, 6 ] } ]
-    }
+      "items": [{ "item": "steel_chunk", "count": [1, 4] }, { "item": "scrap", "count": [3, 6] }],
+    },
   },
   {
     "type": "terrain",
@@ -145,7 +147,7 @@
     "symbol": "6",
     "color": "cyan_red",
     "move_cost": 0,
-    "flags": [ "TRANSPARENT", "NOITEM", "PERMEABLE", "THIN_OBSTACLE" ],
+    "flags": ["TRANSPARENT", "NOITEM", "PERMEABLE", "THIN_OBSTACLE"],
     "examine_action": "controls_gate",
     "bash": {
       "str_min": 18,
@@ -153,8 +155,8 @@
       "sound": "metal screeching!",
       "sound_fail": "clang!",
       "ter_set": "t_rock_floor",
-      "items": [ { "item": "steel_chunk", "count": [ 1, 4 ] }, { "item": "scrap", "count": [ 3, 6 ] } ]
-    }
+      "items": [{ "item": "steel_chunk", "count": [1, 4] }, { "item": "scrap", "count": [3, 6] }],
+    },
   },
   {
     "type": "terrain",
@@ -165,7 +167,7 @@
     "color": "cyan_red",
     "move_cost": 0,
     "roof": "t_flat_roof",
-    "flags": [ "TRANSPARENT", "NOITEM", "PERMEABLE", "THIN_OBSTACLE" ],
+    "flags": ["TRANSPARENT", "NOITEM", "PERMEABLE", "THIN_OBSTACLE"],
     "examine_action": "controls_gate",
     "bash": {
       "str_min": 18,
@@ -173,8 +175,8 @@
       "sound": "metal screeching!",
       "sound_fail": "clang!",
       "ter_set": "t_thconc_floor",
-      "items": [ { "item": "steel_chunk", "count": [ 1, 4 ] }, { "item": "scrap", "count": [ 3, 6 ] } ]
-    }
+      "items": [{ "item": "steel_chunk", "count": [1, 4] }, { "item": "scrap", "count": [3, 6] }],
+    },
   },
   {
     "type": "terrain",
@@ -184,7 +186,7 @@
     "symbol": "6",
     "color": "cyan_red",
     "move_cost": 0,
-    "flags": [ "TRANSPARENT", "NOITEM", "PERMEABLE", "THIN_OBSTACLE" ],
+    "flags": ["TRANSPARENT", "NOITEM", "PERMEABLE", "THIN_OBSTACLE"],
     "examine_action": "controls_gate",
     "bash": {
       "str_min": 18,
@@ -192,8 +194,8 @@
       "sound": "metal screeching!",
       "sound_fail": "clang!",
       "ter_set": "t_rock_floor",
-      "items": [ { "item": "steel_chunk", "count": [ 1, 4 ] }, { "item": "scrap", "count": [ 3, 6 ] } ]
-    }
+      "items": [{ "item": "steel_chunk", "count": [1, 4] }, { "item": "scrap", "count": [3, 6] }],
+    },
   },
   {
     "type": "terrain",
@@ -204,7 +206,7 @@
     "color": "cyan_red",
     "move_cost": 0,
     "roof": "t_flat_roof",
-    "flags": [ "TRANSPARENT", "NOITEM", "PERMEABLE", "THIN_OBSTACLE" ],
+    "flags": ["TRANSPARENT", "NOITEM", "PERMEABLE", "THIN_OBSTACLE"],
     "examine_action": "controls_gate",
     "bash": {
       "str_min": 18,
@@ -212,8 +214,8 @@
       "sound": "metal screeching!",
       "sound_fail": "clang!",
       "ter_set": "t_thconc_floor",
-      "items": [ { "item": "steel_chunk", "count": [ 1, 4 ] }, { "item": "scrap", "count": [ 3, 6 ] } ]
-    }
+      "items": [{ "item": "steel_chunk", "count": [1, 4] }, { "item": "scrap", "count": [3, 6] }],
+    },
   },
   {
     "type": "terrain",
@@ -223,7 +225,7 @@
     "symbol": "6",
     "color": "white",
     "move_cost": 0,
-    "flags": [ "TRANSPARENT", "NOITEM", "COLLAPSES", "THIN_OBSTACLE" ],
+    "flags": ["TRANSPARENT", "NOITEM", "COLLAPSES", "THIN_OBSTACLE"],
     "examine_action": "controls_gate",
     "bash": {
       "str_min": 18,
@@ -231,8 +233,8 @@
       "sound": "metal screeching!",
       "sound_fail": "clang!",
       "ter_set": "t_rock_floor",
-      "items": [ { "item": "steel_chunk", "count": [ 1, 4 ] }, { "item": "scrap", "count": [ 3, 6 ] } ]
-    }
+      "items": [{ "item": "steel_chunk", "count": [1, 4] }, { "item": "scrap", "count": [3, 6] }],
+    },
   },
   {
     "type": "terrain",
@@ -243,7 +245,7 @@
     "color": "white",
     "move_cost": 0,
     "roof": "t_flat_roof",
-    "flags": [ "TRANSPARENT", "NOITEM", "COLLAPSES", "THIN_OBSTACLE" ],
+    "flags": ["TRANSPARENT", "NOITEM", "COLLAPSES", "THIN_OBSTACLE"],
     "examine_action": "controls_gate",
     "bash": {
       "str_min": 18,
@@ -251,8 +253,8 @@
       "sound": "metal screeching!",
       "sound_fail": "clang!",
       "ter_set": "t_thconc_floor",
-      "items": [ { "item": "steel_chunk", "count": [ 1, 4 ] }, { "item": "scrap", "count": [ 3, 6 ] } ]
-    }
+      "items": [{ "item": "steel_chunk", "count": [1, 4] }, { "item": "scrap", "count": [3, 6] }],
+    },
   },
   {
     "type": "terrain",
@@ -262,7 +264,7 @@
     "symbol": "|",
     "color": "brown",
     "move_cost": 0,
-    "flags": [ "TRANSPARENT", "NOITEM", "PERMEABLE", "THIN_OBSTACLE" ],
+    "flags": ["TRANSPARENT", "NOITEM", "PERMEABLE", "THIN_OBSTACLE"],
     "examine_action": "controls_gate",
     "bash": {
       "str_min": 8,
@@ -271,12 +273,15 @@
       "sound_fail": "whump.",
       "ter_set": "t_dirtfloor",
       "items": [
-        { "item": "rope_6", "count": [ 3, 4 ] },
-        { "item": "2x4", "count": [ 1, 4 ] },
-        { "item": "splinter", "count": [ 2, 4 ] }
-      ]
+        { "item": "rope_6", "count": [3, 4] },
+        { "item": "2x4", "count": [1, 4] },
+        { "item": "splinter", "count": [2, 4] },
+      ],
     },
-    "deconstruct": { "ter_set": "t_dirtfloor", "items": [ { "item": "rope_30", "count": 1 }, { "item": "2x4", "count": 8 } ] }
+    "deconstruct": {
+      "ter_set": "t_dirtfloor",
+      "items": [{ "item": "rope_30", "count": 1 }, { "item": "2x4", "count": 8 }],
+    },
   },
   {
     "type": "terrain",
@@ -286,7 +291,7 @@
     "symbol": "|",
     "color": "brown",
     "move_cost": 0,
-    "flags": [ "TRANSPARENT", "NOITEM", "SHORT", "PERMEABLE", "EASY_DECONSTRUCT", "THIN_OBSTACLE" ],
+    "flags": ["TRANSPARENT", "NOITEM", "SHORT", "PERMEABLE", "EASY_DECONSTRUCT", "THIN_OBSTACLE"],
     "examine_action": "controls_gate",
     "bash": {
       "str_min": 8,
@@ -295,12 +300,15 @@
       "sound_fail": "whump.",
       "ter_set": "t_null",
       "items": [
-        { "item": "rope_makeshift_6", "count": [ 3, 4 ] },
-        { "item": "2x4", "count": [ 1, 4 ] },
-        { "item": "splinter", "count": [ 2, 4 ] }
-      ]
+        { "item": "rope_makeshift_6", "count": [3, 4] },
+        { "item": "2x4", "count": [1, 4] },
+        { "item": "splinter", "count": [2, 4] },
+      ],
     },
-    "deconstruct": { "ter_set": "t_dirt", "items": [ { "item": "rope_makeshift_30", "count": 1 }, { "item": "2x4", "count": 8 } ] }
+    "deconstruct": {
+      "ter_set": "t_dirt",
+      "items": [{ "item": "rope_makeshift_30", "count": 1 }, { "item": "2x4", "count": 8 }],
+    },
   },
   {
     "type": "terrain",
@@ -310,7 +318,7 @@
     "symbol": "=",
     "color": "light_gray",
     "move_cost": 0,
-    "flags": [ "NOITEM", "CONNECT_TO_WALL" ],
+    "flags": ["NOITEM", "CONNECT_TO_WALL"],
     "//": "For the player to chat with an NPC through the intercom, the npc must have 'name_unique': 'the_intercom' and must be within 10 tiles of the intercom.",
     "examine_action": "intercom",
     "bash": {
@@ -319,8 +327,8 @@
       "sound": "crunch!",
       "sound_fail": "whack!",
       "ter_set": "t_concrete_wall",
-      "items": [ { "item": "plastic_chunk", "count": [ 0, 2 ] }, { "item": "scrap", "prob": 50 } ]
-    }
+      "items": [{ "item": "plastic_chunk", "count": [0, 2] }, { "item": "scrap", "prob": 50 }],
+    },
   },
   {
     "type": "terrain",
@@ -332,7 +340,7 @@
     "color": "pink",
     "move_cost": 0,
     "roof": "t_flat_roof",
-    "flags": [ "NOITEM", "CONNECT_TO_WALL" ],
+    "flags": ["NOITEM", "CONNECT_TO_WALL"],
     "examine_action": "cardreader_robofac",
     "bash": {
       "str_min": 18,
@@ -340,8 +348,8 @@
       "sound": "crunch!",
       "sound_fail": "whack!",
       "ter_set": "t_card_reader_broken",
-      "items": [ { "item": "plastic_chunk", "count": [ 0, 2 ] }, { "item": "scrap", "prob": 50 } ]
-    }
+      "items": [{ "item": "plastic_chunk", "count": [0, 2] }, { "item": "scrap", "prob": 50 }],
+    },
   },
   {
     "type": "terrain",
@@ -353,7 +361,7 @@
     "color": "pink",
     "move_cost": 0,
     "roof": "t_flat_roof",
-    "flags": [ "NOITEM", "CONNECT_TO_WALL" ],
+    "flags": ["NOITEM", "CONNECT_TO_WALL"],
     "examine_action": "cardreader",
     "bash": {
       "str_min": 18,
@@ -361,8 +369,8 @@
       "sound": "crunch!",
       "sound_fail": "whack!",
       "ter_set": "t_card_reader_broken",
-      "items": [ { "item": "plastic_chunk", "count": [ 0, 2 ] }, { "item": "scrap", "prob": 50 } ]
-    }
+      "items": [{ "item": "plastic_chunk", "count": [0, 2] }, { "item": "scrap", "prob": 50 }],
+    },
   },
   {
     "type": "terrain",
@@ -374,7 +382,7 @@
     "color": "pink",
     "move_cost": 0,
     "roof": "t_flat_roof",
-    "flags": [ "NOITEM", "CONNECT_TO_WALL" ],
+    "flags": ["NOITEM", "CONNECT_TO_WALL"],
     "examine_action": "cardreader",
     "bash": {
       "str_min": 18,
@@ -382,8 +390,8 @@
       "sound": "crunch!",
       "sound_fail": "whack!",
       "ter_set": "t_card_reader_broken",
-      "items": [ { "item": "plastic_chunk", "count": [ 0, 2 ] }, { "item": "scrap", "prob": 50 } ]
-    }
+      "items": [{ "item": "plastic_chunk", "count": [0, 2] }, { "item": "scrap", "prob": 50 }],
+    },
   },
   {
     "type": "terrain",
@@ -396,7 +404,7 @@
     "color": "pink",
     "move_cost": 0,
     "roof": "t_flat_roof",
-    "flags": [ "NOITEM", "CONNECT_TO_WALL" ],
+    "flags": ["NOITEM", "CONNECT_TO_WALL"],
     "examine_action": "cardreader",
     "bash": {
       "str_min": 18,
@@ -404,8 +412,8 @@
       "sound": "crunch!",
       "sound_fail": "whack!",
       "ter_set": "t_card_reader_broken",
-      "items": [ { "item": "plastic_chunk", "count": [ 0, 2 ] }, { "item": "scrap", "prob": 50 } ]
-    }
+      "items": [{ "item": "plastic_chunk", "count": [0, 2] }, { "item": "scrap", "prob": 50 }],
+    },
   },
   {
     "type": "terrain",
@@ -418,7 +426,7 @@
     "color": "pink",
     "move_cost": 0,
     "roof": "t_flat_roof",
-    "flags": [ "NOITEM", "CONNECT_TO_WALL" ],
+    "flags": ["NOITEM", "CONNECT_TO_WALL"],
     "examine_action": "cardreader_fp",
     "bash": {
       "str_min": 18,
@@ -426,8 +434,8 @@
       "sound": "crunch!",
       "sound_fail": "whack!",
       "ter_set": "t_card_reader_broken",
-      "items": [ { "item": "plastic_chunk", "count": [ 0, 2 ] }, { "item": "scrap", "prob": 50 } ]
-    }
+      "items": [{ "item": "plastic_chunk", "count": [0, 2] }, { "item": "scrap", "prob": 50 }],
+    },
   },
   {
     "type": "terrain",
@@ -438,7 +446,7 @@
     "color": "light_gray",
     "move_cost": 0,
     "roof": "t_flat_roof",
-    "flags": [ "NOITEM", "CONNECT_TO_WALL", "MINEABLE" ],
+    "flags": ["NOITEM", "CONNECT_TO_WALL", "MINEABLE"],
     "bash": {
       "str_min": 200,
       "str_max": 600,
@@ -448,14 +456,14 @@
       "ter_set": "t_concrete",
       "items": [
         { "item": "processor", "prob": 25 },
-        { "item": "cable", "charges": [ 1, 2 ], "prob": 50 },
+        { "item": "cable", "charges": [1, 2], "prob": 50 },
         { "item": "small_lcd_screen", "prob": 25 },
-        { "item": "e_scrap", "count": [ 1, 3 ], "prob": 50 },
+        { "item": "e_scrap", "count": [1, 3], "prob": 50 },
         { "item": "circuit", "prob": 25 },
-        { "item": "plastic_chunk", "count": [ 4, 6 ], "prob": 50 },
-        { "item": "scrap", "count": [ 2, 4 ], "prob": 50 }
-      ]
-    }
+        { "item": "plastic_chunk", "count": [4, 6], "prob": 50 },
+        { "item": "scrap", "count": [2, 4], "prob": 50 },
+      ],
+    },
   },
   {
     "type": "terrain",
@@ -467,7 +475,7 @@
     "move_cost": 0,
     "coverage": 50,
     "roof": "t_flat_roof",
-    "flags": [ "NOITEM" ],
+    "flags": ["NOITEM"],
     "examine_action": "elevator",
     "bash": {
       "str_min": 40,
@@ -477,19 +485,19 @@
       "ter_set": "t_console_broken",
       "items": [
         { "item": "processor", "prob": 25 },
-        { "item": "RAM", "count": [ 0, 2 ], "prob": 50 },
-        { "item": "cable", "charges": [ 1, 2 ], "prob": 50 },
+        { "item": "RAM", "count": [0, 2], "prob": 50 },
+        { "item": "cable", "charges": [1, 2], "prob": 50 },
         { "item": "small_lcd_screen", "prob": 25 },
-        { "item": "e_scrap", "count": [ 1, 4 ], "prob": 50 },
-        { "item": "circuit", "count": [ 0, 2 ], "prob": 50 },
+        { "item": "e_scrap", "count": [1, 4], "prob": 50 },
+        { "item": "circuit", "count": [0, 2], "prob": 50 },
         { "item": "power_supply", "prob": 25 },
         { "item": "amplifier", "prob": 25 },
-        { "item": "plastic_chunk", "count": [ 4, 10 ], "prob": 50 },
-        { "item": "scrap", "count": [ 2, 6 ], "prob": 50 }
+        { "item": "plastic_chunk", "count": [4, 10], "prob": 50 },
+        { "item": "scrap", "count": [2, 6], "prob": 50 },
       ],
       "//": "Variable reduction, destroy_threshold matches str_min since fragile",
-      "ranged": { "reduction": [ 20, 40 ], "destroy_threshold": 40, "block_unaimed_chance": "50%" }
-    }
+      "ranged": { "reduction": [20, 40], "destroy_threshold": 40, "block_unaimed_chance": "50%" },
+    },
   },
   {
     "copy-from": "t_elevator_control",
@@ -498,7 +506,7 @@
     "color": "dark_gray",
     "id": "t_elevator_control_no_roof",
     "roof": "t_null",
-    "flags": [ "NOITEM" ]
+    "flags": ["NOITEM"],
   },
   {
     "type": "terrain",
@@ -510,7 +518,7 @@
     "move_cost": 0,
     "coverage": 50,
     "roof": "t_flat_roof",
-    "flags": [ "NOITEM" ],
+    "flags": ["NOITEM"],
     "bash": {
       "str_min": 40,
       "str_max": 150,
@@ -519,19 +527,19 @@
       "ter_set": "t_console_broken",
       "items": [
         { "item": "processor", "prob": 25 },
-        { "item": "RAM", "count": [ 0, 2 ], "prob": 50 },
-        { "item": "cable", "charges": [ 1, 2 ], "prob": 50 },
+        { "item": "RAM", "count": [0, 2], "prob": 50 },
+        { "item": "cable", "charges": [1, 2], "prob": 50 },
         { "item": "small_lcd_screen", "prob": 25 },
-        { "item": "e_scrap", "count": [ 1, 4 ], "prob": 50 },
-        { "item": "circuit", "count": [ 0, 2 ], "prob": 50 },
+        { "item": "e_scrap", "count": [1, 4], "prob": 50 },
+        { "item": "circuit", "count": [0, 2], "prob": 50 },
         { "item": "power_supply", "prob": 25 },
         { "item": "amplifier", "prob": 25 },
-        { "item": "plastic_chunk", "count": [ 4, 10 ], "prob": 50 },
-        { "item": "scrap", "count": [ 2, 6 ], "prob": 50 }
+        { "item": "plastic_chunk", "count": [4, 10], "prob": 50 },
+        { "item": "scrap", "count": [2, 6], "prob": 50 },
       ],
       "//": "Variable reduction, destroy_threshold matches str_min since fragile",
-      "ranged": { "reduction": [ 20, 40 ], "destroy_threshold": 40, "block_unaimed_chance": "50%" }
-    }
+      "ranged": { "reduction": [20, 40], "destroy_threshold": 40, "block_unaimed_chance": "50%" },
+    },
   },
   {
     "copy-from": "t_elevator_control_off",
@@ -540,7 +548,7 @@
     "color": "dark_gray",
     "id": "t_elevator_control_off_no_roof",
     "roof": "t_null",
-    "flags": [ "NOITEM" ]
+    "flags": ["NOITEM"],
   },
   {
     "type": "terrain",
@@ -551,7 +559,7 @@
     "color": "dark_gray",
     "move_cost": 0,
     "coverage": 50,
-    "flags": [ "TRANSPARENT", "MOUNTABLE", "PERMEABLE", "MINEABLE", "SEALED" ],
+    "flags": ["TRANSPARENT", "MOUNTABLE", "PERMEABLE", "MINEABLE", "SEALED"],
     "examine_action": "pedestal_wyrm",
     "bash": {
       "str_min": 100,
@@ -559,10 +567,10 @@
       "sound": "crash!",
       "sound_fail": "whump!",
       "ter_set": "t_rock_floor",
-      "items": [ { "item": "rock", "count": [ 2, 5 ] } ],
+      "items": [{ "item": "rock", "count": [2, 5] }],
       "//": "Stone obstacles have double the expected reduction but lower destroy_threshold in return",
-      "ranged": { "reduction": [ 100, 100 ], "destroy_threshold": 100, "block_unaimed_chance": "50%" }
-    }
+      "ranged": { "reduction": [100, 100], "destroy_threshold": 100, "block_unaimed_chance": "50%" },
+    },
   },
   {
     "type": "terrain",
@@ -573,7 +581,7 @@
     "color": "white",
     "move_cost": 0,
     "coverage": 50,
-    "flags": [ "TRANSPARENT", "MOUNTABLE", "PERMEABLE", "MINEABLE" ],
+    "flags": ["TRANSPARENT", "MOUNTABLE", "PERMEABLE", "MINEABLE"],
     "examine_action": "pedestal_temple",
     "bash": {
       "str_min": 100,
@@ -581,10 +589,10 @@
       "sound": "crash!",
       "sound_fail": "whump!",
       "ter_set": "t_rock_floor",
-      "items": [ { "item": "rock", "count": [ 2, 5 ] } ],
+      "items": [{ "item": "rock", "count": [2, 5] }],
       "//": "Stone obstacles have double the expected reduction but lower destroy_threshold in return",
-      "ranged": { "reduction": [ 100, 100 ], "destroy_threshold": 100, "block_unaimed_chance": "25%" }
-    }
+      "ranged": { "reduction": [100, 100], "destroy_threshold": 100, "block_unaimed_chance": "25%" },
+    },
   },
   {
     "type": "terrain",
@@ -594,8 +602,8 @@
     "symbol": "6",
     "color": "yellow",
     "move_cost": 0,
-    "flags": [ "TRANSPARENT", "PERMEABLE" ],
-    "examine_action": "fswitch"
+    "flags": ["TRANSPARENT", "PERMEABLE"],
+    "examine_action": "fswitch",
   },
   {
     "type": "terrain",
@@ -605,8 +613,8 @@
     "symbol": "6",
     "color": "cyan",
     "move_cost": 0,
-    "flags": [ "TRANSPARENT", "PERMEABLE" ],
-    "examine_action": "fswitch"
+    "flags": ["TRANSPARENT", "PERMEABLE"],
+    "examine_action": "fswitch",
   },
   {
     "type": "terrain",
@@ -616,8 +624,8 @@
     "symbol": "6",
     "color": "magenta",
     "move_cost": 0,
-    "flags": [ "TRANSPARENT", "PERMEABLE" ],
-    "examine_action": "fswitch"
+    "flags": ["TRANSPARENT", "PERMEABLE"],
+    "examine_action": "fswitch",
   },
   {
     "type": "terrain",
@@ -627,8 +635,8 @@
     "symbol": "6",
     "color": "white",
     "move_cost": 0,
-    "flags": [ "TRANSPARENT", "PERMEABLE" ],
-    "examine_action": "fswitch"
+    "flags": ["TRANSPARENT", "PERMEABLE"],
+    "examine_action": "fswitch",
   },
   {
     "id": "t_nuclear_reactor",
@@ -639,27 +647,27 @@
     "symbol": "R",
     "color": "light_green",
     "move_cost": 0,
-    "flags": [ "TRANSPARENT", "CONTAINER", "REDUCE_SCENT", "PERMEABLE", "PLACE_ITEM", "ADV_DECONSTRUCT" ],
+    "flags": ["TRANSPARENT", "CONTAINER", "REDUCE_SCENT", "PERMEABLE", "PLACE_ITEM", "ADV_DECONSTRUCT"],
     "deconstruct": {
       "ter_set": "t_concrete",
       "items": [
         { "item": "compact_reactor_assembly", "count": 2 },
-        { "item": "alloy_plate", "count": [ 4, 6 ] },
-        { "item": "nuclear_fuel", "charges": [ 8, 16 ] },
-        { "item": "nuclear_waste", "charges": [ 2, 4 ] },
-        { "item": "lead", "charges": [ 250, 400 ] },
-        { "item": "cable", "charges": [ 60, 90 ] },
-        { "item": "power_supply", "count": [ 16, 20 ] },
-        { "item": "circuit", "count": [ 22, 28 ] },
-        { "item": "amplifier", "count": [ 10, 14 ] },
+        { "item": "alloy_plate", "count": [4, 6] },
+        { "item": "nuclear_fuel", "charges": [8, 16] },
+        { "item": "nuclear_waste", "charges": [2, 4] },
+        { "item": "lead", "charges": [250, 400] },
+        { "item": "cable", "charges": [60, 90] },
+        { "item": "power_supply", "count": [16, 20] },
+        { "item": "circuit", "count": [22, 28] },
+        { "item": "amplifier", "count": [10, 14] },
         { "item": "RAM", "count": 8 },
         { "item": "small_lcd_screen", "count": 4 },
         { "item": "large_lcd_screen", "count": 1 },
         { "item": "e_scrap", "count": 24 },
-        { "item": "scrap", "count": [ 48, 80 ] },
-        { "item": "steel_lump", "count": [ 20, 35 ] },
-        { "item": "steel_chunk", "count": [ 30, 50 ] }
-      ]
+        { "item": "scrap", "count": [48, 80] },
+        { "item": "steel_lump", "count": [20, 35] },
+        { "item": "steel_chunk", "count": [30, 50] },
+      ],
     },
     "bash": {
       "str_min": 100,
@@ -670,25 +678,25 @@
       "ter_set": "t_concrete",
       "items": [
         { "item": "compact_reactor_assembly", "prob": 25 },
-        { "item": "alloy_plate", "count": [ 1, 2 ] },
-        { "item": "alloy_sheet", "count": [ 10, 20 ] },
-        { "item": "nuclear_fuel", "charges": [ 2, 8 ] },
-        { "item": "nuclear_waste", "charges": [ 0, 2 ] },
-        { "item": "lead", "charges": [ 100, 200 ] },
-        { "item": "cable", "charges": [ 30, 45 ] },
-        { "item": "power_supply", "count": [ 4, 6 ] },
-        { "item": "circuit", "count": [ 6, 8 ] },
-        { "item": "amplifier", "count": [ 2, 4 ] },
-        { "item": "RAM", "count": [ 0, 2 ] },
-        { "item": "small_lcd_screen", "count": [ 0, 2 ] },
+        { "item": "alloy_plate", "count": [1, 2] },
+        { "item": "alloy_sheet", "count": [10, 20] },
+        { "item": "nuclear_fuel", "charges": [2, 8] },
+        { "item": "nuclear_waste", "charges": [0, 2] },
+        { "item": "lead", "charges": [100, 200] },
+        { "item": "cable", "charges": [30, 45] },
+        { "item": "power_supply", "count": [4, 6] },
+        { "item": "circuit", "count": [6, 8] },
+        { "item": "amplifier", "count": [2, 4] },
+        { "item": "RAM", "count": [0, 2] },
+        { "item": "small_lcd_screen", "count": [0, 2] },
         { "item": "large_lcd_screen", "prob": 25 },
-        { "item": "e_scrap", "count": [ 15, 30 ] },
-        { "item": "scrap", "count": [ 30, 90 ] },
-        { "item": "steel_lump", "count": [ 15, 40 ] },
-        { "item": "steel_chunk", "count": [ 20, 60 ] }
+        { "item": "e_scrap", "count": [15, 30] },
+        { "item": "scrap", "count": [30, 90] },
+        { "item": "steel_lump", "count": [15, 40] },
+        { "item": "steel_chunk", "count": [20, 60] },
       ],
       "//": "Variable reduction, destroy_threshold equal to str_min instead of str_max due to delicate electronics",
-      "ranged": { "reduction": [ 50, 100 ], "destroy_threshold": 100, "block_unaimed_chance": "75%" }
-    }
-  }
+      "ranged": { "reduction": [50, 100], "destroy_threshold": 100, "block_unaimed_chance": "75%" },
+    },
+  },
 ]
