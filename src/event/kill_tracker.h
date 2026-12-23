@@ -21,6 +21,12 @@ public:
      * XP.
      */
     kill_tracker(bool xp_allowed = true);
+    /// The copy has the same kills. It is not subscribed to the bus of the other one.
+    kill_tracker(const kill_tracker& other)
+        : event_subscriber(),
+          xp_allowed(other.xp_allowed),
+          kills(other.kills),
+          npc_kills(other.npc_kills) {}
     void reset(const std::map<mtype_id, int>& kills, const std::vector<std::string>& npc_kills);
     /** returns the number of kills of the given mon_id by the player. */
     auto kill_count(const mtype_id&) const -> int;

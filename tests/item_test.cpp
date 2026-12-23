@@ -20,10 +20,13 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <fstream>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -31,6 +34,25 @@
 static_assert(std::is_same_v<units::volume::value_type, std::int64_t>);
 
 namespace {
+
+/// An item with a value other than the default in every member that a save holds.
+constexpr auto full_item = R"({
+    "typeid": "lighter", "charges": 3, "energy": "5 J", "burnt": 1, "poison": 2, "frequency": 3,
+    "snip_id": "snip", "irridation": 4, "bday": 5, "mission_id": 6, "player_id": 7,
+    "item_vars": { "a": "b" }, "name": "Kim", "owner": "your_followers", "old_owner": "no_faction",
+    "invlet": 97, "damaged": 1000, "active": true, "turns_active": 8, "is_favorite": true,
+    "item_counter": 9, "rot": 10, "last_rot_check": 11, "techniques": [ "WBLOCK_1" ],
+    "melee_damage_bonus": [ [ 2, 3, 1, 1, 1 ] ], "melee_hit_bonus": 12,
+    "ranged_damage_bonus": [ [ 2, 4, 1, 1, 1 ] ], "range_bonus": 13, "dispersion_bonus": 14,
+    "recoil_bonus": 15, "faults": [ "fault_gun_dirt" ], "item_tags": [ "WET" ],
+    "components": [ { "typeid": "rock" } ], "recipe_charges": 16, "curammo": "battery",
+    "corpse": "mon_zombie", "craft_data": { "making": "flashlight", "next_failure_point": 17 },
+    "light": 18, "light_width": 19, "light_dir": 20, "relic_data": { "moves": 21 },
+    "pocket_dim": { "dimension_id": "d", "world_type": "w", "display_name": "n" },
+    "drop_token": { "turn": 22, "drop_number": 23, "parent_number": 24 },
+    "contents": [ { "typeid": "rock" } ],
+    "item_kill_tracker": { "kills": { "mon_zombie": 25 }, "npc_kills": [ "Lee" ] }
+})";
 
 auto saved(const item& it) -> std::string {
     auto out = std::ostringstream();
@@ -45,7 +67,47 @@ auto load(item& it, const std::string& text) -> void {
     it.deserialize(json);
 }
 
+/// The names of the members that `item::io` and `item::serialize` write.
+auto names_of_saved_members() -> std::set<std::string> {
+    auto file = std::ifstream("src/savegame_json.cpp");
+    REQUIRE(file);
+    const auto text = std::string(std::istreambuf_iterator<char>(file), {});
+    const auto start = text.find("void item::io( Archive &archive )");
+    const auto end = text.find("void vehicle_part::deserialize", start);
+    REQUIRE(start < end);
+    REQUIRE(end != std::string::npos);
+    const auto code = text.substr(start, end - start);
+    const auto call = std::regex(R"re((?:\bio(?:<[^>]*>)?|json\.member)\(\s*"(\w+)")re");
+    auto names = std::set<std::string>();
+    for (auto it = std::sregex_iterator(code.begin(), code.end(), call);
+         it != std::sregex_iterator(); ++it) {
+        names.insert((*it)[1]);
+    }
+    names.erase("id"); // the name of this one object, which a copy must not share
+    return names;
+}
+
 } // namespace
+
+/// A member that is added to the save must be added to `full_item`, and then the copy must have it.
+TEST_CASE("a_copy_of_an_item_has_every_saved_member", "[item][save]") {
+    auto& source = *item::spawn_temporary("lighter", calendar::start_of_cataclysm);
+    load(source, full_item);
+    const auto text = saved(source);
+    const auto names = names_of_saved_members();
+    CHECK(names.size() > 40);
+    for (const auto& name : names) {
+        INFO(name);
+        CHECK(text.find('"' + name + "\":") != std::string::npos);
+    }
+
+    CHECK(saved(*item::spawn_temporary(source)) == text);
+    auto& assigned = *item::spawn_temporary("rock", calendar::start_of_cataclysm);
+    assigned = source;
+    CHECK(saved(assigned) == text);
+    CHECK(assigned.kill_count() == 26);
+    CHECK(assigned.get_melee_hit_bonus() == 12);
+}
 
 /// Lua gives these bonuses. A member written twice makes the save impossible to load.
 TEST_CASE("the_bonuses_of_an_item_survive_a_save", "[item][save]") {

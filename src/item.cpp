@@ -435,57 +435,7 @@ item::item( const recipe *rec, int qty, std::vector<detached_ptr<item>> &&items,
 item::item( const item &source ) : game_object<item>( source ), contents( this ),
     components( new component_item_location( this ) )
 {
-    //TODO!: back to defaults
-    //Awful copy block, this can be avoided with equally awful inheritance shenanigans but...
-    type = source.type;
-    faults = source.faults;
-    item_tags = source.item_tags;
-    curammo = source.curammo;
-    item_vars_ = source.item_vars_;
-    corpse = source.corpse;
-    corpse_name = source.corpse_name;
-    techniques = source.techniques;
-    craft_data_ = source.craft_data_;
-    relic_data = source.relic_data;
-    charges = source.charges;
-    energy = source.energy;
-    recipe_charges = source.recipe_charges;
-    burnt = source.burnt;
-    poison = source.poison;
-    frequency = source.frequency;
-    snip_id = source.snip_id;
-    irradiation = source.irradiation;
-    item_counter = source.item_counter;
-    turns_active = source.turns_active;
-    mission_id = source.mission_id;
-    player_id = source.player_id;
-    encumbrance_update_ = source.encumbrance_update_;
-    rot = source.rot;
-    last_rot_check = source.last_rot_check;
-    bday = source.bday;
-    owner = source.owner;
-    old_owner = source.old_owner;
-    damage_ = source.damage_;
-    light = source.light;
-    invlet = source.invlet;
-    active = source.active;
-    activated_by = source.activated_by;
-    is_favorite = source.is_favorite;
-
-    for( item * const &it : source.contents.all_items_top() ) {
-        contents.insert_item( item::spawn( *it ) );
-    }
-
-    for( item * const &it : source.components ) {
-        components.push_back( item::spawn( *it ) );
-    }
-
-    for( const auto &func : type->use_methods | std::views::values ) {
-        const auto actor = func.get_actor_ptr();
-        if( actor != nullptr ) {
-            actor->on_spawned( *this );
-        }
-    }
+    *this = source;
 }
 
 item &item::operator=( const item &source )
@@ -524,6 +474,15 @@ item &item::operator=( const item &source )
     active = source.active;
     activated_by = source.activated_by;
     is_favorite = source.is_favorite;
+    melee_damage_bonus = source.melee_damage_bonus;
+    melee_hit_bonus = source.melee_hit_bonus;
+    ranged_damage_bonus = source.ranged_damage_bonus;
+    range_bonus = source.range_bonus;
+    dispersion_bonus = source.dispersion_bonus;
+    recoil_bonus = source.recoil_bonus;
+    pocket_dim = source.pocket_dim;
+    drop_token = source.drop_token;
+    kills = source.kills ? std::make_unique<kill_tracker>( *source.kills ) : nullptr;
 
     contents.clear_items();
 
