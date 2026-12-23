@@ -37,6 +37,14 @@ auto select_each(const std::vector<std::vector<Comp>>& groups, const Select& sel
 
 } // namespace
 
+auto crafting::has_requirements(const requirement_data& needed, const inventory& available)
+    -> bool {
+    // The first check also marks in `needed` what is missing.
+    return needed.can_make_with_inventory(available, is_crafting_component)
+        && deduped_requirement_data(needed, recipe_id())
+               .can_make_with_inventory(available, is_crafting_component);
+}
+
 auto crafting::consume_requirements(
     Character& who, const requirement_data& needed,
     const std::function<auto(const item&)->bool>& filter) -> std::vector<detached_ptr<item>> {

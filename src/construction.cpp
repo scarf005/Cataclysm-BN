@@ -350,7 +350,7 @@ static nc_color construction_color( const construction_group_str_id &group, bool
         std::vector<const construction *> cons = constructions_by_group( group );
         const inventory &total_inv = player_character.crafting_inventory();
         for( const construction *con : cons ) {
-            if( con->requirements->can_make_with_inventory( total_inv, is_crafting_component ) ) {
+            if( crafting::has_requirements( *con->requirements, total_inv ) ) {
                 con_first = con;
                 break;
             }
@@ -1699,7 +1699,7 @@ bool player_can_build( Character &ch, const inventory &inv, const construction &
         return false;
     }
 
-    return con.requirements->can_make_with_inventory( inv, is_crafting_component );
+    return crafting::has_requirements( *con.requirements, inv );
 }
 
 bool player_can_see_to_build( Character &ch, const construction_group_str_id &group )
@@ -1773,6 +1773,46 @@ bool can_construct( const construction &con )
     return false;
 }
 
+auto start_construction( Character &builder, const construction &con,
+                         const tripoint_bub_ms &where ) -> bool
+{
+    // Each alternative names a type once, so no choice takes what another one needs.
+    const auto options = deduped_requirement_data( *con.requirements, recipe_id() );
+    const auto &available = builder.crafting_inventory();
+    const auto possible = options.feasible_alternatives( available, is_crafting_component );
+    const auto *needed = possible.empty() ? nullptr :
+                         builder.select_requirements( possible, 1, available, is_crafting_component );
+    if( !needed ) {
+        return false;
+    }
+    auto nearby = inventory{};
+    nearby.form_from_map( builder.bub_pos(), PICKUP_RANGE, &builder );
+    auto cancelled = false;
+    auto taken = crafting::consume_requirements( builder, *needed, {
+        .nearby = nearby, .filter = is_crafting_component, .cancelled = &cancelled
+    } );
+    if( cancelled ) {
+        return false;
+    }
+    auto pc = std::make_unique<partial_con>( where, builder.get_dimension() );
+    pc->id = con.id;
+    for( detached_ptr<item> &it : taken ) {
+        pc->components.push_back( std::move( it ) );
+    }
+    auto &here = get_map();
+    // Set the trap that has the examine function
+    // Special handling for constructions that take place on existing traps.
+    // Basically just don't add the unfinished construction trap.
+    // TODO: handle this cleaner, instead of adding a special case to pit iexamine.
+    if( here.tr_at( where ).loadid == tr_null ) {
+        here.trap_set( where, tr_unfinished_construction );
+    }
+    here.partial_con_set( where, std::move( pc ) );
+    builder.assign_activity( std::make_unique<player_activity>(
+                                 std::make_unique<construction_activity_actor>( bub_to_abs( where ) ) ) );
+    return true;
+}
+
 void place_construction( const construction_group_str_id &group )
 {
     const inventory &total_inv = g->u.crafting_inventory();
@@ -1815,27 +1855,7 @@ void place_construction( const construction_group_str_id &group )
                  _( "There is already an unfinished construction there, examine it to continue working on it" ) );
         return;
     }
-    const construction &con = *valid.find( pnt )->second;
-    // create the partial construction struct
-    std::unique_ptr<partial_con> pc = std::make_unique<partial_con>( pnt,
-                                      get_map().get_bound_dimension() );
-    pc->id = con.id;
-    pc->counter = 0;
-    // Use up the components and tools
-    for( detached_ptr<item> &it : crafting::consume_requirements( g->u, *con.requirements ) ) {
-        pc->components.push_back( std::move( it ) );
-    }
-    // Set the trap that has the examine function
-    // Special handling for constructions that take place on existing traps.
-    // Basically just don't add the unfinished construction trap.
-    // TODO: handle this cleaner, instead of adding a special case to pit iexamine.
-    if( here.tr_at( pnt ).loadid == tr_null ) {
-        here.trap_set( pnt, tr_unfinished_construction );
-    }
-    here.partial_con_set( pnt, std::move( pc ) );
-    g->u.assign_activity( std::make_unique<player_activity>
-                          ( std::make_unique<construction_activity_actor>
-                            ( bub_to_abs( pnt ) ) ) );
+    start_construction( g->u, *valid.find( pnt )->second, pnt );
 }
 
 void complete_construction( Character &who, tripoint_abs_ms &where )

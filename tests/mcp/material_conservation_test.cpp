@@ -173,8 +173,9 @@ TEST_CASE("construction menus wait before materials are taken", "[construction][
     CHECK(you.activity->id() == activity_id("ACT_BUILD"));
 }
 
-/// A client that falls behind while such a menu waits cannot close it, so the engine saves nothing
-/// and the last save stays. This checks that no save happens and that nothing was taken by then.
+/// For a client that falls behind while such a menu waits, the engine closes it before it saves.
+/// This checks that no save happens from under the menu, that nothing was taken by then and that no
+/// construction starts.
 TEST_CASE(
     "a client that falls behind loses no construction materials", "[construction][conservation]") {
     const auto cleanup = on_out_of_scope([] { clear_all_state(); });
@@ -218,9 +219,11 @@ TEST_CASE(
                 return input_event(KEY_ESCAPE, input_event_t::keyboard);
             });
     };
-    CHECK_THROWS_AS(build(), client_gone);
+    CHECK_NOTHROW(build());
+    CHECK(reads == 5);
     CHECK(saves == 0);
     CHECK(things() == before);
+    CHECK(get_map().partial_con_at(site) == nullptr);
 }
 
 /// Installing a part asks which welder to use when there are two. This counts what the character

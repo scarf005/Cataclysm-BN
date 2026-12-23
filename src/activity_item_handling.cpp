@@ -128,7 +128,6 @@ static const itype_id itype_soldering_iron( "soldering_iron" );
 static const itype_id itype_welder( "welder" );
 
 static const trap_str_id tr_firewood_source( "tr_firewood_source" );
-static const trap_str_id tr_unfinished_construction( "tr_unfinished_construction" );
 
 static const zone_type_id zone_type_source_firewood( "SOURCE_FIREWOOD" );
 
@@ -1342,7 +1341,7 @@ static std::string random_string( size_t length )
 }
 
 static bool are_requirements_nearby( const std::vector<tripoint_bub_ms> &loot_spots,
-                                     const requirement_id &needed_things, player &p, const activity_id &activity_to_restore,
+                                     const requirement_data &needed_things, player &p, const activity_id &activity_to_restore,
                                      const bool in_loot_zones, const tripoint_bub_ms &src_loc )
 {
     zone_manager &mgr = zone_manager::get_manager();
@@ -1428,7 +1427,7 @@ static bool are_requirements_nearby( const std::vector<tripoint_bub_ms> &loot_sp
             }
         }
     }
-    return needed_things.obj().can_make_with_inventory( temp_inv, is_crafting_component );
+    return crafting::has_requirements( needed_things, temp_inv );
 }
 
 static bool has_skill_for_vehicle_work( const std::map<skill_id, int> &required_skills, player &p )
@@ -1950,9 +1949,6 @@ static std::vector<std::tuple<tripoint_bub_ms, itype_id, int>> requirements_map(
     }
     const requirement_data things_to_fetch = requirement_id( p.backlog.front()->str_values[0] ).obj();
     const activity_id activity_to_restore = p.backlog.front()->id();
-    // NOLINTNEXTLINE(performance-unnecessary-copy-initialization)
-    requirement_id things_to_fetch_id = things_to_fetch.id();
-    std::vector<std::vector<item_comp>> req_comps = things_to_fetch.get_components();
     std::vector<std::vector<tool_comp>> tool_comps = things_to_fetch.get_tools();
     std::vector<std::vector<quality_requirement>> quality_comps = things_to_fetch.get_qualities();
     zone_manager &mgr = zone_manager::get_manager();
@@ -1998,13 +1994,20 @@ static std::vector<std::tuple<tripoint_bub_ms, itype_id, int>> requirements_map(
         }
     }
     // if the requirements aren't available, then stop.
-    if( !are_requirements_nearby( pickup_task ? loot_spots : combined_spots, things_to_fetch_id, p,
-                                  activity_to_restore, pickup_task, src_loc ) ) {
+    // Fetch for one alternative, where groups that share a type are one group with the sum.
+    const auto options = deduped_requirement_data( things_to_fetch, recipe_id() );
+    const auto fetchable = std::ranges::find_if( options.alternatives(),
+    [&]( const requirement_data & needed ) {
+        return are_requirements_nearby( pickup_task ? loot_spots : combined_spots, needed, p,
+                                        activity_to_restore, pickup_task, src_loc );
+    } );
+    if( fetchable == options.alternatives().end() ) {
         return requirement_map;
     }
+    auto req_comps = fetchable->get_components();
     // if the requirements are already near the work spot and its a construction/crafting task, then no need to fetch anything more.
     if( !pickup_task &&
-        are_requirements_nearby( already_there_spots, things_to_fetch_id, p, activity_to_restore,
+        are_requirements_nearby( already_there_spots, things_to_fetch, p, activity_to_restore,
                                  false, src_loc ) ) {
         return requirement_map;
     }
@@ -2236,24 +2239,10 @@ static bool construction_activity( player &p, const zone_data * /*zone*/,
         debugmsg( "no construction selected" );
         return false;
     }
-    const construction &built_chosen = act_info.con_idx->obj();
-    // create the partial construction struct
-    std::unique_ptr<partial_con> pc = std::make_unique<partial_con>( src_loc, p.get_dimension() );
-    pc->id = built_chosen.id;
-    pc->counter = 0;
-    // Use up the components and tools
-    for( detached_ptr<item> &it : crafting::consume_requirements( p, *built_chosen.requirements ) ) {
-        pc->components.push_back( std::move( it ) );
+    if( !start_construction( p, act_info.con_idx->obj(), src_loc ) ) {
+        return false;
     }
-    map &here = get_map();
-    // Set the trap that has the examine function
-    if( here.tr_at( src_loc ).loadid == tr_null ) {
-        here.trap_set( src_loc, tr_unfinished_construction );
-    }
-    here.partial_con_set( src_loc, std::move( pc ) );
     p.backlog.emplace_front( std::make_unique<player_activity>( activity_to_restore ) );
-    p.assign_activity( std::make_unique<player_activity>( std::make_unique<construction_activity_actor>
-                       ( bub_to_abs( src_loc ) ) ) );
     return true;
 }
 
@@ -3287,7 +3276,7 @@ static requirement_check_result generic_multi_activity_check_requirement( player
                            reason == do_activity_reason::NEEDS_VEH_REPAIR ||
                            reason == do_activity_reason::NEEDS_MINING;
         // is it even worth fetching anything if there isn't enough nearby?
-        if( !are_requirements_nearby( tool_pickup ? loot_zone_spots : combined_spots, what_we_need, p,
+        if( !are_requirements_nearby( tool_pickup ? loot_zone_spots : combined_spots, *what_we_need, p,
                                       act_id, tool_pickup, src_loc ) ) {
             const auto needs_construction = act_id == ACT_MULTIPLE_CONSTRUCTION;
             const auto needs_farming = act_id == ACT_MULTIPLE_FARM;

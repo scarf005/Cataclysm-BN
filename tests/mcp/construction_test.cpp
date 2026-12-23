@@ -121,3 +121,111 @@ TEST_CASE("a new vehicle gets the frame that was put into it", "[construction][v
     CHECK(built->vehicle().part(0).info().item == itype_id("test_plank"));
     CHECK(get_map().partial_con_at(site) == nullptr);
 }
+
+/// The sign needs a plank or a panel for its board and two planks for its posts. Each group was
+/// checked alone, so that two planks were enough for a sign of three.
+TEST_CASE("a construction needs the sum of the groups that share a material", "[construction]") {
+    const auto cleanup = on_out_of_scope([] { reset(); });
+    auto& you = reset();
+    const auto& sign = construction_str_id("test_plank_sign").obj();
+    give_planks(you, 2);
+    CHECK_FALSE(player_can_build(you, you.crafting_inventory(), sign));
+    give_planks(you, 1);
+    CHECK(player_can_build(you, you.crafting_inventory(), sign));
+}
+
+/// The menu of materials did not close, so that one of them had to be chosen. Closing it must take
+/// nothing and leave no site.
+TEST_CASE("closing the menu of materials starts no construction", "[construction]") {
+    const auto cleanup = on_out_of_scope([] { reset(); });
+    const auto ui_state = restore_on_out_of_scope<uistatedata>(uistate);
+    uistate = uistatedata{};
+    auto& you = reset();
+    give_planks(you, 3);
+    you.i_add(item::spawn("test_panel"));
+    you.invalidate_crafting_inventory();
+
+    const auto screen = screen_guard{};
+    auto reads = 0;
+    open_stack(
+        [] { construction_menu(false); },
+        [&](const snapshot_t&, const screen_view& top) -> input_event {
+            switch (reads++) {
+                case 0:
+                    return invoke_event(top, "construction:filter", {.text = plank_sign->name()});
+                case 1:
+                    return invoke_event(
+                        top, "bn:activate:construction:select",
+                        {.row = "group:" + plank_sign.str()});
+                case 2:
+                    return run_action("RIGHT");
+                default:
+                    return run_action("QUIT");
+            }
+        });
+    CHECK(reads == 4);
+    CHECK(you.amount_of(itype_id("test_plank")) == 3);
+    CHECK(you.amount_of(itype_id("test_panel")) == 1);
+    CHECK(get_map().partial_con_at(site) == nullptr);
+    CHECK(get_map().tr_at(site).is_null());
+    CHECK_FALSE(you.activity);
+}
+
+/// A blueprint zone builds from planks that lie too far away to use. With three of them they must
+/// be brought and become a sign, and with two the work must not start.
+TEST_CASE("a blueprint fetches the sum of the groups that share a material", "[construction]") {
+    const auto planks = GENERATE(2, 3);
+    CAPTURE(planks);
+    const auto cleanup = on_out_of_scope([] {
+        zone_manager::reset_manager();
+        reset();
+    });
+    auto& you = reset();
+    zone_manager::reset_manager();
+    auto& here = get_map();
+    const auto store = standing + tripoint_rel_ms(-12, 0, 0);
+    for (const auto _ : std::views::iota(0, planks)) {
+        here.add_item(store, item::spawn("test_plank"));
+    }
+    auto& zones = zone_manager::get_manager();
+    const auto add_zone =
+        [&](const zone_type_id& type, const tripoint_bub_ms& at,
+            const shared_ptr_fast<zone_options>& options) {
+            const auto where = bub_to_abs(at);
+            zones.add(type.str(), type, your_fac, false, true, where, where, options);
+        };
+    const auto blueprint = zone_type_id("CONSTRUCTION_BLUEPRINT");
+    auto options = zone_options::create(blueprint);
+    auto text = std::istringstream{
+        R"({"mark":"f_sign","group":"test_plank_sign","index":"test_plank_sign"})"};
+    auto json = JsonIn{text};
+    options->deserialize(json.get_object());
+    add_zone(blueprint, site, options);
+    add_zone(zone_type_id("LOOT_WOOD"), store, nullptr);
+    zones.cache_data();
+
+    you.assign_activity(activity_id("ACT_MULTIPLE_CONSTRUCTION"));
+    for (auto turn = 0; turn < 5000 && you.activity; ++turn) {
+        you.set_moves(100);
+        you.activity->do_turn(you);
+        // The walk to the next place is an own route, not part of the activity.
+        if (you.has_destination()) {
+            you.setpos(bub_to_abs(you.get_auto_move_route().back()));
+            you.start_destination_activity();
+        }
+        if (!you.activity) { you.resume_backlog_activity(); }
+    }
+    CHECK_FALSE(you.activity);
+    CHECK((here.furn(site) == furn_str_id("f_sign").id()) == (planks == 3));
+    CHECK(here.partial_con_at(site) == nullptr);
+}
+
+/// Materials are chosen among the combinations of all groups, of which only the first hundred are
+/// made. No construction in the data may need more.
+TEST_CASE("every construction has few combinations of materials", "[construction]") {
+    for (const auto& id : constructions::get_all_sorted()) {
+        const auto options = deduped_requirement_data(*id->requirements, recipe_id());
+        CAPTURE(id.id().str());
+        CHECK_FALSE(options.is_too_complex());
+    }
+}
