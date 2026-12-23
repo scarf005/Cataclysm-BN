@@ -168,7 +168,11 @@ void game::serialize( std::ostream &fout )
 
 // scent_map::serialize() moved to scent_map.cpp
 
-static void chkversion( std::istream &fin )
+namespace
+{
+/// Headerless overmap responses from exp-server use the current format. Keep the version
+/// of this stream even when another worker is loading a different overmap.
+auto read_save_version( std::istream &fin ) -> int
 {
     if( fin.peek() == '#' ) {
         std::string vline;
@@ -180,9 +184,17 @@ static void chkversion( std::istream &fin )
         vliness >> tmphash >> tmpver >> savedver;
         if( tmpver == "version" && savedver != -1 ) {
             savegame_loading_version = savedver;
+            return savedver;
         }
     }
+    return savegame_version;
 }
+
+auto chkversion( std::istream &fin ) -> void
+{
+    read_save_version( fin );
+}
+} // namespace
 
 auto game::validate_save_json( std::istream &fin ) -> bool
 {
@@ -488,33 +500,30 @@ void game::save_shortcuts( std::ostream &fout )
 }
 #endif
 
-void overmap::load_monster_groups( JsonIn &jsin )
+namespace
+{
+auto read_group_bins( JsonIn &jsin, const auto &add ) -> void
 {
     jsin.start_array();
     while( !jsin.end_array() ) {
         jsin.start_array();
-
-        mongroup new_group;
-        new_group.deserialize( jsin );
-
+        auto group = mongroup();
+        group.deserialize( jsin );
         jsin.start_array();
-        tripoint_abs_sm temp;
         while( !jsin.end_array() ) {
-            temp.deserialize( jsin );
-            const auto proj = project_remain<coords::om>( temp );
-            if( proj.quotient == pos() ) {
-                new_group.abs_pos = temp;
-            } else if( inbounds( project_to<coords::omt>( temp ) ) ) {
-                // Legacy support, for when the stored position was local to this overmap.
-                new_group.abs_pos = project_combine( pos(), temp.reinterpret_as<tripoint_om_sm>() );
-            } else {
-                new_group.abs_pos = temp;
-            }
-            add_mon_group( new_group );
+            group.abs_pos.deserialize( jsin );
+            add( group );
         }
-
         jsin.end_array();
     }
+}
+} // namespace
+
+void overmap::load_monster_groups( JsonIn &jsin )
+{
+    read_group_bins( jsin, [this]( const mongroup & group ) {
+        add_mon_group( group );
+    } );
 }
 
 void overmap::load_legacy_monstergroups( JsonIn &jsin )
@@ -530,7 +539,7 @@ void overmap::load_legacy_monstergroups( JsonIn &jsin )
 // throws std::exception
 void overmap::unserialize( std::istream &fin, const std::string &file_path )
 {
-    chkversion( fin );
+    const auto version = read_save_version( fin );
     JsonIn jsin( fin, file_path );
     jsin.start_object();
     while( !jsin.end_object() ) {
@@ -582,7 +591,19 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
         } else if( name == "mongroups" ) {
             load_legacy_monstergroups( jsin );
         } else if( name == "monster_groups" ) {
-            load_monster_groups( jsin );
+            if( version >= 30 ) {
+                load_monster_groups( jsin );
+            } else {
+                // Version 29 switched from local to absolute positions in 383f45468d0.
+                // Only that version needs the heuristic for coordinates that fit both.
+                read_group_bins( jsin, [&]( mongroup & group ) {
+                    const auto p = group.abs_pos;
+                    if( version < 29 || inbounds( project_to<coords::omt>( p ) ) ) {
+                        group.abs_pos = project_combine( pos(), p.reinterpret_as<tripoint_om_sm>() );
+                    }
+                    add_mon_group( group );
+                } );
+            }
         } else if( name == "cities" ) {
             jsin.start_array();
             while( !jsin.end_array() ) {

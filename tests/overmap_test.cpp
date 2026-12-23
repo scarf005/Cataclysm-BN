@@ -16,6 +16,7 @@
 #include "map/mapbuffer_registry.h"
 #include "map_helpers.h"
 #include "mapgen/mapgen_constructor.h"
+#include "mongroup.h"
 #include "numeric_interval.h"
 #include "overmap/omdata.h"
 #include "overmap/overmap_place.h"
@@ -883,5 +884,92 @@ TEST_CASE("spawns_no_map_extras_on_silo_upper_levels", "[overmap]") {
           "farm_1_silo_roof", "2farm_6_1", "2farm_6_2", "2farm_6_3"}) {
         CAPTURE(id);
         CHECK(oter_str_id(std::string(id) + "_north")->get_extras().empty());
+    }
+}
+
+/// A nemesis moves one submap toward a target on another overmap. Only its new key can find it.
+TEST_CASE(
+    "a distant nemesis follows its position in the group index", "[overmap][horde_position]") {
+    const auto restore = restore_on_out_of_scope(rng_get_engine());
+    auto buffer = overmapbuffer{};
+    const auto origin = point_abs_om::zero();
+    auto& om = buffer.get(origin);
+    om.clear_mon_groups();
+    const auto start = tripoint_abs_sm(42, 38, 0);
+    om.ter_set(tripoint_om_omt(21, 19, 0), oter_id("field"));
+    auto group = mongroup(mongroup_id("GROUP_ZOMBIE"), start, 1, 1);
+    group.horde = true;
+    group.horde_behaviour = "nemesis";
+    group.nemesis_target = tripoint_abs_sm(2 * OMAPX + 4, 38, 0);
+    REQUIRE(buffer.create_horde(group) != nullptr);
+    rng_set_engine_seed(1);
+    for (auto step = 0; step < 100; ++step) {
+        buffer.move_nemesis();
+        const auto old = buffer.groups_at(start);
+        if (old.empty() || old.front()->abs_pos != start) { break; }
+    }
+    CHECK(buffer.groups_at(start).empty());
+    const auto next = start + point_east;
+    const auto found = buffer.groups_at(next);
+    REQUIRE(found.size() == 1);
+    CHECK(found.front()->abs_pos == next);
+}
+
+/// An overmap can still own a group that walked into an ungenerated neighbor. Read a bin,
+/// save and reload it, and check what the real serializer writes after each read.
+TEST_CASE("monster group coordinates follow the overmap format", "[overmap][horde_position]") {
+    const auto restore = restore_on_out_of_scope(savegame_loading_version);
+    const auto owner = point_abs_om(GENERATE(-1, 1), 0);
+    const auto om = std::make_unique<overmap>(owner);
+    const auto x = owner.x() > 0 ? 2 * OMAPX - 1 : 0;
+    const auto data =
+        R"({"monster_groups":[[{"type":"GROUP_ZOMBIE"},[[)" + std::to_string(x) + ",17,0]]]]}";
+    auto saved = std::string{};
+    auto expected = x;
+    SECTION("current absolute position in the origin overmap") {
+        saved = "# version " + std::to_string(savegame_version) + "\n" + data;
+    }
+    SECTION("the generation server sends absolute positions without a header") {
+        savegame_loading_version = 28;
+        saved = data;
+    }
+    SECTION("old relative positions") {
+        saved = "# version 28\n" + data;
+        expected += owner.x() * OMAPX * 2;
+    }
+    SECTION("old relative positions can lie beyond the western edge") {
+        saved = "# version 28\n"
+                R"({"monster_groups":[[{"type":"GROUP_ZOMBIE"},[[-1,17,0]]]]})";
+        expected = owner.x() * OMAPX * 2 - 1;
+    }
+    SECTION("ambiguous version 29 keeps local coordinates") {
+        saved = "# version 29\n" + data;
+        expected += owner.x() * OMAPX * 2;
+    }
+    SECTION("version 29 also wrote absolute positions outside the local range") {
+        saved = "# version 29\n"
+                R"({"monster_groups":[[{"type":"GROUP_ZOMBIE"},[[730,17,0]]]]})";
+        expected = 730;
+    }
+    for (auto round = 0; round < 2; ++round) {
+        CAPTURE(owner, round);
+        om->clear_mon_groups();
+        auto input = std::istringstream(saved);
+        om->unserialize(input, "monster group positions");
+        auto output = std::ostringstream{};
+        om->serialize(output);
+        saved = output.str();
+        auto body = std::istringstream(saved.substr(saved.find('\n') + 1));
+        auto reader = JsonIn(body);
+        auto object = reader.get_object();
+        object.allow_omitted_members();
+        const auto groups = object.get_array("monster_groups");
+        REQUIRE(groups.size() == 1);
+        const auto positions = groups.get_array(0).get_array(1);
+        REQUIRE(positions.size() == 1);
+        const auto at = positions.get_array(0);
+        CHECK(at.get_int(0) == expected);
+        CHECK(at.get_int(1) == 17);
+        CHECK(at.get_int(2) == 0);
     }
 }

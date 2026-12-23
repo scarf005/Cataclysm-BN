@@ -1518,53 +1518,37 @@ void overmap::move_hordes() {
 }
 
 void overmap::move_nemesis() {
-    // Prevent hordes to be moved twice by putting them in here after moving.
-    decltype(zg) tmpzg;
-    for (std::multimap<tripoint_om_sm, mongroup>::iterator it = zg.begin(); it != zg.end();) {
-        mongroup& mg = it->second;
-        if (!mg.horde || mg.horde_behaviour != "nemesis") {
-            ++it;
-            continue;
-        }
+    const auto it = std::ranges::find_if(zg, [](const auto& entry) {
+        return entry.second.horde && entry.second.horde_behaviour == "nemesis";
+    });
+    if (it == zg.end()) { return; }
+    auto& mg = it->second;
 
-        // Decrease movement chance according to the terrain we're currently on.
-        auto local_pos = project_remain<coords::om>(mg.abs_pos).remainder_tripoint;
-        const oter_id& walked_into = ter(project_to<coords::omt>(local_pos));
-        int movement_chance = 1;
-        if (walked_into == ot_forest || walked_into == ot_forest_water) {
-            movement_chance = 3;
-        } else if (walked_into == ot_forest_thick) {
-            movement_chance = 6;
-        } else if (walked_into == ot_river_center) {
-            movement_chance = 10;
-        }
-
-        if (one_in(movement_chance) && rng(0, 200) < mg.avg_speed()) {
-            if (mg.abs_pos.x() > mg.nemesis_target.x()) { mg.abs_pos.x()--; }
-            if (mg.abs_pos.x() < mg.nemesis_target.x()) { mg.abs_pos.x()++; }
-            if (mg.abs_pos.y() > mg.nemesis_target.y()) { mg.abs_pos.y()--; }
-            if (mg.abs_pos.y() < mg.nemesis_target.y()) { mg.abs_pos.y()++; }
-
-            if (project_to<coords::om>(mg.abs_pos) == project_to<coords::om>(mg.nemesis_target)) {
-                point_abs_om omp;
-                tripoint_om_sm local_sm;
-                std::tie(omp, local_sm) = project_remain<coords::om>(mg.abs_pos);
-
-                local_pos.y() = local_sm.y();
-                local_pos.x() = local_sm.x();
-
-                // Erase the group at its old location, add the group with the new location
-                tmpzg.insert(std::pair<tripoint_om_sm, mongroup>(local_pos, mg));
-                zg.erase(it++);
-                break;
-            }
-        } else {
-            break;
-        }
-        break;
+    // Decrease movement chance according to the terrain we're currently on.
+    const auto local_pos = project_remain<coords::om>(mg.abs_pos).remainder_tripoint;
+    const auto& walked_into = ter(project_to<coords::omt>(local_pos));
+    auto movement_chance = 1;
+    if (walked_into == ot_forest || walked_into == ot_forest_water) {
+        movement_chance = 3;
+    } else if (walked_into == ot_forest_thick) {
+        movement_chance = 6;
+    } else if (walked_into == ot_river_center) {
+        movement_chance = 10;
     }
-    // and now back into the monster group map.
-    zg.insert(tmpzg.begin(), tmpzg.end());
+
+    if (one_in(movement_chance) && rng(0, 200) < mg.avg_speed()) {
+        if (mg.abs_pos.x() > mg.nemesis_target.x()) { mg.abs_pos.x()--; }
+        if (mg.abs_pos.x() < mg.nemesis_target.x()) { mg.abs_pos.x()++; }
+        if (mg.abs_pos.y() > mg.nemesis_target.y()) { mg.abs_pos.y()--; }
+        if (mg.abs_pos.y() < mg.nemesis_target.y()) { mg.abs_pos.y()++; }
+
+        // fix_nemesis transfers ownership between overmaps after every group has moved.
+        const auto key = project_remain<coords::om>(mg.abs_pos).remainder_tripoint;
+        if (key == it->first) { return; }
+        auto moved = zg.extract(it);
+        moved.key() = key;
+        zg.insert(std::move(moved));
+    }
 }
 
 auto overmap::remove_nemesis() -> bool {
