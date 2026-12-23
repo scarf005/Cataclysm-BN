@@ -1062,6 +1062,7 @@ static bool vehicle_activity( player &p, const tripoint_bub_ms &src_loc, int vpi
     p.activity->values.push_back( src_abs.z() );
     // this would only be used for refilling tasks
     p.activity->targets.emplace_back( );
+    p.activity->targets.emplace_back( veh->part( vpindex ).get_base() );
     p.activity->placement = src_abs;
     p.activity_vehicle_part_index = -1;
     return true;

@@ -779,7 +779,9 @@ auto veh_interact::serialize_activity() -> std::unique_ptr<player_activity> {
     res->values.push_back(vehicle_cursor.z());      // values[5]
     res->values.push_back(veh->index_of_part(vpt)); // values[6]
     res->str_values.push_back(vp->get_id().str());
-    if (target) { res->targets.emplace_back(target); }
+    res->targets.emplace_back(target);
+    // The index of a part changes when another one is removed; its item stays.
+    if (pt && sel_cmd != 'i') { res->targets.emplace_back(pt->get_base()); }
 
     return res;
 }
@@ -3825,6 +3827,19 @@ void veh_interact::complete_vehicle(Character& who) {
 
     const vpart_info& vpinfo = part_id.obj();
 
+    if (const auto& targets = who.activity->targets; targets.size() > 1) {
+        const auto parts = veh->get_all_parts();
+        const auto chosen = std::ranges::find_if(parts, [&](const vpart_reference& it) {
+            return targets[1] == it.part().get_base();
+        });
+        vehicle_part = chosen == parts.end() ? veh->part_count() : (*chosen).part_index();
+    }
+    if (who.activity->index != 'i' && vehicle_part >= veh->part_count()) {
+        who.add_msg_if_player(
+            m_info, _("The %s has already been removed by someone else."), vpinfo.name());
+        return;
+    }
+
     // cmd = Install Repair reFill remOve Siphon Unload reName relAbel
     switch (static_cast<char>(who.activity->index)) {
         case 'i': {
@@ -3974,15 +3989,6 @@ void veh_interact::complete_vehicle(Character& who) {
 
         case 'o': {
             const inventory& inv = who.crafting_inventory();
-            if (vehicle_part >= veh->part_count()) {
-                vehicle_part = veh->get_next_shifted_index(vehicle_part, who);
-                if (vehicle_part == -1) {
-                    who.add_msg_if_player(
-                        m_info, _("The %s has already been removed by someone else."),
-                        vpinfo.name());
-                    return;
-                }
-            }
             const auto reqs = vpinfo.removal_requirements();
             if (!reqs.can_make_with_inventory(inv, is_crafting_component)) {
                 add_msg(m_info, _("You don't meet the requirements to remove the %s."),
