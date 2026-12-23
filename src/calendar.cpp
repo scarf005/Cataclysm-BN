@@ -621,23 +621,15 @@ const std::vector<std::pair<std::string, time_duration>> time_duration::units = 
 
 season_type season_of_year( const time_point &p )
 {
-    // TODO: Explain why is it cached, make the cache explicit, or get rid of caching
-    static time_point prev_turn = calendar::before_time_starts;
-    static season_type prev_season = calendar::initial_season;
-
-    if( p != prev_turn ) {
-        prev_turn = p;
-        if( calendar::eternal_season() ) {
-            // If we use calendar::start to determine the initial season, and the user shortens the season length
-            // mid-game, the result could be the wrong season!
-            return prev_season = calendar::initial_season;
-        }
-        return prev_season = static_cast<season_type>(
-                                 to_turn<int>( p ) / to_turns<int>( calendar::season_length() ) % 4
-                             );
+    // Computed each time, because worker threads ask as well.
+    if( calendar::eternal_season() ) {
+        // If we use calendar::start to determine the initial season, and the user shortens the season length
+        // mid-game, the result could be the wrong season!
+        return calendar::initial_season;
     }
-
-    return prev_season;
+    return static_cast<season_type>(
+               to_turn<int>( p ) / to_turns<int>( calendar::season_length() ) % 4
+           );
 }
 
 std::string to_string( const time_point &p )

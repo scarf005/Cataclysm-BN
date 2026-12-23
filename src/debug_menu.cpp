@@ -2039,7 +2039,6 @@ void debug()
                             season_type new_initial_season = static_cast<season_type>(
                                                                  to_turn<int>( calendar::turn ) / to_turns<int>( calendar::season_length() ) % 4
                                                              );
-                            season_of_year( calendar::before_time_starts );
                             calendar::set_calendar_config( {
                                 calendar::config.start_of_cataclysm(),
                                 calendar::config.start_of_game(),
