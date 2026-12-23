@@ -52,6 +52,11 @@ void cata::detail::reg_inventory( sol::state &lua )
         DOC( "Count items of a specific type" );
         SET_FX( count_item );
 
+        DOC( "The items that pass a filter, a function of the item." );
+        luna::set_fx( ut, "items_with", []( const inventory & inv, const sol::function & filter ) -> std::vector<item *> {
+            return inv.items_with( [&filter]( const item & it ) { return filter( it ).get<bool>(); } );
+        } );
+
         DOC( "Find item at position" );
         luna::set_fx( ut, "find_item",
                       sol::resolve<item &( int )>( &inventory::find_item ) );

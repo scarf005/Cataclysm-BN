@@ -42,13 +42,14 @@ auto reg_game_api_world_helpers( luna::userlib &lib ) -> void
     luna::set_fx( lib, "get_overmap_buffer", []() -> overmapbuffer & { return get_active_overmapbuffer(); } );
     DOC( "Run a built-in examine action at a position." );
     luna::set_fx( lib, "call_builtin_examine",
-    []( const std::string & examine_id, player & who, const tripoint_bub_ms & pos ) -> void {
+    []( const std::string & examine_id, Character & who, const tripoint_bub_ms & pos ) -> void {
+        auto &user = *who.as_player();
         if( cata::has_lua_examine( examine_id ) )
         {
-            cata::run_lua_examine( examine_id, who, pos );
+            cata::run_lua_examine( examine_id, user, pos );
         } else
         {
-            iexamine_function_from_string( examine_id )( who, pos );
+            iexamine_function_from_string( examine_id )( user, pos );
         }
     } );
 

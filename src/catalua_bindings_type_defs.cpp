@@ -72,9 +72,15 @@ auto reg_tile_work( sol::usertype<Tile> &ut ) -> void
     luna::set( ut, "lockpick_result", sol::readonly( &Tile::lockpick_result ) );
     DOC( "Text to show when its lock opens, or empty." );
     luna::set_fx( ut, "lockpick_message", []( const Tile & tile ) -> std::string { return tile.lockpick_message.translated(); } );
+    DOC( "What is left after its curtains are torn down. Nil if it has none." );
+    luna::set_fx( ut, "curtain_transform", []( const Tile & tile ) -> sol::optional<ter_str_id> {
+        return tile.has_curtains() ? sol::make_optional( tile.curtain_transform ) : sol::nullopt;
+    } );
     DOC( "Whether examining it runs this action of the base game, such as `cardreader`." );
     luna::set_fx( ut, "has_examine_action", []( const Tile & tile, const std::string & name ) -> bool {
-        return tile.examine == iexamine_function_from_string( name );
+        // Every action written in Lua shares one C++ function, so its own name tells them apart.
+        return tile.examine == &iexamine::lua_examine ? tile.examine_action_id == name
+        : tile.examine == iexamine_function_from_string( name );
     } );
 }
 
@@ -216,6 +222,10 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
 
         luna::set_fx( ut, "str_id", &material_type::ident );
         SET_FX( name );
+        DOC( "Other materials that a compactor takes for this one." );
+        luna::set_fx( ut, "compact_accepts", []( const UT_CLASS & x ) -> std::vector<material_id> { return x.compact_accepts(); } );
+        DOC( "Items that a compactor makes of this material, from large to small." );
+        luna::set_fx( ut, "compacts_into", []( const UT_CLASS & x ) -> std::vector<itype_id> { return x.compacts_into(); } );
     }
 #undef UT_CLASS
 
@@ -394,6 +404,10 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         SET_MEMB( open );
         SET_MEMB( close );
         SET_MEMB( transforms_into );
+        DOC( "Item that puts this up. Null or empty if there is none." );
+        SET_MEMB_RO( deployed_item );
+        DOC( "How far away tiles fall when this is destroyed." );
+        luna::set_fx( ut, "collapse_radius", []( const furn_t &f ) -> int { return f.bash.collapse_radius; } );
         DOC( "Item group that breaking this gives." );
         luna::set_fx( ut, "bash_drop_group", []( const furn_t &f ) -> std::string { return f.bash.drop_group.str(); } );
         DOC( "What the furniture turns into when something is planted in it. Nil if nothing can be." );

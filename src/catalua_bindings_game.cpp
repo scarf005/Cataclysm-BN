@@ -1,4 +1,5 @@
 #include "action_time_scale.h"
+#include "activity_actor_definitions.h"
 #include "avatar.h"
 #include "cached_options.h"
 #include "catalua_bindings.h"
@@ -33,6 +34,9 @@
 #include "math/line.h"
 #include "catalua/lua_action_menu.h"
 #include "item.h"
+#include "item/material.h"
+#include "item_group.h"
+#include "itype.h"
 #include "map/lightmap.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
@@ -44,6 +48,8 @@
 #include "options.h"
 #include "output.h"
 #include "overmap/overmapbuffer.h"
+#include "pickup_token.h"
+#include "player_activity.h"
 #include "rng.h"
 #include "scenario.h"
 #include "sounds.h"
@@ -897,6 +903,8 @@ void cata::detail::reg_game_api( sol::state &lua )
     luna::set_fx( lib, "season_length", []() -> time_duration { return calendar::season_length(); } );
     luna::set_fx( lib, "current_turn", []() -> time_point { return calendar::turn; } );
     luna::set_fx( lib, "turn_zero", []() -> time_point { return calendar::turn_zero; } );
+    DOC( "When the cataclysm started." );
+    luna::set_fx( lib, "start_of_cataclysm", []() -> time_point { return calendar::start_of_cataclysm; } );
     luna::set_fx( lib, "before_time_starts", []() -> time_point { return calendar::before_time_starts; } );
     luna::set_fx( lib, "bodytemp_cold",
                   []() -> int { return units::to_legacy_bodypart_temp( BODYTEMP_COLD ); } );
@@ -950,6 +958,11 @@ void cata::detail::reg_game_api( sol::state &lua )
     DOC( "Same object as `params.weather` in the weather hooks." );
     luna::set_fx( lib, "get_weather", []() -> weather_state { return get_weather().get_state(); } );
     DOC( "Get the current OMT weather override at a location, or nil if none is set." );
+    DOC( "Amount of rain that fell on a tile during the last while." );
+    luna::set_fx( lib, "get_recent_rain", []( const tripoint_bub_ms & pos,
+    const time_duration & during ) -> int {
+        return sum_conditions( calendar::turn - during, calendar::turn, bub_to_abs( pos ) ).rain_amount;
+    } );
     luna::set_fx( lib, "get_omt_weather_override",
     []( const tripoint_abs_omt & location ) -> sol::optional<std::string> {
         if( const weather_type_id *result = get_weather().get_omt_weather_override( location ) )
@@ -1066,6 +1079,27 @@ void cata::detail::reg_game_api( sol::state &lua )
         return item::spawn( itype, calendar::turn, count );
     } );
 
+    DOC( "Spawns a new item that was made some time ago. Options: `type`, `age`, a TimeDuration, and `charges`, the default ones if left out." );
+    luna::set_fx( lib, "create_old_item", []( const sol::table & opts ) -> detached_ptr<item> {
+        static constexpr auto known = std::to_array<std::string_view>( { "type", "age", "charges" } );
+        cata::reject_unknown_options( "gapi.create_old_item", opts, known );
+        return item::spawn( opts.get<itype_id>( "type" ), calendar::turn - opts.get<time_duration>( "age" ),
+                            opts.get_or( "charges", -1 ) );
+    } );
+    DOC( "Every item type that an item group can give, in the order of their ids." );
+    luna::set_fx( lib, "get_item_group_types", []( const std::string & group ) ->
+    std::vector<itype_id> {
+        auto types = item_group::every_possible_item_from( item_group_id( group ) )
+        | std::views::transform( []( const itype * type ) { return type->get_id(); } ) | std::ranges::to<std::vector<itype_id>>();
+        std::ranges::sort( types, {}, []( const itype_id & type ) { return type.str(); } );
+        return types;
+    } );
+    DOC( "The materials that a compactor can press into something." );
+    luna::set_fx( lib, "get_compactable_materials", []() -> std::vector<material_id> {
+        return materials::get_compactable() | std::views::transform( &material_type::id )
+        | std::ranges::to<std::vector<material_id>>();
+    } );
+
     luna::set_fx( lib, "get_creature_at", sol::overload(
     []( const tripoint_bub_ms & p, sol::optional<bool> allow_hallucination ) -> Creature * {
         return g->critter_at<Creature>( p, allow_hallucination.value_or( false ) );
@@ -1079,6 +1113,23 @@ void cata::detail::reg_game_api( sol::state &lua )
     sol::optional<int> radius ) -> std::tuple<int, bool> {
         const auto handled = liquid_handler::handle_liquid( std::move( liquid ), radius.value_or( 0 ) );
         return { liquid ? liquid->charges : 0, handled };
+    } );
+    DOC( "Asks the player what to do with a liquid that lies on the map or in a container there. What is left stays there." );
+    DOC( "Options: `item`, and `radius`, how far away containers can be." );
+    luna::set_fx( lib, "handle_liquid_in_place", []( const sol::table & opts ) {
+        static constexpr auto known = std::to_array<std::string_view>( { "item", "radius" } );
+        cata::reject_unknown_options( "gapi.handle_liquid_in_place", opts, known );
+        liquid_handler::handle_liquid( opts.get<item &>( "item" ), opts.get_or( "radius", 0 ) );
+    } );
+    DOC( "Asks the player what to do with a new liquid until all of it is gone. Containers can be `radius` tiles away." );
+    luna::set_fx( lib, "handle_all_liquid", []( detached_ptr<item> &liquid, const int radius ) {
+        liquid_handler::handle_all_liquid( std::move( liquid ), radius );
+    } );
+    DOC( "The avatar starts to pick up an item from the map." );
+    luna::set_fx( lib, "pick_up", []( item & it ) {
+        auto &you = get_avatar();
+        you.assign_activity( std::make_unique<player_activity>( std::make_unique<pickup_activity_actor>(
+        std::vector<pickup::pick_drop_selection> { { &it, std::nullopt, {} } }, you.bub_pos() ) ) );
     } );
     luna::set_fx( lib, "get_monster_at", sol::overload(
     []( const tripoint_bub_ms & p, sol::optional<bool> allow_hallucination ) -> monster * {
@@ -1156,6 +1207,11 @@ void cata::detail::reg_game_api( sol::state &lua )
         return g->look_around();
     } );
 
+    DOC( "Lets the player look around from a tile next to the avatar, given as the way to it." );
+    luna::set_fx( lib, "peek", []( const tripoint_rel_ms & way ) { g->peek( way ); } );
+    DOC( "Rolls whether the avatar slips while climbing, and says so." );
+    luna::set_fx( lib, "slip_down", []() -> bool { return g->slip_down(); } );
+
     luna::set_fx( lib, "play_variant_sound",
                   sol::overload(
                       sol::resolve<void( const std::string &, const std::string &, int, bool )>
@@ -1177,6 +1233,8 @@ void cata::detail::reg_game_api( sol::state &lua )
     luna::set_fx( lib, "add_timed_event", &lua_add_timed_event );
     DOC( "Works the gate whose control is on a tile, at once. Tells the player what happened." );
     luna::set_fx( lib, "toggle_gate", []( const tripoint_bub_ms & pos ) { gates::toggle_gate( pos ); } );
+    DOC( "Lets a character start to hack the lock on a tile, if it has a tool for that. Returns whether it started." );
+    luna::set_fx( lib, "start_hacking", []( Character & who, const tripoint_bub_ms & pos ) -> bool { return iexamine::try_start_hacking( *who.as_player(), pos ); } );
     DOC( "Moves all fuel of the tank nearest to a gas station console to the pump that the player chose there. Returns whether it worked, or nil without a tank." );
     luna::set_fx( lib, "route_station_fuel", []( const tripoint_bub_ms & pos ) -> sol::optional<bool> {
         const auto done = iexamine::route_station_fuel( pos );
@@ -1198,6 +1256,10 @@ void cata::detail::reg_game_api( sol::state &lua )
     luna::set_fx( lib, "format_volume", []( const units::volume & volume ) { return format_volume( volume ); } );
     DOC( "The short name of the volume units that the player chose." );
     luna::set_fx( lib, "volume_units_abbr", []() -> std::string { return volume_units_abbr(); } );
+    DOC( "A weight as a number in the units that the player chose." );
+    luna::set_fx( lib, "convert_weight", []( const units::mass & weight ) -> double { return convert_weight( weight ); } );
+    DOC( "The name of the weight units that the player chose." );
+    luna::set_fx( lib, "weight_units", []() -> std::string { return weight_units(); } );
     DOC( "Like place_monster_around, but the monster does not start out evolved." );
     luna::set_fx( lib, "place_critter_around",
     []( const mtype_id & id, const tripoint_bub_ms & center, int radius ) -> monster * { // *NOPAD*

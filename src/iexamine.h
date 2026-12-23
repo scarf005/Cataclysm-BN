@@ -130,6 +130,9 @@ void fertilize_plant( player &p, const tripoint_bub_ms &tile, const itype_id &fe
 itype_id choose_fertilizer( player &p, const std::string &pname, bool ask_player );
 ret_val<bool> can_fertilize( player &p, const tripoint_bub_ms &tile, const itype_id &fertilizer );
 
+/// Starts to hack the lock on a tile with a tool or a bionic. Returns whether it started.
+auto try_start_hacking( player &p, const tripoint_bub_ms &examp ) -> bool;
+
 // Skill training common functions
 void practice_survival_while_foraging( player *p );
 

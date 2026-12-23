@@ -1175,7 +1175,7 @@ void iexamine::controls_gate( player &p, const tripoint_bub_ms &examp )
     g->toggle_gate( examp );
 }
 
-static bool try_start_hacking( player &p, const tripoint_bub_ms &examp )
+auto iexamine::try_start_hacking( player &p, const tripoint_bub_ms &examp ) -> bool
 {
     if( p.has_trait( trait_ILLITERATE ) ) {
         add_msg( _( "You cannot read!" ) );

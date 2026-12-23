@@ -72,6 +72,8 @@ void cata::detail::reg_ui_elements( sol::state &lua )
         luna::set( ut, "desc", &uilist_entry::desc );
         DOC( "Entry text of column." );
         luna::set( ut, "ctxt",  &uilist_entry::ctxt );
+        DOC( "Key that picks the entry, instead of one that the menu assigns." );
+        luna::set_fx( ut, "set_hotkey", []( uilist_entry & ui_entry, const std::string & key ) { ui_entry.hotkey = key.empty() ? MENU_AUTOASSIGN : static_cast<unsigned char>( key.front() ); } );
         DOC( "Entry text color. Its default color is `c_red_red`, which makes color of the entry same as what `uilist` decides. So if you want to make color different, choose one except `c_red_red`." );
         luna::set_fx( ut, "txt_color", []( uilist_entry & ui_entry, color_id col ) { ui_entry.text_color = get_all_colors().get( col ); } );
     }
@@ -125,6 +127,12 @@ void cata::detail::reg_ui_elements( sol::state &lua )
         luna::set_fx( ut, "title", []( string_input_popup & sipop, const std::string & text ) { sipop.title( text ); } );
         DOC( "`desc` is above input field." );
         luna::set_fx( ut, "desc", []( string_input_popup & sipop, const std::string & text ) { sipop.description( text ); } );
+        DOC( "Text that is in the input field at the start." );
+        luna::set_fx( ut, "text", []( string_input_popup & sipop, const std::string & text ) { sipop.text( text ); } );
+        DOC( "Width of the input field in characters." );
+        luna::set_fx( ut, "width", []( string_input_popup & sipop, const int width ) { sipop.width( width ); } );
+        DOC( "Name of the input history that this field shares with others of the same name." );
+        luna::set_fx( ut, "identifier", []( string_input_popup & sipop, const std::string & id ) { sipop.identifier( id ); } );
         DOC( "Returns your input." );
         luna::set_fx( ut, "query_str", []( string_input_popup & sipop ) {
             sipop.only_digits( false );

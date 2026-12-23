@@ -512,6 +512,23 @@ void cata::detail::reg_map( sol::state &lua )
                            false, calendar::turn );
         } );
 
+        DOC( "Creates `count` separate items on a tile, or next to it if they do not fit, each in the container it comes in." );
+        DOC( "Options: `pos`, `item`, `count`, and `charges` of each one, the default ones if left out." );
+        luna::set_fx( ut, "spawn_items", []( map & m, const sol::table & opts ) {
+            static constexpr auto known = std::to_array<std::string_view>( { "pos", "item", "count", "charges" } );
+            cata::reject_unknown_options( "Map:spawn_items", opts, known );
+            m.spawn_item( opts.get<tripoint_bub_ms>( "pos" ), opts.get<itype_id>( "item" ),
+                          opts.get<unsigned>( "count" ),
+                          opts.get_or( "charges", 0 ), calendar::turn );
+        } );
+        DOC( "Text written on the sign on a tile, or empty." );
+        luna::set_fx( ut, "get_signage_at", []( const map & m, const tripoint_bub_ms & p ) -> std::string { return m.get_signage( p ); } );
+        DOC( "Writes a text on the sign on a tile." );
+        luna::set_fx( ut, "set_signage_at", []( map & m, const tripoint_bub_ms & p,
+        const std::string & text ) { m.set_signage( p, text ); } );
+        DOC( "Makes whoever rides a vehicle on this tile leave it." );
+        luna::set_fx( ut, "unboard_vehicle_at", []( map & m, const tripoint_bub_ms & p ) { m.unboard_vehicle( p ); } );
+
         DOC( "Whether something that burns lies on a tile." );
         luna::set_fx( ut, "has_flammable_items_at", []( map & m, const tripoint_bub_ms & p ) -> bool { return m.flammable_items_at( p ); } );
 
@@ -588,6 +605,11 @@ void cata::detail::reg_map( sol::state &lua )
         []( map & m, const tripoint & p, detached_ptr<item> &it ) -> detached_ptr<item> {
             return m.add_item_or_charges( tripoint_bub_ms( p ), std::move( it ) );
         } ) );
+        DOC( "Adds a detached item to this tile only. Returns nil, or the item if it does not fit there." );
+        luna::set_fx( ut, "add_item_here", []( map & m, const tripoint_bub_ms & p,
+        detached_ptr<item> &it ) -> detached_ptr<item> {
+            return m.add_item_or_charges( p, std::move( it ), false );
+        } );
         DOC( "Adds an item to this tile even if it takes none, and never to another tile." );
         luna::set_fx( ut, "add_item_unchecked", []( map & m, const tripoint_bub_ms & p,
         detached_ptr<item> &it ) {

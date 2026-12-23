@@ -849,6 +849,7 @@ void cata::detail::reg_character( sol::state &lua )
         DOC( "Current strength, which most effects of strength read." );
         SET_MEMB_RO( str_cur );
         SET_MEMB_RO( dex_cur );
+        SET_MEMB_RO( in_vehicle );
         SET_MEMB_RO( int_cur );
         DOC( "Strength without enchantments and temporary changes." );
         SET_MEMB_RO( str_max );
@@ -1391,6 +1392,10 @@ void cata::detail::reg_character( sol::state &lua )
         luna::set_fx( ut, "remove_item", []( UT_CLASS & c, item & it ) -> detached_ptr<item> {
             return c.inv_remove_item( &it );
         } );
+        DOC( "Takes the item of the inventory that holds this one, such as its bottle, or the item itself if nothing holds it." );
+        luna::set_fx( ut, "remove_carrier", []( UT_CLASS & c, item & it ) -> detached_ptr<item> {
+            return c.i_rem( c.inv_position_by_item( &it ) );
+        } );
 
         DOC( "Checks if a given `Item` can be taken off." );
         luna::set_fx( ut, "can_takeoff", []( const UT_CLASS & c, const item & it )
@@ -1671,6 +1676,14 @@ void cata::detail::reg_character( sol::state &lua )
         luna::set_fx( ut, "has_charges", []( const UT_CLASS & c, const itype_id & what, int qty ) -> bool {
             return c.has_charges( what, qty );
         } );
+        DOC( "How many charges of a type the character carries." );
+        luna::set_fx( ut, "charges_of", []( const UT_CLASS & c, const itype_id & what ) -> int { return c.charges_of( what ); } );
+        DOC( "Whether the character has a tool with this quality at hand." );
+        luna::set_fx( ut, "has_quality", []( const UT_CLASS & c, const quality_id & quality ) -> bool { return c.has_quality( quality ); } );
+        DOC( "Eats or drinks some of an item. Returns whether it did." );
+        luna::set_fx( ut, "eat", []( UT_CLASS & c, item & food ) -> bool { return c.eat( food ); } );
+        DOC( "Wields a detached item. Returns nil, or the item if the character cannot wield it." );
+        luna::set_fx( ut, "wield_detached", []( UT_CLASS & c, detached_ptr<item> &it ) -> detached_ptr<item> { return c.wield( std::move( it ) ); } );
         DOC( "Uses up this many items of a type that the character carries." );
         luna::set_fx( ut, "use_amount", []( UT_CLASS & c, const itype_id & what, int qty )
         {
@@ -1733,6 +1746,26 @@ void cata::detail::reg_character( sol::state &lua )
             crafting::consume_requirements( ch, { {}, {}, ( req * size ).get_components() },
             { .nearby = map_inv, .filter = return_true<item>, .cancelled = &cancelled } );
             return !cancelled;
+        } );
+
+        DOC( "Whether everything that a requirement asks for is at hand and fit for crafting." );
+        luna::set_fx( ut, "has_requirement", []( UT_CLASS & ch, const requirement_data & req ) -> bool {
+            return req.can_make_with_inventory( ch.crafting_inventory(), is_crafting_component );
+        } );
+        DOC( "Uses up the components and the tool charges of a requirement. Asks the player which ones if there is a choice." );
+        luna::set_fx( ut, "use_requirement", []( UT_CLASS & ch, const requirement_data & req )
+        {
+            crafting::consume_requirements( ch, req );
+            ch.invalidate_crafting_inventory();
+        } );
+        DOC( "Uses this many charges of one tool of these types, an array of ItypeId. Asks the player which one if there is a choice." );
+        luna::set_fx( ut, "use_any_tool", []( UT_CLASS & ch, const sol::table & types, const int charges )
+        {
+            auto tools = std::vector<tool_comp> {};
+            for( auto i = std::size_t{ 1 }; i <= types.size(); ++i ) {
+                tools.emplace_back( types.get<itype_id>( i ), charges );
+            }
+            ch.consume_tools( tools, 1 );
         } );
 
         DOC( "Consumes items from inventory based on item component list" );

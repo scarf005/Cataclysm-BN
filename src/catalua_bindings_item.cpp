@@ -24,6 +24,7 @@
 #include "item.h"
 #include "item/item_charge.h"
 #include "itype.h"
+#include "iuse_actor.h"
 #include "map/emit.h"
 #include "martialarts.h"
 #include "item/material.h"
@@ -475,6 +476,18 @@ void reg_item( sol::state &lua )
         luna::set_fx( ut, "get_kcal", []( item & it ) -> int { return it.is_comestible() ? it.get_comestible()->default_nutrition.kcal : 0; } );
         luna::set_fx( ut, "get_quench", []( item & it ) -> int { return it.is_comestible() ? it.get_comestible()->quench : 0; } );
         luna::set_fx( ut, "get_comestible_fun", []( item & it ) -> int { return it.get_comestible_fun(); } );
+        DOC( "Whether it is a liquid." );
+        luna::set_fx( ut, "is_liquid", []( const item & it ) -> bool { return it.made_of( LIQUID ); } );
+        DOC( "The items directly in it." );
+        luna::set_fx( ut, "get_contents", []( const item & it ) -> std::vector<item *> { return it.contents.all_items_top(); } );
+        DOC( "How long it takes to ferment. Zero if it does not." );
+        SET_FX( brewing_time );
+        DOC( "Types of the items that it ferments into." );
+        luna::set_fx( ut, "brewing_results", []( const item & it ) -> std::vector<itype_id> { return it.brewing_results(); } );
+        DOC( "Whether it has this fault." );
+        SET_FX( has_fault );
+        DOC( "Gives it a fault." );
+        luna::set_fx( ut, "add_fault", []( item & it, const fault_id & fault ) { it.faults.emplace( fault ); } );
         DOC( "Gets the TimeDuration until this item rots" );
         SET_FX( get_rot );
 
@@ -779,6 +792,27 @@ void reg_itype( sol::state &lua )
         SET_MEMB_RO( volume );
         SET_MEMB_RO( weapon_category );
         SET_MEMB_RO( weight );
+        DOC( "The tent that this item puts up, or nil. Keys: `radius`, `wall`, `floor`, `door_opened`, `door_closed`, `center`, nil if it is like the floor, and `broken`, the item that a damaged tent gives, nil if it gives none." );
+        luna::set_fx( ut, "get_tent", []( const UT_CLASS & c, sol::this_state lua ) -> sol::optional<sol::table> {
+            for( const auto &use : c.use_methods | std::views::values )
+            {
+                const auto *const tent = dynamic_cast<const deploy_tent_actor *>( use.get_actor_ptr() );
+                if( tent == nullptr ) {
+                    continue;
+                }
+                auto out = sol::state_view( lua ).create_table_with(
+                               "radius", tent->radius, "wall", tent->wall, "floor", tent->floor,
+                               "door_opened", tent->door_opened, "door_closed", tent->door_closed );
+                if( tent->floor_center ) {
+                    out["center"] = *tent->floor_center;
+                }
+                if( tent->broken_type ) {
+                    out["broken"] = *tent->broken_type;
+                }
+                return out;
+            }
+            return sol::nullopt;
+        } );
         luna::set_fx( ut, "get_countdown_action", [ = ]( const UT_CLASS & c ) { return get_action( c.countdown_action ); } );
         luna::set_fx( ut, "get_description", []( const UT_CLASS & c, const int num ) { return c.description.translated( num ); } );
         luna::set_fx( ut, "get_drop_action", [ = ]( const UT_CLASS & c ) { return get_action( c.drop_action ); } );
