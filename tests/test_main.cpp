@@ -255,7 +255,7 @@ static void init_global_game_state(
 
     new_avatar();
 
-    // The size a game gives its map, see game::setup().
+    // 11 submaps, the size at the default of Android. Many cases place things by it.
     g->m = map(g_mapsize);
     disable_mapgen = true;
 

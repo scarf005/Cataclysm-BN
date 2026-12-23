@@ -1981,7 +1981,7 @@ TEST_CASE("bubble_guard_frees_other_dimension_submap_at_bubble_position") {
     CHECK(buffer.lookup_submap_in_memory(sm_pos) == nullptr);
 }
 
-TEST_CASE("clear_map_moves_load_region_to_bubble", "[map][largest_map]") {
+TEST_CASE("clear_map_moves_load_region_to_bubble", "[map][larger_map]") {
     // Checks that clear_map puts the load region back on the reality bubble after a test moves the
     // map with map::load. The region covers the bubble at origin O, then the map loads at
     // O + (mapsize, 0). After clear_map, the bubble center must be simulated, so later tests
@@ -2013,7 +2013,7 @@ TEST_CASE("clear_map_moves_load_region_to_bubble", "[map][largest_map]") {
     CHECK(submap_loader.is_simulated(m.get_bound_dimension(), corner));
 }
 
-TEST_CASE("map_shift_load_region_covers_the_whole_map", "[map][largest_map]") {
+TEST_CASE("map_shift_load_region_covers_the_whole_map", "[map][larger_map]") {
     // Checks that the load region covers the whole map after the avatar moves to another submap.
     // With a MAPSIZE map, which is larger than g_mapsize, and an active load region, the avatar
     // moves from (60, 60) to (10, 10), so update_map shifts the map. Then the far corner of the map
