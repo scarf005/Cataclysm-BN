@@ -1,7 +1,5 @@
 #pragma once
 
-#include <functional>
-#include <iosfwd>
 #include <map>
 
 #include "enums.h"
@@ -10,6 +8,7 @@
 template <typename E> struct enum_traits;
 
 enum action_id : int;
+class item;
 
 enum class tut_lesson : int {
     LESSON_INTRO = 0,
@@ -41,19 +40,14 @@ struct enum_traits<tut_lesson> {
     static constexpr tut_lesson last = tut_lesson::NUM_LESSONS;
 };
 
-namespace std
-{
-
-template<>
-struct hash<tut_lesson> {
-    size_t operator()( const tut_lesson v ) const noexcept {
-        return static_cast<size_t>( v );
-    }
-};
-
-} // namespace std
-
 struct tutorial_game : public special_game {
+        tutorial_game() = default;
+        tutorial_game( const tutorial_game & ) = delete;
+        auto operator=( const tutorial_game & ) -> tutorial_game & = delete; // *NOPAD*
+        ~tutorial_game() override;
+
+        static auto pickup_lesson( const item &it ) -> tut_lesson;
+        static auto picked_up( tut_lesson lesson ) -> void;
         special_game_type id() override {
             return special_game_type::TUTORIAL;
         }

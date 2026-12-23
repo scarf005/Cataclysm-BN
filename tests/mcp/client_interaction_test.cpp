@@ -35,6 +35,7 @@
 #include "game_client/client_memory.h"
 #include "game_client/client_memory_scope.h"
 #include "game_constants.h"
+#include "gamemode_tutorial.h"
 #include "iexamine.h"
 #include "input.h"
 #include "inventory_ui.h"
@@ -84,6 +85,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <ranges>
 #include <set>
@@ -3424,7 +3426,104 @@ struct recording_mode final: special_game {
     auto post_action(const action_id act) -> void override { seen.push_back(act); }
 };
 
+struct tutorial_lessons_member {
+    using type = std::map<tut_lesson, bool> tutorial_game::*;
+    friend auto native_member(tutorial_lessons_member) -> type;
+};
+template struct native_test_member<tutorial_lessons_member, &tutorial_game::tutorials_seen>;
+
 } // namespace
+
+/// The pickup action schedules a transfer. The tutorial must wait for the actual item to move.
+TEST_CASE("tutorial_pickup_waits_for_items_to_move", "[tutorial_pickup][client][mcp]") {
+    const auto fixture = pickup_fixture_guard{};
+    auto& you = get_avatar();
+    auto& mode = g.get()->*native_member(mode_member{});
+    auto tutorial = std::make_unique<tutorial_game>();
+    auto& lessons = tutorial.get()->*native_member(tutorial_lessons_member{});
+    auto previous = std::exchange(mode, std::move(tutorial));
+    const auto cleanup = on_out_of_scope([&] { mode = std::move(previous); });
+    const auto gun = itype_id("test_shotgun");
+    const auto shirt = itype_id("test_longshirt");
+    const auto picked = [&](const tut_lesson lesson) { return lessons[lesson]; };
+    const auto start = [&](const itype_id& id, const std::uint64_t count) {
+        const auto rows = rows_of(id.str());
+        REQUIRE(rows.size() == 1);
+        REQUIRE(engine_client::run_item_operation({.item_id = rows.front().id, .count = count}));
+        REQUIRE(you.activity);
+        mode->post_action(ACTION_PICKUP);
+        CHECK_FALSE(picked(tut_lesson::LESSON_GOT_GUN));
+        CHECK_FALSE(picked(tut_lesson::LESSON_GOT_ARMOR));
+    };
+
+    SECTION("a stale item is ignored when scheduling or examining") {
+        you.last_item = shirt;
+        mode->post_action(ACTION_EXAMINE);
+        CHECK(picked(tut_lesson::LESSON_INTERACT));
+        add_ground_item(gun);
+        start(gun, 1);
+        finish_pickup_activity(you);
+        REQUIRE(ground_item_count(gun) == 0);
+        CHECK(picked(tut_lesson::LESSON_GOT_GUN));
+        CHECK_FALSE(picked(tut_lesson::LESSON_GOT_ARMOR));
+    }
+    SECTION("a transfer succeeds even when there was no last item") {
+        you.last_item = itype_id::NULL_ID();
+        add_ground_item(shirt);
+        start(shirt, 1);
+        // Constructing or destroying another mode must not disconnect the running tutorial.
+        { const auto inactive = tutorial_game{}; }
+        const auto unused = tutorial_game{};
+        finish_pickup_activity(you);
+        REQUIRE(ground_item_count(shirt) == 0);
+        CHECK(picked(tut_lesson::LESSON_GOT_ARMOR));
+    }
+    SECTION("moving away cancels the transfer") {
+        add_ground_item(gun);
+        start(gun, 1);
+        you.setpos(map_local_to_abs(get_map(), pickup_test_pos + point_rel_ms(1, 0)));
+        finish_pickup_activity(you);
+        CHECK(ground_item_count(gun) == 1);
+        CHECK_FALSE(picked(tut_lesson::LESSON_GOT_GUN));
+    }
+    SECTION("declining a swap leaves the lesson unearned") {
+        const auto screen = screen_guard{};
+        auto answers = dialog_script{};
+        const auto dialogs = scripted_dialogs(answers);
+        you.worn.clear();
+        add_ground_item(gun);
+        start(gun, 1);
+        finish_pickup_activity(you);
+        CHECK(answers.reads > 0);
+        CHECK(ground_item_count(gun) == 1);
+        CHECK_FALSE(picked(tut_lesson::LESSON_GOT_GUN));
+    }
+    SECTION("a tutorial left before the transfer cannot earn a lesson") {
+        add_ground_item(gun);
+        start(gun, 1);
+        auto held = std::exchange(mode, std::make_unique<special_game>());
+        finish_pickup_activity(you);
+        CHECK(ground_item_count(gun) == 0);
+        CHECK_FALSE(picked(tut_lesson::LESSON_GOT_GUN));
+    }
+    SECTION("a vanished target has no lesson") {
+        add_ground_item(shirt);
+        start(shirt, 1);
+        get_map().i_clear(pickup_test_pos);
+        finish_pickup_activity(you);
+        CHECK_FALSE(picked(tut_lesson::LESSON_GOT_ARMOR));
+    }
+    SECTION("a partial stack earns its lesson when the first item moves") {
+        add_ground_item(shirt);
+        add_ground_item(shirt);
+        start(shirt, 2);
+        you.set_moves(1);
+        you.activity->do_turn(you);
+        REQUIRE(ground_item_count(shirt) == 1);
+        CHECK(picked(tut_lesson::LESSON_GOT_ARMOR));
+        you.cancel_activity();
+    }
+}
 
 /// The tutorial gives its lessons after the action that earns them.
 TEST_CASE(

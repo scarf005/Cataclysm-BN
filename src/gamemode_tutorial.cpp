@@ -103,6 +103,19 @@ std::string enum_to_string<tut_lesson>( tut_lesson data )
 }
 } // namespace io
 
+namespace
+{
+/// Only the mode that starts or handles the action receives transfers on the game thread.
+thread_local auto *active_tutorial = static_cast<tutorial_game *>( nullptr );
+} // namespace
+
+tutorial_game::~tutorial_game()
+{
+    if( active_tutorial == this ) {
+        active_tutorial = nullptr;
+    }
+}
+
 bool tutorial_game::init()
 {
     // TODO: clean up old tutorial
@@ -151,6 +164,7 @@ bool tutorial_game::init()
     g->load_map( project_to<coords::sm>( lp_abs.xy() ) );
     const auto z = you.bub_pos().z();
     you.setpos( tripoint_bub_ms( 2, 4, z ) );
+    active_tutorial = this;
     return true;
 }
 
@@ -230,6 +244,7 @@ void tutorial_game::pre_action( action_id &act )
 
 void tutorial_game::post_action( action_id act )
 {
+    active_tutorial = this;
     switch( act ) {
         case ACTION_RELOAD_WEAPON:
             if( g->u.primary_weapon().is_gun() && !tutorials_seen[tut_lesson::LESSON_GUN_FIRE] ) {
@@ -295,30 +310,41 @@ void tutorial_game::post_action( action_id act )
 
         case ACTION_EXAMINE:
             add_message( tut_lesson::LESSON_INTERACT );
-        /* fallthrough */
-        case ACTION_PICKUP: {
-            item &it = *item::spawn_temporary( g->u.last_item, calendar::start_of_cataclysm );
-            if( it.is_armor() ) {
-                add_message( tut_lesson::LESSON_GOT_ARMOR );
-            } else if( it.is_gun() ) {
-                add_message( tut_lesson::LESSON_GOT_GUN );
-            } else if( it.is_ammo() ) {
-                add_message( tut_lesson::LESSON_GOT_AMMO );
-            } else if( it.is_tool() ) {
-                add_message( tut_lesson::LESSON_GOT_TOOL );
-            } else if( it.is_food() ) {
-                add_message( tut_lesson::LESSON_GOT_FOOD );
-            } else if( it.is_melee() ) {
-                add_message( tut_lesson::LESSON_GOT_WEAPON );
-            }
-
-        }
-        break;
-
-        default:
-            // TODO: add more actions here
             break;
 
+        default:
+            break;
+    }
+}
+
+auto tutorial_game::pickup_lesson( const item &it ) -> tut_lesson
+{
+    if( !active_tutorial || g->gametype() != special_game_type::TUTORIAL ) {
+        return tut_lesson::NUM_LESSONS;
+    }
+    if( it.is_armor() ) {
+        return tut_lesson::LESSON_GOT_ARMOR;
+    }
+    if( it.is_gun() ) {
+        return tut_lesson::LESSON_GOT_GUN;
+    }
+    if( it.is_ammo() ) {
+        return tut_lesson::LESSON_GOT_AMMO;
+    }
+    if( it.is_tool() ) {
+        return tut_lesson::LESSON_GOT_TOOL;
+    }
+    if( it.is_food() ) {
+        return tut_lesson::LESSON_GOT_FOOD;
+    }
+    return it.is_melee() ? tut_lesson::LESSON_GOT_WEAPON : tut_lesson::NUM_LESSONS;
+}
+
+auto tutorial_game::picked_up( const tut_lesson lesson ) -> void
+{
+    if( active_tutorial && lesson != tut_lesson::NUM_LESSONS &&
+        g->gametype() == special_game_type::TUTORIAL ) {
+        active_tutorial->add_message( lesson );
     }
 }
 

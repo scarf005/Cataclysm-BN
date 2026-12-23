@@ -17,6 +17,7 @@
 #include "engine_client/item_facts.h"
 #include "enums.h"
 #include "game.h"
+#include "gamemode_tutorial.h"
 #include "input.h"
 #include "int_id.h"
 #include "item.h"
@@ -302,6 +303,11 @@ static auto pick_one_up( const pick_one_up_options &opts ) -> bool
 
     bool did_prompt = false;
 
+    // Merging charges may destroy the selected item. Keep its lesson until the transfer succeeds.
+    const auto lesson_for = [&]( const item & it ) {
+        return opts.autopickup ? tut_lesson::NUM_LESSONS : tutorial_game::pickup_lesson( it );
+    };
+    const auto lesson = lesson_for( *loc );
     auto with_det = [&]( detached_ptr<item> &&newloc ) {
 
         // Ammo can sometimes be picked up into containers
@@ -428,7 +434,8 @@ static auto pick_one_up( const pick_one_up_options &opts ) -> bool
                 auto &pickup_entry = map_pickup[added.tname()];
                 pickup_entry.first = &added;
                 pickup_entry.second += added.count();
-                u.i_add( added.detach() );
+                const auto &stored = u.i_add( added.detach() );
+                tutorial_game::picked_up( lesson_for( stored ) );
                 if( child_favorite && child_note_pos ) {
                     maybe_remove_favorite_drop_note( *child_note_pos, child_note_name );
                 }
@@ -438,6 +445,7 @@ static auto pick_one_up( const pick_one_up_options &opts ) -> bool
         if( note_item_favorite && note_item_pos ) {
             maybe_remove_favorite_drop_note( *note_item_pos, note_item_name );
         }
+        tutorial_game::picked_up( lesson );
     }
 
     return picked_up || !did_prompt;
