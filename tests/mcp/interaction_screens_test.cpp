@@ -4,6 +4,7 @@
 #include "dialogue.h"
 #include "dialogue_win.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/item_facts.h"
 #include "faction.h"
 #include "game.h"
 #include "iexamine.h"
@@ -154,7 +155,12 @@ TEST_CASE(
                     CHECK(screen.kind == "pickup");
                     const auto ids = row_ids(screen, "pickup:items");
                     CHECK(has(ids, "item:test_longshirt"));
-                    CHECK(row_of(screen, "pickup:items", "item:test_pants_fur").max == 2U);
+                    const auto& pants = row_of(screen, "pickup:items", "item:test_pants_fur");
+                    CHECK(pants.max == 2U);
+                    // The facts are of both pants.
+                    REQUIRE(pants.item);
+                    CHECK(pants.item->count == 2);
+                    CHECK(pants.item->slot == "ground");
                     CHECK_FALSE(
                         row_of(screen, "pickup:items", "item:test_longshirt")
                             .toggled.value_or(true));
@@ -248,6 +254,12 @@ TEST_CASE(
                     CHECK(screen.focus_component == "trade:their_items");
                     CHECK(has(row_ids(screen, "trade:their_items"), "item:test_longshirt"));
                     CHECK(has(row_ids(screen, "trade:your_items"), "item:test_pants_fur"));
+                    REQUIRE(row_of(screen, "trade:their_items", "item:test_longshirt").item);
+                    CHECK(*row_of(screen, "trade:their_items", "item:test_longshirt").item
+                          == ec::facts_of(talker, {&their_item}));
+                    // A heading stands for no item.
+                    CHECK_FALSE(
+                        body_of<ec::list_body>(screen, "trade:their_items").rows.front().item);
                     CHECK_FALSE(
                         row_of(screen, "trade:their_items", "item:test_longshirt")
                             .toggled.value_or(true));

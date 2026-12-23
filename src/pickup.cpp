@@ -14,6 +14,7 @@
 #include "faction.h"
 #include "item/drop_token.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/item_facts.h"
 #include "enums.h"
 #include "game.h"
 #include "input.h"
@@ -958,6 +959,7 @@ auto pick_up_from_items( const std::vector<item_stack::iterator> &here, const in
                     .mark = game_client::interaction_mark{ .glyph = !picked.pick ? "-" : picked.count ? "#" : "+", .color = string_from_color( picked.pick ? c_light_blue : c_light_gray ) },
 .selected_count = picked.count ? std::optional{ static_cast<std::uint64_t>( *picked.count ) } : std::nullopt,
                     .max = available, .toggled = picked.pick,
+                    .item = ec::facts_of( g->u, stack | std::views::transform( []( const auto & at ) { return *at; } ) | std::ranges::to<std::vector<item *>>() ),
                 } );
             }
             auto &selected_item = **stacked_here[matches[selected]].front();

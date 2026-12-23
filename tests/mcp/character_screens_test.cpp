@@ -222,6 +222,10 @@ TEST_CASE(
                     const auto worn = row_ids(screen, "armor:worn");
                     CHECK(has(worn, "worn:test_pants_fur"));
                     CHECK(has(worn, "worn:test_longshirt"));
+                    const auto& shirt = body_of<ec::list_body>(screen, "armor:worn").rows.back();
+                    REQUIRE(shirt.item);
+                    CHECK(shirt.item->slot == "worn");
+                    CHECK(std::ranges::contains(shirt.item->covers, "arm_l"));
                     CHECK_FALSE(row_ids(screen, "armor:encumbrance").empty());
                     return invoke_event(screen, "armor:pick", {.row = "worn:test_longshirt"});
                 }

@@ -10,6 +10,7 @@
 #include "color.h"
 #include "debug.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/item_facts.h"
 #include "enums.h"
 #include "examine_item_menu.h"
 #include "game.h"
@@ -184,6 +185,7 @@ auto pane_row( const pane_row_options &opts ) -> ec::row
         .color = string_from_color( it.color_in_inventory() ),
         // An item the player picks up whenever they step on its square.
         .toggled = entry.autopickup,
+        .item = ec::facts_of( g->u, { entry.items.begin(), entry.items.end() } ),
     };
 }
 

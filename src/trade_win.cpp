@@ -17,6 +17,7 @@
 #include "catacharset.h"
 #include "color.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/item_facts.h"
 #include "input.h"
 #include "ime.h"
 #include "item.h"
@@ -1219,7 +1220,7 @@ auto trading_window::perform_trade( npc &np, const std::string &deal ) -> bool
                     .color = string_from_color( chosen > 0 ? c_white : color ), .parent_id = heading,
                     .mark = game_client::interaction_mark{ .glyph = chosen >= total && total > 0 ? "+" : chosen > 0 ? "#" : "-", .color = string_from_color( color ) },
 .selected_count = chosen > 0 ? std::optional{ static_cast<std::uint64_t>( chosen ) } : std::nullopt,
-                    .max = static_cast<std::uint64_t>( total ), .toggled = chosen > 0,
+                    .max = static_cast<std::uint64_t>( total ), .toggled = chosen > 0, .item = ec::facts_of( person, ip.locs ),
                 } );
             }
             auto stats = std::vector<ec::panel_stat> {};

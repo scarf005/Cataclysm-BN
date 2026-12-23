@@ -19,6 +19,7 @@
 #include "item/clothing_utils.h"
 #include "debug.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/item_facts.h"
 #include "enums.h"
 #include "flag.h"
 #include "game_inventory.h"
@@ -785,6 +786,7 @@ void show_armor_layers_ui( Character &who )
                     { .key = "hidden", .label = _( "Hidden" ), .value = ( *it )->has_flag( json_flag_HIDDEN ) ? _( "H" ) : std::string{} },
                 },
                 .color = string_from_color( get_item_penalties( it, who, bp ).color_for_stacking_badness() ),
+                .item = ec::facts_of( who, { *it } ),
             } );
         }
         // The facts of the item under the cursor, as the middle pane shows them.
