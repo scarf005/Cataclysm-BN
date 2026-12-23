@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """Name the tests that a change can reach, for a quick run before the whole suite.
 
-A header reaches the test files that include it. A source file reaches the test files that use a function or variable
-it defines, and with --depth N also those that get there through N - 1 other source files. When no test uses the
-source file directly, the search goes on until it finds some. Data, scripts and build
-files reach every test, so they are only reported. The whole suite stays the check before a merge.
+A header reaches the test files that include it, or else those that its source files reach. A source file reaches the
+test files that use a function or variable it defines, and with --depth N also those that get there through N - 1 other
+source files. When no test file uses it directly, the search goes on until it finds some. Data, scripts and build files
+reach every test, so they are only reported. The whole suite stays the check before a merge.
 
 Usage: build-scripts/affected-tests.py [--build DIR] [--base REV] [--depth N] [--run] [FILE...]
 Build the tests first: the answer comes from the dependencies and symbols of the last build.
-Exit status 2 means that the selection is not enough: an incomplete build, a file the build does not know, or a change
-that can reach every test. A change that reaches no test says so and ends with 0.
+Exit status 2 means that the selection is not enough: an incomplete build, a file the build does not know, code that
+reaches no test here, or a change that can reach every test. Only a change of documents selects nothing and ends with 0.
 """
 import argparse
 import collections
 import concurrent.futures
+import functools
 import os
 import pathlib
 import re
@@ -33,7 +34,9 @@ def changed_files(base):
     """The files that differ from the point where this branch left BASE, also uncommitted and new ones."""
     start = output("git", "merge-base", base, "HEAD").strip()
     files = output("git", "diff", "--name-only", start).splitlines()
-    return files + output("git", "ls-files", "--others", "--exclude-standard").splitlines()
+    files += output("git", "ls-files", "--others", "--exclude-standard").splitlines()
+    # What used deleted code had to change too. Deleted data still counts.
+    return [f for f in files if (ROOT / f).exists() or not re.match(r"(src|tests)/.*\.(cpp|h|hpp)$", f)]
 
 
 def dependencies(build):
@@ -62,7 +65,7 @@ def dependencies(build):
 
 
 def symbols(build, objects):
-    """The strong symbols that each object defines, and the ones it takes from elsewhere."""
+    """The symbols that each object defines, and the ones it takes from elsewhere."""
     defined, used = collections.defaultdict(set), collections.defaultdict(set)
 
     def read(part):
@@ -77,30 +80,29 @@ def symbols(build, objects):
             if line.endswith(".o:"):
                 current = os.path.relpath(line[:-1], build)
             elif len(fields := line.split()) >= 2:
-                if fields[1] in "TDBRS":
+                # An explicit template instance is weak.
+                if fields[1] in "TDBRSWV":
                     defined[current].add(fields[0])
                 elif fields[1] == "U":
                     used[current].add(fields[0])
     return defined, used
 
 
-def reach(objects, source, code, depth, read_symbols):
-    """The test objects that the changed code reaches."""
-    reached = {o for o, deps in objects.items() if o.startswith("tests/") and code.intersection(deps)}
-    changed = [o for o in objects if source.get(o) in code and o not in reached]
-    if not changed:
-        return reached
+def reach(objects, path, depth, read_symbols):
+    """The objects of the test files that a changed file reaches."""
+    users = {o for o, deps in objects.items() if path in deps}
+    tests = {o for o in objects if o.endswith("_test.cpp.o")}
+    if users & tests:
+        return users & tests
     defined, used = read_symbols()
-    for start in changed:
-        wave, seen, level = {start}, {start}, 0
-        # Code that no test uses directly, such as a Lua binding, is followed until some test gets there.
-        while wave and (level < depth or not any(o.startswith("tests/") for o in seen)):
-            names = set().union(*(defined[o] for o in wave))
-            wave = {o for o in objects if o not in seen and used[o] & names}
-            seen |= wave
-            level += 1
-        reached |= {o for o in seen if o.startswith("tests/")}
-    return reached
+    wave, seen, level = users, set(users), 0
+    # Code that no test uses directly, such as a Lua binding, is followed until some test gets there.
+    while wave and (level < depth or not seen & tests):
+        names = set().union(*(defined[o] for o in wave))
+        wave = {o for o in objects if o not in seen and used[o] & names}
+        seen |= wave
+        level += 1
+    return seen & tests
 
 
 def count_cases(binary, *tests):
@@ -139,7 +141,9 @@ def main():
     if unknown:
         sys.exit(incomplete(f"the build does not use {', '.join(sorted(unknown)[:10])}"))
 
-    reached = reach(objects, source, code, options.depth, lambda: symbols(build, objects))
+    read_symbols = functools.cache(lambda: symbols(build, objects))
+    found = {f: reach(objects, f, options.depth, read_symbols) for f in sorted(code)}
+    reached = set().union(*found.values())
 
     status = selected = 0
     for binary in TESTS:
@@ -161,12 +165,15 @@ def main():
         print(shlex.join(command), flush=True)
         if options.run:
             status |= subprocess.run(command, cwd=ROOT).returncode != 0
+    if lost := [f for f, tests in found.items() if not tests]:
+        print(f"no test reaches {' '.join(lost[:10])}, so run the whole suite", file=sys.stderr)
+        status = status or 2
     if rest := sorted(files - code - ignored):
         print(f"{len(rest)} changed files can reach every test, so run the whole suite: {' '.join(rest[:10])}",
               file=sys.stderr)
         return status or 2
-    if not selected:
-        print(f"# no test reaches {', '.join(sorted(files)[:10]) or 'the change, as no file changed'}")
+    if not selected and not lost:
+        print(f"# no code changed: {', '.join(sorted(files)[:10]) or 'no file'}")
     return int(status)
 
 
