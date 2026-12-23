@@ -17,6 +17,7 @@
 #include "enchantments/enchanter.h"
 #include "flag.h"
 #include "game.h"
+#include "game_constants.h"
 #include "item.h"
 #include "itype.h"
 #include "iuse.h"
@@ -1514,4 +1515,29 @@ TEST_CASE("enchanting_needs_the_components_when_it_ends", "[crafting][enchantmen
         }
     }
     REQUIRE(tried > 0);
+}
+
+/// The inventory for crafting is kept for a turn. A caller that looks only at its own square, such
+/// as a spell, must not get what an earlier caller found further away, nor the other way round. The
+/// same holds for what lies behind a wall, which only some callers may use.
+TEST_CASE("crafting_inventory_is_kept_for_the_squares_it_was_asked_for", "[crafting]") {
+    clear_all_state();
+    clear_map();
+    auto& here = get_map();
+    auto& you = get_avatar();
+    const auto at = you.bub_pos();
+    const auto far = at + tripoint(4, 0, 0);
+    here.add_item_or_charges(far, item::spawn("hammer"));
+    const auto finds = [&](const int radius, const bool clear_path) {
+        return you.crafting_inventory(at, radius, clear_path).has_amount(itype_id("hammer"), 1);
+    };
+    CHECK(finds(PICKUP_RANGE, true));
+    CHECK_FALSE(finds(0, true));
+    CHECK(finds(PICKUP_RANGE, true));
+    for (const auto& p : here.points_in_radius(far, 1)) {
+        if (p != far) { here.ter_set(p, ter_id("t_wall")); }
+    }
+    you.invalidate_crafting_inventory();
+    CHECK(finds(PICKUP_RANGE, false));
+    CHECK_FALSE(finds(PICKUP_RANGE, true));
 }
