@@ -45,6 +45,19 @@ auto whole_path( const std::string &path ) -> std::string
     return std::string( whole.begin(), whole.end() );
 }
 
+/// JSON has no way to write a path that is not UTF-8, which Linux allows. That one goes as bytes.
+auto path_parameter( const std::string &path ) -> json
+{
+    const auto whole = json( whole_path( path ) );
+    try {
+        whole.dump();
+        return whole;
+    } catch( const json::type_error & ) {
+        const auto &text = whole.get_ref<const std::string &>();
+        return std::vector<uint8_t>( text.begin(), text.end() );
+    }
+}
+
 /// Ask the server, which alone reads and writes the save folder. Throws what went wrong. The answer
 /// can hold something for tell_set_aside().
 auto ask_silently( const std::string &method, const json &params,
@@ -82,7 +95,7 @@ auto create_database( const WORLDINFO &info ) -> void
 {
     if( has_server() && info.world_save_format == save_format::V2_COMPRESSED_SQLITE3 ) {
         // open() holds its lock here, so no message may open.
-        ask_silently( "world.create", {{ "folder", whole_path( info.folder_path() ) }} );
+        ask_silently( "world.create", {{ "folder", path_parameter( info.folder_path() ) }} );
     }
 }
 
@@ -94,7 +107,7 @@ auto recover_worlds( const std::string &saves ) -> void
         return;
     }
     try {
-        ask( "world.recover", {{ "saves", whole_path( saves ) }} );
+        ask( "world.recover", {{ "saves", path_parameter( saves ) }} );
     } catch( const std::exception &err ) {
         // The other worlds are still good.
         calculation::tell_player( string_format(
@@ -105,7 +118,7 @@ auto recover_worlds( const std::string &saves ) -> void
 
 auto convert_world( const std::string &folder, const std::string &backup ) -> void
 {
-    ask( "world.convert", {{ "folder", whole_path( folder ) }, { "backup", whole_path( backup ) }} );
+    ask( "world.convert", {{ "folder", path_parameter( folder ) }, { "backup", path_parameter( backup ) }} );
 }
 
 save_t::save_t( const std::string &name ): name( name ) {}
@@ -339,7 +352,7 @@ auto memory_name( const std::string &dim_id, const tripoint_abs_mmr &p ) -> json
 auto file_name( const std::string &path ) -> json { return {{ "kind", "file" }, { "path", path }}; }
 
 auto json_reader( const json &name,
-                  const file_read_json_fn &reader ) -> std::function < auto( std::istream & ) -> void >
+                  file_read_json_fn reader ) -> std::function < auto( std::istream & ) -> void >
 {
     return [ = ]( std::istream & fin ) {
         auto jsin = JsonIn( fin, name.dump() );
@@ -393,7 +406,7 @@ auto world::open( const bool again ) const -> uint64_t
     }
     opened_world = nullptr;
     create_database( *info );
-    const auto opened = ask_silently( "world.open", {{ "folder", whole_path( info->folder_path() ) }} );
+    const auto opened = ask_silently( "world.open", {{ "folder", path_parameter( info->folder_path() ) }} );
     const auto number = opened.result.at( "world" ).get<uint64_t>();
     opened_number = number;
     if( saves_allowed ) {
@@ -497,24 +510,26 @@ auto world::read( const json &name, file_read_fn reader ) const -> bool
     if( !answer.result.at( "found" ).get<bool>() ) {
         return false;
     }
-    return parse( name, std::move( answer.document ), reader );
+    return parse( name, std::move( answer ), reader );
 }
 
-auto world::parse( const json &name, std::string document,
-                   const file_read_fn &reader ) const -> bool
+auto world::parse( const json &name, calculation::world_answer answer,
+                   file_read_fn reader ) const -> bool
 {
-    auto contents = memory_istream( std::move( document ) );
+    auto contents = memory_istream( std::move( answer.document ) );
     try {
+        if( answer.result.contains( "damaged" ) ) {
+            throw std::runtime_error( answer.result.at( "damaged" ).get<std::string>() );
+        }
         reader( contents );
         return true;
     } catch( const std::exception &err ) {
-        if( name.at( "kind" ) == "file" ) {
-            throw;
-        }
-        // The game makes it again. The server keeps a copy of the damaged one.
+        // The next save may replace it. The server keeps a copy of the damaged one.
         request( "world.unreadable", {{ "name", name }} );
-        // BN reports a damaged part of the map of a V1 world here.
-        if( info->world_save_format != save_format::V1 ) {
+        const auto kind = name.at( "kind" ).get<std::string>();
+        // The game can ask for a square in the middle of a turn, so it makes new land.
+        if( kind != "square" &&
+            ( kind == "file" || info->world_save_format != save_format::V1 ) ) {
             throw;
         }
         debugmsg( "Failed to read %s: %s", name.dump(), err.what() );
@@ -554,11 +569,11 @@ auto world::borrow_map_omt( const std::string &dim_id, const tripoint_abs_omt &o
     const auto name = square_name( dim_id, omt_addr );
     auto answer = request( "world.lend", {{ "dimension", dim_id }, { "at", name.at( "at" ) }} );
     return answer.result.at( "loan" ) == "given" &&
-           parse( name, std::move( answer.document ), json_reader( name, reader ) );
+           parse( name, std::move( answer ), json_reader( name, reader ) );
 }
 
 auto world::give_back_map_omt( const std::string &dim_id, const tripoint_abs_omt &omt_addr,
-                               const file_write_fn &writer ) const -> void
+                               file_write_fn writer ) const -> void
 {
     auto contents = std::ostringstream{};
     if( writer ) {

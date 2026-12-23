@@ -7,6 +7,7 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "debug.h"
+#include "diary.h"
 #include "filesystem.h"
 #include "game.h"
 #include "init.h"
@@ -22,6 +23,7 @@
 #include "monster.h"
 #include "npc.h"
 #include "player_helpers.h"
+#include "safemode_ui.h"
 #include "sqlite3.h"
 #include "state_helpers.h"
 #include "world.h"
@@ -29,6 +31,7 @@
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
+#include <functional>
 #include <istream>
 #include <iterator>
 #include <memory>
@@ -585,6 +588,82 @@ TEST_CASE("a damaged file of a V1 world is reported and not loaded", "[world]") 
     });
     CHECK_FALSE(found);
     CHECK(text.contains("bad save data"));
+}
+
+/// Cuts off files that the game reads at a load, loads them, and writes them again as a save does.
+/// The player must hear of it, and the save must keep what was there.
+TEST_CASE("a file that cannot be read is reported and kept", "[world][save]") {
+    auto* const w = g->get_active_world();
+    REQUIRE(w != nullptr);
+    struct damaged_file {
+        std::string path;
+        std::function<auto()->void> load;
+        std::string text = "{ ";
+    };
+    const auto files = std::vector<damaged_file>{
+        {"master.gsav",
+         [w]() {
+             w->read_from_file("master.gsav", [](std::istream& in) { g->unserialize_master(in); });
+         }},
+        {"master.gsav",
+         [w]() {
+             w->read_from_file("master.gsav", [](std::istream& in) { g->unserialize_master(in); });
+         },
+         R"({ "factions": [ { "id": "your_)"},
+        {"dimension_data.gsav",
+         [w]() {
+             w->read_from_file("dimension_data.gsav", [](std::istream& in) {
+                 g->unserialize_dimension_data(in);
+             });
+         }},
+        {base64_encode(g->u.get_save_id() + "_diary") + ".json",
+         []() { g->u.get_avatar_diary()->load(); }},
+        {base64_encode(g->u.get_save_id()) + ".sfm.json",
+         []() { get_safemode().load_character(); }},
+    };
+    for (const auto& [path, load, text] : files) {
+        CAPTURE(path, text);
+        const auto cleanup = on_out_of_scope([&]() {
+            remove_file(w->info->folder_path() + "/" + path);
+            remove_file(w->info->folder_path() + "/" + path + ".unreadable");
+        });
+        REQUIRE(w->write_to_file(path, [&](std::ostream& out) { out << text; }));
+        CHECK_FALSE(capture_debugmsg_during(load).empty());
+        REQUIRE(w->write_to_file(path, write_empty_json));
+        REQUIRE(w->file_exist(path + ".unreadable"));
+        CHECK(read_all(path + ".unreadable") == text);
+    }
+}
+
+/// Damages the stored bytes of a square. Every request for it must say so, as new land would take
+/// its place otherwise without a word, and the save with new land must keep the old bytes.
+TEST_CASE("a damaged square is reported and kept", "[world][sqlite][save]") {
+    auto place = temporary_world("damaged_square_", save_format::V2_COMPRESSED_SQLITE3);
+    auto w = world(&place.info);
+    w.allow_saves();
+    REQUIRE(w.write_map_omt("", dimension_save_omt, write_empty_json));
+    auto* map = static_cast<sqlite3*>(nullptr);
+    const auto close_map = on_out_of_scope([&]() { sqlite3_close(map); });
+    REQUIRE(sqlite3_open((place.info.folder_path() + "/map.sqlite3").c_str(), &map) == SQLITE_OK);
+    const auto run = [&](const char* sql) {
+        CAPTURE(sql);
+        REQUIRE(sqlite3_exec(map, sql, nullptr, nullptr, nullptr) == SQLITE_OK);
+        return sqlite3_changes(map);
+    };
+    REQUIRE(run("UPDATE files SET data = x'789c0bad'") == 1);
+    for (auto attempt = 0; attempt < 2; ++attempt) {
+        auto found = true;
+        const auto text = capture_debugmsg_during([&]() {
+            found = w.borrow_map_omt("", dimension_save_omt, read_empty_json);
+        });
+        CHECK_FALSE(found);
+        CHECK(text.contains(".map in map.sqlite3: "));
+    }
+    w.start_save_tx();
+    REQUIRE(w.write_map_omt("", dimension_save_omt, write_empty_json));
+    w.commit_save_tx();
+    CHECK(w.read_map_omt("", dimension_save_omt, read_empty_json));
+    CHECK(run("DELETE FROM files WHERE path LIKE '%.unreadable' AND data = x'789c0bad'") == 1);
 }
 
 TEST_CASE("delete_dimension_data removes sqlite dimension save data", "[world][sqlite]") {

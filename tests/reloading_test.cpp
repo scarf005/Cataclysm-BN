@@ -104,9 +104,9 @@ TEST_CASE("a reference finds an item that comes back", "[safe_reference][item]")
         text = save(*found);
         found = detached_ptr<item>();
         cleanup_arenas();
-        CHECK_FALSE(reference);
+        CHECK(reference.is_destroyed());
         found = load(text);
-        CHECK(reference);
+        CHECK_FALSE(reference.is_destroyed());
         CHECK(reference == *found);
         CHECK(save(*found) == text);
     }
@@ -131,7 +131,7 @@ TEST_CASE("an item that is gone leaves no reference in a save", "[safe_reference
         }
         gone = detached_ptr<item>();
         cleanup_arenas();
-        CHECK(!reference == !merged);
+        CHECK(reference.is_destroyed() == !merged);
     }
     other = detached_ptr<item>();
     cleanup_arenas();
