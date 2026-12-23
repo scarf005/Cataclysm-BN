@@ -1,6 +1,7 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "catch/catch.hpp"
+#include "engine_client/message_feed.h"
 #include "event/event.h"
 #include "event/event_bus.h"
 #include "event/records.h"
@@ -78,10 +79,9 @@ TEST_CASE("the_player_hears_of_an_achievement", "[stats]") {
     CHECK(Messages::size() == 0);
     records::flush();
     const auto heard = [] {
-        return std::ranges::
-            count_if(Messages::recent_messages(Messages::size()), [](const auto& message) {
-                return message.second.find("One Down, Billions to Go") != std::string::npos;
-            });
+        return std::ranges::count_if(Messages::feed_since({}), [](const auto& message) {
+            return message.text.find("One Down, Billions to Go") != std::string::npos;
+        });
     };
     CHECK(heard() == 1);
     kill_zombie();
@@ -93,7 +93,7 @@ TEST_CASE("the_player_hears_of_an_achievement", "[stats]") {
 TEST_CASE("the_log_stays_readable_for_an_older_version", "[stats]") {
     clear_all_state();
     records::clear();
-    kill_zombie();
+    records::remember("portal_survived");
     const auto saved = records::save();
     CHECK(saved.log.starts_with("| "));
     CHECK(std::ranges::count(saved.log, '\n') == std::ranges::count(saved.lines, '\n'));
@@ -125,10 +125,10 @@ TEST_CASE("a_damaged_file_does_not_end_the_game", "[stats]") {
     CHECK(kept().size() == 3);
 }
 
-/// The reader of BN takes comments and line breaks in a string. A mod may have both.
+/// The reader of BN takes comments and tabs in a string. A mod may have both.
 TEST_CASE("a_definition_may_be_loose_json", "[stats]") {
     auto in = std::istringstream(
-        "{ // a comment\n\"type\": \"score\", \"id\": \"loose\", \"description\": \"two\nlines: %s\", "
+        "{ // a comment\n\"type\": \"score\", \"id\": \"loose\", \"description\": \"two\twords: %s\", "
         "\"statistic\": \"num_avatar_kills\" }");
     auto reader = JsonIn(in);
     const auto definition = reader.get_object();

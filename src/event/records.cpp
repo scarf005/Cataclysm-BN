@@ -451,14 +451,16 @@ auto clear() -> void {
 auto load(const JsonObject& save) -> void {
     clear();
     auto& own = current();
-    if (save.has_object("stats_tracker")) {
-        own.saved.stats = save.get_object("stats_tracker").str();
-    }
+    const auto text_of_member = [&](const std::string& name) {
+        auto text = save.get_object(name).str();
+        // It ends with the comma if another member follows.
+        text.erase(text.rfind('}') + 1);
+        return text;
+    };
+    if (save.has_object("stats_tracker")) { own.saved.stats = text_of_member("stats_tracker"); }
     // Without this member the achievements would wait for the start of a game that began long ago.
     own.saved.achievements =
-        save.has_object("achievements_tracker")
-            ? save.get_object("achievements_tracker").str()
-            : "{}";
+        save.has_object("achievements_tracker") ? text_of_member("achievements_tracker") : "{}";
     own.kills = json_of(g->get_kill_tracker());
 }
 
