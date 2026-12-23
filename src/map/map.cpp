@@ -8653,6 +8653,8 @@ void map::build_map_cache(const int zlev, bool skip_lightmap) {
                 add_gpu_dirty_level(gpu_floor_dirty_levels, z);
             }
         }
+        // A floor hides or shows squares of other levels.
+        if (seen_cache_dirty) { invalidate_visibility_caches(); }
     }
 
     {
