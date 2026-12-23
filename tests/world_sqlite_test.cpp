@@ -451,7 +451,8 @@ TEST_CASE("a converted world keeps its documents", "[world][save]") {
         write_dimension_save_records(w, "");
         REQUIRE(w.write_to_file("master.gsav", write_text));
     }
-    convert_world(place.info.folder_path(), backup.info.folder_path());
+    CHECK(convert_world(place.info.folder_path(), backup.info.folder_path())
+          == backup.info.world_name);
     place.info.world_save_format = save_format::V2_COMPRESSED_SQLITE3;
     CHECK(file_exist(place.info.folder_path() + "/map.sqlite3"));
     for (auto* const info : {&place.info, &backup.info}) {

@@ -137,9 +137,17 @@ auto recover_worlds( const std::string &saves ) -> void
     }
 }
 
-auto convert_world( const std::string &folder, const std::string &backup ) -> void
+auto convert_world( const std::string &folder, const std::string &backup ) -> std::string
 {
-    ask( "world.convert", {{ "folder", path_parameter( folder ) }, { "backup", path_parameter( backup ) }} );
+    const auto answer = ask( "world.convert", {{ "folder", path_parameter( folder ) },
+        { "backup", path_parameter( backup ) }
+    } );
+    const auto &name = answer.result.at( "backup_name" );
+    if( name.is_array() ) {
+        const auto bytes = name.get<std::vector<uint8_t>>();
+        return std::string( bytes.begin(), bytes.end() );
+    }
+    return name.get<std::string>();
 }
 
 save_t::save_t( const std::string &name ): name( name ) {}

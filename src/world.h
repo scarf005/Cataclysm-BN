@@ -94,8 +94,8 @@ struct WORLDINFO {
 
 /// Finish or undo conversions that ended early in a folder of worlds.
 auto recover_worlds( const std::string &saves ) -> void;
-/// Give a V1 world the current format, and keep the old one in the folder `backup`. Throws.
-auto convert_world( const std::string &folder, const std::string &backup ) -> void;
+/// Give a V1 world the current format, and keep the old one in the requested backup folder if it fits. Returns its actual name.
+auto convert_world( const std::string &folder, const std::string &backup ) -> std::string;
 
 /// The save folder of a game. exp-server alone reads and writes it, and has one world open at a time.
 class world

@@ -1904,7 +1904,7 @@ void worldfactory::convert_to_v2( const std::string &worldname )
     old_world->world_saves = worldinfo->world_saves;
 
     try {
-        convert_world( worldinfo->folder_path(), old_world->folder_path() );
+        old_world->world_name = convert_world( worldinfo->folder_path(), old_world->folder_path() );
     } catch( const std::exception &err ) {
         popup( _( "World '%1$s' could not be converted: %2$s" ), worldname, err.what() );
         return;
