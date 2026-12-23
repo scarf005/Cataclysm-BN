@@ -48,6 +48,7 @@
 #include <mutex>
 #include <ranges>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -628,9 +629,12 @@ auto ask_ahead(const plan_options& options) -> void {
     auto made = early_squares{.dim = options.dim, .when = options.when, .entries = {}};
     for (const auto& [region, squares] : by_region) {
         auto request = request_for({.dim = options.dim, .region = region, .when = options.when});
-        for (const auto& part : squares | std::views::chunk(most_at_once)) {
+        // The libc++ of the Windows build has no std::views::chunk.
+        for (auto rest = std::span(squares); !rest.empty();) {
+            const auto part = rest.first(std::min(rest.size(), most_at_once));
+            rest = rest.subspan(part.size());
             // A single square gains nothing.
-            if (std::ranges::size(part) < 2) { continue; }
+            if (part.size() < 2) { continue; }
             request["squares"] = nlohmann::json(std::vector(part.begin(), part.end()));
             const auto answer = calculation::ask("mapgen.generate/1", request);
             if (!answer) {
@@ -639,7 +643,7 @@ auto ask_ahead(const plan_options& options) -> void {
                 continue;
             }
             const auto keep = [&](const nlohmann::json& found) {
-                for (const auto i : std::views::iota(size_t{0}, std::ranges::size(part))) {
+                for (const auto i : std::views::iota(size_t{0}, part.size())) {
                     const auto& square = part[i];
                     const auto at = square.at("position").get<std::array<int, 3>>();
                     made.entries[tripoint_abs_omt(at[0], at[1], at[2])] = {
