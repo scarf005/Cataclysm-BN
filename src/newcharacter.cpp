@@ -635,45 +635,17 @@ bool avatar::create( character_type type, const std::string &tempname )
             case 4:
                 result = set_traits( *this, points );
                 break;
-            case 5:
-                if( prof->forbids_bionics() || g->scen->forbids_bionics() ) {
-                    if( !has_any_magic( prof ) ||
-                        prof->forbids_spells() || g->scen->forbids_spells() ) {
-                        result = set_skills( *this, points );
-                    } else {
-                        result = set_magic( *this, points );
-                    }
-                } else {
-                    result = set_bionics( *this, points );
-                }
-                break;
-            case 6:
-                if( prof->forbids_bionics() || g->scen->forbids_bionics() ) {
-                    if( !has_any_magic( prof ) ||
-                        prof->forbids_spells() || g->scen->forbids_spells() ) {
-                        result = set_description( *this, allow_reroll, points );
-                    } else {
-                        result = set_skills( *this, points );
-                    }
-                } else if( !has_any_magic( prof ) ||
-                           prof->forbids_spells() || g->scen->forbids_spells() ) {
+            default:
+                // Skills and overview are always last. Only the two tabs before them can disappear.
+                if( tab == last_tab ) {
+                    result = set_description( *this, allow_reroll, points );
+                } else if( tab == last_tab - 1 ) {
                     result = set_skills( *this, points );
+                } else if( tab == 5 && !prof->forbids_bionics() && !g->scen->forbids_bionics() ) {
+                    result = set_bionics( *this, points );
                 } else {
                     result = set_magic( *this, points );
                 }
-                break;
-            case 7:
-                if( prof->forbids_bionics() || g->scen->forbids_bionics() ) {
-                    result = set_description( *this, allow_reroll, points );
-                } else if( !has_any_magic( prof ) ||
-                           prof->forbids_spells() || g->scen->forbids_spells() ) {
-                    result = set_description( *this, allow_reroll, points );
-                } else {
-                    result = set_skills( *this, points );
-                }
-                break;
-            case 8:
-                result = set_description( *this, allow_reroll, points );
                 break;
         }
 
@@ -1368,7 +1340,9 @@ tab_direction set_traits( avatar &u, points_left &points )
             } else {
                 page = 2;
             }
-            vStartingTraits[page].push_back( { traits_iter.id, false, false, g->scen->is_forbidden_trait( traits_iter.id ) } );
+            const auto forbidden = g->scen->is_forbidden_trait( traits_iter.id ) ||
+                                   u.prof->is_forbidden_trait( traits_iter.id );
+            vStartingTraits[page].push_back( { traits_iter.id, false, false, forbidden } );
         }
     }
     //If the third page is empty, only use the first two.
@@ -1670,7 +1644,10 @@ tab_direction set_traits( avatar &u, points_left &points )
             for( auto cbm : cbms_blocking_trait2 ) {
                 cbms_blocking_trait.push_back( cbm );
             }
-            const bool has_trait = u.has_trait( cur_trait );
+            const auto has_trait = u.has_trait( cur_trait );
+            const auto conflict = !has_trait && newcharacter::has_conflicting_trait( u, cur_trait );
+            const auto old = conflict ? newcharacter::find_swapped_trait( u, cur_trait ) : std::nullopt;
+            const auto refund = old ? ( *old )->points : 0;
 
             if( has_trait ) {
 
@@ -1692,31 +1669,6 @@ tab_direction set_traits( avatar &u, points_left &points )
                         popup( _( "You need to select 1 %s." ), mutation_type_display_name( *mandatory_type ) );
                     }
                 }
-            } else if( newcharacter::has_conflicting_trait( u, cur_trait ) ) {
-                const auto old_trait = newcharacter::find_swapped_trait( u, cur_trait );
-                if( !old_trait ) {
-                    popup( _( "You already picked a conflicting trait!" ) );
-                } else {
-                    // The old trait's points are refunded on removal, so check the limits as
-                    // they will be after the swap.
-                    const int old_points = ( *old_trait )->points;
-                    const int good_after_swap = num_good - std::max( old_points, 0 );
-                    const int bad_after_swap = num_bad - std::min( old_points, 0 );
-                    if( iCurWorkingPage == 0 && good_after_swap + mdata.points >
-                        max_trait_points && !points.is_freeform() ) {
-                        popup( vgettext( "Sorry, but you can only take %d point of advantages.",
-                                         "Sorry, but you can only take %d points of advantages.", max_trait_points ),
-                               max_trait_points );
-                    } else if( iCurWorkingPage != 0 && bad_after_swap + mdata.points <
-                               -max_trait_points && !points.is_freeform() ) {
-                        popup( vgettext( "Sorry, but you can only take %d point of disadvantages.",
-                                         "Sorry, but you can only take %d points of disadvantages.", max_trait_points ),
-                               max_trait_points );
-                    } else {
-                        newcharacter::remove_trait_and_refund( u, *old_trait, points, num_good, num_bad );
-                        inc_type = 1;
-                    }
-                }
             } else if( g->scen->is_forbidden_trait( cur_trait ) ) {
                 popup( _( "The scenario you picked prevents you from taking this trait!" ) );
             } else if( u.prof->is_forbidden_trait( cur_trait ) ) {
@@ -1732,19 +1684,25 @@ tab_direction set_traits( avatar &u, points_left &points )
                 }
                 popup( _( "The following bionics prevent you from taking this trait: %s." ),
                        enumerate_as_string( conflict_names ) );
-            } else if( iCurWorkingPage == 0 && num_good + mdata.points >
+            } else if( conflict && ( !old || g->scen->is_locked_trait( *old ) ||
+                                     u.prof->is_locked_trait( *old ) ) ) {
+                popup( _( "You already picked a conflicting trait!" ) );
+            } else if( iCurWorkingPage == 0 && num_good - std::max( refund, 0 ) + mdata.points >
                        max_trait_points && !points.is_freeform() ) {
                 popup( vgettext( "Sorry, but you can only take %d point of advantages.",
                                  "Sorry, but you can only take %d points of advantages.", max_trait_points ),
                        max_trait_points );
 
-            } else if( iCurWorkingPage != 0 && num_bad + mdata.points <
+            } else if( iCurWorkingPage != 0 && num_bad - std::min( refund, 0 ) + mdata.points <
                        -max_trait_points && !points.is_freeform() ) {
                 popup( vgettext( "Sorry, but you can only take %d point of disadvantages.",
                                  "Sorry, but you can only take %d points of disadvantages.", max_trait_points ),
                        max_trait_points );
 
             } else {
+                if( old ) {
+                    newcharacter::remove_trait_and_refund( u, *old, points, num_good, num_bad );
+                }
                 inc_type = 1;
             }
 
@@ -2798,9 +2756,13 @@ tab_direction set_profession( avatar &u, points_left &points,
                 desc_offset++;
             }
         } else if( action == "CONFIRM" ) {
-            // Remove traits from the previous profession
-            for( const trait_id &old_trait : u.prof->get_locked_traits() ) {
-                u.toggle_trait( old_trait );
+            for( const auto &perk : u.prof->get_perks() ) {
+                u.remove_perk( perk );
+            }
+            for( const auto &old_trait : u.prof->get_locked_traits() ) {
+                if( u.has_base_trait( old_trait ) && !g->scen->is_locked_trait( old_trait ) ) {
+                    u.toggle_trait( old_trait );
+                }
             }
             const int netPointCost = sorted_profs[cur_id]->point_cost() - u.prof->point_cost();
             u.prof = sorted_profs[cur_id];
@@ -3143,7 +3105,13 @@ tab_direction set_skills( avatar &u, points_left &points )
             if( level > 0 ) {
                 // For balance reasons, increasing a skill from level 0 gives 1 extra level for free, but
                 // decreasing it from level 2 forfeits the free extra level (thus changes it to 0)
-                u.mod_skill_level( currentSkill->ident(), level == 2 ? -2 : -1 );
+                const auto &id = currentSkill->ident();
+                auto &skill = u.get_skill_level_object( id );
+                if( const auto before = points.previous_skills.find( id );
+                    before != points.previous_skills.end() ) {
+                    skill = before->second;
+                }
+                skill.level( level == 2 ? 0 : level - 1 );
                 // Done *after* the decrementing to get the original cost for incrementing back.
                 points.skill_points += skill_increment_cost( u, currentSkill->ident() );
             }
@@ -3152,7 +3120,10 @@ tab_direction set_skills( avatar &u, points_left &points )
             if( level < MAX_SKILL ) {
                 points.skill_points -= skill_increment_cost( u, currentSkill->ident() );
                 // For balance reasons, increasing a skill from level 0 gives 1 extra level for free
-                u.mod_skill_level( currentSkill->ident(), level == 0 ? +2 : +1 );
+                const auto &id = currentSkill->ident();
+                auto &skill = u.get_skill_level_object( id );
+                points.previous_skills.try_emplace( id, skill );
+                skill.level( level == 0 ? 2 : level + 1 );
             }
         } else if( action == "SCROLL_DOWN" ) {
             selected++;
@@ -4875,7 +4846,7 @@ void newcharacter::add_traits( Character &ch, points_left &points )
     for( const trait_id &tr : ch.prof->get_locked_traits() ) {
         if( !ch.has_trait( tr ) ) {
             ch.toggle_trait( tr );
-        } else {
+        } else if( !g->scen->is_locked_trait( tr ) ) {
             points.trait_points += tr->points;
         }
     }
@@ -5069,6 +5040,12 @@ void reset_scenario( avatar &u, const scenario *scen )
     u.dex_max = 8;
     u.int_max = 8;
     u.per_max = 8;
+    for( const auto &perk : u.prof->get_perks() ) {
+        u.remove_perk( perk );
+    }
+    for( const auto &perk : g->scen->get_perks() ) {
+        u.remove_perk( perk );
+    }
     g->scen = scen;
     u.prof = default_prof;
     u.set_base_age( random_age_for_profession( *u.prof ) );
@@ -5080,6 +5057,11 @@ void reset_scenario( avatar &u, const scenario *scen )
     u.clear_mutations();
     u.recalc_hp();
     u.clear_skills();
+    auto capacity = 0_J;
+    for( const auto &bio : u.get_bionic_collection() ) {
+        capacity += bio.id->capacity;
+    }
+    u.mod_max_power_level( -std::min( capacity, u.get_max_power_level() ) );
     u.clear_bionics();
     newcharacter::add_traits( u );
     newcharacter::add_perks( u );
@@ -5095,6 +5077,7 @@ points_left::points_left()
 
 void points_left::init_from_options()
 {
+    previous_skills.clear();
     stat_points = get_option<int>( "INITIAL_STAT_POINTS" );
     trait_points = get_option<int>( "INITIAL_TRAIT_POINTS" );
     skill_points = get_option<int>( "INITIAL_SKILL_POINTS" );

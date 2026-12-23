@@ -8,6 +8,8 @@
 #include "mod_manager.h"
 #include "options_helpers.h"
 #include "player_helpers.h"
+#include "skill.h"
+#include "units/units_utility.h"
 #include "utils/path_info.h"
 #include "worldfactory.h"
 
@@ -309,6 +311,111 @@ TEST_CASE(
         });
     CHECK(stage == 4);
     CHECK(made == nullptr);
+}
+
+/// Buy and undo choices on the same tabs a player uses. The test scenario shares a
+/// trait with one job and forbids a different choice from the one the job forbids.
+TEST_CASE(
+    "changing character choices removes only their grants",
+    "[menu_screens][new_character][creation_choices]") {
+    auto& you = get_avatar();
+    clear_avatar();
+    const auto restore_avatar = on_out_of_scope([] { clear_avatar(); });
+    const auto restore_scenario = restore_on_out_of_scope<const scenario*>(g->scen);
+    const auto restore_name = restore_on_out_of_scope<std::string>(you.name);
+    const auto restore_prof = restore_on_out_of_scope<profession_id>(you.prof);
+    const auto restore_male = restore_on_out_of_scope<bool>(you.male);
+    const auto pools = override_option("CHARACTER_POINT_POOLS", "any");
+    const auto guard = screen_guard{};
+    const auto perk = perk_id("test_choice_perk");
+    const auto cooking = skill_id("cooking");
+    auto stage = 0;
+    auto points = std::string{};
+    auto made = true;
+    open_stack(
+        [&] { made = you.create(character_type::CUSTOM); },
+        [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
+            if (snapshot.context == "YESNO") { return choose(snapshot, yes_row); }
+            if (screen.kind != "new_character") {
+                CAPTURE(stage, snapshot.context, snapshot.message);
+                REQUIRE((stage == 9 || stage == 10));
+                REQUIRE(snapshot.choices.size() == 1);
+                REQUIRE(snapshot.choices.front().id == "acknowledge");
+                return choose(snapshot, "acknowledge");
+            }
+            const auto tab = selected_tab(screen, "newchar:tabs");
+            if (tab == "magic") { return run_action(stage < 16 ? "NEXT_TAB" : "PREV_TAB"); }
+            const auto pick = [&](const std::string& kind, const std::string& id) {
+                return invoke_event(
+                    screen, "bn:activate:newchar:" + kind + "_pick", {.row = kind + ":" + id});
+            };
+            CAPTURE(tab, stage);
+            switch (stage++) {
+                case 0:
+                    return run_action("NEXT_TAB");
+                case 1:
+                    return pick("scenario", "test_shared_trait");
+                case 2:
+                    REQUIRE(you.has_trait(trait_id("test_choice_shared")));
+                    points = stat_value(screen, "newchar", "trait_points");
+                    return run_action("NEXT_TAB");
+                case 3:
+                    return pick("profession", "test_choice_job_perk");
+                case 4:
+                    REQUIRE(you.has_perk(perk));
+                    return pick("profession", "test_shared_trait");
+                case 5:
+                    CHECK_FALSE(you.has_perk(perk));
+                    CHECK(stat_value(screen, "newchar", "trait_points") == points);
+                    return run_action("NEXT_TAB");
+                case 6:
+                    return run_action("NEXT_TAB");
+                case 7:
+                    return pick("trait", "test_choice_first");
+                case 8:
+                    REQUIRE(you.has_trait(trait_id("test_choice_first")));
+                    return pick("trait", "test_choice_scenario");
+                case 9:
+                    CHECK_FALSE(you.has_trait(trait_id("test_choice_scenario")));
+                    return pick("trait", "test_choice_job");
+                case 10:
+                    CHECK_FALSE(you.has_trait(trait_id("test_choice_job")));
+                    CHECK(you.has_trait(trait_id("test_choice_first")));
+                    return run_action("NEXT_TAB");
+                case 11:
+                    you.set_max_power_level(1_kJ);
+                    return pick("bionic", "test_choice_storage");
+                case 12:
+                    REQUIRE(you.get_max_power_level() == 101_kJ);
+                    return run_action("NEXT_TAB");
+                case 13:
+                    REQUIRE(you.get_skill_level_object(cooking).highestLevel() == 0);
+                    return invoke_event(screen, "newchar:skill_raise", {.row = "skill:cooking"});
+                case 14:
+                    REQUIRE(you.get_skill_level(cooking, true) == 2);
+                    return invoke_event(screen, "newchar:skill_lower", {.row = "skill:cooking"});
+                case 15:
+                    CHECK(you.get_skill_level(cooking, true) == 0);
+                    CHECK(you.get_skill_level_object(cooking).highestLevel() == 0);
+                    return run_action("PREV_TAB");
+                case 16:
+                case 17:
+                case 18:
+                case 19:
+                    return run_action("PREV_TAB");
+                case 20:
+                    return pick("scenario", "evacuee");
+                case 21:
+                    CHECK_FALSE(you.has_bionic(bionic_id("test_choice_storage")));
+                    CHECK(you.get_max_power_level() == 1_kJ);
+                    return run_action("QUIT");
+                default:
+                    FAIL("character creation outlived its quit");
+                    return run_action("QUIT");
+            }
+        });
+    CHECK(stage == 22);
+    CHECK_FALSE(made);
 }
 
 /// Character creation shows its tabs, with the shown one selected, and the points left as stats.

@@ -188,6 +188,55 @@ auto fake_weather(const json& request) -> std::string {
 
 } // namespace
 
+/// Roll a profession with fewer tabs while on Overview. The player must still see
+/// Overview and be able to cancel rather than starting a game without confirming.
+TEST_CASE("a reroll with fewer tabs stays on overview", "[new_character][creation_choices]") {
+    using namespace client_screen_test;
+    clear_all_state();
+    auto& you = get_avatar();
+    const auto restore = restore_on_out_of_scope<const scenario*>(g->scen);
+    const auto restore_name = restore_on_out_of_scope<std::string>(you.name);
+    const auto restore_prof = restore_on_out_of_scope<profession_id>(you.prof);
+    const auto restore_male = restore_on_out_of_scope<bool>(you.male);
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    // The definition cache outlives the scripted connection. Register on the real server first.
+    auto points = points_left{};
+    REQUIRE(creation::change(you, points, "custom"));
+    const auto guard = screen_guard{};
+    const auto server = scripted_server([](const json& request) {
+        if (request.at("method") == "creation.define/1") {
+            return line_of(request, {{"result", {{"warnings", json::array()}}}});
+        }
+        if (request.at("method") != "creation.act/1") { return std::string{}; }
+        const auto& params = request.at("params");
+        auto result = params.at("template");
+        const auto shorter = params.at("act").at("roll").at("any_scenario") == false;
+        result[1]["profession"] = shorter ? "test_choice_no_bionics" : "unemployed";
+        result[1]["scenario"] = "test_shared_trait";
+        result[1]["name"] = "Ada";
+        return line_of(request, {{"result", result}});
+    });
+    auto stage = 0;
+    auto made = true;
+    open_stack([&] { made = you.create(character_type::RANDOM); },
+               [&](const snapshot_t& snapshot, const screen_view& screen) {
+                   if (snapshot.context == "YESNO") { return choose(snapshot, "option:0"); }
+                   REQUIRE(screen.root);
+                   REQUIRE(engine_client::find_component(*screen.root, "newchar:overview"));
+                   const auto* tabs = engine_client::find_component(*screen.root, "newchar:tabs");
+                   REQUIRE(tabs);
+                   const auto& list = std::get<engine_client::tabs_body>(tabs->body).tabs;
+                   const auto bionics = std::ranges::any_of(list, [](const auto& tab) {
+                       return tab.id == "bionics";
+                   });
+                   REQUIRE(stage < 2);
+                   CHECK(bionics == (stage == 0));
+                   return run_action(stage++ == 0 ? "REROLL_CHARACTER" : "QUIT");
+               });
+    CHECK(stage == 2);
+    CHECK_FALSE(made);
+}
+
 /// A bad answer must leave the previous character playable. Send an incomplete template or
 /// fail partway through the points header, after one field has already changed.
 TEST_CASE("a malformed character answer preserves the draft", "[calculation][new_character]") {

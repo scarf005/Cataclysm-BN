@@ -1,8 +1,10 @@
 #pragma once
 
+#include <map>
 #include <optional>
 #include <string>
 
+#include "skill.h"
 #include "type_id.h"
 
 class Character;
@@ -11,6 +13,8 @@ struct points_left {
     int stat_points = 0;
     int trait_points = 0;
     int skill_points = 0;
+    /// Preserve prior experience when a player takes back levels bought in this draft.
+    std::map<skill_id, SkillLevel> previous_skills;
 
     enum point_limit : int {
         FREEFORM = 0,
@@ -36,7 +40,7 @@ namespace newcharacter
 {
 /**
  * Adds mandatory scenario and profession traits unless character already has them.
- * And if they do, refunds the points.
+ * Refunds only a trait the player paid for before choosing the profession.
  */
 void add_traits( Character &ch );
 void add_traits( Character &ch, points_left &points );
