@@ -100,6 +100,17 @@
       },
     ],
   },
+  {
+    "id": "test_f_canvas_floor",
+    "type": "furniture",
+    "name": "TEST canvas floor",
+    "description": "A transparent furniture that is a roof over its tile.",
+    "symbol": "#",
+    "color": "white",
+    "move_cost_mod": 0,
+    "required_str": -1,
+    "flags": ["TRANSPARENT", "SUN_ROOF_ABOVE", "FLAT"],
+  },
   { "id": "test_plank_sign", "type": "construction_group", "name": "TEST plank sign" },
   {
     "id": "test_plank_sign",

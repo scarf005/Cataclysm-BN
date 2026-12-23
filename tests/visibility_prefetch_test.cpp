@@ -1,6 +1,7 @@
 #include "../src/map/map.h"
 #include "avatar.h"
 #include "calendar.h"
+#include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "game.h"
 #include "map/lightmap.h"
@@ -172,11 +173,18 @@ TEST_CASE("visibility_prefetch_matches_fresh_pass_after_change", "[vision]") {
     }
 }
 
-/// Takes away a floor above the player that hides the sky. The next map caches are built without
-/// the lightmap, as in a wait that skips time. The full build after it must show the same as before
-/// there was a floor. The GPU has its own copy of the floors, and an old copy still hides the sky.
-TEST_CASE("a_roof_removed_in_a_build_without_lightmap_hides_nothing", "[vision]") {
+/// Hides the sky with a floor above the player and takes it away again. The GPU has its own copy of
+/// the floors, and an old copy shows the wrong sky. A full map build must renew it also when only
+/// the floors changed, as with canvas under the player, or when the build before had no lightmap,
+/// as in a wait that skips time. The CPU has no copy, so a run without a GPU does not test this.
+TEST_CASE("a_roof_hides_the_sky_only_while_it_is_there", "[vision]") {
     clear_all_state();
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+#if defined(CATA_SDL)
+    if (!cata_compute::uses_sdl_gpu_compute()) {
+        WARN("no GPU: its copy of the floors is untested");
+    }
+#endif
     auto& here = get_map();
     const auto p = tripoint_bub_ms(60, 60, 0);
     g->place_player(p);
@@ -184,16 +192,25 @@ TEST_CASE("a_roof_removed_in_a_build_without_lightmap_hides_nothing", "[vision]"
     g->reset_light_level();
     const auto seen_above = [&] {
         here.build_map_cache(p.z());
+        // The CPU marks only the built level.
+        here.invalidate_visibility_caches();
         here.update_visibility_cache(p.z() + 2);
         return here.access_cache(p.z() + 2).visibility_cache;
     };
-    const auto above = p + tripoint_above;
-    const auto air = here.ter(above);
     const auto open = seen_above();
-    here.ter_set(above, ter_id("test_t_explosion_roof"));
-    CHECK((seen_above() != open));
-    here.ter_set(above, air);
-    here.build_map_cache(p.z(), true);
+    SECTION("terrain, with a build without lightmap") {
+        const auto above = p + tripoint_above;
+        const auto air = here.ter(above);
+        here.ter_set(above, ter_id("test_t_explosion_roof"));
+        CHECK((seen_above() != open));
+        here.ter_set(above, air);
+        here.build_map_cache(p.z(), true);
+    }
+    SECTION("furniture that changes nothing but the floor") {
+        here.furn_set(p, furn_id("test_f_canvas_floor"));
+        CHECK((seen_above() != open));
+        here.furn_set(p, furn_id("f_null"));
+    }
     CHECK((seen_above() == open));
 }
 
