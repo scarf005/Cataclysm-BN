@@ -16,6 +16,7 @@
 #include "map/map.h"
 #include "map_helpers.h"
 #include "mcp/mcp_session.h"
+#include "overmap/overmapbuffer.h"
 #include "player_activity.h"
 #include "player_helpers.h"
 #include "requirements.h"
@@ -324,6 +325,46 @@ TEST_CASE("one tool does not pay twice with the same charges", "[crafting][conse
     CHECK(menus_before_taking([&] { crafting::consume_requirements(you, needed); }) == 0);
     CHECK(you.charges_of(welder) == 50);
     CHECK(you.charges_of(torch) == 50);
+}
+
+/// Connecting two places without a grid costs twice the cable of one. With the cable of one, the
+/// tool must refuse, take nothing and leave them apart.
+TEST_CASE("a grid connection needs all of its cable", "[iuse][conservation]") {
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = reset();
+    const auto& cost = requirement_id("add_grid_connection").obj();
+    const auto& cable = cost.get_components().front().front();
+    const auto& solder = cost.get_tools().front().at(1);
+    you.i_add(item::spawn(cable.type, calendar::turn, cable.count));
+    you.i_add(item::spawn(solder.type, calendar::turn, 2 * solder.count));
+    auto& tool = you.i_add(item::spawn("test_grid_tool"));
+    you.invalidate_crafting_inventory();
+    const auto connections = [&] {
+        return get_overmapbuffer(you.get_dimension())
+            .electric_grid_connectivity_at(project_to<coords::omt>(you.abs_pos()));
+    };
+    REQUIRE(connections().empty());
+    const auto before = things();
+    const auto screen = screen_guard{};
+    auto reads = 0;
+    const auto message = capture_debugmsg_during([&] {
+        open_stack([&] { you.invoke_item(&tool, "MODIFY_GRID_CONNECTIONS"); },
+                   [&](const snapshot_t&, const screen_view&) -> input_event {
+                       // The direction, a yes if it asks to go on, and what closes the refusal.
+                       switch (reads++) {
+                           case 0:
+                               return run_action("CONFIRM");
+                           case 1:
+                               return input_event('Y', input_event_t::keyboard);
+                           default:
+                               return input_event(KEY_ESCAPE, input_event_t::keyboard);
+                       }
+                   });
+    });
+    CHECK(message.empty());
+    CHECK(reads > 1);
+    CHECK(connections().empty());
+    CHECK(things() == before);
 }
 
 /// A Lua script takes a plank and then a plank or a panel. The player closes the menu for the

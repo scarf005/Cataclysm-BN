@@ -24,6 +24,13 @@
     "initial_charges": 200,
     "max_charges": 200,
   },
+  {
+    "id": "test_grid_tool",
+    "type": "TOOL",
+    "copy-from": "test_charged_welder",
+    "name": "TEST grid tool",
+    "use_action": "MODIFY_GRID_CONNECTIONS",
+  },
   { "id": "test_charged_torch", "type": "TOOL", "copy-from": "test_charged_welder", "name": "TEST charged torch" },
   {
     "id": "test_plank_frame",
