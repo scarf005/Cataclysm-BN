@@ -1153,6 +1153,8 @@ void cata::detail::reg_time_types( sol::state &lua )
         luna::set_fx( ut, "sunrise", []( const time_point & tp ) { return sunrise( tp ); } );
         luna::set_fx( ut, "sunset", []( const time_point & tp ) { return sunset( tp ); } );
         luna::set_fx( ut, "moon_phase", &get_moon_phase );
+        DOC( "Number of the season: 0 is spring, 1 summer, 2 autumn and 3 winter. Unlike `season`, it does not depend on the language." );
+        luna::set_fx( ut, "season_index", []( const time_point & tp ) -> int { return season_of_year( tp ); } );
         luna::set_fx( ut, "season", []( const time_point & tp ) { return calendar::name_season( season_of_year( tp ) ); } );
 
 

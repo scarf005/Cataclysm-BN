@@ -232,6 +232,8 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         SET_MEMB_RO( zombify_into );
         DOC( "Type this one becomes when fungalized. If none, the id is empty and not null: check `is_valid()`, not `is_null()`." );
         SET_MEMB_RO( fungalize_into );
+        DOC( "Ammo this type spawns with, such as the milk of a cow." );
+        luna::set_fx( ut, "starting_ammo", []( const UT_CLASS & x ) -> std::map<itype_id, int> { return x.starting_ammo; } );
         DOC( "Base maximum hit points." );
         SET_MEMB_RO( hp );
         DOC( "Base speed. A human has 100." );

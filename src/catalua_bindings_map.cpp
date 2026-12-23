@@ -451,6 +451,12 @@ void cata::detail::reg_map( sol::state &lua )
             m.add_item_or_charges( p, std::move( new_item ) );
         } );
 
+        DOC( "Creates items of an item group at a position on the map. Returns the created items." );
+        luna::set_fx( ut, "create_item_group_at", []( map & m, const tripoint_bub_ms & p,
+        const std::string & group ) -> std::vector<item *> {
+            return m.put_items_from_loc( item_group_id( group ), p, calendar::turn );
+        } );
+
         DOC( "Spawns a random artifact at a position on the map." );
         luna::set_fx( ut, "spawn_artifact_at", []( map & m, const tripoint_bub_ms & p ) -> void {
             m.spawn_artifact( p );

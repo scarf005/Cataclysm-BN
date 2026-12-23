@@ -18,6 +18,9 @@ game.iuse_functions["OBJ_VAR_VIEWER"] = function(...) return mod.item_var_viewer
 game.examine_functions["PLUMBING_SHOWER_EXAMINE"] = function(...) return mod.plumbing.examine_shower(...) end
 game.examine_functions["PLUMBING_BATHTUB_EXAMINE"] = function(...) return mod.plumbing.examine_bathtub(...) end
 game.activity_functions["PLUMBING_FINISH_WASH"] = function(...) return mod.plumbing.finish_wash(...) end
+for name, finish in pairs(require("lua/activities")) do
+  game.activity_functions[name] = finish
+end
 game.bionic_functions["bio_minirose"] = { on_activate = function(...) return mod.minirose.on_activate(...) end }
 
 gapi.add_on_every_x_hook(TimeDuration.from_turns(1), function(...)

@@ -446,6 +446,8 @@ void reg_item( sol::state &lua )
         luna::set_fx( ut, "is_stackable", sol::resolve<bool() const> ( &item::count_by_charges ) );
 
         luna::set( ut, "charges", &item::charges );
+        DOC( "How badly poisoned the item is. Takes effect with the flag `HIDDEN_POISON`." );
+        luna::set( ut, "poison", &item::poison );
 
         SET_FX( energy_remaining );
 

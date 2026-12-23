@@ -7,14 +7,14 @@
     "suspendable": false,
     "verbose_tooltip": false,
     "bubble_size_effect": "idle",
-    "rest_amount": 0.1
+    "rest_amount": 0.1,
   },
   {
     "id": "ACT_RELOAD",
     "type": "activity_type",
     "verb": "reloading",
     "suspendable": false,
-    "complex_moves": { "speed": true, "stats": [ [ "DEX" ] ] }
+    "complex_moves": { "speed": true, "stats": [["DEX"]] },
   },
   {
     "id": "ACT_FIND_MOUNT",
@@ -23,7 +23,7 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_READ",
@@ -33,10 +33,10 @@
     "refuel_fires": true,
     "auto_needs": true,
     "morale_blocked": true,
-    "complex_moves": { "light": true, "speed": true, "stats": [ [ "INT" ] ], "morale": true },
+    "complex_moves": { "light": true, "speed": true, "stats": [["INT"]], "morale": true },
     "verbose_tooltip": false,
     "bubble_size_effect": "idle",
-    "rest_amount": 0.1
+    "rest_amount": 0.1,
   },
   {
     "id": "ACT_MULTIPLE_CONSTRUCTION",
@@ -47,7 +47,7 @@
     "no_resume": true,
     "multi_activity": true,
     "auto_needs": true,
-    "bubble_size_effect": "mobile"
+    "bubble_size_effect": "mobile",
   },
   {
     "id": "ACT_MULTIPLE_MINE",
@@ -57,7 +57,7 @@
     "suspendable": false,
     "no_resume": true,
     "multi_activity": true,
-    "bubble_size_effect": "mobile"
+    "bubble_size_effect": "mobile",
   },
   {
     "id": "ACT_TIDY_UP",
@@ -65,7 +65,7 @@
     "verb": "tidying up",
     "special": true,
     "verbose_tooltip": false,
-    "bubble_size_effect": "mobile"
+    "bubble_size_effect": "mobile",
   },
   {
     "id": "ACT_VEHICLE_DECONSTRUCTION",
@@ -76,7 +76,7 @@
     "no_resume": true,
     "multi_activity": true,
     "rooted": true,
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_VEHICLE_REPAIR",
@@ -87,7 +87,7 @@
     "no_resume": true,
     "multi_activity": true,
     "rooted": true,
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_MULTIPLE_CHOP_PLANKS",
@@ -98,7 +98,7 @@
     "no_resume": true,
     "multi_activity": true,
     "auto_needs": true,
-    "bubble_size_effect": "mobile"
+    "bubble_size_effect": "mobile",
   },
   {
     "id": "ACT_MULTIPLE_BUTCHER",
@@ -109,7 +109,7 @@
     "no_resume": true,
     "multi_activity": true,
     "auto_needs": true,
-    "bubble_size_effect": "mobile"
+    "bubble_size_effect": "mobile",
   },
   {
     "id": "ACT_MULTIPLE_DISSECT",
@@ -120,7 +120,7 @@
     "no_resume": true,
     "multi_activity": true,
     "auto_needs": true,
-    "bubble_size_effect": "mobile"
+    "bubble_size_effect": "mobile",
   },
   {
     "id": "ACT_MULTIPLE_CHOP_TREES",
@@ -131,7 +131,7 @@
     "no_resume": true,
     "multi_activity": true,
     "auto_needs": true,
-    "bubble_size_effect": "mobile"
+    "bubble_size_effect": "mobile",
   },
   {
     "id": "ACT_MULTIPLE_FISH",
@@ -140,7 +140,7 @@
     "special": true,
     "auto_needs": true,
     "bubble_size_effect": "mobile",
-    "rest_amount": 0.1
+    "rest_amount": 0.1,
   },
   {
     "id": "ACT_GENERIC_GAME",
@@ -149,7 +149,7 @@
     "rooted": true,
     "verbose_tooltip": false,
     "bubble_size_effect": "idle",
-    "rest_amount": 0.1
+    "rest_amount": 0.1,
   },
   {
     "id": "ACT_GAME",
@@ -158,7 +158,7 @@
     "rooted": true,
     "verbose_tooltip": false,
     "bubble_size_effect": "idle",
-    "rest_amount": 0.1
+    "rest_amount": 0.1,
   },
   {
     "id": "ACT_WAIT",
@@ -171,7 +171,7 @@
     "verbose_tooltip": false,
     "bubble_size_effect": "idle",
     "rest_amount": 0.1,
-    "suppress_comfort_lines": true
+    "suppress_comfort_lines": true,
   },
   {
     "id": "ACT_WASH_SELF",
@@ -181,7 +181,7 @@
     "no_resume": true,
     "verbose_tooltip": false,
     "bubble_size_effect": "idle",
-    "rest_amount": 0.1
+    "rest_amount": 0.1,
   },
   {
     "id": "ACT_CRAFT",
@@ -191,8 +191,16 @@
     "refuel_fires": true,
     "auto_needs": true,
     "morale_blocked": true,
-    "complex_moves": { "max_assistants": 4, "bench": true, "light": true, "speed": true, "skills": true, "qualities": true, "morale": true },
-    "bubble_size_effect": "idle"
+    "complex_moves": {
+      "max_assistants": 4,
+      "bench": true,
+      "light": true,
+      "speed": true,
+      "skills": true,
+      "qualities": true,
+      "morale": true,
+    },
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_DISASSEMBLE",
@@ -203,8 +211,16 @@
     "refuel_fires": true,
     "auto_needs": true,
     "morale_blocked": true,
-    "complex_moves": { "max_assistants": 4, "bench": true, "light": true, "speed": true, "skills": true, "qualities": true, "morale": true },
-    "bubble_size_effect": "idle"
+    "complex_moves": {
+      "max_assistants": 4,
+      "bench": true,
+      "light": true,
+      "speed": true,
+      "skills": true,
+      "qualities": true,
+      "morale": true,
+    },
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_BUTCHER",
@@ -216,11 +232,11 @@
       "max_assistants": 4,
       "light": true,
       "speed": true,
-      "skills": [ [ "survival" ] ],
-      "stats": [ [ "DEX" ] ],
-      "qualities": [ [ "BUTCHER" ] ]
+      "skills": [["survival"]],
+      "stats": [["DEX"]],
+      "qualities": [["BUTCHER"]],
     },
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_BUTCHER_FULL",
@@ -232,11 +248,11 @@
       "max_assistants": 4,
       "light": true,
       "speed": true,
-      "skills": [ [ "survival" ] ],
-      "stats": [ [ "DEX" ] ],
-      "qualities": [ [ "BUTCHER" ] ]
+      "skills": [["survival"]],
+      "stats": [["DEX"]],
+      "qualities": [["BUTCHER"]],
     },
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_FIELD_DRESS",
@@ -248,11 +264,11 @@
       "max_assistants": 2,
       "light": true,
       "speed": true,
-      "skills": [ [ "survival" ] ],
-      "stats": [ [ "DEX" ] ],
-      "qualities": [ [ "BUTCHER" ] ]
+      "skills": [["survival"]],
+      "stats": [["DEX"]],
+      "qualities": [["BUTCHER"]],
     },
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_BLEED",
@@ -260,9 +276,9 @@
     "verb": "bleeding",
     "auto_needs": true,
     "morale_blocked": true,
-    "complex_moves": { "skills": [ [ "survival" ] ] },
+    "complex_moves": { "skills": [["survival"]] },
     "bubble_size_effect": "idle",
-    "//": "the only way to bleed corpse 'faster' is making a proper cut"
+    "//": "the only way to bleed corpse 'faster' is making a proper cut",
   },
   {
     "id": "ACT_SKIN",
@@ -274,11 +290,11 @@
       "max_assistants": 2,
       "light": true,
       "speed": true,
-      "skills": [ [ "survival" ] ],
-      "stats": [ [ "DEX" ] ],
-      "qualities": [ [ "BUTCHER" ] ]
+      "skills": [["survival"]],
+      "stats": [["DEX"]],
+      "qualities": [["BUTCHER"]],
     },
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_QUARTER",
@@ -290,11 +306,11 @@
       "max_assistants": 3,
       "light": true,
       "speed": true,
-      "skills": [ [ "survival" ] ],
-      "stats": [ [ "STR" ] ],
-      "qualities": [ [ "BUTCHER" ] ]
+      "skills": [["survival"]],
+      "stats": [["STR"]],
+      "qualities": [["BUTCHER"]],
     },
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_DISMEMBER",
@@ -305,11 +321,11 @@
     "complex_moves": {
       "max_assistants": 8,
       "speed": true,
-      "skills": [ [ "survival" ] ],
-      "stats": [ [ "STR" ] ],
-      "qualities": [ [ "BUTCHER" ] ]
+      "skills": [["survival"]],
+      "stats": [["STR"]],
+      "qualities": [["BUTCHER"]],
     },
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_DISSECT",
@@ -321,11 +337,11 @@
       "max_assistants": 3,
       "light": true,
       "speed": true,
-      "skills": [ [ "firstaid" ] ],
-      "stats": [ [ "PER" ], [ "DEX" ] ],
-      "qualities": [ [ "CUT_FINE", -60 ] ]
+      "skills": [["firstaid"]],
+      "stats": [["PER"], ["DEX"]],
+      "qualities": [["CUT_FINE", -60]],
     },
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_LONGSALVAGE",
@@ -334,16 +350,17 @@
     "no_resume": true,
     "refuel_fires": true,
     "auto_needs": true,
-    "complex_moves": { "speed": true, "bench": true, "light": true, "skills": [ [ "fabrication" ] ], "qualities": true },
-    "bubble_size_effect": "mobile"
+    "complex_moves": { "speed": true, "bench": true, "light": true, "skills": [["fabrication"]], "qualities": true },
+    "bubble_size_effect": "mobile",
   },
   {
     "id": "ACT_FORAGE",
     "type": "activity_type",
     "verb": "foraging",
-    "complex_moves": { "light": true, "speed": true, "skills": [ [ "survival" ] ], "stats": [ [ "PER" ] ] },
+    "on_finish": "FORAGE_FINISH",
+    "complex_moves": { "light": true, "speed": true, "skills": [["survival"]], "stats": [["PER"]] },
     "verbose_tooltip": false,
-    "bubble_size_effect": "mobile"
+    "bubble_size_effect": "mobile",
   },
   {
     "id": "ACT_BUILD",
@@ -353,21 +370,21 @@
     "verb": "constructing",
     "morale_blocked": true,
     "complex_moves": { "max_assistants": 8, "light": true, "speed": true, "skills": true, "qualities": true },
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_VEHICLE",
     "type": "activity_type",
     "verb": "interacting with the vehicle",
     "complex_moves": { "speed": true },
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_TRAIN",
     "type": "activity_type",
     "verb": "training",
-    "complex_moves": { "speed": true, "skills": [ [ "melee" ] ], "stats": [ [ "INT" ] ] },
-    "bubble_size_effect": "idle"
+    "complex_moves": { "speed": true, "skills": [["melee"]], "stats": [["INT"]] },
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_SOCIALIZE",
@@ -376,7 +393,7 @@
     "rooted": true,
     "verbose_tooltip": false,
     "bubble_size_effect": "idle",
-    "rest_amount": 0.1
+    "rest_amount": 0.1,
   },
   {
     "id": "ACT_WAIT_WEATHER",
@@ -388,14 +405,14 @@
     "verbose_tooltip": false,
     "bubble_size_effect": "idle",
     "rest_amount": 0.1,
-    "suppress_comfort_lines": true
+    "suppress_comfort_lines": true,
   },
   {
     "id": "ACT_FIRSTAID",
     "type": "activity_type",
     "verb": "using first aid",
-    "complex_moves": { "max_assistants": 1, "light": true, "speed": true, "skills": [ [ "firstaid" ] ] },
-    "bubble_size_effect": "mobile"
+    "complex_moves": { "max_assistants": 1, "light": true, "speed": true, "skills": [["firstaid"]] },
+    "bubble_size_effect": "mobile",
   },
   {
     "id": "ACT_FISH",
@@ -403,23 +420,23 @@
     "verb": "fishing",
     "rooted": true,
     "suspendable": false,
-    "complex_moves": { "light": true, "morale": true, "speed": true, "skills": [ [ "survival" ] ], "stats": [ [ "PER" ] ] },
+    "complex_moves": { "light": true, "morale": true, "speed": true, "skills": [["survival"]], "stats": [["PER"]] },
     "bubble_size_effect": "idle",
-    "rest_amount": 0.1
+    "rest_amount": 0.1,
   },
   {
     "id": "ACT_PICKAXE",
     "type": "activity_type",
     "verb": "mining",
-    "complex_moves": { "max_assistants": 4, "light": true, "speed": true, "stats": [ [ "STR" ] ] },
-    "bubble_size_effect": "idle"
+    "complex_moves": { "max_assistants": 4, "light": true, "speed": true, "stats": [["STR"]] },
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_BURROW",
     "type": "activity_type",
     "verb": "burrowing",
-    "complex_moves": { "speed": true, "stats": [ [ "STR" ] ] },
-    "bubble_size_effect": "idle"
+    "complex_moves": { "speed": true, "stats": [["STR"]] },
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_PULP",
@@ -427,7 +444,7 @@
     "verb": "smashing",
     "special": true,
     "no_resume": true,
-    "complex_moves": { "speed": true, "skills": [ [ "melee" ], [ "survival" ] ], "stats": [ [ "STR" ] ] }
+    "complex_moves": { "speed": true, "skills": [["melee"], ["survival"]], "stats": [["STR"]] },
   },
   {
     "id": "ACT_HAND_CRANK",
@@ -435,20 +452,20 @@
     "verb": "charging",
     "rooted": true,
     "bubble_size_effect": "idle",
-    "complex_moves": { "speed": true, "stats": [ [ "STR" ] ] }
+    "complex_moves": { "speed": true, "stats": [["STR"]] },
   },
   {
     "id": "ACT_HEATING",
     "type": "activity_type",
     "verb": "heating",
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_VIBE",
     "type": "activity_type",
     "verb": "de-stressing",
     "verbose_tooltip": false,
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_TRAIN_SKILL",
@@ -456,14 +473,14 @@
     "verb": "training",
     "verbose_tooltip": false,
     "bubble_size_effect": "idle",
-    "rest_amount": 0.1
+    "rest_amount": 0.1,
   },
   {
     "id": "ACT_MAKE_ZLAVE",
     "type": "activity_type",
     "verb": "cutting tissues",
     "suspendable": false,
-    "complex_moves": { "max_assistants": 1, "light": true, "speed": true, "skills": [ [ "survival" ] ] }
+    "complex_moves": { "max_assistants": 1, "light": true, "speed": true, "skills": [["survival"]] },
   },
   {
     "id": "ACT_DROP",
@@ -472,7 +489,7 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_STASH",
@@ -481,7 +498,7 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_PICKUP",
@@ -490,7 +507,7 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_MOVE_ITEMS",
@@ -499,7 +516,7 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_AUTODRIVE",
@@ -508,7 +525,7 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_TRAVELLING",
@@ -518,7 +535,7 @@
     "special": true,
     "no_resume": true,
     "verbose_tooltip": false,
-    "bubble_size_effect": "mobile"
+    "bubble_size_effect": "mobile",
   },
   {
     "id": "ACT_MOVE_LOOT",
@@ -526,7 +543,7 @@
     "time_skip": true,
     "verb": "sorting out the loot",
     "special": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_FETCH_REQUIRED",
@@ -535,7 +552,7 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_MULTIPLE_FARM",
@@ -545,7 +562,7 @@
     "special": true,
     "no_resume": true,
     "multi_activity": true,
-    "auto_needs": true
+    "auto_needs": true,
   },
   {
     "id": "ACT_FERTILIZE_PLOT",
@@ -556,7 +573,7 @@
     "no_resume": true,
     "auto_needs": true,
     "morale_blocked": true,
-    "complex_moves": { "max_assistants": 8, "speed": true, "skills": [ [ "survival" ] ] }
+    "complex_moves": { "max_assistants": 8, "speed": true, "skills": [["survival"]] },
   },
   {
     "id": "ACT_ADV_INVENTORY",
@@ -565,7 +582,7 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_ARMOR_LAYERS",
@@ -574,7 +591,7 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_START_FIRE",
@@ -583,14 +600,14 @@
     "rooted": true,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_TOGGLE_GATE",
     "type": "activity_type",
     "verb": "working the winch",
-    "complex_moves": { "speed": true, "stats": [ [ "STR" ] ] },
-    "verbose_tooltip": false
+    "complex_moves": { "speed": true, "stats": [["STR"]] },
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_FILL_LIQUID",
@@ -600,34 +617,42 @@
     "rooted": true,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_MILK",
     "type": "activity_type",
     "verb": "milking an animal",
+    "on_finish": "MILK_FINISH",
     "suspendable": false,
     "rooted": true,
     "no_resume": true,
     "complex_moves": { "speed": true, "skills": true },
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_SHEAR",
     "type": "activity_type",
     "verb": "shearing an animal",
+    "on_finish": "SHEAR_FINISH",
     "suspendable": false,
     "rooted": true,
     "no_resume": true,
     "morale_blocked": true,
-    "complex_moves": { "max_assistants": 2, "light": true, "speed": true, "skills": [ [ "survival" ] ] },
-    "bubble_size_effect": "idle"
+    "complex_moves": { "max_assistants": 2, "light": true, "speed": true, "skills": [["survival"]] },
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_HOTWIRE_CAR",
     "type": "activity_type",
     "verb": "hotwiring the vehicle",
-    "complex_moves": { "max_assistants": 1, "light": true, "speed": true, "skills": [ [ "mechanics" ] ], "stats": [ [ "DEX" ] ] }
+    "complex_moves": {
+      "max_assistants": 1,
+      "light": true,
+      "speed": true,
+      "skills": [["mechanics"]],
+      "stats": [["DEX"]],
+    },
   },
   {
     "id": "ACT_AIM",
@@ -636,7 +661,7 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_ATM",
@@ -645,21 +670,21 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_START_ENGINES",
     "type": "activity_type",
     "verb": "trying to start the vehicle",
     "suspendable": false,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_OXYTORCH",
     "type": "activity_type",
     "verb": "welding",
     "//": "Doesn't factor in speed as oxytorch_activity_actor::do_turn eats charges every turn, minute variation in speed would make it consume varying and uneven amounts of charges per terrain cut.",
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_CRACKING",
@@ -667,7 +692,7 @@
     "time_skip": true,
     "verb": "cracking",
     "rooted": true,
-    "complex_moves": { "speed": true }
+    "complex_moves": { "speed": true },
   },
   {
     "id": "ACT_LOCKPICK",
@@ -679,11 +704,11 @@
     "complex_moves": {
       "light": true,
       "speed": true,
-      "stats": [ [ "DEX" ], [ "PER" ] ],
-      "skills": [ [ "mechanics" ] ],
-      "qualities": [ [ "LOCKPICK" ] ]
+      "stats": [["DEX"], ["PER"]],
+      "skills": [["mechanics"]],
+      "qualities": [["LOCKPICK"]],
     },
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_REPAIR_ITEM",
@@ -694,7 +719,7 @@
     "refuel_fires": true,
     "morale_blocked": true,
     "auto_needs": true,
-    "complex_moves": { "bench": true, "light": true, "speed": true, "skills": true, "qualities": true }
+    "complex_moves": { "bench": true, "light": true, "speed": true, "skills": true, "qualities": true },
   },
   {
     "id": "ACT_MEND_ITEM",
@@ -705,21 +730,21 @@
     "auto_needs": true,
     "morale_blocked": true,
     "complex_moves": { "bench": true, "light": true, "speed": true, "skills": true, "qualities": true },
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_GUNMOD_ADD",
     "type": "activity_type",
     "verb": "modifying gun",
     "suspendable": false,
-    "complex_moves": { "bench": true, "light": true, "speed": true, "skills": true, "qualities": true }
+    "complex_moves": { "bench": true, "light": true, "speed": true, "skills": true, "qualities": true },
   },
   {
     "id": "ACT_TOOLMOD_ADD",
     "type": "activity_type",
     "verb": "modifying tool",
     "suspendable": false,
-    "complex_moves": { "bench": true, "light": true, "speed": true, "skills": true }
+    "complex_moves": { "bench": true, "light": true, "speed": true, "skills": true },
   },
   {
     "id": "ACT_WAIT_NPC",
@@ -730,7 +755,7 @@
     "verbose_tooltip": false,
     "bubble_size_effect": "idle",
     "rest_amount": 0.1,
-    "suppress_comfort_lines": true
+    "suppress_comfort_lines": true,
   },
   {
     "id": "ACT_WAIT_STAMINA",
@@ -741,131 +766,133 @@
     "verbose_tooltip": false,
     "bubble_size_effect": "idle",
     "rest_amount": 0.1,
-    "suppress_comfort_lines": true
+    "suppress_comfort_lines": true,
   },
   {
     "id": "ACT_CLEAR_RUBBLE",
     "type": "activity_type",
     "verb": "clearing that rubble",
     "morale_blocked": true,
-    "complex_moves": { "max_assistants": 8, "light": true, "speed": true, "stats": [ [ "STR" ] ], "qualities": [ [ "DIG" ] ] }
+    "complex_moves": { "max_assistants": 8, "light": true, "speed": true, "stats": [["STR"]], "qualities": [["DIG"]] },
   },
   {
     "id": "ACT_MEDITATE",
     "type": "activity_type",
     "verb": "meditating",
     "rooted": true,
-    "complex_moves": { "speed": true, "stats": [ [ "INT" ] ] },
+    "complex_moves": { "speed": true, "stats": [["INT"]] },
     "bubble_size_effect": "idle",
-    "rest_amount": 0.1
+    "rest_amount": 0.1,
   },
   {
     "id": "ACT_HACKSAW",
     "type": "activity_type",
     "verb": "cutting the metal",
     "morale_blocked": true,
-    "complex_moves": { "speed": true, "stats": [ [ "STR" ] ], "skills": [ [ "fabrication" ] ], "qualities": [ [ "SAW_M" ] ] }
+    "complex_moves": { "speed": true, "stats": [["STR"]], "skills": [["fabrication"]], "qualities": [["SAW_M"]] },
   },
   {
     "id": "ACT_BOLTCUTTING",
     "type": "activity_type",
     "verb": "cutting the wire",
-    "complex_moves": { "speed": true, "stats": [ [ "STR" ] ], "skills": [ [ "fabrication" ] ] }
+    "complex_moves": { "speed": true, "stats": [["STR"]], "skills": [["fabrication"]] },
   },
   {
     "id": "ACT_PRY_NAILS",
     "type": "activity_type",
     "verb": "prying nails",
-    "complex_moves": { "speed": true, "stats": [ [ "STR" ] ], "skills": [ [ "fabrication" ] ], "qualities": [ [ "PRY" ] ] }
+    "complex_moves": { "speed": true, "stats": [["STR"]], "skills": [["fabrication"]], "qualities": [["PRY"]] },
   },
   {
     "id": "ACT_CHOP_TREE",
     "type": "activity_type",
     "verb": "chopping down a tree",
-    "complex_moves": { "speed": true, "stats": [ [ "STR" ] ], "skills": [ [ "fabrication" ] ], "qualities": [ [ "AXE" ] ] },
-    "bubble_size_effect": "idle"
+    "complex_moves": { "speed": true, "stats": [["STR"]], "skills": [["fabrication"]], "qualities": [["AXE"]] },
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_CHOP_LOGS",
     "type": "activity_type",
     "verb": "chopping a log",
-    "complex_moves": { "speed": true, "stats": [ [ "STR" ] ], "skills": [ [ "fabrication" ] ], "qualities": [ [ "AXE" ] ] },
-    "bubble_size_effect": "idle"
+    "complex_moves": { "speed": true, "stats": [["STR"]], "skills": [["fabrication"]], "qualities": [["AXE"]] },
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_CHOP_PLANKS",
     "type": "activity_type",
     "verb": "cutting planks",
     "no_resume": true,
-    "complex_moves": { "speed": true, "stats": [ [ "STR" ] ], "skills": [ [ "fabrication" ] ], "qualities": [ [ "AXE" ] ] },
-    "bubble_size_effect": "idle"
+    "complex_moves": { "speed": true, "stats": [["STR"]], "skills": [["fabrication"]], "qualities": [["AXE"]] },
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_JACKHAMMER",
     "type": "activity_type",
     "verb": "drilling",
-    "complex_moves": { "speed": true, "stats": [ [ "STR" ] ] },
-    "bubble_size_effect": "idle"
+    "complex_moves": { "speed": true, "stats": [["STR"]] },
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_CHURN",
     "type": "activity_type",
     "verb": "churning earth",
-    "complex_moves": { "speed": true, "stats": [ [ "STR" ] ], "qualities": [ [ "DIG" ] ] },
-    "bubble_size_effect": "idle"
+    "complex_moves": { "speed": true, "stats": [["STR"]], "qualities": [["DIG"]] },
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_PLANT_SEED",
     "type": "activity_type",
     "verb": "planting seeds",
-    "complex_moves": { "speed": true }
+    "complex_moves": { "speed": true },
   },
   {
     "id": "ACT_DIG",
     "type": "activity_type",
     "verb": "digging",
-    "complex_moves": { "speed": true, "stats": [ [ "STR" ] ], "qualities": [ [ "DIG" ] ] }
+    "complex_moves": { "speed": true, "stats": [["STR"]], "qualities": [["DIG"]] },
   },
   {
     "id": "ACT_DIG_CHANNEL",
     "type": "activity_type",
     "verb": "digging",
-    "complex_moves": { "speed": true, "stats": [ [ "STR" ] ], "qualities": [ [ "DIG" ] ] }
+    "complex_moves": { "speed": true, "stats": [["STR"]], "qualities": [["DIG"]] },
   },
   {
     "id": "ACT_FILL_PIT",
     "type": "activity_type",
     "time_skip": true,
     "verb": "filling",
-    "complex_moves": { "speed": true, "stats": [ [ "STR" ] ], "qualities": [ [ "DIG" ] ] }
+    "complex_moves": { "speed": true, "stats": [["STR"]], "qualities": [["DIG"]] },
   },
   {
     "id": "ACT_SHAVE",
     "type": "activity_type",
     "verb": "shaving",
+    "on_finish": "SHAVE_FINISH",
     "rooted": true,
-    "complex_moves": { "light": true, "speed": true, "stats": [ [ "DEX" ], [ "PER" ] ] },
-    "bubble_size_effect": "idle"
+    "complex_moves": { "light": true, "speed": true, "stats": [["DEX"], ["PER"]] },
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_HAIRCUT",
     "type": "activity_type",
     "verb": "cutting your hair",
+    "on_finish": "HAIRCUT_FINISH",
     "rooted": true,
-    "complex_moves": { "light": true, "speed": true, "stats": [ [ "DEX" ], [ "PER" ] ] },
-    "bubble_size_effect": "idle"
+    "complex_moves": { "light": true, "speed": true, "stats": [["DEX"], ["PER"]] },
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_PLAY_WITH_PET",
     "type": "activity_type",
     "verb": "playing with your pet",
-    "complex_moves": { "speed": true, "stats": [ [ "DEX" ] ] }
+    "complex_moves": { "speed": true, "stats": [["DEX"]] },
   },
   {
     "id": "ACT_TRAIN_PET",
     "type": "activity_type",
     "verb": "training your pet",
-    "complex_moves": { "speed": true, "stats": [ [ "DEX" ] ] }
+    "complex_moves": { "speed": true, "stats": [["DEX"]] },
   },
   {
     "id": "ACT_TRY_SLEEP",
@@ -873,24 +900,24 @@
     "verb": "trying to fall asleep",
     "rooted": true,
     "suspendable": false,
-    "complex_moves": { "speed": true, "stats": [ [ "INT" ] ] },
+    "complex_moves": { "speed": true, "stats": [["INT"]] },
     "verbose_tooltip": false,
     "bubble_size_effect": "idle",
-    "rest_amount": 0.2
+    "rest_amount": 0.2,
   },
   {
     "id": "ACT_OPERATION",
     "type": "activity_type",
     "verb": "being operated on",
     "suspendable": false,
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_ROBOT_CONTROL",
     "type": "activity_type",
     "verb": "programming override",
     "suspendable": false,
-    "no_resume": true
+    "no_resume": true,
   },
   {
     "id": "ACT_WEAR",
@@ -899,7 +926,7 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_TREE_COMMUNION",
@@ -910,7 +937,7 @@
     "no_resume": true,
     "verbose_tooltip": false,
     "bubble_size_effect": "idle",
-    "rest_amount": 0.1
+    "rest_amount": 0.1,
   },
   {
     "id": "ACT_EAT_MENU",
@@ -920,7 +947,7 @@
     "rooted": true,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_CONSUME_FOOD_MENU",
@@ -930,7 +957,7 @@
     "rooted": true,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_SPELLCASTING",
@@ -938,7 +965,7 @@
     "verb": "casting",
     "suspendable": false,
     "no_resume": true,
-    "complex_moves": { "speed": true }
+    "complex_moves": { "speed": true },
   },
   {
     "id": "ACT_STUDY_SPELL",
@@ -951,7 +978,7 @@
     "no_resume": true,
     "complex_moves": { "speed": true },
     "bubble_size_effect": "idle",
-    "rest_amount": 0.1
+    "rest_amount": 0.1,
   },
   {
     "id": "ACT_CONSUME_DRINK_MENU",
@@ -960,7 +987,7 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_CONSUME_MEDS_MENU",
@@ -969,7 +996,7 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_MIND_SPLICER",
@@ -978,7 +1005,7 @@
     "rooted": true,
     "no_resume": true,
     "complex_moves": { "speed": true },
-    "bubble_size_effect": "idle"
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_HACKING",
@@ -986,8 +1013,8 @@
     "verb": "hacking",
     "suspendable": false,
     "no_resume": true,
-    "complex_moves": { "speed": true, "skills": [ [ "computer" ] ], "stats": [ [ "INT" ] ] },
-    "bubble_size_effect": "idle"
+    "complex_moves": { "speed": true, "skills": [["computer"]], "stats": [["INT"]] },
+    "bubble_size_effect": "idle",
   },
   {
     "id": "ACT_MIGRATION_CANCEL",
@@ -996,7 +1023,7 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_THROW",
@@ -1005,7 +1032,7 @@
     "suspendable": false,
     "special": true,
     "no_resume": true,
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_ENCHANT",
@@ -1013,14 +1040,14 @@
     "verb": "enchanting",
     "no_resume": true,
     "bubble_size_effect": "idle",
-    "complex_moves": { "speed": true }
+    "complex_moves": { "speed": true },
   },
   {
     "id": "ACT_NULL",
     "type": "activity_type",
     "verb": "dummy activity",
     "//": "dummy activity for tests, cuz, apparently it's much harder to insert it to map",
-    "verbose_tooltip": false
+    "verbose_tooltip": false,
   },
   {
     "id": "ACT_ASSIST",
@@ -1030,6 +1057,6 @@
     "auto_needs": true,
     "verbose_tooltip": false,
     "verb": "assisting",
-    "//": "assistance activity for npcs"
-  }
+    "//": "assistance activity for npcs",
+  },
 ]

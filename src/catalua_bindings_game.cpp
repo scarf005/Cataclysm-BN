@@ -18,6 +18,7 @@
 #include "event/kill_tracker.h"
 #include "game.h"
 #include "game/map_constants.h"
+#include "handle_liquid.h"
 #include "iexamine.h"
 #include "init.h"
 #include "inventory.h"
@@ -789,6 +790,7 @@ void cata::detail::reg_game_api( sol::state &lua )
     } );
     DOC( "Returns a counter that changes whenever the traits of a character may change: a mutation is gained or lost, or an enchantment grants or removes one." );
     luna::set_fx( lib, "trait_generation", &character_trait_generation );
+    luna::set_fx( lib, "season_length", []() -> time_duration { return calendar::season_length(); } );
     luna::set_fx( lib, "current_turn", []() -> time_point { return calendar::turn; } );
     luna::set_fx( lib, "turn_zero", []() -> time_point { return calendar::turn_zero; } );
     luna::set_fx( lib, "before_time_starts", []() -> time_point { return calendar::before_time_starts; } );
@@ -965,6 +967,11 @@ void cata::detail::reg_game_api( sol::state &lua )
     []( const tripoint & p, sol::optional<bool> allow_hallucination ) -> Creature * {
         return g->critter_at<Creature>( tripoint_bub_ms( p ), allow_hallucination.value_or( false ) );
     } ) );
+    DOC( "Asks the player what to do with a liquid, such as drinking it or filling a container. Returns the charges that are left, which the caller has to keep." );
+    luna::set_fx( lib, "handle_liquid", []( detached_ptr<item> &liquid ) -> int {
+        liquid_handler::handle_liquid( std::move( liquid ) );
+        return liquid ? liquid->charges : 0;
+    } );
     luna::set_fx( lib, "get_monster_at", sol::overload(
     []( const tripoint_bub_ms & p, sol::optional<bool> allow_hallucination ) -> monster * {
         return g->critter_at<monster>( p, allow_hallucination.value_or( false ) );

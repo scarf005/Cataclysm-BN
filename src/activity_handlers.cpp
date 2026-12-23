@@ -137,16 +137,13 @@ static const activity_id ACT_FERTILIZE_PLOT( "ACT_FERTILIZE_PLOT" );
 static const activity_id ACT_FETCH_REQUIRED( "ACT_FETCH_REQUIRED" );
 static const activity_id ACT_FIELD_DRESS( "ACT_FIELD_DRESS" );
 static const activity_id ACT_FILL_LIQUID( "ACT_FILL_LIQUID" );
-static const activity_id ACT_MILK( "ACT_MILK" );
 static const activity_id ACT_FILL_PIT( "ACT_FILL_PIT" );
 static const activity_id ACT_FIND_MOUNT( "ACT_FIND_MOUNT" );
 static const activity_id ACT_FIRSTAID( "ACT_FIRSTAID" );
 static const activity_id ACT_FISH( "ACT_FISH" );
-static const activity_id ACT_FORAGE( "ACT_FORAGE" );
 static const activity_id ACT_GAME( "ACT_GAME" );
 static const activity_id ACT_GENERIC_GAME( "ACT_GENERIC_GAME" );
 static const activity_id ACT_GUNMOD_ADD( "ACT_GUNMOD_ADD" );
-static const activity_id ACT_HAIRCUT( "ACT_HAIRCUT" );
 static const activity_id ACT_HAND_CRANK( "ACT_HAND_CRANK" );
 static const activity_id ACT_HOTWIRE_CAR( "ACT_HOTWIRE_CAR" );
 static const activity_id ACT_JACKHAMMER( "ACT_JACKHAMMER" );
@@ -175,7 +172,6 @@ static const activity_id ACT_READ( "ACT_READ" );
 static const activity_id ACT_RELOAD( "ACT_RELOAD" );
 static const activity_id ACT_REPAIR_ITEM( "ACT_REPAIR_ITEM" );
 static const activity_id ACT_ROBOT_CONTROL( "ACT_ROBOT_CONTROL" );
-static const activity_id ACT_SHAVE( "ACT_SHAVE" );
 static const activity_id ACT_SKIN( "ACT_SKIN" );
 static const activity_id ACT_SOCIALIZE( "ACT_SOCIALIZE" );
 static const activity_id ACT_SPELLCASTING( "ACT_SPELLCASTING" );
@@ -205,9 +201,7 @@ static const efftype_id effect_bleed( "bleed" );
 static const efftype_id effect_blind( "blind" );
 static const efftype_id effect_narcosis( "narcosis" );
 static const efftype_id effect_pet( "pet" );
-static const efftype_id effect_sheared( "sheared" );
 static const efftype_id effect_sleep( "sleep" );
-static const efftype_id effect_tied( "tied" );
 static const efftype_id effect_under_op( "under_operation" );
 static const efftype_id effect_well_fed( "well_fed" );
 
@@ -229,7 +223,6 @@ static const itype_id itype_splinter( "splinter" );
 static const itype_id itype_stick_long( "stick_long" );
 static const itype_id itype_vine_30( "vine_30" );
 static const itype_id itype_wind( "wind" );
-static const itype_id itype_wool_staple( "wool_staple" );
 
 static const zone_type_id zone_type_FARM_PLOT( "FARM_PLOT" );
 
@@ -346,7 +339,6 @@ activity_handlers::finish_functions = {
     { ACT_DISSECT, butcher_finish },
     { ACT_FIRSTAID, firstaid_finish },
     { ACT_FISH, fish_finish },
-    { ACT_FORAGE, forage_finish },
     { ACT_HOTWIRE_CAR, hotwire_finish },
     { ACT_MAKE_ZLAVE, make_zlave_finish },
     { ACT_PICKAXE, pickaxe_finish },
@@ -382,16 +374,12 @@ activity_handlers::finish_functions = {
     { ACT_CONSUME_MEDS_MENU, eat_menu_finish },
     { ACT_PRY_NAILS, pry_nails_finish },
     { ACT_CHOP_TREE, chop_tree_finish },
-    { ACT_MILK, milk_finish },
-    { activity_id( "ACT_SHEAR" ), shear_finish },
     { ACT_CHOP_LOGS, chop_logs_finish },
     { ACT_CHOP_PLANKS, chop_planks_finish },
     { ACT_JACKHAMMER, jackhammer_finish },
     { ACT_FILL_PIT, fill_pit_finish },
     { ACT_PLAY_WITH_PET, play_with_pet_finish },
     { ACT_TRAIN_PET, train_pet_finish },
-    { ACT_SHAVE, shaving_finish },
-    { ACT_HAIRCUT, haircut_finish },
     { ACT_ROBOT_CONTROL, robot_control_finish },
     { ACT_MIND_SPLICER, mind_splicer_finish },
     { ACT_SPELLCASTING, spellcasting_finish },
@@ -1502,78 +1490,6 @@ void activity_handlers::butcher_finish( player_activity *act, player *p )
     resume_for_multi_activities( *p );
 }
 
-void activity_handlers::shear_finish( player_activity *act, player *p )
-{
-    if( act->coords.empty() ) {
-        debugmsg( "shearing activity with no position of monster stored" );
-        return;
-    }
-    safe_reference<item> &loc = act->targets[ 0 ];
-
-    if( !loc ) {
-        debugmsg( "shearing item location lost" );
-        return;
-    }
-    item *shears = &*loc;
-    map &here = get_map();
-    const auto source_pos = act->coords.at( 0 );
-    auto *source_mon = g->critter_at<monster>( source_pos );
-    if( source_mon == nullptr ) {
-        debugmsg( "could not find source creature for shearing" );
-        return;
-    }
-    // 22 wool staples corresponds to an average wool-producing sheep yield of 10 lbs or so
-    for( int i = 0; i != 22; ++i ) {
-        detached_ptr<item> wool_staple = item::spawn( itype_wool_staple, calendar::turn );
-        here.add_item_or_charges( p->bub_pos(), std::move( wool_staple ) );
-    }
-    source_mon->add_effect( effect_sheared, calendar::season_length() );
-    if( !act->str_values.empty() && act->str_values[0] == "temp_tie" ) {
-        source_mon->remove_effect( effect_tied );
-    }
-    act->set_to_null();
-    if( shears->type->can_have_charges() ) {
-        p->consume_charges( *shears, shears->type->charges_to_use() );
-    }
-}
-
-void activity_handlers::milk_finish( player_activity *act, player *p )
-{
-    if( act->coords.empty() ) {
-        debugmsg( "milking activity with no position of monster stored" );
-        return;
-    }
-    auto *source_mon = g->critter_at<monster>( act->coords.at( 0 ) );
-    if( source_mon == nullptr ) {
-        debugmsg( "could not find source creature for liquid transfer" );
-        return;
-    }
-    auto milked_item = source_mon->ammo.find( source_mon->type->starting_ammo.begin()->first );
-    if( milked_item == source_mon->ammo.end() ) {
-        debugmsg( "animal has no milkable ammo type" );
-        return;
-    }
-    if( milked_item->second <= 0 ) {
-        debugmsg( "started milking but udders are now empty before milking finishes" );
-        return;
-    }
-    detached_ptr<item> milk = item::spawn( milked_item->first, calendar::turn, milked_item->second );
-    liquid_handler::handle_liquid( std::move( milk ) );
-    // NOLINTNEXTLINE(bugprone-use-after-move)
-    if( !milk ) {
-        milked_item->second = 0;
-        p->add_msg_if_player( _( "The %s's udders run dry." ), source_mon->get_name() );
-    } else {
-        milked_item->second = milk->charges;
-    }
-    // if the monster was not manually tied up, but needed to be fixed in place temporarily then
-    // remove that now.
-    if( !act->str_values.empty() && act->str_values[0] == "temp_tie" ) {
-        source_mon->remove_effect( effect_tied );
-    }
-    act->set_to_null();
-}
-
 void activity_handlers::fill_liquid_do_turn( player_activity *act, player *p )
 {
     static constexpr size_t liquid_target_amount_index = 3;
@@ -1728,91 +1644,6 @@ void activity_handlers::firstaid_finish( player_activity *act, player *p )
     // Erase activity and values.
     act->set_to_null();
     act->values.clear();
-}
-
-void activity_handlers::forage_finish( player_activity *act, player *p )
-{
-    // Don't forage if we aren't next to the bush - otherwise we get weird bugs
-    bool next_to_bush = false;
-    map &here = get_map();
-    for( const auto &pnt : here.points_in_radius( p->bub_pos(), 1 ) ) {
-        if( bub_to_abs( pnt ) == act->placement ) {
-            next_to_bush = true;
-            break;
-        }
-    }
-
-    if( !next_to_bush ) {
-        act->set_to_null();
-        return;
-    }
-
-    const int veggy_chance = rng( 1, 100 );
-    bool found_something = false;
-
-    item_group_id loc;
-    ter_str_id next_ter;
-
-    switch( season_of_year( calendar::turn ) ) {
-        case SPRING:
-            loc = item_group_id( "forage_spring" );
-            next_ter = ter_str_id( "t_underbrush_harvested_spring" );
-            break;
-        case SUMMER:
-            loc = item_group_id( "forage_summer" );
-            next_ter = ter_str_id( "t_underbrush_harvested_summer" );
-            break;
-        case AUTUMN:
-            loc = item_group_id( "forage_autumn" );
-            next_ter = ter_str_id( "t_underbrush_harvested_autumn" );
-            break;
-        case WINTER:
-            loc = item_group_id( "forage_winter" );
-            next_ter = ter_str_id( "t_underbrush_harvested_winter" );
-            break;
-        default:
-            debugmsg( "Invalid season" );
-    }
-
-    here.ter_set( abs_to_bub( act->placement ), next_ter );
-
-    // Survival gives a bigger boost, and Perception is leveled a bit.
-    // Both survival and perception affect time to forage
-
-    ///\EFFECT_PER slightly increases forage success chance
-    ///\EFFECT_SURVIVAL increases forage success chance
-    if( veggy_chance < p->get_skill_level( skill_survival ) * 3 + p->per_cur - 2 ) {
-        const std::vector<item *> dropped = here.put_items_from_loc( loc, p->bub_pos(), calendar::turn );
-        for( item *it : dropped ) {
-            add_msg( m_good, _( "You found: %s!" ), it->tname() );
-            found_something = true;
-            if( it->has_flag( flag_FORAGE_POISON ) && one_in( 10 ) ) {
-                it->set_flag( flag_HIDDEN_POISON );
-                it->poison = rng( 2, 7 );
-            }
-            if( it->has_flag( flag_FORAGE_HALLU ) && !it->has_flag( flag_HIDDEN_POISON ) && one_in( 10 ) ) {
-                it->set_flag( flag_HIDDEN_HALLU );
-            }
-        }
-    }
-    // 10% to drop a item/items from this group.
-    if( one_in( 10 ) ) {
-        const std::vector<item *> dropped = here.put_items_from_loc( item_group_id( "trash_forest" ),
-                                            p->bub_pos(),
-                                            calendar::turn );
-        for( item * const &it : dropped ) {
-            add_msg( m_good, _( "You found: %s!" ), it->tname() );
-            found_something = true;
-        }
-    }
-
-    if( !found_something ) {
-        add_msg( _( "You didn't find anything." ) );
-    }
-
-    iexamine::practice_survival_while_foraging( p );
-
-    act->set_to_null();
 }
 
 void activity_handlers::generic_game_do_turn( player_activity * /*act*/, player *p )
@@ -4504,20 +4335,6 @@ void activity_handlers::train_pet_finish( player_activity *act, player *p )
     }
     act->set_to_null();
     mon->on_pet_bonding( p->as_character() );
-}
-
-void activity_handlers::shaving_finish( player_activity *act, player *p )
-{
-    p->add_msg_if_player( _( "You open up your kit and shave." ) );
-    p->add_morale( MORALE_SHAVE, 8, 8, 240_minutes, 3_minutes );
-    act->set_to_null();
-}
-
-void activity_handlers::haircut_finish( player_activity *act, player *p )
-{
-    p->add_msg_if_player( _( "You give your hair a trim." ) );
-    p->add_morale( MORALE_HAIRCUT, 3, 3, 480_minutes, 3_minutes );
-    act->set_to_null();
 }
 
 std::vector<tripoint_bub_ms> get_sorted_tiles_by_distance( const tripoint_bub_ms &coord,

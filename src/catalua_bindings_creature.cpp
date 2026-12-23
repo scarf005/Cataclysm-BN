@@ -193,6 +193,10 @@ auto reg_player_activity( sol::state &lua ) -> void
     luna::set_prop( ut, "coords", []( const player_activity & act ) -> std::vector<tripoint_abs_ms> {
         return act.coords;
     } );
+    DOC( "Text values that the game stored when it started the activity." );
+    luna::set_prop( ut, "str_values", []( const player_activity & act ) -> std::vector<std::string> {
+        return act.str_values;
+    } );
     DOC( "Items this activity works on, such as the corpses to butcher. Leaves out items that no longer exist." );
     luna::set_prop( ut, "targets", []( const player_activity & act ) -> std::vector<item *> {
         return act.targets
@@ -567,6 +571,13 @@ void cata::detail::reg_monster( sol::state &lua )
         SET_FX_T( spawn, void( const tripoint_bub_ms & ) );
 
         SET_FX_T( name, std::string( unsigned int ) const );
+
+        DOC( "Charges left of the given ammo, such as the milk of a cow. Nil if the monster has no such ammo." );
+        luna::set_fx( ut, "get_ammo", []( const monster & m, const itype_id & id ) -> sol::optional<int> {
+            const auto found = m.ammo.find( id );
+            return found == m.ammo.end() ? sol::nullopt : sol::optional<int>( found->second );
+        } );
+        luna::set_fx( ut, "set_ammo", []( monster & m, const itype_id & id, int charges ) -> void { m.ammo[id] = charges; } );
         SET_FX_T( name_with_armor, std::string() const );
 
         SET_FX_T( can_see, bool() const );
@@ -1562,6 +1573,8 @@ void cata::detail::reg_character( sol::state &lua )
             return c.use_charges( what, qty, [&filter]( const item & it ) { return filter( it ); } );
         } ) );
         SET_FX( use_charges_if_avail );
+        DOC( "Uses up charges of this exact item. Returns true if that destroyed the item." );
+        SET_FX_T( consume_charges, bool( item &, int ) );
 
         DOC( "Returns the crafting inventory for this character (includes nearby items)" );
         luna::set_fx( ut, "crafting_inventory", []( UT_CLASS & ch ) -> const inventory & {
