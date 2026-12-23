@@ -216,8 +216,8 @@ public:
      * The simulation set is owned by submap_load_manager and may include
      * non-player-bubble load requests.
      * resident_only: return only if already resident in memory.
-     * load_from_disk: load saved/pending data if needed; never generate.
-     * load_or_generate: load saved/pending data first, then generate the
+     * load_from_disk: ask exp-server if needed; never generate.
+     * load_or_generate: ask exp-server first, then generate the
      * containing OMT on miss.
      */
     auto get_submap(const tripoint_abs_sm& p, mapbuffer_lookup_options options = {}) -> submap*;
@@ -634,8 +634,7 @@ public:
 private:
     /**
      * Parse the omt JSON stream into @p out without acquiring @c submaps_mutex_
-     * or touching the in-memory map.  Called by both @c deserialize() (which then
-     * adds under the lock) and @c preload_omt() (which runs on a worker thread).
+     * or touching the in-memory map.  Called by @c preload_omt(), also on worker threads.
      */
     void deserialize_into_vec(
         JsonIn& jsin, std::vector<std::pair<tripoint_abs_sm, std::unique_ptr<submap>>>& out,

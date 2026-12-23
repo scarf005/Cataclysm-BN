@@ -240,6 +240,40 @@ TEST_CASE("a lent square comes back with its changes", "[world][save][mapbuffer]
         REQUIRE(buffer.lookup_submap_in_memory(base) == nullptr);
         CHECK(corner_of(buffer.lookup_submap(base)) == "t_dirt");
     }
+    SECTION("one terrain over the whole square counts") {
+        REQUIRE(buffer.preload_omt(dimension_save_omt));
+        buffer.fill_terrain({
+            .begin = base.xy(),
+            .end = base.xy() + point_rel_sm(2, 2),
+            .terrain = ter_id("t_dirt"),
+        });
+        buffer.unload_omt(dimension_save_omt);
+        CHECK(corner_of(buffer.lookup_submap(base)) == "t_dirt");
+    }
+    SECTION("a variable on a square of one terrain counts") {
+        const auto high = tripoint_abs_omt(dimension_save_omt.xy(), OVERMAP_HEIGHT);
+        const auto top = project_to<coords::sm>(high);
+        REQUIRE(buffer.lookup_submap(top) == nullptr);
+        for (const auto offset : {point_zero, point_east, point_south, point_south_east}) {
+            auto sm = std::make_unique<submap>(top + offset, dim);
+            sm->is_uniform = true;
+            sm->set_all_ter(ter_id("t_open_air"));
+            REQUIRE(buffer.add_submap(top + offset, sm));
+        }
+        SECTION("without one mapgen makes it again") {
+            buffer.unload_omt(high);
+            CHECK(buffer.lookup_submap(top) == nullptr);
+        }
+        SECTION("with one it is kept") {
+            const auto here = project_to<coords::ms>(top);
+            const auto lookup = mapbuffer_lookup_options{
+                .mode = mapbuffer_lookup_mode::resident_only};
+            buffer.ter_vars(here, lookup)->set("note", "kept");
+            buffer.unload_omt(high);
+            REQUIRE(buffer.lookup_submap(top) != nullptr);
+            CHECK(buffer.ter_vars(here, lookup)->get("note", "") == "kept");
+        }
+    }
     SECTION("a square unloaded before an aborted save does not replace a later change") {
         const auto change = [&](const ter_str_id& corner) {
             buffer.lookup_submap(base)->set_ter(point_sm_ms::zero(), corner.id());

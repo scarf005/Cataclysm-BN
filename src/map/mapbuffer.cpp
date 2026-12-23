@@ -1243,7 +1243,9 @@ auto mapbuffer::submaps_to_store(const tripoint_abs_omt& omt_addr)
         if (const auto* const sm = lookup_submap_in_memory(pos)) { found.emplace_back(pos, sm); }
     }
     // Mapgen makes a uniform square again faster than it can be read.
-    if (std::ranges::all_of(found, [](const auto& entry) { return entry.second->is_uniform; })) {
+    if (std::ranges::all_of(found, [](const auto& entry) {
+            return entry.second->is_uniform && !entry.second->has_vars();
+        })) {
         found.clear();
     }
     return found;
@@ -1533,7 +1535,8 @@ auto mapbuffer::fill_terrain(const mapbuffer_fill_terrain_options& options) -> v
         for (const auto pos : point_range<point_abs_sm>(options.begin, max)) {
             auto* const sm = get_submap(tripoint_abs_sm(pos, zlev), options.lookup);
             if (sm == nullptr) { continue; }
-            sm->is_uniform = true;
+            // Not uniform, because mapgen would not make this terrain here.
+            sm->is_uniform = false;
             sm->set_all_ter(options.terrain);
         }
     }
@@ -3181,6 +3184,8 @@ auto mapbuffer::preload_omt(const tripoint_abs_omt& omt_addr) -> bool {
         missing_omts_.insert(omt_addr);
         return false;
     }
+    // Together, so that no unload finds a part of the square.
+    const auto lock = std::lock_guard(submaps_mutex_);
     for (auto& [pos, sm] : loaded) { add_submap(pos, sm); }
     return true;
 }
@@ -3243,7 +3248,6 @@ auto mapbuffer::run_omt_pillar_post_pass_if_complete(const point_abs_omt& omt_po
         point_rel_sm::south_east(),
     });
 
-    auto lk = std::lock_guard<std::recursive_mutex>(submaps_mutex_);
     for (const auto zlev : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
         const auto base = project_to<coords::sm>(tripoint_abs_omt(omt_pos, zlev));
         const auto missing = std::ranges::any_of(offsets, [&](const point_rel_sm& offset) {
@@ -3264,6 +3268,14 @@ auto mapbuffer::run_omt_pillar_post_pass(const point_abs_omt& omt_pos) -> void {
         point_rel_sm::south(),
         point_rel_sm::south_east(),
     });
+    const auto levels = std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1);
+    // Asked before the lock, because an overmap that is not there yet takes its time and a lock.
+    auto can_be_uniform = std::array<bool, OVERMAP_LAYERS>{};
+    std::ranges::transform(levels, can_be_uniform.begin(), [&](const auto zlev) {
+        return !get_overmapbuffer(get_dimension_id())
+                    .ter(tripoint_abs_omt(omt_pos, zlev))
+                    ->has_flag(oter_flags::cant_be_uniform);
+    });
     auto lk = std::lock_guard<std::recursive_mutex>(submaps_mutex_);
     struct vertical_transition_link_request {
         tripoint_abs_sm target_pos;
@@ -3282,20 +3294,15 @@ auto mapbuffer::run_omt_pillar_post_pass(const point_abs_omt& omt_pos) -> void {
             mark_post_pass_changed(*target_sm);
         };
 
-    for (const auto zlev : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
+    for (const auto zlev : levels) {
         const auto omt_addr = tripoint_abs_omt(omt_pos, zlev);
-        bool can_be_uniform =
-            !get_overmapbuffer(get_dimension_id())
-                 .ter(omt_addr)
-                 ->has_flag(oter_flags::cant_be_uniform);
-
         const auto base = project_to<coords::sm>(omt_addr);
         for (const auto& offset : offsets) {
             const auto sm_pos = base + offset;
             auto* const sub_here = lookup_submap_in_memory(sm_pos);
             if (sub_here == nullptr) { continue; }
 
-            if (sub_here->is_uniform) { sub_here->is_uniform = can_be_uniform; }
+            sub_here->is_uniform = sub_here->is_uniform && can_be_uniform[zlev + OVERMAP_DEPTH];
 
             auto* const sub_below =
                 zlev > -OVERMAP_DEPTH ? lookup_submap_in_memory(sm_pos + tripoint_below) : nullptr;

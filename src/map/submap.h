@@ -267,6 +267,16 @@ public:
         return it->second;
     };
 
+    /// A variable of a tile does not end is_uniform, as whoever reads one gets it to change.
+    auto has_vars() const -> bool {
+        const auto any = [](const auto& tiles) {
+            return std::ranges::any_of(tiles, [](const auto& tile) {
+                return !tile.second.empty();
+            });
+        };
+        return any(ter_vars) || any(frn_vars);
+    }
+
     struct cosmetic_t {
         point_sm_ms pos;
         std::string type;

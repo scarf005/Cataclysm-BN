@@ -736,6 +736,8 @@ void game::reenter_fullscreen()
 void game::setup( bool load_world_modfiles )
 {
     loading_ui ui( true );
+    // Squares give their items ids before the first save, also in the next session.
+    reset_save_ids( time( nullptr ), false );
 
     // Clear all dimension overmapbuffers before reloading JSON data.
     // Each overmapbuffer holds raw `settings` pointers into region_settings_map,
@@ -4626,7 +4628,7 @@ bool game::save_artifacts()
 bool game::save_maps()
 {
     try {
-        // Drain any in-flight load-manager tasks before save so save_omt workers
+        // Drain any in-flight load-manager tasks before the save, so that its threads
         // do not race with background workers calling add_submap().
         submap_loader.drain_lazy_loads();
         save_all_overmapbuffers(); // can throw — saves every loaded dimension's overmapbuffer

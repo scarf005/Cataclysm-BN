@@ -119,7 +119,7 @@ class safe_reference
         // workers never touch the same record. Uncontended on the main thread, so the
         // cost during normal gameplay is a single atomic CAS per lock/unlock.
         inline static std::mutex records_mutex;
-        // Atomic so that concurrent save_omt() workers can call serialize() without
+        // Atomic so that threads that store squares can call serialize() without
         // racing on ID generation.  Reads/writes to individual record fields are safe
         // across workers because each item belongs to exactly one omt (distinct records).
         inline static std::atomic<uint32_t> next_id = 1;
@@ -152,12 +152,32 @@ class safe_reference
 
         static auto base_id( id_type id ) -> id_type { return ( id & ~( DESTROYED_MASK | REDIRECTED_MASK ) ); }
 
+        /// Deletes a record. The list by id must not keep it. Needs the lock.
+        static auto forget( record *rec ) -> void {
+            const auto by_id = records_by_id.find( base_id( rec->id ) );
+            if( by_id != records_by_id.end() && by_id->second == rec ) {
+                records_by_id.erase( by_id );
+            }
+            delete rec;
+        }
+
+        /// The id of a record, which gets one now if it had none. Needs the lock.
+        static auto id_of( record *rec ) -> id_type {
+            if( rec->id == ID_NONE ) {
+                rec->id = generate_new_id();
+                // For an object that is unloaded and comes back.
+                records_by_id.insert_or_assign( rec->id, rec );
+            }
+            return rec->id;
+        }
+
         auto resolve_redirects() const -> void {
             while( rec != nullptr && id_is_redirected( rec->id ) ) {
                 if( rec->mem_count == 1 && rec->json_count == 0 ) {
+                    const auto guard = std::lock_guard( records_mutex );
                     record *old_rec = rec;
                     rec = rec->target.redirect;
-                    delete old_rec;
+                    forget( old_rec );
                 } else {
                     rec->mem_count--;
                     rec = rec->target.redirect;
@@ -182,11 +202,10 @@ class safe_reference
                     delete rec;
                 } else if( rec->json_count == 0 && id_is_destroyed( rec->id ) ) {
                     //If there are no more references and the object is destroyed, forget it
-                    records_by_id.erase( rec->id );
                     if( rec->target.p != nullptr ) {
                         records_by_pointer.erase( rec->target.p );
                     }
-                    delete rec;
+                    forget( rec );
                 } else {
                     //We need to keep this record around, just set its mem count to 0
                     rec->mem_count--;
@@ -251,11 +270,14 @@ class safe_reference
         }
 
         auto serialize() const -> id_type {
+            // The object that it was merged into has the id that a load can find.
+            resolve_redirects();
             if( rec == nullptr ) {
                 return ID_NONE;
             }
-            if( rec->id == ID_NONE && rec->target.p != nullptr ) {
-                rec->id = generate_new_id();
+            if( rec->target.p != nullptr ) {
+                const auto guard = std::lock_guard( records_mutex );
+                id_of( rec );
             }
             // If this object is to remain loaded, we don't increase the json count
             // as we should be saving it again before we're done.
@@ -369,6 +391,8 @@ class safe_reference
                 sec_rec->target.redirect = pri_rec;
                 pri_rec->mem_count++;
             }
+            // The last reference deletes the redirect, maybe before the secondary goes.
+            records_by_pointer.erase( sec_search );
         }
 
 };
