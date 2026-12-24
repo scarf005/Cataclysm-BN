@@ -4,14 +4,14 @@
     "type": "TOOL",
     "category": "test_category",
     "name": { "str": "base_tool" },
-    "use_action": "CAMERA",
+    "use_action": "TEST_BASE_USE",
   },
   "base_member_is_array": {
     "id": "base_tool",
     "type": "TOOL",
     "category": "test_category",
     "name": { "str": "base_tool" },
-    "use_action": ["CAMERA"],
+    "use_action": ["TEST_BASE_USE"],
   },
   "base_member_missing": {
     "id": "base_tool",
@@ -25,7 +25,7 @@
     "category": "test_category",
     "name": { "str": "test_tool" },
     "copy-from": "base_tool",
-    "extend": { "use_action": ["RPGDIE"] },
+    "extend": { "use_action": ["TEST_USE"] },
   },
   "test_member_sets": {
     "id": "test_tool",
@@ -33,6 +33,6 @@
     "category": "test_category",
     "name": { "str": "test_tool" },
     "copy-from": "base_tool",
-    "use_action": "RPGDIE",
+    "use_action": "TEST_USE",
   },
 }

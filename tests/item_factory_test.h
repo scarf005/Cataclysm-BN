@@ -19,8 +19,8 @@ const std::string TEST_ITEM_NAME = "test_tool";
 const std::string TEST_ITEM_SOURCE = "testing";
 const std::string USE_ACTION = "use_action";
 
-const std::string BASE_IUSE_ID = "CAMERA";
-const std::string TEST_IUSE_ID = "RPGDIE";
+const auto BASE_IUSE_ID = std::string("TEST_BASE_USE");
+const auto TEST_IUSE_ID = std::string("TEST_USE");
 
 auto get_item(Item_factory& test_factory, const std::string& name) -> const itype*;
 } // namespace item_factory_test

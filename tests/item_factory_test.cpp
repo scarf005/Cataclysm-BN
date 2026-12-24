@@ -16,11 +16,30 @@
 
 namespace item_factory_test {
 
+namespace {
+/// A use that does nothing. The factories in this test do not know the uses that Lua defines.
+struct idle_use: public iuse_actor {
+    explicit idle_use(const std::string& type): iuse_actor(type) {}
+    auto load(const JsonObject& /*jo*/) -> void override {}
+    auto use(player& /*who*/, item& /*it*/, bool /*is_tick*/, const tripoint_bub_ms& /*pos*/) const
+        -> int override {
+        return 0;
+    }
+    auto clone() const -> std::unique_ptr<iuse_actor> override {
+        return std::make_unique<idle_use>(*this);
+    }
+};
+} // namespace
+
+/// An item that copies another one adds to its uses with `extend` and replaces them otherwise. The
+/// base names its uses as text, as a list or not at all.
 TEST_CASE("load_tool_use_action", "[item_factory]") {
     std::ifstream file(TEST_ITEM_JSON_FILENAME, std::ios::binary);
     JsonIn jsin(file);
     JsonObject all_test_items(jsin.get_object());
     Item_factory test_factory;
+    test_factory.add_actor(std::make_unique<idle_use>(BASE_IUSE_ID));
+    test_factory.add_actor(std::make_unique<idle_use>(TEST_IUSE_ID));
 
     JsonObject test_extends = all_test_items.get_object(TEST_MEMBER_EXTENDS);
     test_extends.allow_omitted_members();
