@@ -1,0 +1,93 @@
+[
+  {
+    "type": "GENERIC",
+    "id": "test_reveal_map",
+    "name": {
+      "str": "test map",
+    },
+    "description": "It shows one kind of place near the reader.",
+    "symbol": "*",
+    "color": "white",
+    "material": "paper",
+    "weight": "10 g",
+    "volume": "100 ml",
+    "use_action": {
+      "type": "reveal_map",
+      "radius": 4,
+      "message": "You read the test map.",
+      "terrain": [
+        {
+          "om_terrain": "test_special_args_a",
+          "om_terrain_match_type": "TYPE",
+        },
+      ],
+    },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_reveal_map_hidden",
+    "copy-from": "test_reveal_map",
+    "name": {
+      "str": "test map that lists nothing",
+    },
+    "use_action": {
+      "type": "reveal_map",
+      "radius": 4,
+      "message": "You read the test map.",
+      "terrain": [
+        "test_special_args",
+      ],
+      "terrain_view_exclude": [
+        "special_args",
+      ],
+    },
+  },
+  {
+    "type": "TOOL",
+    "id": "test_gps",
+    "name": {
+      "str": "test locator",
+    },
+    "description": "It takes three charges for each place that it finds.",
+    "symbol": ";",
+    "color": "white",
+    "material": "steel",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "max_charges": 100,
+    "ammo": "battery",
+    "use_action": {
+      "type": "gps_device",
+      "radius": 4,
+      "additional_charges_per_tile": 3,
+    },
+  },
+  {
+    "type": "TOOL",
+    "id": "test_gps_ups",
+    "copy-from": "test_gps",
+    "name": {
+      "str": "test locator that needs a UPS",
+    },
+    "extend": {
+      "flags": ["USE_UPS"],
+    },
+  },
+  {
+    "type": "TOOL",
+    "id": "test_prospect_pick",
+    "name": {
+      "str": "test prospecting pick",
+    },
+    "description": "It looks for rock one square away.",
+    "symbol": ";",
+    "color": "white",
+    "material": "steel",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "use_action": {
+      "type": "prospect_pick",
+      "radius": 1,
+    },
+  },
+]

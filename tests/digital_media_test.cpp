@@ -7,6 +7,7 @@
 #include "catch/catch.hpp"
 #include "craft/recipe_dictionary.h"
 #include "flag.h"
+#include "init.h"
 #include "inventory.h"
 #include "item.h"
 #include "item/digital_media.h"
@@ -14,7 +15,6 @@
 #include "item/iteminfo_query.h"
 #include "item_group.h"
 #include "itype.h"
-#include "iuse_actor.h"
 #include "json.h"
 #include "map/map.h"
 #include "map/mapdata.h"
@@ -415,19 +415,25 @@ TEST_CASE("digital_urbex_maps_preserve_map_behavior_and_location", "[digital_med
     CHECK(map->weight() == 0_gram);
     CHECK(map->volume() == 1_ml);
     CHECK(map->charges_per_volume(1_ml) == 1);
-    const auto* digital_use = map->get_use("reveal_map");
-    const auto* paper_use = paper->get_use("reveal_map");
-    REQUIRE(digital_use != nullptr);
-    REQUIRE(paper_use != nullptr);
-    const auto* digital_action = dynamic_cast<const reveal_map_actor*>(
-        digital_use->get_actor_ptr());
-    const auto* paper_action = dynamic_cast<const reveal_map_actor*>(paper_use->get_actor_ptr());
-    REQUIRE(digital_action != nullptr);
-    REQUIRE(paper_action != nullptr);
-    CHECK(digital_action->radius == paper_action->radius);
-    CHECK(digital_action->omt_types == paper_action->omt_types);
-    CHECK(digital_action->omt_types_view == paper_action->omt_types_view);
-    CHECK(digital_action->omt_types_view_exclude == paper_action->omt_types_view_exclude);
+    const auto same_options =
+        DynamicDataLoader::get_instance()
+            .lua->lua
+            .script(R"(
+        local function same(a, b)
+            if type(a) ~= "table" then return a == b end
+            for key, value in pairs(a) do
+                if not same(value, b[key]) then return false end
+            end
+            return #a == #b
+        end
+        local digital = ItypeId.new("digital_urbex_map"):obj():get_use_options("reveal_map")
+        local paper = ItypeId.new("urbexmap"):obj():get_use_options("reveal_map")
+        return #digital.terrain > 0 and digital.radius == paper.radius
+            and same(digital.terrain, paper.terrain)
+            and same(digital.terrain_view, paper.terrain_view)
+            and same(digital.terrain_view_exclude, paper.terrain_view_exclude))")
+            .get<bool>();
+    CHECK(same_options);
 
     const auto center = tripoint_abs_omt(12, 34, 0);
     map->set_var("reveal_map_center_omt", center);

@@ -1041,7 +1041,6 @@ void Item_factory::init()
     add_actor( std::make_unique<change_scent_iuse>() );
     add_actor( std::make_unique<cloning_syringe_iuse>() );
     add_actor( std::make_unique<dna_editor_iuse>() );
-    add_actor( std::make_unique<reveal_map_actor>() );
     add_actor( std::make_unique<unfold_vehicle_iuse>() );
     add_actor( std::make_unique<place_trap_actor>() );
     add_actor( std::make_unique<emit_actor>() );
@@ -1053,13 +1052,11 @@ void Item_factory::init()
     add_actor( std::make_unique<mutagen_iv_actor>() );
     add_actor( std::make_unique<learn_spell_actor>() );
     add_actor( std::make_unique<cast_spell_actor>() );
-    add_actor( std::make_unique<gps_device_actor>() );
     add_actor( std::make_unique<sew_advanced_actor>() );
     add_actor( std::make_unique<multicooker_iuse>() );
     add_actor( std::make_unique<hand_crank_actor>() );
     add_actor( std::make_unique<sex_toy_actor>() );
     add_actor( std::make_unique<train_skill_actor>() );
-    add_actor( std::make_unique<iuse_prospect_pick>() );
     add_actor( std::make_unique<iuse_flowerpot_plant>() );
     add_actor( std::make_unique<iuse_flowerpot_collect>() );
     add_actor( std::make_unique<iuse_dimension_travel>() );

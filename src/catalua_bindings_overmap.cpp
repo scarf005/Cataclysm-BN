@@ -3,6 +3,7 @@
 #include "catalua_bindings_utils.h"
 #include "catalua/catalua_coord.h"
 #include "catalua/catalua_impl.h"
+#include "catalua/item_uses_map.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
 #include "coordinates.h"
@@ -46,6 +47,15 @@ std::vector<tripoint_rel_omt>
     auto points = std::vector<tripoint_rel_omt> {};
     std::ranges::copy( fluid_grid::grid_connectivity_at( p ), std::back_inserter( points ) );
     return points;
+}
+
+/// The search as the caller set it up. The text that it shows goes away with the copy.
+auto take_search( omt_find_params &given ) -> omt_find_params
+{
+    auto params = given;
+    params.force_sync = true;
+    given.popup.reset();
+    return params;
 }
 
 } // namespace
@@ -150,15 +160,15 @@ void cata::detail::reg_overmap( sol::state &lua )
     // Finding methods
     DOC( "Find all overmap terrain tiles matching the given parameters. Returns TripointAbsOmt values." );
     luna::set_fx( lib, "find_all",
-    []( const tripoint_abs_omt & origin, omt_find_params params ) -> std::vector<tripoint_abs_omt> {
-        params.force_sync = true;
+    []( const tripoint_abs_omt & origin, omt_find_params & given ) -> std::vector<tripoint_abs_omt> {
+        const auto params = take_search( given );
         return get_active_overmapbuffer().find_all( origin, params );
     } );
 
     DOC( "Find the closest overmap terrain tile matching the given parameters. Returns TripointAbsOmt or nil if not found." );
     luna::set_fx( lib, "find_closest",
-    []( const tripoint_abs_omt & origin, omt_find_params params ) -> sol::optional<tripoint_abs_omt> {
-        params.force_sync = true;
+    []( const tripoint_abs_omt & origin, omt_find_params & given ) -> sol::optional<tripoint_abs_omt> {
+        const auto params = take_search( given );
         auto result = get_active_overmapbuffer().find_closest( origin, params );
         if( result == tripoint_abs_omt::min() )
         {
@@ -169,8 +179,8 @@ void cata::detail::reg_overmap( sol::state &lua )
 
     DOC( "Find a random overmap terrain tile matching the given parameters. Returns TripointAbsOmt or nil if not found." );
     luna::set_fx( lib, "find_random",
-    []( const tripoint_abs_omt & origin, omt_find_params params ) -> sol::optional<tripoint_abs_omt> {
-        params.force_sync = true;
+    []( const tripoint_abs_omt & origin, omt_find_params & given ) -> sol::optional<tripoint_abs_omt> {
+        const auto params = take_search( given );
         auto result = get_active_overmapbuffer().find_random( origin, params );
         if( result == tripoint_abs_omt::min() )
         {
@@ -411,5 +421,6 @@ void cata::detail::reg_overmap( sol::state &lua )
         return get_active_overmapbuffer().create_horde( mg );
     } );
 
+    cata::item_uses_map::reg_overmapbuffer( lib );
     luna::finalize_lib( lib );
 }

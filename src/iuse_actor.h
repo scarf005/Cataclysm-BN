@@ -495,46 +495,6 @@ class deploy_furn_actor : public iuse_actor
 };
 
 /**
- * Reveals specific things on the overmap.
- */
-class reveal_map_actor : public iuse_actor
-{
-    public:
-        /**
-         * The radius of the overmap area that gets revealed.
-         * This is in overmap terrain coordinates.
-         * A radius of 1 means all terrains directly around center are revealed.
-         * The center is location of nearest city defined in `reveal_map_center_omt` variable of
-         * activated item (or current player global omt location if variable is not set).
-         */
-        int radius = 0;
-        /**
-         * Overmap terrain types that get revealed.
-         */
-        std::vector<std::pair<std::string, ot_match_type>> omt_types;
-        /**
-        * Overmap terrain types that get listed (or excluded) on a used map.
-        */
-        std::vector<std::pair<std::string, ot_match_type>> omt_types_view;
-        std::vector<std::pair<std::string, ot_match_type>> omt_types_view_exclude;
-        /**
-         * The message displayed after revealing.
-         */
-        std::string message;
-
-        void reveal_targets( const tripoint_abs_omt &map ) const;
-
-        void show_revealed( player &plr, item &, const tripoint_abs_omt &map ) const;
-
-        reveal_map_actor( const std::string &type = "reveal_map" ) : iuse_actor( type ) {}
-
-        ~reveal_map_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
  * Starts a fire instantly
  */
 class firestarter_actor : public iuse_actor
@@ -1093,24 +1053,6 @@ class mutagen_iv_actor : public iuse_actor
         std::unique_ptr<iuse_actor> clone() const override;
 };
 
-/**
-* Weigh yourself on a bathroom scale. or something.
-*/
-class gps_device_actor : public iuse_actor
-{
-    public:
-        float additional_charges_per_tile;
-        int radius;
-
-        gps_device_actor( const std::string &type = "gps_device" ) : iuse_actor( type ) {}
-
-        ~gps_device_actor() override = default;
-        void load( const JsonObject &jo ) override;
-        int use( player &p, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-        void info( const item &, std::vector<iteminfo> & ) const override;
-};
-
 
 /**
  * Modify clothing
@@ -1220,22 +1162,6 @@ class train_skill_actor : public iuse_actor
         std::unique_ptr<iuse_actor> clone() const override;
 };
 
-
-//TODO: Incomplete class, this should have stuff regarding skill later!
-class iuse_prospect_pick : public iuse_actor
-{
-    public:
-        /**Tile radius to reveal ores in rocks and stones */
-        int range;
-
-        iuse_prospect_pick( const std::string &type = "prospect_pick" ) : iuse_actor( type ) {}
-        ~iuse_prospect_pick() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        ret_val<bool> can_use( const Character &, const item &, bool,
-                               const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
 
 class iuse_flowerpot_collect;
 

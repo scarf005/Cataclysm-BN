@@ -13,6 +13,7 @@
 #include "catalua_item_filters.h"
 #include "catalua/catalua_log.h"
 #include "catalua/device_bindings.h"
+#include "catalua/item_uses_map.h"
 #include "catalua/lua_examine_misc.h"
 #include "catalua/lua_options.h"
 #include "explosion.h"
@@ -1554,6 +1555,7 @@ void cata::detail::reg_game_api( sol::state &lua )
     device_bindings::reg_game_api( lib );
     reg_game_api_machines( lib );
     reg_game_api_examine_stations( lib );
+    item_uses_map::reg_game_api( lib );
 
     luna::finalize_lib( lib );
 }
