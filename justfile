@@ -1,38 +1,31 @@
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 
-preset := if os() == "macos" { "osx-arm-slim" } else { "linux-full" }
-# The headless engine alone builds with the options of the shipped engine, so that both share ccache.
-headless := if os() == "linux" { "linux-headless" } else { preset }
+# The options of the shipped engine, so that both share ccache.
+preset := if os() == "macos" { "osx-arm-headless" } else { "linux-headless" }
 
 default:
     @just --list
 
-# Build the game, or its tests with --tests: just build [tiles|mcp|all] [--tests] [--no-sound] [--count].
+# Build the headless engine, or its tests with --tests: just build [--tests] [--no-sound] [--count].
 [positional-arguments]
 build *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    frontend=tiles sound=ON tests=false count=false preset={{preset}} frontends="-DTILES=ON -DMCP=ON"
+    sound=ON tests=false count=false preset={{preset}}
     for arg in "$@"; do
         case $arg in
-            tiles | mcp | all) frontend=$arg ;;
+            mcp) ;;
             --tests) tests=true ;;
             --no-sound) sound=OFF ;;
             # Say how many steps the build has, and do not start it.
             --count) count=true ;;
             # For just run and just test: reuse the sound setting of the last build to avoid a full rebuild.
             --keep-sound) sound=keep ;;
-            *) echo "usage: just build [tiles|mcp|all] [--tests] [--no-sound] [--count]" >&2; exit 2 ;;
+            *) echo "usage: just build [--tests] [--no-sound] [--count]" >&2; exit 2 ;;
         esac
     done
-    tiles=cataclysm-bn-tiles mcp=cataclysm-bn-mcp
-    if $tests; then tiles=cata_test-tiles mcp="cata_test-mcp cata_test-mcp-messages"; fi
-    case $frontend in
-        tiles) targets=$tiles ;;
-        mcp) targets=$mcp ;;
-        all) targets="$tiles $mcp" ;;
-    esac
-    if [[ $frontend == mcp && {{headless}} != "$preset" ]]; then preset={{headless}} frontends=; fi
+    targets=cataclysm-bn-mcp
+    if $tests; then targets="cata_test-mcp cata_test-mcp-messages"; fi
     dir=out/build/$preset
     # Drop ccache masquerade dirs so clang resolves to one path in every shell. The preset's ccache launcher still
     # wraps the compiler.
@@ -42,7 +35,7 @@ build *args:
         cached=$( (sed -n 's/^SOUND:BOOL=//p' "$cache" 2>/dev/null || true) | tr a-z A-Z)
         [[ $cached =~ ^(OFF|FALSE|NO|N|0)$ ]] && sound=OFF || sound=ON
     fi
-    configure() { cmake --preset "$preset" -B "$dir" $frontends -DSOUND="$sound" > /dev/null; }
+    configure() { cmake --preset "$preset" -B "$dir" -DSOUND="$sound" > /dev/null; }
     configure
     # When the compiler path changes, CMake deletes the cache and configures without the preset values.
     [[ -f $cache && $(< "$cache") == *MCP:BOOL=ON* ]] || configure
@@ -56,41 +49,27 @@ build *args:
     cmake --build "$dir" "${jobs[@]}" --target $targets
     echo "binaries: $dir/$($tests && echo tests || echo src)"
 
-# Build and run this checkout's game: just run [tiles|mcp] [game args...].
+# Build and run this checkout's headless engine: just run [game args...].
 [positional-arguments]
-run frontend="tiles" *args:
+run *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    case $1 in
-        tiles) bin=cataclysm-bn-tiles ;;
-        mcp) bin=cataclysm-bn-mcp ;;
-        *) echo "usage: just run [tiles|mcp] [game args...]" >&2; exit 2 ;;
-    esac
-    {{ quote(just_executable()) }} build "$1" --keep-sound
+    [[ ${1:-} != mcp ]] || shift
+    {{ quote(just_executable()) }} build --keep-sound
     dir=out/build/{{preset}}
-    [[ $1 != mcp ]] || dir=out/build/{{headless}}
-    bin=$dir/src/$bin
-    shift
-    exec "$bin" "$@"
+    exec "$dir/src/cataclysm-bn-mcp" "$@"
 
-# Build and run this checkout's tests off-screen: just test [tiles|mcp] [Catch2 args...].
+# Build and run this checkout's tests off-screen: just test [Catch2 args...].
 [positional-arguments]
-test frontend="tiles" *args:
+test *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    case $1 in
-        tiles) bin=cata_test-tiles ;;
-        mcp) bin=cata_test-mcp ;;
-        *) echo "usage: just test [tiles|mcp] [Catch2 args...]" >&2; exit 2 ;;
-    esac
-    {{ quote(just_executable()) }} build "$1" --tests --keep-sound
+    [[ ${1:-} != mcp ]] || shift
+    {{ quote(just_executable()) }} build --tests --keep-sound
     dir=out/build/{{preset}}
-    [[ $1 != mcp ]] || dir=out/build/{{headless}}
-    bin=$dir/tests/$bin
-    shift
     # Use the GPU when the PC has one, else the CPU. Set CATA_TEST_COMPUTE_ACCELERATION to choose a backend.
     export CATA_TEST_COMPUTE_ACCELERATION=${CATA_TEST_COMPUTE_ACCELERATION:-auto}
-    exec env -u SDL_VIDEODRIVER SDL_VIDEO_DRIVER=offscreen "$bin" -w NoTests "$@"
+    exec env -u SDL_VIDEODRIVER SDL_VIDEO_DRIVER=offscreen "$dir/tests/cata_test-mcp" -w NoTests "$@"
 
 # Format the staged files, every file (--all) or the given files.
 fmt *ARGS:
@@ -126,11 +105,6 @@ hooks-setup:
 # Download loading screen images into data/.
 loading-screens:
     build-scripts/fetch-loading-screens.sh
-
-# Download and launch a PR tiles build: just playtest [--os OS] <PR URL>.
-[positional-arguments]
-playtest *args:
-    deno run --allow-read --allow-write --allow-run --allow-env scripts/playtest.ts "$@"
 
 # Turn an asciinema recording into a PR capture: just term-capture render|frames|encode ...
 [positional-arguments, no-cd]

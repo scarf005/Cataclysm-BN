@@ -54,7 +54,6 @@
 #include "trap.h"
 #include "type_id.h"
 #include "type_id_implement.h"
-#include "ui_manager.h"
 #include "uistate.h"
 #include "units.h"
 #include "units_serde.h"
@@ -323,23 +322,7 @@ static void list_available_constructions( std::vector<construction_group_str_id>
     }
 }
 
-static void draw_grid( const catacurses::window &w, const int list_width )
-{
-    draw_border( w );
-    mvwprintz( w, point( 2, 0 ), c_light_red, _( " Construction " ) );
-    // draw internal lines
-    mvwvline( w, point( list_width, 1 ), LINE_XOXO, getmaxy( w ) - 2 );
-    mvwhline( w, point( 1, 2 ), LINE_OXOX, getmaxx( w ) - 2 );
-    // draw intersections
-    mvwputch( w, point( list_width, 0 ), c_light_gray, LINE_OXXX );
-    mvwputch( w, point( list_width, getmaxy( w ) - 1 ), c_light_gray, LINE_XXOX );
-    mvwputch( w, point( 0, 2 ), c_light_gray, LINE_XXXO );
-    mvwputch( w, point( list_width, 2 ), c_light_gray, LINE_XOXX );
-
-    wnoutrefresh( w );
-}
-
-static nc_color construction_color( const construction_group_str_id &group, bool highlight )
+static auto construction_color( const construction_group_str_id &group ) -> nc_color
 {
     Character &player_character = get_player_character();
     nc_color col = c_dark_gray;
@@ -367,7 +350,7 @@ static nc_color construction_color( const construction_group_str_id &group, bool
             }
         }
     }
-    return highlight ? hilite( col ) : col;
+    return col;
 }
 
 static bool is_favorite( const construction_group_str_id &c )
@@ -427,24 +410,6 @@ std::optional<construction_id> construction_menu( const bool blueprint )
         return construction_id( -1 );
     }
 
-    int w_height = 0;
-    int w_width = 0;
-    catacurses::window w_con;
-    catacurses::window w_tabs;
-
-    int w_list_width = 0;
-    int w_list_height = 0;
-    const int w_list_x0 = 1;
-    catacurses::window w_list;
-
-    std::vector<std::string> notes;
-    int pos_x = 0;
-    int available_window_width = 0;
-    int available_buffer_height = 0;
-    std::string construct_separator_line;
-    std::string tab_status_line;
-    int notes_render_height = 0;
-
     std::optional<construction_id> ret;
 
     bool update_info = true;
@@ -452,18 +417,12 @@ std::optional<construction_id> construction_menu( const bool blueprint )
     bool isnew = true;
     int tabindex = 0;
     int select = 0;
-    int offset = 0;
     bool exit = false;
     construction_category_id category_id;
     std::vector<construction_group_str_id> constructs;
-    //storage for the color text so it can be scrolled
-    std::vector< std::vector < std::string > > construct_buffers;
-    std::vector<std::string> full_construct_buffer;
-    std::vector<int> construct_buffer_breakpoints;
-    int total_project_breakpoints = 0;
-    int current_construct_breakpoint = 0;
     const inventory &total_inv = g->u.crafting_inventory();
     int current_category_total = 0;
+    std::string tab_status_line;
 
     input_context ctxt( "CONSTRUCTION" );
     ctxt.register_action( "UP", to_translation( "Move cursor up" ) );
@@ -472,8 +431,6 @@ std::optional<construction_id> construction_menu( const bool blueprint )
     ctxt.register_action( "LEFT", to_translation( "Move tab left" ) );
     ctxt.register_action( "TAB", to_translation( "Move tab right" ) );
     ctxt.register_action( "BACKTAB", to_translation( "Move tab left" ) );
-    ctxt.register_action( "PAGE_UP" );
-    ctxt.register_action( "PAGE_DOWN" );
     ctxt.register_action( "CONFIRM" );
     ctxt.register_action( "TOGGLE_UNAVAILABLE_CONSTRUCTIONS" );
     ctxt.register_action( "QUIT" );
@@ -530,14 +487,12 @@ std::optional<construction_id> construction_menu( const bool blueprint )
     };
 
     const nc_color color_stage = c_light_gray;
-    ui_adaptor ui;
 
     // The text of a group folded to `width`: its header, then a part for each stage it shows.
     const auto group_buffers = [&]( const construction_group_str_id & current_group, const int width ) {
         std::vector<std::vector<std::string>> buffers;
         // Print stages and their requirement.
         const auto options = constructions_by_group( current_group );
-        const auto separator_line = std::string( width, static_cast<char>( LINE_OXOX ) );
         auto stage_counter = 0;
         std::vector<std::string> header_buffer;
         const auto add_header_line = [&]( const std::string & line ) {
@@ -572,7 +527,6 @@ std::optional<construction_id> construction_menu( const bool blueprint )
         const auto origin_to_display = origin_line.value_or( string_format( "'%s'",
                                        _( "Bright Nights" ) ) );
         add_header_line( colorize( _( "Origin: " ) + origin_to_display, c_light_blue ) );
-        add_header_line( separator_line );
         const auto category_it = [&]() {
             for( const construction *con_variant : options ) {
                 const auto it = std::ranges::find_if( construct_cat,
@@ -590,7 +544,6 @@ std::optional<construction_id> construction_menu( const bool blueprint )
             add_header_line( colorize( _( "Category: " ), c_light_gray ) +
                              colorize( category_it->name(), c_magenta ) );
         }
-        add_header_line( separator_line );
         buffers.push_back( header_buffer );
         for( const construction *current_con : options ) {
             stage_counter++;
@@ -815,99 +768,24 @@ std::optional<construction_id> construction_menu( const bool blueprint )
         return buffers;
     };
 
-    const auto recalc_buffer = [&]() {
-        const int hint_width = available_window_width;
-        const std::string notes_line_combined = std::accumulate( notes.begin(), notes.end(), std::string(),
-        []( const std::string & acc, const std::string & note ) {
-            return acc.empty() ? note : acc + ", " + note;
-        } );
-        const std::vector<std::string> folded_notes = foldstring( notes_line_combined, hint_width );
-        notes_render_height = static_cast<int>( folded_notes.size() );
-        // leave room for header rows, hint rows, and footer spacing
-        available_buffer_height = w_height - 4 - notes_render_height;
-
-        tab_status_line = current_category_total > 0
-                          ? string_format( _( "* No hidden recipe - %d in category *" ),
-                                           current_category_total )
-                          : std::string();
+    // How many groups the shown category, or the filter, holds; empty for none.
+    const auto update_status = [&]() {
         if( constructs.empty() ) {
-            construct_buffers.clear();
-            full_construct_buffer.clear();
-            construct_buffer_breakpoints.clear();
-            construct_buffer_breakpoints.push_back( 0 );
-            current_construct_breakpoint = 0;
+            tab_status_line = current_category_total > 0
+                              ? string_format( _( "* No hidden recipe - %d in category *" ),
+                                               current_category_total )
+                              : std::string();
             return;
         }
-
-        if( !constructs.empty() ) {
-            if( select >= static_cast<int>( constructs.size() ) ) {
-                select = 0;
-            }
-            //construct the project list buffer
-            current_construct_breakpoint = 0;
-            construct_buffer_breakpoints.clear();
-            full_construct_buffer.clear();
-            construct_separator_line = std::string( available_window_width,
-                                                    static_cast<char>( LINE_OXOX ) );
-            construct_buffers = group_buffers( constructs[select], available_window_width );
-            if( filter_mode ) {
-                tab_status_line = string_format( _( "* %d results in category *" ),
-                                                 static_cast<int>( constructs.size() ) );
-            } else {
-                tab_status_line = string_format( _( "* No hidden recipe - %d in category *" ),
-                                                 current_category_total );
-            }
-
-            //determine where the printing starts for each project, so it can be scrolled to those points
-            size_t current_buffer_location = 0;
-            for( size_t i = 0; i < construct_buffers.size(); i++ ) {
-                construct_buffer_breakpoints.push_back( static_cast<int>( current_buffer_location ) );
-                full_construct_buffer.insert( full_construct_buffer.end(), construct_buffers[i].begin(),
-                                              construct_buffers[i].end() );
-
-                //handle text too large for one screen
-                if( construct_buffers[i].size() > static_cast<size_t>( available_buffer_height ) ) {
-                    construct_buffer_breakpoints.push_back( static_cast<int>( current_buffer_location +
-                                                            static_cast<size_t>( available_buffer_height ) ) );
-                }
-                current_buffer_location += construct_buffers[i].size();
-                if( i < construct_buffers.size() - 1 ) {
-                    full_construct_buffer.emplace_back( );
-                    current_buffer_location++;
-                }
-            }
-            total_project_breakpoints = static_cast<int>( construct_buffer_breakpoints.size() );
+        if( select >= static_cast<int>( constructs.size() ) ) {
+            select = 0;
         }
+        tab_status_line = filter_mode
+                          ? string_format( _( "* %d results in category *" ),
+                                           static_cast<int>( constructs.size() ) )
+                          : string_format( _( "* No hidden recipe - %d in category *" ),
+                                           current_category_total );
     };
-
-    ui.on_screen_resize( [&]( ui_adaptor & ui ) {
-        w_height = TERMY;
-        if( static_cast<int>( available.size() ) + 2 < w_height ) {
-            w_height = available.size() + 2;
-        }
-        if( w_height < FULL_SCREEN_HEIGHT ) {
-            w_height = FULL_SCREEN_HEIGHT;
-        }
-
-        w_width = std::max( FULL_SCREEN_WIDTH, TERMX * 2 / 3 );
-        const int w_y0 = ( TERMY > w_height ) ? ( TERMY - w_height ) / 2 : 0;
-        const int w_x0 = ( TERMX > w_width ) ? ( TERMX - w_width ) / 2 : 0;
-        w_con = catacurses::newwin( w_height, w_width, point( w_x0, w_y0 ) );
-        w_tabs = catacurses::newwin( 3, w_width, point( w_x0, w_y0 ) );
-
-        w_list_width = static_cast<int>( .375 * w_width );
-        w_list_height = w_height - 4;
-        w_list = catacurses::newwin( w_list_height, w_list_width,
-                                     point( w_x0 + w_list_x0, w_y0 + 3 ) );
-
-        pos_x = w_list_width + w_list_x0 + 2;
-        available_window_width = w_width - pos_x - 1;
-
-        recalc_buffer();
-
-        ui.position_from_window( w_con );
-    } );
-    ui.mark_resize();
 
     // How fast the player builds the first stage of the selected group, in percent of its base
     // time; none when there is no group or no time.
@@ -931,186 +809,6 @@ std::optional<construction_id> construction_menu( const bool blueprint )
         return static_cast<int>( std::round( 100.0f * base_time / static_cast<float>( adjusted_time ) ) );
     };
 
-    ui.on_redraw( [&]( ui_adaptor & ui ) {
-        draw_grid( w_con, w_list_width + w_list_x0 );
-
-        // Erase existing tab selection & list of constructions
-        mvwhline( w_con, point( 1, 1 ), ' ', w_width - 2 );
-        werase( w_list );
-        // Print tab listing with craft-style tabs and overflow indicators
-        std::vector<std::string> tab_labels;
-        if( filter_mode ) {
-            tab_labels.push_back( _( "Searched" ) );
-        } else {
-            tab_labels.reserve( construct_cat_order.size() );
-            std::ranges::transform( construct_cat_order, std::back_inserter( tab_labels ),
-            [&]( const size_t idx ) {
-                return construct_cat[idx].name();
-            } );
-        }
-        const auto label_for = [&]( const size_t idx ) -> std::string {
-            return tab_labels[idx];
-        };
-        const auto tab_width = [&]( const size_t idx ) -> int {
-            const auto label_width = utf8_width( label_for( idx ) );
-            return label_width + 3;
-        };
-        const auto tabs_width = getmaxx( w_tabs );
-        const int tab_bar_width = std::max( 4, tabs_width * 7 / 10 );
-        const int tabs_available = tab_bar_width - 2;
-        int first_tab = 0;
-        const auto last_visible_tab = [&]( const int start_idx ) -> int {
-            int used = 0;
-            int last = start_idx - 1;
-            for( size_t i = static_cast<size_t>( start_idx ); i < tab_labels.size(); ++i )
-            {
-                const int needed = tab_width( i );
-                if( used + needed > tabs_available ) {
-                    break;
-                }
-                used += needed;
-                last = static_cast<int>( i );
-            }
-            return last;
-        };
-        int last_tab = last_visible_tab( first_tab );
-        while( tabindex > last_tab && first_tab < static_cast<int>( tab_labels.size() ) ) {
-            first_tab++;
-            last_tab = last_visible_tab( first_tab );
-        }
-        std::vector<std::string> visible_tabs;
-        for( int i = first_tab; i <= last_tab; ++i ) {
-            visible_tabs.push_back( tab_labels[ i ] );
-        }
-        werase( w_tabs );
-        werase( w_tabs );
-        // draw baseline and corners for tabs row
-        mvwhline( w_tabs, point( 0, 2 ), LINE_OXOX, tabs_width );
-        mvwputch( w_tabs, point( 0, 2 ), BORDER_COLOR, LINE_OXXO );
-        mvwputch( w_tabs, point( tabs_width - 1, 2 ), BORDER_COLOR, LINE_OOXX );
-        std::optional<std::pair<nc_color, std::string>> construction_speed_line;
-        if( const auto speed_percent = selected_speed_percent() ) {
-            const bool is_slow = *speed_percent < 100;
-            const nc_color line_color = is_slow ? i_yellow : i_green;
-            construction_speed_line = std::pair<nc_color, std::string> {
-                line_color, string_format( _( "Construction speed %d%%" ), *speed_percent )
-            };
-        }
-        if( filter_mode ) {
-            const std::string display_label = label_for( 0 );
-            draw_tab( w_tabs, 2, display_label, true );
-        } else {
-            int start_x = 2;
-            const auto selected_visible_tab = tabindex - first_tab;
-            for( size_t idx = 0; idx < visible_tabs.size(); ++idx ) {
-                const size_t label_index = static_cast<size_t>( first_tab ) + idx;
-                const bool is_selected = static_cast<int>( idx ) == selected_visible_tab;
-                const std::string base_label = tab_labels[label_index];
-                const std::string display_label = base_label;
-                const auto label_width = utf8_width( display_label );
-                draw_tab( w_tabs, start_x, display_label, is_selected );
-                start_x += label_width + 3;
-            }
-            if( first_tab > 0 ) {
-                mvwprintz( w_tabs, point( 0, 1 ), c_light_gray, "<" );
-            }
-            if( last_tab + 1 < static_cast<int>( tab_labels.size() ) ) {
-                mvwprintz( w_tabs, point( tab_bar_width - 1, 1 ), c_light_gray, ">" );
-            }
-        }
-        if( construction_speed_line.has_value() ) {
-            const auto &[line_color, line_text] = *construction_speed_line;
-            right_print( w_tabs, 0, 1, line_color, line_text );
-        }
-        if( !tab_status_line.empty() ) {
-            right_print( w_tabs, 1, 1, c_green, tab_status_line );
-        }
-        // Determine where in the master list to start printing
-        calcStartPos( offset, select, w_list_height, constructs.size() );
-        // Print the constructions between offset and max (or how many will fit)
-        for( size_t i = 0; static_cast<int>( i ) < w_list_height &&
-             ( i + offset ) < constructs.size(); i++ ) {
-            int current = i + offset;
-            const construction_group_str_id &group = constructs[current];
-            bool highlight = ( current == select );
-            const point print_from( 0, i );
-            if( highlight ) {
-                ui.set_cursor( w_list, print_from );
-            }
-            const std::string group_name = is_favorite( group ) ? "* " + group->name() : group->name();
-            const nc_color final_col = construction_color( group, highlight );
-            trim_and_print( w_list, print_from, w_list_width, final_col, group_name );
-        }
-
-        // Clear out lines for tools & materials
-        for( int i = 1; i < w_height - 1; i++ ) {
-            mvwhline( w_con, point( pos_x, i ), ' ', available_window_width );
-        }
-
-        if( !notes.empty() ) {
-            const std::string notes_line = std::accumulate( notes.begin(), notes.end(), std::string(),
-            []( const std::string & acc, const std::string & note ) {
-                return acc.empty() ? note : acc + ", " + note;
-            } );
-            const int hint_width = available_window_width;
-            const std::vector<std::string> folded_notes = foldstring( notes_line, hint_width );
-            int start_y = w_height - notes_render_height - 1;
-            for( size_t i = 0; i < folded_notes.size(); ++i ) {
-                trim_and_print( w_con, point( pos_x, start_y + static_cast<int>( i ) ),
-                                hint_width, c_white, folded_notes[i] );
-            }
-        }
-
-        if( !constructs.empty() ) {
-            if( select >= static_cast<int>( constructs.size() ) ) {
-                select = 0;
-            }
-            const construction_group_str_id &current_group = constructs[select];
-            // Print construction name
-            trim_and_print( w_con, point( pos_x, 1 ), available_window_width, c_white, current_group->name() );
-
-            if( current_construct_breakpoint > 0 ) {
-                // Print previous stage indicator if breakpoint is past the beginning
-                trim_and_print( w_con, point( pos_x, 2 ), available_window_width, c_white,
-                                _( "Press %s to show previous stage(s)." ),
-                                ctxt.get_desc( "PAGE_UP" ) );
-            }
-            if( static_cast<size_t>( construct_buffer_breakpoints[current_construct_breakpoint] +
-                                     available_buffer_height ) < full_construct_buffer.size() ) {
-                // Print next stage indicator if more breakpoints are remaining after screen height
-                trim_and_print( w_con, point( pos_x, w_height - 2 ),
-                                available_window_width,
-                                c_white, _( "Press %s to show next stage(s)." ),
-                                ctxt.get_desc( "PAGE_DOWN" ) );
-            }
-            // Leave room for above/below indicators
-            int ypos = 3;
-            nc_color stored_color = color_stage;
-            for( size_t i = static_cast<size_t>( construct_buffer_breakpoints[current_construct_breakpoint] );
-                 i < full_construct_buffer.size(); i++ ) {
-                const int max_content_row = w_height - notes_render_height - 2;
-                if( ypos > max_content_row ) {
-                    break;
-                }
-                const std::string &line = full_construct_buffer[i];
-                if( !construct_separator_line.empty() && line == construct_separator_line ) {
-                    mvwhline( w_con, point( w_list_width + w_list_x0 + 2, ypos ),
-                              LINE_OXOX, available_window_width );
-                    ypos++;
-                    continue;
-                }
-                print_colored_text( w_con, point( w_list_width + w_list_x0 + 2, ypos++ ), stored_color,
-                                    color_stage, line );
-            }
-        }
-
-        draw_scrollbar( w_con, select, w_list_height, constructs.size(), point( 0, 3 ) );
-        wnoutrefresh( w_con );
-        wnoutrefresh( w_tabs );
-
-        wnoutrefresh( w_list );
-    } );
-
     // What a group shows does not change while the menu is open: neither the inventory nor the
     // squares around the player do. A client reads it once per group.
     auto group_statuses = std::map<construction_group_str_id, group_status> {};
@@ -1120,13 +818,13 @@ std::optional<construction_id> construction_menu( const bool blueprint )
             return found->second;
         }
         const auto status = group_status{
-            .color = construction_color( group, false ), .buildable = player_can_build( g->u, total_inv, group ),
+            .color = construction_color( group ), .buildable = player_can_build( g->u, total_inv, group ),
         };
         group_statuses.emplace( group, status );
         return status;
     };
-    // The selected group's header and stages as the pane beside the list prints them, without its
-    // folds and separators; read again only when the group or the shown stages change.
+    // The selected group's header and stages, unfolded; read again only when the group or the
+    // shown stages change.
     struct {
         construction_group_str_id group = construction_group_str_id::NULL_ID();
         bool hide_unconstructable = false;
@@ -1137,17 +835,13 @@ std::optional<construction_id> construction_menu( const bool blueprint )
         {
             return;
         }
-        const auto separator = std::string( client_text_width, static_cast<char>( LINE_OXOX ) );
-        const auto unseparated = [&]( const std::vector<std::string> &lines )
-        {
-            return join( lines | std::views::filter( [&]( const std::string & line ) {
-                return line != separator;
-            } ) | std::ranges::to<std::vector>(), "\n" );
-        };
         const auto buffers = group_buffers( group, client_text_width );
         client_text.group = group;
         client_text.hide_unconstructable = hide_unconstructable;
-        client_text.parts = buffers | std::views::transform( unseparated ) | std::ranges::to<std::vector>();
+        client_text.parts = buffers | std::views::transform( []( const std::vector<std::string> &lines )
+        {
+            return join( lines, "\n" );
+        } ) | std::ranges::to<std::vector>();
     };
     // The categories as tabs over the groups of the shown one, beside the text of the selected
     // group. While a filter is shown, one tab stands for its results, as natively.
@@ -1188,6 +882,10 @@ std::optional<construction_id> construction_menu( const bool blueprint )
                 .key = "speed", .label = _( "Construction speed:" ), .value = std::to_string( *speed_percent ),
                 .unit = "%", .tone = *speed_percent < 100 ? "bad" : "good",
             } );
+        }
+        if( hide_unconstructable )
+        {
+            stats.push_back( { .key = "unavailable", .label = _( "Unavailable constructions:" ), .value = _( "Hidden" ) } );
         }
         if( !tab_status_line.empty() )
         {
@@ -1437,52 +1135,8 @@ std::optional<construction_id> construction_menu( const bool blueprint )
 
         if( update_info ) {
             update_info = false;
-
-            notes.clear();
-            const auto strip_period = []( std::string text ) {
-                while( !text.empty() && text.back() == '.' ) {
-                    text.pop_back();
-                }
-                return text;
-            };
-            if( !filter.empty() ) {
-                notes.push_back( strip_period( string_format( _( "Press [<color_red>%s</color>] to clear filter." ),
-                                               ctxt.get_desc( "RESET_FILTER" ) ) ) );
-            }
-            if( tabcount > 1 ) {
-                notes.push_back( strip_period( string_format( _( "Press [<color_yellow>%s or %s</color>] to tab." ),
-                                               ctxt.get_desc( "LEFT" ),
-                                               ctxt.get_desc( "RIGHT" ) ) ) );
-            }
-            notes.push_back( strip_period( string_format( _( "Press [<color_yellow>%s</color>] to search." ),
-                                           ctxt.get_desc( "FILTER" ) ) ) );
-            if( !hide_unconstructable ) {
-                notes.push_back( strip_period( string_format(
-                                                   _( "Press [<color_yellow>%s</color>] to hide unavailable constructions." ),
-                                                   ctxt.get_desc( "TOGGLE_UNAVAILABLE_CONSTRUCTIONS" ) ) ) );
-            } else {
-                notes.push_back( strip_period( string_format(
-                                                   _( "Press [<color_red>%s</color>] to show unavailable constructions." ),
-                                                   ctxt.get_desc( "TOGGLE_UNAVAILABLE_CONSTRUCTIONS" ) ) ) );
-            }
-            if( select >= 0 && static_cast<size_t>( select ) < constructs.size() &&
-                is_favorite( constructs[select] ) ) {
-                notes.push_back( strip_period( string_format(
-                                                   _( "Press [<color_yellow>%s</color>] to remove from favorites." ),
-                                                   ctxt.get_desc( "TOGGLE_FAVORITE" ) ) ) );
-            } else {
-                notes.push_back( strip_period( string_format(
-                                                   _( "Press [<color_yellow>%s</color>] to add to favorites." ),
-                                                   ctxt.get_desc( "TOGGLE_FAVORITE" ) ) ) );
-            }
-            notes.push_back( strip_period( string_format(
-                                               _( "Press [<color_yellow>%s</color>] to view and edit keybindings." ),
-                                               ctxt.get_desc( "HELP_KEYBINDINGS" ) ) ) );
-
-            recalc_buffer();
-        } // Finished updating
-
-        ui_manager::redraw();
+            update_status();
+        }
 
         auto action = std::string{ ctxt.handle_input() };
         // A client shows a category, moves the cursor to a group, or sets the filter, as the
@@ -1605,20 +1259,6 @@ std::optional<construction_id> construction_menu( const bool blueprint )
             update_info = true;
             update_cat = true;
             tabindex = ( tabindex + 1 ) % tabcount;
-        } else if( action == "PAGE_UP" ) {
-            if( current_construct_breakpoint > 0 ) {
-                current_construct_breakpoint--;
-            }
-            if( current_construct_breakpoint < 0 ) {
-                current_construct_breakpoint = 0;
-            }
-        } else if( action == "PAGE_DOWN" ) {
-            if( current_construct_breakpoint < total_project_breakpoints - 1 ) {
-                current_construct_breakpoint++;
-            }
-            if( current_construct_breakpoint >= total_project_breakpoints ) {
-                current_construct_breakpoint = total_project_breakpoints - 1;
-            }
         } else if( action == "QUIT" ) {
             exit = true;
         } else if( action == "TOGGLE_FAVORITE" ) {
@@ -1638,7 +1278,6 @@ std::optional<construction_id> construction_menu( const bool blueprint )
             update_info = true;
             update_cat = true;
             hide_unconstructable = !hide_unconstructable;
-            offset = 0;
             list_available_constructions( available, cat_available, hide_unconstructable );
         } else if( action == "CONFIRM" ) {
             if( constructs.empty() || select >= static_cast<int>( constructs.size() ) ) {
@@ -1650,7 +1289,6 @@ std::optional<construction_id> construction_menu( const bool blueprint )
                     if( !player_can_see_to_build( g->u, constructs[select] ) ) {
                         add_msg( m_info, _( "It is too dark to construct right now." ) );
                     } else {
-                        ui.reset();
                         place_construction( constructs[select] );
                         uistate.last_construction = constructs[select];
                     }

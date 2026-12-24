@@ -40,7 +40,6 @@
 #include "math/point.h"
 #include "popup.h"
 #include "sdlsound.h"
-#include "sdltiles.h"
 #include "sounds.h"
 #include "utils/string_formatter.h"
 #include "string_input_popup.h"
@@ -50,10 +49,6 @@
 #include "ui_manager.h"
 #include "utils/json_files.h"
 #include "worldfactory.h"
-
-#if defined(TILES)
-#include "cata_tiles.h"
-#endif // TILES
 
 #if defined(CATA_ANDROID_APP)
 #include <jni.h>
@@ -972,22 +967,14 @@ bool options_manager::cOpt::is_hidden() const
             return false;
 
         case COPT_SDL_HIDE:
-#if defined(TILES)
-            return true;
-#else
             return false;
-#endif
 
         case COPT_CURSES_HIDE:
-#if !defined(TILES) // If not defined.  it's curses interface.
             return true;
-#else
-            return false;
-#endif
 
         case COPT_POSIX_CURSES_HIDE:
             // Check if we on windows and using wincurses.
-#if defined(TILES) || defined(_WIN32)
+#if defined(_WIN32)
             return false;
 #else
             return !protocol_engine();
@@ -2355,39 +2342,6 @@ void options_manager::add_options_graphics()
 
     add_empty_line();
 
-#if defined(TILES)
-    add_option_group( graphics, Group( "font_params", to_translation( "Font settings" ),
-                                       to_translation( "Font display settings.  To change font type or source file, edit fonts.json in config directory." ) ),
-    [&]( auto & page_id ) {
-        add( "USE_DRAW_ASCII_LINES_ROUTINE", page_id, translate_marker( "SDL ASCII lines" ),
-             translate_marker( "Use SDL ASCII line drawing routine instead of Unicode Line Drawing characters.  Use this option when your selected font doesn't contain necessary glyphs." ),
-             true, COPT_CURSES_HIDE );
-
-        add( "FONT_BLENDING", page_id, translate_marker( "Font blending" ),
-             translate_marker( "If true, fonts will look better." ),
-             false, COPT_CURSES_HIDE );
-
-        add( "FONT_WIDTH", page_id, translate_marker( "Font width" ),
-             translate_marker( "Set the font width.  Requires restart." ),
-             8, 100, 8, COPT_CURSES_HIDE );
-
-        static auto font_size_options = std::array<std::array<std::string, 3>, 8> {{
-                {"FONT_HEIGHT",         translate_marker( "Font height" ),         translate_marker( "Set the font height.  Requires restart." )},
-                {"FONT_SIZE",           translate_marker( "Font size" ),           translate_marker( "Set the font size.  Requires restart." )},
-                {"MAP_FONT_WIDTH",      translate_marker( "Map font width" ),      translate_marker( "Set the map font width.  Requires restart." )},
-                {"MAP_FONT_HEIGHT",     translate_marker( "Map font height" ),     translate_marker( "Set the map font height.  Requires restart." )},
-                {"MAP_FONT_SIZE",       translate_marker( "Map font size" ),       translate_marker( "Set the map font size.  Requires restart." )},
-                {"OVERMAP_FONT_WIDTH",  translate_marker( "Overmap font width" ),  translate_marker( "Set the overmap font width.  Requires restart." )},
-                {"OVERMAP_FONT_HEIGHT", translate_marker( "Overmap font height" ), translate_marker( "Set the overmap font height.  Requires restart." )},
-                {"OVERMAP_FONT_SIZE",   translate_marker( "Overmap font size" ),   translate_marker( "Set the overmap font size.  Requires restart." )}
-            }
-        };
-        for( auto &&[option, option_name, option_desc] : font_size_options ) {
-            add( option, page_id, option_name, option_desc, 8, 100, 16, COPT_CURSES_HIDE );
-        }
-    } );
-#endif // TILES
-
     add( "ENABLE_ASCII_ART_ITEM", graphics,
          translate_marker( "Enable ASCII art in item descriptions" ),
          translate_marker( "When available item description will show a picture of the item in ascii art." ),
@@ -2432,22 +2386,6 @@ void options_manager::add_options_graphics()
        ); // populate the options dynamically
 
     get_option( "OVERMAP_TILES" ).setPrerequisite( "USE_TILES_OVERMAP" );
-
-    add( "VEHICLE_EDIT_TILES", graphics, translate_marker( "Graphical vehicle display" ),
-         translate_marker( "If true, the vehicle interaction screen will display vehicle parts using graphical tiles instead of ASCII symbols." ),
-         true, COPT_CURSES_HIDE
-       );
-
-    get_option( "VEHICLE_EDIT_TILES" ).setPrerequisite( "USE_TILES" );
-
-    add( "USE_CHARACTER_PREVIEW", graphics, translate_marker( "Enable character preview window" ),
-         translate_marker( "If true, shows character preview window in traits tab on character creation.  "
-                           "While having a window press 'z'/'Z' to perform zoom-in/zoom-out.  "
-                           "Press 'C' to toggle clothes preview" ),
-         true, COPT_CURSES_HIDE
-       );
-
-    get_option( "USE_CHARACTER_PREVIEW" ).setPrerequisite( "USE_TILES" );
 
     add( "LOADING_SCREEN_IMAGES", graphics, translate_marker( "Loading screen images" ),
          translate_marker( "If true, shows loading splash images when available." ),
@@ -2553,14 +2491,6 @@ void options_manager::add_options_graphics()
 
     add_empty_line();
 
-#if defined(TILES)
-    std::vector<options_manager::id_and_option> display_list = cata_tiles::build_display_list();
-    add( "DISPLAY", graphics, translate_marker( "Display" ),
-         translate_marker( "Sets which video display will be used to show the game.  Requires restart." ),
-         display_list,
-         display_list.front().first, COPT_CURSES_HIDE );
-#endif
-
 #if !defined(CATA_ANDROID_APP) // Android is always fullscreen
     add( "FULLSCREEN", graphics, translate_marker( "Fullscreen" ),
          translate_marker( "Starts Cataclysm in one of the fullscreen modes.  Requires restart." ),
@@ -2574,26 +2504,10 @@ void options_manager::add_options_graphics()
 #endif
 
 #if !defined(CATA_ANDROID_APP)
-#   if !defined(TILES)
     // No renderer selection in non-TILES mode
     add( "RENDERER", graphics, translate_marker( "Renderer" ),
     translate_marker( "Set which renderer to use.  Requires restart." ),   {   { "software", translate_marker( "software" ) } },
     "software", COPT_CURSES_HIDE );
-#   else
-    std::vector<options_manager::id_and_option> renderer_list = cata_tiles::build_renderer_list();
-    std::string default_renderer = renderer_list.front().first;
-#   if defined(_WIN32)
-    for( const id_and_option &renderer : renderer_list ) {
-        if( renderer.first == "direct3d11" ) {
-            default_renderer = renderer.first;
-            break;
-        }
-    }
-#   endif
-    add( "RENDERER", graphics, translate_marker( "Renderer" ),
-         translate_marker( "Set which renderer to use.  Requires restart." ), renderer_list,
-         default_renderer, COPT_CURSES_HIDE );
-#   endif
 
 #else
     add( "SOFTWARE_RENDERING", graphics, translate_marker( "Software rendering" ),
@@ -2602,17 +2516,6 @@ void options_manager::add_options_graphics()
          android_get_default_setting( "Software rendering", false ),
          COPT_CURSES_HIDE
        );
-#endif
-
-#if defined(TILES)
-    add( "TEXTURE_STREAMING", graphics, translate_marker( "Texture Streaming" ),
-         translate_marker( "Use texture-streaming instead of render-to-texture for dynamic graphics. Requires restart." ),
-    {
-        { "auto", translate_marker( "Auto" ) },
-        { "on", translate_marker( "Enable" ) },
-        { "off", translate_marker( "Disable" ) }
-    },
-    "auto" );
 #endif
 
 #if defined(SDL_HINT_RENDER_BATCHING)
@@ -3528,105 +3431,6 @@ void options_manager::add_options_android()
 #endif
 }
 
-#if defined(TILES)
-// Helper method to isolate #ifdeffed tiles code.
-static void refresh_tiles( bool used_tiles_changed, bool pixel_minimap_height_changed, bool ingame,
-                           bool force_tile_change )
-{
-    if( used_tiles_changed ) {
-        // Disable UIs below to avoid accessing the tile context during loading.
-        ui_adaptor dummy( ui_adaptor::disable_uis_below {} );
-        //try and keep SDL calls limited to source files that deal specifically with them
-        const auto tilesName = get_option<std::string>( "TILES" );
-        const auto omTilesName = get_option<std::string>( "OVERMAP_TILES" );
-        try {
-            tilecontext->reinit();
-            std::vector<mod_id> dummy;
-
-            tilecontext->load_tileset(
-                tilesName,
-                ingame ? world_generator->active_world->info->active_mod_order : dummy,
-                /*precheck=*/false,
-                /*force=*/force_tile_change,
-                /*pump_events=*/true
-            );
-            //game_ui::init_ui is called when zoom is changed
-            g->reset_zoom();
-            g->mark_main_ui_adaptor_resize();
-            tilecontext->do_tile_loading_report( []( const std::string & str ) {
-                DebugLog( DL::Info, DC::Main ) << str;
-            } );
-        } catch( const std::exception &err ) {
-            popup( _( "Loading the tileset failed: %s" ), err.what() );
-            use_tiles = false;
-            use_tiles_overmap = false;
-        }
-        if( tilesName == omTilesName ) {
-            overmap_tilecontext = tilecontext;
-        } else {
-            try {
-                repoint_overmap_tilecontext();
-                std::vector<mod_id> dummy;
-
-                overmap_tilecontext->load_tileset(
-                    omTilesName,
-                    ingame ? world_generator->active_world->info->active_mod_order : dummy,
-                    /*precheck=*/false,
-                    /*force=*/force_tile_change,
-                    /*pump_events=*/true
-                );
-                //game_ui::init_ui is called when zoom is changed
-                g->reset_zoom();
-                g->mark_main_ui_adaptor_resize();
-                overmap_tilecontext->do_tile_loading_report( []( const std::string & str ) {
-                    DebugLog( DL::Info, DC::Main ) << str;
-                } );
-            } catch( const std::exception &err ) {
-                popup( _( "Loading the overmap tileset failed: %s" ), err.what() );
-                use_tiles = false;
-                use_tiles_overmap = false;
-            }
-        }
-    } else if( ingame && pixel_minimap_option && pixel_minimap_height_changed ) {
-        g->mark_main_ui_adaptor_resize();
-    }
-}
-#else
-static void refresh_tiles( bool, bool, bool, bool )
-{
-}
-#endif // TILES
-
-static void draw_borders_external(
-    const catacurses::window &w, int horizontal_level, const std::set<int> &vert_lines,
-    const bool world_options_only )
-{
-    if( !world_options_only ) {
-        draw_border( w, BORDER_COLOR, _( " OPTIONS " ) );
-    }
-    // intersections
-    mvwputch( w, point( 0, horizontal_level ), BORDER_COLOR, LINE_XXXO ); // |-
-    mvwputch( w, point( getmaxx( w ) - 1, horizontal_level ), BORDER_COLOR, LINE_XOXX ); // -|
-    for( auto &x : vert_lines ) {
-        mvwputch( w, point( x + 1, getmaxy( w ) - 1 ), BORDER_COLOR, LINE_XXOX ); // _|_
-    }
-    wnoutrefresh( w );
-}
-
-static void draw_borders_internal( const catacurses::window &w, std::set<int> &vert_lines )
-{
-    for( int i = 0; i < getmaxx( w ); ++i ) {
-        if( vert_lines.contains( i ) ) {
-            // intersection
-            mvwputch( w, point( i, 0 ), BORDER_COLOR, LINE_OXXX );
-        } else {
-            // regular line
-            mvwputch( w, point( i, 0 ), BORDER_COLOR, LINE_OXOX );
-        }
-    }
-    wnoutrefresh( w );
-}
-
 std::string
 options_manager::PageItem::fmt_tooltip( const Group &group,
                                         const options_manager::options_container &cont ) const
@@ -3643,7 +3447,7 @@ options_manager::PageItem::fmt_tooltip( const Group &group,
             std::string ret = string_format( "%s #%s",
                                              opt.getTooltip(),
                                              opt.getDefaultText() );
-#if defined(TILES) || defined(_WIN32)
+#if defined(_WIN32)
             if( opt_name == "TERMINAL_X" ) {
                 int new_window_width = 0;
                 new_window_width = projected_window_width();
@@ -3685,15 +3489,6 @@ constexpr auto options_activate = "options:activate";
 constexpr auto options_set = "options:set";
 } // namespace
 
-/** String with color */
-struct string_col {
-    std::string s;
-    nc_color col;
-
-    string_col() : col( c_black ) { }
-    string_col( const std::string &s, nc_color col ) : s( s ), col( col ) { }
-};
-
 std::string options_manager::show( bool ingame, const bool world_options_only,
                                    const std::function<bool()> &on_quit )
 {
@@ -3717,14 +3512,8 @@ std::string options_manager::show( bool ingame, const bool world_options_only,
         ingame = false;
     }
 
-    std::set<int> vert_lines;
-    vert_lines.insert( 4 );
-    vert_lines.insert( 60 );
-
     int iCurrentPage = world_options_only ? iWorldOptPage : 0;
     int iCurrentLine = 0;
-    int iStartPos = 0;
-
     std::unordered_map<std::string, bool> groups_state;
     groups_state.emplace( "", true ); // Non-existent group
     for( const Group &g : groups_ ) {
@@ -3738,224 +3527,6 @@ std::string options_manager::show( bool ingame, const bool world_options_only,
     ctxt.register_action( "PREV_TAB" );
     ctxt.register_action( "CONFIRM" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
-
-    const int iWorldOffset = world_options_only ? 2 : 0;
-    int iMinScreenWidth = 0;
-    const int iTooltipHeight = 4;
-    int iContentHeight = 0;
-
-    catacurses::window w_options_border;
-    catacurses::window w_options_tooltip;
-    catacurses::window w_options_header;
-    catacurses::window w_options;
-
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        if( OPTIONS.contains( "TERMINAL_X" ) ) {
-            if( OPTIONS_OLD.contains( "TERMINAL_X" ) ) {
-                OPTIONS_OLD["TERMINAL_X"] = OPTIONS["TERMINAL_X"];
-            }
-            if( WOPTIONS_OLD.contains( "TERMINAL_X" ) ) {
-                WOPTIONS_OLD["TERMINAL_X"] = OPTIONS["TERMINAL_X"];
-            }
-        }
-        if( OPTIONS.contains( "TERMINAL_Y" ) ) {
-            if( OPTIONS_OLD.contains( "TERMINAL_Y" ) ) {
-                OPTIONS_OLD["TERMINAL_Y"] = OPTIONS["TERMINAL_Y"];
-            }
-            if( WOPTIONS_OLD.contains( "TERMINAL_Y" ) ) {
-                WOPTIONS_OLD["TERMINAL_Y"] = OPTIONS["TERMINAL_Y"];
-            }
-        }
-
-        iMinScreenWidth = std::max( FULL_SCREEN_WIDTH, TERMX / 2 );
-        const int iOffsetX = TERMX > FULL_SCREEN_WIDTH ? ( TERMX - iMinScreenWidth ) / 2 : 0;
-        iContentHeight = TERMY - 3 - iTooltipHeight - iWorldOffset;
-
-        w_options_border  = catacurses::newwin( TERMY, iMinScreenWidth,
-                                                point( iOffsetX, 0 ) );
-        w_options_tooltip = catacurses::newwin( iTooltipHeight, iMinScreenWidth - 2,
-                                                point( 1 + iOffsetX, 1 + iWorldOffset ) );
-        w_options_header  = catacurses::newwin( 1, iMinScreenWidth - 2,
-                                                point( 1 + iOffsetX, 1 + iTooltipHeight + iWorldOffset ) );
-        w_options         = catacurses::newwin( iContentHeight, iMinScreenWidth - 2,
-                                                point( 1 + iOffsetX, iTooltipHeight + 2 + iWorldOffset ) );
-
-        ui.position_from_window( w_options_border );
-    };
-
-    ui_adaptor ui;
-    ui.on_screen_resize( init_windows );
-    init_windows( ui );
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        werase( w_options_header );
-        werase( w_options_border );
-        werase( w_options_tooltip );
-        werase( w_options );
-
-        if( world_options_only ) {
-            worldfactory::draw_worldgen_tabs( w_options_border, 1 );
-        }
-
-        draw_borders_external( w_options_border, iTooltipHeight + 1 + iWorldOffset, vert_lines,
-                               world_options_only );
-        draw_borders_internal( w_options_header, vert_lines );
-
-        auto &cOPTIONS = ( ingame || world_options_only ) && iCurrentPage == iWorldOptPage ?
-                         ACTIVE_WORLD_OPTIONS : OPTIONS;
-
-        const Page &page = pages_[iCurrentPage];
-        const std::vector<PageItem> &page_items = page.items_;
-
-        // Cache visible entries
-        std::vector<int> visible_items;
-        visible_items.reserve( page_items.size() );
-        int curr_line_visible = 0;
-        const auto is_visible = [&]( int i ) -> bool {
-            const PageItem &it = page_items[i];
-            switch( it.type )
-            {
-                case ItemType::GroupHeader:
-                    return true;
-                case ItemType::BlankLine:
-                case ItemType::Option:
-                    return groups_state[it.group];
-                default:
-                    abort();
-            }
-        };
-        for( int i = 0; i < static_cast<int>( page_items.size() ); i++ ) {
-            if( is_visible( i ) ) {
-                visible_items.push_back( i );
-                if( i == iCurrentLine ) {
-                    curr_line_visible = static_cast<int>( visible_items.size() ) - 1;
-                }
-            }
-        }
-
-        // Format name & value strings for given entry
-        const auto fmt_name_value = [&]( const PageItem & it, bool is_selected )
-        -> std::pair<string_col, string_col> {
-            const auto in_group_prefix = "  ";
-            switch( it.type )
-            {
-                case ItemType::BlankLine: {
-                    std::string name = it.group.empty() ? "" : in_group_prefix;
-                    return { string_col( name, c_white ), string_col() };
-                }
-                case ItemType::GroupHeader: {
-                    bool expanded = groups_state[it.group];
-                    std::string name = expanded ? "- " : "+ ";
-                    name += find_group( it.group ).name_.translated();
-                    return std::make_pair( string_col( name, c_white ), string_col() );
-                }
-                case options_manager::ItemType::Option: {
-                    const auto overridden = external_overrides.find( it.data );
-                    const auto is_overridden = overridden != external_overrides.end();
-                    const auto &opt = is_overridden ? overridden->second : cOPTIONS.find( it.data )->second;
-                    const auto hasPrerequisite = is_overridden || opt.hasPrerequisite();
-                    const auto hasPrerequisiteFulfilled = !is_overridden && opt.checkPrerequisite();
-
-                    std::string name_prefix = it.group.empty() ? "" : in_group_prefix;
-                    string_col name( name_prefix + opt.getMenuText(), !hasPrerequisite ||
-                                     hasPrerequisiteFulfilled ? c_white : c_light_gray );
-
-                    nc_color cLineColor;
-                    if( hasPrerequisite && !hasPrerequisiteFulfilled ) {
-                        cLineColor = c_light_gray;
-                    } else if( opt.getValue() == "false" || opt.getValue() == "disabled" || opt.getValue() == "off" ) {
-                        cLineColor = c_light_red;
-                    } else {
-                        cLineColor = c_light_green;
-                    }
-
-                    string_col value( opt.getValueName(), is_selected ? hilite( cLineColor ) : cLineColor );
-
-                    return std::make_pair( name, value );
-                }
-                default:
-                    abort();
-            }
-        };
-
-        // Draw separation lines
-        for( int x : vert_lines ) {
-            for( int y = 0; y < iContentHeight; y++ ) {
-                mvwputch( w_options, point( x, y ), BORDER_COLOR, LINE_XOXO );
-            }
-        }
-
-        // Update scroll position
-        calcStartPos( iStartPos, curr_line_visible, iContentHeight,
-                      static_cast<int>( visible_items.size() ) );
-
-        // where the column with the names starts
-        const size_t name_col = 5;
-        // where the column with the values starts
-        const size_t value_col = 62;
-        // 2 for the space between name and value column, 3 for the ">> "
-        const size_t name_width = value_col - name_col - 2 - 3;
-        const size_t value_width = getmaxx( w_options ) - value_col;
-        // Draw options
-        for( int i = iStartPos;
-             i < iStartPos + ( iContentHeight > static_cast<int>( visible_items.size() ) ?
-                               static_cast<int>( visible_items.size() ) : iContentHeight ); i++ ) {
-
-            int line_pos = i - iStartPos; // Current line position in window.
-
-            mvwprintz( w_options, point( 1, line_pos ), c_white, "%d", visible_items[i] + 1 );
-
-            bool is_selected = visible_items[i] == iCurrentLine;
-            if( is_selected ) {
-                mvwprintz( w_options, point( name_col, line_pos ), c_yellow, ">>" );
-            }
-
-            const PageItem &curr_item = page_items[visible_items[i]];
-            auto name_value = fmt_name_value( curr_item, is_selected );
-
-            const std::string name = utf8_truncate( name_value.first.s, name_width );
-            mvwprintz( w_options, point( name_col + 3, line_pos ), name_value.first.col, name );
-
-            const std::string value = utf8_truncate( name_value.second.s, value_width );
-            mvwprintz( w_options, point( value_col, line_pos ), name_value.second.col, value );
-        }
-
-        draw_scrollbar( w_options_border, iCurrentLine, iContentHeight,
-                        static_cast<int>( visible_items.size() ),
-                        point( 0, iTooltipHeight + 2 + iWorldOffset ), BORDER_COLOR );
-        wnoutrefresh( w_options_border );
-
-        //Draw Tabs
-        if( !world_options_only ) {
-            mvwprintz( w_options_header, point( 7, 0 ), c_white, "" );
-            for( int i = 0; i < static_cast<int>( pages_.size() ); i++ ) {
-                wprintz( w_options_header, c_white, "[" );
-                if( ingame && i == iWorldOptPage ) {
-                    wprintz( w_options_header, iCurrentPage == i ? hilite( c_light_green ) : c_light_green,
-                             _( "Current world" ) );
-                } else {
-                    wprintz( w_options_header, iCurrentPage == i ? hilite( c_light_green ) : c_light_green,
-                             "%s", pages_[i].name_ );
-                }
-                wprintz( w_options_header, c_white, "]" );
-                wputch( w_options_header, BORDER_COLOR, LINE_OXOX );
-            }
-        }
-
-        wnoutrefresh( w_options_header );
-
-        const PageItem &curr_item = page_items[iCurrentLine];
-        std::string tooltip = curr_item.fmt_tooltip( find_group( curr_item.group ), cOPTIONS );
-        fold_and_print( w_options_tooltip, point_zero, iMinScreenWidth - 2, c_white, tooltip );
-
-        if( ingame && iCurrentPage == iWorldOptPage ) {
-            mvwprintz( w_options_tooltip, point( 3, 3 ), c_light_red, "%s", _( "Note: " ) );
-            wprintz( w_options_tooltip, c_white, "%s",
-                     _( "Some of these options may produce unexpected results if changed." ) );
-        }
-        wnoutrefresh( w_options_tooltip );
-
-        wnoutrefresh( w_options );
-    } );
 
     // What a client can set on an option directly, from the same values the native menu cycles through.
     const auto field_of = []( const std::string & id, const cOpt & opt ) -> ec::form_field {
@@ -4130,6 +3701,10 @@ std::string{ _( "Current world" ) } :
                 .select = options_page, .child = std::move( body ),
             } );
         }
+        if( world_options_only )
+        {
+            body = worldgen_tabs( 1, std::move( body ) );
+        }
         return {
             .title = world_options_only ? _( "World options" ) : _( "Options" ), .root = std::move( body ),
             .affordances = std::move( affordances ), .focus_component = options_items,
@@ -4139,8 +3714,6 @@ std::string{ _( "Current world" ) } :
     const auto screen = ec::screen_scope( ctxt, "options", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return options_view(); } } );
 
     while( true ) {
-        ui_manager::redraw();
-
         Page &page = pages_[iCurrentPage];
         auto &page_items = page.items_;
 
@@ -4177,7 +3750,6 @@ std::string{ _( "Current world" ) } :
                 search.clear();
                 iCurrentPage = static_cast<int>( page_index - pages_.begin() );
                 iCurrentLine = 0;
-                iStartPos = 0;
             } else if( row != page_items.end() ) {
                 iCurrentLine = static_cast<int>( row - page_items.begin() );
                 if( id == options_activate ) {
@@ -4281,7 +3853,6 @@ std::string{ _( "Current world" ) } :
             } while( !is_listed( page_items[iCurrentLine] ) );
         } else if( action == "NEXT_TAB" ) {
             iCurrentLine = 0;
-            iStartPos = 0;
             iCurrentPage++;
             if( iCurrentPage >= static_cast<int>( pages_.size() ) ) {
                 iCurrentPage = 0;
@@ -4289,7 +3860,6 @@ std::string{ _( "Current world" ) } :
             sfx::play_variant_sound( "menu_move", "default", 100 );
         } else if( action == "PREV_TAB" ) {
             iCurrentLine = 0;
-            iStartPos = 0;
             iCurrentPage--;
             if( iCurrentPage < 0 ) {
                 iCurrentPage = pages_.size() - 1;
@@ -4322,10 +3892,7 @@ std::string{ _( "Current world" ) } :
     bool options_changed = false;
     bool world_options_changed = false;
     bool lang_changed = false;
-    bool used_tiles_changed = false;
-    bool pixel_minimap_changed = false;
     bool terminal_size_changed = false;
-    bool force_tile_change = false;
     bool colored_lighting_changed = false;
 
     for( auto &iter : OPTIONS_OLD ) {
@@ -4336,25 +3903,7 @@ std::string{ _( "Current world" ) } :
                 world_options_changed = true;
             }
 
-            if( iter.first == "PIXEL_MINIMAP_HEIGHT"
-                || iter.first == "PIXEL_MINIMAP_RATIO"
-                || iter.first == "PIXEL_MINIMAP_MODE"
-                || iter.first == "PIXEL_MINIMAP_SCALE_TO_FIT" ) {
-                pixel_minimap_changed = true;
-
-            } else if( iter.first == "TILES" || iter.first == "USE_TILES" || iter.first == "STATICZEFFECT" ||
-                       iter.first == "MEMORY_MAP_MODE" || iter.first == "OVERMAP_TILES" ||
-                       iter.first == "NIGHT_VISION_COLOR" || iter.first == "NIGHT_VISION_DEFAULT_COLOR" ||
-                       iter.first == "ENHANCED_NIGHT_VISION_COLOR" ||
-                       iter.first == "ENHANCED_NIGHT_VISION_DEFAULT_COLOR" ) {
-                used_tiles_changed = true;
-                if( iter.first == "STATICZEFFECT" || iter.first == "MEMORY_MAP_MODE" ||
-                    iter.first == "NIGHT_VISION_COLOR" || iter.first == "NIGHT_VISION_DEFAULT_COLOR" ||
-                    iter.first == "ENHANCED_NIGHT_VISION_COLOR" ||
-                    iter.first == "ENHANCED_NIGHT_VISION_DEFAULT_COLOR" ) {
-                    force_tile_change = true;
-                }
-            } else if( iter.first == "USE_LANG" ) {
+            if( iter.first == "USE_LANG" ) {
                 lang_changed = true;
 
             } else if( iter.first == "TERMINAL_X" || iter.first == "TERMINAL_Y" ) {
@@ -4391,8 +3940,6 @@ std::string{ _( "Current world" ) } :
         } else {
             lang_changed = false;
             terminal_size_changed = false;
-            used_tiles_changed = false;
-            pixel_minimap_changed = false;
             colored_lighting_changed = false;
             OPTIONS = OPTIONS_OLD;
             if( ingame && world_options_changed ) {
@@ -4407,7 +3954,7 @@ std::string{ _( "Current world" ) } :
     calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
     calendar::set_season_length( ::get_option<int>( "SEASON_LENGTH" ) );
 
-#if !defined(CATA_ANDROID_APP) && (defined(TILES) || defined(_WIN32))
+#if !defined(CATA_ANDROID_APP) && defined(_WIN32)
     if( terminal_size_changed ) {
         int scaling_factor = get_scaling_factor();
         int TERMX = ::get_option<int>( "TERMINAL_X" );
@@ -4423,8 +3970,6 @@ std::string{ _( "Current world" ) } :
 #else
     ( void ) terminal_size_changed;
 #endif
-
-    refresh_tiles( used_tiles_changed, pixel_minimap_changed, ingame, force_tile_change );
 
     return "";
 }
@@ -4511,16 +4056,10 @@ void options_manager::cache_to_globals()
     display_mod_source = ::get_option<bool>( "MOD_SOURCE" );
     display_object_ids = ::get_option<bool>( "SHOW_IDS" );
     trigdist = ::get_option<bool>( "CIRCLEDIST" );
-#if defined(TILES)
-    use_tiles = ::get_option<bool>( "USE_TILES" );
-    colored_lighting = use_tiles && ::get_option<bool>( "COLORED_LIGHTING" );
-    use_tiles_overmap = ::get_option<bool>( "USE_TILES_OVERMAP" );
-#else
     use_tiles = false;
     // A protocol client draws tiles from the published map, colored light included.
     colored_lighting = protocol_engine() && ::get_option<bool>( "COLORED_LIGHTING" );
     use_tiles_overmap = false;
-#endif
     use_pinyin_search = ::get_option<bool>( "USE_PINYIN_SEARCH" );
     log_from_top = ::get_option<std::string>( "LOG_FLOW" ) == "new_top";
     message_ttl = ::get_option<int>( "MESSAGE_TTL" );
@@ -4606,14 +4145,6 @@ void options_manager::cache_to_globals()
         preload_config::set_compute_accel(
             preload_config::compute_accel_from_string(
                 ::get_option<std::string>( "COMPUTE_ACCELERATION" ) ) );
-    }
-#endif
-
-#if defined(TILES)
-    if( options.contains( "TEXTURE_STREAMING" ) ) {
-        preload_config::set_texture_streaming(
-            preload_config::tristate_from_string(
-                ::get_option<std::string>( "TEXTURE_STREAMING" ) ) );
     }
 #endif
 }

@@ -387,6 +387,33 @@ TEST_CASE(
     CHECK_FALSE(built);
 }
 
+/// The drawn menu's key hint said whether constructions that cannot be built are listed.
+TEST_CASE(
+    "the construction menu says when it hides the constructions that cannot be built",
+    "[crafting_screens][engine_client_component]") {
+    clear_all_state();
+    const auto ui_state = restore_on_out_of_scope<uistatedata>(uistate);
+    uistate = uistatedata{};
+    clear_character(get_avatar(), false);
+    const auto guard = screen_guard{};
+    auto stage = 0;
+    auto hidden = false;
+    open_stack([&] { construction_menu(false); },
+               [&](const snapshot_t&, const ec::screen_view& screen) {
+                   switch (stage++) {
+                       case 0:
+                           hidden = has_stat(screen, "construction:panel", "unavailable");
+                           return run_action("TOGGLE_UNAVAILABLE_CONSTRUCTIONS");
+                       case 1:
+                           CHECK(has_stat(screen, "construction:panel", "unavailable") != hidden);
+                           return run_action("TOGGLE_UNAVAILABLE_CONSTRUCTIONS");
+                       default:
+                           return run_action("QUIT");
+                   }
+               });
+    CHECK(stage == 3);
+}
+
 /// The enchantment selector used to publish only its drawn terminal. This opens the real selector
 /// over the options of an enchanter in the loaded data, one of them made free, and checks that an
 /// option the player lacks the items for says why, that the facts of the option under the cursor

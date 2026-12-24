@@ -191,6 +191,10 @@ TEST_CASE(
                         return id.starts_with("mod:");
                     }));
                     active_row = active.front();
+                    // Each active mod says which ways it can move in the load order.
+                    const auto& columns = row_of(screen, "mods:active", active_row).columns;
+                    CHECK(std::ranges::contains(
+                        columns, "shift", &game_client::interaction_column::key));
                     obsolete_off = stat_value(screen, "mods", "show_obsolete");
                     return invoke_event(screen, "mods:pick_active", {.row = active_row});
                 }
@@ -289,6 +293,7 @@ TEST_CASE(
                     return run_action("NEXT_TAB");
                 case 1:
                     REQUIRE(snapshot.context == "OPTIONS");
+                    CHECK(selected_tab(screen, "worldgen:tabs") == "worldgen:options");
                     return run_action("NEXT_TAB");
                 case 2: {
                     REQUIRE(snapshot.field);
@@ -300,6 +305,8 @@ TEST_CASE(
                     CHECK(selected_tab(tab, "worldgen:tabs") == "worldgen:confirm");
                     CHECK(stat_value(tab, "worldgen_confirm", "name") == snapshot.field->value);
                     CHECK(has_stat(tab, "worldgen_confirm", "save_format"));
+                    CHECK(body_of<ec::text_body>(tab, "worldgen_confirm:text")
+                              .markup.contains("V2 format shrinks save files"));
                     return cancel(snapshot);
                 }
                 case 3:
@@ -481,9 +488,51 @@ TEST_CASE(
                     }));
                     CHECK(has(scenarios, screen.focus_row));
                     CHECK(offers(screen, "newchar:scenario_filter"));
+                    // What the drawn tab listed beside the scenarios.
+                    const auto& info = body_of<ec::text_body>(screen, "newchar:scenario:info");
+                    for (const auto* const heading :
+                         {"Professions:", "Scenario Location:", "Scenario Vehicle:",
+                          "Scenario Flags:"}) {
+                        CHECK(info.markup.contains(heading));
+                    }
+                    return run_action("NEXT_TAB");
+                }
+                case 4: {
+                    CHECK(selected_tab(screen, "newchar:tabs") == "profession");
+                    CHECK(body_of<ec::text_body>(screen, "newchar:profession:info")
+                              .markup.contains("Items:"));
+                    CHECK_FALSE(has_stat(screen, "newchar", "net_cost"));
+                    CHECK(has_stat(screen, "newchar", "gender"));
+                    CHECK_FALSE(stat_value(screen, "newchar", "other_gender_name").empty());
+                    const auto points_of = [&](const std::string& id) {
+                        return row_of(screen, "newchar:professions", id).columns.front().value;
+                    };
+                    const auto taken = points_of(screen.focus_row);
+                    const auto rows = row_ids(screen, "newchar:professions");
+                    const auto other = std::ranges::find_if(rows, [&](const std::string& id) {
+                        return points_of(id) != taken;
+                    });
+                    REQUIRE(other != rows.end());
+                    return invoke_event(screen, "newchar:profession_pick", {.row = *other});
+                }
+                case 5:
+                    CHECK(has_stat(screen, "newchar", "net_cost"));
+                    return run_action("NEXT_TAB");
+                case 6: {
+                    if (selected_tab(screen, "newchar:tabs") != "overview") {
+                        --stage;
+                        return run_action("NEXT_TAB");
+                    }
+                    const auto& summary = body_of<ec::text_body>(screen, "newchar:summary");
+                    for (const auto* const heading :
+                         {"Height:", "Stats:", "Traits: ", "Bionics: ", "Spells: ", "Skills:",
+                          "Vehicle: ", "Companions: ", "Cash: ", "Pets: ", "Addictions: ",
+                          "Items:"}) {
+                        CHECK(summary.markup.contains(heading));
+                    }
                     return run_action("QUIT");
                 }
-                case 4:
+                case 7:
                     REQUIRE(snapshot.context == "YESNO");
                     return choose(snapshot, yes_row);
                 default:
@@ -491,7 +540,7 @@ TEST_CASE(
                     return run_action("QUIT");
             }
         });
-    CHECK(stage == 5);
+    CHECK(stage == 8);
     CHECK_FALSE(made);
 }
 
@@ -527,9 +576,13 @@ TEST_CASE(
                     CHECK(banner.markup.contains("<color_"));
                     CHECK(banner.markup.contains("____"));
                     CHECK(part(screen, "main_menu:body").children.front().id == "main_menu:banner");
-                    return run_action("QUIT");
+                    return invoke_event(screen, "main_menu:tab", {.row = "load"});
                 }
                 case 1:
+                    CHECK(body_of<ec::text_body>(screen, "main_menu:tip")
+                              .markup.contains("Use links in MOTD to report them."));
+                    return run_action("QUIT");
+                case 2:
                     REQUIRE(snapshot.context == "YESNO");
                     return choose(snapshot, yes_row);
                 default:
@@ -537,5 +590,5 @@ TEST_CASE(
                     return run_action("QUIT");
             }
         });
-    CHECK(stage == 2);
+    CHECK(stage == 3);
 }

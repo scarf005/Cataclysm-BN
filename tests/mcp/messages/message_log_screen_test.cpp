@@ -4,6 +4,7 @@
 #include "messages.h"
 #include "state_helpers.h"
 
+#include <algorithm>
 #include <ranges>
 #include <string>
 #include <variant>
@@ -37,36 +38,42 @@ TEST_CASE(
     add_msg(m_bad, "A zombie bites you.");
     const auto guard = screen_guard{};
     auto stage = 0;
-    open_stack([] { Messages::display_messages(); },
-               [&](const snapshot_t&, const ec::screen_view& screen) {
-                   switch (stage++) {
-                       case 0: {
-                           CHECK(screen.kind == "messages");
-                           const auto& log = log_of(screen);
-                           CHECK(log.filterable);
-                           const auto labels = labels_of(log);
-                           CHECK(labels.size() == 2);
-                           CHECK(std::ranges::contains(labels, "You find a shiny apple."));
-                           CHECK(std::ranges::contains(labels, "A zombie bites you."));
-                           // A row is named by the message it shows, not by its text.
-                           CHECK(log.rows[0].id.starts_with("message:"));
-                           CHECK(log.rows[0].columns.size() == 1);
-                           return invoke_event(screen, "messages:filter", {.text = "bad:"});
-                       }
-                       case 1: {
-                           const auto& log = log_of(screen);
-                           CHECK(log.filter == "bad:");
-                           CHECK(labels_of(log) == std::vector<std::string>{"A zombie bites you."});
-                           return invoke_event(screen, "messages:filter", {.text = ""});
-                       }
-                       case 2:
-                           CHECK(log_of(screen).rows.size() == 2);
-                           return run_action("QUIT");
-                       default:
-                           FAIL("the message log outlived its quit");
-                           return run_action("QUIT");
-                   }
-               });
+    open_stack(
+        [] { Messages::display_messages(); },
+        [&](const snapshot_t&, const ec::screen_view& screen) {
+            switch (stage++) {
+                case 0: {
+                    CHECK(screen.kind == "messages");
+                    const auto& log = log_of(screen);
+                    CHECK(log.filterable);
+                    const auto labels = labels_of(log);
+                    CHECK(labels.size() == 2);
+                    CHECK(std::ranges::contains(labels, "You find a shiny apple."));
+                    CHECK(std::ranges::contains(labels, "A zombie bites you."));
+                    // A row is named by the message it shows, not by its text.
+                    CHECK(log.rows[0].id.starts_with("message:"));
+                    CHECK(log.rows[0].columns.size() == 1);
+                    // The drawn prompt listed the types a filter may name.
+                    const auto filter = std::ranges::
+                        find(screen.affordances, "messages:filter", &ec::affordance::id);
+                    REQUIRE(filter != screen.affordances.end());
+                    CHECK(filter->description.contains("Valid message-type values are: good, bad"));
+                    return invoke_event(screen, "messages:filter", {.text = "bad:"});
+                }
+                case 1: {
+                    const auto& log = log_of(screen);
+                    CHECK(log.filter == "bad:");
+                    CHECK(labels_of(log) == std::vector<std::string>{"A zombie bites you."});
+                    return invoke_event(screen, "messages:filter", {.text = ""});
+                }
+                case 2:
+                    CHECK(log_of(screen).rows.size() == 2);
+                    return run_action("QUIT");
+                default:
+                    FAIL("the message log outlived its quit");
+                    return run_action("QUIT");
+            }
+        });
     CHECK(stage == 3);
     Messages::clear_messages();
 }

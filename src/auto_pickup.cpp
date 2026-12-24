@@ -32,7 +32,6 @@
 #include "utils/string_utils.h"
 #include "translations.h"
 #include "type_id.h"
-#include "ui_manager.h"
 #include "world.h"
 #include "item_search.h"
 
@@ -93,143 +92,11 @@ void user_interface::show()
         return;
     }
 
-    const int iHeaderHeight = 4;
-    int iContentHeight = 0;
     const int iTotalCols = 2;
-
-    catacurses::window w_border;
-    catacurses::window w_header;
-    catacurses::window w;
-
-    ui_adaptor ui;
-
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        iContentHeight = FULL_SCREEN_HEIGHT - 2 - iHeaderHeight;
-        const point iOffset( TERMX > FULL_SCREEN_WIDTH ? ( TERMX - FULL_SCREEN_WIDTH ) / 2 : 0,
-                             TERMY > FULL_SCREEN_HEIGHT ? ( TERMY - FULL_SCREEN_HEIGHT ) / 2 : 0 );
-
-        w_border = catacurses::newwin( FULL_SCREEN_HEIGHT, FULL_SCREEN_WIDTH,
-                                       iOffset );
-        w_header = catacurses::newwin( iHeaderHeight, FULL_SCREEN_WIDTH - 2,
-                                       iOffset + point_south_east );
-        w = catacurses::newwin( iContentHeight, FULL_SCREEN_WIDTH - 2,
-                                iOffset + point( 1, iHeaderHeight + 1 ) );
-
-        ui.position_from_window( w_border );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
 
     size_t iTab = 0;
     int iLine = 0;
     int iColumn = 1;
-    int iStartPos = 0;
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        // Redraw the border
-        draw_border( w_border, BORDER_COLOR, title );
-        // |-
-        mvwputch( w_border, point( 0, 3 ), c_light_gray, LINE_XXXO );
-        // -|
-        mvwputch( w_border, point( 79, 3 ), c_light_gray, LINE_XOXX );
-        // _|_
-        mvwputch( w_border, point( 5, FULL_SCREEN_HEIGHT - 1 ), c_light_gray, LINE_XXOX );
-        mvwputch( w_border, point( 51, FULL_SCREEN_HEIGHT - 1 ), c_light_gray, LINE_XXOX );
-        mvwputch( w_border, point( 61, FULL_SCREEN_HEIGHT - 1 ), c_light_gray, LINE_XXOX );
-        wnoutrefresh( w_border );
-
-        // Redraw the header
-        int tmpx = 0;
-        tmpx += shortcut_print( w_header, point( tmpx, 0 ), c_white, c_light_green, _( "<A>dd" ) ) + 2;
-        tmpx += shortcut_print( w_header, point( tmpx, 0 ), c_white, c_light_green, _( "<R>emove" ) ) + 2;
-        tmpx += shortcut_print( w_header, point( tmpx, 0 ), c_white, c_light_green, _( "<C>opy" ) ) + 2;
-        tmpx += shortcut_print( w_header, point( tmpx, 0 ), c_white, c_light_green, _( "<M>ove" ) ) + 2;
-        tmpx += shortcut_print( w_header, point( tmpx, 0 ), c_white, c_light_green, _( "<E>nable" ) ) + 2;
-        tmpx += shortcut_print( w_header, point( tmpx, 0 ), c_white, c_light_green, _( "<D>isable" ) ) + 2;
-        if( !g->u.name.empty() ) {
-            shortcut_print( w_header, point( tmpx, 0 ), c_white, c_light_green, _( "<T>est" ) );
-        }
-        tmpx = 0;
-        tmpx += shortcut_print( w_header, point( tmpx, 1 ), c_white, c_light_green,
-                                _( "<+-> Move up/down" ) ) + 2;
-        tmpx += shortcut_print( w_header, point( tmpx, 1 ), c_white, c_light_green,
-                                _( "<Enter>-Edit" ) ) + 2;
-        shortcut_print( w_header, point( tmpx, 1 ), c_white, c_light_green, _( "<Tab>-Switch Page" ) );
-
-        for( int i = 0; i < 78; i++ ) {
-            if( i == 4 || i == 50 || i == 60 ) {
-                mvwputch( w_header, point( i, 2 ), c_light_gray, LINE_OXXX );
-                mvwputch( w_header, point( i, 3 ), c_light_gray, LINE_XOXO );
-            } else {
-                // Draw line under header
-                mvwputch( w_header, point( i, 2 ), c_light_gray, LINE_OXOX );
-            }
-        }
-        mvwprintz( w_header, point( 1, 3 ), c_white, "#" );
-        mvwprintz( w_header, point( 8, 3 ), c_white, _( "Rules" ) );
-        mvwprintz( w_header, point( 52, 3 ), c_white, _( "I/E" ) );
-
-        rule_list &cur_rules = tabs[iTab].new_rules;
-        int locx = 17;
-        for( size_t i = 0; i < tabs.size(); i++ ) {
-            const auto color = iTab == i ? hilite( c_white ) : c_white;
-            locx += shortcut_print( w_header, point( locx, 2 ), c_white, color, tabs[i].title ) + 1;
-        }
-
-        locx = 55;
-        mvwprintz( w_header, point( locx, 0 ), c_white, _( "Auto pickup enabled:" ) );
-        locx += shortcut_print( w_header, point( locx, 1 ),
-                                get_option<bool>( "AUTO_PICKUP" ) ? c_light_green : c_light_red, c_white,
-                                get_option<bool>( "AUTO_PICKUP" ) ? _( "True" ) : _( "False" ) );
-        locx += shortcut_print( w_header, point( locx, 1 ), c_white, c_light_green, "  " );
-        locx += shortcut_print( w_header, point( locx, 1 ), c_white, c_light_green, _( "<S>witch" ) );
-        shortcut_print( w_header, point( locx, 1 ), c_white, c_light_green, "  " );
-
-        wnoutrefresh( w_header );
-
-        // Clear the lines
-        for( int i = 0; i < iContentHeight; i++ ) {
-            for( int j = 0; j < 79; j++ ) {
-                if( j == 4 || j == 50 || j == 60 ) {
-                    mvwputch( w, point( j, i ), c_light_gray, LINE_XOXO );
-                } else {
-                    mvwputch( w, point( j, i ), c_black, ' ' );
-                }
-            }
-        }
-
-        draw_scrollbar( w_border, iLine, iContentHeight, cur_rules.size(), point( 0, 5 ) );
-        wnoutrefresh( w_border );
-
-        calcStartPos( iStartPos, iLine, iContentHeight, cur_rules.size() );
-
-        // display auto pickup
-        for( int i = iStartPos; i < static_cast<int>( cur_rules.size() ); i++ ) {
-            if( i >= iStartPos &&
-                i < iStartPos + ( iContentHeight > static_cast<int>( cur_rules.size() ) ?
-                                  static_cast<int>( cur_rules.size() ) : iContentHeight ) ) {
-                nc_color cLineColor = cur_rules[i].bActive ? c_white : c_light_gray;
-
-                mvwprintz( w, point( 1, i - iStartPos ), cLineColor, "%d", i + 1 );
-                mvwprintz( w, point( 5, i - iStartPos ), cLineColor, "" );
-
-                if( iLine == i ) {
-                    wprintz( w, c_yellow, ">> " );
-                } else {
-                    wprintz( w, c_yellow, "   " );
-                }
-
-                wprintz( w, iLine == i && iColumn == 1 ? hilite( cLineColor ) : cLineColor, "%s",
-                         cur_rules[i].sRule.empty() ? _( "<empty rule>" ) : cur_rules[i].sRule );
-
-                mvwprintz( w, point( 52, i - iStartPos ), iLine == i && iColumn == 2 ?
-                           hilite( cLineColor ) : cLineColor, "%s",
-                           cur_rules[i].bExclude ? _( "Exclude" ) :  _( "Include" ) );
-            }
-        }
-
-        wnoutrefresh( w );
-    } );
 
     bStuffChanged = false;
     input_context ctxt( "AUTO_PICKUP" );
@@ -330,6 +197,8 @@ void user_interface::show()
             } );
         }
         auto stats = std::vector<ec::panel_stat> {};
+        // LEFT and RIGHT pick what CONFIRM edits.
+        stats.push_back( { .key = "column", .label = _( "Column" ), .value = iColumn == 2 ? _( "I/E" ) : _( "Rules" ) } );
         if( is_autopickup )
         {
             const auto enabled = get_option<bool>( "AUTO_PICKUP" );
@@ -355,8 +224,6 @@ void user_interface::show()
                             iLine );
         }
         const auto currentPageNonEmpty = !cur_rules.empty() && !search.no_matches();
-
-        ui_manager::redraw();
 
         auto action = std::string{ ctxt.handle_input() };
 
@@ -460,48 +327,26 @@ void user_interface::show()
                 cur_rules.push_back( rule( "", true, false ) );
                 iLine = cur_rules.size() - 1;
             }
-            ui_manager::redraw();
 
             if( iColumn == 1 || action == "ADD_RULE" ) {
-                ui_adaptor help_ui;
-                catacurses::window w_help;
-                const auto init_help_window = [&]( ui_adaptor & help_ui ) {
-                    const point iOffset( TERMX > FULL_SCREEN_WIDTH ? ( TERMX - FULL_SCREEN_WIDTH ) / 2 : 0,
-                                         TERMY > FULL_SCREEN_HEIGHT ? ( TERMY - FULL_SCREEN_HEIGHT ) / 2 : 0 );
-                    w_help = catacurses::newwin( FULL_SCREEN_HEIGHT * ( 2.0 / 3 ) + 2,
-                                                 FULL_SCREEN_WIDTH * 3 / 4,
-                                                 iOffset + point( 19 / 2, 7 + FULL_SCREEN_HEIGHT / 2 / 2 ) );
-                    help_ui.position_from_window( w_help );
-                };
-                init_help_window( help_ui );
-                help_ui.on_screen_resize( init_help_window );
-
-                help_ui.on_redraw( [&]( const ui_adaptor & ) {
-                    // NOLINTNEXTLINE(cata-use-named-point-constants)
-                    fold_and_print( w_help, point( 1, 1 ), 999, c_white,
-                                    _(
-                                        "* is used as a Wildcard.  A few Examples:\n"
-                                        "\n"
-                                        "wooden arrow    matches the itemname exactly\n"
-                                        "wooden ar*      matches items beginning with wood ar\n"
-                                        "*rrow           matches items ending with rrow\n"
-                                        "*avy fle*fi*arrow     multiple * are allowed\n"
-                                        "heAVY*woOD*arrOW      case insensitive search\n"
-                                        "\n"
-                                        "Pickup using:\n"
-                                        "c:food          matches item in category food\n"
-                                        "m:kevlar        matches items made of Kevlar\n"
-                                        "M:copper        matches items made purely of copper\n"
-                                        "q:drilling      matches items with drilling qualites\n"
-                                        "k:fabrication   matches books that teach fabrication\n"
-                                        "b:c:food;*meat* matches conditions c:food and *meat*" )
-                                  );
-
-                    draw_border( w_help );
-                    wnoutrefresh( w_help );
-                } );
                 const std::string r = string_input_popup()
                                       .title( _( "Pickup Rule:" ) )
+                                      .description( _(
+                                                        "* is used as a Wildcard.  A few Examples:\n"
+                                                        "\n"
+                                                        "wooden arrow    matches the itemname exactly\n"
+                                                        "wooden ar*      matches items beginning with wood ar\n"
+                                                        "*rrow           matches items ending with rrow\n"
+                                                        "*avy fle*fi*arrow     multiple * are allowed\n"
+                                                        "heAVY*woOD*arrOW      case insensitive search\n"
+                                                        "\n"
+                                                        "Pickup using:\n"
+                                                        "c:food          matches item in category food\n"
+                                                        "m:kevlar        matches items made of Kevlar\n"
+                                                        "M:copper        matches items made purely of copper\n"
+                                                        "q:drilling      matches items with drilling qualites\n"
+                                                        "k:fabrication   matches books that teach fabrication\n"
+                                                        "b:c:food;*meat* matches conditions c:food and *meat*" ) )
                                       .width( 30 )
                                       .text( cur_rules[iLine].sRule )
                                       .query_string();
@@ -617,33 +462,6 @@ void rule::test_pattern() const
         matching_ids.push_back( "item:" + e->get_id().str() );
     }
 
-    int iStartPos = 0;
-    int iContentHeight = 0;
-    int iContentWidth = 0;
-
-    catacurses::window w_test_rule_border;
-    catacurses::window w_test_rule_content;
-
-    ui_adaptor ui;
-
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        const point iOffset( 15 + ( TERMX > FULL_SCREEN_WIDTH ? ( TERMX - FULL_SCREEN_WIDTH ) / 2 : 0 ),
-                             5 + ( TERMY > FULL_SCREEN_HEIGHT ? ( TERMY - FULL_SCREEN_HEIGHT ) / 2 :
-                                   0 ) );
-        iContentHeight = FULL_SCREEN_HEIGHT - 8;
-        iContentWidth = FULL_SCREEN_WIDTH - 30;
-
-        w_test_rule_border = catacurses::newwin( iContentHeight + 2, iContentWidth,
-                             iOffset );
-        w_test_rule_content = catacurses::newwin( iContentHeight,
-                              iContentWidth - 2,
-                              iOffset + point_south_east );
-
-        ui.position_from_window( w_test_rule_border );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
-
     int nmatch = vMatchingItems.size();
     const std::string buf = string_format( vgettext( "%1$d item matches: %2$s",
                                            "%1$d items match: %2$s",
@@ -655,44 +473,6 @@ void rule::test_pattern() const
     ctxt.register_updown();
     ctxt.register_action( "QUIT" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        draw_border( w_test_rule_border, BORDER_COLOR, buf, hilite( c_white ) );
-        center_print( w_test_rule_border, iContentHeight + 1, red_background( c_white ),
-                      _( "Won't display content or suffix matches" ) );
-        wnoutrefresh( w_test_rule_border );
-
-        // Clear the lines
-        for( int i = 0; i < iContentHeight; i++ ) {
-            for( int j = 0; j < 79; j++ ) {
-                mvwputch( w_test_rule_content, point( j, i ), c_black, ' ' );
-            }
-        }
-
-        calcStartPos( iStartPos, iLine, iContentHeight, vMatchingItems.size() );
-
-        // display auto pickup
-        for( int i = iStartPos; i < static_cast<int>( vMatchingItems.size() ); i++ ) {
-            if( i >= iStartPos &&
-                i < iStartPos + ( iContentHeight > static_cast<int>( vMatchingItems.size() ) ?
-                                  static_cast<int>( vMatchingItems.size() ) : iContentHeight ) ) {
-                nc_color cLineColor = c_white;
-
-                mvwprintz( w_test_rule_content, point( 0, i - iStartPos ), cLineColor, "%d", i + 1 );
-                mvwprintz( w_test_rule_content, point( 4, i - iStartPos ), cLineColor, "" );
-
-                if( iLine == i ) {
-                    wprintz( w_test_rule_content, c_yellow, ">> " );
-                } else {
-                    wprintz( w_test_rule_content, c_yellow, "   " );
-                }
-
-                wprintz( w_test_rule_content, iLine == i ? hilite( cLineColor ) : cLineColor, vMatchingItems[i] );
-            }
-        }
-
-        wnoutrefresh( w_test_rule_content );
-    } );
 
     // The items the rule matches, and the note under them on what it leaves out.
     const auto screen = ec::screen_scope( ctxt, "auto_pickup_test", { .view = [&]( const ec::boundary_state & )
@@ -717,8 +497,6 @@ void rule::test_pattern() const
                                                                     } );
 
     while( true ) {
-        ui_manager::redraw();
-
         const std::string action = ctxt.handle_input();
         if( action == "DOWN" ) {
             iLine++;

@@ -34,11 +34,7 @@ namespace fs = std::filesystem;
 namespace replay {
 namespace {
 
-#if defined(TILES)
-constexpr auto client = "tiles";
-#else
 const auto client = protocol_engine() ? "mcp" : "curses";
-#endif
 
 enum class mode { off, recording, playing };
 
@@ -433,11 +429,6 @@ auto input(const std::function<auto()->input_event>& read_client) -> input_event
         // size.
         if (!same_size()) { return event; }
         auto mouse = event.mouse_pos;
-#if defined(TILES)
-        // SDL gives window pixels. Playback uses the same number of cells at 1x.
-        const auto scale = get_scaling_factor();
-        if (event.type == input_event_t::mouse && scale > 1) { mouse = mouse / scale; }
-#endif
         write([&](JsonOut& json) {
             json.member("turn", turn);
             json.member("rng", peek);

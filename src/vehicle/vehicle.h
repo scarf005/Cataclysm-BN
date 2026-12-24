@@ -541,10 +541,6 @@ public:
         const catacurses::window& win, int y1, int max_y, int width, int p, int hl = -1,
         bool detail = false, int start_at = 0) const -> int;
 
-    // Vehicle parts descriptions - descriptions for all the parts on a single tile
-    void print_vparts_descs(
-        const catacurses::window& win, int max_y, int width, int p, int& start_at,
-        int& start_limit) const;
     // towing functions
     void invalidate_towing(bool first_vehicle = false);
     void do_towing_move();

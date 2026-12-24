@@ -11,7 +11,6 @@
 #include "ime.h"
 #include "input.h"
 #include "output.h"
-#include "sdl/sdl_wrappers.h"
 #include "ui_manager.h"
 
 query_popup::query_popup()
@@ -511,8 +510,5 @@ void throbber_popup::refresh()
         ui_manager::redraw();
         refresh_display();
         last_update = now;
-#if defined(TILES)
-        SDL_PumpEvents();
-#endif // TILES
     }
 }

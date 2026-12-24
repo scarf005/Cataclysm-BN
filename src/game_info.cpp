@@ -370,11 +370,7 @@ auto game_info::game_version() -> std::string
 
 auto game_info::graphics_version() -> std::string
 {
-#if defined(TILES)
-    return "Tiles";
-#else
     return "Curses";
-#endif
 }
 
 auto game_info::save_file_version() -> std::string

@@ -14,7 +14,6 @@ public:
     ~preload_config_file_guard() {
         remove_file(PATH_INFO::preload());
         preload_config::set_compute_accel(preload_config::compute_accel::auto_select);
-        preload_config::set_texture_streaming(preload_config::tristate::auto_select);
     }
 };
 
@@ -34,27 +33,14 @@ auto write_preload_config(const std::string& contents) -> void {
 
 } // namespace
 
-TEST_CASE("preload config saves texture streaming as a string", "[preload_config]") {
+/// Old preload files hold settings of the removed tiles frontend. Loading one must still work.
+TEST_CASE("preload config ignores settings it does not read", "[preload_config]") {
     auto restore_preload_config = preload_config_file_guard();
-
-    preload_config::set_texture_streaming(preload_config::tristate::enable);
-    REQUIRE(assure_dir_exist(PATH_INFO::config_dir()));
-
-    preload_config::save();
-
-    const auto contents = read_preload_config();
-    CHECK(contents.find(R"("texture_streaming": "enable")") != std::string::npos);
-}
-
-TEST_CASE("preload config loads legacy numeric texture streaming", "[preload_config]") {
-    auto restore_preload_config = preload_config_file_guard();
-    write_preload_config(R"({ "compute_acceleration": "auto", "texture_streaming": 0 })");
-
-    preload_config::set_texture_streaming(preload_config::tristate::enable);
+    write_preload_config(R"({ "compute_acceleration": "cpu", "texture_streaming": 0 })");
 
     preload_config::load();
 
-    CHECK(preload_config::get_texture_streaming() == preload_config::tristate::auto_select);
+    CHECK(preload_config::get_compute_accel() == preload_config::compute_accel::cpu);
 }
 
 TEST_CASE("preload config accepts explicit compute acceleration backends", "[preload_config]") {

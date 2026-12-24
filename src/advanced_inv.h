@@ -8,7 +8,6 @@
 #include "advanced_inv_area.h"
 #include "game/advanced_inv_listitem.h"
 #include "advanced_inv_pane.h"
-#include "cursesdef.h"
 
 class input_context;
 class item;
@@ -37,9 +36,6 @@ class advanced_inventory
         aim_location screen_relative_location( aim_location area );
         std::string get_location_key( aim_location area );
 
-        advanced_inv_area &get_one_square( const aim_location &loc ) {
-            return squares[loc];
-        }
     private:
         /**
          * Refers to the two panes, used as index into @ref panes.
@@ -54,22 +50,12 @@ class advanced_inventory
         // swap the panes and windows via std::swap()
         void swap_panes();
 
-        // minimap that displays things around character
-        catacurses::window minimap;
-        catacurses::window mm_border;
-        const int minimap_width  = 3;
-        const int minimap_height = 3;
-        void draw_minimap();
-        void refresh_minimap();
-        char get_minimap_sym( side p ) const;
-
         bool inCategoryMode = false;
 
         int itemsPerPage = 0;
         int w_height = 0;
         int w_width = 0;
 
-        int headstart = 0;
         int colstart = 0;
 
         bool recalc = false;
@@ -82,19 +68,12 @@ class advanced_inventory
          */
         side dest;
         /**
-         * True if (and only if) the filter of the active panel is currently
-         * being edited.
-         */
-        bool filter_edit = false;
-        /**
          * Two panels (left and right) showing the items, use a value of @ref side
          * as index.
          */
         std::array<advanced_inventory_pane, NUM_PANES> panes;
         static const advanced_inventory_pane null_pane;
         std::array<advanced_inv_area, NUM_AIM_LOCATIONS> squares;
-
-        catacurses::window head;
 
         bool exit = false;
 
@@ -130,13 +109,8 @@ class advanced_inventory
 
         static std::string get_sortname( advanced_inv_sortby sortby );
         bool move_all_items( bool nested_call = false );
-        void print_items( const advanced_inventory_pane &pane, bool active );
         void recalc_pane( side p );
-        void redraw_pane( side p );
-        void redraw_sidebar();
-        // Returns the x coordinate where the header started. The header is
-        // displayed right of it, everything left of it is till free.
-        int print_header( advanced_inventory_pane &pane, aim_location sel );
+        void refresh_pane( side p );
         void init();
         /**
          * Translate an action ident from the input context to an aim_location.

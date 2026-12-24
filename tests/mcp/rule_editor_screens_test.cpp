@@ -116,6 +116,9 @@ TEST_CASE(
                     CHECK(screen.kind == "auto_pickup");
                     CHECK(screen.role == "screen");
                     CHECK(screen.title == "AUTO PICKUP MANAGER");
+                    CHECK(std::ranges::contains(
+                        body_of<ec::panel_body>(screen, "auto_pickup:panel").stats, "column",
+                        &ec::panel_stat::key));
                     CHECK(selected_tab(screen, "auto_pickup:tabs") == "tab:0");
                     CHECK(body_of<ec::tabs_body>(screen, "auto_pickup:tabs").tabs[1].label
                           == "[Character]");
@@ -159,6 +162,7 @@ TEST_CASE(
                 case 5:
                     // Enter on the rule column opens the native prompt for its text.
                     CHECK(screen.kind != "auto_pickup");
+                    CHECK(snapshot.message.contains("* is used as a Wildcard."));
                     return cancel(snapshot);
                 case 6:
                     CHECK(screen.kind == "auto_pickup");
@@ -208,7 +212,7 @@ TEST_CASE(
     auto stage = 0;
     open_stack(
         [&] { manager.show(" SAFE MODE MANAGER ", false); },
-        [&](const snapshot_t&, const ec::screen_view& screen) {
+        [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
             switch (stage++) {
                 case 0:
                     CHECK(screen.kind == "safemode");
@@ -252,19 +256,26 @@ TEST_CASE(
                     return invoke_event(screen, "safemode:select", {.row = "rule:1"});
                 case 6:
                     CHECK(screen.focus_row == "rule:1");
+                    REQUIRE(offers(screen, "bn:activate:safemode:select"));
+                    return invoke_event(screen, "bn:activate:safemode:select", {.row = "rule:1"});
+                case 7:
+                    CHECK(snapshot.message.contains("* is used as a Wildcard."));
+                    return cancel(snapshot);
+                case 8:
+                    CHECK(screen.focus_row == "rule:1");
                     CHECK(field_value(screen, "safemode:editor", "attitude") == "hostile");
                     return invoke_event(screen, "safemode:set", {.row = "attitude", .text = "any"});
-                case 7:
+                case 9:
                     CHECK(field_value(screen, "safemode:editor", "attitude") == "any");
                     return invoke_event(screen, "safemode:tab", {.row = "character"});
-                case 8:
+                case 10:
                     CHECK(selected_tab(screen, "safemode:tabs") == "character");
                     CHECK(row_ids(screen, "safemode:rules").empty());
                     CHECK(body_of<ec::list_body>(screen, "safemode:rules").empty
                           == "Please load a character first to use this page!");
                     CHECK_FALSE(has_part(screen, "safemode:editor"));
                     return run_action("QUIT");
-                case 9:
+                case 11:
                     // The changes are not kept.
                     return invoke_event(screen, "NO");
                 default:
@@ -272,7 +283,7 @@ TEST_CASE(
                     return run_action("QUIT");
             }
         });
-    CHECK(stage == 10);
+    CHECK(stage == 12);
     CHECK(manager.empty());
 }
 
@@ -404,6 +415,9 @@ TEST_CASE(
             switch (stage++) {
                 case 0: {
                     CHECK(screen.kind == "colors");
+                    CHECK(std::ranges::contains(
+                        body_of<ec::panel_body>(screen, "colors:panel").stats, "column",
+                        &ec::panel_stat::key));
                     const auto ids = row_ids(screen, "colors:rows");
                     REQUIRE(std::ranges::contains(ids, "color:c_red"));
                     CHECK(screen.focus_row == ids.front());

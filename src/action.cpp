@@ -189,8 +189,6 @@ std::string io::enum_to_string<action_id>( action_id data )
             PAIR( ACTION_WORLD_MODS )
             PAIR( ACTION_DISTRACTION_MANAGER )
 
-            PAIR( ACTION_TOGGLE_CHARACTER_PREVIEW_CLOTHES )
-
             PAIR( ACTION_TOGGLE_FULLSCREEN )
             PAIR( ACTION_DEBUG )
             PAIR( ACTION_LUA_CONSOLE )
@@ -549,8 +547,6 @@ std::string action_ident( action_id act )
             return "open_world_mods";
         case ACTION_DISTRACTION_MANAGER:
             return "open_distraction_manager";
-        case ACTION_TOGGLE_CHARACTER_PREVIEW_CLOTHES:
-            return "TOGGLE_CHARACTER_PREVIEW_CLOTHES";
         case ACTION_NULL:
             return "null";
         case ACTION_SWAP_TO_NPC:
@@ -603,7 +599,6 @@ bool can_action_change_worldstate( const action_id act )
         case ACTION_COLOR:
         case ACTION_WORLD_MODS:
         case ACTION_DISTRACTION_MANAGER:
-        case ACTION_TOGGLE_CHARACTER_PREVIEW_CLOTHES:
         // Debug Functions
         case ACTION_TOGGLE_FULLSCREEN:
         case ACTION_DEBUG:
@@ -1156,12 +1151,7 @@ action_id handle_action_menu()
                 // debug _is_a menu.
                 entry->txt += "…";
             }
-#if !defined(TILES)
             register_actions( { ACTION_TOGGLE_FULLSCREEN } );
-#endif
-#if defined(TILES)
-            register_actions( { ACTION_TOGGLE_PIXEL_MINIMAP, ACTION_RELOAD_TILESET  } );
-#endif // TILES
             register_actions( {
                 ACTION_TOGGLE_PANEL_ADM, ACTION_DISPLAY_SCENT, ACTION_DISPLAY_SCENT_TYPE,
                 ACTION_DISPLAY_TEMPERATURE, ACTION_DISPLAY_VEHICLE_AI, ACTION_DISPLAY_VISIBILITY,
@@ -1206,11 +1196,6 @@ action_id handle_action_menu()
                 ACTION_WAIT, ACTION_SLEEP, ACTION_BIONICS, ACTION_MUTATIONS, ACTION_PERKS,
                 ACTION_CONTROL_VEHICLE, ACTION_ITEMACTION, ACTION_TOGGLE_THIEF_MODE
             } );
-#if defined(TILES)
-            if( use_tiles ) {
-                register_actions( { ACTION_ZOOM_OUT, ACTION_ZOOM_IN } );
-            }
-#endif
             register_lua_action_entries( category_id );
         } else {
             register_lua_action_entries( category_id );

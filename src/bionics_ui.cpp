@@ -30,7 +30,6 @@
 #include "utils/string_utils.h"
 #include "translations.h"
 #include "ui.h"
-#include "ui_manager.h"
 #include "uistate.h"
 #include "units.h"
 
@@ -281,61 +280,6 @@ auto bionic_power_text( const Character *who ) -> std::string
     return power_string;
 }
 
-auto draw_bionics_titlebar( const catacurses::window &window, Character *who,
-                            bionic_menu_mode mode ) -> void
-{
-    auto ctxt = input_context( "BIONICS" );
-
-    werase( window );
-    const auto fuel_found = available_fuel_text( who );
-    auto fuel_string = fuel_found.empty() ? std::string{} :
-                       _( "Available Fuel: " ) + fuel_found;
-    const auto power_string = bionic_power_text( who );
-
-    const int pwr_str_pos = right_print( window, 1, 1, c_white,
-                                         string_format( _( "Bionic Power: <color_light_blue>%s</color>/<color_light_blue>%ikJ</color>" ),
-                                                 power_string, units::to_kilojoule( who->get_max_power_level() ) ) );
-
-    mvwputch( window, point( pwr_str_pos - 1, 1 ), BORDER_COLOR, LINE_XOXO ); // |
-    mvwputch( window, point( pwr_str_pos - 1, 2 ), BORDER_COLOR, LINE_XXOO ); // |_
-    for( int i = pwr_str_pos; i < getmaxx( window ); i++ ) {
-        mvwputch( window, point( i, 2 ), BORDER_COLOR, LINE_OXOX ); // -
-    }
-    for( int i = 0; i < getmaxx( window ); i++ ) {
-        mvwputch( window, point( i, 0 ), BORDER_COLOR, LINE_OXOX ); // -
-    }
-    mvwputch( window, point( pwr_str_pos - 1, 0 ), BORDER_COLOR, LINE_OXXX ); // ^|^
-    center_print( window, 0, c_light_red, _( " BIONICS " ) );
-
-    std::string desc_append = string_format(
-                                  _( "[<color_yellow>%s</color>] Reassign, [<color_yellow>%s</color>] Switch tabs, "
-                                     "[<color_yellow>%s</color>] Toggle fuel saving mode, "
-                                     "[<color_yellow>%s</color>] Toggle sprite visibility, "
-                                     "[<color_yellow>%s</color>] Toggle auto start mode." ),
-                                  ctxt.get_desc( "REASSIGN" ), ctxt.get_desc( "NEXT_TAB" ), ctxt.get_desc( "TOGGLE_SAFE_FUEL" ),
-                                  ctxt.get_desc( "TOGGLE_SPRITE" ),
-                                  ctxt.get_desc( "TOGGLE_AUTO_START" ) );
-    desc_append += string_format( _( " [<color_yellow>%s</color>] Sort: %s" ), ctxt.get_desc( "SORT" ),
-                                  sort_mode_str( uistate.bionic_sort_mode ) );
-    std::string desc;
-    if( mode == REASSIGNING ) {
-        desc = _( "Reassigning.  Select a bionic to reassign or press [<color_yellow>SPACE</color>] to cancel." );
-        fuel_string.clear();
-    } else if( mode == ACTIVATING ) {
-        desc = string_format( _( "<color_green>Activating</color>  "
-                                 "[<color_yellow>%s</color>] Examine, %s" ),
-                              ctxt.get_desc( "TOGGLE_EXAMINE" ), desc_append );
-    } else if( mode == EXAMINING ) {
-        desc = string_format( _( "<color_light_blue>Examining</color>  "
-                                 "[<color_yellow>%s</color>] Activate, %s" ),
-                              ctxt.get_desc( "TOGGLE_EXAMINE" ), desc_append );
-    }
-
-    // NOLINTNEXTLINE(cata-use-named-point-constants)
-    int lines_count = fold_and_print( window, point( 1, 1 ), pwr_str_pos - 2, c_white, desc );
-    fold_and_print( window, point( 1, ++lines_count ), pwr_str_pos - 2, c_white, fuel_string );
-    wnoutrefresh( window );
-}
 } // namespace
 
 //builds the power usage string of a given bionic
@@ -400,34 +344,6 @@ static std::string build_bionic_powerdesc_string( const bionic &bio )
     return power_desc;
 }
 
-static void draw_bionics_tabs( const catacurses::window &win, const size_t active_num,
-                               const size_t passive_num, const bionic_tab_mode current_mode )
-{
-    werase( win );
-
-    const std::vector<std::pair<bionic_tab_mode, std::string>> tabs = {
-        { bionic_tab_mode::TAB_ACTIVE, string_format( _( "ACTIVE (%i)" ), active_num ) },
-        { bionic_tab_mode::TAB_PASSIVE, string_format( _( "PASSIVE (%i)" ), passive_num ) },
-    };
-    draw_tabs( win, tabs, current_mode );
-
-    // Draw symbols to connect additional lines to border
-    int width = getmaxx( win );
-    int height = getmaxy( win );
-    for( int i = 0; i < height - 1; ++i ) {
-        // |
-        mvwputch( win, point( 0, i ), BORDER_COLOR, LINE_XOXO );
-        // |
-        mvwputch( win, point( width - 1, i ), BORDER_COLOR, LINE_XOXO );
-    }
-    // |-
-    mvwputch( win, point( 0, height - 1 ), BORDER_COLOR, LINE_XXXO );
-    // -|
-    mvwputch( win, point( width - 1, height - 1 ), BORDER_COLOR, LINE_XOXX );
-
-    wnoutrefresh( win );
-}
-
 namespace
 {
 /// What the description pane says of a bionic, each part as its own line.
@@ -464,130 +380,7 @@ auto occupied_text( const bionic &bio, const bool each_bp_on_new_line ) -> std::
                               each_bp_on_new_line );
 }
 
-auto draw_description( const catacurses::window &win, const bionic &bio,
-                       const Character &who ) -> void
-{
-    werase( win );
-    const auto width = getmaxx( win );
-    const auto described = describe_bionic( bio, who );
-    auto ypos = fold_and_print( win, point_zero, width, c_white, "%s", described.name );
-    if( !described.power_usage.empty() ) {
-        ypos += fold_and_print( win, point( 0, ypos ), width, c_light_gray, described.power_usage );
-    }
-    ypos += 1 + fold_and_print( win, point( 0, ypos ), width, c_light_blue, "%s",
-                                described.description );
-    if( !described.instances.empty() ) {
-        fold_and_print( win, point( 0, ypos ), width, c_magenta, described.instances );
-    }
-    // TODO: Unhide when enforcing limits
-    if( get_option < bool >( "CBM_SLOTS_ENABLED" ) ) {
-        int body_part_count = who.get_all_body_parts().size();
-        const bool each_bp_on_new_line = ypos + body_part_count + 1 < getmaxy( win );
-        fold_and_print( win, point( 0, ypos ), width, c_light_gray, occupied_text( bio,
-                        each_bp_on_new_line ) );
-    }
-    wnoutrefresh( win );
-}
 } // namespace
-
-static void draw_connectors( const catacurses::window &win, point start,
-                             int last_x, const bionic_id &bio_id, const std::map<bodypart_str_id, size_t> &bp_to_pos )
-{
-    const int LIST_START_Y = 7;
-    // first: pos_y, second: occupied slots
-    std::vector<std::pair<int, size_t>> pos_and_num;
-    for( const std::pair<const bodypart_str_id, int> &elem : bio_id->occupied_bodyparts ) {
-        auto pos = bp_to_pos.find( elem.first );
-        if( pos != bp_to_pos.end() ) {
-            pos_and_num.emplace_back( static_cast<int>( pos->second ) + LIST_START_Y,
-                                      static_cast<size_t>( elem.second ) );
-        }
-    }
-    if( pos_and_num.empty() || !get_option < bool >( "CBM_SLOTS_ENABLED" ) ) {
-        return;
-    }
-
-    // draw horizontal line from selected bionic
-    const int turn_x = start.x + ( last_x - start.x ) * 2 / 3;
-    mvwputch( win, start, BORDER_COLOR, '>' );
-    // NOLINTNEXTLINE(cata-use-named-point-constants)
-    mvwhline( win, start + point( 1, 0 ), LINE_OXOX, turn_x - start.x - 1 );
-
-    int min_y = start.y;
-    int max_y = start.y;
-    for( const auto &elem : pos_and_num ) {
-        min_y = std::min( min_y, elem.first );
-        max_y = std::max( max_y, elem.first );
-    }
-    if( max_y - min_y > 1 ) {
-        mvwvline( win, point( turn_x, min_y + 1 ), LINE_XOXO, max_y - min_y - 1 );
-    }
-
-    bool move_up   = false;
-    bool move_same = false;
-    bool move_down = false;
-    for( const auto &elem : pos_and_num ) {
-        const int y = elem.first;
-        if( !move_up && y < start.y ) {
-            move_up = true;
-        }
-        if( !move_same && y == start.y ) {
-            move_same = true;
-        }
-        if( !move_down && y > start.y ) {
-            move_down = true;
-        }
-
-        // symbol is defined incorrectly for case ( y == start_y ) but
-        // that's okay because it's overlapped by bionic_chr anyway
-        int bp_chr = ( y > start.y ) ? LINE_XXOO : LINE_OXXO;
-        if( ( max_y > y && y > start.y ) || ( min_y < y && y < start.y ) ) {
-            bp_chr = LINE_XXXO;
-        }
-
-        mvwputch( win, point( turn_x, y ), BORDER_COLOR, bp_chr );
-
-        // draw horizontal line to bodypart title
-        mvwhline( win, point( turn_x + 1, y ), LINE_OXOX, last_x - turn_x - 1 );
-        mvwputch( win, point( last_x, y ), BORDER_COLOR, '<' );
-
-        // draw amount of consumed slots by this CBM
-        const std::string fmt_num = string_format( "(%d)", elem.second );
-        mvwprintz( win, point( turn_x + std::max( 1, ( last_x - turn_x - utf8_width( fmt_num ) ) / 2 ), y ),
-                   c_yellow, fmt_num );
-    }
-
-    // define and draw a proper intersection character
-    // 001
-    // '-'
-    int bionic_chr = LINE_OXOX;
-    if( move_up && !move_down && !move_same ) {
-        // 100
-        // '_|'
-        bionic_chr = LINE_XOOX;
-    } else if( move_up && move_down && !move_same ) {
-        // 110
-        // '-|'
-        bionic_chr = LINE_XOXX;
-    } else if( move_up && move_down && move_same ) {
-        // 111
-        // '-|-'
-        bionic_chr = LINE_XXXX;
-    } else if( move_up && !move_down && move_same ) {
-        // 101
-        // '_|_'
-        bionic_chr = LINE_XXOX;
-    } else if( !move_up && move_down && !move_same ) {
-        // 010
-        // '^|'
-        bionic_chr = LINE_OOXX;
-    } else if( !move_up && move_down && move_same ) {
-        // 011
-        // '^|^'
-        bionic_chr = LINE_OXXX;
-    }
-    mvwputch( win, point( turn_x, start.y ), BORDER_COLOR, bionic_chr );
-}
 
 //get a text color depending on the power/powering state of the bionic
 nc_color get_bionic_text_color( const bionic &bio, const bool isHighlightedBionic )
@@ -642,161 +435,10 @@ void show_bionics_ui( Character &who )
     bionic *bio_last = nullptr;
     bionic_tab_mode tab_mode = TAB_ACTIVE;
 
-    //added title_tab_height for the tabbed bionic display
-    const int TITLE_HEIGHT = 4;
-    const int TITLE_TAB_HEIGHT = 3;
-    int HEIGHT = 0;
-    int WIDTH = 0;
-    int LIST_HEIGHT = 0;
-    int list_start_y = 0;
-    int half_list_view_location = 0;
-    catacurses::window wBio;
-    catacurses::window w_description;
-    catacurses::window w_title;
-    catacurses::window w_tabs;
-
-    bool hide = false;
-    ui_adaptor ui;
-    ui.on_screen_resize( [&]( ui_adaptor & ui ) {
-        if( hide ) {
-            ui.position( point_zero, point_zero );
-            return;
-        }
-        // Main window
-        /** Total required height is:
-         * top frame line:                                         + 1
-         * height of title window:                                 + TITLE_HEIGHT
-         * height of tabs:                                         + TITLE_TAB_HEIGHT
-         * height of the biggest list of active/passive bionics:   + bionic_count
-         * bottom frame line:                                      + 1
-         * TOTAL: TITLE_HEIGHT + TITLE_TAB_HEIGHT + bionic_count + 2
-         */
-        HEIGHT = std::min( TERMY,
-                           std::max( FULL_SCREEN_HEIGHT,
-                                     TITLE_HEIGHT + TITLE_TAB_HEIGHT +
-                                     static_cast<int>( bionics.size() ) + 2 ) );
-        WIDTH = FULL_SCREEN_WIDTH + ( TERMX - FULL_SCREEN_WIDTH ) / 2;
-        const point START( ( TERMX - WIDTH ) / 2, ( TERMY - HEIGHT ) / 2 );
-        //wBio is the entire bionic window
-        wBio = catacurses::newwin( HEIGHT, WIDTH, START );
-
-        LIST_HEIGHT = HEIGHT - TITLE_HEIGHT - TITLE_TAB_HEIGHT - 2;
-
-        const int DESCRIPTION_WIDTH = WIDTH - 2 - 40;
-        const int DESCRIPTION_START_Y = START.y + TITLE_HEIGHT + TITLE_TAB_HEIGHT + 1;
-        const int DESCRIPTION_START_X = START.x + 1 + 40;
-        //w_description is the description panel that is controlled with ! key
-        w_description = catacurses::newwin( LIST_HEIGHT, DESCRIPTION_WIDTH,
-                                            point( DESCRIPTION_START_X, DESCRIPTION_START_Y ) );
-
-        // Title window
-        const int TITLE_START_Y = START.y + 1;
-        const int HEADER_LINE_Y = TITLE_HEIGHT + TITLE_TAB_HEIGHT;
-        w_title = catacurses::newwin( TITLE_HEIGHT, WIDTH - 2, START + point_east );
-
-        const int TAB_START_Y = TITLE_START_Y + 3;
-        //w_tabs is the tab bar for passive and active bionic groups
-        w_tabs = catacurses::newwin( TITLE_TAB_HEIGHT, WIDTH,
-                                     point( START.x, TAB_START_Y ) );
-
-        // offset for display: bionic with index i is drawn at y=list_start_y+i
-        // drawing the bionics starts with bionic[scroll_position]
-        // scroll_position;
-        list_start_y = HEADER_LINE_Y;
-        half_list_view_location = LIST_HEIGHT / 2;
-
-        ui.position_from_window( wBio );
-    } );
-    ui.mark_resize();
-
-    int scroll_position = 0;
     int cursor = 0;
-
-    //generate the tab title string and a count of the bionics owned
     bionic_menu_mode menu_mode = ACTIVATING;
-    int max_scroll_position = 0;
 
     auto ctxt = bionics_input_context();
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        if( hide ) {
-            return;
-        }
-
-        sorted_bionics *current_bionic_list = ( tab_mode == TAB_ACTIVE ? &active : &passive );
-
-        werase( wBio );
-        draw_border( wBio, BORDER_COLOR, _( " BIONICS " ) );
-        mvwputch( wBio, point( getmaxx( wBio ) - 1, 2 ), BORDER_COLOR, LINE_XOXX ); // -|
-
-        int max_width = 0;
-        std::vector<std::string> bps;
-        std::map<bodypart_str_id, size_t> bp_to_pos;
-        for( const bodypart_id &bp : who.get_all_body_parts() ) {
-            const int total = who.get_total_bionics_slots( bp );
-            const std::string s = string_format( "%s: %d/%d",
-                                                 body_part_name_as_heading( bp->token, 1 ),
-                                                 total - who.get_free_bionics_slots( bp ), total );
-            bps.push_back( s );
-            bp_to_pos.emplace( bp.id(), bps.size() - 1 );
-            max_width = std::max( max_width, utf8_width( s ) );
-        }
-        const int pos_x = WIDTH - 2 - max_width;
-        if( get_option < bool >( "CBM_SLOTS_ENABLED" ) ) {
-            for( size_t i = 0; i < bps.size(); ++i ) {
-                mvwprintz( wBio, point( pos_x, i + list_start_y ), c_light_gray, bps[i] );
-            }
-        }
-
-        if( current_bionic_list->empty() ) {
-            std::string msg;
-            switch( tab_mode ) {
-                case TAB_ACTIVE:
-                    msg = _( "No activatable bionics installed." );
-                    break;
-                case TAB_PASSIVE:
-                    msg = _( "No passive bionics installed." );
-                    break;
-            }
-            fold_and_print( wBio, point( 2, list_start_y ), pos_x - 1, c_light_gray, msg );
-        } else {
-            for( size_t i = scroll_position; i < current_bionic_list->size(); i++ ) {
-                if( list_start_y + static_cast<int>( i ) - scroll_position == HEIGHT - 1 ) {
-                    break;
-                }
-                const bool is_highlighted = cursor == static_cast<int>( i );
-                const nc_color col = get_bionic_text_color( *( *current_bionic_list )[i],
-                                     is_highlighted );
-                const std::string desc = string_format( "%c %s", ( *current_bionic_list )[i]->invlet,
-                                                        build_bionic_powerdesc_string(
-                                                                *( *current_bionic_list )[i] ).c_str() );
-                trim_and_print( wBio, point( 2, list_start_y + i - scroll_position ), WIDTH - 3, col,
-                                desc );
-                if( is_highlighted && menu_mode != EXAMINING && get_option < bool >( "CBM_SLOTS_ENABLED" ) ) {
-                    const bionic_id bio_id = ( *current_bionic_list )[i]->id;
-                    draw_connectors( wBio, point( utf8_width( desc ) + 3, list_start_y + i - scroll_position ),
-                                     pos_x - 2, bio_id, bp_to_pos );
-
-                    // redraw highlighted (occupied) body parts
-                    for( const std::pair<const bodypart_str_id, int> &elem : bio_id->occupied_bodyparts ) {
-                        const int i = bp_to_pos[elem.first];
-                        mvwprintz( wBio, point( pos_x, i + list_start_y ), c_yellow, bps[i] );
-                    }
-                }
-
-            }
-        }
-
-        draw_scrollbar( wBio, cursor, LIST_HEIGHT, current_bionic_list->size(), point( 0, list_start_y ) );
-
-        wnoutrefresh( wBio );
-        draw_bionics_tabs( w_tabs, active.size(), passive.size(), tab_mode );
-
-        draw_bionics_titlebar( w_title, &who, menu_mode );
-        if( menu_mode == EXAMINING && !current_bionic_list->empty() ) {
-            draw_description( w_description, *( *current_bionic_list )[cursor], who );
-        }
-    } );
 
     // A tab is named by the kind of bionic it lists, and a bionic by its id: filtered_bionics lists
     // each id once, with the count of a multi-install bionic in its description.
@@ -824,8 +466,11 @@ void show_bionics_ui( Character &who )
                 detail.push_back( colorize( occupied_text( bio, true ), c_light_gray ) );
             }
         }
-        const auto mode_name = menu_mode == REASSIGNING ? _( "Reassigning." ) : menu_mode == EXAMINING ?
-                               _( "Examining" ) : _( "Activating" );
+        const auto mode_name = menu_mode == REASSIGNING ?
+                               remove_color_tags(
+                                   _( "Reassigning.  Select a bionic to reassign or press [<color_yellow>SPACE</color>] to cancel." ) )
+                               :
+                               std::string{ menu_mode == EXAMINING ? _( "Examining" ) : _( "Activating" ) };
         auto stats = std::vector<ec::panel_stat> {
             { .key = "power", .label = _( "Bionic Power" ), .value = bionic_power_text( &who ), .max = string_format( "%ikJ", units::to_kilojoule( who.get_max_power_level() ) ) },
             { .key = "fuel", .label = _( "Available Fuel" ), .value = available_fuel_text( &who ) },
@@ -885,12 +530,8 @@ void show_bionics_ui( Character &who )
                                                                       } );
 
     for( ;; ) {
-        ui_manager::redraw();
-
         //track which list we are looking at
         ::sorted_bionics *current_bionic_list = ( tab_mode == TAB_ACTIVE ? &active : &passive );
-        max_scroll_position = std::max( 0, static_cast<int>( current_bionic_list->size() ) - LIST_HEIGHT );
-        scroll_position = clamp( scroll_position, 0, max_scroll_position );
         cursor = clamp<int>( cursor, 0, current_bionic_list->size() );
 
 #if defined(CATA_ANDROID_APP)
@@ -913,7 +554,6 @@ void show_bionics_ui( Character &who )
                 const auto mode = row == tab_id( TAB_ACTIVE ) ? TAB_ACTIVE : TAB_PASSIVE;
                 if( row == tab_id( mode ) && mode != tab_mode ) {
                     tab_mode = mode;
-                    scroll_position = 0;
                     cursor = 0;
                 }
                 continue;
@@ -926,7 +566,6 @@ void show_bionics_ui( Character &who )
                 continue;
             }
             cursor = static_cast<int>( std::distance( current_bionic_list->begin(), found ) );
-            scroll_position = clamp( cursor - half_list_view_location, 0, max_scroll_position );
             if( !call->activates ) {
                 continue;
             }
@@ -939,27 +578,11 @@ void show_bionics_ui( Character &who )
             } else {
                 cursor = 0;
             }
-            if( scroll_position < max_scroll_position &&
-                cursor - scroll_position > LIST_HEIGHT - half_list_view_location ) {
-                scroll_position++;
-            }
-            if( scroll_position > 0 && cursor - scroll_position < half_list_view_location ) {
-                scroll_position = std::max( cursor - half_list_view_location, 0 );
-            }
         } else if( action == "UP" ) {
             if( cursor > 0 ) {
                 cursor--;
             } else {
                 cursor = current_bionic_list->size() - 1;
-            }
-            if( scroll_position > 0 && cursor - scroll_position < half_list_view_location ) {
-                scroll_position--;
-            }
-            if( scroll_position < max_scroll_position &&
-                cursor - scroll_position > LIST_HEIGHT - half_list_view_location ) {
-                scroll_position =
-                    std::max( std::min<int>( current_bionic_list->size() - LIST_HEIGHT,
-                                             cursor - half_list_view_location ), 0 );
             }
         } else if( menu_mode == REASSIGNING ) {
             menu_mode = ACTIVATING;
@@ -997,7 +620,6 @@ void show_bionics_ui( Character &who )
             }
             // TODO: show a message like when reassigning a key to an item?
         } else if( action == "NEXT_TAB" ) {
-            scroll_position = 0;
             cursor = 0;
             if( tab_mode == TAB_ACTIVE ) {
                 tab_mode = TAB_PASSIVE;
@@ -1005,7 +627,6 @@ void show_bionics_ui( Character &who )
                 tab_mode = TAB_ACTIVE;
             }
         } else if( action == "PREV_TAB" ) {
-            scroll_position = 0;
             cursor = 0;
             if( tab_mode == TAB_PASSIVE ) {
                 tab_mode = TAB_ACTIVE;
@@ -1071,11 +692,6 @@ void show_bionics_ui( Character &who )
                     }
                     //relocate cursor to the bionic that was found
                     cursor = temp_cursor;
-                    scroll_position = 0;
-                    while( scroll_position < max_scroll_position &&
-                           cursor - scroll_position > LIST_HEIGHT - half_list_view_location ) {
-                        scroll_position++;
-                    }
                 }
             }
             if( !tmp ) {
@@ -1087,8 +703,6 @@ void show_bionics_ui( Character &who )
             const bionic_data &bio_data = bio_id.obj();
             if( menu_mode == ACTIVATING ) {
                 if( bio_data.activated ) {
-                    hide = true;
-                    ui.mark_resize();
                     if( tmp->powered ) {
                         who.deactivate_bionic( *tmp );
                         if( who.is_avatar() ) { map_perception::acquire(); }
@@ -1102,8 +716,6 @@ void show_bionics_ui( Character &who )
                             break;
                         }
                     }
-                    hide = false;
-                    ui.mark_resize();
                     g->invalidate_main_ui_adaptor();
                     if( who.moves < 0 ) {
                         return;
@@ -1121,12 +733,6 @@ void show_bionics_ui( Character &who )
                         if( active[i] == tmp ) {
                             tab_mode = TAB_ACTIVE;
                             cursor = static_cast<int>( i );
-                            int max_scroll_check = std::max( 0, static_cast<int>( active.size() ) - LIST_HEIGHT );
-                            if( static_cast<int>( i ) > max_scroll_check ) {
-                                scroll_position = max_scroll_check;
-                            } else {
-                                scroll_position = i;
-                            }
                             break;
                         }
                     }
@@ -1134,12 +740,6 @@ void show_bionics_ui( Character &who )
                         if( passive[i] == tmp ) {
                             tab_mode = TAB_PASSIVE;
                             cursor = static_cast<int>( i );
-                            int max_scroll_check = std::max( 0, static_cast<int>( passive.size() ) - LIST_HEIGHT );
-                            if( static_cast<int>( i ) > max_scroll_check ) {
-                                scroll_position = max_scroll_check;
-                            } else {
-                                scroll_position = i;
-                            }
                             break;
                         }
                     }

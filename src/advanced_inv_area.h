@@ -45,8 +45,6 @@ class advanced_inv_area
         using itemstack = std::vector<std::list<item *> >;
 
         const aim_location id;
-        // Used for the small overview 3x3 grid
-        point hscreen = point_zero;
         // relative (to the player) position of the map point
         tripoint_rel_ms off;
         /** Long name, displayed, translated */
@@ -80,7 +78,7 @@ class advanced_inv_area
 
         advanced_inv_area( aim_location id ) : id( id ), relative_location( id ) {}
         advanced_inv_area(
-            aim_location id, point hscreen, tripoint_rel_ms off, const std::string &name,
+            aim_location id, tripoint_rel_ms off, const std::string &name,
             const std::string &shortname, std::string minimapname, std::string actionname,
             aim_location relative_location );
 

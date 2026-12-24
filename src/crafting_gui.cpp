@@ -42,7 +42,6 @@
 #include "translations.h"
 #include "type_id.h"
 #include "ui.h"
-#include "ui_manager.h"
 #include "uistate.h"
 
 #include <algorithm>
@@ -66,27 +65,11 @@ static const std::string flag_BLIND_NEARLY_IMPOSSIBLE( "BLIND_NEARLY_IMPOSSIBLE"
 static const std::string flag_BLIND_IMPOSSIBLE( "BLIND_IMPOSSIBLE" );
 
 
-enum TAB_MODE {
-    NORMAL,
-    FILTERED,
-    BATCH
-};
-
 std::vector<std::string> craft_cat_list;
 std::map<std::string, std::vector<std::string> > craft_subcat_list;
 std::map<std::string, std::string> normalized_names;
 
 static bool query_is_yes( const std::string &query );
-static int draw_hidden_amount( const catacurses::window &w, int amount, int num_recipe );
-static void draw_can_craft_indicator( const catacurses::window &w, const recipe &rec,
-                                      const Character &crafter );
-static void draw_recipe_tabs( const catacurses::window &w, const std::string &tab,
-                              TAB_MODE mode, const bool filtered_unread,
-                              std::map<std::string, bool> &unread, int width_for_tabs );
-static void draw_recipe_subtabs( const catacurses::window &w, const std::string &tab,
-                                 const std::string &subtab,
-                                 const recipe_subset &available_recipes, TAB_MODE mode,
-                                 std::map<std::string, bool> &unread );
 
 std::string peek_related_recipe( const recipe *current, const recipe_subset &available,
                                  const Character &crafter );
@@ -436,33 +419,32 @@ auto category_name( const std::string &id ) -> std::string
     return found == normalized_names.end() ? id : found->second;
 }
 
-/// What the header says about how well the crafter can craft the recipe now.
+/// What is said about how well the crafter can craft the recipe now.
 struct craft_indicator {
     std::string text;
-    nc_color color;
     /// `good`, `bad` or empty.
     std::string tone;
 };
 auto can_craft_indicator( const recipe &rec, const Character &crafter ) -> craft_indicator
 {
     if( lighting_crafting_speed_multiplier( crafter, rec ) <= 0.0f ) {
-        return { .text = _( "too dark to craft" ), .color = i_red, .tone = "bad" };
+        return { .text = _( "too dark to craft" ), .tone = "bad" };
     }
     const auto speed = crafting_speed_multiplier( crafter, rec, false );
     if( speed <= 0.0f ) {
         // Technically not always only too sad, but must be too sad
-        return { .text = _( "too sad to craft effectively" ), .color = i_red, .tone = "bad" };
+        return { .text = _( "too sad to craft effectively" ), .tone = "bad" };
     }
     if( speed < 1.0f ) {
         return {
             .text = string_format( _( "crafting is slow %d%%" ), static_cast<int>( speed * 100 ) ),
-            .color = i_yellow, .tone = {},
+            .tone = {},
         };
     }
-    return { .text = _( "craftable" ), .color = i_green, .tone = "good" };
+    return { .text = _( "craftable" ), .tone = "good" };
 }
 
-/// What the header says about the recipes of the category the player hid; empty for a negative
+/// What is said about the recipes of the category the player hid; empty for a negative
 /// amount.
 auto hidden_amount_text( const int amount, const int num_recipe ) -> std::string
 {
@@ -478,7 +460,7 @@ auto hidden_amount_text( const int amount, const int num_recipe ) -> std::string
     return {};
 }
 
-/// The facts of a nested category, as the pane beside the list prints them.
+/// The facts of a nested category.
 struct nested_facts {
     std::string name;
     std::string origin;
@@ -732,10 +714,6 @@ static input_context make_crafting_context( bool highlight_unread_recipes )
     ctxt.register_cardinal();
     ctxt.register_action( "QUIT" );
     ctxt.register_action( "CONFIRM" );
-    ctxt.register_action( "SCROLL_RECIPE_INFO_UP" );
-    ctxt.register_action( "SCROLL_RECIPE_INFO_DOWN" );
-    ctxt.register_action( "PAGE_UP", to_translation( "Fast scroll up" ) );
-    ctxt.register_action( "PAGE_DOWN", to_translation( "Fast scroll down" ) );
     ctxt.register_action( "PREV_TAB" );
     ctxt.register_action( "NEXT_TAB" );
     ctxt.register_action( "FILTER" );
@@ -766,7 +744,6 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
         int fold_width;
         std::vector<std::string> text;
     } recipe_info_cache;
-    int recipe_info_scroll = 0;
 
     const auto cached_recipe_info =
         [&](
@@ -800,7 +777,6 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
         detached_ptr<item> dummy;
     } item_info_cache;
     int item_info_scroll = 0;
-    int item_info_scroll_popup = 0;
 
     const auto item_info_data_from_recipe =
     [&]( const recipe * rec, const int count, int &scroll_pos ) {
@@ -818,7 +794,6 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
                 .batch_size = count
             } );
             item_info_scroll = 0;
-            item_info_scroll_popup = 0;
         }
         std::vector<iteminfo> info = item_info_cache.dummy->info( count );
         const auto category_name = normalized_names.contains( rec->category )
@@ -848,96 +823,10 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
     // always re-translate the category names in case the language has changed
     translate_all();
 
-    const int headHeight = 3;
-    const int subHeadHeight = 2;
-
-    bool isWide = false;
-    int width = 0;
-    int dataLines = 0;
-    int dataHalfLines = 0;
-    int dataHeight = 0;
-    int item_info_width = 0;
     const bool highlight_unread_recipes = get_option<bool>( "HIGHLIGHT_UNREAD_RECIPES" );
     const bool enable_nested_categories = get_option<bool>( "ENABLE_NESTED_CATEGORIES" );
 
     input_context ctxt = make_crafting_context( highlight_unread_recipes );
-
-    catacurses::window w_head;
-    catacurses::window w_subhead;
-    catacurses::window w_data;
-    catacurses::window w_iteminfo;
-    std::vector<std::string> keybinding_tips;
-    int keybinding_x = 0;
-    ui_adaptor ui;
-    ui.on_screen_resize( [&]( ui_adaptor & ui ) {
-        const int freeWidth = TERMX - FULL_SCREEN_WIDTH;
-        isWide = ( TERMX > FULL_SCREEN_WIDTH && freeWidth > 15 );
-
-        width = isWide ? ( freeWidth > FULL_SCREEN_WIDTH ? FULL_SCREEN_WIDTH * 2 : TERMX ) :
-                FULL_SCREEN_WIDTH;
-        const int wStart = ( TERMX - width ) / 2;
-
-        // Keybinding tips
-        static const translation inline_fmt = to_translation(
-                //~ %1$s: action description text before key,
-                //~ %2$s: key description,
-                //~ %3$s: action description text after key.
-                "keybinding", "%1$s[<color_yellow>%2$s</color>]%3$s" );
-        static const translation separate_fmt = to_translation(
-                //~ %1$s: key description,
-                //~ %2$s: action description.
-                "keybinding", "[<color_yellow>%1$s</color>]%2$s" );
-        std::vector<std::string> act_descs;
-        const auto add_action_desc = [&]( const std::string & act, const std::string & txt ) {
-            act_descs.emplace_back( ctxt.get_desc( act, txt, input_context::allow_all_keys,
-                                                   inline_fmt, separate_fmt ) );
-        };
-        add_action_desc( "CONFIRM", pgettext( "crafting gui", "Craft" ) );
-        add_action_desc( "HELP_RECIPE", pgettext( "crafting gui", "Describe" ) );
-        add_action_desc( "FILTER", pgettext( "crafting gui", "Filter" ) );
-        add_action_desc( "RESET_FILTER", pgettext( "crafting gui", "Reset filter" ) );
-        if( highlight_unread_recipes ) {
-            add_action_desc( "TOGGLE_RECIPE_UNREAD", pgettext( "crafting gui", "Read/unread" ) );
-            add_action_desc( "MARK_ALL_RECIPES_READ", pgettext( "crafting gui", "Mark all as read" ) );
-            add_action_desc( "TOGGLE_UNREAD_RECIPES_FIRST",
-                             pgettext( "crafting gui", "Show unread recipes first" ) );
-        }
-        add_action_desc( "HIDE_SHOW_RECIPE", pgettext( "crafting gui", "Show/hide" ) );
-        add_action_desc( "RELATED_RECIPES", pgettext( "crafting gui", "Related" ) );
-        add_action_desc( "TOGGLE_FAVORITE", pgettext( "crafting gui", "Favorite" ) );
-        add_action_desc( "CYCLE_BATCH", pgettext( "crafting gui", "Batch" ) );
-        add_action_desc( "COMPARE", pgettext( "crafting gui", "Compare" ) );
-        add_action_desc( "TOGGLE_UNAVAILABLE", pgettext( "crafting gui", "Show unavailable" ) );
-        add_action_desc( "HELP_KEYBINDINGS", pgettext( "crafting gui", "Keybindings" ) );
-        keybinding_x = isWide ? 5 : 2;
-        keybinding_tips = foldstring( enumerate_as_string( act_descs, enumeration_conjunction::none ),
-                                      width - keybinding_x * 2 );
-
-        const int tailHeight = keybinding_tips.size() + 2;
-        dataLines = TERMY - ( headHeight + subHeadHeight ) - tailHeight;
-        dataHalfLines = dataLines / 2;
-        dataHeight = TERMY - ( headHeight + subHeadHeight );
-
-        w_head = catacurses::newwin( headHeight, width, point( wStart, 0 ) );
-        w_subhead = catacurses::newwin( subHeadHeight, width, point( wStart, 3 ) );
-        w_data = catacurses::newwin( dataHeight, width, point( wStart,
-                                     headHeight + subHeadHeight ) );
-
-        if( isWide ) {
-            item_info_width = width - FULL_SCREEN_WIDTH - 1;
-            const int item_info_height = dataHeight - tailHeight;
-            const point item_info( wStart + width - item_info_width, headHeight + subHeadHeight );
-
-            w_iteminfo = catacurses::newwin( item_info_height, item_info_width,
-                                             item_info );
-        } else {
-            item_info_width = 0;
-            w_iteminfo = {};
-        }
-
-        ui.position( point( wStart, 0 ), point( width, TERMY ) );
-    } );
-    ui.mark_resize();
 
     list_circularizer<std::string> tab( craft_cat_list );
     list_circularizer<std::string> subtab( craft_subcat_list[tab.cur()] );
@@ -968,7 +857,6 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
 
     const std::string new_recipe_str = pgettext( "crafting gui", "NEW!" );
     const nc_color new_recipe_str_col = c_light_green;
-    const int new_recipe_str_width = utf8_width( new_recipe_str );
 
     bool is_filtered_unread = false;
     std::map<std::string, bool> is_cat_unread;
@@ -1008,7 +896,7 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
     const auto max_recipe_name_width = 27;
     // border + padding + name + padding
     const auto recipe_info_x = 1 + 1 + max_recipe_name_width + 3;
-    // The facts of the recipe under the cursor, as the pane beside the list prints them.
+    // The facts of the recipe under the cursor.
     const auto line_recipe_info = [&]() -> const std::vector<std::string> & { // *NOPAD*
         const auto &avail = available[line];
         const auto qry = trim( filterstring );
@@ -1016,151 +904,6 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
         return cached_recipe_info( *current[line], avail, crafter, show_unavailable, qry_comps,
                                    batch ? line + 1 : 1, FULL_SCREEN_WIDTH - recipe_info_x - 2, avail.color( true ) );
     };
-
-    int recipe_scroll_window_min = 0;
-    ui.on_redraw( [&]( ui_adaptor & ui ) {
-        int lost_width = 0;
-        // Need to do this to get the width
-        // But draw tabs removes the text
-        if( !show_hidden ) {
-            lost_width = 5  + draw_hidden_amount( w_head, num_hidden, num_recipe );
-        }
-
-        const TAB_MODE m = ( batch ) ? BATCH : ( filterstring.empty() ) ? NORMAL : FILTERED;
-        draw_recipe_tabs( w_head, tab.cur(), m, is_filtered_unread, is_cat_unread,
-                          getmaxx( w_head ) - lost_width );
-        const auto &shown_recipes = show_unavailable ? all_recipes : available_recipes;
-        draw_recipe_subtabs( w_subhead, tab.cur(), subtab.cur(), shown_recipes, m,
-                             is_subcat_unread[tab.cur()] );
-
-        if( !show_hidden ) {
-            draw_hidden_amount( w_head, num_hidden, num_recipe );
-        }
-
-        // Clear the screen of recipe data, and draw it anew
-        werase( w_data );
-
-        for( size_t i = 0; i < keybinding_tips.size(); ++i ) {
-            nc_color dummy = c_white;
-            print_colored_text( w_data, point( keybinding_x, dataLines + 1 + i ),
-                                dummy, c_white, keybinding_tips[i] );
-        }
-
-        // Draw borders
-        for( int i = 1; i < width - 1; ++i ) { // -
-            mvwputch( w_data, point( i, dataHeight - 1 ), BORDER_COLOR, LINE_OXOX );
-        }
-        for( int i = 0; i < dataHeight - 1; ++i ) { // |
-            mvwputch( w_data, point( 0, i ), BORDER_COLOR, LINE_XOXO );
-            mvwputch( w_data, point( width - 1, i ), BORDER_COLOR, LINE_XOXO );
-        }
-        mvwputch( w_data, point( 0, dataHeight - 1 ), BORDER_COLOR, LINE_XXOO ); // |_
-        mvwputch( w_data, point( width - 1, dataHeight - 1 ), BORDER_COLOR, LINE_XOOX ); // _|
-
-        int recmax = current.size();
-
-        // Draw recipes with scroll list
-        // get subset to draw
-        calcStartPos( recipe_scroll_window_min, line, dataLines, recmax );
-        int recipe_scroll_window_max = std::min( recmax, recipe_scroll_window_min + dataLines );
-
-        for( int i = recipe_scroll_window_min; i < recipe_scroll_window_max; ++i ) {
-            std::string tmp_name;
-            if( batch ) {
-                tmp_name = string_format( _( "%2dx %s" ), i + 1, current[i]->result_name( true ) );
-            } else {
-                tmp_name = std::string( indent[i], ' ' ) +
-                           current[i]->result_name( /*decorated=*/true );
-            }
-            const bool rcp_known = available_recipes.contains( *current[i] );
-            const bool rcp_read = !highlight_unread_recipes ||
-                                  !rcp_known ||
-                                  uistate.read_recipes.count( current[i]->ident() );
-            const point print_from( 2, i - recipe_scroll_window_min );
-            const bool highlight = i == line;
-            nc_color col = highlight ? available[i].selected_color() : available[i].color();
-            if( highlight ) {
-                ui.set_cursor( w_data, print_from );
-            }
-            int rcp_name_trim_width = max_recipe_name_width;
-            if( !rcp_read ) {
-                const point offset( max_recipe_name_width - new_recipe_str_width, 0 );
-                mvwprintz( w_data, print_from + offset, new_recipe_str_col, "%s", new_recipe_str );
-                rcp_name_trim_width -= new_recipe_str_width + 1;
-            }
-            trim_and_print( w_data, print_from, rcp_name_trim_width, col, tmp_name );
-        }
-
-        const int batch_size = batch ? line + 1 : 1;
-        if( !current.empty() ) {
-            const recipe &recp = *current[line];
-
-            draw_can_craft_indicator( w_head, recp, crafter );
-            wnoutrefresh( w_head );
-
-            if( !recp.is_nested() ) {
-                const int xpos = recipe_info_x;
-                const int fold_width = FULL_SCREEN_WIDTH - xpos - 2;
-                const nc_color color = available[line].color( true );
-                const std::vector<std::string> &info = line_recipe_info();
-
-                const int total_lines = info.size();
-                if( recipe_info_scroll < 0 ) {
-                    recipe_info_scroll = 0;
-                } else if( recipe_info_scroll + dataLines > total_lines ) {
-                    recipe_info_scroll = std::max( 0, total_lines - dataLines );
-                }
-                for( int i = recipe_info_scroll;
-                     i < std::min( recipe_info_scroll + dataLines, total_lines );
-                     ++i ) {
-                    nc_color dummy = color;
-                    print_colored_text( w_data, point( xpos, i - recipe_info_scroll ),
-                                        dummy, color, info[i] );
-                }
-
-                if( total_lines > dataLines ) {
-                    scrollbar().offset_x( xpos + fold_width + 1 ).content_size( total_lines )
-                    .viewport_pos( recipe_info_scroll ).viewport_size( dataLines )
-                    .apply( w_data );
-                }
-            }
-        }
-
-        draw_scrollbar( w_data, line, dataLines, recmax, point_zero );
-        wnoutrefresh( w_data );
-
-        if( isWide && !current.empty() ) {
-            if( current[line]->is_nested() ) {
-                const auto facts = nested_facts_of( *current[line], available_recipes );
-                const auto separator_len = std::max( 0, getmaxx( w_iteminfo ) - 1 );
-                werase( w_iteminfo );
-                auto line_pos = 0;
-                mvwprintz( w_iteminfo, point( 0, line_pos++ ), c_light_gray, "%s", facts.name );
-                line_pos++;
-                line_pos += fold_and_print( w_iteminfo, point( 0, line_pos ), item_info_width, c_light_gray,
-                                            facts.origin );
-                mvwhline( w_iteminfo, point( 0, line_pos++ ), LINE_OXOX, separator_len );
-                line_pos += fold_and_print( w_iteminfo, point( 0, line_pos ), item_info_width, c_light_gray,
-                                            facts.category );
-                mvwhline( w_iteminfo, point( 0, line_pos++ ), LINE_OXOX, separator_len );
-                line_pos += fold_and_print( w_iteminfo, point( 0, line_pos ),
-                                            item_info_width, c_light_gray, facts.description );
-                mvwhline( w_iteminfo, point( 0, line_pos++ ), LINE_OXOX, separator_len );
-                fold_and_print( w_iteminfo, point( 0, line_pos ),
-                                item_info_width, c_light_gray, facts.counts );
-                scrollbar().offset_x( item_info_width - 1 ).offset_y( 0 ).content_size( 1 ).viewport_size( getmaxy(
-                            w_iteminfo ) ).apply( w_iteminfo );
-                wnoutrefresh( w_iteminfo );
-            } else {
-                item_info_data data = item_info_data_from_recipe( current[line], batch_size, item_info_scroll );
-                data.without_getch = true;
-                data.without_border = true;
-                data.scrollbar_left = false;
-                data.use_full_win = true;
-                draw_item_info( w_iteminfo, data );
-            }
-        }
-    } );
 
     // The categories as tabs over the subcategories of the shown one, over the recipes beside the
     // facts of the one under the cursor. While a filter or a batch is shown, one tab stands for the
@@ -1673,8 +1416,6 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
             recalc_unread = false;
         }
 
-        ui_manager::redraw();
-        const int scroll_recipe_info_lines = catacurses::getmaxy( w_iteminfo ) - 4;
         auto action = std::string{ ctxt.handle_input() };
         // A client shows a category or a subcategory, moves the cursor to a recipe, or sets the
         // filter, as the native keys and prompt do; Enter on a recipe is the native CONFIRM.
@@ -1715,19 +1456,7 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
                 }
             }
         }
-        if( action == "SCROLL_RECIPE_INFO_UP" ) {
-            recipe_info_scroll -= dataLines;
-            item_info_scroll -= dataLines;
-        } else if( action == "SCROLL_RECIPE_INFO_DOWN" ) {
-            recipe_info_scroll += dataLines;
-            item_info_scroll += dataLines;
-        } else if( action == "PAGE_UP" ) {
-            recipe_info_scroll -= scroll_recipe_info_lines;
-            item_info_scroll -= scroll_recipe_info_lines;
-        } else if( action == "PAGE_DOWN" ) {
-            recipe_info_scroll += scroll_recipe_info_lines;
-            item_info_scroll += scroll_recipe_info_lines;
-        } else if( action == "LEFT" ) {
+        if( action == "LEFT" ) {
             if( batch || !filterstring.empty() ) {
                 continue;
             }
@@ -1848,7 +1577,7 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
                 recalc = true;
                 continue;
             }
-            item_info_data data = item_info_data_from_recipe( current[line], 1, item_info_scroll_popup );
+            auto data = item_info_data_from_recipe( current[line], 1, item_info_scroll );
             data.handle_scrolling = true;
             draw_item_info( []() -> catacurses::window {
                 const int width = std::min( TERMX, FULL_SCREEN_WIDTH );
@@ -2096,10 +1825,6 @@ const recipe *select_crafting_recipe( int &batch_size_out, Character &crafter )
             }
 
             recalc = true;
-        } else if( action == "HELP_KEYBINDINGS" ) {
-            // Regenerate keybinding tips
-            ui.mark_resize();
-
         } else if( action == "TOGGLE_UNAVAILABLE" ) {
             show_unavailable = !show_unavailable;
 
@@ -2235,122 +1960,4 @@ static bool query_is_yes( const std::string &query )
     return query == "yes" || query == "y" || query == "1" ||
            query == "true" || query == "t" || query == "on" ||
            query == pgettext( "memorized recipe search term", "yes" );
-}
-
-static int draw_hidden_amount( const catacurses::window &w, int amount, int num_recipe )
-{
-    const auto str = hidden_amount_text( amount, num_recipe );
-    if( !str.empty() ) {
-        right_print( w, 1, 1, amount == 0 ? c_green : c_red, str );
-    }
-    return utf8_width( str );
-}
-
-// Anchors top-right
-static void draw_can_craft_indicator( const catacurses::window &w, const recipe &rec,
-                                      const Character &crafter )
-{
-    const auto indicator = can_craft_indicator( rec, crafter );
-    right_print( w, 0, 1, indicator.color, indicator.text );
-}
-
-static void draw_recipe_tabs( const catacurses::window &w, const std::string &tab, TAB_MODE mode,
-                              const bool filtered_unread, std::map<std::string, bool> &unread, int width_for_tabs )
-{
-    werase( w );
-
-    switch( mode ) {
-        case NORMAL: {
-            std::string real_tab;
-            std::vector<std::string> tabs;
-
-            for( const auto &tab_val : craft_cat_list ) {
-                if( unread[tab_val] ) {
-                    tabs.push_back( normalized_names[tab_val] + " ⁺" );
-                    if( tab_val == tab ) {
-                        real_tab = normalized_names[tab_val] + " ⁺";
-                    }
-                } else {
-                    tabs.push_back( normalized_names[tab_val] );
-                    if( tab_val == tab ) {
-                        real_tab = normalized_names[tab_val];
-                    }
-                }
-            }
-
-            draw_tabs( w, tabs, real_tab, width_for_tabs );
-            break;
-        }
-        case FILTERED: {
-            mvwhline( w, point( 0, getmaxy( w ) - 1 ), LINE_OXOX, getmaxx( w ) - 1 );
-            mvwputch( w, point( 0, getmaxy( w ) - 1 ), BORDER_COLOR, LINE_OXXO ); // |^
-            mvwputch( w, point( getmaxx( w ) - 1, getmaxy( w ) - 1 ), BORDER_COLOR, LINE_OOXX ); // ^|
-            const std::string tab_name = _( "Searched" );
-            draw_tab( w, 2, tab_name, true );
-            if( filtered_unread ) {
-                mvwprintz( w, point( 3 + utf8_width( tab_name ), 1 ), c_light_green, "⁺" );
-            }
-            break;
-        }
-        case BATCH:
-            mvwhline( w, point( 0, getmaxy( w ) - 1 ), LINE_OXOX, getmaxx( w ) - 1 );
-            mvwputch( w, point( 0, getmaxy( w ) - 1 ), BORDER_COLOR, LINE_OXXO ); // |^
-            mvwputch( w, point( getmaxx( w ) - 1, getmaxy( w ) - 1 ), BORDER_COLOR, LINE_OOXX ); // ^|
-            draw_tab( w, 2, _( "Batch" ), true );
-            break;
-    }
-
-    wnoutrefresh( w );
-}
-
-static void draw_recipe_subtabs( const catacurses::window &w, const std::string &tab,
-                                 const std::string &subtab,
-                                 const recipe_subset &available_recipes, TAB_MODE mode,
-                                 std::map<std::string, bool> &unread )
-{
-    werase( w );
-    int width = getmaxx( w );
-    for( int i = 0; i < width; i++ ) {
-        if( i == 0 ) {
-            mvwputch( w, point( i, 2 ), BORDER_COLOR, LINE_XXXO ); // |-
-        } else if( i == width ) { // TODO: that is always false!
-            mvwputch( w, point( i, 2 ), BORDER_COLOR, LINE_XOXX ); // -|
-        } else {
-            mvwputch( w, point( i, 2 ), BORDER_COLOR, LINE_OXOX ); // -
-        }
-    }
-
-    for( int i = 0; i < 3; i++ ) {
-        mvwputch( w, point( 0, i ), BORDER_COLOR, LINE_XOXO ); // |
-        mvwputch( w, point( width - 1, i ), BORDER_COLOR, LINE_XOXO ); // |
-    }
-
-    switch( mode ) {
-        case NORMAL: {
-            // Draw the tabs on each other
-            int pos_x = 2;
-            // Step between tabs, two for tabs border
-            int tab_step = 3;
-            for( const auto &stt : craft_subcat_list[tab] ) {
-                bool empty = available_recipes.empty_category( tab, stt != "CSC_ALL" ? stt : "" );
-                const std::string subtab_name = normalized_names[stt];
-                draw_subtab( w, pos_x, subtab_name, subtab == stt, true, empty );
-                pos_x += utf8_width( subtab_name ) + tab_step;
-                if( unread[stt] ) {
-                    mvwprintz( w, point( pos_x - 2, 0 ), c_light_green, "⁺" );
-                }
-            }
-            break;
-        }
-        case FILTERED:
-        case BATCH:
-            werase( w );
-            for( int i = 0; i < 3; i++ ) {
-                mvwputch( w, point( 0, i ), BORDER_COLOR, LINE_XOXO ); // |
-                mvwputch( w, point( width - 1, i ), BORDER_COLOR, LINE_XOXO ); // |
-            }
-            break;
-    }
-
-    wnoutrefresh( w );
 }

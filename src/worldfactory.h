@@ -18,10 +18,13 @@ enum class special_game_type;
 class JsonIn;
 class JsonObject;
 
-namespace catacurses
+namespace engine_client
 {
-class window;
-} // namespace catacurses
+struct component;
+} // namespace engine_client
+
+/// The tabs of world generation over `child`, the one at `current` shown.
+auto worldgen_tabs( size_t current, engine_client::component child ) -> engine_client::component;
 
 
 class mod_manager;
@@ -73,7 +76,6 @@ class worldfactory
          */
         void delete_world( const std::string &worldname, bool delete_folder );
 
-        static void draw_worldgen_tabs( const catacurses::window &w, size_t current );
         void show_active_world_mods( const std::vector<mod_id> &world_mods );
         void edit_active_world_mods( WORLDINFO *world );
 
@@ -85,30 +87,24 @@ class worldfactory
         void load_last_world_info();
 
         std::string pick_random_name();
-        int show_worldgen_tab_options( const catacurses::window &win, WORLDINFO *world,
-                                       const std::function<bool()> &on_quit );
-        int show_worldgen_tab_modselection( const catacurses::window &win, WORLDINFO *world,
-                                            const std::function<bool()> &on_quit );
-        int show_worldgen_tab_confirm( const catacurses::window &win, WORLDINFO *world,
-                                       const std::function<bool()> &on_quit );
+        auto show_worldgen_tab_options( WORLDINFO *world,
+                                        const std::function<bool()> &on_quit ) -> int;
+        auto show_worldgen_tab_modselection( WORLDINFO *world,
+                                             const std::function<bool()> &on_quit ) -> int;
+        auto show_worldgen_tab_confirm( WORLDINFO *world,
+                                        const std::function<bool()> &on_quit ) -> int;
 
-        int show_modselection_window( const catacurses::window &win, std::vector<mod_id> &active_mod_order,
-                                      const std::function<bool()> &on_quit,
-                                      const std::function<bool()> &on_backtab,
-                                      bool standalone );
-        void draw_modselection_borders( const catacurses::window &win, const input_context &ctxtp,
-                                        bool standalone );
-        static void draw_empty_worldgen_tabs( const catacurses::window &w );
-        void draw_mod_list( const catacurses::window &w, int &start, size_t cursor,
-                            const std::vector<mod_id> &mods, bool is_active_list, const std::string &text_if_empty,
-                            const catacurses::window &w_shift );
+        auto show_modselection_window( std::vector<mod_id> &active_mod_order,
+                                       const std::function<bool()> &on_quit,
+                                       const std::function<bool()> &on_backtab,
+                                       bool standalone ) -> int;
 
         WORLDINFO *add_world( std::unique_ptr<WORLDINFO> retworld );
 
         pimpl<mod_manager> mman;
         pimpl<mod_ui> mman_ui;
 
-        using worldgen_display = std::function<int ( const catacurses::window &, WORLDINFO *,
+        using worldgen_display = std::function<int ( WORLDINFO *,
                                  const std::function<bool()> )>;
 
         std::vector<worldgen_display> tabs;

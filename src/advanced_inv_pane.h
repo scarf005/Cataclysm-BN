@@ -9,7 +9,6 @@
 
 #include "advanced_inv_area.h"
 #include "game/advanced_inv_listitem.h"
-#include "cursesdef.h"
 
 class item;
 struct advanced_inv_pane_save_state;
@@ -67,7 +66,6 @@ class advanced_inventory_pane
          */
         int index = 0;
         advanced_inv_sortby sortby = advanced_inv_sortby::SORTBY_NONE;
-        catacurses::window window;
         std::vector<advanced_inv_listitem> items;
         /**
          * The current filter string.

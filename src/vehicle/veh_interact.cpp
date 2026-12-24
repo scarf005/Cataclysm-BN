@@ -39,7 +39,6 @@
 #include "string_input_popup.h"
 #include "translations.h"
 #include "ui.h"
-#include "ui_manager.h"
 #include "units.h"
 #include "units/units_utility.h"
 #include "utils/scaled_by.h"
@@ -74,12 +73,6 @@
 #include <utility>
 #include <vector>
 
-#if defined(TILES)
-#    include "vehicle_preview.h"
-#else
-struct vehicle_preview_window {};
-#endif
-
 static const itype_id fuel_type_battery("battery");
 
 static const itype_id itype_battery("battery");
@@ -110,6 +103,9 @@ auto spawn_debug_install_base(const vpart_info& vpinfo) -> detached_ptr<item> {
 }
 
 namespace ec = engine_client;
+
+/// The width of the message pane of the terminal, to which requirement lists are folded.
+auto message_width() -> int { return (TERMX - 2) / 3 - 1; }
 
 constexpr auto blueprint_id = "veh:blueprint";
 constexpr auto parts_id = "veh:parts";
@@ -438,17 +434,109 @@ auto overview_row_id(const std::string& key, const int index) -> std::string {
     return "overview:" + key + ":" + std::to_string(index);
 }
 
-/// The heading of an overview section.
-auto section_label(const std::string& key) -> std::string {
-    return key == "ENGINE"          ? _("Engines")
-         : key == "TANK"            ? _("Tanks")
-         : key == "BATTERY"         ? _("Batteries")
-         : key == "POWER_GENERATOR" ? _("Power generators")
-         : key == "REACTOR"         ? _("Reactors")
-         : key == "TURRET"          ? _("Turrets")
+/// The power `watts` as an overview heading gives it.
+auto signed_power(const int watts) -> std::string {
+    return std::abs(watts) < 10000
+             ? string_format(_("%+4d W"), watts)
+             : string_format(_("%+4.1f kW"), watts / 1000.0);
+}
+
+/// The heading of an overview section, with the section's totals.
+auto section_label(vehicle& veh, const std::string& key) -> std::string {
+    if (key == "ENGINE") {
+        return remove_color_tags(string_format(
+            _("Engines: %sSafe %4d kW</color> %sMax %4d kW</color>"), "",
+            veh.total_power_w(true, true) / 1000, "", veh.total_power_w() / 1000));
+    }
+    if (key == "BATTERY") {
+        return string_format(
+            "%s: %s", _("Batteries"), signed_power(veh.net_battery_charge_rate_w()));
+    }
+    if (key == "POWER_GENERATOR" || key == "REACTOR") {
+        const auto reactors = key == "REACTOR";
+        auto watts = 0;
+        for (const auto& vpr : veh.get_all_parts()) {
+            const auto counts =
+                reactors ? vpr.part().is_reactor() && veh.is_part_on(vpr.part_index())
+                         : vpr.part().is_perpetual_power_source() && !vpr.part().is_reactor();
+            if (vpr.part().is_available() && counts) {
+                watts += static_cast<int>(vpr.part().info().epower * vpr.part().health_percent());
+            }
+        }
+        if (reactors && watts > 0 && veh.net_battery_charge_rate_w() < 0) {
+            watts += veh.net_battery_charge_rate_w();
+        }
+        const auto* const heading = reactors ? _("Reactors") : _("Power generators");
+        if (watts == 0) { return heading; }
+        return reactors ? string_format("%s: %s %s", heading, _("Up to"), signed_power(watts))
+                        : string_format("%s: %s", heading, signed_power(watts));
+    }
+    return key == "TANK"   ? _("Tanks")
+         : key == "TURRET" ? _("Turrets")
          : key == "SEAT"
              ? _("Seats")
              : key;
+}
+
+/// What an overview row says of `part` beside its name, in the section `key`.
+auto overview_columns(const std::string& key, const vehicle_part& part)
+    -> std::vector<game_client::interaction_column> {
+    auto result = std::vector<game_client::interaction_column>{};
+    const auto add =
+        [&](const std::string& column, const std::string& label, const std::string& value) {
+            result.push_back({.key = column, .label = label, .value = value, .color = {}});
+        };
+    const auto yes_no = [](const bool value) {
+        return std::string{
+            value ? pgettext("vehicle part enabled value", "Yes")
+                  : pgettext("vehicle part enabled value", "No")};
+    };
+    const auto litres = [](const units::volume vol) {
+        return string_format("%.1fL", round_up(to_liter(vol), 1));
+    };
+    if (key == "ENGINE") {
+        if (!part.fuel_current().is_null()) {
+            add("fuel", _("Fuel"), item::nname(part.fuel_current()));
+        }
+        add("use", _("Use"), yes_no(part.enabled));
+    } else if (key == "TANK" && !part.ammo_current().is_null()) {
+        if (part.is_tank()) {
+            const auto& contents = part.get_base().contents.front();
+            add("contents", _("Contents"),
+                part.ammo_current()->nname(1)
+                    + (contents.rotten() ? std::string{_(" (rotten)")} : std::string{}));
+            add("qty", _("Qty"), litres(contents.volume()));
+        } else {
+            const auto stack = units::legacy_volume_factor / part.ammo_current()->stack_size;
+            add("contents", _("Contents"), item::nname(part.ammo_current()));
+            add("qty", _("Qty"), litres(part.ammo_remaining() * stack));
+        }
+    } else if (key == "BATTERY") {
+        const auto pct = static_cast<int>(
+            static_cast<double>(part.ammo_remaining()) / part.ammo_capacity() * 100);
+        add("capacity", _("Capacity"), std::to_string(part.ammo_capacity()));
+        add("status", _("Status"), string_format("%d%%", pct));
+    } else if (key == "POWER_GENERATOR") {
+        add("output", _("Output"),
+            string_format(_("%+d W"), static_cast<int>(part.info().epower * part.health_percent())));
+        add("status", _("Status"), yes_no(true));
+    } else if ((key == "REACTOR" || key == "TURRET") && part.ammo_remaining() > 0) {
+        add("contents", key == "TURRET" ? _("Ammo") : _("Contents"),
+            item::nname(part.ammo_current()));
+        add("qty", _("Qty"), std::to_string(part.ammo_remaining()));
+    }
+    if (key != "ENGINE" && key != "SEAT" && key != "POWER_GENERATOR" && part.is_leaking()) {
+        add("leaking", _("Leaking"), yes_no(true));
+    }
+    if (const auto* const crew = part.crew()) {
+        result.push_back(
+            {.key = "crew",
+             .label = _("Who"),
+             .value = crew->name,
+             .color = string_from_color(
+                 part.passenger_id == crew->getID() ? c_green : c_light_gray)});
+    }
+    return result;
 }
 
 struct blueprint_options {
@@ -705,6 +793,15 @@ auto vehicle_stats(const vehicle_stats_options& opts) -> std::vector<ec::panel_s
              .value = std::to_string(veh.fuel_left(fuel)),
              .max = std::to_string(veh.fuel_capacity(fuel))});
     }
+    for (const auto& fuel : veh.get_printable_fuel_types()) {
+        if (const auto trend = fuel_trend_of(veh, fuel)) {
+            result.push_back(
+                {.key = "fuel_rate:" + fuel.str(),
+                 .label = item::nname(fuel),
+                 .value = trend->label,
+                 .tone = trend->filling ? "good" : "bad"});
+        }
+    }
     return result;
 }
 
@@ -712,9 +809,6 @@ auto vehicle_stats(const vehicle_stats_options& opts) -> std::vector<ec::panel_s
 
 static inline auto status_color(bool status) -> std::string {
     return status ? "<color_green>" : "<color_red>";
-}
-static inline auto health_color(bool status) -> std::string {
-    return status ? "<color_light_green>" : "<color_light_red>";
 }
 
 // cap JACK requirements to support arbitrarily large vehicles
@@ -822,7 +916,6 @@ struct veh_interact::install_info_t {
     size_t tab;
     std::vector<const vpart_info*> tab_vparts;
     std::array<std::string, 8> tab_list;
-    std::array<std::string, 8> tab_list_short;
     /// The text the filter tab matches part names with.
     std::string filter;
 };
@@ -858,19 +951,9 @@ veh_interact::veh_interact(vehicle& veh, tripoint_mnt_veh p)
     main_context.register_action("RELABEL");
     main_context.register_action("PREV_TAB");
     main_context.register_action("NEXT_TAB");
-    main_context.register_action("OVERVIEW_DOWN");
-    main_context.register_action("OVERVIEW_UP");
-    main_context.register_action("FUEL_LIST_DOWN");
-    main_context.register_action("FUEL_LIST_UP");
-    main_context.register_action("DESC_LIST_DOWN");
-    main_context.register_action("DESC_LIST_UP");
-    main_context.register_action("PARTS_LIST_DOWN");
-    main_context.register_action("PARTS_LIST_UP");
     main_context.register_action("CONFIRM");
     main_context.register_action("HELP_KEYBINDINGS");
     main_context.register_action("FILTER");
-    main_context.register_action("ZOOM_IN");
-    main_context.register_action("ZOOM_OUT");
     main_context.register_action("ANY_INPUT");
 
     count_durability();
@@ -886,57 +969,6 @@ veh_interact::veh_interact(vehicle& veh, tripoint_mnt_veh p)
 }
 
 veh_interact::~veh_interact() { get_avatar().view_offset = stored_view_offset; }
-
-void veh_interact::allocate_windows() {
-    // grid window
-    const point grid(point_south_east);
-    const int grid_w = TERMX - 2; // exterior borders take 2
-    const int grid_h = TERMY - 2; // exterior borders take 2
-
-    const int mode_h = 1;
-    const int name_h = 1;
-
-    page_size = grid_h - (mode_h + stats_h + name_h) - 2;
-
-    const int pane_y = grid.y + mode_h + 1;
-
-    const int pane_w = (grid_w / 3) - 1;
-
-    const int disp_w = grid_w - (pane_w * 2) - 2;
-#if defined(TILES)
-    // Larger display area when using graphical tiles mode
-    const bool use_tiles_layout = get_option<bool>("VEHICLE_EDIT_TILES") && is_draw_tiles_mode();
-    const int disp_h = page_size * (use_tiles_layout ? 0.65 : 0.45);
-#else
-    const int disp_h = page_size * 0.45;
-#endif
-    const int parts_h = page_size - disp_h;
-    const int parts_y = pane_y + disp_h;
-
-    const int name_y = pane_y + page_size + 1;
-    const int stats_y = name_y + name_h;
-
-    const int list_x = grid.x + disp_w + 1;
-    const int msg_x = list_x + pane_w + 1;
-
-    // covers right part of w_name and w_stats in vertical/hybrid
-    const int details_y = name_y;
-    const int details_x = list_x;
-
-    const int details_h = 7;
-    const int details_w = grid.x + grid_w - details_x;
-
-    // make the windows
-    w_border = catacurses::newwin(TERMY, TERMX, point_zero);
-    w_mode = catacurses::newwin(mode_h, grid_w, grid);
-    w_msg = catacurses::newwin(page_size, pane_w, point(msg_x, pane_y));
-    w_disp = catacurses::newwin(disp_h, disp_w, point(grid.x, pane_y));
-    w_parts = catacurses::newwin(parts_h, disp_w, point(grid.x, parts_y));
-    w_list = catacurses::newwin(page_size, pane_w, point(list_x, pane_y));
-    w_stats = catacurses::newwin(stats_h, grid_w, point(grid.x, stats_y));
-    w_name = catacurses::newwin(name_h, grid_w, point(grid.x, name_y));
-    w_details = catacurses::newwin(details_h, details_w, point(details_x, details_y));
-}
 
 auto veh_interact::format_reqs(
     std::string& msg, const requirement_data& reqs, const std::map<skill_id, int>& skills,
@@ -965,67 +997,12 @@ auto veh_interact::format_reqs(
     }
 
     auto comps =
-        reqs.get_folded_components_list(getmaxx(w_msg) - 2, c_white, inv, is_crafting_component);
+        reqs.get_folded_components_list(message_width() - 2, c_white, inv, is_crafting_component);
     for (const std::string& line : comps) { msg += line + "\n"; }
-    auto tools = reqs.get_folded_tools_list(getmaxx(w_msg) - 2, c_white, inv);
+    auto tools = reqs.get_folded_tools_list(message_width() - 2, c_white, inv);
     for (const std::string& line : tools) { msg += line + "\n"; }
 
     return ok;
-}
-
-auto veh_interact::create_or_get_ui_adaptor() -> shared_ptr_fast<ui_adaptor> {
-    shared_ptr_fast<ui_adaptor> current_ui = ui.lock();
-    if (!current_ui) {
-        ui = current_ui = make_shared_fast<ui_adaptor>();
-        current_ui->on_screen_resize([this](ui_adaptor& current_ui) {
-            if (ui_hidden) {
-                current_ui.position(point_zero, point_zero);
-                return;
-            }
-            allocate_windows();
-            current_ui.position_from_window(catacurses::stdscr);
-        });
-        current_ui->mark_resize();
-        current_ui->on_redraw([this](const ui_adaptor&) {
-            if (ui_hidden) { return; }
-            display_grid();
-            display_name();
-            display_stats();
-            display_veh();
-
-            werase(w_parts);
-            veh->print_part_list(
-                w_parts, 0, getmaxy(w_parts) - 1, getmaxx(w_parts), cpart, highlight_part, true,
-                parts_list_offset);
-            wnoutrefresh(w_parts);
-
-            werase(w_msg);
-            if (!msg.has_value()) {
-                veh->print_vparts_descs(
-                    w_msg, getmaxy(w_msg), getmaxx(w_msg), cpart, start_at, start_limit);
-            } else {
-                // NOLINTNEXTLINE(cata-use-named-point-constants)
-                fold_and_print(w_msg, point(1, 0), getmaxx(w_msg) - 2, c_light_red, msg.value());
-            }
-            wnoutrefresh(w_msg);
-
-            if (install_info) {
-                display_list(install_info->pos, install_info->tab_vparts, 2);
-                display_details(sel_vpart_info);
-            } else {
-                display_overview();
-            }
-            display_mode();
-        });
-    }
-    return current_ui;
-}
-
-void veh_interact::hide_ui(const bool hide) {
-    if (hide != ui_hidden) {
-        ui_hidden = hide;
-        create_or_get_ui_adaptor()->mark_resize();
-    }
 }
 
 void veh_interact::do_main_loop() {
@@ -1039,11 +1016,8 @@ void veh_interact::do_main_loop() {
         owner_fac = g->faction_manager_ptr->get(faction_id("no_faction"));
     }
 
-    shared_ptr_fast<ui_adaptor> current_ui = create_or_get_ui_adaptor();
-
     while (!finish) {
         calc_overview();
-        ui_manager::redraw();
         const std::string action = main_context.handle_input();
         msg.reset();
         // A client moves the cursor onto the square it picks, as the direction keys move it there.
@@ -1111,30 +1085,6 @@ void veh_interact::do_main_loop() {
                           _(owner_fac->name));
                 }
             }
-        } else if (action == "FUEL_LIST_DOWN") {
-            move_fuel_cursor(1);
-        } else if (action == "FUEL_LIST_UP") {
-            move_fuel_cursor(-1);
-        } else if (action == "OVERVIEW_DOWN") {
-            move_overview_line(1);
-        } else if (action == "OVERVIEW_UP") {
-            move_overview_line(-1);
-        } else if (action == "DESC_LIST_DOWN") {
-            move_cursor(tripoint_rel_veh::zero(), 1);
-        } else if (action == "DESC_LIST_UP") {
-            move_cursor(tripoint_rel_veh::zero(), -1);
-        } else if (action == "PARTS_LIST_DOWN") {
-            if (cpart >= 0 && parts_list_offset < static_cast<int>(parts_here.size()) - 1) {
-                parts_list_offset++;
-            }
-        } else if (action == "PARTS_LIST_UP") {
-            if (parts_list_offset > 0) { parts_list_offset--; }
-#if defined(TILES)
-        } else if (action == "ZOOM_IN") {
-            if (tile_preview) { tile_preview->zoom_in(); }
-        } else if (action == "ZOOM_OUT") {
-            if (tile_preview) { tile_preview->zoom_out(); }
-#endif
         }
         if (sel_cmd != ' ') { finish = true; }
     }
@@ -1483,27 +1433,10 @@ auto veh_interact::update_part_requirements() -> bool {
         nmsg += additional_requirements;
     }
 
-    sel_vpart_info->format_description(nmsg, c_light_gray, getmaxx(w_msg) - 4);
+    sel_vpart_info->format_description(nmsg, c_light_gray, message_width() - 4);
 
     msg = colorize(nmsg, c_light_gray);
     return ok || you.has_trait(trait_DEBUG_HS);
-}
-
-/**
- * Moves list of fuels up or down.
- * @param delta -1 if moving up,
- *              1 if moving down
- */
-void veh_interact::move_fuel_cursor(int delta) {
-    int max_fuel_indicators = static_cast<int>(veh->get_printable_fuel_types().size());
-    int height = 5;
-    fuel_index += delta;
-
-    if (fuel_index < 0) {
-        fuel_index = 0;
-    } else if (fuel_index > max_fuel_indicators - height) {
-        fuel_index = std::max(max_fuel_indicators - height, 0);
-    }
 }
 
 static void sort_uilist_entries_by_line_drawing(std::vector<uilist_entry>& shape_ui_entries) {
@@ -1551,12 +1484,6 @@ void veh_interact::do_install() {
          pgettext("Vehicle Parts|", "Light"), pgettext("Vehicle Parts|", "Util"),
          pgettext("Vehicle Parts|", "Hull"), pgettext("Vehicle Parts|", "Internal"),
          pgettext("Vehicle Parts|", "Other"), pgettext("Vehicle Parts|", "Filter")}};
-
-    install_info->tab_list_short = {
-        {pgettext("Vehicle Parts|", "A"), pgettext("Vehicle Parts|", "C"),
-         pgettext("Vehicle Parts|", "L"), pgettext("Vehicle Parts|", "U"),
-         pgettext("Vehicle Parts|", "H"), pgettext("Vehicle Parts|", "I"),
-         pgettext("Vehicle Parts|", "O"), pgettext("Vehicle Parts|", "F")}};
 
     std::array<std::function<bool(const vpart_info*)>, 8> tab_filters; // filter for each tab, last
                                                                        // one
@@ -1617,8 +1544,6 @@ void veh_interact::do_install() {
     // full list of mountable parts, to be filtered according to tab
     std::vector<const vpart_info*>& tab_vparts = install_info->tab_vparts = can_mount;
 
-    shared_ptr_fast<ui_adaptor> current_ui = create_or_get_ui_adaptor();
-
     int& pos = install_info->pos = 0;
     size_t& tab = install_info->tab = 0;
     // A client installs the part it picks once the requirements of that part are known.
@@ -1630,7 +1555,6 @@ void veh_interact::do_install() {
 
         bool can_install = update_part_requirements();
 
-        ui_manager::redraw();
 
         const auto confirming = std::exchange(confirm_next, false);
         auto action =
@@ -1713,9 +1637,6 @@ void veh_interact::do_install() {
                     uilist smenu;
                     smenu.settext(_("Choose shape:"));
                     smenu.entries = shape_ui_entries;
-                    smenu.w_width_setup = [this]() { return getmaxx(w_list); };
-                    smenu.w_x_setup = [this](const int) { return getbegx(w_list); };
-                    smenu.w_y_setup = [this](const int) { return getbegy(w_list); };
                     smenu.query();
                     selected_shape = smenu.ret;
                 } else { // only one shape available, default to first one
@@ -1751,7 +1672,8 @@ void veh_interact::do_install() {
 
 auto veh_interact::move_in_list(
     int& pos, const std::string& action, const int size, const int header) const -> bool {
-    int lines_per_page = page_size - header;
+    // The rows of the list pane of a terminal this high.
+    const auto lines_per_page = TERMY - 14 - header;
     if (action == "PREV_TAB" || action == "LEFT") {
         pos -= lines_per_page;
     } else if (action == "NEXT_TAB" || action == "RIGHT") {
@@ -1794,8 +1716,6 @@ void veh_interact::do_repair() {
     restore_on_out_of_scope<std::optional<std::string>> prev_title(title);
     title = _("Choose a part here to repair:");
 
-    shared_ptr_fast<ui_adaptor> current_ui = create_or_get_ui_adaptor();
-
     int pos = 0;
 
     restore_on_out_of_scope<int> prev_hilight_part(highlight_part);
@@ -1831,13 +1751,12 @@ void veh_interact::do_repair() {
         }
 
         const nc_color desc_color = pt.is_broken() ? c_dark_gray : c_light_gray;
-        vp.format_description(nmsg, desc_color, getmaxx(w_msg) - 4);
+        vp.format_description(nmsg, desc_color, message_width() - 4);
 
         msg = colorize(nmsg, c_light_gray);
 
         highlight_part = need_repair[pos];
 
-        ui_manager::redraw();
 
         const auto confirming = std::exchange(confirm_next, false);
         auto action =
@@ -1981,112 +1900,17 @@ void veh_interact::calc_overview() {
     };
 
     overview_opts.clear();
-    overview_headers.clear();
-
-    int epower_w = veh->net_battery_charge_rate_w();
-    overview_headers["ENGINE"] = [this](const catacurses::window& w, int y) {
-        trim_and_print(
-            w, point(1, y), getmaxx(w) - 2, c_light_gray,
-            string_format(
-                _("Engines: %sSafe %4d kW</color> %sMax %4d kW</color>"), health_color(true),
-                veh->total_power_w(true, true) / 1000, health_color(false),
-                veh->total_power_w() / 1000));
-        right_print(w, y, 1, c_light_gray, _("Fuel     Use"));
-    };
-    overview_headers["TANK"] = [](const catacurses::window& w, int y) {
-        trim_and_print(w, point(1, y), getmaxx(w) - 2, c_light_gray, _("Tanks"));
-        right_print(w, y, 1, c_light_gray, _("Contents     Qty"));
-    };
-    overview_headers["BATTERY"] = [epower_w](const catacurses::window& w, int y) {
-        std::string batt;
-        if (std::abs(epower_w) < 10000) {
-            batt = string_format(
-                _("Batteries: %s%+4d W</color>"), health_color(epower_w >= 0), epower_w);
-        } else {
-            batt = string_format(
-                _("Batteries: %s%+4.1f kW</color>"), health_color(epower_w >= 0),
-                epower_w / 1000.0);
-        }
-        trim_and_print(w, point(1, y), getmaxx(w) - 2, c_light_gray, batt);
-        right_print(w, y, 1, c_light_gray, _("Capacity  Status"));
-    };
-    overview_headers["POWER_GENERATOR"] = [this](const catacurses::window& w, int y) {
-        auto generator_epower_w = 0;
-        for (const auto& vpr : veh->get_all_parts()) {
-            if (vpr.part().is_available() && vpr.part().is_perpetual_power_source()
-                && !vpr.part().is_reactor()) {
-                generator_epower_w += static_cast<int>(
-                    vpr.part().info().epower * vpr.part().health_percent());
-            }
-        }
-        std::string generator;
-        if (generator_epower_w == 0) {
-            generator = _("Power generators");
-        } else if (generator_epower_w < 10000) {
-            generator = string_format(
-                _("Power generators: %s%+4d W</color>"), health_color(generator_epower_w),
-                generator_epower_w);
-        } else {
-            generator = string_format(
-                _("Power generators: %s%+4.1f kW</color>"), health_color(generator_epower_w),
-                generator_epower_w / 1000.0);
-        }
-        trim_and_print(w, point(1, y), getmaxx(w) - 2, c_light_gray, generator);
-        right_print(w, y, 1, c_light_gray, _("Output  Status"));
-    };
-    overview_headers["REACTOR"] = [this, epower_w](const catacurses::window& w, int y) {
-        auto reactor_epower_w = 0;
-        for (const auto& vpr : veh->get_all_parts()) {
-            if (vpr.part().is_available() && vpr.part().is_reactor()
-                && veh->is_part_on(vpr.part_index())) {
-                reactor_epower_w += static_cast<int>(
-                    vpr.part().info().epower * vpr.part().health_percent());
-            }
-        }
-        if (reactor_epower_w > 0 && epower_w < 0) { reactor_epower_w += epower_w; }
-        std::string reactor;
-        if (reactor_epower_w == 0) {
-            reactor = _("Reactors");
-        } else if (reactor_epower_w < 10000) {
-            reactor = string_format(
-                _("Reactors: Up to %s%+4d W</color>"), health_color(reactor_epower_w),
-                reactor_epower_w);
-        } else {
-            reactor = string_format(
-                _("Reactors: Up to %s%+4.1f kW</color>"), health_color(reactor_epower_w),
-                reactor_epower_w / 1000.0);
-        }
-        trim_and_print(w, point(1, y), getmaxx(w) - 2, c_light_gray, reactor);
-        right_print(w, y, 1, c_light_gray, _("Contents     Qty"));
-    };
-    overview_headers["TURRET"] = [](const catacurses::window& w, int y) {
-        trim_and_print(w, point(1, y), getmaxx(w) - 2, c_light_gray, _("Turrets"));
-        right_print(w, y, 1, c_light_gray, _("Ammo     Qty"));
-    };
-    overview_headers["SEAT"] = [](const catacurses::window& w, int y) {
-        trim_and_print(w, point(1, y), getmaxx(w) - 2, c_light_gray, _("Seats"));
-        right_print(w, y, 1, c_light_gray, _("Who"));
-    };
 
     char hotkey = 'a';
+    const auto add = [&](const std::string& key, vehicle_part& pt) {
+        overview_opts.push_back({.key = key, .part = &pt, .hotkey = next_hotkey(pt, hotkey)});
+    };
 
     for (const vpart_reference& vpr : veh->get_all_parts()) {
         if (vpr.part().is_engine() && vpr.part().is_available()) {
-            // if tank contains something then display the contents in milliliters
-            auto details = [](const vehicle_part& pt, const catacurses::window& w, int y) {
-                right_print(
-                    w, y, 1, pt.ammo_current()->color,
-                    string_format(
-                        "%s     <color_light_gray>%s</color>",
-                        !pt.fuel_current().is_null() ? item::nname(pt.fuel_current()) : "",
-                        //~ translation should not exceed 3 console cells
-                        right_justify(pt.enabled ? pgettext("vehicle part enabled value", "Yes")
-                                                 : pgettext("vehicle part enabled value", "No"),
-                                      3)));
-            };
-
+            add("ENGINE", vpr.part());
             // display engine faults (if any)
-            auto msg_cb = [&](const vehicle_part& pt) {
+            overview_opts.back().message = [&](const vehicle_part& pt) {
                 msg = std::string();
                 for (const auto& e : pt.faults()) {
                     msg = msg.value()
@@ -2094,194 +1918,40 @@ void veh_interact::calc_overview() {
                                         colorize(e->description(), c_light_gray));
                 }
             };
-            overview_opts.emplace_back(
-                "ENGINE", &vpr.part(), next_hotkey(vpr.part(), hotkey), details, msg_cb);
         }
     }
 
     for (const vpart_reference& vpr : veh->get_all_parts()) {
-        if (vpr.part().is_tank() && vpr.part().is_available()) {
-            auto details = [](const vehicle_part& pt, const catacurses::window& w, int y) {
-                if (!pt.ammo_current().is_null()) {
-                    std::string specials;
-                    const item& it = pt.base->contents.front();
-                    // a space isn't actually needed in front of the tags here,
-                    // but item::display_name tags use a space so this prevents
-                    // needing *second* translation for the same thing with a
-                    // space in front of it
-                    if (it.rotten()) { specials += _(" (rotten)"); }
-                    units::volume vol = pt.base->contents.front().volume();
-                    const itype* pt_ammo_cur = &*pt.ammo_current();
-                    int offset = 1;
-                    std::string fmtstring = "%s %s  %5.1fL";
-                    if (pt.is_leaking()) {
-                        fmtstring = "%s %s " + leak_marker + "%5.1fL" + leak_marker;
-                        offset = 0;
-                    }
-                    right_print(
-                        w, y, offset, pt_ammo_cur->color,
-                        string_format(fmtstring, specials, pt_ammo_cur->nname(1),
-                                      round_up(to_liter(vol), 1)));
-                } else {
-                    if (pt.is_leaking()) {
-                        std::string outputstr = leak_marker + "      " + leak_marker;
-                        right_print(w, y, 0, c_light_gray, outputstr);
-                    }
-                }
-            };
-            overview_opts
-                .emplace_back("TANK", &vpr.part(), next_hotkey(vpr.part(), hotkey), details);
-        } else if (
-            vpr.part().is_fuel_store() && !(vpr.part().is_battery() || vpr.part().is_reactor())
-            && !vpr.part().is_broken()) {
-            auto details = [](const vehicle_part& pt, const catacurses::window& w, int y) {
-                if (!pt.ammo_current().is_null()) {
-                    const itype* pt_ammo_cur = &*pt.ammo_current();
-                    auto stack = units::legacy_volume_factor / pt_ammo_cur->stack_size;
-                    int offset = 1;
-                    std::string fmtstring = "%s  %5.1fL";
-                    if (pt.is_leaking()) {
-                        fmtstring = "%s  " + leak_marker + "%5.1fL" + leak_marker;
-                        offset = 0;
-                    }
-                    right_print(
-                        w, y, offset, pt_ammo_cur->color,
-                        string_format(fmtstring, item::nname(pt.ammo_current()),
-                                      round_up(to_liter(pt.ammo_remaining() * stack), 1)));
-                }
-            };
-            overview_opts
-                .emplace_back("TANK", &vpr.part(), next_hotkey(vpr.part(), hotkey), details);
+        if ((vpr.part().is_tank() && vpr.part().is_available())
+            || (!vpr.part().is_tank() && vpr.part().is_fuel_store()
+                && !(vpr.part().is_battery() || vpr.part().is_reactor())
+                && !vpr.part().is_broken())) {
+            add("TANK", vpr.part());
         }
     }
 
     for (const vpart_reference& vpr : veh->get_all_parts()) {
-        if (vpr.part().is_battery() && vpr.part().is_available()) {
-            // always display total battery capacity and percentage charge
-            auto details = [](const vehicle_part& pt, const catacurses::window& w, int y) {
-                int pct = (static_cast<double>(pt.ammo_remaining()) / pt.ammo_capacity()) * 100;
-                int offset = 1;
-                std::string fmtstring = "%i    %3i%%";
-                if (pt.is_leaking()) {
-                    fmtstring = "%i   " + leak_marker + "%3i%%" + leak_marker;
-                    offset = 0;
-                }
-                right_print(w, y, offset, pt.ammo_current()->color,
-                            string_format(fmtstring, pt.ammo_capacity(), pct));
-            };
-            overview_opts
-                .emplace_back("BATTERY", &vpr.part(), next_hotkey(vpr.part(), hotkey), details);
-        }
+        if (vpr.part().is_battery() && vpr.part().is_available()) { add("BATTERY", vpr.part()); }
     }
-
-    auto details_power_generator = [](const vehicle_part& pt, const catacurses::window& w, int y) {
-        right_print(
-            w, y, 1, c_light_gray,
-            string_format(
-                _("%+d W     %s"), static_cast<int>(pt.info().epower * pt.health_percent()),
-                pgettext("vehicle part enabled value", "Yes")));
-    };
 
     for (const vpart_reference& vpr : veh->get_all_parts()) {
         if (vpr.part().is_perpetual_power_source() && !vpr.part().is_reactor()
             && vpr.part().is_available()) {
-            overview_opts.emplace_back(
-                "POWER_GENERATOR", &vpr.part(), next_hotkey(vpr.part(), hotkey),
-                details_power_generator);
-        }
-    }
-
-    auto details_ammo = [](const vehicle_part& pt, const catacurses::window& w, int y) {
-        if (pt.ammo_remaining()) {
-            int offset = 1;
-            std::string fmtstring = "%s   %5i";
-            if (pt.is_leaking()) {
-                fmtstring = "%s  " + leak_marker + "%5i" + leak_marker;
-                offset = 0;
-            }
-            right_print(
-                w, y, offset, pt.ammo_current()->color,
-                string_format(fmtstring, item::nname(pt.ammo_current()), pt.ammo_remaining()));
-        }
-    };
-
-    for (const vpart_reference& vpr : veh->get_all_parts()) {
-        if (vpr.part().is_reactor() && vpr.part().is_available()) {
-            overview_opts.emplace_back(
-                "REACTOR", &vpr.part(), next_hotkey(vpr.part(), hotkey), details_ammo);
+            add("POWER_GENERATOR", vpr.part());
         }
     }
 
     for (const vpart_reference& vpr : veh->get_all_parts()) {
-        if (vpr.part().is_turret() && vpr.part().is_available()) {
-            overview_opts
-                .emplace_back("TURRET", &vpr.part(), next_hotkey(vpr.part(), hotkey), details_ammo);
-        }
+        if (vpr.part().is_reactor() && vpr.part().is_available()) { add("REACTOR", vpr.part()); }
     }
 
     for (const vpart_reference& vpr : veh->get_all_parts()) {
-        auto details = [](const vehicle_part& pt, const catacurses::window& w, int y) {
-            const npc* who = pt.crew();
-            if (who) {
-                right_print(w, y, 1, pt.passenger_id == who->getID() ? c_green : c_light_gray,
-                            who->name);
-            }
-        };
-        if (vpr.part().is_seat() && vpr.part().is_available()) {
-            overview_opts
-                .emplace_back("SEAT", &vpr.part(), next_hotkey(vpr.part(), hotkey), details);
-        }
-    }
-}
-
-void veh_interact::display_overview() {
-    werase(w_list);
-    std::string last;
-    int y = 0;
-    if (overview_offset) {
-        trim_and_print(w_list, point(1, y), getmaxx(w_list) - 1, c_yellow, _("'{' to scroll up"));
-        y++;
-    }
-    for (int idx = overview_offset; idx != static_cast<int>(overview_opts.size()); ++idx) {
-        const auto& pt = *overview_opts[idx].part;
-
-        // if this is a new section print a header row
-        if (last != overview_opts[idx].key) {
-            y += last.empty() ? 0 : 1;
-            overview_headers[overview_opts[idx].key](w_list, y);
-            y += 2;
-            last = overview_opts[idx].key;
-        }
-
-        bool highlighted = false;
-        // No action means no selecting, just highlight relevant ones
-        if (overview_pos < 0 && overview_enable && !overview_action) {
-            highlighted = overview_enable(pt);
-        } else if (overview_pos == idx) {
-            highlighted = true;
-        }
-
-        // print part name
-        nc_color col = overview_opts[idx].hotkey ? c_white : c_dark_gray;
-        trim_and_print(
-            w_list, point(1, y), getmaxx(w_list) - 1, highlighted ? hilite(col) : col,
-            "<color_dark_gray>%c </color>%s",
-            overview_opts[idx].hotkey ? overview_opts[idx].hotkey : ' ', pt.name());
-
-        // print extra columns (if any)
-        overview_opts[idx].details(pt, w_list, y);
-        y++;
-        if (y < (getmaxy(w_list) - 1)) {
-            overview_limit = overview_offset;
-        } else {
-            overview_limit = idx;
-            trim_and_print(
-                w_list, point(1, y), getmaxx(w_list) - 1, c_yellow, _("'}' to scroll down"));
-            break;
-        }
+        if (vpr.part().is_turret() && vpr.part().is_available()) { add("TURRET", vpr.part()); }
     }
 
-    wnoutrefresh(w_list);
+    for (const vpart_reference& vpr : veh->get_all_parts()) {
+        if (vpr.part().is_seat() && vpr.part().is_available()) { add("SEAT", vpr.part()); }
+    }
 }
 
 void veh_interact::overview(const overview_enable_t& enable, const overview_action_t& action) {
@@ -2291,8 +1961,6 @@ void veh_interact::overview(const overview_enable_t& enable, const overview_acti
     overview_action = action;
 
     restore_on_out_of_scope<int> prev_overview_pos(overview_pos);
-
-    shared_ptr_fast<ui_adaptor> current_ui = create_or_get_ui_adaptor();
 
     while (true) {
         calc_overview();
@@ -2326,7 +1994,6 @@ void veh_interact::overview(const overview_enable_t& enable, const overview_acti
             msg.reset();
         }
 
-        ui_manager::redraw();
 
         const std::string input = main_context.handle_input();
         msg.reset();
@@ -2360,12 +2027,10 @@ void veh_interact::overview(const overview_enable_t& enable, const overview_acti
 
         } else if (input == "UP") {
             do {
-                move_overview_line(-1);
                 if (--overview_pos < 0) { overview_pos = overview_opts.size() - 1; }
             } while (!overview_opts[overview_pos].hotkey);
         } else if (input == "DOWN") {
             do {
-                move_overview_line(1);
                 if (++overview_pos >= static_cast<int>(overview_opts.size())) { overview_pos = 0; }
             } while (!overview_opts[overview_pos].hotkey);
         } else {
@@ -2382,12 +2047,6 @@ void veh_interact::overview(const overview_enable_t& enable, const overview_acti
             }
         }
     }
-}
-
-void veh_interact::move_overview_line(int amount) {
-    overview_offset += amount;
-    overview_offset = std::max(0, overview_offset);
-    overview_offset = std::min(overview_limit, overview_offset);
 }
 
 auto veh_interact::get_most_damaged_part() const -> vehicle_part* {
@@ -2515,7 +2174,7 @@ auto veh_interact::can_remove_part(int idx, const Character& who) -> bool {
         nmsg += additional_requirements;
     }
     const nc_color desc_color = sel_vehicle_part->is_broken() ? c_dark_gray : c_light_gray;
-    sel_vehicle_part->info().format_description(nmsg, desc_color, getmaxx(w_msg) - 4);
+    sel_vehicle_part->info().format_description(nmsg, desc_color, message_width() - 4);
 
     msg = colorize(nmsg, c_light_gray);
     return ok || get_avatar().has_trait(trait_DEBUG_HS);
@@ -2542,8 +2201,6 @@ void veh_interact::do_remove() {
     }
     msg.reset();
 
-    shared_ptr_fast<ui_adaptor> current_ui = create_or_get_ui_adaptor();
-
     restore_on_out_of_scope<overview_enable_t> prev_overview_enable(overview_enable);
 
     restore_on_out_of_scope<int> prev_hilight_part(highlight_part);
@@ -2562,7 +2219,6 @@ void veh_interact::do_remove() {
         highlight_part = pos;
 
         calc_overview();
-        ui_manager::redraw();
 
         // read input
         const auto confirming = std::exchange(confirm_next, false);
@@ -2627,8 +2283,6 @@ void veh_interact::do_siphon() {
     };
 
     auto act = [&](const vehicle_part& pt) {
-        on_out_of_scope restore_ui([&]() { hide_ui(false); });
-        hide_ui(true);
         const item& base = pt.get_base();
         const int idx = veh->find_part(base); // TODO!: Wtf is this way of finding the part number?
         liquid_handler::handle_liquid(veh, idx, 1);
@@ -2661,9 +2315,6 @@ void veh_interact::do_change_shape() {
 
     uilist smenu;
     smenu.text = _("Choose shape:");
-    smenu.w_width_setup = [this]() { return getmaxx(w_list); };
-    smenu.w_x_setup = [this](const int) { return getbegx(w_list); };
-    smenu.w_y_setup = [this](const int) { return getbegy(w_list); };
 
     int ret_code = 0;
     for (const vpart_info* const shape : shapes) {
@@ -2770,19 +2421,11 @@ auto veh_interact::can_potentially_install(const vpart_info& vpart) -> bool {
 /**
  * Moves the cursor on the vehicle editing window.
  * @param d How far to move the cursor.
- * @param dstart_at How far to change the start position for vehicle part descriptions
  */
-void veh_interact::move_cursor(tripoint_rel_veh d, int dstart_at) {
+void veh_interact::move_cursor(tripoint_rel_veh d) {
     const auto& here = get_map();
 
     vehicle_cursor += d;
-    if (d != tripoint_rel_veh::zero()) {
-        start_limit = 0;
-        parts_list_offset = 0;
-    } else {
-        start_at += dstart_at;
-    }
-
     // Update the current active component index to the new position.
     cpart = veh->part_displayed_at(vehicle_cursor);
     const auto vehp = veh->mount_to_bubble(vehicle_cursor);
@@ -2798,6 +2441,7 @@ void veh_interact::move_cursor(tripoint_rel_veh d, int dstart_at) {
         if (ovp && &ovp->vehicle() == veh) { obstruct = false; }
     }
 
+    cursor_obstructed = obstruct;
     can_mount.clear();
     if (!obstruct) {
         int divider_index = 0;
@@ -2834,635 +2478,8 @@ void veh_interact::move_cursor(tripoint_rel_veh d, int dstart_at) {
     cache_tool_availability_update_lifting(vehp);
 }
 
-void veh_interact::display_grid() {
-    // border window
-    draw_border(w_border);
-
-    // match grid lines
-    const int y_mode = getmaxy(w_mode) + 1;
-    // |-
-    mvwputch(w_border, point(0, y_mode), BORDER_COLOR, LINE_XXXO);
-    // -|
-    mvwputch(w_border, point(TERMX - 1, y_mode), BORDER_COLOR, LINE_XOXX);
-    const int y_list = getbegy(w_list) + getmaxy(w_list);
-    // |-
-    mvwputch(w_border, point(0, y_list), BORDER_COLOR, LINE_XXXO);
-    // -|
-    mvwputch(w_border, point(TERMX - 1, y_list), BORDER_COLOR, LINE_XOXX);
-
-    const int grid_w = getmaxx(w_border) - 2;
-
-    // Two lines dividing the three middle sections.
-    for (int i = 1 + getmaxy(w_mode); i < (1 + getmaxy(w_mode) + page_size); ++i) {
-        // |
-        mvwputch(w_border, point(getmaxx(w_disp) + 1, i + 1), BORDER_COLOR, LINE_XOXO);
-        // |
-        mvwputch(w_border, point(getmaxx(w_disp) + 2 + getmaxx(w_list), i + 1), BORDER_COLOR,
-                 LINE_XOXO);
-    }
-    // Two lines dividing the vertical menu sections.
-    for (int i = 0; i < grid_w; ++i) {
-        // -
-        mvwputch(w_border, point(i + 1, getmaxy(w_mode) + 1), BORDER_COLOR, LINE_OXOX);
-        // -
-        mvwputch(w_border, point(i + 1, getmaxy(w_mode) + 2 + page_size), BORDER_COLOR, LINE_OXOX);
-    }
-    // Fix up the line intersections.
-    mvwputch(w_border, point(getmaxx(w_disp) + 1, getmaxy(w_mode) + 1), BORDER_COLOR, LINE_OXXX);
-    // _|_
-    mvwputch(w_border, point(getmaxx(w_disp) + 1, getmaxy(w_mode) + 2 + page_size), BORDER_COLOR,
-             LINE_XXOX);
-    mvwputch(w_border, point(getmaxx(w_disp) + 2 + getmaxx(w_list), getmaxy(w_mode) + 1),
-             BORDER_COLOR, LINE_OXXX);
-    // _|_
-    mvwputch(w_border,
-             point(getmaxx(w_disp) + 2 + getmaxx(w_list), getmaxy(w_mode) + 2 + page_size),
-             BORDER_COLOR, LINE_XXOX);
-
-    wnoutrefresh(w_border);
-}
-
-/**
- * Draws the viewport with the vehicle.
- */
-void veh_interact::display_veh() {
-#if defined(TILES)
-    if (get_option<bool>("VEHICLE_EDIT_TILES") && is_draw_tiles_mode()) {
-        display_veh_tiles();
-        return;
-    }
-#endif
-
-    werase(w_disp);
-    const point h_size = point(getmaxx(w_disp), getmaxy(w_disp)) / 2;
-
-    if (debug_mode) {
-        // show CoM, pivot in debug mode
-
-        auto pivot = veh->pivot_point();
-        auto com = veh->local_center_of_mass();
-
-        mvwprintz(w_disp, point_zero, c_green, "CoM   %d,%d", com.x(), com.y());
-        // NOLINTNEXTLINE(cata-use-named-point-constants)
-        mvwprintz(w_disp, point(0, 1), c_red, "Pivot %d,%d", pivot.x(), pivot.y());
-        mvwprintz(w_disp, point(0, 2), c_dark_gray, "Cur   %d,%d", vehicle_cursor.x(),
-                  vehicle_cursor.y());
-
-        const auto com_s = (com - vehicle_cursor).xy().rotate(3) + h_size;
-        const auto pivot_s = (pivot - vehicle_cursor).xy().rotate(3) + h_size;
-
-        for (int x = 0; x < getmaxx(w_disp); ++x) {
-            if (x <= com_s.x()) { mvwputch(w_disp, point(x, com_s.y()), c_green, LINE_OXOX); }
-
-            if (x >= pivot_s.x()) { mvwputch(w_disp, point(x, pivot_s.y()), c_red, LINE_OXOX); }
-        }
-
-        for (int y = 0; y < getmaxy(w_disp); ++y) {
-            if (y <= com_s.y()) { mvwputch(w_disp, point(com_s.x(), y), c_green, LINE_XOXO); }
-
-            if (y >= pivot_s.y()) { mvwputch(w_disp, point(pivot_s.x(), y), c_red, LINE_XOXO); }
-        }
-    }
-
-    // Draw guidelines to make current selection point more visible.
-    for (int y = 0; y < getmaxy(w_disp); ++y) {
-        mvwputch(w_disp, point(h_size.x, y), c_dark_gray, LINE_XOXO);
-    }
-
-    for (int x = 0; x < getmaxx(w_disp); ++x) {
-        mvwputch(w_disp, point(x, h_size.y), c_dark_gray, LINE_OXOX);
-    }
-
-    // Iterate over structural parts so we only hit each square once
-    std::vector<int> structural_parts = veh->all_standalone_parts();
-    for (auto& structural_part : structural_parts) {
-        const int p = structural_part;
-        nc_color col = veh->part_color(p);
-
-        const auto q = (veh->part(p).mount - vehicle_cursor).xy().rotate(3);
-
-        if (q == point_rel_veh::zero()) {
-            col = hilite(col);
-            cpart = p;
-        }
-        mvwputch(w_disp, h_size + q.raw(), col, part_glyph(*veh, p));
-    }
-
-    const int hw = getmaxx(w_disp) / 2;
-    const int hh = getmaxy(w_disp) / 2;
-    const auto vehp = veh->mount_to_bubble(vehicle_cursor);
-
-    const auto& here = get_map();
-    bool obstruct = here.impassable_ter_furn(vehp);
-    const optional_vpart_position ovp = here.veh_at(vehp);
-    if (ovp && &ovp->vehicle() != veh) { obstruct = true; }
-    // Set obstruction if object is mountable to stop vehicles being built in windows, on tables
-    // etc.
-    if (here.has_flag(flag_MOUNTABLE, vehp)) {
-        obstruct = true;
-        // Sanity check that vehicle part is not over a passable but mountable piece of terrain
-        if (ovp && &ovp->vehicle() == veh) { obstruct = false; }
-    }
-    nc_color col = cpart >= 0 ? veh->part_color(cpart) : c_black;
-    const auto glyph = cpart >= 0 ? part_glyph(*veh, cpart) : special_symbol(' ');
-    mvwputch(w_disp, point(hw, hh), obstruct ? red_background(col) : hilite(col), glyph);
-    wnoutrefresh(w_disp);
-}
-
-#if defined(TILES)
-/**
- * Draws the viewport with the vehicle using graphical tiles.
- */
-void veh_interact::display_veh_tiles() {
-    // Initialize tile preview if needed
-    if (!tile_preview) { tile_preview = std::make_unique<vehicle_preview_window>(); }
-
-    // Prepare the preview window with current display window bounds
-    tile_preview->prepare(w_disp);
-
-    // Clear the window first (for the border/background)
-    werase(w_disp);
-    wnoutrefresh(w_disp);
-
-    tile_preview->display(*veh, vehicle_cursor, cpart);
-}
-#endif // TILES
-
-static auto wheel_state_description(const vehicle& veh) -> std::string {
-    const auto state = wheel_state_of(veh);
-    if (state.boat && state.land) {
-        return string_format(_("Wheels/boat: %s/%s"), state.wheels, state.hull);
-    }
-
-    if (state.boat) { return string_format(_("Boat: %s"), state.hull); }
-
-    return string_format(_("Wheels: %s"), state.wheels);
-}
-
-/**
- * Displays the vehicle's stats at the bottom of the window.
- */
-void veh_interact::display_stats() const {
-    werase(w_stats);
-
-    // see exec()
-    const int extraw = ((TERMX - FULL_SCREEN_WIDTH) / 4) * 2;
-    // 3 * stats_h
-    const int slots = 24;
-    int x[slots], y[slots], w[slots];
-
-    units::volume total_cargo = 0_ml;
-    units::volume free_cargo = 0_ml;
-    for (const vpart_reference& vp : veh->get_any_parts("CARGO")) {
-        const size_t p = vp.part_index();
-        total_cargo += veh->max_volume(p);
-        free_cargo += veh->free_volume(p);
-    }
-
-    const int second_column = 33 + (extraw / 4);
-    const int third_column = 65 + (extraw / 2);
-    for (int i = 0; i < slots; i++) {
-        if (i < stats_h) {
-            // First column
-            x[i] = 1;
-            y[i] = i;
-            w[i] = second_column - 2;
-        } else if (i < (2 * stats_h)) {
-            // Second column
-            x[i] = second_column;
-            y[i] = i - stats_h;
-            w[i] = third_column - second_column - 1;
-        } else {
-            // Third column
-            x[i] = third_column;
-            y[i] = i - 2 * stats_h;
-            w[i] = extraw - third_column - 2;
-        }
-    }
-
-    bool is_boat = !veh->floating.empty();
-    bool is_ground = !veh->wheelcache.empty() || !is_boat;
-    bool is_aircraft = veh->is_aircraft() && veh->is_flying_in_air();
-
-    const auto vel_to_int = [](const double vel) {
-        return static_cast<int>(convert_velocity(vel, VU_VEHICLE));
-    };
-
-    int i = 0;
-
-    // these lambdas simplifies printing stat for vehicle line-by-line
-    const auto print_stat_color = [&](auto color, auto... args) {
-        fold_and_print(w_stats, point(x[i], y[i]), w[i], color, args...);
-        i++;
-    };
-    const auto print_stat = [&](auto... args) { print_stat_color(c_light_gray, args...); };
-    // print empty line if condition not matches
-    const auto print_stat_if = [&](bool condition, auto... args) {
-        if (condition) {
-            print_stat(args...);
-        } else {
-            i++;
-        }
-    };
-
-    if (is_aircraft) {
-        print_stat(
-            _("Air Safe/Top Speed: <color_light_green>%3d</color>/<color_light_red>%3d</color> %s"),
-            vel_to_int(veh->safe_aircraft_velocity(false, !veh->engine_on)),
-            vel_to_int(veh->max_air_velocity(false, !veh->engine_on)), velocity_units(VU_VEHICLE));
-        print_stat(_("Air Acceleration: <color_light_blue>%3d</color> %s/s"),
-                   vel_to_int(veh->aircraft_acceleration(false, !veh->engine_on)),
-                   velocity_units(VU_VEHICLE));
-    } else {
-        if (is_ground) {
-            print_stat(
-                _("Safe/Top Speed: <color_light_green>%3d</color>/<color_light_red>%3d</color> %s"),
-                vel_to_int(veh->safe_ground_velocity(false, !veh->engine_on)),
-                vel_to_int(veh->max_ground_velocity(false, !veh->engine_on)),
-                velocity_units(VU_VEHICLE));
-            // TODO: extract accelerations units to its own function
-            print_stat(
-                //~ /t means per turn
-                _("Acceleration: <color_light_blue>%3d</color> %s/s"),
-                vel_to_int(veh->ground_acceleration(false, !veh->engine_on)),
-                velocity_units(VU_VEHICLE));
-        } else {
-            i += 2;
-        }
-        if (is_boat) {
-            print_stat(
-                _("Water Safe/Top Speed: <color_light_green>%3d</color>/<color_light_red>%3d</color> %s"),
-                vel_to_int(veh->safe_water_velocity(false, !veh->engine_on)),
-                vel_to_int(veh->max_water_velocity(false, !veh->engine_on)),
-                velocity_units(VU_VEHICLE));
-            // TODO: extract accelerations units to its own function
-            print_stat(
-                //~ /t means per turn
-                _("Water Acceleration: <color_light_blue>%3d</color> %s/s"),
-                vel_to_int(veh->water_acceleration(false, !veh->engine_on)),
-                velocity_units(VU_VEHICLE));
-        } else {
-            i += 2;
-        }
-    }
-    print_stat(_("Mass: <color_light_blue>%5.0f</color> %s"), convert_weight(veh->total_mass()),
-               weight_units());
-    if (veh->has_lift()) {
-        // convert newton to kg.
-        units::mass active_lift_as_mass = units::from_newton(
-            veh->total_lift(true, false, !veh->engine_on, false));
-        units::mass passive_lift_as_mass = units::from_newton(
-            veh->total_lift(true, false, !veh->engine_on, true));
-        print_stat(
-            _("Maximum Lift (act/idle): (<color_light_blue>%5.0f</color>, <color_light_blue>%5.0f</color>) %s"),
-            convert_weight(active_lift_as_mass), convert_weight(passive_lift_as_mass),
-            weight_units());
-        if (veh->has_part("WING")) {
-            print_stat(_("Liftoff Speed: <color_light_blue>%3d</color> %s"),
-                       veh->get_takeoff_speed(), velocity_units(VU_VEHICLE));
-        }
-    }
-    if (is_boat) {
-        // convert newton to kg.
-        units::mass buoyancy_as_mass = units::from_newton(
-            veh->max_buoyancy() + veh->total_balloon_lift());
-        print_stat(_("Maximum Buoyancy: <color_light_blue>%5.0f</color> %s"),
-                   convert_weight(buoyancy_as_mass), weight_units());
-    }
-    print_stat(
-        _("Cargo Volume: <color_light_blue>%s</color> / <color_light_blue>%s</color> %s"),
-        format_volume(total_cargo - free_cargo), format_volume(total_cargo), volume_units_abbr());
-    // Write the overall damage
-    mvwprintz(w_stats, point(x[i], y[i]), c_light_gray, _("Status:"));
-    x[i] += utf8_width(_("Status:")) + 1;
-    print_stat_color(total_durability_color, total_durability_text);
-
-    print_stat(wheel_state_description(*veh));
-
-    // This lambda handles printing parts in the "Most damaged" and "Needs repair" cases
-    // for the veh_interact ui
-    const auto print_part = [&](const std::string& str, int slot, vehicle_part* pt) {
-        mvwprintz(w_stats, point(x[slot], y[slot]), c_light_gray, str);
-        int iw = utf8_width(str) + 1;
-        return fold_and_print(
-            w_stats, point(x[slot] + iw, y[slot]), w[slot], c_light_gray, pt->name());
-    };
-
-    vehicle_part* mostDamagedPart = get_most_damaged_part();
-    vehicle_part* most_repairable = get_most_repariable_part();
-
-    // Write the most damaged part
-    if (mostDamagedPart && mostDamagedPart->damage_percent()) {
-        const std::string damaged_header =
-            mostDamagedPart == most_repairable
-                ? _("Most damaged:")
-                : _("Most damaged (can't repair):");
-        i += print_part(damaged_header, i, mostDamagedPart);
-    } else {
-        i += 1;
-    }
-
-    // Write the part that needs repair the most.
-    if (most_repairable && most_repairable != mostDamagedPart) {
-        const std::string needsRepair = _("Needs repair:");
-        i += print_part(needsRepair, i, most_repairable);
-    } else {
-        i += 1;
-    }
-
-    print_stat(_("Air drag:       <color_light_blue>%5.2f</color>"), veh->coeff_air_drag());
-
-    print_stat_if(
-        is_boat, _("Water drag:     <color_light_blue>%5.2f</color>"), veh->coeff_water_drag());
-
-    print_stat_if(
-        is_ground, _("Rolling drag:   <color_light_blue>%5.2f</color>"), veh->coeff_rolling_drag());
-
-    print_stat(_("Static drag:    <color_light_blue>%5d</color>"), veh->static_drag(false));
-
-    print_stat(
-        _("Offroad:        <color_light_blue>%4d</color>%%"),
-        static_cast<int>(veh->k_traction(veh->wheel_area() * veh->average_or_rating()) * 100));
-
-    if (is_boat) {
-
-        const double water_clearance = veh->water_hull_height() - veh->water_draft();
-        std::string draft_string =
-            water_clearance > 0
-                ? _("Draft/Clearance:<color_light_blue>%4.2f</color>m/<color_light_blue>%4.2f</color>m")
-                : _("Draft/Clearance:<color_light_blue>%4.2f</color>m/<color_light_red>%4.2f</color>m");
-
-        print_stat(draft_string.c_str(), veh->water_draft(), water_clearance);
-    }
-
-    i = std::max(i, 2 * stats_h);
-
-    int fuel_gauge_start_y = y[i];
-    if (display_object_ids) {
-        // Print vehicle type id over above gauges
-        mvwprintz(w_stats, point(x[i], fuel_gauge_start_y), c_light_blue,
-                  string_format("[%s]", veh->type));
-        fuel_gauge_start_y++;
-    }
-
-    // Print fuel percentage & type name only if it fits in the window, 10 is width of "E...F 100%"
-    veh->print_fuel_indicators(
-        w_stats, point(x[i], fuel_gauge_start_y), fuel_index, true, (x[i] + 10 < getmaxx(w_stats)),
-        (x[i] + 10 < getmaxx(w_stats)));
-
-    if (install_info) {
-        const int details_w = getmaxx(w_details);
-        // clear rightmost blocks of w_stats to avoid overlap
-        int stats_col_2 = 33;
-        int stats_col_3 = 65 + ((TERMX - FULL_SCREEN_WIDTH) / 4);
-        int clear_x = getmaxx(w_stats) - details_w + 1 >= stats_col_3 ? stats_col_3 : stats_col_2;
-        for (int i = 0; i < getmaxy(w_stats); i++) {
-            mvwhline(w_stats, point(clear_x, i), ' ', getmaxx(w_stats) - clear_x);
-        }
-    }
-
-    wnoutrefresh(w_stats);
-}
-
-void veh_interact::display_name() {
-    werase(w_name);
-    // NOLINTNEXTLINE(cata-use-named-point-constants)
-    mvwprintz(w_name, point(1, 0), c_light_gray, _("Name: "));
-
-    mvwprintz(w_name, point(1 + utf8_width(_("Name: ")), 0),
-              !veh->is_owned_by(get_avatar(), true) ? c_light_red : c_light_green,
-              string_format(_("%s (%s)"), veh->name, veh->get_owner_name()));
-    wnoutrefresh(w_name);
-}
-
-static auto veh_act_desc(
-    const input_context& ctxt, const std::string& id, const std::string& desc,
-    const task_reason reason) -> std::string {
-    static const translation inline_fmt_enabled = to_translation(
-        "keybinding", "<color_light_gray>%1$s<color_light_green>%2$s</color>%3$s</color>");
-    static const translation inline_fmt_disabled =
-        to_translation("keybinding", "<color_dark_gray>%1$s<color_green>%2$s</color>%3$s</color>");
-    static const translation separate_fmt_enabled = to_translation(
-        "keybinding", "<color_light_gray><color_light_green>%1$s</color>-%2$s</color>");
-    static const translation separate_fmt_disabled =
-        to_translation("keybinding", "<color_dark_gray><color_green>%1$s</color>-%2$s</color>");
-    if (reason == task_reason::CAN_DO) {
-        return ctxt.get_desc(
-            id, desc, input_context::allow_all_keys, inline_fmt_enabled, separate_fmt_enabled);
-    } else {
-        return ctxt.get_desc(
-            id, desc, input_context::allow_all_keys, inline_fmt_disabled, separate_fmt_disabled);
-    }
-}
-
-/**
- * Prints the list of usable commands, and highlights the hotkeys used to activate them.
- */
-void veh_interact::display_mode() {
-    werase(w_mode);
-
-    if (title.has_value()) {
-        nc_color title_col = c_light_gray;
-        // NOLINTNEXTLINE(cata-use-named-point-constants)
-        print_colored_text(w_mode, point(1, 0), title_col, title_col, title.value());
-    } else {
-        constexpr size_t action_cnt = 12;
-        const std::array<std::string, action_cnt> actions = {{
-            veh_act_desc(main_context, "INSTALL", pgettext("veh_interact", "install"), cant_do('i')),
-            veh_act_desc(main_context, "REPAIR", pgettext("veh_interact", "repair"), cant_do('r')),
-            veh_act_desc(main_context, "MEND", pgettext("veh_interact", "mend"), cant_do('m')),
-            veh_act_desc(main_context, "REFILL", pgettext("veh_interact", "refill"), cant_do('f')),
-            veh_act_desc(main_context, "REMOVE", pgettext("veh_interact", "remove"), cant_do('o')),
-            veh_act_desc(main_context, "SIPHON", pgettext("veh_interact", "siphon"), cant_do('s')),
-            veh_act_desc(main_context, "UNLOAD", pgettext("veh_interact", "unload"), cant_do('d')),
-            veh_act_desc(main_context, "ASSIGN_CREW", pgettext("veh_interact", "crew"),
-                         cant_do('w')),
-            veh_act_desc(main_context, "RENAME", pgettext("veh_interact", "rename"),
-                         task_reason::CAN_DO),
-            veh_act_desc(main_context, "RELABEL", pgettext("veh_interact", "label"), cant_do('a')),
-            veh_act_desc(main_context, "CHANGE_SHAPE", pgettext("veh_interact", "shape"),
-                         cant_do('p')),
-            veh_act_desc(main_context, "QUIT", pgettext("veh_interact", "back"),
-                         task_reason::CAN_DO),
-        }};
-
-        std::array<int, action_cnt + 1> pos;
-        pos[0] = 0;
-        for (size_t i = 0; i < action_cnt; i++) {
-            pos[i + 1] = pos[i] + utf8_width(actions[i], true);
-        }
-        const int space = std::max<int>(getmaxx(w_mode) - pos.back(), action_cnt + 1);
-        for (size_t i = 0; i < action_cnt; i++) {
-            nc_color dummy = c_white;
-            print_colored_text(
-                w_mode, point(pos[i] + space * (i + 1) / (action_cnt + 1), 0), dummy, c_white,
-                actions[i]);
-        }
-    }
-    wnoutrefresh(w_mode);
-}
-
-/**
- * Draws the list of parts that can be mounted in the selected square. Used
- * when installing new parts.
- * @param pos The current cursor position in the list.
- * @param list The list to display parts from.
- * @param header Number of lines occupied by the list header
- */
-void veh_interact::display_list(
-    size_t pos, const std::vector<const vpart_info*>& list, const int header) {
-    werase(w_list);
-    int lines_per_page = page_size - header;
-    size_t page = pos / lines_per_page;
-    for (size_t i = page * lines_per_page; i < (page + 1) * lines_per_page && i < list.size();
-         i++) {
-        const vpart_info& info = *list[i];
-        int y = i - page * lines_per_page + header;
-        mvwputch(w_list, point(1, y), info.color, special_symbol(info.sym));
-        nc_color col = can_potentially_install(info) ? c_white : c_dark_gray;
-        trim_and_print(
-            w_list, point(3, y), getmaxx(w_list) - 3, pos == i ? hilite(col) : col, info.name());
-    }
-
-    if (install_info) {
-        auto& tab_list = install_info->tab_list;
-        auto& tab_list_short = install_info->tab_list_short;
-        auto& tab = install_info->tab;
-        // draw tab menu
-        int tab_x = 0;
-        for (size_t i = 0; i < tab_list.size(); i++) {
-            std::string tab_name = (tab == i) ? tab_list[i] : tab_list_short[i]; // full name for
-                                                                                 // selected tab
-            tab_x += (tab == i); // add a space before selected tab
-            draw_subtab(w_list, tab_x, tab_name, tab == i, false);
-            tab_x += (1 + utf8_width(tab_name) + (tab == i)); // one space padding and add a space
-                                                              // after selected tab
-        }
-    }
-    wnoutrefresh(w_list);
-}
-
-/**
- * Used when installing parts.
- * Opens up w_details containing info for part currently selected in w_list.
- */
-void veh_interact::display_details(const vpart_info* part) {
-    const int details_w = getmaxx(w_details);
-
-    werase(w_details);
-
-    wborder(w_details, LINE_XOXO, LINE_XOXO, LINE_OXOX, LINE_OXOX, LINE_OXXO, LINE_OOXX, LINE_XXOO,
-            LINE_XOOX);
-
-    if (part == nullptr) {
-        wnoutrefresh(w_details);
-        return;
-    }
-    // displays data in two columns
-    int column_width = details_w / 2;
-    int col_1 = 2;
-    int col_2 = col_1 + column_width;
-    int line = 0;
-    bool small_mode = column_width < 20;
-
-    // line 0: part name
-    fold_and_print(w_details, point(col_1, line), details_w, c_light_green, part->name());
-
-    // line 1: (column 1) durability   (column 2) damage mod
-    fold_and_print(
-        w_details, point(col_1, line + 1), column_width, c_white,
-        "%s: <color_light_gray>%d</color>", small_mode ? _("Dur") : _("Durability"),
-        part->durability);
-    fold_and_print(
-        w_details, point(col_2, line + 1), column_width, c_white,
-        "%s: <color_light_gray>%d%%</color>", small_mode ? _("Dmg") : _("Damage"), part->dmg_mod);
-
-    // line 2: (column 1) weight   (column 2) folded volume (if applicable)
-    fold_and_print(
-        w_details, point(col_1, line + 2), column_width, c_white,
-        "%s: <color_light_gray>%.1f%s</color>", small_mode ? _("Wgt") : _("Weight"),
-        convert_weight(part->item->weight), weight_units());
-    if (part->folded_volume != 0_ml) {
-        fold_and_print(
-            w_details, point(col_2, line + 2), column_width, c_white,
-            "%s: <color_light_gray>%s %s</color>", small_mode ? _("FoldVol") : _("Folded Volume"),
-            format_volume(part->folded_volume), volume_units_abbr());
-    }
-
-    // line 3: (column 1) size, bonus, wheel diameter (if applicable)    (column 2) epower, wheel
-    // width (if applicable)
-    if (part->size > 0_ml && part->has_flag(VPFLAG_CARGO)) {
-        fold_and_print(
-            w_details, point(col_1, line + 3), column_width, c_white,
-            "%s: <color_light_gray>%s %s</color>", small_mode ? _("Cap") : _("Capacity"),
-            format_volume(part->size), volume_units_abbr());
-    }
-
-    if (part->bonus > 0) {
-        if (const auto label = bonus_label_of(*part, small_mode); !label.empty()) {
-            fold_and_print(w_details, point(col_1, line + 3), column_width, c_white,
-                           "%s: <color_light_gray>%d</color>", label, part->bonus);
-        }
-    }
-
-    if (part->has_flag(VPFLAG_WHEEL)) {
-        // Note: there is no guarantee that whl is non-empty!
-        const cata::value_ptr<islot_wheel>& whl = part->item->wheel;
-        fold_and_print(
-            w_details, point(col_1, line + 3), column_width, c_white,
-            "%s: <color_light_gray>%s</color>", small_mode ? _("Dia") : _("Wheel Diameter"),
-            wheel_dimensions::format_for_display(whl ? whl->diameter : 0).c_str());
-        fold_and_print(
-            w_details, point(col_2, line + 3), column_width, c_white,
-            "%s: <color_light_gray>%s</color>", small_mode ? _("Wdt") : _("Wheel Width"),
-            wheel_dimensions::format_for_display(whl ? whl->width : 0).c_str());
-    }
-
-    if (part->epower != 0) {
-        fold_and_print(
-            w_details, point(col_2, line + 3), column_width, c_white,
-            "%s: <color_light_gray>%+4d</color>", small_mode ? _("Epwr") : _("Electric Power"),
-            part->epower);
-    }
-
-    // line 4 [horizontal]: fuel_type (if applicable)
-    // line 4 [vertical/hybrid]: (column 1) fuel_type (if applicable)    (column 2) power (if
-    // applicable) line 5 [horizontal]: power (if applicable)
-    if (!part->fuel_type.is_null()) {
-        fold_and_print(w_details, point(col_1, line + 4), column_width, c_white,
-                       _("Charge: <color_light_gray>%s</color>"), item::nname(part->fuel_type));
-    }
-    int part_consumption = part->energy_consumption;
-    if (part_consumption != 0) {
-        fold_and_print(w_details, point(col_2, line + 4), column_width, c_white,
-                       _("Drain: <color_light_gray>%+8d</color>"), -part_consumption);
-    }
-
-    // line 5 [vertical/hybrid] flags
-    // 6 [horizontal]: (column 1) flags    (column 2) battery capacity (if applicable)
-    fold_and_print(w_details, point(col_1, line + 5), details_w, c_yellow, flag_labels_of(*part));
-
-    if (shows_battery_capacity(*part)) {
-        const cata::value_ptr<islot_magazine>& battery = part->item->magazine;
-        fold_and_print(
-            w_details, point(col_2, line + 5), column_width, c_white,
-            "%s: <color_light_gray>%8d</color>", small_mode ? _("BatCap") : _("Battery Capacity"),
-            battery->capacity);
-    } else {
-        const auto part_power = part_power_of(*part);
-        if (part_power != 0) {
-            fold_and_print(w_details, point(col_2, line + 5), column_width, c_white,
-                           _("Power: <color_light_gray>%+8d</color>"), part_power);
-        }
-    }
-
-    wnoutrefresh(w_details);
-}
-
 void veh_interact::count_durability() {
-    auto info = veh->vehicle_damage_summary();
-    total_durability_text = info.first;
-    total_durability_color = info.second;
+    total_durability_text = veh->vehicle_damage_summary().first;
 }
 
 auto veh_interact::client_view() -> ec::screen_view {
@@ -3554,6 +2571,12 @@ auto veh_interact::client_view() -> ec::screen_view {
                 .id = vpart_row_id(part),
                 .label = part->name(),
                 .selected = std::ssize(rows) == info.pos,
+                .columns = {{
+                    .key = "symbol",
+                    .label = _("Symbol"),
+                    .value = string_from_int(special_symbol(part->sym)),
+                    .color = string_from_color(part->color),
+                }},
                 .color = string_from_color(can_potentially_install(*part) ? c_white : c_dark_gray),
             });
         }
@@ -3610,18 +2633,13 @@ auto veh_interact::client_view() -> ec::screen_view {
             if (option.key != last) {
                 rows.push_back({
                     .id = "section:" + option.key,
-                    .label = section_label(option.key),
+                    .label = section_label(*veh, option.key),
                     .selectable = false,
                     .header = true,
                 });
                 last = option.key;
             }
             const auto index = veh->index_of_part(&part);
-            auto columns = std::vector<game_client::interaction_column>{};
-            if (const auto* const crew = part.crew()) {
-                columns.push_back(
-                    {.key = "crew", .label = _("Who"), .value = crew->name, .color = {}});
-            }
             const auto pickable = choosing && option.hotkey != '\0';
             rows.push_back({
                 .id = overview_row_id(option.key, index),
@@ -3630,7 +2648,7 @@ auto veh_interact::client_view() -> ec::screen_view {
                 .enabled = !choosing || pickable,
                 .selectable = pickable,
                 .selected = choosing ? i == overview_pos : overview_enable && overview_enable(part),
-                .columns = std::move(columns),
+                .columns = overview_columns(option.key, part),
             });
         }
         parts.push_back(ec::list({
@@ -3674,18 +2692,40 @@ auto veh_interact::client_view() -> ec::screen_view {
         }
     }
 
+    auto stats = vehicle_stats({
+        .veh = *veh,
+        .durability = total_durability_text,
+        .most_damaged = get_most_damaged_part(),
+        .most_repairable = most_repairable,
+    });
+    if (!veh->is_owned_by(get_avatar(), true)) {
+        stats.push_back(
+            {.key = "owner", .label = _("Owner"), .value = veh->get_owner_name(), .tone = "bad"});
+    }
+    if (cursor_obstructed) {
+        stats.push_back(
+            {.key = "obstructed", .label = _("Obstructed"), .value = _("Yes"), .tone = "bad"});
+    }
+    if (display_object_ids) {
+        stats.push_back({.key = "type", .label = _("Type"), .value = veh->type.str()});
+    }
+    if (debug_mode) {
+        const auto mount = [](const tripoint_mnt_veh& at) {
+            return string_format("%d,%d", at.x(), at.y());
+        };
+        stats.push_back(
+            {.key = "com", .label = "CoM", .value = mount(veh->local_center_of_mass())});
+        stats.push_back({.key = "pivot", .label = "Pivot", .value = mount(veh->pivot_point())});
+        stats.push_back({.key = "cursor", .label = "Cur", .value = mount(vehicle_cursor)});
+    }
+
     return {
         .title = veh->name,
         .root = ec::panel({
             .id = "veh",
             .title = string_format(_("%s (%s)"), veh->name, veh->get_owner_name()),
             .subtitle = title.value_or(std::string{}),
-            .stats = vehicle_stats({
-                .veh = *veh,
-                .durability = total_durability_text,
-                .most_damaged = get_most_damaged_part(),
-                .most_repairable = most_repairable,
-            }),
+            .stats = std::move(stats),
             .child = ec::split({
                 .id = "veh:body",
                 .active = focus_component,

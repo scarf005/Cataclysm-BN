@@ -1197,7 +1197,6 @@ class game : public submap_load_listener
         tripoint_bub_ms ter_view_p;
         catacurses::window w_terrain;
         catacurses::window w_overmap;
-        catacurses::window w_omlegend;
         catacurses::window w_minimap;
         catacurses::window w_pixel_minimap;
         //only a pointer, can refer to w_messages_short or w_messages_long

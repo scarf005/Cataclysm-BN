@@ -1,14 +1,11 @@
 #include "overmap_ui.h"
 
+#include "../ime.h"
 #include "activity_actor_definitions.h"
 #include "all_enum_values.h"
 #include "avatar.h"
 #include "cached_options.h"
 #include "calendar.h"
-#ifdef TILES
-#    include "cata_tiles.h"
-#endif // TILES
-#include "../ime.h"
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "clzones.h"
@@ -55,7 +52,6 @@
 #include "player_activity.h"
 #include "regional_settings.h"
 #include "rng.h"
-#include "sdltiles.h"
 #include "sounds.h"
 #include "string_input_popup.h"
 #include "translations.h"
@@ -411,42 +407,6 @@ auto has_player_label(const tripoint_abs_omt& pos) -> bool {
     return player_label.has_value() && !player_label->empty();
 }
 
-static void draw_city_labels(const catacurses::window& w, const tripoint_abs_omt& center) {
-    const int win_x_max = getmaxx(w);
-    const int win_y_max = getmaxy(w);
-    const int sm_radius = std::max(win_x_max, win_y_max);
-
-    const point screen_center_pos(win_x_max / 2, win_y_max / 2);
-
-    for (const auto& element :
-         ACTIVE_OVERMAP_BUFFER.get_cities_near(project_to<coords::sm>(center), sm_radius)) {
-        const point_abs_omt city_pos = project_to<coords::omt>(element.abs_sm_pos.xy());
-        const point_rel_omt screen_pos(city_pos - center.xy() + screen_center_pos);
-
-        const int text_width = utf8_width(element.city->name, true);
-        const int text_x_min = screen_pos.x() - text_width / 2;
-        const int text_x_max = text_x_min + text_width;
-        const int text_y = screen_pos.y();
-
-        if (text_x_min < 0 || text_x_max > win_x_max || text_y < 0 || text_y > win_y_max) {
-            continue; // outside of the window bounds.
-        }
-
-        if (screen_center_pos.x >= (text_x_min - 1) && screen_center_pos.x <= (text_x_max)
-            && screen_center_pos.y >= (text_y - 1) && screen_center_pos.y <= (text_y + 1)) {
-            continue; // right under the cursor.
-        }
-
-        const auto label_pos = tripoint_abs_omt(city_pos, center.z());
-        if (!ACTIVE_OVERMAP_BUFFER.seen(label_pos)) {
-            continue; // haven't seen it.
-        }
-        if (has_player_label(label_pos)) { continue; }
-
-        mvwprintz(w, point(text_x_min, text_y), i_yellow, element.city->name);
-    }
-}
-
 auto get_map_label_text(const tripoint_abs_omt& pos) -> std::optional<std::string> {
     if (const auto player_label = overmap_label_note::extract_label(
             ACTIVE_OVERMAP_BUFFER.note(pos));
@@ -461,41 +421,6 @@ auto get_map_label_text(const tripoint_abs_omt& pos) -> std::optional<std::strin
     }
 
     return std::nullopt;
-}
-
-static auto draw_map_labels(const catacurses::window& w, const tripoint_abs_omt& center) -> void {
-    const auto win_x_max = getmaxx(w);
-    const auto win_y_max = getmaxy(w);
-    const auto screen_center_pos = point(win_x_max / 2, win_y_max / 2);
-    for (auto x = 0; x < win_x_max; ++x) {
-        for (auto y = 0; y < win_y_max; ++y) {
-            const auto map_pos =
-                center.xy() + point(x - screen_center_pos.x, y - screen_center_pos.y);
-            const auto map_pos_z = tripoint_abs_omt(map_pos, center.z());
-
-            if (!ACTIVE_OVERMAP_BUFFER.seen(map_pos_z)) { continue; }
-
-            const auto label_text = get_map_label_text(map_pos_z);
-            if (!label_text.has_value()) { continue; }
-
-            const auto screen_pos = point_rel_omt(point(x, y));
-            const auto text_width = utf8_width(*label_text, true);
-            const auto text_x_min = screen_pos.x() - text_width / 2;
-            const auto text_x_max = text_x_min + text_width;
-            const auto text_y = screen_pos.y();
-
-            if (text_x_min < 0 || text_x_max > win_x_max || text_y < 0 || text_y > win_y_max) {
-                continue; // outside of the window bounds.
-            }
-
-            if (screen_center_pos.x >= (text_x_min - 1) && screen_center_pos.x <= (text_x_max)
-                && screen_center_pos.y >= (text_y - 1) && screen_center_pos.y <= (text_y + 1)) {
-                continue; // right under the cursor.
-            }
-
-            mvwprintz(w, point(text_x_min, text_y), i_yellow, *label_text);
-        }
-    }
 }
 
 static auto query_confirm_delete(bool& ask_when_deleting) -> bool {
@@ -823,747 +748,6 @@ static auto show_notes_manager(const tripoint_abs_omt& origin) -> tripoint_abs_o
     return result;
 }
 
-static void draw_ascii(
-    ui_adaptor& ui, const catacurses::window& w, const tripoint_abs_omt& center,
-    const tripoint_abs_omt& /*orig*/, bool blink, bool show_explored, bool /*fast_scroll*/,
-    input_context* /*inp_ctxt*/, const draw_data_t& data, grids_draw_data& grids_data) {
-
-    const int om_map_width = OVERMAP_WINDOW_WIDTH;
-    const int om_map_height = OVERMAP_WINDOW_HEIGHT;
-    const int om_half_width = om_map_width / 2;
-    const int om_half_height = om_map_height / 2;
-    const bool viewing_weather =
-        ((uistate.overmap_debug_weather || uistate.overmap_visible_weather) && center.z() >= 0);
-
-    avatar& player_character = get_avatar();
-    // Target of current mission
-    const tripoint_abs_omt target = player_character.get_active_mission_target();
-    const bool has_target = target != overmap::invalid_tripoint;
-    oter_id ccur_ter = oter_str_id::NULL_ID();
-    // Debug vision allows seeing everything
-    const bool has_debug_vision = player_character.has_trait(trait_DEBUG_NIGHTVISION);
-    // sight_points is hoisted for speed reasons.
-    const int sight_points =
-        !has_debug_vision
-            ? player_character.overmap_sight_range(g->light_level(player_character.bub_pos().z()))
-            : 100;
-    // Whether showing hordes is currently enabled
-    const bool showhordes = uistate.overmap_show_hordes;
-
-    const oter_id forest = oter_str_id("forest").id();
-
-    // Cache display_oter substitution for this dimension's region settings.
-    // When a region defines display_oter, tiles that are the default terrain (e.g., "field")
-    // render using the display_oter's symbol/color/name instead. The actual tile ID is unchanged.
-    const regional_settings& active_region = ACTIVE_OVERMAP_BUFFER.get_settings(center);
-    const oter_id default_oter_id = active_region.default_oter.id();
-    const bool has_display_oter = !active_region.display_oter.is_empty();
-    const oter_id display_oter_render_id =
-        has_display_oter ? active_region.display_oter.id() : ccur_ter;
-
-    std::string sZoneName;
-    tripoint_abs_omt tripointZone(-1, -1, -1);
-    const auto& zones = zone_manager::get_manager();
-
-    if (data.iZoneIndex != -1) {
-        const auto& zone = zones.get_zones()[data.iZoneIndex].get();
-        sZoneName = zone.get_name();
-        // TODO: fix point types
-        tripointZone = project_to<coords::omt>(tripoint_abs_ms(zone.get_center_point()));
-    }
-
-    // If we're debugging monster groups, find the monster group we've selected
-    const mongroup* mgroup = nullptr;
-    std::vector<mongroup*> mgroups;
-    if (uistate.overmap_debug_mongroup) {
-        mgroups = ACTIVE_OVERMAP_BUFFER.monsters_at(center);
-        for (const auto& mgp : mgroups) {
-            mgroup = mgp;
-            if (mgp->horde) { break; }
-        }
-    }
-
-    // A small LRU cache: most oter_id's occur in clumps like forests of swamps.
-    // This cache helps avoid much more costly lookups in the full hashmap.
-    constexpr size_t cache_size = 8; // used below to calculate the next index
-    std::array<std::pair<oter_id, oter_t const*>, cache_size> cache{{}};
-    size_t cache_next = 0;
-
-    const auto set_color_and_symbol =
-        [&](const oter_id& cur_ter, const tripoint_abs_omt& omp, std::string& ter_sym,
-            nc_color& ter_color) {
-            // First see if we have the oter_t cached
-            oter_t const* info = nullptr;
-            for (const auto& c : cache) {
-                if (c.first == cur_ter) {
-                    info = c.second;
-                    break;
-                }
-            }
-            // Nope, look in the hash map next
-            if (!info) {
-                info = &cur_ter.obj();
-                cache[cache_next] = std::make_pair(cur_ter, info);
-                cache_next = (cache_next + 1) % cache_size;
-            }
-            // Ok, we found something
-            if (info) {
-                const bool explored = show_explored && ACTIVE_OVERMAP_BUFFER.is_explored(omp);
-                ter_color =
-                    explored ? c_dark_gray : info->get_color(uistate.overmap_show_land_use_codes);
-                ter_sym = info->get_symbol(uistate.overmap_show_land_use_codes);
-            }
-        };
-
-    const tripoint_abs_omt corner = center - point(om_half_width, om_half_height);
-
-    // For use with place_special: cache the color and symbol of each submap
-    // and record the bounds to optimize lookups below
-    std::unordered_map<point_rel_omt, std::pair<std::string, nc_color>> special_cache;
-
-    point_rel_omt s_begin;
-    point_rel_omt s_end;
-    if (blink && uistate.place_special) {
-        for (const overmap_special_terrain& s_ter : uistate.place_special->preview_terrains()) {
-            // Preview should only yield the terrains on the zero z-level
-            assert(s_ter.p.z() == 0);
-
-            // TODO: fix point types
-            const point_rel_omt rp(om_direction::rotate(s_ter.p.xy(), uistate.omedit_rotation));
-            const oter_id oter = s_ter.terrain->get_rotated(uistate.omedit_rotation);
-
-            special_cache.insert(
-                std::make_pair(rp, std::make_pair(oter->get_symbol(), oter->get_color())));
-
-            s_begin.x() = std::min(s_begin.x(), rp.x());
-            s_begin.y() = std::min(s_begin.y(), rp.y());
-            s_end.x() = std::max(s_end.x(), rp.x());
-            s_end.y() = std::max(s_end.y(), rp.y());
-        }
-    }
-
-    // Cache NPCs since time to draw them is linear (per seen tile) with their count
-    struct npc_coloring {
-        nc_color color;
-        size_t count;
-    };
-    std::unordered_set<tripoint_abs_omt> npc_path_route;
-    std::unordered_map<point_abs_omt, int> player_path_route;
-    std::unordered_map<tripoint_abs_omt, npc_coloring> npc_color;
-    auto npcs_near_player = ACTIVE_OVERMAP_BUFFER.get_npcs_near_player(sight_points);
-    if (blink) {
-        // get seen NPCs
-        for (const auto& np : npcs_near_player) {
-            if (np->bub_pos().z() != center.z()) { continue; }
-
-            const tripoint_abs_omt pos = np->abs_omt_pos();
-            if (has_debug_vision || ACTIVE_OVERMAP_BUFFER.seen(pos)) {
-                auto iter = npc_color.find(pos);
-                nc_color np_color = np->basic_symbol_color();
-                if (iter == npc_color.end()) {
-                    npc_color[pos] = {np_color, 1};
-                } else {
-                    iter->second.count++;
-                    // Randomly change to new NPC's color
-                    if (iter->second.color != np_color && one_in(iter->second.count)) {
-                        iter->second.color = np_color;
-                    }
-                }
-            }
-        }
-        std::vector<npc*> followers;
-        // get friendly followers
-        for (auto& elem : g->get_follower_list()) {
-            shared_ptr_fast<npc> npc_to_get = ACTIVE_OVERMAP_BUFFER.find_npc(elem);
-            if (!npc_to_get) { continue; }
-            npc* npc_to_add = npc_to_get.get();
-            followers.push_back(npc_to_add);
-        }
-        // get all traveling NPCs for the debug menu to show pathfinding routes.
-        if (g->debug_pathfinding) {
-            for (auto& elem : ACTIVE_OVERMAP_BUFFER.get_npcs_near_player(200)) {
-                if (!elem) { continue; }
-                npc* npc_to_add = elem.get();
-                if (npc_to_add->mission == NPC_MISSION_TRAVELLING
-                    && !npc_to_add->omt_path.empty()) {
-                    for (auto& elem : npc_to_add->omt_path) { npc_path_route.insert(elem); }
-                }
-            }
-        }
-        for (auto& elem : player_character.omt_path) { player_path_route[elem.xy()] = elem.z(); }
-        for (const auto& np : followers) {
-            if (np->bub_pos().z() != center.z()) { continue; }
-            const tripoint_abs_omt pos = np->abs_omt_pos();
-            auto iter = npc_color.find(pos);
-            nc_color np_color = np->basic_symbol_color();
-            if (iter == npc_color.end()) {
-                npc_color[pos] = {np_color, 1};
-            } else {
-                iter->second.count++;
-                // Randomly change to new NPC's color
-                if (iter->second.color != np_color && one_in(iter->second.count)) {
-                    iter->second.color = np_color;
-                }
-            }
-        }
-    }
-
-    tripoint_abs_omt pl_pos = get_player_character().abs_omt_pos();
-
-    for (int i = 0; i < om_map_width; ++i) {
-        for (int j = 0; j < om_map_height; ++j) {
-            const tripoint_abs_omt omp = corner + point(i, j);
-            const tripoint_abs_omt omp_sky(omp.xy(), OVERMAP_HEIGHT);
-            oter_id cur_ter = oter_str_id::NULL_ID();
-            nc_color ter_color = c_black;
-            std::string ter_sym = " ";
-
-            const bool see = has_debug_vision || ACTIVE_OVERMAP_BUFFER.seen(omp);
-            if (see) {
-                // Only load terrain if we can actually see it
-                cur_ter = ACTIVE_OVERMAP_BUFFER.ter(omp);
-            }
-
-            // Check if location is within player line-of-sight
-            const bool los = see && player_character.overmap_los(omp, sight_points);
-            const bool los_sky = player_character.overmap_los(omp_sky, sight_points * 2);
-
-            const bool is_npc_path = npc_path_route.contains(omp);
-            const bool is_player_path = player_path_route.contains(omp.xy());
-            const int player_path_z = is_player_path ? player_path_route[omp.xy()] : 0;
-
-            if (blink && omp == pl_pos) {
-                // Display player pos, should always be visible
-                ter_color = player_character.symbol_color();
-                ter_sym = "@";
-            } else if (viewing_weather && (uistate.overmap_debug_weather || los_sky)) {
-                const weather_type_id type = get_weather_at_point(omp_sky.xy());
-                ter_color = type->map_color;
-                ter_sym = type->get_symbol();
-            } else if (data.debug_scent && get_scent_glyph(omp, ter_color, ter_sym)) {
-                // get_scent_glyph has changed ter_color and ter_sym if omp has a scent
-            } else if (blink && has_target && omp.xy() == target.xy()) {
-                // Mission target, display always, player should know where it is anyway.
-                ter_color = c_red;
-                ter_sym = "*";
-                if (target.z() > center.z()) {
-                    ter_sym = "^";
-                } else if (target.z() < center.z()) {
-                    ter_sym = "v";
-                }
-            } else if (
-                blink && uistate.overmap_show_map_notes && ACTIVE_OVERMAP_BUFFER.has_note(omp)
-                && !get_map_label_text(omp).has_value()) {
-                // Display notes in all situations, even when not seen
-                std::tie(ter_sym, ter_color, std::ignore) = get_note_display_info(
-                    ACTIVE_OVERMAP_BUFFER.note(omp));
-            } else if (!see) {
-                // All cases above ignore the seen-status,
-                ter_color = c_dark_gray;
-                ter_sym = "#";
-                // All cases below assume that see is true.
-            } else if (blink && npc_color.contains(omp)) {
-                // Visible NPCs are cached already
-                ter_color = npc_color[omp].color;
-                ter_sym = "@";
-            } else if (blink && is_player_path) {
-                ter_color = c_blue;
-                if (player_path_z == omp.z()) {
-                    ter_sym = "!";
-                } else if (player_path_z > omp.z()) {
-                    ter_sym = "^";
-                } else {
-                    ter_sym = "v";
-                }
-            } else if (blink && is_npc_path) {
-                ter_color = c_red;
-                ter_sym = "!";
-            } else if (blink && ACTIVE_OVERMAP_BUFFER.is_path(omp)) {
-                ter_color = c_light_blue;
-                ter_sym = "!";
-            } else if (blink && uistate.overmap_highlighted_omts.contains(omp)) {
-                ter_color = c_pink;
-                ter_sym = "&";
-            } else if (blink && showhordes && los
-                       && ACTIVE_OVERMAP_BUFFER.get_horde_size(omp) >= HORDE_VISIBILITY_SIZE) {
-                // Display Hordes only when within player line-of-sight
-                ter_color = c_green;
-                ter_sym =
-                    ACTIVE_OVERMAP_BUFFER.get_horde_size(omp) > HORDE_VISIBILITY_SIZE * 2
-                        ? "Z"
-                        : "z";
-            } else if (blink && ACTIVE_OVERMAP_BUFFER.has_vehicle(omp)) {
-                // Display Vehicles only when player can see the location
-                ter_color = c_cyan;
-                ter_sym = "c";
-            } else if (!sZoneName.empty() && tripointZone.xy() == omp.xy()) {
-                ter_color = c_yellow;
-                ter_sym = "Z";
-            } else if (!uistate.overmap_show_forest_trails && cur_ter
-                       && is_ot_match("forest_trail", cur_ter, ot_match_type::type)) {
-                // If forest trails shouldn't be displayed, and this is a forest trail, then
-                // instead render it like a forest.
-                set_color_and_symbol(forest, omp, ter_sym, ter_color);
-            } else {
-                // Nothing special, but is visible to the player.
-                // Substitute display_oter when rendering the region's default terrain.
-                const oter_id render_ter =
-                    (has_display_oter && cur_ter == default_oter_id)
-                        ? display_oter_render_id
-                        : cur_ter;
-                set_color_and_symbol(render_ter, omp, ter_sym, ter_color);
-            }
-
-            // Are we debugging monster groups?
-            if (blink && uistate.overmap_debug_mongroup) {
-                // Check if this tile is the target of the currently selected group
-
-                // Convert to position within overmap
-                const auto proj = project_remain<coords::om>(omp);
-                if (mgroup && project_to<coords::om>(mgroup->target.xy()) == proj.quotient) {
-                    ter_color = c_red;
-                    ter_sym = "x";
-                } else {
-                    const auto& groups = ACTIVE_OVERMAP_BUFFER.monsters_at(omp);
-                    for (auto& mgp : groups) {
-                        if (mgp->type == GROUP_FOREST) {
-                            // Don't flood the map with forest creatures.
-                            continue;
-                        }
-                        if (mgp->type == GROUP_NEMESIS) {
-                            // Nemesis horde shows as &
-                            ter_sym = "&";
-                            ter_color = c_red;
-                            break;
-                        }
-                        if (mgp->horde) {
-                            // Hordes show as +
-                            ter_sym = "+";
-                            break;
-                        } else {
-                            // Regular groups show as -
-                            ter_sym = "-";
-                        }
-                    }
-                    // Set the color only if we encountered an eligible group.
-                    if (ter_sym == "+" || ter_sym == "-") {
-                        if (los) {
-                            ter_color = c_light_blue;
-                        } else {
-                            ter_color = c_blue;
-                        }
-                    }
-                }
-            }
-
-            // Are we debugging distribution grids?
-            if (blink && data.debug_grids) {
-                std::optional<char> ch = grids_data.get_active(omp);
-                if (ch.has_value()) {
-                    ter_sym = *ch;
-                    ter_color = c_light_blue_yellow;
-                } else {
-                    ch = grids_data.get_inactive(omp);
-                    if (ch.has_value()) {
-                        ter_sym = *ch;
-                        ter_color = c_light_blue;
-                    }
-                }
-            }
-
-            // Preview for place_terrain or place_special
-            if (uistate.place_terrain || uistate.place_special) {
-                if (blink && uistate.place_terrain && omp.xy() == center.xy()) {
-                    ter_color = uistate.place_terrain->get_color();
-                    ter_sym = uistate.place_terrain->get_symbol();
-                } else if (blink && uistate.place_special) {
-                    const point_rel_omt from_center = omp.xy() - center.xy();
-                    if (from_center.x() >= s_begin.x() && from_center.x() <= s_end.x()
-                        && from_center.y() >= s_begin.y() && from_center.y() <= s_end.y()) {
-                        const auto sm = special_cache.find(from_center);
-
-                        if (sm != special_cache.end()) {
-                            ter_color = sm->second.second;
-                            ter_sym = sm->second.first;
-                        }
-                    }
-                }
-                // Highlight areas that already have been generated
-                // TODO: fix point types
-                if (ACTIVE_MAPBUFFER.lookup_submap(project_to<coords::sm>(omp))) {
-                    ter_color = red_background(ter_color);
-                }
-            }
-
-            if (omp.xy() == center.xy() && !uistate.place_special) {
-                ccur_ter = cur_ter;
-                mvwputch_hi(w, point(i, j), ter_color, ter_sym);
-            } else {
-                mvwputch(w, point(i, j), ter_color, ter_sym);
-            }
-        }
-    }
-
-    if (center.z() == 0 && uistate.overmap_show_city_labels) {
-        draw_city_labels(w, center);
-        draw_map_labels(w, center);
-    }
-
-    half_open_rectangle<point_abs_omt>
-        screen_bounds(corner.xy(), corner.xy() + point(om_map_width, om_map_height));
-
-    if (has_target && blink && !screen_bounds.contains(target.xy())) {
-        point_rel_omt marker = clamp(target.xy(), screen_bounds) - corner.xy();
-        std::string marker_sym = " ";
-        if (marker.x() == om_map_width - 1) { marker.x() = std::max(0, marker.x() - 1); }
-
-        switch (direction_from(center.xy(), target.xy())) {
-            case direction::NORTH:
-                marker_sym = "^";
-                break;
-            case direction::NORTHEAST:
-                marker_sym = LINE_OOXX_S;
-                break;
-            case direction::EAST:
-                marker_sym = ">";
-                break;
-            case direction::SOUTHEAST:
-                marker_sym = LINE_XOOX_S;
-                break;
-            case direction::SOUTH:
-                marker_sym = "v";
-                break;
-            case direction::SOUTHWEST:
-                marker_sym = LINE_XXOO_S;
-                break;
-            case direction::WEST:
-                marker_sym = "<";
-                break;
-            case direction::NORTHWEST:
-                marker_sym = LINE_OXXO_S;
-                break;
-            default:
-                break; // Do nothing
-        }
-        mvwputch(w, marker.raw(), c_red, marker_sym);
-    }
-
-    std::vector<std::pair<nc_color, std::string>> corner_text;
-
-    if (uistate.overmap_show_map_notes) {
-        const std::string& note_text = ACTIVE_OVERMAP_BUFFER.note(center);
-        if (!note_text.empty() && !overmap_label_note::is_label_only(note_text)) {
-            const std::tuple<char, nc_color, size_t> note_info = get_note_display_info(note_text);
-            const size_t pos = std::get<2>(note_info);
-            if (pos != std::string::npos) {
-                const auto display_note_text = note_label_utils::strip_label_commands(
-                    note_text.substr(pos));
-                if (!display_note_text.empty()) {
-                    corner_text.emplace_back(std::get<1>(note_info), display_note_text);
-                }
-            }
-            if (ACTIVE_OVERMAP_BUFFER.is_marked_dangerous(center)) {
-                corner_text.emplace_back(c_red, _("DANGEROUS AREA!"));
-            }
-        }
-    }
-
-    if (has_debug_vision || ACTIVE_OVERMAP_BUFFER.seen(center)) {
-        for (const auto& npc : npcs_near_player) {
-            if (!npc->marked_for_death && npc->abs_omt_pos() == center) {
-                corner_text.emplace_back(npc->basic_symbol_color(), npc->name);
-            }
-        }
-    }
-
-    for (auto& v : ACTIVE_OVERMAP_BUFFER.get_vehicle(center)) {
-        corner_text.emplace_back(c_white, v.name);
-    }
-
-    if (!corner_text.empty()) {
-        int maxlen = 0;
-        for (const auto& line : corner_text) {
-            maxlen = std::max(maxlen, utf8_width(line.second, true));
-        }
-
-        mvwputch(w, point_south_east, c_white, LINE_OXXO);
-        for (int i = 0; i <= maxlen; i++) { mvwputch(w, point(i + 2, 1), c_white, LINE_OXOX); }
-        mvwputch(w, point(1, corner_text.size() + 2), c_white, LINE_XXOO);
-        const std::string spacer(maxlen, ' ');
-        for (size_t i = 0; i < corner_text.size(); i++) {
-            const auto& pr = corner_text[i];
-            // clear line, print line, print vertical line on each side.
-            mvwputch(w, point(1, i + 2), c_white, LINE_XOXO);
-            mvwprintz(w, point(2, i + 2), c_yellow, spacer);
-            nc_color default_color = pr.first;
-            print_colored_text(
-                w, point(2, i + 2), default_color, pr.first, pr.second, report_color_error::no);
-            mvwputch(w, point(maxlen + 2, i + 2), c_white, LINE_XOXO);
-        }
-        mvwputch(w, point(maxlen + 2, 1), c_white, LINE_OOXX);
-        for (int i = 0; i <= maxlen; i++) {
-            mvwputch(w, point(i + 2, corner_text.size() + 2), c_white, LINE_OXOX);
-        }
-        mvwputch(w, point(maxlen + 2, corner_text.size() + 2), c_white, LINE_XOOX);
-    }
-
-    if (!sZoneName.empty() && tripointZone.xy() == center.xy()) {
-        std::string sTemp = _("Zone:");
-        sTemp += " " + sZoneName;
-
-        const int length = utf8_width(sTemp);
-        for (int i = 0; i <= length; i++) {
-            mvwputch(w, point(i, om_map_height - 2), c_white, LINE_OXOX);
-        }
-
-        mvwprintz(w, point(0, om_map_height - 1), c_yellow, sTemp);
-        mvwputch(w, point(length, om_map_height - 2), c_white, LINE_OOXX);
-        mvwputch(w, point(length, om_map_height - 1), c_white, LINE_XOXO);
-    }
-
-    // draw nice crosshair around the cursor
-    if (blink && !uistate.place_terrain && !uistate.place_special) {
-        mvwputch(w, point(om_half_width - 1, om_half_height - 1), c_light_gray, LINE_OXXO);
-        mvwputch(w, point(om_half_width + 1, om_half_height - 1), c_light_gray, LINE_OOXX);
-        mvwputch(w, point(om_half_width - 1, om_half_height + 1), c_light_gray, LINE_XXOO);
-        mvwputch(w, point(om_half_width + 1, om_half_height + 1), c_light_gray, LINE_XOOX);
-    }
-    // Done with all drawing!
-    wnoutrefresh(w);
-    // Set cursor for screen readers
-    ui.set_cursor(w, point(om_half_width, om_half_height));
-}
-
-static void draw_om_sidebar(
-    const catacurses::window& wbar, const tripoint_abs_omt& center, const tripoint_abs_omt& orig,
-    bool /* blink */, bool fast_scroll, input_context* inp_ctxt, const draw_data_t& data) {
-    avatar& player_character = get_avatar();
-    // Debug vision allows seeing everything
-    const bool has_debug_vision = player_character.has_trait(trait_DEBUG_NIGHTVISION);
-    // sight_points is hoisted for speed reasons.
-    const int sight_points =
-        !has_debug_vision
-            ? player_character.overmap_sight_range(g->light_level(player_character.bub_pos().z()))
-            : 100;
-    const bool center_seen = has_debug_vision || ACTIVE_OVERMAP_BUFFER.seen(center);
-    const tripoint_abs_omt target = player_character.get_active_mission_target();
-    const bool has_target = target != overmap::invalid_tripoint;
-    const bool viewing_weather = uistate.overmap_debug_weather || uistate.overmap_visible_weather;
-
-    // If we're debugging monster groups, find the monster group we've selected
-    std::vector<mongroup*> mgroups;
-    if (uistate.overmap_debug_mongroup) {
-        mgroups = ACTIVE_OVERMAP_BUFFER.monsters_at(center);
-        for (const auto& mgp : mgroups) {
-            if (mgp->horde) { break; }
-        }
-    }
-
-    // Draw the vertical line
-    for (int j = 0; j < TERMY; j++) { mvwputch(wbar, point(0, j), c_white, LINE_XOXO); }
-
-    // Clear the legend
-    for (int i = 1; i < getmaxx(wbar); i++) {
-        for (int j = 0; j < TERMY; j++) { mvwputch(wbar, point(i, j), c_black, ' '); }
-    }
-
-    // Draw text describing the overmap tile at the cursor position.
-    int lines = 1;
-    if (center_seen) {
-        if (!mgroups.empty()) {
-            int line_number = 6;
-            for (const auto& mgroup : mgroups) {
-                mvwprintz(wbar, point(3, line_number++), c_blue, "  Species: %s",
-                          mgroup->type.c_str());
-                mvwprintz(wbar, point(3, line_number++), c_blue, "# monsters: %d",
-                          mgroup->population + mgroup->monsters.size());
-                if (!mgroup->horde) { continue; }
-                mvwprintz(wbar, point(3, line_number++), c_blue, "  Interest: %d", mgroup->interest);
-                mvwprintz(wbar, point(3, line_number++), c_blue, "  Behaviour: %s",
-                          mgroup->horde_behaviour);
-                mvwprintz(wbar, point(3, line_number), c_blue, "  Target: %s",
-                          mgroup->target.to_string());
-                mvwprintz(wbar, point(3, line_number++), c_red, "x");
-            }
-        } else {
-            const oter_id cur_oter_id = ACTIVE_OVERMAP_BUFFER.ter(center);
-            const regional_settings& sidebar_region = ACTIVE_OVERMAP_BUFFER.get_settings(center);
-            const bool sidebar_has_display = !sidebar_region.display_oter.is_empty();
-            const oter_id default_oter_id = sidebar_region.default_oter.id();
-            const oter_id render_oter_id =
-                (sidebar_has_display && cur_oter_id == default_oter_id)
-                    ? sidebar_region.display_oter.id()
-                    : cur_oter_id;
-            const oter_t& ter = render_oter_id.obj();
-            const auto sm_pos = project_to<coords::sm>(center);
-
-            // NOLINTNEXTLINE(cata-use-named-point-constants)
-            mvwputch(wbar, point(1, 1), ter.get_color(), ter.get_symbol());
-
-            lines = fold_and_print(
-                wbar, point(3, 1), getmaxx(wbar) - 3, c_light_gray,
-                sidebar_has_display && cur_oter_id == default_oter_id
-                    ? ter.get_name()
-                    : ACTIVE_OVERMAP_BUFFER.get_description_at(sm_pos));
-        }
-    } else {
-        // NOLINTNEXTLINE(cata-use-named-point-constants)
-        mvwprintz(wbar, point(1, 1), c_dark_gray, _("# Unexplored"));
-    }
-
-    // Describe the weather conditions on the following line, if weather is visible
-    if (viewing_weather) {
-        const bool weather_is_visible =
-            center.z() >= 0
-            && (uistate.overmap_debug_weather
-                || player_character.overmap_los(
-                    tripoint_abs_omt(center.xy(), OVERMAP_HEIGHT), sight_points * 2));
-        if (weather_is_visible) {
-            // NOLINTNEXTLINE(cata-use-named-point-constants)
-            mvwprintz(wbar, point(3, ++lines), get_weather_at_point(center.xy())->color,
-                      get_weather_at_point(center.xy())->name.translated());
-        } else {
-            // NOLINTNEXTLINE(cata-use-named-point-constants)
-            mvwprintz(wbar, point(1, ++lines), c_dark_gray, _("# Weather unknown"));
-        }
-    }
-
-    if (data.debug_editor && center_seen) {
-        const oter_t& oter = ACTIVE_OVERMAP_BUFFER.ter(center).obj();
-        mvwprintz(wbar, point(1, ++lines), c_white, _("oter: %s (rot %d)"), oter.id.str(),
-                  oter.get_rotation());
-        mvwprintz(wbar, point(1, ++lines), c_white, _("oter_type: %s"), oter.get_type_id().str());
-
-        for (cube_direction dir : all_enum_values<cube_direction>()) {
-            if (std::string* join = ACTIVE_OVERMAP_BUFFER.join_used_at({center, dir})) {
-                mvwprintz(wbar, point(1, ++lines), c_white, _("join %s: %s"),
-                          io::enum_to_string(dir), *join);
-            }
-        }
-        std::optional<mapgen_arguments>* args = ACTIVE_OVERMAP_BUFFER.mapgen_args(center);
-        if (args) {
-            if (*args) {
-                for (const std::pair<const std::string, cata_variant>& arg : (**args).map) {
-                    mvwprintz(wbar, point(1, ++lines), c_white, "%s = %s", arg.first,
-                              arg.second.get_string());
-                }
-            } else {
-                mvwprintz(wbar, point(1, ++lines), c_white, _("args not yet set"));
-            }
-        }
-    }
-
-    if (has_target) {
-        const int distance = rl_dist(center, target);
-        mvwprintz(wbar, point(1, ++lines), c_white, _("Distance to active mission:"));
-        mvwprintz(wbar, point(1, ++lines), c_white, _("%d tiles"), distance);
-
-        const int above_below = target.z() - orig.z();
-        std::string msg;
-        if (above_below > 0) {
-            msg = _("Above us");
-        } else if (above_below < 0) {
-            msg = _("Below us");
-        }
-        if (above_below != 0) { mvwprintz(wbar, point(1, ++lines), c_white, _("%s"), msg); }
-    }
-
-    // Show mission targets on this location
-    for (auto& mission : player_character.get_active_missions()) {
-        if (mission->get_target() == center) {
-            mvwprintz(wbar, point(1, ++lines), c_white, mission->name());
-        }
-    }
-
-    mvwprintz(wbar, point(1, 12), c_magenta, _("Use movement keys to pan."));
-    mvwprintz(wbar, point(1, 13), c_magenta, _("Press W to preview route."));
-    mvwprintz(wbar, point(1, 14), c_magenta, _("Press again to confirm."));
-    if (inp_ctxt != nullptr) {
-        int y = 16;
-
-        const auto print_hint = [&](const std::string& action, nc_color color = c_magenta) {
-            y += fold_and_print(
-                wbar, point(1, y), getmaxx(wbar) - 1, color,
-                string_format(
-                    _("%s - %s"), inp_ctxt->get_desc(action), inp_ctxt->get_action_name(action)));
-        };
-
-        if (data.debug_editor) {
-            print_hint("PLACE_TERRAIN", c_light_blue);
-            print_hint("PLACE_SPECIAL", c_light_blue);
-            print_hint("SET_SPECIAL_ARGS", c_light_blue);
-            ++y;
-        }
-
-        const bool show_overlays = uistate.overmap_show_overlays || uistate.overmap_blinking;
-        const bool is_explored = ACTIVE_OVERMAP_BUFFER.is_explored(center);
-        const bool is_path = ACTIVE_OVERMAP_BUFFER.is_path(center);
-
-        print_hint("LEVEL_UP");
-        print_hint("LEVEL_DOWN");
-        print_hint("CENTER");
-        print_hint("SEARCH");
-        print_hint("CREATE_NOTE");
-        print_hint("DELETE_NOTE");
-        print_hint("LIST_NOTES");
-        print_hint("MISSIONS");
-        print_hint("TOGGLE_MAP_NOTES", uistate.overmap_show_map_notes ? c_pink : c_magenta);
-        print_hint("TOGGLE_BLINKING", uistate.overmap_blinking ? c_pink : c_magenta);
-        print_hint("TOGGLE_OVERLAYS", show_overlays ? c_pink : c_magenta);
-        print_hint("TOGGLE_LAND_USE_CODES",
-                   uistate.overmap_show_land_use_codes ? c_pink : c_magenta);
-        print_hint("TOGGLE_CITY_LABELS", uistate.overmap_show_city_labels ? c_pink : c_magenta);
-        print_hint("TOGGLE_HORDES", uistate.overmap_show_hordes ? c_pink : c_magenta);
-        print_hint("TOGGLE_EXPLORED", is_explored ? c_pink : c_magenta);
-        print_hint("TOGGLE_MARK_PATH", is_path ? c_pink : c_magenta);
-        print_hint("TOGGLE_FAST_SCROLL", fast_scroll ? c_pink : c_magenta);
-        print_hint("TOGGLE_FOREST_TRAILS", uistate.overmap_show_forest_trails ? c_pink : c_magenta);
-        print_hint("TOGGLE_OVERMAP_WEATHER", uistate.overmap_visible_weather ? c_pink : c_magenta);
-        print_hint("TOGGLE_DEFAULT_0", uistate.overmap_default_0 ? c_pink : c_magenta);
-        print_hint("SET_CUSTOM_WAYPOINT", player_character.custom_waypoint ? c_pink : c_magenta);
-        print_hint("HELP_KEYBINDINGS");
-        print_hint("QUIT");
-    }
-
-    // Display dimension name above the coordinate line
-    std::string dim_name;
-    if (const dimension_info* dim = g->get_current_dimension_info()) {
-        dim_name =
-            dim->display_name.empty()
-                ? (dim->world_type.is_valid()
-                       ? dim->world_type.obj().name.translated()
-                       : dim->id.str())
-                : dim->display_name;
-    }
-    mvwprintz(wbar, point(1, getmaxy(wbar) - 2), c_cyan, dim_name);
-
-    mvwprintz(wbar, point(1, getmaxy(wbar) - 1), c_red, _("LEVEL %i, %s"), center.z(),
-              fmt_omt_coords(center));
-
-    wnoutrefresh(wbar);
-}
-
-#if defined(TILES)
-tiles_redraw_info redraw_info;
-#endif
-
-static void draw(
-    ui_adaptor& ui, const tripoint_abs_omt& center, const tripoint_abs_omt& orig, bool blink,
-    bool show_explored, bool fast_scroll, input_context* inp_ctxt, const draw_data_t& data,
-    grids_draw_data& grids_data) {
-    draw_om_sidebar(g->w_omlegend, center, orig, blink, fast_scroll, inp_ctxt, data);
-    if (!use_tiles || !use_tiles_overmap) {
-        draw_ascii(ui, g->w_overmap, center, orig, blink, show_explored, fast_scroll, inp_ctxt,
-                   data, grids_data);
-    } else {
-#ifdef TILES
-        redraw_info = tiles_redraw_info{center, blink};
-        werase(g->w_overmap);
-        // trigger the actual redraw code in sdltiles.cpp
-        wnoutrefresh(g->w_overmap);
-#endif // TILES
-    }
-}
 
 static void create_note(const tripoint_abs_omt& curs) {
     std::string color_notes = _("Color codes: ");
@@ -1647,8 +831,7 @@ static void create_note(const tripoint_abs_omt& curs) {
 }
 
 // if false, search yielded no results
-static auto search(const ui_adaptor& om_ui, tripoint_abs_omt& curs, const tripoint_abs_omt& orig)
-    -> bool {
+static auto search(tripoint_abs_omt& curs, const tripoint_abs_omt& orig) -> bool {
     std::string term =
         string_input_popup()
             .title(_("Search term:"))
@@ -1699,17 +882,6 @@ static auto search(const ui_adaptor& om_ui, tripoint_abs_omt& curs, const tripoi
     // Navigate through results
     const tripoint_abs_omt prev_curs = curs;
 
-    catacurses::window w_search;
-
-    ui_adaptor ui;
-    int search_width = OVERMAP_LEGEND_WIDTH - 1;
-    ui.on_screen_resize([&](ui_adaptor& ui) {
-        w_search = catacurses::newwin(13, search_width, point(TERMX - search_width, 3));
-
-        ui.position_from_window(w_search);
-    });
-    ui.mark_resize();
-
     input_context ctxt("OVERMAP_SEARCH");
     ctxt.register_action("NEXT_TAB", to_translation("Next result"));
     ctxt.register_action("PREV_TAB", to_translation("Previous result"));
@@ -1717,49 +889,6 @@ static auto search(const ui_adaptor& om_ui, tripoint_abs_omt& curs, const tripoi
     ctxt.register_action("QUIT");
     ctxt.register_action("HELP_KEYBINDINGS");
     ctxt.register_action("ANY_INPUT");
-
-    ui.on_redraw([&](const ui_adaptor&) {
-        // Draw search box
-
-        int a = utf8_width(_("Search:"));
-        int b = utf8_width(_("Result:"));
-        int c = utf8_width(_("Results:"));
-        int d = utf8_width(_("Direction:"));
-        int align_width = 0;
-        int align_w_value[4] = {a, b, c, d};
-        for (int n : align_w_value) {
-            if (n > align_width) { align_width = n + 2; }
-        }
-
-        // NOLINTNEXTLINE(cata-use-named-point-constants)
-        mvwprintz(w_search, point(1, 1), c_light_blue, _("Search:"));
-        mvwprintz(w_search, point(align_width, 1), c_light_red, "%s", term);
-
-        mvwprintz(w_search, point(1, 2), c_light_blue,
-                  locations.size() == 1 ? _("Result:") : _("Results:"));
-        mvwprintz(w_search, point(align_width, 2), c_light_red, "%d/%d     ", i + 1,
-                  locations.size());
-
-        mvwprintz(w_search, point(1, 3), c_light_blue, _("Direction:"));
-        mvwprintz(
-            w_search, point(align_width, 3), c_light_red, "%d %s",
-            static_cast<int>(trig_dist(orig, tripoint_abs_omt(locations[i], orig.z()))),
-            direction_name_short(direction_from(orig, tripoint_abs_omt(locations[i], orig.z()))));
-
-        if (locations.size() > 1) {
-            fold_and_print(
-                w_search, point(1, 6), search_width, c_white,
-                _("Press [<color_yellow>%s</color>] or [<color_yellow>%s</color>] "
-                  "to cycle through search results."),
-                ctxt.get_desc("NEXT_TAB"), ctxt.get_desc("PREV_TAB"));
-        }
-        fold_and_print(w_search, point(1, 10), search_width, c_white,
-                       _("Press [<color_yellow>%s</color>] to confirm."), ctxt.get_desc("CONFIRM"));
-        fold_and_print(w_search, point(1, 11), search_width, c_white,
-                       _("Press [<color_yellow>%s</color>] to quit."), ctxt.get_desc("QUIT"));
-        draw_border(w_search);
-        wnoutrefresh(w_search);
-    });
 
     const auto screen = ec::screen_scope(
         ctxt, "overmap_search",
@@ -1788,8 +917,6 @@ static auto search(const ui_adaptor& om_ui, tripoint_abs_omt& curs, const tripoi
     do {
         curs.x() = locations[i].x();
         curs.y() = locations[i].y();
-        om_ui.invalidate_ui();
-        ui_manager::redraw();
         action = ctxt.handle_input(get_option<int>("BLINK_SPEED"));
         if (uistate.overmap_blinking) {
             uistate.overmap_show_overlays = !uistate.overmap_show_overlays;
@@ -1800,14 +927,12 @@ static auto search(const ui_adaptor& om_ui, tripoint_abs_omt& curs, const tripoi
             i = (i + locations.size() - 1) % locations.size();
         } else if (action == "QUIT") {
             curs = prev_curs;
-            om_ui.invalidate_ui();
         }
     } while (action != "CONFIRM" && action != "QUIT");
     return true;
 }
 
-static void place_ter_or_special(
-    const ui_adaptor& om_ui, tripoint_abs_omt& curs, const std::string& om_action) {
+static void place_ter_or_special(tripoint_abs_omt& curs, const std::string& om_action) {
     uilist pmenu;
     // This simplifies overmap_special selection using uilist
     std::vector<const overmap_special*> oslist;
@@ -1836,16 +961,6 @@ static void place_ter_or_special(
     pmenu.query();
 
     if (pmenu.ret >= 0) {
-        catacurses::window w_editor;
-
-        ui_adaptor ui;
-        ui.on_screen_resize([&](ui_adaptor& ui) {
-            w_editor = catacurses::newwin(15, 27, point(TERMX - 27, 3));
-
-            ui.position_from_window(w_editor);
-        });
-        ui.mark_resize();
-
         input_context ctxt("OVERMAP_EDITOR");
         ctxt.register_directions();
         ctxt.register_action("CONFIRM");
@@ -1873,39 +988,6 @@ static void place_ter_or_special(
                 }
             }
         }
-
-        ui.on_redraw([&](const ui_adaptor&) {
-            draw_border(w_editor);
-            if (terrain) {
-                // NOLINTNEXTLINE(cata-use-named-point-constants)
-                mvwprintz(w_editor, point(1, 1), c_white, _("Place overmap terrain:"));
-                mvwprintz(w_editor, point(1, 2), c_light_blue, "                         ");
-                mvwprintz(w_editor, point(1, 2), c_light_blue, uistate.place_terrain->id.c_str());
-            } else {
-                mvwprintz(w_editor, point_south_east, c_white, _("Place overmap special:"));
-                mvwprintz(w_editor, point(1, 2), c_light_blue, "                         ");
-                mvwprintz(w_editor, point(1, 2), c_light_blue, uistate.place_special->id.c_str());
-            }
-            const std::string& rotation = om_direction::name(uistate.omedit_rotation);
-
-            mvwprintz(w_editor, point(1, 3), c_light_gray, "                         ");
-            mvwprintz(w_editor, point(1, 3), c_light_gray, _("Rotation: %s %s"), rotation,
-                      can_rotate ? "" : _("(fixed)"));
-            mvwprintz(w_editor, point(1, 5), c_red, _("Areas highlighted in red"));
-            mvwprintz(w_editor, point(1, 6), c_red, _("already have map content"));
-            // NOLINTNEXTLINE(cata-text-style): single space after period for compactness
-            mvwprintz(w_editor, point(1, 7), c_red, _("generated. Their overmap"));
-            mvwprintz(w_editor, point(1, 8), c_red, _("id will change, but not"));
-            mvwprintz(w_editor, point(1, 9), c_red, _("their contents."));
-            if ((terrain && uistate.place_terrain->is_rotatable())
-                || (!terrain && uistate.place_special->is_rotatable())) {
-                mvwprintz(w_editor, point(1, 11), c_white, _("[%s] Rotate"),
-                          ctxt.get_desc("ROTATE"));
-            }
-            mvwprintz(w_editor, point(1, 12), c_white, _("[%s] Apply"), ctxt.get_desc("CONFIRM"));
-            mvwprintz(w_editor, point(1, 13), c_white, _("[ESCAPE/Q] Cancel"));
-            wnoutrefresh(w_editor);
-        });
 
         const auto screen = ec::screen_scope(
             ctxt, "overmap_editor", {.view = [&](const ec::boundary_state&) {
@@ -1937,9 +1019,6 @@ static void place_ter_or_special(
 
         std::string action;
         do {
-            om_ui.invalidate_ui();
-            ui_manager::redraw();
-
             action = ctxt.handle_input(get_option<int>("BLINK_SPEED"));
 
             if (const std::optional<tripoint_rel_ms> vec = ctxt.get_direction(action)) {
@@ -2060,7 +1139,7 @@ static auto get_overmap_path_to(const tripoint_abs_omt dest, bool driving)
 }
 
 auto curses_indexes(const nc_color& color) -> curses_indexes_pair {
-#if defined(TILES) || defined(_WIN32)
+#if defined(_WIN32)
     const auto& pair = cata_cursesport::colorpairs[color.to_color_pair_index()];
 #else
     const auto pair = ncurses::color_pair(color);
@@ -2098,8 +1177,6 @@ static auto display(const tripoint_abs_omt& orig, const draw_data_t& data = draw
 
         to_overmap_font_dimension(OVERMAP_WINDOW_WIDTH, OVERMAP_WINDOW_HEIGHT);
 
-        g->w_omlegend = catacurses::newwin(
-            OVERMAP_WINDOW_TERM_HEIGHT, OVERMAP_LEGEND_WIDTH, point(OVERMAP_WINDOW_TERM_WIDTH, 0));
         g->w_overmap = catacurses::newwin(OVERMAP_WINDOW_HEIGHT, OVERMAP_WINDOW_WIDTH, point_zero);
 
         ui.position_from_window(catacurses::stdscr);
@@ -2176,10 +1253,6 @@ static auto display(const tripoint_abs_omt& orig, const draw_data_t& data = draw
         uistate.overmap_show_overlays = true;
     }
 
-    ui.on_redraw([&](ui_adaptor& ui) {
-        draw(ui, curs, orig, uistate.overmap_show_overlays, show_explored, fast_scroll, &ictxt,
-             data, grids_data);
-    });
 
     const auto screen = ec::screen_scope(
         ictxt, "overmap",
@@ -2202,7 +1275,7 @@ static auto display(const tripoint_abs_omt& orig, const draw_data_t& data = draw
     do {
 
         ui_manager::redraw();
-#if (defined TILES || defined _WIN32 || defined WINDOWS)
+#if defined(_WIN32) || defined(WINDOWS)
         int scroll_timeout = get_option<int>("EDGE_SCROLL");
         // If EDGE_SCROLL is disabled, it will have a value of -1.
         // blinking won't work if handle_input() is passed a negative integer.
@@ -2342,9 +1415,9 @@ static auto display(const tripoint_abs_omt& orig, const draw_data_t& data = draw
                 player_character.custom_waypoint = std::make_unique<tripoint_abs_omt>(curs);
             }
         } else if (action == "SEARCH") {
-            if (!search(ui, curs, orig)) { continue; }
+            if (!search(curs, orig)) { continue; }
         } else if (action == "PLACE_TERRAIN" || action == "PLACE_SPECIAL") {
-            place_ter_or_special(ui, curs, action);
+            place_ter_or_special(curs, action);
         } else if (action == "SET_SPECIAL_ARGS") {
             set_special_args(curs);
         } else if (action == "MISSIONS") {

@@ -84,7 +84,7 @@ static std::string int_to_str( int number )
 
 bool is_mouse_enabled()
 {
-#if defined(_WIN32) && !defined(TILES)
+#if defined(_WIN32)
     return protocol_engine();
 #else
     return true;
@@ -1168,9 +1168,6 @@ action_id input_context::display_menu( const bool permit_execute_action )
     ctxt.register_action( "TEXT.HOME" );
     ctxt.register_action( "TEXT.END" );
     ctxt.register_action( "TEXT.DELETE" );
-#if defined( TILES )
-    ctxt.register_action( "TEXT.PASTE" );
-#endif
     ctxt.register_action( "TEXT.INPUT_FROM_FILE" );
     ctxt.register_action( "ANY_INPUT" );
 
@@ -1648,7 +1645,7 @@ void input_manager::wait_for_any_key()
     }
 }
 
-#if !(defined(TILES) || defined(_WIN32))
+#if !defined(_WIN32)
 // Also specify that we don't have a gamepad plugged in.
 bool gamepad_available()
 {

@@ -63,13 +63,13 @@ auto print_button( const catacurses::window &w, const button_options &opts ) -> 
 
 1. Issue link: fetch it with `gh`, then `git gtr new <type>/<issue-id>/<slug>` (`feat`, `fix`, `refactor`, `chore`, `build`, `ci`).
 2. Format touched files before building or testing (`just fmt <files>`). If only a broad target fits (`cmake --build build --target format`), revert unrelated formatter changes.
-3. Build the game: `just build [tiles|mcp|all] [--tests] [--no-sound]`. Add `--tests` to build the tests instead. Use `just run [tiles|mcp] [game args...]` and `just test` to rebuild and run. `just build mcp --tests` builds the headless engine's tests; `build-scripts/affected-tests.py --run FILE...` runs the ones that a change can reach. That build precompiles the standard headers, which hides a missing `#include <...>`; `build-scripts/check-includes.py [FILE...]` finds it.
+3. Build the headless engine: `just build [--tests] [--no-sound]`. Add `--tests` to build the tests instead. Use `just run [game args...]` and `just test` to rebuild and run. `build-scripts/affected-tests.py --run FILE...` runs the tests that a change can reach. This fork has no tiles or curses frontend; a client draws the game. `just build` precompiles the standard headers, which hides a missing `#include <...>`; `build-scripts/check-includes.py [FILE...]` finds it.
 4. Add/update Catch2 tests in `tests/` and run checks:
    ```sh
-   just test tiles "[optional-filter]"  # rebuild the tests, then run them
+   just test "[optional-filter]"  # rebuild the tests, then run them
    ./build-scripts/lint-json.sh
-   just run tiles --check-mods
-   just build tiles  # regenerates lua_annotations.lua and docs/en/mod/lua/reference/lua.md when the binary relinks
+   just run --check-mods
+   just run --lua-doc docs/en/mod/lua/reference/lua.md --lua-types lua_annotations.lua  # regenerates both
    ```
    UI regression tests follow the production refresh path; do not prepare layout or paging manually.
    Each new test needs a short `///` comment that a developer new to that code can follow: what it checks, why, and how.

@@ -63,6 +63,12 @@ auto offers(const ec::screen_view& screen, const std::string& id) -> bool {
 auto has(const std::vector<std::string>& ids, const std::string& id) -> bool {
     return std::ranges::contains(ids, id);
 }
+auto mode_of(const ec::screen_view& screen, const std::string& id) -> std::string {
+    const auto& stats = body_of<ec::panel_body>(screen, id).stats;
+    const auto found = std::ranges::find(stats, "mode", &ec::panel_stat::key);
+    REQUIRE(found != stats.end());
+    return found->value;
+}
 auto fresh_avatar() -> avatar& {
     clear_all_state();
     clear_map();
@@ -88,6 +94,9 @@ TEST_CASE(
             switch (stage++) {
                 case 0:
                     CHECK(screen.kind == "perks");
+                    // They only scrolled the drawn description.
+                    CHECK_FALSE(offers(screen, "PAGE_UP"));
+                    CHECK_FALSE(offers(screen, "PAGE_DOWN"));
                     CHECK(tab_ids(screen, "perks:tabs")
                           == std::vector<std::string>{"category:Profession"});
                     CHECK(selected_tab(screen, "perks:tabs") == "category:Profession");
@@ -146,10 +155,16 @@ TEST_CASE(
                     return invoke_event(screen, "bionics:tab", {.row = "active"});
                 }
                 case 2:
+                    return run_action("REASSIGN");
+                case 3:
+                    CHECK(mode_of(screen, "bionics").find("SPACE") != std::string::npos);
+                    return run_action("REASSIGN");
+                case 4:
+                    CHECK(mode_of(screen, "bionics").find("SPACE") == std::string::npos);
                     REQUIRE(offers(screen, "bn:activate:bionics:pick"));
                     return invoke_event(
                         screen, "bn:activate:bionics:pick", {.row = "bionic:bio_flashlight"});
-                case 3:
+                case 5:
                     CHECK(screen.kind == "bionics");
                     CHECK(you.has_active_bionic(bionic_id("bio_flashlight")));
                     return run_action("QUIT");
@@ -158,7 +173,7 @@ TEST_CASE(
                     return run_action("QUIT");
             }
         });
-    CHECK(stage == 4);
+    CHECK(stage == 6);
 }
 
 /// The mutations menu lists passive and active traits under two tabs. A client shows the active
@@ -189,6 +204,12 @@ TEST_CASE(
                           == std::vector<std::string>{"trait:" + active.str()});
                     CHECK(text_of(screen, "mutations:detail").find(active->name())
                           != std::string::npos);
+                    return run_action("TOGGLE_EXAMINE");
+                case 2:
+                    CHECK(mode_of(screen, "mutations") == "Examining");
+                    return run_action("TOGGLE_EXAMINE");
+                case 3:
+                    CHECK(mode_of(screen, "mutations") == "Activating");
                     REQUIRE(offers(screen, "bn:activate:mutations:pick"));
                     return invoke_event(
                         screen, "bn:activate:mutations:pick", {.row = "trait:" + active.str()});
@@ -197,7 +218,7 @@ TEST_CASE(
                     return run_action("QUIT");
             }
         });
-    CHECK(stage == 2);
+    CHECK(stage == 4);
     CHECK_FALSE(you.has_active_mutation(active));
 }
 
@@ -218,7 +239,12 @@ TEST_CASE(
             switch (stage++) {
                 case 0: {
                     CHECK(screen.kind == "armor_layers");
+                    // They only scrolled the drawn right list.
+                    CHECK_FALSE(offers(screen, "PREV_TAB"));
+                    CHECK_FALSE(offers(screen, "NEXT_TAB"));
                     CHECK(selected_tab(screen, "armor:tabs") == "part:all");
+                    CHECK(body_of<ec::panel_body>(screen, "armor:protection").subtitle
+                          == "(Innermost) → (Outermost)");
                     const auto worn = row_ids(screen, "armor:worn");
                     CHECK(has(worn, "worn:test_pants_fur"));
                     CHECK(has(worn, "worn:test_longshirt"));
@@ -281,13 +307,29 @@ TEST_CASE(
                         std::ranges::any_of(row_ids(screen, "character:rows"), [](const auto& id) {
                             return id.starts_with("skill:");
                         }));
+                    return invoke_event(screen, "character:tab", {.row = "encumbrance"});
+                case 3: {
+                    const auto& rows = body_of<ec::list_body>(screen, "character:rows").rows;
+                    REQUIRE_FALSE(rows.empty());
+                    CHECK(rows.front().columns.size() == 3U);
+                    CHECK_FALSE(text_of(screen, "character:info").empty());
+                    const auto& stats = body_of<ec::panel_body>(screen, "character").stats;
+                    CHECK(std::ranges::contains(stats, "move_cost", &ec::panel_stat::key));
+                    CHECK(std::ranges::contains(stats, "speed", &ec::panel_stat::key));
+                    CHECK_FALSE(std::ranges::contains(stats, "bionic_power", &ec::panel_stat::key));
+                    return invoke_event(screen, "character:tab", {.row = "bionics"});
+                }
+                case 4:
+                    CHECK(std::ranges::contains(
+                        body_of<ec::panel_body>(screen, "character").stats, "bionic_power",
+                        &ec::panel_stat::key));
                     return run_action("QUIT");
                 default:
                     FAIL("the character sheet outlived its quit");
                     return run_action("QUIT");
             }
         });
-    CHECK(stage == 3);
+    CHECK(stage == 5);
 }
 
 /// The item examine menu lists the actions it offers beside the item's info. Each row names the
@@ -331,7 +373,7 @@ TEST_CASE(
 /// The faction screen shows its four lists as tabs. With no follower near, a client cannot take
 /// over one, and showing another tab swaps the list as the native tab keys do.
 TEST_CASE("the faction screen publishes its tabs", "[character_screens][engine_client_component]") {
-    fresh_avatar();
+    fresh_avatar().set_knows_creature_type(mtype_id("mon_zombie"));
     const auto guard = screen_guard{};
     auto stage = 0;
     open_stack(
@@ -349,6 +391,10 @@ TEST_CASE("the faction screen publishes its tabs", "[character_screens][engine_c
                     return invoke_event(screen, "factions:tab", {.row = "creatures"});
                 case 1:
                     CHECK(selected_tab(screen, "factions:tabs") == "creatures");
+                    CHECK(has(row_ids(screen, "factions:rows"), "monster:mon_zombie"));
+                    CHECK(
+                        text_of(screen, "factions:detail").find("Difficulty") != std::string::npos);
+                    CHECK(text_of(screen, "factions:detail").find("Senses") != std::string::npos);
                     return run_action("QUIT");
                 default:
                     FAIL("the faction screen outlived its quit");

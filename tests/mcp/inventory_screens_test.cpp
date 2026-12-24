@@ -481,35 +481,44 @@ TEST_CASE(
     const auto bit_row = std::string{"item:test_platinum_bit"};
     const auto guard = screen_guard{};
     auto stage = 0;
-    open_stack([&] { create_advanced_inv(); },
-               [&](const snapshot_t&, const ec::screen_view& screen) {
-                   switch (stage++) {
-                       case 0:
-                           CHECK(screen.kind == "advanced_inventory");
-                           CHECK(screen.role == "screen");
-                           CHECK(screen.focus_component == "aim:left:items");
-                           CHECK(has_row(screen, "aim:left:items", cube_row));
-                           CHECK(has_row(screen, "aim:right:items", bit_row));
-                           CHECK(row_named(screen, "aim:left:items", cube_row).item);
-                           CHECK(row_named(screen, "aim:right:items", bit_row).item);
-                           CHECK(offers(screen, "MOVE_ITEM_STACK"));
-                           REQUIRE(offers(screen, "aim:right:select"));
-                           return invoke_event(screen, "aim:right:select", {.row = bit_row});
-                       case 1:
-                           CHECK(screen.focus_component == "aim:right:items");
-                           CHECK(screen.focus_row == bit_row);
-                           CHECK(row_named(screen, "aim:right:items", bit_row).selected);
-                           check_same_at_both_sizes();
-                           return invoke_event(screen, "aim:left:filter", {.text = "zzz"});
-                       case 2:
-                           CHECK(body_of<ec::list_body>(screen, "aim:left:items").filter == "zzz");
-                           CHECK_FALSE(has_row(screen, "aim:left:items", cube_row));
-                           CHECK(has_row(screen, "aim:right:items", bit_row));
-                           return run_action("QUIT");
-                       default:
-                           FAIL_CHECK("the screen reads input after it closed");
-                           return run_action("QUIT");
-                   }
-               });
+    open_stack(
+        [&] { create_advanced_inv(); },
+        [&](const snapshot_t&, const ec::screen_view& screen) {
+            switch (stage++) {
+                case 0:
+                    CHECK(screen.kind == "advanced_inventory");
+                    CHECK(screen.role == "screen");
+                    CHECK(screen.focus_component == "aim:left:items");
+                    CHECK(has_row(screen, "aim:left:items", cube_row));
+                    CHECK(has_row(screen, "aim:right:items", bit_row));
+                    CHECK(row_named(screen, "aim:left:items", cube_row).item);
+                    CHECK(row_named(screen, "aim:right:items", bit_row).item);
+                    CHECK(offers(screen, "MOVE_ITEM_STACK"));
+                    REQUIRE(offers(screen, "aim:right:select"));
+                    {
+                        const auto& stats = body_of<ec::panel_body>(screen, "aim:left").stats;
+                        CHECK(std::ranges::contains(
+                            stats, std::string{"filter_autoreset"}, &ec::panel_stat::key));
+                        // Nothing carried can be put away into a vehicle.
+                        CHECK(std::ranges::contains(
+                            screen.denials, std::string{"TOGGLE_VEH"}, &ec::denial::id));
+                    }
+                    return invoke_event(screen, "aim:right:select", {.row = bit_row});
+                case 1:
+                    CHECK(screen.focus_component == "aim:right:items");
+                    CHECK(screen.focus_row == bit_row);
+                    CHECK(row_named(screen, "aim:right:items", bit_row).selected);
+                    check_same_at_both_sizes();
+                    return invoke_event(screen, "aim:left:filter", {.text = "zzz"});
+                case 2:
+                    CHECK(body_of<ec::list_body>(screen, "aim:left:items").filter == "zzz");
+                    CHECK_FALSE(has_row(screen, "aim:left:items", cube_row));
+                    CHECK(has_row(screen, "aim:right:items", bit_row));
+                    return run_action("QUIT");
+                default:
+                    FAIL_CHECK("the screen reads input after it closed");
+                    return run_action("QUIT");
+            }
+        });
     CHECK(stage == 3);
 }

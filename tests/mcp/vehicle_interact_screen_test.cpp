@@ -147,6 +147,21 @@ TEST_CASE(
                     CHECK(parts.selection == "none");
                     CHECK(has_stat(screen, "mass"));
                     CHECK(has_stat(screen, "cargo"));
+                    // They only scrolled the drawn panes.
+                    CHECK_FALSE(std::ranges::contains(
+                        screen.affordances, std::string{"PARTS_LIST_DOWN"}, &ec::affordance::id));
+                    {
+                        // The headings and columns the drawn overview had.
+                        const auto& overview = list_of(screen, "veh:overview").rows;
+                        const auto engines =
+                            std::ranges::find(overview, "section:ENGINE", &ec::row::id);
+                        REQUIRE(engines != overview.end());
+                        CHECK(engines->label.starts_with("Engines: Safe"));
+                        REQUIRE(std::next(engines) != overview.end());
+                        CHECK(std::ranges::contains(
+                            std::next(engines)->columns, std::string{"use"},
+                            &game_client::interaction_column::key));
+                    }
                     // A bicycle has no liquid to siphon and no solid fuel to unload.
                     CHECK_FALSE(affordance_of(screen, "SIPHON").enabled);
                     CHECK_FALSE(affordance_of(screen, "SIPHON").denial.empty());
@@ -243,6 +258,7 @@ TEST_CASE(
                            CHECK(tabs.select == "veh:install:tab");
                            const auto& list = list_of(screen, "veh:install:list");
                            REQUIRE_FALSE(list.rows.empty());
+                           CHECK(list.rows.front().columns.size() == 1U);
                            CHECK(list.filterable);
                            CHECK(screen.focus_component == "veh:install:list");
                            CHECK(screen.focus_row == list.rows.front().id);
@@ -279,5 +295,39 @@ TEST_CASE(
     CHECK(stage == 6);
     REQUIRE(act != nullptr);
     CHECK(act->is_null());
+    clear_vehicles();
+}
+
+/// The drawn overview gave the batteries' net power and each battery's capacity and charge.
+TEST_CASE(
+    "the vehicle screen publishes the charge of each battery",
+    "[vehicle_interact_screen][engine_client_component]") {
+    const auto turn = restore_on_out_of_scope<time_point>{calendar::turn};
+    bicycle_beside_avatar();
+    clear_vehicles();
+    auto& you = get_avatar();
+    auto* const veh = get_map().add_vehicle(
+        vproto_id("bicycle_electric_test"), you.bub_pos() + tripoint_rel_ms(5, 0, 0), 0_degrees,
+        100, 0);
+    REQUIRE(veh != nullptr);
+    const auto guard = screen_guard{};
+    auto stage = 0;
+    open_stack(
+        [&] { veh_interact::run(*veh, tripoint_mnt_veh::zero()); },
+        [&](const snapshot_t&, const ec::screen_view& screen) {
+            ++stage;
+            const auto& overview = list_of(screen, "veh:overview").rows;
+            const auto heading = std::ranges::find(overview, "section:BATTERY", &ec::row::id);
+            REQUIRE(heading != overview.end());
+            CHECK(heading->label.starts_with("Batteries: "));
+            REQUIRE(std::next(heading) != overview.end());
+            const auto& columns = std::next(heading)->columns;
+            CHECK(std::ranges::contains(
+                columns, std::string{"capacity"}, &game_client::interaction_column::key));
+            CHECK(std::ranges::contains(
+                columns, std::string{"status"}, &game_client::interaction_column::key));
+            return run_action("QUIT");
+        });
+    CHECK(stage == 1);
     clear_vehicles();
 }

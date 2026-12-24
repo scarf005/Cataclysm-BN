@@ -1,10 +1,6 @@
 #include "string_editor_window.h"
 #include "engine_client/engine_client_component.h"
 
-#if defined(TILES)
-#include "sdl/sdl_wrappers.h"
-#endif
-
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -13,7 +9,6 @@
 #include <SDL3/SDL.h>
 #include "cata_utility.h"
 #include "options.h"
-#include "sdltiles.h"
 #endif
 
 #include "replay/replay.h"
@@ -492,9 +487,6 @@ void string_editor_window::create_context()
     ctxt->register_action( "TEXT.PAGE_UP" );
     ctxt->register_action( "TEXT.PAGE_DOWN" );
     ctxt->register_action( "TEXT.DELETE" );
-#if defined(TILES)
-    ctxt->register_action( "TEXT.PASTE" );
-#endif
     ctxt->register_action( "TEXT.INPUT_FROM_FILE" );
     ctxt->register_action( "HELP_KEYBINDINGS" );
     ctxt->register_action( "ANY_INPUT" );
@@ -756,19 +748,9 @@ std::pair<bool, std::string> string_editor_window::query_string()
                    || !ev.text.empty() || ch == '\n' ) {
             // paste, input from file, or text input
             std::string entered;
-            // A replay records the key, not the clipboard or input.txt. Insert nothing while a
-            // session records or plays, so that playback gives the same text.
-            if( action == "TEXT.PASTE" ) {
-#if defined(TILES)
-                if( edit.empty() && !replay::active() ) {
-                    char *const clip = SDL_GetClipboardText();
-                    if( clip ) {
-                        entered = clip;
-                        SDL_free( clip );
-                    }
-                }
-#endif
-            } else if( action == "TEXT.INPUT_FROM_FILE" ) {
+            // A replay records the key, not input.txt. Insert nothing while a session records
+            // or plays, so that playback gives the same text.
+            if( action == "TEXT.INPUT_FROM_FILE" ) {
                 if( edit.empty() && !replay::active() ) {
                     entered = get_input_string_from_file();
                 }

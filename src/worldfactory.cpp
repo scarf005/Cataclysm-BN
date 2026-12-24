@@ -38,7 +38,6 @@
 #include "string_input_popup.h"
 #include "utils/string_utils.h"
 #include "translations.h"
-#include "ui_manager.h"
 #include "name.h"
 
 using namespace std::placeholders;
@@ -112,6 +111,8 @@ auto mod_rows( const std::vector<mod_id> &mods ) -> std::vector<ec::row>
 }
 
 /// The tabs of world generation, which the native tab bar names.
+} // namespace
+
 auto worldgen_tabs( const size_t current, ec::component child ) -> ec::component
 {
     constexpr auto ids = std::array{ "worldgen:mods", "worldgen:options", "worldgen:confirm" };
@@ -123,16 +124,14 @@ auto worldgen_tabs( const size_t current, ec::component child ) -> ec::component
     return ec::tabs( { .id = "worldgen:tabs", .tabs = std::move( tabs ), .child = std::move( child ) } );
 }
 
-} // namespace
-
 worldfactory::worldfactory()
     : active_world( nullptr )
     , mman_ui( *mman )
 {
     // prepare tab display order
-    tabs.emplace_back( std::bind( &worldfactory::show_worldgen_tab_modselection, this, _1, _2, _3 ) );
-    tabs.emplace_back( std::bind( &worldfactory::show_worldgen_tab_options, this, _1, _2, _3 ) );
-    tabs.emplace_back( std::bind( &worldfactory::show_worldgen_tab_confirm, this, _1, _2, _3 ) );
+    tabs.emplace_back( std::bind( &worldfactory::show_worldgen_tab_modselection, this, _1, _2 ) );
+    tabs.emplace_back( std::bind( &worldfactory::show_worldgen_tab_options, this, _1, _2 ) );
+    tabs.emplace_back( std::bind( &worldfactory::show_worldgen_tab_confirm, this, _1, _2 ) );
 }
 
 worldfactory::~worldfactory() = default;
@@ -162,30 +161,11 @@ WORLDINFO *worldfactory::make_new_world( bool show_prompt, const std::string &wo
     }
 
     if( show_prompt ) {
-        // set up window
-        catacurses::window wf_win;
-        ui_adaptor ui;
-
-        const auto init_windows = [&]( ui_adaptor & ui ) {
-            const int iMinScreenWidth = std::max( FULL_SCREEN_WIDTH, TERMX / 2 );
-            const int iOffsetX = TERMX > FULL_SCREEN_WIDTH ? ( TERMX - iMinScreenWidth ) / 2 : 0;
-            wf_win = catacurses::newwin( TERMY, iMinScreenWidth, point( iOffsetX, 0 ) );
-            ui.position_from_window( wf_win );
-        };
-        init_windows( ui );
-        ui.on_screen_resize( init_windows );
-
         int curtab = 0;
-
-        ui.on_redraw( [&]( const ui_adaptor & ) {
-            draw_worldgen_tabs( wf_win, static_cast<size_t>( curtab ) );
-            wnoutrefresh( wf_win );
-        } );
 
         const size_t numtabs = tabs.size();
         while( static_cast<size_t>( curtab ) < numtabs ) {
-            ui_manager::redraw();
-            curtab += tabs[curtab]( wf_win, retworld.get(), []() -> bool {
+            curtab += tabs[curtab]( retworld.get(), []() -> bool {
                 return query_yn( _( "Do you want to abort World Generation?" ) );
             } );
         }
@@ -376,133 +356,16 @@ WORLDINFO *worldfactory::pick_world( bool show_prompt, bool empty_only )
         return get_world( world_names[0] );
     }
 
-    const int iTooltipHeight = 3;
-    int iContentHeight = 0;
-    int iMinScreenWidth = 0;
-    size_t num_pages = 1;
-
-    std::map<int, bool> mapLines;
-    mapLines[3] = true;
-
+    // The rows a native page holds, which the tab and cursor keys move within.
+    const auto iContentHeight = TERMY - 6;
+    const auto num_pages = world_names.size() / iContentHeight + 1; // at least 1 page
     std::map<int, std::vector<std::string> > world_pages;
     size_t sel = 0, selpage = 0;
-
-    catacurses::window w_worlds_border;
-    catacurses::window w_worlds_tooltip;
-    catacurses::window w_worlds_header;
-    catacurses::window w_worlds;
-
-    ui_adaptor ui;
-
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        iContentHeight = TERMY - 3 - iTooltipHeight;
-        iMinScreenWidth = std::max( FULL_SCREEN_WIDTH, TERMX / 2 );
-        const int iOffsetX = TERMX > FULL_SCREEN_WIDTH ? ( TERMX - iMinScreenWidth ) / 2 : 0;
-        num_pages = world_names.size() / iContentHeight + 1; // at least 1 page
-
-        world_pages.clear();
-        size_t worldnum = 0;
-        for( size_t i = 0; i < num_pages; ++i ) {
-            for( int j = 0; j < iContentHeight && worldnum < world_names.size(); ++j ) {
-                world_pages[i].push_back( world_names[ worldnum++ ] );
-            }
+    for( size_t i = 0, worldnum = 0; i < num_pages; ++i ) {
+        for( int j = 0; j < iContentHeight && worldnum < world_names.size(); ++j ) {
+            world_pages[i].push_back( world_names[ worldnum++ ] );
         }
-
-        w_worlds_border  = catacurses::newwin( TERMY, iMinScreenWidth,
-                                               point( iOffsetX, 0 ) );
-        w_worlds_tooltip = catacurses::newwin( iTooltipHeight, iMinScreenWidth - 2,
-                                               point( 1 + iOffsetX, 1 ) );
-        w_worlds_header  = catacurses::newwin( 1, iMinScreenWidth - 2,
-                                               point( 1 + iOffsetX, 1 + iTooltipHeight ) );
-        w_worlds         = catacurses::newwin( iContentHeight, iMinScreenWidth - 2,
-                                               point( 1 + iOffsetX, iTooltipHeight + 2 ) );
-
-        ui.position_from_window( w_worlds_border );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        draw_border( w_worlds_border, BORDER_COLOR, _( " WORLD SELECTION " ) );
-        mvwputch( w_worlds_border, point( 0, 4 ), BORDER_COLOR, LINE_XXXO ); // |-
-        mvwputch( w_worlds_border, point( iMinScreenWidth - 1, 4 ), BORDER_COLOR, LINE_XOXX ); // -|
-
-        for( auto &mapLine : mapLines ) {
-            if( mapLine.second ) {
-                mvwputch( w_worlds_border, point( mapLine.first + 1, TERMY - 1 ), BORDER_COLOR,
-                          LINE_XXOX ); // _|_
-            }
-        }
-
-        wnoutrefresh( w_worlds_border );
-
-        for( int i = 0; i < getmaxx( w_worlds_border ); i++ ) {
-            if( mapLines[i] ) {
-                mvwputch( w_worlds_header, point( i, 0 ), BORDER_COLOR, LINE_OXXX );
-            } else {
-                mvwputch( w_worlds_header, point( i, 0 ), BORDER_COLOR, LINE_OXOX ); // Draw header line
-            }
-        }
-
-        wnoutrefresh( w_worlds_header );
-
-        //Clear the lines
-        for( int i = 0; i < iContentHeight; i++ ) {
-            for( int j = 0; j < getmaxx( w_worlds ); j++ ) {
-                if( mapLines[j] ) {
-                    mvwputch( w_worlds, point( j, i ), BORDER_COLOR, LINE_XOXO );
-                } else {
-                    mvwputch( w_worlds, point( j, i ), c_black, ' ' );
-                }
-
-                if( i < iTooltipHeight ) {
-                    mvwputch( w_worlds_tooltip, point( j, i ), c_black, ' ' );
-                }
-            }
-        }
-
-        //Draw World Names
-        for( size_t i = 0; i < world_pages[selpage].size(); ++i ) {
-            mvwprintz( w_worlds, point( 0, static_cast<int>( i ) ), c_white, "%d", i + 1 );
-            wmove( w_worlds, point( 4, static_cast<int>( i ) ) );
-
-            std::string world_name = ( world_pages[selpage] )[i];
-            WORLDINFO *world = get_world( world_name );
-            size_t saves_num = world->world_saves.size();
-
-            std::string text = string_format( "%s (%d)", world_name, saves_num );
-            nc_color col = c_white;
-
-            if( i == sel ) {
-                wprintz( w_worlds, c_yellow, ">> " );
-            } else {
-                wprintz( w_worlds, c_yellow, "   " );
-            }
-
-            wprintz( w_worlds, col, text );
-        }
-
-        //Draw Tabs
-        wmove( w_worlds_header, point( 7, 0 ) );
-
-        for( size_t i = 0; i < num_pages; ++i ) {
-            //skip empty pages
-            if( !world_pages[i].empty() ) {
-                nc_color tabcolor = ( selpage == i ) ? hilite( c_white ) : c_white;
-                wprintz( w_worlds_header, c_white, "[" );
-                wprintz( w_worlds_header, tabcolor, _( "Page %lu" ), i + 1 );
-                wprintz( w_worlds_header, c_white, "]" );
-                wputch( w_worlds_header, BORDER_COLOR, LINE_OXOX );
-            }
-        }
-
-        wnoutrefresh( w_worlds_header );
-
-        fold_and_print( w_worlds_tooltip, point_zero, 78, c_white, _( "Pick a world to enter game" ) );
-        wnoutrefresh( w_worlds_tooltip );
-
-        wnoutrefresh( w_worlds );
-    } );
+    }
 
     input_context ctxt( "PICK_WORLD_DIALOG" );
     ctxt.register_updown();
@@ -538,8 +401,6 @@ WORLDINFO *worldfactory::pick_world( bool show_prompt, bool empty_only )
     const auto screen = ec::screen_scope( ctxt, "world_selection", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return worlds_view(); } } );
 
     while( true ) {
-        ui_manager::redraw();
-
         auto action = std::string{ ctxt.handle_input() };
 
         // A client moves the cursor to a world by its row, which shows the page it is on; Enter on
@@ -652,8 +513,8 @@ std::string worldfactory::get_next_valid_worldname()
     return worldname;
 }
 
-int worldfactory::show_worldgen_tab_options( const catacurses::window &, WORLDINFO *world,
-        const std::function<bool()> &on_quit )
+auto worldfactory::show_worldgen_tab_options( WORLDINFO *world,
+        const std::function<bool()> &on_quit ) -> int
 {
     get_options().set_world_options( &world->WORLD_OPTIONS );
     const std::string action = get_options().show( false, true, on_quit );
@@ -671,140 +532,8 @@ int worldfactory::show_worldgen_tab_options( const catacurses::window &, WORLDIN
     return 0;
 }
 
-void worldfactory::draw_mod_list( const catacurses::window &w, int &start, size_t cursor,
-                                  const std::vector<mod_id> &mods, bool is_active_list,
-                                  const std::string &text_if_empty, const catacurses::window &w_shift )
-{
-    werase( w );
-    werase( w_shift );
-
-    const int iMaxRows = getmaxy( w );
-    size_t iModNum = mods.size();
-    size_t iActive = cursor;
-    bool first_line_is_category = false;
-
-    if( mods.empty() ) {
-        center_print( w, 0, c_red, text_if_empty );
-    } else {
-        int iCatSortNum = 0;
-        std::string sLastCategoryName;
-        std::map<int, std::string> mSortCategory;
-        mSortCategory[0] = sLastCategoryName;
-
-        for( size_t i = 0; i < mods.size(); ++i ) {
-            const auto category_name = mod_category_name( mods[i] );
-            if( sLastCategoryName != category_name ) {
-                sLastCategoryName = category_name;
-                mSortCategory[ i + iCatSortNum++ ] = sLastCategoryName;
-                iModNum++;
-                if( i == 0 ) {
-                    first_line_is_category = true;
-                }
-            }
-        }
-
-        const int wwidth = getmaxx( w ) - 1 - 3; // border (1) + ">> " (3)
-
-        unsigned int iNum = 0;
-        bool bKeepIter = false;
-
-        for( size_t i = 0; i <= iActive; i++ ) {
-            if( !mSortCategory[i].empty() ) {
-                iActive++;
-            }
-        }
-
-        calcStartPos( start, iActive, iMaxRows, iModNum );
-
-        for( int i = 0; i < start; i++ ) {
-            if( !mSortCategory[i].empty() ) {
-                iNum++;
-            }
-        }
-
-        int larger = ( iMaxRows > static_cast<int>( iModNum ) ) ? static_cast<int>( iModNum ) : iMaxRows;
-        for( auto iter = mods.begin(); iter != mods.end(); ) {
-            if( iNum >= static_cast<size_t>( start ) && iNum < static_cast<size_t>( start + larger ) ) {
-                if( !mSortCategory[iNum].empty() ) {
-                    bKeepIter = true;
-                    trim_and_print( w, point( 1, iNum - start ), wwidth, c_magenta, mSortCategory[iNum] );
-
-                } else {
-                    if( iNum == iActive ) {
-                        if( is_active_list ) {
-                            mvwprintz( w, point( 1, iNum - start ), c_yellow, ">> " );
-                        } else {
-                            mvwprintz( w, point( 1, iNum - start ), c_blue, ">> " );
-                        }
-                    }
-
-                    const auto mod_entry = mod_label_of( *iter );
-                    trim_and_print( w, point( 4, iNum - start ), wwidth, mod_entry.color, mod_entry.text );
-
-                    if( w_shift ) {
-                        // get shift information for the active item
-                        std::string shift_display;
-                        const size_t iPos = std::distance( mods.begin(), iter );
-
-                        if( mman_ui->can_shift_up( iPos, mods ) ) {
-                            shift_display += "<color_blue>+</color> ";
-                        } else {
-                            shift_display += "<color_dark_gray>+</color> ";
-                        }
-
-                        if( mman_ui->can_shift_down( iPos, mods ) ) {
-                            shift_display += "<color_blue>-</color>";
-                        } else {
-                            shift_display += "<color_dark_gray>-</color>";
-                        }
-
-                        trim_and_print( w_shift, point( 1, 2 + iNum - start ), 3, c_white, shift_display );
-                    }
-                }
-            }
-
-            if( bKeepIter ) {
-                bKeepIter = false;
-            } else {
-                ++iter;
-            }
-
-            iNum++;
-        }
-    }
-
-    // Ensure that the scrollbar starts at zero position
-    if( first_line_is_category && iActive == 1 ) {
-        draw_scrollbar( w, 0, iMaxRows, static_cast<int>( iModNum ), point_zero );
-    } else {
-        draw_scrollbar( w, static_cast<int>( iActive ), iMaxRows, static_cast<int>( iModNum ), point_zero );
-    }
-
-    wnoutrefresh( w );
-    wnoutrefresh( w_shift );
-}
-
 void worldfactory::show_active_world_mods( const std::vector<mod_id> &world_mods )
 {
-    ui_adaptor ui;
-    catacurses::window w_border;
-    catacurses::window w_mods;
-
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        const int iMinScreenWidth = std::max( FULL_SCREEN_WIDTH, TERMX / 2 );
-        const int iOffsetX = TERMX > FULL_SCREEN_WIDTH ? ( TERMX - iMinScreenWidth ) / 2 : 0;
-
-        w_border = catacurses::newwin( TERMY - 11, iMinScreenWidth / 2 - 3,
-                                       point( iOffsetX, 4 ) );
-        w_mods   = catacurses::newwin( TERMY - 13, iMinScreenWidth / 2 - 4,
-                                       point( iOffsetX, 5 ) );
-
-        ui.position_from_window( w_border );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
-
-    int start = 0;
     int cursor = 0;
     const size_t num_mods = world_mods.size();
 
@@ -813,15 +542,6 @@ void worldfactory::show_active_world_mods( const std::vector<mod_id> &world_mods
     ctxt.register_action( "QUIT" );
     ctxt.register_action( "CONFIRM" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        draw_border( w_border, BORDER_COLOR, _( " ACTIVE WORLD MODS " ) );
-        wnoutrefresh( w_border );
-
-        draw_mod_list( w_mods, start, static_cast<size_t>( cursor ), world_mods,
-                       true, _( "--NO ACTIVE MODS--" ), catacurses::window() );
-        wnoutrefresh( w_mods );
-    } );
 
     // The mods of the world in their load order, and the info of the one under the cursor.
     const auto screen = ec::screen_scope( ctxt, "world_mods", { .view = [&]( const ec::boundary_state & )
@@ -846,8 +566,6 @@ void worldfactory::show_active_world_mods( const std::vector<mod_id> &world_mods
                                                               } );
 
     while( true ) {
-        ui_manager::redraw();
-
         auto action = std::string{ ctxt.handle_input() };
 
         // A client moves the cursor to a mod by its row; Enter on it closes the list, as the native
@@ -883,27 +601,9 @@ void worldfactory::show_active_world_mods( const std::vector<mod_id> &world_mods
 
 void worldfactory::edit_active_world_mods( WORLDINFO *world )
 {
-    // set up window
-    catacurses::window wf_win;
-    ui_adaptor ui;
-
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        const int iMinScreenWidth = std::max( FULL_SCREEN_WIDTH, TERMX / 2 );
-        const int iOffsetX = TERMX > FULL_SCREEN_WIDTH ? ( TERMX - iMinScreenWidth ) / 2 : 0;
-        wf_win = catacurses::newwin( TERMY, iMinScreenWidth, point( iOffsetX, 0 ) );
-        ui.position_from_window( wf_win );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        draw_empty_worldgen_tabs( wf_win );
-        wnoutrefresh( wf_win );
-    } );
-
     bool save_changes = false;
     mod_manager::t_mod_list new_mod_order = world->active_mod_order;
-    show_modselection_window( wf_win, new_mod_order, [&save_changes]() {
+    show_modselection_window( new_mod_order, [&save_changes]() {
         save_changes = query_yn( _( "Save changes?" ) );
         return true;
     }, nullptr, true );
@@ -914,17 +614,16 @@ void worldfactory::edit_active_world_mods( WORLDINFO *world )
     }
 }
 
-int worldfactory::show_worldgen_tab_modselection( const catacurses::window &win, WORLDINFO *world,
-        const std::function<bool()> &on_quit )
+auto worldfactory::show_worldgen_tab_modselection( WORLDINFO *world,
+        const std::function<bool()> &on_quit ) -> int
 {
-    return show_modselection_window( win, world->active_mod_order, on_quit, on_quit, false );
+    return show_modselection_window( world->active_mod_order, on_quit, on_quit, false );
 }
 
-int worldfactory::show_modselection_window( const catacurses::window &win,
-        std::vector<mod_id> &active_mod_order,
+auto worldfactory::show_modselection_window( std::vector<mod_id> &active_mod_order,
         const std::function<bool()> &on_quit,
         const std::function<bool()> &on_backtab,
-        bool standalone )
+        bool standalone ) -> int
 {
     // Refresh dependencies for new worlds. Rebuilding an existing order would drop absent mods
     // and installed mods whose dependencies are missing.
@@ -958,62 +657,15 @@ int worldfactory::show_modselection_window( const catacurses::window &win,
     ctxt.register_action( "FILTER" );
     ctxt.register_action( "TOGGLE_SHOW_OBSOLETE" );
 
-    point filter_pos;
-    int filter_view_len = 0;
     bool show_obsolete = false;
     std::string current_filter;
     std::unique_ptr<string_input_popup> fpopup;
-
-    catacurses::window w_header1;
-    catacurses::window w_header2;
-    catacurses::window w_shift;
-    catacurses::window w_list;
-    catacurses::window w_active;
-    catacurses::window w_description;
-    std::vector<catacurses::window> header_windows;
-
-    ui_adaptor ui;
-
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        const int iMinScreenWidth = std::max( FULL_SCREEN_WIDTH, TERMX / 2 );
-        const int iOffsetX = TERMX > FULL_SCREEN_WIDTH ? ( TERMX - iMinScreenWidth ) / 2 : 0;
-
-        w_header1     = catacurses::newwin( 1, iMinScreenWidth / 2 - 5,
-                                            point( 1 + iOffsetX, 3 ) );
-        w_header2     = catacurses::newwin( 1, iMinScreenWidth / 2 - 4,
-                                            point( iMinScreenWidth / 2 + 3 + iOffsetX, 3 ) );
-        w_shift       = catacurses::newwin( TERMY - 11, 5,
-                                            point( iMinScreenWidth / 2 - 3 + iOffsetX, 3 ) );
-        w_list        = catacurses::newwin( TERMY - 13, iMinScreenWidth / 2 - 4,
-                                            point( iOffsetX, 5 ) );
-        w_active      = catacurses::newwin( TERMY - 13, iMinScreenWidth / 2 - 4,
-                                            point( iMinScreenWidth / 2 + 2 + iOffsetX, 5 ) );
-        w_description = catacurses::newwin( 4, iMinScreenWidth - 4,
-                                            point( 1 + iOffsetX, TERMY - 5 ) );
-
-        header_windows.clear();
-        header_windows.push_back( w_header1 );
-        header_windows.push_back( w_header2 );
-
-        // Specify where the popup's string would be printed
-        filter_pos = point( 2, TERMY - 8 );
-        filter_view_len = iMinScreenWidth / 2 - 11;
-        if( fpopup ) {
-            point inner_pos = filter_pos + point( 2, 0 );
-            fpopup->window( win, inner_pos, inner_pos.x + filter_view_len );
-        }
-
-        ui.position_from_window( win );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
 
     std::vector<std::string> headers;
     headers.emplace_back( _( "Mod List" ) );
     headers.emplace_back( _( "Mod Load Order" ) );
 
     size_t active_header = 0;
-    int startsel[2] = {0, 0};
     size_t cursel[2] = {0, 0};
     size_t iCurrentTab = 0;
 
@@ -1083,7 +735,6 @@ int worldfactory::show_modselection_window( const catacurses::window &win,
                 tab.mods.push_back( mod );
             }
         }
-        startsel[0] = 0;
         cursel[0] = 0;
         // Try to restore cursor position
         const std::vector<mod_id> &curr_tab = all_tabs[iCurrentTab].mods;
@@ -1130,88 +781,6 @@ int worldfactory::show_modselection_window( const catacurses::window &win,
         }
     };
 
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        if( standalone ) {
-            draw_empty_worldgen_tabs( win );
-        } else {
-            draw_worldgen_tabs( win, 0 );
-        }
-        draw_modselection_borders( win, ctxt, standalone );
-
-        // Redraw headers
-        for( size_t i = 0; i < headers.size(); ++i ) {
-            werase( header_windows[i] );
-            const int header_x = ( getmaxx( header_windows[i] ) - utf8_width( headers[i] ) ) / 2;
-            mvwprintz( header_windows[i], point( header_x, 0 ), c_cyan, headers[i] );
-
-            if( active_header == i ) {
-                mvwputch( header_windows[i], point( header_x - 3, 0 ), c_red, '<' );
-                mvwputch( header_windows[i], point( header_x + utf8_width( headers[i] ) + 2, 0 ),
-                          c_red, '>' );
-            }
-            wnoutrefresh( header_windows[i] );
-        }
-
-        // Redraw description
-        werase( w_description );
-
-        if( const MOD_INFORMATION *selmod = get_selected_mod() ) {
-            // NOLINTNEXTLINE(cata-use-named-point-constants)
-            int num_lines = fold_and_print( w_description, point( 1, 0 ),
-                                            getmaxx( w_description ) - 1,
-                                            c_white, mman_ui->get_information( selmod ) );
-            auto window_height = catacurses::getmaxy( w_description );
-            auto window_width = catacurses::getmaxx( w_description );
-            if( num_lines > window_height ) {
-                // The description didn't fit in the window, so provide a
-                // hint for how to see the whole thing
-                std::string message = string_format( _( "…%s = View full description " ),
-                                                     ctxt.get_desc( "VIEW_MOD_DESCRIPTION" ) );
-                nc_color color = c_green;
-                print_colored_text( w_description, point( window_width - utf8_width( message ), window_height - 1 ),
-                                    color, color, message );
-            }
-        }
-
-        // Draw tab names
-        wmove( win, point( 2, 4 ) );
-        for( size_t i = 0; i < get_mod_list_tabs().size(); i++ ) {
-            wprintz( win, c_white, "[" );
-            wprintz( win, ( iCurrentTab == i ) ? hilite( c_light_green ) : c_light_green,
-                     _( get_mod_list_tabs()[i].second ) );
-            wprintz( win, c_white, "]" );
-            wputch( win, BORDER_COLOR, LINE_OXOX );
-        }
-
-        // Draw filter
-        if( fpopup ) {
-            mvwprintz( win, filter_pos, c_cyan, "< " );
-            mvwprintz( win, filter_pos + point( filter_view_len + 2, 0 ), c_cyan, " >" );
-            // This call makes popup draw its string at position specified on popup initialization
-            fpopup->query_string( /*loop=*/false, /*draw_only=*/true );
-        } else {
-            mvwprintz( win, filter_pos, c_light_gray, "< " );
-            const char *help = current_filter.empty() ? _( "[%s] Filter" ) : _( "[%s] Filter: " );
-            wprintz( win, c_light_gray, help, ctxt.get_desc( "FILTER" ) );
-            wprintz( win, c_white, current_filter );
-            wprintz( win, c_light_gray, " >" );
-        }
-
-        wnoutrefresh( w_description );
-        wnoutrefresh( win );
-
-        // Draw selected tab
-        const mod_tab &current_tab = all_tabs[iCurrentTab];
-        const char *msg = current_tab.mods_unfiltered.empty() ?
-                          _( "--NO AVAILABLE MODS--" ) : _( "--NO MATCHES--" );
-        draw_mod_list( w_list, startsel[0], cursel[0], current_tab.mods, active_header == 0,
-                       msg, catacurses::window() );
-
-        // Draw active mods
-        draw_mod_list( w_active, startsel[1], cursel[1], active_mod_order, active_header == 1,
-                       _( "--NO ACTIVE MODS--" ), w_shift );
-    } );
-
     const auto set_filter = [&]() {
         fpopup = std::make_unique<string_input_popup>();
         fpopup->max_length( 256 );
@@ -1222,11 +791,7 @@ int worldfactory::show_modselection_window( const catacurses::window &win,
 
         ime_sentry sentry;
 
-        // On next redraw, call resize callback which will configure how popup is rendered
-        ui.mark_resize();
-
         for( ;; ) {
-            ui_manager::redraw();
             fpopup->query_string( /*loop=*/false );
 
             if( fpopup->canceled() ) {
@@ -1242,6 +807,22 @@ int worldfactory::show_modselection_window( const catacurses::window &win,
         fpopup.reset();
     };
 
+    // The load order, each mod with the ways it can move in it.
+    const auto shiftable_rows = [&]( const std::vector<mod_id> &mods ) {
+        auto rows = mod_rows( mods );
+        auto position = size_t{ 0 };
+        for( auto &row : rows ) {
+            if( row.header ) {
+                continue;
+            }
+            auto shifts = std::string{ mman_ui->can_shift_up( position, mods ) ? "+" : "" };
+            shifts += mman_ui->can_shift_down( position, mods ) ? "-" : "";
+            row.columns.push_back( { .key = "shift", .label = "+/-", .value = shifts, .color = {} } );
+            ++position;
+        }
+        return rows;
+    };
+
     // The mods of the shown category tab beside the load order, each under its category heading,
     // and the info of the mod under the cursor of the focused list. In world generation the tabs of
     // world generation hold it.
@@ -1253,7 +834,7 @@ int worldfactory::show_modselection_window( const catacurses::window &win,
             .filterable = true, .filter = current_filter, .search = "mods:filter",
             .empty = current_tab.mods_unfiltered.empty() ? _( "--NO AVAILABLE MODS--" ) : _( "--NO MATCHES--" ),
         } );
-        auto active = ec::list( { .id = "mods:active", .rows = mod_rows( active_mod_order ), .selection = "single", .activate = "mods:pick_active", .empty = _( "--NO ACTIVE MODS--" ) } );
+        auto active = ec::list( { .id = "mods:active", .rows = shiftable_rows( active_mod_order ), .selection = "single", .activate = "mods:pick_active", .empty = _( "--NO ACTIVE MODS--" ) } );
         active.affordances.push_back( "mods:raise" );
         active.affordances.push_back( "mods:lower" );
         auto category_tabs = std::vector<ec::tab_entry> {};
@@ -1307,8 +888,6 @@ int worldfactory::show_modselection_window( const catacurses::window &win,
 
     int tab_output = 0;
     while( tab_output == 0 ) {
-        ui_manager::redraw();
-
         const int next_header = ( active_header == 1 ) ? 0 : 1;
         const int prev_header = ( active_header == 0 ) ? 1 : 0;
 
@@ -1344,7 +923,6 @@ int worldfactory::show_modselection_window( const catacurses::window &win,
                 if( found != mod_tabs.end() ) {
                     iCurrentTab = static_cast<size_t>( std::distance( mod_tabs.begin(), found ) );
                     active_header = 0;
-                    startsel[0] = 0;
                     cursel[0] = 0;
                 }
             } else if( call->args.row ) {
@@ -1410,7 +988,6 @@ int worldfactory::show_modselection_window( const catacurses::window &win,
                     iCurrentTab = 0;
                 }
 
-                startsel[0] = 0;
                 cursel[0] = 0;
             }
 
@@ -1420,7 +997,6 @@ int worldfactory::show_modselection_window( const catacurses::window &win,
                     iCurrentTab = get_mod_list_tabs().size() - 1;
                 }
 
-                startsel[0] = 0;
                 cursel[0] = 0;
             }
         } else if( action == "NEXT_TAB" ) {
@@ -1475,17 +1051,11 @@ int worldfactory::show_modselection_window( const catacurses::window &win,
     return tab_output;
 }
 
-int worldfactory::show_worldgen_tab_confirm( const catacurses::window &win, WORLDINFO *world,
-        const std::function<bool()> &on_quit )
+auto worldfactory::show_worldgen_tab_confirm( WORLDINFO *world,
+        const std::function<bool()> &on_quit ) -> int
 {
-    catacurses::window w_confirmation;
-
-    ui_adaptor ui;
-
     string_input_popup spopup;
     spopup.max_length( max_worldname_len );
-
-    const point namebar_pos( 3 + utf8_width( _( "World Name:" ) ), 1 );
 
     input_context ctxt( "WORLDGEN_CONFIRM_DIALOG" );
     // dialog actions
@@ -1502,79 +1072,18 @@ int worldfactory::show_worldgen_tab_confirm( const catacurses::window &win, WORL
     ctxt.register_action( "TEXT.HOME" );
     ctxt.register_action( "TEXT.END" );
     ctxt.register_action( "TEXT.DELETE" );
-#if defined( TILES )
-    ctxt.register_action( "TEXT.PASTE" );
-#endif
     ctxt.register_action( "TEXT.INPUT_FROM_FILE" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
     ctxt.register_action( "ANY_INPUT" );
 
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        const int iTooltipHeight = 1;
-        const int iContentHeight = TERMY - 3 - iTooltipHeight;
-        const int iMinScreenWidth = std::max( FULL_SCREEN_WIDTH, TERMX / 2 );
-        const int iOffsetX = TERMX > FULL_SCREEN_WIDTH ? ( TERMX - iMinScreenWidth ) / 2 : 0;
-
-        w_confirmation = catacurses::newwin( iContentHeight, iMinScreenWidth - 2,
-                                             point( 1 + iOffsetX, iTooltipHeight + 2 ) );
-
-        // +1 for end-of-text cursor
-        spopup.window( w_confirmation, namebar_pos, namebar_pos.x + max_worldname_len + 1 )
-        .context( ctxt );
-
-        ui.position_from_window( win );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
-
-    bool noname = false;
+    // The popup reads the name from a window of its own, so it draws no box; +1 for the end cursor.
+    const auto w_name = catacurses::newwin( 1, max_worldname_len + 2, point_zero );
+    spopup.window( w_name, point_zero, max_worldname_len + 1 ).context( ctxt );
 
     std::string worldname = world->world_name;
 
     // do not switch IME mode now, but restore previous mode on return
     ime_sentry sentry( ime_sentry::keep );
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        draw_worldgen_tabs( win, 2 );
-        wnoutrefresh( win );
-
-        werase( w_confirmation );
-        mvwprintz( w_confirmation, point( 2, namebar_pos.y ), c_white, _( "World Name:" ) );
-        fold_and_print( w_confirmation, point( 2, 3 ), getmaxx( w_confirmation ) - 2, c_light_gray,
-                        _( "Press [<color_yellow>%s</color>] to pick a random name for your world." ),
-                        ctxt.get_desc( "PICK_RANDOM_WORLDNAME" ) );
-
-        if( world->world_save_format == save_format::V2_COMPRESSED_SQLITE3 ) {
-            mvwprintz( w_confirmation, point( 2, 6 ), c_white,
-                       _( "Save Format: V2 (Current)" ) );
-        } else {
-            mvwprintz( w_confirmation, point( 2, 6 ), c_light_gray,
-                       _( "Save Format: V1 (Legacy)" ) );
-        }
-
-        fold_and_print( w_confirmation, point( 2, 8 ), getmaxx( w_confirmation ) - 2, c_light_gray,
-                        _( "Press [<color_yellow>%s</color>] to toggle save format.\n"
-                           "<color_light_blue>V2 format shrinks save files and reduces save corruption. "
-                           "V1 is the legacy format. You can convert existing V1 worlds to V2 from the main menu. "
-                           "V2 worlds cannot currently be converted back to V1.</color>" ),
-                        ctxt.get_desc( "TOGGLE_V2_SAVE_FORMAT" ) );
-
-        fold_and_print( w_confirmation, point( 2, TERMY / 2 - 2 ), getmaxx( w_confirmation ) - 2,
-                        c_light_gray,
-                        _( "Press [<color_yellow>%s</color>] when you are satisfied with the world as it is and are ready "
-                           "to continue, or [<color_yellow>%s</color>] to go back and review your world." ),
-                        ctxt.get_desc( "NEXT_TAB" ), ctxt.get_desc( "PREV_TAB" ) );
-        if( noname ) {
-            mvwprintz( w_confirmation, namebar_pos, h_light_gray,
-                       _( "________NO NAME ENTERED!________" ) );
-            wnoutrefresh( w_confirmation );
-        } else {
-            // spopup.query_string() will call wnoutrefresh( w_confirmation ), and should
-            // be called last to position the cursor at the correct place in the curses build.
-            spopup.text( worldname );
-            spopup.query_string( false, true );
-        }
-    } );
 
     // The name and save format the world gets. The name field is the input prompt above this
     // screen, which takes the typed name; the tab and format keys act on this screen through it.
@@ -1592,18 +1101,22 @@ int worldfactory::show_worldgen_tab_confirm( const catacurses::window &win, WORL
                 .child = ec::component{
                     .id = "worldgen_confirm:text", .body = ec::text_body{
                         .markup = string_format(
-                            _( "Press [<color_yellow>%s</color>] when you are satisfied with the world as it is and are ready "
-                               "to continue, or [<color_yellow>%s</color>] to go back and review your world." ),
-                            ctxt.get_desc( "NEXT_TAB" ), ctxt.get_desc( "PREV_TAB" ) ) } },
+                            _( "Press [<color_yellow>%s</color>] to toggle save format.\n"
+                               "<color_light_blue>V2 format shrinks save files and reduces save corruption. "
+                               "V1 is the legacy format. You can convert existing V1 worlds to V2 from the main menu. "
+                               "V2 worlds cannot currently be converted back to V1.</color>" ),
+                            ctxt.get_desc( "TOGGLE_V2_SAVE_FORMAT" ) ) + "\n\n" + string_format(
+                                _( "Press [<color_yellow>%s</color>] when you are satisfied with the world as it is and are ready "
+                                   "to continue, or [<color_yellow>%s</color>] to go back and review your world." ),
+                                ctxt.get_desc( "NEXT_TAB" ), ctxt.get_desc( "PREV_TAB" ) ) } },
             } ) ),
         };
     }
                                                                     } );
 
     do {
-        ui_manager::redraw();
-
         const auto previous_name = worldname;
+        spopup.text( worldname );
         worldname = spopup.query_string( false, false, true );
         auto action = ctxt.input_to_action( ctxt.get_raw_input() );
         if( spopup.canceled() ) {
@@ -1613,13 +1126,9 @@ int worldfactory::show_worldgen_tab_confirm( const catacurses::window &win, WORL
         }
         if( action == "NEXT_TAB" ) {
             if( worldname.empty() ) {
-                noname = true;
-                ui_manager::redraw();
                 if( !query_yn( _( "Are you SURE you're finished?  World name will be randomly generated." ) ) ) {
-                    noname = false;
                     continue;
                 } else {
-                    noname = false;
                     world->world_name = pick_random_name();
                     if( !valid_worldname( world->world_name ) ) {
                         continue;
@@ -1650,103 +1159,6 @@ int worldfactory::show_worldgen_tab_confirm( const catacurses::window &win, WORL
     } while( true );
 
     return 0;
-}
-
-void worldfactory::draw_modselection_borders( const catacurses::window &win,
-        const input_context &ctxtp, bool standalone )
-{
-
-    const int iMinScreenWidth = std::max( FULL_SCREEN_WIDTH, TERMX / 2 );
-
-    // make appropriate lines: X & Y coordinate of starting point, length, horizontal/vertical type
-    std::array<int, 5> xs = {{1, 1, iMinScreenWidth / 2 + 2, iMinScreenWidth / 2 - 4, iMinScreenWidth / 2 + 2}};
-    std::array<int, 5> ys = {{TERMY - 8, 4, 4, 3, 3}};
-    std::array<int, 5> ls = {{iMinScreenWidth - 2, iMinScreenWidth / 2 - 4, iMinScreenWidth / 2 - 2, TERMY - 11, 1}};
-    std::array<bool, 5> hv = {{true, true, true, false, false}}; // horizontal line = true, vertical line = false
-
-    for( int i = 0; i < 5; ++i ) {
-        point p( xs[i], ys[i] );
-        int l = ls[i];
-        if( hv[i] ) {
-            for( int j = 0; j < l; ++j ) {
-                mvwputch( win, p + point( j, 0 ), BORDER_COLOR, LINE_OXOX ); // -
-            }
-        } else {
-            for( int j = 0; j < l; ++j ) {
-                mvwputch( win, p + point( 0, j ), BORDER_COLOR, LINE_XOXO ); // |
-            }
-        }
-    }
-
-    // Add in connective characters
-    mvwputch( win, point( 0, 4 ), BORDER_COLOR, LINE_XXXO ); // |-
-    mvwputch( win, point( 0, TERMY - 8 ), BORDER_COLOR, LINE_XXXO ); // |-
-    mvwputch( win, point( iMinScreenWidth / 2 + 2, 4 ), BORDER_COLOR, LINE_XXXO ); // |-
-
-    mvwputch( win, point( iMinScreenWidth - 1, 4 ), BORDER_COLOR, LINE_XOXX ); // -|
-    mvwputch( win, point( iMinScreenWidth - 1, TERMY - 8 ), BORDER_COLOR, LINE_XOXX ); // -|
-    mvwputch( win, point( iMinScreenWidth / 2 - 4, 4 ), BORDER_COLOR, LINE_XOXX ); // -|
-
-    mvwputch( win, point( iMinScreenWidth / 2 - 4, 2 ), BORDER_COLOR, LINE_OXXX ); // -.-
-    mvwputch( win, point( iMinScreenWidth / 2 + 2, 2 ), BORDER_COLOR, LINE_OXXX ); // -.-
-
-    mvwputch( win, point( iMinScreenWidth / 2 - 4, TERMY - 8 ), BORDER_COLOR,
-              LINE_XXOX ); // _|_
-    mvwputch( win, point( iMinScreenWidth / 2 + 2, TERMY - 8 ), BORDER_COLOR,
-              LINE_XXOX ); // _|_
-
-    // Add tips & hints
-    std::vector<std::string> strings;
-    strings.push_back( string_format(
-                           _( "[<color_yellow>%s</color>] = save <color_cyan>Mod Load Order</color> as default" ),
-                           ctxtp.get_desc( "SAVE_DEFAULT_MODS" ) ) );
-    if( !standalone ) {
-        strings.push_back( string_format(
-                               _( "[<color_yellow>%s</color>/<color_yellow>%s</color>] = switch Main-Tab" ),
-                               ctxtp.get_desc( "PREV_TAB" ),
-                               ctxtp.get_desc( "NEXT_TAB" ) ) );
-    }
-    strings.push_back( string_format(
-                           _( "[<color_yellow>%s</color>/<color_yellow>%s</color>] = switch "
-                              "<color_cyan>Mod List</color> and <color_cyan>Mod Load Order</color>" ),
-                           ctxtp.get_desc( "LEFT" ),
-                           ctxtp.get_desc( "RIGHT" ) ) );
-    strings.push_back( string_format(
-                           _( "[<color_yellow>%s</color>/<color_yellow>%s</color>] = switch <color_cyan>Mod List</color> Tab" ),
-                           ctxtp.get_desc( "PREV_CATEGORY_TAB" ),
-                           ctxtp.get_desc( "NEXT_CATEGORY_TAB" ) ) );
-    strings.push_back( string_format(
-                           _( "[<color_yellow>%s</color>] = keybindings" ),
-                           ctxtp.get_desc( "HELP_KEYBINDINGS" ) ) );
-    std::string msg = join( strings, "  " );
-
-    fold_and_print( win, point( 2, TERMY - 7 ), getmaxx( win ) - 4, c_light_gray, msg );
-    wnoutrefresh( win );
-}
-
-void worldfactory::draw_worldgen_tabs( const catacurses::window &w, size_t current )
-{
-    werase( w );
-
-    static const std::vector<std::string> tab_strings = { {
-            translate_marker( "World Mods" ),
-            translate_marker( "World Options" ),
-            translate_marker( "Finalize World" )
-        }
-    };
-
-    std::vector<std::string> tab_strings_translated( tab_strings );
-    std::ranges::for_each( tab_strings_translated,
-                           []( std::string & str )->void { str = _( str ); } );
-
-    draw_tabs( w, tab_strings_translated, current );
-    draw_border_below_tabs( w );
-}
-
-void worldfactory::draw_empty_worldgen_tabs( const catacurses::window &w )
-{
-    draw_tabs( w, std::vector<std::string>(), 0 );
-    draw_border_below_tabs( w );
 }
 
 bool worldfactory::valid_worldname( const std::string &name, bool automated )
