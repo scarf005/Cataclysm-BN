@@ -31,7 +31,7 @@ local radio_columns_per_turn = 25
 local no_position = -2147483648
 
 ---@return string
-function Item:type_name() return self:get_type():str() end
+function Item:type_id() return self:get_type():str() end
 
 ---Makes a use that turns an item on, if it has power.
 ---@param opts { on: string, text: fun(): string }
@@ -139,7 +139,7 @@ end
 ---@return Item?
 function Character:find_running_radio()
   ---@param item Item
-  local is_running = function(item) return item:type_name() == "radio_on" end
+  local is_running = function(item) return item:type_id() == "radio_on" end
   local carried = self:items_with(is_running)[1]
   if carried then return carried end
   for _, item in ipairs(gapi.get_map():get_items_at(self:bub_pos()):items()) do
@@ -209,7 +209,7 @@ local stop_mp3 = function(params)
     player:erase_var("EIPC_MUSIC_ON")
   end
   -- `mp3_on` turns back into `mp3`, and so on.
-  local off = player:type_name():match("^(.*)_[^_]*$") or player:type_name()
+  local off = player:type_id():match("^(.*)_[^_]*$") or player:type_id()
   user:tell({ text = string.format(locale.gettext("The %s turns off."), player:display_name(1)) })
   player:turn_off_as(off)
   user:mod_moves(-200)
@@ -270,7 +270,7 @@ end
 ---@return integer
 local use_geiger = function(params)
   local user, counter = params.user, params.item
-  if counter:type_name() == "geiger_on" then
+  if counter:type_id() == "geiger_on" then
     gapi.add_msg(locale.gettext("The geiger counter's SCANNING LED turns off."))
     counter:turn_off_as("geiger_off")
     return 0
@@ -303,7 +303,7 @@ end
 ---@return boolean
 function Character:is_held_by_cuffs(cuffs)
   local wielded = self:wielded_items()[1]
-  return gapi.is_carrying(self, cuffs) and wielded ~= nil and wielded:type_name() == "e_handcuffs"
+  return gapi.is_carrying(self, cuffs) and wielded ~= nil and wielded:type_id() == "e_handcuffs"
 end
 
 ---Shocks the prisoner, who moved.
@@ -423,7 +423,7 @@ end
 local show_reading = function(opts)
   local params = opts.params
   local item = params.item
-  local text = item:type_name() == opts.only
+  local text = item:type_id() == opts.only
       and fill(locale.gettext("The %1$s reads %2$s."), item:full_name(), opts.value)
     or string.format(opts.text, opts.value)
   params.user:tell({ text = text })
@@ -434,7 +434,7 @@ end
 local read_weather = function(params)
   local user, item = params.user, params.item
   local readings = gapi.get_weather_readings(user)
-  if item:type_name() == "weather_reader" then
+  if item:type_id() == "weather_reader" then
     local text = locale.gettext("The %s's monitor slowly outputs the data…")
     user:tell({ text = string.format(text, item:full_name()) })
   end
