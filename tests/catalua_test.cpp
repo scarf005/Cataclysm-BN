@@ -4120,6 +4120,27 @@ TEST_CASE("lua_math_random_draws_from_the_game_rng", "[lua]") {
     CHECK(draw() == draw());
 }
 
+/// Data often has an empty or unknown id, such as a bionic without an installation program. Lua
+/// compares such ids by name, without looking up what they stand for, which would report an error.
+TEST_CASE("lua_compares_ids_by_name", "[lua]") {
+    auto lua = make_lua_state();
+    const auto compare = [&lua](const std::string& expression) {
+        CAPTURE(expression);
+        auto equal = false;
+        const auto errors = capture_debugmsg_during([&]() {
+            equal = lua.script("return " + expression).get<bool>();
+        });
+        CHECK(errors.empty());
+        return equal;
+    };
+    CHECK(compare("ItypeId.new('rock') == ItypeId.new('rock')"));
+    CHECK_FALSE(compare("ItypeId.new('rock') == ItypeId.new('')"));
+    CHECK_FALSE(compare("ItypeId.new('no_such_item') == ItypeId.new('no_such_item_either')"));
+    CHECK_FALSE(compare("ItypeId.new('rock') == TerId.new('t_dirt')"));
+    CHECK(compare("TerId.new('t_dirt'):int_id() == TerId.new('t_dirt'):int_id()"));
+    CHECK_FALSE(compare("TerId.new('t_dirt'):int_id() == TerId.new('t_grass'):int_id()"));
+}
+
 /// Fills a table with the same 50 string keys in two Lua states that live at the same time, and
 /// checks that `pairs` gives the keys in the same order. Without seed 0 for string hashes, each
 /// state mixes its own address into the seed, so the orders differ.

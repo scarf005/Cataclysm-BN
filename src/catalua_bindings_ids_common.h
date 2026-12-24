@@ -14,6 +14,13 @@ auto reg_game_ids_traits( sol::state &lua ) -> void;
 auto reg_game_ids_world( sol::state &lua ) -> void;
 auto reg_game_ids_misc( sol::state &lua ) -> void;
 
+/// Lua also compares an id with a value of another type, which is never equal.
+template<typename Id>
+auto same_id( const sol::optional<Id> &a, const sol::optional<Id> &b ) -> bool
+{
+    return a && b && *a == *b;
+}
+
 template<typename T, bool do_int_id>
 auto reg_id( sol::state &lua ) -> void
 {
@@ -48,6 +55,8 @@ auto reg_id( sol::state &lua ) -> void
         } else {
             luna::set_fx( ut, "implements_int_id", []() -> bool { return false; } );
         }
+        // The default of sol compares what the ids stand for, and an empty id stands for nothing.
+        luna::set_fx( ut, sol::meta_function::equal_to, &same_id<SID> );
         SET_FX( is_null );
         SET_FX( is_valid );
         luna::set_fx( ut, "str", &SID::c_str );
@@ -74,6 +83,7 @@ auto reg_id( sol::state &lua ) -> void
                                            > () );
 
         luna::set_fx( ut, "obj", []( const IID & iid ) -> const T* { return &iid.obj(); } );
+        luna::set_fx( ut, sol::meta_function::equal_to, &same_id<IID> );
         luna::set_fx( ut, "str_id", &IID::id );
         SET_FX( is_valid );
         luna::set_fx( ut, sol::meta_function::to_string, []( const IID & id ) -> std::string {
