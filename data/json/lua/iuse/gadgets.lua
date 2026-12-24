@@ -870,8 +870,9 @@ end
 ---@param seconds integer
 ---@return integer
 function Character:fine_work_moves(seconds)
-  -- The small part makes up for the fewer digits of the factor.
-  return math.floor(seconds * self:fine_detail_vision_mod() + 0.00001) * moves_per_second
+  -- The factor has single precision, and so has the product before it is cut to whole seconds.
+  local exact = string.unpack("f", string.pack("f", seconds * self:fine_detail_vision_mod()))
+  return math.floor(exact) * moves_per_second
 end
 
 ---@param params ItemUseParams
