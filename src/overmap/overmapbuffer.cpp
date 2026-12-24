@@ -363,7 +363,7 @@ auto overmapbuffer::get_existing(const point_abs_om& p) -> overmap* {
             return nullptr;
         }
     }
-    if (g->get_active_world() && g->get_active_world()->overmap_exists(p)) {
+    if (g->get_active_world() && g->get_active_world()->overmap_exists(dimension_id_.str(), p)) {
         // File exists, load it normally (the get function
         // indirectly call overmap::open to do so).
         return &get(p);
