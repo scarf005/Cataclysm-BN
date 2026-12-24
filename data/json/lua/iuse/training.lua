@@ -403,7 +403,18 @@ uses.ammobelt = {
     local options = params.options
     local belt = user:create_item(ItypeId.new(options.belt), -1)
     belt:ammo_unset()
+    local magazine = belt:get_type():obj():slot_magazine()
+    local linkage = magazine and magazine.linkage
+    if linkage and not user:has_charges(linkage, 1) then
+      local text = locale.gettext("Insufficient ammunition to assemble %s")
+      user:tell({ text = fill(text, belt:tname(1, true, 0)) })
+      user:remove_item(belt)
+      return 0
+    end
+    -- Reloading charges moves for taking the new belt in hand. Only the activity costs time.
+    local moves = user:get_moves()
     user:reload({ item = belt, prompt = true })
+    user:set_moves(moves)
     -- Without ammo, or after a cancelled choice, no belt is made.
     if user:get_activity():id_str() ~= activity_reload then user:remove_item(belt) end
     return 0
