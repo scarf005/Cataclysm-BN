@@ -2,6 +2,7 @@
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "coordinates.h"
+#include "debug.h"
 #include "filesystem.h"
 #include "game.h"
 #include "npc.h"
@@ -204,6 +205,40 @@ TEST_CASE(
     dim.forget();
     CHECK(dim.buffer().note(second) == "theirs");
     CHECK_FALSE(dim.buffer().has_note(first));
+}
+
+/// An overmap that did not load is never saved. The server only checks that its file exists, so it
+/// took a note on it, and then refused every save of a character without a seen document.
+TEST_CASE("a note on an overmap that did not load is refused", "[overmap][notes][save]") {
+    using namespace client_screen_test;
+    clear_all_state();
+    const auto dim = own_dimension("broken");
+    auto* const world = g->get_active_world();
+    const auto pos = project_to<coords::om>(first.xy());
+    world->start_save_tx();
+    world->write_overmap(dim.id.str(), pos, [](std::ostream& out) { out << "not an overmap"; });
+    world->commit_save_tx();
+    const auto opening = capture_debugmsg_during([&] { dim.buffer().get_om_global(first); });
+    CHECK_THAT(opening, Catch::Matchers::Contains("failed to load"));
+
+    auto shown = std::string{};
+    auto saved = false;
+    {
+        const auto screen = screen_guard{};
+        open_stack(
+            [&] {
+                dim.buffer().add_note(first, "lost");
+                saved = g->save(false);
+            },
+            [&](const snapshot_t&, const screen_view&) {
+                shown += top_json().dump();
+                return input_event(KEY_ESCAPE, input_event_t::keyboard);
+            });
+    }
+
+    CHECK_THAT(shown, Catch::Matchers::Contains("The note was not changed"));
+    CHECK_FALSE(dim.buffer().has_note(first));
+    CHECK(saved);
 }
 
 /// The server cannot read these notes. Its overmap is then never saved, or the server would

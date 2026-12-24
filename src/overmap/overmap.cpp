@@ -1125,19 +1125,20 @@ auto overmap::note(const tripoint_om_omt& p) const -> const std::string& {
 
 void overmap::add_note(const tripoint_om_omt& p, std::string message) {
     overmap_notes::change(
-        {.dimension = dimension_id_, .pos = loc, .layers = layer},
+        {.dimension = dimension_id_, .pos = loc, .layers = layer, .load_failed = load_failed},
         {.at = p, .change = {{"set", std::move(message)}}});
 }
 
 void overmap::mark_note_dangerous(const tripoint_om_omt& p, int radius, bool is_dangerous) {
     overmap_notes::change(
-        {.dimension = dimension_id_, .pos = loc, .layers = layer},
+        {.dimension = dimension_id_, .pos = loc, .layers = layer, .load_failed = load_failed},
         {.at = p, .change = {{"danger", {{"on", is_dangerous}, {"radius", radius}}}}});
 }
 
 void overmap::delete_note(const tripoint_om_omt& p) {
     overmap_notes::change(
-        {.dimension = dimension_id_, .pos = loc, .layers = layer}, {.at = p, .change = "delete"});
+        {.dimension = dimension_id_, .pos = loc, .layers = layer, .load_failed = load_failed},
+        {.at = p, .change = "delete"});
 }
 
 auto overmap::find_notes(const int z, const std::string& text) -> std::vector<point_abs_omt> {

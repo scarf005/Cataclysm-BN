@@ -21,6 +21,8 @@ struct copy {
     point_abs_om pos;
     /// All levels, the deepest first.
     std::span<map_layer> layers;
+    /// The overmap did not load, so it is never saved.
+    bool load_failed = false;
 };
 
 struct change_request {

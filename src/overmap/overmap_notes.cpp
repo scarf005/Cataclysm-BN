@@ -88,7 +88,10 @@ auto read(const copy& notes) -> void {
 auto change(const copy& notes, const change_request& wanted) -> void {
     const auto at = project_combine(notes.pos, wanted.at);
     auto refusal = std::string{};
-    {
+    if (notes.load_failed) {
+        // The server would take it, and could not save it without the documents of the overmap.
+        refusal = _("This part of the overmap could not be loaded.");
+    } else {
         const auto lock = std::lock_guard(copy_lock);
         try {
             const auto answer = g->get_active_world()->request(
