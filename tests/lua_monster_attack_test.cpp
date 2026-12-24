@@ -1,5 +1,6 @@
 #include "avatar.h"
 #include "calendar.h"
+#include "cata_utility.h"
 #include "catalua/catalua_icallback_actor.h"
 #include "catalua/catalua_impl.h"
 #include "catalua/lua_attack_conditions.h"
@@ -714,15 +715,34 @@ TEST_CASE("a Lua dragger takes its victim along", "[monster][lua][mattack]") {
     auto& you = get_avatar();
     const auto start = you.bub_pos();
     auto& mon = spawn_test_monster("mon_test_dragger", start + tripoint_rel_ms(1, 0, 0));
-    for (auto i = 0; i < 300 && you.bub_pos() == start; ++i) {
-        mon.set_dest(you.bub_pos());
-        mon.remove_effect(grabbing);
-        mon.set_moves(1000);
-        you.set_all_parts_hp_to_max();
-        run_attack("GRAB_DRAG", mon);
+    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+    const auto drag_until_moved = [&]() -> void {
+        for (auto i = 0; i < 300 && you.bub_pos() == start; ++i) {
+            mon.set_dest(you.bub_pos());
+            mon.remove_effect(grabbing);
+            mon.set_moves(1000);
+            you.set_all_parts_hp_to_max();
+            run_attack("GRAB_DRAG", mon);
+        }
+    };
+    // The monster rolls 4d3 against the stability of its victim.
+    SECTION("a weak victim") {
+        you.str_max = 1;
+        you.dex_max = 1;
+        you.per_max = 1;
+        you.reset_stats();
+        REQUIRE(you.stability_roll() < 4);
+        drag_until_moved();
+        CHECK(you.bub_pos() == start + tripoint_rel_ms(1, 0, 0));
+        CHECK(mon.bub_pos() == start + tripoint_rel_ms(2, 0, 0));
     }
-    CHECK(you.bub_pos() == start + tripoint_rel_ms(1, 0, 0));
-    CHECK(mon.bub_pos() == start + tripoint_rel_ms(2, 0, 0));
+    SECTION("a victim who stands too firmly") {
+        REQUIRE(you.stability_roll() > 12);
+        drag_until_moved();
+        CHECK(you.bub_pos() == start);
+        CHECK(mon.bub_pos() == start + tripoint_rel_ms(1, 0, 0));
+        CHECK(you.has_effect(efftype_id("grabbed")));
+    }
 }
 
 TEST_CASE("a Lua nurse robot calms down without a patient", "[monster][lua][mattack]") {
@@ -746,19 +766,27 @@ TEST_CASE("Map:fungalize spreads through the air only where it is open", "[lua][
     };
     auto& lua = DynamicDataLoader::get_instance().lua->lua;
     const auto run =
-        lua.script("return function(pos) for _ = 1, 50 do gapi.get_map():fungalize({ pos = pos, "
-                   "radius = 2, airborne = true }) end end")
+        lua.script("return function(pos) gapi.get_map():fungalize({ pos = pos, radius = 2, "
+                   "airborne = true }) end")
             .get<sol::protected_function>();
     SECTION("behind walls") {
         for (const auto& p : here.points_in_radius(center, 1)) {
             if (p != center) { here.ter_set(p, wall); }
         }
-        REQUIRE(run(center).valid());
+        for (auto i = 0; i < 50; ++i) { REQUIRE(run(center).valid()); }
         CHECK(count_fungus() == 0);
     }
     SECTION("in the open") {
-        REQUIRE(run(center).valid());
-        CHECK_FALSE(here.has_flag_ter("FUNGUS", center));
+        // Fungus from an earlier puff may grow back over the center, so each puff gets clean
+        // ground.
+        auto grown = 0;
+        for (auto i = 0; i < 50; ++i) {
+            for (const auto& p : here.points_in_radius(center, 2)) { here.ter_set(p, t_dirt); }
+            REQUIRE(run(center).valid());
+            CHECK_FALSE(here.has_flag_ter("FUNGUS", center));
+            grown += count_fungus();
+        }
+        CHECK(grown > 0);
     }
 }
 
@@ -834,6 +862,9 @@ TEST_CASE("a Lua necromancer charges before it raises a corpse", "[monster][lua]
         CHECK_FALSE(mon.has_effect(raising));
     }
     SECTION("one of two corpses") {
+        // No corpse rises while a game is being set up, as in tests.
+        const auto restore = on_out_of_scope([was_new = g->new_game]() { g->new_game = was_new; });
+        g->new_game = false;
         for (const auto x : {2, 3}) {
             auto corpse = item::make_corpse(mtype_id("mon_test_zombie"), calendar::turn, "");
             corpse->activate();
