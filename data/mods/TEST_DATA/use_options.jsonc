@@ -84,4 +84,22 @@
       "note": "refused",
     },
   },
+  {
+    "type": "GENERIC",
+    "id": "test_use_options_countdown",
+    "name": {
+      "str": "test item with a countdown",
+    },
+    "description": "Its use is in use_options.lua.",
+    "symbol": "*",
+    "color": "white",
+    "material": "steel",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "countdown_interval": 5,
+    "countdown_action": {
+      "type": "test_use_options",
+      "note": "countdown",
+    },
+  },
 ]

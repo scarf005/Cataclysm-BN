@@ -164,6 +164,7 @@ game.iuse_functions["my_lamp"] = {
 ```
 
 `copy-from` で作ったアイテムは元のオプションを持ちます。オプションはアイテムタイプに属するので、変更しないでください。
+ほかのアイテムタイプのオプションは `ItypeRaw:get_use_options(action)`、使用の説明の行は `Item:get_use_info(action)` で読みます。
 
 [すべての例（英語）](../../../en/mod/lua/cookbook.md)
 

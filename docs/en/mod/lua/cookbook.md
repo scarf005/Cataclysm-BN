@@ -638,7 +638,8 @@ game.iuse_functions["my_lamp"] = {
 ```
 
 Items made with `copy-from` have the options of their base. The options belong to the item type, so do
-not change them.
+not change them. Read those of another item type with `ItypeRaw:get_use_options(action)`, and the lines
+of a use with `Item:get_use_info(action)`.
 
 ### Item lifecycle callbacks
 

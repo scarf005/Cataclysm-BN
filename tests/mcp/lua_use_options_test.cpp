@@ -2,6 +2,7 @@
 #include "cata_utility.h"
 #include "catalua.h"
 #include "catalua/catalua_impl.h"
+#include "catalua/lua_use_options.h"
 #include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "debug.h"
@@ -172,4 +173,58 @@ TEST_CASE("a Lua reload keeps the options of a use", "[lua][lua_use_options][lua
     CHECK(run_use("test_use_options_short") == "new:short");
     CHECK(run_use("test_use_options_long") == "new:long");
     CHECK(run_use("test_use_options_named") == "new:default");
+}
+
+/// Rules in C++ that need an option of a use read it here once the use is Lua.
+TEST_CASE("C++ and other Lua code read the options of a use", "[lua][lua_use_options]") {
+    const auto texts =
+        [](const std::string& id, const std::string& action, const std::string& option) {
+            return cata::use_option_texts(
+                {.type = *itype_id(id), .action = action, .option = option});
+        };
+    using list = std::vector<std::string>;
+    CHECK(texts("test_use_options_short", use_name, "note") == list{"short"});
+    CHECK(texts("test_use_options_short", use_name, "targets")
+          == list{"mon_zombie", "mon_test_reload"});
+    CHECK(texts("test_use_options_named", use_name, "note") == list{"default"});
+    CHECK(texts("test_use_options_countdown", use_name, "note") == list{"countdown"});
+    CHECK(texts("test_use_options_short", use_name, "nonsense").empty());
+    CHECK(texts("test_use_options_short", "transform", "target").empty());
+    CHECK(texts("test_rock", use_name, "note").empty());
+
+    lua().script(R"(
+        local options = ItypeId.new("test_use_options_long"):obj():get_use_options("test_use_options")
+        _G.test_use_options.ran = options.note .. ":" .. options.duration:to_minutes()
+        _G.test_use_options.none = ItypeId.new("test_rock"):obj():get_use_options("test_use_options") == nil)");
+    CHECK(last_run() == "long:120");
+    CHECK(seen()["none"].get<bool>());
+}
+
+/// The use of a countdown shows what happens at its end, with the same values and colors.
+TEST_CASE("Lua reads the lines of a use and can show them again", "[lua][lua_use_options]") {
+    clear_all_state();
+    auto it = item::spawn("test_use_options_countdown");
+    auto get_info =
+        lua()
+            .script("return function(it, action) return it:get_use_info(action) end")
+            .get<sol::protected_function>();
+    const sol::table lines = get_info(&*it, use_name);
+    REQUIRE(lines.size() == 2);
+
+    auto shown = std::vector<iteminfo>{};
+    cata::add_info_lines(lines, shown);
+    auto wanted = std::vector<iteminfo>{};
+    it->type->countdown_action.dump_info(*it, wanted);
+    REQUIRE(shown.size() == wanted.size());
+    for (auto i = std::size_t{0}; i < shown.size(); ++i) {
+        CAPTURE(i);
+        CHECK(shown[i].sType == wanted[i].sType);
+        CHECK(shown[i].sName == wanted[i].sName);
+        CHECK(shown[i].sValue == wanted[i].sValue);
+        CHECK(shown[i].bNewLine == wanted[i].bNewLine);
+        CHECK(shown[i].bLowerIsBetter == wanted[i].bLowerIsBetter);
+    }
+
+    const sol::table none = get_info(&*it, "nonsense");
+    CHECK(none.empty());
 }

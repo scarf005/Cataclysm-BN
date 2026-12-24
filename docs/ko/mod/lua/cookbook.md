@@ -162,7 +162,8 @@ game.iuse_functions["my_lamp"] = {
 "use_action": { "type": "my_lamp", "duration": "1 h 30 m" }
 ```
 
-`copy-from`으로 만든 아이템은 원본의 옵션을 가집니다. 옵션은 아이템 종류에 속하므로 바꾸지 마세요.
+`copy-from`으로 만든 아이템은 원본의 옵션을 가집니다. 옵션은 아이템 종류에 속하므로 바꾸지 마세요. 다른 아이템 종류의
+옵션은 `ItypeRaw:get_use_options(action)`으로, 사용의 설명 줄은 `Item:get_use_info(action)`으로 읽습니다.
 
 [전체 예제(영어)](../../../en/mod/lua/cookbook.md)
 
