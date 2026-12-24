@@ -93,6 +93,12 @@ auto cata::detail::reg_digital_media(sol::state& lua) -> void {
 
     DOC("The character learns the monsters of the genome samples in a device.");
     luna::set_fx(lib, "record_genome_samples", &record_digital_genome_samples);
+    DOC("The genome samples that a character carries, except in encrypted storage.");
+    DOC_RETURNS("Item[]");
+    luna::set_fx(lib, "get_genomes", &digital_genome_samples);
+    DOC("The storage media that a character carries and that can take a genome sample.");
+    DOC_RETURNS("Item[]");
+    luna::set_fx(lib, "get_genome_storage", &digital_genome_storage);
     DOC("Monsters with a photo or a genome sample in a device, in the order of their ids. `quality` is 0 to 5, or -1 for only a sample.");
     DOC_RETURNS("{ type: MonsterTypeId, quality: integer }[]");
     luna::set_fx(

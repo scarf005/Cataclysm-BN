@@ -1,0 +1,92 @@
+[
+  {
+    "type": "TOOL",
+    "id": "test_genome_sampler",
+    "name": {
+      "str": "test genome sampler",
+    },
+    "description": "It takes three charges for each scan.",
+    "symbol": ";",
+    "color": "white",
+    "material": "steel",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "max_charges": 100,
+    "ammo": "battery",
+    "use_action": {
+      "type": "cloning_syringe",
+      "moves": 70,
+      "charges_to_use": 3,
+    },
+  },
+  {
+    "type": "TOOL",
+    "id": "test_genome_sampler_copied",
+    "copy-from": "test_genome_sampler",
+    "name": {
+      "str": "copied test genome sampler",
+    },
+  },
+  {
+    "type": "TOOL",
+    "id": "test_genome_workstation",
+    "name": {
+      "str": "test genome workstation",
+    },
+    "description": "It takes four charges for each job.",
+    "symbol": "#",
+    "color": "white",
+    "material": "steel",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "max_charges": 100,
+    "ammo": "battery",
+    "use_action": {
+      "type": "dna_editor",
+      "charges_to_use": 4,
+    },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_genome_storage",
+    "copy-from": "usb_drive",
+    "name": {
+      "str": "test genome storage",
+    },
+  },
+  {
+    "type": "MONSTER",
+    "id": "mon_test_genome",
+    "copy-from": "mon_dog",
+    "name": {
+      "str": "test genome dog",
+    },
+    "hp": 100,
+    "volume": "20 L",
+    "weight": "20 kg",
+    "upgrades": {
+      "half_life": 10,
+      "into_group": "GROUP_TEST_GENOME",
+    },
+  },
+  {
+    "type": "MONSTER",
+    "id": "mon_test_genome_upgraded",
+    "copy-from": "mon_test_genome",
+    "name": {
+      "str": "upgraded test genome dog",
+    },
+    "volume": "60 L",
+  },
+  {
+    "type": "monstergroup",
+    "name": "GROUP_TEST_GENOME",
+    "default": "mon_test_genome",
+    "monsters": [
+      {
+        "monster": "mon_test_genome_upgraded",
+        "weight": 100,
+      },
+    ],
+  },
+]

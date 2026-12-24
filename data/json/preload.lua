@@ -71,6 +71,7 @@ for _, uses in ipairs({
   require("lua/iuse/tile_work"),
   require("lua/iuse/gadgets"),
   require("lua/iuse/furniture_timers"),
+  require("lua/iuse/genomes"),
   require("lua/iuse/camera").uses,
   require("lua/iuse/digital_reader").uses,
   require("lua/iuse/electronics").uses,

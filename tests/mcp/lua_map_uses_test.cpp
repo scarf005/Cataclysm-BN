@@ -6,9 +6,12 @@
 #include "game_client/client_memory.h"
 #include "input.h"
 #include "item.h"
+#include "item/digital_media.h"
 #include "item/iteminfo_query.h"
 #include "itype.h"
+#include "map_helpers.h"
 #include "mcp/client_screen_support.h"
+#include "monster.h"
 #include "npc.h"
 #include "output.h"
 #include "overmap/overmapbuffer.h"
@@ -17,6 +20,7 @@
 #include "type_id.h"
 #include "uistate.h"
 
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -38,6 +42,8 @@ struct use_options {
     item& tool;
     std::string keys = {};
     tripoint_bub_ms pos = get_avatar().bub_pos();
+    /// Runs when the last of the keys is asked for.
+    std::function<auto()->void> before_last_key = {};
 };
 
 /// Runs the use of a tool that has one, pressing `keys` at its prompts and then cancelling.
@@ -46,6 +52,7 @@ auto use(const use_options& opts) -> int {
     auto reads = std::size_t{0};
     game_client::memory::set_input_provider([&](const int /*timeout*/) {
         const auto key = reads < opts.keys.size() ? static_cast<int>(opts.keys[reads]) : KEY_ESCAPE;
+        if (reads + 1 == opts.keys.size() && opts.before_last_key) { opts.before_last_key(); }
         REQUIRE(++reads < opts.keys.size() + 10);
         auto event = input_event(key, input_event_t::keyboard);
         if (key >= ' ') { event.text = std::string(1, key); }
@@ -249,4 +256,137 @@ TEST_CASE("a prospecting pick finds rock nearby", "[iuse][lua][overmap]") {
         == 0);
     CHECK_FALSE(is_seen(below));
     you.set_underwater(false);
+}
+
+namespace {
+
+struct genome_scan {
+    item& tool;
+    /// The keys after the direction, for the menu that asks for storage.
+    std::string keys = {};
+};
+
+/// Scans a new monster east of the avatar until the tool gets a sample or refuses to look for one.
+auto scan_genome(const genome_scan& opts) -> monster& {
+    clear_creatures();
+    auto& you = get_avatar();
+    auto& target = spawn_test_monster("mon_test_genome", you.bub_pos() + point_east);
+    for (auto tries = 0; tries < 60 && target.get_value("genome_scanned") != "true"; ++tries) {
+        const auto moves = you.get_moves();
+        const auto used = use({.tool = opts.tool, .keys = "l" + opts.keys});
+        if (used == 0) { break; }
+        CHECK(used == 3);
+        CHECK(you.get_moves() == moves - 70);
+    }
+    return target;
+}
+
+auto progress_of(const item& sample) -> int {
+    return sample.get_var("specimen_sample_progress", 0);
+}
+
+auto type_of(const item& sample) -> std::string { return sample.get_var("specimen_sample"); }
+
+/// A complete sample of the small test dog.
+auto put_complete_sample(item& storage) -> void {
+    auto sample = item::spawn("digital_genome_sample");
+    sample->set_var("specimen_sample", "mon_test_genome");
+    sample->set_var("specimen_sample_progress", "2");
+    sample->set_var("specimen_name", "test genome dog");
+    storage.put_in(std::move(sample));
+}
+
+} // namespace
+
+/// The first scan asks where to keep the sample, and later ones go on with it. A copied tool scans
+/// the same way.
+TEST_CASE("a genome sampler completes a sample", "[iuse][lua][genome]") {
+    auto& you = start_state();
+    you.set_skill_level(skill_id("firstaid"), 10);
+    auto& tool = give("test_genome_sampler");
+    tool.charges = 100;
+    scan_genome({.tool = tool});
+    CHECK(digital_genome_samples(you).empty());
+
+    auto& first = give("test_genome_storage");
+    auto& second = give("test_genome_storage");
+    auto& target = scan_genome({.tool = tool, .keys = "2"});
+    REQUIRE(digital_genome_samples(you).size() == 1);
+    const auto& sample = *digital_genome_samples(you).front();
+    CHECK(first.contents.num_item_stacks() + second.contents.num_item_stacks() == 1);
+    CHECK(type_of(sample) == "mon_test_genome");
+    CHECK(progress_of(sample) == 1);
+    CHECK(you.get_known_monsters().contains(mtype_id("mon_test_genome")));
+
+    // The same animal gives no second sample.
+    for (auto tries = 0; tries < 60 && use({.tool = tool, .keys = "l"}) != 0; ++tries) {}
+    CHECK(target.get_value("genome_scanned") == "true");
+    CHECK(progress_of(sample) == 1);
+
+    auto& copied = give("test_genome_sampler_copied");
+    copied.charges = 100;
+    scan_genome({.tool = copied});
+    CHECK(progress_of(sample) == 2);
+    scan_genome({.tool = copied});
+    CHECK(progress_of(sample) == 2);
+    CHECK(digital_genome_samples(you).size() == 1);
+}
+
+/// Without power, a target or storage nothing happens, not even a jab.
+TEST_CASE("a genome sampler refuses for free", "[iuse][lua][genome]") {
+    auto& you = start_state();
+    auto& tool = give("test_genome_sampler");
+    auto& storage = give("test_genome_storage");
+    auto& target = spawn_test_monster("mon_test_genome", you.bub_pos() + point_east);
+    const auto moves = you.get_moves();
+    const auto hp = target.get_hp();
+
+    tool.charges = 2;
+    CHECK(use({.tool = tool, .keys = "l1"}) == 0);
+    tool.charges = 100;
+    CHECK(use({.tool = tool}) == 0);
+    CHECK(use({.tool = tool, .keys = "h"}) == 0);
+    CHECK(use({.tool = tool, .keys = "l"}) == 0);
+    auto taken = detached_ptr<item>{};
+    CHECK(use({.tool = tool, .keys = "l1", .before_last_key = [&] { taken = storage.detach(); }})
+          == 0);
+    CHECK(you.get_moves() == moves);
+    CHECK(target.get_hp() == hp);
+}
+
+/// A copy is a sample of its own: research changes the chosen one only.
+TEST_CASE("a genome workstation copies and upgrades a sample", "[iuse][lua][genome]") {
+    auto& you = start_state();
+    auto& tool = give("test_genome_workstation");
+    tool.charges = 100;
+    CHECK(use({.tool = tool}) == 0);
+    auto& first = give("test_genome_storage");
+    put_complete_sample(first);
+    auto& second = give("test_genome_storage");
+
+    CHECK(use({.tool = tool, .keys = "1"}) == 0);
+    CHECK(use({.tool = tool, .keys = "1e"}) == 0);
+    CHECK(use({.tool = tool, .keys = "1i"}) == 0);
+    CHECK(use({.tool = tool, .keys = "1c1"}) == 4);
+    REQUIRE(second.contents.num_item_stacks() == 1);
+    CHECK(type_of(second.contents.front()) == "mon_test_genome");
+    // Every device has the file now.
+    CHECK(use({.tool = tool, .keys = "1c1"}) == 0);
+
+    you.i_add(item::spawn(itype_id("biomaterial"), calendar::turn, 100));
+    you.i_add(item::spawn(itype_id("mutagen"), calendar::turn, 100));
+    CHECK(use({.tool = tool, .keys = "1iN"}) == 0);
+    const auto& chosen = *digital_genome_samples(you).front();
+    const auto& other =
+        &chosen == &first.contents.front() ? second.contents.front() : first.contents.front();
+    auto tries = 0;
+    while (type_of(chosen) == "mon_test_genome" && tries < 90) {
+        CHECK(use({.tool = tool, .keys = "1iY"}) == 4);
+        ++tries;
+    }
+    CHECK(type_of(chosen) == "mon_test_genome_upgraded");
+    CHECK(progress_of(chosen) == 3);
+    CHECK(type_of(other) == "mon_test_genome");
+    CHECK(you.charges_of(itype_id("biomaterial")) == 100 - tries);
+    CHECK(you.charges_of(itype_id("mutagen")) == 100 - tries);
 }
