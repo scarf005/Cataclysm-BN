@@ -6,7 +6,6 @@
 #include <charconv>
 #include <climits>
 #include <cstdlib>
-#include <functional>
 #include <iosfwd>
 #include <iterator>
 #include <list>
@@ -75,7 +74,6 @@
 #include "translations.h"
 #include "type_id.h"
 #include "ui.h"
-#include "ui_manager.h"
 #include "units/units_utility.h"
 #include "utils/algo.h"
 #include "vehicle/veh_type.h"
@@ -1254,7 +1252,6 @@ tab_direction set_traits( avatar &u, points_left &points )
                                                                  } );
 
     do {
-        ui_manager::redraw();
         auto action = std::string{ ctxt.handle_input() };
         // A client moves the cursor to a trait of any page by its row; Enter on it takes or drops
         // the trait, as the native CONFIRM does.
@@ -1514,7 +1511,6 @@ tab_direction set_bionics( avatar &u, points_left &points )
                                                                  } );
 
     do {
-        ui_manager::redraw();
         auto action = std::string{ ctxt.handle_input() };
         // A client moves the cursor to a bionic of any page by its row; Enter on it installs or
         // removes the bionic, as the native CONFIRM does.
@@ -1996,7 +1992,6 @@ tab_direction set_profession( avatar &u, points_left &points,
             recalc_profs = false;
         }
 
-        ui_manager::redraw();
         auto action = std::string{ ctxt.handle_input() };
         // A client moves the cursor to a profession by its row; Enter on it takes the profession, as
         // the native CONFIRM does. The filter text replaces the one the native prompt edits.
@@ -2973,7 +2968,6 @@ tab_direction set_description( avatar &you, const bool allow_reroll,
         min_allowed_age = new_min_age;
         max_allowed_age = new_max_age;
         you.set_base_age( clamp( you.base_age(), min_allowed_age, max_allowed_age ) );
-        ui_manager::redraw();
         auto action = std::string{ ctxt.handle_input() };
         // A client sets a field of the character by its id, which also moves the native cursor to
         // the name, height or age it sets.
@@ -3032,7 +3026,6 @@ return error == std::errc{} &&end == text.data() + text.size() ? std::optional{ 
                 continue;
             } else if( you.name.empty() ) {
                 no_name_entered = true;
-                ui_manager::redraw();
                 if( !query_yn( _( "Are you SURE you're finished?  Your name will be randomly generated." ) ) ) {
                     continue;
                 } else {

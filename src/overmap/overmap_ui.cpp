@@ -831,8 +831,7 @@ static void create_note(const tripoint_abs_omt& curs) {
 }
 
 // if false, search yielded no results
-static auto search(const ui_adaptor& om_ui, tripoint_abs_omt& curs, const tripoint_abs_omt& orig)
-    -> bool {
+static auto search(tripoint_abs_omt& curs, const tripoint_abs_omt& orig) -> bool {
     std::string term =
         string_input_popup()
             .title(_("Search term:"))
@@ -918,8 +917,6 @@ static auto search(const ui_adaptor& om_ui, tripoint_abs_omt& curs, const tripoi
     do {
         curs.x() = locations[i].x();
         curs.y() = locations[i].y();
-        om_ui.invalidate_ui();
-        ui_manager::redraw();
         action = ctxt.handle_input(get_option<int>("BLINK_SPEED"));
         if (uistate.overmap_blinking) {
             uistate.overmap_show_overlays = !uistate.overmap_show_overlays;
@@ -930,14 +927,12 @@ static auto search(const ui_adaptor& om_ui, tripoint_abs_omt& curs, const tripoi
             i = (i + locations.size() - 1) % locations.size();
         } else if (action == "QUIT") {
             curs = prev_curs;
-            om_ui.invalidate_ui();
         }
     } while (action != "CONFIRM" && action != "QUIT");
     return true;
 }
 
-static void place_ter_or_special(
-    const ui_adaptor& om_ui, tripoint_abs_omt& curs, const std::string& om_action) {
+static void place_ter_or_special(tripoint_abs_omt& curs, const std::string& om_action) {
     uilist pmenu;
     // This simplifies overmap_special selection using uilist
     std::vector<const overmap_special*> oslist;
@@ -1024,9 +1019,6 @@ static void place_ter_or_special(
 
         std::string action;
         do {
-            om_ui.invalidate_ui();
-            ui_manager::redraw();
-
             action = ctxt.handle_input(get_option<int>("BLINK_SPEED"));
 
             if (const std::optional<tripoint_rel_ms> vec = ctxt.get_direction(action)) {
@@ -1423,9 +1415,9 @@ static auto display(const tripoint_abs_omt& orig, const draw_data_t& data = draw
                 player_character.custom_waypoint = std::make_unique<tripoint_abs_omt>(curs);
             }
         } else if (action == "SEARCH") {
-            if (!search(ui, curs, orig)) { continue; }
+            if (!search(curs, orig)) { continue; }
         } else if (action == "PLACE_TERRAIN" || action == "PLACE_SPECIAL") {
-            place_ter_or_special(ui, curs, action);
+            place_ter_or_special(curs, action);
         } else if (action == "SET_SPECIAL_ARGS") {
             set_special_args(curs);
         } else if (action == "MISSIONS") {

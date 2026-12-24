@@ -96,12 +96,6 @@ struct draw_data_t {
     bool debug_grids = false;
 };
 
-struct tiles_redraw_info {
-    tripoint_abs_omt center;
-    bool blink = false;
-};
-extern tiles_redraw_info redraw_info;
-
 auto fmt_omt_coords(const tripoint_abs_omt& coord) -> std::string;
 
 /// The tile the overmap draws for a square: its terrain type id (the "overmap_terrain" tile), the

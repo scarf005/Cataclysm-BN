@@ -954,8 +954,6 @@ veh_interact::veh_interact(vehicle& veh, tripoint_mnt_veh p)
     main_context.register_action("CONFIRM");
     main_context.register_action("HELP_KEYBINDINGS");
     main_context.register_action("FILTER");
-    main_context.register_action("ZOOM_IN");
-    main_context.register_action("ZOOM_OUT");
     main_context.register_action("ANY_INPUT");
 
     count_durability();
