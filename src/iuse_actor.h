@@ -723,27 +723,6 @@ class emit_actor : public iuse_actor
 };
 
 
-/**
- * Modify clothing
- */
-class sew_advanced_actor : public iuse_actor
-{
-    public:
-        /** Materials */
-        std::set<material_id> materials;
-        /** Clothing mods */
-        std::vector<clothing_mod_id> clothing_mods;
-        /** Skill used */
-        skill_id used_skill;
-
-        sew_advanced_actor( const std::string &type = "sew_advanced" ) : iuse_actor( type ) {}
-
-        ~sew_advanced_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
 class multicooker_iuse : public iuse_actor
 {
     public:

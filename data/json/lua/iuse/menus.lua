@@ -47,4 +47,20 @@ menus.run = function(opts)
   return action and action.run and action.run() or 0
 end
 
+---Lets the player pick one of some texts with a description for each. A disabled one cannot be picked.
+---Returns its number, or nil if the player cancels.
+---@param opts { text: string, entries: { text: string, enable: boolean, desc: string }[] }
+---@return integer?
+menus.pick_described = function(opts)
+  local menu = UiList.new()
+  menu:text(opts.text)
+  menu:desc_enabled(true)
+  for index, entry in ipairs(opts.entries) do
+    menu:add_choice(entry)
+    assert(menu.entries[index]).desc = entry.desc
+  end
+  local choice = menu:query() + 1
+  return opts.entries[choice] and choice or nil
+end
+
 return menus
