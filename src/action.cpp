@@ -188,8 +188,6 @@ std::string io::enum_to_string<action_id>( action_id data )
             PAIR( ACTION_WORLD_MODS )
             PAIR( ACTION_DISTRACTION_MANAGER )
 
-            PAIR( ACTION_TOGGLE_CHARACTER_PREVIEW_CLOTHES )
-
             PAIR( ACTION_TOGGLE_FULLSCREEN )
             PAIR( ACTION_DEBUG )
             PAIR( ACTION_LUA_CONSOLE )
@@ -548,8 +546,6 @@ std::string action_ident( action_id act )
             return "open_world_mods";
         case ACTION_DISTRACTION_MANAGER:
             return "open_distraction_manager";
-        case ACTION_TOGGLE_CHARACTER_PREVIEW_CLOTHES:
-            return "TOGGLE_CHARACTER_PREVIEW_CLOTHES";
         case ACTION_NULL:
             return "null";
         case ACTION_SWAP_TO_NPC:
@@ -602,7 +598,6 @@ bool can_action_change_worldstate( const action_id act )
         case ACTION_COLOR:
         case ACTION_WORLD_MODS:
         case ACTION_DISTRACTION_MANAGER:
-        case ACTION_TOGGLE_CHARACTER_PREVIEW_CLOTHES:
         // Debug Functions
         case ACTION_TOGGLE_FULLSCREEN:
         case ACTION_DEBUG:
