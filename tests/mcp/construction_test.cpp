@@ -26,6 +26,7 @@
 #include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 
+#include <algorithm>
 #include <memory>
 #include <ranges>
 #include <sstream>
@@ -99,6 +100,8 @@ TEST_CASE("unfinished construction needs the skill to go on", "[construction]") 
         CHECK(questions == (resume ? 1 : 2));
         CHECK_FALSE(you.activity);
         CHECK((get_map().partial_con_at(site) != nullptr) == resume);
+        const auto is_plank = [](const item* it) { return it->typeId() == itype_id("test_plank"); };
+        CHECK(std::ranges::count_if(get_map().i_at(standing), is_plank) == (resume ? 0 : 1));
     }
 }
 

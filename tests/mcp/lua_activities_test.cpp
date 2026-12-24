@@ -127,6 +127,23 @@ TEST_CASE("butchery works on equal corpses and stops at a lost one", "[activity]
     CHECK(count_corpses() == (loses_one ? 1 : 0));
 }
 
+/// A dissection finds the implant in a corpse. It comes out whole or burnt out, but is not lost.
+TEST_CASE("dissection takes the implant out of a corpse", "[activity][lua][butchery]") {
+    auto& you = start_state();
+    for (const auto* const skill : {"survival", "firstaid", "electronics"}) {
+        you.set_skill_level(skill_id(skill), 10);
+    }
+    you.i_add(item::spawn("test_carver"));
+    auto& corpse = put_corpse();
+    corpse.put_in(item::spawn("test_bionic"));
+    start("ACT_DISSECT", 0, {&corpse}).index = 1;
+    process_activity(you);
+
+    CHECK(count_corpses() == 0);
+    const auto is_implant = [](const item* it) { return it->is_bionic(); };
+    CHECK(std::ranges::count_if(get_map().i_at(you.bub_pos()), is_implant) == 1);
+}
+
 /// Without a tool nothing happens to the corpse.
 TEST_CASE("butchery without a tool leaves the corpse", "[activity][lua][butchery]") {
     auto& you = start_state();

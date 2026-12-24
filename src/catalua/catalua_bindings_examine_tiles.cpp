@@ -6,6 +6,7 @@
 #include "activity_actor_definitions.h"
 #include "avatar.h"
 #include "catalua/catalua_coord.h"
+#include "catalua/lua_items.h"
 #include "catalua/lua_options.h"
 #include "catalua_bindings_utils.h"
 #include "catalua_luna_doc.h"
@@ -38,6 +39,7 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -91,13 +93,13 @@ auto get_unfinished_construction(map& m, const tripoint_bub_ms& pos, sol::this_s
         .create_table_with("construction", work->id.id(), "progress", work->counter / 100000);
 }
 
-auto take_unfinished_construction(map& m, const tripoint_bub_ms& pos)
-    -> std::vector<detached_ptr<item>> {
+auto take_unfinished_construction(map& m, const tripoint_bub_ms& pos, sol::this_state state)
+    -> sol::table {
     auto* const work = m.partial_con_at(pos);
-    if (work == nullptr) { return {}; }
+    if (work == nullptr) { return sol::state_view(state).create_table(); }
     auto components = work->components.clear();
     m.partial_con_remove(pos);
-    return components;
+    return cata::to_lua_items(state, std::move(components));
 }
 
 auto start_tile_activity(Character& who, const sol::table& opts) -> void {
@@ -186,6 +188,7 @@ auto cata::detail::reg_map_tile_use(sol::usertype<map>& ut) -> void {
     DOC("The construction that waits on a tile, or nil. Keys: `construction`, a ConstructionId, and `progress` in percent.");
     luna::set_fx(ut, "get_unfinished_construction_at", &get_unfinished_construction);
     DOC("Gives up the construction on a tile. Returns the components that were in it.");
+    DOC_RETURNS("Detached<Item>[]");
     luna::set_fx(ut, "take_unfinished_construction_at", &take_unfinished_construction);
 }
 

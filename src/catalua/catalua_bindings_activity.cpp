@@ -4,6 +4,7 @@
 #include "bionics.h"
 #include "cached_options.h"
 #include "calendar.h"
+#include "catalua/lua_items.h"
 #include "catalua/lua_options.h"
 #include "catalua_bindings.h"
 #include "catalua_bindings_utils.h"
@@ -460,10 +461,11 @@ auto reg_item_work(sol::state& lua) -> void {
     {
         auto ut = known_usertype<item>(lua);
         DOC("Takes out everything that the item holds and is made of.");
-        luna::set_fx(ut, "take_insides", [](item& it) -> std::vector<detached_ptr<item>> {
+        DOC_RETURNS("Detached<Item>[]");
+        luna::set_fx(ut, "take_insides", [](item& it, sol::this_state lua) -> sol::table {
             auto taken = it.remove_components();
             std::ranges::move(it.contents.clear_items(), std::back_inserter(taken));
-            return taken;
+            return cata::to_lua_items(lua, std::move(taken));
         });
         DOC("A copy of the item, with all that is in it.");
         luna::set_fx(ut, "copy", [](const item& it) -> detached_ptr<item> {
