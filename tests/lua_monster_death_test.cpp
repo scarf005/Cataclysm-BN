@@ -245,9 +245,11 @@ TEST_CASE("the music stops for every living monster", "[monster][lua][mdeath]") 
     Messages::clear_messages();
     mdeath::run("JACKSON", *dead);
     CHECK(dancer.type->id == mtype_id("mon_zombie_hulk"));
-    CHECK(
-        std::ranges::count(Messages::feed_since({}), "The music stops!", &Messages::feed_entry::text)
-        == 3);
+    // The log keeps equal messages as one with a count.
+    const auto feed = Messages::feed_since({});
+    const auto said = std::ranges::find(feed, "The music stops!", &Messages::feed_entry::text);
+    REQUIRE(said != feed.end());
+    CHECK(said->count == 3);
 }
 
 TEST_CASE("a glowing boomer covers whoever stands next to it", "[monster][lua][mdeath]") {

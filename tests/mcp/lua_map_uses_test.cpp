@@ -410,7 +410,8 @@ TEST_CASE("an item casts its spell", "[iuse][lua][magic]") {
     REQUIRE(casts("test_spell_wand"));
     CHECK(you.activity->name == "test_spell_pew");
     CHECK(you.activity->values == std::vector<int>{3, 1, 0});
-    CHECK(you.activity->moves_total == 100);
+    // Half as long again as the 100 moves of the spell, as the wand is no focus for magic.
+    CHECK(you.activity->moves_total == 150);
     REQUIRE(you.activity->targets.size() == 1);
     CHECK(&*you.activity->targets.front() == &you.primary_weapon());
 

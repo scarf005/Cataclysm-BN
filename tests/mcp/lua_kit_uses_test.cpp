@@ -338,8 +338,8 @@ TEST_CASE("a massager starts its activity", "[iuse][lua][lua_kit]") {
     CHECK_FALSE(relax.can_call(you, toy, false, you.bub_pos()).success());
 }
 
-/// The hours that the player types set how long the training takes. No number starts nothing, and a
-/// skill at the limit of the item cannot train.
+/// The field takes only digits. The hours that the player types set how long the training takes. No
+/// number starts nothing, and a skill at the limit of the item cannot train.
 TEST_CASE("training takes the hours that are typed", "[iuse][lua][lua_kit]") {
     auto& you = start_state();
     auto& trainer = give("test_kit_trainer");
@@ -347,7 +347,7 @@ TEST_CASE("training takes the hours that are typed", "[iuse][lua][lua_kit]") {
 
     CHECK(use({.tool = trainer}) == 0);
     CHECK_FALSE(you.has_activity(activity_id("ACT_TRAIN_SKILL")));
-    for (const auto* const nothing : {"", "many", "0", "-2"}) {
+    for (const auto* const nothing : {"", "0", "-2"}) {
         CAPTURE(nothing);
         CHECK(use({.tool = trainer, .answers = {type_in(nothing)}}) == 0);
         CHECK_FALSE(you.has_activity(activity_id("ACT_TRAIN_SKILL")));
@@ -425,7 +425,8 @@ TEST_CASE("cranking takes as long as the options of the crank say", "[iuse][lua]
     CHECK(you.activity->moves_total == (id == "test_kit_crank" ? 720000 : 120000));
     you.cancel_activity();
 
-    crank.ammo_set(crank.ammo_default(), crank.ammo_capacity());
+    auto& battery = *crank.magazine_current();
+    battery.ammo_set(battery.ammo_default(), battery.ammo_capacity());
     use({.tool = crank});
     CHECK(said("already charged"));
     CHECK_FALSE(you.has_activity(activity_id("ACT_HAND_CRANK")));

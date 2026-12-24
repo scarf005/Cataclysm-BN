@@ -26,9 +26,11 @@ namespace {
 
 auto load_copy(const std::string& id, const std::string& name, const std::string& json)
     -> std::unique_ptr<iuse_actor> {
-    auto stream = std::istringstream(json);
+    // In a list, as in a file of a mod. The text of an object is lost if nothing follows it.
+    auto stream = std::istringstream("[" + json + "]");
     auto jsin = JsonIn(stream, "data/mods/some_mod/items.json");
     auto copy = itype_id(id)->get_use(name)->get_actor_ptr()->clone();
+    jsin.start_array();
     copy->load(jsin.get_object());
     return copy;
 }
