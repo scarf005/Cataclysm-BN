@@ -25,11 +25,11 @@ local item_nectar = ItypeId.new("nectar")
 local examine = {}
 
 ---Whether a tent stands whole around its center.
----@param map Map
 ---@param center TripointBubMs
 ---@param tent table What `ItypeRaw:get_tent` gives.
 ---@return boolean
-local tent_is_whole = function(map, center, tent)
+local tent_is_whole = function(center, tent)
+  local map = gapi.get_map()
   for _, tile in ipairs(map:points_in_radius(center, tent.radius)) do
     local furn = map:get_furn_at(tile):str_id()
     local distance = coords.square_dist(tile, center)
@@ -60,7 +60,7 @@ examine.portable_structure = function(params)
   local tent = item:is_valid() and item:obj():get_tent()
   if tent and (tent.center or tent.floor) == furn:str_id() then
     radius = tent.radius
-    if not tent_is_whole(map, pos, tent) then
+    if not tent_is_whole(pos, tent) then
       if not tent.broken then
         gapi.add_msg(string.format(locale.gettext("The %s is broken and can not be picked up."), name))
         return look(params)
@@ -72,7 +72,7 @@ examine.portable_structure = function(params)
   if not gapi.query_yn(string.format(locale.gettext("Take down the %s?"), name)) then return look(params) end
   user:mod_moves(-2)
   for _, tile in ipairs(map:points_in_radius(pos, radius)) do
-    set_furn(map, tile, "f_null")
+    set_furn(tile, "f_null")
   end
   map:add_item(pos, gapi.create_item(item, -1))
 end
@@ -86,7 +86,8 @@ local climb = function(user, low)
   local bare_torso = not user:wearing_something_on(body_torso:int_id())
   if low then
     gapi.add_msg(
-      agile and locale.gettext("You vault over the obstacle with ease.") or locale.gettext("You vault over the obstacle.")
+      agile and locale.gettext("You vault over the obstacle with ease.")
+        or locale.gettext("You vault over the obstacle.")
     )
     user:mod_moves(agile and -100 or -300)
   elseif user:has_trait(trait_arachnid_arms) and bare_torso then
@@ -104,7 +105,7 @@ local climb = function(user, low)
     local dexterity = user.dex_cur
     if user:has_trait(trait_bad_knees) then dexterity = dexterity // 2 end
     user:mod_moves(dexterity * 10)
-    local volume = gapi.get_heard_volume(gapi.get_avatar():get_pos_ms(), 60)
+    local volume = gapi.get_heard_volume(gapi.get_avatar():get_pos_ms(), "60 dB")
     gapi.play_variant_sound("plmove", "clear_obstacle", volume, true)
   end
   return true
@@ -169,9 +170,9 @@ examine.sign = function(params)
     tell(user, locale.gettext("Nothing legible on the sign."))
   end
 
-  local pens = user:crafting_inventory():items_with(
-    function(item) return item:has_flag(flag_write_message) and item.charges > 0 end
-  )
+  local pens = user
+    :crafting_inventory()
+    :items_with(function(item) return item:has_flag(flag_write_message) and item.charges > 0 end)
   if #pens == 0 then return end
   local question = written and locale.gettext("Overwrite the existing message on the sign?")
     or locale.gettext("Add a message to the sign?")
@@ -217,13 +218,11 @@ end
 examine.cardreader_robofac = function(params)
   local user, pos = params.user, params.pos
   if not swipe_card(user, "id_science") then
-    gapi.add_msg(
-      locale.gettext("You have never seen this card reader model before.  Hacking it seems impossible.")
-    )
+    gapi.add_msg(locale.gettext("You have never seen this card reader model before.  Hacking it seems impossible."))
     return
   end
   gapi.add_msg(MsgType.bad, locale.gettext("The card reader short circuits!"))
-  set_ter(gapi.get_map(), pos, "t_card_reader_broken")
+  set_ter(pos, "t_card_reader_broken")
   gapi.call_builtin_examine("intercom", user, pos)
 end
 
@@ -246,7 +245,7 @@ examine.cardreader_plutgen = function(params)
     )
   )
   local map = gapi.get_map()
-  set_ter(map, pos, "t_concrete")
+  set_ter(pos, "t_concrete")
   map:add_item(pos, gapi.create_item(ItypeId.new("plut_generator_item"), -1))
 end
 
@@ -255,7 +254,7 @@ end
 local reader_says = function(pos, text)
   gapi.sound({
     pos = pos,
-    volume = 50,
+    volume = "50 dB",
     category = "electronic_speech",
     text = text,
     id = "speech",
@@ -272,7 +271,7 @@ local press_mask = function(user, pos)
   local opened = false
   for _, tile in ipairs(doors) do
     if ter_at(map, tile) == "t_door_metal_locked" then
-      set_ter(map, tile, "t_door_metal_c")
+      set_ter(tile, "t_door_metal_c")
       opened = true
     end
   end
@@ -287,7 +286,7 @@ local press_mask = function(user, pos)
     local door = ter_at(map, tile)
     if door == "t_door_metal_o" or door == "t_door_metal_c" then
       if user:get_pos_ms() ~= tile then
-        set_ter(map, tile, "t_door_metal_locked")
+        set_ter(tile, "t_door_metal_locked")
       elseif user:is_avatar() then
         gapi.add_msg(MsgType.bad, locale.gettext("You are in the way of the door, move before trying again."))
       end
@@ -304,9 +303,7 @@ examine.cardreader_fp = function(params)
     owned = owned or user:has_item_with_id(id, false)
   end
   if worn and gapi.query_yn(locale.gettext("Press mask on the reader?")) then return press_mask(user, pos) end
-  if owned then
-    return reader_says(pos, locale.gettext('"FOODPERSON DETECTED.  Please make yourself presentable."'))
-  end
+  if owned then return reader_says(pos, locale.gettext('"FOODPERSON DETECTED.  Please make yourself presentable."')) end
   reader_says(pos, locale.gettext('"Your face is inadequate.  Please go away."'))
   if gapi.query_yn(locale.gettext("Attempt to hack this card-reader?")) then gapi.start_hacking(user, pos) end
 end
@@ -332,12 +329,11 @@ local can_drink = function(user, nectar)
 end
 
 ---Asks whether to pick the flower on a tile.
----@param map Map
 ---@param params ExamineParams
 ---@param text string
 ---@return boolean
-local agrees_to_pick = function(map, params, text)
-  if gapi.query_yn(string.format(text, furn_name(map, params.pos))) then return true end
+local agrees_to_pick = function(params, text)
+  if gapi.query_yn(string.format(text, furn_name(gapi.get_map(), params.pos))) then return true end
   look(params)
   return false
 end
@@ -358,7 +354,7 @@ examine.flower_poppy = function(params)
     user:add_effect(EffectTypeId.new("pkill2"), TimeDuration.from_minutes(7))
     if one_in(20) then user:add_addiction("opiate", 1) end
   end
-  if not agrees_to_pick(map, params, locale.gettext("Pick %s?")) then return end
+  if not agrees_to_pick(params, locale.gettext("Pick %s?")) then return end
 
   local resist = user:get_env_resist(body_mouth:int_id())
   if resist < 10 then gapi.add_msg(MsgType.warning, locale.gettext("This flower has a heady aroma.")) end
@@ -372,9 +368,9 @@ examine.flower_poppy = function(params)
     user:apply_damage(nil, leg_r:int_id(), 4, false)
     user:mod_moves(-50)
   end
-  set_furn(map, pos, "f_null")
-  harvest(user, "poppy_bud", false)
-  harvest(user, "withered", false)
+  set_furn(pos, "f_null")
+  harvest(user, { id = "poppy_bud" })
+  harvest(user, { id = "withered" })
 end
 
 ---@param params ExamineParams
@@ -392,11 +388,11 @@ examine.flower_dahlia = function(params)
   local can_dig = user:has_quality(quality_dig) or user:has_trait(trait_burrow)
   local text = can_dig and locale.gettext("Pick %s?")
     or locale.gettext("You don't have a digging tool to dig up roots.  Pick %s anyway?")
-  if not agrees_to_pick(map, params, text) then return end
-  set_furn(map, params.pos, "f_null")
-  if can_dig then harvest(user, "dahlia_root", false) end
-  harvest(user, "seed_dahlia", false)
-  harvest(user, "withered", false)
+  if not agrees_to_pick(params, text) then return end
+  set_furn(params.pos, "f_null")
+  if can_dig then harvest(user, { id = "dahlia_root" }) end
+  harvest(user, { id = "seed_dahlia" })
+  harvest(user, { id = "withered" })
 end
 
 ---@param params ExamineParams
@@ -414,10 +410,10 @@ examine.flower_marloss = function(params)
     -- Who can drink from flowers has crossed a threshold of their own, and the Mycus does not want them.
     user:add_effect(EffectTypeId.new("teleglow"), TimeDuration.from_minutes(10))
   end
-  if not agrees_to_pick(map, params, locale.gettext("Pick %s?")) then return end
-  set_furn(map, pos, "f_null")
+  if not agrees_to_pick(params, locale.gettext("Pick %s?")) then return end
+  set_furn(pos, "f_null")
   map:spawn_items({ pos = user:get_pos_ms(), item = ItypeId.new("marloss_seed"), count = 1, charges = 3 })
-  harvest(user, "withered", false)
+  harvest(user, { id = "withered" })
 end
 
 ---@param params ExamineParams
@@ -431,7 +427,7 @@ end
 ---@param params ExamineParams
 examine.open_safe = function(params)
   gapi.add_msg(MsgType.info, locale.gettext("You open the unlocked safe."))
-  set_furn(gapi.get_map(), params.pos, "f_safe_o")
+  set_furn(params.pos, "f_safe_o")
 end
 
 return examine

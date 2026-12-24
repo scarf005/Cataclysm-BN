@@ -28,11 +28,10 @@ local marloss_kinds = {
 local uses = {}
 
 ---@param user Character
----@param bonus integer
----@param max_bonus integer
-local delight = function(user, bonus, max_bonus)
+---@param opts { bonus: integer, max: integer }
+local delight = function(user, opts)
   local lasts, fades_after = TimeDuration.from_hours(1), TimeDuration.from_minutes(30)
-  user:add_morale(morale_marloss, bonus, max_bonus, lasts, fades_after, false, nil)
+  user:add_morale(morale_marloss, opts.bonus, opts.max, lasts, fades_after, false, nil)
 end
 
 ---Removes `count` random mutations. `on_each` runs after each of them.
@@ -48,7 +47,7 @@ local remove_random = function(user, opts)
     if mutation:obj().purifiable then
       user:remove_mutation(mutation, false)
     else
-      tell(user, MsgType.warning, opts.resisted)
+      tell(user, { kind = MsgType.warning, text = opts.resisted })
     end
     if opts.on_each then opts.on_each() end
   end
@@ -61,7 +60,7 @@ uses.PURIFIER = function(params)
   if rejected then return rejected end
   local unlocked = user:get_unlocked_mutations()
   if #unlocked == 0 then
-    tell(user, MsgType.neutral, locale.gettext("You feel cleansed."))
+    tell(user, { text = locale.gettext("You feel cleansed.") })
   else
     remove_random(user, {
       from = unlocked,
@@ -79,7 +78,7 @@ uses.PURIFY_IV = function(params)
   if rejected then return rejected end
   local unlocked = user:get_unlocked_mutations()
   if #unlocked == 0 then
-    tell(user, MsgType.neutral, locale.gettext("You feel cleansed."))
+    tell(user, { text = locale.gettext("You feel cleansed.") })
     return charges_to_use(params.item)
   end
   -- Twice as strong as the drink. It aims at four or more, and hurts more the more it aims at.
@@ -91,7 +90,7 @@ uses.PURIFY_IV = function(params)
     on_each = function()
       if not user:has_trait(trait_nopain) then
         user:mod_pain(2 * count)
-        tell(user, MsgType.warning, locale.gettext("Feels like you're on fire, but you're OK."))
+        tell(user, { kind = MsgType.warning, text = locale.gettext("Feels like you're on fire, but you're OK.") })
       end
       helpers.mod_hunger(user, 2 * count)
       user:mod_thirst(2 * count)
@@ -116,16 +115,14 @@ uses.PURIFY_SMART = function(params)
     end
   end
   if #choices == 0 then
-    tell(user, MsgType.neutral, locale.gettext("You don't have any mutations to purify."))
+    tell(user, { text = locale.gettext("You don't have any mutations to purify.") })
     return 0
   end
   local chosen = choices[menu:query()]
   if not chosen then return 0 end
-  tell(
-    user,
-    MsgType.neutral,
-    locale.gettext("You inject the purifier.  The liquid thrashes inside the tube and goes down reluctantly.")
-  )
+  tell(user, {
+    text = locale.gettext("You inject the purifier.  The liquid thrashes inside the tube and goes down reluctantly."),
+  })
   user:remove_mutation(chosen, false)
   user:mod_pain(3)
   helpers.keep_syringe(user, params.item)
@@ -188,32 +185,31 @@ local first_marloss = function(params, trait)
   local user = params.user
   local roll = gapi.rng(1, 12)
   if roll <= 3 then
-    tell(user, MsgType.neutral, locale.gettext("It tastes extremely strange!"))
+    tell(user, { text = locale.gettext("It tastes extremely strange!") })
     user:mutate()
     user:mod_pain(2 * gapi.rng(1, 5))
     helpers.mod_hunger(user, 10)
     user:mod_thirst(10)
     user:mod_fatigue(5)
   elseif roll <= 6 then
-    tell(user, MsgType.good, locale.gettext("You feel better all over."))
+    tell(user, { kind = MsgType.good, text = locale.gettext("You feel better all over.") })
     user:mod_painkiller(30)
     uses.PURIFIER(params)
     if roll == 6 then user:set_rad(0) end
   elseif roll == 7 then
-    tell(user, MsgType.good, locale.gettext("It is delicious, and very filling!"))
+    tell(user, { kind = MsgType.good, text = locale.gettext("It is delicious, and very filling!") })
     user:set_stored_kcal(user:max_stored_kcal())
   elseif roll == 8 then
-    tell(user, MsgType.bad, locale.gettext("You take one bite, and immediately vomit!"))
+    tell(user, { kind = MsgType.bad, text = locale.gettext("You take one bite, and immediately vomit!") })
     user:vomit()
   elseif user:crossed_threshold() or user:has_trait(trait_prof_feral) then
     -- What crossed the threshold fights off the fungus.
-    tell(
-      user,
-      MsgType.bad,
-      locale.gettext(
+    tell(user, {
+      kind = MsgType.bad,
+      text = locale.gettext(
         "You feel a familiar warmth, but suddenly it surges into an excruciating burn as you convulse, vomiting, and black out…"
-      )
-    )
+      ),
+    })
     if user:is_avatar() then gapi.remember("marloss_rejection") end
     user:vomit()
     user:mod_pain(90)
@@ -228,7 +224,7 @@ local first_marloss = function(params, trait)
       if user:has_trait(kind.trait) then carried = carried + 1 end
     end
     if carried < 2 then
-      tell(user, MsgType.neutral, locale.gettext("You feel a strange warmth spreading throughout your body…"))
+      tell(user, { text = locale.gettext("You feel a strange warmth spreading throughout your body…") })
       user:set_mutation(trait)
       -- One kind cures the craving for itself and causes it for the others.
       for _, kind in ipairs(marloss_kinds) do
@@ -240,32 +236,31 @@ local first_marloss = function(params, trait)
       end
       return
     end
-    tell(
-      user,
-      MsgType.bad,
-      locale.gettext(
+    tell(user, {
+      kind = MsgType.bad,
+      text = locale.gettext(
         "You feel a familiar warmth, but suddenly it surges into painful burning as you convulse and collapse to the ground…"
-      )
-    )
+      ),
+    })
     -- Intelligence shortens the sleep.
     user:fall_asleep(TimeDuration.from_seconds(40 * 60 - 30 * user.int_cur))
     lose_marloss(user)
     user:set_mutation(trait_thresh_marloss)
     gapi.get_map():set_ter_at(user:get_pos_ms(), TerId.new("t_marloss"):int_id())
     gapi.send_event("crosses_marloss_threshold", user)
-    tell(
-      user,
-      MsgType.good,
-      locale.gettext(
+    tell(user, {
+      kind = MsgType.good,
+      text = locale.gettext(
         "You wake up in a marloss bush.  Almost *cradled* in it, actually, as though it grew there for you."
-      )
-    )
-    tell(
-      user,
-      MsgType.good,
+      ),
+    })
+    tell(user, {
+      kind = MsgType.good,
       --~ Beginning to hear the Mycus while conscious: that's it speaking
-      locale.gettext("unity.  together we have reached the door.  we provide the final key.  now to pass through…")
-    )
+      text = locale.gettext(
+        "unity.  together we have reached the door.  we provide the final key.  now to pass through…"
+      ),
+    })
   end
 end
 
@@ -276,16 +271,18 @@ local eat_marloss = function(params, trait)
   local user = params.user
   if user:is_npc() then return 0 end
   if user:has_trait(trait_marloss_avoid) then
-    tell(
-      user,
-      MsgType.warning,
+    tell(user, {
+      kind = MsgType.warning,
       --~ "Uh-uh" is a sound used for "nope", "no", etc.
-      locale.gettext("After what happened that last time?  uh-uh.  You're not eating that alien poison.")
-    )
+      text = locale.gettext("After what happened that last time?  uh-uh.  You're not eating that alien poison."),
+    })
     return 0
   end
   if user:has_trait(trait_thresh_mycus) then
-    tell(user, MsgType.info, locale.gettext("We no longer require this scaffolding.  We reserve it for other uses."))
+    tell(user, {
+      kind = MsgType.info,
+      text = locale.gettext("We no longer require this scaffolding.  We reserve it for other uses."),
+    })
     return 0
   end
 
@@ -297,8 +294,8 @@ local eat_marloss = function(params, trait)
 
   local text =
     locale.gettext("As you eat the %s, you have a near-religious experience, feeling at one with your surroundings…")
-  tell(user, MsgType.good, string.format(text, name_of(params.item)))
-  delight(user, 100, 1000)
+  tell(user, { kind = MsgType.good, text = string.format(text, name_of(params.item)) })
+  delight(user, { bonus = 100, max = 1000 })
   for _, kind in ipairs(marloss_kinds) do
     if kind.trait ~= trait then user:add_addiction(kind.addiction, 50) end
   end
@@ -325,16 +322,16 @@ uses.MARLOSS_GEL = function(params) return eat_marloss(params, trait_marloss_yel
 local join_mycus = function(params)
   local user = params.user
   ---@param text string
-  local feel = function(text) tell(user, MsgType.good, text) end
+  local feel = function(text) tell(user, { kind = MsgType.good, text = text }) end
   gapi.send_event("crosses_mycus_threshold", user)
-  tell(user, MsgType.neutral, locale.gettext("It tastes amazing, and you finish it quickly."))
+  tell(user, { text = locale.gettext("It tastes amazing, and you finish it quickly.") })
   feel(locale.gettext("You feel better all over."))
   user:mod_painkiller(30)
   uses.PURIFIER(params)
   user:set_rad(0)
   user:healall(4)
   feel(locale.gettext("As it settles in, you feel ecstasy radiating through every part of your body…"))
-  delight(user, 1000, 1000)
+  delight(user, { bonus = 1000, max = 1000 })
   feel(locale.gettext("Your eyes roll back in your head.  Everything dissolves into a blissful haze…"))
   -- Intelligence shortens the sleep.
   user:fall_asleep(TimeDuration.from_minutes(5 * 60 - user.int_cur))
@@ -348,10 +345,10 @@ local join_mycus = function(params)
   --~ It still understands the concept, but uninitelligent fungaloids and mind-bent symbiotes should not need it.
   --~ We are the Mycus.
   gapi.popup(locale.gettext("We welcome into us.  We have endured long in this forbidding world."))
-  tell(user, MsgType.neutral, " ")
+  tell(user, { text = " " })
   feel(locale.gettext("A sea of white caps, waving gently.  A haze of spores wafting silently over a forest."))
   gapi.popup(locale.gettext('The natives have a saying: "E Pluribus Unum."  Out of many, one.'))
-  tell(user, MsgType.neutral, " ")
+  tell(user, { text = " " })
   feel(
     locale.gettext(
       "The blazing pink redness of the berry.  The juices spreading across your tongue, the warmth draping over us like a lover's embrace."
@@ -362,14 +359,14 @@ local join_mycus = function(params)
       "We welcome the union of our lines in our local guide.  We will prosper, and unite this world.  Even now, our fruits adapt to better serve local physiology."
     )
   )
-  tell(user, MsgType.neutral, " ")
+  tell(user, { text = " " })
   feel(
     locale.gettext(
       "The sky-blue of the seed.  The nutty, creamy flavors intermingling with the berry, a memory that will never leave us."
     )
   )
   gapi.popup(locale.gettext("As, in time, shall we adapt to better welcome those who have not received us."))
-  tell(user, MsgType.neutral, " ")
+  tell(user, { text = " " })
   feel(
     locale.gettext(
       'The amber-yellow of the sap.  Feel it flowing through our veins, taking the place of the strange, thin red gruel called "blood."'
@@ -402,10 +399,10 @@ uses.MYCUS = function(params)
       helpers.mod_hunger(user, 10)
       user:mod_thirst(10)
       user:mod_fatigue(5)
-      delight(user, 25, 200)
+      delight(user, { bonus = 25, max = 200 })
     end
   else
-    tell(user, MsgType.neutral, locale.gettext("This tastes really weird!  You're not sure it's good for you…"))
+    tell(user, { text = locale.gettext("This tastes really weird!  You're not sure it's good for you…") })
     user:mutate()
     user:mod_pain(2 * gapi.rng(1, 5))
     helpers.mod_hunger(user, 10)

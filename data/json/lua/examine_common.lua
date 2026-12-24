@@ -19,15 +19,13 @@ local furn_at = function(map, pos) return map:get_furn_at(pos):str_id():str() en
 ---@return string
 local ter_at = function(map, pos) return map:get_ter_at(pos):str_id():str() end
 
----@param map Map
 ---@param pos TripointBubMs
 ---@param id string
-local set_furn = function(map, pos, id) map:set_furn_at(pos, FurnId.new(id):int_id()) end
+local set_furn = function(pos, id) gapi.get_map():set_furn_at(pos, FurnId.new(id):int_id()) end
 
----@param map Map
 ---@param pos TripointBubMs
 ---@param id string
-local set_ter = function(map, pos, id) map:set_ter_at(pos, TerId.new(id):int_id()) end
+local set_ter = function(pos, id) gapi.get_map():set_ter_at(pos, TerId.new(id):int_id()) end
 
 ---@param map Map
 ---@param pos TripointBubMs
@@ -56,18 +54,19 @@ end
 local fill = function(text, ...)
   local values = { ... }
   return (
-    text:gsub("%%(%d)%$([%d%.]*%a)", function(index, format)
-      return string.format("%" .. format, values[math.tointeger(index)])
-    end)
+    text:gsub(
+      "%%(%d)%$([%d%.]*%a)",
+      function(index, format) return string.format("%" .. format, values[math.tointeger(index)]) end
+    )
   )
 end
 
 ---The first tile next to `pos`, or `pos` itself, that has this flag. Nil if there is none.
----@param map Map
 ---@param pos TripointBubMs
 ---@param flag string
 ---@return TripointBubMs?
-local find_flag_near = function(map, pos, flag)
+local find_flag_near = function(pos, flag)
+  local map = gapi.get_map()
   for _, tile in ipairs(map:points_in_radius(pos, 1)) do
     if map:has_flag_at(flag, tile) then return tile end
   end
@@ -80,10 +79,9 @@ local furn_name = function(map, pos) return map:get_furn_at(pos):obj():name() en
 
 ---Takes a harvested item, or drops it if it does not fit or `drop` is set.
 ---@param user Character
----@param id string
----@param drop boolean
-local harvest = function(user, id, drop)
-  local item = gapi.create_item(ItypeId.new(id), -1)
+---@param opts { id: string, drop: boolean? }
+local harvest = function(user, opts)
+  local item = gapi.create_item(ItypeId.new(opts.id), -1)
   if item:has_flag(flag_forage_poison) and one_in(10) then
     item:set_flag(flag_hidden_poison)
     item.poison = gapi.rng(2, 7)
@@ -92,7 +90,7 @@ local harvest = function(user, id, drop)
     item:set_flag(flag_hidden_hallu)
   end
   if
-    not drop
+    not opts.drop
     and user:can_pick_volume(item:volume())
     and user:can_pick_weight(item:weight(), not gapi.get_option_bool("DANGEROUS_PICKUPS"))
   then

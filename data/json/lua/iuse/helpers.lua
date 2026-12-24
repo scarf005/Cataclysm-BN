@@ -4,10 +4,9 @@ local helpers = {}
 
 ---Shows a message only if the user is the avatar.
 ---@param user Character
----@param kind MsgType
----@param text string
-helpers.tell = function(user, kind, text)
-  if user:is_avatar() then gapi.add_msg(kind, text) end
+---@param message { text: string, kind: MsgType? } The kind is neutral if left out.
+helpers.tell = function(user, message)
+  if user:is_avatar() then gapi.add_msg(message.kind or MsgType.neutral, message.text) end
 end
 
 ---@param item Item

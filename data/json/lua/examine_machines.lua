@@ -127,7 +127,7 @@ examine.fvat_empty = function(params)
   if not vat_full and not ferment then return end
 
   map:get_items_at(pos):items()[1]:set_age(TimeDuration.from_turns(0))
-  set_furn(map, pos, "f_fvat_full")
+  set_furn(pos, "f_fvat_full")
   if vat_full then
     gapi.add_msg(locale.gettext("The vat is full, so you close the lid and start the fermenting cycle."))
   else
@@ -141,7 +141,7 @@ examine.fvat_full = function(params)
   local map = gapi.get_map()
   if map:get_items_at(pos):count() == 0 then
     gdebug.debugmsg("fvat_full was empty!")
-    return set_furn(map, pos, "f_fvat_empty")
+    return set_furn(pos, "f_fvat_empty")
   end
   for _, item in ipairs(map:get_items_at(pos):items()) do
     if not item:is_liquid() then
@@ -150,7 +150,7 @@ examine.fvat_full = function(params)
     end
   end
   local brew = map:get_items_at(pos):items()[1]
-  if not brew then return set_furn(map, pos, "f_fvat_empty") end
+  if not brew then return set_furn(pos, "f_fvat_empty") end
 
   local name = name_of(brew)
   if not brew:is_brewable() then
@@ -158,7 +158,7 @@ examine.fvat_full = function(params)
     gapi.handle_liquid_in_place({ item = brew })
     if map:get_items_at(pos):count() == 0 then
       gapi.add_msg(string.format(locale.gettext("You squeeze the last drops of %s from the vat."), name))
-      set_furn(map, pos, "f_fvat_empty")
+      set_furn(pos, "f_fvat_empty")
     end
     return
   end
@@ -170,11 +170,8 @@ examine.fvat_full = function(params)
     if hours < 1 then
       gapi.add_msg(locale.gettext("It will finish brewing in less than an hour."))
     else
-      local text = locale.vgettext(
-        "It will finish brewing in about %d hour.",
-        "It will finish brewing in about %d hours.",
-        hours
-      )
+      local text =
+        locale.vgettext("It will finish brewing in about %d hour.", "It will finish brewing in about %d hours.", hours)
       gapi.add_msg(string.format(text, hours))
     end
     return
@@ -232,14 +229,14 @@ examine.tree_maple = function(params)
   user:consume_component(item_tree_spile, 1)
   user:mod_moves(-2000)
   local map = gapi.get_map()
-  set_ter(map, pos, "t_tree_maple_tapped")
+  set_ter(pos, "t_tree_maple_tapped")
   place_sap_container(map, pos)
 end
 
----@param user Character
----@param pos TripointBubMs
+---@param params ExamineParams
 ---@param container Item?
-local remove_tap = function(user, pos, container)
+local remove_tap = function(params, container)
+  local user, pos = params.user, params.pos
   if not user:has_quality(quality_hammer) then
     gapi.add_msg(MsgType.info, locale.gettext("You need a hammering tool to remove the spile from the crust."))
     return
@@ -251,7 +248,7 @@ local remove_tap = function(user, pos, container)
   if container then map:add_item(user:get_pos_ms(), container:detach()) end
   map:clear_items_at(pos)
   user:mod_moves(-2000)
-  set_ter(map, pos, "t_tree_maple")
+  set_ter(pos, "t_tree_maple")
 end
 
 ---@param params ExamineParams
@@ -275,7 +272,7 @@ examine.tree_maple_tapped = function(params)
   menu:text(locale.gettext("Select an action"))
   local choice = menu:query()
   if choice == 0 then
-    remove_tap(user, pos, container)
+    remove_tap(params, container)
   elseif choice == 1 then
     place_sap_container(map, pos)
   elseif choice == 2 then
@@ -307,7 +304,8 @@ local weigh_scrap = function(items, metal)
       return nil
     end
     if item:is_container() and not item:is_container_empty() then
-      local text = locale.gettext("You realize this isn't going to work because %1$s has not been emptied of its contents.")
+      local text =
+        locale.gettext("You realize this isn't going to work because %1$s has not been emptied of its contents.")
       gapi.add_msg(fill(text, name_of(item)))
       return nil
     end
@@ -371,7 +369,7 @@ examine.recycle_compactor = function(params)
   local left = math.floor(total * (gapi.rng(6, 9) / 10.0))
   gapi.sound({
     pos = pos,
-    volume = 80,
+    volume = "80 dB",
     category = "combat",
     text = locale.gettext("Ka-klunk!"),
     id = "tool",
@@ -471,7 +469,7 @@ local start_cloning = function(user, pos)
 
   gapi.add_msg(MsgType.info, locale.gettext("The cloning vat begins its rapid incubation process."))
   local map = gapi.get_map()
-  set_furn(map, pos, "f_cloning_vat_active")
+  set_furn(pos, "f_cloning_vat_active")
   local clone = gapi.create_item(ItypeId.new("fake_cloning_vat_item"), -1)
   local upgrade = roll_upgrade(specimen)
   clone:set_var_str("specimen_name", upgrade and MonsterTypeId.new(upgrade):obj():nname(1) or name)
@@ -489,10 +487,12 @@ local cancel_cloning = function(pos, clone)
   menu:text(locale.gettext("What to do with the active cloning vat?"))
   menu:add(0, string.format(locale.gettext("Cancel incubation (%s left)"), time))
   if menu:query() ~= 0 then return end
-  if not gapi.query_yn(locale.gettext("Cancel incubation process?  This will kill the specimen inside.")) then return end
+  if not gapi.query_yn(locale.gettext("Cancel incubation process?  This will kill the specimen inside.")) then
+    return
+  end
   gapi.sound({
     pos = pos,
-    volume = 50,
+    volume = "50 dB",
     category = "alarm",
     text = locale.gettext("beep!"),
     id = "misc",
@@ -505,7 +505,7 @@ local cancel_cloning = function(pos, clone)
   womb:add_fault(fault_nonsterile)
   map:add_item_unchecked(pos, womb)
   map:add_item_unchecked(pos, remains)
-  set_furn(map, pos, "f_cloning_vat")
+  set_furn(pos, "f_cloning_vat")
 end
 
 ---@param params ExamineParams
@@ -564,7 +564,7 @@ end
 examine.nanofab = function(params)
   local user, pos = params.user, params.pos
   local map = gapi.get_map()
-  local outlet = find_flag_near(map, pos, "NANOFAB_BODY")
+  local outlet = find_flag_near(pos, "NANOFAB_BODY")
   if not outlet then return end
   local template = gapi.inv_map_splice({
     title = locale.gettext("Introduce nanofabricator template:"),
@@ -595,7 +595,7 @@ examine.nanoforge = function(params)
   local text = locale.gettext("Use the superalloy forge? Requires 1 sheet metal and 5 nanomaterial canisters.")
   if not gapi.query_yn(text) then return look(params) end
   local map = gapi.get_map()
-  local outlet = find_flag_near(map, params.pos, "NANOFORGE_BODY")
+  local outlet = find_flag_near(params.pos, "NANOFORGE_BODY")
   if not outlet then return end
   local product = gapi.create_item(ItypeId.new("alloy_sheet"), -1)
   if pay(params.user, requirements.get("superalloy_forge")) then map:add_item(outlet, product) end

@@ -81,11 +81,10 @@ end
 
 ---Puts a batch of `id` that fills `volume` milliliters at `pos`, even on a tile that takes no items.
 ---@param pos TripointBubMs
----@param id ItypeId
----@param charges integer
-local put_batch = function(pos, id, charges)
-  local batch = gapi.create_item(id, -1)
-  batch.charges = charges
+---@param opts { id: ItypeId, charges: integer }
+local put_batch = function(pos, opts)
+  local batch = gapi.create_item(opts.id, -1)
+  batch.charges = opts.charges
   gapi.get_map():add_item_unchecked(pos, batch)
 end
 
@@ -141,8 +140,8 @@ local start_oven = function(get_oven)
 
     user:use_charges(oven.fire, oven.charges)
     map:clear_items_at(pos)
-    set_furn(map, pos, full)
-    put_batch(pos, oven.unfinished, charges)
+    set_furn(pos, full)
+    put_batch(pos, { id = oven.unfinished, charges = charges })
     gapi.add_msg(oven.started)
   end
 end
@@ -162,7 +161,7 @@ local empty_oven = function(get_oven)
     local items = map:get_items_at(pos):items()
     if #items == 0 then
       gapi.add_msg(oven.empty)
-      set_furn(map, pos, empty)
+      set_furn(pos, empty)
       return
     end
     gapi.add_msg(oven.there)
@@ -194,8 +193,8 @@ local empty_oven = function(get_oven)
     end
     local charges = charges_in(oven.product, total)
     gapi.add_msg(string.format(oven.finished, charges))
-    put_batch(pos, oven.product, charges)
-    set_furn(map, pos, empty)
+    put_batch(pos, { id = oven.product, charges = charges })
+    set_furn(pos, empty)
   end
 end
 
@@ -231,7 +230,7 @@ examine.fswitch = function(params)
       for x = 0, map:get_map_size() - 1 do
         local tile = TripointBubMs.new(x, pos.y + row, pos.z)
         local swapped = swaps[ter_at(map, tile)]
-        if swapped then set_ter(map, tile, swapped) end
+        if swapped then set_ter(tile, swapped) end
       end
     end
   end
@@ -269,14 +268,14 @@ examine.pedestal_wyrm = function(params)
 
   gapi.sound({
     pos = pos,
-    volume = 100,
+    volume = "100 dB",
     category = "combat",
     text = locale.gettext("an ominous grinding noise…"),
     id = "misc",
     variant = "stones_grinding",
   })
   gapi.add_msg(locale.gettext("The pedestal sinks into the ground…"))
-  set_ter(map, pos, "t_rock_floor")
+  set_ter(pos, "t_rock_floor")
   gapi.add_timed_event({ type = "spawn_wyrms", delay = TimeDuration.from_turns(gapi.rng(30, 60)) })
 end
 
@@ -302,7 +301,7 @@ examine.pedestal_temple = function(params)
   end
   if not lies_there then user:use_amount(item_eye, 1) end
   gapi.add_msg(locale.gettext("The pedestal sinks into the ground…"))
-  set_ter(map, pos, "t_dirt")
+  set_ter(pos, "t_dirt")
   if lies_there then map:clear_items_at(pos) end
   gapi.add_timed_event({ type = "temple_open", delay = TimeDuration.from_seconds(10) })
 end
@@ -343,7 +342,7 @@ examine.pit = function(params)
   user:consume_component(item_2x4, 1)
   local map = gapi.get_map()
   local covered = covered_pits[ter_at(map, pos)]
-  if covered then set_ter(map, pos, covered) end
+  if covered then set_ter(pos, covered) end
   gapi.add_msg(locale.gettext("You place a plank of wood over the pit."))
   user:mod_moves(-1)
 end
@@ -357,7 +356,7 @@ examine.pit_covered = function(params)
   map:create_item_at(user:get_pos_ms(), item_2x4, -1)
   local here = ter_at(map, pos)
   for open, covered in pairs(covered_pits) do
-    if here == covered then set_ter(map, pos, open) end
+    if here == covered then set_ter(pos, open) end
   end
   user:mod_moves(-1)
 end
@@ -407,9 +406,9 @@ examine.flower_cactus = function(params)
     user:apply_damage(nil, arm_l:int_id(), 4, false)
     user:apply_damage(nil, arm_r:int_id(), 4, false)
   end
-  set_furn(map, pos, "f_null")
-  harvest(user, "cactus_pad", false)
-  harvest(user, "seed_cactus", false)
+  set_furn(pos, "f_null")
+  harvest(user, { id = "cactus_pad" })
+  harvest(user, { id = "seed_cactus" })
 end
 
 -- The tile itself and then its neighbors, in the order the C++ spiral visited them.
@@ -424,7 +423,7 @@ local egg_sack = function(spider)
     local map = gapi.get_map()
     local name = map:get_furn_at(pos):obj():name()
     if not gapi.query_yn(string.format(locale.gettext("Harvest the %s?"), name)) then return look(params) end
-    set_furn(map, pos, "f_egg_sacke")
+    set_furn(pos, "f_egg_sacke")
     local count = 0
     if one_in(2) then
       for _, offset in ipairs(around) do
@@ -435,7 +434,7 @@ local egg_sack = function(spider)
       end
     end
     for _ = 1, gapi.rng(4, 20) do
-      harvest(user, "spider_egg", count >= 1)
+      harvest(user, { id = "spider_egg", drop = count >= 1 })
     end
     if count == 1 then
       gapi.add_msg(MsgType.warning, string.format(locale.gettext("A spiderling bursts from the %s!"), name))
