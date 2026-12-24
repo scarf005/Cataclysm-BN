@@ -1037,7 +1037,6 @@ void Item_factory::add_item_type( const itype &def )
 
 void Item_factory::init()
 {
-    add_iuse( "ACIDBOMB_ACT", &iuse::acidbomb_act );
     add_iuse( "AMPUTATE", &iuse::amputate );
     add_iuse( "ARTIFACT", &iuse::artifact );
     add_iuse( "AUTOCLAVE", &iuse::autoclave );
@@ -1048,10 +1047,6 @@ void Item_factory::init()
     add_iuse( "CAPTURE_MONSTER_VEH", &iuse::capture_monster_veh );
     add_iuse( "DIVE_TANK", &iuse::dive_tank );
     add_iuse( "CRAFT", &iuse::craft );
-    add_iuse( "FIRECRACKER", &iuse::firecracker );
-    add_iuse( "FIRECRACKER_ACT", &iuse::firecracker_act );
-    add_iuse( "FIRECRACKER_PACK", &iuse::firecracker_pack );
-    add_iuse( "FIRECRACKER_PACK_ACT", &iuse::firecracker_pack_act );
     add_iuse( "FISH_TRAP", &iuse::fish_trap );
     add_iuse( "GASMASK", &iuse::gasmask,
               translate_marker( "Can be activated to <good>increase environmental "
@@ -1059,15 +1054,11 @@ void Item_factory::init()
                                 "but <info>only when environmental hazards are "
                                 "present</info>."
                               ) );
-    add_iuse( "DEBUG_GRENADE", &iuse::debug_grenade );
-    add_iuse( "DEBUG_GRENADE_ACT", &iuse::debug_grenade_act );
-    add_iuse( "GRENADE_INC_ACT", &iuse::grenade_inc_act );
     add_iuse( "GUN_CLEAN", &iuse::gun_clean );
     add_iuse( "GUNMOD_ATTACH", &iuse::gunmod_attach );
     add_iuse( "TOOLMOD_ATTACH", &iuse::toolmod_attach );
     add_iuse( "HACKSAW", &iuse::hacksaw );
     add_iuse( "MA_MANUAL", &iuse::ma_manual );
-    add_iuse( "MOLOTOV_LIT", &iuse::molotov_lit );
     add_iuse( "NOTE_BIONICS", &iuse::note_bionics );
     add_iuse( "OXYTORCH", &iuse::oxytorch );
     add_iuse( "PICK_LOCK", &iuse::pick_lock );
@@ -1080,7 +1071,6 @@ void Item_factory::init()
     add_iuse( "MODIFY_FLUID_GRID_CONNECTIONS", &iuse::modify_fluid_grid_connections );
     add_iuse( "SIPHON", &iuse::siphon );
     add_iuse( "TELEPORT", &iuse::teleport );
-    add_iuse( "THROWABLE_EXTINGUISHER_ACT", &iuse::throwable_extinguisher_act );
     add_iuse( "TOWEL", &iuse::towel );
     add_iuse( "TOGGLE_HEATS_FOOD", &iuse::toggle_heats_food );
     add_iuse( "TOGGLE_UPS_CHARGING", &iuse::toggle_ups_charging );
