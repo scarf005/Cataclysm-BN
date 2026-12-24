@@ -17,8 +17,11 @@
 #include "mcp/mcp_stdio.h"
 #include "messages.h"
 #include "npc.h"
+#include "overmap/overmapbuffer.h"
+#include "overmap/overmapbuffer_registry.h"
 #include "player_helpers.h"
 #include "rng.h"
+#include "world.h"
 
 #include <algorithm>
 #include <array>
@@ -2053,4 +2056,146 @@ TEST_CASE("bn.panel.view waits for a game", "[mcp]") {
               R"({"epoch":")" + test.authority.epoch() + R"(","panel":"character"})", "4")));
 
     CHECK(contains(answer(test.output.str(), 4).at("error").dump(), "not_ready"));
+}
+
+namespace {
+
+/// A square near the player with no note, and none left at the end. The server keeps notes that are
+/// not saved while the world is open.
+struct noted_square {
+    tripoint_abs_omt at = get_avatar().abs_omt_pos() + tripoint(3, 2, 0);
+    noted_square() { clear(); }
+    ~noted_square() { clear(); }
+    auto clear() const -> void { ACTIVE_OVERMAP_BUFFER.delete_note(at); }
+    auto note() const -> std::string { return ACTIVE_OVERMAP_BUFFER.note(at); }
+};
+
+auto note_frame(
+    const std::string& epoch, const tripoint_abs_omt& at, const nlohmann::json& change,
+    const int id, const std::string& dim = {}) -> std::string {
+    const auto params = nlohmann::json{
+        {"epoch", epoch},
+        {"at", {{"dim", dim}, {"x", at.x()}, {"y", at.y()}, {"z", at.z()}}},
+        {"change", change}};
+    return rpc("exp.overmap.note", params.dump(), std::to_string(id));
+}
+
+auto reason_of(const std::string& output, const int id) -> std::string {
+    return answer(output, id).at("error").at("message").get<std::string>();
+}
+
+} // namespace
+
+/// A client window changes notes while the game goes on: no screen opens, no time passes and the
+/// character spends no moves, also in the middle of a turn.
+TEST_CASE("exp.overmap.note changes a note in the middle of a turn", "[mcp][overmap][notes]") {
+    const auto boundary = map_boundary{};
+    const auto square = noted_square{};
+    auto test = fixture{};
+    REQUIRE(test.authority.publish_boundary());
+    const auto turn = calendar::turn;
+    const auto moves = get_avatar().get_moves();
+    const auto screen = engine_client::top_screen(*test.authority.boundary()).screen_id;
+    const auto epoch = test.authority.epoch();
+    const auto set = [&](const std::string& text, const int id) {
+        return note_frame(epoch, square.at, {{"set", text}}, id);
+    };
+
+    // poll() serves a request while an activity runs.
+    test.poll(hello);
+    test.poll(set("S:R;cache", 3));
+    CHECK(answer(test.output.str(), 3).at("result") == nlohmann::json::object());
+    CHECK(square.note() == "S:R;cache");
+
+    test.poll(note_frame(epoch, square.at, {{"danger", {{"on", true}, {"radius", 2}}}}, 4));
+    CHECK(ACTIVE_OVERMAP_BUFFER.is_marked_dangerous(square.at));
+
+    // `was` is the server's to check.
+    auto edit = nlohmann::json::parse(set("edited", 5));
+    edit["params"]["was"] = "not what the game has";
+    test.poll(edit.dump() + "\n");
+    CHECK(square.note() == "edited");
+
+    test.poll(note_frame(epoch, square.at, "delete", 6));
+    CHECK(answer(test.output.str(), 6).at("result") == nlohmann::json::object());
+    CHECK(square.note().empty());
+
+    CHECK(calendar::turn == turn);
+    CHECK(get_avatar().get_moves() == moves);
+    CHECK(engine_client::top_screen(*test.authority.boundary()).screen_id == screen);
+}
+
+/// The reason of a refusal goes to the client, and the game shows nothing of its own.
+TEST_CASE("exp.overmap.note refuses with a reason and changes nothing", "[mcp][overmap][notes]") {
+    const auto boundary = map_boundary{};
+    const auto square = noted_square{};
+    auto test = fixture{};
+    REQUIRE(test.authority.publish_boundary());
+    ACTIVE_OVERMAP_BUFFER.add_note(square.at, "kept");
+    const auto epoch = test.authority.epoch();
+    const auto frame = [&](const nlohmann::json& change, const int id) {
+        return note_frame(epoch, square.at, change, id);
+    };
+    const auto elsewhere = square.at + tripoint_east;
+    test.poll(hello);
+
+    {
+        g->get_active_world()->start_save_tx();
+        const auto end_save = on_out_of_scope([] { g->get_active_world()->rollback_save_tx(); });
+        test.poll(frame({{"set", "lost"}}, 3));
+    }
+    CHECK_FALSE(reason_of(test.output.str(), 3).empty());
+    CHECK(reason_of(test.output.str(), 3) != "Engine contract error");
+    test.poll(note_frame(epoch, elsewhere, "delete", 4));
+    CHECK(reason_of(test.output.str(), 4) == "There is no note on this square.");
+    test.poll(note_frame(epoch, square.at, {{"set", "lost"}}, 5, "other"));
+    CHECK(reason_of(test.output.str(), 5) == "That square is in another dimension.");
+    test.poll(note_frame("epoch:old", square.at, "delete", 6));
+    CHECK(contains(answer(test.output.str(), 6).at("error").dump(), "stale_epoch"));
+
+    auto above = square.at;
+    above.z() = OVERMAP_HEIGHT + 1;
+    test.poll(note_frame(epoch, above, "delete", 7));
+    auto unknown = nlohmann::json::parse(frame("delete", 8));
+    unknown["params"]["selected"] = true;
+    test.poll(unknown.dump() + "\n");
+    test.poll(frame({{"set", ""}}, 9));
+    test.poll(frame({{"set", "x"}, {"danger", {{"on", true}, {"radius", 1}}}}, 10));
+    test.poll(frame({{"danger", {{"on", true}}}}, 11));
+    test.poll(frame({{"danger", {{"on", true}, {"radius", -1}}}}, 12));
+    test.poll(frame("erase", 13));
+    for (const auto id : {7, 8, 9, 10, 11, 12, 13}) {
+        CAPTURE(id);
+        CHECK(reason_of(test.output.str(), id) == "Invalid params");
+    }
+
+    // No game is loaded.
+    game_session::set_running(false);
+    REQUIRE(test.authority.publish_boundary());
+    test.poll(note_frame(test.authority.epoch(), square.at, "delete", 14));
+    CHECK(contains(answer(test.output.str(), 14).at("error").dump(), "not_ready"));
+
+    CHECK(square.note() == "kept");
+    CHECK_FALSE(ACTIVE_OVERMAP_BUFFER.is_marked_dangerous(square.at));
+}
+
+/// A request between two steps of a held walk is served, and the walk goes on.
+TEST_CASE("a held walk goes on while a note changes", "[mcp][overmap][notes]") {
+    const auto boundary = map_boundary{};
+    const auto square = noted_square{};
+    avatar_x = 0;
+    auto walk = held_walk{};
+    REQUIRE(walk.test.authority.publish_boundary());
+    walk.in << hello << walk.hold();
+    REQUIRE(walk.prompt());
+    walk.take_step();
+
+    walk.in << note_frame(walk.test.authority.epoch(), square.at, {{"set", "on the way"}}, 7);
+    REQUIRE(walk.prompt());
+    CHECK(square.note() == "on the way");
+    CHECK(answer(walk.test.output.str(), 7).at("result") == nlohmann::json::object());
+    walk.take_step();
+    REQUIRE(walk.prompt());
+    walk.take_step();
+    CHECK(walk.steps == 3);
 }

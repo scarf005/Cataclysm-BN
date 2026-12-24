@@ -1,4 +1,5 @@
 #include "avatar.h"
+#include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "clzones.h"
@@ -18,6 +19,7 @@
 #include "game_client/client_memory_scope.h"
 #include "input.h"
 #include "output.h"
+#include "overmap/overmap_notes.h"
 #include "overmap/overmap_ui.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap_helpers.h"
@@ -662,4 +664,29 @@ TEST_CASE(
     });
     ui::omap::display_zones(center, center, 0);
     zone_manager::reset_manager();
+}
+
+/// A client can change a note while the screen is open, and the screen says so at once.
+TEST_CASE("the overmap screen shows a note that a client sets", "[overmap_screen][notes]") {
+    const auto world = fixed_world{};
+    const auto guard = screen_guard{};
+    const auto at = world.center + point(3, 0);
+    ACTIVE_OVERMAP_BUFFER.delete_note(at);
+    const auto cleanup = on_out_of_scope([&] { ACTIVE_OVERMAP_BUFFER.delete_note(at); });
+    auto step = 0;
+    game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        const auto screen = ec::top_screen(captured());
+        const auto& notes = squares(screen).notes;
+        if (step++ == 0) {
+            CHECK(notes.empty());
+            CHECK_FALSE(
+                overmap_notes::apply({.dimension = {}, .at = at, .change = {{"set", "C:cache"}}}));
+        } else {
+            REQUIRE(notes.size() == 1);
+            CHECK(notes.front().text == "cache");
+        }
+        return input_event(step < 2 ? KEY_F(5) : KEY_ESCAPE, input_event_t::keyboard);
+    });
+    ui::omap::display();
+    CHECK(step == 2);
 }

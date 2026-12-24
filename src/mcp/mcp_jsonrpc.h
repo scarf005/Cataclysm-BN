@@ -109,8 +109,10 @@ struct error_options {
     /// Already serialized closed application error only; the framing seam validates syntax,
     /// not application policy. No native exception/diagnostic message parameter exists.
     std::optional<std::string_view> data = std::nullopt;
+    /// A refusal that exp-server worded for the player. It replaces the fixed message.
+    std::optional<std::string_view> reason = std::nullopt;
 };
-/// Fixed safe messages. For protocol
+/// Fixed safe messages, unless there is a reason. For protocol
 /// parse/invalid-request errors pass an explicit ID of "null", not a missing notification ID.
 auto make_error(const error_options& options)
     -> std::expected<std::optional<response>, output_error>;

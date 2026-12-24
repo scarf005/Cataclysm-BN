@@ -6,8 +6,10 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <span>
+#include <string>
 
 struct map_layer;
+class world;
 
 /// exp-server owns the notes of the open world. An overmap keeps a copy of them for display and
 /// questions, and changes it only with what an answer says.
@@ -41,5 +43,25 @@ auto write_unsaved() -> void;
 
 /// The server dropped its unsaved notes of one dimension, or of all with no argument.
 auto forget_changed(const std::optional<dimension_id>& dimension = std::nullopt) -> void;
+
+/// A change that a client asks for with `exp.overmap.note`.
+struct client_change {
+    /// Empty for the dimension of the player.
+    std::string dimension;
+    tripoint_abs_omt at;
+    /// As in change_request.
+    nlohmann::json change;
+};
+
+/// Make it as the overmap screen does. Gives the reason when nothing changed, and then shows the
+/// player no message. Game thread only.
+auto apply(const client_change& wanted) -> std::optional<std::string>;
+
+/// exp-server gives a client the notes of one character in one dimension. Tell it whose, or
+/// nobody's with no game loaded, when that has changed. Game thread only.
+auto tell_viewer() -> void;
+
+/// The world is about to close, so nobody plays in it any more.
+auto forget_viewer(const world& closing) -> void;
 
 } // namespace overmap_notes

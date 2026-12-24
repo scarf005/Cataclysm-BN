@@ -1,8 +1,11 @@
 #include "overmap_notes.h" // IWYU pragma: associated
 
 #include "avatar.h"
+#include "cata_utility.h"
 #include "catacharset.h"
+#include "debug.h"
 #include "engine_client/calculation.h"
+#include "engine_client/game_session.h"
 #include "game.h"
 #include "game/map_constants.h"
 #include "overmap.h"
@@ -29,6 +32,17 @@ auto copy_lock = std::recursive_mutex{};
 /// The overmaps with changes that may have no document yet. Guarded by copy_lock.
 auto changed = std::set<std::pair<std::string, point_abs_om>>{};
 
+struct viewer {
+    const world* in = nullptr;
+    nlohmann::json who;
+};
+/// What the server was last told with `notes.at`. Guarded by copy_lock.
+auto told = viewer{};
+/// Where apply() waits for the reason of a refusal on its thread.
+thread_local auto* asked_by = static_cast<std::optional<std::string>*>(nullptr);
+
+auto nobody() -> nlohmann::json { return {{"player", nullptr}, {"dimension", nullptr}}; }
+
 /// The character as the server names its documents.
 auto player() -> std::string { return base64_encode(get_avatar().get_save_id()); }
 
@@ -41,6 +55,19 @@ auto level_of(const nlohmann::json& list) -> std::vector<om_note> {
                    .danger_radius = note.at(4).get<int>()};
            })
          | std::ranges::to<std::vector>();
+}
+
+auto tell(const world& in, const nlohmann::json& who) -> void {
+    {
+        // Before the request: it can show a popup, whose input boundary comes here again.
+        const auto lock = std::lock_guard(copy_lock);
+        told = {.in = &in, .who = who};
+    }
+    try {
+        in.request("notes.at", who);
+    } catch (const std::exception& err) {
+        DebugLog(DL::Warn, DC::Main) << "exp-server did not take notes.at: " << err.what();
+    }
 }
 
 } // namespace
@@ -75,7 +102,10 @@ auto change(const copy& notes, const change_request& wanted) -> void {
             changed.emplace(notes.dimension.str(), notes.pos);
         } catch (const std::exception& err) { refusal = err.what(); }
     }
-    if (!refusal.empty()) {
+    if (refusal.empty()) { return; }
+    if (asked_by) {
+        *asked_by = refusal;
+    } else {
         calculation::tell_player(string_format(_("The note was not changed: %s"), refusal));
     }
 }
@@ -102,6 +132,58 @@ auto forget_changed(const std::optional<dimension_id>& dimension) -> void {
     std::erase_if(changed, [&](const auto& one) {
         return !dimension || one.first == dimension->str();
     });
+    // The world was opened again, and the server has not heard who plays in it.
+    if (!dimension) { told = {}; }
+}
+
+auto apply(const client_change& wanted) -> std::optional<std::string> {
+    const auto& [dimension, at, change] = wanted;
+    if (!dimension.empty() && dimension != g->get_current_dimension_id().str()) {
+        return _("That square is in another dimension.");
+    }
+    auto& buffer = ACTIVE_OVERMAP_BUFFER;
+    const auto set = change.is_object() && change.contains("set");
+    // The overmap screen offers the others only on a note, and the buffer ignores them without one.
+    if (!set && !buffer.has_note(at)) { return _("There is no note on this square."); }
+    auto refusal = std::optional<std::string>{};
+    const auto restore = restore_on_out_of_scope(asked_by);
+    asked_by = &refusal;
+    if (set) {
+        buffer.add_note(at, change.at("set").get<std::string>());
+    } else if (change == "delete") {
+        buffer.delete_note(at);
+    } else {
+        const auto& danger = change.at("danger");
+        buffer.mark_note_dangerous(at, danger.at("radius").get<int>(), danger.at("on").get<bool>());
+    }
+    return refusal;
+}
+
+auto tell_viewer() -> void {
+    const auto* const in = g ? g->get_active_world() : nullptr;
+    if (!in) { return; }
+    const auto playing = game_session::running();
+    const auto last = [] {
+        const auto lock = std::lock_guard(copy_lock);
+        return told;
+    }();
+    if (!playing && last.in != in) { return; }
+    const auto who =
+        playing ? nlohmann::
+                      json{{"player", player()}, {"dimension", g->get_current_dimension_id().str()}}
+                : nobody();
+    if (last.in != in || last.who != who) { tell(*in, who); }
+}
+
+auto forget_viewer(const world& closing) -> void {
+    const auto last = [] {
+        const auto lock = std::lock_guard(copy_lock);
+        return told;
+    }();
+    if (last.in != &closing) { return; }
+    if (last.who != nobody()) { tell(closing, nobody()); }
+    const auto lock = std::lock_guard(copy_lock);
+    told = {};
 }
 
 } // namespace overmap_notes

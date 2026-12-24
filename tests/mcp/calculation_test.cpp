@@ -13,6 +13,8 @@
 #    include "debug_log_capture.h"
 #    include "distribution_grid.h"
 #    include "engine_client/engine_client_component.h"
+#    include "engine_client/engine_client_session.h"
+#    include "engine_client/game_session.h"
 #    include "engine_client/server_screen.h"
 #    include "filesystem.h"
 #    include "game.h"
@@ -30,6 +32,7 @@
 #    include "mapgen/mapgen.h"
 #    include "mapgen/mapgen_constructor.h"
 #    include "mapgen/mapgen_server.h"
+#    include "mcp/mcp_engine_server.h"
 #    include "newcharacter.h"
 #    include "overmap/overmap.h"
 #    include "overmap/overmap_place.h"
@@ -1234,4 +1237,83 @@ TEST_CASE("calculation latency", "[.][calculation_latency]") {
                     thread_count, at(0.5), at(0.95), at(0.99), all.back());
     }
 }
+/// exp-server gives a client the notes of whoever it was last told of, so the game tells it at the
+/// boundary after every change of the character or the dimension, and only then.
+TEST_CASE("the server hears who plays and where", "[calculation][overmap][notes]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    const auto was_running = game_session::running();
+    const auto name = you.get_save_id();
+    const auto origin = player_reality_bubble_origin();
+    const auto pocket = dimension_id("notes_at_" + get_pid_string());
+    const auto cleanup = on_out_of_scope([&] {
+        you.set_save_id(name);
+        g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, origin);
+        g->delete_dimension(pocket);
+        game_session::set_running(was_running);
+        clear_all_state();
+    });
+    game_session::set_running(true);
+
+    auto told = std::vector<json>{};
+    const auto listen = [&](const json& request) {
+        if (request.at("method") == "notes.at") {
+            auto params = request.at("params");
+            params.erase("world");
+            told.push_back(params);
+        }
+        return line_of(request, {{"result", json::object()}});
+    };
+    // The boundary that every request of a client waits for.
+    const auto boundary = [] {
+        auto session = engine_client::session{};
+        auto server = bn::mcp::engine_server{
+            {.submit = [](const auto&) { return true; }, .has_input = [] { return false; }},
+            {.authority = &session}};
+        auto in = std::istringstream{};
+        auto out = std::ostringstream{};
+        auto err = std::ostringstream{};
+        server.pump_until_input({.in = in, .out = out, .err = err});
+    };
+    const auto who = [](const std::string& player, const std::string& dimension) {
+        return json{{"player", base64_encode(player)}, {"dimension", dimension}};
+    };
+
+    you.set_save_id("First");
+    {
+        const auto server = scripted_server(listen);
+        boundary();
+        boundary();
+        you.set_save_id("Second");
+        boundary();
+    }
+    CHECK(told == std::vector<json>{who("First", ""), who("Second", "")});
+
+    auto data = pocket_dimension_data{};
+    const auto target = you.abs_omt_pos();
+    data.entry_point = project_combine(target, point_omt_ms(SEEX, SEEY));
+    data.bounds = dimension_bounds{
+        .min_bound = project_to<coords::sm>(target),
+        .max_bound = project_to<coords::sm>(target) + point_rel_sm::south_east(),
+        .boundary_terrain = ter_str_id("t_pd_border"),
+        .boundary_overmap_terrain = oter_str_id("pd_border"),
+    };
+    REQUIRE(g->travel_to_dimension(
+        pocket, world_type_id("pocket_dimension"), data,
+        project_to<coords::sm>(data.entry_point)
+            - tripoint_rel_sm(g_half_mapsize, g_half_mapsize, 0)));
+    told.clear();
+    {
+        const auto server = scripted_server(listen);
+        boundary();
+        game_session::set_running(false);
+        boundary();
+        boundary();
+    }
+    CHECK(
+        told
+        == std::vector<
+            json>{who("Second", pocket.str()), json{{"player", nullptr}, {"dimension", nullptr}}});
+}
+
 #endif

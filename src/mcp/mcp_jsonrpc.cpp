@@ -80,7 +80,7 @@ auto error_message(error_code code) -> std::optional<std::string_view> {
     }
     return std::nullopt;
 }
-/// Only the closed tables above supply messages; there is no public arbitrary-string seam.
+/// `message` is JSON string content: from the closed table above, or an escaped reason.
 auto assemble_error(const error_options& options, std::string_view message)
     -> std::expected<std::string, output_error> {
     const auto id = checked_id(options.id);
@@ -226,9 +226,16 @@ auto make_notification(const std::string_view method, const std::string_view par
 auto make_error(const error_options& options)
     -> std::expected<std::optional<response>, output_error> {
     if (!options.id.json) { return std::nullopt; }
-    const auto message = error_message(options.code);
-    if (!message) { return std::unexpected(output_error::invalid_value); }
-    auto bytes = assemble_error(options, *message);
+    const auto fixed = error_message(options.code);
+    if (!fixed) { return std::unexpected(output_error::invalid_value); }
+    auto message = std::string{*fixed};
+    if (options.reason) {
+        const auto quoted =
+            nlohmann::json(*options.reason)
+                .dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+        message = quoted.substr(1, quoted.size() - 2);
+    }
+    auto bytes = assemble_error(options, message);
     if (!bytes) { return std::unexpected(bytes.error()); }
     return response(std::move(*bytes));
 }

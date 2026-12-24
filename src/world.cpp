@@ -450,6 +450,7 @@ world::~world()
     if( opened_world != this ) {
         return;
     }
+    overmap_notes::forget_viewer( *this );
     opened_world = nullptr;
     try {
         ask( "world.close", {{ "world", opened_number }} );
