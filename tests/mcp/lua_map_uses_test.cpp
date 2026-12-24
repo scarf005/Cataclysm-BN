@@ -15,6 +15,7 @@
 #include "map/map.h"
 #include "map_helpers.h"
 #include "mcp/client_screen_support.h"
+#include "messages.h"
 #include "monster.h"
 #include "npc.h"
 #include "output.h"
@@ -634,4 +635,68 @@ TEST_CASE("an item without charges cannot scale its fumes", "[iuse][lua][emit]")
     };
     CHECK(report_for("test_fuming_pill").empty());
     CHECK_THAT(report_for("test_pipe"), Catch::Contains("scale_qty"));
+}
+
+/// The options of an item come before what its type says, and only the used item starts to count.
+TEST_CASE("a timer counts down once somebody starts it", "[iuse][lua][countdown]") {
+    auto& you = start_state();
+    const auto use_of = [](const std::string& id) -> const use_function& {
+        return *itype_id(id)->get_use("countdown");
+    };
+    auto& timer = give("test_timer");
+    auto& other = give("test_timer");
+    auto& plain = give("test_timer_plain");
+
+    CHECK(use({.tool = timer}) == 0);
+    CHECK(timer.is_active());
+    CHECK(timer.get_counter() == 7);
+    CHECK_FALSE(other.is_active());
+    CHECK_FALSE(use_of("test_timer").can_call(you, timer, false, you.bub_pos()).success());
+    CHECK(use_of("test_timer").can_call(you, other, false, you.bub_pos()).success());
+
+    timer.set_counter(3);
+    use({.tool = timer});
+    CHECK(timer.get_counter() == 3);
+
+    use({.tool = plain});
+    CHECK(plain.get_counter() == 5);
+
+    CHECK(use_of("test_timer").get_name() == "Arm the test timer");
+    CHECK(use_of("test_timer_copied").get_name() == "Arm the test timer");
+    CHECK(use_of("test_timer_plain").get_name() == "Start the test timer");
+    CHECK(use_of("test_timer").activatable());
+
+    // The description goes on with what happens at the end.
+    auto lines = std::vector<iteminfo>{};
+    use_of("test_timer").dump_info(other, lines);
+    REQUIRE(lines.size() == 3);
+    CHECK(lines[0].sName == "Countdown: ");
+    CHECK(lines[0].sValue == "7");
+    CHECK(lines[1].sName == "Note: ending");
+}
+
+/// The user hears of an item they hold, and its noise is a sound for everybody.
+TEST_CASE("an active item makes noise by itself", "[iuse][lua][sound]") {
+    auto& you = start_state();
+    auto& sounds_made = get_map().m_sound_cache.sounds_this_turn;
+    const auto tick = [&](item& it) {
+        sounds_made = 0;
+        Messages::clear_messages();
+        const auto& uses = it.type->use_methods;
+        CHECK(uses.begin()->second.call(you, it, true, you.bub_pos()) == 0);
+        const auto messages = Messages::recent_messages(1);
+        return messages.empty() ? std::string{} : messages.front().second;
+    };
+
+    auto& loud = give("test_hummer");
+    CHECK(tick(loud) == "The test hummer hums.");
+    CHECK(sounds_made == 1);
+    CHECK_FALSE(loud.type->use_methods.begin()->second.activatable());
+
+    CHECK(tick(give("test_hummer_quiet")) == "The quiet test hummer shakes.");
+    CHECK(sounds_made == 0);
+
+    const auto lying = item::spawn(itype_id("test_hummer"), calendar::turn);
+    CHECK(tick(*lying).empty());
+    CHECK(sounds_made == 1);
 }

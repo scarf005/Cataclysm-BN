@@ -34,6 +34,10 @@ struct lua_iuse_functions {
     sol::protected_function read = sol::lua_nil;
     /// Runs once for each item type when all JSON is loaded. Returns what is wrong, or nil.
     sol::protected_function check = sol::lua_nil;
+    /// Returns the text of the use in menus, or nil for the usual one.
+    sol::protected_function get_name = sol::lua_nil;
+    /// Whether the player can choose the use. One that only runs while its item is active says no.
+    bool activatable = true;
 };
 
 /** Dynamic iuse_actor provided by Lua. */
@@ -54,6 +58,8 @@ public:
         -> ret_val<bool> override;
     void info(const item& itm, std::vector<iteminfo>& dump) const override;
     void finalize(const itype_id& id) override;
+    auto activatable() const -> bool override { return funcs.activatable; }
+    auto get_name() const -> std::string override;
     /// What the functions of the use get as `params.options`. JSON that only names the use gives
     /// none, so `read` gets an empty table then.
     auto get_options() const -> sol::table;

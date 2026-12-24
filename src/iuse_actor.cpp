@@ -446,65 +446,6 @@ void iuse_transform::info( const item &it, std::vector<iteminfo> &dump ) const
     }
 }
 
-std::unique_ptr<iuse_actor> countdown_actor::clone() const
-{
-    return std::make_unique<countdown_actor>( *this );
-}
-
-void countdown_actor::load( const JsonObject &obj )
-{
-    obj.read( "name", name );
-    obj.read( "interval", interval );
-    obj.read( "message", message );
-}
-
-int countdown_actor::use( player &p, item &it, bool t, const tripoint_bub_ms &pos ) const
-{
-    if( t ) {
-        return 0;
-    }
-
-    if( it.is_active() ) {
-        return 0;
-    }
-
-    if( p.sees( pos ) && !message.empty() ) {
-        p.add_msg_if_player( m_neutral, _( message ), it.tname() );
-    }
-
-    it.activate();
-    it.set_counter( interval > 0 ? interval : it.type->countdown_interval );
-    return 0;
-}
-
-ret_val<bool> countdown_actor::can_use( const Character &, const item &it, bool,
-                                        const tripoint_bub_ms & ) const
-{
-    if( it.is_active() ) {
-        return ret_val<bool>::make_failure( _( "It's already been triggered." ) );
-    }
-
-    return ret_val<bool>::make_success();
-}
-
-std::string countdown_actor::get_name() const
-{
-    if( !name.empty() ) {
-        return name;
-    }
-    return iuse_actor::get_name();
-}
-
-void countdown_actor::info( const item &it, std::vector<iteminfo> &dump ) const
-{
-    dump.emplace_back( "TOOL", _( "Countdown: " ),
-                       interval > 0 ? interval : it.type->countdown_interval );
-    const auto countdown_actor = it.type->countdown_action.get_actor_ptr();
-    if( countdown_actor != nullptr ) {
-        countdown_actor->info( it, dump );
-    }
-}
-
 std::unique_ptr<iuse_actor> explosion_iuse::clone() const
 {
     return std::make_unique<explosion_iuse>( *this );
@@ -1137,45 +1078,6 @@ int firestarter_actor::use( player &p, item &it, bool t, const tripoint_bub_ms &
     p.activity->values.push_back( g->natural_light_level( pos.z() ) );
     p.activity->placement = bub_to_abs( pos );
     // charges to use are handled by the activity
-    return 0;
-}
-
-void passivenoise_actor::load( const JsonObject &obj )
-{
-    held_message                    = obj.get_string( "held_message", "hsss" );
-    noise_message                   = obj.get_string( "noise_message", "hsss" );
-    noise_variant                   = obj.get_string( "noise_variant", "default" );
-    noise                           = obj.get_int( "noise", 0 );
-    noise_chance                    = obj.get_int( "noise_chance", 1 );
-}
-
-std::unique_ptr<iuse_actor> passivenoise_actor::clone() const
-{
-    return std::make_unique<passivenoise_actor>( *this );
-}
-
-int passivenoise_actor::use( player &p, item &it, bool t, const tripoint_bub_ms &pos ) const
-{
-    // Make noise over time or force when used
-    if( ( t && one_in( noise_chance ) ) || !t ) {
-        if( noise > 0 ) {
-            sound_event se;
-            se.origin = pos;
-            se.volume = noise;
-            se.category = sounds::sound_t::activity;
-            se.description = _( noise_message );
-            se.id = "tool";
-            se.variant = noise_variant;
-            se.from_player = p.is_avatar();
-            se.from_npc = !se.from_player;
-            se.faction = p.get_faction()->id;
-            se.monfaction = p.get_faction()->mon_faction;
-            sounds::sound( se );
-        }
-        if( p.has_item( it ) ) {
-            p.add_msg_if_player( _( held_message ) );
-        }
-    }
     return 0;
 }
 

@@ -630,6 +630,8 @@ doc_gen_func.impl = function()
 ---@field info? fun(params: ItemInfoParams): string|ItemInfoLine[] What the description of the item shows
 ---@field read? fun(options: table): table Runs once when JSON loads. Returns a new table with every option that the use knows.
 ---@field check? fun(params: ItemCheckParams): string? Runs once for each item type when all JSON is loaded. Returns what is wrong with it.
+---@field get_name? fun(params: { options: table }): string? The text in menus. Nil for the one in item_actions.jsonc or in `menu_text`.
+---@field activatable? boolean False if the player cannot choose the use, because it only runs while the item is active
 
 ---@class IwieldableFunctionTable
 ---@field on_wield? fun(params: ItemEquipParams)

@@ -121,12 +121,13 @@ end
 
 `game.iuse_functions[id]`에는 함수 하나 또는 다음 표를 넣습니다. JSON의 `use_action`이 이 `id`를 씁니다.
 
-| 콜백      | params 필드                      |
-| --------- | -------------------------------- |
-| `use`     | `user`, `item`, `pos`, `options` |
-| `can_use` | `user`, `item`, `pos`, `options` |
-| `on_tick` | `user`, `item`, `pos`, `options` |
-| `info`    | `item`, `options`                |
+| 콜백       | params 필드                      |
+| ---------- | -------------------------------- |
+| `use`      | `user`, `item`, `pos`, `options` |
+| `can_use`  | `user`, `item`, `pos`, `options` |
+| `on_tick`  | `user`, `item`, `pos`, `options` |
+| `info`     | `item`, `options`                |
+| `get_name` | `options`                        |
 
 `use`는 이 사용이 소모하는 충전량을 `int`로 반환합니다. `can_use`는 `bool`을 반환하며, `false` 뒤에 플레이어에게
 보일 이유도 반환할 수 있습니다.
@@ -136,6 +137,9 @@ end
 
 `info`는 아이템 설명에 들어갈 한 줄 또는 줄의 목록을 반환합니다. 각 줄은 `text`와, 필요하면 `category`, `value`,
 `format`, `decimal`, `newline`, `lower_is_better`를 가진 테이블입니다.
+
+`get_name`은 메뉴에 보일 이름을 반환합니다. 아무것도 반환하지 않으면 원래 이름을 씁니다. 아이템이 켜져 있는 동안에만
+실행되는 사용에는 표에 `activatable = false`를 넣으세요. 그러면 플레이어가 고를 수 없습니다.
 
 ### JSON 옵션
 

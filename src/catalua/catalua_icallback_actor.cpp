@@ -74,6 +74,20 @@ void lua_iuse_actor::finalize(const itype_id& id) {
     } catch (const std::runtime_error& e) { report(e.what()); }
 }
 
+auto lua_iuse_actor::get_name() const -> std::string {
+    if (funcs.get_name == sol::lua_nil) { return iuse_actor::get_name(); }
+    try {
+        auto params =
+            sol::state_view(funcs.get_name.lua_state()).create_table_with("options", get_options());
+        auto res = sol::protected_function_result(funcs.get_name(params));
+        check_func_result(res);
+        if (const auto name = res.get<sol::optional<std::string>>()) { return *name; }
+    } catch (const std::runtime_error& e) {
+        debugmsg("Failed to run get_name of iuse_function k='%s': %s", type, e.what());
+    }
+    return iuse_actor::get_name();
+}
+
 auto lua_iuse_actor::get_options() const -> sol::table {
     if (!options.valid()) {
         options = read_options(sol::state_view(funcs.use.lua_state()).create_table());

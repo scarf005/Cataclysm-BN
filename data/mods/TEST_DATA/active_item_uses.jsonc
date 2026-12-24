@@ -1,0 +1,53 @@
+[
+  {
+    "type": "GENERIC",
+    "id": "test_timer",
+    "name": { "str": "test timer" },
+    "description": "Something happens after seven turns.",
+    "symbol": ";",
+    "color": "white",
+    "material": "steel",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "countdown_interval": 5,
+    "countdown_action": { "type": "test_use_options", "note": "ending" },
+    "use_action": {
+      "type": "countdown",
+      "name": "Arm the test timer",
+      "interval": 7,
+      "message": "You arm the %s.",
+    },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_timer_plain",
+    "copy-from": "test_timer",
+    "name": { "str": "plain test timer" },
+    "use_action": { "type": "countdown", "menu_text": "Start the test timer" },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_timer_copied",
+    "copy-from": "test_timer",
+    "name": { "str": "copied test timer" },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_hummer",
+    "copy-from": "test_timer",
+    "name": { "str": "test hummer" },
+    "use_action": {
+      "type": "passivenoise",
+      "noise": 60,
+      "held_message": "The test hummer hums.",
+      "noise_message": "a test hum.",
+    },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_hummer_quiet",
+    "copy-from": "test_timer",
+    "name": { "str": "quiet test hummer" },
+    "use_action": { "type": "passivenoise", "held_message": "The quiet test hummer shakes." },
+  },
+]

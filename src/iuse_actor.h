@@ -118,30 +118,6 @@ class iuse_transform : public iuse_actor
         void info( const item &, std::vector<iteminfo> & ) const override;
 };
 
-class countdown_actor : public iuse_actor
-{
-    public:
-        countdown_actor( const std::string &type = "countdown" ) : iuse_actor( type ) {}
-
-        /** if specified overrides default action name */
-        std::string name;
-
-        /** turns before countdown action (defaults to @ref itype::countdown_interval) */
-        int interval = 0;
-
-        /** message if player sees activation with %s replaced by item name */
-        std::string message;
-
-        ~countdown_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-        ret_val<bool> can_use( const Character &, const item &it, bool,
-                               const tripoint_bub_ms & ) const override;
-        std::string get_name() const override;
-        void info( const item &, std::vector<iteminfo> & ) const override;
-};
-
 /**
  * This is a @ref iuse_actor for active items that explode when
  * their charges reaches 0.
@@ -362,27 +338,6 @@ class firestarter_actor : public iuse_actor
         ret_val<bool> can_use( const Character &, const item &, bool,
                                const tripoint_bub_ms & ) const override;
         std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
- * Makes noise of a given volume randomly over time
- */
-class passivenoise_actor : public iuse_actor
-{
-    public:
-        std::string held_message; // If noise is 0, message content instead
-        std::string noise_message;
-        std::string noise_variant;
-        int noise = 0; // If 0, it produces a message instead of noise
-        int noise_chance = 1; // one_in(this variable)
-
-        passivenoise_actor( const std::string &type = "passivenoise" ) : iuse_actor( type ) {}
-
-        ~passivenoise_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-        bool activatable() const override { return false; }
 };
 
 /**

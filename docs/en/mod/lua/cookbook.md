@@ -565,12 +565,13 @@ table with named fields.
 
 ### game.iuse_functions
 
-| Callbacks | params fields                    |
-| --------- | -------------------------------- |
-| `use`     | `user`, `item`, `pos`, `options` |
-| `can_use` | `user`, `item`, `pos`, `options` |
-| `on_tick` | `user`, `item`, `pos`, `options` |
-| `info`    | `item`, `options`                |
+| Callbacks  | params fields                    |
+| ---------- | -------------------------------- |
+| `use`      | `user`, `item`, `pos`, `options` |
+| `can_use`  | `user`, `item`, `pos`, `options` |
+| `on_tick`  | `user`, `item`, `pos`, `options` |
+| `info`     | `item`, `options`                |
+| `get_name` | `options`                        |
 
 `use` returns an `int`: how many charges the use takes. `can_use` returns `bool`, and after `false`
 also the reason that the player sees.
@@ -580,6 +581,9 @@ returns nothing. An `on_tick` in `game.istate_functions` for the same item type 
 
 `info` returns a line for the description of the item, or a list of lines. Each line is a table with
 `text` and, if needed, `category`, `value`, `format`, `decimal`, `newline` and `lower_is_better`.
+
+`get_name` returns the text of the use in menus, or nothing for the usual one. Set `activatable = false`
+in the table of a use that only runs while its item is active. The player cannot choose it then.
 
 ```lua
 game.iuse_functions["my_custom_item"] = {

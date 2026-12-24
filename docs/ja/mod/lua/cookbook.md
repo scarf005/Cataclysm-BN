@@ -127,6 +127,7 @@ end
 | `can_use`    | `user`, `item`, `pos`, `options` |
 | `on_tick`    | `user`, `item`, `pos`, `options` |
 | `info`       | `item`, `options`                |
+| `get_name`   | `options`                        |
 
 `use` は、その使用で消費するチャージ数を `int` で返します。`can_use` は `bool` を返し、`false` の後にプレイヤーへ
 表示する理由も返せます。
@@ -136,6 +137,9 @@ end
 
 `info` は、アイテムの説明に加える 1 行、または行のリストを返します。各行は `text` と、必要に応じて `category`、`value`、
 `format`、`decimal`、`newline`、`lower_is_better` を持つテーブルです。
+
+`get_name` は、メニューに表示する名前を返します。何も返さなければ通常の名前になります。アイテムの作動中だけ実行する
+使用には、テーブルに `activatable = false` を入れてください。プレイヤーは選べなくなります。
 
 ### JSON のオプション
 

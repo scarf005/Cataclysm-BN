@@ -9,6 +9,7 @@ _G.test_use_options = seen
 ---@field weight Mass
 ---@field note string
 ---@field targets string[]
+---@field label string?
 
 ---@param what string
 ---@param options TestUseOptions
@@ -32,8 +33,10 @@ return {
       weight = Mass.parse(options.weight or "2 kg"),
       note = options.note or "default",
       targets = options.targets or {},
+      label = options.label,
     }
   end,
+  get_name = function(params) return params.options.label end,
   use = function(params)
     note("use", params.options)
     return 0

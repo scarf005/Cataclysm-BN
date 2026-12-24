@@ -12,6 +12,7 @@
 #include "iuse.h"
 #include "json.h"
 #include "state_helpers.h"
+#include "translations.h"
 #include "type_id.h"
 
 #include <memory>
@@ -144,6 +145,16 @@ TEST_CASE("a wrong option of a Lua use names its use and its file", "[lua][lua_u
         Catch::Contains("use action 'test_use_options'")
             && Catch::Contains("\"" + value + "\" is not a quantity")
             && Catch::Contains("data/mods/some_mod/items.json"));
+}
+
+/// The name from an option comes before the text of the menu, which stays without one.
+TEST_CASE("a Lua use names itself from an option", "[lua][lua_use_options]") {
+    const auto plain = load_use(R"({"type": "test_use_options"})");
+    plain->set_name(no_translation("Use it"));
+    CHECK(plain->get_name() == "Use it");
+    const auto labeled = load_use(R"({"type": "test_use_options", "label": "Arm it"})");
+    labeled->set_name(no_translation("Use it"));
+    CHECK(labeled->get_name() == "Arm it");
 }
 
 /// A use without `read` knows no options.
