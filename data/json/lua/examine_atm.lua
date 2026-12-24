@@ -147,6 +147,8 @@ local actions = {
     user.cash = user.cash + amount
     return user:finish_banking({ turns = 15 })
   end,
+
+  combine_cards = function(user) return user:combine_cards() end,
 }
 
 ---@return string? action

@@ -198,7 +198,7 @@ local refund_gas = function(station)
   end
   local charges = fuel.charges
   move_fuel({ from = pump, to = station.tank, charges = charges })
-  card:set_charges(card.charges + charges * station.price // 1000)
+  card.charges = card.charges + charges * station.price // 1000
   user:finish_gas_payment()
 end
 
