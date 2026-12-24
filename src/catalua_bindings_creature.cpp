@@ -982,6 +982,7 @@ void cata::detail::reg_character( sol::state &lua )
         SET_MEMB_RO( str_cur );
         SET_MEMB_RO( dex_cur );
         SET_MEMB_RO( int_cur );
+        SET_MEMB_RO( per_cur );
         DOC( "Strength without enchantments and temporary changes." );
         SET_MEMB_RO( str_max );
         SET_FX_T( get_str, int() const );

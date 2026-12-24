@@ -5,6 +5,7 @@
 #include "distribution_grid.h"
 #include "game/bodypart.h"
 #include "calendar.h"
+#include "catacharset.h"
 #include "player.h"
 #include "weather/weather_type.h"
 #include "catalua.h"
@@ -12,6 +13,7 @@
 #include "catalua/device_bindings.h"
 #include "catalua/item_uses_body.h"
 #include "catalua/item_uses_map.h"
+#include "catalua/item_uses_clothes.h"
 #include "catalua/item_uses_work.h"
 #include "catalua/lua_use_options.h"
 #include "catalua_bindings_utils.h"
@@ -54,6 +56,8 @@
 #include <chrono>
 #include <cstdint>
 #include <ctime>
+#include <locale>
+#include <string>
 
 std::vector<std::string> luna::detail::current_comment;
 
@@ -467,6 +471,15 @@ void cata::detail::reg_locale_api( sol::state &lua )
     luna::set_fx( lib, "pgettext", &pgettext );
     DOC( "First is context string. Second is english singular string. third is english plural. Number is amount to translate for." );
     luna::set_fx( lib, "vpgettext", &vpgettext );
+    DOC( "Puts the first letter of a translated text in lower case, as the language of the player does." );
+    luna::set_fx( lib, "lower_first", []( const std::string & text ) -> std::string {
+        auto letters = utf8_to_wstr( text );
+        if( !letters.empty() )
+        {
+            letters.front() = std::tolower( letters.front(), std::locale() );
+        }
+        return wstr_to_utf8( letters );
+    } );
 
     luna::finalize_lib( lib );
 }
@@ -1310,5 +1323,6 @@ void cata::reg_all_bindings( sol::state &lua )
     item_uses_body::reg_methods( lua );
     item_uses_map::reg_methods( lua );
     item_uses_work::reg_methods( lua );
+    item_uses_clothes::reg_methods( lua );
     reg_activity_work( lua );
 }
