@@ -1,8 +1,10 @@
 #include "item_factory_test.h"
 
+#include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "debug.h"
 #include "flag.h"
+#include "item/item_action.h"
 #include "item_factory.h"
 #include "item_group.h"
 #include "itype.h"
@@ -179,6 +181,25 @@ TEST_CASE("load_tool_use_action", "[item_factory]") {
 
     all_test_items.allow_omitted_members();
     file.close();
+}
+
+/// An item can give its use a name of its own, as music players do with `transform`. A name that
+/// neither a use nor an item has is still a mistake.
+TEST_CASE("an item action needs an item with a use of its name", "[item_factory]") {
+    auto& generator = item_action_generator::generator();
+    const auto check = [&] {
+        return capture_debugmsg_during([&] { generator.check_consistency(); });
+    };
+    REQUIRE(generator.action_exists("music_player"));
+    REQUIRE_FALSE(item_controller->has_iuse("music_player"));
+    CHECK(check().empty());
+
+    const auto restore = on_out_of_scope([&, saved = generator] { generator = saved; });
+    auto stream = std::istringstream(R"([{ "id": "music_palyer", "name": "Listen to music" }])");
+    auto jsin = JsonIn(stream);
+    jsin.start_array();
+    generator.load_item_action(jsin.get_object());
+    CHECK_THAT(check(), Catch::Contains("Item action \"music_palyer\" isn't known"));
 }
 
 /// Checks that every item with prying quality offers the "Pry crate, window or door" action.

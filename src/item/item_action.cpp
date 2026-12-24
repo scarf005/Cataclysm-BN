@@ -165,9 +165,15 @@ void item_action_generator::load_item_action(const JsonObject& jo) {
 }
 
 void item_action_generator::check_consistency() const {
+    // An item can give a use a name of its own with `internal_name`.
+    const auto is_named_by_item = [](const item_action_id& id) -> bool {
+        return std::ranges::any_of(item_controller->all(), [&](const itype* type) {
+            return type->can_use(id);
+        });
+    };
     for (const auto& elem : item_actions) {
         const auto& action = elem.second;
-        if (!item_controller->has_iuse(action.id)) {
+        if (!item_controller->has_iuse(action.id) && !is_named_by_item(action.id)) {
             debugmsg(
                 "Item action \"%s\" isn't known to the game.  Check item action definitions in JSON.",
                 action.id.c_str());
