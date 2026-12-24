@@ -43,7 +43,8 @@
  *   • mapbuffer::save() serialisation IS safe from workers: safe_reference::serialize() only
  *     writes to next_id (atomic) and to per-item records that are never shared across omts.
  *   • overmapbuffer::add_extra() and add_note() ARE safe from generation workers:
- *     both acquire extras_mutex_ (a per-overmapbuffer std::mutex) after get_om_global() returns.
+ *     after get_om_global() returns, add_extra() acquires extras_mutex_ and a note change
+ *     acquires the lock of overmap_notes.
  *   • Auto-note discovery (auto_note_settings) and Lua spawn hooks in place_npc() are
  *     main-thread-only and are skipped on worker threads via is_pool_worker_thread().
  */

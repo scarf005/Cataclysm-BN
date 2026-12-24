@@ -42,6 +42,7 @@
 #include "options.h"
 #include "output.h"
 #include "overmap_label.h"
+#include "overmap_notes.h"
 #include "overmap_place.h"
 #include "overmap_special.h" // IWYU pragma: associated
 #include "overmap_types.h"
@@ -1123,36 +1124,21 @@ auto overmap::note(const tripoint_om_omt& p) const -> const std::string& {
 }
 
 void overmap::add_note(const tripoint_om_omt& p, std::string message) {
-    if (p.z() < -OVERMAP_DEPTH || p.z() > OVERMAP_HEIGHT) {
-        debugmsg("Attempting to add not to overmap for blank layer %d", p.z());
-        return;
-    }
-
-    auto& notes = layer[p.z() + OVERMAP_DEPTH].notes;
-    const auto it = std::find_if(begin(notes), end(notes), [&](const om_note& n) {
-        return n.p == p.xy();
-    });
-
-    if (it == std::end(notes)) {
-        notes.emplace_back(om_note{std::move(message), p.xy()});
-    } else if (!message.empty()) {
-        it->text = std::move(message);
-    } else {
-        notes.erase(it);
-    }
+    overmap_notes::change(
+        {.dimension = dimension_id_, .pos = loc, .layers = layer},
+        {.at = p, .change = {{"set", std::move(message)}}});
 }
 
 void overmap::mark_note_dangerous(const tripoint_om_omt& p, int radius, bool is_dangerous) {
-    for (auto& i : layer[p.z() + OVERMAP_DEPTH].notes) {
-        if (p.xy() == i.p) {
-            i.dangerous = is_dangerous;
-            i.danger_radius = radius;
-            return;
-        }
-    }
+    overmap_notes::change(
+        {.dimension = dimension_id_, .pos = loc, .layers = layer},
+        {.at = p, .change = {{"danger", {{"on", is_dangerous}, {"radius", radius}}}}});
 }
 
-void overmap::delete_note(const tripoint_om_omt& p) { add_note(p, std::string{}); }
+void overmap::delete_note(const tripoint_om_omt& p) {
+    overmap_notes::change(
+        {.dimension = dimension_id_, .pos = loc, .layers = layer}, {.at = p, .change = "delete"});
+}
 
 auto overmap::find_notes(const int z, const std::string& text) -> std::vector<point_abs_omt> {
     std::vector<point_abs_omt> note_locations;
@@ -1831,6 +1817,8 @@ auto overmap::open(const dimension_id& dim_id) -> void {
     } else {
         generate(dim_id);
     }
+    // Also for a new overmap: the server may hold notes that are not saved yet.
+    overmap_notes::read({.dimension = dimension_id_, .pos = loc, .layers = layer});
 }
 
 // Note: this may throw io errors from std::ofstream

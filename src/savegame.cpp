@@ -886,23 +886,8 @@ void overmap::unserialize_view( std::istream &fin, const std::string &file_path 
             }
             jsin.end_array();
         } else if( name == "notes" ) {
-            jsin.start_array();
-            for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
-                jsin.start_array();
-                while( !jsin.end_array() ) {
-                    om_note tmp;
-                    jsin.start_array();
-                    jsin.read( tmp.p.x() );
-                    jsin.read( tmp.p.y() );
-                    jsin.read( tmp.text );
-                    jsin.read( tmp.dangerous );
-                    jsin.read( tmp.danger_radius );
-                    jsin.end_array();
-
-                    layer[z].notes.push_back( tmp );
-                }
-            }
-            jsin.end_array();
+            // exp-server reads them. The game only writes its copy, which the server compares.
+            jsin.skip_value();
         } else if( name == "extras" ) {
             jsin.start_array();
             for( int z = 0; z < OVERMAP_LAYERS; ++z ) {

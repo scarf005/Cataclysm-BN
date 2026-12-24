@@ -219,6 +219,12 @@ class world
         auto has_dimension_data( const std::string &dim_id ) -> bool;
         auto delete_dimension_data( const std::string &dim_id ) -> bool;
 
+        /// Send a request about this world, which is opened first if another one is. Throws what the
+        /// server refused.
+        auto request( const std::string &method, nlohmann::json params,
+                      std::optional<std::string_view> document = std::nullopt ) const
+        -> calculation::world_answer;
+
     private:
         /** If non-zero, indicates we're in the middle of a save event */
         int64_t save_tx_start_ts = 0;
@@ -228,9 +234,6 @@ class world
 
         /// Open the world if another one is open, or in any case `again`. Returns its number.
         auto open( bool again ) const -> uint64_t;
-        auto request( const std::string &method, nlohmann::json params,
-                      std::optional<std::string_view> document = std::nullopt ) const
-        -> calculation::world_answer;
         auto exists( const nlohmann::json &name ) const -> bool;
         auto read( const nlohmann::json &name, file_read_fn reader ) const -> bool;
         /// Read what the server had under this name. Tells the server if that is damaged.

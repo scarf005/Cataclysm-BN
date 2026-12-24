@@ -1,16 +1,23 @@
 #include "avatar.h"
 #include "catch/catch.hpp"
+#include "client_screen_support.h"
 #include "coordinates.h"
 #include "filesystem.h"
 #include "game.h"
+#include "npc.h"
 #include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
+#include "player_helpers.h"
 #include "state_helpers.h"
+#include "thread_pool.h"
 #include "type_id.h"
 #include "world.h"
 
+#include <future>
+#include <ranges>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -33,6 +40,12 @@ struct own_dimension {
     }
     /// Drop the overmaps from memory, as travel to another dimension does.
     auto forget() const -> void { unload_overmapbuffer_dimension(id); }
+    /// Forget, then open the overmap of `at` as the game does when it needs its terrain. A
+    /// question about a note does not make an overmap that was never saved.
+    auto reopen(const tripoint_abs_omt& at) const -> void {
+        forget();
+        buffer().get_om_global(at);
+    }
 
     dimension_id id;
 };
@@ -55,4 +68,100 @@ TEST_CASE("a saved overmap of another dimension opens for its notes", "[overmap]
     dim.forget();
     dim.buffer().delete_note(first);
     CHECK_FALSE(dim.buffer().has_note(first));
+}
+
+/// Each square has its own note, also with the same text. The server applies the deletion, so it
+/// must still hold after the game forgot the overmap and asks the server again.
+TEST_CASE("deleting one of two equal notes keeps the other", "[overmap][notes]") {
+    clear_all_state();
+    const auto dim = own_dimension("equal");
+    dim.buffer().add_note(first, "same");
+    dim.buffer().add_note(second, "same");
+
+    dim.buffer().delete_note(first);
+
+    CHECK_FALSE(dim.buffer().has_note(first));
+    CHECK(dim.buffer().note(second) == "same");
+    dim.reopen(first);
+    CHECK_FALSE(dim.buffer().has_note(first));
+    CHECK(dim.buffer().note(second) == "same");
+}
+
+/// The server takes no change while a save is open. The player is told, and the copy that the
+/// game shows stays as it was. The screen guard makes the message wait for an answer, as in play.
+TEST_CASE("a refused note change is shown and changes nothing", "[overmap][notes]") {
+    using namespace client_screen_test;
+    clear_all_state();
+    const auto dim = own_dimension("refused");
+    dim.buffer().add_note(first, "kept");
+
+    auto shown = std::string{};
+    {
+        const auto screen = screen_guard{};
+        g->get_active_world()->start_save_tx();
+        const auto end_save = on_out_of_scope([] { g->get_active_world()->rollback_save_tx(); });
+        open_stack([&] { dim.buffer().add_note(first, "lost"); },
+                   [&](const snapshot_t&, const screen_view&) {
+                       shown = top_json().dump();
+                       return input_event(KEY_ESCAPE, input_event_t::keyboard);
+                   });
+    }
+
+    CHECK_THAT(shown, Catch::Matchers::Contains("The note was not changed"));
+    CHECK(dim.buffer().note(first) == "kept");
+}
+
+/// Map generation can set notes from the thread pool. Every answer replaces the whole level, so
+/// an older one that arrived late would drop a note of another thread.
+TEST_CASE("notes set from worker threads all reach the copy", "[overmap][notes]") {
+    clear_all_state();
+    const auto dim = own_dimension("workers");
+    auto& buffer = dim.buffer();
+    buffer.get_om_global(first);
+
+    auto done = std::vector<std::future<void>>{};
+    for (const auto x : std::views::iota(0, 32)) {
+        done.push_back(get_thread_pool().submit_returning([&buffer, x] {
+            buffer.add_note(first + point(x, 0), std::to_string(x));
+        }));
+    }
+    for (auto& one : done) { one.get(); }
+
+    CHECK(buffer.get_all_notes(0).size() == 32);
+    for (const auto x : std::views::iota(0, 32)) {
+        CHECK(buffer.note(first + point(x, 0)) == std::to_string(x));
+    }
+}
+
+/// Notes belong to the character, not to the body that the player controls. Another character of
+/// the world sees none, and the first one gets its unsaved notes back.
+TEST_CASE("notes stay with the character", "[overmap][notes]") {
+    clear_all_state();
+    const auto dim = own_dimension("character");
+    auto& you = get_avatar();
+    const auto name = you.get_save_id();
+    const auto restore = on_out_of_scope([&] { you.set_save_id(name); });
+    dim.buffer().add_note(first, "my own note");
+
+    SECTION("another body") {
+        auto& follower = spawn_npc(you.bub_pos() + point_south, "test_talker");
+        follower.set_fac(faction_id("your_followers"));
+        follower.set_attitude(NPCATT_FOLLOW);
+        const auto guard = control_npc_guard(follower);
+        you.control_npc(follower);
+
+        CHECK(you.get_save_id() == name);
+        dim.reopen(first);
+        CHECK(dim.buffer().note(first) == "my own note");
+    }
+    SECTION("another character") {
+        you.set_save_id("other");
+        dim.reopen(first);
+        CHECK_FALSE(dim.buffer().has_note(first));
+        dim.buffer().add_note(first, "theirs");
+
+        you.set_save_id(name);
+        dim.reopen(first);
+        CHECK(dim.buffer().note(first) == "my own note");
+    }
 }

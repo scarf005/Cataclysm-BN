@@ -316,20 +316,17 @@ auto overmapbuffer::get_settings(const tripoint_abs_omt& p) -> const regional_se
 
 void overmapbuffer::add_note(const tripoint_abs_omt& p, const std::string& message) {
     overmap_with_local_coords om_loc = get_om_global(p);
-    auto lk = std::lock_guard(extras_mutex_);
     om_loc.om->add_note(om_loc.local, message);
 }
 
 void overmapbuffer::delete_note(const tripoint_abs_omt& p) {
-    if (has_note(p)) {
-        overmap_with_local_coords om_loc = get_om_global(p);
+    if (const overmap_with_local_coords om_loc = get_existing_om_global(p)) {
         om_loc.om->delete_note(om_loc.local);
     }
 }
 
 void overmapbuffer::mark_note_dangerous(const tripoint_abs_omt& p, int radius, bool is_dangerous) {
-    if (has_note(p)) {
-        overmap_with_local_coords om_loc = get_om_global(p);
+    if (const overmap_with_local_coords om_loc = get_existing_om_global(p)) {
         om_loc.om->mark_note_dangerous(om_loc.local, radius, is_dangerous);
     }
 }

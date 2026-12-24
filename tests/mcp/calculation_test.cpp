@@ -83,6 +83,8 @@ auto line_of(const json& request, const json& rest) -> std::string {
     return reply.dump() + "\n";
 }
 
+const auto no_notes = std::vector<json>(OVERMAP_LAYERS, json::array());
+
 /// A server that greets with any token and answers calculations from a script, one connection at a
 /// time. The configured server returns when it is destroyed.
 struct scripted_server {
@@ -150,9 +152,12 @@ private:
             }
             const auto request = json::parse(line);
             line.clear();
+            // Every overmap that opens asks for its notes. The scripts are about other requests.
             const auto reply =
                 request.at("method") == "exp.calc.hello"
                     ? line_of(request, {{"result", {{"version", 1}}}})
+                : request.at("method") == "notes.read"
+                    ? line_of(request, {{"result", {{"levels", no_notes}}}})
                     : answer(request, tell);
             if (reply.empty()) { return; }
             tell(reply);
