@@ -10,8 +10,11 @@
 #include "item.h"
 #include "item/digital_media.h"
 #include "itype.h"
+#include "json.h"
+#include "map/map.h"
 #include "map_helpers.h"
 #include "mcp/client_screen_support.h"
+#include "messages.h"
 #include "monster.h"
 #include "morale_types.h"
 #include "npc.h"
@@ -19,10 +22,15 @@
 #include "overmap/overmapbuffer.h"
 #include "player_activity.h"
 #include "player_helpers.h"
+#include "sounds.h"
 #include "state_helpers.h"
 #include "type_id.h"
+#include "ui.h"
+#include "weather/weather.h"
 
+#include <algorithm>
 #include <nlohmann/json.hpp>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -37,11 +45,27 @@ auto give(Character& who, const std::string& id) -> item& {
     return it;
 }
 
+/// What the screen shows, without spaces.
+auto screen_text() -> std::string {
+    auto text = std::string{};
+    for (const auto& cell : game_client::memory::snapshot().cells) {
+        for (const auto ch : cell.text) {
+            if (ch != ' ') { text += ch; }
+        }
+    }
+    return text;
+}
+
+/// The screens at all prompts of the last `use`.
+auto shown = std::string{};
+
 /// Runs the only use of the item, pressing `keys` at its prompts and then cancelling.
 auto use(Character& who, item& it, const std::vector<int>& keys = {}) -> int {
     const auto screen = client_screen_test::screen_guard{};
     auto reads = std::size_t{0};
+    shown.clear();
     game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        shown += screen_text();
         const auto key = reads < keys.size() ? keys[reads] : KEY_ESCAPE;
         REQUIRE(++reads < keys.size() + 20);
         return input_event(key, input_event_t::keyboard);
@@ -68,6 +92,68 @@ auto photos_in(item& camera) -> nlohmann::json {
 
 const auto old_photo = std::string(
     R"([{"quality":3,"name":"an old friend","description":"This is a photo of an old friend."}])");
+
+/// The photo and its writer as the C++ camera had them, before Lua took over. They make the text
+/// that saves of that time hold.
+struct extended_photo_def: public JsonSerializer {
+    int quality;
+    std::string name;
+    std::string description;
+
+    extended_photo_def(const int quality, std::string name, std::string description)
+        : quality(quality),
+          name(std::move(name)),
+          description(std::move(description)) {}
+
+    auto serialize(JsonOut& jsout) const -> void override {
+        jsout.start_object();
+        jsout.member("quality", quality);
+        jsout.member("name", name);
+        jsout.member("description", description);
+        jsout.end_object();
+    }
+};
+
+auto item_write_extended_photos(
+    item& it, const std::vector<extended_photo_def>& extended_photos, const std::string& var_name)
+    -> void {
+    auto extended_photos_data = std::ostringstream{};
+    auto json = JsonOut(extended_photos_data);
+    json.write(extended_photos);
+    it.set_var(var_name, extended_photos_data.str());
+}
+
+/// Photos with what the C++ camera put in its texts: colors, lines, quotes and letters beyond
+/// ASCII.
+auto cpp_photos() -> std::vector<extended_photo_def> {
+    return {
+        {5, "a photo of Test Photographer",
+         "This is a photo of <color_light_blue>Test Photographer</color>.  Test Photographer is standing on "
+         "<color_brown>grass</color>.\n\nThis photo was taken "
+         "<color_dark_gray>outside</color>.\nIn the background you can see a "
+         "<color_green>field</color>."},
+        {0, "a \"quiet\" caf\u00e9",
+         "A sign with graffiti \"back\\slash\" and a caf\u00e9.\n\nThe photo was taken on "
+         "<color_light_blue>Year 1, Spring, day 1 12:00:00 PM</color>."}};
+}
+
+const auto cpp_photo_text = std::string(
+    R"([{"quality":5,"name":"a photo of Test Photographer","description":"This is a photo of <color_light_blue>Test Photographer</color>.  Test Photographer is standing on <color_brown>grass</color>.\n\nThis photo was taken <color_dark_gray>outside</color>.\nIn the background you can see a <color_green>field</color>."},{"quality":0,"name":"a \"quiet\" café","description":"A sign with graffiti \"back\\slash\" and a café.\n\nThe photo was taken on <color_light_blue>Year 1, Spring, day 1 12:00:00 PM</color>."}])");
+
+/// Whether the photos from `first` on are those of `cpp_photos`, with all their fields and no more.
+auto check_cpp_photos(const nlohmann::json& photos, const std::size_t first) -> void {
+    const auto expected = nlohmann::json::parse(cpp_photo_text);
+    REQUIRE(photos.size() >= first + expected.size());
+    CHECK(photos[first] == expected[0]);
+    CHECK(photos[first + 1] == expected[1]);
+}
+
+/// Whether the last `count` messages contain `text`.
+auto has_message(const std::string& text, const std::size_t count = 1) -> bool {
+    return std::ranges::any_of(Messages::recent_messages(count), [&](const auto& message) {
+        return message.second.contains(text);
+    });
+}
 
 } // namespace
 
@@ -363,4 +449,238 @@ TEST_CASE("friendly robots change between passive and combat mode", "[iuse][lua]
     CHECK_FALSE(enemy.has_effect(docile));
     CHECK(use(you, controller, {KEY_DOWN, KEY_DOWN, confirm}) == 1);
     CHECK_FALSE(ally.has_effect(docile));
+}
+
+/// The album of a camera from before Lua, under both of its names, loads, shows and stays unchanged
+/// when a photo is added.
+TEST_CASE("photos that the C++ camera saved stay", "[iuse][lua][camera][save]") {
+    const auto* const variable = GENERATE("CAMERA_EXTENDED_PHOTOS", "CAMERA_NPC_PHOTOS");
+    CAPTURE(variable);
+    auto& you = start_state();
+    auto& camera = give(you, "test_camera");
+    item_write_extended_photos(camera_photo_collection(camera), cpp_photos(), variable);
+    REQUIRE(camera_photo_collection(camera).get_var(variable) == cpp_photo_text);
+
+    const auto error = capture_debugmsg_during([&]() {
+        CHECK(use(you, camera, {'l', confirm}) == 5);
+        CHECK(shown.contains("aphotoofYou[exceptional]"));
+        CHECK(shown.contains("a\"quiet\"caf\u00e9[awful]"));
+        CHECK(shown.contains("Inthebackgroundyoucanseeafield."));
+        CHECK_FALSE(shown.contains("<color"));
+        CHECK(use(you, camera, {'l', KEY_DOWN, confirm}) == 5);
+        CHECK(shown.contains("\"back\\slash\""));
+        check_cpp_photos(photos_in(camera), 0);
+
+        CHECK(use(you, camera, {'t', confirm}) == 5);
+    });
+
+    CHECK(error == "");
+    const auto photos = photos_in(camera);
+    CHECK(photos.size() == 3);
+    check_cpp_photos(photos, 0);
+    CHECK_FALSE(camera_photo_collection(camera).has_var("CAMERA_NPC_PHOTOS"));
+}
+
+/// Readers from before Lua kept photos in a variable of their own. They load, show, and stay in
+/// front of those that a memory card adds.
+TEST_CASE("photos that the C++ reader saved stay", "[iuse][lua][reader][save]") {
+    auto& you = start_state();
+    auto& reader = give(you, "test_reader");
+    item_write_extended_photos(reader, cpp_photos(), "EIPC_EXTENDED_PHOTOS");
+    REQUIRE(reader.get_var("EIPC_EXTENDED_PHOTOS") == cpp_photo_text);
+    auto& card = give(you, "test_sd_card");
+    card.set_flag(flag_MC_HAS_DATA);
+    item_write_extended_photos(card, {{3, "an old friend", "A friend."}}, "MC_EXTENDED_PHOTOS");
+
+    const auto error = capture_debugmsg_during([&]() {
+        CHECK(use(you, reader, {'l', confirm}) == 1);
+        CHECK(shown.contains("aphotoofYou[exceptional]"));
+        CHECK(shown.contains("Inthebackgroundyoucanseeafield."));
+        CHECK(reader.get_var("EIPC_EXTENDED_PHOTOS") == cpp_photo_text);
+
+        CHECK(use(you, reader, {'w', confirm}) == 1);
+    });
+
+    CHECK(error == "");
+    const auto photos = nlohmann::json::parse(reader.get_var("EIPC_EXTENDED_PHOTOS"));
+    REQUIRE(photos.size() == 3);
+    check_cpp_photos(photos, 0);
+    CHECK(photos[2]["name"] == "an old friend");
+}
+
+/// A noise emitter turns on only with power, sounds an alarm each turn, and turns off again.
+TEST_CASE("a noise emitter makes noise until it is turned off", "[iuse][lua]") {
+    auto& you = start_state();
+    auto& empty = give(you, "test_noise_emitter");
+    empty.charges = 0;
+    use(you, empty);
+    CHECK(has_message("It's dead."));
+    CHECK(empty.typeId() == itype_id("test_noise_emitter"));
+    CHECK_FALSE(empty.is_active());
+
+    auto& emitter = give(you, "test_noise_emitter");
+    CHECK(use(you, emitter) == 1);
+    CHECK(emitter.typeId() == itype_id("noise_emitter_on"));
+    CHECK(emitter.is_active());
+    CHECK(empty.typeId() == itype_id("test_noise_emitter"));
+
+    auto& noisy = give(you, "test_noise_emitter_on");
+    noisy.activate();
+    sounds::reset_sounds();
+    noisy.type->tick(you, noisy, you.bub_pos());
+    const auto& heard = get_map().m_sound_cache.sound_instances;
+    REQUIRE(heard.size() == 1);
+    CHECK(heard.front().sound.description == "KXSHHHHRRCRKLKKK!");
+    CHECK(heard.front().sound.category == sounds::sound_t::alarm);
+    CHECK(heard.front().sound.origin == you.bub_pos());
+
+    CHECK(use(you, noisy) == 1);
+    CHECK(noisy.typeId() == itype_id("noise_emitter"));
+    CHECK_FALSE(noisy.is_active());
+}
+
+/// The mask talks once a minute and tells how long its charge lasts: 5 charges of 60 turns.
+TEST_CASE("a talking mask advertises once a minute", "[iuse][lua]") {
+    auto& you = start_state();
+    auto& mask = give(you, "test_talking_mask");
+    mask.ammo_set(itype_id("battery"), 5);
+    CHECK(use(you, mask) == 0);
+    CHECK(has_message("Your shift ends in 5 minutes"));
+
+    mask.activate();
+    const auto& heard = get_map().m_sound_cache.sound_instances;
+    sounds::reset_sounds();
+    mask.type->tick(you, mask, you.bub_pos());
+    REQUIRE(heard.size() == 1);
+    CHECK(heard.front().sound.id == "speech");
+    CHECK(heard.front().sound.category == sounds::sound_t::alarm);
+
+    sounds::reset_sounds();
+    calendar::turn += 30_seconds;
+    mask.type->tick(you, mask, you.bub_pos());
+    CHECK(heard.empty());
+}
+
+/// The antenna needs a running radio, carried or on the same tile, that receives its station.
+TEST_CASE("an antenna points to the station of the radio", "[iuse][lua][radio]") {
+    auto& you = start_state();
+    auto& antenna = give(you, "test_antenna");
+    const auto place = get_active_overmapbuffer().get_om_global(you.abs_omt_pos());
+    auto& towers = place.om->radios;
+    const auto old_towers = towers;
+    const auto restore = on_out_of_scope([&]() { towers = old_towers; });
+    towers.clear();
+    auto tower = radio_tower(
+        project_to<coords::sm>(place.local.xy()) + point(0, -10), 100, "test broadcast");
+    tower.frequency = 10;
+    towers.push_back(tower);
+
+    CHECK(use(you, antenna) == 0);
+    CHECK(has_message("Must have an active radio"));
+
+    const auto is_carried = GENERATE(true, false);
+    CAPTURE(is_carried);
+    auto spawned = item::spawn("radio_on");
+    auto& radio = *spawned;
+    if (is_carried) {
+        you.i_add(std::move(spawned));
+    } else {
+        get_map().add_item(you.bub_pos(), std::move(spawned));
+    }
+    radio.frequency = 11;
+    CHECK(use(you, antenna) == 0);
+    CHECK(has_message("You can't find the direction"));
+
+    radio.frequency = 10;
+    CHECK(use(you, antenna) == 1);
+    CHECK(has_message("The signal seems strongest to the north."));
+}
+
+/// Taking apart asks first and works on the bundle that was used, not on an equal one. A bundle
+/// that nobody carries stays whole.
+TEST_CASE("a bundle is taken apart by its use", "[iuse][lua]") {
+    auto& you = start_state();
+    auto& other = give(you, "test_rock_bundle");
+    other.set_var("test_content", "other");
+    auto& bundle = give(you, "test_rock_bundle");
+
+    CHECK(use(you, bundle, {'N'}) == 0);
+    CHECK_FALSE(static_cast<bool>(*you.activity));
+
+    auto loose = item::spawn("test_rock_bundle");
+    CHECK(use(you, *loose, {'Y'}) == 0);
+    CHECK_FALSE(static_cast<bool>(*you.activity));
+
+    CHECK(use(you, bundle, {'Y'}) == 0);
+    REQUIRE(you.activity->id() == activity_id("ACT_DISASSEMBLE"));
+    process_activity(you);
+    const auto left = you.items_with([](const item& it) {
+        return it.typeId() == itype_id("test_rock_bundle");
+    });
+    REQUIRE(left.size() == 1);
+    CHECK(left.front()->get_var("test_content") == "other");
+}
+
+/// A device with several sensors names each reading. One that is only a thermometer names itself.
+TEST_CASE("weather devices tell what they measure", "[iuse][lua]") {
+    auto& you = start_state();
+    auto& station = give(you, "test_weather_station");
+    const auto place = get_active_overmapbuffer().get_om_global(you.abs_omt_pos());
+    auto& towers = place.om->radios;
+    const auto old_towers = towers;
+    const auto restore = on_out_of_scope([&]() { towers = old_towers; });
+    towers.clear();
+    const auto temperature = print_temperature(get_weather().get_temperature(you.abs_pos()));
+    const auto moves = you.moves;
+
+    station.frequency = 10;
+    CHECK(use(you, station) == 0);
+    CHECK(has_message("Temperature: " + temperature + ".", 5));
+    CHECK(has_message("Relative Humidity: ", 5));
+    CHECK(has_message("Pressure: ", 5));
+    CHECK(has_message("Wind: ", 5));
+    CHECK(has_message("Feels like: ", 5));
+    CHECK_FALSE(has_message("Automatic weather report", 5));
+
+    auto tower =
+        radio_tower(project_to<coords::sm>(place.local.xy()), 100, "", radio_type::WEATHER_RADIO);
+    tower.frequency = 10;
+    towers.push_back(tower);
+    CHECK(use(you, station) == 0);
+    CHECK(has_message("Automatic weather report", 5));
+
+    CHECK(use(you, give(you, "thermometer")) == 0);
+    CHECK(has_message("thermometer reads " + temperature + "."));
+    CHECK(you.moves == moves);
+}
+
+/// A use that starts while another menu waits for an answer has a prompt of its own. The first menu
+/// then takes its answer as usual.
+TEST_CASE("a use leaves an open menu alone", "[iuse][lua]") {
+    auto& you = start_state();
+    auto& counter = give(you, "test_geiger_counter");
+    const auto moves = you.moves;
+    const auto cancels = GENERATE(true, false);
+    CAPTURE(cancels);
+    const auto keys =
+        cancels ? std::vector<int>{KEY_ESCAPE, KEY_DOWN, confirm}
+                : std::vector<int>{KEY_DOWN, confirm, KEY_DOWN, confirm};
+    const auto screen = client_screen_test::screen_guard{};
+    auto reads = std::size_t{0};
+    auto used = -1;
+    game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        if (used == -1) {
+            used = -2;
+            used = counter.type->invoke(you, counter, you.bub_pos());
+        }
+        REQUIRE(reads < keys.size());
+        return input_event(keys[reads++], input_event_t::keyboard);
+    });
+    const auto choice = uilist("Open menu", {"first", "second"});
+    game_client::memory::set_input_provider({});
+
+    CHECK(used == (cancels ? 0 : 1));
+    CHECK(you.moves == (cancels ? moves : moves - 100));
+    CHECK(static_cast<int>(choice) == 1);
+    CHECK(reads == keys.size());
 }
