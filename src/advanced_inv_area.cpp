@@ -45,11 +45,11 @@ int advanced_inv_area::get_item_count() const
     }
 }
 
-advanced_inv_area::advanced_inv_area( aim_location id, point h, tripoint_rel_ms off,
+advanced_inv_area::advanced_inv_area( aim_location id, tripoint_rel_ms off,
                                       const std::string &name, const std::string &shortname,
                                       std::string minimapname, std::string actionname,
                                       aim_location relative_location ) :
-    id( id ), hscreen( h ),
+    id( id ),
     off( off ), name( name ), shortname( shortname ),
     canputitemsloc( false ), veh( nullptr ), vstor( -1 ), volume( 0_ml ),
     weight( 0_gram ), max_size( 0 ), minimapname( std::move( minimapname ) ),
