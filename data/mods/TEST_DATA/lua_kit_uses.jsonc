@@ -232,6 +232,13 @@
     },
   },
   {
+    "id": "test_kit_loud_flute",
+    "copy-from": "test_kit_flute",
+    "type": "GENERIC",
+    "name": { "str": "test loud flute" },
+    "use_action": { "type": "musical_instrument", "volume": 70, "fun": 3, "description_frequency": 20 },
+  },
+  {
     "id": "test_kit_massager",
     "type": "TOOL",
     "name": { "str": "test massager" },

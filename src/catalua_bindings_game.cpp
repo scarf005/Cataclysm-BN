@@ -162,7 +162,7 @@ auto lua_add_timed_event( const sol::table &opts ) -> void
 auto lua_sound( const sol::table &opts ) -> void
 {
     static constexpr auto known = std::to_array<std::string_view>( {
-        "pos", "volume", "category", "text", "id", "variant", "source", "movement"
+        "pos", "volume", "category", "text", "id", "variant", "source", "movement", "monster_faction"
     } );
     cata::reject_unknown_options( "gapi.sound", opts, known );
     auto event = sound_event{
@@ -184,7 +184,9 @@ auto lua_sound( const sol::table &opts ) -> void
         event.from_player = who->is_avatar();
         event.from_npc = !event.from_player;
         event.faction = group->id;
-        event.monfaction = group->mon_faction;
+        if( opts.get_or( "monster_faction", true ) ) {
+            event.monfaction = group->mon_faction;
+        }
     }
     sounds::sound( event );
 }
@@ -1256,7 +1258,7 @@ void cata::detail::reg_game_api( sol::state &lua )
         return sfx::get_heard_volume( pos, cata::decibels_from_lua( volume ) );
     } );
     DOC( "Makes a sound that creatures hear and react to." );
-    DOC( "Options: `pos`, `volume` such as `\"60 dB\"`, `category` such as `activity`, `text` to describe it, `id` and `variant` of the audio clip, `source`, the Character or Monster who makes it, and `movement` if it comes from moving." );
+    DOC( "Options: `pos`, `volume` such as `\"60 dB\"`, `category` such as `activity`, `text` to describe it, `id` and `variant` of the audio clip, `source`, the Character or Monster who makes it, `movement` if it comes from moving, and `monster_faction`, false to hide from monsters which side the Character is on." );
     luna::set_fx( lib, "sound", &lua_sound );
     DOC( "Blows up a tile. Options: `pos`, `damage`, `radius`, `fire`, and for fragments `fragment_damage`, `fragment_range` and `fragment_armor_mult`, which multiplies the armor against them, `source`, the Creature that gets the kills, and `at_once` if it cannot wait until the end of the turn." );
     luna::set_fx( lib, "explosion", &lua_explosion );

@@ -38,6 +38,8 @@
 #include "overmap/omdata.h"
 #include "overmap/overmapbuffer.h"
 #include "player_activity.h"
+#include "reload/reload.h"
+#include "reload/reload_ui.h"
 #include "requirements.h"
 #include "rng.h"
 #include "skill.h"
@@ -205,8 +207,32 @@ auto drop_new_items(Character& who, const sol::table& opts) -> void {
     here.add_item_or_charges(pos, std::move(made));
 }
 
+/// Lets a character load an item that is not in the world yet, and hands it over if they do.
+auto reload_new_item(Character& who, const sol::table& opts) -> bool {
+    static constexpr auto known = std::to_array<std::string_view>({"item", "prompt"});
+    cata::reject_unknown_options("Character:reload_new_item", opts, known);
+    auto& it = opts.get<detached_ptr<item>&>("item");
+    const auto chosen =
+        reload_ui::select_ammo(*who.as_player(), *it, {.prompt = opts.get_or("prompt", false)});
+    if (!chosen) { return false; }
+    who.assign_activity(activity_id("ACT_RELOAD"), chosen.moves(), chosen.qty());
+    who.activity->targets.emplace_back(&*it);
+    who.activity->targets.emplace_back(chosen.ammo);
+    who.i_add(std::move(it));
+    return true;
+}
+
 auto reg_character_work(sol::state& lua) -> void {
     auto ut = known_usertype<Character>(lua);
+    DOC("Whether the character can put ammo into an item now, or has the linkage that an ammo belt needs.");
+    DOC_PARAMS("item: Item");
+    luna::set_fx(ut, "can_reload", [](const Character& who, const item& it) -> bool {
+        return who.can_reload(it);
+    });
+    DOC("Lets the character choose ammo for an item that is not in the world yet, such as one from `gapi.create_item`. If they do, they get the item and start to load it. Returns whether they did. An NPC takes the best ammo without a menu.");
+    DOC("Options: `item`, and `prompt`, which shows the menu even if there is only one choice.");
+    DOC_PARAMS("opts: { item: Detached<Item>, prompt: boolean? }");
+    luna::set_fx(ut, "reload_new_item", &reload_new_item);
     DOC("The best level of a tool quality that the character has on them or nearby, or nil if no tool has it.");
     DOC_RETURNS("integer?");
     luna::set_fx(

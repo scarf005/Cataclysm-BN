@@ -1,10 +1,14 @@
 #include "avatar.h"
 #include "calendar.h"
+#include "catalua/catalua_impl.h"
+#include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "engine_client/message_feed.h"
+#include "faction.h"
 #include "game.h"
 #include "game_client/client_interaction.h"
 #include "game_client/client_memory.h"
+#include "init.h"
 #include "input.h"
 #include "item.h"
 #include "itype.h"
@@ -15,6 +19,8 @@
 #include "npc.h"
 #include "options_helpers.h"
 #include "player_activity.h"
+#include "player_helpers.h"
+#include "sounds.h"
 #include "state_helpers.h"
 #include "type_id.h"
 
@@ -323,6 +329,27 @@ TEST_CASE("an instrument plays until the player stops or sleeps", "[iuse][lua][l
     CHECK(said("You stop playing your"));
 }
 
+/// Monsters are not told which side the player of an instrument is on, unlike with other sounds.
+TEST_CASE("music does not tell monsters whose side it is from", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    const auto& sounds = get_map().m_sound_cache.sound_instances;
+    REQUIRE(sounds.empty());
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    lua["test_user"] = you.as_character();
+    lua.script(R"(gapi.sound({
+        pos = test_user:get_pos_ms(), volume = "70 dB", category = "music", source = test_user,
+    }))");
+    REQUIRE(sounds.size() == 1);
+    CHECK(sounds.back().sound.monfaction == you.get_faction()->mon_faction);
+
+    you.set_primary_weapon(item::spawn(itype_id("test_kit_loud_flute"), calendar::turn));
+    use({.tool = you.primary_weapon()});
+    REQUIRE(sounds.size() == 2);
+    CHECK(sounds.back().sound.from_player);
+    CHECK(sounds.back().sound.faction == you.get_faction()->id);
+    CHECK_FALSE(sounds.back().sound.monfaction.is_valid());
+}
+
 /// The activity takes as long as JSON says, and the use costs a charge. Without one it refuses.
 TEST_CASE("a massager starts its activity", "[iuse][lua][lua_kit]") {
     auto& you = start_state();
@@ -407,6 +434,39 @@ TEST_CASE("a refused or cancelled reload leaves no empty belt", "[iuse][lua][lua
     CHECK(carries("test_kit_belt"));
     CHECK(you.has_activity(activity_id("ACT_RELOAD")));
     CHECK(you.get_moves() == moves);
+}
+
+/// The rounds that the player set as favourite are offered in the menu, not taken without asking.
+TEST_CASE("the player chooses the rounds for a belt, favourites too", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    auto& linkage = give("test_kit_linkage");
+    you.ammo_location = &give("test_kit_round");
+
+    use({.tool = linkage});
+    CHECK_FALSE(carries("test_kit_belt"));
+    CHECK_FALSE(you.has_activity(activity_id("ACT_RELOAD")));
+
+    use({.tool = linkage, .answers = {first_row()}});
+    CHECK(carries("test_kit_belt"));
+    CHECK(you.has_activity(activity_id("ACT_RELOAD")));
+}
+
+/// An NPC gets the belt and loads it without a menu.
+TEST_CASE("an NPC assembles a belt", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    auto& other = spawn_npc(you.bub_pos() + point(2, 0), "test_talker");
+    auto& linkage = other.i_add(item::spawn(itype_id("test_kit_linkage"), calendar::turn));
+    const auto assemble = [&] {
+        const auto& name = linkage.type->use_methods.begin()->first;
+        return linkage.type->invoke(other, linkage, other.bub_pos(), name);
+    };
+    CHECK(assemble() == 0);
+    CHECK_FALSE(other.has_amount(itype_id("test_kit_belt"), 1));
+
+    other.i_add(item::spawn(itype_id("test_kit_round"), calendar::turn));
+    CHECK(assemble() == 0);
+    CHECK(other.has_amount(itype_id("test_kit_belt"), 1));
+    CHECK(other.as_character()->has_activity(activity_id("ACT_RELOAD")));
 }
 
 /// The copy of the crank takes another time and gives other charges than its base, as JSON says.

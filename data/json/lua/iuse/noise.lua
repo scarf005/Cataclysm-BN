@@ -337,6 +337,8 @@ local play = function(params, tick)
     id = morale >= 0 and "musical_instrument" or "musical_instrument_bad",
     variant = item:get_type():str(),
     source = user,
+    -- Monsters hear music without knowing whose side the player is on.
+    monster_faction = false,
   })
   -- Sounds do not describe what the listener makes, so the music is told here.
   if not user:has_effect(effect_music) and user:can_hear(pos, volume) then

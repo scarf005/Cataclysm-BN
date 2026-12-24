@@ -6,7 +6,6 @@ local fill = require("lua/iuse/helpers").fill
 
 local activity_hand_crank = ActivityTypeId.new("ACT_HAND_CRANK")
 local activity_make_zlave = ActivityTypeId.new("ACT_MAKE_ZLAVE")
-local activity_reload = "ACT_RELOAD"
 local activity_train = ActivityTypeId.new("ACT_TRAIN_SKILL")
 local activity_vibe = ActivityTypeId.new("ACT_VIBE")
 local flag_pred1 = JsonTraitFlagId.new("PRED1")
@@ -397,26 +396,17 @@ uses.ammobelt = {
   end,
   ---@param params ItemUseParams
   use = function(params)
-    local user = params.user:as_avatar()
-    if not user then return 0 end
+    local user = params.user
     ---@type AmmoBeltOptions
     local options = params.options
-    local belt = user:create_item(ItypeId.new(options.belt), -1)
+    local belt = gapi.create_item(ItypeId.new(options.belt), -1)
     belt:ammo_unset()
-    local magazine = belt:get_type():obj():slot_magazine()
-    local linkage = magazine and magazine.linkage
-    if linkage and not user:has_charges(linkage, 1) then
+    if not user:can_reload(belt) then
       local text = locale.gettext("Insufficient ammunition to assemble %s")
       user:tell({ text = fill(text, belt:tname(1, true, 0)) })
-      user:remove_item(belt)
       return 0
     end
-    -- Reloading charges moves for taking the new belt in hand. Only the activity costs time.
-    local moves = user:get_moves()
-    user:reload({ item = belt, prompt = true })
-    user:set_moves(moves)
-    -- Without ammo, or after a cancelled choice, no belt is made.
-    if user:get_activity():id_str() ~= activity_reload then user:remove_item(belt) end
+    user:reload_new_item({ item = belt, prompt = true })
     return 0
   end,
   ---@param params ItemInfoParams
