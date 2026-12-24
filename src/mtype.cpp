@@ -10,6 +10,7 @@
 #include "monstergenerator.h"
 #include "output.h"
 #include "utils/string_id.h"
+#include "thread_pool.h"
 #include "translations.h"
 
 #include <algorithm>
@@ -78,7 +79,10 @@ bool mtype::has_special_attack( const std::string &attack_name ) const
 
 bool mtype::has_flag( m_flag flag ) const
 {
-    MonsterGenerator::generator().m_flag_usage_stats[flag]++;
+    // A count for the debug menu. Workers leave it alone instead of racing on it.
+    if( !is_pool_worker_thread() ) {
+        MonsterGenerator::generator().m_flag_usage_stats[flag]++;
+    }
     return flags[flag];
 }
 
