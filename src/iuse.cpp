@@ -40,7 +40,6 @@
 #include "fluid_grid.h"
 #include "fstream_utils.h"
 #include "game.h"
-#include "game/monster_food_lure.h"
 #include "game_constants.h"
 #include "game_inventory.h"
 #include "handle_liquid.h"
@@ -135,28 +134,13 @@
 #include <vector>
 
 static const auto ACT_BOLTCUTTING = activity_id( "ACT_BOLTCUTTING" );
-static const activity_id ACT_BURROW( "ACT_BURROW" );
-static const activity_id ACT_CHOP_LOGS( "ACT_CHOP_LOGS" );
 static const activity_id ACT_CHOP_PLANKS( "ACT_CHOP_PLANKS" );
-static const activity_id ACT_CHOP_TREE( "ACT_CHOP_TREE" );
-static const activity_id ACT_CHURN( "ACT_CHURN" );
-static const activity_id ACT_CLEAR_RUBBLE( "ACT_CLEAR_RUBBLE" );
-static const activity_id ACT_CRAFT( "ACT_CRAFT" );
 static const auto ACT_DIG = activity_id( "ACT_DIG" );
 static const auto ACT_DIG_CHANNEL = activity_id( "ACT_DIG_CHANNEL" );
-static const activity_id ACT_FILL_PIT( "ACT_FILL_PIT" );
-static const activity_id ACT_FISH( "ACT_FISH" );
 static const activity_id ACT_GAME( "ACT_GAME" );
-static const activity_id ACT_GENERIC_GAME( "ACT_GENERIC_GAME" );
 static const auto ACT_HACKSAW = activity_id( "ACT_HACKSAW" );
-static const activity_id ACT_HAIRCUT( "ACT_HAIRCUT" );
-static const activity_id ACT_JACKHAMMER( "ACT_JACKHAMMER" );
-static const activity_id ACT_MIND_SPLICER( "ACT_MIND_SPLICER" );
 static const auto ACT_OXYTORCH = activity_id( "ACT_OXYTORCH" );
-static const activity_id ACT_PICKAXE( "ACT_PICKAXE" );
-static const activity_id ACT_PRY_NAILS( "ACT_PRY_NAILS" );
 static const activity_id ACT_ROBOT_CONTROL( "ACT_ROBOT_CONTROL" );
-static const activity_id ACT_SHAVE( "ACT_SHAVE" );
 
 static const efftype_id effect_adrenaline( "adrenaline" );
 static const efftype_id effect_attention( "attention" );
@@ -169,7 +153,6 @@ static const efftype_id effect_contacts( "contacts" );
 static const efftype_id effect_corroding( "corroding" );
 static const efftype_id effect_crushed( "crushed" );
 static const efftype_id effect_dazed( "dazed" );
-static const efftype_id effect_well_fed( "well_fed" );
 static const efftype_id effect_docile( "docile" );
 static const efftype_id effect_downed( "downed" );
 static const efftype_id effect_earphones( "earphones" );
@@ -180,7 +163,6 @@ static const efftype_id effect_harnessed( "harnessed" );
 static const efftype_id effect_has_bag( "has_bag" );
 static const efftype_id effect_haslight( "haslight" );
 static const efftype_id effect_in_pit( "in_pit" );
-static const efftype_id effect_infected( "infected" );
 static const efftype_id effect_lack_sleep( "lack_sleep" );
 static const efftype_id effect_laserlocked( "laserlocked" );
 static const efftype_id effect_lying_down( "lying_down" );
@@ -196,18 +178,13 @@ static const efftype_id effect_sap( "sap" );
 static const efftype_id effect_sleep( "sleep" );
 static const efftype_id effect_slimed( "slimed" );
 static const efftype_id effect_spores( "spores" );
-static const efftype_id effect_strong_antibiotic( "strong_antibiotic" );
 static const efftype_id effect_stunned( "stunned" );
 static const efftype_id effect_teleglow( "teleglow" );
 static const efftype_id effect_tied( "tied" );
-static const efftype_id effect_weak_antibiotic( "weak_antibiotic" );
 static const efftype_id effect_webbed( "webbed" );
 
-static const itype_id itype_arrow_flamming( "arrow_flamming" );
 static const itype_id itype_battery( "battery" );
 static const itype_id itype_barometer( "barometer" );
-static const itype_id itype_canister_empty( "canister_empty" );
-static const itype_id itype_cow_bell( "cow_bell" );
 static const itype_id itype_e_handcuffs( "e_handcuffs" );
 static const itype_id itype_fire( "fire" );
 static const itype_id itype_firecracker_act( "firecracker_act" );
@@ -216,41 +193,30 @@ static const itype_id itype_geiger_off( "geiger_off" );
 static const itype_id itype_geiger_on( "geiger_on" );
 static const itype_id itype_debug_grenade_act( "debug_grenade_act" );
 static const itype_id itype_hygrometer( "hygrometer" );
-static const itype_id itype_log( "log" );
 static const itype_id itype_noise_emitter( "noise_emitter" );
 static const itype_id itype_noise_emitter_on( "noise_emitter_on" );
 static const itype_id itype_radio( "radio" );
 static const itype_id itype_radio_car( "radio_car" );
 static const itype_id itype_radio_car_on( "radio_car_on" );
 static const itype_id itype_radio_on( "radio_on" );
-static const itype_id itype_spiral_stone( "spiral_stone" );
 static const itype_id itype_thermometer( "thermometer" );
 static const itype_id itype_towel( "towel" );
 static const itype_id itype_towel_soiled( "towel_soiled" );
 static const itype_id itype_towel_wet( "towel_wet" );
 static const itype_id itype_UPS( "UPS" );
-static const itype_id itype_water( "water" );
-static const itype_id itype_water_clean( "water_clean" );
 static const itype_id itype_weather_reader( "weather_reader" );
 
 static const skill_id skill_computer( "computer" );
 static const skill_id skill_mechanics( "mechanics" );
-static const skill_id skill_melee( "melee" );
 static const skill_id skill_survival( "survival" );
 
-static const trait_id trait_EATDEAD( "EATDEAD" );
 static const trait_id trait_HYPEROPIC( "HYPEROPIC" );
 static const trait_id trait_ILLITERATE( "ILLITERATE" );
-static const trait_id trait_PROF_FERAL( "PROF_FERAL" );
-static const trait_id trait_PSYCHOPATH( "PSYCHOPATH" );
 static const trait_id trait_PYROMANIA( "PYROMANIA" );
-static const trait_id trait_SAPROVORE( "SAPROVORE" );
-static const trait_id trait_SPIRITUAL( "SPIRITUAL" );
 static const trait_id trait_WAYFARER( "WAYFARER" );
 static const trait_id trait_WAYFARER_SELF( "WAYFARER_SELF" );
 
 static const quality_id qual_AXE( "AXE" );
-static const quality_id qual_DIG( "DIG" );
 static const quality_id qual_LOCKPICK( "LOCKPICK" );
 
 static const requirement_id requirement_add_grid_connection =
@@ -258,21 +224,15 @@ static const requirement_id requirement_add_grid_connection =
 static const auto requirement_add_fluid_grid_connection =
     requirement_id( "add_fluid_grid_connection" );
 
-static const species_id FUNGUS( "FUNGUS" );
 static const species_id HALLUCINATION( "HALLUCINATION" );
 static const species_id INSECT( "INSECT" );
 
 static const mongroup_id GROUP_FISH( "GROUP_FISH" );
 
 static const mtype_id mon_bee( "mon_bee" );
-static const mtype_id mon_blob( "mon_blob" );
-static const mtype_id mon_dog_thing( "mon_dog_thing" );
 static const mtype_id mon_duck( "mon_duck" );
 static const mtype_id mon_fly( "mon_fly" );
-static const mtype_id mon_hologram( "mon_hologram" );
 static const mtype_id mon_shadow( "mon_shadow" );
-static const mtype_id mon_spore( "mon_spore" );
-static const mtype_id mon_vortex( "mon_vortex" );
 static const mtype_id mon_wasp( "mon_wasp" );
 
 static const bionic_id bio_eye_optic( "bio_eye_optic" );
@@ -405,253 +365,6 @@ auto iuse::unlocked_mutations( const Character &who ) -> std::vector<trait_id>
  * Regardless, returning 0 indicates the item has not been used up,
  * though it may have been successfully activated.
  */
-int iuse::petfood( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !it->is_comestible() ) {
-        p->add_msg_if_player( _( "You doubt someone would want to eat %1$s." ), it->tname() );
-        return 0;
-    }
-
-    const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent( string_format(
-                _( "Tame which animal with the %s?" ),
-                it->tname() ) );
-    if( !pnt_ ) {
-        return 0;
-    }
-    const auto pnt = *pnt_;
-    p->moves -= to_moves<int>( 1_seconds );
-
-    // First a check to see if we are trying to feed a NPC dog food.
-    if( g->critter_at<npc>( pnt ) != nullptr ) {
-        if( npc *const person_ = g->critter_at<npc>( pnt ) ) {
-            npc &person = *person_;
-            if( query_yn( _( "Are you sure you want to feed a person the pet food?" ) ) ) {
-                p->add_msg_if_player( _( "You put your %1$s into %2$s's mouth!" ), it->tname(),
-                                      person.name );
-                if( person.is_ally( *p ) || x_in_y( 9, 10 ) ) {
-                    person.say(
-                        _( "Okay, but please, don't give me this again.  I don't want to eat pet food in the cataclysm all day." ) );
-                    p->consume_charges( *it, 1 );
-                    return 0;
-                } else {
-                    p->add_msg_if_player( _( "%s knocks it out from your hand!" ), person.name );
-                    person.make_angry();
-                    p->consume_charges( *it, 1 );
-                    return 0;
-                }
-            } else {
-                p->add_msg_if_player( _( "Never mind." ) );
-                return 0;
-            }
-        }
-
-        // Then monsters.
-    } else if( monster *const mon_ptr = g->critter_at<monster>( pnt, true ) ) {
-        monster &mon = *mon_ptr;
-
-        if( mon.is_hallucination() ) {
-            p->add_msg_if_player( _( "You try to feed the %s some %s, but it vanishes!" ),
-                                  mon.type->nname(), it->tname() );
-            mon.die( nullptr );
-            return 0;
-        }
-
-        // Feral survivors don't get to tame normal critters.
-        if( p->has_trait( trait_PROF_FERAL ) ) {
-            // TODO: Allow player ferals to tame zombie animals, but make sure non-feral players
-            // can't tame them, and for flavor possibly only allow taming with meat-based items.
-            p->add_msg_if_player( _( "You reach for the %s, but it recoils away from you!" ),
-                                  mon.type->nname() );
-            return 0;
-        }
-
-        const pet_food_data &petfood = mon.type->petfood;
-        auto can_feed = food_lure::matches_pet_food( *mon.type, *it );
-
-        //if the item cannot be fed, give a message to the player and return
-        if( !can_feed ) {
-            p->add_msg_if_player( _( "The %s doesn't want that kind of food." ),
-                                  mon.type->nname() );
-            return 0;
-        }
-
-        if( !petfood.tamer_traits.empty() ) {
-            for( const TraitSet &trait_set : petfood.tamer_traits ) {
-                if( !p->has_one_of_traits( trait_set ) ) {
-                    can_feed = false;
-                } else {
-                    can_feed = true;
-                }
-            }
-            if( !can_feed ) {
-                p->add_msg_if_player( _( "The %s does not trust your kind." ),
-                                      mon.type->nname() );
-                return 0;
-            }
-        }
-
-        if( !petfood.tame_skill_requirement_met( *p ) ) {
-            p->add_msg_if_player( _( "You are not skilled enough to tame the %s (requires %s %d)." ),
-                                  mon.get_name(), petfood.tame_skill->name(), petfood.tame_min_skill );
-            return 0;
-        }
-
-        if( mon.type->id == mon_dog_thing ) {
-            p->deal_damage( &mon, bodypart_id( "hand_r" ), damage_instance( DT_CUT, rng( 1, 10 ) ) );
-            p->add_msg_if_player( m_bad, _( "You want to feed it the pet food, but it bites your fingers!" ) );
-            if( one_in( 5 ) ) {
-                p->add_msg_if_player(
-                    _( "Apparently it's more interested in your flesh than the pet food in your hand!" ) );
-                p->consume_charges( *it, 1 );
-                return 0;
-            }
-        }
-
-        if( mon.is_pet() && mon.has_effect( effect_well_fed ) ) {
-            if( !query_yn( _( "The %s is already well-fed.  Feed it anyway?" ), mon.get_name() ) ) {
-                p->add_msg_if_player( _( "Never mind." ) );
-                return 0;
-            }
-        }
-
-        p->add_msg_if_player( _( "You feed your %1$s to the %2$s." ), it->tname(), mon.get_name() );
-
-        if( petfood.feed.empty() ) {
-            p->add_msg_if_player( _( "The %1$s is your pet now!" ), mon.get_name() );
-        } else {
-            p->add_msg_if_player( _( petfood.feed ), mon.get_name() );
-        }
-
-        mon.make_pet( *p->as_character() );
-
-        // Apply well_fed effect to improve monster productivity
-        // This effect increases reproduction rate, milk production, growth speed, and HP recovery
-        // Duration: 24 hours (one full day cycle)
-        const time_duration well_fed_duration = 24_hours;
-
-        if( mon.has_effect( effect_well_fed ) ) {
-            // Refresh duration if already well-fed
-            mon.add_effect( effect_well_fed, well_fed_duration );
-        } else {
-            // Apply new well-fed effect
-            mon.add_effect( effect_well_fed, well_fed_duration );
-            p->add_msg_if_player( m_good,
-                                  _( "The %s looks healthier and more productive." ),
-                                  mon.get_name() );
-        }
-
-        p->consume_charges( *it, 1 );
-        mon.on_pet_bonding( p->as_character() );
-        return 0;
-    }
-
-    p->add_msg_if_player( _( "There is nothing to be fed here." ) );
-    return 0;
-
-}
-
-int iuse::radio_mod( player *p, item *, bool, const tripoint_bub_ms & )
-{
-    if( p->is_npc() ) {
-        // Now THAT would be kinda cruel
-        return 0;
-    }
-
-    auto filter = []( const item & itm ) {
-        return itm.has_flag( flag_RADIO_MODABLE );
-    };
-
-    // note: if !p->is_npc() then p is avatar
-    item *loc = game_menus::inv::titled_filter_menu(
-                    filter, *p->as_avatar(), _( "Modify what?" ) );
-
-    if( !loc ) {
-        p->add_msg_if_player( _( "You do not have that item!" ) );
-        return 0;
-    }
-    item &modded = *loc;
-
-    int choice = uilist( _( "Which signal should activate the item?" ), {
-        _( "\"Red\"" ), _( "\"Blue\"" ), _( "\"Green\"" )
-    } );
-
-    flag_id newtag;
-    std::string colorname;
-    switch( choice ) {
-        case 0:
-            newtag = flag_RADIOSIGNAL_1;
-            colorname = _( "\"Red\"" );
-            break;
-        case 1:
-            newtag = flag_RADIOSIGNAL_2;
-            colorname = _( "\"Blue\"" );
-            break;
-        case 2:
-            newtag = flag_RADIOSIGNAL_3;
-            colorname = _( "\"Green\"" );
-            break;
-        default:
-            return 0;
-    }
-
-    if( modded.has_flag( flag_RADIO_MOD ) && modded.has_flag( newtag ) ) {
-        p->add_msg_if_player( _( "This item has been modified this way already." ) );
-        return 0;
-    }
-
-    remove_radio_mod( modded, *p );
-
-    p->add_msg_if_player(
-        _( "You modify your %1$s to listen for %2$s activation signal on the radio." ),
-        modded.tname(), colorname );
-    modded.set_flag( flag_RADIO_ACTIVATION );
-    modded.set_flag( flag_RADIOCARITEM );
-    modded.set_flag( flag_RADIO_MOD );
-    modded.set_flag( newtag );
-    return 1;
-}
-
-int iuse::remove_all_mods( player *p, item *, bool, const tripoint_bub_ms & )
-{
-    if( !p ) {
-        return 0;
-    }
-
-    item *loc = g->inv_map_splice( []( const item & e ) {
-        for( const item *it : e.toolmods() ) {
-            if( !it->is_irremovable() ) {
-                return true;
-            }
-        }
-        if( e.has_flag( flag_RADIO_MOD ) ) {
-            return true;
-        }
-        return false;
-    },
-    _( "Remove mods from tool?" ), 1,
-    _( "You don't have any modified tools." ) );
-
-    if( !loc ) {
-        add_msg( m_info, _( "Never mind." ) );
-        return 0;
-    }
-
-    if( !loc->ammo_remaining() || avatar_funcs::unload_item( *p->as_avatar(), *loc ) ) {
-        bool done = false;
-        loc->contents.remove_top_items_with(
-        [&p, &done]( detached_ptr<item> &&e ) {
-            if( !done && e->is_toolmod() && !e->is_irremovable() ) {
-                done = true;
-                add_msg( m_info, _( "You remove the %s from the tool." ), e->tname() );
-                return p->i_add_or_drop( std::move( e ) );
-            }
-            return std::move( e );
-        } );
-
-        remove_radio_mod( *loc, *p );
-    }
-    return 0;
-}
 // Returns 0-5 based on how good the fishing spot is, 5 being "Middle of the
 // ocean" and 0 being "no"
 int iuse::good_fishing_spot( const tripoint_bub_ms &pos )
@@ -681,66 +394,6 @@ int iuse::good_fishing_spot( const tripoint_bub_ms &pos )
     }
     g->u.add_msg_if_player(
         m_info, _( "You doubt you will catch anything here, best look elsewhere" ) );
-    return 0;
-}
-
-int iuse::fishing_rod( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_npc() ) {
-        // Long actions - NPCs don't like those yet.
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    std::optional<tripoint_bub_ms> found;
-    for( const tripoint_bub_ms &pnt : g->m.points_in_radius( p->bub_pos(), 1 ) ) {
-        if( g->m.has_flag( flag_FISHABLE, pnt ) && iuse::good_fishing_spot( pnt ) != 0 ) {
-            found = pnt;
-            break;
-        }
-    }
-    if( !found ) {
-        p->add_msg_if_player( m_info, _( "You can't fish there!" ) );
-        return 0;
-    }
-    switch( iuse::good_fishing_spot( *found ) ) {
-        case 1: {
-            p->add_msg_if_player( m_info,
-                                  _( "You doubt you will catch too much here, but surely theres some" ) );
-            break;
-        }
-        case 2: {
-            p->add_msg_if_player(
-                m_info, _( "You think there might be a few things to catch here" ) );
-            break;
-        }
-        case 3: {
-            p->add_msg_if_player(
-                m_info, _( "You see at least one catch, should be a decent spot" ) );
-            break;
-        }
-        case 4: {
-            p->add_msg_if_player(
-                m_info, _( "You see several catches already, this should be a great spot" ) );
-            break;
-        }
-        case 5: {
-            p->add_msg_if_player(
-                m_info, _( "You see a massive number of catches here, this is as good as it gets" ) );
-            break;
-        }
-    }
-    p->add_msg_if_player( _( "You cast your line and wait to hook something…" ) );
-    p->assign_activity( ACT_FISH, to_moves<int>( 5_hours ), 0, 0, it->tname() );
-    p->activity->add_tool( it );
-    p->activity->placement = bub_to_abs( *found );
-    const auto fishable_locations = g->get_fishable_locations( 60, *found );
-    p->activity->coord_set.reserve( fishable_locations.size() );
-    std::ranges::transform( fishable_locations, std::inserter( p->activity->coord_set,
-                            p->activity->coord_set.end() ),
-    []( const tripoint_bub_ms & pnt ) { return bub_to_abs( pnt ); } );
     return 0;
 }
 
@@ -844,139 +497,6 @@ int iuse::fish_trap( player *p, item *it, bool t, const tripoint_bub_ms &pos )
         }
         return 0;
     }
-}
-
-int iuse::extinguisher( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !it->ammo_sufficient() ) {
-        return 0;
-    }
-    // If anyone other than the player wants to use one of these,
-    // they're going to need to figure out how to aim it.
-    const std::optional<tripoint_bub_ms> dest_ = choose_adjacent( _( "Spray where?" ) );
-    if( !dest_ ) {
-        return 0;
-    }
-    auto dest = *dest_;
-
-    p->moves -= to_moves<int>( 2_seconds );
-
-    // Reduce the strength of fire (if any) in the target tile.
-    g->m.mod_field_intensity( dest, fd_fire, 0 - rng( 2, 3 ) );
-
-    // Also spray monsters in that tile.
-    if( monster *const mon_ptr = g->critter_at<monster>( dest, true ) ) {
-        monster &critter = *mon_ptr;
-        critter.moves -= to_moves<int>( 2_seconds );
-        bool blind = false;
-        if( one_in( 2 ) && critter.has_flag( MF_SEES ) ) {
-            blind = true;
-            critter.add_effect( effect_blind, rng( 1_minutes, 2_minutes ) );
-        }
-        if( g->u.sees( critter ) ) {
-            p->add_msg_if_player( _( "The %s is sprayed!" ), critter.name() );
-            if( blind ) {
-                p->add_msg_if_player( _( "The %s looks blinded." ), critter.name() );
-            }
-        }
-        if( critter.made_of( LIQUID ) ) {
-            if( g->u.sees( critter ) ) {
-                p->add_msg_if_player( _( "The %s is frozen!" ), critter.name() );
-            }
-            critter.apply_damage( p, bodypart_id( "torso" ), rng( 20, 60 ) );
-            critter.set_speed_base( critter.get_speed_base() / 2 );
-        }
-    }
-
-    // Whatever we sprayed, if present extinguish it too.
-    if( Creature *target = g->critter_at( dest, true ) ) {
-        if( target->has_effect( effect_onfire ) ) {
-            target->remove_effect( effect_onfire );
-        }
-    }
-
-    // Slightly reduce the strength of fire immediately behind the target tile.
-    if( g->m.passable( dest ) ) {
-        dest.x() += ( dest.x() - p->bub_pos().x() );
-        dest.y() += ( dest.y() - p->bub_pos().y() );
-
-        g->m.mod_field_intensity( dest, fd_fire, std::min( 0 - rng( 0, 1 ) + rng( 0, 1 ), 0 ) );
-    }
-
-    return it->type->charges_to_use();
-}
-
-int iuse::unpack_item( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-    std::string oname = it->typeId().str() + "_on";
-    p->moves -= to_moves<int>( 10_seconds );
-    p->add_msg_if_player( _( "You unpack your %s for use." ), it->tname() );
-    it->convert( itype_id( oname ) );
-    it->deactivate();
-    return 0;
-}
-
-int iuse::pack_item( player *p, item *it, bool t, const tripoint_bub_ms & )
-{
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-    if( t ) { // Normal use
-        // Numbers below -1 are reserved for worn items
-    } else if( p->get_item_position( it ) < -1 ) {
-        p->add_msg_if_player( m_info, _( "You can't pack your %s until you take it off." ),
-                              it->tname() );
-        return 0;
-    } else { // Turning it off
-        std::string oname = it->typeId().str();
-        if( oname.ends_with( "_on" ) ) {
-            oname.erase( oname.length() - 3, 3 );
-        } else {
-            debugmsg( "no item type to turn it into (%s)!", oname );
-            return 0;
-        }
-        p->moves -= to_moves<int>( 10_seconds );
-        p->add_msg_if_player( _( "You pack your %s for storage." ), it->tname() );
-        it->convert( itype_id( oname ) );
-        it->deactivate();
-    }
-    return 0;
-}
-
-int iuse::water_purifier( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    constexpr auto purification_efficiency = 8; // one tablet purifies 250ml x 8 = 2L
-
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    auto obj = g->inv_map_splice( []( const item & e ) {
-        return !e.contents.empty() && e.contents.front().typeId() == itype_water;
-    }, _( "Purify what?" ), 1, _( "You don't have water to purify." ) );
-
-    if( !obj ) {
-        p->add_msg_if_player( m_info, _( "You do not have that item!" ) );
-        return 0;
-    }
-
-    item &liquid = obj->contents.front();
-    const auto used_charges = std::max( liquid.charges / purification_efficiency, 1 );
-    if( !it->units_sufficient( *p, used_charges ) ) {
-        p->add_msg_if_player( m_info, _( "That volume of water is too large to purify." ) );
-        return 0;
-    }
-
-    p->moves -= to_moves<int>( 2_seconds );
-
-    liquid.convert( itype_water_clean );
-    liquid.poison = 0;
-    return used_charges;
 }
 
 int iuse::radio_off( player *p, item *it, bool, const tripoint_bub_ms & )
@@ -1232,11 +752,11 @@ int iuse::note_bionics( player *p, item *it, bool t, const tripoint_bub_ms &pos 
     return 0;
 }
 
-int iuse::ma_manual( player *p, item *it, bool, const tripoint_bub_ms & )
+auto iuse::ma_manual( player *p, item *it, bool, const tripoint_bub_ms & ) -> int
 {
     // [CR] - should NPCs just be allowed to learn this stuff? Just like that?
 
-    const matype_id style_to_learn = martial_art_learned_from( *it->type );
+    const auto style_to_learn = martial_art_learned_from( *it->type );
 
     if( !style_to_learn.is_valid() ) {
         debugmsg( "ERROR: Invalid martial art" );
@@ -1246,543 +766,6 @@ int iuse::ma_manual( player *p, item *it, bool, const tripoint_bub_ms & )
     p->martial_arts_data->learn_style( style_to_learn, p->is_avatar() );
 
     return 1;
-}
-
-int iuse::hammer( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-
-    const std::function<bool( const tripoint_bub_ms & )> f = []( const tripoint_bub_ms & pnt ) {
-        if( pnt == g->u.bub_pos() ) {
-            return false;
-        }
-        const ter_id ter = g->m.ter( pnt );
-
-        return ( ter->nail_pull_result != ter_str_id::NULL_ID() );
-    };
-
-    const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent_highlight(
-                _( "Pry where?" ), _( "There is nothing to pry nearby." ), f, false );
-    if( !pnt_ ) {
-        return 0;
-    }
-    const tripoint_bub_ms &pnt = *pnt_;
-    if( !f( pnt ) ) {
-        if( pnt == p->bub_pos() ) {
-            p->add_msg_if_player( _( "You try to hit yourself with the hammer." ) );
-            p->add_msg_if_player( _( "But you can't touch this." ) );
-        } else {
-            p->add_msg_if_player( m_info, _( "You can't pry that." ) );
-        }
-        return 0;
-    } else {
-        // pry action
-        std::unique_ptr<player_activity> act = std::make_unique<player_activity>( ACT_PRY_NAILS,
-                                               to_moves<int>( 30_seconds ),
-                                               -1 );
-        act->placement = bub_to_abs( pnt );
-        p->assign_activity( std::move( act ) );
-        return it->type->charges_to_use();
-    }
-}
-
-int iuse::crowbar( player *p, item *it, bool, const tripoint_bub_ms &pos )
-{
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    const pry_result *pry = nullptr;
-    bool pry_furn;
-
-    const std::function<bool( const tripoint_bub_ms & )> can_pry = [&p]( const tripoint_bub_ms & pnt ) {
-        if( pnt == p->bub_pos() ) {
-            return false;
-        }
-        const ter_id ter = g->m.ter( pnt );
-        const furn_id furn = g->m.furn( pnt );
-
-        const bool is_allowed = ter->pry.pry_quality != -1 || furn->pry.pry_quality != -1;
-        return is_allowed;
-    };
-
-    const std::optional<tripoint_bub_ms> pnt_ = ( pos != p->bub_pos() ) ? pos :
-            choose_adjacent_highlight(
-                _( "Pry where?" ), _( "There is nothing to pry nearby." ), can_pry, false );
-    if( !pnt_ ) {
-        return 0;
-    }
-    const tripoint_bub_ms &pnt = *pnt_;
-    const ter_id ter = g->m.ter( pnt );
-    const furn_id furn = g->m.furn( pnt );
-
-    if( !can_pry( pnt ) ) {
-        if( pnt == p->bub_pos() ) {
-            p->add_msg_if_player( m_info, _( "You attempt to pry open your wallet "
-                                             "but alas.  You are just too miserly." ) );
-        } else if( !ter->has_flag( "LOCKED" ) && ter->open ) {
-            p->add_msg_if_player( m_info, _( "You notice the door is unlocked, so you simply open it." ) );
-            g->m.ter_set( pnt, ter->open );
-        } else {
-            p->add_msg_if_player( m_info, _( "You can't pry that." ) );
-        }
-
-        return 0;
-    }
-
-    if( furn->pry.pry_quality != -1 ) {
-        pry_furn = true;
-        pry = &furn->pry;
-    } else {
-        pry_furn = false;
-        pry = &ter->pry;
-    }
-
-    // Doors need PRY 2 which is on a crowbar, crates need PRY 1 which is on a crowbar
-    // & a claw hammer.
-    // The iexamine function for crate supplies a hammer object.
-    // So this stops the player (A)ctivating a Hammer with a Crowbar in their backpack
-    // then managing to open a door.
-    const int pry_level = it->get_quality( quality_id( "PRY" ) );
-
-    if( pry_level < pry->pry_quality ) {
-        p->add_msg_if_player( _( "You can't get sufficient leverage to open that with your %s." ),
-                              it->tname() );
-        p->mod_moves( 10 ); // spend a few moves trying it.
-        return 0;
-    }
-
-    // For every level of PRY over the requirement, remove n from the difficulty.
-    // Then multiply n by pry_bonus_mult. It's recommended that you don't allow
-    // the result to be negative if you can help it.
-    int diff = pry->difficulty;
-    diff -= ( ( pry_level - pry->pry_quality ) * pry->pry_bonus_mult );
-
-    /** @EFFECT_STR speeds up crowbar prying attempts */
-    p->mod_moves( -std::max( 20, diff * 50 - p->str_cur * 10 ) );
-    /** @EFFECT_STR increases chance of crowbar prying success */
-
-    if( dice( 4, diff ) < dice( 4, p->str_cur ) ) {
-        p->add_msg_if_player( m_good, pry->success_message );
-
-        if( pry_furn ) {
-            g->m.furn_set( pnt, pry->new_furn_type );
-        } else {
-            g->m.ter_set( pnt, pry->new_ter_type );
-        }
-
-        if( pry->noise > 0 ) {
-            sound_event se;
-            se.origin = pnt;
-            se.volume = pry->noise;
-            se.category = sounds::sound_t::combat;
-            se.description = pry->sound.translated();
-            se.id = "tool";
-            se.variant = "crowbar";
-            sounds::sound( se );
-        }
-        g->m.spawn_items( pnt, item_group::items_from( pry->pry_items, calendar::turn ) );
-        if( pry->alarm ) {
-            g->events().send<event_type::triggers_alarm>( p->getID() );
-            sound_event se;
-            se.origin = p->bub_pos();
-            se.volume = 100;
-            se.category = sounds::sound_t::alarm;
-            se.description = _( "an alarm sound!" );
-            se.id = "environment";
-            se.variant = "alarm";
-            sounds::sound( se );
-            if( !g->timed_events.queued( TIMED_EVENT_WANTED ) ) {
-                g->timed_events.add( TIMED_EVENT_WANTED, calendar::turn + 30_minutes, 0,
-                                     p->abs_sm_pos() );
-            }
-        }
-    } else {
-        if( pry->breakable ) {
-            //chance of breaking the glass if pry attempt fails
-            /** @EFFECT_STR reduces chance of breaking window with crowbar */
-
-            /** @EFFECT_MECHANICS reduces chance of breaking window with crowbar */
-            if( dice( 4, diff ) > ( dice( 2, p->get_skill_level( skill_mechanics ) ) + dice( 2,
-                                    p->str_cur ) ) * pry_level ) {
-                p->add_msg_if_player( m_mixed, pry->break_message );
-                sound_event se;
-                se.origin = pnt;
-                se.volume = pry->break_noise;
-                se.category = sounds::sound_t::combat;
-                se.description = pry->break_sound.translated();
-                se.id = "smash";
-                se.variant = "door";
-                sounds::sound( se );
-                if( pry_furn ) {
-                    g->m.furn_set( pnt, pry->break_furn_type );
-                } else {
-                    g->m.ter_set( pnt, pry->break_ter_type );
-                }
-                g->m.spawn_items( pnt, item_group::items_from( pry->break_items, calendar::turn ) );
-                if( pry->alarm ) {
-                    g->events().send<event_type::triggers_alarm>( p->getID() );
-                    se.category = sounds::sound_t::alarm;
-                    se.description = _( "an alarm sound!" );
-                    se.volume = 100;
-                    se.origin = p->bub_pos();
-                    se.id = "environment";
-                    se.variant = "alarm";
-                    sounds::sound( se );
-                    if( !g->timed_events.queued( TIMED_EVENT_WANTED ) ) {
-                        g->timed_events.add( TIMED_EVENT_WANTED, calendar::turn + 30_minutes, 0,
-                                             p->abs_sm_pos() );
-                    }
-                }
-                return it->type->charges_to_use();
-            }
-        }
-        p->add_msg_if_player( pry->fail_message );
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::makemound( player *p, item *it, bool t, const tripoint_bub_ms & )
-{
-    if( !p || t ) {
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent( _( "Till soil where?" ) );
-    if( !pnt_ ) {
-        return 0;
-    }
-    const auto pnt = *pnt_;
-
-    if( pnt == p->bub_pos() ) {
-        p->add_msg_if_player( m_info,
-                              _( "You think about jumping on a shovel, but then change up your mind." ) );
-        return 0;
-    }
-
-    if( g->m.has_flag( flag_PLOWABLE, pnt ) && !g->m.has_flag( flag_PLANT, pnt ) ) {
-        p->add_msg_if_player( _( "You start churning up the earth here." ) );
-        p->assign_activity( ACT_CHURN, 18000, -1, p->get_item_position( it ) );
-        p->activity->placement = bub_to_abs( pnt );
-        return it->type->charges_to_use();
-    } else {
-        p->add_msg_if_player( _( "You can't churn up this ground." ) );
-        return 0;
-    }
-}
-
-struct digging_moves_and_byproducts {
-    int moves;
-    std::string byproducts_item_group;
-    ter_id result_terrain;
-};
-
-static digging_moves_and_byproducts dig_pit_moves_and_byproducts( player *p, item *it,
-        const tripoint_bub_ms &pos, const bool channel )
-{
-    // Vastly simplified version of DDA's version, which had a 77-line-long explanation.
-    //
-    // Here, we simply set a target base time to dig, 60 minutes to dig a shallow pit,
-    // 120 minutes for a deep pit. This is meant to be more in line with woodcutting,
-    // mining, and other activities instead. Crafting quality is used to divide this like
-    // we do with woodcutting, so deep pit is balanced around the minimum permitted quality
-    // of 2 cutting that base time in half.
-    //
-    // We also must tone down the yield of dirt to avoid potential problems,
-    // the old math was generating more than the tile volume limit.
-    //
-    // So to keep it simple, 200 liters for shallow pits, 400 for deep pit. We're basically
-    // assuming that the first step is about one-third of the total work.
-
-    // Get the dig quality of the tool.
-    const int quality = it->get_quality( qual_DIG );
-
-    ///\EFFECT_STR modifies dig rate
-    // Adjust the dig rate if the player is above or below strength of 10.
-    // Floor it at 1 so we don't divide by zero, of course!
-    const double attr = 10.0 / std::max( 1, p->str_cur );
-
-    // And now determine the moves...
-    int dig_minutes = channel ? 60 : g->m.ter( pos )->digging_results.num_minutes;
-    int moves = to_moves<int>( std::max( 10_minutes,
-                                         time_duration::from_minutes( dig_minutes * attr ) / quality ) );
-    // Channel can be assumed to always be moving water because it doesn't create magic terraforming in theory.
-    ter_id result_terrain = channel ? ter_id( "t_water_moving_sh" ) : g->m.ter(
-                                pos )->digging_results.result_ter;
-
-    return { moves, g->m.ter( pos )->digging_results.result_items.str(), result_terrain };
-}
-
-namespace
-{
-
-struct dig_options {
-    activity_id type;
-    tripoint_bub_ms pos;
-    tripoint_bub_ms deposit;
-    const digging_moves_and_byproducts &work;
-};
-
-auto start_dig( Character &who, const dig_options &opts ) -> void
-{
-    const auto &ter = get_map().ter( opts.pos ).obj();
-    const auto grave = opts.type == ACT_DIG && ter.id == t_grave.id();
-    auto act = std::make_unique<player_activity>( opts.type, opts.work.moves, -1, INT_MIN,
-               grave ? "grave" : ter.name() );
-    act->coords = { bub_to_abs( opts.pos ), bub_to_abs( opts.deposit ) };
-    act->str_values = { opts.work.result_terrain.id().str(), opts.work.byproducts_item_group };
-    who.assign_activity( std::move( act ) );
-}
-
-} // namespace
-
-int iuse::dig( player *p, item *it, bool t, const tripoint_bub_ms & )
-{
-    if( !p || t ) {
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    const auto dig_point = p->bub_pos();
-
-    const bool can_dig_here = g->m.ter( dig_point )->is_diggable() &&
-                              !g->m.has_furn( dig_point ) &&
-                              g->m.tr_at( dig_point ).is_null() &&
-                              ( g->m.ter( dig_point ) == t_grave_new || g->m.i_at( dig_point ).empty() ) &&
-                              !g->m.veh_at( dig_point );
-
-    if( !can_dig_here ) {
-        p->add_msg_if_player(
-            _( "You can't dig a pit in this location.  Ensure it is clear diggable ground with no items or obstacles." ) );
-        return 0;
-    }
-    const bool grave = g->m.ter( dig_point ) == t_grave;
-
-    if( !( p->crafting_inventory().max_quality( qual_DIG ) >= g->m.ter(
-               dig_point )->digging_results.dig_min ) ) {
-        if( grave ) {
-            p->add_msg_if_player( _( "You can't exhume a grave without a better digging tool." ) );
-            return 0;
-        } else {
-            p->add_msg_if_player( _( "You don't have a good enough digging tool to dig there!" ) );
-            return 0;
-        }
-    }
-
-    const std::function<bool( const tripoint_bub_ms & )> f = []( const tripoint_bub_ms & pnt ) {
-        return g->m.passable( pnt );
-    };
-
-    const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent_highlight(
-                _( "Deposit excavated materials where?" ),
-                _( "There is nowhere to deposit the excavated materials." ), f, false );
-    if( !pnt_ ) {
-        return 0;
-    }
-    const auto deposit_point = *pnt_;
-
-    if( !f( deposit_point ) ) {
-        p->add_msg_if_player(
-            _( "You can't deposit the excavated materials onto an impassable location." ) );
-        return 0;
-    }
-
-    if( grave ) {
-        if( g->u.has_trait( trait_SPIRITUAL ) && !g->u.has_trait( trait_PSYCHOPATH ) &&
-            g->u.query_yn( _( "Would you really touch the sacred resting place of the dead?" ) ) ) {
-            add_msg( m_info, _( "Exhuming a grave is really against your beliefs." ) );
-            g->u.add_morale( MORALE_GRAVEDIGGER, -50, -100, 48_hours, 12_hours );
-            if( one_in( 3 ) ) {
-                g->u.vomit();
-            }
-        } else if( g->u.has_trait( trait_PSYCHOPATH ) ) {
-            p->add_msg_if_player( m_good,
-                                  _( "Exhuming a grave is fun now, where there is no one to object." ) );
-            g->u.add_morale( MORALE_GRAVEDIGGER, 25, 50, 2_hours, 1_hours );
-        } else if( !g->u.has_trait( trait_EATDEAD ) &&
-                   !g->u.has_trait( trait_SAPROVORE ) ) {
-            p->add_msg_if_player( m_bad, _( "Exhuming this grave is utterly disgusting!" ) );
-            g->u.add_morale( MORALE_GRAVEDIGGER, -25, -50, 2_hours, 1_hours );
-            if( one_in( 5 ) ) {
-                p->vomit();
-            }
-        }
-    }
-
-    digging_moves_and_byproducts moves_and_byproducts = dig_pit_moves_and_byproducts( p, it, dig_point,
-            false );
-
-    const std::vector<npc *> helpers = character_funcs::get_crafting_helpers( *p, 3 );
-    for( const npc *np : helpers ) {
-        add_msg( m_info, _( "%s helps with this task…" ), np->name );
-    }
-    moves_and_byproducts.moves = moves_and_byproducts.moves * ( 10 - helpers.size() ) / 10;
-
-    start_dig( *p, {
-        .type = ACT_DIG, .pos = dig_point, .deposit = deposit_point, .work = moves_and_byproducts
-    } );
-
-    return it->type->charges_to_use();
-}
-
-int iuse::dig_channel( player *p, item *it, bool t, const tripoint_bub_ms & )
-{
-    if( !p || t ) {
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    const auto dig_point = p->bub_pos();
-
-    auto north = dig_point + point_north;
-    auto south = dig_point + point_south;
-    auto west = dig_point + point_west;
-    auto east = dig_point + point_east;
-
-    const bool can_dig_here = g->m.ter( dig_point )->is_diggable() &&
-                              !g->m.has_furn( dig_point ) &&
-                              g->m.tr_at( dig_point ).is_null() && g->m.i_at( dig_point ).empty() && !g->m.veh_at( dig_point ) &&
-                              ( g->m.has_flag( flag_CURRENT, north ) ||  g->m.has_flag( flag_CURRENT, south ) ||
-                                g->m.has_flag( flag_CURRENT, east ) ||  g->m.has_flag( flag_CURRENT, west ) );
-
-    if( !can_dig_here ) {
-        p->add_msg_if_player(
-            _( "You can't dig a channel in this location.  Ensure it is clear diggable ground with no items or obstacles, adjacent to flowing water." ) );
-        return 0;
-    }
-
-    const std::function<bool( const tripoint_bub_ms & )> f = []( const tripoint_bub_ms & pnt ) {
-        return g->m.passable( pnt );
-    };
-
-    const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent_highlight(
-                _( "Deposit excavated materials where?" ),
-                _( "There is nowhere to deposit the excavated materials." ), f, false );
-    if( !pnt_ ) {
-        return 0;
-    }
-    const auto deposit_point = *pnt_;
-
-    if( !f( deposit_point ) ) {
-        p->add_msg_if_player(
-            _( "You can't deposit the excavated materials onto an impassable location." ) );
-        return 0;
-    }
-
-    digging_moves_and_byproducts moves_and_byproducts = dig_pit_moves_and_byproducts( p, it, dig_point,
-            true );
-
-    const std::vector<npc *> helpers = character_funcs::get_crafting_helpers( *p, 3 );
-    for( const npc *np : helpers ) {
-        add_msg( m_info, _( "%s helps with this task…" ), np->name );
-    }
-    moves_and_byproducts.moves = moves_and_byproducts.moves * ( 10 - helpers.size() ) / 10;
-
-    start_dig( *p, {
-        .type = ACT_DIG_CHANNEL, .pos = dig_point, .deposit = deposit_point, .work = moves_and_byproducts
-    } );
-    return it->type->charges_to_use();
-}
-
-int iuse::fill_pit( player *p, item *it, bool t, const tripoint_bub_ms & )
-{
-    if( !p || t ) {
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-
-    const std::function<bool( const tripoint_bub_ms & )> f = []( const tripoint_bub_ms & pnt ) {
-        if( pnt == g->u.bub_pos() ) {
-            return false;
-        }
-        const ter_id type = g->m.ter( pnt );
-        return ( type->fill_result != ter_str_id::NULL_ID() );
-    };
-
-    const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent_highlight(
-                _( "Fill which pit or mound?" ), _( "There is no pit or mound to fill nearby." ), f, false );
-    if( !pnt_ ) {
-        return 0;
-    }
-    const tripoint_bub_ms &pnt = *pnt_;
-    const ter_id ter = g->m.ter( pnt );
-    if( !f( pnt ) ) {
-        if( pnt == p->bub_pos() ) {
-            p->add_msg_if_player( m_info, _( "You decide not to bury yourself that early." ) );
-        } else {
-            p->add_msg_if_player( m_info, _( "There is nothing to fill." ) );
-        }
-        return 0;
-    }
-
-    int moves = to_moves<int>( time_duration::from_minutes( ter->fill_minutes ) );
-
-    const std::vector<npc *> helpers = character_funcs::get_crafting_helpers( *p, 3 );
-    for( const npc *np : helpers ) {
-        add_msg( m_info, _( "%s helps with this task…" ), np->name );
-    }
-    moves = moves * ( 10 - helpers.size() ) / 10;
-
-    p->assign_activity( ACT_FILL_PIT, moves, -1, p->get_item_position( it ) );
-    p->activity->placement = bub_to_abs( pnt );
-
-    return it->type->charges_to_use();
-}
-
-/**
- * Explanation of ACT_CLEAR_RUBBLE activity values:
- *
- * coords[0]: Where the rubble is.
- * index: The bonus, for calculating hunger and thirst penalties.
- */
-
-int iuse::clear_rubble( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    const std::function<bool( const tripoint_bub_ms & )> f = []( const tripoint_bub_ms & pnt ) {
-        return g->m.has_flag( "RUBBLE", pnt );
-    };
-
-    const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent_highlight(
-                _( "Clear rubble where?" ), _( "There is no rubble to clear nearby." ), f, false );
-    if( !pnt_ ) {
-        return 0;
-    }
-    const tripoint_bub_ms &pnt = *pnt_;
-    if( !f( pnt ) ) {
-        p->add_msg_if_player( m_bad, _( "There's no rubble to clear." ) );
-        return 0;
-    }
-
-    int moves = to_moves<int>( 30_seconds );
-    int bonus = std::max( it->get_quality( quality_id( "DIG" ) ) - 1, 1 );
-
-    const std::vector<npc *> helpers = character_funcs::get_crafting_helpers( *p, 3 );
-    for( const npc *np : helpers ) {
-        add_msg( m_info, _( "%s helps with this task…" ), np->name );
-    }
-    moves = moves * ( 10 - helpers.size() ) / 10;
-
-    player_activity act( ACT_CLEAR_RUBBLE, moves / bonus, bonus );
-    p->assign_activity( std::make_unique<player_activity>( ACT_CLEAR_RUBBLE, moves / bonus, bonus ) );
-    p->activity->placement = bub_to_abs( pnt );
-    return it->type->charges_to_use();
 }
 
 void act_vehicle_siphon( vehicle * ); // veh_interact.cpp
@@ -1837,63 +820,6 @@ int iuse::siphon( player *p, item *it, bool, const tripoint_bub_ms & )
     return it->type->charges_to_use();
 }
 
-int iuse::jackhammer( player *p, item *it, bool, const tripoint_bub_ms &pos )
-{
-    // use has_enough_charges to check for UPS availability
-    // p is assumed to exist for iuse cases
-    if( !p->has_enough_charges( *it, false ) ) {
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-
-    auto pnt = pos;
-    if( pos == p->bub_pos() ) {
-        const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent( _( "Drill where?" ) );
-        if( !pnt_ ) {
-            return 0;
-        }
-        pnt = *pnt_;
-    }
-
-    if( !g->m.has_flag( "MINEABLE", pnt ) ) {
-        p->add_msg_if_player( m_info, _( "You can't drill there." ) );
-        return 0;
-    }
-    if( g->m.veh_at( pnt ) ) {
-        p->add_msg_if_player( _( "There's a vehicle in the way!" ) );
-        return 0;
-    }
-
-    // Base time of 30 minutes at 8 strength
-    int moves = to_moves<int>( 10_minutes );
-    moves += ( 24 - std::min( p->str_cur, 24 ) ) * to_moves<int>( 75_seconds );
-    if( g->m.move_cost( pnt ) == 2 ) {
-        // We're breaking up some flat surface like pavement, which is much easier
-        moves /= 2;
-    }
-
-    const std::vector<npc *> helpers = character_funcs::get_crafting_helpers( *p, 3 );
-    for( const npc *np : helpers ) {
-        add_msg( m_info, _( "%s helps with this task…" ), np->name );
-    }
-    moves = moves * ( 10 - helpers.size() ) / 10;
-
-    p->assign_activity( ACT_JACKHAMMER, moves );
-    p->activity->add_tool( it );
-    p->activity->placement = bub_to_abs( pnt );
-    p->add_msg_if_player( _( "You start drilling into the %1$s with your %2$s." ),
-                          g->m.tername( pnt ), it->tname() );
-
-    return it->type->charges_to_use();
-}
-
 int iuse::pick_lock( player *p, item *it, bool, const tripoint_bub_ms &pos )
 {
     if( p->is_npc() ) {
@@ -1927,116 +853,6 @@ int iuse::pick_lock( player *p, item *it, bool, const tripoint_bub_ms &pos )
 
     tile_work::start_lockpick( you, { .pos = *target, .moves = duration, .tool = it } );
     return it->type->charges_to_use();
-}
-
-int iuse::pickaxe( player *p, item *it, bool, const tripoint_bub_ms &pos )
-{
-    if( p->is_npc() ) {
-        // Long action
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-
-    auto pnt = pos;
-    if( pos == p->bub_pos() ) {
-        const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent( _( "Mine where?" ) );
-        if( !pnt_ ) {
-            return 0;
-        }
-        pnt = *pnt_;
-    }
-
-    if( !g->m.has_flag( "MINEABLE", pnt ) ) {
-        p->add_msg_if_player( m_info, _( "You can't mine there." ) );
-        return 0;
-    }
-    if( g->m.veh_at( pnt ) ) {
-        p->add_msg_if_player( _( "There's a vehicle in the way!" ) );
-        return 0;
-    }
-
-    // Base time of 90 minutes at 8 strength
-    int moves = to_moves<int>( 30_minutes );
-    moves += ( 24 - std::min( p->str_cur, 24 ) ) * to_moves<int>( 225_seconds );
-    if( g->m.move_cost( pnt ) == 2 ) {
-        // We're breaking up some flat surface like pavement, which is much easier
-        moves /= 2;
-    }
-
-    const std::vector<npc *> helpers = character_funcs::get_crafting_helpers( *p, 3 );
-    for( const npc *np : helpers ) {
-        add_msg( m_info, _( "%s helps with this task…" ), np->name );
-    }
-    moves = moves * ( 10 - helpers.size() ) / 10;
-
-    p->assign_activity( ACT_PICKAXE, moves, -1 );
-    p->activity->add_tool( it );
-    p->activity->placement = bub_to_abs( pnt );
-    p->add_msg_if_player( _( "You strike the %1$s with your %2$s." ),
-                          g->m.tername( pnt ), it->tname() );
-    return 0; // handled when the activity finishes
-}
-
-int iuse::burrow( player *p, item *it, bool, const tripoint_bub_ms &pos )
-{
-    if( p->is_npc() ) {
-        // Long action
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-
-    auto pnt = pos;
-    if( pos == p->bub_pos() ) {
-        const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent( _( "Burrow where?" ) );
-        if( !pnt_ ) {
-            return 0;
-        }
-        pnt = *pnt_;
-    }
-
-    if( !g->m.has_flag( "MINEABLE", pnt ) ) {
-        p->add_msg_if_player( m_info, _( "You can't burrow there." ) );
-        return 0;
-    }
-    if( g->m.veh_at( pnt ) ) {
-        p->add_msg_if_player( _( "There's a vehicle in the way!" ) );
-        return 0;
-    }
-
-    // Base time of 60 minutes at 8 strength
-    int moves = to_moves<int>( 20_minutes );
-    moves += ( 24 - std::min( p->str_cur, 24 ) ) * to_moves<int>( 150_seconds );
-    if( g->m.move_cost( pnt ) == 2 ) {
-        // We're breaking up some flat surface like pavement, which is much easier
-        moves /= 2;
-    }
-
-    // For consistency, makes as much sense as NPCs helping you mine faster when you're the only one with the tool
-    const std::vector<npc *> helpers = character_funcs::get_crafting_helpers( *p, 3 );
-    for( const npc *np : helpers ) {
-        add_msg( m_info, _( "%s helps with this task…" ), np->name );
-    }
-    moves = moves * ( 10 - helpers.size() ) / 10;
-
-    p->assign_activity( ACT_BURROW, moves, -1, 0 );
-    p->activity->placement = bub_to_abs( pnt );
-    p->add_msg_if_player( _( "You start tearing into the %1$s with your %2$s." ),
-                          g->m.tername( pnt ), it->tname() );
-    return 0; // handled when the activity finishes
 }
 
 int iuse::geiger( player *p, item *it, bool t, const tripoint_bub_ms &pos )
@@ -2148,62 +964,6 @@ int iuse::teleport( player *p, item *it, bool, const tripoint_bub_ms & )
     }
     p->moves -= to_moves<int>( 1_seconds );
     teleport::teleport( *p );
-    return it->type->charges_to_use();
-}
-
-int iuse::can_goo( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    int tries = 0;
-    tripoint_bub_ms goop;
-    goop.z() = p->bub_pos().z();
-    do {
-        goop.x() = p->bub_pos().x() + rng( -2, 2 );
-        goop.y() = p->bub_pos().y() + rng( -2, 2 );
-        tries++;
-    } while( g->m.impassable( goop ) && tries < 10 );
-    if( tries == 10 ) {
-        add_msg( _( "Nothing happens." ) );
-        return 0;
-    }
-    if( monster *const mon_ptr = g->critter_at<monster>( goop ) ) {
-        monster &critter = *mon_ptr;
-        if( g->u.sees( goop ) ) {
-            add_msg( _( "Black goo emerges from the canister and envelopes a %s!" ),
-                     critter.name() );
-        }
-        critter.poly( mon_blob );
-
-        critter.set_speed_base( critter.get_speed_base() - rng( 5, 25 ) );
-        critter.set_hp( critter.get_speed() );
-    } else {
-        if( g->u.sees( goop ) ) {
-            add_msg( _( "Living black goo emerges from the canister!" ) );
-        }
-        if( monster *const goo = g->place_critter_at( mon_blob, goop ) ) {
-            goo->friendly = -1;
-        }
-    }
-    if( x_in_y( 3.0, 4.0 ) ) {
-        tries = 0;
-        bool found = false;
-        do {
-            goop.x() = p->bub_pos().x() + rng( -2, 2 );
-            goop.y() = p->bub_pos().y() + rng( -2, 2 );
-            tries++;
-            found = g->m.passable( goop ) && g->m.tr_at( goop ).is_null();
-        } while( !found && tries < 10 );
-        if( found ) {
-            if( g->u.sees( goop ) ) {
-                add_msg( m_warning, _( "A nearby splatter of goo forms into a goo pit." ) );
-            }
-            g->m.trap_set( goop, tr_goo );
-        }
-    }
-    if( it->charges <= it->type->charges_to_use() ) {
-        it->charges = 0;
-        it->convert( itype_canister_empty );
-        return 0;
-    }
     return it->type->charges_to_use();
 }
 
@@ -2524,29 +1284,6 @@ int iuse::grenade_inc_act( player *p, item *it, bool t, const tripoint_bub_ms &p
     return 0;
 }
 
-int iuse::arrow_flammable( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-    if( !p->use_charges_if_avail( itype_fire, 1 ) ) {
-        p->add_msg_if_player( m_info, _( "You need a source of fire!" ) );
-        return 0;
-    }
-    p->add_msg_if_player( _( "You light the arrow!" ) );
-    p->moves -= to_moves<int>( 1_seconds );
-    if( it->charges == 1 ) {
-        it->convert( itype_arrow_flamming );
-        return 0;
-    }
-    detached_ptr<item> lit_arrow = item::spawn( *it );
-    lit_arrow->convert( itype_arrow_flamming );
-    lit_arrow->charges = 1;
-    p->i_add( std::move( lit_arrow ) );
-    return 1;
-}
-
 int iuse::molotov_lit( player *p, item *it, bool t, const tripoint_bub_ms &pos )
 {
     if( pos.x() == -999 || pos.y() == -999 ) {
@@ -2681,90 +1418,6 @@ int iuse::firecracker_act( player *p, item *it, bool t, const tripoint_bub_ms &p
     return 0;
 }
 
-int iuse::portal( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !it->ammo_sufficient() ) {
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    tripoint_bub_ms t( p->bub_pos().x() + rng( -2, 2 ), p->bub_pos().y() + rng( -2, 2 ),
-                       p->bub_pos().z() );
-    g->m.trap_set( t, tr_portal );
-    return it->type->charges_to_use();
-}
-
-int iuse::tazer( player *p, item *it, bool, const tripoint_bub_ms &pos )
-{
-    if( !it->units_sufficient( *p ) ) {
-        return 0;
-    }
-
-    auto pnt = pos;
-    if( pos == p->bub_pos() ) {
-        const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent( _( "Shock where?" ) );
-        if( !pnt_ ) {
-            return 0;
-        }
-        pnt = *pnt_;
-    }
-
-    if( pnt == p->bub_pos() ) {
-        p->add_msg_if_player( m_info, _( "Umm.  No." ) );
-        return 0;
-    }
-
-    Creature *target = g->critter_at( pnt, true );
-    if( target == nullptr ) {
-        p->add_msg_if_player( _( "There's nothing to zap there!" ) );
-        return 0;
-    }
-
-    npc *foe = dynamic_cast<npc *>( target );
-    if( foe != nullptr &&
-        !foe->is_enemy() &&
-        !p->query_yn( _( "Really shock %s?" ), target->disp_name() ) ) {
-        return 0;
-    }
-
-    /** @EFFECT_DEX slightly increases chance of successfully using tazer */
-    /** @EFFECT_MELEE increases chance of successfully using a tazer */
-    int numdice = 3 + ( p->dex_cur / 2.5 ) + p->get_skill_level( skill_melee ) * 2;
-    p->moves -= to_moves<int>( 1_seconds );
-
-    /** @EFFECT_DODGE increases chance of dodging a tazer attack */
-    const bool tazer_was_dodged = dice( numdice, 10 ) < dice( target->get_dodge(), 10 );
-    if( tazer_was_dodged ) {
-        p->add_msg_player_or_npc( _( "You attempt to shock %s, but miss." ),
-                                  _( "<npcname> attempts to shock %s, but misses." ),
-                                  target->disp_name() );
-    } else {
-        // TODO: Maybe - Execute an attack and maybe zap something other than torso
-        // Maybe, because it's torso (heart) that fails when zapped with electricity
-        int dam = target->deal_damage( p, bodypart_id( "torso" ), damage_instance( DT_ELECTRIC, rng( 5,
-                                       25 ) ) ).total_damage();
-        if( dam > 0 ) {
-            p->add_msg_player_or_npc( m_good,
-                                      _( "You shock %s!" ),
-                                      _( "<npcname> shocks %s!" ),
-                                      target->disp_name() );
-        } else {
-            p->add_msg_player_or_npc( m_warning,
-                                      _( "You unsuccessfully attempt to shock %s!" ),
-                                      _( "<npcname> unsuccessfully attempts to shock %s!" ),
-                                      target->disp_name() );
-        }
-    }
-
-    if( foe != nullptr ) {
-        foe->on_attacked( *p );
-    }
-
-    return it->type->charges_to_use();
-}
-
 static std::string get_music_description()
 {
     return SNIPPET.expand( SNIPPET.random_from_category( "<music_description>" ).value_or(
@@ -2843,29 +1496,6 @@ int iuse::mp3_on( player *p, item *it, bool t, const tripoint_bub_ms &pos )
     return it->type->charges_to_use();
 }
 
-int iuse::rpgdie( player *you, item *die, bool, const tripoint_bub_ms & )
-{
-    if( you->is_mounted() ) {
-        you->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    int num_sides = die->get_var( "die_num_sides", 0 );
-    if( num_sides == 0 ) {
-        const std::vector<int> sides_options = { 4, 6, 8, 10, 12, 20, 50 };
-        const int sides = sides_options[ rng( 0, sides_options.size() - 1 ) ];
-        num_sides = sides;
-        die->set_var( "die_num_sides", sides );
-    }
-    const int roll = rng( 1, num_sides );
-    //~ %1$d: roll number, %2$d: side number of a die, %3$s: die item name
-    you->add_msg_if_player( pgettext( "dice", "You roll a %1$d on your %2$d sided %3$s" ), roll,
-                            num_sides, die->tname() );
-    if( roll == num_sides ) {
-        add_msg( m_good, _( "Critical!" ) );
-    }
-    return 0;
-}
-
 int iuse::dive_tank( player *p, item *it, bool t, const tripoint_bub_ms & )
 {
     if( t ) { // Normal use
@@ -2911,50 +1541,6 @@ int iuse::dive_tank( player *p, item *it, bool t, const tripoint_bub_ms & )
         }
     }
     return it->type->charges_to_use();
-}
-
-int iuse::solarpack( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    const bionic_id rem_bid = p->get_remote_fueled_bionic();
-    if( rem_bid.is_empty() ) {  // Cable CBM required
-        p->add_msg_if_player(
-            _( "You have no cable charging system to plug it in, so you leave it alone." ) );
-        return 0;
-    } else if( !p->has_active_bionic( rem_bid ) ) {  // when OFF it takes no effect
-        p->add_msg_if_player( _( "Activate your cable charging system to take advantage of it." ) );
-    }
-
-    if( it->is_armor() && !( p->is_worn( *it ) ) ) {
-        p->add_msg_if_player( m_neutral, _( "You need to wear the %1$s before you can unfold it." ),
-                              it->tname() );
-        return 0;
-    }
-    // no doubled sources of power
-    if( p->worn_with_flag( flag_SOLARPACK_ON ) ) {
-        p->add_msg_if_player( m_neutral, _( "You cannot use the %1$s with another of it's kind." ),
-                              it->tname() );
-        return 0;
-    }
-    p->add_msg_if_player(
-        _( "You unfold solar array from the pack.  You still need to connect it with a cable." ) );
-
-    it->convert( itype_id( it->typeId().str() + "_on" ) );
-    return 0;
-}
-
-int iuse::solarpack_off( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !p->is_worn( *it ) ) {  // folding when not worn
-        p->add_msg_if_player( _( "You fold your portable solar array into the pack." ) );
-    } else {
-        p->add_msg_if_player( _( "You unplug and fold your portable solar array into the pack." ) );
-    }
-
-    // 3 = "_on"
-    it->convert( itype_id( it->typeId().str().substr( 0,
-                           it->typeId().str().size() - 3 ) ) );
-    it->deactivate();
-    return 0;
 }
 
 int iuse::gasmask( player *p, item *it, bool t, const tripoint_bub_ms &pos )
@@ -3080,46 +1666,6 @@ int iuse::portable_game( player *p, item *it, bool t, const tripoint_bub_ms & )
     return 0;
 }
 
-int iuse::vortex( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    std::vector<point_rel_ms> spawn;
-    for( int i = -3; i <= 3; i++ ) {
-        spawn.emplace_back( -3, i );
-        spawn.emplace_back( +3, i );
-        spawn.emplace_back( i, -3 );
-        spawn.emplace_back( i, +3 );
-    }
-
-    while( !spawn.empty() ) {
-        monster *const mon = g->place_critter_at( mon_vortex,
-                             random_entry_removed( spawn ) + p->bub_pos() );
-        if( !mon ) {
-            continue;
-        }
-        p->add_msg_if_player( m_warning, _( "Air swirls all over…" ) );
-        p->moves -= to_moves<int>( 1_seconds );
-        it->convert( itype_spiral_stone );
-        mon->friendly = -1;
-        return it->type->charges_to_use();
-    }
-
-    // Only reachable when no monster has been spawned.
-    p->add_msg_if_player( m_warning, _( "Air swirls around you for a moment." ) );
-    it->convert( itype_spiral_stone );
-    return it->type->charges_to_use();
-}
-
-int iuse::call_of_tindalos( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    for( const tripoint_bub_ms &dest : g->m.points_in_radius( p->bub_pos(), 12 ) ) {
-        if( g->m.is_cornerfloor( dest ) ) {
-            g->m.add_field( dest, fd_tindalos_rift, 3 );
-            add_msg( m_info, _( "You hear a low-pitched echoing howl." ) );
-        }
-    }
-    return it->type->charges_to_use();
-}
-
 void iuse::cut_log_into_planks( player &p )
 {
     if( p.is_mounted() ) {
@@ -3133,48 +1679,6 @@ void iuse::cut_log_into_planks( player &p )
     p.activity->placement = p.abs_pos();
 }
 
-int iuse::lumber( player *p, item *it, bool t, const tripoint_bub_ms & )
-{
-    if( t ) {
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    // Check if player is standing on any lumber
-    item *standing = nullptr;
-    for( auto &i : g->m.i_at( p->bub_pos() ) ) {
-        if( i->typeId() == itype_log ) {
-            standing = &*i;
-            break;
-        }
-    }
-    if( standing ) {
-        g->m.i_rem( p->bub_pos(), standing );
-        cut_log_into_planks( *p );
-        return it->type->charges_to_use();
-    }
-
-    // If the player is not standing on a log, check inventory
-    avatar *you = p->as_avatar();
-    item *loc = nullptr;
-    auto filter = []( const item & it ) {
-        return it.typeId() == itype_log;
-    };
-    if( you != nullptr ) {
-        loc = game_menus::inv::titled_filter_menu( filter, *you, _( "Cut up what?" ) );
-    }
-
-    if( !loc ) {
-        p->add_msg_if_player( m_info, _( "You do not have that item!" ) );
-        return 0;
-    }
-    loc->detach();
-    cut_log_into_planks( *p );
-    return it->type->charges_to_use();
-}
-
 int iuse::chop_moves( Character &ch, item &tool )
 {
     // quality of tool
@@ -3184,98 +1688,6 @@ int iuse::chop_moves( Character &ch, item &tool )
     const int attr = tool.has_flag( flag_POWERED ) ? ch.dex_cur : ch.str_cur;
 
     return to_moves<int>( std::max( 10_minutes, time_duration::from_minutes( 60 - attr ) / quality ) );
-}
-
-int iuse::chop_tree( player *p, item *it, bool t, const tripoint_bub_ms & )
-{
-    if( !p || t ) {
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    const std::function<bool( const tripoint_bub_ms & )> f = []( const tripoint_bub_ms & pnt ) {
-        if( pnt == g->u.bub_pos() ) {
-            return false;
-        }
-        return g->m.has_flag( "TREE", pnt );
-    };
-
-    const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent_highlight(
-                _( "Chop down which tree?" ), _( "There is no tree to chop down nearby." ), f, false );
-    if( !pnt_ ) {
-        return 0;
-    }
-    const tripoint_bub_ms &pnt = *pnt_;
-    if( !f( pnt ) ) {
-        if( pnt == p->bub_pos() ) {
-            p->add_msg_if_player( m_info, _( "You're not stern enough to shave yourself with THIS." ) );
-        } else {
-            p->add_msg_if_player( m_info, _( "You can't chop down that." ) );
-        }
-        return 0;
-    }
-    int moves = chop_moves( *p, *it );
-
-    const std::vector<npc *> helpers = character_funcs::get_crafting_helpers( *p, 3 );
-    for( const npc *np : helpers ) {
-        add_msg( m_info, _( "%s helps with this task…" ), np->name );
-    }
-    moves = moves * ( 10 - helpers.size() ) / 10;
-
-    p->assign_activity( ACT_CHOP_TREE, moves, -1, p->get_item_position( it ) );
-    p->activity->add_tool( it );
-    p->activity->placement = bub_to_abs( pnt );
-
-    return it->type->charges_to_use();
-}
-
-int iuse::chop_logs( player *p, item *it, bool t, const tripoint_bub_ms & )
-{
-    if( !p || t ) {
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-
-    const std::set<ter_id> allowed_ter_id {
-        t_trunk,
-        t_stump
-    };
-    const std::function<bool( const tripoint_bub_ms & )> f = [&allowed_ter_id](
-    const tripoint_bub_ms & pnt ) {
-        const ter_id type = g->m.ter( pnt );
-        const bool is_allowed_terrain = allowed_ter_id.contains( type );
-        return is_allowed_terrain;
-    };
-
-    const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent_highlight(
-                _( "Chop which tree trunk?" ), _( "There is no tree trunk to chop nearby." ), f, false );
-    if( !pnt_ ) {
-        return 0;
-    }
-    const tripoint_bub_ms &pnt = *pnt_;
-    if( !f( pnt ) ) {
-        p->add_msg_if_player( m_info, _( "You can't chop that." ) );
-        return 0;
-    }
-
-    int moves = chop_moves( *p, *it );
-
-    const std::vector<npc *> helpers = character_funcs::get_crafting_helpers( *p, 3 );
-    for( const npc *np : helpers ) {
-        add_msg( m_info, _( "%s helps with this task…" ), np->name );
-    }
-    moves = moves * ( 10 - helpers.size() ) / 10;
-
-    p->assign_activity( ACT_CHOP_LOGS, moves, -1, p->get_item_position( it ) );
-    p->activity->placement = bub_to_abs( pnt );
-    p->activity->add_tool( it );
-
-    return it->type->charges_to_use();
 }
 
 namespace
@@ -3380,40 +1792,6 @@ int iuse::boltcutters( player *p, item *it, bool, const tripoint_bub_ms & )
         tile_work::start_cut( *p, { .type = ACT_BOLTCUTTING, .kind = "boltcut", .pos = *pos, .tool = *it } );
     }
     return 0;
-}
-
-namespace
-{
-
-auto mop_normal( const tripoint_bub_ms &pos ) -> bool
-{
-    return get_map().mop_spills( pos );
-}
-
-auto mop_blindly( const tripoint_bub_ms &pos ) -> bool
-{
-    return one_in( 3 ) && get_map().mop_spills( pos );
-}
-
-} // namespace
-
-auto iuse::mop( player *p, item *it, bool, const tripoint_bub_ms & ) -> int
-{
-    const auto mop = p->is_blind() ? mop_blindly : mop_normal;
-    const auto xs = closest_points_first( p->bub_pos(), 1 );
-
-    const int mopped_tiles = std::count_if( xs.begin(), xs.end(), mop );
-
-    if( p->is_blind() ) {
-        p->add_msg_if_player( m_info, _( "You move the mop around, unsure whether it's doing any good." ) );
-    } else if( mopped_tiles == 0 ) {
-        p->add_msg_if_player( m_bad, _( "There's nothing to mop there." ) );
-    } else {
-        p->add_msg_if_player( m_info, _( "You mop up the spill." ) );
-    }
-
-    p->moves -= 150 * mopped_tiles;
-    return it->type->charges_to_use();
 }
 
 int iuse::artifact( player *p, item *it, bool, const tripoint_bub_ms & )
@@ -3950,32 +2328,6 @@ int iuse::unfold_generic( player *p, item *it, bool, const tripoint_bub_ms & )
     return 1;
 }
 
-int iuse::talking_doll( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !it->units_sufficient( *p ) ) {
-        p->add_msg_if_player( m_info, _( "The %s's batteries are dead." ), it->tname() );
-        return 0;
-    }
-
-    const SpeechBubble &speech = get_speech( it->typeId().str() );
-
-    sound_event se;
-    se.origin = p->bub_pos();
-    se.volume = speech.volume;
-    se.category = sounds::sound_t::electronic_speech;
-    se.description = speech.text.translated();
-    se.id = "speech";
-    se.variant = it->typeId().str();
-    sounds::sound( se );
-
-    // Sound code doesn't describe noises at the player position
-    if( p->can_hear( p->bub_pos(), speech.volume ) ) {
-        p->add_msg_if_player( _( "You hear \"%s\"" ), speech.text );
-    }
-
-    return it->type->charges_to_use();
-}
-
 int iuse::gun_clean( player *p, item *, bool, const tripoint_bub_ms & )
 {
     item *loc = game_menus::inv::titled_menu( g->u, ( "Select the firearm to clean or mend" ) );
@@ -3999,91 +2351,6 @@ int iuse::gun_clean( player *p, item *, bool, const tripoint_bub_ms & )
     }
     avatar_funcs::mend_item( *p->as_avatar(),  *loc );
     return 0;
-}
-
-int iuse::gun_repair( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !it->units_sufficient( *p ) ) {
-        return 0;
-    }
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    /** @EFFECT_MECHANICS >1 allows gun repair */
-    if( p->get_skill_level( skill_mechanics ) < 2 ) {
-        p->add_msg_if_player( m_info, _( "You need a mechanics skill of 2 to use this repair kit." ) );
-        return 0;
-    }
-    item *loc = game_menus::inv::titled_menu( g->u, ( "Select the firearm to repair" ) );
-    if( !loc ) {
-        p->add_msg_if_player( m_info, _( "You do not have that item!" ) );
-        return 0;
-    }
-    item &fix = *loc;
-    if( !fix.is_firearm() ) {
-        p->add_msg_if_player( m_info, _( "That isn't a firearm!" ) );
-        return 0;
-    }
-    if( fix.has_flag( flag_NO_REPAIR ) ) {
-        p->add_msg_if_player( m_info, _( "You cannot repair your %s." ), fix.tname() );
-        return 0;
-    }
-    if( fix.damage() <= fix.min_damage() ) {
-        p->add_msg_if_player( m_info, _( "You cannot improve your %s any more this way." ),
-                              fix.tname() );
-        return 0;
-    }
-    if( fix.damage() <= 0 && p->get_skill_level( skill_mechanics ) < 8 ) {
-        p->add_msg_if_player( m_info, _( "Your %s is already in peak condition." ), fix.tname() );
-        p->add_msg_if_player( m_info,
-                              _( "With a higher mechanics skill, you might be able to improve it." ) );
-        return 0;
-    }
-    /** @EFFECT_MECHANICS >=8 allows accurizing ranged weapons */
-    const std::string startdurability = fix.durability_indicator( true );
-    std::string resultdurability;
-    const float vision_mod = character_funcs::fine_detail_vision_mod( *p );
-    // TODO: this may render player unable to move for minutes, and so should start an activity instead
-    sound_event se;
-    se.origin = p->bub_pos();
-    se.category = sounds::sound_t::activity;
-    se.description = _( "crunch" );
-    se.id = "tool";
-    se.variant = "repair_kit";
-    if( fix.damage() <= 0 ) {
-        se.volume = 50;
-        sounds::sound( se );
-        p->moves -= to_moves<int>( 20_seconds * vision_mod );
-        p->practice( skill_mechanics, 10 );
-        fix.mod_damage( -itype::damage_scale );
-        p->add_msg_if_player( m_good, _( "You accurize your %s." ), fix.tname( 1, false ) );
-
-    } else if( fix.damage() > itype::damage_scale ) {
-        se.volume = 60;
-        sounds::sound( se );
-        p->moves -= to_moves<int>( 10_seconds * vision_mod );
-        p->practice( skill_mechanics, 10 );
-        fix.mod_damage( -itype::damage_scale );
-        resultdurability = fix.durability_indicator( true );
-        p->add_msg_if_player( m_good, _( "You repair your %s!  ( %s-> %s)" ), fix.tname( 1, false ),
-                              startdurability, resultdurability );
-
-    } else {
-        se.volume = 60;
-        sounds::sound( se );
-        p->moves -= to_moves<int>( 5_seconds * vision_mod );
-        p->practice( skill_mechanics, 10 );
-        fix.set_damage( 0 );
-        resultdurability = fix.durability_indicator( true );
-        p->add_msg_if_player( m_good, _( "You repair your %s completely!  ( %s-> %s)" ),
-                              fix.tname( 1, false ), startdurability, resultdurability );
-    }
-    return it->type->charges_to_use();
 }
 
 int iuse::gunmod_attach( player *p, item *it, bool, const tripoint_bub_ms & )
@@ -4152,51 +2419,6 @@ int iuse::toolmod_attach( player *p, item *it, bool, const tripoint_bub_ms & )
     }
 
     avatar_funcs::toolmod_add( *p->as_avatar(), *loc, *it );
-    return 0;
-}
-
-int iuse::bell( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( it->typeId() == itype_cow_bell ) {
-        sound_event se;
-        se.origin = p->bub_pos();
-        se.volume = 70;
-        se.category = sounds::sound_t::music;
-        se.description = _( "Clank!  Clank!" );
-        se.id = "misc";
-        se.variant = "cow_bell";
-        sounds::sound( se );
-        if( !p->is_deaf() ) {
-            auto cattle_level =
-                p->mutation_category_level.find( mutation_category_id( "CATTLE" ) );
-            const int cow_factor = 1 + ( cattle_level == p->mutation_category_level.end() ?
-                                         0 :
-                                         ( cattle_level->second ) / 8
-                                       );
-            if( x_in_y( cow_factor, 1 + cow_factor ) ) {
-                p->add_morale( MORALE_MUSIC, 1, 15 * ( cow_factor > 10 ? 10 : cow_factor ) );
-            }
-        }
-    } else {
-        sound_event se;
-        se.origin = p->bub_pos();
-        se.volume = 40;
-        se.category = sounds::sound_t::music;
-        se.description = _( "Ring!  Ring!" );
-        se.id = "misc";
-        se.variant = "bell";
-        sounds::sound( se );
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::seed( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_npc() ||
-        query_yn( _( "Sure you want to eat the %s?  You could plant it in a mound of dirt." ),
-                  colorize( it->tname(), it->color_in_inventory() ) ) ) {
-        return it->type->charges_to_use(); //This eats the seed object.
-    }
     return 0;
 }
 
@@ -7226,32 +5448,6 @@ int iuse::cable_attach( player *who, item *cable, bool, const tripoint_bub_ms & 
     return 0;
 }
 
-int iuse::shavekit( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    if( !it->ammo_sufficient() ) {
-        p->add_msg_if_player( _( "You need soap to use this." ) );
-    } else {
-        const int moves = to_moves<int>( 5_minutes );
-        p->assign_activity( ACT_SHAVE, moves );
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::hairkit( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    const int moves = to_moves<int>( 30_minutes );
-    p->assign_activity( ACT_HAIRCUT, moves );
-    return it->type->charges_to_use();
-}
-
 int iuse::weather_tool( player *p, item *it, bool, const tripoint_bub_ms & )
 {
     const weather_manager &weather = get_weather();
@@ -7341,36 +5537,6 @@ int iuse::weather_tool( player *p, item *it, bool, const tripoint_bub_ms & )
     }
 
     return 0;
-}
-
-int iuse::directional_hologram( player *p, item *it, bool, const tripoint_bub_ms &pos )
-{
-    if( it->is_armor() &&  !( p->is_worn( *it ) ) ) {
-        p->add_msg_if_player( m_neutral, _( "You need to wear the %1$s before activating it." ),
-                              it->tname() );
-        return 0;
-    }
-    const std::optional<tripoint_bub_ms> posp_ = choose_adjacent( _( "Choose hologram direction." ) );
-    if( !posp_ ) {
-        return 0;
-    }
-    const auto posp = *posp_;
-
-    monster *const hologram = g->place_critter_at( mon_hologram, posp );
-    if( !hologram ) {
-        p->add_msg_if_player( m_info, _( "Can't create a hologram there." ) );
-        return 0;
-    }
-    tripoint_bub_ms target = pos;
-    target.x() = p->bub_pos().x() + 4 * SEEX * ( posp.x() - p->bub_pos().x() );
-    target.y() = p->bub_pos().y() + 4 * SEEY * ( posp.y() - p->bub_pos().y() );
-    hologram->friendly = -1;
-    hologram->add_effect( effect_docile, 1_hours );
-    hologram->wandf = -30;
-    hologram->set_summon_time( 60_seconds );
-    hologram->set_dest( target );
-    p->mod_moves( -to_turns<int>( 1_seconds ) );
-    return it->type->charges_to_use();
 }
 
 int iuse::capture_monster_veh( player *p, item *it, bool, const tripoint_bub_ms &pos )
@@ -7517,53 +5683,6 @@ int iuse::capture_monster_act( player *p, item *it, bool, const tripoint_bub_ms 
     return 0;
 }
 
-int iuse::ladder( player *p, item *, bool, const tripoint_bub_ms & )
-{
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent( _( "Put the ladder where?" ) );
-    if( !pnt_ ) {
-        return 0;
-    }
-    const auto pnt = *pnt_;
-
-    if( !g->is_empty( pnt ) || g->m.has_furn( pnt ) ) {
-        p->add_msg_if_player( m_bad, _( "Can't place it there." ) );
-        return 0;
-    }
-
-    p->add_msg_if_player( _( "You set down the ladder." ) );
-    p->moves -= to_moves<int>( 5_seconds );
-    g->m.furn_set( pnt, furn_str_id( "f_ladder" ) );
-    return 1;
-}
-
-
-int iuse::weak_antibiotic( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    p->add_msg_player_or_npc( m_neutral,
-                              _( "You take some weak antibiotics." ),
-                              _( "<npcname> takes some weak antibiotics." ) );
-    if( p->has_effect( effect_infected ) && !p->has_effect( effect_weak_antibiotic ) ) {
-        p->add_msg_if_player( m_good, _( "The throbbing of the infection diminishes.  Slightly." ) );
-    }
-    p->add_effect( effect_weak_antibiotic, 12_hours );
-    return it->type->charges_to_use();
-}
-
-int iuse::strong_antibiotic( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    p->add_msg_player_or_npc( m_neutral,
-                              _( "You take some strong antibiotics." ),
-                              _( "<npcname> takes some strong antibiotics." ) );
-    if( p->has_effect( effect_infected ) && !p->has_effect( effect_strong_antibiotic ) ) {
-        p->add_msg_if_player( m_good, _( "You feel much better - almost entirely." ) );
-    }
-    p->add_effect( effect_strong_antibiotic, 12_hours );
-    return it->type->charges_to_use();
-}
 
 int iuse::craft( player *p, item *it, bool, const tripoint_bub_ms & )
 {
@@ -7632,65 +5751,6 @@ int iuse::disassemble( player *p, item *it, bool, const tripoint_bub_ms & )
 
     crafting::disassemble( *p->as_avatar(), *it );
 
-    return 0;
-}
-
-int iuse::coin_flip( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    p->add_msg_if_player( m_info, _( "You flip a %s." ), it->tname() );
-    p->add_msg_if_player( m_info, one_in( 2 ) ? _( "Heads!" ) : _( "Tails!" ) );
-    return 0;
-}
-
-int iuse::play_game( player *p, item *it, bool t, const tripoint_bub_ms & )
-{
-    if( t ) {
-        return 0;
-    }
-
-    if( query_yn( _( "Play a game with the %s?" ), it->tname() ) ) {
-        p->add_msg_if_player( _( "You start playing." ) );
-        p->assign_activity( ACT_GENERIC_GAME, to_moves<int>( 30_minutes ), -1,
-                            p->get_item_position( it ), "gaming" );
-    }
-    return 0;
-}
-
-int iuse::magic_8_ball( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    enum {
-        BALL8_GOOD,
-        BALL8_UNK = 10,
-        BALL8_BAD = 15
-    };
-    static const std::array<const char *, 20> tab = {{
-            translate_marker( "It is certain." ),
-            translate_marker( "It is decidedly so." ),
-            translate_marker( "Without a doubt." ),
-            translate_marker( "Yes - definitely." ),
-            translate_marker( "You may rely on it." ),
-            translate_marker( "As I see it, yes." ),
-            translate_marker( "Most likely." ),
-            translate_marker( "Outlook good." ),
-            translate_marker( "Yes." ),
-            translate_marker( "Signs point to yes." ),
-            translate_marker( "Reply hazy, try again." ),
-            translate_marker( "Ask again later." ),
-            translate_marker( "Better not tell you now." ),
-            translate_marker( "Cannot predict now." ),
-            translate_marker( "Concentrate and ask again." ),
-            translate_marker( "Don't count on it." ),
-            translate_marker( "My reply is no." ),
-            translate_marker( "My sources say no." ),
-            translate_marker( "Outlook not so good." ),
-            translate_marker( "Very doubtful." )
-        }
-    };
-
-    p->add_msg_if_player( m_info, _( "You ask the %s, then flip it." ), it->tname() );
-    int rn = rng( 0, tab.size() - 1 );
-    auto color = ( rn >= BALL8_BAD ? m_bad : rn >= BALL8_UNK ? m_info : m_good );
-    p->add_msg_if_player( color, _( "The %s says: %s" ), it->tname(), _( tab[rn] ) );
     return 0;
 }
 

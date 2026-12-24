@@ -29,7 +29,12 @@ end
 for name, attack in pairs(require("lua/monster_attacks")) do
   game.monster_attack_functions[name] = attack
 end
-for _, uses in ipairs({ require("lua/iuse/items"), require("lua/iuse/mutagens") }) do
+for _, uses in ipairs({
+  require("lua/iuse/items"),
+  require("lua/iuse/mutagens"),
+  require("lua/iuse/tile_work"),
+  require("lua/iuse/gadgets"),
+}) do
   for name, use in pairs(uses) do
     game.iuse_functions[name] = use
   end

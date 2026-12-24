@@ -73,10 +73,7 @@ local moves_per_second = 100
 ---@return fun(params: ItemUseParams): integer
 local dry = function(use)
   return function(params)
-    if params.user:is_underwater() then
-      tell(params.user, { kind = MsgType.info, text = locale.gettext("You can't do that while underwater.") })
-      return 0
-    end
+    if helpers.is_diving(params.user) then return 0 end
     return use(params)
   end
 end
@@ -346,10 +343,7 @@ end
 ---@param params ItemUseParams
 items.MEDITATE = function(params)
   local user = params.user
-  if user:is_mounted() then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You cannot do that while mounted.") })
-    return 0
-  end
+  if helpers.is_riding(user) then return 0 end
   if user:has_trait(trait_spiritual) then
     user:assign_lua_activity({ type = activity_meditate, duration = TimeDuration.from_minutes(20) })
   else
@@ -806,10 +800,7 @@ items.BLOOD_DRAW = function(params)
   local user = params.user
   local syringe = params.item
   if user:is_npc() then return 0 end
-  if user:is_mounted() then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You cannot do that while mounted.") })
-    return 0
-  end
+  if helpers.is_riding(user) then return 0 end
   if not syringe:is_container_empty() then
     tell(user, { kind = MsgType.info, text = string.format(locale.gettext("That %s is full!"), name_of(syringe)) })
     return 0
@@ -846,10 +837,7 @@ end
 ---@param params ItemUseParams
 items.MIND_SPLICER = function(params)
   local user = params.user
-  if user:is_mounted() then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You cannot do that while mounted.") })
-    return 0
-  end
+  if helpers.is_riding(user) then return 0 end
   local question = locale.gettext("Use the mind splicer kit on the %s?")
   for _, corpse in ipairs(gapi.get_map():get_items_at(user:get_pos_ms()):items()) do
     if

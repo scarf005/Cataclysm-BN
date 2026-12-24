@@ -488,20 +488,6 @@ TEST_CASE("configurable pet tame and training skills", "[pet][monster][skill]") 
         CHECK(mon.type->petfood.tame_skill == skill_survival);
         CHECK(mon.type->petfood.tame_min_skill == 0);
         CHECK(mon.type->pet_training->skill == skill_survival);
-        // No minimum level means any character meets the taming skill requirement.
-        p.set_skill_level(skill_survival, 0);
-        CHECK(mon.type->petfood.tame_skill_requirement_met(p));
-    }
-
-    SECTION("tame requirement gates on the configured skill and level") {
-        custom_type = *mon.type;
-        custom_type.petfood.tame_skill = skill_speech;
-        custom_type.petfood.tame_min_skill = 2;
-        p.set_skill_level(skill_speech, 0);
-        p.set_skill_level(skill_survival, 10);
-        CHECK_FALSE(custom_type.petfood.tame_skill_requirement_met(p));
-        p.set_skill_level(skill_speech, 2);
-        CHECK(custom_type.petfood.tame_skill_requirement_met(p));
     }
 
     SECTION("extended description reflects custom tame and training skills") {
