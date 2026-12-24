@@ -102,8 +102,9 @@ auto run_lua(const std::string& code) -> std::string {
     return result.valid() ? "" : result.get<sol::error>().what();
 }
 
-const auto gate_closed = ter_id("test_t_gate_closed");
-const auto gate_open = ter_id("test_t_gate_open");
+// Functions, since the ids have no number before the data is loaded.
+auto gate_closed() -> ter_id { return ter_id("test_t_gate_closed"); }
+auto gate_open() -> ter_id { return ter_id("test_t_gate_open"); }
 
 /// Puts a gate of two tiles behind a wall that is next to the winch, east of the avatar. Returns
 /// the tiles of the gate.
@@ -447,7 +448,7 @@ TEST_CASE("a gate opens and closes after its handle turned", "[examine][lua][til
     auto& you = start_state();
     const auto opens = GENERATE(true, false);
     CAPTURE(opens);
-    const auto before = opens ? gate_closed : gate_open;
+    const auto before = opens ? gate_closed() : gate_open();
     const auto gate = put_gate("test_t_gate_winch", before);
     examine_winch("YES");
     REQUIRE(you.activity->id() == activity_id("ACT_TOGGLE_GATE"));
@@ -461,7 +462,7 @@ TEST_CASE("a gate opens and closes after its handle turned", "[examine][lua][til
         for (; *you.activity && turns < 100; ++turns) { do_turn(); }
         CHECK(turns > 10);
         CHECK(turns < 25);
-        CHECK(all_are(gate, opens ? gate_open : gate_closed));
+        CHECK(all_are(gate, opens ? gate_open() : gate_closed()));
         CHECK(
             gate_messages()
             == std::vector<
@@ -471,7 +472,7 @@ TEST_CASE("a gate opens and closes after its handle turned", "[examine][lua][til
         const auto left = you.activity->moves_left;
         CHECK(load_activity(to_json(*you.activity)).moves_left == left);
         process_activity(you);
-        CHECK(all_are(gate, opens ? gate_open : gate_closed));
+        CHECK(all_are(gate, opens ? gate_open() : gate_closed()));
     }
     SECTION("until the avatar stops") {
         you.cancel_activity();
@@ -503,25 +504,25 @@ TEST_CASE(
 /// The gate stays open as a whole if one of its tiles cannot close.
 TEST_CASE("a soft gate stops for what is in the way", "[examine][lua][tile_work][gate]") {
     auto& you = start_state();
-    const auto gate = put_gate("test_t_gate_soft_winch", gate_open);
+    const auto gate = put_gate("test_t_gate_soft_winch", gate_open());
     SECTION("a creature") { spawn_test_monster("mon_test_bash", gate.back()); }
     SECTION("an item") {
         get_map().add_item(gate.back(), item::spawn(itype_id("test_rock"), calendar::turn));
     }
     examine_winch("YES");
     process_activity(you);
-    CHECK(all_are(gate, gate_open));
+    CHECK(all_are(gate, gate_open()));
     CHECK(gate_messages() == std::vector<std::string>{"TEST handle turns", "TEST gate is stuck"});
 }
 
 /// A gate that hits hard does not stop for items.
 TEST_CASE("a hard gate closes over an item", "[examine][lua][tile_work][gate]") {
     auto& you = start_state();
-    const auto gate = put_gate("test_t_gate_winch", gate_open);
+    const auto gate = put_gate("test_t_gate_winch", gate_open());
     get_map().add_item(gate.back(), item::spawn(itype_id("test_rock"), calendar::turn));
     examine_winch("YES");
     process_activity(you);
-    CHECK(all_are(gate, gate_closed));
+    CHECK(all_are(gate, gate_closed()));
     CHECK(gate_messages() == std::vector<std::string>{"TEST handle turns", "TEST gate closes"});
 }
 

@@ -1,4 +1,5 @@
 [
+  { "type": "item_action", "id": "emit_actor", "name": "Let out fumes" },
   {
     "type": "trap",
     "id": "tr_test_wide",
