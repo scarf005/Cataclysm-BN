@@ -645,6 +645,9 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
             }
         } else if( name == "fluid_grid_connections" ) {
             auto &fluid_connections = fluid_grid::connections_for( *this );
+            // Which squares share a grid is found from these, and this can be an addition to an
+            // overmap that was asked before.
+            fluid_state().members.clear();
             jsin.start_array();
             while( !jsin.end_array() ) {
                 jsin.start_array();

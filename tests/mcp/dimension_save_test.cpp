@@ -30,6 +30,7 @@
 #include "overmap/overmapbuffer_registry.h"
 #include "player_helpers.h"
 #include "state_helpers.h"
+#include "string_formatter.h"
 #include "type_id.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
@@ -596,4 +597,23 @@ TEST_CASE("a world opens again in a new process after a travel", "[dimension][sa
     format_world::open(two.place.info);
     g->setup(false);
     REQUIRE(g->load(save_t::from_save_id(save_id)));
+}
+
+/// Placing a special adds pipes to an overmap that is open, after grids were already found in it.
+TEST_CASE("pipes added to an open overmap join its grids", "[dimension][fluid]") {
+    clear_all_state();
+    const auto two = two_dimensions();
+    const auto at = put_water(10);
+    REQUIRE_FALSE(fluid_grid::grid_at(at).contains(at + point_south));
+    const auto omc = get_overmapbuffer(dimension_id()).get_om_global(at);
+    const auto pipe = [](const tripoint_om_omt& from, int south) {
+        return string_format("[[%d,%d,%d],[0,%d,0]]", from.x(), from.y(), from.z(), south);
+    };
+    auto addition = std::istringstream{
+        "{\"fluid_grid_connections\":[" + pipe(omc.local, 1) + ","
+        + pipe(omc.local + point_south, -1) + "]}"};
+
+    omc.om->unserialize(addition, "addition");
+
+    CHECK(fluid_grid::grid_at(at).contains(at + point_south));
 }

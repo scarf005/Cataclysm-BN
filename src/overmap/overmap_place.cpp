@@ -117,13 +117,8 @@ auto read_addition(overmap& om, json change) -> addition {
         throw std::runtime_error("unexpected overmap save fields");
     }
     result.rest = change;
-    // An overmap that nobody sees shows whether the rest can be read. Fluid grids are kept outside
-    // of it, so theirs are read as electric ones, which look the same.
+    // An overmap that nobody sees shows whether the rest can be read.
     const auto trial = std::make_unique<overmap>(om.pos(), om.get_dimension_id());
-    auto fluid = json::object();
-    fluid["electric_grid_connections"] = change.at("fluid_grid_connections");
-    read_save(*trial, fluid);
-    change.erase("fluid_grid_connections");
     read_save(*trial, change);
     return result;
 }
