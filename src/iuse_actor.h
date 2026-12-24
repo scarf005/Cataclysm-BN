@@ -118,25 +118,6 @@ class iuse_transform : public iuse_actor
         void info( const item &, std::vector<iteminfo> & ) const override;
 };
 
-class unpack_actor : public iuse_actor
-{
-    public:
-        /** The itemgroup from which we unpack items from */
-        item_group_id unpack_group;
-
-        /** Whether or not the items from the group should spawn fitting */
-        bool items_fit = false;
-
-
-        unpack_actor( const std::string &type = "unpack" ) : iuse_actor( type ) {}
-
-        ~unpack_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &p, item &it, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-        void info( const item &, std::vector<iteminfo> &dump ) const override;
-};
-
 class countdown_actor : public iuse_actor
 {
     public:
@@ -486,24 +467,6 @@ class dna_editor_iuse : public iuse_actor
 
         dna_editor_iuse() : iuse_actor( "dna_editor" ) { }
         ~dna_editor_iuse() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
- * This iuse contains the logic to summon an npc on the map.
- */
-class place_npc_iuse : public iuse_actor
-{
-    public:
-        string_id<npc_template> npc_class_id;
-        bool place_randomly = false;
-        int moves = 100;
-        std::string summon_msg;
-
-        place_npc_iuse() : iuse_actor( "place_npc" ) { }
-        ~place_npc_iuse() override = default;
         void load( const JsonObject &obj ) override;
         int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
         std::unique_ptr<iuse_actor> clone() const override;
@@ -1250,43 +1213,6 @@ class mutagen_iv_actor : public iuse_actor
         std::unique_ptr<iuse_actor> clone() const override;
 };
 
-class deploy_tent_actor : public iuse_actor
-{
-    public:
-        string_id<furn_t> wall;
-        string_id<furn_t> floor;
-        std::optional<string_id<furn_t>> floor_center;
-        string_id<furn_t> door_opened;
-        string_id<furn_t> door_closed;
-        int radius = 1;
-        std::optional<itype_id> broken_type;
-
-        deploy_tent_actor() : iuse_actor( "deploy_tent" ) {}
-
-        ~deploy_tent_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
-* Weigh yourself on a bathroom scale. or something.
-*/
-class weigh_self_actor : public iuse_actor
-{
-    public:
-        // max weight this device can handle before showing "error"
-        units::mass max_weight;
-
-        weigh_self_actor( const std::string &type = "weigh_self" ) : iuse_actor( type ) {}
-
-        ~weigh_self_actor() override = default;
-        void load( const JsonObject &jo ) override;
-        int use( player &p, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-        void info( const item &, std::vector<iteminfo> & ) const override;
-};
-
 /**
 * Weigh yourself on a bathroom scale. or something.
 */
@@ -1428,20 +1354,6 @@ class iuse_prospect_pick : public iuse_actor
         int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
         ret_val<bool> can_use( const Character &, const item &, bool,
                                const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-class iuse_reveal_contents : public iuse_actor
-{
-    public:
-        //What itemgroup is inside the thing?
-        item_group_id contents_group;
-        //what is displayed on opening? eg: you pull a [item dropped]!; %s will be replaced with the name of the "package", can be nothing
-        std::string open_message;
-        iuse_reveal_contents( const std::string &type = "reveal_contents" ) : iuse_actor( type ) {}
-        ~iuse_reveal_contents() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
         std::unique_ptr<iuse_actor> clone() const override;
 };
 

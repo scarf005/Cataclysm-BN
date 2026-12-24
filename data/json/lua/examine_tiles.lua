@@ -25,15 +25,15 @@ local examine = {}
 
 ---Whether a tent stands whole around its center.
 ---@param center TripointBubMs
----@param tent table What `ItypeRaw:get_tent` gives.
+---@param tent DeployTentOptions
 ---@return boolean
 local tent_is_whole = function(center, tent)
   local map = gapi.get_map()
   for _, tile in ipairs(map:points_in_radius(center, tent.radius)) do
     local furn = map:get_furn_at(tile):str_id()
     local distance = coords.square_dist(tile, center)
-    if distance == 0 and tent.center then
-      if furn ~= tent.center then return false end
+    if distance == 0 and tent.floor_center then
+      if furn ~= tent.floor_center then return false end
     elseif distance < tent.radius then
       if furn ~= tent.floor then return false end
     elseif furn ~= tent.wall and furn ~= tent.door_opened and furn ~= tent.door_closed then
@@ -56,15 +56,15 @@ examine.portable_structure = function(params)
   end
   local name = item:obj():get_name(1)
   local radius = math.max(1, furn:obj():collapse_radius())
-  local tent = item:is_valid() and item:obj():get_tent()
-  if tent and (tent.center or tent.floor) == furn:str_id() then
+  local tent = item:is_valid() and item:obj():get_use_options("deploy_tent") --[[@as DeployTentOptions?]]
+  if tent and (tent.floor_center or tent.floor) == furn:str_id() then
     radius = tent.radius
     if not tent_is_whole(pos, tent) then
-      if not tent.broken then
+      if not tent.broken_type then
         gapi.add_msg(string.format(locale.gettext("The %s is broken and can not be picked up."), name))
         return look(params)
       end
-      item = tent.broken
+      item = tent.broken_type
       name = string.format(locale.gettext("damaged %s"), name)
     end
   end

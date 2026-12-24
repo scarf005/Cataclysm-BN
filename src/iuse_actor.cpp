@@ -47,7 +47,6 @@
 #include "inventory.h"
 #include "item.h"
 #include "item_factory.h"
-#include "item_group.h"
 #include "itype.h"
 #include "json.h"
 #include "math/line.h"
@@ -498,57 +497,6 @@ void iuse_transform::info( const item &it, std::vector<iteminfo> &dump ) const
     if( explosion_use != nullptr ) {
         explosion_use->get_actor_ptr()->info( it, dump );
     }
-}
-
-std::unique_ptr<iuse_actor> unpack_actor::clone() const
-{
-    return std::make_unique<unpack_actor>( *this );
-}
-
-void unpack_actor::load( const JsonObject &obj )
-{
-    obj.read( "group", unpack_group );
-    obj.read( "items_fit", items_fit );
-}
-
-int unpack_actor::use( player &p, item &it, bool, const tripoint_bub_ms & ) const
-{
-    detached_ptr<item> unpacked = it.detach();
-    if( !unpacked ) {
-        debugmsg( "Could not detach item for unpacking" );
-        return 0;
-    }
-
-    p.add_msg_if_player( _( "You unpack the %s." ), unpacked->tname() );
-
-    std::vector<detached_ptr<item>> items = item_group::items_from( unpack_group, calendar::turn );
-    item *last_armor = &null_item_reference();
-    map &here = get_map();
-    for( detached_ptr<item> &content : items ) {
-        if( content->is_armor() ) {
-            if( items_fit ) {
-                content->set_flag( flag_FIT );
-            } else if( content->typeId() == last_armor->typeId() ) {
-                if( last_armor->has_flag( flag_FIT ) ) {
-                    content->set_flag( flag_FIT );
-                } else if( !last_armor->has_flag( flag_FIT ) ) {
-                    content->unset_flag( flag_FIT );
-                }
-            }
-            last_armor = &*content;
-        }
-
-
-        here.add_item_or_charges( p.bub_pos(), std::move( content ) );
-    }
-
-    return 0;
-}
-
-void unpack_actor::info( const item &, std::vector<iteminfo> &dump ) const
-{
-    dump.emplace_back( "DESCRIPTION",
-                       _( "This item could be unpacked to receive something." ) );
 }
 
 std::unique_ptr<iuse_actor> countdown_actor::clone() const
@@ -1411,46 +1359,6 @@ int place_monster_iuse::use( player &p, item &it, bool, const tripoint_bub_ms &p
     if( newmon.type->id == mtype_id( "mon_laserturret" ) && !g->is_in_sunlight( newmon.bub_pos() ) ) {
         p.add_msg_if_player( _( "A flashing LED on the laser turret appears to indicate low light." ) );
     }
-    return 1;
-}
-
-std::unique_ptr<iuse_actor> place_npc_iuse::clone() const
-{
-    return std::make_unique<place_npc_iuse>( *this );
-}
-
-void place_npc_iuse::load( const JsonObject &obj )
-{
-    npc_class_id = string_id<npc_template>( obj.get_string( "npc_class_id" ) );
-    obj.read( "summon_msg", summon_msg );
-    obj.read( "moves", moves );
-    obj.read( "place_randomly", place_randomly );
-}
-
-int place_npc_iuse::use( player &p, item &, bool, const tripoint_bub_ms & ) const
-{
-    map &here = get_map();
-    std::optional<tripoint_bub_ms> target_pos;
-    if( place_randomly ) {
-        const tripoint_range<tripoint_bub_ms> target_range = points_in_radius( p.bub_pos(), 1 );
-        target_pos = random_point( target_range, []( const tripoint_bub_ms & t ) {
-            return !get_map().passable( t );
-        } );
-    } else {
-        const std::string query = _( "Place npc where?" );
-        target_pos = choose_adjacent( _( "Place npc where?" ) );
-    }
-    if( !target_pos ) {
-        return 0;
-    }
-    if( !here.passable( target_pos.value() ) ) {
-        p.add_msg_if_player( m_info, _( "There is no square to spawn npc in!" ) );
-        return 0;
-    }
-
-    here.place_npc( target_pos.value(), npc_class_id );
-    p.mod_moves( -moves );
-    p.add_msg_if_player( m_info, "%s", _( summon_msg ) );
     return 1;
 }
 
@@ -4992,110 +4900,6 @@ int mutagen_iv_actor::use( player &p, item &it, bool, const tripoint_bub_ms & ) 
     return it.type->charges_to_use();
 }
 
-std::unique_ptr<iuse_actor> deploy_tent_actor::clone() const
-{
-    return std::make_unique<deploy_tent_actor>( *this );
-}
-
-void deploy_tent_actor::load( const JsonObject &obj )
-{
-    assign( obj, "radius", radius );
-    assign( obj, "wall", wall );
-    assign( obj, "floor", floor );
-    assign( obj, "floor_center", floor_center );
-    assign( obj, "door_opened", door_opened );
-    assign( obj, "door_closed", door_closed );
-    assign( obj, "broken_type", broken_type );
-}
-
-int deploy_tent_actor::use( player &p, item &it, bool, const tripoint_bub_ms & ) const
-{
-    int diam = 2 * radius + 1;
-    if( p.is_mounted() ) {
-        p.add_msg_if_player( _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    const std::optional<tripoint_rel_ms> dir = choose_direction( string_format(
-                _( "Put up the %s where (%dx%d clear area)?" ), it.tname(), diam, diam ) );
-    if( !dir ) {
-        return 0;
-    }
-    const auto direction = *dir;
-
-    map &here = get_map();
-    // We place the center of the structure (radius + 1)
-    // spaces away from the player.
-    // First check there's enough room.
-    const tripoint_bub_ms &center = p.bub_pos() + tripoint_rel_ms( ( radius + 1 ) * direction.x(),
-                                    ( radius + 1 ) * direction.y(), 0 );
-    for( const tripoint_bub_ms &dest : here.points_in_radius( center, radius ) ) {
-        if( const auto vp = here.veh_at( dest ) ) {
-            add_msg( m_info, _( "The %s is in the way." ), vp->vehicle().name );
-            return 0;
-        }
-        if( const Creature *const c = g->critter_at( dest ) ) {
-            add_msg( m_info, _( "%s is in the way." ), c->disp_name( false, true ) );
-            return 0;
-        }
-        if( here.impassable( dest ) || !here.has_flag( "FLAT", dest ) ) {
-            add_msg( m_info, _( "The %s in that direction isn't suitable for placing the %s." ),
-                     here.name( dest ), it.tname() );
-            return 0;
-        }
-        if( here.has_furn( dest ) ) {
-            add_msg( m_info, _( "There is already furniture (%s) there." ), here.furnname( dest ) );
-            return 0;
-        }
-    }
-    // Make a square of floor surrounded by wall.
-    for( const tripoint_bub_ms &dest : here.points_in_radius( center, radius ) ) {
-        here.furn_set( dest, wall );
-    }
-    for( const tripoint_bub_ms &dest : here.points_in_radius( center, radius - 1 ) ) {
-        here.furn_set( dest, floor );
-    }
-    // Place the center floor and the door.
-    if( floor_center ) {
-        here.furn_set( center, *floor_center );
-    }
-    here.furn_set( p.bub_pos() + direction, door_closed );
-    add_msg( m_info, _( "You set up the %s on the ground." ), it.tname() );
-    add_msg( m_info, _( "Examine the center square to pack it up again." ) );
-    return 1;
-}
-
-void weigh_self_actor::info( const item &, std::vector<iteminfo> &dump ) const
-{
-    dump.emplace_back( "DESCRIPTION",
-                       _( "Use this item to weigh yourself.  Includes everything you are wearing." ) );
-}
-
-int weigh_self_actor::use( player &p, item &, bool, const tripoint_bub_ms & ) const
-{
-    if( p.is_mounted() ) {
-        p.add_msg_if_player( m_info, _( "You cannot weigh yourself while mounted." ) );
-        return 0;
-    }
-    // this is a weight, either in kgs or in lbs.
-    double weight = convert_weight( p.get_weight() );
-    if( weight > convert_weight( max_weight ) ) {
-        popup( _( "ERROR: Max weight of %.0f %s exceeded" ), convert_weight( max_weight ), weight_units() );
-    } else {
-        popup( "%.0f %s", weight, weight_units() );
-    }
-    return 0;
-}
-
-void weigh_self_actor::load( const JsonObject &jo )
-{
-    assign( jo, "max_weight", max_weight );
-}
-
-std::unique_ptr<iuse_actor> weigh_self_actor::clone() const
-{
-    return std::make_unique<weigh_self_actor>( *this );
-}
-
 void gps_device_actor::info( const item &, std::vector<iteminfo> &dump ) const
 {
     dump.emplace_back( "DESCRIPTION",
@@ -6582,36 +6386,6 @@ int iuse_prospect_pick::use( player &p, item &it, bool t,
 std::unique_ptr<iuse_actor> iuse_prospect_pick::clone() const
 {
     return std::make_unique<iuse_prospect_pick>( *this );
-}
-
-void iuse_reveal_contents::load( const JsonObject &obj )
-{
-    obj.read( "group", contents_group );
-    if( obj.has_member( "open_message" ) ) {
-        obj.read( "open_message", open_message );
-    }
-}
-int iuse_reveal_contents::use( player &p, item &it, bool,
-                               const tripoint_bub_ms & ) const
-{
-    std::vector<detached_ptr<item>> items = item_group::items_from( contents_group,
-                                            calendar::turn );
-    map &here = get_map();
-    for( detached_ptr<item> &content : items ) {
-        if( !open_message.empty() ) {
-            p.add_msg_if_player( ( string_format( open_message,
-                                                  it.tname() ) + content->tname() + "!" ) );
-        }
-        here.add_item_or_charges( p.bub_pos(), std::move( content ) );
-    }
-
-    it.detach( );
-
-    return 0;
-}
-std::unique_ptr<iuse_actor> iuse_reveal_contents::clone() const
-{
-    return std::make_unique<iuse_reveal_contents>( *this );
 }
 
 void iuse_flowerpot_plant::load( const JsonObject &jo )

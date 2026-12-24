@@ -77,6 +77,7 @@ for _, uses in ipairs({
   require("lua/iuse/explosives"),
   require("lua/iuse/grids"),
   require("lua/iuse/remote_controls"),
+  require("lua/iuse/kits"),
 }) do
   for name, use in pairs(uses) do
     game.iuse_functions[name] = use
