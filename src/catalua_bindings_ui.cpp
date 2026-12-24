@@ -141,6 +141,13 @@ void cata::detail::reg_ui_elements( sol::state &lua )
         luna::set_fx( ut, "width", []( string_input_popup & sipop, const int width ) { sipop.width( width ); } );
         DOC( "Name of the input history that this field shares with others of the same name." );
         luna::set_fx( ut, "identifier", []( string_input_popup & sipop, const std::string & id ) { sipop.identifier( id ); } );
+        DOC( "The most characters that the field takes." );
+        luna::set_fx( ut, "max_length", []( string_input_popup & sipop, const int length ) { sipop.max_length( length ); } );
+        DOC( "Returns your input, or nil if you cancel. An empty text is not nil." );
+        luna::set_fx( ut, "query_text", []( string_input_popup & sipop ) -> sol::optional<std::string> {
+            const auto text = sipop.query_string();
+            return sipop.canceled() ? sol::nullopt : sol::make_optional( text );
+        } );
         DOC( "Returns your input." );
         luna::set_fx( ut, "query_str", []( string_input_popup & sipop ) {
             sipop.only_digits( false );

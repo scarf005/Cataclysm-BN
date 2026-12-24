@@ -8,6 +8,7 @@
 #include "character.h"
 #include "item.h"
 #include "itype.h"
+#include "iuse.h"
 #include "map/map.h"
 #include "map_iterator.h"
 #include "math/line.h"
@@ -62,6 +63,14 @@ auto remove_gunmod(Character& who, const sol::table& opts) -> bool {
     return avatar_funcs::gunmod_remove(*you, opts.get<item&>("gun"), opts.get<item&>("mod"));
 }
 
+auto write_on_ground(Character& who, const sol::table& opts) -> int {
+    static constexpr auto known = std::to_array<std::string_view>({"pos", "prompt", "tool"});
+    cata::reject_unknown_options("Character:write_on_ground", opts, known);
+    return iuse::handle_ground_graffiti(
+        *who.as_player(), opts.get_or<item*>("tool", nullptr), opts.get<std::string>("prompt"),
+        opts.get<tripoint_bub_ms>("pos"));
+}
+
 auto reg_character_methods(sol::state& lua) -> void {
     auto ut = lua.get<sol::usertype<Character>>("Character");
     DOC("The items that the character holds, wears and carries, and those on the ground and in "
@@ -74,6 +83,11 @@ auto reg_character_methods(sol::state& lua) -> void {
     DOC("Options: `gun` and `mod`, both an Item.");
     DOC_PARAMS("opts: { gun: Item, mod: Item }");
     luna::set_fx(ut, "remove_gunmod", &remove_gunmod);
+    DOC("Asks the player for a text and writes it on a tile, or removes the text that is there. "
+        "Returns the charges that the tool uses, 0 if the player cancels.");
+    DOC("Options: `pos`, `prompt` above the field, and `tool`, the Item to write with.");
+    DOC_PARAMS("opts: { pos: TripointBubMs, prompt: string, tool: Item? }");
+    luna::set_fx(ut, "write_on_ground", &write_on_ground);
 }
 
 auto reg_item_methods(sol::state& lua) -> void {

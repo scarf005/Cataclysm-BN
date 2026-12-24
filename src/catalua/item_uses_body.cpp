@@ -7,6 +7,7 @@
 #include "character.h"
 #include "effect.h"
 #include "item.h"
+#include "iuse_actor.h"
 #include "mutation.h"
 #include "scent_map.h"
 #include "type_id.h"
@@ -31,6 +32,26 @@ auto cross_threshold(Character& who, const sol::table& opts) -> void {
     test_crossing_threshold(who, *category, opts.get_or("tier", 1));
 }
 
+auto treat_wound(Character& who, const sol::table& opts) -> sol::optional<bodypart_str_id> {
+    static constexpr auto known = std::to_array<std::string_view>(
+        {"item", "patient", "force", "limb_power", "head_power", "torso_power", "bleed", "bite",
+         "infect", "move_cost"});
+    cata::reject_unknown_options("Character:treat_wound", opts, known);
+    auto treatment = heal_actor{};
+    treatment.limb_power = opts.get_or("limb_power", 0.0f);
+    treatment.head_power = opts.get_or("head_power", 0.0f);
+    treatment.torso_power = opts.get_or("torso_power", 0.0f);
+    treatment.bleed = opts.get_or("bleed", 0.0f);
+    treatment.bite = opts.get_or("bite", 0.0f);
+    treatment.infect = opts.get_or("infect", 0.0f);
+    treatment.move_cost = opts.get_or("move_cost", 100);
+    auto* patient = opts.get<sol::optional<Character*>>("patient").value_or(&who);
+    const auto part = treatment.use_healing_item(
+        *who.as_player(), *patient->as_player(), opts.get<item&>("item"),
+        opts.get_or("force", false));
+    return part ? sol::make_optional(part) : sol::nullopt;
+}
+
 auto reg_character_methods(sol::state& lua) -> void {
     auto ut = lua.get<sol::usertype<Character>>("Character");
     DOC("Lets the character try to cross the threshold of a mutation category, which works only if "
@@ -39,6 +60,17 @@ auto reg_character_methods(sol::state& lua) -> void {
         "that is not crossed yet comes first.");
     DOC_PARAMS("opts: { category: MutationCategoryTraitId, tier: integer? }");
     luna::set_fx(ut, "cross_threshold", &cross_threshold);
+    DOC("Lets the character choose a body part to treat, as with a bandage. An NPC takes the part "
+        "that needs it most. Returns the part, or nil if there is none or the player cancels.");
+    DOC("Options: `item` that treats, `patient`, the character itself if left out, and `force` to "
+        "allow a healthy part. `limb_power`, `head_power` and `torso_power` are the hit points "
+        "that it restores, `bleed`, `bite` and `infect` the chances from 0 to 1 to cure those.");
+    DOC_PARAMS(
+        "opts: { item: Item, patient: Character?, force: boolean?, limb_power: number?, "
+        "head_power: number?, torso_power: number?, bleed: number?, bite: number?, infect: number?, "
+        "move_cost: integer? }");
+    DOC_RETURNS("BodyPartTypeId?");
+    luna::set_fx(ut, "treat_wound", &treat_wound);
     DOC("Whether the character has this many items of a type at hand. A type of tool stands for each "
         "tool of its kind, such as `apparatus`.");
     DOC_PARAMS("type: ItypeId", "count: integer");
