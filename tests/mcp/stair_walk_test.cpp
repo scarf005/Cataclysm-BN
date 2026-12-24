@@ -9,6 +9,7 @@
 #include "game/bodypart.h"
 #include "map/map.h"
 #include "map/mapdata.h"
+#include "map_helpers.h"
 #include "state_helpers.h"
 #include "type_id.h"
 
@@ -64,9 +65,15 @@ TEST_CASE("a walk is offered to stairs that are not seen", "[map][stair][autotra
     auto& here = get_map();
 
     you.setpos(origin);
-    you.add_effect(efftype_id("blind"), 1_days, bodypart_str_id::NULL_ID());
     here.ter_set(unseen_stairs, ter_id("t_stairs_up"));
-
+    // The avatar has seen the stairs before it goes blind, whatever ran before this case.
+    const auto noon = calendar::turn_zero + 12_hours;
+    set_time(noon);
+    REQUIRE(you.sees(unseen_stairs));
+    you.add_effect(efftype_id("blind"), 1_days, bodypart_str_id::NULL_ID());
+    // As the next turn does: the sight limits first, then the view.
+    you.recalc_sight_limits();
+    set_time(noon);
     REQUIRE(!you.sees(unseen_stairs));
     const auto found_stairs = accepted_walk_to_stairs("up");
 

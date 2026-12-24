@@ -492,11 +492,15 @@ TEST_CASE("a spellbook teaches the chosen spell", "[iuse][lua][magic]") {
     CHECK(you.activity->str_values == std::vector<std::string>{"gain_level", "study"});
 
     you.magic->get_spell(pew).set_level(pew->max_level);
-    CHECK_FALSE(reads("1"));
-    you.magic->get_spell(lava).set_level(lava->max_level);
-    CHECK_FALSE(reads("2"));
+    // A spell at its highest level gets no key, so the first key now picks the other one, and the
+    // second chooses how long to study it.
+    REQUIRE(reads("11"));
+    CHECK(you.activity->name == "test_spell_lava");
     you.add_effect(efftype_id("blind"), 1_hours);
-    CHECK_FALSE(reads("2"));
+    CHECK_FALSE(reads("11"));
+    you.remove_effect(efftype_id("blind"));
+    you.magic->get_spell(lava).set_level(lava->max_level);
+    CHECK_FALSE(reads("11"));
     you.magic = pimpl<known_magic>();
 }
 
