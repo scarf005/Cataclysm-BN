@@ -87,6 +87,8 @@ auto reg_game_api_creature_queries( luna::userlib &lib ) -> void
     DOC( "* `type_ids` (MonsterTypeId[]): Monster type is one of these.  " );
     DOC( "* `faction_ids` (MonsterFactionId[]): Monster faction is one of these.  " );
     DOC( "* `species_ids` (SpeciesTypeId[]): Monster has at least one of these species.  " );
+    DOC( "* `flags` (MonsterFlag[]): Monster has at least one of these flags.  " );
+    DOC( "* `friendly` (boolean): It is friendly to the avatar, or is not.  " );
     DOC( "* `sees` (Monster[]): At least one of these monsters can see it.  " );
     DOC( "* `hostile_to` (Monster[]): It is hostile to at least one of these monsters.  " );
     DOC( "* `within_range_of` (table): { range = number, monsters = Monster[] }. It is within `range` tiles of at least one of these monsters.  " );

@@ -6,6 +6,7 @@
  * Reports new Lua functions with three or more parameters and exits 1 if it finds one.
  * Such a function takes named options instead: `cry(monster, { moves = 200, volume = "100 dB" })`.
  * Functions that the staged changes do not touch are not reported. `...` does not count.
+ * Also reports new calls of `gapi.get_all_monsters` in the scripts of the game.
  *
  * Usage: `check_lua_params.ts`. It checks the staged changes.
  */
@@ -41,6 +42,16 @@ export const findLongParams = (
   })
 }
 
+/** Returns one message per line that loops over every monster instead of letting the engine select. */
+export const findMonsterLoops = (
+  lines: { file: string; line: number; text: string }[],
+): string[] =>
+  lines
+    .filter(({ file, text }) =>
+      file.startsWith("data/json/lua/") && codeOnly(text).includes("gapi.get_all_monsters")
+    )
+    .map(({ file, line }) => `${file}:${line}: Select monsters with gapi.get_monsters_if.`)
+
 if (import.meta.main) {
   const git = async (...args: string[]): Promise<string> => {
     const result = await new Deno.Command("git", { args }).output()
@@ -54,7 +65,7 @@ if (import.meta.main) {
     ...["diff", "--cached", "-U0", "--diff-filter=d", "--no-color", "--no-ext-diff"],
     ...["--src-prefix=a/", "--dst-prefix=b/", "--", "*.lua"],
   )
-  const errors: string[] = []
+  const errors = findMonsterLoops(addedLines(diff))
   for (const [file, lines] of Map.groupBy(addedLines(diff), ({ file }) => file)) {
     const added = new Set(lines.map(({ line }) => line))
     errors.push(...findLongParams({ file, text: await git("show", `:${file}`), added }))

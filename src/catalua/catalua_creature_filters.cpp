@@ -118,6 +118,13 @@ static const std::vector<std::pair<std::string, std::function<auto(LuaValue&)->M
                  return filter_limit(context, limit_value);
              };
          }},
+        {"friendly",
+         [](LuaValue& val) -> MonsterFilter {
+             const auto friendly = val.as<bool>();
+             return [friendly](FilterContext& context) -> bool {
+                 return (context.mon->friendly != 0) == friendly;
+             };
+         }},
         {"type_ids",
          [](LuaValue& val) -> MonsterFilter {
              const auto types = val.as<std::unordered_set<mtype_id>>();

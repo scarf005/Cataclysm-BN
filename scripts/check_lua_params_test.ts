@@ -1,5 +1,5 @@
 import { assertEquals } from "@std/assert"
-import { findLongParams } from "./check_lua_params.ts"
+import { findLongParams, findMonsterLoops } from "./check_lua_params.ts"
 
 const check = (text: string, lines?: number[]) =>
   findLongParams({
@@ -43,4 +43,13 @@ Deno.test("findLongParams checks only touched functions, on any line of the head
   const text = "function old(a, b, c) end\nfunction new(\n  a,\n  b,\n  c\n) end"
   assertEquals(check(text, [4]), ["a.lua:2: 3 parameters (a, b, c). Use named options."])
   assertEquals(check(text, [7]), [])
+})
+
+Deno.test("findMonsterLoops reports only calls in the scripts of the game", () => {
+  const text = "for _, m in ipairs(gapi.get_all_monsters()) do"
+  assertEquals(findMonsterLoops([{ file: "data/json/lua/a.lua", line: 3, text }]), [
+    "data/json/lua/a.lua:3: Select monsters with gapi.get_monsters_if.",
+  ])
+  assertEquals(findMonsterLoops([{ file: "data/mods/a.lua", line: 3, text }]), [])
+  assertEquals(findMonsterLoops([{ file: "data/json/lua/a.lua", line: 3, text: `-- ${text}` }]), [])
 })

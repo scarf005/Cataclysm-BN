@@ -618,3 +618,21 @@ TEST_CASE("Map:spread_field fills only what one can walk to", "[lua][mattack]") 
     CHECK_THAT(mistake.get<sol::error>().what(),
                Catch::Contains("Map:spread_field: unknown option 'raduis'"));
 }
+
+TEST_CASE("Lua gets monsters by friendliness and flags", "[monster][lua][mattack]") {
+    clear_all_state();
+    const auto pos = get_avatar().bub_pos() + tripoint_rel_ms(10, 0, 0);
+    auto& queen = spawn_test_monster("mon_test_leech_queen", pos);
+    auto& pet_queen = spawn_test_monster("mon_test_leech_queen", pos + tripoint_rel_ms(3, 0, 0));
+    auto& pet_plant = spawn_test_monster("mon_test_leech_plant", pos + tripoint_rel_ms(6, 0, 0));
+    pet_queen.friendly = -1;
+    pet_plant.friendly = -1;
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    const auto find = [&](const std::string& filters) -> std::vector<monster*> {
+        return lua.script("return gapi.get_monsters_if(" + filters + ")")
+            .get<std::vector<monster*>>();
+    };
+    CHECK(find("{ friendly = true, flags = { MonsterFlag.QUEEN } }") == std::vector{&pet_queen});
+    CHECK(find("{ friendly = false }") == std::vector{&queen});
+    CHECK(find("{ friendly = true }").size() == 2);
+}

@@ -398,32 +398,22 @@ end
 items.DOG_WHISTLE = dry(function(params)
   local user = params.user
   tell(user, { text = locale.gettext("You blow your dog whistle.") })
-  -- Only the avatar reads about the dogs, and only about those it sees.
-  local seen = user:is_avatar() and gapi.get_monsters_if({ sees = { user } }) or {}
-  local sees = function(monster)
-    local pos = monster:get_pos_ms()
-    -- The filter leaves out a monster on the same tile, such as a mount.
-    if pos == user:get_pos_ms() then return true end
-    for _, other in ipairs(seen) do
-      if other:get_pos_ms() == pos then return true end
+  local dogs = gapi.get_monsters_if({
+    friendly = true,
+    flags = { MonsterFlag.DOGFOOD, MonsterFlag.DOG_WHISTLE },
+  })
+  for _, dog in ipairs(dogs) do
+    -- Only the avatar reads about the dogs, and only about those it sees.
+    local seen = user:is_avatar() and user:sees(dog)
+    local text
+    if dog:has_effect(effect_docile) then
+      text = locale.gettext("Your %s looks ready to attack.")
+      dog:remove_effect(effect_docile)
+    else
+      text = locale.gettext("Your %s goes docile.")
+      dog:add_effect(effect_docile, TimeDuration.from_turns(1))
     end
-    return false
-  end
-  for _, critter in ipairs(gapi.get_all_monsters()) do
-    if
-      critter.friendly ~= 0 and (critter:has_flag(MonsterFlag.DOGFOOD) or critter:has_flag(MonsterFlag.DOG_WHISTLE))
-    then
-      local heard = sees(critter)
-      local text
-      if critter:has_effect(effect_docile) then
-        text = locale.gettext("Your %s looks ready to attack.")
-        critter:remove_effect(effect_docile)
-      else
-        text = locale.gettext("Your %s goes docile.")
-        critter:add_effect(effect_docile, TimeDuration.from_turns(1))
-      end
-      if heard then tell(user, { text = string.format(text, critter:get_name()) }) end
-    end
+    if seen then tell(user, { text = string.format(text, dog:get_name()) }) end
   end
   return charges_to_use(params.item)
 end)
