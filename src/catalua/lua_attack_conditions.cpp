@@ -81,6 +81,24 @@ struct value_reader {
     }
 };
 
+auto read_condition_set(const std::string& id, const sol::table& when) -> cata::attack_conditions {
+    const auto known = known_keys();
+    cata::
+        reject_unknown_options(string_format("conditions of monster attack '%s'", id), when, known);
+    auto conditions = cata::attack_conditions{};
+    for (const auto& [name, member] : condition_keys) {
+        const auto value = when.get<sol::object>(name);
+        if (!value.valid() || value.get_type() == sol::type::lua_nil) { continue; }
+        const auto* const expected =
+            std::visit(value_reader{.conditions = conditions, .value = value}, member);
+        if (expected) {
+            throw std::invalid_argument(string_format(
+                "condition '%s' of monster attack '%s' must be %s", name, id, expected));
+        }
+    }
+    return conditions;
+}
+
 } // namespace
 
 auto cata::attack_conditions::met_by(monster& attacker) const -> bool {
@@ -112,19 +130,21 @@ auto cata::attack_conditions::met_by(monster& attacker) const -> bool {
 }
 
 auto cata::read_attack_conditions(const std::string& id, const sol::table& when)
-    -> attack_conditions {
-    const auto known = known_keys();
-    reject_unknown_options(string_format("conditions of monster attack '%s'", id), when, known);
-    auto conditions = attack_conditions{};
-    for (const auto& [name, member] : condition_keys) {
-        const auto value = when.get<sol::object>(name);
-        if (!value.valid() || value.get_type() == sol::type::lua_nil) { continue; }
-        const auto* const expected =
-            std::visit(value_reader{.conditions = conditions, .value = value}, member);
-        if (expected) {
+    -> std::vector<attack_conditions> {
+    if (when.size() == 0) { return {read_condition_set(id, when)}; }
+    auto sets = std::vector<attack_conditions>{};
+    for (const auto& [index, set] : when) {
+        if (index.get_type() != sol::type::number || set.get_type() != sol::type::table) {
             throw std::invalid_argument(string_format(
-                "condition '%s' of monster attack '%s' must be %s", name, id, expected));
+                "a list of conditions of monster attack '%s' must hold only tables", id));
         }
+        sets.push_back(read_condition_set(id, set.as<sol::table>()));
     }
-    return conditions;
+    return sets;
+}
+
+auto cata::any_met_by(const std::vector<attack_conditions>& sets, monster& attacker) -> bool {
+    return sets.empty() || std::ranges::any_of(sets, [&](const attack_conditions& set) -> bool {
+               return set.met_by(attacker);
+           });
 }

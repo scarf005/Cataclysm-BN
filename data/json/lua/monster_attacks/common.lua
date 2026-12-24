@@ -82,21 +82,80 @@ function common.show(z, text)
   if common.avatar_sees(z) then gapi.add_msg(MsgType.warning, common.fill(text, z:name(1))) end
 end
 
+---@class DodgeTexts
+---@field target Creature
+---@field player string shown if the avatar dodges
+---@field npc string shown if someone else does
+---@field type MsgType?
+---@field reflex boolean? whether to show the text for a dodge by reflex too
+
 ---Whether the target gets out of the way of a blow, by reflex or by skill.
+---@param z Monster
+---@param opts DodgeTexts
+---@return boolean
+function common.evades(z, opts)
+  local target = opts.target
+  local reflex = target:uncanny_dodge()
+  if not reflex and not z:dodge_check(target) then return false end
+  if opts.reflex or not reflex then
+    target:add_msg({ player = opts.player, npc = opts.npc, type = opts.type or MsgType.neutral })
+  end
+  if not reflex then target:on_dodge(z, z:get_type():obj().melee_skill * 2) end
+  return true
+end
+
+---Like `evades`, with the usual texts.
 ---@param z Monster
 ---@param target Creature
 ---@return boolean
 function common.dodges(z, target)
-  if target:uncanny_dodge() then return true end
-  if not z:dodge_check(target) then return false end
-  target:add_msg({ player = locale.gettext("You dodge it!"), npc = locale.gettext("<npcname> dodges it!") })
-  target:on_dodge(z, z:get_type():obj().melee_skill * 2)
-  return true
+  return common.evades(z, {
+    target = target,
+    player = locale.gettext("You dodge it!"),
+    npc = locale.gettext("<npcname> dodges it!"),
+  })
 end
+
+---The first type for the avatar, the second for others.
+---@param target Creature
+---@param opts { avatar: MsgType, other: MsgType }
+---@return MsgType
+function common.msg_type(target, opts) return target:is_avatar() and opts.avatar or opts.other end
+
+---One of the two tiles beside a diagonal step that a vehicle blocks.
+---@param from TripointBubMs
+---@param to TripointBubMs
+---@return TripointBubMs
+function common.corner(from, to)
+  if common.one_in(2) then return TripointBubMs.new(from.x, to.y, to.z) end
+  return TripointBubMs.new(to.x, from.y, to.z)
+end
+
+---Follows the line from the monster to the target. Returns the first tile where a solid thing stops it.
+---@param z Monster
+---@param opts { target: Creature, visit: fun(pos: TripointBubMs)? } `visit` gets each tile, the blocked one too
+---@return TripointBubMs?
+function common.first_obstacle(z, opts)
+  local map = gapi.get_map()
+  local last = z:get_pos_ms()
+  for _, step in ipairs(map:find_clear_path(last, opts.target:get_pos_ms())) do
+    local turned = map:is_obstructed_by_vehicle(last, step)
+    local tile = turned and common.corner(last, step) or step
+    if opts.visit then opts.visit(tile) end
+    if turned or not map:is_passable(tile) then return tile end
+    last = tile
+  end
+  return nil
+end
+
+---The weapon in the hand of someone, if there is one.
+---@param who Character
+---@return Item?
+function common.weapon_of(who) return who:wielded_items()[1] end
 
 ---Joins each attack with the conditions that the engine checks before it calls the attack.
 ---@param attacks table<string, fun(params: MonsterAttackParams): boolean>
----@param when table<string, MonsterAttackConditions>
+---@param when table<string, MonsterAttackWhen>
 ---@return table<string, MonsterAttack>
 function common.with_conditions(attacks, when)
   local entries = {}
@@ -113,6 +172,38 @@ end
 function common.hurt(target, opts)
   local damage = DamageInstance.new(opts.type, opts.amount, 0, 1, 1)
   return target:deal_damage(opts.source, opts.part, damage):total_damage()
+end
+
+---@class StrikeTexts
+---@field player string with places for the monster, the body part and the damage
+---@field npc string
+
+---@class Strike
+---@field target Creature
+---@field part BodyPartTypeIntId
+---@field type DamageType
+---@field amount integer
+---@field hurt StrikeTexts shown if the blow hurts
+---@field blocked StrikeTexts shown if the armor stops it
+---@field npc_type MsgType of the text about someone else who is hurt
+---@field subject boolean? whether the text of `hurt` needs the plain name of the body part, not the accusative
+
+---Hits one body part and says so. Returns the damage that got through the armor.
+---@param z Monster
+---@param opts Strike
+---@return integer
+function common.strike(z, opts)
+  local target, part = opts.target, opts.part
+  local damage = common.hurt(target, { source = z, part = part, type = opts.type, amount = opts.amount })
+  local hurts = damage > 0
+  local texts = hurts and opts.hurt or opts.blocked
+  local part_name = hurts and opts.subject and gapi.body_part_name(part) or gapi.body_part_name_accusative(part)
+  target:add_msg({
+    player = common.fill(texts.player, z:name(1), part_name, damage),
+    npc = common.fill(texts.npc, z:name(1), part_name, damage),
+    type = hurts and common.msg_type(target, { avatar = MsgType.bad, other = opts.npc_type }) or MsgType.neutral,
+  })
+  return damage
 end
 
 ---The body part that something growing out of the ground hits.

@@ -11,6 +11,7 @@
 #include "calendar.h"
 #include "catalua_bindings.h"
 #include "catalua/catalua_bindings_examine_tiles.h"
+#include "catalua/monster_attack_bindings.h"
 #include "catalua_bindings_utils.h"
 #include "catalua/catalua_coord.h"
 #include "catalua/catalua_impl.h"
@@ -358,13 +359,15 @@ void cata::detail::reg_creature( sol::state &lua )
         luna::set_fx( ut, "add_msg", &cata::lua_combat::add_msg );
         DOC( "Throws the creature to a random tile nearby, which can kill it or whoever stands there. Returns false if something holds it back." );
         luna::set_fx( ut, "teleport", []( Creature & cr ) -> bool { return teleport::teleport( cr ); } );
-        DOC( "Gives an effect that body armor and other protection of a part can stop. Options: `effect`, `part`, a BodyPartTypeId, `strength` against the protection, and `duration`. Returns whether it got through." );
+        DOC( "Gives an effect that body armor and other protection of a part can stop. Options: `effect`, `part`, a BodyPartTypeId, `strength` against the protection, `duration`, and `effect_part`, the part that then has the effect, or the whole body if left out. Returns whether it got through." );
         luna::set_fx( ut, "add_env_effect", []( Creature & cr, const sol::table & opts ) -> bool {
-            static constexpr auto known = std::to_array<std::string_view>( { "effect", "part", "strength", "duration" } );
+            static constexpr auto known = std::to_array<std::string_view>( { "effect", "part", "strength", "duration", "effect_part" } );
             cata::reject_unknown_options( "Creature:add_env_effect", opts, known );
             return cr.add_env_effect( opts.get<efftype_id>( "effect" ), opts.get<bodypart_str_id>( "part" ),
-                                      opts.get<int>( "strength" ), opts.get<time_duration>( "duration" ) );
+                                      opts.get<int>( "strength" ), opts.get<time_duration>( "duration" ),
+                                      opts.get_or<bodypart_str_id>( "effect_part", bodypart_str_id::NULL_ID() ) );
         } );
+        reg_monster_attacks( ut );
         SET_FX_T( stability_roll, float() const );
 
         SET_FX_T( attitude_to, Attitude( const Creature & ) const );
@@ -632,6 +635,8 @@ void cata::detail::reg_monster( sol::state &lua )
             luna::bases<Creature>(),
             luna::no_constructor
         );
+
+        reg_monster_attacks( ut );
 
         // Members
         SET_MEMB( friendly );
@@ -942,6 +947,8 @@ void cata::detail::reg_character( sol::state &lua )
             luna::bases<Creature>(),
             luna::no_constructor
         );
+
+        reg_monster_attacks( ut );
 
         // Members
         SET_MEMB( name );

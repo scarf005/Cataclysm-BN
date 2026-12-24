@@ -40,6 +40,8 @@ void cata::detail::reg_ui_elements( sol::state &lua )
         DOC( "Adds an entry with desc and col(third `string`). col is additional text on the right of the entry name." );
         luna::set_fx( ut, "add_w_col", []( uilist & ui, int retval, const std::string & text,
         const std::string & desc, const std::string col ) { ui.addentry_col( retval, true, MENU_AUTOASSIGN, text, col, desc ); } );
+        DOC( "Whether the player can leave the menu without a choice. Default is `true`." );
+        luna::set_fx( ut, "allow_cancel", []( uilist & ui, bool value ) { ui.allow_cancel = value; } );
         DOC( "Position of the entry under the cursor, counted from 0. Set it before the query to start there." );
         luna::set( ut, "selected", &uilist::selected );
         DOC( "Entries from uilist. Remember, in lua, the first element of vector is `entries[1]`, not `entries[0]`." );

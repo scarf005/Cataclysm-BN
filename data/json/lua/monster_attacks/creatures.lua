@@ -7,23 +7,30 @@ local effect_ai_controlled = EffectTypeId.new("ai_controlled")
 local effect_dermatik = EffectTypeId.new("dermatik")
 local effect_downed = EffectTypeId.new("downed")
 local effect_fearparalyze = EffectTypeId.new("fearparalyze")
+local effect_shrieking = EffectTypeId.new("shrieking")
 local effect_slimed = EffectTypeId.new("slimed")
 local mon_blob = MonsterTypeId.new("mon_blob")
 local mon_blob_brain = MonsterTypeId.new("mon_blob_brain")
 local mon_blob_large = MonsterTypeId.new("mon_blob_large")
 local mon_blob_small = MonsterTypeId.new("mon_blob_small")
+local mon_leech_blossom = MonsterTypeId.new("mon_leech_blossom")
+local mon_leech_root_drone = MonsterTypeId.new("mon_leech_root_drone")
+local mon_leech_root_runner = MonsterTypeId.new("mon_leech_root_runner")
+local mon_leech_stalk = MonsterTypeId.new("mon_leech_stalk")
+local mon_skeletal_minion = MonsterTypeId.new("mon_zombie_skeltal_minion")
 local mon_zombie_dancer = MonsterTypeId.new("mon_zombie_dancer")
 local mon_zombie_jackson = MonsterTypeId.new("mon_zombie_jackson")
 local skill_melee = SkillId.new("melee")
 local skill_unarmed = SkillId.new("unarmed")
 local species_blob = SpeciesTypeId.new("BLOB")
+local species_leech_plant = SpeciesTypeId.new("LEECH_PLANT")
 local species_zombie = SpeciesTypeId.new("ZOMBIE")
 local trait_acidblood = MutationBranchId.new("ACIDBLOOD")
 local trait_paraimmune = MutationBranchId.new("PARAIMMUNE")
 local trait_tail_cattle = MutationBranchId.new("TAIL_CATTLE")
 
 local attacks = {}
----@type table<string, MonsterAttackConditions>
+---@type table<string, MonsterAttackWhen>
 local when = {}
 
 ---How hard the target swats at a bug that lands on them.
@@ -314,6 +321,122 @@ function attacks.FLESH_GOLEM(params)
     player = fill(locale.gettext("Your %1$s is battered for %2$d damage!"), gapi.body_part_name(part), damage),
   })
   target:on_hit(z, part)
+  return true
+end
+
+---The bird repeats what it has heard.
+---@param z Monster
+local function chatter(z)
+  local kind = z:get_type():str()
+  local speech = gapi.get_speech(kind)
+  common.sound(z, { volume = speech.volume, category = "speech", text = speech.text, id = "speech", variant = kind })
+end
+
+when.PARROT = { { with_effect = "shrieking" }, { without_effect = "shrieking", one_in = 20 } }
+---@param params MonsterAttackParams
+function attacks.PARROT(params)
+  local z = params.monster
+  if not z:has_effect(effect_shrieking) then
+    chatter(z)
+    return true
+  end
+  common.sound(z, {
+    volume = "120 dB",
+    category = "alert",
+    text = locale.gettext("a piercing wail!"),
+    id = "shout",
+    variant = "wail",
+  })
+  z:mod_moves(-40)
+  return false
+end
+
+when.PARROT_AT_DANGER = { has_target = true, one_in = 20 }
+---@param params MonsterAttackParams
+function attacks.PARROT_AT_DANGER(params)
+  chatter(params.monster)
+  return true
+end
+
+-- Raises up to five skeletons, and at least one if there is room.
+when.DOOT = { armed = true }
+---@param params MonsterAttackParams
+function attacks.DOOT(params)
+  local z = params.monster
+  z:mod_moves(-300)
+  local seen = common.avatar_sees(z)
+  if seen then gapi.add_msg(fill(locale.gettext("The %s doots its trumpet!"), z:name(1))) end
+  local pos = z:get_pos_ms()
+  local spooks = 0
+  for _, p in ipairs(gapi.get_map():points_in_radius(pos, 2)) do
+    if spooks == 5 then break end
+    if gapi.is_empty(p) and (spooks == 0 or one_in(common.tile_distance(pos, p) + 3)) then
+      if seen then gapi.add_msg(locale.gettext("A spooky skeleton rises from the ground!")) end
+      gapi.place_critter_at(mon_skeletal_minion, p)
+      spooks = spooks + 1
+    end
+  end
+  common.sound(z, {
+    volume = "140 dB",
+    category = "music",
+    text = locale.gettext("DOOT."),
+    id = "music_instrument",
+    variant = "trumpet",
+  })
+  return true
+end
+
+-- Egg pods hatch leeches when they see a target. The queen does it at any time, and may take root anew.
+---@param params MonsterAttackParams
+function attacks.LEECH_SPAWNER(params)
+  local z = params.monster
+  local is_queen = z:has_flag(MonsterFlag.QUEEN)
+  if not is_queen and not z:attack_target() then return false end
+  local roaming = 0
+  for _, leech in ipairs(gapi.get_monsters_if({ species_ids = { species_leech_plant } })) do
+    if not leech:has_flag(MonsterFlag.IMMOBILE) then roaming = roaming + 1 end
+  end
+  if roaming > 30 then return false end
+  local seen = common.avatar_sees(z)
+  local hatches = gapi.rng(1, 4)
+  local kind = one_in(3) and mon_leech_root_runner or mon_leech_root_drone
+  for _ = 1, hatches do
+    local leech = gapi.place_critter_around(kind, z:get_pos_ms(), 1)
+    if leech then
+      if seen then
+        local text = locale.gettext("An egg pod ruptures and a %s crawls out from the remains!")
+        gapi.add_msg(MsgType.warning, fill(text, leech:name(1)))
+      end
+      if is_queen and one_in(10) then
+        z:poly(mon_leech_stalk)
+        if seen then
+          gapi.add_msg(MsgType.warning, locale.gettext("Resplendent fronds emerge from the still intact pods!"))
+        end
+        return true
+      end
+    end
+  end
+  -- An egg pod does not survive this.
+  if not is_queen then z:set_hp(0) end
+  return true
+end
+
+-- Without a queen nearby, a leech plant becomes one.
+---@param params MonsterAttackParams
+function attacks.MON_LEECH_EVOLUTION(params)
+  local z = params.monster
+  if z:has_flag(MonsterFlag.QUEEN) then return true end
+  local nearby = gapi.get_monsters_if({
+    species_ids = { species_leech_plant },
+    within = { pos = z:get_pos_ms(), range = 44 },
+  })
+  for _, leech in ipairs(nearby) do
+    if leech:has_flag(MonsterFlag.QUEEN) then return true end
+  end
+  local seen = common.avatar_sees(z)
+  z:poly(mon_leech_blossom)
+  z:set_hp(z:get_hp_max())
+  if seen then gapi.add_msg(MsgType.warning, fill(locale.gettext("The %s blooms into flowers!"), z:name(1))) end
   return true
 end
 

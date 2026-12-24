@@ -701,9 +701,12 @@ game = {}
 ---@field clear_shot integer? its target is this close and nothing solid stands between them
 ---@field one_in integer? happens one time in this many
 
+---Conditions that must all hold, or a list of several such sets, of which one is enough.
+---@alias MonsterAttackWhen MonsterAttackConditions | MonsterAttackConditions[]
+
 ---@class MonsterAttackTable
 ---@field attack fun(params: MonsterAttackParams): boolean
----@field when MonsterAttackConditions?
+---@field when MonsterAttackWhen?
 
 ---@alias MonsterAttack (fun(params: MonsterAttackParams): boolean) | MonsterAttackTable
 

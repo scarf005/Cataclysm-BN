@@ -118,7 +118,7 @@ auto lua_mattack_actor::read(const mattack_id& id, const sol::object& entry) -> 
 }
 
 auto lua_mattack_actor::call(monster& z) const -> bool {
-    if (!when.met_by(z)) { return false; }
+    if (!cata::any_met_by(when, z)) { return false; }
     try {
         auto lua = sol::state_view(func.lua_state());
         auto params = lua.create_table();

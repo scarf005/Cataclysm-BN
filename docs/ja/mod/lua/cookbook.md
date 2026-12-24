@@ -93,6 +93,12 @@ game.monster_attack_functions["my_squeak"] = {
 目標に関する条件は目標がいなければ満たされないため、`has_target` を併記する必要はありません。ゲームは読み込み時にテーブルを
 一度だけ読み取ります。未知の条件や誤った値があるとエラーになり、その攻撃は登録されません。
 
+`when` にはこのようなテーブルのリストも書けます。その場合は、どれか一つのテーブルの条件がすべて満たされれば十分です。
+
+```lua
+when = { { with_effect = "shrieking" }, { one_in = 20 } }
+```
+
 ### 攻撃の置き換え
 
 ゲーム本体の Lua による攻撃は `data/json/lua/monster_attacks.lua` と `data/json/lua/monster_attacks/` にあります。MOD が同じ ID で関数を登録すると、その ID

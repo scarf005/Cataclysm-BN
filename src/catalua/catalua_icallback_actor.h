@@ -9,6 +9,7 @@
 #include "type_id.h"
 
 #include <string>
+#include <vector>
 
 class spell;
 class Character;
@@ -43,13 +44,13 @@ public:
 class lua_mattack_actor: public mattack_actor {
 private:
     sol::protected_function func;
-    /// Checked before each call, without Lua.
-    cata::attack_conditions when;
+    /// Checked before each call, without Lua. One of them is enough.
+    std::vector<cata::attack_conditions> when;
 
 public:
     struct options {
         sol::protected_function attack;
-        cata::attack_conditions when = {};
+        std::vector<cata::attack_conditions> when = {};
     };
     lua_mattack_actor(const mattack_id& id, options&& opts);
     /// Reads an entry of `game.monster_attack_functions`: a function, or a table with the function

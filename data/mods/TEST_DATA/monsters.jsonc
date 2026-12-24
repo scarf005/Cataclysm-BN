@@ -339,4 +339,33 @@
     "name": { "str": "test fungal hedgerow" },
     "description": "This monster exists only for testing purposes.",
   },
+  {
+    "id": "mon_test_riotbot",
+    "copy-from": "mon_riotbot",
+    "type": "MONSTER",
+    "name": { "str": "test riotbot" },
+    "description": "This monster exists only for testing purposes.",
+  },
+  {
+    "id": "mon_test_leech_plant",
+    "copy-from": "mon_leech_stalk",
+    "type": "MONSTER",
+    "name": { "str": "test leech plant" },
+    "description": "This monster exists only for testing purposes.",
+  },
+  {
+    "id": "mon_test_leech_queen",
+    "copy-from": "mon_leech_blossom",
+    "type": "MONSTER",
+    "name": { "str": "test leech queen" },
+    "description": "This monster exists only for testing purposes.",
+  },
+  {
+    "id": "mon_test_striker",
+    "copy-from": "debug_mon",
+    "type": "MONSTER",
+    "name": { "str": "test striker" },
+    "description": "This monster exists only for testing purposes.",
+    "special_attacks": [["BIO_OP_IMPALE", 5], ["LUNGE", 5], ["LONGSWIPE", 5], ["STRETCH_BITE", 5]],
+  },
 ]

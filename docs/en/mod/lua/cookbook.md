@@ -1212,6 +1212,12 @@ The conditions on the target need one, so `has_target` is not necessary with the
 The game reads the table once, when it loads. An unknown condition or a wrong value
 is an error, and the attack is not registered.
 
+`when` can also be a list of such tables. Then it is enough that all conditions of one of them hold:
+
+```lua
+when = { { with_effect = "shrieking" }, { one_in = 20 } }
+```
+
 ### Replacing an attack
 
 The attacks of the game that are written in Lua are in

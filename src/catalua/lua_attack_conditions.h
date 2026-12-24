@@ -5,6 +5,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 class monster;
 
@@ -35,7 +36,12 @@ struct attack_conditions {
     auto met_by(monster& attacker) const -> bool;
 };
 
-/// Reads the `when` table of the attack `id`. Fails on a key or a value that it does not take.
-auto read_attack_conditions(const std::string& id, const sol::table& when) -> attack_conditions;
+/// Reads the `when` table of the attack `id`: conditions that must all hold, or a list of several
+/// such tables, of which one is enough. Fails on a key or a value that it does not take.
+auto read_attack_conditions(const std::string& id, const sol::table& when)
+    -> std::vector<attack_conditions>;
+
+/// Whether all conditions of one of the sets hold, or there are none.
+auto any_met_by(const std::vector<attack_conditions>& sets, monster& attacker) -> bool;
 
 } // namespace cata

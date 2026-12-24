@@ -93,6 +93,12 @@ game.monster_attack_functions["my_squeak"] = {
 목표에 관한 조건은 목표가 있어야 맞으므로 `has_target`을 함께 적을 필요가 없습니다. 게임은 불러올 때 테이블을 한 번만
 읽습니다. 모르는 조건이나 잘못된 값이 있으면 오류가 나고 공격이 등록되지 않습니다.
 
+`when`에는 이런 테이블의 목록도 쓸 수 있습니다. 이때는 그중 한 테이블의 조건만 모두 맞으면 됩니다.
+
+```lua
+when = { { with_effect = "shrieking" }, { one_in = 20 } }
+```
+
 ### 공격 바꾸기
 
 게임에 들어 있는 Lua 공격은 `data/json/lua/monster_attacks.lua`와 `data/json/lua/monster_attacks/`에 있습니다. 모드가 같은 ID로 함수를 등록하면 그 ID를 쓰는 모든

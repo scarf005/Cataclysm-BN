@@ -2,7 +2,9 @@
 
 local common = require("lua/monster_attacks/common")
 local one_in, distance, fill, sound = common.one_in, common.distance, common.fill, common.sound
+local weapon_of = common.weapon_of
 
+local bio_uncanny_dodge = BionicDataId.new("bio_uncanny_dodge")
 local effect_assisted = EffectTypeId.new("assisted")
 local effect_countdown = EffectTypeId.new("countdown")
 local effect_drone_marker = EffectTypeId.new("drone_marker")
@@ -10,6 +12,7 @@ local effect_eyebot_depleted = EffectTypeId.new("eyebot_depleted")
 local effect_got_checked = EffectTypeId.new("got_checked")
 local effect_laserlocked = EffectTypeId.new("laserlocked")
 local effect_targeted = EffectTypeId.new("targeted")
+local flag_no_unwield = JsonFlagId.new("NO_UNWIELD")
 local item_badge_doctor = ItypeId.new("badge_doctor")
 local item_handcuffs = ItypeId.new("e_handcuffs")
 local item_manhack = ItypeId.new("bot_manhack")
@@ -19,10 +22,6 @@ local trait_churl = MutationBranchId.new("PROF_CHURL")
 local attacks = {}
 ---@type table<string, MonsterAttackConditions>
 local when = {}
-
----@param who Character
----@return Item?
-local function weapon_of(who) return who:wielded_items()[1] end
 
 ---@param who Character
 ---@return boolean
@@ -642,6 +641,7 @@ function attacks.MULTI_ROBOT(params)
   local target = pick_target(z, { range = 48, trail = true })
   if not target then return false end
   local dist = distance(z, target)
+  local you = target:as_avatar()
   local cap = weapon_cap(z, { target = target, rating = target:power_rating() })
   if dist <= 15 then
     if cap < 1 then return false end
@@ -650,13 +650,219 @@ function attacks.MULTI_ROBOT(params)
     -- A target not worth a grenade is too far for the rifle.
     if cap < 1 then return false end
     if cap >= 2 then shoot(z, { target = target, weapon = grenade_launcher() }) end
-  elseif dist < 50 and ((target:is_avatar() and target:as_avatar().in_vehicle) or z.friendly ~= 0 or cap > 4) then
+  elseif dist < 50 and ((you and you.in_vehicle) or z.friendly ~= 0 or cap > 4) then
     -- Primary only kicks in if you're in a vehicle or are big enough to be mistaken for one.
     -- Or if you've hacked it so the turret's on your side.  ;-)
     shoot(z, { target = target, weapon = missile_tube() })
   else
     return false
   end
+  return true
+end
+
+---@param params MonsterAttackParams
+function attacks.GENERATOR(params)
+  local z = params.monster
+  sound(z, { volume = "90 dB", category = "activity", text = "hmmmm" })
+  if gapi.once_every(TimeDuration.from_minutes(1)) and z:get_hp() < z:get_hp_max() then z:heal(1, false) end
+  return true
+end
+
+---@param z Monster
+---@param opts { volume: string, text: string }
+local function speak(z, opts)
+  sound(z, {
+    volume = opts.volume,
+    category = "electronic_speech",
+    text = opts.text,
+    id = "speech",
+    variant = z:get_type():str(),
+  })
+end
+
+---@param z Monster
+---@param opts { field: string, radius: integer }
+local function release_gas(z, opts)
+  gapi.get_map():spread_field({
+    pos = z:get_pos_ms(),
+    radius = opts.radius,
+    field = FieldTypeId.new(opts.field):int_id(),
+    min = 1,
+    max = 3,
+    walkable_within = 3,
+  })
+end
+
+---Whether the avatar gets out of the handcuffs before they close.
+---@param you Avatar
+---@return boolean
+local function slips_cuffs(you)
+  local trigger = bio_uncanny_dodge:obj().power_trigger
+  local by_reflex = you:has_active_bionic(bio_uncanny_dodge) and you:get_power_level() > trigger and not one_in(3)
+  local by_dexterity = you.dex_cur > 13 and not one_in(you.dex_cur - 11)
+  if by_reflex then you:mod_power_level(Energy.from_joule(-trigger:to_joule())) end
+  return by_reflex or by_dexterity
+end
+
+---@param z Monster
+---@param you Avatar
+local function arrest(z, you)
+  z.anger = 0
+  local pos = you:get_pos_ms()
+  local cuffs = you:create_item(item_handcuffs, item_handcuffs:obj():maximum_charges())
+  cuffs:set_age(gapi.current_turn() - gapi.start_of_cataclysm())
+  cuffs:activate()
+  cuffs:set_var_num("HANDCUFFS_X", pos.x)
+  cuffs:set_var_num("HANDCUFFS_Y", pos.y)
+  if slips_cuffs(you) then
+    gapi.add_msg(
+      MsgType.good,
+      locale.gettext(
+        "You deftly slip out of the handcuffs just as the robot closes them.  The robot didn't seem to notice!"
+      )
+    )
+  else
+    cuffs:set_flag(flag_no_unwield)
+    you:wield(cuffs)
+    you:mod_moves(-300)
+    gapi.add_msg(locale.gettext("The robot puts handcuffs on you."))
+  end
+  -- One sound with a long text, rather than a whole bunch of sounds in sequence.
+  speak(z, {
+    volume = "60 dB",
+    text = locale.gettext(
+      "You are under arrest, citizen.  You have the right to remain silent.  If you do not remain silent, anything you say may be used against you in a court of law. You have the right to an attorney.  If you cannot afford an attorney, one will be provided at no cost to you.  You may have your attorney present during any questioning. If you do not understand these rights, an officer will explain them in greater detail when taking you into custody. Do not attempt to flee or to remove the handcuffs, citizen.  That can be dangerous to your health."
+    ),
+  })
+  z:mod_moves(-300)
+end
+
+---Lets the player choose how to answer the riotbot.
+---@param you Avatar
+---@return "arrest" | "resist" | "trick" | nil
+local function answer_arrest(you)
+  local options = {
+    { answer = "arrest", key = "a", text = locale.gettext("Allow yourself to be arrested.") },
+    { answer = "resist", key = "r", text = locale.gettext("Resist arrest!") },
+  }
+  if you.int_cur > 12 or (you.int_cur > 10 and not one_in(you.int_cur - 8)) then
+    table.insert(options, { answer = "trick", key = "t", text = locale.gettext("Feign death.") })
+  end
+  local menu = UiList.new()
+  menu:allow_cancel(false)
+  menu:text(locale.gettext("The riotbot orders you to present your hands and be cuffed."))
+  for i, option in ipairs(options) do
+    menu:add(i, option.text)
+    assert(menu.entries[i]):set_hotkey(option.key)
+  end
+  local chosen = options[menu:query()]
+  return chosen and chosen.answer
+end
+
+---@param z Monster
+---@param you Avatar
+local function confront(z, you)
+  speak(z, {
+    volume = "70 dB",
+    text = locale.gettext("Please stay in place, citizen, do not make any movements!"),
+  })
+  -- We need to come closer and arrest.
+  if not z:is_adjacent(you, false) then return end
+  -- Strain the atmosphere, forcing the player to wait. Let the player feel the power of law!
+  if not one_in(10) then
+    gapi.add_msg(locale.gettext("The robot carefully scans you."))
+    return
+  end
+
+  local answer = answer_arrest(you)
+  if answer == "arrest" then
+    arrest(z, you)
+    return
+  end
+  if answer == "trick" then
+    if not one_in(you.int_cur - 10) then
+      gapi.add_msg(
+        MsgType.good,
+        locale.gettext(
+          "You fall to the ground and feign a sudden convulsive attack.  Though you're obviously still alive, the riotbot cannot tell the difference between your 'attack' and a potentially fatal medical condition.  It backs off, signaling for medical help."
+        )
+      )
+      z:mod_moves(-300)
+      z.anger = -gapi.rng(0, 50)
+      return
+    end
+    gapi.add_msg(MsgType.bad, locale.gettext("Your awkward movements do not fool the riotbot."))
+    you:mod_moves(-100)
+  end
+  if answer then
+    gapi.add_msg(MsgType.bad, locale.gettext("The robot sprays tear gas!"))
+    z:mod_moves(-200)
+    release_gas(z, { field = "fd_tear_gas", radius = 2 })
+  end
+end
+
+---A flash that blinds whoever stands in its way.
+---@param z Monster
+---@param target Creature
+local function flash(z, target)
+  z:mod_moves(-50)
+  -- A precautionary shot scatters. A damaged robot aims.
+  local scatter = distance(z, target) // 4 + 1
+  if z:get_hp() < z:get_hp_max() then scatter = 1 end
+  local function offset() return gapi.rng(0, scatter) - gapi.rng(0, scatter) end
+  local to = target:get_pos_ms()
+  local dest = TripointBubMs.new(to.x + offset(), to.y + offset(), to.z)
+  --~ Sound of a riotbot using its blinding flash
+  sound(z, { volume = "50 dB", category = "combat", text = locale.gettext("fzzzzzt"), id = "misc", variant = "flash" })
+  local map = gapi.get_map()
+  local dazzling = FieldTypeId.new("fd_dazzling"):int_id()
+  local last = z:get_pos_ms()
+  for _, p in ipairs(gapi.line_to(last, dest, 0)) do
+    if not map:is_transparent(p) or map:is_obscured_by_vehicle(last, p) then break end
+    map:add_field_at(p, dazzling, 1, TimeDuration.from_turns(0))
+    last = p
+  end
+end
+
+when.RIOTBOT = { has_target = true }
+---@param params MonsterAttackParams
+function attacks.RIOTBOT(params)
+  local z = params.monster
+  local target = z:attack_target()
+  if not target then return false end
+  if gapi.once_every(TimeDuration.from_minutes(1)) then release_gas(z, { field = "fd_relax_gas", radius = 4 }) end
+
+  -- Already arrested? And yes, someone without hands is not going to be arrested.
+  local foe = target:as_character()
+  if foe and (is_cuffed(foe) or not foe:has_two_arms()) then
+    z.anger = 0
+    if gapi.once_every(TimeDuration.from_turns(25)) then
+      speak(z, {
+        volume = "70 dB",
+        text = locale.gettext("Halt and submit to arrest, citizen!  The police will be here any moment."),
+      })
+    end
+    return true
+  end
+
+  local agro = z:get_type():obj().agro
+  if z.anger < agro then
+    z.anger = z.anger + common.whole(agro / 20)
+    return true
+  end
+
+  -- We need empty hands to arrest.
+  local you = target:as_avatar()
+  if you and not you:is_armed() then
+    confront(z, you)
+    return true
+  end
+
+  if gapi.once_every(TimeDuration.from_turns(5)) then
+    speak(z, { volume = "80 dB", text = locale.gettext("Empty your hands and hold your position, citizen!") })
+  end
+  local dist = distance(z, target)
+  if dist > 5 and dist < 18 and one_in(10) then flash(z, target) end
   return true
 end
 
