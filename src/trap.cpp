@@ -281,11 +281,6 @@ tr_bubblewrap,
 tr_glass,
 tr_cot,
 tr_funnel,
-tr_metal_funnel,
-tr_makeshift_funnel,
-tr_leather_funnel,
-tr_rollmat,
-tr_fur_rollmat,
 tr_beartrap,
 tr_beartrap_buried,
 tr_nailboard,
@@ -293,10 +288,7 @@ tr_caltrops,
 tr_caltrops_glass,
 tr_tripwire,
 tr_crossbow,
-tr_shotgun_2,
-tr_shotgun_2_1,
 tr_shotgun_1,
-tr_engine,
 tr_blade,
 tr_landmine,
 tr_landmine_buried,
@@ -311,7 +303,6 @@ tr_portal,
 tr_ledge,
 tr_boobytrap,
 tr_temple_flood,
-tr_temple_toggle,
 tr_glow,
 tr_hum,
 tr_shadow,
@@ -377,11 +368,6 @@ void trap::finalize_all()
     tr_glass = trapfind( "tr_glass" );
     tr_cot = trapfind( "tr_cot" );
     tr_funnel = trapfind( "tr_funnel" );
-    tr_metal_funnel = trapfind( "tr_metal_funnel" );
-    tr_makeshift_funnel = trapfind( "tr_makeshift_funnel" );
-    tr_leather_funnel = trapfind( "tr_leather_funnel" );
-    tr_rollmat = trapfind( "tr_rollmat" );
-    tr_fur_rollmat = trapfind( "tr_fur_rollmat" );
     tr_beartrap = trapfind( "tr_beartrap" );
     tr_beartrap_buried = trapfind( "tr_beartrap_buried" );
     tr_nailboard = trapfind( "tr_nailboard" );
@@ -389,10 +375,7 @@ void trap::finalize_all()
     tr_caltrops_glass = trapfind( "tr_caltrops_glass" );
     tr_tripwire = trapfind( "tr_tripwire" );
     tr_crossbow = trapfind( "tr_crossbow" );
-    tr_shotgun_2 = trapfind( "tr_shotgun_2" );
-    tr_shotgun_2_1 = trapfind( "tr_shotgun_2_1" );
     tr_shotgun_1 = trapfind( "tr_shotgun_1" );
-    tr_engine = trapfind( "tr_engine" );
     tr_blade = trapfind( "tr_blade" );
     tr_landmine = trapfind( "tr_landmine" );
     tr_landmine_buried = trapfind( "tr_landmine_buried" );
@@ -407,7 +390,6 @@ void trap::finalize_all()
     tr_ledge = trapfind( "tr_ledge" );
     tr_boobytrap = trapfind( "tr_boobytrap" );
     tr_temple_flood = trapfind( "tr_temple_flood" );
-    tr_temple_toggle = trapfind( "tr_temple_toggle" );
     tr_glow = trapfind( "tr_glow" );
     tr_hum = trapfind( "tr_hum" );
     tr_shadow = trapfind( "tr_shadow" );

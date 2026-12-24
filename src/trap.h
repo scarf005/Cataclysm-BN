@@ -30,39 +30,8 @@ namespace trapfunc
 // item is the item that triggered the trap,
 // creature and item can be nullptr.
 bool none( const tripoint_bub_ms &, Creature *, item * );
-bool bubble( const tripoint_bub_ms &p, Creature *c, item *i );
-bool glass( const tripoint_bub_ms &p, Creature *c, item *i );
-bool cot( const tripoint_bub_ms &p, Creature *c, item *i );
-bool beartrap( const tripoint_bub_ms &p, Creature *c, item *i );
-bool snare_light( const tripoint_bub_ms &p, Creature *c, item *i );
-bool snare_heavy( const tripoint_bub_ms &p, Creature *c, item *i );
-bool board( const tripoint_bub_ms &p, Creature *c, item *i );
-bool caltrops( const tripoint_bub_ms &p, Creature *c, item *i );
-bool caltrops_glass( const tripoint_bub_ms &p, Creature *c, item *i );
-bool tripwire( const tripoint_bub_ms &p, Creature *c, item *i );
-bool crossbow( const tripoint_bub_ms &p, Creature *c, item *i );
-bool shotgun( const tripoint_bub_ms &p, Creature *c, item *i );
-bool blade( const tripoint_bub_ms &p, Creature *c, item *i );
-bool landmine( const tripoint_bub_ms &p, Creature *c, item *i );
-bool telepad( const tripoint_bub_ms &p, Creature *c, item *i );
-bool goo( const tripoint_bub_ms &p, Creature *c, item *i );
-bool dissector( const tripoint_bub_ms &p, Creature *c, item *i );
-bool sinkhole( const tripoint_bub_ms &p, Creature *c, item *i );
-bool pit( const tripoint_bub_ms &p, Creature *c, item *i );
-bool pit_spikes( const tripoint_bub_ms &p, Creature *c, item *i );
-bool pit_glass( const tripoint_bub_ms &p, Creature *c, item *i );
-bool lava( const tripoint_bub_ms &p, Creature *c, item *i );
-bool portal( const tripoint_bub_ms &p, Creature *c, item *i );
 bool ledge( const tripoint_bub_ms &p, Creature *c, item *i );
-bool boobytrap( const tripoint_bub_ms &p, Creature *c, item *i );
-bool temple_flood( const tripoint_bub_ms &p, Creature *c, item *i );
-bool temple_toggle( const tripoint_bub_ms &p, Creature *c, item *i );
-bool glow( const tripoint_bub_ms &p, Creature *c, item *i );
-bool hum( const tripoint_bub_ms &p, Creature *c, item *i );
-bool shadow( const tripoint_bub_ms &p, Creature *c, item *i );
 bool map_regen( const tripoint_bub_ms &p, Creature *c, item *i );
-bool drain( const tripoint_bub_ms &p, Creature *c, item *i );
-bool snake( const tripoint_bub_ms &p, Creature *c, item *i );
 bool cast_spell( const tripoint_bub_ms &p, Creature *critter, item * );
 bool lua( const tripoint_bub_ms &p, Creature *target, item *trap );
 } // namespace trapfunc
@@ -287,11 +256,6 @@ tr_bubblewrap,
 tr_glass,
 tr_cot,
 tr_funnel,
-tr_metal_funnel,
-tr_makeshift_funnel,
-tr_leather_funnel,
-tr_rollmat,
-tr_fur_rollmat,
 tr_beartrap,
 tr_beartrap_buried,
 tr_nailboard,
@@ -299,10 +263,7 @@ tr_caltrops,
 tr_caltrops_glass,
 tr_tripwire,
 tr_crossbow,
-tr_shotgun_2,
-tr_shotgun_2_1,
 tr_shotgun_1,
-tr_engine,
 tr_blade,
 tr_landmine,
 tr_landmine_buried,
@@ -318,7 +279,6 @@ tr_portal,
 tr_ledge,
 tr_boobytrap,
 tr_temple_flood,
-tr_temple_toggle,
 tr_glow,
 tr_hum,
 tr_shadow,
