@@ -52,9 +52,10 @@ TEST_CASE("activity skip wait timing", "[.][benchmark][activity]") {
     // Restore the globals cached from options and the map size after the overrides below are
     // undone.
     const auto recache = on_out_of_scope([] {
-        clear_all_state();
         get_options().cache_to_globals();
         g->resize_reality_bubble_to(get_option<int>("REALITY_BUBBLE_SIZE"));
+        // The new size asks for submaps, so this comes last.
+        clear_all_state();
     });
     const auto extra_options = override_options(env_or("PROFILE_OPTS", ""));
     get_options().cache_to_globals();
