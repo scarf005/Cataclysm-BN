@@ -4659,6 +4659,8 @@ bool game::save( bool quitting )
     }
 
     try {
+        // Queued squares can add notes, which the server does not take while a save is open.
+        submap_loader.drain_lazy_loads();
         world->start_save_tx();
     } catch( const std::exception &err ) {
         // Not in the block below, because a hook of the save can ask for another one.
