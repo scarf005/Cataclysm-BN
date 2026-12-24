@@ -34,17 +34,6 @@ enum requirement_check_result : int {
     RETURN_EARLY       //another activity like a fetch activity has been started.
 };
 
-enum butcher_type : int {
-    BUTCHER,        // quick butchery
-    BUTCHER_FULL,   // full workshop butchery
-    F_DRESS,        // field dressing a corpse
-    SKIN,           // skinning a corpse
-    QUARTER,        // quarter a corpse
-    BLEED,          // bleed a corpse
-    DISMEMBER,      // destroy a corpse
-    DISSECT         // dissect a corpse for CBMs
-};
-
 enum class do_activity_reason : int {
     CAN_DO_CONSTRUCTION,    // Can do construction.
     CAN_DO_FETCH,           // Can do fetch - this is usually the default result for fetch task
@@ -104,30 +93,10 @@ struct activity_reason_info {
     }
 };
 
-enum class butchery_possibility : int {
-    yes = 0,
-    need_confirmation,
-    never,
-    not_this
-};
-
-struct butchery_setup {
-    std::vector<std::string> problems;
-    std::vector<std::string> info;
-    butchery_possibility can_do;
-    int move_cost;
-    butcher_type type;
-};
-
-butchery_setup consider_butchery( const item &corpse_item, player &u, butcher_type action );
-int butcher_time_to_cut( const item &corpse_item, butcher_type action );
-
 // activity_item_handling.cpp
-void activity_on_turn_drop();
 void activity_on_turn_move_loot( player_activity &act, player &p );
 //return true if there is an activity that can be done potentially, return false if no work can be found.
 bool generic_multi_activity_handler( player_activity &act, player &p, bool check_only = false );
-void activity_on_turn_fetch( player_activity &, player *p );
 void activity_on_turn_wear( player_activity &act, player &p );
 
 enum class consume_type : bool { FOOD, DRINK };
@@ -173,20 +142,12 @@ bool resume_for_multi_activities( player &p );
 /** activity_do_turn functions: */
 void craft_do_turn( player_activity *act, player *p );
 void fill_liquid_do_turn( player_activity *act, player *p );
-void drop_do_turn( player_activity *act, player *p );
-void stash_do_turn( player_activity *act, player *p );
-void pulp_do_turn( player_activity *act, player *p );
-void game_do_turn( player_activity *act, player *p );
-void generic_game_do_turn( player_activity *act, player *p );
-void churn_do_turn( player_activity *act, player *p );
-void start_fire_do_turn( player_activity *act, player *p );
 void multiple_chop_planks_do_turn( player_activity *act, player *p );
 void wear_do_turn( player_activity *act, player *p );
 void eat_menu_do_turn( player_activity *act, player *p );
 void consume_food_menu_do_turn( player_activity *act, player *p );
 void consume_drink_menu_do_turn( player_activity *act, player *p );
 void consume_meds_menu_do_turn( player_activity *act, player *p );
-void move_items_do_turn( player_activity *act, player *p );
 void multiple_farm_do_turn( player_activity *act, player *p );
 void multiple_fish_do_turn( player_activity *act, player *p );
 void multiple_construction_do_turn( player_activity *act, player *p );
@@ -201,48 +162,19 @@ void travel_do_turn( player_activity *act, player *p );
 void adv_inventory_do_turn( player_activity *act, player *p );
 void armor_layers_do_turn( player_activity *act, player *p );
 void atm_do_turn( player_activity *act, player *p );
-void cracking_do_turn( player_activity *act, player *p );
-void repair_item_do_turn( player_activity *act, player *p );
-void butcher_do_turn( player_activity *act, player *p );
-void find_mount_do_turn( player_activity *act, player *p );
 void tidy_up_do_turn( player_activity *act, player *p );
 void fertilize_plot_do_turn( player_activity *act, player *p );
-void try_sleep_do_turn( player_activity *act, player *p );
-void operation_do_turn( player_activity *act, player *p );
-void robot_control_do_turn( player_activity *act, player *p );
-void tree_communion_do_turn( player_activity *act, player *p );
-void spellcasting_do_turn( player_activity *act, player *p );
-void study_spell_do_turn( player_activity *act, player *p );
-void read_do_turn( player_activity *act, player *p );
 
 // defined in activity_handlers.cpp
 extern const std::map< activity_id, std::function<void( player_activity *, player * )> >
 do_turn_functions;
 
 /** activity_finish functions: */
-void butcher_finish( player_activity *act, player *p );
-void firstaid_finish( player_activity *act, player *p );
-void longsalvage_finish( player_activity *act, player *p );
-void pulp_finish( player_activity *act, player *p );
-void reload_finish( player_activity *act, player *p );
-void start_fire_finish( player_activity *act, player *p );
 void vehicle_finish( player_activity *act, player *p );
-void cracking_finish( player_activity *act, player *p );
-void repair_item_finish( player_activity *act, player *p );
-void mend_item_finish( player_activity *act, player *p );
-void gunmod_add_finish( player_activity *act, player *p );
-void read_finish( player_activity *act, player *p );
-void try_sleep_finish( player_activity *act, player *p );
-void operation_finish( player_activity *act, player *p );
-void hand_crank_finish( player_activity *act, player *p );
 void atm_finish( player_activity *act, player *p );
 void eat_menu_finish( player_activity *act, player *p );
-void unload_mag_finish( player_activity *act, player *p );
-void robot_control_finish( player_activity *act, player *p );
 void spellcasting_finish( player_activity *act, player *p );
-void study_spell_finish( player_activity *act, player *p );
 
-void try_sleep_query( player_activity *act, player *p );
 
 // defined in activity_handlers.cpp
 extern const std::map< activity_id, std::function<void( player_activity *, player * )> >

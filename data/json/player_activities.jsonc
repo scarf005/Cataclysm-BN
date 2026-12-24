@@ -12,6 +12,7 @@
   {
     "id": "ACT_RELOAD",
     "type": "activity_type",
+    "on_finish": "RELOAD_FINISH",
     "verb": "reloading",
     "suspendable": false,
     "complex_moves": { "speed": true, "stats": [["DEX"]] },
@@ -19,6 +20,7 @@
   {
     "id": "ACT_FIND_MOUNT",
     "type": "activity_type",
+    "on_turn": "FIND_MOUNT_TURN",
     "verb": "finding a mount",
     "suspendable": false,
     "special": true,
@@ -28,6 +30,8 @@
   {
     "id": "ACT_READ",
     "type": "activity_type",
+    "on_turn": "READ_TURN",
+    "on_finish": "READ_FINISH",
     "verb": "reading",
     "rooted": true,
     "refuel_fires": true,
@@ -145,6 +149,7 @@
   {
     "id": "ACT_GENERIC_GAME",
     "type": "activity_type",
+    "on_turn": "GENERIC_GAME_TURN",
     "verb": "playing",
     "rooted": true,
     "verbose_tooltip": false,
@@ -154,6 +159,7 @@
   {
     "id": "ACT_GAME",
     "type": "activity_type",
+    "on_turn": "GAME_TURN",
     "verb": "playing",
     "rooted": true,
     "verbose_tooltip": false,
@@ -226,6 +232,8 @@
   {
     "id": "ACT_BUTCHER",
     "type": "activity_type",
+    "on_turn": "BUTCHERY_TURN",
+    "on_finish": "BUTCHERY_FINISH",
     "verb": "butchering",
     "auto_needs": true,
     "morale_blocked": true,
@@ -242,6 +250,8 @@
   {
     "id": "ACT_BUTCHER_FULL",
     "type": "activity_type",
+    "on_turn": "BUTCHERY_TURN",
+    "on_finish": "BUTCHERY_FINISH",
     "verb": "butchering",
     "auto_needs": true,
     "morale_blocked": true,
@@ -258,6 +268,8 @@
   {
     "id": "ACT_FIELD_DRESS",
     "type": "activity_type",
+    "on_turn": "BUTCHERY_TURN",
+    "on_finish": "BUTCHERY_FINISH",
     "verb": "field dressing",
     "auto_needs": true,
     "morale_blocked": true,
@@ -274,6 +286,8 @@
   {
     "id": "ACT_BLEED",
     "type": "activity_type",
+    "on_turn": "BUTCHERY_TURN",
+    "on_finish": "BUTCHERY_FINISH",
     "verb": "bleeding",
     "auto_needs": true,
     "morale_blocked": true,
@@ -284,6 +298,8 @@
   {
     "id": "ACT_SKIN",
     "type": "activity_type",
+    "on_turn": "BUTCHERY_TURN",
+    "on_finish": "BUTCHERY_FINISH",
     "verb": "skinning",
     "auto_needs": true,
     "morale_blocked": true,
@@ -300,6 +316,8 @@
   {
     "id": "ACT_QUARTER",
     "type": "activity_type",
+    "on_turn": "BUTCHERY_TURN",
+    "on_finish": "BUTCHERY_FINISH",
     "verb": "quartering",
     "auto_needs": true,
     "morale_blocked": true,
@@ -316,6 +334,8 @@
   {
     "id": "ACT_DISMEMBER",
     "type": "activity_type",
+    "on_turn": "BUTCHERY_TURN",
+    "on_finish": "BUTCHERY_FINISH",
     "verb": "dismembering",
     "auto_needs": true,
     "morale_blocked": true,
@@ -331,6 +351,8 @@
   {
     "id": "ACT_DISSECT",
     "type": "activity_type",
+    "on_turn": "BUTCHERY_TURN",
+    "on_finish": "BUTCHERY_FINISH",
     "verb": "dissecting",
     "auto_needs": true,
     "morale_blocked": true,
@@ -414,6 +436,7 @@
   {
     "id": "ACT_FIRSTAID",
     "type": "activity_type",
+    "on_finish": "FIRSTAID_FINISH",
     "verb": "using first aid",
     "complex_moves": { "max_assistants": 1, "light": true, "speed": true, "skills": [["firstaid"]] },
     "bubble_size_effect": "mobile",
@@ -451,6 +474,8 @@
   {
     "id": "ACT_PULP",
     "type": "activity_type",
+    "on_turn": "PULP_TURN",
+    "on_finish": "PULP_FINISH",
     "verb": "smashing",
     "special": true,
     "no_resume": true,
@@ -612,6 +637,8 @@
   {
     "id": "ACT_START_FIRE",
     "type": "activity_type",
+    "on_turn": "START_FIRE_TURN",
+    "on_finish": "START_FIRE_FINISH",
     "verb": "lighting the fire",
     "rooted": true,
     "special": true,
@@ -714,6 +741,8 @@
   {
     "id": "ACT_CRACKING",
     "type": "activity_type",
+    "on_turn": "CRACKING_TURN",
+    "on_finish": "CRACKING_FINISH",
     "time_skip": true,
     "verb": "cracking",
     "rooted": true,
@@ -741,6 +770,8 @@
   {
     "id": "ACT_REPAIR_ITEM",
     "type": "activity_type",
+    "on_turn": "REPAIR_ITEM_TURN",
+    "on_finish": "REPAIR_ITEM_FINISH",
     "verb": "repairing",
     "rooted": true,
     "special": true,
@@ -752,6 +783,7 @@
   {
     "id": "ACT_MEND_ITEM",
     "type": "activity_type",
+    "on_finish": "MEND_ITEM_FINISH",
     "verb": "mending",
     "rooted": true,
     "refuel_fires": true,
@@ -763,6 +795,7 @@
   {
     "id": "ACT_GUNMOD_ADD",
     "type": "activity_type",
+    "on_finish": "GUNMOD_ADD_FINISH",
     "verb": "modifying gun",
     "suspendable": false,
     "complex_moves": { "bench": true, "light": true, "speed": true, "skills": true, "qualities": true },
@@ -974,6 +1007,8 @@
   {
     "id": "ACT_TRY_SLEEP",
     "type": "activity_type",
+    "on_turn": "TRY_SLEEP_TURN",
+    "on_finish": "TRY_SLEEP_FINISH",
     "verb": "trying to fall asleep",
     "rooted": true,
     "suspendable": false,
@@ -985,6 +1020,8 @@
   {
     "id": "ACT_OPERATION",
     "type": "activity_type",
+    "on_turn": "OPERATION_TURN",
+    "on_finish": "OPERATION_FINISH",
     "verb": "being operated on",
     "suspendable": false,
     "bubble_size_effect": "idle",
@@ -992,6 +1029,8 @@
   {
     "id": "ACT_ROBOT_CONTROL",
     "type": "activity_type",
+    "on_turn": "ROBOT_CONTROL_TURN",
+    "on_finish": "ROBOT_CONTROL_FINISH",
     "verb": "programming override",
     "suspendable": false,
     "no_resume": true,
@@ -1008,6 +1047,7 @@
   {
     "id": "ACT_TREE_COMMUNION",
     "type": "activity_type",
+    "on_turn": "TREE_COMMUNION_TURN",
     "verb": "communing with the trees",
     "rooted": true,
     "suspendable": false,
@@ -1047,6 +1087,8 @@
   {
     "id": "ACT_STUDY_SPELL",
     "type": "activity_type",
+    "on_turn": "STUDY_SPELL_TURN",
+    "on_finish": "STUDY_SPELL_FINISH",
     "verb": "studying",
     "suspendable": false,
     "refuel_fires": true,
@@ -1117,6 +1159,10 @@
   {
     "id": "ACT_ENCHANT",
     "type": "activity_type",
+    "on_turn": "ENCHANT_TURN",
+    "on_finish": "ENCHANT_FINISH",
+    "from_actor": { "tools": ["target_obj"], "str_values": ["furn", "enchanter_id"] },
+    "show_name": true,
     "verb": "enchanting",
     "no_resume": true,
     "bubble_size_effect": "idle",
@@ -1132,7 +1178,6 @@
   {
     "id": "ACT_ASSIST",
     "type": "activity_type",
-    "special": true,
     "no_resume": true,
     "auto_needs": true,
     "verbose_tooltip": false,

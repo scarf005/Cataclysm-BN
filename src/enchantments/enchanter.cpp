@@ -1,6 +1,5 @@
 #include "enchanter.h"
 
-#include "activity_actor_definitions.h"
 #include "catalua/catalua_impl.h"
 #include "catalua_hooks.h"
 #include "catalua_sol.h"
@@ -493,7 +492,10 @@ void iexamine::enchanter(player& p, const tripoint_bub_ms& pos) {
             * std::max(
                 1,
                 (info.volume_time_effect ? int(to_ench->base_volume() / info.volume_per_time) : 1));
-        p.assign_activity(std::make_unique<player_activity>(
-            std::make_unique<enchant_activity_actor>(*to_ench, furn_id.id(), info.id, moves)));
+        auto act = std::make_unique<player_activity>(activity_id("ACT_ENCHANT"), moves);
+        act->name = to_ench->display_name();
+        act->add_tool(to_ench);
+        act->str_values = {furn_id.id().str(), info.id};
+        p.assign_activity(std::move(act));
     }
 }

@@ -1,7 +1,7 @@
-#include "activity_handlers.h"
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_utility.h"
+#include "catalua.h"
 #include "catalua/catalua_impl.h"
 #include "catalua_sol.h"
 #include "catch/catch.hpp"
@@ -780,7 +780,7 @@ TEST_CASE("digital_study_uses_the_reader", "[digital_media][reading]") {
     REQUIRE_FALSE(dummy.activity->is_null());
     SECTION("losing power stops study") {
         reader.ammo_unset();
-        activity_handlers::read_do_turn(&*dummy.activity, &dummy);
+        cata::run_lua_activity_callback("READ_TURN", dummy, *dummy.activity);
         CHECK(dummy.activity->is_null());
         CHECK_FALSE(digital_reader_for(dummy, file));
         CHECK(dummy.knows_recipe(&recipe_id("test_soldering_iron_digital_media").obj())
@@ -788,7 +788,7 @@ TEST_CASE("digital_study_uses_the_reader", "[digital_media][reading]") {
     }
     SECTION("losing the device stops study") {
         const auto removed = reader.detach();
-        activity_handlers::read_do_turn(&*dummy.activity, &dummy);
+        cata::run_lua_activity_callback("READ_TURN", dummy, *dummy.activity);
         CHECK(dummy.activity->is_null());
         CHECK_FALSE(digital_reader_for(dummy, file));
     }
@@ -800,7 +800,7 @@ TEST_CASE("digital_study_uses_the_reader", "[digital_media][reading]") {
         dummy.i_add(std::move(supply));
         REQUIRE(digital_reader_for(dummy, file));
         calendar::turn += 1_minutes;
-        activity_handlers::read_do_turn(&*dummy.activity, &dummy);
+        cata::run_lua_activity_callback("READ_TURN", dummy, *dummy.activity);
         CHECK_FALSE(dummy.activity->is_null());
         CHECK(ups.ammo_remaining() == 9);
         CHECK(reader.ammo_remaining() == 0);

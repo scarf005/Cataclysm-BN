@@ -1,8 +1,8 @@
 #include "../src/map/map.h"
 #include "action_time_scale.h"
-#include "activity_handlers.h"
 #include "activity_speed.h"
 #include "calendar.h"
+#include "catalua.h"
 #include "catch/catch.hpp"
 #include "character_effects.h"
 #include "character_functions.h"
@@ -273,7 +273,7 @@ TEST_CASE("Repair item progress uses activity scale", "[speed][activity][repair]
     you.set_moves(25);
     auto repair_activity = player_activity(act_repair_item, 100);
 
-    activity_handlers::repair_item_do_turn(&repair_activity, &you);
+    cata::run_lua_activity_callback("REPAIR_ITEM_TURN", you, repair_activity);
 
     CHECK(repair_activity.get_moves_left() == 50);
     CHECK(you.get_moves() == 0);
@@ -296,7 +296,7 @@ TEST_CASE(
     you.set_moves(25);
     auto repair_activity = player_activity(act_repair_item, 25);
 
-    activity_handlers::repair_item_do_turn(&repair_activity, &you);
+    cata::run_lua_activity_callback("REPAIR_ITEM_TURN", you, repair_activity);
 
     CHECK(repair_activity.get_moves_left() == 0);
     CHECK(you.get_moves() == 12);

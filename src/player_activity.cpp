@@ -223,8 +223,7 @@ void player_activity::get_assistants( const Character &who )
     assistants_ = get_assistants( who, max );
     for( weak_ptr_fast<npc> npc_ : assistants_ ) {
         if( auto npc_ptr = npc_.lock() ) {
-            npc_ptr->assign_activity( std::make_unique<player_activity>
-                                      ( std::make_unique<assist_activity_actor>() ) );
+            npc_ptr->assign_activity( std::make_unique<player_activity>( ACT_ASSIST ) );
             assistants_ids_.insert( npc_ptr->getID().get_value() );
         }
     }

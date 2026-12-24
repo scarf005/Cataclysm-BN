@@ -1,4 +1,4 @@
-#include "activity_handlers.h"
+#include "activity_type.h"
 #include "avatar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
@@ -39,7 +39,7 @@ TEST_CASE("cleaning_a_gun_that_needs_no_lube_leaves_it_lubricated", "[mending]")
     act.name = "fault_gun_dirt";
     act.str_values.emplace_back("mend_fault_gun_dirt_clean");
     act.targets.emplace_back(target);
-    activity_handlers::mend_item_finish(&act, &you);
+    act.id()->call_finish(&act, &you);
 
     CHECK_FALSE(target.has_fault(fault_id("fault_gun_dirt")));
     CHECK(target.has_fault(fault_id("fault_gun_unlubricated")) == !needs_no_lube);
@@ -62,7 +62,7 @@ TEST_CASE("mending_without_all_materials_changes_nothing", "[mending]") {
     act.name = "test_fault_loose_plank";
     act.str_values.emplace_back("test_mend_loose_plank");
     act.targets.emplace_back(target);
-    activity_handlers::mend_item_finish(&act, &you);
+    act.id()->call_finish(&act, &you);
 
     CHECK(act.is_null());
     CHECK(target.has_fault(fault_id("test_fault_loose_plank")) == !has_all);
@@ -87,7 +87,7 @@ TEST_CASE("mending_changes_the_same_fault_of_an_attached_mod", "[mending]") {
     act.name = "test_fault_loose_plank";
     act.str_values.emplace_back("test_mend_loose_plank_badly");
     act.targets.emplace_back(target);
-    activity_handlers::mend_item_finish(&act, &you);
+    act.id()->call_finish(&act, &you);
 
     REQUIRE(target.gunmods().size() == 1);
     const auto left = std::set<fault_id>{fault_id("test_fault_bent_plank")};

@@ -2,6 +2,7 @@
 #include "../src/overmap/overmap.h"
 #include "../src/overmap/overmapbuffer.h"
 #include "activity_actor_definitions.h"
+#include "activity_type.h"
 #include "avatar.h"
 #include "avatar_functions.h"
 #include "bionics.h"
@@ -1498,8 +1499,10 @@ TEST_CASE("enchanting_needs_the_components_when_it_ends", "[crafting][enchantmen
     for (const auto& furniture : furn_t::get_all()) {
         for (const auto& info : furniture.enchanter) {
             const auto finish = [&] {
-                auto act = player_activity{};
-                enchant_activity_actor(target, furniture.id, info.id, 100).finish(act, you);
+                auto act = player_activity{activity_id("ACT_ENCHANT"), 100};
+                act.add_tool(&target);
+                act.str_values = {furniture.id.str(), info.id};
+                act.id()->call_finish(&act, &you);
             };
             target.erase_var(info.count_var);
             finish();

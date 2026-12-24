@@ -21,9 +21,21 @@ game.iuse_functions["OBJ_VAR_VIEWER"] = function(...) return mod.item_var_viewer
 game.examine_functions["PLUMBING_SHOWER_EXAMINE"] = function(...) mod.plumbing.examine_shower(...) end
 game.examine_functions["PLUMBING_BATHTUB_EXAMINE"] = function(...) mod.plumbing.examine_bathtub(...) end
 game.activity_functions["PLUMBING_FINISH_WASH"] = function(...) mod.plumbing.finish_wash(...) end
-for name, finish in pairs(require("lua/activities")) do
-  game.activity_functions[name] = finish
+local butchery = require("lua/activities/butchery")
+for _, functions in ipairs({
+  require("lua/activities"),
+  butchery.activities,
+  require("lua/activities/gear"),
+  require("lua/activities/operation"),
+  require("lua/activities/repair"),
+  require("lua/activities/study"),
+  require("lua/activities/tasks"),
+}) do
+  for name, activity in pairs(functions) do
+    game.activity_functions[name] = activity
+  end
 end
+game.menu_functions["BUTCHERY"] = butchery.menu
 for _, file in ipairs({
   "lua/examine",
   "lua/examine_atm",
