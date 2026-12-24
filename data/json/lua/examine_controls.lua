@@ -32,7 +32,7 @@ end
 examine.controls_gate = function(params)
   local name = gapi.get_map():ter_name_at(params.pos)
   if not gapi.query_yn(string.format(locale.gettext("Use the %s?"), name)) then return look(params) end
-  gapi.toggle_gate(params.pos)
+  params.user:turn_gate_handle(params.pos)
 end
 
 ---Removes the turrets that the card tells apart friend from foe for.

@@ -17,6 +17,7 @@
 #include "fungal_effects.h"
 #include "game.h"
 #include "game/bodypart.h"
+#include "gates.h"
 #include "iexamine.h"
 #include "item.h"
 #include "item/harvest.h"
@@ -240,6 +241,10 @@ auto cata::detail::reg_character_tile_use(sol::usertype<Character>& ut) -> void 
     DOC("Starts an activity of the base game that works on one tile.");
     DOC("Options: `type`, `moves` it takes, `pos`, and `auto_resume`, whether it goes on by itself after an interruption.");
     luna::set_fx(ut, "start_tile_activity", &start_tile_activity);
+    DOC("Starts to turn the handle of the gate whose control is on a tile. The gate moves when that is done.");
+    luna::set_fx(ut, "turn_gate_handle", [](Character& c, const tripoint_bub_ms& pos) {
+        gates::toggle_gate(pos, c);
+    });
     DOC("Starts to plant a seed on a tile.");
     luna::set_fx(
         ut, "plant_seed", [](Character& c, const tripoint_bub_ms& pos, const itype_id& seed) {

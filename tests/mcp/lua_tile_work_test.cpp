@@ -5,6 +5,7 @@
 #include "catalua/catalua_impl.h"
 #include "catalua_sol.h"
 #include "catch/catch.hpp"
+#include "engine_client/message_feed.h"
 #include "game.h"
 #include "init.h"
 #include "item.h"
@@ -12,16 +13,21 @@
 #include "map/map.h"
 #include "map/mapdata.h"
 #include "map_helpers.h"
+#include "mcp/client_screen_support.h"
+#include "messages.h"
+#include "monster.h"
 #include "player_activity.h"
 #include "player_helpers.h"
 #include "state_helpers.h"
 #include "timed_event.h"
 #include "type_id.h"
 
+#include <algorithm>
 #include <format>
 #include <map>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -94,6 +100,45 @@ auto run_lua(const std::string& code) -> std::string {
     auto& lua = DynamicDataLoader::get_instance().lua->lua;
     const auto result = lua.safe_script(code, sol::script_pass_on_error);
     return result.valid() ? "" : result.get<sol::error>().what();
+}
+
+const auto gate_closed = ter_id("test_t_gate_closed");
+const auto gate_open = ter_id("test_t_gate_open");
+
+/// Puts a gate of two tiles behind a wall that is next to the winch, east of the avatar. Returns
+/// the tiles of the gate.
+auto put_gate(const std::string& winch, const ter_id& state) -> std::vector<tripoint_bub_ms> {
+    auto& here = get_map();
+    here.ter_set(east, ter_id(winch));
+    const auto wall = east + point_south;
+    here.ter_set(wall, ter_id("test_t_gate_wall"));
+    const auto gate = std::vector{wall + point_south, wall + point_south + point_south};
+    for (const auto& pos : gate) { here.ter_set(pos, state); }
+    Messages::clear_messages();
+    return gate;
+}
+
+/// Examines the winch and answers its question.
+auto examine_winch(const std::string& answer) -> void {
+    const auto screen = client_screen_test::screen_guard{};
+    client_screen_test::open_screen(
+        [] { get_map().examine(get_avatar(), east); },
+        [&](const auto&) { return client_screen_test::run_action(answer); });
+}
+
+/// What the messages say about the gate, in order.
+auto gate_messages() -> std::vector<std::string> {
+    auto result = std::vector<std::string>{};
+    for (const auto& line : Messages::feed_since({})) {
+        if (line.text.starts_with("TEST ") || line.text == "Nothing happens.") {
+            result.push_back(line.text);
+        }
+    }
+    return result;
+}
+
+auto all_are(const std::vector<tripoint_bub_ms>& gate, const ter_id& state) -> bool {
+    return std::ranges::all_of(gate, [&](const auto& pos) { return get_map().ter(pos) == state; });
 }
 
 } // namespace
@@ -395,6 +440,89 @@ TEST_CASE("tile work bindings check their options", "[activity][lua][tile_work]"
     calendar::turn += 1_minutes;
     CHECK(run_lua(call) == "");
     CHECK(g->timed_events.next_event_time() == calendar::turn + 29_minutes);
+}
+
+/// The handle turns for many turns, and the gate moves only at the end.
+TEST_CASE("a gate opens and closes after its handle turned", "[examine][lua][tile_work][gate]") {
+    auto& you = start_state();
+    const auto opens = GENERATE(true, false);
+    CAPTURE(opens);
+    const auto before = opens ? gate_closed : gate_open;
+    const auto gate = put_gate("test_t_gate_winch", before);
+    examine_winch("YES");
+    REQUIRE(you.activity->id() == activity_id("ACT_TOGGLE_GATE"));
+    CHECK(you.activity->moves_total == 1800);
+    CHECK(gate_messages() == std::vector<std::string>{"TEST handle turns"});
+    do_turn();
+    CHECK(all_are(gate, before));
+
+    SECTION("to the end") {
+        auto turns = 1;
+        for (; *you.activity && turns < 100; ++turns) { do_turn(); }
+        CHECK(turns > 10);
+        CHECK(turns < 25);
+        CHECK(all_are(gate, opens ? gate_open : gate_closed));
+        CHECK(
+            gate_messages()
+            == std::vector<
+                std::string>{"TEST handle turns", opens ? "TEST gate opens" : "TEST gate closes"});
+    }
+    SECTION("over a save") {
+        const auto left = you.activity->moves_left;
+        CHECK(load_activity(to_json(*you.activity)).moves_left == left);
+        process_activity(you);
+        CHECK(all_are(gate, opens ? gate_open : gate_closed));
+    }
+    SECTION("until the avatar stops") {
+        you.cancel_activity();
+        CHECK_FALSE(*you.activity);
+        CHECK(all_are(gate, before));
+        CHECK(gate_messages() == std::vector<std::string>{"TEST handle turns"});
+    }
+}
+
+TEST_CASE(
+    "a winch without a gate turns before nothing happens", "[examine][lua][tile_work][gate]") {
+    auto& you = start_state();
+    get_map().ter_set(east, ter_id("test_t_gate_winch"));
+    Messages::clear_messages();
+    SECTION("yes") {
+        examine_winch("YES");
+        CHECK(gate_messages() == std::vector<std::string>{"TEST handle turns"});
+        REQUIRE(*you.activity);
+        process_activity(you);
+        CHECK(gate_messages() == std::vector<std::string>{"TEST handle turns", "Nothing happens."});
+    }
+    SECTION("no") {
+        examine_winch("NO");
+        CHECK_FALSE(*you.activity);
+        CHECK(gate_messages().empty());
+    }
+}
+
+/// The gate stays open as a whole if one of its tiles cannot close.
+TEST_CASE("a soft gate stops for what is in the way", "[examine][lua][tile_work][gate]") {
+    auto& you = start_state();
+    const auto gate = put_gate("test_t_gate_soft_winch", gate_open);
+    SECTION("a creature") { spawn_test_monster("mon_test_bash", gate.back()); }
+    SECTION("an item") {
+        get_map().add_item(gate.back(), item::spawn(itype_id("test_rock"), calendar::turn));
+    }
+    examine_winch("YES");
+    process_activity(you);
+    CHECK(all_are(gate, gate_open));
+    CHECK(gate_messages() == std::vector<std::string>{"TEST handle turns", "TEST gate is stuck"});
+}
+
+/// A gate that hits hard does not stop for items.
+TEST_CASE("a hard gate closes over an item", "[examine][lua][tile_work][gate]") {
+    auto& you = start_state();
+    const auto gate = put_gate("test_t_gate_winch", gate_open);
+    get_map().add_item(gate.back(), item::spawn(itype_id("test_rock"), calendar::turn));
+    examine_winch("YES");
+    process_activity(you);
+    CHECK(all_are(gate, gate_closed));
+    CHECK(gate_messages() == std::vector<std::string>{"TEST handle turns", "TEST gate closes"});
 }
 
 /// An activity type cannot compare what does not exist.
