@@ -9,6 +9,13 @@ repos:
         files: \.(cpp|css|h|hpp|js|jsonc?|lua|md|ts|yml)$
         pass_filenames: false
         stages: [pre-commit]
+      - id: lua-params
+        name: Use named options in new Lua functions with 3+ parameters
+        entry: deno run --allow-read --allow-run=git scripts/check_lua_params.ts
+        language: system
+        files: \.lua$
+        pass_filenames: false
+        stages: [pre-commit]
       - id: test-data-ids
         name: Use TEST_DATA ids in new test lines
         entry: deno run --allow-read --allow-run=git scripts/check_test_data_ids.ts
