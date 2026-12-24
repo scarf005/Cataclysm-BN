@@ -619,7 +619,7 @@ function actions.dissector(params)
   return went_off(pos)
 end
 
----A pit becomes less effective as it fills with corpses.
+---How hard a fall into a pit is, from 0 to 1. The bodies of ten zombies fill it, and a fall no longer hurts.
 ---@param pos TripointBubMs
 ---@return number
 local pit_effectiveness = function(pos)
@@ -627,8 +627,7 @@ local pit_effectiveness = function(pos)
   for _, item in ipairs(gapi.get_map():get_items_at(pos):items()) do
     if item:is_corpse() then corpses = corpses + item:volume():to_milliliter() end
   end
-  -- 10 zombies
-  return math.max(0, 1 - corpses / 625000)
+  return corpses < 625000 and 1 or 0
 end
 
 ---Whether a person lands softly in a pit, with the message for it.

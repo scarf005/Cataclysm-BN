@@ -110,6 +110,33 @@ TEST_CASE("traps finish when they kill or change the victim", "[trap][lua]") {
     CHECK(robot.get_speed_base() == robot.type->speed - 15);
 }
 
+/// The bodies of ten zombies fill a pit. With fewer, a fall hurts as much as in an empty pit.
+TEST_CASE("a pit hurts whoever falls until corpses fill it", "[trap][lua]") {
+    const auto damage_with = [](const int corpses) {
+        clear_all_state();
+        auto& you = get_avatar();
+        const auto pos = you.bub_pos();
+        get_map().ter_set(pos, ter_id("t_pit"));
+        REQUIRE(has_trap("tr_pit", pos));
+        for (auto i = 0; i < corpses; ++i) {
+            get_map().add_item(pos, item::make_corpse(mtype_id("mon_zombie"), calendar::turn, ""));
+        }
+        rng_set_engine_seed(1);
+        auto lost = 0;
+        for (auto i = 0; i < 20; ++i) {
+            const auto before = you.get_hp();
+            get_map().tr_at(pos).trigger(pos, &you, nullptr);
+            lost += before - you.get_hp();
+            you.set_all_parts_hp_to_max();
+        }
+        return lost;
+    };
+    const auto empty = damage_with(0);
+    CHECK(empty > 0);
+    CHECK(damage_with(9) == empty);
+    CHECK(damage_with(10) == 0);
+}
+
 /// A grappling hook can save the avatar, which leaves the sinkhole there. Without one the tile
 /// becomes a pit that holds the avatar.
 TEST_CASE("a sinkhole becomes a pit unless the avatar pulls themselves out", "[trap][lua]") {
