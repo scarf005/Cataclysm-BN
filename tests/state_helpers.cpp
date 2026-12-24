@@ -7,11 +7,14 @@
 #include "calendar.h"
 #include "cata_arena.h"
 #include "game.h"
+#include "game/map_constants.h"
+#include "game/world_type.h"
 #include "map/mapbuffer.h"
 #include "map_helpers.h"
 #include "name.h"
 #include "player_helpers.h"
 #include "sounds.h"
+#include "timed_event.h"
 #include "weather/weather.h"
 
 namespace {
@@ -29,6 +32,13 @@ auto clear_states(const enum_bitset<test_state>& states) -> void {
     disable_mapgen = true;
 
     if (normalized_states.test(state::npc)) { normalized_states.set(state::avatar); }
+
+    // A case that stopped in another dimension would leave every later one there. Travel changes
+    // the weather, so it comes before that is reset.
+    if (normalized_states.test(state::map) && !g->get_current_dimension_id().is_empty()) {
+        g->travel_to_dimension(
+            dimension_id(), world_type_id(), std::nullopt, player_reality_bubble_origin());
+    }
 
     if (normalized_states.test(state::weather)) {
         auto& weather = get_weather();
@@ -62,18 +72,31 @@ auto clear_states(const enum_bitset<test_state>& states) -> void {
         submap_loader.flush_prev_desired();
         clear_map();
         sounds::reset_sounds();
+        if (normalized_states.test(state::avatar)) {
+            g->u.setpos(tripoint_bub_ms(g_half_mapsize * SEEX, g_half_mapsize * SEEY, 0));
+        }
     } else {
         if (normalized_states.test(state::npc)) { clear_npcs(); }
         if (normalized_states.test(state::creature)) { clear_creatures(); }
         if (normalized_states.test(state::vehicle)) { clear_vehicles(); }
     }
 
+    // A queued event can light the whole world or wake something in a later case, and it stays
+    // queued for ever once the clock is set back.
+    if (normalized_states.test(state::time)) { g->timed_events = timed_event_manager{}; }
+
     if (normalized_states.test(state::time) && normalized_states.test(state::map)) {
-        // clear_map() brought every cache but the lightmap up to date, and the lightmap rebuilds
-        // itself when the time changes its light; set_time() would rebuild the level again.
+        // Every cache of every level is rebuilt. A case can leave one that no longer matches its
+        // squares and that nothing marks, as after a game was loaded, and then no light reaches the
+        // ground.
         calendar::turn = calendar::turn_zero;
         g->reset_light_level();
+        g->u.view_offset = tripoint_rel_ms::zero();
+        g->u.recalc_sight_limits();
         const auto z = g->u.bub_pos().z();
+        for (auto level = -OVERMAP_DEPTH; level <= OVERMAP_HEIGHT; ++level) {
+            g->m.invalidate_map_cache(level);
+        }
         g->m.build_map_cache(z);
         g->m.update_visibility_cache(z);
     } else if (normalized_states.test(state::time)) {
