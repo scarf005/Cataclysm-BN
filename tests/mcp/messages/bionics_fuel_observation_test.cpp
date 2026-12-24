@@ -21,6 +21,7 @@
 #include "json.h"
 #include "map/map.h"
 #include "map_helpers.h"
+#include "mcp/client_screen_support.h"
 #include "messages.h"
 #include "options_helpers.h"
 #include "output.h"
@@ -55,6 +56,14 @@ auto serialized(const auto& value) -> std::string {
     auto json = JsonOut{stream};
     value.serialize(json);
     return stream.str();
+}
+
+/// Whether the bionics screen says how much fuel there is.
+auto has_fuel_line(const engine_client::screen_view& screen) -> bool {
+    REQUIRE(screen.root);
+    const auto* const panel = std::get_if<engine_client::panel_body>(&screen.root->body);
+    return panel != nullptr
+        && std::ranges::contains(panel->stats, "Available Fuel", &engine_client::panel_stat::label);
 }
 
 struct remote_guard {
@@ -276,7 +285,8 @@ TEST_CASE(
     auto reads = 0;
     client::memory::set_input_provider([&](const int /*timeout*/) {
         if (!client::active_input_context().context) { return acknowledge_debug(); }
-        // These checks deliberately cover the first actual redraw, BEFORE a passive getter runs.
+        // What a client reads, which tells of the available fuel, changes nothing.
+        CHECK(has_fuel_line(client_screen_test::top_screen_now()));
         CHECK(serialized(you) == before);
         CHECK(serialized(cable) == cable_before);
         CHECK(cable.is_active());
@@ -389,10 +399,10 @@ TEST_CASE(
     });
     auto reads = 0;
     client::memory::set_input_provider([&](const int /*timeout*/) {
+        CHECK(has_fuel_line(client_screen_test::top_screen_now()));
         CHECK(serialized(you) == before);
         CHECK(remote_messages() == messages);
         CHECK(rng_get_engine() == rng);
-        CHECK(client::memory::snapshot().text.find("Available Fuel") != std::string::npos);
         ++reads;
         return cancel_remote();
     });
