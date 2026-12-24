@@ -216,9 +216,25 @@ auto lua_explosion( const sol::table &opts ) -> void
 /// Lets the player choose an item, from the options table of gapi.choose_item.
 auto lua_choose_item( const sol::table &opts ) -> item * // *NOPAD*
 {
-    static constexpr auto known = std::to_array<std::string_view>( { "title", "filter" } );
+    static constexpr auto known = std::to_array<std::string_view>( {
+        "title", "filter", "items", "denials", "hint", "none", "radius", "weapon_columns", "user"
+    } );
     cata::reject_unknown_options( "gapi.choose_item", opts, known );
     const auto title = opts.get<std::string>( "title" );
+    if( const auto items = opts.get<sol::optional<sol::table>>( "items" ) ) {
+        const auto denials = opts.get<sol::optional<sol::table>>( "denials" );
+        auto menu = game_menus::inv::listed_menu_options{
+            .title = title, .hint = opts.get_or( "hint", std::string() ),
+            .none_message = opts.get_or( "none", std::string() ), .radius = opts.get_or( "radius", -1 ),
+            .weapon_columns = opts.get_or( "weapon_columns", false )
+        };
+        for( auto index = std::size_t{ 1 }; index <= items->size(); ++index ) {
+            menu.denials[items->get<item *>( index )] =
+                denials ? denials->get_or( index, std::string() ) : std::string();
+        }
+        auto *user = opts.get_or<Character *>( "user", &get_avatar() );
+        return game_menus::inv::listed_menu( *user->as_player(), menu );
+    }
     if( !opts["filter"].valid() ) {
         return game_menus::inv::titled_menu( get_avatar(), title );
     }
@@ -1278,7 +1294,8 @@ void cata::detail::reg_game_api( sol::state &lua )
         g->invalidate_main_ui_adaptor();
         popup( text );
     } );
-    DOC( "Lets the player choose one of the items at hand. Options: `title`, and optionally `filter`, which gets an Item and returns whether to offer it. Returns nil if the player chooses none." );
+    DOC( "Lets the player choose one of the items at hand. Options: `title`, and optionally `filter`, which gets an Item and returns whether to offer it. Returns nil if the player chooses none.  " );
+    DOC( "Instead of `filter`, `items` can list the items to offer, such as some of those from `Character:items_in_reach`. With `items`, these work too: `denials`, the reason why the item at the same place in `items` cannot be chosen, or an empty text; `hint`; `none`, shown if there is no item to offer; `radius`, how far away the items may lie; `weapon_columns` to show the damage of each; and `user`, whose items they are, if not the avatar." );
     DOC_RETURNS( "Item?" );
     luna::set_fx( lib, "choose_item", &lua_choose_item );
     DOC( "Takes the ammo or contents out of an item of the avatar. Returns whether it worked." );

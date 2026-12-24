@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <list>
+#include <map>
 #include <string>
 #include <utility>
 #include <optional>
@@ -85,6 +86,21 @@ item *use( avatar &you );
 item *wield( avatar &you );
 /** Item wielding/unwielding menu. */
 item *holster( player &p, item &holster );
+/// What a menu of given items shows.
+struct listed_menu_options {
+    /// The items to show, each with the reason why it cannot be chosen, or an empty text.
+    std::map<const item *, std::string> denials;
+    std::string title;
+    std::string hint = {};
+    /// Shown instead of the menu if there is no such item.
+    std::string none_message = {};
+    /// How far away items may lie. With -1, only items that the character has.
+    int radius = -1;
+    /// Whether to show how much damage each item does.
+    bool weapon_columns = false;
+};
+/// Lets the player choose one of the given items. Returns nullptr if the player chooses none.
+auto listed_menu( player &p, const listed_menu_options &opts ) -> item *; // *NOPAD*
 /** Choosing a gun to saw down it's barrel. */
 item *saw_barrel( player &p, item &tool );
 /** Choosing a gun to saw down its stock. */

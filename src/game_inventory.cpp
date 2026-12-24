@@ -1425,6 +1425,39 @@ item *game_menus::inv::holster( player &p, item &holster )
                          hint );
 }
 
+/// Shows only the given items, and the reasons why some cannot be chosen.
+template<typename Base>
+class listed_inventory_preset : public Base
+{
+    public:
+        template<typename... Args>
+        explicit listed_inventory_preset( const game_menus::inv::listed_menu_options &opts,
+                                          const Args &... args ) : Base( args... ), denials( opts.denials ) {}
+
+        auto is_shown( const item *loc ) const -> bool override {
+            return denials.contains( loc );
+        }
+
+        auto get_denial( const item *loc ) const -> std::string override {
+            const auto denial = denials.find( loc );
+            return denial == denials.end() ? std::string() : trim_punctuation_marks( denial->second );
+        }
+
+    private:
+        const std::map<const item *, std::string> &denials;
+};
+
+auto game_menus::inv::listed_menu( player &p,
+                                   const listed_menu_options &opts ) -> item * // *NOPAD*
+{
+    const auto show = [&]( const inventory_selector_preset & preset ) {
+        return inv_internal( p, preset, opts.title, opts.radius, opts.none_message, opts.hint );
+    };
+    return opts.weapon_columns
+           ? show( listed_inventory_preset<weapon_inventory_preset>( opts, p ) )
+           : show( listed_inventory_preset<inventory_selector_preset>( opts ) );
+}
+
 class saw_barrel_inventory_preset: public weapon_inventory_preset
 {
     public:

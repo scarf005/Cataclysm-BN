@@ -1972,21 +1972,23 @@ void cata::detail::reg_character( sol::state &lua )
             return opts.get_or( "remove", false ) ? game_menus::inv::uninstall_bionic( *c.as_player(), patient )
             : game_menus::inv::install_bionic( *c.as_player(), patient );
         } );
-        DOC( "Starts an operation of the Autodoc on this character. Returns whether it can be done, after asking about the risks.  " );
-        DOC( "Options: `install`, the ItypeId of a bionic, or `remove`, a BionicDataId, `installer`, `skill` to use instead of that of the installer, and `check` to only ask." );
+        DOC( "Starts an operation of the Autodoc on this character, or without one if `manual` is set. Returns whether it can be done, after asking about the risks.  " );
+        DOC( "Options: `install`, the ItypeId of a bionic, or `remove`, a BionicDataId, `installer`, `skill` to use instead of that of the installer, `manual` and `check` to only ask." );
         luna::set_fx( ut, "operate", []( UT_CLASS & c, const sol::table & opts ) -> bool {
-            static constexpr auto known = std::to_array<std::string_view>( { "install", "remove", "installer", "skill", "check" } );
+            static constexpr auto known = std::to_array<std::string_view>( { "install", "remove", "installer", "skill", "check", "manual" } );
             cata::reject_unknown_options( "Character.operate", opts, known );
             auto &installer = opts.get<UT_CLASS &>( "installer" );
             const auto skill = opts.get_or( "skill", -1 );
             const auto check = opts.get_or( "check", false );
+            const auto autodoc = !opts.get_or( "manual", false );
             if( const auto type = opts.get<sol::optional<itype_id>>( "install" ) )
             {
-                return check ? c.can_install_bionics( **type, installer, true, skill ) : c.install_bionics( **type,
-                        installer, true, skill );
+                return check ? c.can_install_bionics( **type, installer, autodoc,
+                                                      skill ) : c.install_bionics( **type,
+                                                              installer, autodoc, skill );
             }
             const auto id = opts.get<bionic_id>( "remove" );
-            return check ? c.can_uninstall_bionic( id, installer, true, skill ) : c.uninstall_bionic( id, installer, true, skill );
+            return check ? c.can_uninstall_bionic( id, installer, autodoc, skill ) : c.uninstall_bionic( id, installer, autodoc, skill );
         } );
         DOC( "Puts this character to sleep for an operation, with the messages for it. Options: `duration`, `installer` and `needed`, whether it takes anesthetics." );
         luna::set_fx( ut, "anesthetize", []( UT_CLASS & c, const sol::table & opts )
