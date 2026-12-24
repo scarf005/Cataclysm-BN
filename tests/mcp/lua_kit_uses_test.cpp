@@ -347,7 +347,8 @@ TEST_CASE("music does not tell monsters whose side it is from", "[iuse][lua][lua
     REQUIRE(sounds.size() == 2);
     CHECK(sounds.back().sound.from_player);
     CHECK(sounds.back().sound.faction == you.get_faction()->id);
-    CHECK_FALSE(sounds.back().sound.monfaction.is_valid());
+    // The faction without a name is a real one, and that of a sound nobody made.
+    CHECK(sounds.back().sound.monfaction == mfaction_str_id(""));
 }
 
 /// The activity takes as long as JSON says, and the use costs a charge. Without one it refuses.

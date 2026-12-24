@@ -140,7 +140,8 @@ TEST_CASE("a hot iron burns one wound shut", "[iuse][lua][lua_mark]") {
     CHECK(use({.who = you, .it = iron, .name = "cauterize", .answers = {pick_torso()}}) == 7);
     CHECK_FALSE(you.has_effect(effect_bleed, torso));
     CHECK(you.has_effect(effect_bleed, head));
-    CHECK(you.get_pain() == 15);
+    // The burn hurts, and so do the two points of damage that it does.
+    CHECK(you.get_pain() == 15 + 1);
     CHECK(you.get_moves() == 0);
     CHECK(said("It hurts like hell!"));
 }
