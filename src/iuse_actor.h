@@ -806,19 +806,6 @@ class saw_stock_actor : public iuse_actor
         ret_val<bool> can_use_on( const player &p, const item &it, const item &target ) const;
 };
 
-class install_bionic_actor : public iuse_actor
-{
-    public:
-        install_bionic_actor( const std::string &type = "install_bionic" ) : iuse_actor( type ) {}
-
-        void load( const JsonObject & ) override {}
-        int use( player &p, item &it, bool t, const tripoint_bub_ms &pnt ) const override;
-        ret_val<bool> can_use( const Character &, const item &it, bool,
-                               const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-        void finalize( const itype_id &my_item_type ) override;
-};
-
 class detach_gunmods_actor : public iuse_actor
 {
     public:

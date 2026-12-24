@@ -145,7 +145,6 @@ static const efftype_id effect_visuals( "visuals" );
 
 static const fault_id fault_bionic_nonsterile( "fault_bionic_nonsterile" );
 
-static const bionic_id bio_syringe( "bio_syringe" );
 
 static const itype_id itype_barrel_small( "barrel_small" );
 static const itype_id itype_brazier( "brazier" );
@@ -161,8 +160,6 @@ static const species_id HUMAN( "HUMAN" );
 static const species_id ZOMBIE( "ZOMBIE" );
 
 static const trait_id trait_CENOBITE( "CENOBITE" );
-static const trait_id trait_DEBUG_BIONICS( "DEBUG_BIONICS" );
-static const trait_id trait_INFRESIST( "INFRESIST" );
 static const trait_id trait_PYROMANIA( "PYROMANIA" );
 static const trait_id trait_NOPAIN( "NOPAIN" );
 static const trait_id trait_MASOCHIST( "MASOCHIST" );
@@ -3399,59 +3396,6 @@ ret_val<bool> saw_stock_actor::can_use_on( const player &, const item &, const i
 std::unique_ptr<iuse_actor> saw_stock_actor::clone() const
 {
     return std::make_unique<saw_stock_actor>( *this );
-}
-
-int install_bionic_actor::use( player &p, item &it, bool, const tripoint_bub_ms & ) const
-{
-    if( p.can_install_bionics( *it.type, p, false ) ) {
-        return p.install_bionics( *it.type, p, false ) ? it.type->charges_to_use() : 0;
-    } else {
-        return 0;
-    }
-}
-
-ret_val<bool> install_bionic_actor::can_use( const Character &p, const item &it, bool,
-        const tripoint_bub_ms & ) const
-{
-    if( !it.is_bionic() ) {
-        return ret_val<bool>::make_failure();
-    }
-    const bionic_id &bid = it.type->bionic->id;
-    if( p.is_mounted() ) {
-        return ret_val<bool>::make_failure( _( "You can't install bionics while mounted." ) );
-    }
-    if( !get_option<bool>( "MANUAL_BIONIC_INSTALLATION" ) &&
-        !p.has_trait( trait_DEBUG_BIONICS ) ) {
-        return ret_val<bool>::make_failure( _( "You can't self-install bionics." ) );
-    } else if( !p.has_trait( trait_DEBUG_BIONICS ) ) {
-        if( it.has_fault( fault_bionic_nonsterile ) && !p.has_trait( trait_INFRESIST ) ) {
-            return ret_val<bool>::make_failure( _( "This CBM is not sterile, you can't install it." ) );
-        } else if( units::energy_max - p.get_max_power_level() < bid->capacity ) {
-            return ret_val<bool>::make_failure( _( "Max power capacity already reached" ) );
-        }
-    }
-
-    if( !bid->has_flag( flag_MULTIINSTALL ) && p.has_bionic( bid ) ) {
-        return ret_val<bool>::make_failure( _( "You have already installed this bionic." ) );
-    } else if( bid->upgraded_bionic && !p.has_bionic( bid->upgraded_bionic ) ) {
-        return ret_val<bool>::make_failure( _( "There is nothing to upgrade." ) );
-    } else if( character_funcs::has_upgraded_bionic( p, bid ) ) {
-        return ret_val<bool>::make_failure( _( "You have a superior version installed." ) );
-    }
-
-    return ret_val<bool>::make_success();
-}
-
-std::unique_ptr<iuse_actor> install_bionic_actor::clone() const
-{
-    return std::make_unique<install_bionic_actor>( *this );
-}
-
-void install_bionic_actor::finalize( const itype_id &my_item_type )
-{
-    if( !my_item_type->bionic ) {
-        debugmsg( "Item %s has install_bionic actor, but it's not a bionic.", my_item_type.c_str() );
-    }
 }
 
 int detach_gunmods_actor::use( player &p, item &it, bool, const tripoint_bub_ms & ) const

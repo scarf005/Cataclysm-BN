@@ -1,4 +1,5 @@
 #include "avatar.h"
+#include "bionics.h"
 #include "calendar.h"
 #include "catalua/catalua_impl.h"
 #include "catalua_sol.h"
@@ -301,4 +302,42 @@ TEST_CASE("a drug with an unknown addiction is reported", "[iuse][lua][lua_body]
     CHECK(check("test_lua_addiction").empty());
     CHECK_THAT(check("no_such_addiction"),
                Catch::Contains("test_drug_smoked") && Catch::Contains("no_such_addiction"));
+}
+
+/// Installing by hand asks first, uses the module up and works at once for a debug surgeon. The
+/// second of two equal modules is refused then.
+TEST_CASE("a bionic is installed by hand", "[iuse][lua][lua_body]") {
+    auto& you = start_state();
+    you.set_mutation(trait_id("DEBUG_BIONICS"));
+    auto& module = give(you, "test_bionic");
+    auto& other_module = give(you, "test_bionic");
+    const auto install = std::string("install_bionic");
+    const auto allowed = [&](const item& it) {
+        return it.type->get_use(install)->can_call(you, it, false, you.bub_pos());
+    };
+    CHECK(allowed(module).success());
+    CHECK(use({.who = you, .it = module, .name = install}) == 0);
+    CHECK_FALSE(you.has_bionic(bionic_id("test_bionic")));
+
+    use({.who = you, .it = module, .name = install, .keys = "Y"});
+    CHECK(you.has_bionic(bionic_id("test_bionic")));
+    CHECK(allowed(other_module).str() == "You have already installed this bionic.");
+}
+
+/// Without the debug trait, the option of the game decides, and the module has to be sterile.
+TEST_CASE("installing a bionic by hand has conditions", "[iuse][lua][lua_body]") {
+    auto& you = start_state();
+    auto& module = give(you, "test_bionic");
+    const auto denial = [&] {
+        return module.type->get_use("install_bionic")
+            ->can_call(you, module, false, you.bub_pos())
+            .str();
+    };
+    CHECK(denial() == "You can't self-install bionics.");
+
+    const auto manual = override_option("MANUAL_BIONIC_INSTALLATION", "true");
+    module.faults.insert(fault_id("fault_bionic_nonsterile"));
+    CHECK(denial() == "This CBM is not sterile, you can't install it.");
+    you.set_mutation(trait_id("INFRESIST"));
+    CHECK(denial().empty());
 }
