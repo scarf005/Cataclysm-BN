@@ -385,14 +385,17 @@ TEST_CASE("travel keeps the items and vehicles of a loaded portal area", "[dimen
         for (auto* const sm : portal.squares()) { count += sm->vehicles.size(); }
         return count;
     };
-    // Mapgen can put its own there.
-    const auto before = vehicles();
     {
         auto area = map{2};
         area.bind_dimension(portal.far);
         area.load(project_to<coords::sm>(portal.garage).xy(), false);
         const auto at = abs_to_map_local(area, spot);
-        // Room for the item and the bicycle, whatever mapgen put there.
+        // The garage's mapgen parks vehicles of a random kind, which can reach the spot.
+        for (auto* const sm : portal.squares()) {
+            while (!sm->vehicles.empty()) { area.destroy_vehicle(sm->vehicles.front().get()); }
+        }
+        REQUIRE(vehicles() == 0);
+        // Room for the item and the bicycle, whatever terrain mapgen put there.
         for (auto dx = -3; dx <= 3; ++dx) {
             for (auto dy = -3; dy <= 3; ++dy) {
                 area.ter_set(at + point(dx, dy), ter_str_id("t_pavement"));
@@ -405,12 +408,12 @@ TEST_CASE("travel keeps the items and vehicles of a loaded portal area", "[dimen
     }
     REQUIRE(get_option<int>("POWER_PORTAL_LOAD_RADIUS") == 3);
     const auto items = items_in(portal.squares());
-    REQUIRE(vehicles() == before + 1);
+    REQUIRE(vehicles() == 1);
 
     REQUIRE(portal.visit());
 
     CHECK(items_in(portal.squares()) == items);
-    CHECK(vehicles() == before + 1);
+    CHECK(vehicles() == 1);
 }
 
 /// A save that the database refuses leaves the player, the NPCs, the monsters and the vehicle
