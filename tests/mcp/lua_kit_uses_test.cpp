@@ -179,3 +179,103 @@ TEST_CASE("a tent is put up in the chosen direction", "[iuse][lua][lua_kit]") {
     CHECK(here.furn(from + point(-3, 0)) == furn_id("test_f_tent_center"));
     CHECK(here.furn(from + point(-5, 2)) == furn_id("test_f_tent_wall"));
 }
+
+/// The options say how long a honk takes and what it says. Without charges the horn refuses, and
+/// the full horn beside it still works.
+TEST_CASE("a horn honks while it has charges", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    auto& horn = give("test_kit_horn");
+    auto& other = give("test_kit_horn");
+    const auto& honk = horn.type->use_methods.begin()->second;
+
+    const auto moves = you.get_moves();
+    CHECK(use({.tool = horn}) == 1);
+    CHECK(you.get_moves() == moves - 70);
+    CHECK(said("You honk the test horn."));
+
+    horn.charges = 0;
+    CHECK_FALSE(honk.can_call(you, horn, false, you.bub_pos()).success());
+    CHECK(honk.can_call(you, other, false, you.bub_pos()).success());
+}
+
+/// A torch lights into the item that JSON names. Without fuel or under water it stays as it is, and
+/// a damp one that never catches still spends fuel.
+TEST_CASE("a fire weapon lights unless it cannot", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    auto& torch = give("test_kit_torch_off");
+    const auto& light = torch.type->use_methods.begin()->second;
+
+    torch.charges = 0;
+    CHECK_FALSE(light.can_call(you, torch, false, you.bub_pos()).success());
+    torch.charges = 5;
+    you.set_underwater(true);
+    CHECK_FALSE(light.can_call(you, torch, false, you.bub_pos()).success());
+    you.set_underwater(false);
+
+    auto& damp = give("test_kit_torch_damp");
+    CHECK(use({.tool = damp}) == 1);
+    CHECK(said("The test torch smokes."));
+    CHECK(damp.typeId() == itype_id("test_kit_torch_damp"));
+
+    CHECK(use({.tool = torch}) == 1);
+    CHECK(said("The test torch flares."));
+    CHECK(torch.typeId() == itype_id("test_kit_torch_on"));
+    CHECK(torch.is_active());
+}
+
+/// An NPC rates a fire weapon that it can light as the burning one.
+TEST_CASE("an NPC values an unlit fire weapon as lit", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    const auto off = item::spawn(itype_id("test_kit_torch_off"), calendar::turn);
+    const auto on = item::spawn(itype_id("test_kit_torch_on"), calendar::turn);
+    CHECK(npc_ai::melee_value(you, *off) == Approx(npc_ai::melee_value(you, *on)));
+}
+
+/// Choosing a burning torch, or a turn under water, puts it out. Each turn above water it burns on.
+TEST_CASE("a burning weapon goes out when chosen or under water", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    const auto under_water = GENERATE(false, true);
+    CAPTURE(under_water);
+    auto& torch = give("test_kit_torch_on");
+    torch.activate();
+
+    torch.type->tick(you, torch, you.bub_pos());
+    CHECK(said("The test torch burns."));
+    CHECK(torch.is_active());
+
+    you.set_underwater(under_water);
+    if (under_water) {
+        torch.type->tick(you, torch, you.bub_pos());
+        CHECK(said("The test torch drowns."));
+    } else {
+        CHECK(use({.tool = torch}) == 0);
+        CHECK(said("You smother the test torch."));
+    }
+    you.set_underwater(false);
+    CHECK(torch.typeId() == itype_id("test_kit_torch_off"));
+    CHECK_FALSE(torch.is_active());
+}
+
+/// Playing starts and stops on the same choice. Sleep stops it, and an instrument that is only
+/// carried is not played.
+TEST_CASE("an instrument plays until the player stops or sleeps", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    auto& carried = give("test_kit_flute");
+    use({.tool = carried});
+    CHECK_FALSE(carried.is_active());
+    CHECK(said("You need to hold or wear"));
+
+    you.set_primary_weapon(item::spawn(itype_id("test_kit_flute"), calendar::turn));
+    auto& flute = you.primary_weapon();
+    use({.tool = flute});
+    CHECK(flute.is_active());
+    use({.tool = flute});
+    CHECK_FALSE(flute.is_active());
+
+    use({.tool = flute});
+    REQUIRE(flute.is_active());
+    you.add_effect(efftype_id("sleep"), 1_hours);
+    flute.type->tick(you, flute, you.bub_pos());
+    CHECK_FALSE(flute.is_active());
+    CHECK(said("You stop playing your"));
+}

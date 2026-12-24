@@ -650,57 +650,6 @@ class enzlave_actor : public iuse_actor
 };
 
 /**
- * Try to turn on a burning melee weapon
- * Not iuse_transform, because they don't have that much in common
- */
-class fireweapon_off_actor : public iuse_actor
-{
-    public:
-        itype_id target_id;
-        std::string success_message;
-        std::string lacks_fuel_message;
-        std::string failure_message; // Due to bad roll
-        int noise = 0; // If > 0 success message is a success sound instead
-        int moves = 0;
-        // Lower is better: rng(0, 10) - item.damage_level( 4 ) > this variable
-        int success_chance = INT_MIN;
-
-        fireweapon_off_actor() : iuse_actor( "fireweapon_off" ) {}
-
-        ~fireweapon_off_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        ret_val<bool> can_use( const Character &, const item &, bool,
-                               const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
- * Active burning melee weapon
- */
-class fireweapon_on_actor : public iuse_actor
-{
-    public:
-        std::string held_message; // If noise is 0, message content instead
-        std::string noise_message;
-        std::string noise_variant;
-        std::string voluntary_extinguish_message;
-        std::string charges_extinguish_message;
-        std::string water_extinguish_message;
-        std::string auto_extinguish_message;
-        int noise = 0; // If 0, it produces a message instead of noise
-        int noise_chance = 1; // one_in(this variable)
-        int auto_extinguish_chance = 0; // one_in(this) per turn to fail
-
-        fireweapon_on_actor( const std::string &type = "fireweapon_on" ) : iuse_actor( type ) {}
-
-        ~fireweapon_on_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
  * Makes noise of a given volume randomly over time
  */
 class passivenoise_actor : public iuse_actor
@@ -719,75 +668,6 @@ class passivenoise_actor : public iuse_actor
         int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
         std::unique_ptr<iuse_actor> clone() const override;
         bool activatable() const override { return false; }
-};
-
-/**
- * Makes noise of a given volume
- */
-class manualnoise_actor : public iuse_actor
-{
-    public:
-        std::string no_charges_message;
-        std::string use_message;
-        std::string noise_message;
-        std::string noise_id;
-        std::string noise_variant;
-        int noise = 0; // Should work even with no volume, even if it seems impossible
-        int moves = 0;
-
-        manualnoise_actor( const std::string &type = "manualnoise" ) : iuse_actor( type ) {}
-
-        ~manualnoise_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        ret_val<bool> can_use( const Character &, const item &, bool,
-                               const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
- * Plays music
- */
-class musical_instrument_actor : public iuse_actor
-{
-    public:
-        /**
-         * Speed penalty when playing the instrument
-         */
-        int speed_penalty = 0;
-        /**
-         * Volume of the music played
-         */
-        int volume = 0;
-        /**
-         * Base morale bonus/penalty
-         */
-        int fun = 0;
-        /**
-         * Morale bonus scaling (off current perception)
-         */
-        int fun_bonus = 0;
-        /**
-        * List of sound descriptions for players
-        */
-        std::vector<std::string> player_descriptions;
-        /**
-        * List of sound descriptions for NPCs
-        */
-        std::vector<std::string> npc_descriptions;
-        /**
-         * Display description once per this duration (@ref calendar::once_every).
-         */
-        time_duration description_frequency = 0_turns;
-
-        musical_instrument_actor( const std::string &type = "musical_instrument" ) : iuse_actor( type ) {}
-
-        ~musical_instrument_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        ret_val<bool> can_use( const Character &, const item &, bool,
-                               const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
 };
 
 /**

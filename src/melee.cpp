@@ -16,6 +16,7 @@
 #include "cata_utility.h"
 #include "catalua_hooks.h"
 #include "catalua/catalua_icallback_actor.h"
+#include "catalua/lua_use_options.h"
 #include "catalua_sol.h"
 #include "character.h"
 #include "character_functions.h"
@@ -3701,9 +3702,11 @@ double npc_ai::melee_value( const Character &who, const item &weap )
             }
         } else if( weapon.get_use( "fireweapon_off" ) ) {
             const use_function *use = weapon.type->get_use( "fireweapon_off" );
-            if( use->can_call( who, weapon, false, who.bub_pos() ).success() ) {
-                weapon.convert( dynamic_cast<const fireweapon_off_actor *>
-                                ( use->get_actor_ptr() )->target_id );
+            const auto target = cata::use_option_texts( {
+                .type = *weapon.type, .action = "fireweapon_off", .option = "target_id"
+            } );
+            if( !target.empty() && use->can_call( who, weapon, false, who.bub_pos() ).success() ) {
+                weapon.convert( itype_id( target.front() ) );
             }
         }
 
