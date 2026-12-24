@@ -359,8 +359,6 @@ class Item_factory
         std::map<item_action_id, use_function> iuse_function_list;
 
         void add_iuse( const std::string &type, use_function_pointer f );
-        void add_iuse( const std::string &type, use_function_pointer f,
-                       const std::string &info );
     public:
         void add_actor( std::unique_ptr<iuse_actor> );
 

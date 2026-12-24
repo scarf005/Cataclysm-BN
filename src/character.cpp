@@ -51,6 +51,7 @@
 #include "item/sealed_charges.h"
 #include "item/item_hauling.h"
 #include "item/stow_weapon.h"
+#include "item_factory.h"
 #include "itype.h"
 #include "iuse.h"
 #include "iuse_actor.h"
@@ -8891,7 +8892,8 @@ bool Character::invoke_item( item *used, const std::string &method, const tripoi
         return false;
     }
     if( method == iuse_TOGGLE_UPS_CHARGING ) {
-        iuse::toggle_ups_charging( this->as_player(), used, false, pt );
+        // Any item can recharge from a UPS, whatever uses its type has.
+        item_controller->usage_from_string( method ).call( *as_player(), *used, false, pt );
         return true;
     }
     item *actually_used = used->get_usable_item( method );

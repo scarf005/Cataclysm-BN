@@ -609,8 +609,7 @@ void Item_factory::finalize_pre( itype &obj )
         // Needs to be split into 2 functions + flag
         if( obj.use_methods.contains( "HOTPLATE" ) ) {
             obj.use_methods.erase( "HOTPLATE" );
-            obj.use_methods["TOGGLE_HEATS_FOOD"] =
-                use_function( "TOGGLE_HEATS_FOOD", &iuse::toggle_heats_food );
+            obj.use_methods["TOGGLE_HEATS_FOOD"] = usage_from_string( "TOGGLE_HEATS_FOOD" );
             cauterize_actor cauterize;
             cauterize.flame = false;
             obj.use_methods["cauterize"] = cauterize.clone();
@@ -624,8 +623,7 @@ void Item_factory::finalize_pre( itype &obj )
 
         if( obj.use_methods.contains( "HEATPACK" ) ) {
             obj.use_methods.erase( "HEATPACK" );
-            obj.use_methods["TOGGLE_HEATS_FOOD"] =
-                use_function( "TOGGLE_HEATS_FOOD", &iuse::toggle_heats_food );
+            obj.use_methods["TOGGLE_HEATS_FOOD"] = usage_from_string( "TOGGLE_HEATS_FOOD" );
             obj.item_tags.insert( flag_HEATS_FOOD_IS_CONSUMED );
         }
     }
@@ -981,36 +979,12 @@ class iuse_function_wrapper : public iuse_actor
         void load( const JsonObject & ) override {}
 };
 
-class iuse_function_wrapper_with_info : public iuse_function_wrapper
-{
-    private:
-        std::string info_string; // Untranslated
-    public:
-        iuse_function_wrapper_with_info(
-            const std::string &type, const use_function_pointer f, const std::string &info )
-            : iuse_function_wrapper( type, f ), info_string( info ) { }
-
-        void info( const item &, std::vector<iteminfo> &info ) const override {
-            info.emplace_back( "DESCRIPTION", _( info_string ) );
-        }
-        std::unique_ptr<iuse_actor> clone() const override {
-            return std::make_unique<iuse_function_wrapper_with_info>( *this );
-        }
-};
-
 use_function::use_function( const std::string &type, const use_function_pointer f )
     : use_function( std::make_unique<iuse_function_wrapper>( type, f ) ) {}
 
 void Item_factory::add_iuse( const std::string &type, const use_function_pointer f )
 {
     iuse_function_list[ type ] = use_function( type, f );
-}
-
-void Item_factory::add_iuse( const std::string &type, const use_function_pointer f,
-                             const std::string &info )
-{
-    iuse_function_list[ type ] =
-        use_function( std::make_unique<iuse_function_wrapper_with_info>( type, f, info ) );
 }
 
 void Item_factory::add_actor( std::unique_ptr<iuse_actor> ptr )
@@ -1037,29 +1011,15 @@ void Item_factory::add_item_type( const itype &def )
 
 void Item_factory::init()
 {
-    add_iuse( "AMPUTATE", &iuse::amputate );
     add_iuse( "ARTIFACT", &iuse::artifact );
     add_iuse( "AUTOCLAVE", &iuse::autoclave );
     add_iuse( "BOLTCUTTERS", &iuse::boltcutters );
     add_iuse( "TOW_ATTACH", &iuse::tow_attach );
     add_iuse( "CABLE_ATTACH", &iuse::cable_attach );
-    add_iuse( "CAPTURE_MONSTER_ACT", &iuse::capture_monster_act );
-    add_iuse( "CAPTURE_MONSTER_VEH", &iuse::capture_monster_veh );
-    add_iuse( "DIVE_TANK", &iuse::dive_tank );
     add_iuse( "CRAFT", &iuse::craft );
     add_iuse( "FISH_TRAP", &iuse::fish_trap );
-    add_iuse( "GASMASK", &iuse::gasmask,
-              translate_marker( "Can be activated to <good>increase environmental "
-                                "protection</good>.  Will consume charges when active, "
-                                "but <info>only when environmental hazards are "
-                                "present</info>."
-                              ) );
-    add_iuse( "GUN_CLEAN", &iuse::gun_clean );
-    add_iuse( "GUNMOD_ATTACH", &iuse::gunmod_attach );
-    add_iuse( "TOOLMOD_ATTACH", &iuse::toolmod_attach );
     add_iuse( "HACKSAW", &iuse::hacksaw );
     add_iuse( "MA_MANUAL", &iuse::ma_manual );
-    add_iuse( "NOTE_BIONICS", &iuse::note_bionics );
     add_iuse( "OXYTORCH", &iuse::oxytorch );
     add_iuse( "PICK_LOCK", &iuse::pick_lock );
     add_iuse( "RADIOCAR", &iuse::radiocar );
@@ -1069,18 +1029,6 @@ void Item_factory::init()
     add_iuse( "MODIFY_GRID_CONNECTIONS", &iuse::modify_grid_connections );
     add_iuse( "REPORT_FLUID_GRID_CONNECTIONS", &iuse::report_fluid_grid_connections );
     add_iuse( "MODIFY_FLUID_GRID_CONNECTIONS", &iuse::modify_fluid_grid_connections );
-    add_iuse( "SIPHON", &iuse::siphon );
-    add_iuse( "TELEPORT", &iuse::teleport );
-    add_iuse( "TOWEL", &iuse::towel );
-    add_iuse( "TOGGLE_HEATS_FOOD", &iuse::toggle_heats_food );
-    add_iuse( "TOGGLE_UPS_CHARGING", &iuse::toggle_ups_charging );
-    add_iuse( "UNFOLD_GENERIC", &iuse::unfold_generic );
-    add_iuse( "BULLET_VIBE_ON", &iuse::bullet_vibe_on );
-
-    // Obsolete - just dummies, won't be called
-    add_iuse( "HOTPLATE", &iuse::toggle_heats_food );
-    add_iuse( "HEAT_FOOD", &iuse::toggle_heats_food );
-    add_iuse( "HEATPACK", &iuse::toggle_heats_food );
 
     add_actor( std::make_unique<ammobelt_actor>() );
     add_actor( std::make_unique<bandolier_actor>() );

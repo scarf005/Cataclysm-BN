@@ -132,22 +132,16 @@ static const auto ACT_OXYTORCH = activity_id( "ACT_OXYTORCH" );
 
 static const efftype_id effect_adrenaline( "adrenaline" );
 static const efftype_id effect_attention( "attention" );
-static const efftype_id effect_boomered( "boomered" );
 static const efftype_id effect_earphones( "earphones" );
-static const efftype_id effect_glowing( "glowing" );
 static const efftype_id effect_music( "music" );
 static const efftype_id effect_pet( "pet" );
 static const efftype_id effect_sleep( "sleep" );
-static const efftype_id effect_slimed( "slimed" );
 static const efftype_id effect_stunned( "stunned" );
 static const efftype_id effect_teleglow( "teleglow" );
 
 static const itype_id itype_battery( "battery" );
 static const itype_id itype_radio_car( "radio_car" );
 static const itype_id itype_radio_car_on( "radio_car_on" );
-static const itype_id itype_towel( "towel" );
-static const itype_id itype_towel_soiled( "towel_soiled" );
-static const itype_id itype_towel_wet( "towel_wet" );
 static const itype_id itype_UPS( "UPS" );
 
 static const skill_id skill_computer( "computer" );
@@ -346,88 +340,6 @@ int iuse::fish_trap( player *p, item *it, bool t, const tripoint_bub_ms &pos )
     }
 }
 
-// Ugly and uses variables that shouldn't be public
-int iuse::note_bionics( player *p, item *it, bool t, const tripoint_bub_ms &pos )
-{
-    const bool possess = p->has_item( *it );
-
-    if( !t ) {
-        it->revert( p, true );
-        it->deactivate();
-        return 0;
-    }
-    if( !p->is_avatar() ) {
-        // Not supported at the moment
-        return 0;
-    }
-    map &here = get_map();
-
-    if( !p->has_enough_charges( *it, false ) ) {
-        it->revert( p, true );
-        it->deactivate();
-        return 0;
-    }
-
-    // Try to minimize the use of has_enough_charges() because it's kind of expensive.
-    auto no_charges = false;
-    auto visibility_cache_updated = false;
-    for( const auto corpse : here.get_active_items_in_radius( pos, PICKUP_RANGE,
-            special_item_type::bionic_scannable_corpse ) ) {
-        if( corpse == nullptr || !corpse->is_corpse() ||
-            corpse->get_var( "bionics_scanned_by", -1 ) == p->getID().get_value() ) {
-            continue;
-        }
-        const auto pt = corpse->bub_pos();
-        if( !visibility_cache_updated && here.visibility_caches_dirty() ) {
-            here.update_visibility_cache( p->bub_pos().z() );
-            visibility_cache_updated = true;
-        }
-        if( !p->sees( pt ) ) {
-            continue;
-        }
-
-        using namespace std::views;
-        namespace ranges = std::ranges;
-        auto cbms = corpse->get_components()
-                    | filter( &item::is_bionic )
-                    | ranges::to<std::vector>();
-
-        auto charges = std::max( 1, static_cast<int>( cbms.size() ) );
-        charges -= it->ammo_consume( charges, pos );
-        if( possess && it->has_flag( flag_USE_UPS ) ) {
-            if( p->use_charges_if_avail( itype_UPS, charges ) ) {
-                charges = 0;
-            }
-        }
-        if( charges ) {
-            p->add_msg_if_player( m_bad, _( "Your %s doesn't have enough power for the %s" ), it->tname(),
-                                  corpse->display_name().c_str() );
-            no_charges = true;
-            break;
-        }
-
-        corpse->set_var( "bionics_scanned_by", p->getID().get_value() );
-        if( !cbms.empty() ) {
-            corpse->set_flag( flag_CBM_SCANNED );
-            auto bionics_string = enumerate_as_string( cbms.begin(), cbms.end(),
-            []( const auto entry ) { return entry->type_name(); }, enumeration_conjunction::none );
-            //~ %1 is corpse name, %2 is direction, %3 is bionic name
-            p->add_msg_if_player( m_good, _( "A %1$s located %2$s contains %3$s." ),
-                                  corpse->display_name().c_str(),
-                                  direction_name( direction_from( p->bub_pos(), pt ) ).c_str(),
-                                  bionics_string.c_str()
-                                );
-        }
-    }
-    if( no_charges ) {
-        it->revert( p );
-        it->deactivate();
-        return 0;
-    }
-
-    return 0;
-}
-
 auto iuse::ma_manual( player *p, item *it, bool, const tripoint_bub_ms & ) -> int
 {
     // [CR] - should NPCs just be allowed to learn this stuff? Just like that?
@@ -445,56 +357,6 @@ auto iuse::ma_manual( player *p, item *it, bool, const tripoint_bub_ms & ) -> in
 }
 
 void act_vehicle_siphon( vehicle * ); // veh_interact.cpp
-
-int iuse::siphon( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    const std::function<bool( const tripoint_bub_ms & )> f = []( const tripoint_bub_ms & pnt ) {
-        const optional_vpart_position vp = g->m.veh_at( pnt );
-        return !!vp;
-    };
-
-    vehicle *v = nullptr;
-    bool found_more_than_one = false;
-    for( const tripoint_bub_ms &pos : g->m.points_in_radius( g->u.bub_pos(), 1 ) ) {
-        const optional_vpart_position vp = g->m.veh_at( pos );
-        if( !vp ) {
-            continue;
-        }
-        vehicle *vfound = &vp->vehicle();
-        if( v == nullptr ) {
-            v = vfound;
-        } else {
-            //found more than one vehicle?
-            if( v != vfound ) {
-                v = nullptr;
-                found_more_than_one = true;
-                break;
-            }
-        }
-    }
-    if( found_more_than_one ) {
-        std::optional<tripoint_bub_ms> pnt_ = choose_adjacent_highlight(
-                _( "Siphon from where?" ), _( "There is nothing to siphon nearby." ), f, false );
-        if( !pnt_ ) {
-            return 0;
-        }
-        const optional_vpart_position vp = g->m.veh_at( *pnt_ );
-        if( vp ) {
-            v = &vp->vehicle();
-        }
-    }
-
-    if( v == nullptr ) {
-        p->add_msg_if_player( m_info, _( "There's no vehicle there." ) );
-        return 0;
-    }
-    act_vehicle_siphon( v );
-    return it->type->charges_to_use();
-}
 
 int iuse::pick_lock( player *p, item *it, bool, const tripoint_bub_ms &pos )
 {
@@ -528,24 +390,6 @@ int iuse::pick_lock( player *p, item *it, bool, const tripoint_bub_ms &pos )
     }
 
     tile_work::start_lockpick( you, { .pos = *target, .moves = duration, .tool = it } );
-    return it->type->charges_to_use();
-}
-
-int iuse::teleport( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_npc() ) {
-        // That would be evil
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    if( !it->ammo_sufficient() ) {
-        return 0;
-    }
-    p->moves -= to_moves<int>( 1_seconds );
-    teleport::teleport( *p );
     return it->type->charges_to_use();
 }
 
@@ -590,93 +434,6 @@ void iuse::play_music( player &p, const tripoint_bub_ms &source, const int volum
             p.add_effect( effect_earphones, 1_turns );
         }
     }
-}
-
-int iuse::dive_tank( player *p, item *it, bool t, const tripoint_bub_ms & )
-{
-    if( t ) { // Normal use
-        if( p->is_worn( *it ) ) {
-            if( p->is_underwater() && p->oxygen < 10 ) {
-                p->oxygen += 20;
-            }
-            if( one_in( 15 ) ) {
-                p->add_msg_if_player( m_bad, _( "You take a deep breath from your %s." ), it->tname() );
-            }
-            if( it->charges == 0 && it->get_var( "overwrite_env_resist", -1.0 ) != 0.0 ) {
-                p->add_msg_if_player( m_bad, _( "Air in your %s runs out." ), it->tname() );
-                // Item processing reverts the empty tank to its off version after the last tick.
-                it->set_var( "overwrite_env_resist", 0 );
-            }
-        } else if( it->is_active() ) { // not worn = off thanks to on-demand regulator
-            it->set_var( "overwrite_env_resist", 0 );
-            if( it->charges > 0 ) { // Item processing reverts an empty tank.
-                it->convert( itype_id( it->typeId().str().substr( 0,
-                                       it->typeId().str().size() - 3 ) ) );
-                it->deactivate(); // 3 = "_on"
-            }
-        }
-
-    } else { // Turning it on/off
-        if( it->charges == 0 ) {
-            p->add_msg_if_player( _( "Your %s is empty." ), it->tname() );
-        } else if( it->is_active() ) { //off
-            p->add_msg_if_player( _( "You turn off the regulator and close the air valve." ) );
-            it->set_var( "overwrite_env_resist", 0 );
-            it->convert( itype_id( it->typeId().str().substr( 0,
-                                   it->typeId().str().size() - 3 ) ) );
-            it->deactivate(); // 3 = "_on"
-        } else { //on
-            if( !p->is_worn( *it ) ) {
-                p->add_msg_if_player( _( "You should wear it first." ) );
-            } else {
-                p->add_msg_if_player( _( "You turn on the regulator and open the air valve." ) );
-                it->set_var( "overwrite_env_resist", it->get_base_env_resist_w_filter() );
-                it->convert( itype_id( it->typeId().str() + "_on" ) );
-                it->activate();
-            }
-        }
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::gasmask( player *p, item *it, bool t, const tripoint_bub_ms &pos )
-{
-    if( t ) { // Normal use
-        if( p->is_worn( *it ) ) {
-            // calculate amount of absorbed gas per filter charge
-            const field &gasfield = g->m.field_at( pos );
-            for( auto &dfield : gasfield ) {
-                const field_entry &entry = dfield.second;
-                if( entry.get_gas_absorption_factor() > 0 ) {
-                    it->set_var( "gas_absorbed", it->get_var( "gas_absorbed", 0 ) + entry.get_gas_absorption_factor() );
-                }
-            }
-            if( it->get_var( "gas_absorbed", 0 ) >= 100 ) {
-                it->ammo_consume( 1, p->bub_pos() );
-                it->set_var( "gas_absorbed", 0 );
-            }
-            if( it->charges == 0 ) {
-                p->add_msg_player_or_npc(
-                    m_bad,
-                    _( "Your %s requires new filter!" ),
-                    _( "<npcname> needs new gas mask filter!" )
-                    , it->tname() );
-            }
-        }
-    } else { // activate
-        if( it->charges == 0 ) {
-            p->add_msg_if_player( _( "Your %s don't have a filter." ), it->tname() );
-        } else {
-            p->add_msg_if_player( _( "You prepared your %s." ), it->tname() );
-            it->activate();
-            it->set_var( "overwrite_env_resist", it->get_base_env_resist_w_filter() );
-        }
-    }
-    if( it->charges == 0 ) {
-        it->set_var( "overwrite_env_resist", 0 );
-        it->deactivate();
-    }
-    return it->type->charges_to_use();
 }
 
 void iuse::cut_log_into_planks( player &p )
@@ -1206,233 +963,6 @@ int iuse::handle_ground_graffiti( player &p, item *it, const std::string &prefix
     } else {
         return 0;
     }
-}
-
-int iuse::towel( player *p, item *it, bool t, const tripoint_bub_ms & )
-{
-    return towel_common( p, it, t );
-}
-
-int iuse::towel_common( player *p, item *it, bool t )
-{
-    if( t ) {
-        // Continuous usage, do nothing as not initiated by the player, this is for
-        // wet towels only as they are active items.
-        return 0;
-    }
-    bool slime = p->has_effect( effect_slimed );
-    bool boom = p->has_effect( effect_boomered );
-    bool glow = p->has_effect( effect_glowing );
-    int mult = slime + boom + glow; // cleaning off more than one at once makes it take longer
-    bool towelUsed = false;
-    const std::string name = it ? it->tname() : _( "towel" );
-
-    // can't use an already wet towel!
-    if( it && it->has_flag( flag_WET ) ) {
-        p->add_msg_if_player( m_info, _( "That %s is too wet to soak up any more liquid!" ),
-                              it->tname() );
-        // clean off the messes first, more important
-    } else if( slime || boom || glow ) {
-        p->remove_effect( effect_slimed ); // able to clean off all at once
-        p->remove_effect( effect_boomered );
-        p->remove_effect( effect_glowing );
-        p->add_msg_if_player( _( "You use the %s to clean yourself off, saturating it with slime!" ),
-                              name );
-
-        towelUsed = true;
-        if( it && it->typeId() == itype_towel ) {
-            it->convert( itype_towel_soiled );
-        }
-
-        // dry off from being wet
-    } else if( p->has_morale( MORALE_WET ) ) {
-        p->rem_morale( MORALE_WET );
-        for( auto &pr : p->get_body() ) {
-            pr.second.set_wetness( 0 );
-        }
-        p->add_msg_if_player( _( "You use the %s to dry off, saturating it with water!" ),
-                              name );
-
-        towelUsed = true;
-        if( it ) {
-            it->set_counter( to_turns<int>( 30_minutes ) );
-        }
-
-        // default message
-    } else {
-        p->add_msg_if_player( _( "You are already dry, the %s does nothing." ), name );
-    }
-
-    // towel was used
-    if( towelUsed ) {
-        if( mult == 0 ) {
-            mult = 1;
-        }
-        p->moves -= 50 * mult;
-        if( it ) {
-            // change "towel" to a "towel_wet" (different flavor text/color)
-            if( it->typeId() == itype_towel ) {
-                it->convert( itype_towel_wet );
-            }
-
-            // WET, active items have their timer decremented every turn
-            it->set_flag( flag_WET );
-            it->activate();
-        }
-    }
-    return it ? it->type->charges_to_use() : 0;
-}
-
-int iuse::unfold_generic( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    map &here = get_map();
-    vehicle *veh = here.add_vehicle( vproto_id( "none" ), p->bub_pos(), 0_degrees, 0, 0, false );
-    if( veh == nullptr ) {
-        p->add_msg_if_player( m_info, _( "There's no room to unfold the %s." ), it->tname() );
-        return 0;
-    }
-    veh->name = it->get_var( "vehicle_name" );
-    veh->type = vproto_id( it->get_var( "vehicle_id", "none" ) );
-    if( !veh->restore( it->get_var( "folding_bicycle_parts" ) ) ) {
-        g->m.destroy_vehicle( veh );
-        return 0;
-    }
-    const bool can_float = veh->can_float();
-
-    const auto invalid_pos = []( const tripoint_bub_ms & pp, bool can_float ) {
-        return ( g->m.has_flag_ter( TFLAG_DEEP_WATER, pp ) && !can_float ) ||
-               g->m.veh_at( pp ) || g->m.impassable( pp );
-    };
-    for( const vpart_reference &vp : veh->get_all_parts() ) {
-        if( vp.info().location != "structure" && !vp.info().has_flag( VPFLAG_EXTENDABLE ) ) {
-            continue;
-        }
-        const tripoint_bub_ms pp = vp.pos();
-        if( invalid_pos( pp, can_float ) ) {
-            p->add_msg_if_player( m_info, _( "There's no room to unfold the %s." ), it->tname() );
-            g->m.destroy_vehicle( veh );
-            return 0;
-        }
-    }
-
-    g->m.add_vehicle_to_cache( veh );
-
-    std::string unfold_msg = it->get_var( "unfold_msg" );
-    if( unfold_msg.empty() ) {
-        unfold_msg = _( "You painstakingly unfold the %s and make it ready to ride." );
-    } else {
-        unfold_msg = _( unfold_msg );
-    }
-    veh->set_owner( *p );
-    if( g->m.veh_at( p->bub_pos() ).part_with_feature( VPFLAG_BOARDABLE, true ) ) {
-        g->m.board_vehicle( p->bub_pos(), p );
-    }
-    p->add_msg_if_player( m_neutral, unfold_msg, veh->name );
-
-    p->moves -= it->get_var( "moves", to_turns<int>( 5_seconds ) );
-    return 1;
-}
-
-int iuse::gun_clean( player *p, item *, bool, const tripoint_bub_ms & )
-{
-    item *loc = game_menus::inv::titled_menu( g->u, ( "Select the firearm to clean or mend" ) );
-    if( !loc ) {
-        p->add_msg_if_player( m_info, _( "You do not have that item!" ) );
-        return 0;
-    }
-    item &fix = *loc;
-    if( !fix.is_firearm() ) {
-        p->add_msg_if_player( m_info, _( "That isn't a firearm!" ) );
-        return 0;
-    }
-
-    const auto is_gunmods_not_faulty = []( const auto & xs ) -> bool {
-        return std::all_of( xs.begin(), xs.end(), []( const item * mod ) -> bool { return mod->faults.empty(); } );
-    };
-
-    if( fix.faults.empty() && is_gunmods_not_faulty( fix.gunmods() ) ) {
-        p->add_msg_if_player( m_info, _( "There's nothing you can clean or mend with this." ) );
-        return 0;
-    }
-    avatar_funcs::mend_item( *p->as_avatar(),  *loc );
-    return 0;
-}
-
-int iuse::gunmod_attach( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !it || !it->is_gunmod() ) {
-        debugmsg( "tried to attach non-gunmod" );
-        return 0;
-    }
-
-    if( !p ) {
-        return 0;
-    }
-
-    auto loc = game_menus::inv::gun_to_modify( *p, *it );
-
-    if( !loc ) {
-        add_msg( m_info, _( "Never mind." ) );
-        return 0;
-    }
-
-    avatar_funcs::gunmod_add( *p->as_avatar(), *loc, *it );
-
-    return 0;
-}
-
-int iuse::toolmod_attach( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !it || !it->is_toolmod() ) {
-        debugmsg( "tried to attach non-toolmod" );
-        return 0;
-    }
-
-    if( !p ) {
-        return 0;
-    }
-
-    auto filter = [&it]( const item & e ) {
-        // don't allow ups battery mods on a UPS or UPS-powered tools
-        if( it->has_flag( flag_USE_UPS ) &&
-            ( e.has_flag( flag_IS_UPS ) || e.has_flag( flag_USE_UPS ) ) ) {
-            return false;
-        }
-
-        // can only attach to unmodified tools that use compatible ammo
-        return e.is_tool() && e.toolmods().empty() && !e.magazine_current() &&
-               !( e.has_flag( flag_NO_RELOAD ) && !it->type->mod->magazine_adaptor.empty() ) &&
-               std::any_of( it->type->mod->acceptable_ammo.begin(),
-        it->type->mod->acceptable_ammo.end(), [&]( const ammotype & at ) {
-            return e.ammo_types( false ).count( at );
-        } );
-    };
-
-    auto loc = g->inv_map_splice( filter, _( "Select tool to modify" ), 1,
-                                  _( "You don't have compatible tools." ) );
-
-    if( !loc ) {
-        add_msg( m_info, _( "Never mind." ) );
-        return 0;
-    }
-
-    if( loc->ammo_remaining() ) {
-        if( !avatar_funcs::unload_item( *p->as_avatar(), *loc ) ) {
-            p->add_msg_if_player( m_info, _( "You cancel unloading the tool." ) );
-            return 0;
-        }
-    }
-
-    avatar_funcs::toolmod_add( *p->as_avatar(), *loc, *it );
-    return 0;
 }
 
 namespace
@@ -2377,21 +1907,6 @@ int iuse::cable_attach( player *who, item *cable, bool, const tripoint_bub_ms & 
     return 0;
 }
 
-int iuse::capture_monster_veh( player *p, item *it, bool, const tripoint_bub_ms &pos )
-{
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    if( !it->has_flag( flag_VEHICLE ) ) {
-        p->add_msg_if_player( m_info, _( "The %s must be installed in a vehicle before being loaded." ),
-                              it->tname() );
-        return 0;
-    }
-    capture_monster_act( p, it, false, pos );
-    return 0;
-}
-
 bool item::release_monster( const tripoint_bub_ms &target, const int radius )
 {
     shared_ptr_fast<monster> new_monster = make_shared_fast<monster>();
@@ -2428,96 +1943,6 @@ int item::contain_monster( const tripoint_bub_ms &target )
     // Need to add the weight of the empty container because item::weight uses the "weight" variable directly.
     set_var( "weight", to_milligram( type->weight + f.get_weight() + f.get_carried_weight() ) );
     g->remove_zombie( f );
-    return 0;
-}
-
-int iuse::capture_monster_act( player *p, item *it, bool, const tripoint_bub_ms &pos )
-{
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot capture a creature mounted." ) );
-        return 0;
-    }
-    if( it->has_var( "contained_name" ) ) {
-        // Remember contained_name for messages after release_monster erases it
-        const std::string contained_name = it->get_var( "contained_name", "" );
-
-        if( it->release_monster( pos ) ) {
-            // It's been activated somewhere where there isn't a player or monster, good.
-            return 0;
-        }
-        if( it->has_flag( flag_PLACE_RANDOMLY ) ) {
-            if( it->release_monster( p->bub_pos(), 1 ) ) {
-                return 0;
-            }
-            p->add_msg_if_player( _( "There is no place to put the %s." ), contained_name );
-            return 0;
-        } else {
-            const std::string query = string_format( _( "Place the %s where?" ), contained_name );
-            const std::optional<tripoint_bub_ms> pos_ = choose_adjacent( query );
-            if( !pos_ ) {
-                return 0;
-            }
-            if( it->release_monster( *pos_ ) ) {
-                p->add_msg_if_player( _( "You release the %s." ), contained_name );
-                return 0;
-            }
-            p->add_msg_if_player( m_info, _( "You cannot place the %s there!" ), contained_name );
-            return 0;
-        }
-    } else {
-        if( !it->has_property( "creature_size_capacity" ) ) {
-            debugmsg( "%s has no creature_size_capacity.", it->tname() );
-            return 0;
-        }
-        const std::string capacity = it->get_property_string( "creature_size_capacity" );
-        if( !Creature::size_map.contains( capacity ) ) {
-            debugmsg( "%s has invalid creature_size_capacity %s.",
-                      it->tname(), capacity.c_str() );
-            return 0;
-        }
-        const std::function<bool( const tripoint_bub_ms & )> adjacent_capturable = [](
-        const tripoint_bub_ms & pnt ) {
-            const monster *mon_ptr = g->critter_at<monster>( pnt );
-            return mon_ptr != nullptr;
-        };
-        const std::string query = string_format( _( "Grab which creature to place in the %s?" ),
-                                  it->tname() );
-        const std::optional<tripoint_bub_ms> target_ = choose_adjacent_highlight( query,
-                _( "There is no creature nearby you can capture." ), adjacent_capturable, false );
-        if( !target_ ) {
-            p->add_msg_if_player( m_info, _( "You cannot use a %s there." ), it->tname() );
-            return 0;
-        }
-        const auto target = *target_;
-
-        // Capture the thing, if it's on the target square.
-        if( const monster *const mon_ptr = g->critter_at<monster>( target ) ) {
-            const monster &f = *mon_ptr;
-
-            if( f.get_size() > Creature::size_map.find( capacity )->second ) {
-                p->add_msg_if_player( m_info, _( "The %1$s is too big to put in your %2$s." ),
-                                      f.type->nname(), it->tname() );
-                return 0;
-            }
-            // TODO: replace this with some kind of melee check.
-            int chance = f.hp_percentage() / 10;
-            // A weaker monster is easier to capture.
-            // If the monster is friendly, then put it in the item
-            // without checking if it rolled a success.
-            if( f.friendly != 0 || one_in( chance ) ) {
-                p->add_msg_if_player( _( "You capture the %1$s in your %2$s." ),
-                                      f.type->nname(), it->tname() );
-                return it->contain_monster( target );
-            } else {
-                p->add_msg_if_player( m_bad, _( "The %1$s avoids your attempts to put it in the %2$s." ),
-                                      f.type->nname(), it->type->nname( 1 ) );
-            }
-            p->moves -= to_moves<int>( 1_seconds );
-        } else {
-            add_msg( _( "The %s can't capture nothing" ), it->tname() );
-            return 0;
-        }
-    }
     return 0;
 }
 
@@ -2567,38 +1992,6 @@ int iuse::craft( player *p, item *it, bool, const tripoint_bub_ms & )
         auto craft_activity = std::make_unique<player_activity>( std::move( actor ) );
         craft_activity->targets.emplace_back( it );
         p->assign_activity( std::move( craft_activity ) );
-    }
-
-    return 0;
-}
-
-int iuse::toggle_heats_food( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    static const flag_id json_flag_HEATS_FOOD( flag_HEATS_FOOD );
-    if( !it->has_flag( json_flag_HEATS_FOOD ) ) {
-        it->item_tags.insert( json_flag_HEATS_FOOD );
-        p->add_msg_if_player(
-            _( "You will try to use %s to heat food next time you eat something that should be eaten hot." ),
-            it->tname().c_str() );
-    } else {
-        it->item_tags.erase( json_flag_HEATS_FOOD );
-        p->add_msg_if_player( _( "You will no longer use %s to heat food." ), it->tname().c_str() );
-    }
-
-    return 0;
-}
-
-int iuse::toggle_ups_charging( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    static const flag_id json_flag_USE_UPS( flag_USE_UPS );
-    if( !it->has_flag( json_flag_USE_UPS ) ) {
-        it->item_tags.insert( json_flag_USE_UPS );
-        p->add_msg_if_player(
-            _( "You will recharge the %s using any available Unified Power System." ),
-            it->tname().c_str() );
-    } else {
-        it->item_tags.erase( json_flag_USE_UPS );
-        p->add_msg_if_player( _( "You will no longer recharge the %s via UPS." ), it->tname().c_str() );
     }
 
     return 0;
@@ -2831,42 +2224,6 @@ auto iuse::modify_fluid_grid_connections( player *p, item *it, bool,
     return 0;
 }
 
-int iuse::amputate( player *, item *it, bool, const tripoint_bub_ms &pos )
-{
-    if( !it->ammo_sufficient() ) {
-        return 0;
-    }
-
-    Creature *patient = g->critter_at<Character>( pos );
-    if( !patient ) {
-        add_msg( m_info, _( "Nevermind." ) );
-        return 0;
-    }
-
-    auto &body = patient->get_body();
-
-    uilist bp_menu;
-    bp_menu.text = _( "Select body part to amputate:" );
-    bp_menu.allow_cancel = true;
-
-    for( const auto &pr : body ) {
-        bp_menu.addentry( pr.first->name_as_heading.translated() );
-    }
-
-    bp_menu.query();
-    if( bp_menu.ret < 0 ) {
-        add_msg( m_info, _( "Nevermind." ) );
-        return 0;
-    }
-
-    auto bp_iter = std::next( body.begin(), bp_menu.ret );
-    // Prepare for bugs!
-    add_msg( m_bad, _( "Body part removed: %s" ), bp_iter->first->name_as_heading.translated() );
-    body.erase( bp_iter );
-
-    return it->type->charges_to_use();
-}
-
 void use_function::dump_info( const item &it, std::vector<iteminfo> &dump ) const
 {
     if( actor != nullptr ) {
@@ -2888,38 +2245,4 @@ ret_val<bool> use_function::can_call( const Character &p, const item &it, bool t
 int use_function::call( player &p, item &it, bool active, const tripoint_bub_ms &pos ) const
 {
     return actor->use( p, it, active, pos );
-}
-
-int iuse::bullet_vibe_on( player *p, item *it, bool t, const tripoint_bub_ms & )
-{
-    if( t ) { // Normal use
-        if( p->get_fatigue() > fatigue_levels::dead_tired ) {
-
-            std::string active_item = it->typeId().str();
-            std::string base_item = active_item.erase( active_item.rfind( '_' ) );
-
-            p->add_msg_if_player( _( "You're too tired for a good time. You shut off your %s." ),
-                                  it->display_name() );
-            it->convert( itype_id( base_item ) );
-            it->deactivate();
-
-        } else if( p->has_item( *it ) ) {
-            // Only triggers every 1 minute so that fatigue isn't ridiculous
-            if( action_time_scale::once_every_this_tick( 2_minutes ) ) {
-                p->add_morale( MORALE_FEELING_GOOD, 1, 30, 20_minutes, 10_minutes, true );
-                p->mod_fatigue( 1 );
-            }
-        }
-    } else {
-        // Most generic way to figure out the base item I can think of
-        // There's *probably* a better way to do this, but this works
-        std::string active_item = it->typeId().str();
-        std::string base_item = active_item.erase( active_item.rfind( '_' ) );
-
-        p->add_msg_if_player( _( "The %s turns off." ), it->display_name() );
-        it->convert( itype_id( base_item ) );
-        it->deactivate();
-
-    }
-    return it->type->charges_to_use();
 }

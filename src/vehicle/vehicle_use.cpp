@@ -81,6 +81,7 @@ static const itype_id itype_battery("battery");
 static const itype_id itype_fungal_seeds("fungal_seeds");
 static const itype_id itype_hotplate("hotplate");
 static const itype_id itype_marloss_seed("marloss_seed");
+static const auto itype_towel = itype_id("towel");
 static const itype_id itype_water("water");
 static const itype_id itype_water_clean("water_clean");
 static const itype_id itype_water_purifier("water_purifier");
@@ -975,11 +976,11 @@ auto vehicle::fold_up() -> bool {
 
     unboard_all();
 
-    // Store data of all parts, iuse::unfold_bicyle only loads
+    // Store data of all parts, Map:unfold_vehicle in Lua only loads
     // some of them, some are expect to be
     // vehicle specific and therefore constant (like id, mount).
     // Writing everything here is easier to manage, as only
-    // iuse::unfold_bicyle has to adopt to changes.
+    // Map:unfold_vehicle has to adopt to changes.
     try {
         std::ostringstream veh_data;
         JsonOut json(veh_data);
@@ -2063,7 +2064,9 @@ void vehicle::interact_with(const tripoint_bub_ms& pos, int interact_part) {
             return;
         }
         case USE_TOWEL: {
-            iuse::towel_common(&you, nullptr, false);
+            // The towel of the vehicle never gets wet.
+            auto& towel = *item::spawn_temporary(itype_towel);
+            towel.type->invoke(you, towel, pos);
             return;
         }
         case USE_SHOWER: {

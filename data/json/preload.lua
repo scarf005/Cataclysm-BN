@@ -55,6 +55,7 @@ for _, uses in ipairs({
   require("lua/iuse/camera").uses,
   require("lua/iuse/digital_reader").uses,
   require("lua/iuse/electronics").uses,
+  require("lua/iuse/devices"),
   require("lua/iuse/explosives"),
 }) do
   for name, use in pairs(uses) do

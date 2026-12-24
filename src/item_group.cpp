@@ -319,7 +319,7 @@ void Single_item_creator::check_consistency( const std::string &context ) const
                         }
                     } else if( item->is_tool() ) {
                         // TODO: Make a unified check in item
-                        // This is taken from iuse.cpp iuse::toolmod_attach
+                        // This is taken from takes_toolmod in catalua/device_bindings.cpp
                         if( contents->is_toolmod() ) {
                             bool is_acceptable_ammo_mod = std::any_of( contents->type->mod->acceptable_ammo.begin(),
                             contents->type->mod->acceptable_ammo.end(), [&]( const ammotype & at ) {

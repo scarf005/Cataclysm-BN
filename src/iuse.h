@@ -27,37 +27,21 @@ namespace iuse
 /// Mutations that neither the start of the character nor a threshold holds in place.
 auto unlocked_mutations( const Character &who ) -> std::vector<trait_id>;
 // TOOLS
-int amputate( player *, item *, bool, const tripoint_bub_ms & );
-int note_bionics( player *, item *, bool, const tripoint_bub_ms & );
 int ma_manual( player *, item *, bool, const tripoint_bub_ms & );
-int siphon( player *, item *, bool, const tripoint_bub_ms & );
-int teleport( player *, item *, bool, const tripoint_bub_ms & );
-int capture_monster_veh( player *, item *, bool, const tripoint_bub_ms & );
-int capture_monster_act( player *, item *, bool, const tripoint_bub_ms & );
 int pick_lock( player *, item *, bool, const tripoint_bub_ms & );
-int dive_tank( player *, item *, bool, const tripoint_bub_ms & );
-int gasmask( player *, item *, bool, const tripoint_bub_ms & );
 void cut_log_into_planks( player & );
 int oxytorch( player *, item *, bool, const tripoint_bub_ms & );
 int hacksaw( player *, item *, bool, const tripoint_bub_ms & );
 int boltcutters( player *, item *, bool, const tripoint_bub_ms & );
-int towel( player *, item *, bool, const tripoint_bub_ms & );
-int unfold_generic( player *, item *, bool, const tripoint_bub_ms & );
 int good_fishing_spot( const tripoint_bub_ms & );
 int fish_trap( player *, item *, bool, const tripoint_bub_ms & );
-int gun_clean( player *, item *, bool, const tripoint_bub_ms & );
-int gunmod_attach( player *, item *, bool, const tripoint_bub_ms & );
-int toolmod_attach( player *, item *, bool, const tripoint_bub_ms & );
 // Helper for validating a potential taget of robot control
 bool robotcontrol_can_target( player *, const monster & );
 int tow_attach( player *, item *, bool, const tripoint_bub_ms & );
 int cable_attach( player *, item *, bool, const tripoint_bub_ms & );
-int toggle_heats_food( player *, item *, bool, const tripoint_bub_ms & );
-int toggle_ups_charging( player *, item *, bool, const tripoint_bub_ms & );
 int modify_grid_connections( player *, item *, bool, const tripoint_bub_ms & );
 int report_fluid_grid_connections( player *, item *, bool, const tripoint_bub_ms & );
 int modify_fluid_grid_connections( player *, item *, bool, const tripoint_bub_ms & );
-int bullet_vibe_on( player *, item *, bool, const tripoint_bub_ms & );
 
 // MACGUFFINS
 
@@ -80,7 +64,6 @@ int artifact( player *, item *, bool, const tripoint_bub_ms & );
 
 // Helper for listening to music, might deserve a better home, but not sure where.
 void play_music( player &p, const tripoint_bub_ms &source, int volume, int max_morale );
-int towel_common( player *, item *, bool );
 
 // Helper for handling pesky wannabe-artists
 int handle_ground_graffiti( player &p, item *it, const std::string &prefix,
