@@ -885,10 +885,7 @@ void cata::detail::reg_monster( sol::state &lua )
         } );
 
         DOC( "Whether the monster fights with a weapon and has lost it." );
-        luna::set_fx( ut, "is_disarmed", []( const monster & m ) -> bool {
-            static const auto effect_monster_disarmed = efftype_id( "monster_disarmed" );
-            return m.type->monster_weapon && m.has_effect( effect_monster_disarmed );
-        } );
+        luna::set_fx( ut, "is_disarmed", &mattack::is_disarmed );
         DOC( "Whether the target stands next to the monster, which fits there. With `allow_zlev`, also above or below it through open air." );
         DOC_PARAMS( "target", "allow_zlev" );
         luna::set_fx( ut, "is_adjacent", []( const monster & m, const Creature & target, bool allow_zlev ) -> bool {

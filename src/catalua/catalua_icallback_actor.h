@@ -1,5 +1,6 @@
 #pragma once
 
+#include "catalua/lua_attack_conditions.h"
 #include "catalua_sol.h"
 #include "coordinates.h"
 #include "iuse.h"
@@ -42,9 +43,18 @@ public:
 class lua_mattack_actor: public mattack_actor {
 private:
     sol::protected_function func;
+    /// Checked before each call, without Lua.
+    cata::attack_conditions when;
 
 public:
-    lua_mattack_actor(const mattack_id& id, sol::protected_function&& func);
+    struct options {
+        sol::protected_function attack;
+        cata::attack_conditions when = {};
+    };
+    lua_mattack_actor(const mattack_id& id, options&& opts);
+    /// Reads an entry of `game.monster_attack_functions`: a function, or a table with the function
+    /// in `attack` and its conditions in `when`. Throws if it is neither.
+    static auto read(const mattack_id& id, const sol::object& entry) -> options;
     ~lua_mattack_actor() override;
     auto call(monster& z) const -> bool override;
     auto clone() const -> std::unique_ptr<mattack_actor> override;

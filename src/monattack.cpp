@@ -207,6 +207,11 @@ static bool sting_shoot( monster *z, Creature *target, damage_instance &dam, flo
     }
 }
 
+auto mattack::is_disarmed( const monster &z ) -> bool
+{
+    return z.type->monster_weapon && z.has_effect( effect_monster_disarmed );
+}
+
 auto mattack::is_adjacent( const monster *z, const Creature *target,
                            const bool allow_zlev ) -> bool
 {

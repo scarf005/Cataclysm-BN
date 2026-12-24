@@ -1159,8 +1159,9 @@ end
 "special_attacks": [ [ "my_squeak", 10 ] ]
 ```
 
-The game calls the function when the attack is off cooldown. The function checks
-for itself whether the monster has a target and can reach it.
+The game calls the function when the attack is off cooldown. The function, or the
+[conditions](#conditions) of the attack, check whether the monster has a target and
+can reach it.
 
 - Return `true` when the attack happened. The cooldown restarts, and the monster
   makes no other special attack in that action.
@@ -1170,8 +1171,51 @@ for itself whether the monster has a target and can reach it.
 An attack costs no moves by itself, so call `z:mod_moves` with a negative number.
 If the function raises an error, the game reports it and restarts the cooldown.
 
+### Conditions
+
+An attack that returns `false` stays ready, so the monster tries it again in every
+action. Declare what the attack needs, and the game checks it without calling Lua.
+Register a table with the function in `attack` and the conditions in `when`:
+
+```lua
+game.monster_attack_functions["my_squeak"] = {
+    when = { can_act = true, target_within = 4 },
+    attack = function(params)
+        params.monster:mod_moves(-100)
+        gapi.add_msg("Squeak!")
+        return true
+    end,
+}
+```
+
+All conditions must hold. If one does not, the attack did not happen, as if the
+function had returned `false`.
+
+| Condition         | Value             | Holds when                                                                  |
+| ----------------- | ----------------- | --------------------------------------------------------------------------- |
+| `friendly`        | `true` or `false` | the monster is friendly to the avatar, or is not                            |
+| `can_act`         | `true`            | it has moves left and is not stunned, downed or webbed                      |
+| `armed`           | `true`            | it has not lost the weapon it fights with                                   |
+| `with_effect`     | effect id         | it has this effect                                                          |
+| `without_effect`  | effect id         | it does not have this effect                                                |
+| `avatar_within`   | whole number      | the avatar is at most this many tiles away                                  |
+| `sees_avatar`     | `true`            | it sees the avatar                                                          |
+| `avatar_sees`     | `true`            | the avatar sees it                                                          |
+| `has_target`      | `true`            | it has a hostile target that it sees                                        |
+| `target_within`   | whole number      | its target is at most this many tiles away                                  |
+| `target_adjacent` | `true`            | its target is next to it on the same z-level                                |
+| `target_in_reach` | `true`            | its target is next to it, or above or below it through open air             |
+| `clear_shot`      | whole number      | its target is at most this many tiles away, with nothing solid between them |
+| `one_in`          | whole number      | a chance of one in this many comes up                                       |
+
+The conditions on the target need one, so `has_target` is not necessary with them.
+The game reads the table once, when it loads. An unknown condition or a wrong value
+is an error, and the attack is not registered.
+
+### Replacing an attack
+
 The attacks of the game that are written in Lua are in
-`data/json/lua/monster_attacks.lua`. A mod that registers the same id replaces the
+`data/json/lua/monster_attacks.lua` and `data/json/lua/monster_attacks/`. A mod that registers the same id replaces the
 attack for every monster that names it, and can still call the old function:
 
 ```lua
@@ -1181,6 +1225,8 @@ game.monster_attack_functions["DANCE"] = function(params)
     return dance(params)
 end
 ```
+
+If the old entry is a table, call its `attack` and pass on its `when`.
 
 The table holds only attacks written in Lua. For an attack that is still in C++,
 such as `GRAB`, a mod can register a replacement, but the old value is `nil`.

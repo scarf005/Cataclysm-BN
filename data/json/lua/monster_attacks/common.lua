@@ -94,6 +94,18 @@ function common.dodges(z, target)
   return true
 end
 
+---Joins each attack with the conditions that the engine checks before it calls the attack.
+---@param attacks table<string, fun(params: MonsterAttackParams): boolean>
+---@param when table<string, MonsterAttackConditions>
+---@return table<string, MonsterAttack>
+function common.with_conditions(attacks, when)
+  local entries = {}
+  for name, attack in pairs(attacks) do
+    entries[name] = when[name] and { attack = attack, when = when[name] } or attack
+  end
+  return entries
+end
+
 ---Hurts one body part and returns the damage that got through the armor.
 ---@param target Creature
 ---@param opts { source: Monster, part: BodyPartTypeIntId, type: DamageType, amount: integer }

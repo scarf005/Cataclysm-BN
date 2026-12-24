@@ -17,6 +17,8 @@ local mon_manhack = MonsterTypeId.new("mon_manhack")
 local trait_churl = MutationBranchId.new("PROF_CHURL")
 
 local attacks = {}
+---@type table<string, MonsterAttackConditions>
+local when = {}
 
 ---@param who Character
 ---@return Item?
@@ -62,12 +64,12 @@ local function taze(z, target)
   target:check_dead_state()
 end
 
+when.TAZER = { armed = true, target_adjacent = true }
 ---@param params MonsterAttackParams
 function attacks.TAZER(params)
   local z = params.monster
-  if z:is_disarmed() then return false end
   local target = z:attack_target()
-  if not target or not z:is_adjacent(target, false) then return false end
+  if not target then return false end
   taze(z, target)
   return true
 end
@@ -143,12 +145,12 @@ local function posture(z)
 end
 
 -- I said SCIENCE again!
+when.SCIENCE = { can_act = true, target_within = 5 }
 ---@param params MonsterAttackParams
 function attacks.SCIENCE(params)
   local z = params.monster
-  if not z:can_act() then return false end
   local target = z:attack_target()
-  if not target or not common.in_reach(z, { target = target, range = 5 }) then return false end
+  if not target then return false end
   local dist = distance(z, target)
   local free = common.free_tiles(z)
 
@@ -284,18 +286,13 @@ local function mark_enemies(z)
   if common.avatar_sees(z) then
     gapi.add_msg(MsgType.good, fill(locale.gettext("The %s scans the surrounding area."), z:name(1)))
   end
-  local you = gapi.get_avatar()
-  local pos = z:get_pos_ms()
-  local circular = gapi.get_option_bool("CIRCLEDIST")
-  for _, target in ipairs(gapi.get_all_monsters()) do
-    local at = target:get_pos_ms()
-    if
-      (circular and at:trig_dist(pos) or at:square_dist(pos)) <= 25
-      and z:sees(target)
-      and target:attitude_to(you) == Attitude.Hostile
-    then
-      target:add_effect(effect_drone_marker, TimeDuration.from_turns(gapi.rng(15, 30)))
-    end
+  local targets = gapi.get_monsters_if({
+    within = { pos = z:get_pos_ms(), range = 25 },
+    sees = { z },
+    hostile_to = { gapi.get_avatar() },
+  })
+  for _, target in ipairs(targets) do
+    target:add_effect(effect_drone_marker, TimeDuration.from_turns(gapi.rng(15, 30)))
   end
 end
 
@@ -367,6 +364,7 @@ function attacks.PHOTOGRAPH(params)
   return true
 end
 
+when.COPBOT = { has_target = true }
 ---@param params MonsterAttackParams
 function attacks.COPBOT(params)
   local z = params.monster
@@ -596,10 +594,10 @@ local function weapon_cap(z, opts)
 end
 
 -- Tazer, M4 or MGL
+when.CHICKENBOT = { armed = true }
 ---@param params MonsterAttackParams
 function attacks.CHICKENBOT(params)
   local z = params.monster
-  if z:is_disarmed() then return false end
   -- Chickenbot uses M4 and 40mm grenades - bullets don't leave trail
   local target = pick_target(z, { range = 38, trail = false })
   if not target then return false end
@@ -637,10 +635,10 @@ function attacks.CHICKENBOT(params)
 end
 
 -- M4, MGL or ATGM
+when.MULTI_ROBOT = { armed = true }
 ---@param params MonsterAttackParams
 function attacks.MULTI_ROBOT(params)
   local z = params.monster
-  if z:is_disarmed() then return false end
   local target = pick_target(z, { range = 48, trail = true })
   if not target then return false end
   local dist = distance(z, target)
@@ -662,4 +660,4 @@ function attacks.MULTI_ROBOT(params)
   return true
 end
 
-return attacks
+return common.with_conditions(attacks, when)

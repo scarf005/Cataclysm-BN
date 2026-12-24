@@ -73,6 +73,9 @@ bool zombie_fuse( monster *z );
 
 void flame( monster *z, Creature *target );
 
+/// Whether the monster fights with a weapon and has lost it.
+auto is_disarmed( const monster &z ) -> bool;
+
 bool dodge_check( monster *z, Creature *target );
 /// Distance == 1 and on the same z-level or with a clear shot up/down.
 /// If allow_zlev is false, don't allow attacking up/down at all.

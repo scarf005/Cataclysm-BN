@@ -666,7 +666,7 @@ doc_gen_func.impl = function()
 ---@field horde_behaviours table<string, function>
 ---@field monster_ai_functions table<string, function>
 ---@field monster_attitude_functions table<string, function>
----@field monster_attack_functions table<string, fun(params: MonsterAttackParams): boolean> @monster special attacks, by id
+---@field monster_attack_functions table<string, MonsterAttack> @monster special attacks, by id
 ---@field mapgen_functions table<string, MapgenFunction>
 ---@field examine_functions table<string, fun(params: { user: Character, pos: TripointBubMs, terrain: TerId, furniture: FurnId|nil })>
 ---@field examine_checks table<string, fun(params: ExamineParams): boolean> @whether an examine function of the same name would do something
@@ -683,6 +683,29 @@ doc_gen_func.impl = function()
 ---@field cata_internal table
 ---@field add_hook fun(hook_name: string, entry: HookEntry) @Registers a hook.
 game = {}
+
+---What the engine checks before it calls a monster attack. Without any key it always calls it.
+---@class MonsterAttackConditions
+---@field friendly boolean? whether the monster is friendly to the avatar
+---@field can_act true? it is not stunned, downed or otherwise held up
+---@field armed true? it has not lost the weapon that it fights with
+---@field with_effect string? the id of an effect that it has
+---@field without_effect string? the id of an effect that it does not have
+---@field avatar_within integer? the avatar is this close, in tiles
+---@field sees_avatar true?
+---@field avatar_sees true? the avatar sees the monster
+---@field has_target true? `Monster:attack_target()` is not nil
+---@field target_within integer? its target is this close, in tiles
+---@field target_adjacent true? its target is next to it on the same z-level
+---@field target_in_reach true? its target is next to it, or above or below through open air
+---@field clear_shot integer? its target is this close and nothing solid stands between them
+---@field one_in integer? happens one time in this many
+
+---@class MonsterAttackTable
+---@field attack fun(params: MonsterAttackParams): boolean
+---@field when MonsterAttackConditions?
+
+---@alias MonsterAttack (fun(params: MonsterAttackParams): boolean) | MonsterAttackTable
 
 ---@class DialogueFunctionsParams
 ---Runs when the player selects a dialogue response that leads to the talk topic id

@@ -305,6 +305,7 @@
       ["test_lua_attack", 5],
       ["test_lua_attack_refuses", 5],
       { "id": "test_lua_attack_fails", "cooldown": 7 },
+      ["test_lua_attack_when", 5],
       ["DANCE", 5],
       ["SHRIEK", 5],
       ["STARE", 5],

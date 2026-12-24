@@ -18,6 +18,8 @@ local trait_thresh_marloss = MutationBranchId.new("THRESH_MARLOSS")
 local trait_thresh_mycus = MutationBranchId.new("THRESH_MYCUS")
 
 local attacks = {}
+---@type table<string, MonsterAttackConditions>
+local when = {}
 
 ---@param id string
 ---@return TerIntId
@@ -289,11 +291,11 @@ local function stab(z, opts)
   return damage, gapi.body_part_name_accusative(part), part
 end
 
+when.FUNGUS_INJECT = { avatar_within = 1 }
 ---@param params MonsterAttackParams
 function attacks.FUNGUS_INJECT(params)
   local z = params.monster
   local you = gapi.get_avatar()
-  if distance(z, you) > 1 then return false end
   if is_mycus(you) then
     z.friendly = 1
     return true
@@ -407,11 +409,10 @@ local function open_gateway(z, you)
   )
 end
 
+when.FUNGUS_FORTIFY = { friendly = false }
 ---@param params MonsterAttackParams
 function attacks.FUNGUS_FORTIFY(params)
   local z = params.monster
-  -- TODO: handle friendly monsters
-  if z.friendly ~= 0 then return false end
   local you = gapi.get_avatar()
   local name = z:name(1)
   -- No nifty support effects for the Mycus.  Yet.  This lets it rebuild hedges.
@@ -493,4 +494,4 @@ function attacks.FUNGUS_FORTIFY(params)
   return true
 end
 
-return attacks
+return common.with_conditions(attacks, when)

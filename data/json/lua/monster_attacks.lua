@@ -5,7 +5,7 @@
 ---@field monster Monster
 
 local common = require("lua/monster_attacks/common")
-local distance, avatar_sees, in_reach, sound = common.distance, common.avatar_sees, common.in_reach, common.sound
+local distance, avatar_sees, sound = common.distance, common.avatar_sees, common.sound
 
 local effect_ai_controlled = EffectTypeId.new("ai_controlled")
 local effect_attention = EffectTypeId.new("attention")
@@ -46,45 +46,41 @@ local function spread_haze(z, radius)
 end
 
 local attacks = {}
+---@type table<string, MonsterAttackConditions>
+local when = {}
 
+when.SHRIEK = { target_within = 4 }
 ---@param params MonsterAttackParams
 function attacks.SHRIEK(params)
   local z = params.monster
-  if not in_reach(z, { target = z:attack_target(), range = 4 }) then return false end
   return cry(
     z,
     { moves = 240, volume = "120 dB", text = locale.gettext("a terrible shriek!"), id = "shout", variant = "shriek" }
   )
 end
 
+when.SHRIEK_ALERT = { can_act = true, without_effect = "shrieking", target_within = 15 }
 ---@param params MonsterAttackParams
 function attacks.SHRIEK_ALERT(params)
   local z = params.monster
-  if
-    not z:can_act()
-    or z:has_effect(effect_shrieking)
-    or not in_reach(z, { target = z:attack_target(), range = 15 })
-  then
-    return false
-  end
   if avatar_sees(z) then gapi.add_msg(string.format(locale.gettext("The %s begins shrieking!"), z:name(1))) end
   cry(z, { moves = 150, volume = "120 dB", text = locale.gettext("a piercing wail!"), id = "shout", variant = "wail" })
   z:add_effect(effect_shrieking, TimeDuration.from_minutes(1))
   return true
 end
 
+when.HOWL = { target_within = 4 }
 ---@param params MonsterAttackParams
 function attacks.HOWL(params)
   local z = params.monster
-  if not in_reach(z, { target = z:attack_target(), range = 4 }) then return false end
   cry(
     z,
     { moves = 200, volume = "100 dB", text = locale.gettext("an ear-piercing howl!"), id = "shout", variant = "howl" }
   )
   -- A friendly howler may win over one other of its kind.
   if z.friendly ~= 0 then
-    for _, other in ipairs(gapi.get_all_monsters()) do
-      if other:get_type() == z:get_type() and gapi.rng(0, 3) == 0 then
+    for _, other in ipairs(gapi.get_monsters_if({ type_ids = { z:get_type() } })) do
+      if gapi.rng(0, 3) == 0 then
         other.friendly = z.friendly
         break
       end
@@ -93,11 +89,12 @@ function attacks.HOWL(params)
   return true
 end
 
+when.RATTLE = { avatar_within = 4, sees_avatar = true }
 ---@param params MonsterAttackParams
 function attacks.RATTLE(params)
   local z = params.monster
   -- The snake rattles at the avatar, not at its attack target.
-  if not in_reach(z, { target = gapi.get_avatar(), range = z.friendly ~= 0 and 1 or 4 }) then return false end
+  if z.friendly ~= 0 and distance(z, gapi.get_avatar()) > 1 then return false end
   return cry(z, {
     moves = 20,
     volume = "60 dB",
@@ -174,11 +171,11 @@ function attacks.FUNGUS_BIG_BLOSSOM(params)
   return true
 end
 
+when.SLIMESPRING = { avatar_within = 30 }
 ---@param params MonsterAttackParams
 function attacks.SLIMESPRING(params)
   local z = params.monster
   local you = gapi.get_avatar()
-  if distance(z, you) > 30 then return false end
   -- This morale buff effect could get spammy
   if you:get_morale_level() <= 1 then
     --~ Your slimes try to cheer you up!  Lowercase is intended: they're small voices.
@@ -212,12 +209,11 @@ function attacks.SLIMESPRING(params)
   return true
 end
 
+when.DARKMAN = { friendly = false, avatar_within = 40 }
 ---@param params MonsterAttackParams
 function attacks.DARKMAN(params)
   local z = params.monster
   local you = gapi.get_avatar()
-  -- TODO: handle friendly monsters
-  if z.friendly ~= 0 or distance(z, you) > 40 then return false end
   if not z:sees(you) then return true end
   local shadow = gapi.place_critter_around(mon_shadow, z:get_pos_ms(), 1)
   if shadow then
@@ -241,16 +237,15 @@ function attacks.DARKMAN(params)
 end
 
 -- The brain blob keeps about a third of the blobs around itself and sends the rest after the avatar.
+when.CALLBLOBS = { friendly = false }
 ---@param params MonsterAttackParams
 function attacks.CALLBLOBS(params)
   local z = params.monster
-  -- TODO: handle friendly monsters
-  if z.friendly ~= 0 then return false end
   local enemy = gapi.get_avatar():get_pos_ms()
   local posts = gapi.closest_points_first(z:get_pos_ms(), 3)
   local blobs = {}
-  for _, mon in ipairs(gapi.get_all_monsters()) do
-    if mon:in_species(species_blob) and mon:get_type() ~= mon_blob_brain then table.insert(blobs, mon) end
+  for _, blob in ipairs(gapi.get_monsters_if({ species_ids = { species_blob } })) do
+    if blob:get_type() ~= mon_blob_brain then table.insert(blobs, blob) end
   end
   local guards = math.min(#blobs // 3, #posts)
   for i, blob in ipairs(blobs) do
@@ -285,25 +280,22 @@ function attacks.DANCE(params)
   return true
 end
 
+when.COMMAND_BUFF = { has_target = true }
 ---@param params MonsterAttackParams
 function attacks.COMMAND_BUFF(params)
   local z = params.monster
   local enemy = z:attack_target()
   if not enemy then return false end
-  local circular = gapi.get_option_bool("CIRCLEDIST")
-  local from, to = z:get_pos_ms(), enemy:get_pos_ms()
+  local to = enemy:get_pos_ms()
   local half_max = gapi.get_effect_max_duration(effect_command_buff) / 2
   local aggroed = 0
-  for _, ally in ipairs(gapi.get_all_monsters()) do
-    local pos = ally:get_pos_ms()
-    local range = circular and pos:trig_dist(from) or pos:square_dist(from)
-    if range <= 30 and ally:attitude_to(z) == Attitude.Friendly then
-      local left = ally:get_effect_dur(effect_command_buff)
-      if left < half_max then ally:add_effect(effect_command_buff, half_max - left) end
-      if ally:move_target() ~= to and ally:attitude_to(enemy) == Attitude.Hostile then
-        ally:set_move_target(to)
-        aggroed = aggroed + 1
-      end
+  local allies = gapi.get_monsters_if({ within = { pos = z:get_pos_ms(), range = 30 }, friendly_to = { z } })
+  for _, ally in ipairs(allies) do
+    local left = ally:get_effect_dur(effect_command_buff)
+    if left < half_max then ally:add_effect(effect_command_buff, half_max - left) end
+    if ally:move_target() ~= to and ally:attitude_to(enemy) == Attitude.Hostile then
+      ally:set_move_target(to)
+      aggroed = aggroed + 1
     end
   end
   if aggroed > 0 and enemy:is_avatar() then
@@ -322,12 +314,13 @@ function attacks.COMMAND_BUFF(params)
   return true
 end
 
+when.RATKING = { friendly = false, avatar_within = 50 }
 ---@param params MonsterAttackParams
 function attacks.RATKING(params)
   local z = params.monster
   local you = gapi.get_avatar()
-  -- TODO: handle friendly monsters.  Z-level ratting is disabled or it can get silly.
-  if z.friendly ~= 0 or distance(z, you) > 50 or z:get_pos_ms().z ~= you:get_pos_ms().z then return false end
+  -- Z-level ratting is disabled or it can get silly.
+  if z:get_pos_ms().z ~= you:get_pos_ms().z then return false end
   say({
     locale.gettext('"YOU… ARE FILTH…"'),
     locale.gettext('"VERMIN… YOU ARE VERMIN…"'),
@@ -364,12 +357,11 @@ function attacks.BREATHE(params)
   return true
 end
 
+when.STARE = { friendly = false }
 ---@param params MonsterAttackParams
 function attacks.STARE(params)
   local z = params.monster
   local you = gapi.get_avatar()
-  -- TODO: handle friendly monsters
-  if z.friendly ~= 0 then return false end
   z:mod_moves(-200)
   if not z:sees(you) then return true end
   -- Dimensional effects don't take against dimensionally anchored foes.
@@ -409,10 +401,11 @@ function attacks.GROW_VINE(params)
   return true
 end
 
+local entries = common.with_conditions(attacks, when)
 for _, group in ipairs({ "growth", "robots", "creatures" }) do
   for name, attack in pairs(require("lua/monster_attacks/" .. group)) do
-    attacks[name] = attack
+    entries[name] = attack
   end
 end
 
-return attacks
+return entries

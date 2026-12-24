@@ -4,6 +4,7 @@
 #include "catalua/catalua_coord.h"
 #include "catalua/catalua_impl.h"
 #include "catalua/consume_callbacks.h"
+#include "catalua/lua_options.h"
 #include "character.h"
 #include "creature.h"
 #include "debug.h"
@@ -16,6 +17,11 @@
 #include "player.h"
 #include "recipe.h"
 #include "trap.h"
+#include "utils/string_formatter.h"
+
+#include <array>
+#include <stdexcept>
+#include <string_view>
 
 // --- lua_iuse_actor ---
 
@@ -77,13 +83,42 @@ auto lua_iuse_actor::clone() const -> std::unique_ptr<iuse_actor> {
 
 // --- lua_mattack_actor ---
 
-lua_mattack_actor::lua_mattack_actor(const mattack_id& id, sol::protected_function&& func)
+lua_mattack_actor::lua_mattack_actor(const mattack_id& id, options&& opts)
     : mattack_actor(id),
-      func(std::move(func)) {}
+      func(std::move(opts.attack)),
+      when(std::move(opts.when)) {}
 
 lua_mattack_actor::~lua_mattack_actor() = default;
 
+auto lua_mattack_actor::read(const mattack_id& id, const sol::object& entry) -> options {
+    if (entry.get_type() == sol::type::function) {
+        return {.attack = entry.as<sol::protected_function>()};
+    }
+    if (entry.get_type() != sol::type::table) {
+        throw std::invalid_argument("a monster attack must be a function or a table");
+    }
+    const auto parts = entry.as<sol::table>();
+    constexpr auto known = std::to_array<std::string_view>({"attack", "when"});
+    cata::reject_unknown_options(string_format("monster attack '%s'", id), parts, known);
+    const auto attack = parts.get<sol::object>("attack");
+    if (attack.get_type() != sol::type::function) {
+        throw std::invalid_argument("`attack` of a monster attack must be a function");
+    }
+    const auto when = parts.get<sol::object>("when");
+    if (when.get_type() == sol::type::lua_nil) {
+        return {.attack = attack.as<sol::protected_function>()};
+    }
+    if (when.get_type() != sol::type::table) {
+        throw std::invalid_argument("`when` of a monster attack must be a table");
+    }
+    return {
+        .attack = attack.as<sol::protected_function>(),
+        .when = cata::read_attack_conditions(id, when.as<sol::table>()),
+    };
+}
+
 auto lua_mattack_actor::call(monster& z) const -> bool {
+    if (!when.met_by(z)) { return false; }
     try {
         auto lua = sol::state_view(func.lua_state());
         auto params = lua.create_table();

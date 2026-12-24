@@ -854,12 +854,9 @@ void reg_lua_icallback_actors( lua_state &state, Item_factory &ifactory )
         std::string key;
         try {
             key = ref.first.as<std::string>();
-            if( ref.second.get_type() != sol::type::function ) {
-                throw std::runtime_error( "monster_attack_functions entry must be a function" );
-            }
             MonsterGenerator::generator().add_attack( std::make_unique<lua_mattack_actor>(
-                        key, ref.second.as<sol::function>() ) );
-        } catch( std::runtime_error &e ) {
+                        key, lua_mattack_actor::read( key, ref.second ) ) );
+        } catch( const std::exception &e ) {
             debugmsg( "Failed to extract monster_attack_functions k='%s': %s", key, e.what() );
         }
     }

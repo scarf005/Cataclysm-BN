@@ -90,6 +90,8 @@ auto reg_game_api_creature_queries( luna::userlib &lib ) -> void
     DOC( "* `sees` (Monster[]): At least one of these monsters can see it.  " );
     DOC( "* `hostile_to` (Monster[]): It is hostile to at least one of these monsters.  " );
     DOC( "* `within_range_of` (table): { range = number, monsters = Monster[] }. It is within `range` tiles of at least one of these monsters.  " );
+    DOC( "* `within` (table): { pos = TripointBubMs, range = number }. It is within `range` tiles of a place.  " );
+    DOC( "* `friendly_to` (Creature[]): It is friendly to at least one of these. A monster is friendly to itself.  " );
     DOC( "* `limit` (integer): Stop searching once this many monsters have matched." );
     luna::set_fx( lib, "get_monsters_if", []( sol::this_state s, sol::table filters ) -> sol::table {
         sol::state_view lua( s );

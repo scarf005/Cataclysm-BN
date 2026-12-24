@@ -23,6 +23,8 @@ local trait_paraimmune = MutationBranchId.new("PARAIMMUNE")
 local trait_tail_cattle = MutationBranchId.new("TAIL_CATTLE")
 
 local attacks = {}
+---@type table<string, MonsterAttackConditions>
+local when = {}
 
 ---How hard the target swats at a bug that lands on them.
 ---@param z Monster
@@ -39,12 +41,12 @@ local function swat_roll(z, foe)
 end
 
 -- The bug lays its eggs under the skin of its target.
+when.DERMATIK = { can_act = true, target_in_reach = true }
 ---@param params MonsterAttackParams
 function attacks.DERMATIK(params)
   local z = params.monster
-  if not z:can_act() then return false end
   local target = z:attack_target()
-  if not target or not common.can_strike(z, target) then return false end
+  if not target then return false end
   if target:uncanny_dodge() then return true end
   local foe = target:as_character()
   if not foe then return true end -- No implanting monsters for now
@@ -198,11 +200,10 @@ local function touch_neighbors(z)
   return acted
 end
 
+when.FORMBLOB = { friendly = false }
 ---@param params MonsterAttackParams
 function attacks.FORMBLOB(params)
   local z = params.monster
-  -- TODO: handle friendly monsters
-  if z.friendly ~= 0 then return false end
   if touch_neighbors(z) then
     -- We may have shrunk!
     if z:get_type() == mon_blob and z:get_speed_base() <= 50 then
@@ -221,8 +222,8 @@ function attacks.JACKSON(params)
   local z = params.monster
   local posts = gapi.closest_points_first(z:get_pos_ms(), 3)
   local allies = {}
-  for _, mon in ipairs(gapi.get_all_monsters()) do
-    if mon:in_species(species_zombie) and mon:get_type() ~= mon_zombie_jackson then table.insert(allies, mon) end
+  for _, mon in ipairs(gapi.get_monsters_if({ species_ids = { species_zombie } })) do
+    if mon:get_type() ~= mon_zombie_jackson then table.insert(allies, mon) end
   end
   -- Just give the allies consistent assignments.
   -- Don't worry about trying to make the orders optimal.
@@ -243,12 +244,11 @@ function attacks.JACKSON(params)
   return true
 end
 
+when.FEAR_PARALYZE = { friendly = false, avatar_within = 10, sees_avatar = true }
 ---@param params MonsterAttackParams
 function attacks.FEAR_PARALYZE(params)
   local z = params.monster
   local you = gapi.get_avatar()
-  -- TODO: handle friendly monsters
-  if z.friendly ~= 0 or not common.in_reach(z, { target = you, range = 10 }) then return false end
   if not you:sees(z) or you:has_effect(effect_fearparalyze) then return true end
   local name = z:name(1)
   if you:has_psy_protection(4) then
@@ -263,23 +263,19 @@ function attacks.FEAR_PARALYZE(params)
   return true
 end
 
----@param params MonsterAttackParams
-function attacks.BRANDISH(params)
-  local z = params.monster
-  -- TODO: handle friendly monsters
-  -- Only brandish if we can see you!
-  if z:is_disarmed() or z.friendly ~= 0 or not z:sees(gapi.get_avatar()) then return false end
+when.BRANDISH = { armed = true, friendly = false, sees_avatar = true }
+function attacks.BRANDISH()
   gapi.add_msg(MsgType.warning, locale.gettext("They're brandishing a knife!"))
   gapi.add_msg(locale.gettext("Quiet, quiet"))
   return true
 end
 
+when.FLESH_GOLEM = { can_act = true, target_within = 20 }
 ---@param params MonsterAttackParams
 function attacks.FLESH_GOLEM(params)
   local z = params.monster
-  if not z:can_act() then return false end
   local target = z:attack_target()
-  if not target or not common.in_reach(z, { target = target, range = 20 }) then return false end
+  if not target then return false end
   if distance(z, target) > 1 then
     if not one_in(12) then return false end
     z:mod_moves(-200)
@@ -321,4 +317,4 @@ function attacks.FLESH_GOLEM(params)
   return true
 end
 
-return attacks
+return common.with_conditions(attacks, when)

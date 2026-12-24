@@ -47,7 +47,7 @@ end
 "special_attacks": [ [ "my_squeak", 10 ] ]
 ```
 
-게임은 재사용 대기시간이 끝난 공격의 함수를 호출합니다. 목표가 있는지, 공격이 닿는지는 함수가 직접 확인해야 합니다.
+게임은 재사용 대기시간이 끝난 공격의 함수를 호출합니다. 목표가 있는지, 공격이 닿는지는 함수나 공격의 [조건](#조건)이 확인해야 합니다.
 
 - 공격했으면 `true`를 반환합니다. 재사용 대기시간이 다시 시작되고, 몬스터는 그 행동에서 다른 특수 공격을 하지 않습니다.
 - 공격하지 않았으면 `false`를 반환합니다. 공격은 준비된 상태로 남고, 몬스터는 같은 행동에서 다른 특수 공격을 시도할 수 있습니다.
@@ -55,7 +55,47 @@ end
 공격해도 행동력이 저절로 줄지 않으므로 `z:mod_moves`에 음수를 넘깁니다. 함수에서 오류가 나면 게임이 오류를 표시하고 재사용
 대기시간을 다시 시작합니다.
 
-게임에 들어 있는 Lua 공격은 `data/json/lua/monster_attacks.lua`에 있습니다. 모드가 같은 ID로 함수를 등록하면 그 ID를 쓰는 모든
+### 조건
+
+`false`를 반환한 공격은 준비된 상태로 남으므로 몬스터가 행동할 때마다 다시 시도합니다. 공격에 필요한 조건을 적어 두면
+게임이 Lua를 호출하지 않고 확인합니다. 함수를 `attack`에, 조건을 `when`에 넣은 테이블을 등록합니다.
+
+```lua
+game.monster_attack_functions["my_squeak"] = {
+    when = { can_act = true, target_within = 4 },
+    attack = function(params)
+        params.monster:mod_moves(-100)
+        gapi.add_msg("Squeak!")
+        return true
+    end,
+}
+```
+
+모든 조건이 맞아야 합니다. 하나라도 맞지 않으면 함수가 `false`를 반환한 것과 같습니다.
+
+| 조건              | 값                  | 맞는 경우                                                       |
+| ----------------- | ------------------- | --------------------------------------------------------------- |
+| `friendly`        | `true` 또는 `false` | 몬스터가 아바타에게 우호적임(`false`면 우호적이지 않음)         |
+| `can_act`         | `true`              | 행동력이 남아 있고 기절하거나 넘어지거나 거미줄에 걸리지 않음   |
+| `armed`           | `true`              | 사용하는 무기를 잃지 않음                                       |
+| `with_effect`     | 효과 ID             | 이 효과가 있음                                                  |
+| `without_effect`  | 효과 ID             | 이 효과가 없음                                                  |
+| `avatar_within`   | 정수                | 아바타가 이 칸 수 이내에 있음                                   |
+| `sees_avatar`     | `true`              | 몬스터가 아바타를 봄                                            |
+| `avatar_sees`     | `true`              | 아바타가 몬스터를 봄                                            |
+| `has_target`      | `true`              | 보이는 적대적 목표가 있음                                       |
+| `target_within`   | 정수                | 목표가 이 칸 수 이내에 있음                                     |
+| `target_adjacent` | `true`              | 목표가 같은 층의 옆 칸에 있음                                   |
+| `target_in_reach` | `true`              | 목표가 옆 칸에 있거나, 뚫린 공간을 통해 바로 위나 아래층에 있음 |
+| `clear_shot`      | 정수                | 목표가 이 칸 수 이내에 있고 사이에 단단한 장애물이 없음         |
+| `one_in`          | 정수                | 이 수 중 하나의 확률로 맞음                                     |
+
+목표에 관한 조건은 목표가 있어야 맞으므로 `has_target`을 함께 적을 필요가 없습니다. 게임은 불러올 때 테이블을 한 번만
+읽습니다. 모르는 조건이나 잘못된 값이 있으면 오류가 나고 공격이 등록되지 않습니다.
+
+### 공격 바꾸기
+
+게임에 들어 있는 Lua 공격은 `data/json/lua/monster_attacks.lua`와 `data/json/lua/monster_attacks/`에 있습니다. 모드가 같은 ID로 함수를 등록하면 그 ID를 쓰는 모든
 몬스터의 공격이 바뀝니다. 기존 함수도 호출할 수 있습니다.
 
 ```lua
@@ -65,6 +105,8 @@ game.monster_attack_functions["DANCE"] = function(params)
     return dance(params)
 end
 ```
+
+기존 값이 테이블이면 그 `attack`을 호출하고 `when`을 그대로 넘깁니다.
 
 이 테이블에는 Lua로 만든 공격만 들어 있습니다. `GRAB`처럼 아직 C++에 있는 공격도 같은 ID로 등록해 바꿀 수 있지만, 기존 값은
 `nil`입니다.

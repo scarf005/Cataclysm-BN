@@ -8,6 +8,15 @@ game.monster_attack_functions["test_lua_attack_refuses"] = function() return fal
 
 game.monster_attack_functions["test_lua_attack_fails"] = function() error("broken test attack") end
 
+-- The engine checks the conditions, so the function runs only when they hold.
+game.monster_attack_functions["test_lua_attack_when"] = {
+  when = { target_adjacent = true, without_effect = "downed" },
+  attack = function(params)
+    params.monster:set_value("test_lua_attack_when", "ran")
+    return true
+  end,
+}
+
 -- A later mod replaces an attack, and can still call the one it replaces.
 local dance = game.monster_attack_functions["DANCE"]
 game.monster_attack_functions["DANCE"] = function(params)

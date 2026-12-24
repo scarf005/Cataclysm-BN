@@ -1,6 +1,8 @@
 #include "avatar.h"
 #include "calendar.h"
+#include "catalua/catalua_icallback_actor.h"
 #include "catalua/catalua_impl.h"
+#include "catalua/lua_attack_conditions.h"
 #include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
@@ -16,8 +18,10 @@
 #include "timed_event.h"
 #include "type_id.h"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 auto spawn_attacker(const std::string& attack) -> monster& {
@@ -81,6 +85,110 @@ TEST_CASE(
                Catch::Contains("test_lua_attack_fails") && Catch::Contains("broken test attack"));
     CHECK(used);
     CHECK(mon.get_special_attack_cooldown("test_lua_attack_fails") == 7);
+}
+
+/// The function would mark the monster, so an unmarked one shows that Lua did not run.
+TEST_CASE("the engine checks the conditions of a Lua monster attack", "[monster][lua][mattack]") {
+    const auto attack = std::string("test_lua_attack_when");
+    auto& mon = spawn_attacker(attack);
+    SECTION("the target is too far away") {
+        CHECK_FALSE(mon.use_special_attack(attack));
+        CHECK(mon.get_value(attack).empty());
+        CHECK(mon.get_special_attack_cooldown(attack) == 0);
+    }
+    SECTION("the target is next to it") {
+        mon.setpos(get_avatar().bub_pos() + tripoint_rel_ms(1, 0, 0));
+        CHECK(mon.use_special_attack(attack));
+        CHECK(mon.get_value(attack) == "ran");
+        CHECK(mon.get_special_attack_cooldown(attack) == 5);
+    }
+    SECTION("an effect prevents it") {
+        mon.setpos(get_avatar().bub_pos() + tripoint_rel_ms(1, 0, 0));
+        mon.add_effect(efftype_id("downed"), 1_hours);
+        CHECK_FALSE(mon.use_special_attack(attack));
+        CHECK(mon.get_value(attack).empty());
+    }
+}
+
+TEST_CASE("each condition of a monster attack is checked", "[monster][lua][mattack]") {
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    auto& mon = spawn_attacker("test_lua_attack");
+    const auto met = [&](const std::string& when) {
+        return cata::read_attack_conditions("test", lua.script("return " + when)).met_by(mon);
+    };
+    // The avatar stands two tiles away, in the light.
+    CHECK(met("{}"));
+    CHECK(met("{ friendly = false }"));
+    CHECK_FALSE(met("{ friendly = true }"));
+    CHECK(met("{ has_target = true, target_within = 2, clear_shot = 2 }"));
+    CHECK_FALSE(met("{ target_within = 1 }"));
+    CHECK_FALSE(met("{ clear_shot = 1 }"));
+    CHECK_FALSE(met("{ target_adjacent = true }"));
+    CHECK_FALSE(met("{ target_in_reach = true }"));
+    CHECK(met("{ avatar_within = 2, sees_avatar = true }"));
+    CHECK_FALSE(met("{ avatar_within = 1 }"));
+    CHECK(met("{ can_act = true, armed = true, one_in = 1 }"));
+    CHECK_FALSE(met("{ with_effect = 'downed' }"));
+    CHECK(met("{ without_effect = 'downed' }"));
+    mon.add_effect(efftype_id("downed"), 1_hours);
+    CHECK(met("{ with_effect = 'downed' }"));
+    CHECK_FALSE(met("{ without_effect = 'downed' }"));
+    mon.friendly = -1;
+    CHECK(met("{ friendly = true }"));
+    // A friendly monster has no hostile target, even if one stands where it is going.
+    CHECK_FALSE(met("{ has_target = true }"));
+
+    // One in two comes up about half of the time.
+    const auto half = cata::read_attack_conditions("test", lua.script("return { one_in = 2 }"));
+    auto count = 0;
+    for (auto i = 0; i < 1000; ++i) { count += half.met_by(mon); }
+    CHECK(count > 400);
+    CHECK(count < 600);
+}
+
+TEST_CASE("a mistake in a monster attack table is an error", "[lua][mattack]") {
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    const auto read = [&](const std::string& entry) {
+        lua_mattack_actor::read("test", lua.script("return " + entry));
+    };
+    CHECK_NOTHROW(read("function() end"));
+    CHECK_NOTHROW(read("{ attack = function() end }"));
+    CHECK_THROWS_WITH(read("7"), Catch::Contains("must be a function or a table"));
+    CHECK_THROWS_WITH(read("{ when = {} }"), Catch::Contains("`attack`"));
+    CHECK_THROWS_WITH(read("{ attack = function() end, wen = {} }"), Catch::Contains("'wen'"));
+    CHECK_THROWS_WITH(read("{ attack = function() end, when = { target_witin = 4 } }"),
+                      Catch::Contains("unknown option 'target_witin'"));
+    CHECK_THROWS_WITH(read("{ attack = function() end, when = { target_within = 1.5 } }"),
+                      Catch::Contains("a whole number above 0"));
+    CHECK_THROWS_WITH(read("{ attack = function() end, when = { can_act = false } }"),
+                      Catch::Contains("must be true"));
+}
+
+/// A monster that leads others counts itself among its friends. The dead do not follow.
+TEST_CASE("Lua gets the living friends of a monster near a place", "[monster][lua][mattack]") {
+    clear_all_state();
+    const auto pos = get_avatar().bub_pos() + tripoint_rel_ms(10, 0, 0);
+    auto& leader = spawn_test_monster("mon_zombie", pos);
+    auto& twin = spawn_test_monster("mon_zombie", pos + tripoint_rel_ms(3, 0, 0));
+    auto& other_twin = spawn_test_monster("mon_zombie", pos + tripoint_rel_ms(-3, 0, 0));
+    spawn_test_monster("mon_zombie", pos + tripoint_rel_ms(0, 9, 0));
+    auto& dead = spawn_test_monster("mon_zombie", pos + tripoint_rel_ms(0, 3, 0));
+    const auto keep = g->shared_from(dead);
+    dead.die(nullptr);
+
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    const auto find =
+        lua.script("return function(z) return gapi.get_monsters_if({ "
+                   "within = { pos = z:get_pos_ms(), range = 4 }, "
+                   "friendly_to = { z } }) end")
+            .get<sol::protected_function>();
+    const auto result = find(&leader);
+    REQUIRE(result.valid());
+    const auto found = result.get<std::vector<monster*>>();
+    CHECK(found.size() == 3);
+    CHECK(std::ranges::contains(found, &leader));
+    CHECK(std::ranges::contains(found, &twin));
+    CHECK(std::ranges::contains(found, &other_twin));
 }
 
 TEST_CASE("a mod replaces a monster attack that Lua defines", "[monster][lua][mattack]") {
