@@ -42,11 +42,12 @@ auto items_at(const tripoint_bub_ms& pos, const std::string& id) -> int {
     }));
 }
 
-/// Two tiles of an elevator on the level of the avatar and on the one above it.
-auto put_elevator(const tripoint_bub_ms& pos) -> void {
+/// A row of elevator tiles on the level of the avatar and on the one above it.
+auto put_elevator(const tripoint_bub_ms& pos, const int width = 2) -> void {
     for (const auto level : {0, 1}) {
-        get_map().ter_set(pos + tripoint(0, 0, level), ter_id("test_elevator"));
-        get_map().ter_set(pos + tripoint(1, 0, level), ter_id("test_elevator"));
+        for (auto x = 0; x < width; ++x) {
+            get_map().ter_set(pos + tripoint(x, 0, level), ter_id("test_elevator"));
+        }
     }
 }
 
@@ -98,6 +99,35 @@ TEST_CASE("an elevator takes creatures and items to another level", "[examine][l
         CHECK(rider.abs_pos() == rider_start);
         CHECK(items_at(cabin, "test_rock") == 1);
     }
+}
+
+TEST_CASE("an elevator takes a full cabin up and down again", "[examine][lua][elevator]") {
+    auto& you = fresh_avatar();
+    const auto start = you.abs_pos();
+    const auto cabin = you.bub_pos();
+    put_elevator(cabin, 3);
+    get_map().add_item(cabin, item::spawn(itype_id("test_rock"), calendar::turn));
+    const auto& rider = spawn_test_monster("mon_test_bash", cabin + point_east);
+    const auto rider_start = rider.abs_pos();
+    const auto parked = start + tripoint(2, 0, 0);
+    REQUIRE(get_map().add_vehicle(vproto_id("unicycle_test"), abs_to_bub(parked), 0_degrees, 0, 0));
+    const auto has_vehicle = [](const tripoint_abs_ms& pos) {
+        return get_map().veh_at(abs_to_bub(pos)).has_value();
+    };
+    REQUIRE(has_vehicle(parked));
+
+    const auto check_level = [&](const tripoint& up, const tripoint& other) {
+        CHECK(you.abs_pos() == start + up);
+        CHECK(rider.abs_pos() == rider_start + up);
+        CHECK(items_at(abs_to_bub(start + up), "test_rock") == 1);
+        CHECK(items_at(abs_to_bub(start + other), "test_rock") == 0);
+        CHECK(has_vehicle(parked + up));
+        CHECK_FALSE(has_vehicle(parked + other));
+    };
+    ride(" 1F");
+    check_level(tripoint_above, tripoint_zero);
+    ride(" 0F");
+    check_level(tripoint_zero, tripoint_above);
 }
 
 TEST_CASE("a vehicle that is partly in the elevator blocks it", "[examine][lua][elevator]") {
