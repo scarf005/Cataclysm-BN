@@ -53,6 +53,8 @@ auto clear_states(const enum_bitset<test_state>& states) -> void {
     }
 
     if (normalized_states.test(state::map)) {
+        // The next turn would end a travel, and until then no corpse rises.
+        g->swapping_dimensions = false;
         // Tests load their map directly and hold no load requests; dimension travel leaves the
         // bubble ones behind, which makes is_simulated() reject every submap outside them.
         submap_loader.drain_lazy_loads();
