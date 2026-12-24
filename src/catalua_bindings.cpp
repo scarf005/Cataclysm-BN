@@ -1295,6 +1295,7 @@ void cata::reg_all_bindings( sol::state &lua )
     reg_time_types( lua );
     reg_effect( lua );
     reg_field_type( lua );
+    reg_fluid_grid( lua );
     reg_testing_library( lua );
     reg_requirement( lua );
     reg_inventory( lua );

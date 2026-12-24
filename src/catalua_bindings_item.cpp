@@ -507,6 +507,9 @@ void reg_item( sol::state &lua )
         luna::set_fx( ut, "add_component", []( item & it, detached_ptr<item> &part ) { it.add_component( std::move( part ) ); } );
         DOC( "How many charges its components made together." );
         luna::set( ut, "recipe_charges", &item::recipe_charges );
+        DOC( "How rotten the item is: 0 when fresh, 1 when it starts to be rotten." );
+        SET_FX( get_relative_rot );
+        SET_FX( set_relative_rot );
 
         DOC( "Gets the category id this item is in" );
         SET_FX( get_category_id );

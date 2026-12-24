@@ -2,6 +2,7 @@
 -- player_activities.jsonc.
 
 local fill = require("lua/examine_common").fill
+local route_fuel = require("lua/gas_station").route_fuel
 
 local act_multiple_chop_trees = ActivityTypeId.new("ACT_MULTIPLE_CHOP_TREES")
 local act_multiple_fish = ActivityTypeId.new("ACT_MULTIPLE_FISH")
@@ -1504,7 +1505,7 @@ activities.HACKING_FINISH = function(params)
   elseif success < 6 then
     tell_user(user, locale.gettext("You fail the hack, but no alarms are triggered."))
   elseif has_examine_action(pos, "pay_gas") then
-    local routed = gapi.route_station_fuel(pos)
+    local routed = route_fuel(pos)
     if routed then
       tell_user(user, locale.gettext("You hack the terminal and route all available fuel to your pump!"))
       gapi.sound({

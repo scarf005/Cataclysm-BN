@@ -522,7 +522,7 @@ void inventory::form_from_map( map &m, std::vector<tripoint_bub_ms> pts, const C
         }
         // kludge that can probably be done better to check specifically for toilet water to use in
         // crafting
-        if( m.furn( p ).obj().examine == &iexamine::toilet ) {
+        if( m.furn( p ).obj().examine_action_id == "toilet" ) {
             // get water charges at location
             auto toilet = m.i_at( p );
             item *waterp = nullptr;

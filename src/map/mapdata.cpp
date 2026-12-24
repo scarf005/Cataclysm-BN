@@ -1426,8 +1426,7 @@ void ter_t::check() const {
     check_decon_items(deconstruct, id.str(), true);
     check_pry_items(pry, id.str(), true);
 
-    if (examine == iexamine_function_from_string("locked_object_pickable")
-        && lockpick_result.is_null()) {
+    if (examine_action_id == "locked_object_pickable" && lockpick_result.is_null()) {
         throw JsonError(string_format(
             "Terrain %s has iexamine `locked_object_pickable`, without a non-null `lockpick_result`",
             id.str(), lockpick_result.str()));

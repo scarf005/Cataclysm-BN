@@ -30,6 +30,7 @@ auto reg_digital_media( sol::state &lua ) -> void;
 void reg_distribution_grid( sol::state &lua );
 void reg_effect( sol::state &lua );
 void reg_field_type( sol::state &lua );
+auto reg_fluid_grid( sol::state &lua ) -> void;
 void reg_enums( sol::state &lua );
 void reg_game_api( sol::state &lua );
 void reg_game_ids( sol::state &lua );

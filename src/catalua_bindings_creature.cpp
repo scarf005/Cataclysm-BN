@@ -1829,8 +1829,8 @@ void cata::detail::reg_character( sol::state &lua )
         } );
         DOC( "How many charges of a type the character carries." );
         luna::set_fx( ut, "charges_of", []( const UT_CLASS & c, const itype_id & what ) -> int { return c.charges_of( what ); } );
-        DOC( "Whether the character has a tool with this quality at hand." );
-        luna::set_fx( ut, "has_quality", []( const UT_CLASS & c, const quality_id & quality ) -> bool { return c.has_quality( quality ); } );
+        DOC( "Whether the character has a tool with this quality at hand, of this level or better. The level is 1 if left out." );
+        luna::set_fx( ut, "has_quality", []( const UT_CLASS & c, const quality_id & quality, sol::optional<int> level ) -> bool { return c.has_quality( quality, level.value_or( 1 ) ); } );
         DOC( "Eats or drinks some of an item. Returns whether it did." );
         luna::set_fx( ut, "eat", []( UT_CLASS & c, item & food ) -> bool { return c.eat( food ); } );
         DOC( "Wields a detached item. Returns nil, or the item if the character cannot wield it." );

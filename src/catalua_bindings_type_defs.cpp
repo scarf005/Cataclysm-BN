@@ -112,6 +112,10 @@ auto reg_tile_work( sol::usertype<Tile> &ut ) -> void
     luna::set_fx( ut, "get_description", []( const Tile & tile ) -> std::string { return tile.description.translated(); } );
     DOC( "Text to show when its lock opens, or empty." );
     luna::set_fx( ut, "lockpick_message", []( const Tile & tile ) -> std::string { return tile.lockpick_message.translated(); } );
+    DOC( "Level of the quality `PRY` that opens it. 0 or less if prying does not." );
+    luna::set_fx( ut, "pry_quality", []( const Tile & tile ) -> int { return tile.pry.pry_quality; } );
+    DOC( "Text of `prompt` in its JSON, which names what examining it does. Empty if there is none." );
+    luna::set_fx( ut, "examine_prompt", []( const Tile & tile ) -> std::string { return tile.prompt.empty() ? std::string{} : _( tile.prompt ); } );
     DOC( "What is left after its curtains are torn down. Nil if it has none." );
     luna::set_fx( ut, "curtain_transform", []( const Tile & tile ) -> sol::optional<ter_str_id> {
         return tile.has_curtains() ? sol::make_optional( tile.curtain_transform ) : sol::nullopt;
@@ -481,6 +485,10 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         SET_MEMB( transforms_into );
         DOC( "Item that puts this up. Null or empty if there is none." );
         SET_MEMB_RO( deployed_item );
+        DOC( "The usual ammo or fuel of the tools that this furniture stands in for." );
+        luna::set_fx( ut, "get_fuel_types", []( const furn_t &f ) -> std::vector<itype_id> {
+            return f.crafting_ammo_item_types() | std::views::transform( &itype::get_id ) | std::ranges::to<std::vector>();
+        } );
         DOC( "How far away tiles fall when this is destroyed." );
         luna::set_fx( ut, "collapse_radius", []( const furn_t &f ) -> int { return f.bash.collapse_radius; } );
         DOC( "Item group that breaking this gives." );

@@ -46,6 +46,10 @@ void cata::detail::reg_recipe( sol::state &lua )
         SET_FX_N( ident, "recipe_id" );
         SET_FX( result );
         SET_FX( result_name );
+        DOC( "How many items or charges one batch makes." );
+        SET_FX( makes_amount );
+        DOC( "How many moves this many batches take one person without bonuses." );
+        luna::set_fx( ut, "batch_moves", []( const recipe & r, const int batch ) -> int { return r.batch_time( batch, 1.0f, 0 ); } );
         SET_FX( has_flag );
 
         namespace views = std::views;

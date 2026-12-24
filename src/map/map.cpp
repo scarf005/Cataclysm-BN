@@ -5305,8 +5305,8 @@ auto map::water_from(const tripoint_bub_ms& p) -> detached_ptr<item> {
     }
 
 
-    // iexamine::water_source requires a valid liquid from this function.
-    if (terrain_id.obj().examine == &iexamine::water_source) {
+    // The examine action water_source requires a valid liquid from this function.
+    if (terrain_id.obj().examine_action_id == "water_source") {
         detached_ptr<item> ret =
             item::spawn("water", calendar::start_of_cataclysm, item::INFINITE_CHARGES);
         int poison_chance = 0;
@@ -5326,14 +5326,14 @@ auto map::water_from(const tripoint_bub_ms& p) -> detached_ptr<item> {
         if (one_in(poison_chance)) { ret->poison = rng(1, 4); }
         return ret;
     }
-    if (furn(p).obj().examine == &iexamine::water_source) {
+    if (furn(p).obj().examine_action_id == "water_source") {
         return item::spawn("water", calendar::start_of_cataclysm, item::INFINITE_CHARGES);
     }
-    if (furn(p).obj().examine == &iexamine::clean_water_source
-        || terrain_id.obj().examine == &iexamine::clean_water_source) {
+    if (furn(p).obj().examine_action_id == "clean_water_source"
+        || terrain_id.obj().examine_action_id == "clean_water_source") {
         return item::spawn("water_clean", calendar::start_of_cataclysm, item::INFINITE_CHARGES);
     }
-    if (furn(p).obj().examine == &iexamine::liquid_source) {
+    if (furn(p).obj().examine_action_id == "liquid_source") {
         // Terrains have no "provides_liquids" to work with generic source
         return item::spawn(furn(p).obj().provides_liquids, calendar::turn, item::INFINITE_CHARGES);
     }

@@ -2189,7 +2189,7 @@ void vehicle::interact_with(const tripoint_bub_ms& pos, int interact_part) {
             return;
         }
         case PICK_LOCK: {
-            iexamine::locked_object_pickable(get_avatar(), pos);
+            cata::run_lua_examine("locked_object_pickable", get_avatar(), pos);
             return;
         }
     }

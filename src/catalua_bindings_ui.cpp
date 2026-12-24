@@ -56,6 +56,8 @@ void cata::detail::reg_ui_elements( sol::state &lua )
         luna::set_fx( ut, "hilight_color", []( uilist & ui, color_id col ) { ui.hilight_color = get_all_colors().get( col ); } );
         DOC( "Changes the color. Default color is `c_light_green`." );
         luna::set_fx( ut, "hotkey_color", []( uilist & ui, color_id col ) { ui.hotkey_color = get_all_colors().get( col ); } );
+        DOC( "Highlights the entry at this place, counted from 0, when the menu opens." );
+        luna::set_fx( ut, "select", []( uilist & ui, const int index ) { ui.selected = index; } );
         DOC( "Returns retval for selected entry, or a negative number on fail/cancel" );
         luna::set_fx( ut, "query", []( uilist & ui ) {
             ui.query();

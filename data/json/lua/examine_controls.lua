@@ -39,13 +39,8 @@ end
 ---@param pos TripointBubMs
 local remove_turrets = function(user, pos)
   local place = gapi.bub_to_abs(pos):to_omt()
-  for _, monster in ipairs(gapi.get_all_monsters()) do
-    ---@cast monster Monster
-    if
-      monster:has_flag(MonsterFlag.ID_CARD_DESPAWN)
-      and gapi.bub_to_abs(monster:get_pos_ms()):to_omt() == place
-      and monster:attitude_to(user) == Attitude.Hostile
-    then
+  for _, monster in ipairs(gapi.get_monsters_near_omt({ center = place })) do
+    if monster:has_flag(MonsterFlag.ID_CARD_DESPAWN) and monster:attitude_to(user) == Attitude.Hostile then
       monster:erase()
     end
   end

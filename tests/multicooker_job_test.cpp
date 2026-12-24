@@ -1,11 +1,13 @@
 #include "active_tile_data_def.h"
 #include "avatar.h"
 #include "calendar.h"
+#include "catalua/catalua_impl.h"
+#include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
-#include "craft/multicooker_job.h"
 #include "data_vars.h"
 #include "distribution_grid.h"
+#include "init.h"
 #include "map/map.h"
 #include "map_helpers.h"
 #include "overmap/overmap.h"
@@ -13,6 +15,8 @@
 #include "overmap/overmapbuffer_registry.h"
 #include "recipe.h"
 #include "state_helpers.h"
+
+#include <string>
 
 namespace {
 
@@ -26,7 +30,36 @@ struct cooker_setup {
     data_vars::data_set& vars;
     distribution_grid& grid;
     battery_tile& battery;
+    tripoint_bub_ms pos;
 };
+
+/// Calls a function of the Lua module that keeps the jobs of multicookers.
+auto call_job(const std::string& function, const tripoint_bub_ms& pos) -> sol::object {
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    lua["test_cooker_pos"] = pos;
+    auto result = lua.safe_script(
+        "return require('lua/multicooker')." + function
+        + "({ pos = test_cooker_pos, recipe = RecipeId.new('" + recipe_meat_cooked.str()
+        + "'), batch = 1 })");
+    lua["test_cooker_pos"] = sol::lua_nil;
+    return result.get<sol::object>();
+}
+
+auto start_job(const cooker_setup& setup) -> bool {
+    return call_job("start_job", setup.pos).as<bool>();
+}
+
+auto end_job(const cooker_setup& setup) -> void {
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    lua["test_cooker_pos"] = setup.pos;
+    lua.safe_script("require('lua/multicooker').end_job(test_cooker_pos)");
+    lua["test_cooker_pos"] = sol::lua_nil;
+}
+
+auto job_duration(const cooker_setup& setup) -> time_duration {
+    return time_duration::from_seconds(
+        call_job("job_cost", setup.pos).as<sol::table>().get<int>("seconds"));
+}
 
 /// Puts a multicooker and an empty battery on one electric grid.
 auto set_up_cooker(const furn_str_id& cooker) -> cooker_setup {
@@ -47,7 +80,7 @@ auto set_up_cooker(const furn_str_id& cooker) -> cooker_setup {
     auto* vars = here.furn_vars(cooker_pos);
     REQUIRE(vars);
     auto& grid = get_distribution_grid_tracker().grid_at(map_local_to_abs(here, cooker_pos));
-    return {.vars = *vars, .grid = grid, .battery = *battery};
+    return {.vars = *vars, .grid = grid, .battery = *battery, .pos = cooker_pos};
 }
 
 } // namespace
@@ -61,7 +94,7 @@ TEST_CASE("furniture_multicooker_job_uses_grid_energy", "[multicooker][grids]") 
     REQUIRE(setup.grid.get_resource() == 1000);
     REQUIRE(recipe_meat_cooked->batch_time(1, 1.0f, 0) == to_moves<int>(15_minutes));
 
-    CHECK(multicooker::start_job(setup.vars, setup.grid, *recipe_meat_cooked, 1));
+    CHECK(start_job(setup));
 
     CHECK(setup.battery.get_resource() == 1000 - 160);
     CHECK(setup.grid.get_resource() == 1000 - 160);
@@ -75,7 +108,7 @@ TEST_CASE("furniture_multicooker_job_needs_energy_for_full_job", "[multicooker][
     auto setup = set_up_cooker(furn_multicooker);
     setup.battery.mod_resource(159);
 
-    CHECK_FALSE(multicooker::start_job(setup.vars, setup.grid, *recipe_meat_cooked, 1));
+    CHECK_FALSE(start_job(setup));
 
     CHECK(setup.battery.get_resource() == 159);
     CHECK_FALSE(setup.vars.get("ACTIVE", false));
@@ -84,13 +117,11 @@ TEST_CASE("furniture_multicooker_job_needs_energy_for_full_job", "[multicooker][
 /// Checks that the improved multicooker is faster. Its JSON once used a variable name that the code
 /// did not read. Compares the job time of the two furniture types for the same recipe.
 TEST_CASE("improved_furniture_multicooker_is_faster", "[multicooker]") {
-    const auto basic =
-        multicooker::calculate_job_cost(furn_multicooker->default_vars, *recipe_meat_cooked, 1);
-    const auto improved = multicooker::
-        calculate_job_cost(furn_multicooker_improved->default_vars, *recipe_meat_cooked, 1);
+    const auto basic = job_duration(set_up_cooker(furn_multicooker));
+    const auto improved = job_duration(set_up_cooker(furn_multicooker_improved));
 
-    CHECK(basic.duration == 15_minutes);
-    CHECK(improved.duration == basic.duration * 0.75);
+    CHECK(basic == 15_minutes);
+    CHECK(improved == basic * 0.75);
 }
 
 /// Checks that stopping a job refunds the minutes it did not cook, so the player loses only the
@@ -99,11 +130,11 @@ TEST_CASE("improved_furniture_multicooker_is_faster", "[multicooker]") {
 TEST_CASE("refunds_unused_minutes_when_furniture_multicooker_stops", "[multicooker][grids]") {
     auto setup = set_up_cooker(furn_multicooker);
     setup.battery.mod_resource(1000);
-    REQUIRE(multicooker::start_job(setup.vars, setup.grid, *recipe_meat_cooked, 1));
+    REQUIRE(start_job(setup));
     REQUIRE(setup.battery.get_resource() == 1000 - 160);
 
     calendar::turn += 5_minutes;
-    multicooker::end_job(setup.vars, setup.grid);
+    end_job(setup);
 
     CHECK(setup.battery.get_resource() == 1000 - 160 + 100);
     CHECK_FALSE(setup.vars.get("ACTIVE", false));
@@ -115,10 +146,10 @@ TEST_CASE("refunds_unused_minutes_when_furniture_multicooker_stops", "[multicook
 TEST_CASE("refunds_nothing_when_finished_furniture_multicooker_job_ends", "[multicooker][grids]") {
     auto setup = set_up_cooker(furn_multicooker);
     setup.battery.mod_resource(1000);
-    REQUIRE(multicooker::start_job(setup.vars, setup.grid, *recipe_meat_cooked, 1));
+    REQUIRE(start_job(setup));
 
     calendar::turn += 20_minutes;
-    multicooker::end_job(setup.vars, setup.grid);
+    end_job(setup);
 
     CHECK(setup.battery.get_resource() == 1000 - 160);
     CHECK_FALSE(setup.vars.get("ACTIVE", false));
@@ -136,7 +167,7 @@ TEST_CASE(
     setup.vars.set("COOKTIME", to_turns<int>(15_minutes));
 
     calendar::turn += 5_minutes;
-    multicooker::end_job(setup.vars, setup.grid);
+    end_job(setup);
 
     CHECK(setup.battery.get_resource() == 1000);
     CHECK_FALSE(setup.vars.get("ACTIVE", false));

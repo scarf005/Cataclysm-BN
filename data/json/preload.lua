@@ -47,6 +47,9 @@ for _, file in ipairs({
   "lua/examine_plants",
   "lua/examine_shop",
   "lua/examine_tiles",
+  "lua/examine_kegs",
+  "lua/examine_locks",
+  "lua/examine_stations",
 }) do
   for name, examine in pairs(require(file)) do
     game.examine_functions[name] = examine

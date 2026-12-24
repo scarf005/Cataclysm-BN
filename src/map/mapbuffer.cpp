@@ -2260,8 +2260,8 @@ auto mapbuffer::water_from(const tripoint_abs_ms& p, const mapbuffer_lookup_opti
     }
 
 
-    // iexamine::water_source requires a valid liquid from this function.
-    if (terrain_id.obj().examine == &iexamine::water_source) {
+    // The examine action water_source requires a valid liquid from this function.
+    if (terrain_id.obj().examine_action_id == "water_source") {
         detached_ptr<item> ret =
             item::spawn("water", calendar::start_of_cataclysm, item::INFINITE_CHARGES);
         int poison_chance = 0;
@@ -2282,14 +2282,14 @@ auto mapbuffer::water_from(const tripoint_abs_ms& p, const mapbuffer_lookup_opti
         return ret;
     }
     const furn_t ob = sm->get_furn(local).obj();
-    if (ob.examine == &iexamine::water_source) {
+    if (ob.examine_action_id == "water_source") {
         return item::spawn("water", calendar::start_of_cataclysm, item::INFINITE_CHARGES);
     }
-    if (ob.examine == &iexamine::clean_water_source
-        || terrain_id.obj().examine == &iexamine::clean_water_source) {
+    if (ob.examine_action_id == "clean_water_source"
+        || terrain_id.obj().examine_action_id == "clean_water_source") {
         return item::spawn("water_clean", calendar::start_of_cataclysm, item::INFINITE_CHARGES);
     }
-    if (ob.examine == &iexamine::liquid_source) {
+    if (ob.examine_action_id == "liquid_source") {
         // Terrains have no "provides_liquids" to work with generic source
         return item::spawn(ob.provides_liquids, calendar::turn, item::INFINITE_CHARGES);
     }

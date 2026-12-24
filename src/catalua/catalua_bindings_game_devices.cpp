@@ -415,13 +415,6 @@ auto cata::detail::reg_game_api_devices(luna::userlib& lib) -> void {
     DOC("@field reason string Why it is not usable, or empty.");
     DOC_RETURNS("ItemUse[]");
     luna::set_fx(lib, "get_item_uses", &lua_item_uses);
-    DOC("Lets a character run a use action of an item, with what it costs.");
-    DOC_PARAMS("who: Character", "opts: { item: Item, action: string }");
-    luna::set_fx(lib, "invoke_item", [](Character& who, const sol::table& opts) -> void {
-        static constexpr auto known = std::to_array<std::string_view>({"item", "action"});
-        cata::reject_unknown_options("gapi.invoke_item", opts, known);
-        who.as_player()->invoke_item(&opts.get<item&>("item"), opts.get<std::string>("action"));
-    });
     DOC("Lets the avatar read a book. Returns whether it started.");
     luna::set_fx(lib, "read", [](item& book) -> bool { return get_avatar().read(&book); });
     DOC("Lets the avatar take an item apart. Asks first and says what is missing.");

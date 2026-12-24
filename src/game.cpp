@@ -9231,10 +9231,10 @@ void game::examine( const tripoint_bub_ms &examp )
             m.has_flag( "CONTAINER", examp ) && none ) {
             add_msg( _( "It is empty." ) );
         } else if( ( m.has_flag( TFLAG_FIRE_CONTAINER, examp ) &&
-                     xfurn_t.examine == &iexamine::fireplace ) ||
-                   xfurn_t.examine == &iexamine::fluid_grid_fixture ||
+                     xfurn_t.examine_action_id == "fireplace" ) ||
+                   xfurn_t.examine_action_id == "fluid_grid_fixture" ||
                    xfurn_t.examine == &iexamine::workbench ||
-                   xfurn_t.examine == &iexamine::transform ) {
+                   xfurn_t.examine_action_id == "transform" ) {
             return;
         } else {
             sounds::process_sound_markers( &u );

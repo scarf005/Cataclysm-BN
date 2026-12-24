@@ -1129,11 +1129,11 @@ void cata::detail::reg_game_api( sol::state &lua )
         return { liquid ? liquid->charges : 0, handled };
     } );
     DOC( "Asks the player what to do with a liquid that lies on the map or in a container there. What is left stays there." );
-    DOC( "Options: `item`, and `radius`, how far away containers can be." );
-    luna::set_fx( lib, "handle_liquid_in_place", []( const sol::table & opts ) {
+    DOC( "Options: `item`, and `radius`, how far away containers can be. Returns whether the player chose something to do." );
+    luna::set_fx( lib, "handle_liquid_in_place", []( const sol::table & opts ) -> bool {
         static constexpr auto known = std::to_array<std::string_view>( { "item", "radius" } );
         cata::reject_unknown_options( "gapi.handle_liquid_in_place", opts, known );
-        liquid_handler::handle_liquid( opts.get<item &>( "item" ), opts.get_or( "radius", 0 ) );
+        return liquid_handler::handle_liquid( opts.get<item &>( "item" ), opts.get_or( "radius", 0 ) );
     } );
     DOC( "Asks the player what to do with a new liquid until all of it is gone. Containers can be `radius` tiles away." );
     luna::set_fx( lib, "handle_all_liquid", []( detached_ptr<item> &liquid, const int radius ) {
@@ -1263,11 +1263,6 @@ void cata::detail::reg_game_api( sol::state &lua )
     luna::set_fx( lib, "toggle_gate", []( const tripoint_bub_ms & pos ) { gates::toggle_gate( pos ); } );
     DOC( "Lets a character start to hack the lock on a tile, if it has a tool for that. Returns whether it started." );
     luna::set_fx( lib, "start_hacking", []( Character & who, const tripoint_bub_ms & pos ) -> bool { return iexamine::try_start_hacking( *who.as_player(), pos ); } );
-    DOC( "Moves all fuel of the tank nearest to a gas station console to the pump that the player chose there. Returns whether it worked, or nil without a tank." );
-    luna::set_fx( lib, "route_station_fuel", []( const tripoint_bub_ms & pos ) -> sol::optional<bool> {
-        const auto done = iexamine::route_station_fuel( pos );
-        return done ? sol::optional<bool>( *done ) : sol::nullopt;
-    } );
     DOC( "Asks a yes or no question. With the option FORCE_CAPITAL_YN, only capital letters answer it." );
     luna::set_fx( lib, "query_yn", []( const std::string & text ) -> bool { return query_yn( text ); } );
     DOC( "Shows a text that the confirm or cancel key closes." );
@@ -1555,6 +1550,7 @@ void cata::detail::reg_game_api( sol::state &lua )
     reg_game_api_tile_use( lib );
     device_bindings::reg_game_api( lib );
     reg_game_api_machines( lib );
+    reg_game_api_examine_stations( lib );
 
     luna::finalize_lib( lib );
 }
