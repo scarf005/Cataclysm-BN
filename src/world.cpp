@@ -14,6 +14,7 @@
 #include "map/mapbuffer_registry.h"
 #include "mod_manager.h"
 #include "output.h"
+#include "overmap/overmap_notes.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "utils/path_info.h"
 #include "utils/string_utils.h"
@@ -476,6 +477,8 @@ auto world::open( const bool again ) const -> uint64_t
     }
     opened_world = this;
     lock.unlock();
+    // The server starts again at the last save.
+    overmap_notes::forget_changed();
     tell_set_aside( opened.result );
     return number;
 }
@@ -801,6 +804,7 @@ auto world::delete_dimension_data( const std::string &dim_id ) -> bool
 {
     try {
         request( "world.delete_dimension", {{ "dimension", dim_id }} );
+        overmap_notes::forget_changed( dimension_id( dim_id ) );
         return true;
     } catch( const std::exception &err ) {
         dbg( DL::Warn ) << "Unable to delete the dimension " << dim_id << ": " << err.what();

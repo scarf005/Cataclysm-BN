@@ -15,6 +15,7 @@
 #include "world.h"
 
 #include <future>
+#include <iterator>
 #include <ranges>
 #include <string>
 #include <vector>
@@ -164,4 +165,59 @@ TEST_CASE("notes stay with the character", "[overmap][notes]") {
         dim.reopen(first);
         CHECK(dim.buffer().note(first) == "my own note");
     }
+}
+
+/// Travel and a reroll of the start forget overmaps that were never saved. The server refuses a
+/// save without the seen document of a changed overmap, so the game has to open it again.
+TEST_CASE("a note on a forgotten overmap does not block the save", "[overmap][notes][save]") {
+    clear_all_state();
+    const auto dim = own_dimension("forgotten");
+    dim.buffer().add_note(first, "cache");
+    dim.forget();
+
+    auto saved = false;
+    const auto errors = capture_debugmsg_during([&] { saved = g->save(false); });
+
+    CHECK(errors == "");
+    REQUIRE(saved);
+    dim.forget();
+    CHECK(dim.buffer().note(first) == "cache");
+}
+
+/// The server cannot read these notes. Its overmap is then never saved, or the server would
+/// refuse the whole save and the player could not save at all.
+TEST_CASE("unreadable notes do not block the save", "[overmap][notes][save]") {
+    clear_all_state();
+    const auto source = own_dimension("readable");
+    const auto dim = own_dimension("unreadable");
+    auto* const world = g->get_active_world();
+    source.buffer().get_om_global(first);
+    source.save(first);
+    const auto pos = project_to<coords::om>(first.xy());
+    const auto text_of = [](std::istream& in) {
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    auto land = std::string{};
+    REQUIRE(world->read_overmap(source.id.str(), pos, [&](std::istream& in) {
+        land = text_of(in);
+    }));
+    const auto broken = std::string("# version 33\n{\"notes\":[5]}");
+    world->start_save_tx();
+    world->write_overmap(dim.id.str(), pos, [&](std::ostream& out) { out << land; });
+    world->write_overmap_player_visibility(dim.id.str(), pos, [&](std::ostream& out) {
+        out << broken;
+    });
+    world->commit_save_tx();
+
+    const auto opening = capture_debugmsg_during([&] { dim.buffer().get_om_global(first); });
+    CHECK_THAT(opening, Catch::Matchers::Contains("failed to load"));
+    dim.buffer().add_note(first, "lost");
+    CHECK_FALSE(dim.buffer().has_note(first));
+    CHECK(g->save(false));
+
+    auto after = std::string{};
+    REQUIRE(world->read_overmap_player_visibility(dim.id.str(), pos, [&](std::istream& in) {
+        after = text_of(in);
+    }));
+    CHECK(after == broken);
 }

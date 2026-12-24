@@ -143,6 +143,7 @@
 #include "output.h"
 #include "overmap/omdata.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_notes.h"
 #include "overmap/overmap_place.h"
 #include "overmap/overmap_ui.h"
 #include "overmap/overmapbuffer.h"
@@ -15727,6 +15728,7 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
         submap_loader.drain_lazy_loads();
         try {
             active_world->start_save_tx();
+            overmap_notes::write_unsaved();
             get_overmapbuffer( current_dimension_id_ ).save( current_dimension_id_ );
             MAPBUFFER_REGISTRY.get( old_dim_id ).save();
             if( save_dimension_data() && player.save_map_memory() ) {

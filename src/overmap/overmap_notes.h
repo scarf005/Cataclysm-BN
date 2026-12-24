@@ -4,6 +4,7 @@
 #include "type_id.h"
 
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <span>
 
 struct map_layer;
@@ -32,5 +33,13 @@ auto read(const copy& notes) -> void;
 /// Ask the server for a change. A refused one is shown to the player and leaves the copy as it was.
 /// Any thread may call it.
 auto change(const copy& notes, const change_request& wanted) -> void;
+
+/// Write the overmaps that have changed notes and no document in the world yet, into the open save.
+/// Only the game can make that document, and the server refuses a save that lacks it. An overmap
+/// that was dropped from memory is opened again.
+auto write_unsaved() -> void;
+
+/// The server dropped its unsaved notes of one dimension, or of all with no argument.
+auto forget_changed(const std::optional<dimension_id>& dimension = std::nullopt) -> void;
 
 } // namespace overmap_notes

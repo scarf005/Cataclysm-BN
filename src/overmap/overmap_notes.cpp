@@ -6,12 +6,15 @@
 #include "game.h"
 #include "game/map_constants.h"
 #include "overmap.h"
+#include "overmapbuffer.h"
+#include "overmapbuffer_registry.h"
 #include "translations.h"
 #include "utils/string_formatter.h"
 #include "world.h"
 
 #include <mutex>
 #include <ranges>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -20,8 +23,11 @@ namespace overmap_notes {
 namespace {
 
 /// Held from a request until its answer is in the copy, so that two threads cannot put an older
-/// answer over a newer one. No popup may open under it: that draws the map, which can ask again.
-auto copy_lock = std::mutex{};
+/// answer over a newer one. Recursive, because an answer can tell the player about a repaired file,
+/// and drawing that message can open an overmap.
+auto copy_lock = std::recursive_mutex{};
+/// The overmaps with changes that may have no document yet. Guarded by copy_lock.
+auto changed = std::set<std::pair<std::string, point_abs_om>>{};
 
 /// The character as the server names its documents.
 auto player() -> std::string { return base64_encode(get_avatar().get_save_id()); }
@@ -66,11 +72,36 @@ auto change(const copy& notes, const change_request& wanted) -> void {
                  {"change", wanted.change}});
             // The server refuses a level outside the world, so this one exists.
             notes.layers[at.z() + OVERMAP_DEPTH].notes = level_of(answer.result.at("notes"));
+            changed.emplace(notes.dimension.str(), notes.pos);
         } catch (const std::exception& err) { refusal = err.what(); }
     }
     if (!refusal.empty()) {
         calculation::tell_player(string_format(_("The note was not changed: %s"), refusal));
     }
+}
+
+auto write_unsaved() -> void {
+    const auto pending = [] {
+        const auto lock = std::lock_guard(copy_lock);
+        return changed;
+    }();
+    for (const auto& [name, pos] : pending) {
+        if (g->get_active_world()->overmap_exists(name, pos)) {
+            // The server can put the notes into the saved document by itself.
+            const auto lock = std::lock_guard(copy_lock);
+            changed.erase({name, pos});
+            continue;
+        }
+        const auto dimension = dimension_id(name);
+        get_overmapbuffer(dimension).get(pos).save(dimension);
+    }
+}
+
+auto forget_changed(const std::optional<dimension_id>& dimension) -> void {
+    const auto lock = std::lock_guard(copy_lock);
+    std::erase_if(changed, [&](const auto& one) {
+        return !dimension || one.first == dimension->str();
+    });
 }
 
 } // namespace overmap_notes
