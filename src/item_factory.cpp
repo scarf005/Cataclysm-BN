@@ -1020,14 +1020,12 @@ void Item_factory::init()
     add_iuse( "OXYTORCH", &iuse::oxytorch );
     add_iuse( "PICK_LOCK", &iuse::pick_lock );
 
-    add_actor( std::make_unique<ammobelt_actor>() );
     add_actor( std::make_unique<bandolier_actor>() );
     add_actor( std::make_unique<cauterize_actor>() );
     add_actor( std::make_unique<consume_drug_iuse>() );
     add_actor( std::make_unique<delayed_transform_iuse>() );
     add_actor( std::make_unique<set_transform_iuse>() );
     add_actor( std::make_unique<set_transformed_iuse>() );
-    add_actor( std::make_unique<enzlave_actor>() );
     add_actor( std::make_unique<explosion_iuse>() );
     add_actor( std::make_unique<firestarter_actor>() );
     add_actor( std::make_unique<heal_actor>() );
@@ -1050,9 +1048,6 @@ void Item_factory::init()
     add_actor( std::make_unique<mutagen_iv_actor>() );
     add_actor( std::make_unique<sew_advanced_actor>() );
     add_actor( std::make_unique<multicooker_iuse>() );
-    add_actor( std::make_unique<hand_crank_actor>() );
-    add_actor( std::make_unique<sex_toy_actor>() );
-    add_actor( std::make_unique<train_skill_actor>() );
     add_actor( std::make_unique<iuse_flowerpot_plant>() );
     add_actor( std::make_unique<iuse_flowerpot_collect>() );
     add_actor( std::make_unique<iuse_dimension_travel>() );

@@ -564,22 +564,6 @@ class cauterize_actor : public iuse_actor
 };
 
 /**
- * Makes a zombie corpse into a zombie slave
- */
-class enzlave_actor : public iuse_actor
-{
-    public:
-        enzlave_actor( const std::string &type = "enzlave" ) : iuse_actor( type ) {}
-
-        ~enzlave_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        ret_val<bool> can_use( const Character &, const item &, bool,
-                               const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
  * Makes noise of a given volume randomly over time
  */
 class passivenoise_actor : public iuse_actor
@@ -676,20 +660,6 @@ class bandolier_actor : public iuse_actor
 
         std::string check() const override;
         units::volume max_stored_volume() const;
-};
-
-class ammobelt_actor : public iuse_actor
-{
-    public:
-        itype_id belt; /** what type of belt is created with this linkage? */
-
-        ammobelt_actor() : iuse_actor( "ammobelt" ) {}
-
-        ~ammobelt_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-        void info( const item &, std::vector<iteminfo> & ) const override;
 };
 
 /**
@@ -1020,75 +990,6 @@ class multicooker_iuse : public iuse_actor
         int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
         std::unique_ptr<iuse_actor> clone() const override;
 };
-
-/**
- * Recharge a battery by hand-cranking.
- */
-class hand_crank_actor : public iuse_actor
-{
-    public:
-        time_duration charge_interval = 144_seconds;
-        int charge_amount = 1;
-        int fatigue_per_interval = 1;
-        itype_id ammo_type = itype_id( "battery" );
-        std::string activity_name = "charging";
-        std::string start_message = "You start cranking the %s to charge its %s.";
-        std::string already_charged_message =
-            "You could use the %s to charge its %s, but it's already charged.";
-        std::string need_battery_message = "You need a rechargeable battery cell to charge.";
-        std::string underwater_message = "It's not waterproof enough to work underwater.";
-        std::string exhausted_message = "You're too exhausted to keep cranking.";
-        std::string fully_charged_message = "You've charged the battery completely.";
-
-        hand_crank_actor( const std::string &type = "HAND_CRANK" ) : iuse_actor( type ) {}
-        ~hand_crank_actor() override = default;
-        auto load( const JsonObject &obj ) -> void override;
-        auto use( player &p, item &it, bool, const tripoint_bub_ms & ) const -> int override;
-        auto can_use( const Character &, const item &, bool,
-                      const tripoint_bub_ms & ) const -> ret_val<bool> override;
-        auto clone() const -> std::unique_ptr<iuse_actor> override;
-};
-
-/**
- * Relieve some tension built up in the cataclysm
- * More generalized form of old VIBE iuse
- */
-class sex_toy_actor : public iuse_actor
-{
-    public:
-        int moves;
-
-        sex_toy_actor( const std::string &type = "sex_toy" ) : iuse_actor( type ) {};
-        ~sex_toy_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &p, item &i, bool, const tripoint_bub_ms & ) const override;
-        ret_val<bool> can_use( const Character &, const item &, bool,
-                               const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
- * Use an item to train your skills
- */
-class train_skill_actor : public iuse_actor
-{
-    public:
-        std::string training_skill;
-        int training_skill_min_level;
-        int training_skill_xp;
-        int training_skill_xp_chance;
-        int training_skill_max_level;
-        int training_skill_fatigue;
-        int training_skill_interval;
-        std::string training_msg;
-
-        train_skill_actor( const std::string &type = "train_skill" ) : iuse_actor( type ) {};
-        ~train_skill_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &p, item &i, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
 
 class iuse_flowerpot_collect;
 

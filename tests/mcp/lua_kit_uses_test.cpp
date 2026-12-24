@@ -13,6 +13,7 @@
 #include "messages.h"
 #include "npc.h"
 #include "options_helpers.h"
+#include "player_activity.h"
 #include "state_helpers.h"
 #include "type_id.h"
 
@@ -279,4 +280,75 @@ TEST_CASE("an instrument plays until the player stops or sleeps", "[iuse][lua][l
     flute.type->tick(you, flute, you.bub_pos());
     CHECK_FALSE(flute.is_active());
     CHECK(said("You stop playing your"));
+}
+
+/// The activity takes as long as JSON says, and the use costs a charge. Without one it refuses.
+TEST_CASE("a massager starts its activity", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    auto& toy = give("test_kit_massager");
+    const auto& relax = toy.type->use_methods.begin()->second;
+
+    CHECK(use({.tool = toy}) == 1);
+    REQUIRE(you.has_activity(activity_id("ACT_VIBE")));
+    CHECK(you.activity->moves_total == 1200);
+    you.cancel_activity();
+
+    toy.charges = 0;
+    CHECK_FALSE(relax.can_call(you, toy, false, you.bub_pos()).success());
+}
+
+/// The hours that the player types set how long the training takes. No number starts nothing, and a
+/// skill at the limit of the item cannot train.
+TEST_CASE("training takes the hours that are typed", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    auto& trainer = give("test_kit_trainer");
+    const auto survival = skill_id("survival");
+
+    CHECK(use({.tool = trainer}) == 0);
+    CHECK_FALSE(you.has_activity(activity_id("ACT_TRAIN_SKILL")));
+    use({.tool = trainer, .keys = "2\n"});
+    REQUIRE(you.has_activity(activity_id("ACT_TRAIN_SKILL")));
+    CHECK(you.activity->moves_total == 720000);
+    CHECK(you.get_value("training_iuse_skill") == "survival");
+    you.cancel_activity();
+
+    you.set_skill_level(survival, 3);
+    use({.tool = trainer, .keys = "2\n"});
+    CHECK_FALSE(you.has_activity(activity_id("ACT_TRAIN_SKILL")));
+    CHECK(said("using that."));
+}
+
+/// Only a fresh corpse of a zombie at the feet can be chosen. Cancelling leaves it alone.
+TEST_CASE("a corpse is chosen to be enslaved", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    you.set_skill_level(skill_id("survival"), 5);
+    you.set_skill_level(skill_id("firstaid"), 5);
+    auto& kit = give("test_kit_scalpel");
+
+    CHECK(use({.tool = kit}) == 0);
+    CHECK(said("No suitable corpses"));
+
+    get_map().add_item(you.bub_pos(), item::make_corpse(mtype_id("mon_zombie")));
+    get_map().add_item(you.bub_pos(), item::make_corpse(mtype_id("mon_zombie")));
+    CHECK(use({.tool = kit}) == 0);
+    CHECK(said("Make love, not zlave."));
+    CHECK(use({.tool = kit, .keys = "\n"}) == 3);
+    CHECK(you.has_activity(activity_id("ACT_MAKE_ZLAVE")));
+}
+
+/// A belt is made only if the reload starts: not without rounds, and not if the choice is
+/// cancelled.
+TEST_CASE("a cancelled reload leaves no empty belt", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    auto& linkage = give("test_kit_linkage");
+
+    use({.tool = linkage});
+    CHECK_FALSE(carries("test_kit_belt"));
+
+    give("test_kit_round");
+    use({.tool = linkage});
+    CHECK_FALSE(carries("test_kit_belt"));
+    use({.tool = linkage, .keys = "\n"});
+    CHECK(carries("test_kit_belt"));
+    CHECK(you.has_activity(activity_id("ACT_RELOAD")));
 }
