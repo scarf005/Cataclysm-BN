@@ -221,3 +221,35 @@ TEST_CASE("unreadable notes do not block the save", "[overmap][notes][save]") {
     }));
     CHECK(after == broken);
 }
+
+/// The debug menu can give a character the save name of another. The server then drops what it
+/// holds of the other one, and the overmaps in memory must not show it either.
+TEST_CASE("a renamed character does not show the other one's notes", "[overmap][notes][save]") {
+    clear_all_state();
+    const auto old_id = get_avatar().get_save_id();
+    const auto restore = on_out_of_scope([&] { get_avatar().set_save_id(old_id); });
+    const auto theirs = "notes_theirs" + get_pid_string();
+    const auto mine = "notes_mine" + get_pid_string();
+    const auto dim = own_dimension("renamed");
+    constexpr auto third = tripoint_abs_omt(14, 20, 0);
+
+    get_avatar().set_save_id(theirs);
+    dim.buffer().add_note(second, "saved by the other");
+    dim.save(second);
+    dim.buffer().add_note(third, "not saved by the other");
+    dim.forget();
+
+    get_avatar().set_save_id(mine);
+    dim.buffer().add_note(first, "cache");
+    dim.save(first);
+    REQUIRE(g->get_active_world()->rename_player(mine, theirs));
+    get_avatar().set_save_id(theirs);
+
+    CHECK(dim.buffer().note(first) == "cache");
+    CHECK_FALSE(dim.buffer().has_note(second));
+    CHECK_FALSE(dim.buffer().has_note(third));
+    dim.forget();
+    CHECK(dim.buffer().note(first) == "cache");
+    CHECK_FALSE(dim.buffer().has_note(second));
+    CHECK_FALSE(dim.buffer().has_note(third));
+}
