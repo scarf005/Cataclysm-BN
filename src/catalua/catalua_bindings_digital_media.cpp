@@ -144,4 +144,6 @@ auto cata::detail::reg_digital_media(sol::state& lua) -> void {
     });
     DOC("Ends the selected music, so that the character has to wait before hearing it again.");
     luna::set_fx(lib, "finish_music", &finish_digital_music);
+
+    luna::finalize_lib(lib);
 }
