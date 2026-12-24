@@ -1022,10 +1022,6 @@ void Item_factory::init()
     add_iuse( "MA_MANUAL", &iuse::ma_manual );
     add_iuse( "OXYTORCH", &iuse::oxytorch );
     add_iuse( "PICK_LOCK", &iuse::pick_lock );
-    add_iuse( "RADIOCAR", &iuse::radiocar );
-    add_iuse( "RADIOCARON", &iuse::radiocaron );
-    add_iuse( "RADIOCONTROL", &iuse::radiocontrol );
-    add_iuse( "REMOTEVEH", &iuse::remoteveh );
     add_iuse( "MODIFY_GRID_CONNECTIONS", &iuse::modify_grid_connections );
     add_iuse( "REPORT_FLUID_GRID_CONNECTIONS", &iuse::report_fluid_grid_connections );
     add_iuse( "MODIFY_FLUID_GRID_CONNECTIONS", &iuse::modify_fluid_grid_connections );

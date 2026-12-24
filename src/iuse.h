@@ -45,13 +45,9 @@ int modify_fluid_grid_connections( player *, item *, bool, const tripoint_bub_ms
 
 // MACGUFFINS
 
-int radiocar( player *, item *, bool, const tripoint_bub_ms & );
-int radiocaron( player *, item *, bool, const tripoint_bub_ms & );
-int radiocontrol( player *, item *, bool, const tripoint_bub_ms & );
 
 int autoclave( player *, item *, bool, const tripoint_bub_ms & );
 
-int remoteveh( player *, item *, bool, const tripoint_bub_ms & );
 
 int craft( player *, item *, bool, const tripoint_bub_ms & );
 
