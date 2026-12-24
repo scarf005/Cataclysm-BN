@@ -1650,6 +1650,8 @@ bool game::cleanup_at_end()
         auto *const world = get_active_world();
         do {
             try {
+                // Queued squares can add notes, which the server does not take while a save is open.
+                submap_loader.drain_lazy_loads();
                 world->start_save_tx();
                 // The missions and factions, the artifacts, and the maps with the NPCs in them.
                 if( save_factions_missions_npcs() && save_artifacts() && save_maps() ) {

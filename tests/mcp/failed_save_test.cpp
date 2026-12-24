@@ -1,19 +1,25 @@
 #include "active_tile_data.h"
 #include "active_tile_data_def.h"
+#include "auto_note.h"
 #include "avatar.h"
 #include "cached_options.h"
+#include "calendar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "engine_client/message_feed.h"
+#include "filesystem.h"
 #include "game.h"
 #include "game/gamemode.h"
 #include "iexamine.h"
 #include "init.h"
 #include "loading_ui.h"
 #include "map/map.h"
+#include "map/submap_load_manager.h"
 #include "map_helpers.h"
+#include "mapgen/mapgen_async.h"
 #include "messages.h"
+#include "options_helpers.h"
 #include "overmap/overmapbuffer.h"
 #include "player_helpers.h"
 #include "state_helpers.h"
@@ -42,17 +48,21 @@ template <typename Tag, typename Tag::type Member> struct native_test_member {
 };
 template struct native_test_member<mode_member, &game::gamemode>;
 
-} // namespace
+/// The end of a game in a test, with memorials of its own, and the world as it was after it.
+struct end_of_game {
+    std::string old_memorials = PATH_INFO::memorialdir();
+    fs::path memorials = fs::absolute(PATH_INFO::user_dir() + "failed_save_test/");
+    quit_status old_quit = g->uquit;
 
-/// When the world cannot be saved and the player gives up, the character is still alive in the
-/// last save, but a memorial was written. A save that is already open makes the save fail here.
-TEST_CASE("a death that is not saved gets no memorial", "[save][death]") {
-    clear_all_state();
-    g->place_player_overmap(tripoint_abs_omt::zero());
-    const auto old_memorials = PATH_INFO::memorialdir();
-    const auto memorials = fs::absolute(PATH_INFO::user_dir() + "failed_save_test/");
-    const auto old_quit = g->uquit;
-    const auto cleanup = on_out_of_scope([&] {
+    end_of_game() {
+        fs::create_directories(memorials);
+        PATH_INFO::set_memorialdir(memorials.string());
+        auto& mode = g.get()->*native_member(mode_member{});
+        if (!mode) { mode = std::make_unique<special_game>(); }
+    }
+    end_of_game(const end_of_game&) = delete;
+    auto operator=(const end_of_game&) -> end_of_game& = delete;
+    ~end_of_game() {
         PATH_INFO::set_memorialdir(old_memorials);
         auto error = std::error_code{};
         fs::remove_all(memorials, error);
@@ -66,11 +76,17 @@ TEST_CASE("a death that is not saved gets no memorial", "[save][death]") {
         g->m = map(g_mapsize);
         g->load_map(g->m.get_abs_sub());
         clear_all_state();
-    });
-    fs::create_directories(memorials);
-    PATH_INFO::set_memorialdir(memorials.string());
-    auto& mode = g.get()->*native_member(mode_member{});
-    if (!mode) { mode = std::make_unique<special_game>(); }
+    }
+};
+
+} // namespace
+
+/// When the world cannot be saved and the player gives up, the character is still alive in the
+/// last save, but a memorial was written. A save that is already open makes the save fail here.
+TEST_CASE("a death that is not saved gets no memorial", "[save][death]") {
+    clear_all_state();
+    g->place_player_overmap(tripoint_abs_omt::zero());
+    const auto game_end = end_of_game{};
 
     const auto screen = screen_guard{};
     g->get_active_world()->start_save_tx();
@@ -86,9 +102,51 @@ TEST_CASE("a death that is not saved gets no memorial", "[save][death]") {
             return input_event(KEY_ESCAPE, input_event_t::keyboard);
         });
     CHECK(refused);
-    CHECK(std::ranges::none_of(fs::recursive_directory_iterator(memorials), [](const auto& entry) {
+    const auto files = fs::recursive_directory_iterator(game_end.memorials);
+    CHECK(std::ranges::none_of(files, [](const auto& entry) {
         return entry.path().extension() == ".txt";
     }));
+}
+
+/// Map squares that are still queued at death can add auto notes. The server takes no note while a
+/// save is open, so they load before the death save opens one.
+TEST_CASE("auto notes of queued squares are taken at death", "[save][death][notes]") {
+    clear_all_state();
+    g->place_player_overmap(tripoint_abs_omt::zero());
+    const auto game_end = end_of_game{};
+    const auto keep_world = override_option("WORLD_END", "keep");
+    const auto notes = override_option("AUTO_NOTES", "true");
+    const auto extra_notes = override_option("AUTO_NOTES_MAP_EXTRAS", "true");
+    const auto extra = string_id<map_extra>("mx_test_path_cost");
+    auto& enabled = get_auto_notes_settings();
+    const auto was_enabled = enabled.has_auto_note_enabled(extra);
+    const auto restore_extra = on_out_of_scope([&] {
+        enabled.set_auto_note_status(extra, was_enabled);
+    });
+    enabled.set_auto_note_status(extra, true);
+    g->u.set_save_id("death_note_" + get_pid_string());
+    REQUIRE(g->save(false));
+
+    const auto dim = get_map().get_bound_dimension();
+    const auto omt = project_to<coords::omt>(get_avatar().abs_pos()) + tripoint_rel_omt(40, 40, 0);
+    const auto begin = project_to<coords::sm>(omt.xy());
+    const auto queued = submap_loader.request_load(
+        load_request_source::lazy_border, dim, begin, begin + point_rel_sm(2, 2));
+    const auto release = on_out_of_scope([&] { submap_loader.release_load(queued); });
+    // The loader starts queued squares at most once a turn.
+    calendar::turn += 1_turns;
+    submap_loader.update(false);
+    push_deferred_autonote({.dim = dim, .omt_pos = omt, .extra_id = "mx_test_path_cost"});
+
+    const auto screen = screen_guard{};
+    g->uquit = QUIT_DIED;
+    auto refused = false;
+    open_stack([] { g->cleanup_at_end(); },
+               [&](const snapshot_t&, const screen_view&) -> input_event {
+                   refused = refused || top_json().dump().contains("The note was not changed");
+                   return input_event(KEY_ESCAPE, input_event_t::keyboard);
+               });
+    CHECK_FALSE(refused);
 }
 
 /// Stepping through a portal said so before it was known whether the travel works. A save that is
