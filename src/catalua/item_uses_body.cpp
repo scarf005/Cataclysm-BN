@@ -45,7 +45,9 @@ auto treat_wound(Character& who, const sol::table& opts) -> sol::optional<bodypa
     treatment.bite = opts.get_or("bite", 0.0f);
     treatment.infect = opts.get_or("infect", 0.0f);
     treatment.move_cost = opts.get_or("move_cost", 100);
-    auto* patient = opts.get<sol::optional<Character*>>("patient").value_or(&who);
+    // An absent key reads as a null pointer, never as a missing value.
+    auto* const given = opts.get_or<Character*>("patient", nullptr);
+    auto* const patient = given ? given : &who;
     const auto part = treatment.use_healing_item(
         *who.as_player(), *patient->as_player(), opts.get<item&>("item"),
         opts.get_or("force", false));

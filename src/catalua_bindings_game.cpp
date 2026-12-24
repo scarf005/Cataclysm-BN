@@ -233,8 +233,9 @@ auto lua_choose_item( const sol::table &opts ) -> item * // *NOPAD*
             menu.denials[items->get<item *>( index )] =
                 denials ? denials->get_or( index, std::string() ) : std::string();
         }
-        auto *user = opts.get_or<Character *>( "user", &get_avatar() );
-        return game_menus::inv::listed_menu( *user->as_player(), menu );
+        // An absent key reads as a null pointer, never as a missing value.
+        auto *const user = opts.get_or<Character *>( "user", nullptr );
+        return game_menus::inv::listed_menu( user ? *user->as_player() : get_avatar(), menu );
     }
     if( !opts["filter"].valid() ) {
         return game_menus::inv::titled_menu( get_avatar(), title );
