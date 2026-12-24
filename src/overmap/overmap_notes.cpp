@@ -147,6 +147,13 @@ auto write_unsaved() -> void {
     }
 }
 
+auto discard(const dimension_id& dimension) -> void {
+    const auto lock = std::lock_guard(copy_lock);
+    g->get_active_world()
+        ->request("notes.discard", {{"player", player()}, {"dimension", dimension.str()}});
+    forget_changed(dimension);
+}
+
 auto forget_changed(const std::optional<dimension_id>& dimension) -> void {
     const auto lock = std::lock_guard(copy_lock);
     std::erase_if(changed, [&](const auto& one) {

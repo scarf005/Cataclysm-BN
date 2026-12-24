@@ -143,6 +143,7 @@
 #include "output.h"
 #include "overmap/omdata.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_notes.h"
 #include "overmap/overmap_place.h"
 #include "overmap/overmap_ui.h"
 #include "overmap/overmapbuffer.h"
@@ -1051,6 +1052,15 @@ bool game::start_game()
         const auto retry = query_yn(
             _( "Try again?\n\nIt may require several attempts until the game finds a valid starting location." ) );
         map_rerolls_ += retry ? 1 : 0;
+        if( retry )
+        {
+            // New-game generation only: the player is always in the overworld at
+            // this point; no dimension travel has occurred, so primary == active.
+            MAPBUFFER.clear();
+            get_overmapbuffer( current_dimension_id_ ).clear();
+            // The server holds the notes of the dropped overmaps, and would give them to the new ones.
+            overmap_notes::discard( current_dimension_id_ );
+        }
         return retry;
     };
 
@@ -1064,10 +1074,6 @@ bool game::start_game()
         omtstart = start_loc.find_player_initial_location();
         if( omtstart == overmap::invalid_tripoint ) {
             if( query_gen_failed() ) {
-                // New-game generation only: the player is always in the overworld at
-                // this point; no dimension travel has occurred, so primary == active.
-                MAPBUFFER.clear();
-                get_overmapbuffer( current_dimension_id_ ).clear();
                 // There is no place to prepare, so look for another one first.
                 continue;
             } else {
@@ -1084,9 +1090,6 @@ bool game::start_game()
             if( veh ) {
                 veh->set_owner( u );
             } else if( query_gen_failed() ) {
-                // Same new-game context — primary is always the active dimension here.
-                MAPBUFFER.clear();
-                get_overmapbuffer( current_dimension_id_ ).clear();
                 omtstart = overmap::invalid_tripoint;
             } else {
                 return false;

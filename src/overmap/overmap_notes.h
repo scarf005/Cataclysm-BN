@@ -56,6 +56,10 @@ auto change(const copy& notes, const change_request& wanted) -> void;
 /// that was dropped from memory is opened again.
 auto write_unsaved() -> void;
 
+/// A new game drops the overmaps of a failed start. Make the server forget the notes of this
+/// character in `dimension` that are not saved.
+auto discard(const dimension_id& dimension) -> void;
+
 /// The server dropped its unsaved notes of one dimension, or of all with no argument.
 auto forget_changed(const std::optional<dimension_id>& dimension = std::nullopt) -> void;
 
