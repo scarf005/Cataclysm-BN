@@ -15710,15 +15710,6 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
 
         // Lazy load workers can load overmaps and submaps while they are saved.
         submap_loader.drain_lazy_loads();
-        const auto stay = [&]() {
-            active_world->rollback_save_tx();
-            load_npcs();
-            here.spawn_monsters( true );
-            if( in_vehicle ) {
-                here.board_vehicle( player.bub_pos(), &player );
-                player.controlling_vehicle = controlling_vehicle;
-            }
-        };
         try {
             active_world->start_save_tx();
             // All dimensions, because arriving drops the overmaps of the destination and power
@@ -15731,12 +15722,15 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
             }
         } catch( const std::exception &err ) {
             popup( _( "Failed to save map data: %s" ), err.what() );
-        } catch( ... ) {
-            stay();
-            throw;
         }
         if( !saved ) {
-            stay();
+            active_world->rollback_save_tx();
+            load_npcs();
+            here.spawn_monsters( true );
+            if( in_vehicle ) {
+                here.board_vehicle( player.bub_pos(), &player );
+                player.controlling_vehicle = controlling_vehicle;
+            }
             return false;
         }
     }
