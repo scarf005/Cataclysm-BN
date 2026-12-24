@@ -120,9 +120,12 @@ auto write_unsaved() -> void {
     }();
     for (const auto& [name, pos] : pending) {
         auto& world = *g->get_active_world();
-        // Another character of the world can have saved the overmap and this one not.
+        // Another character of the world can have saved the overmap and this one not. The server
+        // is only asked whether the seen document is there: reading a damaged one throws.
+        const auto seen = nlohmann::json{
+            {"kind", "seen"}, {"player", player()}, {"dimension", name}, {"at", {pos.x(), pos.y()}}};
         if (world.overmap_exists(name, pos)
-            && world.read_overmap_player_visibility(name, pos, [](std::istream&) {})) {
+            && world.request("world.exists", {{"name", seen}}).result.at("found").get<bool>()) {
             // The server can put the notes into the saved document by itself.
             const auto lock = std::lock_guard(copy_lock);
             changed.erase({name, pos});

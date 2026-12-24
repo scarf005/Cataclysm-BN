@@ -1,4 +1,6 @@
 #include "avatar.h"
+#include "cata_utility.h"
+#include "catacharset.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "coordinates.h"
@@ -7,6 +9,7 @@
 #include "game.h"
 #include "npc.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_notes.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "player_helpers.h"
@@ -18,6 +21,7 @@
 #include <future>
 #include <iterator>
 #include <ranges>
+#include <sqlite3.h>
 #include <string>
 #include <vector>
 
@@ -239,6 +243,31 @@ TEST_CASE("a note on an overmap that did not load is refused", "[overmap][notes]
     CHECK_THAT(shown, Catch::Matchers::Contains("The note was not changed"));
     CHECK_FALSE(dim.buffer().has_note(first));
     CHECK(saved);
+}
+
+/// The save only asks whether the character has a seen document. Reading a damaged one there
+/// reported it in the middle of the save.
+TEST_CASE("the save does not read a seen document to find it", "[overmap][notes][save]") {
+    clear_all_state();
+    const auto dim = own_dimension("damaged");
+    auto* const world = g->get_active_world();
+    dim.buffer().add_note(first, "cache");
+    dim.save(first);
+    dim.buffer().add_note(second, "not saved");
+
+    const auto path =
+        world->info->folder_path() + "/" + base64_encode(get_avatar().get_save_id()) + ".sqlite3";
+    auto* database = static_cast<sqlite3*>(nullptr);
+    const auto close = on_out_of_scope([&] { sqlite3_close(database); });
+    REQUIRE(sqlite3_open(path.c_str(), &database) == SQLITE_OK);
+    const auto damage =
+        "UPDATE files SET data = x'789c0bad' WHERE path LIKE '%" + dim.id.str() + "%'";
+    REQUIRE(sqlite3_exec(database, damage.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
+    REQUIRE(sqlite3_changes(database) == 1);
+
+    world->start_save_tx();
+    const auto end_save = on_out_of_scope([&] { world->rollback_save_tx(); });
+    CHECK(capture_debugmsg_during([] { overmap_notes::write_unsaved(); }) == "");
 }
 
 /// The server cannot read these notes. Its overmap is then never saved, or the server would
