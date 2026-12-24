@@ -312,6 +312,23 @@
     ],
   },
   {
+    "id": "mon_test_lua_grabber",
+    "copy-from": "debug_mon",
+    "type": "MONSTER",
+    "name": { "str": "Lua grab test monster" },
+    "description": "This monster exists only for testing purposes.  It always wins a struggle.",
+    "melee_skill": 10,
+    "melee_dice": 10,
+    "melee_dice_sides": 50,
+  },
+  {
+    "id": "mon_zombie_skeltal_minion",
+    "copy-from": "debug_mon",
+    "type": "MONSTER",
+    "name": { "str": "trumpet test skeleton" },
+    "description": "This monster exists only for testing purposes.  The trumpet raises it.",
+  },
+  {
     "id": "mon_test_gun_robot",
     "copy-from": "mon_tankbot",
     "type": "MONSTER",

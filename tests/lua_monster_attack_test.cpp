@@ -64,11 +64,11 @@ auto spawn_native_attacker(const attack_options& opts) -> monster& {
 }
 
 /// A tireless monster that sees the avatar, at this distance east of them.
-auto spawn_striker(const int distance) -> monster& {
+auto spawn_striker(const int distance, const std::string& type = "mon_test_lua_attacker")
+    -> monster& {
     clear_all_state();
     clear_map();
-    auto& mon = spawn_test_monster(
-        "mon_test_lua_attacker", get_avatar().bub_pos() + tripoint_rel_ms(distance, 0, 0));
+    auto& mon = spawn_test_monster(type, get_avatar().bub_pos() + tripoint_rel_ms(distance, 0, 0));
     mon.set_dest(get_avatar().bub_pos());
     mon.set_moves(1000);
     return mon;
@@ -449,7 +449,7 @@ TEST_CASE("glass stops a stretched Lua attack", "[monster][lua][mattack]") {
 }
 
 TEST_CASE("a Lua disarm takes only a weapon that can be dropped", "[monster][lua][mattack]") {
-    auto& mon = spawn_striker(1);
+    auto& mon = spawn_striker(1, "mon_test_lua_grabber");
     auto& you = get_avatar();
     const auto try_often = [&]() {
         for (auto i = 0; i < 200 && you.is_armed(); ++i) {
