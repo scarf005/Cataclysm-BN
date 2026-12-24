@@ -3,6 +3,7 @@
 #include "catalua/catalua_icallback_actor.h"
 #include "catalua/catalua_impl.h"
 #include "catalua/lua_attack_conditions.h"
+#include "catalua/lua_tiles.h"
 #include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
@@ -994,7 +995,9 @@ TEST_CASE("Map:get_cone is the same to both sides in every direction", "[lua][ma
         GENERATE(tripoint_rel_ms(3, 0, 0), tripoint_rel_ms(-3, 0, 0), tripoint_rel_ms(0, 3, 0),
                  tripoint_rel_ms(0, -3, 0));
     CAPTURE(step);
-    const auto cone = run(from, from + step).get<std::vector<tripoint_bub_ms>>();
+    const auto result = run(from, from + step);
+    REQUIRE(result.valid());
+    const auto cone = cata::read_tiles(result.get<sol::object>());
     CHECK(cone.size() == 8);
     CHECK_FALSE(std::ranges::contains(cone, from));
     CHECK(std::ranges::contains(cone, from + step));
@@ -1007,20 +1010,66 @@ TEST_CASE("Map:find_tiles matches every option", "[lua][mattack]") {
     const auto center = get_avatar().bub_pos();
     here.ter_set(center + tripoint_rel_ms(1, 0, 0), ter_id("t_wall"));
     auto& lua = DynamicDataLoader::get_instance().lua->lua;
-    const auto find = [&](const std::string& extra) -> sol::protected_function_result {
-        return lua
-            .script("return function(pos) return gapi.get_map():find_tiles({ pos = pos, radius = 1"
-                    + extra + " }) end")
-            .get<sol::protected_function>()(center);
+    const auto run = [&](const std::string& extra) -> sol::protected_function_result {
+        // The result of the script leaves the stack before the call puts its own result there.
+        const auto find =
+            lua.script(
+                   "return function(pos) return gapi.get_map():find_tiles({ pos = pos, radius = 1"
+                   + extra + " }) end")
+                .get<sol::protected_function>();
+        return find(center);
     };
-    using tiles = std::vector<tripoint_bub_ms>;
-    CHECK(find("").get<tiles>().size() == 9);
+    const auto find = [&](const std::string& extra) -> std::vector<tripoint_bub_ms> {
+        const auto result = run(extra);
+        REQUIRE(result.valid());
+        return cata::read_tiles(result.get<sol::object>());
+    };
+    CHECK(find("").size() == 9);
     // Neither the wall nor the tile of the avatar is free.
-    CHECK(find(", empty = true").get<tiles>().size() == 7);
-    CHECK(find(", terrain = TerId.new('t_wall')").get<tiles>().size() == 1);
-    CHECK(find(", terrain = TerId.new('t_wall'), empty = true").get<tiles>().empty());
-    const auto mistake = find(", emtpy = true");
+    CHECK(find(", empty = true").size() == 7);
+    CHECK(find(", terrain = TerId.new('t_wall')").size() == 1);
+    CHECK(find(", terrain = TerId.new('t_wall'), empty = true").empty());
+    const auto mistake = run(", emtpy = true");
     REQUIRE_FALSE(mistake.valid());
     CHECK_THAT(mistake.get<sol::error>().what(),
                Catch::Contains("Map:find_tiles: unknown option 'emtpy'"));
+}
+
+/// A list that `Map:bash_tiles` cannot read once counted as empty, so nothing happened.
+TEST_CASE("Map:bash_tiles reads every list of tiles and refuses others", "[lua][mattack]") {
+    clear_all_state();
+    clear_map();
+    auto& here = get_map();
+    const auto from = tripoint_bub_ms(60, 60, 0);
+    const auto target = from + tripoint_rel_ms(3, 0, 0);
+    here.ter_set(target, ter_id("test_t_window"));
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    const auto bash = [&](const std::string& tiles) -> sol::protected_function_result {
+        const auto run =
+            lua.script(
+                   "return function(from, to) gapi.get_map():bash_tiles({ strength = 100, tiles = "
+                   + tiles + " }) end")
+                .get<sol::protected_function>();
+        return run(from, target);
+    };
+    SECTION("a list from the engine") {
+        REQUIRE(
+            bash("gapi.get_map():get_cone({ from = from, to = to, range = 4, "
+                 "half_angle = Angle.from_degrees(20) })")
+                .valid());
+        CHECK(here.ter(target) == ter_id("test_t_window_frame"));
+    }
+    SECTION("a list of the script") {
+        REQUIRE(bash("{ to }").valid());
+        CHECK(here.ter(target) == ter_id("test_t_window_frame"));
+    }
+    SECTION("no list of tiles") {
+        const auto tiles = GENERATE("nil", "to", "{ 1 }", "{ Point.new(1, 1) }", "{ pos = to }");
+        CAPTURE(tiles);
+        const auto result = bash(tiles);
+        REQUIRE_FALSE(result.valid());
+        CHECK_THAT(result.get<sol::error>().what(),
+                   Catch::Contains("expected a list of TripointBubMs"));
+        CHECK(here.ter(target) == ter_id("test_t_window"));
+    }
 }

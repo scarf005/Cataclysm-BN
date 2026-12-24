@@ -4,6 +4,7 @@
 #include "calendar.h"
 #include "catalua/catalua_coord.h"
 #include "catalua/lua_options.h"
+#include "catalua/lua_tiles.h"
 #include "catalua_bindings_utils.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
@@ -348,8 +349,8 @@ auto cata::detail::reg_monster_attacks(sol::usertype<map>& ut) -> void {
         static constexpr auto known = std::to_array<std::string_view>({"tiles", "strength"});
         cata::reject_unknown_options("Map:bash_tiles", opts, known);
         const auto strength = opts.get<int>("strength");
-        for (const auto& [index, tile] : opts.get<sol::table>("tiles")) {
-            m.bash(tile.as<tripoint_bub_ms>(), strength, true);
+        for (const auto& tile : cata::read_tiles(opts.get<sol::object>("tiles"))) {
+            m.bash(tile, strength, true);
         }
     });
     DOC("Lets fungus take the tiles around a place and the creatures on them. Options: `pos`, `radius`, `source`, who gets the kills, `spore_chance` from 0 to 1 for a new spore on each tile, `airborne` if it spreads through the air, so that walls stop it, far tiles get less and `pos` stays as it is, and `skip_one_in` to leave out one tile in this many by chance.");

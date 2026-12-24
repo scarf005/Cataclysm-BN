@@ -4,6 +4,7 @@
 #include "catalua/catalua_coord.h"
 #include "catalua/catalua_impl.h"
 #include "catalua/lua_options.h"
+#include "catalua/lua_tiles.h"
 #include "catalua_bindings_utils.h"
 #include "catalua_hooks.h"
 #include "catalua_luna_doc.h"
@@ -31,7 +32,6 @@
 #include <cstddef>
 #include <iterator>
 #include <ranges>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -40,30 +40,6 @@
 namespace {
 
 using tiles = std::vector<tripoint_bub_ms>;
-
-/// Reads a list of tiles that a script made or that the engine returned.
-auto read_tiles(const sol::object& list) -> tiles {
-    namespace coords_in_lua = cata::detail::lua_coords;
-    using returned_tiles = std::vector<coords_in_lua::lua_tripoint_coord>;
-    // A table passes for any container, but holds no vector to take.
-    if (list.get_type() == sol::type::userdata && list.is<returned_tiles>()) {
-        return list.as<const returned_tiles&>() | std::views::transform([](const auto& pos) {
-                   return coords_in_lua::expect_cpp<tripoint_bub_ms>(pos);
-               })
-             | std::ranges::to<tiles>();
-    }
-    if (list.get_type() != sol::type::table) {
-        throw std::invalid_argument("expected a list of TripointBubMs");
-    }
-    const auto entries = list.as<sol::table>();
-    auto result = tiles{};
-    for (auto i = std::size_t{1}; i <= entries.size(); ++i) {
-        const auto pos = coords_in_lua::as_cpp<tripoint_bub_ms>(entries.get<sol::object>(i));
-        if (!pos) { throw std::invalid_argument("expected a list of TripointBubMs"); }
-        result.push_back(*pos);
-    }
-    return result;
-}
 
 auto connected_tiles(const tripoint_bub_ms& start, const std::string& flag) -> tiles {
     auto visited = std::unordered_set<tripoint_bub_ms>{};
@@ -106,7 +82,7 @@ auto read_level_change(const sol::table& opts) -> level_change {
 auto tiles_on_level(const sol::object& from, const sol::table& opts) -> tiles {
     static constexpr auto known = std::to_array<std::string_view>({"around", "level"});
     cata::reject_unknown_options("gapi.tiles_on_level", opts, known);
-    return read_tiles(from) | std::views::transform(read_level_change(opts))
+    return cata::read_tiles(from) | std::views::transform(read_level_change(opts))
          | std::ranges::to<tiles>();
 }
 
@@ -123,7 +99,7 @@ auto is_inside(const wrapped_vehicle& veh, const tiles& area) -> bool {
 }
 
 auto vehicles_over(const sol::object& list, sol::this_state lua) -> sol::table {
-    const auto area = read_tiles(list);
+    const auto area = cata::read_tiles(list);
     auto result = sol::state_view(lua).create_table();
     for (const auto& veh : get_map().get_vehicles()) {
         if (parts_over(veh, area) == 0) { continue; }
@@ -156,7 +132,7 @@ auto move_vehicle(vehicle& veh, const level_change& change) -> void {
 }
 
 auto move_to_level(const sol::object& list, const sol::table& opts) -> void {
-    const auto from = read_tiles(list);
+    const auto from = cata::read_tiles(list);
     static constexpr auto known = std::to_array<std::string_view>({"around", "level", "flag"});
     cata::reject_unknown_options("gapi.move_to_level", opts, known);
     const auto change = read_level_change(opts);

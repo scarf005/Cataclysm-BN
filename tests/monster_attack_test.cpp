@@ -356,3 +356,25 @@ TEST_CASE("screecher dazes unprotected targets", "[monster][sound]") {
 
     CHECK(setup.target.has_effect(effect_dazed));
 }
+
+/// The shriek bashes the tiles of its cone, 20 degrees to each side of the target. A list of tiles
+/// from the engine once counted as empty there. One window stands in the cone and one behind the
+/// monster, at the same distance. A bash does not always break a window, so it shrieks many times.
+TEST_CASE("a shriek breaks windows only in its cone", "[monster][sound][lua][mattack]") {
+    const auto window = ter_id("test_t_window");
+    const auto frame = ter_id("test_t_window_frame");
+    auto setup = setup_shriek_stun_test();
+    auto& here = get_map();
+    const auto from = setup.screecher.bub_pos();
+    const auto in_cone = from + tripoint_rel_ms(3, 0, 0);
+    const auto behind = from + tripoint_rel_ms(-3, 0, 0);
+    here.ter_set(in_cone, window);
+    here.ter_set(behind, window);
+
+    for (auto i = 0; i < 100 && here.ter(in_cone) == window; ++i) {
+        REQUIRE(MonsterGenerator::generator().run_attack("SHRIEK_STUN", setup.screecher));
+    }
+
+    CHECK(here.ter(in_cone) == frame);
+    CHECK(here.ter(behind) == window);
+}
