@@ -408,8 +408,6 @@ void show_armor_layers_ui( Character &who )
     input_context ctxt( "SORT_ARMOR" );
     ctxt.register_cardinal();
     ctxt.register_action( "QUIT" );
-    ctxt.register_action( "PREV_TAB" );
-    ctxt.register_action( "NEXT_TAB" );
     ctxt.register_action( "MOVE_ARMOR" );
     ctxt.register_action( "CHANGE_SIDE" );
     ctxt.register_action( "TOGGLE_CLOTH" );
@@ -827,7 +825,6 @@ void show_armor_layers_ui( Character &who )
             popup_getkey(
                 _( "Use the [<color_yellow>arrow- or keypad keys</color>] to navigate the left list.\n"
                    "[<color_yellow>%s</color>] to select highlighted armor for reordering.\n"
-                   "[<color_yellow>%s</color>] / [<color_yellow>%s</color>] to scroll the right list.\n"
                    "[<color_yellow>%s</color>] to assign special inventory letters to clothing.\n"
                    "[<color_yellow>%s</color>] to change the side on which item is worn.\n"
                    "[<color_yellow>%s</color>] to sort armor into natural layer order.\n"
@@ -845,8 +842,6 @@ void show_armor_layers_ui( Character &who )
                    "The sum of these values is the effective encumbrance value "
                    "your character has for that bodypart.</color>" ),
                 ctxt.get_desc( "MOVE_ARMOR" ),
-                ctxt.get_desc( "PREV_TAB" ),
-                ctxt.get_desc( "NEXT_TAB" ),
                 ctxt.get_desc( "ASSIGN_INVLETS" ),
                 ctxt.get_desc( "CHANGE_SIDE" ),
                 ctxt.get_desc( "TOGGLE_CLOTH" ),

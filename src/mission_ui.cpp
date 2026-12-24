@@ -23,7 +23,6 @@
 
 void game::list_missions()
 {
-
     enum class tab_mode : int {
         TAB_ACTIVE = 0,
         TAB_COMPLETED,

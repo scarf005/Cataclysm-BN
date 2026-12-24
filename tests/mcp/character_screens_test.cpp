@@ -94,6 +94,9 @@ TEST_CASE(
             switch (stage++) {
                 case 0:
                     CHECK(screen.kind == "perks");
+                    // They only scrolled the drawn description.
+                    CHECK_FALSE(offers(screen, "PAGE_UP"));
+                    CHECK_FALSE(offers(screen, "PAGE_DOWN"));
                     CHECK(tab_ids(screen, "perks:tabs")
                           == std::vector<std::string>{"category:Profession"});
                     CHECK(selected_tab(screen, "perks:tabs") == "category:Profession");
@@ -236,6 +239,9 @@ TEST_CASE(
             switch (stage++) {
                 case 0: {
                     CHECK(screen.kind == "armor_layers");
+                    // They only scrolled the drawn right list.
+                    CHECK_FALSE(offers(screen, "PREV_TAB"));
+                    CHECK_FALSE(offers(screen, "NEXT_TAB"));
                     CHECK(selected_tab(screen, "armor:tabs") == "part:all");
                     CHECK(body_of<ec::panel_body>(screen, "armor:protection").subtitle
                           == "(Innermost) → (Outermost)");

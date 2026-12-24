@@ -64,8 +64,6 @@ void draw_perk_menu( Character &player )
     ctxt.register_action( "QUIT" );
     ctxt.register_action( "UP" );
     ctxt.register_action( "DOWN" );
-    ctxt.register_action( "PAGE_UP", to_translation( "Scroll Description Up" ) );
-    ctxt.register_action( "PAGE_DOWN", to_translation( "Scroll Description Down" ) );
     ctxt.register_action( "PREV_TAB" );
     ctxt.register_action( "NEXT_TAB" );
     ctxt.register_action( "HELP_KEYBINDINGS" );

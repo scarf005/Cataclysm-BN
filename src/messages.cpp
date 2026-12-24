@@ -410,7 +410,8 @@ class dialog
         void input( const ui_adaptor &ui );
         void do_filter( const std::string &filter_str );
         void set_size();
-        static std::vector<std::string> filter_help_text( int width );
+        /// What a filter may say, with an example of each kind.
+        static auto filter_help_text() -> std::string;
 
         const nc_color time_color;
 
@@ -437,10 +438,8 @@ class dialog
         int w_fh_x = 0;
         int w_fh_y = 0;
         int w_fh_width = 0;
-        int w_fh_height = 0; // Filter help window position
-        catacurses::window w_filter_help; // Filter help window
-
-        std::vector<std::string> help_text; // Folded filter help text
+        static constexpr int w_fh_height = 1 + border_width * 2;
+        catacurses::window w_filter_help; // Window of the filter prompt
 
         string_input_popup filter;
         bool filtering = false;
@@ -521,11 +520,9 @@ void Messages::dialog::init( ui_adaptor &ui )
     msg_width = w_width - border_width * 2 - time_width - padding_width;
     max_lines = static_cast<size_t>( w_height - border_width * 2 );
 
-    // Initialize filter help text and window
+    // Initialize the window of the filter prompt
     w_fh_width = w_width;
     w_fh_x = w_x;
-    help_text = filter_help_text( w_fh_width - border_width * 2 );
-    w_fh_height = static_cast<int>( help_text.size() ) + border_width * 2;
     w_fh_y = w_y + w_height - w_fh_height;
     w_filter_help = catacurses::newwin( w_fh_height, w_fh_width, point( w_fh_x, w_fh_y ) );
 
@@ -733,7 +730,7 @@ auto Messages::dialog::view() const -> engine_client::screen_view
         } ),
         .affordances = {
             ec::invoke_affordance( {
-                .id = "messages:filter", .label = ctxt.get_action_name( "FILTER" ), .description = remove_color_tags( join( help_text, "\n" ) ),
+                .id = "messages:filter", .label = ctxt.get_action_name( "FILTER" ), .description = trim( remove_color_tags( filter_help_text() ) ),
                 .args = { .text = ec::text_shape{ .initial = filter_str } },
             } ),
         },
@@ -757,7 +754,7 @@ void Messages::dialog::run()
     }
 }
 
-std::vector<std::string> Messages::dialog::filter_help_text( int width )
+auto Messages::dialog::filter_help_text() -> std::string
 {
     const auto &help_fmt = _(
                                "<color_light_gray>The default is to search the entire message log.  "
@@ -792,7 +789,7 @@ std::vector<std::string> Messages::dialog::filter_help_text( int width )
             }
         }
     }
-    return foldstring( string_format( help_fmt, type_text ), width );
+    return string_format( help_fmt, type_text );
 }
 
 void Messages::display_messages()
