@@ -1,4 +1,5 @@
 [
+  { "type": "item_action", "id": "test_use_options", "name": "Run the use with options" },
   {
     "type": "GENERIC",
     "id": "test_use_options_short",

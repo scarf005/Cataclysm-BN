@@ -663,6 +663,12 @@
   },
   {
     "type": "GENERIC",
+    "id": "broken_test_bomb_drone",
+    "copy-from": "broken_flashbang_hack",
+    "name": "broken test bomb drone",
+  },
+  {
+    "type": "GENERIC",
     "id": "test_timed_bomb",
     "copy-from": "gasbomb",
     "name": "TEST timed bomb",
