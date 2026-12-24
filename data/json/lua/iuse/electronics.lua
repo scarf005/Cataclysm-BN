@@ -425,7 +425,7 @@ local speak_as_foodperson = function(params)
   local speech = gapi.get_speech("foodperson_mask")
   gapi.sound({
     pos = params.pos,
-    volume = speech.volume .. " dB",
+    volume = speech.volume,
     category = "alarm",
     text = speech.text,
     id = "speech",
