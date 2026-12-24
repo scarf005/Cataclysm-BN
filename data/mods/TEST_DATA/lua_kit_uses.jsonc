@@ -271,9 +271,11 @@
     "copy-from": "belt223",
     "type": "MAGAZINE",
     "name": { "str": "test belt" },
+    "linkage": "test_kit_linkage",
   },
   {
     "id": "test_kit_linkage",
+    "copy-from": "ammolink223",
     "type": "GENERIC",
     "name": { "str": "test belt linkage" },
     "description": "Links rounds to a belt.",
@@ -285,5 +287,30 @@
     "copy-from": "223",
     "type": "AMMO",
     "name": { "str": "test belt round" },
+  },
+  {
+    "id": "test_kit_loose_linkage",
+    "copy-from": "test_kit_linkage",
+    "type": "GENERIC",
+    "name": { "str": "test loose belt linkage" },
+  },
+  {
+    "id": "test_kit_battery",
+    "copy-from": "light_battery_cell",
+    "type": "MAGAZINE",
+    "name": { "str": "test crank battery" },
+  },
+  {
+    "id": "test_kit_crank",
+    "copy-from": "test_tool_without_ammo",
+    "type": "TOOL",
+    "name": { "str": "test crank" },
+  },
+  {
+    "id": "test_kit_crank_fast",
+    "copy-from": "test_kit_crank",
+    "type": "TOOL",
+    "name": { "str": "test fast crank" },
+    "use_action": { "type": "HAND_CRANK", "charge_interval": "60 seconds", "charge_amount": 5 },
   },
 ]

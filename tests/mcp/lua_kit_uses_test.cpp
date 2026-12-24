@@ -3,6 +3,7 @@
 #include "catch/catch.hpp"
 #include "engine_client/message_feed.h"
 #include "game.h"
+#include "game_client/client_interaction.h"
 #include "game_client/client_memory.h"
 #include "input.h"
 #include "item.h"
@@ -18,8 +19,10 @@
 #include "type_id.h"
 
 #include <algorithm>
+#include <functional>
 #include <ranges>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -34,23 +37,61 @@ auto give(const std::string& id) -> item& {
     return get_avatar().i_add(item::spawn(itype_id(id), calendar::turn));
 }
 
+using client_screen_test::snapshot_t;
+/// What the player does at one read of input.
+using answer = std::function<auto(const snapshot_t&)->input_event>;
+
+/// Runs the action of the screen that has this name, such as a direction.
+auto act(const std::string& id) -> answer {
+    return [id](const snapshot_t&) { return client_screen_test::run_action(id); };
+}
+
+/// Enters the text in the field of the prompt.
+auto type_in(const std::string& value) -> answer {
+    return [value](const snapshot_t& shown) {
+        REQUIRE(shown.field);
+        return client_screen_test::operate(
+            shown,
+            {.operation = game_client::interaction_operation::fill,
+             .target = shown.field->id,
+             .value = value});
+    };
+}
+
+auto first_row() -> answer {
+    return [](const snapshot_t& shown) {
+        REQUIRE_FALSE(shown.choices.empty());
+        return client_screen_test::choose(shown, shown.choices.front().id);
+    };
+}
+
+auto escape() -> input_event { return input_event(KEY_ESCAPE, input_event_t::keyboard); }
+
+/// Runs the only use of the item. Whatever prompts it shows read from the current input.
+auto invoke(item& tool) -> int {
+    const auto& name = tool.type->use_methods.begin()->first;
+    return tool.type->invoke(get_avatar(), tool, get_avatar().bub_pos(), name);
+}
+
 struct use_options {
     item& tool;
-    std::string keys = {};
+    std::vector<answer> answers = {};
 };
 
-/// Runs the only use of the item, pressing `keys` at its prompts and then cancelling.
+/// Runs the only use of the item, giving `answers` at its prompts and then cancelling.
 auto use(const use_options& opts) -> int {
     const auto screen = client_screen_test::screen_guard{};
     auto reads = std::size_t{0};
     game_client::memory::set_input_provider([&](const int /*timeout*/) {
-        const auto key = reads < opts.keys.size() ? static_cast<int>(opts.keys[reads]) : KEY_ESCAPE;
-        REQUIRE(++reads < opts.keys.size() + 10);
-        return input_event(key, input_event_t::keyboard);
+        REQUIRE(reads < opts.answers.size() + 10);
+        const auto next = reads++;
+        return next < opts.answers.size()
+                 ? opts.answers[next](game_client::current_interaction())
+                 : escape();
     });
-    const auto& name = opts.tool.type->use_methods.begin()->first;
-    const auto used = opts.tool.type->invoke(get_avatar(), opts.tool, get_avatar().bub_pos(), name);
+    const auto used = invoke(opts.tool);
     game_client::memory::set_input_provider({});
+    CHECK(reads >= opts.answers.size());
     return used;
 }
 
@@ -130,12 +171,12 @@ TEST_CASE("an NPC is placed on the chosen open tile", "[iuse][lua][lua_kit]") {
 
     CHECK(use({.tool = capsule}) == 0);
     here.ter_set(east, ter_id("t_wall"));
-    CHECK(use({.tool = capsule, .keys = "l"}) == 0);
+    CHECK(use({.tool = capsule, .answers = {act("RIGHT")}}) == 0);
     CHECK(said("There is no square to spawn npc in!"));
 
     here.ter_set(east, ter_id("t_floor"));
     const auto moves = you.get_moves();
-    CHECK(use({.tool = capsule, .keys = "l"}) == 1);
+    CHECK(use({.tool = capsule, .answers = {act("RIGHT")}}) == 1);
     CHECK(you.get_moves() == moves - 250);
     CHECK(said("Out."));
     g->load_npcs();
@@ -165,18 +206,18 @@ TEST_CASE("a tent is put up in the chosen direction", "[iuse][lua][lua_kit]") {
 
     CHECK(use({.tool = small}) == 0);
     here.furn_set(from + point(2, 0), in_the_way);
-    CHECK(use({.tool = small, .keys = "l"}) == 0);
+    CHECK(use({.tool = small, .answers = {act("RIGHT")}}) == 0);
     CHECK(said("There is already furniture"));
     here.furn_set(from + point(2, 0), f_null);
 
-    CHECK(use({.tool = small, .keys = "l"}) == 1);
+    CHECK(use({.tool = small, .answers = {act("RIGHT")}}) == 1);
     CHECK(here.furn(from + point(1, 0)) == furn_id("test_f_tent_door"));
     CHECK(here.furn(from + point(2, 0)) == furn_id("test_f_tent_floor"));
     CHECK(here.furn(from + point(3, 1)) == furn_id("test_f_tent_wall"));
     CHECK(here.furn(from + point(4, 0)) == f_null);
 
     auto& large = give("test_kit_tent_large");
-    CHECK(use({.tool = large, .keys = "h"}) == 1);
+    CHECK(use({.tool = large, .answers = {act("LEFT")}}) == 1);
     CHECK(here.furn(from + point(-1, 0)) == furn_id("test_f_tent_door"));
     CHECK(here.furn(from + point(-3, 0)) == furn_id("test_f_tent_center"));
     CHECK(here.furn(from + point(-5, 2)) == furn_id("test_f_tent_wall"));
@@ -306,14 +347,19 @@ TEST_CASE("training takes the hours that are typed", "[iuse][lua][lua_kit]") {
 
     CHECK(use({.tool = trainer}) == 0);
     CHECK_FALSE(you.has_activity(activity_id("ACT_TRAIN_SKILL")));
-    use({.tool = trainer, .keys = "2\n"});
+    for (const auto* const nothing : {"", "many", "0", "-2"}) {
+        CAPTURE(nothing);
+        CHECK(use({.tool = trainer, .answers = {type_in(nothing)}}) == 0);
+        CHECK_FALSE(you.has_activity(activity_id("ACT_TRAIN_SKILL")));
+    }
+    use({.tool = trainer, .answers = {type_in("2")}});
     REQUIRE(you.has_activity(activity_id("ACT_TRAIN_SKILL")));
     CHECK(you.activity->moves_total == 720000);
     CHECK(you.get_value("training_iuse_skill") == "survival");
     you.cancel_activity();
 
     you.set_skill_level(survival, 3);
-    use({.tool = trainer, .keys = "2\n"});
+    use({.tool = trainer});
     CHECK_FALSE(you.has_activity(activity_id("ACT_TRAIN_SKILL")));
     CHECK(said("using that."));
 }
@@ -332,23 +378,127 @@ TEST_CASE("a corpse is chosen to be enslaved", "[iuse][lua][lua_kit]") {
     get_map().add_item(you.bub_pos(), item::make_corpse(mtype_id("mon_zombie")));
     CHECK(use({.tool = kit}) == 0);
     CHECK(said("Make love, not zlave."));
-    CHECK(use({.tool = kit, .keys = "\n"}) == 3);
+    CHECK(use({.tool = kit, .answers = {first_row()}}) == 3);
     CHECK(you.has_activity(activity_id("ACT_MAKE_ZLAVE")));
 }
 
-/// A belt is made only if the reload starts: not without rounds, and not if the choice is
-/// cancelled.
-TEST_CASE("a cancelled reload leaves no empty belt", "[iuse][lua][lua_kit]") {
+/// A belt is made only if the reload starts: not without a linkage of its kind, not without rounds,
+/// and not if the choice is cancelled. The loose linkage is a copy that the belt does not take.
+TEST_CASE("a refused or cancelled reload leaves no empty belt", "[iuse][lua][lua_kit]") {
     auto& you = start_state();
-    auto& linkage = give("test_kit_linkage");
+    const auto moves = you.get_moves();
+    auto& loose = give("test_kit_loose_linkage");
 
+    CHECK(use({.tool = loose}) == 0);
+    CHECK(said("Insufficient ammunition to assemble"));
+    CHECK_FALSE(carries("test_kit_belt"));
+
+    auto& linkage = give("test_kit_linkage");
     use({.tool = linkage});
+    CHECK(said("to reload your"));
     CHECK_FALSE(carries("test_kit_belt"));
 
     give("test_kit_round");
     use({.tool = linkage});
     CHECK_FALSE(carries("test_kit_belt"));
-    use({.tool = linkage, .keys = "\n"});
+    CHECK(you.get_moves() == moves);
+
+    use({.tool = linkage, .answers = {first_row()}});
     CHECK(carries("test_kit_belt"));
     CHECK(you.has_activity(activity_id("ACT_RELOAD")));
+    CHECK(you.get_moves() == moves);
+}
+
+/// The copy of the crank takes another time and gives other charges than its base, as JSON says.
+TEST_CASE("cranking takes as long as the options of the crank say", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    const auto id = GENERATE(as<std::string>{}, "test_kit_crank", "test_kit_crank_fast");
+    CAPTURE(id);
+    auto& crank = give(id);
+    const auto& turn_crank = crank.type->use_methods.begin()->second;
+    CHECK_FALSE(turn_crank.can_call(you, crank, false, you.bub_pos()).success());
+
+    crank.put_in(item::spawn(itype_id("test_kit_battery"), calendar::turn));
+    CHECK(turn_crank.can_call(you, crank, false, you.bub_pos()).success());
+    CHECK(use({.tool = crank}) == 0);
+    REQUIRE(you.has_activity(activity_id("ACT_HAND_CRANK")));
+    CHECK(you.activity->moves_total == (id == "test_kit_crank" ? 720000 : 120000));
+    you.cancel_activity();
+
+    crank.ammo_set(crank.ammo_default(), crank.ammo_capacity());
+    use({.tool = crank});
+    CHECK(said("already charged"));
+    CHECK_FALSE(you.has_activity(activity_id("ACT_HAND_CRANK")));
+}
+
+/// Each prompt still takes its answer after another item was used while it was open: a scale with
+/// its own popup, a horn and a massager.
+TEST_CASE("a prompt stays open over the use of another item", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    auto& tent = give("test_kit_tent");
+    auto& scale = give("test_kit_scale");
+    auto& horn = give("test_kit_horn");
+    auto& toy = give("test_kit_massager");
+    const auto from = you.bub_pos();
+
+    const auto others = answer{[&](const snapshot_t&) {
+        invoke(scale);
+        CHECK(invoke(horn) == 1);
+        CHECK(invoke(toy) == 1);
+        return client_screen_test::run_action("RIGHT");
+    }};
+    const auto close = answer{[](const snapshot_t&) { return escape(); }};
+    CHECK(use({.tool = tent, .answers = {others, close}}) == 1);
+    CHECK(get_map().furn(from + point(1, 0)) == furn_id("test_f_tent_door"));
+    CHECK(said("You honk the test horn."));
+    CHECK(you.has_activity(activity_id("ACT_VIBE")));
+}
+
+/// The tent leaves the inventory while the player chooses where to put it up. It goes up all the
+/// same, as before.
+TEST_CASE("a tent that vanishes at the prompt still goes up", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    auto& tent = give("test_kit_tent");
+    const auto from = you.bub_pos();
+    auto gone = detached_ptr<item>{};
+
+    const auto take_away = answer{[&](const snapshot_t&) {
+        gone = you.remove_item(tent);
+        return client_screen_test::run_action("RIGHT");
+    }};
+    CHECK(use({.tool = tent, .answers = {take_away}}) == 1);
+    CHECK(get_map().furn(from + point(1, 0)) == furn_id("test_f_tent_door"));
+    CHECK_FALSE(carries("test_kit_tent"));
+}
+
+/// An instrument that leaves the hands stops at its next turn.
+TEST_CASE("an instrument that is taken away stops", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    you.set_primary_weapon(item::spawn(itype_id("test_kit_flute"), calendar::turn));
+    auto& flute = you.primary_weapon();
+    use({.tool = flute});
+    REQUIRE(flute.is_active());
+
+    const auto gone = you.remove_item(flute);
+    flute.type->tick(you, flute, you.bub_pos());
+    CHECK_FALSE(flute.is_active());
+    CHECK(said("You need to hold or wear"));
+}
+
+/// The corpse is taken from the ground while its menu is open. The work starts all the same and
+/// costs its charges, as before.
+TEST_CASE("a corpse that vanishes at the menu still starts the work", "[iuse][lua][lua_kit]") {
+    auto& you = start_state();
+    you.set_skill_level(skill_id("survival"), 5);
+    you.set_skill_level(skill_id("firstaid"), 5);
+    auto& kit = give("test_kit_scalpel");
+    get_map().add_item(you.bub_pos(), item::make_corpse(mtype_id("mon_zombie")));
+    auto gone = detached_ptr<item>{};
+
+    const auto take_away = answer{[&](const snapshot_t& shown) {
+        gone = get_map().i_rem(you.bub_pos(), items_at_feet().front());
+        return first_row()(shown);
+    }};
+    CHECK(use({.tool = kit, .answers = {take_away}}) == 3);
+    CHECK(you.has_activity(activity_id("ACT_MAKE_ZLAVE")));
 }
