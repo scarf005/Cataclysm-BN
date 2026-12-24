@@ -58,6 +58,7 @@ for _, uses in ipairs({
   require("lua/iuse/cables"),
   require("lua/iuse/devices"),
   require("lua/iuse/explosives"),
+  require("lua/iuse/grids"),
   require("lua/iuse/remote_controls"),
 }) do
   for name, use in pairs(uses) do

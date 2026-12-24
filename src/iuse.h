@@ -37,9 +37,6 @@ int good_fishing_spot( const tripoint_bub_ms & );
 int fish_trap( player *, item *, bool, const tripoint_bub_ms & );
 // Helper for validating a potential taget of robot control
 bool robotcontrol_can_target( player *, const monster & );
-int modify_grid_connections( player *, item *, bool, const tripoint_bub_ms & );
-int report_fluid_grid_connections( player *, item *, bool, const tripoint_bub_ms & );
-int modify_fluid_grid_connections( player *, item *, bool, const tripoint_bub_ms & );
 
 // MACGUFFINS
 
