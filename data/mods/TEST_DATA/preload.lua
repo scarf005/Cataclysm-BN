@@ -56,4 +56,4 @@ game.activity_functions["test_reload"] = note_run("activity", nil)
 game.itrap_functions["test_reload"] = note_run("trap", true)
 game.monster_attack_functions["test_reload"] = note_run("attack", true)
 -- A test edits this file by setting this code.
-if _G.reload_test_code then assert(load(_G.reload_test_code))() end
+if _G.reload_test_code then _G.reload_test_run(_G.reload_test_code) end

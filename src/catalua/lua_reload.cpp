@@ -109,9 +109,11 @@ auto timers_of(sol::state& lua) -> std::vector<on_every_x_hooks>& {
 /// The table of each mod in `mod_runtime` or `mod_storage`.
 auto save_mod_tables(sol::state& lua, const std::string& name) -> std::vector<saved_table> {
     auto saved = std::vector<saved_table>{};
-    const auto mods = internal_table(lua).get<sol::table>(name);
-    for (const auto& [mod, value] : mods) {
-        const auto where = value.as<sol::table>();
+    const auto tables = internal_table(lua).get<sol::table>(name);
+    const auto mods = internal_table(lua).get<sol::table>("active_mods");
+    // The list of tables is read-only for scripts, so it also holds the functions that make it so.
+    for (auto i = size_t{1}; i <= mods.size(); ++i) {
+        const auto where = tables.get<sol::table>(mods.get<std::string>(i));
         saved.push_back({.where = where, .contents = copy_of(lua, where)});
     }
     return saved;

@@ -27,7 +27,11 @@ namespace {
 auto lua() -> sol::state& { return DynamicDataLoader::get_instance().lua->lua; }
 
 /// Runs at the end of preload.lua of TEST_DATA from now on, like an edit of that file.
-auto edit(const std::string& code) -> void { lua()["reload_test_code"] = code; }
+/// Scripts cannot compile text themselves.
+auto edit(const std::string& code) -> void {
+    lua()["reload_test_run"] = [](const std::string& text) { lua().script(text); };
+    lua()["reload_test_code"] = code;
+}
 
 /// Undoes the edit when a test ends, also in the functions that the game uses.
 auto undo_edit_later() {
@@ -113,6 +117,8 @@ TEST_CASE("a reload changes what content does", "[lua][lua_reload]") {
     const auto undo = undo_edit_later();
     auto& mon = spawn_test_monster("mon_test_reload", get_avatar().bub_pos() + point(2, 0));
     const auto attack = [&] {
+        mon.set_special_attack_cooldown("test_reload", 0);
+        mon.clear_special_attack_budget();
         CHECK(mon.use_special_attack("test_reload"));
         return last_run();
     };
@@ -151,8 +157,8 @@ TEST_CASE("a reload that fails changes nothing", "[lua][lua_reload]") {
     edit(std::string{new_functions} + R"(
         game.mod_runtime[game.current_mod].value = "new"
         game.add_hook("on_game_load", function() end)
-        assert(load([[)"
-         + mistake + "]]))()");
+        _G.reload_test_run([[)"
+         + mistake + "]])");
     const auto message = capture_debugmsg_during([] { cata::reload_lua_code(); });
 
     CHECK_THAT(message, Catch::Contains("old Lua code still runs"));
@@ -221,8 +227,8 @@ TEST_CASE("a reload reports what needs a restart", "[lua][lua_reload]") {
     CHECK(
         notes.kept
         == std::vector<std::string>{
-            "examine_functions.test_reload", "iuse_functions.test_reload",
-            "itrap_functions.tr_test_lua_table.can_trigger"});
+            "examine_functions.test_reload", "itrap_functions.tr_test_lua_table.can_trigger",
+            "iuse_functions.test_reload"});
     CHECK(use_item() == "use:old");
     CHECK(examine() == "examine:old");
 }
