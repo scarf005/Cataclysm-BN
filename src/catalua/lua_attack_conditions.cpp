@@ -67,10 +67,8 @@ struct value_reader {
         return nullptr;
     }
     auto operator()(std::optional<int> cata::attack_conditions::* member) const -> const char* {
-        if (value.get_type() != sol::type::number || value.as<double>() < 1
-            || value.as<double>() != value.as<int>()) {
-            return "a whole number above 0";
-        }
+        // Lua refuses to read a fraction as an integer.
+        if (!value.is<int>() || value.as<int>() < 1) { return "a whole number above 0"; }
         conditions.*member = value.as<int>();
         return nullptr;
     }
