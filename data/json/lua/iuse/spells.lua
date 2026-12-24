@@ -64,9 +64,11 @@ uses.cast_spell = {
       type = act_spellcasting,
       moves = spell:casting_time(user),
       name = options.spell_id,
-      targets = { item },
     })
-    user:get_activity().values = { options.level, options.no_fail and 1 or 0, costs_energy and 1 or 0 }
+    local activity = user:get_activity()
+    activity.values = { options.level, options.no_fail and 1 or 0, costs_energy and 1 or 0 }
+    -- A drink or a pill is nowhere while the user takes it, and `targets` above refuses such items.
+    activity:add_targets({ item })
     return 0
   end,
 }
