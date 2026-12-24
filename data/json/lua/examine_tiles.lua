@@ -1,12 +1,11 @@
 -- Examine actions of flowers, barriers, signs and card readers, by the name that terrain and furniture give in
 -- `examine_action`.
 
+require("lua/lib/methods")
 local common = require("lua/examine_common")
 local season_winter, one_in = common.season_winter, common.one_in
-local ter_at, set_furn, set_ter = common.ter_at, common.set_furn, common.set_ter
-local furn_name, look, tell, harvest = common.furn_name, common.look, common.tell, common.harvest
-local can_drink = common.can_drink
-local add_choice = common.add_choice
+local set_furn, set_ter = common.set_furn, common.set_ter
+local look = common.look
 
 local trait_arachnid_arms = MutationBranchId.new("ARACHNID_ARMS_OK")
 local trait_insect_arms = MutationBranchId.new("INSECT_ARMS_OK")
@@ -78,33 +77,32 @@ examine.portable_structure = function(params)
 end
 
 ---Climbs over an obstacle. Returns false if the user slips and stays where they are.
----@param user Character
 ---@param low boolean
 ---@return boolean
-local climb = function(user, low)
-  local agile = user:mutation_value("movecost_obstacle_modifier") <= 0.5
-  local bare_torso = not user:wearing_something_on(body_torso:int_id())
+function Character:climb_over(low)
+  local agile = self:mutation_value("movecost_obstacle_modifier") <= 0.5
+  local bare_torso = not self:wearing_something_on(body_torso:int_id())
   if low then
     gapi.add_msg(
       agile and locale.gettext("You vault over the obstacle with ease.")
         or locale.gettext("You vault over the obstacle.")
     )
-    user:mod_moves(agile and -100 or -300)
-  elseif user:has_trait(trait_arachnid_arms) and bare_torso then
+    self:mod_moves(agile and -100 or -300)
+  elseif self:has_trait(trait_arachnid_arms) and bare_torso then
     gapi.add_msg(locale.gettext("Climbing this obstacle is trivial for one such as you."))
-    user:mod_moves(-75)
-  elseif user:has_trait(trait_insect_arms) and bare_torso then
+    self:mod_moves(-75)
+  elseif self:has_trait(trait_insect_arms) and bare_torso then
     gapi.add_msg(locale.gettext("You quickly scale the fence."))
-    user:mod_moves(-90)
+    self:mod_moves(-90)
   elseif agile then
     gapi.add_msg(locale.gettext("This obstacle is no match for your freerunning abilities."))
-    user:mod_moves(-100)
+    self:mod_moves(-100)
   else
-    user:mod_moves(-400)
+    self:mod_moves(-400)
     if gapi.slip_down() then return false end
-    local dexterity = user.dex_cur
-    if user:has_trait(trait_bad_knees) then dexterity = dexterity // 2 end
-    user:mod_moves(dexterity * 10)
+    local dexterity = self.dex_cur
+    if self:has_trait(trait_bad_knees) then dexterity = dexterity // 2 end
+    self:mod_moves(dexterity * 10)
     local volume = gapi.get_heard_volume(gapi.get_avatar():get_pos_ms(), "60 dB")
     gapi.play_variant_sound("plmove", "clear_obstacle", volume, true)
   end
@@ -116,7 +114,7 @@ examine.chainfence = function(params)
   local user, pos = params.user, params.pos
   if user:get_pos_ms() == pos or not gapi.query_yn(locale.gettext("Climb obstacle?")) then return look(params) end
   local map = gapi.get_map()
-  if not climb(user, map:has_flag_at("CLIMB_SIMPLE", pos)) then return end
+  if not user:climb_over(map:has_flag_at("CLIMB_SIMPLE", pos)) then return end
   if user.in_vehicle then map:unboard_vehicle_at(user:get_pos_ms()) end
   user:set_pos_ms(pos)
 end
@@ -132,16 +130,16 @@ examine.curtains = function(params)
   local terrain = map:get_ter_at(pos):obj()
   local menu = UiList.new()
   menu:text(locale.gettext("Do what with the curtains?"))
-  add_choice(menu, {
+  menu:add_choice({
     text = locale.gettext("Peek through the closed curtains."),
     enable = curtained and terrain.close:is_null(),
     hotkey = "p",
   })
-  add_choice(menu, { text = locale.gettext("Tear down the curtains."), hotkey = "t" })
+  menu:add_choice({ text = locale.gettext("Tear down the curtains."), hotkey = "t" })
   local choice = menu:query()
   if choice == 0 then
     gapi.peek(pos - user:get_pos_ms())
-    tell(user, locale.gettext("You carefully peek through the curtains."))
+    user:tell({ text = locale.gettext("You carefully peek through the curtains.") })
   elseif choice == 1 then
     local bare = terrain:curtain_transform()
     if bare then map:set_ter_at(pos, bare:int_id()) end
@@ -151,9 +149,9 @@ examine.curtains = function(params)
     map:spawn_items({ pos = here, item = ItypeId.new("stick"), count = 1 })
     map:spawn_items({ pos = here, item = ItypeId.new("string_36"), count = 1 })
     user:mod_moves(-1000)
-    tell(user, locale.gettext("You tear the curtains and curtain rod off the windowframe."))
+    user:tell({ text = locale.gettext("You tear the curtains and curtain rod off the windowframe.") })
   else
-    tell(user, locale.gettext("Never mind."))
+    user:tell({ text = locale.gettext("Never mind.") })
   end
 end
 
@@ -168,7 +166,7 @@ examine.sign = function(params)
   elseif written then
     gapi.popup(old_text)
   else
-    tell(user, locale.gettext("Nothing legible on the sign."))
+    user:tell({ text = locale.gettext("Nothing legible on the sign.") })
   end
 
   local pens = user
@@ -184,7 +182,7 @@ examine.sign = function(params)
     input:identifier("signage")
     text = input:query_str()
   end
-  if text == "" then return tell(user, locale.gettext("You leave the sign alone.")) end
+  if text == "" then return user:tell({ text = locale.gettext("You leave the sign alone.") }) end
   map:set_signage_at(pos, text)
   if user:is_avatar() then
     gapi.add_msg(
@@ -202,23 +200,22 @@ examine.sign = function(params)
 end
 
 ---Uses up one card of this type if the user has one and agrees to swipe it.
----@param user Character
 ---@param id string
 ---@return boolean
-local swipe_card = function(user, id)
+function Character:swipe_card(id)
   local card = ItypeId.new(id)
-  if not user:has_item_with_id(card, false) or not gapi.query_yn(locale.gettext("Swipe your ID card?")) then
+  if not self:has_item_with_id(card, false) or not gapi.query_yn(locale.gettext("Swipe your ID card?")) then
     return false
   end
-  user:mod_moves(-100)
-  user:use_amount(card, 1)
+  self:mod_moves(-100)
+  self:use_amount(card, 1)
   return true
 end
 
 ---@param params ExamineParams
 examine.cardreader_robofac = function(params)
   local user, pos = params.user, params.pos
-  if not swipe_card(user, "id_science") then
+  if not user:swipe_card("id_science") then
     gapi.add_msg(locale.gettext("You have never seen this card reader model before.  Hacking it seems impossible."))
     return
   end
@@ -230,7 +227,7 @@ end
 ---@param params ExamineParams
 examine.cardreader_plutgen = function(params)
   local pos = params.pos
-  if not swipe_card(params.user, "id_military") then
+  if not params.user:swipe_card("id_military") then
     gapi.add_msg(
       locale.gettext(
         "The plutonium generator has significant security measures in place. Without the necessary ID, you'll have to remove it by hand."
@@ -263,15 +260,14 @@ local reader_says = function(pos, text)
   })
 end
 
----@param user Character
 ---@param pos TripointBubMs
-local press_mask = function(user, pos)
-  user:mod_moves(-100)
+function Character:press_mask(pos)
+  self:mod_moves(-100)
   local map = gapi.get_map()
   local doors = map:points_in_radius(pos, 3)
   local opened = false
   for _, tile in ipairs(doors) do
-    if ter_at(map, tile) == "t_door_metal_locked" then
+    if map:ter_id_at(tile) == "t_door_metal_locked" then
       set_ter(tile, "t_door_metal_c")
       opened = true
     end
@@ -284,11 +280,11 @@ local press_mask = function(user, pos)
   gapi.add_msg(locale.gettext("The nearby doors are already unlocked."))
   if not gapi.query_yn(locale.gettext("Lock doors?")) then return end
   for _, tile in ipairs(doors) do
-    local door = ter_at(map, tile)
+    local door = map:ter_id_at(tile)
     if door == "t_door_metal_o" or door == "t_door_metal_c" then
-      if user:get_pos_ms() ~= tile then
+      if self:get_pos_ms() ~= tile then
         set_ter(tile, "t_door_metal_locked")
-      elseif user:is_avatar() then
+      elseif self:is_avatar() then
         gapi.add_msg(MsgType.bad, locale.gettext("You are in the way of the door, move before trying again."))
       end
     end
@@ -303,7 +299,7 @@ examine.cardreader_fp = function(params)
     worn = worn or user:worn_with_id(id, body_null:int_id())
     owned = owned or user:has_item_with_id(id, false)
   end
-  if worn and gapi.query_yn(locale.gettext("Press mask on the reader?")) then return press_mask(user, pos) end
+  if worn and gapi.query_yn(locale.gettext("Press mask on the reader?")) then return user:press_mask(pos) end
   if owned then return reader_says(pos, locale.gettext('"FOODPERSON DETECTED.  Please make yourself presentable."')) end
   reader_says(pos, locale.gettext('"Your face is inadequate.  Please go away."'))
   if gapi.query_yn(locale.gettext("Attempt to hack this card-reader?")) then gapi.start_hacking(user, pos) end
@@ -324,7 +320,7 @@ end
 ---@param text string
 ---@return boolean
 local agrees_to_pick = function(params, text)
-  if gapi.query_yn(string.format(text, furn_name(gapi.get_map(), params.pos))) then return true end
+  if gapi.query_yn(string.format(text, gapi.get_map():furn_name_at(params.pos))) then return true end
   look(params)
   return false
 end
@@ -335,9 +331,9 @@ examine.flower_poppy = function(params)
   local user, pos = params.user, params.pos
   local map = gapi.get_map()
   local nectar = gapi.create_item(item_nectar, 1)
-  if can_drink(user, nectar) then
+  if user:can_drink_nectar(nectar) then
     local text = locale.gettext("You feel woozy as you explore the %s. Drink?")
-    if not gapi.query_yn(string.format(text, furn_name(map, pos))) then return end
+    if not gapi.query_yn(string.format(text, map:furn_name_at(pos))) then return end
     user:mod_moves(-3000)
     gapi.add_msg(locale.gettext("You slowly suck up the nectar."))
     user:eat(nectar)
@@ -360,8 +356,8 @@ examine.flower_poppy = function(params)
     user:mod_moves(-50)
   end
   set_furn(pos, "f_null")
-  harvest(user, { id = "poppy_bud" })
-  harvest(user, { id = "withered" })
+  user:take_harvest({ id = "poppy_bud" })
+  user:take_harvest({ id = "withered" })
 end
 
 ---@param params ExamineParams
@@ -369,7 +365,7 @@ examine.flower_dahlia = function(params)
   if is_dead(params) then return end
   local user = params.user
   local nectar = gapi.create_item(item_nectar, 1)
-  if can_drink(user, nectar) then
+  if user:can_drink_nectar(nectar) then
     user:mod_moves(-3000)
     gapi.add_msg(locale.gettext("You drink some nectar."))
     user:eat(nectar)
@@ -381,9 +377,9 @@ examine.flower_dahlia = function(params)
     or locale.gettext("You don't have a digging tool to dig up roots.  Pick %s anyway?")
   if not agrees_to_pick(params, text) then return end
   set_furn(params.pos, "f_null")
-  if can_dig then harvest(user, { id = "dahlia_root" }) end
-  harvest(user, { id = "seed_dahlia" })
-  harvest(user, { id = "withered" })
+  if can_dig then user:take_harvest({ id = "dahlia_root" }) end
+  user:take_harvest({ id = "seed_dahlia" })
+  user:take_harvest({ id = "withered" })
 end
 
 ---@param params ExamineParams
@@ -393,9 +389,9 @@ examine.flower_marloss = function(params)
   if gapi.current_turn():season_index() == season_winter then
     gapi.add_msg(MsgType.info, locale.gettext("This flower is still alive, despite the harsh conditions…"))
   end
-  if can_drink(user, gapi.create_item(item_nectar, -1)) then
+  if user:can_drink_nectar(gapi.create_item(item_nectar, -1)) then
     local text = locale.gettext("You feel out of place as you explore the %s. Drink?")
-    if not gapi.query_yn(string.format(text, furn_name(map, pos))) then return end
+    if not gapi.query_yn(string.format(text, map:furn_name_at(pos))) then return end
     user:mod_moves(-3000)
     gapi.add_msg(MsgType.bad, locale.gettext("This flower tastes very wrong…"))
     -- Who can drink from flowers has crossed a threshold of their own, and the Mycus does not want them.
@@ -404,7 +400,7 @@ examine.flower_marloss = function(params)
   if not agrees_to_pick(params, locale.gettext("Pick %s?")) then return end
   set_furn(pos, "f_null")
   map:spawn_items({ pos = user:get_pos_ms(), item = ItypeId.new("marloss_seed"), count = 1, charges = 3 })
-  harvest(user, { id = "withered" })
+  user:take_harvest({ id = "withered" })
 end
 
 ---@param params ExamineParams

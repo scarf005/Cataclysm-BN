@@ -1,10 +1,11 @@
 -- Radios, music players, sensors and other electronics, by the id that items name in `use_action`.
 
+require("lua/lib/methods")
 local fill = require("lua/examine_common").fill
 local helpers = require("lua/iuse/helpers")
 local menus = require("lua/iuse/menus")
-local readers = require("lua/iuse/digital_reader")
-local charges_to_use, name_of, one_in, tell = helpers.charges_to_use, helpers.name_of, helpers.one_in, helpers.tell
+require("lua/iuse/digital_reader")
+local dice, one_in = helpers.dice, helpers.one_in
 
 local activity_game = ActivityTypeId.new("ACT_GAME")
 local activity_robot_control = ActivityTypeId.new("ACT_ROBOT_CONTROL")
@@ -29,24 +30,8 @@ local radio_columns_per_turn = 25
 ---The number that activities use for no position in the inventory.
 local no_position = -2147483648
 
----@param user Character
----@param text string
-local warn = function(user, text) tell(user, { text = text, kind = MsgType.info }) end
-
----@param item Item
 ---@return string
-local id_of = function(item) return item:get_type():str() end
-
----@param count integer
----@param sides integer
----@return integer
-local dice = function(count, sides)
-  local sum = 0
-  for _ = 1, count do
-    sum = sum + gapi.rng(1, math.max(1, sides))
-  end
-  return sum
-end
+function Item:type_name() return self:get_type():str() end
 
 ---Makes a use that turns an item on, if it has power.
 ---@param opts { on: string, text: fun(): string }
@@ -55,21 +40,20 @@ local turn_on = function(opts)
   return function(params)
     local user, item = params.user, params.item
     if item:units_sufficient(user) then
-      tell(user, { text = opts.text() })
+      user:tell({ text = opts.text() })
       item:convert(ItypeId.new(opts.on))
       item:activate()
     else
-      tell(user, { text = locale.gettext("It's dead.") })
+      user:tell({ text = locale.gettext("It's dead.") })
     end
-    return charges_to_use(item)
+    return item:charges_per_use()
   end
 end
 
----@param item Item
 ---@param off string
-local turn_off = function(item, off)
-  item:convert(ItypeId.new(off))
-  item:deactivate()
+function Item:turn_off_as(off)
+  self:convert(ItypeId.new(off))
+  self:deactivate()
 end
 
 ---The tower that a radio is tuned to, if the avatar receives it.
@@ -95,7 +79,7 @@ local hear_station = function(station)
   local lines = gapi.fold_text(message, radio_columns_per_turn)
   local line = lines[gapi.current_turn():to_turn() % math.max(1, #lines) + 1] or ""
   local heard = gapi.obscure_text(line, function()
-    local signal, static = dice(10, station.strength * 3), dice(10, 100)
+    local signal, static = dice({ count = 10, sides = math.max(1, station.strength * 3) }), dice({ count = 10, sides = 100 })
     if static <= signal then return "keep" end
     return static < signal * 1.1 and one_in(4) and "random" or "#"
   end)
@@ -120,18 +104,17 @@ local play_radio = function(params)
 end
 
 ---Tunes a radio to the next higher frequency that it receives, or from the highest to the lowest.
----@param radio Item
-local scan_stations = function(radio)
+function Item:scan_stations()
   local lowest, next_higher = nil, nil
   for _, station in ipairs(gapi.get_radio_stations()) do
     local frequency = station.frequency
-    if frequency > radio.frequency then
+    if frequency > self.frequency then
       next_higher = math.min(next_higher or frequency, frequency)
-    elseif frequency < radio.frequency then
+    elseif frequency < self.frequency then
       lowest = math.min(lowest or frequency, frequency)
     end
   end
-  radio.frequency = next_higher or lowest or radio.frequency
+  self.frequency = next_higher or lowest or self.frequency
 end
 
 ---@param params ItemUseParams
@@ -143,24 +126,23 @@ local use_running_radio = function(params)
     choice = menus.pick(locale.gettext("Radio:"), { locale.gettext("Scan"), locale.gettext("Turn off") }) or 0
   end
   if choice == 1 then
-    scan_stations(radio)
+    radio:scan_stations()
   elseif choice == 2 then
-    tell(user, { text = locale.gettext("The radio dies.") })
-    turn_off(radio, "radio")
+    user:tell({ text = locale.gettext("The radio dies.") })
+    radio:turn_off_as("radio")
     gapi.stop_sound_channel(SfxChannel.radio)
   end
-  return charges_to_use(radio)
+  return radio:charges_per_use()
 end
 
 ---The running radio that the user has, or that lies on the same tile.
----@param user Character
 ---@return Item?
-local find_running_radio = function(user)
+function Character:find_running_radio()
   ---@param item Item
-  local is_running = function(item) return id_of(item) == "radio_on" end
-  local carried = user:items_with(is_running)[1]
+  local is_running = function(item) return item:type_name() == "radio_on" end
+  local carried = self:items_with(is_running)[1]
   if carried then return carried end
-  for _, item in ipairs(gapi.get_map():get_items_at(user:bub_pos()):items()) do
+  for _, item in ipairs(gapi.get_map():get_items_at(self:bub_pos()):items()) do
     if is_running(item) then return item end
   end
   return nil
@@ -170,19 +152,19 @@ end
 ---@return integer
 local use_directional_antenna = function(params)
   local user = params.user
-  local radio = find_running_radio(user)
+  local radio = user:find_running_radio()
   if not radio then
     gapi.add_msg(MsgType.info, locale.gettext("Must have an active radio to check for signal direction."))
     return 0
   end
   local station = find_station(radio.frequency)
   if not station then
-    warn(user, locale.gettext("You can't find the direction if your radio isn't tuned."))
+    user:tell({ kind = MsgType.info, text = locale.gettext("You can't find the direction if your radio isn't tuned.") })
     return 0
   end
   local text = locale.gettext("The signal seems strongest to the %s.")
   gapi.add_msg(string.format(text, gapi.direction_name(station.direction)))
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
@@ -201,9 +183,9 @@ end
 ---@param params ItemUseParams
 ---@return integer
 local stop_noise = function(params)
-  tell(params.user, { text = locale.gettext("The infernal racket dies as the noise emitter turns off.") })
-  turn_off(params.item, "noise_emitter")
-  return charges_to_use(params.item)
+  params.user:tell({ text = locale.gettext("The infernal racket dies as the noise emitter turns off.") })
+  params.item:turn_off_as("noise_emitter")
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
@@ -212,7 +194,7 @@ local play_mp3 = function(params)
   if not gapi.is_carrying(user, player) then return end
   if player:has_flag(flag_digital_reader) then
     digital_media.initialize(player)
-    readers.play_selected_music(user, { reader = player, pos = params.pos, volume = "40 dB" })
+    user:play_selected_music({ reader = player, pos = params.pos, volume = "40 dB" })
   else
     gapi.play_music(user, { pos = params.pos, volume = "40 dB", max_morale = 20 })
   end
@@ -227,11 +209,11 @@ local stop_mp3 = function(params)
     player:erase_var("EIPC_MUSIC_ON")
   end
   -- `mp3_on` turns back into `mp3`, and so on.
-  local off = id_of(player):match("^(.*)_[^_]*$") or id_of(player)
-  tell(user, { text = string.format(locale.gettext("The %s turns off."), player:display_name(1)) })
-  turn_off(player, off)
+  local off = player:type_name():match("^(.*)_[^_]*$") or player:type_name()
+  user:tell({ text = string.format(locale.gettext("The %s turns off."), player:display_name(1)) })
+  player:turn_off_as(off)
   user:mod_moves(-200)
-  return charges_to_use(player)
+  return player:charges_per_use()
 end
 
 ---What a geiger counter says at up to each level of radiation.
@@ -264,9 +246,8 @@ local measure_radiation = function(params)
   gapi.add_msg(message.kind, message.text)
 end
 
----@param user Character
 ---@return boolean
-local scan_person = function(user)
+function Character:scan_person()
   local pos = gapi.choose_adjacent_highlight(
     locale.gettext("Scan whom?"),
     locale.gettext("There is no one to scan nearby."),
@@ -277,10 +258,10 @@ local scan_person = function(user)
   local who = gapi.get_character_at(pos, false)
   if who and who:is_avatar() then
     local text = locale.gettext("Your radiation level: %d mSv (%d mSv from items)")
-    warn(user, string.format(text, who:get_rad(), gapi.get_leak_level(who, flag_radioactive)))
+    self:tell({ kind = MsgType.info, text = string.format(text, who:get_rad(), gapi.get_leak_level(who, flag_radioactive)) })
   elseif who then
     local text = locale.gettext("%s's radiation level: %d mSv (%d mSv from items)")
-    warn(user, string.format(text, who.name, who:get_rad(), gapi.get_leak_level(who, flag_radioactive)))
+    self:tell({ kind = MsgType.info, text = string.format(text, who.name, who:get_rad(), gapi.get_leak_level(who, flag_radioactive)) })
   end
   return true
 end
@@ -289,9 +270,9 @@ end
 ---@return integer
 local use_geiger = function(params)
   local user, counter = params.user, params.item
-  if id_of(counter) == "geiger_on" then
+  if counter:type_name() == "geiger_on" then
     gapi.add_msg(locale.gettext("The geiger counter's SCANNING LED turns off."))
-    turn_off(counter, "geiger_off")
+    counter:turn_off_as("geiger_off")
     return 0
   end
   local choice = menus.pick(locale.gettext("Geiger counter:"), {
@@ -299,45 +280,42 @@ local use_geiger = function(params)
     locale.gettext("Scan the ground"),
     locale.gettext("Turn continuous scan on"),
   })
-  if not choice or (choice == 1 and not scan_person(user)) then return 0 end
+  if not choice or (choice == 1 and not user:scan_person()) then return 0 end
   if choice == 2 then
     local text = locale.gettext("The ground's radiation level: %d mSv/h")
-    warn(user, string.format(text, gapi.get_radiation(user:bub_pos())))
+    user:tell({ kind = MsgType.info, text = string.format(text, gapi.get_radiation(user:bub_pos())) })
   elseif choice == 3 then
-    tell(user, { text = locale.gettext("The geiger counter's scan LED turns on.") })
+    user:tell({ text = locale.gettext("The geiger counter's scan LED turns on.") })
     counter:convert(ItypeId.new("geiger_on"))
     counter:activate()
   end
   user:mod_moves(-100)
-  return charges_to_use(counter)
+  return counter:charges_per_use()
 end
 
----@param cuffs Item
-local open_cuffs = function(cuffs)
-  cuffs:unset_flag(flag_no_unwield)
-  cuffs:deactivate()
+function Item:open_cuffs()
+  self:unset_flag(flag_no_unwield)
+  self:deactivate()
 end
 
 ---Whether the cuffs hold the hands of the user.
----@param user Character
 ---@param cuffs Item
 ---@return boolean
-local is_cuffed = function(user, cuffs)
-  local wielded = user:wielded_items()[1]
-  return gapi.is_carrying(user, cuffs) and wielded ~= nil and id_of(wielded) == "e_handcuffs"
+function Character:is_held_by_cuffs(cuffs)
+  local wielded = self:wielded_items()[1]
+  return gapi.is_carrying(self, cuffs) and wielded ~= nil and wielded:type_name() == "e_handcuffs"
 end
 
 ---Shocks the prisoner, who moved.
----@param user Character
 ---@param cuffs Item
-local shock_prisoner = function(user, cuffs)
-  if not is_cuffed(user, cuffs) then
-    gapi.add_msg(MsgType.bad, string.format(locale.gettext("The %s spark with electricity!"), name_of(cuffs)))
-  elseif not user:is_elec_immune() then
+function Character:take_cuff_shock(cuffs)
+  if not self:is_held_by_cuffs(cuffs) then
+    gapi.add_msg(MsgType.bad, string.format(locale.gettext("The %s spark with electricity!"), cuffs:full_name()))
+  elseif not self:is_elec_immune() then
     gapi.add_msg(MsgType.bad, locale.gettext("Ouch, the cuffs shock you!"))
-    user:apply_damage(nil, arm_l:int_id(), gapi.rng(0, 2), false)
-    user:apply_damage(nil, arm_r:int_id(), gapi.rng(0, 2), false)
-    user:mod_pain(gapi.rng(2, 5))
+    self:apply_damage(nil, arm_l:int_id(), gapi.rng(0, 2), false)
+    self:apply_damage(nil, arm_r:int_id(), gapi.rng(0, 2), false)
+    self:mod_pain(gapi.rng(2, 5))
   elseif one_in(10) then
     gapi.add_msg(
       MsgType.good,
@@ -347,14 +325,13 @@ local shock_prisoner = function(user, cuffs)
 end
 
 ---Whether the shock bionic of the user burns out the cuffs.
----@param user Character
 ---@param cuffs Item
 ---@return boolean
-local shock_cuffs = function(user, cuffs)
-  if not gapi.is_carrying(user, cuffs) or not user:has_active_bionic(bionic_shock) then return false end
+function Character:shock_cuffs(cuffs)
+  if not gapi.is_carrying(self, cuffs) or not self:has_active_bionic(bionic_shock) then return false end
   local power = bionic_shock:obj().power_trigger
-  if user:get_power_level() < power or not one_in(5) then return false end
-  user:mod_power_level(Energy.from_joule(-power:to_joule()))
+  if self:get_power_level() < power or not one_in(5) then return false end
+  self:mod_power_level(Energy.from_joule(-power:to_joule()))
   return true
 end
 
@@ -363,8 +340,8 @@ local guard_prisoner = function(params)
   local user, cuffs, pos = params.user, params.item, params.pos
   if gapi.get_map():has_flag_at("SWIMMABLE", pos) then
     cuffs:ammo_unset()
-    open_cuffs(cuffs)
-    gapi.add_msg(MsgType.good, string.format(locale.gettext("%s automatically turned off!"), name_of(cuffs)))
+    cuffs:open_cuffs()
+    gapi.add_msg(MsgType.good, string.format(locale.gettext("%s automatically turned off!"), cuffs:full_name()))
     return
   end
   if cuffs.charges == 0 then
@@ -376,17 +353,17 @@ local guard_prisoner = function(params)
       id = "tool",
       variant = "handcuffs",
     })
-    open_cuffs(cuffs)
-    if is_cuffed(user, cuffs) then
-      gapi.add_msg(MsgType.good, string.format(locale.gettext("%s on your hands opened!"), name_of(cuffs)))
+    cuffs:open_cuffs()
+    if user:is_held_by_cuffs(cuffs) then
+      gapi.add_msg(MsgType.good, string.format(locale.gettext("%s on your hands opened!"), cuffs:full_name()))
     end
     return
   end
-  if shock_cuffs(user, cuffs) then
+  if user:shock_cuffs(cuffs) then
     cuffs:ammo_unset()
-    open_cuffs(cuffs)
+    cuffs:open_cuffs()
     local text = locale.gettext("The %s crackle with electricity from your bionic, then come off your hands!")
-    gapi.add_msg(MsgType.good, string.format(text, name_of(cuffs)))
+    gapi.add_msg(MsgType.good, string.format(text, cuffs:full_name()))
     return
   end
   if gapi.once_every(TimeDuration.from_minutes(1)) then
@@ -401,7 +378,7 @@ local guard_prisoner = function(params)
   end
   local has_moved = cuffs:get_var_num("HANDCUFFS_X", 0) ~= pos.x or cuffs:get_var_num("HANDCUFFS_Y", 0) ~= pos.y
   if has_moved and cuffs:ammo_remaining() > cuffs:get_type():obj():maximum_charges() - 1000 then
-    shock_prisoner(user, cuffs)
+    user:take_cuff_shock(cuffs)
     cuffs.charges = math.max(1, cuffs.charges - 50)
     cuffs:set_var_str("HANDCUFFS_X", tostring(pos.x))
     cuffs:set_var_str("HANDCUFFS_Y", tostring(pos.y))
@@ -415,8 +392,8 @@ local use_cuffs = function(params)
   local text = cuffs:is_active()
       and locale.gettext("The %s are clamped tightly on your wrists.  You can't take them off.")
     or locale.gettext("The %s have discharged and can be taken off.")
-  gapi.add_msg(string.format(text, name_of(cuffs)))
-  return charges_to_use(cuffs)
+  gapi.add_msg(string.format(text, cuffs:full_name()))
+  return cuffs:charges_per_use()
 end
 
 ---@param params ItemUseParams
@@ -437,19 +414,19 @@ end
 ---@return integer
 local show_shift = function(params)
   local left = gapi.get_time_left(params.item) or TimeDuration.from_turns(0)
-  warn(params.user, string.format(locale.gettext('Your HUD lights-up: "Your shift ends in %s".'), tostring(left)))
+  params.user:tell({ kind = MsgType.info, text = string.format(locale.gettext('Your HUD lights-up: "Your shift ends in %s".'), tostring(left)) })
   return 0
 end
 
 ---Shows a reading. A device that measures nothing else says its own name.
----@param params ItemUseParams
----@param opts { only: string, text: string, value: string }
-local show_reading = function(params, opts)
+---@param opts { params: ItemUseParams, only: string, text: string, value: string }
+local show_reading = function(opts)
+  local params = opts.params
   local item = params.item
-  local text = id_of(item) == opts.only
-      and fill(locale.gettext("The %1$s reads %2$s."), name_of(item), opts.value)
+  local text = item:type_name() == opts.only
+      and fill(locale.gettext("The %1$s reads %2$s."), item:full_name(), opts.value)
     or string.format(opts.text, opts.value)
-  tell(params.user, { text = text })
+  params.user:tell({ text = text })
 end
 
 ---@param params ItemUseParams
@@ -457,40 +434,42 @@ end
 local read_weather = function(params)
   local user, item = params.user, params.item
   local readings = gapi.get_weather_readings(user)
-  if id_of(item) == "weather_reader" then
+  if item:type_name() == "weather_reader" then
     local text = locale.gettext("The %s's monitor slowly outputs the data…")
-    tell(user, { text = string.format(text, name_of(item)) })
+    user:tell({ text = string.format(text, item:full_name()) })
   end
   if item:has_flag(flag_thermometer) then
-    show_reading(params, {
+    show_reading({
+      params = params,
       only = "thermometer",
       text = locale.gettext("Temperature: %s."),
       value = readings.temperature,
     })
     if readings.water_temperature then
       local text = locale.gettext("Water temperature: %s.")
-      tell(user, { text = string.format(text, readings.water_temperature) })
+      user:tell({ text = string.format(text, readings.water_temperature) })
     end
   end
   if item:has_flag(flag_hygrometer) then
-    show_reading(params, {
+    show_reading({
+      params = params,
       only = "hygrometer",
       text = locale.gettext("Relative Humidity: %s."),
       value = readings.humidity,
     })
   end
   if item:has_flag(flag_barometer) then
-    show_reading(params, { only = "barometer", text = locale.gettext("Pressure: %s."), value = readings.pressure })
+    show_reading({ params = params, only = "barometer", text = locale.gettext("Pressure: %s."), value = readings.pressure })
   end
   local station = item:has_flag(flag_weather_forecast) and find_station(item.frequency)
   if station then
     local text = locale.gettext("Automatic weather report %s")
-    tell(user, { text = string.format(text, gapi.get_weather_forecast(station.pos)) })
+    user:tell({ text = string.format(text, gapi.get_weather_forecast(station.pos)) })
   end
   if item:has_flag(flag_windmeter) then
     -- The first place of the text has no number, which `fill` needs.
     local format = locale.gettext("Wind: %.1f %2$s from the %3$s.\nFeels like: %4$s."):gsub("%%%.1f", "%%1$.1f")
-    tell(user, {
+    user:tell({
       text = fill(format, readings.wind, readings.wind_unit, readings.wind_direction, readings.feels_like),
     })
   end
@@ -503,19 +482,19 @@ local play_portable_game = function(params)
   local user, console = params.user, params.item
   if user:is_npc() then return 0 end
   if user:is_mounted() then
-    warn(user, locale.gettext("You cannot do that while mounted."))
+    user:tell({ kind = MsgType.info, text = locale.gettext("You cannot do that while mounted.") })
     return 0
   end
   if user:is_underwater() then
-    warn(user, locale.gettext("You can't do that while underwater."))
+    user:tell({ kind = MsgType.info, text = locale.gettext("You can't do that while underwater.") })
     return 0
   end
   if user:has_trait(trait_illiterate) then
-    warn(user, locale.gettext("You're illiterate!"))
+    user:tell({ kind = MsgType.info, text = locale.gettext("You're illiterate!") })
     return 0
   end
   if not console:units_sufficient(user, console:ammo_required() * 15) then
-    warn(user, locale.gettext("You don't have enough charges to play."))
+    user:tell({ kind = MsgType.info, text = locale.gettext("You don't have enough charges to play.") })
     return 0
   end
   local games = {
@@ -537,7 +516,7 @@ local play_portable_game = function(params)
   }) or 0]
   if not game then return 0 end
 
-  tell(user, { text = string.format(locale.gettext("You play on your %s for a while."), name_of(console)) })
+  user:tell({ text = string.format(locale.gettext("You play on your %s for a while."), console:full_name()) })
   user:assign_lua_activity({
     type = activity_game,
     duration = TimeDuration.from_minutes(15),
@@ -545,7 +524,7 @@ local play_portable_game = function(params)
     targets = { console },
   })
   local result = gapi.play_videogame(game)
-  if result.message ~= "" then tell(user, { text = result.message }) end
+  if result.message ~= "" then user:tell({ text = result.message }) end
   if result.score ~= 0 then
     user:add_morale(
       morale_game,
@@ -571,55 +550,53 @@ local robots_with = function(test)
 end
 
 ---Starts to make a robot in range an ally.
----@param user Character
-local override_robot = function(user)
-  local here = user:bub_pos()
+function Character:override_robot()
+  local here = self:bub_pos()
   local robots = robots_with(
     function(monster) return monster.friendly == 0 and assert(here:rl_dist(monster:bub_pos())) <= 10 end
   )
   if #robots == 0 then
-    warn(user, locale.gettext("No enemy robots in range."))
+    self:tell({ kind = MsgType.info, text = locale.gettext("No enemy robots in range.") })
     return
   end
   local places = {}
   for _, robot in ipairs(robots) do
     -- The view stays on the user for robots that the user does not see.
-    table.insert(places, { text = robot:name(1), pos = user:sees(robot) and robot:bub_pos() or here })
+    table.insert(places, { text = robot:name(1), pos = self:sees(robot) and robot:bub_pos() or here })
   end
   local robot =
     robots[gapi.choose_place({ title = locale.gettext("Choose an endpoint to hack."), places = places }) or 0]
   if not robot then
-    warn(user, locale.gettext("Never mind"))
+    self:tell({ kind = MsgType.info, text = locale.gettext("Never mind") })
     return
   end
   local name = robot:name(1)
-  if gapi.roll_robot_override(user, { robot = robot, best = true }) < -2 then
+  if gapi.roll_robot_override(self, { robot = robot, best = true }) < -2 then
     local text =
       locale.gettext("Your computer skill and intelligence are too low to ever override the %s.  Try anyway?")
     if not gapi.query_yn(string.format(text, name)) then
-      warn(user, locale.gettext("Never mind"))
+      self:tell({ kind = MsgType.info, text = locale.gettext("Never mind") })
       return
     end
   end
-  tell(user, { text = string.format(locale.gettext("You start reprogramming the %s into an ally."), name) })
+  self:tell({ text = string.format(locale.gettext("You start reprogramming the %s into an ally."), name) })
   -- Intelligence and computer skill speed up the preparation.
-  local moves = math.max(100, 1000 - user.int_cur * 10 - user:get_skill_level(skill_computer) * 10)
-  user:assign_activity(activity_robot_control, moves, -1, no_position, "")
-  gapi.set_activity_monsters(user, { robot })
+  local moves = math.max(100, 1000 - self.int_cur * 10 - self:get_skill_level(skill_computer) * 10)
+  self:assign_activity(activity_robot_control, moves, -1, no_position, "")
+  gapi.set_activity_monsters(self, { robot })
 end
 
 ---Gives an order to all robots that follow the user. Returns whether there are any.
----@param user Character
 ---@param opts { text: string, order: fun(robot: Monster) }
 ---@return boolean
-local command_robots = function(user, opts)
-  user:mod_moves(-100)
+function Character:command_robots(opts)
+  self:mod_moves(-100)
   local robots = robots_with(function(monster) return monster.friendly ~= 0 end)
   for _, robot in ipairs(robots) do
-    tell(user, { text = string.format(opts.text, robot:name(1)) })
+    self:tell({ text = string.format(opts.text, robot:name(1)) })
     opts.order(robot)
   end
-  if #robots == 0 then tell(user, { text = locale.gettext("You are not commanding any robots.") }) end
+  if #robots == 0 then self:tell({ text = locale.gettext("You are not commanding any robots.") }) end
   return #robots > 0
 end
 
@@ -628,10 +605,10 @@ end
 local control_robots = function(params)
   local user, item = params.user, params.item
   if not item:units_sufficient(user) then
-    tell(user, { text = string.format(locale.gettext("The %s's batteries are dead."), name_of(item)) })
+    user:tell({ text = string.format(locale.gettext("The %s's batteries are dead."), item:full_name()) })
     return 0
   end
-  if not readers.can_read_screen(user) then return 0 end
+  if not user:can_read_screen() then return 0 end
   local choice = menus.pick(locale.gettext("Welcome to hackPRO!:"), {
     locale.gettext("Prepare IFF protocol override"),
     locale.gettext("Set friendly robots to passive mode"),
@@ -639,22 +616,22 @@ local control_robots = function(params)
   })
   if not choice then return 0 end
   if choice == 1 then
-    override_robot(user)
-    return charges_to_use(item)
+    user:override_robot()
+    return item:charges_per_use()
   end
   local is_done = false
   if choice == 2 then
-    is_done = command_robots(user, {
+    is_done = user:command_robots({
       text = locale.gettext("A following %s goes into passive mode."),
       order = function(robot) robot:add_effect(effect_docile, TimeDuration.from_turns(1)) end,
     })
   else
-    is_done = command_robots(user, {
+    is_done = user:command_robots({
       text = locale.gettext("A following %s goes into combat mode."),
       order = function(robot) robot:remove_effect(effect_docile) end,
     })
   end
-  return is_done and charges_to_use(item) or 0
+  return is_done and item:charges_per_use() or 0
 end
 
 ---@param params ItemUseParams
@@ -664,7 +641,7 @@ local take_apart = function(params)
   if not user:is_avatar() then
     gdebug.debugmsg("disassemble iuse is not implemented for NPCs.")
   elseif user:is_mounted() then
-    warn(user, locale.gettext("You cannot do that while mounted."))
+    user:tell({ kind = MsgType.info, text = locale.gettext("You cannot do that while mounted.") })
   elseif gapi.is_carrying(user, item) then
     gapi.disassemble(item)
   end

@@ -1,7 +1,7 @@
 -- Examine action of cash machines.
 
 local common = require("lua/examine_common")
-local add_entry, ask_amount = common.add_entry, common.ask_amount
+local ask_amount = common.ask_amount
 
 local activity_atm = ActivityTypeId.new("ACT_ATM")
 local item_card = ItypeId.new("cash_card")
@@ -12,24 +12,22 @@ local card_price = 1000
 ---Where the cursor of the menu was last.
 local last_row = 0
 
----@param user Character
 ---@param id ItypeId
 ---@return Item[]
-local carried = function(user, id)
-  return user:items_with(function(item) return item:get_type() == id end)
+function Character:find_carried(id)
+  return self:items_with(function(item) return item:get_type() == id end)
 end
 
 ---@return integer cents
 local bundle_value = function() return math.floor(gapi.create_item(item_bundle, -1):price(false)) end
 
 ---Takes the time that the machine needs and prints a statement.
----@param user Character
----@param turns integer
+---@param opts { turns: integer }
 ---@return boolean done
-local finish = function(user, turns)
-  local text = user.cash < 0 and locale.gettext("Your debt is now %s.") or locale.gettext("Your account now holds %s.")
-  gapi.add_msg(MsgType.info, string.format(text, gapi.format_money(user.cash)))
-  user:mod_moves(-turns)
+function Character:finish_banking(opts)
+  local text = self.cash < 0 and locale.gettext("Your debt is now %s.") or locale.gettext("Your account now holds %s.")
+  gapi.add_msg(MsgType.info, string.format(text, gapi.format_money(self.cash)))
+  self:mod_moves(-opts.turns)
   return true
 end
 
@@ -43,32 +41,30 @@ local prompt = function(text, max)
 end
 
 ---The card to put money on: one from the inventory, or else the wielded one.
----@param user Character
 ---@return Item?
-local first_card = function(user)
-  for _, item in ipairs(user:outer_items()) do
-    if item:get_type() == item_card and user:get_item_position(item) >= 0 then return item end
+function Character:find_cash_card()
+  for _, item in ipairs(self:outer_items()) do
+    if item:get_type() == item_card and self:get_item_position(item) >= 0 then return item end
   end
-  for _, card in ipairs(carried(user, item_card)) do
-    if user:is_wielding(card) then return card end
+  for _, card in ipairs(self:find_carried(item_card)) do
+    if self:is_wielding(card) then return card end
   end
 end
 
----@param user Character
 ---@param into Item? The card that takes the money, if this goes on from the last turn.
 ---@return boolean done
-local combine_cards = function(user, into)
-  into = into or first_card(user)
+function Character:combine_cards(into)
+  into = into or self:find_cash_card()
   if not into or into:get_type() ~= item_card then return false end
-  for _, card in ipairs(user:outer_items()) do
+  for _, card in ipairs(self:outer_items()) do
     if card ~= into and card.charges > 0 and card:get_type() == item_card then
-      if user:get_moves() < 0 then
-        user:assign_lua_activity({ type = activity_atm, duration = TimeDuration.from_turns(0), targets = { into } })
+      if self:get_moves() < 0 then
+        self:assign_lua_activity({ type = activity_atm, duration = TimeDuration.from_turns(0), targets = { into } })
         break
       end
       into.charges = into.charges + card.charges
       card.charges = 0
-      user:mod_moves(-10)
+      self:mod_moves(-10)
     end
   end
   return true
@@ -85,7 +81,7 @@ local actions = {
     card.charges = 0
     user:add_item(card)
     user.cash = user.cash - card_price
-    return finish(user, 10)
+    return user:finish_banking({ turns = 10 })
   end,
 
   withdraw_cash = function(user)
@@ -102,7 +98,7 @@ local actions = {
       user:add_item(gapi.create_item(item_bundle, -1))
     end
     user.cash = user.cash - amount * value
-    return finish(user, 10)
+    return user:finish_banking({ turns = 10 })
   end,
 
   deposit_cash = function(user)
@@ -116,11 +112,11 @@ local actions = {
     if not amount then return false end
     user:use_charges(item_bundle, amount)
     user.cash = user.cash + amount * bundle_value()
-    return finish(user, 15)
+    return user:finish_banking({ turns = 15 })
   end,
 
   withdraw_money = function(user)
-    local card = first_card(user)
+    local card = user:find_cash_card()
     if not card then
       gapi.popup(locale.gettext("You do not have a cash card to withdraw money!"))
       return false
@@ -134,7 +130,7 @@ local actions = {
     if not amount then return false end
     card.charges = card.charges + amount
     user.cash = user.cash - amount
-    return finish(user, 15)
+    return user:finish_banking({ turns = 15 })
   end,
 
   deposit_money = function(user)
@@ -149,18 +145,15 @@ local actions = {
     gapi.add_msg(MsgType.info, string.format(locale.gettext("amount: %d"), amount))
     user:use_charges(item_card, amount)
     user.cash = user.cash + amount
-    return finish(user, 15)
+    return user:finish_banking({ turns = 15 })
   end,
-
-  combine_cards = combine_cards,
 }
 
----@param user Character
 ---@return string? action
-local choose = function(user)
-  local cash = user.cash
-  local cards = #carried(user, item_card)
-  local has_money = cards > 0 and user:charges_of(item_card) > 0
+function Character:choose_banking()
+  local cash = self.cash
+  local cards = #self:find_carried(item_card)
+  local has_money = cards > 0 and self:charges_of(item_card) > 0
   local shown = {}
   local menu = UiList.new()
   menu:text(
@@ -172,7 +165,7 @@ local choose = function(user)
   ---@param opts { action: string, text: string, missing: string? }
   local offer = function(opts)
     table.insert(shown, opts.action)
-    add_entry(menu, { id = #shown, text = opts.missing or opts.text, enabled = opts.missing == nil })
+    menu:add_entry({ id = #shown, text = opts.missing or opts.text, enabled = opts.missing == nil })
   end
 
   offer({
@@ -189,7 +182,7 @@ local choose = function(user)
   end
   offer({ action = "withdraw_cash", text = locale.gettext("Withdraw cash"), missing = missing })
 
-  local has_cash = #carried(user, item_bundle) > 0
+  local has_cash = #self:find_carried(item_bundle) > 0
   offer({
     action = "deposit_cash",
     text = locale.gettext("Deposit cash"),
@@ -229,10 +222,10 @@ examine.atm = function(params)
     local activity = user:get_activity()
     local into = activity.targets[1]
     activity:set_to_null()
-    if into and combine_cards(user, into) then return end
+    if into and user:combine_cards(into) then return end
   end
   repeat
-    local action = choose(user)
+    local action = user:choose_banking()
   until not action or actions[action](user)
 end
 

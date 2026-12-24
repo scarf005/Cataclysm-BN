@@ -1,7 +1,8 @@
 -- Item uses, by the id that items name in `use_action`.
 
+require("lua/lib/methods")
 local helpers = require("lua/iuse/helpers")
-local charges_to_use, name_of, one_in, tell = helpers.charges_to_use, helpers.name_of, helpers.one_in, helpers.tell
+local one_in = helpers.one_in
 
 local activity_meditate = ActivityTypeId.new("ACT_MEDITATE")
 local activity_mind_splicer = ActivityTypeId.new("ACT_MIND_SPLICER")
@@ -73,7 +74,7 @@ local moves_per_second = 100
 ---@return fun(params: ItemUseParams): integer
 local dry = function(use)
   return function(params)
-    if helpers.is_diving(params.user) then return 0 end
+    if params.user:is_kept_by_diving() then return 0 end
     return use(params)
   end
 end
@@ -83,7 +84,7 @@ local items = {}
 ---@param params ItemUseParams
 items.ANTICONVULSANT = function(params)
   local user = params.user
-  tell(user, { text = locale.gettext("You take some anticonvulsant medication.") })
+  user:tell({ text = locale.gettext("You take some anticonvulsant medication.") })
   -- Strength reduces the duration.
   local seconds = 8 * 3600 - user.str_cur * gapi.rng(0, 10 * 60)
   if user:has_trait(trait_tolerance) then seconds = seconds - 3600 end
@@ -91,15 +92,15 @@ items.ANTICONVULSANT = function(params)
   user:add_effect(effect_valium, TimeDuration.from_seconds(seconds))
   if user:has_effect(effect_shakes) then
     user:remove_effect(effect_shakes)
-    tell(user, { kind = MsgType.good, text = locale.gettext("You stop shaking.") })
+    user:tell({ kind = MsgType.good, text = locale.gettext("You stop shaking.") })
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 items.POISON = function(params)
   local user = params.user
-  if user:has_trait(trait_eatdead) then return charges_to_use(params.item) end
+  if user:has_trait(trait_eatdead) then return params.item:charges_per_use() end
   -- NPCs have a magical sense of what is inedible.
   if
     not params.item:has_flag(flag_hidden_poison)
@@ -111,7 +112,7 @@ items.POISON = function(params)
   end
   if not user:has_trait(trait_poisresist) then user:add_effect(effect_poison, TimeDuration.from_minutes(15)) end
   user:add_effect(effect_foodpoison, TimeDuration.from_hours(3))
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 items.CONTACTS = dry(function(params)
@@ -123,24 +124,24 @@ items.CONTACTS = dry(function(params)
   end
   if user:has_effect(effect_contacts) then
     if not gapi.query_yn(locale.gettext("Replace your current lenses?")) then
-      tell(user, { text = string.format(locale.gettext("You don't do anything with your %s."), name_of(params.item)) })
+      user:tell({ text = string.format(locale.gettext("You don't do anything with your %s."), params.item:full_name()) })
       return 0
     end
-    tell(user, { text = string.format(locale.gettext("You replace your current %s."), name_of(params.item)) })
+    user:tell({ text = string.format(locale.gettext("You replace your current %s."), params.item:full_name()) })
     user:remove_effect(effect_contacts)
   elseif user:has_trait(trait_hyperopic) or user:has_trait(trait_myopic) or user:has_trait(trait_ursine_eye) then
-    tell(user, { text = string.format(locale.gettext("You put the %s in your eyes."), name_of(params.item)) })
+    user:tell({ text = string.format(locale.gettext("You put the %s in your eyes."), params.item:full_name()) })
   else
-    tell(user, { kind = MsgType.info, text = locale.gettext("Your vision is fine already.") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("Your vision is fine already.") })
     return 0
   end
   put_in()
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end)
 
 items.ANTIPARASITIC = dry(function(params)
   local user = params.user
-  tell(user, { text = locale.gettext("You take some antiparasitic medication.") })
+  user:tell({ text = locale.gettext("You take some antiparasitic medication.") })
   -- In the order they are treated. `hurts` parasites cause pain when they die, except with NOPAIN.
   local parasites = {
     {
@@ -178,30 +179,30 @@ items.ANTIPARASITIC = dry(function(params)
     if user:has_effect(parasite.effect) then
       user:remove_effect(parasite.effect)
       if parasite.nopain_text and user:has_trait(trait_nopain) then
-        tell(user, { kind = MsgType.good, text = parasite.nopain_text })
+        user:tell({ kind = MsgType.good, text = parasite.nopain_text })
       else
-        tell(user, { kind = parasite.kind, text = parasite.text })
+        user:tell({ kind = parasite.kind, text = parasite.text })
         if parasite.hurts then user:mod_pain(gapi.rng(8, 24)) end
       end
     end
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end)
 
 items.ANTIFUNGAL = dry(function(params)
   local user = params.user
-  tell(user, { text = locale.gettext("You take some antifungal medication.") })
+  user:tell({ text = locale.gettext("You take some antifungal medication.") })
   if user:has_effect(effect_fungus) then
     user:remove_effect(effect_fungus)
-    tell(user, {
+    user:tell({
       kind = MsgType.warning,
       text = locale.gettext("You feel a burning sensation under your skin that quickly fades away."),
     })
   end
   if user:has_effect(effect_spores) and not user:has_effect(effect_fungus) then
-    tell(user, { kind = MsgType.warning, text = locale.gettext("Your skin grows warm for a moment.") })
+    user:tell({ kind = MsgType.warning, text = locale.gettext("Your skin grows warm for a moment.") })
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end)
 
 ---@param params ItemUseParams
@@ -213,29 +214,29 @@ items.ANTIBIOTIC = function(params)
     locale.gettext("<npcname> takes some antibiotics.")
   )
   if user:has_effect(effect_infected) and not user:has_effect(effect_antibiotic) then
-    tell(user, {
+    user:tell({
       kind = MsgType.good,
       text = locale.gettext("Maybe just placebo effect, but you feel a little better as the dose settles in."),
     })
   end
   user:add_effect(effect_antibiotic, TimeDuration.from_hours(12))
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 items.EYEDROPS = dry(function(params)
   local user = params.user
   local item = params.item
-  if item.charges < charges_to_use(item) then
-    tell(user, { text = string.format(locale.gettext("You're out of %s."), name_of(item)) })
+  if item.charges < item:charges_per_use() then
+    user:tell({ text = string.format(locale.gettext("You're out of %s."), item:full_name()) })
     return 0
   end
-  tell(user, { text = string.format(locale.gettext("You use your %s."), name_of(item)) })
+  user:tell({ text = string.format(locale.gettext("You use your %s."), item:full_name()) })
   user:mod_moves(-10 * moves_per_second)
   if user:has_effect(effect_boomered) then
     user:remove_effect(effect_boomered)
-    tell(user, { kind = MsgType.good, text = locale.gettext("You wash the slime from your eyes.") })
+    user:tell({ kind = MsgType.good, text = locale.gettext("You wash the slime from your eyes.") })
   end
-  return charges_to_use(item)
+  return item:charges_per_use()
 end)
 
 ---@param params ItemUseParams
@@ -251,12 +252,12 @@ items.THORAZINE = function(params)
   user:remove_effect(effect_visuals)
   if not user:has_effect(effect_dermatik) then user:remove_effect(effect_formication) end
   if gapi.rng(0, 49) == 0 then -- adverse reaction
-    tell(user, { kind = MsgType.bad, text = locale.gettext("You feel completely exhausted.") })
+    user:tell({ kind = MsgType.bad, text = locale.gettext("You feel completely exhausted.") })
     user:mod_fatigue(50)
   else
-    tell(user, { kind = MsgType.warning, text = locale.gettext("You feel a bit wobbly.") })
+    user:tell({ kind = MsgType.warning, text = locale.gettext("You feel a bit wobbly.") })
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
@@ -268,10 +269,10 @@ items.PROZAC = function(params)
     user:add_effect(effect_took_prozac, TimeDuration.from_hours(12))
   end
   if gapi.rng(0, 15) == 0 then -- adverse reaction, same duration as the prozac effect
-    tell(user, { kind = MsgType.warning, text = locale.gettext("You suddenly feel hollow inside.") })
+    user:tell({ kind = MsgType.warning, text = locale.gettext("You suddenly feel hollow inside.") })
     user:add_effect(effect_took_prozac_bad, user:get_effect_dur(effect_took_prozac))
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
@@ -292,13 +293,13 @@ items.INHALER = function(params)
   local duration = TimeDuration.make_random(TimeDuration.from_hours(1), TimeDuration.from_hours(2))
   user:add_effect(effect_took_antiasthmatic, duration)
   user:remove_effect(effect_smoke)
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 items.OXYGEN_BOTTLE = function(params)
   local user = params.user
-  local name = name_of(params.item)
+  local name = params.item:full_name()
   user:mod_moves(-10 * moves_per_second)
   user:add_msg_player_or_npc(
     MsgType.neutral,
@@ -316,17 +317,17 @@ items.OXYGEN_BOTTLE = function(params)
     user:mod_painkiller(2)
   end
   user:mod_painkiller(2)
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 items.JET_INJECTOR = function(params)
   local user = params.user
   if not params.item:ammo_sufficient() then
-    tell(user, { kind = MsgType.info, text = locale.gettext("The jet injector is empty.") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("The jet injector is empty.") })
     return 0
   end
-  tell(user, { text = locale.gettext("You inject yourself with the jet injector.") })
+  user:tell({ text = locale.gettext("You inject yourself with the jet injector.") })
   -- Intensity is 2 here because intensity 1 is the comedown.
   user:add_effect(effect_jetinjector, TimeDuration.from_minutes(20), nil, 2)
   user:mod_painkiller(20)
@@ -335,22 +336,22 @@ items.JET_INJECTOR = function(params)
   if
     user:has_effect(effect_jetinjector) and user:get_effect_dur(effect_jetinjector) > TimeDuration.from_minutes(20)
   then
-    tell(user, { kind = MsgType.warning, text = locale.gettext("Your heart is beating alarmingly fast!") })
+    user:tell({ kind = MsgType.warning, text = locale.gettext("Your heart is beating alarmingly fast!") })
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 items.MEDITATE = function(params)
   local user = params.user
-  if helpers.is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   if user:has_trait(trait_spiritual) then
     user:assign_lua_activity({ type = activity_meditate, duration = TimeDuration.from_minutes(20) })
   else
     local text = locale.gettext("This %s probably meant a lot to someone at one time.")
-    tell(user, { text = string.format(text, name_of(params.item)) })
+    user:tell({ text = string.format(text, params.item:full_name()) })
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
@@ -359,7 +360,7 @@ items.PHEROMONE = function(params)
   local pos = params.pos
   if not params.item:ammo_sufficient() then return 0 end
   if user:is_underwater() then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You can't do that while underwater.") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("You can't do that while underwater.") })
     return 0
   end
   if pos.x == -999 or pos.y == -999 then return 0 end
@@ -392,12 +393,12 @@ items.PHEROMONE = function(params)
   end
   -- The avatar reads this for itself, and for an NPC that it sees.
   user:add_msg_player_or_npc(kind, text, text)
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 items.DOG_WHISTLE = dry(function(params)
   local user = params.user
-  tell(user, { text = locale.gettext("You blow your dog whistle.") })
+  user:tell({ text = locale.gettext("You blow your dog whistle.") })
   local dogs = gapi.get_monsters_if({
     friendly = true,
     flags = { MonsterFlag.DOGFOOD, MonsterFlag.DOG_WHISTLE },
@@ -413,9 +414,9 @@ items.DOG_WHISTLE = dry(function(params)
       text = locale.gettext("Your %s goes docile.")
       dog:add_effect(effect_docile, TimeDuration.from_turns(1))
     end
-    if seen then tell(user, { text = string.format(text, dog:get_name()) }) end
+    if seen then user:tell({ text = string.format(text, dog:get_name()) }) end
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end)
 
 ---@param params ItemUseParams
@@ -424,15 +425,15 @@ items.HONEYCOMB = function(params)
   for _ = 1, 2 do
     map:create_item_at(params.user:get_pos_ms(), item_wax, -1)
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 items.XANAX = function(params)
   local user = params.user
-  tell(user, { text = string.format(locale.gettext("You take some %s."), name_of(params.item)) })
+  user:tell({ text = string.format(locale.gettext("You take some %s."), params.item:full_name()) })
   user:add_effect(effect_took_xanax, TimeDuration.from_minutes(90))
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@class AlcoholStrength
@@ -462,7 +463,7 @@ local alcohol = function(strength)
       seconds = seconds + strength.tolerance
     end
     user:add_effect(effect_drunk, TimeDuration.from_seconds(seconds))
-    return charges_to_use(params.item)
+    return params.item:charges_per_use()
   end
 end
 
@@ -489,10 +490,9 @@ items.ALCOHOL_STRONG = alcohol({
 })
 
 ---Lets spores burst out of the character, into creatures and free tiles around.
----@param user Character
-local release_spores = function(user)
+function Character:release_spores()
   local map = gapi.get_map()
-  local center = user:get_pos_ms()
+  local center = self:get_pos_ms()
   local left = gapi.rng(1, 6)
   for _, pos in ipairs(map:points_in_radius(center, 1)) do
     if left == 0 then return end
@@ -508,7 +508,7 @@ local release_spores = function(user)
           local text = locale.gettext("The %s is covered in tiny spores!")
           gapi.add_msg(MsgType.warning, string.format(text, critter:get_name()))
         end
-        if not critter:make_fungus() then critter:die(user) end
+        if not critter:make_fungus() then critter:die(self) end
       else
         gapi.place_critter_around(mon_spore, pos, 0)
       end
@@ -530,47 +530,47 @@ items.FUNGICIDE = dry(function(params)
   )
   if has_fungus and one_in(3) then
     user:remove_effect(effect_fungus)
-    tell(user, {
+    user:tell({
       kind = MsgType.warning,
       text = locale.gettext("You feel a burning sensation under your skin that quickly fades away."),
     })
   end
   if has_spores and one_in(2) then
     if not user:has_effect(effect_fungus) then
-      tell(user, { kind = MsgType.warning, text = locale.gettext("Your skin grows warm for a moment.") })
+      user:tell({ kind = MsgType.warning, text = locale.gettext("Your skin grows warm for a moment.") })
     end
     user:remove_effect(effect_spores)
-    release_spores(user)
+    user:release_spores()
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end)
 
 ---@param params ItemUseParams
 items.VACCINE = function(params)
   local user = params.user
-  tell(user, { text = locale.gettext("You inject the vaccine.") })
-  tell(user, { kind = MsgType.good, text = locale.gettext("You feel tough.") })
+  user:tell({ text = locale.gettext("You inject the vaccine.") })
+  user:tell({ kind = MsgType.good, text = locale.gettext("You feel tough.") })
   user:mod_healthy_mod(200, 200)
   user:mod_pain(3)
-  helpers.keep_syringe(user, params.item)
-  return charges_to_use(params.item)
+  user:keep_syringe(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 items.ANTIASTHMATIC = function(params)
   local user = params.user
-  tell(user, {
+  user:tell({
     kind = MsgType.good,
     text = locale.gettext("You no longer need to worry about asthma attacks, at least for a while."),
   })
   user:add_effect(effect_took_antiasthmatic, TimeDuration.from_days(1))
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 items.SLEEP = function(params)
-  tell(params.user, { kind = MsgType.warning, text = locale.gettext("You feel sleepy…") })
-  return charges_to_use(params.item)
+  params.user:tell({ kind = MsgType.warning, text = locale.gettext("You feel sleepy…") })
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
@@ -578,45 +578,44 @@ items.DATURA = function(params)
   local user = params.user
   if user:is_npc() then return 0 end
   user:add_effect(effect_datura, TimeDuration.make_random(TimeDuration.from_hours(3), TimeDuration.from_hours(13)))
-  tell(user, { text = locale.gettext("You eat the datura seed.") })
+  user:tell({ text = locale.gettext("You eat the datura seed.") })
   if user:has_trait(trait_spiritual) then
     local lasts, fades_after = TimeDuration.from_hours(2), TimeDuration.from_hours(1)
     user:add_morale(morale_food_good, 36, 72, lasts, fades_after, false, params.item:get_type():obj())
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 items.FLUMED = function(params)
   local user = params.user
   user:add_effect(effect_took_flumed, TimeDuration.from_hours(10))
-  tell(user, { text = string.format(locale.gettext("You take some %s"), name_of(params.item)) })
-  return charges_to_use(params.item)
+  user:tell({ text = string.format(locale.gettext("You take some %s"), params.item:full_name()) })
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 items.FLUSLEEP = function(params)
   local user = params.user
   user:add_effect(effect_took_flumed, TimeDuration.from_hours(12))
-  tell(user, { text = string.format(locale.gettext("You take some %s"), name_of(params.item)) })
-  tell(user, { kind = MsgType.warning, text = locale.gettext("You feel sleepy…") })
-  return charges_to_use(params.item)
+  user:tell({ text = string.format(locale.gettext("You take some %s"), params.item:full_name()) })
+  user:tell({ kind = MsgType.warning, text = locale.gettext("You feel sleepy…") })
+  return params.item:charges_per_use()
 end
 
----@param item Item
 ---@return boolean
-local is_drink = function(item) return item:get_type():obj().phase == Phase.liquid end
+function Item:is_drink() return self:get_type():obj().phase == Phase.liquid end
 
 ---@param params ItemUseParams
 items.BLECH = function(params)
   local user = params.user
   local item = params.item
-  local question = is_drink(item) and locale.gettext("This looks unhealthy, sure you want to drink it?")
+  local question = item:is_drink() and locale.gettext("This looks unhealthy, sure you want to drink it?")
     or locale.gettext("This looks unhealthy, sure you want to eat it?")
   if user:is_npc() or not gapi.query_yn(question) then return 0 end
 
   if item:has_flag(flag_acid) and (user:has_trait(trait_acidproof) or user:has_trait(trait_acidblood)) then
-    tell(user, { kind = MsgType.bad, text = locale.gettext("Blech, that tastes gross!") })
+    user:tell({ kind = MsgType.bad, text = locale.gettext("Blech, that tastes gross!") })
     -- Takes back the harm that drinking this acid does.
     user:mod_stored_kcal(-10 * user:nutrition_for(item))
     user:mod_thirst(item:get_quench() + 20)
@@ -625,24 +624,24 @@ items.BLECH = function(params)
     local lasts, fades_after = TimeDuration.from_hours(1), TimeDuration.from_minutes(30)
     user:add_morale(morale_food_bad, -item:get_comestible_fun(), 60, lasts, fades_after, false, item:get_type():obj())
   else
-    tell(user, { kind = MsgType.bad, text = locale.gettext("Blech, that burns your throat!") })
+    user:tell({ kind = MsgType.bad, text = locale.gettext("Blech, that burns your throat!") })
     user:mod_pain(gapi.rng(32, 64))
     user:add_effect(effect_poison, TimeDuration.from_minutes(15))
     user:apply_damage(nil, body_torso:int_id(), gapi.rng(4, 12), false)
     user:vomit()
   end
-  return charges_to_use(item)
+  return item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 items.BLECH_BECAUSE_UNCLEAN = function(params)
   local user = params.user
   if user:is_avatar() and not user:has_enchantment_flag(EnchantmentFlagId.new("CONSUME_UNCLEAN")) then
-    local question = is_drink(params.item) and locale.gettext("This looks unclean, sure you want to drink it?")
+    local question = params.item:is_drink() and locale.gettext("This looks unclean, sure you want to drink it?")
       or locale.gettext("This looks unclean, sure you want to eat it?")
     if not gapi.query_yn(question) then return 0 end
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
@@ -655,58 +654,57 @@ items.ADRENALINE_INJECTOR = function(params)
     locale.gettext("You inject yourself with adrenaline."),
     locale.gettext("<npcname> injects themselves with adrenaline.")
   )
-  helpers.keep_syringe(user, params.item)
+  user:keep_syringe(params.item)
   if user:has_effect(effect_adrenaline) then
-    tell(user, { kind = MsgType.bad, text = locale.gettext("Your heart spasms!") })
+    user:tell({ kind = MsgType.bad, text = locale.gettext("Your heart spasms!") })
     -- The health itself, not what it moves towards.
     user:mod_healthy(-20)
   end
   user:add_effect(effect_adrenaline, TimeDuration.from_minutes(2))
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---Whether the character carries or wields the item without wearing it.
----@param user Character
 ---@param item Item
 ---@return boolean
-local is_only_carried = function(user, item) return user:get_item_position(item) >= -1 end
+function Character:is_only_carrying(item) return self:get_item_position(item) >= -1 end
 
 ---@param params ItemUseParams
 items.STIMPACK = function(params)
   local user = params.user
-  if is_only_carried(user, params.item) then
-    tell(user, {
+  if user:is_only_carrying(params.item) then
+    user:tell({
       kind = MsgType.info,
       text = locale.gettext("You must wear the stimulant delivery system before you can activate it."),
     })
     return 0
   end
   if not params.item:ammo_sufficient() then
-    tell(user, { kind = MsgType.info, text = locale.gettext("The stimulant delivery system is empty.") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("The stimulant delivery system is empty.") })
     return 0
   end
-  tell(user, { text = locale.gettext("You inject yourself with the stimulants.") })
+  user:tell({ text = locale.gettext("You inject yourself with the stimulants.") })
   -- Intensity is 2 here because intensity 1 is the comedown.
   user:add_effect(effect_stimpack, TimeDuration.from_minutes(25), nil, 2)
   user:mod_painkiller(2)
   user:mod_stim(20)
   user:mod_fatigue(-100)
   user:set_stamina(user:get_stamina_max())
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 items.RADGLOVE = function(params)
   local user = params.user
-  if is_only_carried(user, params.item) then
-    tell(user, {
+  if user:is_only_carrying(params.item) then
+    user:tell({
       kind = MsgType.info,
       text = locale.gettext("You must wear the radiation biomonitor before you can activate it."),
     })
     return 0
   end
   if not params.item:units_sufficient(user) then
-    tell(user, { kind = MsgType.info, text = locale.gettext("The radiation biomonitor needs batteries to function.") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("The radiation biomonitor needs batteries to function.") })
     return 0
   end
   ---The avatar reads the first text, and an NPC says the second.
@@ -717,13 +715,13 @@ items.RADGLOVE = function(params)
     if speaker then
       speaker:say(speech)
     else
-      tell(user, { kind = MsgType.info, text = text })
+      user:tell({ kind = MsgType.info, text = text })
     end
   end
-  tell(user, { text = locale.gettext("You activate your radiation biomonitor.") })
+  user:tell({ text = locale.gettext("You activate your radiation biomonitor.") })
   local rad = user:get_rad()
   if rad >= 1 then
-    tell(user, { kind = MsgType.warning, text = locale.gettext("You are currently irradiated.") })
+    user:tell({ kind = MsgType.warning, text = locale.gettext("You are currently irradiated.") })
     report(
       string.format(locale.gettext("Your radiation level: %d mSv."), rad),
       string.format(locale.gettext("It says here that my radiation level is %d mSv."), rad)
@@ -731,52 +729,49 @@ items.RADGLOVE = function(params)
   else
     report(locale.gettext("You are not currently irradiated."), locale.gettext("It says I'm not irradiated"))
   end
-  tell(user, { text = locale.gettext("Have a nice day!") })
-  return charges_to_use(params.item)
+  user:tell({ text = locale.gettext("Have a nice day!") })
+  return params.item:charges_per_use()
 end
 
 ---Offers to pour a drawn liquid elsewhere, and else leaves it in the syringe. Liquid that the player
 ---starts to drink or pour is lost if some of it stays.
----@param syringe Item
 ---@param liquid Item
 ---@return integer
-local keep_drawn = function(syringe, liquid)
+function Item:keep_drawn(liquid)
   local _, handled = gapi.handle_liquid(liquid, 1)
-  if not handled then syringe:put_in(liquid) end
-  return charges_to_use(syringe)
+  if not handled then self:put_in(liquid) end
+  return self:charges_per_use()
 end
 
----@param syringe Item
 ---@param user Character
 ---@return integer
-local keep_acid = function(syringe, user)
+function Item:keep_acid(user)
   if one_in(3) then
-    if syringe:mod_damage(1000, DamageType.DT_ACID) then
+    if self:mod_damage(1000, DamageType.DT_ACID) then
       local text = locale.gettext("…but acidic blood melts the %s, destroying it!")
-      tell(user, { kind = MsgType.info, text = string.format(text, name_of(syringe)) })
-      syringe:detach()
+      user:tell({ kind = MsgType.info, text = string.format(text, self:full_name()) })
+      self:detach()
       return 0
     end
     local text = locale.gettext("…but acidic blood damages the %s!")
-    tell(user, { kind = MsgType.info, text = string.format(text, name_of(syringe)) })
+    user:tell({ kind = MsgType.info, text = string.format(text, self:full_name()) })
   end
-  return keep_drawn(syringe, gapi.create_item(item_acid, -1))
+  return self:keep_drawn(gapi.create_item(item_acid, -1))
 end
 
 ---The first corpse on the tile that the player agrees to draw blood from. Stops at one that has none.
----@param user Character
 ---@return Item?
-local choose_corpse = function(user)
-  for _, corpse in ipairs(gapi.get_map():get_items_at(user:get_pos_ms()):items()) do
+function Character:choose_corpse_to_draw()
+  for _, corpse in ipairs(gapi.get_map():get_items_at(self:get_pos_ms()):items()) do
     if corpse:is_corpse() then
       if not corpse:get_mtype():obj():get_blood_item() then
         local text = locale.gettext("The %s doesn't seem to have any blood to draw.")
-        tell(user, { kind = MsgType.info, text = string.format(text, name_of(corpse)) })
+        self:tell({ kind = MsgType.info, text = string.format(text, corpse:full_name()) })
         return nil
       end
       if corpse:has_flag(flag_bled) then
         local text = locale.gettext("That %s has already been bled dry.")
-        tell(user, { kind = MsgType.info, text = string.format(text, name_of(corpse)) })
+        self:tell({ kind = MsgType.info, text = string.format(text, corpse:full_name()) })
         return nil
       end
       if gapi.query_yn(string.format(locale.gettext("Draw blood from %s?"), corpse:get_colored_name())) then
@@ -791,13 +786,13 @@ items.BLOOD_DRAW = function(params)
   local user = params.user
   local syringe = params.item
   if user:is_npc() then return 0 end
-  if helpers.is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   if not syringe:is_container_empty() then
-    tell(user, { kind = MsgType.info, text = string.format(locale.gettext("That %s is full!"), name_of(syringe)) })
+    user:tell({ kind = MsgType.info, text = string.format(locale.gettext("That %s is full!"), syringe:full_name()) })
     return 0
   end
 
-  local corpse = choose_corpse(user)
+  local corpse = user:choose_corpse_to_draw()
   if corpse then
     local text = locale.gettext("You drew blood from the %s…")
     -- Nothing tracks how much blood a corpse has left.
@@ -805,30 +800,30 @@ items.BLOOD_DRAW = function(params)
       corpse:set_flag(flag_bled)
       text = locale.gettext("You drained the last dregs of blood from the %s…")
     end
-    tell(user, { kind = MsgType.info, text = string.format(text, name_of(corpse)) })
+    user:tell({ kind = MsgType.info, text = string.format(text, corpse:full_name()) })
     local kind = corpse:get_mtype():obj()
     local field = kind:get_blood_type()
-    if field and field:obj().has_acid then return keep_acid(syringe, user) end
+    if field and field:obj().has_acid then return syringe:keep_acid(user) end
     local blood = gapi.create_item(assert(kind:get_blood_item()), -1)
     blood:set_age(corpse:age())
-    return keep_drawn(syringe, blood)
+    return syringe:keep_drawn(blood)
   end
 
   if gapi.query_yn(locale.gettext("Draw your own blood?")) then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You drew your own blood…") })
-    helpers.mod_hunger(user, 10)
+    user:tell({ kind = MsgType.info, text = locale.gettext("You drew your own blood…") })
+    user:mod_hunger_units(10)
     user:mod_thirst(10)
     user:mod_pain(3)
-    return keep_drawn(syringe, gapi.create_item(item_blood, -1))
+    return syringe:keep_drawn(gapi.create_item(item_blood, -1))
   end
-  return charges_to_use(syringe)
+  return syringe:charges_per_use()
 end
 
 ---Only a mission of the Robofac intercom needs this.
 ---@param params ItemUseParams
 items.MIND_SPLICER = function(params)
   local user = params.user
-  if helpers.is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   local question = locale.gettext("Use the mind splicer kit on the %s?")
   for _, corpse in ipairs(gapi.get_map():get_items_at(user:get_pos_ms()):items()) do
     if
@@ -851,12 +846,12 @@ items.MIND_SPLICER = function(params)
         duration = TimeDuration.from_minutes(math.max(30, minutes)),
         targets = { card },
       })
-      return charges_to_use(params.item)
+      return params.item:charges_per_use()
     end
   end
   gapi.add_msg(
     MsgType.info,
-    string.format(locale.gettext("There's nothing to use the %s on here."), name_of(params.item))
+    string.format(locale.gettext("There's nothing to use the %s on here."), params.item:full_name())
   )
   return 0
 end

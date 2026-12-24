@@ -1,6 +1,7 @@
 -- Turns and ends of the activities that name one of these keys as `on_turn` or `on_finish` in
 -- player_activities.jsonc.
 
+require("lua/lib/methods")
 local fill = require("lua/examine_common").fill
 local route_fuel = require("lua/gas_station").route_fuel
 
@@ -96,10 +97,9 @@ local groom = function(opts)
   )
 end
 
----@param user Character
 ---@param opts { bonus: integer, max: integer }
-local feel_good = function(user, opts)
-  user:add_morale(
+function Character:enjoy_work(opts)
+  self:add_morale(
     morale_feeling_good,
     opts.bonus,
     opts.max,
@@ -123,37 +123,34 @@ local untie = function(params, animal)
 end
 
 ---Puts the items of a group at the feet of the forager.
----@param user Character
 ---@param group string
 ---@return Item[]
-local find_items = function(user, group)
-  local found = gapi.get_map():create_item_group_at(user:get_pos_ms(), group)
+function Character:find_forage(group)
+  local found = gapi.get_map():create_item_group_at(self:get_pos_ms(), group)
   for _, item in ipairs(found) do
     gapi.add_msg(MsgType.good, string.format(locale.gettext("You found: %s!"), item:tname(1, true, 0)))
   end
   return found
 end
 
----@param item Item
-local spoil_forage = function(item)
-  if item:has_flag(flag_forage_poison) and one_in(10) then
-    item:set_flag(flag_hidden_poison)
-    item.poison = gapi.rng(2, 7)
+function Item:spoil_forage()
+  if self:has_flag(flag_forage_poison) and one_in(10) then
+    self:set_flag(flag_hidden_poison)
+    self.poison = gapi.rng(2, 7)
   end
-  if item:has_flag(flag_forage_hallu) and not item:has_flag(flag_hidden_poison) and one_in(10) then
-    item:set_flag(flag_hidden_hallu)
+  if self:has_flag(flag_forage_hallu) and not self:has_flag(flag_hidden_poison) and one_in(10) then
+    self:set_flag(flag_hidden_hallu)
   end
 end
 
 ---Tires the worker. `moves` is the length of the work, the other keys say how many seconds of it cost one point.
----@param user Character
 ---@param opts { moves: integer, kcal: integer, thirst: integer, fatigue: integer, stamina: integer }
-local tire = function(user, opts)
+function Character:tire(opts)
   local points = function(seconds) return math.max(1, opts.moves // (seconds * moves_per_second)) end
-  user:mod_stored_kcal(-points(opts.kcal))
-  user:mod_thirst(points(opts.thirst))
-  user:mod_fatigue(points(opts.fatigue))
-  user:mod_stamina(-points(opts.stamina))
+  self:mod_stored_kcal(-points(opts.kcal))
+  self:mod_thirst(points(opts.thirst))
+  self:mod_fatigue(points(opts.fatigue))
+  self:mod_stamina(-points(opts.stamina))
 end
 
 ---Tires the avatar for digging. The length of the activity already counts strength, terrain and helpers.
@@ -162,23 +159,22 @@ local tire_digger = function(params)
   if not params.user:is_avatar() then return end
   local moves = params.activity.moves_total
   if params.user:has_trait(trait_stocky_troglo) then moves = moves // 2 end
-  tire(params.user, { moves = moves, kcal = 45, thirst = 360, fatigue = 180, stamina = 5 })
+  params.user:tire({ moves = moves, kcal = 45, thirst = 360, fatigue = 180, stamina = 5 })
 end
 
 ---Moves of work left for one worker when up to three others help.
----@param user Character
 ---@param moves integer
 ---@return integer
-local share_work = function(user, moves) return moves * (10 - #user:get_crafting_helpers(3)) // 10 end
+function Character:moves_with_help(moves) return moves * (10 - #self:get_crafting_helpers(3)) // 10 end
 
 ---The tile an activity works on.
 ---@param params LuaActivityCallbackParams
 ---@return TripointBubMs
 local place_of = function(params) return gapi.abs_to_bub((assert(params.pos, "the activity has no place"))) end
 
----@param params LuaActivityCallbackParams
----@param opts { id: string, variant: string, volume: string, clip_volume: string?, clip_percent: integer?, category: string, text: string, interval: TimeDuration? }
-local make_noise = function(params, opts)
+---@param opts { params: LuaActivityCallbackParams, id: string, variant: string, volume: string, clip_volume: string?, clip_percent: integer?, category: string, text: string, interval: TimeDuration? }
+local make_noise = function(opts)
+  local params = opts.params
   local pos = place_of(params)
   local percent = opts.clip_percent or gapi.get_heard_volume(pos, opts.clip_volume or opts.volume)
   gapi.play_activity_sound(opts.id, opts.variant, percent)
@@ -196,13 +192,12 @@ local make_noise = function(params, opts)
 end
 
 ---Marks an item as the result of work on many tiles, for the later steps of that work.
----@param user Character
 ---@param item Item
-local mark_result = function(user, item) item:set_var_str("activity_var", user.name) end
+function Character:mark_result(item) item:set_var_str("activity_var", self.name) end
 
----@param params LuaActivityCallbackParams
----@param texts { player: string, npc: string }
-local finish_mining = function(params, texts)
+---@param texts { params: LuaActivityCallbackParams, player: string, npc: string }
+local finish_mining = function(texts)
+  local params = texts.params
   local user = params.user
   local map = gapi.get_map()
   local pos = place_of(params)
@@ -222,44 +217,35 @@ local finish_mining = function(params, texts)
   end
   if user:resume_multi_activity() then
     for _, item in pairs(map:get_items_at(pos):items()) do
-      mark_result(user, item)
+      user:mark_result(item)
     end
   end
 end
 
----@param pos TripointBubMs
----@param opts { id: ItypeId, count: integer }
-local create_items = function(pos, opts)
+---@param opts { pos: TripointBubMs, id: ItypeId, count: integer }
+local create_items = function(opts)
   for _ = 1, opts.count do
-    gapi.get_map():create_item_at(pos, opts.id, -1)
+    gapi.get_map():create_item_at(opts.pos, opts.id, -1)
   end
 end
 
----@param user Character
----@param ... any
-local tell_user = function(user, ...)
-  if user:is_avatar() then gapi.add_msg(...) end
-end
-
 ---Work on many tiles that sent the fisher here ends by tidying up.
----@param user Character
-local stop_zone_fishing = function(user)
-  if user:get_backlog_activity() ~= act_multiple_fish then return end
-  user:clear_backlog()
-  user:assign_activity(act_tidy_up)
+function Character:stop_zone_fishing()
+  if self:get_backlog_activity() ~= act_multiple_fish then return end
+  self:clear_backlog()
+  self:assign_activity(act_tidy_up)
 end
 
 ---Lands a fish as a corpse at the feet of the fisher.
----@param user Character
-local catch_fish = function(user)
+function Character:catch_fish()
   local map = gapi.get_map()
-  local pos = user:get_pos_ms()
+  local pos = self:get_pos_ms()
   local group = monster_groups.get_monsters_from_group(MonsterGroupId.new("GROUP_FISH"))
   local fish = assert(group[gapi.rng(1, #group)], "GROUP_FISH is empty")
   map:create_corpse_at(pos, fish, gapi.current_turn() + TimeDuration.from_turns(gapi.rng(0, 3 * 60 * 60)))
-  tell_user(user, MsgType.good, string.format(locale.gettext("You caught a %s."), fish:obj():nname(1)))
+  self:tell({ kind = MsgType.good, text = string.format(locale.gettext("You caught a %s."), fish:obj():nname(1)) })
   for _, item in pairs(map:get_items_at(pos):items()) do
-    if item:is_corpse() and not item:has_var("activity_var") then mark_result(user, item) end
+    if item:is_corpse() and not item:has_var("activity_var") then self:mark_result(item) end
   end
 end
 
@@ -302,12 +288,12 @@ activities.FORAGE_FINISH = function(params)
   local found_something = false
   -- Survival helps more than perception. Both also shorten the search.
   if roll < user:get_skill_level(skill_survival) * 3 + user:get_per() - 2 then
-    for _, item in ipairs(find_items(user, "forage_" .. season)) do
-      spoil_forage(item)
+    for _, item in ipairs(user:find_forage("forage_" .. season)) do
+      item:spoil_forage()
       found_something = true
     end
   end
-  if one_in(10) and #find_items(user, "trash_forest") > 0 then found_something = true end
+  if one_in(10) and #user:find_forage("trash_forest") > 0 then found_something = true end
   if not found_something then gapi.add_msg(locale.gettext("You didn't find anything.")) end
 
   -- Intelligence limits what foraging can teach. An empty bush teaches as much as a full one.
@@ -377,7 +363,7 @@ activities.MEDITATE_FINISH = function(params)
   if params.user:is_avatar() then
     gapi.add_msg(MsgType.good, locale.gettext("You pause to engage in spiritual contemplation."))
   end
-  feel_good(params.user, { bonus = 5, max = 10 })
+  params.user:enjoy_work({ bonus = 5, max = 10 })
 end
 
 ---@param params LuaActivityCallbackParams
@@ -412,13 +398,13 @@ activities.VIBE_TURN = function(params)
     user:mod_fatigue(1)
     if tool and tool:ammo_remaining() > 0 then
       tool:ammo_consume(1, user:get_pos_ms())
-      feel_good(user, { bonus = 3, max = 40 })
+      user:enjoy_work({ bonus = 3, max = 40 })
       if tool:ammo_remaining() == 0 then
         local text = locale.gettext("The %s runs out of batteries.")
         gapi.add_msg(MsgType.info, string.format(text, tool:tname(1, true, 0)))
       end
     else
-      feel_good(user, { bonus = 1, max = 40 })
+      user:enjoy_work({ bonus = 1, max = 40 })
     end
   end
   if user:get_fatigue() >= fatigue_dead_tired then
@@ -430,7 +416,7 @@ end
 ---@param params LuaActivityCallbackParams
 activities.VIBE_FINISH = function(params)
   if params.user:is_avatar() then gapi.add_msg(MsgType.good, locale.gettext("You feel much better.")) end
-  feel_good(params.user, { bonus = 10, max = 40 })
+  params.user:enjoy_work({ bonus = 10, max = 40 })
 end
 
 ---@param params LuaActivityCallbackParams
@@ -447,7 +433,8 @@ end
 
 ---@param params LuaActivityCallbackParams
 activities.BURROW_TURN = function(params)
-  make_noise(params, {
+  make_noise({
+    params = params,
     id = "activity",
     variant = "burrow",
     volume = "65 dB",
@@ -468,7 +455,8 @@ end
 
 ---@param params LuaActivityCallbackParams
 activities.PICKAXE_TURN = function(params)
-  make_noise(params, {
+  make_noise({
+    params = params,
     id = "tool",
     variant = "pickaxe",
     volume = "90 dB",
@@ -481,15 +469,13 @@ end
 
 ---@param params LuaActivityCallbackParams
 activities.PICKAXE_FINISH = function(params)
-  finish_mining(
-    params,
-    { player = locale.gettext("You finish digging."), npc = locale.gettext("<npcname> finishes digging.") }
-  )
+  finish_mining({ params = params, player = locale.gettext("You finish digging."), npc = locale.gettext("<npcname> finishes digging.") })
 end
 
 ---@param params LuaActivityCallbackParams
 activities.JACKHAMMER_TURN = function(params)
-  make_noise(params, {
+  make_noise({
+    params = params,
     id = "tool",
     variant = "jackhammer",
     volume = "130 dB",
@@ -501,10 +487,7 @@ end
 
 ---@param params LuaActivityCallbackParams
 activities.JACKHAMMER_FINISH = function(params)
-  finish_mining(
-    params,
-    { player = locale.gettext("You finish drilling."), npc = locale.gettext("<npcname> finishes drilling.") }
-  )
+  finish_mining({ params = params, player = locale.gettext("You finish drilling."), npc = locale.gettext("<npcname> finishes drilling.") })
 end
 
 ---@param params LuaActivityCallbackParams
@@ -516,7 +499,8 @@ end
 
 ---@param params LuaActivityCallbackParams
 activities.FILL_PIT_TURN = function(params)
-  make_noise(params, {
+  make_noise({
+    params = params,
     id = "tool",
     variant = "shovel",
     volume = "60 dB",
@@ -533,8 +517,8 @@ activities.FILL_PIT_FINISH = function(params)
   local pos = place_of(params)
   local pit = map:get_ter_at(pos):obj()
   map:set_ter_at(pos, pit.fill_result:int_id())
-  tire(params.user, {
-    moves = share_work(params.user, pit.fill_minutes * 60 * moves_per_second),
+  params.user:tire({
+    moves = params.user:moves_with_help(pit.fill_minutes * 60 * moves_per_second),
     kcal = 20,
     thirst = 180,
     fatigue = 90,
@@ -559,13 +543,14 @@ activities.PRY_NAILS_FINISH = function(params)
   user:practice(skill_fabrication, 1, 1, false)
   local nails, planks = table.unpack(boards:nail_pull_items())
   map:create_item_at(user:get_pos_ms(), item_nail, assert(nails))
-  create_items(user:get_pos_ms(), { id = item_plank, count = assert(planks) })
+  create_items({ pos = user:get_pos_ms(), id = item_plank, count = assert(planks) })
   map:set_ter_at(pos, boards.nail_pull_result:int_id())
 end
 
 ---@param params LuaActivityCallbackParams
 activities.CHOP_TURN = function(params)
-  make_noise(params, {
+  make_noise({
+    params = params,
     id = "tool",
     variant = "axe",
     volume = "85 dB",
@@ -591,7 +576,7 @@ activities.CHOP_LOGS_FINISH = function(params)
     local id, count = table.unpack(yield)
     for _ = 1, count do
       local item = gapi.create_item(id, -1)
-      mark_result(user, item)
+      user:mark_result(item)
       map:add_item(pos, item)
     end
   end
@@ -603,7 +588,7 @@ activities.CHOP_LOGS_FINISH = function(params)
     gdebug.log_error("chopping logs: the tool is gone")
     return
   end
-  tire(user, { moves = share_work(user, user:chop_moves(tool)), kcal = 80, thirst = 720, fatigue = 360, stamina = 10 })
+  user:tire({ moves = user:moves_with_help(user:chop_moves(tool)), kcal = 80, thirst = 720, fatigue = 360, stamina = 10 })
   user:resume_multi_activity()
 end
 
@@ -621,11 +606,11 @@ activities.CHOP_PLANKS_FINISH = function(params)
   local splinters = gapi.rng(wasted, wasted * 3)
   planks = math.min(planks, max_planks_per_log)
   if planks > 0 then
-    create_items(pos, { id = item_plank, count = planks })
+    create_items({ pos = pos, id = item_plank, count = planks })
     tell(MsgType.good, string.format(locale.gettext("You produce %d planks."), planks))
   end
   if splinters > 0 then
-    create_items(pos, { id = item_splinter, count = splinters })
+    create_items({ pos = pos, id = item_splinter, count = splinters })
     tell(MsgType.good, string.format(locale.gettext("You produce %d splinters."), splinters))
   end
   if planks < max_planks_per_log // 2 then tell(MsgType.bad, locale.gettext("You waste a lot of the wood.")) end
@@ -699,9 +684,10 @@ activities.MAKE_ZLAVE_FINISH = function(params)
     return
   end
 
-  local practice = function(min, max)
+  ---@param gain { min: integer, max: integer }
+  local practice = function(gain)
     for _, skill in ipairs({ skill_firstaid, skill_survival }) do
-      user:practice(skill, gapi.rng(min, max), max_skill_to_practice, false)
+      user:practice(skill, gapi.rng(gain.min, gain.max), max_skill_to_practice, false)
     end
   end
   local tell = function(type, text)
@@ -709,7 +695,7 @@ activities.MAKE_ZLAVE_FINISH = function(params)
   end
   local success = params.activity.values[1] or 0
   if success > 0 then
-    practice(2, 5)
+    practice({ min = 2, max = 5 })
     tell(
       MsgType.good,
       locale.gettext(
@@ -719,7 +705,7 @@ activities.MAKE_ZLAVE_FINISH = function(params)
     -- The corpse may still regenerate in another way than planned.
     body:set_var_str("zlave", one_in(10) and "mutilated" or "zlave")
   elseif success > -20 then
-    practice(3, 6)
+    practice({ min = 3, max = 6 })
     tell(
       MsgType.warning,
       locale.gettext(
@@ -729,7 +715,7 @@ activities.MAKE_ZLAVE_FINISH = function(params)
     success = success + gapi.rng(1, 20)
     body:set_var_str("zlave", success > 0 and not one_in(5) and "zlave" or "mutilated")
   else
-    practice(1, 8)
+    practice({ min = 1, max = 8 })
     body:mod_damage(gapi.rng(0, body:get_max_damage() - body:get_damage()), DamageType.DT_STAB)
     if body:get_damage() == body:get_max_damage() then
       body:deactivate()
@@ -846,8 +832,8 @@ activities.FISH_TURN = function(params)
   local spot = gapi.good_fishing_spot(gapi.abs_to_bub(params.activity.placement))
   if spot == 0 or user:is_blind() then
     params.activity:set_to_null()
-    tell_user(user, MsgType.info, locale.gettext("You realize fishing here at the moment is pointless, and stop."))
-    stop_zone_fishing(user)
+    user:tell({ kind = MsgType.info, text = locale.gettext("You realize fishing here at the moment is pointless, and stop.") })
+    user:stop_zone_fishing()
     return
   end
   local rod = params.activity.tools[1]
@@ -866,8 +852,8 @@ activities.FISH_TURN = function(params)
   end
   -- Skill and rod limit the catch, however many fish there are.
   if gapi.x_in_y(math.min(skill * 20, 1 + skill * spot), fish_chance_in) then
-    tell_user(user, MsgType.good, locale.gettext("You feel a tug on your line!"))
-    catch_fish(user)
+    user:tell({ kind = MsgType.good, text = locale.gettext("You feel a tug on your line!") })
+    user:catch_fish()
   end
   if gapi.once_every(TimeDuration.from_minutes(60)) then
     user:practice(skill_survival, gapi.rng(1, 3), max_skill_to_practice, false)
@@ -877,8 +863,8 @@ end
 ---@param params LuaActivityCallbackParams
 activities.FISH_FINISH = function(params)
   params.activity:set_to_null()
-  tell_user(params.user, MsgType.info, locale.gettext("You finish fishing"))
-  stop_zone_fishing(params.user)
+  params.user:tell({ kind = MsgType.info, text = locale.gettext("You finish fishing") })
+  params.user:stop_zone_fishing()
 end
 
 ---@param params LuaActivityCallbackParams
@@ -910,7 +896,7 @@ activities.CHOP_TREE_FINISH = function(params)
   end
   map:set_ter_at(pos, TerId.new("t_stump"):int_id())
   local done = locale.gettext("You finish chopping down a tree.")
-  tell_user(user, MsgType.good, done)
+  user:tell({ kind = MsgType.good, text = done })
   map:collapse_at(pos)
   gapi.play_variant_sound("misc", "timber", gapi.get_heard_volume(pos, "95 dB"), false)
   params.activity:set_to_null()
@@ -921,8 +907,8 @@ activities.CHOP_TREE_FINISH = function(params)
     return
   end
   local moves = user:chop_moves(tool)
-  tell_user(user, MsgType.good, done)
-  tire(user, { moves = share_work(user, moves), kcal = 80, thirst = 720, fatigue = 360, stamina = 10 })
+  user:tell({ kind = MsgType.good, text = done })
+  user:tire({ moves = user:moves_with_help(moves), kcal = 80, thirst = 720, fatigue = 360, stamina = 10 })
   user:resume_multi_activity()
 end
 
@@ -1006,11 +992,7 @@ activities.TRAIN_FINISH = function(params)
     local whole, rest = math.modf(xp)
     if rest > 0 and gapi.x_in_y(rest, 1) then whole = whole + 1 end
     studying:gain_exp(assert(math.tointeger(whole)))
-    tell_user(
-      user,
-      MsgType.good,
-      string.format(locale.gettext("You learn a little about the spell: %s"), studying:name())
-    )
+    user:tell({ kind = MsgType.good, text = string.format(locale.gettext("You learn a little about the spell: %s"), studying:name()) })
   else
     user:get_magic():learn_spell(spell, user)
     -- The player may decline, since a spell can lock out other magic.
@@ -1031,7 +1013,7 @@ activities.TRAIN_PET_FINISH = function(params)
   local name = params.activity.str_values[1]
   local training = pet:get_pet_training()
   if training and user:get_skill_level(training.skill) < training.min_skill then
-    tell_user(user, MsgType.bad, string.format(locale.gettext("You lack the skill to train %s effectively."), name))
+    user:tell({ kind = MsgType.bad, text = string.format(locale.gettext("You lack the skill to train %s effectively."), name) })
     return
   end
   pet:remove_effect(effect_well_fed)
@@ -1040,11 +1022,11 @@ activities.TRAIN_PET_FINISH = function(params)
   if pet:is_bonded_to(user) then rating = rating * 2 end
   if rating < 100 and rating < gapi.rng(0, 100) then
     local text = locale.gettext("Training your %s takes time, but they haven't learned anything new yet.")
-    tell_user(user, MsgType.neutral, string.format(text, name))
+    user:tell({ kind = MsgType.neutral, text = string.format(text, name) })
   elseif training then
     pet:set_training_level(math.min(pet.training_level + 1, training.max_level))
     local text = locale.gettext("Training your %s has paid off!  They are now at training level %d/%d.")
-    tell_user(user, MsgType.good, string.format(text, name, pet.training_level, training.max_level))
+    user:tell({ kind = MsgType.good, text = string.format(text, name, pet.training_level, training.max_level) })
   end
   params.activity:set_to_null()
   pet:on_pet_bonding(user)
@@ -1159,35 +1141,35 @@ local cut_tile = function(pos, kind)
 end
 
 ---Drops what is left of a cut tile. `on_reject` gets the items that find no room there.
----@param pos TripointBubMs
----@param opts { byproducts: table[], on_reject: fun(item: Item)? }
-local drop_byproducts = function(pos, opts)
-  local drop = function(id, charges)
-    local rest = gapi.get_map():add_item(pos, gapi.create_item(id, charges))
+---@param opts { pos: TripointBubMs, byproducts: table[], on_reject: fun(item: Item)? }
+local drop_byproducts = function(opts)
+  ---@param left { id: ItypeId, charges: integer }
+  local drop = function(left)
+    local rest = gapi.get_map():add_item(opts.pos, gapi.create_item(left.id, left.charges))
     if rest and opts.on_reject then opts.on_reject(rest) end
   end
   for _, byproduct in ipairs(opts.byproducts) do
     local amount = byproduct.count + gapi.rng(byproduct.random_min, byproduct.random_max)
     if byproduct.item:obj():is_stackable() then
-      drop(byproduct.item, amount)
+      drop({ id = byproduct.item, charges = amount })
     else
       for _ = 1, amount do
-        drop(byproduct.item, -1)
+        drop({ id = byproduct.item, charges = -1 })
       end
     end
   end
 end
 
----@param user Character
 ---@param data table
-local tell_cut = function(user, data)
-  if data.message ~= "" then tell_user(user, MsgType.info, data.message) end
+function Character:tell_cut(data)
+  if data.message ~= "" then self:tell({ kind = MsgType.info, text = data.message }) end
 end
 
 ---@param params LuaActivityCallbackParams
 activities.HACKSAW_TURN = function(params)
   if params.activity.moves_left <= 0 or not use_tool(params) then return end
-  make_noise(params, {
+  make_noise({
+    params = params,
     id = "tool",
     variant = "hacksaw",
     volume = "80 dB",
@@ -1202,8 +1184,8 @@ activities.HACKSAW_FINISH = function(params)
   local pos = place_of(params)
   local data = cut_tile(pos, "hacksaw")
   if not data then return end
-  drop_byproducts(pos, { byproducts = data.byproducts })
-  tell_cut(params.user, data)
+  drop_byproducts({ pos = pos, byproducts = data.byproducts })
+  params.user:tell_cut(data)
 end
 
 ---@param params LuaActivityCallbackParams
@@ -1225,14 +1207,15 @@ activities.BOLTCUT_FINISH = function(params)
     variant = "boltcutters",
     source = params.user,
   })
-  drop_byproducts(pos, { byproducts = data.byproducts })
-  tell_cut(params.user, data)
+  drop_byproducts({ pos = pos, byproducts = data.byproducts })
+  params.user:tell_cut(data)
 end
 
 ---@param params LuaActivityCallbackParams
 activities.OXYTORCH_TURN = function(params)
   if not use_tool(params) then return end
-  make_noise(params, {
+  make_noise({
+    params = params,
     id = "tool",
     variant = "oxytorch",
     volume = "65 dB",
@@ -1249,14 +1232,15 @@ activities.OXYTORCH_FINISH = function(params)
   local data = cut_tile(pos, "oxytorch")
   if not data then return end
   -- A cut wall can reject items with no free tile nearby. The rest lands at the feet of the worker.
-  drop_byproducts(pos, {
+  drop_byproducts({
+    pos = pos,
     byproducts = data.byproducts,
     on_reject = function(item) map:add_item_unchecked(params.user:get_pos_ms(), item) end,
   })
   if one_in(2) and map:has_flammable_items_at(pos) then
     map:add_field_at(pos, field_fire:int_id(), 1, TimeDuration.from_minutes(10))
   end
-  tell_cut(params.user, data)
+  params.user:tell_cut(data)
 end
 
 ---The dug tile and the tile for the spoil.
@@ -1277,7 +1261,7 @@ local finish_digging = function(params)
   local result, spoil = table.unpack(params.activity.str_values)
   map:set_ter_at(pos, TerId.new(assert(result)):int_id())
   map:create_item_group_at(deposit, assert(spoil))
-  tire(params.user, { moves = params.activity.moves_total, kcal = 80, thirst = 720, fatigue = 360, stamina = 10 })
+  params.user:tire({ moves = params.activity.moves_total, kcal = 80, thirst = 720, fatigue = 360, stamina = 10 })
   return map:get_ter_at(pos):obj():name()
 end
 
@@ -1285,7 +1269,8 @@ end
 ---@param volume string
 local dig_noise = function(params, volume)
   if params.activity.moves_left <= 0 then return end
-  make_noise(params, {
+  make_noise({
+    params = params,
     id = "tool",
     variant = "shovel",
     volume = volume,
@@ -1296,9 +1281,8 @@ local dig_noise = function(params, volume)
 end
 
 ---Opens the coffin of a grave: bones, or something that crawls out of it.
----@param user Character
 ---@param opts { pos: TripointBubMs, deposit: TripointBubMs }
-local exhume = function(user, opts)
+function Character:exhume(opts)
   local pos = opts.pos
   local map = gapi.get_map()
   local coffin = "f_coffin_c"
@@ -1306,15 +1290,15 @@ local exhume = function(user, opts)
     local id = assert(grave_monsters[gapi.rng(1, #grave_monsters)])
     gapi.place_critter_around(MonsterTypeId.new(id), opts.deposit, 0)
     coffin = "f_coffin_o"
-    tell_user(user, MsgType.warning, locale.gettext("Something crawls out of the coffin!"))
+    self:tell({ kind = MsgType.warning, text = locale.gettext("Something crawls out of the coffin!") })
   else
-    create_items(pos, { id = item_bone_human, count = gapi.rng(5, 15) })
+    create_items({ pos = pos, id = item_bone_human, count = gapi.rng(5, 15) })
   end
   map:set_furn_at(pos, FurnId.new(coffin):int_id())
   for _, loot in ipairs({ { "allclothes", 50 }, { "grave", 25 }, { "jewelry_front", 20 } }) do
     map:scatter_item_group({ pos = pos, group = loot[1], chance = loot[2] })
   end
-  gapi.send_event("exhumes_grave", { character = user })
+  gapi.send_event("exhumes_grave", { character = self })
 end
 
 ---@param params LuaActivityCallbackParams
@@ -1324,14 +1308,10 @@ activities.DIG_TURN = function(params) dig_noise(params, "60 dB") end
 activities.DIG_FINISH = function(params)
   local pos, deposit = dug_places(params)
   local grave = gapi.get_map():get_ter_at(pos):str_id():str() == "t_grave"
-  if grave then exhume(params.user, { pos = pos, deposit = deposit }) end
+  if grave then params.user:exhume({ pos = pos, deposit = deposit }) end
   local name = finish_digging(params)
-  tell_user(
-    params.user,
-    MsgType.good,
-    grave and locale.gettext("You finish exhuming a grave.")
-      or string.format(locale.gettext("You finish digging the %s."), name)
-  )
+  params.user:tell({ kind = MsgType.good, text = grave and locale.gettext("You finish exhuming a grave.")
+      or string.format(locale.gettext("You finish digging the %s."), name) })
 end
 
 ---@param params LuaActivityCallbackParams
@@ -1340,18 +1320,17 @@ activities.DIG_CHANNEL_TURN = function(params) dig_noise(params, "70 dB") end
 ---@param params LuaActivityCallbackParams
 activities.DIG_CHANNEL_FINISH = function(params)
   local name = finish_digging(params)
-  tell_user(params.user, MsgType.good, string.format(locale.gettext("You finish digging up %s."), name))
+  params.user:tell({ kind = MsgType.good, text = string.format(locale.gettext("You finish digging up %s."), name) })
 end
 
 ---@param params LuaActivityCallbackParams
 activities.TOGGLE_GATE_FINISH = function(params) gapi.toggle_gate(place_of(params)) end
 
 ---Sounds an alarm at the feet of the user.
----@param user Character
 ---@param opts { volume: string, category: "alarm"|"music" }
-local sound_alarm = function(user, opts)
+function Character:sound_alarm(opts)
   gapi.sound({
-    pos = user:get_pos_ms(),
+    pos = self:get_pos_ms(),
     volume = opts.volume,
     category = opts.category,
     text = locale.gettext("an alarm sound!"),
@@ -1361,12 +1340,11 @@ local sound_alarm = function(user, opts)
 end
 
 ---Sends the police to the user in half an hour, unless they are on their way.
----@param user Character
-local call_police = function(user)
+function Character:call_police()
   gapi.add_timed_event({
     type = "wanted",
     delay = TimeDuration.from_minutes(30),
-    pos = user:abs_pos():to_sm(),
+    pos = self:abs_pos():to_sm(),
     once = true,
   })
 end
@@ -1429,17 +1407,13 @@ activities.LOCKPICK_FINISH = function(params)
   if perfect or pick_roll >= lock_roll then
     practice = lock_roll
     lock.open()
-    tell_user(user, MsgType.good, lock.message)
+    user:tell({ kind = MsgType.good, text = lock.message })
   elseif lock_roll > 1.5 * pick_roll and not pick:has_flag(flag_durable_lockpick) then
     destroyed = pick:mod_damage(damage_per_level)
-    tell_user(
-      user,
-      MsgType.bad,
-      destroyed and locale.gettext("The lock stumps your efforts to pick it, and you destroy your tool.")
-        or locale.gettext("The lock stumps your efforts to pick it, and you damage your tool.")
-    )
+    user:tell({ kind = MsgType.bad, text = destroyed and locale.gettext("The lock stumps your efforts to pick it, and you destroy your tool.")
+        or locale.gettext("The lock stumps your efforts to pick it, and you damage your tool.") })
   else
-    tell_user(user, MsgType.bad, locale.gettext("The lock stumps your efforts to pick it."))
+    user:tell({ kind = MsgType.bad, text = locale.gettext("The lock stumps your efforts to pick it.") })
   end
   -- A bionic does all the hard work.
   if not perfect then practice = practice + 2 ^ skill + 1 end
@@ -1447,8 +1421,8 @@ activities.LOCKPICK_FINISH = function(params)
 
   if not perfect and lock_roll + gapi.rng(1, 30) > pick_roll then
     if map:has_flag_at("ALARMED", pos) then
-      sound_alarm(user, { volume = "90 dB", category = "alarm" })
-      call_police(user)
+      user:sound_alarm({ volume = "90 dB", category = "alarm" })
+      user:call_police()
     elseif lock.vehicle and lock.vehicle:has_security_working() then
       lock.vehicle:set_alarm_on(true)
     end
@@ -1465,22 +1439,21 @@ local has_examine_action = function(pos, action)
 end
 
 ---Breaks the hacking tool, or drains the user if a bionic did the work.
----@param user Character
 ---@param opts { bionic: boolean, ruined: boolean }
-local short_circuit = function(user, opts)
-  tell_user(user, locale.gettext("You cause a short circuit!"))
+function Character:short_circuit(opts)
+  self:tell({ text = locale.gettext("You cause a short circuit!") })
   if opts.bionic then
-    user:mod_power_level(Energy.from_kilojoule(-hack_energy))
+    self:mod_power_level(Energy.from_kilojoule(-hack_energy))
   else
-    user:use_charges(item_electrohack, hack_charges)
+    self:use_charges(item_electrohack, hack_charges)
   end
   if not opts.ruined then return end
   if opts.bionic then
-    tell_user(user, MsgType.bad, locale.gettext("Your power is drained!"))
-    user:mod_power_level(Energy.from_kilojoule(-gapi.rng(hack_energy, user:get_power_level():to_kilojoule())))
+    self:tell({ kind = MsgType.bad, text = locale.gettext("Your power is drained!") })
+    self:mod_power_level(Energy.from_kilojoule(-gapi.rng(hack_energy, self:get_power_level():to_kilojoule())))
   else
-    tell_user(user, MsgType.bad, locale.gettext("Your electrohack is ruined!"))
-    user:use_amount(item_electrohack, 1)
+    self:tell({ kind = MsgType.bad, text = locale.gettext("Your electrohack is ruined!") })
+    self:use_amount(item_electrohack, 1)
   end
 end
 
@@ -1498,16 +1471,16 @@ activities.HACKING_FINISH = function(params)
   local success = math.ceil(gapi.normal_roll(level, 5))
 
   if success < 0 then
-    short_circuit(user, { bionic = params.activity.values[1] == 1, ruined = success <= -5 })
+    user:short_circuit({ bionic = params.activity.values[1] == 1, ruined = success <= -5 })
     gapi.send_event("triggers_alarm", { character = user })
-    sound_alarm(user, { volume = "120 dB", category = "music" })
-    if pos.z > 0 then call_police(user) end
+    user:sound_alarm({ volume = "120 dB", category = "music" })
+    if pos.z > 0 then user:call_police() end
   elseif success < 6 then
-    tell_user(user, locale.gettext("You fail the hack, but no alarms are triggered."))
+    user:tell({ text = locale.gettext("You fail the hack, but no alarms are triggered.") })
   elseif has_examine_action(pos, "pay_gas") then
     local routed = route_fuel(pos)
     if routed then
-      tell_user(user, locale.gettext("You hack the terminal and route all available fuel to your pump!"))
+      user:tell({ text = locale.gettext("You hack the terminal and route all available fuel to your pump!") })
       gapi.sound({
         pos = pos,
         volume = "40 dB",
@@ -1518,15 +1491,15 @@ activities.HACKING_FINISH = function(params)
         source = user,
       })
     elseif routed == false then
-      tell_user(user, locale.gettext("Nothing happens."))
+      user:tell({ text = locale.gettext("Nothing happens.") })
     end
   elseif has_examine_action(pos, "cardreader") then
-    tell_user(user, locale.gettext("You activate the panel!"))
-    tell_user(user, MsgType.good, locale.gettext("The nearby doors unlock."))
+    user:tell({ text = locale.gettext("You activate the panel!") })
+    user:tell({ kind = MsgType.good, text = locale.gettext("The nearby doors unlock.") })
     map:set_ter_at(pos, TerId.new("t_card_reader_broken"):int_id())
     map:open_locked_doors_near(pos)
   elseif has_examine_action(pos, "gunsafe_el") then
-    tell_user(user, MsgType.good, locale.gettext("The door on the safe swings open."))
+    user:tell({ kind = MsgType.good, text = locale.gettext("The door on the safe swings open.") })
     map:set_furn_at(pos, FurnId.new("f_gunsafe_o"):int_id())
   end
 end

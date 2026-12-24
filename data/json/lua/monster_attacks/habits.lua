@@ -2,7 +2,7 @@
 
 require("lua/monster_attacks/methods")
 local common = require("lua/monster_attacks/common")
-local one_in, distance, fill, whole = common.one_in, common.distance, common.fill, common.whole
+local one_in, fill, whole = common.one_in, common.fill, common.whole
 
 local effect_dazed = EffectTypeId.new("dazed")
 local effect_deaf = EffectTypeId.new("deaf")
@@ -32,13 +32,12 @@ local when = {}
 local function no_time() return TimeDuration.from_turns(0) end
 
 ---Removes this many charges of an item, or the item if it has none.
----@param item Item
 ---@param opts { charges: integer }
-local function eat(item, opts)
-  if item:is_stackable() and item.charges > opts.charges then
-    item:mod_charges(-opts.charges)
+function Item:eat_charges(opts)
+  if self:is_stackable() and self.charges > opts.charges then
+    self:mod_charges(-opts.charges)
   else
-    item:detach()
+    self:detach()
   end
 end
 
@@ -72,7 +71,7 @@ function attacks.EAT_FOOD(params)
     -- Fun limit prevents scavengers from eating feces
     local is_edible = food:get_comestible_fun() >= -20 and food:get_type() ~= egg
     if is_edible and not is_crop and not is_yours then
-      eat(food, { charges = 1 })
+      food:eat_charges({ charges = 1 })
       return true
     end
   end
@@ -138,11 +137,10 @@ function attacks.ANTQUEEN(params)
   return true
 end
 
----@param creature Creature
 ---@return boolean
-local function is_safe_from_shrieks(creature)
-  if creature:is_immune_effect(effect_deaf) then return true end
-  local who = creature:as_character()
+function Creature:is_safe_from_shrieks()
+  if self:is_immune_effect(effect_deaf) then return true end
+  local who = self:as_character()
   return who ~= nil and who:get_hearing_protection() >= safe_hearing_protection
 end
 
@@ -159,10 +157,10 @@ function attacks.SHRIEK_STUN(params)
   local map = gapi.get_map()
   local cone = map:get_cone({ from = from, to = to, range = 4, half_angle = Angle.from_degrees(20) })
   map:bash_tiles({ tiles = cone, strength = 4 })
-  local dist = distance(monster, target)
+  local dist = monster:tiles_to(target)
   for _, tile in ipairs(cone) do
     local creature = gapi.get_creature_at(tile)
-    if creature and one_in(dist // 2) and not is_safe_from_shrieks(creature) then
+    if creature and one_in(dist // 2) and not creature:is_safe_from_shrieks() then
       local duration = TimeDuration.from_turns(gapi.rng(60, 120))
       creature:add_effect(effect_dazed, duration, nil, gapi.rng(1, (15 - dist) // 3))
     end
@@ -198,7 +196,7 @@ function attacks.ABSORB_MEAT(params)
       local eaten = meat:is_stackable() and math.min(most_liters, gapi.rng(1, count)) or 1
       -- One hit point for each 100 milliliters
       monster:heal(eaten * milliliters // 100, true)
-      if eaten > 0 then eat(meat, { charges = eaten }) end
+      if eaten > 0 then meat:eat_charges({ charges = eaten }) end
       if monster:is_seen() then
         local text = locale.gettext("The %1$s absorbs the %2$s, growing larger.")
         gapi.add_msg(MsgType.warning, fill(text, monster:name(1), name))
@@ -337,7 +335,7 @@ function attacks.TINDALOS_TELEPORT(params)
       end
     end
   end
-  if distance(monster, target) <= 5 then return true end
+  if monster:tiles_to(target) <= 5 then return true end
 
   local map = gapi.get_map()
   local corners = map:find_tiles({ pos = target:get_pos_ms(), radius = 4, corner = true, empty = true })
@@ -386,10 +384,9 @@ function Monster:find_corpses()
 end
 
 ---How long the monster must charge to raise a corpse. More if it is damaged or burnt.
----@param corpse Item
 ---@return integer
-local function raise_score(corpse)
-  return (corpse:get_damage_level(4) + 1) * corpse:get_mtype():obj().hp + corpse:get_burnt()
+function Item:get_raise_score()
+  return (self:get_damage_level(4) + 1) * self:get_mtype():obj().hp + self:get_burnt()
 end
 
 ---Whether a zombie is near that the monster could raise if it died.
@@ -456,7 +453,7 @@ function attacks.RESURRECT(params)
   local ready = {}
   local lowest_score = math.huge
   for _, corpse in ipairs(corpses) do
-    local score = raise_score(corpse)
+    local score = corpse:get_raise_score()
     lowest_score = math.min(lowest_score, score)
     if score <= charge then table.insert(ready, corpse) end
   end

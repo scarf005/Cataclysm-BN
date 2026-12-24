@@ -1,8 +1,9 @@
 -- Item uses that start work on a tile, by the id that items name in `use_action`.
 
+require("lua/lib/methods")
 local helpers = require("lua/iuse/helpers")
-local charges_to_use, name_of, one_in, tell = helpers.charges_to_use, helpers.name_of, helpers.one_in, helpers.tell
-local dice, fill, is_diving, is_riding = helpers.dice, helpers.fill, helpers.is_diving, helpers.is_riding
+local one_in = helpers.one_in
+local dice, fill = helpers.dice, helpers.fill
 
 local activity_burrow = ActivityTypeId.new("ACT_BURROW")
 local activity_chop_logs = ActivityTypeId.new("ACT_CHOP_LOGS")
@@ -44,11 +45,10 @@ local ter_at = function(pos) return gapi.get_map():get_ter_at(pos):obj() end
 local is_at_avatar = function(pos) return pos == gapi.get_avatar():get_pos_ms() end
 
 ---Moves of work left for the user when up to three others help. Names the others.
----@param user Character
 ---@param moves integer
 ---@return integer
-local share_work = function(user, moves)
-  local others = user:get_crafting_helpers(3)
+function Character:share_work(moves)
+  local others = self:get_crafting_helpers(3)
   for _, other in ipairs(others) do
     gapi.add_msg(MsgType.info, fill(locale.gettext("%s helps with this task…"), other.name))
   end
@@ -65,7 +65,7 @@ local has_nails = function(pos) return not is_at_avatar(pos) and not ter_at(pos)
 ---@param params ItemUseParams
 uses.HAMMER = function(params)
   local user = params.user
-  if is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   local pos = gapi.choose_adjacent_highlight(
     locale.gettext("Pry where?"),
     locale.gettext("There is nothing to pry nearby."),
@@ -74,15 +74,15 @@ uses.HAMMER = function(params)
   if not pos then return 0 end
   if not has_nails(pos) then
     if pos == user:get_pos_ms() then
-      tell(user, { text = locale.gettext("You try to hit yourself with the hammer.") })
-      tell(user, { text = locale.gettext("But you can't touch this.") })
+      user:tell({ text = locale.gettext("You try to hit yourself with the hammer.") })
+      user:tell({ text = locale.gettext("But you can't touch this.") })
     else
-      tell(user, { kind = MsgType.info, text = locale.gettext("You can't pry that.") })
+      user:tell({ kind = MsgType.info, text = locale.gettext("You can't pry that.") })
     end
     return 0
   end
   user:assign_lua_activity({ type = activity_pry_nails, moves = 30 * moves_per_second, pos = pos })
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@class PryResult
@@ -120,11 +120,10 @@ local get_pryable = function(pos)
 end
 
 ---Sounds an alarm and sends the police in half an hour, unless they are on their way.
----@param user Character
-local raise_alarm = function(user)
-  gapi.send_event("triggers_alarm", { character = user })
+function Character:raise_alarm()
+  gapi.send_event("triggers_alarm", { character = self })
   gapi.sound({
-    pos = user:get_pos_ms(),
+    pos = self:get_pos_ms(),
     volume = "100 dB",
     category = "alarm",
     text = locale.gettext("an alarm sound!"),
@@ -134,39 +133,37 @@ local raise_alarm = function(user)
   gapi.add_timed_event({
     type = "wanted",
     delay = TimeDuration.from_minutes(30),
-    pos = user:abs_pos():to_sm(),
+    pos = self:abs_pos():to_sm(),
     once = true,
   })
 end
 
----@param user Character
 ---@param pos TripointBubMs
-local refuse_to_pry = function(user, pos)
+function Character:refuse_to_pry(pos)
   local ter = ter_at(pos)
-  if pos == user:get_pos_ms() then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You attempt to pry open your wallet but alas.  You are just too miserly.") })
+  if pos == self:get_pos_ms() then
+    self:tell({ kind = MsgType.info, text = locale.gettext("You attempt to pry open your wallet but alas.  You are just too miserly.") })
   elseif not ter:has_flag("LOCKED") and not ter.open:is_null() then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You notice the door is unlocked, so you simply open it.") })
+    self:tell({ kind = MsgType.info, text = locale.gettext("You notice the door is unlocked, so you simply open it.") })
     gapi.get_map():set_ter_at(pos, ter.open:int_id())
   else
-    tell(user, { kind = MsgType.info, text = locale.gettext("You can't pry that.") })
+    self:tell({ kind = MsgType.info, text = locale.gettext("You can't pry that.") })
   end
 end
 
 ---Opens or breaks what the user pries at.
----@param user Character
 ---@param opts { pos: TripointBubMs, pryable: Pryable, level: integer } `level` is that of the tool
-local pry = function(user, opts)
+function Character:pry(opts)
   local pos, pryable, level = opts.pos, opts.pryable, opts.level
   local data = pryable.data
-  local strength = user.str_cur
+  local strength = self.str_cur
   -- A better tool than needed makes it easier, and strength makes it faster.
   local difficulty = data.difficulty - (level - data.quality) * data.bonus_mult
-  user:mod_moves(-math.max(20, difficulty * 50 - strength * 10))
+  self:mod_moves(-math.max(20, difficulty * 50 - strength * 10))
 
   local opened, broken = data.opened, data.broken
-  if dice(4, difficulty) < dice(4, strength) then
-    tell(user, { kind = MsgType.good, text = opened.message })
+  if dice({ count = 4, sides = difficulty }) < dice({ count = 4, sides = strength }) then
+    self:tell({ kind = MsgType.good, text = opened.message })
     pryable.set(opened.result)
     if opened.volume ~= "0 dB" then
       gapi.sound({
@@ -179,16 +176,16 @@ local pry = function(user, opts)
       })
     end
     gapi.get_map():create_item_group_at(pos, opened.items)
-    if data.alarm then raise_alarm(user) end
+    if data.alarm then self:raise_alarm() end
     return
   end
 
   -- Skill, strength and a good tool keep it whole.
   if
     data.breakable
-    and dice(4, difficulty) > (dice(2, user:get_skill_level(skill_mechanics)) + dice(2, strength)) * level
+    and dice({ count = 4, sides = difficulty }) > (dice({ count = 2, sides = self:get_skill_level(skill_mechanics) }) + dice({ count = 2, sides = strength })) * level
   then
-    tell(user, { kind = MsgType.mixed, text = broken.message })
+    self:tell({ kind = MsgType.mixed, text = broken.message })
     gapi.sound({
       pos = pos,
       volume = broken.volume,
@@ -199,16 +196,16 @@ local pry = function(user, opts)
     })
     pryable.set(broken.result)
     gapi.get_map():create_item_group_at(pos, broken.items)
-    if data.alarm then raise_alarm(user) end
+    if data.alarm then self:raise_alarm() end
     return
   end
-  tell(user, { text = data.fail_message })
+  self:tell({ text = data.fail_message })
 end
 
 ---@param params ItemUseParams
 uses.CROWBAR = function(params)
   local user = params.user
-  if is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   local can_pry = function(pos) return pos ~= user:get_pos_ms() and get_pryable(pos) ~= nil end
   local pos = params.pos
   if pos == user:get_pos_ms() then
@@ -223,43 +220,43 @@ uses.CROWBAR = function(params)
   -- A claw hammer opens crates, but only a crowbar opens doors. The tool in use counts, not a better one carried.
   local pryable = pos ~= user:get_pos_ms() and get_pryable(pos) or nil
   if not pryable then
-    refuse_to_pry(user, pos)
+    user:refuse_to_pry(pos)
     return 0
   end
 
   local level = params.item:get_quality("PRY")
   if level < pryable.data.quality then
-    tell(user, { text = fill(locale.gettext("You can't get sufficient leverage to open that with your %s."), name_of(params.item)) })
+    user:tell({ text = fill(locale.gettext("You can't get sufficient leverage to open that with your %s."), params.item:full_name()) })
     user:mod_moves(10)
     return 0
   end
-  pry(user, { pos = pos, pryable = pryable, level = level })
-  return charges_to_use(params.item)
+  user:pry({ pos = pos, pryable = pryable, level = level })
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 uses.MAKEMOUND = function(params)
   local user = params.user
-  if is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   local pos = gapi.choose_adjacent(locale.gettext("Till soil where?"))
   if not pos then return 0 end
   if pos == user:get_pos_ms() then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You think about jumping on a shovel, but then change up your mind.") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("You think about jumping on a shovel, but then change up your mind.") })
     return 0
   end
   local map = gapi.get_map()
   if not map:has_flag_at("PLOWABLE", pos) or map:has_flag_at("PLANT", pos) then
-    tell(user, { text = locale.gettext("You can't churn up this ground.") })
+    user:tell({ text = locale.gettext("You can't churn up this ground.") })
     return 0
   end
-  tell(user, { text = locale.gettext("You start churning up the earth here.") })
+  user:tell({ text = locale.gettext("You start churning up the earth here.") })
   user:assign_lua_activity({
     type = activity_churn,
     moves = 180 * moves_per_second,
     pos = pos,
     item_position = user:get_item_position(params.item),
   })
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---Whether nothing but items lies on ground that can be dug.
@@ -278,9 +275,8 @@ end
 local has_items = function(pos) return #gapi.get_map():get_items_at(pos):items() > 0 end
 
 ---Lets the player choose where the excavated earth goes.
----@param user Character
 ---@return TripointBubMs?
-local choose_deposit = function(user)
+function Character:choose_deposit()
   local is_open = function(pos) return gapi.get_map():is_passable(pos) end
   local pos = gapi.choose_adjacent_highlight(
     locale.gettext("Deposit excavated materials where?"),
@@ -288,16 +284,16 @@ local choose_deposit = function(user)
     is_open
   )
   if pos and not is_open(pos) then
-    tell(user, { text = locale.gettext("You can't deposit the excavated materials onto an impassable location.") })
+    self:tell({ text = locale.gettext("You can't deposit the excavated materials onto an impassable location.") })
     return nil
   end
   return pos
 end
 
----@param params ItemUseParams
----@param opts { type: ActivityTypeId, name: string, deposit: TripointBubMs, digging: { result: TerId, items: string, time: TimeDuration } }
+---@param opts { params: ItemUseParams, type: ActivityTypeId, name: string, deposit: TripointBubMs, digging: { result: TerId, items: string, time: TimeDuration } }
 ---@return integer
-local start_digging = function(params, opts)
+local start_digging = function(opts)
+  local params = opts.params
   local user = params.user
   local pos = user:get_pos_ms()
   -- The times are for a strength of 10. A better tool saves time.
@@ -305,17 +301,16 @@ local start_digging = function(params, opts)
   seconds = math.max(10 * 60, seconds // params.item:get_quality("DIG"))
   user:assign_lua_activity({
     type = opts.type,
-    moves = share_work(user, seconds * moves_per_second),
+    moves = user:share_work(seconds * moves_per_second),
     name = opts.name,
     coords = { pos, opts.deposit },
     str_values = { opts.digging.result:str(), opts.digging.items },
   })
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---What the avatar feels about digging up a grave.
----@param user Character
-local disturb_grave = function(user)
+function Character:disturb_grave()
   local you = gapi.get_avatar()
   ---@param opts { bonus: integer, max: integer, hours: integer, decay_hours: integer }
   local feel = function(opts)
@@ -338,24 +333,24 @@ local disturb_grave = function(user)
     feel({ bonus = -50, max = -100, hours = 48, decay_hours = 12 })
     if one_in(3) then you:vomit() end
   elseif you:has_trait(trait_psychopath) then
-    tell(user, { kind = MsgType.good, text = locale.gettext("Exhuming a grave is fun now, where there is no one to object.") })
+    self:tell({ kind = MsgType.good, text = locale.gettext("Exhuming a grave is fun now, where there is no one to object.") })
     feel({ bonus = 25, max = 50, hours = 2, decay_hours = 1 })
   elseif not you:has_trait(trait_eatdead) and not you:has_trait(trait_saprovore) then
-    tell(user, { kind = MsgType.bad, text = locale.gettext("Exhuming this grave is utterly disgusting!") })
+    self:tell({ kind = MsgType.bad, text = locale.gettext("Exhuming this grave is utterly disgusting!") })
     feel({ bonus = -25, max = -50, hours = 2, decay_hours = 1 })
-    if one_in(5) then user:vomit() end
+    if one_in(5) then self:vomit() end
   end
 end
 
 ---@param params ItemUseParams
 uses.DIG = function(params)
   local user = params.user
-  if is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   local pos = user:get_pos_ms()
   local ground = ter_at(pos)
   local digging = ground:get_dig_data()
   if not digging or not is_clear_ground(pos) or (has_items(pos) and ground:str_id() ~= terrain_grave_new) then
-    tell(user, { text = locale.gettext(
+    user:tell({ text = locale.gettext(
         "You can't dig a pit in this location.  Ensure it is clear diggable ground with no items or obstacles."
       ) })
     return 0
@@ -363,14 +358,15 @@ uses.DIG = function(params)
   local is_grave = ground:str_id() == terrain_grave
   -- This counts every tool at hand, unlike the time.
   if user:crafting_inventory():max_quality("DIG") < digging.quality then
-    tell(user, { text = is_grave and locale.gettext("You can't exhume a grave without a better digging tool.")
+    user:tell({ text = is_grave and locale.gettext("You can't exhume a grave without a better digging tool.")
         or locale.gettext("You don't have a good enough digging tool to dig there!") })
     return 0
   end
-  local deposit = choose_deposit(user)
+  local deposit = user:choose_deposit()
   if not deposit then return 0 end
-  if is_grave then disturb_grave(user) end
-  return start_digging(params, {
+  if is_grave then user:disturb_grave() end
+  return start_digging({
+    params = params,
     type = activity_dig,
     name = is_grave and "grave" or ground:name(),
     deposit = deposit,
@@ -382,26 +378,28 @@ end
 ---@param params ItemUseParams
 uses.DIG_CHANNEL = function(params)
   local user = params.user
-  if is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   local pos = user:get_pos_ms()
-  local is_flowing = function(x, y)
-    return gapi.get_map():has_flag_at("CURRENT", pos + TripointRelMs.new(x, y, 0))
+  ---@param step { x: integer, y: integer }
+  local is_flowing = function(step)
+    return gapi.get_map():has_flag_at("CURRENT", pos + TripointRelMs.new(step.x, step.y, 0))
   end
   local digging = ter_at(pos):get_dig_data()
   if
     not digging
     or not is_clear_ground(pos)
     or has_items(pos)
-    or not (is_flowing(0, -1) or is_flowing(0, 1) or is_flowing(1, 0) or is_flowing(-1, 0))
+    or not (is_flowing({ x = 0, y = -1 }) or is_flowing({ x = 0, y = 1 }) or is_flowing({ x = 1, y = 0 }) or is_flowing({ x = -1, y = 0 }))
   then
-    tell(user, { text = locale.gettext(
+    user:tell({ text = locale.gettext(
         "You can't dig a channel in this location.  Ensure it is clear diggable ground with no items or obstacles, adjacent to flowing water."
       ) })
     return 0
   end
-  local deposit = choose_deposit(user)
+  local deposit = user:choose_deposit()
   if not deposit then return 0 end
-  return start_digging(params, {
+  return start_digging({
+    params = params,
     type = activity_dig_channel,
     name = ter_at(pos):name(),
     deposit = deposit,
@@ -416,7 +414,7 @@ local can_fill = function(pos) return not is_at_avatar(pos) and not ter_at(pos).
 ---@param params ItemUseParams
 uses.FILL_PIT = function(params)
   local user = params.user
-  if is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   local pos = gapi.choose_adjacent_highlight(
     locale.gettext("Fill which pit or mound?"),
     locale.gettext("There is no pit or mound to fill nearby."),
@@ -424,23 +422,23 @@ uses.FILL_PIT = function(params)
   )
   if not pos then return 0 end
   if not can_fill(pos) then
-    tell(user, { kind = MsgType.info, text = pos == user:get_pos_ms() and locale.gettext("You decide not to bury yourself that early.")
+    user:tell({ kind = MsgType.info, text = pos == user:get_pos_ms() and locale.gettext("You decide not to bury yourself that early.")
         or locale.gettext("There is nothing to fill.") })
     return 0
   end
   user:assign_lua_activity({
     type = activity_fill_pit,
-    moves = share_work(user, ter_at(pos).fill_minutes * moves_per_minute),
+    moves = user:share_work(ter_at(pos).fill_minutes * moves_per_minute),
     pos = pos,
     item_position = user:get_item_position(params.item),
   })
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 uses.CLEAR_RUBBLE = function(params)
   local user = params.user
-  if is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   local is_rubble = function(pos) return gapi.get_map():has_flag_at("RUBBLE", pos) end
   local pos = gapi.choose_adjacent_highlight(
     locale.gettext("Clear rubble where?"),
@@ -449,26 +447,26 @@ uses.CLEAR_RUBBLE = function(params)
   )
   if not pos then return 0 end
   if not is_rubble(pos) then
-    tell(user, { kind = MsgType.bad, text = locale.gettext("There's no rubble to clear.") })
+    user:tell({ kind = MsgType.bad, text = locale.gettext("There's no rubble to clear.") })
     return 0
   end
   local speed = math.max(params.item:get_quality("DIG") - 1, 1)
   user:assign_lua_activity({
     type = activity_clear_rubble,
-    moves = share_work(user, 30 * moves_per_second) // speed,
+    moves = user:share_work(30 * moves_per_second) // speed,
     index = speed,
     pos = pos,
   })
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---Starts to break rock or pavement. Returns whether it did.
----@param params ItemUseParams
----@param opts { type: ActivityTypeId, question: string, refusal: string, text: string, time: TimeDuration, seconds_per_strength: integer, keeps_tool: boolean }
+---@param opts { params: ItemUseParams, type: ActivityTypeId, question: string, refusal: string, text: string, time: TimeDuration, seconds_per_strength: integer, keeps_tool: boolean }
 ---@return boolean
-local start_mining = function(params, opts)
+local start_mining = function(opts)
+  local params = opts.params
   local user = params.user
-  if is_riding(user) or is_diving(user) then return false end
+  if user:is_kept_by_riding() or user:is_kept_by_diving() then return false end
   local pos = params.pos
   if pos == user:get_pos_ms() then
     local chosen = gapi.choose_adjacent(opts.question)
@@ -477,11 +475,11 @@ local start_mining = function(params, opts)
   end
   local map = gapi.get_map()
   if not map:has_flag_at("MINEABLE", pos) then
-    tell(user, { kind = MsgType.info, text = opts.refusal })
+    user:tell({ kind = MsgType.info, text = opts.refusal })
     return false
   end
   if map:get_vehicle_at(pos) then
-    tell(user, { text = locale.gettext("There's a vehicle in the way!") })
+    user:tell({ text = locale.gettext("There's a vehicle in the way!") })
     return false
   end
   local missing_strength = max_mining_strength - math.min(user.str_cur, max_mining_strength)
@@ -490,18 +488,19 @@ local start_mining = function(params, opts)
   if map:move_cost(pos) == 2 then moves = moves // 2 end
   user:assign_lua_activity({
     type = opts.type,
-    moves = share_work(user, moves),
+    moves = user:share_work(moves),
     pos = pos,
     tools = opts.keeps_tool and { params.item } or nil,
   })
-  tell(user, { text = fill(opts.text, ter_at(pos):name(), name_of(params.item)) })
+  user:tell({ text = fill(opts.text, ter_at(pos):name(), params.item:full_name()) })
   return true
 end
 
 ---@param params ItemUseParams
 uses.JACKHAMMER = function(params)
   if not params.user:has_enough_charges(params.item) then return 0 end
-  local started = start_mining(params, {
+  local started = start_mining({
+    params = params,
     type = activity_jackhammer,
     question = locale.gettext("Drill where?"),
     refusal = locale.gettext("You can't drill there."),
@@ -510,13 +509,14 @@ uses.JACKHAMMER = function(params)
     seconds_per_strength = 75,
     keeps_tool = true,
   })
-  return started and charges_to_use(params.item) or 0
+  return started and params.item:charges_per_use() or 0
 end
 
 ---@param params ItemUseParams
 uses.PICKAXE = function(params)
   if params.user:is_npc() then return 0 end
-  start_mining(params, {
+  start_mining({
+    params = params,
     type = activity_pickaxe,
     question = locale.gettext("Mine where?"),
     refusal = locale.gettext("You can't mine there."),
@@ -533,7 +533,8 @@ end
 ---@param params ItemUseParams
 uses.BURROW = function(params)
   if params.user:is_npc() then return 0 end
-  start_mining(params, {
+  start_mining({
+    params = params,
     type = activity_burrow,
     question = locale.gettext("Burrow where?"),
     refusal = locale.gettext("You can't burrow there."),
@@ -545,22 +546,20 @@ uses.BURROW = function(params)
   return 0
 end
 
----@param item Item
 ---@return boolean
-local is_log = function(item) return item:get_type() == item_log end
+function Item:is_log() return self:get_type() == item_log end
 
 ---Takes away a log that the user stands on or, failing that, that the player chooses.
----@param user Character
 ---@return boolean
-local take_log = function(user)
-  local pos = user:get_pos_ms()
+function Character:take_log()
+  local pos = self:get_pos_ms()
   for _, item in ipairs(gapi.get_map():get_items_at(pos):items()) do
-    if is_log(item) then
+    if item:is_log() then
       item:detach()
       return true
     end
   end
-  local log = user:is_avatar() and gapi.choose_item({ title = locale.gettext("Cut up what?"), filter = is_log })
+  local log = self:is_avatar() and gapi.choose_item({ title = locale.gettext("Cut up what?"), filter = Item.is_log })
   if log then log:detach() end
   return log ~= nil and log ~= false
 end
@@ -568,29 +567,29 @@ end
 ---@param params ItemUseParams
 uses.LUMBER = function(params)
   local user = params.user
-  if is_riding(user) then return 0 end
-  if not take_log(user) then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You do not have that item!") })
+  if user:is_kept_by_riding() then return 0 end
+  if not user:take_log() then
+    user:tell({ kind = MsgType.info, text = locale.gettext("You do not have that item!") })
     return 0
   end
-  tell(user, { text = locale.gettext("You cut the log into planks.") })
+  user:tell({ text = locale.gettext("You cut the log into planks.") })
   user:assign_lua_activity({ type = activity_chop_planks, moves = 20 * moves_per_minute, pos = user:get_pos_ms() })
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
----@param params ItemUseParams
----@param opts { type: ActivityTypeId, pos: TripointBubMs }
+---@param opts { params: ItemUseParams, type: ActivityTypeId, pos: TripointBubMs }
 ---@return integer
-local start_chopping = function(params, opts)
+local start_chopping = function(opts)
+  local params = opts.params
   local user = params.user
   user:assign_lua_activity({
     type = opts.type,
-    moves = share_work(user, user:chop_moves(params.item)),
+    moves = user:share_work(user:chop_moves(params.item)),
     pos = opts.pos,
     item_position = user:get_item_position(params.item),
     tools = { params.item },
   })
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param pos TripointBubMs
@@ -600,7 +599,7 @@ local is_tree = function(pos) return not is_at_avatar(pos) and gapi.get_map():ha
 ---@param params ItemUseParams
 uses.CHOP_TREE = function(params)
   local user = params.user
-  if is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   local pos = gapi.choose_adjacent_highlight(
     locale.gettext("Chop down which tree?"),
     locale.gettext("There is no tree to chop down nearby."),
@@ -608,11 +607,11 @@ uses.CHOP_TREE = function(params)
   )
   if not pos then return 0 end
   if not is_tree(pos) then
-    tell(user, { kind = MsgType.info, text = pos == user:get_pos_ms() and locale.gettext("You're not stern enough to shave yourself with THIS.")
+    user:tell({ kind = MsgType.info, text = pos == user:get_pos_ms() and locale.gettext("You're not stern enough to shave yourself with THIS.")
         or locale.gettext("You can't chop down that.") })
     return 0
   end
-  return start_chopping(params, { type = activity_chop_tree, pos = pos })
+  return start_chopping({ params = params, type = activity_chop_tree, pos = pos })
 end
 
 ---@param pos TripointBubMs
@@ -625,7 +624,7 @@ end
 ---@param params ItemUseParams
 uses.CHOP_LOGS = function(params)
   local user = params.user
-  if is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   local pos = gapi.choose_adjacent_highlight(
     locale.gettext("Chop which tree trunk?"),
     locale.gettext("There is no tree trunk to chop nearby."),
@@ -633,10 +632,10 @@ uses.CHOP_LOGS = function(params)
   )
   if not pos then return 0 end
   if not is_trunk(pos) then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You can't chop that.") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("You can't chop that.") })
     return 0
   end
-  return start_chopping(params, { type = activity_chop_logs, pos = pos })
+  return start_chopping({ params = params, type = activity_chop_logs, pos = pos })
 end
 
 ---What the user thinks of a fishing spot, by its rank from 1 to 5.
@@ -653,24 +652,24 @@ end
 ---@param params ItemUseParams
 uses.FISH_ROD = function(params)
   local user = params.user
-  if user:is_npc() or is_riding(user) then return 0 end
+  if user:is_npc() or user:is_kept_by_riding() then return 0 end
   local map = gapi.get_map()
   for _, pos in ipairs(map:points_in_radius(user:get_pos_ms(), 1)) do
     local rank = map:has_flag_at("FISHABLE", pos) and gapi.good_fishing_spot(pos) or 0
     if rank > 0 then
-      tell(user, { kind = MsgType.info, text = describe_spot(rank) })
-      tell(user, { text = locale.gettext("You cast your line and wait to hook something…") })
+      user:tell({ kind = MsgType.info, text = describe_spot(rank) })
+      user:tell({ text = locale.gettext("You cast your line and wait to hook something…") })
       user:assign_lua_activity({
         type = activity_fish,
         duration = TimeDuration.from_hours(5),
-        name = name_of(params.item),
+        name = params.item:full_name(),
         pos = pos,
         tools = { params.item },
       })
       return 0
     end
   end
-  tell(user, { kind = MsgType.info, text = locale.gettext("You can't fish there!") })
+  user:tell({ kind = MsgType.info, text = locale.gettext("You can't fish there!") })
   return 0
 end
 

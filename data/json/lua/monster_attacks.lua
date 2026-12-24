@@ -4,8 +4,8 @@
 ---@class MonsterAttackParams
 ---@field monster Monster
 
+require("lua/monster_attacks/methods")
 local common = require("lua/monster_attacks/common")
-local distance, avatar_sees, sound = common.distance, common.avatar_sees, common.sound
 
 local effect_ai_controlled = EffectTypeId.new("ai_controlled")
 local effect_attention = EffectTypeId.new("attention")
@@ -27,20 +27,21 @@ local species_blob = SpeciesTypeId.new("BLOB")
 local function say(lines, msg_type) gapi.add_msg(msg_type or MsgType.neutral, lines[gapi.rng(1, #lines)]) end
 
 ---The monster spends its moves on a cry that alerts others. Always returns true.
----@param z Monster
 ---@param opts { moves: integer, volume: string, text: string, id: string, variant: string }
 ---@return boolean
-local function cry(z, opts)
-  z:mod_moves(-opts.moves)
-  sound(z, { volume = opts.volume, category = "alert", text = opts.text, id = opts.id, variant = opts.variant })
+function Monster:cry(opts)
+  self:mod_moves(-opts.moves)
+  self:make_sound({ volume = opts.volume, category = "alert", text = opts.text, id = opts.id, variant = opts.variant })
   return true
 end
 
-local function spread_haze(z, radius)
+---Fills the tiles around the monster with fungal haze.
+---@param opts { radius: integer }
+function Monster:spread_haze(opts)
   local map = gapi.get_map()
   local haze = FieldTypeId.new("fd_fungal_haze"):int_id()
   local age = TimeDuration.from_turns(0)
-  for _, p in ipairs(map:points_in_radius(z:get_pos_ms(), radius)) do
+  for _, p in ipairs(map:points_in_radius(self:get_pos_ms(), opts.radius)) do
     map:add_field_at(p, haze, gapi.rng(1, 2), age)
   end
 end
@@ -52,36 +53,30 @@ local when = {}
 when.SHRIEK = { target_within = 4 }
 ---@param params MonsterAttackParams
 function attacks.SHRIEK(params)
-  local z = params.monster
-  return cry(
-    z,
-    { moves = 240, volume = "120 dB", text = locale.gettext("a terrible shriek!"), id = "shout", variant = "shriek" }
-  )
+  local monster = params.monster
+  return monster:cry({ moves = 240, volume = "120 dB", text = locale.gettext("a terrible shriek!"), id = "shout", variant = "shriek" })
 end
 
 when.SHRIEK_ALERT = { can_act = true, without_effect = "shrieking", target_within = 15 }
 ---@param params MonsterAttackParams
 function attacks.SHRIEK_ALERT(params)
-  local z = params.monster
-  if avatar_sees(z) then gapi.add_msg(string.format(locale.gettext("The %s begins shrieking!"), z:name(1))) end
-  cry(z, { moves = 150, volume = "120 dB", text = locale.gettext("a piercing wail!"), id = "shout", variant = "wail" })
-  z:add_effect(effect_shrieking, TimeDuration.from_minutes(1))
+  local monster = params.monster
+  if monster:is_seen() then gapi.add_msg(string.format(locale.gettext("The %s begins shrieking!"), monster:name(1))) end
+  monster:cry({ moves = 150, volume = "120 dB", text = locale.gettext("a piercing wail!"), id = "shout", variant = "wail" })
+  monster:add_effect(effect_shrieking, TimeDuration.from_minutes(1))
   return true
 end
 
 when.HOWL = { target_within = 4 }
 ---@param params MonsterAttackParams
 function attacks.HOWL(params)
-  local z = params.monster
-  cry(
-    z,
-    { moves = 200, volume = "100 dB", text = locale.gettext("an ear-piercing howl!"), id = "shout", variant = "howl" }
-  )
+  local monster = params.monster
+  monster:cry({ moves = 200, volume = "100 dB", text = locale.gettext("an ear-piercing howl!"), id = "shout", variant = "howl" })
   -- A friendly howler may win over one other of its kind.
-  if z.friendly ~= 0 then
-    for _, other in ipairs(gapi.get_monsters_if({ type_ids = { z:get_type() } })) do
+  if monster.friendly ~= 0 then
+    for _, other in ipairs(gapi.get_monsters_if({ type_ids = { monster:get_type() } })) do
       if gapi.rng(0, 3) == 0 then
-        other.friendly = z.friendly
+        other.friendly = monster.friendly
         break
       end
     end
@@ -92,10 +87,10 @@ end
 when.RATTLE = { avatar_within = 4, sees_avatar = true }
 ---@param params MonsterAttackParams
 function attacks.RATTLE(params)
-  local z = params.monster
+  local monster = params.monster
   -- The snake rattles at the avatar, not at its attack target.
-  if z.friendly ~= 0 and distance(z, gapi.get_avatar()) > 1 then return false end
-  return cry(z, {
+  if monster.friendly ~= 0 and monster:tiles_to(gapi.get_avatar()) > 1 then return false end
+  return monster:cry({
     moves = 20,
     volume = "60 dB",
     text = locale.gettext("a sibilant rattling sound!"),
@@ -106,31 +101,31 @@ end
 
 ---@param params MonsterAttackParams
 function attacks.FUNGUS_HAZE(params)
-  local z = params.monster
+  local monster = params.monster
   --~ That spore sound again
-  sound(z, { volume = "60 dB", category = "combat", text = locale.gettext("Pouf!"), id = "misc", variant = "puff" })
-  if avatar_sees(z) then
+  monster:make_sound({ volume = "60 dB", category = "combat", text = locale.gettext("Pouf!"), id = "misc", variant = "puff" })
+  if monster:is_seen() then
     gapi.add_msg(
       MsgType.info,
-      string.format(locale.gettext("The %s pulses, and fresh fungal material bursts forth."), z:name(1))
+      string.format(locale.gettext("The %s pulses, and fresh fungal material bursts forth."), monster:name(1))
     )
   end
-  z:mod_moves(-150)
-  spread_haze(z, 3)
+  monster:mod_moves(-150)
+  monster:spread_haze({ radius = 3 })
   return true
 end
 
 -- Fungal fire-suppressor: puts out nearby fire, or else spreads haze.
 ---@param params MonsterAttackParams
 function attacks.FUNGUS_BIG_BLOSSOM(params)
-  local z = params.monster
+  local monster = params.monster
   local map = gapi.get_map()
-  local seen = avatar_sees(z)
+  local seen = monster:is_seen()
   local fire = FieldTypeId.new("fd_fire"):int_id()
   local smoke = FieldTypeId.new("fd_smoke"):int_id()
   local haze = FieldTypeId.new("fd_fungal_haze"):int_id()
   local firealarm = false
-  for _, p in ipairs(map:points_in_radius(z:get_pos_ms(), 6)) do
+  for _, p in ipairs(map:points_in_radius(monster:get_pos_ms(), 6)) do
     if map:get_field_int_at(p, fire) ~= 0 then firealarm = true end
     if firealarm then
       map:remove_field_at(p, fire)
@@ -139,42 +134,36 @@ function attacks.FUNGUS_BIG_BLOSSOM(params)
     end
   end
   if firealarm then
-    if seen then gapi.add_msg(MsgType.warning, string.format(locale.gettext("The %s suddenly inhales!"), z:name(1))) end
+    if seen then gapi.add_msg(MsgType.warning, string.format(locale.gettext("The %s suddenly inhales!"), monster:name(1))) end
     --~ Sound of a giant fungal blossom inhaling
-    sound(
-      z,
-      { volume = "80 dB", category = "combat", text = locale.gettext("WOOOSH!"), id = "misc", variant = "inhale" }
-    )
+    monster:make_sound({ volume = "80 dB", category = "combat", text = locale.gettext("WOOOSH!"), id = "misc", variant = "inhale" })
     if seen then
       gapi.add_msg(
         MsgType.bad,
-        string.format(locale.gettext("The %s discharges an immense flow of spores, smothering the flames!"), z:name(1))
+        string.format(locale.gettext("The %s discharges an immense flow of spores, smothering the flames!"), monster:name(1))
       )
     end
     --~ Sound of a giant fungal blossom blowing out the dangerous fire!
-    sound(
-      z,
-      { volume = "80 dB", category = "combat", text = locale.gettext("POUFF!"), id = "misc", variant = "exhale" }
-    )
+    monster:make_sound({ volume = "80 dB", category = "combat", text = locale.gettext("POUFF!"), id = "misc", variant = "exhale" })
     return true
   end
   --~ That spore sound, much louder
-  sound(z, { volume = "70 dB", category = "combat", text = locale.gettext("POUF"), id = "misc", variant = "puff" })
+  monster:make_sound({ volume = "70 dB", category = "combat", text = locale.gettext("POUF"), id = "misc", variant = "puff" })
   if seen then
     gapi.add_msg(
       MsgType.info,
-      string.format(locale.gettext("The %s pulses, and fresh fungal material bursts forth!"), z:name(1))
+      string.format(locale.gettext("The %s pulses, and fresh fungal material bursts forth!"), monster:name(1))
     )
   end
-  z:mod_moves(-150)
-  spread_haze(z, 12)
+  monster:mod_moves(-150)
+  monster:spread_haze({ radius = 12 })
   return true
 end
 
 when.SLIMESPRING = { avatar_within = 30 }
 ---@param params MonsterAttackParams
 function attacks.SLIMESPRING(params)
-  local z = params.monster
+  local monster = params.monster
   local you = gapi.get_avatar()
   -- This morale buff effect could get spammy
   if you:get_morale_level() <= 1 then
@@ -186,7 +175,7 @@ function attacks.SLIMESPRING(params)
     }, MsgType.good)
     you:add_morale(morale_support, 10, 50, TimeDuration.from_hours(1), TimeDuration.from_minutes(30), false)
   end
-  if distance(z, you) > 3 or not z:sees(you) then return true end
+  if monster:tiles_to(you) > 3 or not monster:sees(you) then return true end
   if not (you:has_effect(effect_bleed) or you:has_effect(effect_bite)) then return true end
   --~ Lowercase is intended: they're small voices.
   gapi.add_msg(locale.gettext('"let me help!"'))
@@ -212,15 +201,15 @@ end
 when.DARKMAN = { friendly = false, avatar_within = 40 }
 ---@param params MonsterAttackParams
 function attacks.DARKMAN(params)
-  local z = params.monster
+  local monster = params.monster
   local you = gapi.get_avatar()
-  if not z:sees(you) then return true end
-  local shadow = gapi.place_critter_around(mon_shadow, z:get_pos_ms(), 1)
+  if not monster:sees(you) then return true end
+  local shadow = gapi.place_critter_around(mon_shadow, monster:get_pos_ms(), 1)
   if shadow then
-    z:mod_moves(-10)
-    shadow:make_ally(z)
-    if you:sees(z) then
-      gapi.add_msg(MsgType.warning, string.format(locale.gettext("A shadow splits from the %s!"), z:name(1)))
+    monster:mod_moves(-10)
+    shadow:make_ally(monster)
+    if you:sees(monster) then
+      gapi.add_msg(MsgType.warning, string.format(locale.gettext("A shadow splits from the %s!"), monster:name(1)))
     end
   end
   say({
@@ -240,9 +229,9 @@ end
 when.CALLBLOBS = { friendly = false }
 ---@param params MonsterAttackParams
 function attacks.CALLBLOBS(params)
-  local z = params.monster
+  local monster = params.monster
   local enemy = gapi.get_avatar():get_pos_ms()
-  local posts = gapi.closest_points_first(z:get_pos_ms(), 3)
+  local posts = gapi.closest_points_first(monster:get_pos_ms(), 3)
   local blobs = {}
   for _, blob in ipairs(gapi.get_monsters_if({ species_ids = { species_blob } })) do
     if blob:get_type() ~= mon_blob_brain then table.insert(blobs, blob) end
@@ -261,9 +250,9 @@ end
 
 ---@param params MonsterAttackParams
 function attacks.DANCE(params)
-  local z = params.monster
-  if avatar_sees(z) then
-    local name = z:name(1)
+  local monster = params.monster
+  if monster:is_seen() then
+    local name = monster:name(1)
     say({
       string.format(locale.gettext("The %s swings its arms from side to side!"), name),
       string.format(locale.gettext("The %s does some fancy footwork!"), name),
@@ -283,13 +272,13 @@ end
 when.COMMAND_BUFF = { has_target = true }
 ---@param params MonsterAttackParams
 function attacks.COMMAND_BUFF(params)
-  local z = params.monster
-  local enemy = z:attack_target()
+  local monster = params.monster
+  local enemy = monster:attack_target()
   if not enemy then return false end
   local to = enemy:get_pos_ms()
   local half_max = gapi.get_effect_max_duration(effect_command_buff) / 2
   local aggroed = 0
-  local allies = gapi.get_monsters_if({ within = { pos = z:get_pos_ms(), range = 30 }, friendly_to = { z } })
+  local allies = gapi.get_monsters_if({ within = { pos = monster:get_pos_ms(), range = 30 }, friendly_to = { monster } })
   for _, ally in ipairs(allies) do
     local left = ally:get_effect_dur(effect_command_buff)
     if left < half_max then ally:add_effect(effect_command_buff, half_max - left) end
@@ -299,10 +288,10 @@ function attacks.COMMAND_BUFF(params)
     end
   end
   if aggroed > 0 and enemy:is_avatar() then
-    if enemy:sees(z) then
+    if enemy:sees(monster) then
       gapi.add_msg(
         MsgType.warning,
-        string.format(locale.gettext("%s points in your direction."), z:disp_name(false, true))
+        string.format(locale.gettext("%s points in your direction."), monster:disp_name(false, true))
       )
     end
     if aggroed > 25 then
@@ -317,10 +306,10 @@ end
 when.RATKING = { friendly = false, avatar_within = 50 }
 ---@param params MonsterAttackParams
 function attacks.RATKING(params)
-  local z = params.monster
+  local monster = params.monster
   local you = gapi.get_avatar()
   -- Z-level ratting is disabled or it can get silly.
-  if z:get_pos_ms().z ~= you:get_pos_ms().z then return false end
+  if monster:get_pos_ms().z ~= you:get_pos_ms().z then return false end
   say({
     locale.gettext('"YOU… ARE FILTH…"'),
     locale.gettext('"VERMIN… YOU ARE VERMIN…"'),
@@ -328,19 +317,19 @@ function attacks.RATKING(params)
     locale.gettext('"WE… WILL FEAST… UPON YOU…"'),
     locale.gettext('"FOUL INTERLOPER…"'),
   }, MsgType.warning)
-  if distance(z, you) <= 10 then you:add_effect(effect_rat, TimeDuration.from_minutes(3)) end
+  if monster:tiles_to(you) <= 10 then you:add_effect(effect_rat, TimeDuration.from_minutes(3)) end
   return true
 end
 
 -- Breathers multiply only near a hub.
 ---@param params MonsterAttackParams
 function attacks.BREATHE(params)
-  local z = params.monster
+  local monster = params.monster
   -- It takes a while
-  z:mod_moves(-100)
-  local able = z:get_type() == mon_breather_hub
+  monster:mod_moves(-100)
+  local able = monster:get_type() == mon_breather_hub
   if not able then
-    for _, p in ipairs(gapi.get_map():points_in_radius(z:get_pos_ms(), 3)) do
+    for _, p in ipairs(gapi.get_map():points_in_radius(monster:get_pos_ms(), 3)) do
       local mon = gapi.get_monster_at(p)
       if mon and mon:get_type() == mon_breather_hub then
         able = true
@@ -349,10 +338,10 @@ function attacks.BREATHE(params)
     end
   end
   if not able then return true end
-  local spawned = gapi.place_critter_around(mon_breather, z:get_pos_ms(), 1)
+  local spawned = gapi.place_critter_around(mon_breather, monster:get_pos_ms(), 1)
   if spawned then
     spawned:reset_special("BREATHE")
-    spawned:make_ally(z)
+    spawned:make_ally(monster)
   end
   return true
 end
@@ -360,10 +349,10 @@ end
 when.STARE = { friendly = false }
 ---@param params MonsterAttackParams
 function attacks.STARE(params)
-  local z = params.monster
+  local monster = params.monster
   local you = gapi.get_avatar()
-  z:mod_moves(-200)
-  if not z:sees(you) then return true end
+  monster:mod_moves(-200)
+  if not monster:sees(you) then return true end
   -- Dimensional effects don't take against dimensionally anchored foes.
   if
     you:worn_with_flag(flag_dimensional_anchor, BodyPartTypeIntId.new(BodyPartTypeId.NULL_ID()))
@@ -372,8 +361,8 @@ function attacks.STARE(params)
     gapi.add_msg(MsgType.warning, locale.gettext("You feel a strange reverberation across your body."))
     return true
   end
-  if you:sees(z) then
-    gapi.add_msg(MsgType.bad, string.format(locale.gettext("The %s stares at you, and you shudder."), z:name(1)))
+  if you:sees(monster) then
+    gapi.add_msg(MsgType.bad, string.format(locale.gettext("The %s stares at you, and you shudder."), monster:name(1)))
   else
     gapi.add_msg(MsgType.bad, locale.gettext("You feel like you're being watched, it makes you sick."))
   end
@@ -383,18 +372,18 @@ end
 
 ---@param params MonsterAttackParams
 function attacks.GROW_VINE(params)
-  local z = params.monster
+  local monster = params.monster
   -- Friendly vines keep the area around you free, so you can move.
-  if z.friendly ~= 0 and distance(z, gapi.get_avatar()) <= 3 then return false end
-  z:mod_moves(-100)
+  if monster.friendly ~= 0 and monster:tiles_to(gapi.get_avatar()) <= 3 then return false end
+  monster:mod_moves(-100)
   -- Attempt to fill up to 8 surrounding tiles.  The limit is rolled again for each.
   local i = 0
   while i < gapi.rng(1, 8) do
-    local vine = gapi.place_critter_around(mon_creeper_vine, z:get_pos_ms(), 1)
+    local vine = gapi.place_critter_around(mon_creeper_vine, monster:get_pos_ms(), 1)
     if vine then
-      vine:make_ally(z)
+      vine:make_ally(monster)
       -- The goal of a vine is the position of its parent hub.
-      vine:set_move_target(z:get_pos_ms())
+      vine:set_move_target(monster:get_pos_ms())
     end
     i = i + 1
   end

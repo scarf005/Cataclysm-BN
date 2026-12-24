@@ -1,7 +1,7 @@
 -- Examine actions of vending machines and elevators.
 
 local common = require("lua/examine_common")
-local fill, furn_name = common.fill, common.furn_name
+local fill = common.fill
 
 local item_card = ItypeId.new("cash_card")
 
@@ -75,7 +75,7 @@ examine.vending = function(params)
       })
     end
     return {
-      title = furn_name(map, pos),
+      title = map:furn_name_at(pos),
       stats = { { key = "money", label = locale.gettext("Money left:"), value = gapi.format_money(money) } },
       rows = rows,
     }
@@ -136,7 +136,7 @@ local choose_level = function(pos)
     if gapi.nearest_tile_with_flag({ pos = there, flag = flag_elevator, radius = max_misalign }) then
       local name = gapi.overmap_terrain_name(TripointAbsOmt.new(square.x, square.y, level))
       local here = level == pos.z and locale.gettext(" (this floor)") or ""
-      common.add_choice(menu, { text = string.format("%3iF %s%s", level, name, here), enable = level ~= pos.z })
+      menu:add_choice({ text = string.format("%3iF %s%s", level, name, here), enable = level ~= pos.z })
       table.insert(levels, level)
     end
   end

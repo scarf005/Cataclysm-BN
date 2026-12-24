@@ -1,5 +1,6 @@
 -- Work on weapons and other gear: reloading, attaching a gun mod, mending a fault, and enchanting.
 
+require("lua/lib/methods")
 local common = require("lua/activities/common")
 local format = common.format
 
@@ -14,17 +15,12 @@ local damage_per_level = 1000
 -- Mending these faults cleans the gun.
 local faults_of_dirt = { fault_gun_blackpowder = true, fault_gun_dirt = true }
 
----@param item Item
----@return string
-local name_of = function(item) return item:tname(1, true, 0) end
-
----@param user Character
 ---@param gun Item
-local make_reload_noise = function(user, gun)
+function Character:make_reload_noise(gun)
   local kind = gun:get_type():obj():slot_gun()
   local volume = kind.reload_noise_volume:to_decibel()
   if volume <= 0 then return end
-  local pos = user:get_pos_ms()
+  local pos = self:get_pos_ms()
   local variant = gun:get_type():str()
   gapi.sound({
     pos = pos,
@@ -51,10 +47,10 @@ local reload_finish = function(params)
     return
   end
 
-  local ammo_name = name_of(ammo)
+  local ammo_name = ammo:full_name()
   local has_speedloader = ammo:has_flag(flag_speedloader)
   if not gear:load_ammo({ user = user, ammo = ammo, count = count }) then
-    gapi.add_msg(MsgType.info, string.format(locale.gettext("Can't reload the %s."), name_of(gear)))
+    gapi.add_msg(MsgType.info, string.format(locale.gettext("Can't reload the %s."), gear:full_name()))
     return
   end
 
@@ -70,11 +66,11 @@ local reload_finish = function(params)
     if gear:has_flag(flag_reload_one) and not has_speedloader then
       text = locale.gettext("You insert one %2$s into the %1$s.")
     end
-    make_reload_noise(user, gear)
+    user:make_reload_noise(gear)
   elseif gear:is_container() then
     text = locale.gettext("You refill the %s.")
   end
-  local name = name_of(gear)
+  local name = gear:full_name()
   gapi.add_msg(format(text, name, ammo_name))
 end
 
@@ -96,10 +92,10 @@ local gunmod_finish = function(params)
   end
   if tool ~= "" and charges and charges > 0 then user:use_charges(ItypeId.new(tool), charges) end
 
-  local mod_name = name_of(mod)
+  local mod_name = mod:full_name()
   if gapi.rng(0, 100) <= chance then
     local text = locale.gettext("You successfully attached the %1$s to your %2$s.")
-    gapi.add_msg(MsgType.good, format(text, mod_name, name_of(gun)))
+    gapi.add_msg(MsgType.good, format(text, mod_name, gun:full_name()))
     gun:put_in(mod:detach())
   elseif gapi.rng(0, 100) > risk then
     gapi.add_msg(MsgType.info, string.format(locale.gettext("You failed at installing the %s."), mod_name))
@@ -108,11 +104,11 @@ local gunmod_finish = function(params)
       if attached:is_irremovable() then user:remove_item(attached) end
     end
     local text = locale.gettext("You failed at installing the %s and destroyed your %s!")
-    gapi.add_msg(MsgType.bad, format(text, mod_name, name_of(gun)))
+    gapi.add_msg(MsgType.bad, format(text, mod_name, gun:full_name()))
     gun:detach()
   else
     local text = locale.gettext("You failed at installing the %s and damaged your %s!")
-    gapi.add_msg(MsgType.bad, format(text, mod_name, name_of(gun)))
+    gapi.add_msg(MsgType.bad, format(text, mod_name, gun:full_name()))
   end
 end
 
@@ -136,7 +132,7 @@ local mend_finish = function(params)
 
   if not user:has_requirement(mending.requirement) then
     local text = locale.gettext("You are currently unable to mend the %s.")
-    gapi.add_msg(MsgType.info, string.format(text, name_of(item)))
+    gapi.add_msg(MsgType.info, string.format(text, item:full_name()))
     return
   end
   user:use_requirement(mending.requirement)
@@ -152,7 +148,7 @@ local mend_finish = function(params)
     if how.leaves then target:add_fault(how.leaves) end
     if how.also_mends then target:remove_fault(how.also_mends) end
     if faults_of_dirt[fault:str()] then target:set_var_num("dirt", 0) end
-    gapi.add_msg(MsgType.good, string.format(how.message, name_of(target)))
+    gapi.add_msg(MsgType.good, string.format(how.message, target:full_name()))
   end
 end
 

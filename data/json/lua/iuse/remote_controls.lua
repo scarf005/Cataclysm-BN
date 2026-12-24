@@ -1,8 +1,8 @@
 -- Uses of radio controls, radio-controlled cars and vehicle remotes, by the id that items name in `use_action`.
 
+require("lua/lib/methods")
 local helpers = require("lua/iuse/helpers")
 local pick = require("lua/iuse/menus").pick
-local charges_to_use, name_of, tell = helpers.charges_to_use, helpers.name_of, helpers.tell
 
 local flag_bomb = JsonFlagId.new("BOMB")
 local flag_radio_activation = JsonFlagId.new("RADIO_ACTIVATION")
@@ -16,18 +16,16 @@ local trait_wayfarer_self = MutationBranchId.new("WAYFARER_SELF")
 
 local uses = {}
 
----@param item Item
 ---@return Item?
-local bomb_of = function(item)
-  for _, content in ipairs(item:get_contents()) do
+function Item:find_car_bomb()
+  for _, content in ipairs(self:get_contents()) do
     if content:has_flag(flag_radiocar_item) then return content end
   end
 end
 
----@param user Character
 ---@param car Item
-local arm_car = function(user, car)
-  local bomb = user:is_avatar()
+function Character:arm_car(car)
+  local bomb = self:is_avatar()
       and gapi.choose_item({
         title = locale.gettext("Arm what?"),
         ---@param item Item
@@ -35,36 +33,36 @@ local arm_car = function(user, car)
       })
     or nil
   if not bomb then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You do not have that item!") })
+    self:tell({ kind = MsgType.info, text = locale.gettext("You do not have that item!") })
     return
   end
   if bomb:volume() > Volume.from_milliliter(1250) and bomb:weight() > Mass.from_kilogram(2) then
     local text = locale.gettext("Your %s is too heavy or bulky for this RC car.")
-    tell(user, { text = string.format(text, name_of(bomb)) })
+    self:tell({ text = string.format(text, bomb:full_name()) })
     return
   end
-  user:mod_moves(-300)
-  tell(user, { text = string.format(locale.gettext("You armed your RC car with %s."), name_of(bomb)) })
+  self:mod_moves(-300)
+  self:tell({ text = string.format(locale.gettext("You armed your RC car with %s."), bomb:full_name()) })
   car:put_in(bomb:detach())
 end
 
 ---@param params ItemUseParams
 uses.RADIOCAR = function(params)
   local user, car = params.user, params.item
-  local bomb = bomb_of(car)
+  local bomb = car:find_car_bomb()
   local chosen = pick(locale.gettext("Using RC car:"), {
     locale.gettext("Turn on"),
-    bomb and name_of(bomb) or locale.gettext("Put a bomb to car"),
+    bomb and bomb:full_name() or locale.gettext("Put a bomb to car"),
   })
   if not chosen then return 0 end
   if chosen == 1 then
     if not car:ammo_sufficient() then
-      tell(user, { text = locale.gettext("The RC car's batteries seem to be dead.") })
+      user:tell({ text = locale.gettext("The RC car's batteries seem to be dead.") })
       return 0
     end
     car:convert(item_radio_car_on)
     car:activate()
-    tell(user, {
+    user:tell({
       text = locale.gettext("You turned on your RC car, now place it on ground, and use radio control to play."),
     })
     return 0
@@ -73,11 +71,11 @@ uses.RADIOCAR = function(params)
     user:mod_moves(-200)
     user:assign_invlet(bomb)
     user:add_item(bomb:detach())
-    tell(user, { text = locale.gettext("You disarmed your RC car.") })
+    user:tell({ text = locale.gettext("You disarmed your RC car.") })
   else
-    arm_car(user, car)
+    user:arm_car(car)
   end
-  return charges_to_use(car)
+  return car:charges_per_use()
 end
 
 uses.RADIOCARON = {
@@ -92,9 +90,9 @@ uses.RADIOCARON = {
     if pick(locale.gettext("What to do with activated RC car?"), { locale.gettext("Turn off") }) then
       car:convert(item_radio_car)
       car:deactivate()
-      tell(params.user, { text = locale.gettext("You turned off your RC car.") })
+      params.user:tell({ text = locale.gettext("You turned off your RC car.") })
     end
-    return charges_to_use(car)
+    return car:charges_per_use()
   end,
   ---@param params ItemUseParams
   on_tick = function(params)
@@ -120,7 +118,7 @@ local take_car = function(params)
     flags = { flag_radio_controlled },
   })
   if #cars == 0 then
-    tell(user, { text = locale.gettext("No active RC cars on ground and in range.") })
+    user:tell({ text = locale.gettext("No active RC cars on ground and in range.") })
     return
   end
   local places = {}
@@ -130,33 +128,32 @@ local take_car = function(params)
   local chosen = gapi.choose_place({ title = locale.gettext("Choose car to control."), places = places })
   local place = chosen and places[chosen].pos
   if not place then
-    tell(user, { kind = MsgType.info, text = locale.gettext("Never mind.") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("Never mind.") })
     return
   end
-  tell(user, { kind = MsgType.good, text = locale.gettext("You take control of the RC car.") })
+  user:tell({ kind = MsgType.good, text = locale.gettext("You take control of the RC car.") })
   -- The game reads this tile back as JSON when the player moves the car.
   user:set_value("remote_controlling", string.format("[%d,%d,%d]", place.x, place.y, place.z))
   params.item:activate()
 end
 
 ---Sends one of three signals. Returns false if it would blow up the sender.
----@param user Character
 ---@param button integer
 ---@return boolean
-local press_button = function(user, button)
+function Character:press_radio_button(button)
   local signal = JsonFlagId.new("RADIOSIGNAL_" .. button)
-  for _, item in ipairs(user:all_items_with_flag(signal, false)) do
+  for _, item in ipairs(self:all_items_with_flag(signal, false)) do
     if item:has_flag(flag_radio_activation) and item:has_flag(flag_bomb) then
       local text = locale.gettext(
         "The %s in your inventory would explode on this signal.  Place it down before sending the signal."
       )
-      tell(user, { kind = MsgType.warning, text = string.format(text, item:display_name(1)) })
+      self:tell({ kind = MsgType.warning, text = string.format(text, item:display_name(1)) })
       return false
     end
   end
-  tell(user, { text = locale.gettext("Click.") })
-  gapi.send_radio_signal(user, signal)
-  user:mod_moves(-200)
+  self:tell({ text = locale.gettext("Click.") })
+  gapi.send_radio_signal(self, signal)
+  self:mod_moves(-200)
   return true
 end
 
@@ -172,14 +169,14 @@ uses.RADIOCONTROL = {
     })
     if not chosen then return 0 end
     if chosen > 1 then
-      if not press_button(user, chosen - 1) then return 0 end
+      if not user:press_radio_button(chosen - 1) then return 0 end
     elseif control:is_active() then
       control:deactivate()
       user:remove_value("remote_controlling")
     else
       take_car(params)
     end
-    return charges_to_use(control)
+    return control:charges_per_use()
   end,
   ---@param params ItemUseParams
   on_tick = function(params)
@@ -204,7 +201,7 @@ local hack = function(params, vehicle)
     return true
   end
   if vehicle:is_alarm_on() then
-    tell(user, {
+    user:tell({
       kind = MsgType.bad,
       text = locale.gettext("This vehicle's security system has locked you out!"),
     })
@@ -214,10 +211,10 @@ local hack = function(params, vehicle)
   local roll = user:roll_vehicle_hack(false)
   if roll < -20 then
     -- The alarm goes off before the user knows that there is one.
-    tell(user, { kind = MsgType.bad, text = locale.gettext("You trigger the alarm!") })
+    user:tell({ kind = MsgType.bad, text = locale.gettext("You trigger the alarm!") })
     vehicle:set_alarm_on(true)
   elseif roll >= 20 then
-    tell(user, { kind = MsgType.good, text = locale.gettext("You quickly bypass the security system!") })
+    user:tell({ kind = MsgType.good, text = locale.gettext("You quickly bypass the security system!") })
   else
     local question = user:roll_vehicle_hack(true) < 0
         and locale.gettext(
@@ -236,15 +233,15 @@ local hack = function(params, vehicle)
   local seconds = 1
   if roll < -10 then
     seconds = gapi.rng(4, 8)
-    tell(user, {
+    user:tell({
       kind = MsgType.bad,
       text = locale.gettext("You waste some time, but fail to affect the security system."),
     })
   elseif roll < 0 then
-    tell(user, { kind = MsgType.bad, text = locale.gettext("You fail to affect the security system.") })
+    user:tell({ kind = MsgType.bad, text = locale.gettext("You fail to affect the security system.") })
   elseif roll < 20 then
     seconds = gapi.rng(2, 8)
-    tell(user, {
+    user:tell({
       kind = MsgType.mixed,
       text = locale.gettext("You take some time, but manage to bypass the security system!"),
     })
@@ -309,7 +306,7 @@ local take_vehicle = function(params, vehicle)
   end
   params.item:activate()
   gapi.set_remote_vehicle(vehicle)
-  tell(params.user, { kind = MsgType.good, text = locale.gettext("You take control of the vehicle.") })
+  params.user:tell({ kind = MsgType.good, text = locale.gettext("You take control of the vehicle.") })
   if not vehicle:is_running() then vehicle:start_engines() end
   switch_cameras(vehicle, true)
 end
@@ -347,29 +344,29 @@ uses.REMOTEVEH = {
       if not controlled then
         remote:deactivate()
         let_go()
-        return charges_to_use(remote)
+        return remote:charges_per_use()
       end
     else
       vehicle:examine()
     end
     gapi.set_view_offset(controls and controls - gapi.get_avatar():get_pos_ms() or view)
-    return charges_to_use(remote)
+    return remote:charges_per_use()
   end,
   ---@param params ItemUseParams
   on_tick = function(params)
     local user, remote = params.user, params.item
     if not remote:units_sufficient(user) then
       -- The game turns the remote off by itself.
-      tell(user, { kind = MsgType.bad, text = locale.gettext("The remote control's battery goes dead.") })
+      user:tell({ kind = MsgType.bad, text = locale.gettext("The remote control's battery goes dead.") })
       let_go()
       return
     end
     local vehicle = gapi.get_remote_vehicle()
     if vehicle and vehicle:power_left() > 0 then return end
     if vehicle then
-      tell(user, { kind = MsgType.bad, text = locale.gettext("The vehicle's battery died.") })
+      user:tell({ kind = MsgType.bad, text = locale.gettext("The vehicle's battery died.") })
     else
-      tell(user, { text = locale.gettext("Lost contact with the vehicle.") })
+      user:tell({ text = locale.gettext("Lost contact with the vehicle.") })
     end
     remote:deactivate()
     let_go()

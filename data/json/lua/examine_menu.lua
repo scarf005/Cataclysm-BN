@@ -1,6 +1,6 @@
 -- Menus whose entries carry what they do.
 
-local add_choice = require("lua/examine_common").add_choice
+require("lua/examine_common")
 
 ---@class ExamineMenuEntry
 ---@field text string
@@ -17,7 +17,7 @@ local run_menu = function(text, entries)
   local menu = UiList.new()
   menu:text(text)
   for i, entry in ipairs(entries) do
-    add_choice(menu, { text = entry.text, hotkey = entry.hotkey, enable = entry.enable })
+    menu:add_choice({ text = entry.text, hotkey = entry.hotkey, enable = entry.enable })
     if entry.desc then
       menu:desc_enabled(true)
       assert(menu.entries[i]).desc = entry.desc
@@ -41,7 +41,7 @@ local pick = function(text, choices)
   local menu = UiList.new()
   menu:text(text)
   for _, choice in ipairs(choices) do
-    add_choice(menu, { text = choice })
+    menu:add_choice({ text = choice })
   end
   local index = menu:query() + 1
   return choices[index] and index or nil

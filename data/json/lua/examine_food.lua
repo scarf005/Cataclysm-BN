@@ -1,8 +1,9 @@
 -- Examine actions of smoking racks and mills. `lua/iuse/furniture_timers.lua` ends what they start.
 
+require("lua/lib/methods")
 local common = require("lua/examine_common")
-local furn_at, set_furn, tell = common.furn_at, common.set_furn, common.tell
-local name_of, add_entry, ask_amount = common.name_of, common.add_entry, common.ask_amount
+local set_furn = common.set_furn
+local ask_amount = common.ask_amount
 
 local flag_processing = JsonFlagId.new("PROCESSING")
 local flag_smokable = JsonFlagId.new("SMOKABLE")
@@ -43,7 +44,7 @@ local mills = {
 ---@param pos TripointBubMs
 ---@return FoodStation
 local machine_at = function(machines, pos)
-  local id = furn_at(gapi.get_map(), pos)
+  local id = gapi.get_map():furn_id_at(pos)
   for _, machine in ipairs(machines) do
     if id == machine.idle or id == machine.active then
       return { machine = machine, pos = pos, active = id == machine.active, known = true }
@@ -52,26 +53,23 @@ local machine_at = function(machines, pos)
   return { machine = assert(machines[1]), pos = pos, active = false, known = false }
 end
 
----@param item Item
 ---@return boolean
-local can_smoke = function(item) return item:has_flag(flag_smokable) end
+function Item:can_be_smoked() return self:has_flag(flag_smokable) end
 
----@param item Item
 ---@return boolean
-local can_mill = function(item) return item:get_type():obj():slot_milling() ~= nil end
+function Item:can_be_milled() return self:get_type():obj():slot_milling() ~= nil end
 
----@param item Item
 ---@return integer
-local count_of = function(item) return item:is_stackable() and item.charges or 1 end
+function Item:count_units() return self:is_stackable() and self.charges or 1 end
 
 ---@param id ItypeId
----@param count integer
+---@param count? integer
 ---@return string
-local type_name = function(id, count) return id:obj():get_name(count) end
+local type_name = function(id, count) return id:obj():get_name(count or 1) end
 
----@param milliliters integer
+---@param volume Volume
 ---@return string
-local volume_text = function(milliliters) return gapi.format_volume(Volume.from_milliliter(milliliters)) end
+local volume_text = function(volume) return gapi.format_volume(volume) end
 
 ---@param text string
 ---@param color string
@@ -100,16 +98,15 @@ end
 ---@field takes fun(item: Item): boolean
 
 ---Moves the items that `takes` accepts to the feet of the user.
----@param user Character
 ---@param opts UnloadOptions
-local unload = function(user, opts)
+function Character:unload_station(opts)
   local map = gapi.get_map()
   for _, item in ipairs(map:get_items_at(opts.pos):items()) do
     if opts.takes(item) then
-      local moves = user:handling_moves(item)
-      gapi.add_msg(string.format(opts.text, name_of(item)))
-      map:add_item(user:get_pos_ms(), map:detach_item_at(opts.pos, item))
-      user:mod_moves(-moves)
+      local moves = self:handling_moves(item)
+      gapi.add_msg(string.format(opts.text, item:full_name()))
+      map:add_item(self:get_pos_ms(), map:detach_item_at(opts.pos, item))
+      self:mod_moves(-moves)
     end
   end
 end
@@ -131,14 +128,14 @@ local load_food = function(opts)
   local choices, by_name = {}, {}
   for _, item in ipairs(user:crafting_inventory():items_with(opts.accepts)) do
     local id = item:get_type()
-    local name = type_name(id, 1)
+    local name = type_name(id)
     local choice = by_name[name]
     if not choice then
       choice = { id = id, name = name, count = 0 }
       by_name[name] = choice
       table.insert(choices, choice)
     end
-    if choice.id == id and not item:is_rotten() then choice.count = choice.count + count_of(item) end
+    if choice.id == id and not item:is_rotten() then choice.count = choice.count + item:count_units() end
   end
   local offered = {}
   local menu = UiList.new()
@@ -149,7 +146,7 @@ local load_food = function(opts)
       menu:add(#offered - 1, choice.name)
     end
   end
-  if #offered == 0 then return tell(user, opts.nothing) end
+  if #offered == 0 then return user:tell({ text = opts.nothing }) end
   local chosen = offered[menu:query() + 1]
   if not chosen then return gapi.add_msg(MsgType.info, locale.gettext("Never mind.")) end
 
@@ -203,13 +200,12 @@ local charcoal_at = function(pos)
   end
 end
 
----@param user Character
 ---@param rack FoodStation
-local light_rack = function(user, rack)
+function Character:light_rack(rack)
   local map, machine, pos = gapi.get_map(), rack.machine, rack.pos
   local volume = 0
   for _, item in ipairs(map:get_items_at(pos):items()) do
-    if can_smoke(item) then
+    if item:can_be_smoked() then
       volume = volume + item:volume():to_milliliter()
     elseif item:get_type() ~= item_charcoal then
       gapi.add_msg(locale.gettext("This rack already contains finished items."))
@@ -221,15 +217,15 @@ local light_rack = function(user, rack)
       locale.gettext("This rack is overloaded with food, and it blocks the flow of smoke.  Remove some and try again.")
     )
     local text = locale.gettext("You think that you can load about %s %s in it.")
-    return gapi.add_msg(string.format(text, volume_text(machine.room), gapi.volume_units_long()))
+    return gapi.add_msg(string.format(text, volume_text(Volume.from_milliliter(machine.room)), gapi.volume_units_long()))
   end
-  if not user:has_charges(item_fire, 1) then
+  if not self:has_charges(item_fire, 1) then
     return gapi.add_msg(locale.gettext("This smoking rack is ready to be fired, but you have no fire source."))
   end
   local charcoal, burned = charcoal_at(pos), charcoal_for(volume)
   if not charcoal or not gapi.query_yn(locale.gettext("Fire the smoking rack?")) then return end
-  user:use_charges(item_fire, 1)
-  start(rack, can_smoke)
+  self:use_charges(item_fire, 1)
+  start(rack, Item.can_be_smoked)
   if charcoal.charges <= burned then
     map:remove_item_at(pos, charcoal)
   else
@@ -271,11 +267,10 @@ local inspect_rack = function(rack, left)
   gapi.popup(table.concat(text))
 end
 
----@param user Character
 ---@param pos TripointBubMs
 ---@return boolean
-local has_charcoal_near = function(user, pos)
-  if user:charges_of(item_charcoal) > 0 then return true end
+function Character:has_charcoal_near(pos)
+  if self:charges_of(item_charcoal) > 0 then return true end
   for _, tile in ipairs(gapi.get_map():points_in_radius(pos, pickup_range)) do
     local charcoal = tile ~= pos and charcoal_at(tile)
     if charcoal and charcoal.charges > 0 then return true end
@@ -301,7 +296,7 @@ examine.smoker_options = function(params)
       left = TimeDuration.from_turns(item:get_counter())
     elseif item:get_type() ~= item_charcoal then
       has_food = true
-      if can_smoke(item) then volume = volume + item:volume():to_milliliter() end
+      if item:can_be_smoked() then volume = volume + item:volume():to_milliliter() end
     end
   end
   local charcoal = charcoal_at(pos)
@@ -311,9 +306,9 @@ examine.smoker_options = function(params)
   local menu = UiList.new()
   menu:text(locale.gettext("What to do with the smoking rack:"))
   menu:desc_enabled(true)
-  add_entry(menu, { id = 0, key = "i", text = locale.gettext("Inspect smoking rack") })
+  menu:add_entry({ id = 0, key = "i", text = locale.gettext("Inspect smoking rack") })
   if active then
-    add_entry(menu, {
+    menu:add_entry({
       id = 7,
       key = "x",
       text = locale.gettext("Quench burning charcoal"),
@@ -326,7 +321,7 @@ examine.smoker_options = function(params)
     elseif missing > 0 then
       light = locale.gettext("Light up and start smoking… need extra %d charges of charcoal"):format(missing)
     end
-    add_entry(menu, {
+    menu:add_entry({
       id = 1,
       key = "l",
       text = light,
@@ -337,19 +332,19 @@ examine.smoker_options = function(params)
     if volume < machine.room then
       insert = locale
         .gettext("Insert items for smoking… remaining capacity is %s %s")
-        :format(volume_text(machine.room - volume), gapi.volume_units_abbr())
+        :format(volume_text(Volume.from_milliliter(machine.room - volume)), gapi.volume_units_abbr())
     end
-    add_entry(menu, {
+    menu:add_entry({
       id = 2,
       key = "f",
       text = insert,
       enabled = volume < machine.room,
       desc = locale.gettext("Fill the smoking rack with raw meat, fish, sausages, hides, or other smokable items."),
     })
-    if portable then add_entry(menu, { id = 8, key = "z", text = locale.gettext("Disassemble the smoking rack") }) end
-    if has_food then add_entry(menu, { id = 4, key = "e", text = locale.gettext("Remove items from smoking rack") }) end
-    local near = has_charcoal_near(user, pos)
-    add_entry(menu, {
+    if portable then menu:add_entry({ id = 8, key = "z", text = locale.gettext("Disassemble the smoking rack") }) end
+    if has_food then menu:add_entry({ id = 4, key = "e", text = locale.gettext("Remove items from smoking rack") }) end
+    local near = user:has_charcoal_near(pos)
+    menu:add_entry({
       id = 3,
       key = "r",
       text = near and locale.gettext("Reload with charcoal")
@@ -357,13 +352,13 @@ examine.smoker_options = function(params)
       enabled = near,
       desc = locale
         .gettext("You need %d charges of charcoal for %s %s of food.  Minimal amount of charcoal is %d charges.")
-        :format(charcoal_per_liter, volume_text(1000), gapi.volume_units_long(), min_charcoal),
+        :format(charcoal_per_liter, volume_text(Volume.from_milliliter(1000)), gapi.volume_units_long(), min_charcoal),
     })
   end
   if coal > 0 then
     local text = active and locale.gettext("Rake out %d excess charges of charcoal from smoking rack")
       or locale.gettext("Remove %d charges of charcoal from smoking rack")
-    add_entry(menu, { id = 5, key = "c", text = text:format(coal) })
+    menu:add_entry({ id = 5, key = "c", text = text:format(coal) })
   end
 
   local choice = menu:query()
@@ -371,11 +366,11 @@ examine.smoker_options = function(params)
   if choice == 0 then
     inspect_rack(rack, left)
   elseif choice == 1 then
-    if rack.known then return light_rack(user, rack) end
-    gdebug.debugmsg(string.format("%s is not a smoking rack that can be lit", furn_at(map, pos)))
+    if rack.known then return user:light_rack(rack) end
+    gdebug.debugmsg(string.format("%s is not a smoking rack that can be lit", map:furn_id_at(pos)))
   elseif choice == 2 then
     for _, item in ipairs(map:get_items_at(pos):items()) do
-      if not can_smoke(item) and item:get_type() ~= item_charcoal then
+      if not item:can_be_smoked() and item:get_type() ~= item_charcoal then
         gapi.add_msg(locale.gettext("This rack already contains finished items."))
         return gapi.add_msg(locale.gettext("Remove them before loading the smoking rack again."))
       end
@@ -384,7 +379,7 @@ examine.smoker_options = function(params)
       user = user,
       pos = pos,
       room = machine.room - volume,
-      accepts = can_smoke,
+      accepts = Item.can_be_smoked,
       title = locale.gettext("Load smoking rack with what kind of item?"),
       nothing = locale.gettext("You don't have any food that can be smoked."),
       question = locale.gettext("Insert how many %s into the rack?"),
@@ -393,9 +388,9 @@ examine.smoker_options = function(params)
   elseif choice == 3 then
     gapi.call_builtin_examine("reload_furniture", user, pos)
   elseif choice == 4 then
-    unload(user, { pos = pos, text = removed, takes = function(item) return item:get_type() ~= item_charcoal end })
+    user:unload_station({ pos = pos, text = removed, takes = function(item) return item:get_type() ~= item_charcoal end })
   elseif choice == 5 then
-    unload(user, { pos = pos, text = removed, takes = function(item) return item:get_type() == item_charcoal end })
+    user:unload_station({ pos = pos, text = removed, takes = function(item) return item:get_type() == item_charcoal end })
   elseif choice == 7 then
     set_furn(pos, machine.idle)
     gapi.add_msg(MsgType.info, locale.gettext("You stop the smoking process."))
@@ -406,18 +401,17 @@ examine.smoker_options = function(params)
   end
 end
 
----@param user Character
 ---@param mill FoodStation
-local start_mill = function(user, mill)
+function Character:start_mill(mill)
   local map, machine, pos = gapi.get_map(), mill.machine, mill.pos
   local volume = 0
   for _, item in ipairs(map:get_items_at(pos):items()) do
-    if not can_mill(item) then
+    if not item:can_be_milled() then
       local text = locale.gettext("This mill contains %s, which can't be milled!")
       gapi.add_msg(MsgType.bad, string.format(text, item:tname(1, false, 0)))
-      gapi.add_msg(string.format(locale.gettext("You remove the %s from the mill."), name_of(item)))
-      user:mod_moves(-user:handling_moves(item))
-      map:add_item(user:get_pos_ms(), map:detach_item_at(pos, item))
+      gapi.add_msg(string.format(locale.gettext("You remove the %s from the mill."), item:full_name()))
+      self:mod_moves(-self:handling_moves(item))
+      map:add_item(self:get_pos_ms(), map:detach_item_at(pos, item))
       return
     end
     volume = volume + item:volume():to_milliliter()
@@ -429,9 +423,9 @@ local start_mill = function(user, mill)
       )
     )
     local text = locale.pgettext("volume units", "You think that you can load about %s %s in it.")
-    return gapi.add_msg(string.format(text, volume_text(machine.room), gapi.volume_units_long()))
+    return gapi.add_msg(string.format(text, volume_text(Volume.from_milliliter(machine.room)), gapi.volume_units_long()))
   end
-  start(mill, can_mill)
+  start(mill, Item.can_be_milled)
   gapi.add_msg(locale.gettext("You remove the brake on the millstone and it slowly starts to turn."))
 end
 
@@ -457,7 +451,7 @@ local inspect_mill = function(mill, left)
       local message = locale.gettext("You see that the milling process is not yet complete.")
       table.insert(text, "\n" .. paint(message, "red") .. "\n")
     else
-      local count = count_of(item)
+      local count = item:count_units()
       local amount = count > 1 and string.format(" (%d)", count) or ""
       table.insert(found, string.format("-> %s%s\n", type_name(item:get_type(), count), amount))
     end
@@ -494,16 +488,16 @@ examine.quern_examine = function(params)
   local menu = UiList.new()
   menu:text(locale.gettext("What to do with the mill?"))
   menu:desc_enabled(true)
-  add_entry(menu, { id = 0, key = "i", text = locale.gettext("Inspect mill") })
+  menu:add_entry({ id = 0, key = "i", text = locale.gettext("Inspect mill") })
   if active then
-    add_entry(menu, {
+    menu:add_entry({
       id = 4,
       key = "x",
       text = locale.gettext("Apply brake to mill"),
       desc = locale.gettext("Applying the brake will stop milling process."),
     })
   else
-    add_entry(menu, {
+    menu:add_entry({
       id = 1,
       key = "r",
       text = volume > 0 and locale.gettext("Remove brake and start milling")
@@ -517,30 +511,30 @@ examine.quern_examine = function(params)
     if volume < machine.room then
       insert = locale
         .gettext("Insert products for milling… remaining capacity is %s %s")
-        :format(volume_text(machine.room - volume), gapi.volume_units_abbr())
+        :format(volume_text(Volume.from_milliliter(machine.room - volume)), gapi.volume_units_abbr())
     end
-    add_entry(menu, {
+    menu:add_entry({
       id = 2,
       key = "p",
       text = insert,
       enabled = volume < machine.room,
       desc = locale.gettext("Fill the mill with starchy products such as wheat, barley or oats."),
     })
-    if has_food then add_entry(menu, { id = 3, key = "e", text = locale.gettext("Remove products from mill") }) end
+    if has_food then menu:add_entry({ id = 3, key = "e", text = locale.gettext("Remove products from mill") }) end
   end
 
   local choice = menu:query()
   if choice == 0 then
     inspect_mill(mill, left)
   elseif choice == 1 then
-    if mill.known then return start_mill(user, mill) end
-    gdebug.debugmsg(string.format("%s is not a mill that can be started", furn_at(map, pos)))
+    if mill.known then return user:start_mill(mill) end
+    gdebug.debugmsg(string.format("%s is not a mill that can be started", map:furn_id_at(pos)))
   elseif choice == 2 then
     load_food({
       user = user,
       pos = pos,
       room = machine.room - volume,
-      accepts = can_mill,
+      accepts = Item.can_be_milled,
       title = locale.gettext("Load mill with what kind of product?"),
       nothing = locale.gettext("You don't have any materials that can be milled."),
       question = locale.gettext("Insert how many %s into the mill?"),
@@ -548,7 +542,7 @@ examine.quern_examine = function(params)
     })
   elseif choice == 3 then
     local removed = locale.gettext("You remove %s from the mill.")
-    unload(user, { pos = pos, text = removed, takes = function() return true end })
+    user:unload_station({ pos = pos, text = removed, takes = function() return true end })
   elseif choice == 4 then
     set_furn(pos, machine.idle)
     gapi.add_msg(MsgType.info, locale.gettext("You stop the milling process."))

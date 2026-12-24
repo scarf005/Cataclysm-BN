@@ -13,15 +13,14 @@ local report_every = 600
 local moves_until_level = 1000000
 
 ---Uses the power of the device that shows a digital book. Returns false if there is no such device.
----@param user Character
 ---@param file Item
 ---@return boolean
-local use_reader = function(user, file)
-  local reader = user:get_reader_for(file)
+function Character:power_reader_of(file)
+  local reader = self:get_reader_for(file)
   if not reader then return false end
   local minutes = common.truncate(reader:get_var_num("digital_read_charge_interval_minutes", 1))
   if gapi.once_every(TimeDuration.from_minutes(math.max(1, minutes))) then
-    user:consume_charges(reader, reader:get_type():obj():charges_to_use())
+    self:consume_charges(reader, reader:get_type():obj():charges_to_use())
   end
   return true
 end
@@ -31,7 +30,7 @@ local read_turn = function(params)
   local user = params.user
   local activity = params.activity
   local book = activity:get_target(1)
-  if book and book:is_digital_file() and not use_reader(user, book) then
+  if book and book:is_digital_file() and not user:power_reader_of(book) then
     user:add_msg({
       type = MsgType.bad,
       player = locale.gettext("Your reader is no longer available.  You stop studying."),

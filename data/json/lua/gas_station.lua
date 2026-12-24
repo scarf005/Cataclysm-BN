@@ -1,7 +1,7 @@
 -- The pumps, the underground tank and the console of a gas station.
 
 local common = require("lua/examine_common")
-local add_choice, look, ter_name = common.add_choice, common.look, common.ter_name
+local look = common.look
 
 local bionic_fingerhack = BionicDataId.new("bio_fingerhack")
 local flag_gas_discount = JsonFlagId.new("GAS_DISCOUNT")
@@ -90,11 +90,10 @@ local route_fuel = function(pos)
 end
 
 ---Level of the best discount card at hand, from 0 to 3.
----@param user Character
 ---@return integer
-local find_discount = function(user)
+function Character:find_gas_discount()
   local best = 0
-  for _, card in ipairs(user:all_items_with_flag(flag_gas_discount, false)) do
+  for _, card in ipairs(self:all_items_with_flag(flag_gas_discount, false)) do
     for _, flag in ipairs(card:get_type():obj():get_flags()) do
       local level = tonumber(flag:str():match("^DISCOUNT_VALUE_(%d+)"))
       if level then best = math.max(best, math.floor(level)) end
@@ -112,28 +111,26 @@ local discount_name = function(discount)
   return locale.gettext("Beloved customer")
 end
 
----@param user Character
 ---@return boolean
-local can_hack = function(user)
-  if user:has_trait(trait_illiterate) then return false end
-  return user:has_charges(item_electrohack, 25)
-    or user:has_bionic(bionic_fingerhack) and user:get_power_level():to_joule() > 24000
+function Character:can_hack_pump()
+  if self:has_trait(trait_illiterate) then return false end
+  return self:has_charges(item_electrohack, 25)
+    or self:has_bionic(bionic_fingerhack) and self:get_power_level():to_joule() > 24000
 end
 
 ---The pump runs, and the player sees what their cash cards hold after it.
----@param user Character
-local finish_payment = function(user)
+function Character:finish_gas_payment()
   gapi.sound({
-    pos = user:get_pos_ms(),
+    pos = self:get_pos_ms(),
     volume = "50 dB",
     category = "activity",
     text = locale.gettext("Glug Glug Glug"),
     id = "tool",
     variant = "gaspump",
   })
-  local money = gapi.format_money(user:charges_of(item_cash_card))
+  local money = gapi.format_money(self:charges_of(item_cash_card))
   gapi.add_msg(MsgType.info, string.format(locale.gettext("Your cash cards now hold %s."), money))
-  user:mod_moves(-500)
+  self:mod_moves(-500)
 end
 
 ---@class GasStation
@@ -148,7 +145,7 @@ local choose_pump = function(station)
   local menu = UiList.new()
   menu:text(on_screen(locale.gettext("Please choose gas pump:")))
   for i = 1, #station.pumps do
-    add_choice(menu, { text = on_screen(locale.gettext("Pump ")) .. i })
+    menu:add_choice({ text = on_screen(locale.gettext("Pump ")) .. i })
   end
   menu:select(selected_pump - 1)
   local index = menu:query() + 1
@@ -182,7 +179,7 @@ local buy_gas = function(station)
   if liters <= 0 or not pump then return end
   if not move_fuel({ from = station.tank, to = pump, charges = liters * 1000 }) then return end
   user:use_charges(item_cash_card, liters * price)
-  finish_payment(user)
+  user:finish_gas_payment()
 end
 
 ---@param station GasStation
@@ -202,7 +199,7 @@ local refund_gas = function(station)
   local charges = fuel.charges
   move_fuel({ from = pump, to = station.tank, charges = charges })
   card:set_charges(card.charges + charges * station.price // 1000)
-  finish_payment(user)
+  user:finish_gas_payment()
 end
 
 ---The console sells fuel to a pump for the money on a cash card.
@@ -229,24 +226,24 @@ local pay_gas = function(params)
     return
   end
   if selected_pump > #pumps then selected_pump = 1 end
-  local discount = find_discount(user)
+  local discount = user:find_gas_discount()
   local price = prices[discount + 1] or 1400
   ---@type GasStation
   local station = { user = user, pumps = pumps, tank = tank, fuel = fuel, price = price }
 
   local menu = UiList.new()
   menu:text(on_screen(locale.gettext("Welcome to AutoGas!")))
-  add_choice(menu, { text = on_screen(locale.gettext("What would you like to do?")), enable = false })
-  add_choice(menu, { text = on_screen(locale.gettext("Buy gas.")), hotkey = "b" })
-  add_choice(menu, { text = on_screen(locale.gettext("Refund cash.")), hotkey = "r" })
+  menu:add_choice({ text = on_screen(locale.gettext("What would you like to do?")), enable = false })
+  menu:add_choice({ text = on_screen(locale.gettext("Buy gas.")), hotkey = "b" })
+  menu:add_choice({ text = on_screen(locale.gettext("Refund cash.")), hotkey = "r" })
   local pump_text = on_screen(locale.gettext("Current gas pump: ")) .. selected_pump
-  add_choice(menu, { text = pump_text, enable = false })
-  add_choice(menu, { text = on_screen(locale.gettext("Choose a gas pump.")), hotkey = "p" })
+  menu:add_choice({ text = pump_text, enable = false })
+  menu:add_choice({ text = on_screen(locale.gettext("Choose a gas pump.")), hotkey = "p" })
   local discount_text = on_screen(locale.gettext("Your discount: ")) .. on_screen(discount_name(discount))
-  add_choice(menu, { text = discount_text, enable = false })
+  menu:add_choice({ text = discount_text, enable = false })
   local price_text = on_screen(locale.gettext("Your price per gasoline unit: ")) .. gapi.format_money(price)
-  add_choice(menu, { text = price_text, enable = false })
-  if can_hack(user) then add_choice(menu, { text = locale.gettext("Hack console."), hotkey = "h" }) end
+  menu:add_choice({ text = price_text, enable = false })
+  if user:can_hack_pump() then menu:add_choice({ text = locale.gettext("Hack console."), hotkey = "h" }) end
   menu:select(1)
 
   local choice = menu:query()
@@ -265,7 +262,7 @@ end
 local gaspump = function(params)
   local user, pos = params.user, params.pos
   local map = gapi.get_map()
-  if not gapi.query_yn(string.format(locale.gettext("Use the %s?"), ter_name(map, pos))) then
+  if not gapi.query_yn(string.format(locale.gettext("Use the %s?"), map:ter_name_at(pos))) then
     return look(params)
   end
   local fuel = liquid_at(pos)

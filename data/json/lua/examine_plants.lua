@@ -2,8 +2,7 @@
 
 local common = require("lua/examine_common")
 local set_furn, set_ter, one_in = common.set_furn, common.set_ter, common.one_in
-local ter_name, furn_name, look = common.ter_name, common.furn_name, common.look
-local harvest, can_drink = common.harvest, common.can_drink
+local look = common.look
 
 local skill_survival = SkillId.new("survival")
 local quality_dig = QualityId.new("DIG")
@@ -27,22 +26,21 @@ local forages_alone = function(settings)
 end
 
 ---Drinks the nectar of a flower. Returns false if the user cannot or is not hungry.
----@param user Character
 ---@return boolean
-local drink_nectar = function(user)
+function Character:drink_nectar()
   local nectar = gapi.create_item(ItypeId.new("nectar"), 1)
-  if not can_drink(user, nectar) then return false end
-  user:mod_moves(-3000)
+  if not self:can_drink_nectar(nectar) then return false end
+  self:mod_moves(-3000)
   gapi.add_msg(locale.gettext("You drink some nectar."))
-  user:eat(nectar)
+  self:eat(nectar)
   return true
 end
 
 ---Takes what a plant gives in this season. Returns whether that used the plant up.
----@param params ExamineParams
----@param opts { nectar: boolean?, alone: boolean? } `alone` harvests without a question.
+---@param opts { params: ExamineParams, nectar: boolean?, alone: boolean? } `alone` harvests without a question.
 ---@return boolean
-local pick_harvest = function(params, opts)
+local pick_harvest = function(opts)
+  local params = opts.params
   local user, pos = params.user, params.pos
   local map = gapi.get_map()
   local entries = map:get_harvest_at(pos)
@@ -54,9 +52,9 @@ local pick_harvest = function(params, opts)
     return false
   end
   -- Without a harvest there is no nectar either.
-  if opts.nectar and drink_nectar(user) then return false end
+  if opts.nectar and user:drink_nectar() then return false end
 
-  local name = common.furn_at(map, pos) ~= "f_null" and furn_name(map, pos) or ter_name(map, pos)
+  local name = map:furn_id_at(pos) ~= "f_null" and map:furn_name_at(pos) or map:ter_name_at(pos)
   if user:is_avatar() and not opts.alone and not gapi.query_yn(string.format(locale.gettext("Pick %s?"), name)) then
     look(params)
     return false
@@ -72,7 +70,7 @@ local pick_harvest = function(params, opts)
     if item and count >= 1 then
       got_anything = true
       for _ = 1, count do
-        harvest(user, { id = item:str(), drop = entry.no_auto_pickup })
+        user:take_harvest({ id = item:str(), drop = entry.no_auto_pickup })
       end
     end
   end
@@ -91,7 +89,7 @@ end
 ---@return fun(params: ExamineParams)
 local furniture_harvest = function(opts)
   return function(params)
-    if not pick_harvest(params, { nectar = opts.nectar, alone = forages_alone(opts.settings) }) then return end
+    if not pick_harvest({ params = params, nectar = opts.nectar, alone = forages_alone(opts.settings) }) then return end
     local map = gapi.get_map()
     map:set_furn_at(params.pos, map:get_furn_at(params.pos):obj().transforms_into:int_id())
   end
@@ -107,7 +105,7 @@ end
 ---@return fun(params: ExamineParams)
 local terrain_harvest = function(opts)
   return function(params)
-    if pick_harvest(params, { nectar = opts.nectar, alone = forages_alone(opts.settings) }) then
+    if pick_harvest({ params = params, nectar = opts.nectar, alone = forages_alone(opts.settings) }) then
       change_terrain(params)
     end
   end
@@ -122,12 +120,12 @@ examine.harvest_ter_nectar = terrain_harvest({ settings = { "flowers", "bushes",
 examine.tree_hickory = function(params)
   local user, pos = params.user, params.pos
   local map = gapi.get_map()
-  if pick_harvest(params, {}) then change_terrain(params) end
+  if pick_harvest({ params = params }) then change_terrain(params) end
   if not user:has_quality(quality_dig) then
     if user:is_avatar() then gapi.add_msg(MsgType.info, locale.gettext("You have no tool to dig with…")) end
     return
   end
-  local question = string.format(locale.gettext("Dig up %s?  This kills the tree!"), ter_name(map, pos))
+  local question = string.format(locale.gettext("Dig up %s?  This kills the tree!"), map:ter_name_at(pos))
   if user:is_avatar() and not gapi.query_yn(question) then return end
 
   local survival = user:get_skill_level(skill_survival)
@@ -141,26 +139,25 @@ examine.tree_hickory = function(params)
 end
 
 ---Puts fruits of a fungal plant at the feet of the user.
----@param user Character
 ---@param opts { item: string, count: integer }
-local give_fruits = function(user, opts)
+function Character:receive_fruits(opts)
   gapi
     .get_map()
-    :spawn_items({ pos = user:get_pos_ms(), item = ItypeId.new(opts.item), count = opts.count })
+    :spawn_items({ pos = self:get_pos_ms(), item = ItypeId.new(opts.item), count = opts.count })
 end
 
 ---Picks the fruits of a fungal plant, and leaves the terrain `left`.
----@param params ExamineParams
----@param opts { item: string, left: string }
-local pick_fruits = function(params, opts)
+---@param opts { params: ExamineParams, item: string, left: string }
+local pick_fruits = function(opts)
+  local params = opts.params
   local user = params.user
   local alone = forages_alone({ "bushes", "trees", "flowers", "both" })
-  local question = string.format(locale.gettext("Harvest the %s?"), ter_name(gapi.get_map(), params.pos))
+  local question = string.format(locale.gettext("Harvest the %s?"), gapi.get_map():ter_name_at(params.pos))
   if user:is_avatar() and not alone and not gapi.query_yn(question) then return look(params) end
   local survival = user:get_skill_level(skill_survival)
   user:practice(skill_survival, 6, 99, false)
   local base = gapi.rng(2, 5)
-  give_fruits(user, { item = opts.item, count = math.min(12, gapi.rng(base, base + survival // 2)) })
+  user:receive_fruits({ item = opts.item, count = math.min(12, gapi.rng(base, base + survival // 2)) })
   set_ter(params.pos, opts.left)
 end
 
@@ -168,13 +165,13 @@ end
 examine.shrub_marloss = function(params)
   local user = params.user
   if user:has_trait(trait_mycus) then
-    pick_fruits(params, { item = "mycus_fruit", left = "t_shrub_fungal" })
+    pick_fruits({ params = params, item = "mycus_fruit", left = "t_shrub_fungal" })
   elseif user:has_trait(trait_marloss) then
-    give_fruits(user, { item = "mycus_fruit", count = 1 })
+    user:receive_fruits({ item = "mycus_fruit", count = 1 })
     set_ter(params.pos, "t_fungus")
     gapi.add_msg(MsgType.info, locale.gettext("The shrub offers up a fruit, then crumbles into a fungal bed."))
   else
-    pick_fruits(params, { item = "marloss_berry", left = "t_shrub_fungal" })
+    pick_fruits({ params = params, item = "marloss_berry", left = "t_shrub_fungal" })
   end
 end
 
@@ -182,7 +179,7 @@ end
 examine.tree_marloss = function(params)
   local user = params.user
   if user:has_trait(trait_mycus) then
-    pick_fruits(params, { item = "mycus_fruit", left = "t_tree_fungal" })
+    pick_fruits({ params = params, item = "mycus_fruit", left = "t_tree_fungal" })
     -- Who depends on the Mycus for food has a better chance to stay fed.
     if user:has_trait(trait_dependent) and one_in(3) then
       gapi.add_msg(
@@ -193,11 +190,11 @@ examine.tree_marloss = function(params)
       set_ter(params.pos, "t_marloss_tree")
     end
   elseif user:has_trait(trait_marloss) then
-    give_fruits(user, { item = "mycus_fruit", count = 1 })
+    user:receive_fruits({ item = "mycus_fruit", count = 1 })
     set_ter(params.pos, "t_tree_fungal")
     gapi.add_msg(MsgType.info, locale.gettext("The tree offers up a fruit, then shrivels into a fungal tree."))
   else
-    pick_fruits(params, { item = "marloss_berry", left = "t_tree_fungal" })
+    pick_fruits({ params = params, item = "marloss_berry", left = "t_tree_fungal" })
   end
 end
 
@@ -205,7 +202,7 @@ end
 examine.shrub_wildveggies = function(params)
   local user, pos = params.user, params.pos
   local map = gapi.get_map()
-  local name = ter_name(map, pos)
+  local name = map:ter_name_at(pos)
   -- Something here may be more interesting than the shrub.
   local hides_something = map:has_items_at(pos)
     or map:get_vehicle_at(pos)
@@ -229,7 +226,7 @@ end
 examine.fungus = function(params)
   local user, pos = params.user, params.pos
   local map = gapi.get_map()
-  gapi.add_msg(string.format(locale.gettext("The %s crumbles into spores!"), furn_name(map, pos)))
+  gapi.add_msg(string.format(locale.gettext("The %s crumbles into spores!"), map:furn_name_at(pos)))
   map:release_spores_at(pos, user)
   set_furn(pos, "f_null")
   user:mod_moves(-50)

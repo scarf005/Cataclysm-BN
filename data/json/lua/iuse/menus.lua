@@ -1,6 +1,6 @@
 -- Menus that the item uses share.
 
-local common = require("lua/examine_common")
+require("lua/examine_common")
 
 local menus = {}
 
@@ -26,16 +26,16 @@ end
 ---@field run (fun(): integer)? Returns how many charges it takes.
 
 ---Lets the player pick an action and runs it. Returns what it returns, or 0 if the player cancels.
----@param actions MenuAction[]
----@param opts { text: string, title: string? }
+---@param opts { actions: MenuAction[], text: string, title: string? }
 ---@return integer
-menus.run = function(actions, opts)
+menus.run = function(opts)
+  local actions = opts.actions
   local menu = UiList.new()
   menu:text(opts.text)
   if opts.title then menu:title(opts.title) end
   local has_reasons = false
   for index, action in ipairs(actions) do
-    common.add_choice(menu, action)
+    menu:add_choice(action)
     if action.reason and action.reason ~= "" then
       assert(menu.entries[index]).desc = action.reason
       has_reasons = true

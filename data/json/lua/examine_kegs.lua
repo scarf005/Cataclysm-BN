@@ -2,7 +2,7 @@
 -- furniture give in `examine_action`.
 
 local common = require("lua/examine_common")
-local furn_name, look, fill, one_in = common.furn_name, common.look, common.fill, common.one_in
+local look, fill, one_in = common.look, common.fill, common.one_in
 local menu = require("lua/examine_menu")
 
 local item_hose = ItypeId.new("hose")
@@ -50,9 +50,8 @@ local same_type = function(a, b) return a ~= nil and b ~= nil and a:str() == b:s
 ---@return string
 local with_type = function(text, type) return string.format(text, type_name(type)) end
 
----@param user Character
 ---@param time TimeDuration
-local spend = function(user, time) user:mod_moves(-time:to_turns() * moves_per_turn) end
+function Character:spend_time(time) self:mod_moves(-time:to_turns() * moves_per_turn) end
 
 ---@param pos TripointBubMs
 ---@return ItypeId?
@@ -62,12 +61,11 @@ local assigned_liquid = function(pos)
 end
 
 ---Says what is missing for a requirement. Returns nil if something is.
----@param user Character
 ---@param id string
 ---@return RequirementData?
-local find_requirement = function(user, id)
+function Character:find_met_requirement(id)
   local requirement = assert(requirements.get(id))
-  if user:has_requirement(requirement) then return requirement end
+  if self:has_requirement(requirement) then return requirement end
   gapi.popup(requirement:list_missing())
 end
 
@@ -99,7 +97,7 @@ end
 ---@param type ItypeId
 ---@return boolean
 local assign = function(params, type)
-  local requirement = find_requirement(params.user, "fluid_grid_assign")
+  local requirement = params.user:find_met_requirement("fluid_grid_assign")
   if not requirement or not fluid_grid.set_assigned_liquid(params.pos, type) then return false end
   params.user:use_requirement(requirement)
   return true
@@ -109,7 +107,7 @@ end
 ---@param params ExamineParams
 ---@return boolean?
 local unassign = function(params)
-  local requirement = find_requirement(params.user, "fluid_grid_unassign")
+  local requirement = params.user:find_met_requirement("fluid_grid_unassign")
   if not requirement then return nil end
   if not fluid_grid.unassign_liquid(params.pos) then return false end
   params.user:add_item(gapi.create_item(item_hose, -1))
@@ -118,14 +116,13 @@ local unassign = function(params)
 end
 
 ---The carried liquids that pass a filter, one entry for each type.
----@param user Character
 ---@param is_wanted fun(type: ItypeId): boolean
 ---@return DrinkChoice[]
-local carried_drinks = function(user, is_wanted)
+function Character:find_carried_drinks(is_wanted)
   local drinks, by_type = {}, {}
   ---@param item Item
   local filter = function(item) return item:is_liquid() and is_wanted(item:get_type()) end
-  for _, item in ipairs(user:items_with(filter)) do
+  for _, item in ipairs(self:items_with(filter)) do
     local id = item:get_type():str()
     local drink = by_type[id]
     if not drink then
@@ -249,7 +246,7 @@ end
 ---@param keg KegContext
 local fill_grid_from_inventory = function(keg)
   local user, pos = keg.user, keg.pos
-  local drinks = carried_drinks(user, function(type) return fluid_grid.tank_allows_liquid(pos, type) end)
+  local drinks = user:find_carried_drinks(function(type) return fluid_grid.tank_allows_liquid(pos, type) end)
   if #drinks == 0 then
     info(string.format(locale.gettext("You don't have any liquids to fill the %s with."), keg.name))
     return
@@ -267,7 +264,7 @@ local fill_grid_from_inventory = function(keg)
   end
   user:use_charges(drink.type, added)
   gapi.add_msg(fill(locale.gettext("You fill the %1$s with %2$s."), keg.name, type_name(drink.type)))
-  spend(user, fill_time)
+  user:spend_time(fill_time)
 end
 
 ---A tank that is part of a fluid grid.
@@ -302,7 +299,7 @@ local examine_grid_tank = function(keg, universal)
               ---@param liquid Item
               use = function(liquid) user:eat(liquid) end,
             })
-            if used > 0 then spend(user, drink_time) end
+            if used > 0 then user:spend_time(drink_time) end
           end,
         }
       end
@@ -379,7 +376,7 @@ end
 ---@param keg KegContext
 local fill_empty_keg = function(keg)
   local user = keg.user
-  local drinks = carried_drinks(user, function() return true end)
+  local drinks = user:find_carried_drinks(function() return true end)
   if #drinks == 0 then
     info(string.format(locale.gettext("You don't have any drinks to fill the %s with."), keg.name))
     return
@@ -403,7 +400,7 @@ local fill_empty_keg = function(keg)
   local text = full and locale.gettext("You completely fill the %1$s with %2$s.")
     or locale.gettext("You fill the %1$s with %2$s.")
   gapi.add_msg(fill(text, keg.name, type_name(choice.type)))
-  spend(user, fill_time)
+  user:spend_time(fill_time)
   keg.map:clear_items_at(keg.pos)
   keg.map:add_item_unchecked(keg.pos, drink)
 end
@@ -441,7 +438,7 @@ local drink_entries = function(keg, drink)
           say_empty()
           keg.map:clear_items_at(pos)
         end
-        spend(user, drink_time)
+        user:spend_time(drink_time)
       end,
     },
     {
@@ -461,7 +458,7 @@ local drink_entries = function(keg, drink)
         if rest then held = held - rest.charges end
         user:use_charges(type, held)
         gapi.add_msg(fill(locale.gettext("You fill the %1$s with %2$s."), keg.name, type_name(type)))
-        spend(user, fill_time)
+        user:spend_time(fill_time)
       end,
     },
     {
@@ -496,7 +493,7 @@ examine.keg = function(params)
   local furn = map:get_furn_at(pos)
   local grid = fluid_grid.get_furniture_data(furn)
   local in_grid = grid ~= nil and grid.capacity ~= nil
-  local name = furn_name(map, pos)
+  local name = map:furn_name_at(pos)
   ---@type KegContext
   local keg = { user = params.user, map = map, pos = pos, name = name, furn = furn, in_grid = in_grid }
   if grid and in_grid then
@@ -529,7 +526,7 @@ end
 ---@param liquids ItypeId[]
 local use_assigned_fixture = function(params, liquids)
   local pos = params.pos
-  local name = furn_name(gapi.get_map(), pos)
+  local name = gapi.get_map():furn_name_at(pos)
   local assigned = assigned_liquid(pos)
   if #liquids == 0 and not assigned then
     info(string.format(locale.gettext("The %s is dry."), name))
@@ -574,7 +571,7 @@ local use_fixture = function(params)
     info(locale.gettext("It is not connected to a fluid grid fixture."))
     return
   end
-  local name = furn_name(map, pos)
+  local name = map:furn_name_at(pos)
   if not grid.allows_output then
     info(string.format(locale.gettext("The %s has no usable output."), name))
     return

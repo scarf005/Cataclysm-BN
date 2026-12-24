@@ -1,7 +1,8 @@
 -- Special attacks of plants and fungi.
 
+require("lua/monster_attacks/methods")
 local common = require("lua/monster_attacks/common")
-local one_in, distance, fill, hurt = common.one_in, common.distance, common.fill, common.hurt
+local one_in, fill = common.one_in, common.fill
 
 local effect_fungus = EffectTypeId.new("fungus")
 local mon_biollante = MonsterTypeId.new("mon_biollante")
@@ -26,22 +27,21 @@ local when = {}
 local function ter(id) return TerId.new(id):int_id() end
 
 ---A plant grows through the creature on its tile.
----@param z Monster
 ---@param opts { target: Creature, player: string, npc: string }
-local function pierce(z, opts)
+function Monster:pierce(opts)
   local part = common.part_hit_from_below()
   local name = gapi.body_part_name_accusative(part)
   opts.target:add_msg({ type = MsgType.bad, player = fill(opts.player, name), npc = fill(opts.npc, name) })
-  hurt(opts.target, { source = z, part = part, type = DamageType.DT_STAB, amount = gapi.rng(10, 30) })
+  opts.target:hurt_part({ source = self, part = part, type = DamageType.DT_STAB, amount = gapi.rng(10, 30) })
 end
 
 -- Artifacts run this too, with a monster of no type at the place of their user.
 ---@param params MonsterAttackParams
 function attacks.GROWPLANTS(params)
-  local z = params.monster
+  local monster = params.monster
   local map = gapi.get_map()
   local young_tree, underbrush = ter("t_tree_young"), ter("t_underbrush")
-  for _, p in ipairs(map:points_in_radius(z:get_pos_ms(), 3)) do
+  for _, p in ipairs(map:points_in_radius(monster:get_pos_ms(), 3)) do
     local ground = map:get_ter_at(p)
     -- Only natural, dirtlike terrain or trees
     if ground:obj():is_diggable() or map:has_ter_flag_at("TREE", p) or ground == young_tree then
@@ -52,10 +52,10 @@ function attacks.GROWPLANTS(params)
       elseif one_in(4) then
         local critter = gapi.get_creature_at(p)
         -- Don't grow under friends (and self)
-        if not critter or z:attitude_to(critter) ~= Attitude.Friendly then
+        if not critter or monster:attitude_to(critter) ~= Attitude.Friendly then
           map:set_ter_at(p, young_tree)
           if critter and not critter:uncanny_dodge() then
-            pierce(z, {
+            monster:pierce({
               target = critter,
               --~ %s is bodypart name in accusative.
               player = locale.gettext("A tree bursts forth from the earth and pierces your %s!"),
@@ -72,11 +72,11 @@ function attacks.GROWPLANTS(params)
 
   -- 1 in 5 chance of making existing vegetation grow larger
   if not one_in(5) then return true end
-  for _, p in ipairs(map:points_in_radius(z:get_pos_ms(), 5)) do
+  for _, p in ipairs(map:points_in_radius(monster:get_pos_ms(), 5)) do
     local plant = map:get_ter_at(p)
     if plant == young_tree or plant == underbrush then
       local critter = gapi.get_creature_at(p)
-      if critter and z:attitude_to(critter) == Attitude.Friendly then
+      if critter and monster:attitude_to(critter) == Attitude.Friendly then
         -- Leave the terrain below friends (and self)
       elseif plant == young_tree then
         -- TODO: Make this deal damage too - young tree can be walked on, tree can't
@@ -84,7 +84,7 @@ function attacks.GROWPLANTS(params)
       else
         map:set_ter_at(p, young_tree)
         if critter and not critter:uncanny_dodge() then
-          pierce(z, {
+          monster:pierce({
             target = critter,
             --~ %s is bodypart name in accusative.
             player = locale.gettext("The underbrush beneath your feet grows and pierces your %s!"),
@@ -101,22 +101,22 @@ end
 -- A vine lashes out at what is next to it, or else spreads. Its move target is its hub.
 ---@param params MonsterAttackParams
 function attacks.VINE(params)
-  local z = params.monster
+  local monster = params.monster
   local map = gapi.get_map()
-  local pos, hub_pos = z:get_pos_ms(), z:move_target()
+  local pos, hub_pos = monster:get_pos_ms(), monster:move_target()
   if map:is_inbounds(hub_pos) then
     local hub = gapi.get_monster_at(hub_pos)
     -- TODO: Should probably die instead.
     if not hub or hub:get_type() ~= mon_creeper_hub then return true end
   end
-  z:mod_moves(-100)
+  monster:mod_moves(-100)
   local neighbors = 0
   for _, p in ipairs(map:points_in_radius(pos, 1)) do
     local critter = gapi.get_creature_at(p)
-    if critter and z:attitude_to(critter) == Attitude.Hostile then
+    if critter and monster:attitude_to(critter) == Attitude.Hostile then
       if critter:uncanny_dodge() then return true end
       local part = critter:get_random_body_part(false)
-      local name, part_name = z:name(1), gapi.body_part_name_accusative(part)
+      local name, part_name = monster:name(1), gapi.body_part_name_accusative(part)
       critter:add_msg({
         type = MsgType.bad,
         --~ 1$s monster name(vine), 2$s bodypart in accusative
@@ -125,9 +125,9 @@ function attacks.VINE(params)
       })
       local damage = DamageInstance.new(DamageType.DT_CUT, 8, 0, 1, 1)
       damage:add_damage(DamageType.DT_BASH, 8, 0, 1, 1)
-      critter:deal_damage(z, part, damage)
+      critter:deal_damage(monster, part, damage)
       critter:check_dead_state()
-      z:mod_moves(-100)
+      monster:mod_moves(-100)
       return true
     end
     local neighbor = critter and critter:as_monster()
@@ -137,7 +137,7 @@ function attacks.VINE(params)
   if from_hub > 20 or neighbors > 5 or one_in(7 - neighbors) or not one_in(from_hub) then return true end
   local vine = gapi.place_critter_around(mon_creeper_vine, pos, 1)
   if vine then
-    vine:make_ally(z)
+    vine:make_ally(monster)
     vine:reset_special("VINE")
     vine:set_move_target(hub_pos)
   end
@@ -146,19 +146,19 @@ end
 
 ---@param params MonsterAttackParams
 function attacks.TRIFFID_GROWTH(params)
-  local z = params.monster
-  common.show(z, locale.gettext("The %s young triffid grows into an adult!"))
-  z:poly(mon_triffid)
+  local monster = params.monster
+  monster:show({ text = locale.gettext("The %s young triffid grows into an adult!"), type = MsgType.warning })
+  monster:poly(mon_triffid)
   return false
 end
 
 -- The heart moves the walls of its grove, or raises triffids if the avatar is near.
 ---@param params MonsterAttackParams
 function attacks.TRIFFID_HEARTBEAT(params)
-  local z = params.monster
+  local monster = params.monster
   local map = gapi.get_map()
   local you = gapi.get_avatar()
-  local pos, your_pos = z:get_pos_ms(), you:get_pos_ms()
+  local pos, your_pos = monster:get_pos_ms(), you:get_pos_ms()
   gapi.sound({
     pos = pos,
     volume = "70 dB",
@@ -167,11 +167,11 @@ function attacks.TRIFFID_HEARTBEAT(params)
     id = "misc",
     variant = "heartbeat",
     movement = true,
-    source = z,
+    source = monster,
   })
-  z:mod_moves(-300)
+  monster:mod_moves(-300)
   -- TODO: when friendly: open a way to the stairs, don't spawn monsters
-  if z.friendly ~= 0 then return true end
+  if monster.friendly ~= 0 then return true end
   -- Maybe remove this and allow spawning monsters above?
   if your_pos.z ~= pos.z then return true end
 
@@ -186,11 +186,11 @@ function attacks.TRIFFID_HEARTBEAT(params)
     })
     return #route > 0
   end
-  if distance(z, you) <= 5 or not has_route() then
+  if monster:tiles_to(you) <= 5 or not has_route() then
     -- The player is close enough for a fight!  Spawn a monster in (about) every second surrounding tile.
     for _ = 1, 4 do
       local triffid = gapi.place_critter_around(mon_triffid, pos, 1)
-      if triffid then triffid:make_ally(z) end
+      if triffid then triffid:make_ally(monster) end
     end
     return true
   end
@@ -224,7 +224,7 @@ function attacks.TRIFFID_HEARTBEAT(params)
       elseif one_in(3) then
         plant = mon_biollante
       end
-      common.grow_ally(z, { id = plant, pos = p })
+      monster:raise_ally({ id = plant, pos = p })
     end
   end
   return true
@@ -232,35 +232,32 @@ end
 
 ---@param params MonsterAttackParams
 function attacks.FUNGUS_GROWTH(params)
-  local z = params.monster
-  common.show(z, locale.gettext("The %s grows into an adult!"))
-  z:poly(mon_fungaloid)
+  local monster = params.monster
+  monster:show({ text = locale.gettext("The %s grows into an adult!"), type = MsgType.warning })
+  monster:poly(mon_fungaloid)
   return false
 end
 
 ---Whether the Mycus takes the avatar for one of its own.
----@param you Avatar
 ---@return boolean
-local function is_mycus(you) return you:has_trait(trait_thresh_marloss) or you:has_trait(trait_thresh_mycus) end
+function Character:is_mycus() return self:has_trait(trait_thresh_marloss) or self:has_trait(trait_thresh_mycus) end
 
 ---Whether the Mycus expects the avatar to join it.
----@param you Avatar
 ---@return boolean
-local function is_awaited(you)
-  return you:has_trait(trait_marloss) and you:has_trait(trait_marloss_blue) and not you:crossed_threshold()
+function Character:is_awaited_by_mycus()
+  return self:has_trait(trait_marloss) and self:has_trait(trait_marloss_blue) and not self:crossed_threshold()
 end
 
 ---Grows fungi on all tiles around the monster and throws the avatar off them. Returns whether one grew.
----@param z Monster
 ---@param opts { id: MonsterTypeId, shoved: string }
 ---@return boolean
-local function grow_ring(z, opts)
+function Monster:grow_ring(opts)
   local you = gapi.get_avatar()
-  local pos = z:get_pos_ms()
+  local pos = self:get_pos_ms()
   local grew, push = false, false
   for _, p in ipairs(gapi.get_map():points_in_radius(pos, 1)) do
     if you:get_pos_ms() == p then push = true end
-    if common.grow_ally(z, { id = opts.id, pos = p }) then grew = true end
+    if self:raise_ally({ id = opts.id, pos = p }) then grew = true end
   end
   if push then
     gapi.add_msg(MsgType.bad, opts.shoved)
@@ -271,48 +268,44 @@ end
 
 ---@param params MonsterAttackParams
 function attacks.FUNGUS_SPROUT(params)
-  grow_ring(
-    params.monster,
-    { id = mon_fungal_wall, shoved = locale.gettext("You're shoved away as a fungal wall grows!") }
-  )
+  params.monster:grow_ring({ id = mon_fungal_wall, shoved = locale.gettext("You're shoved away as a fungal wall grows!") })
   return true
 end
 
 ---Drives a point of the monster into the target. Returns the damage and the name of the body part.
----@param z Monster
 ---@param opts { target: Creature, type: DamageType, min: integer, max: integer }
 ---@return integer damage
 ---@return string part_name
 ---@return BodyPartTypeIntId part
-local function stab(z, opts)
+function Monster:stab(opts)
   local part = opts.target:get_random_body_part(false)
   local amount = gapi.rng(opts.min, opts.max)
-  local damage = hurt(opts.target, { source = z, part = part, type = opts.type, amount = amount })
+  local damage = opts.target:hurt_part({ source = self, part = part, type = opts.type, amount = amount })
   return damage, gapi.body_part_name_accusative(part), part
 end
 
 when.FUNGUS_INJECT = { avatar_within = 1 }
 ---@param params MonsterAttackParams
 function attacks.FUNGUS_INJECT(params)
-  local z = params.monster
+  local monster = params.monster
   local you = gapi.get_avatar()
-  if is_mycus(you) then
-    z.friendly = 1
+  if you:is_mycus() then
+    monster.friendly = 1
     return true
   end
-  local name = z:name(1)
-  if is_awaited(you) then
+  local name = monster:name(1)
+  if you:is_awaited_by_mycus() then
     gapi.add_msg(MsgType.info, fill(locale.gettext("The %s seems to wave you toward the tower…"), name))
-    z.anger = 0
+    monster.anger = 0
     return true
   end
   -- TODO: attack other creatures, not just the avatar
-  if z.friendly ~= 0 then return true end
+  if monster.friendly ~= 0 then return true end
   gapi.add_msg(MsgType.warning, fill(locale.gettext("The %s jabs at you with a needlelike point!"), name))
-  z:mod_moves(-150)
-  if common.dodges(z, you) then return true end
+  monster:mod_moves(-150)
+  if monster:is_dodged_by(you) then return true end
 
-  local damage, part_name, part = stab(z, { target = you, type = DamageType.DT_CUT, min = 5, max = 11 })
+  local damage, part_name, part = monster:stab({ target = you, type = DamageType.DT_CUT, min = 5, max = 11 })
   if damage > 0 then
     --~ 1$s is monster name, 2$s bodypart in accusative
     gapi.add_msg(MsgType.bad, fill(locale.gettext("The %1$s sinks its point into your %2$s!"), name, part_name))
@@ -324,36 +317,36 @@ function attacks.FUNGUS_INJECT(params)
     --~ 1$s is monster name, 2$s bodypart in accusative
     gapi.add_msg(fill(locale.gettext("The %1$s strikes your %2$s, but your armor protects you."), name, part_name))
   end
-  you:on_hit(z, part)
+  you:on_hit(monster, part)
   you:check_dead_state()
   return true
 end
 
 ---@param params MonsterAttackParams
 function attacks.FUNGUS_BRISTLE(params)
-  local z = params.monster
+  local monster = params.monster
   local you = gapi.get_avatar()
-  if is_mycus(you) then z.friendly = 1 end
-  local name = z:name(1)
-  if is_awaited(you) and distance(z, you) < 6 then
+  if you:is_mycus() then monster.friendly = 1 end
+  local name = monster:name(1)
+  if you:is_awaited_by_mycus() and monster:tiles_to(you) < 6 then
     gapi.add_msg(MsgType.info, fill(locale.gettext("The %s recedes, as if anticipating your arrival…"), name))
-    z:vanish()
+    monster:vanish()
     return true
   end
-  local target = z:attack_target()
-  if not target or not common.can_strike(z, target) then return false end
+  local target = monster:attack_target()
+  if not target or not monster:can_strike(target) then return false end
   gapi.add_msg(
     target:is_avatar() and MsgType.warning or MsgType.neutral,
     fill(
       locale.gettext("%1$s swipes at %2$s with a barbed tendril!"),
-      z:disp_name(false, true),
+      monster:disp_name(false, true),
       target:disp_name(false, false)
     )
   )
-  z:mod_moves(-150)
-  if common.dodges(z, target) then return true end
+  monster:mod_moves(-150)
+  if monster:is_dodged_by(target) then return true end
 
-  local damage, part_name, part = stab(z, { target = target, type = DamageType.DT_CUT, min = 7, max = 16 })
+  local damage, part_name, part = monster:stab({ target = target, type = DamageType.DT_CUT, min = 7, max = 16 })
   if damage > 0 then
     target:add_msg({
       type = MsgType.bad,
@@ -373,19 +366,18 @@ function attacks.FUNGUS_BRISTLE(params)
       player = fill(locale.gettext("The %1$s slashes your %2$s, but your armor protects you."), name, part_name),
     })
   end
-  target:on_hit(z, part)
+  target:on_hit(monster, part)
   return true
 end
 
 ---The tower turns a willing avatar into a part of the Mycus.
----@param z Monster
 ---@param you Avatar
-local function open_gateway(z, you)
+function Monster:open_gateway(you)
   gapi.add_msg(
     MsgType.warning,
-    fill(locale.gettext("The %s works several tendrils into your arms, legs, torso, and even neck…"), z:name(1))
+    fill(locale.gettext("The %s works several tendrils into your arms, legs, torso, and even neck…"), self:name(1))
   )
-  you:hurtall(1, z, true)
+  you:hurtall(1, self, true)
   gapi.add_msg(
     MsgType.warning,
     locale.gettext("You see a clear golden liquid pump through the tendrils--and then lose consciousness.")
@@ -412,35 +404,32 @@ end
 when.FUNGUS_FORTIFY = { friendly = false }
 ---@param params MonsterAttackParams
 function attacks.FUNGUS_FORTIFY(params)
-  local z = params.monster
+  local monster = params.monster
   local you = gapi.get_avatar()
-  local name = z:name(1)
+  local name = monster:name(1)
   -- No nifty support effects for the Mycus.  Yet.  This lets it rebuild hedges.
-  local peaceful = is_mycus(you)
-  if not peaceful and is_awaited(you) then
+  local peaceful = you:is_mycus()
+  if not peaceful and you:is_awaited_by_mycus() then
     -- You have the other two.  Is it really necessary for us to fight?
     gapi.add_msg(
       MsgType.info,
       fill(locale.gettext("The %s spreads its tendrils.  It seems as though it's expecting you…"), name)
     )
     peaceful = true
-    if distance(z, you) < 3 then
+    if monster:tiles_to(you) < 3 then
       if gapi.query_yn(locale.gettext("The tower extends and aims several tendrils from its depths.  Hold still?")) then
-        open_gateway(z, you)
+        monster:open_gateway(you)
         return true
       end
       peaceful = false -- You declined the offer.  Fight!
     end
   end
 
-  local fortified = grow_ring(
-    z,
-    { id = mon_fungal_hedgerow, shoved = locale.gettext("You're shoved away as a fungal hedgerow grows!") }
-  )
+  local fortified = monster:grow_ring({ id = mon_fungal_hedgerow, shoved = locale.gettext("You're shoved away as a fungal hedgerow grows!") })
   if fortified or peaceful then return true end
 
   -- TODO: De-playerize the whole block
-  local dist = distance(z, you)
+  local dist = monster:tiles_to(you)
   if dist >= 12 then return false end
   if dist > 3 then
     -- Oops, can't reach. ):
@@ -458,14 +447,14 @@ function attacks.FUNGUS_FORTIFY(params)
           gapi.body_part_name_accusative(part)
         )
       )
-      hurt(you, { source = z, part = part, type = DamageType.DT_CUT, amount = gapi.rng(5, 11) })
+      you:hurt_part({ source = monster, part = part, type = DamageType.DT_CUT, amount = gapi.rng(5, 11) })
       you:check_dead_state()
       -- Probably doesn't have spores available *just* yet.  Let's be nice.
     else
       local tendril = gapi.place_critter_at(mon_fungal_tendril, you:get_pos_ms() + TripointRelMs.new(dx, dy, 0))
       if tendril then
         gapi.add_msg(MsgType.bad, locale.gettext("A fungal tendril bursts forth from the earth!"))
-        tendril:make_ally(z)
+        tendril:make_ally(monster)
       end
     end
     return true
@@ -475,11 +464,11 @@ function attacks.FUNGUS_FORTIFY(params)
     MsgType.warning,
     fill(locale.gettext("The %s takes aim, and spears at you with a massive tendril!"), name)
   )
-  z:mod_moves(-150)
-  if common.dodges(z, you) then return true end
+  monster:mod_moves(-150)
+  if monster:is_dodged_by(you) then return true end
 
   -- TODO: 21 damage with no chance to critical isn't scary
-  local damage, part_name, part = stab(z, { target = you, type = DamageType.DT_STAB, min = 15, max = 21 })
+  local damage, part_name, part = monster:stab({ target = you, type = DamageType.DT_STAB, min = 15, max = 21 })
   if damage > 0 then
     --~ 1$s is monster name, 2$s bodypart in accusative
     gapi.add_msg(MsgType.bad, fill(locale.gettext("The %1$s sinks its point into your %2$s!"), name, part_name))
@@ -489,7 +478,7 @@ function attacks.FUNGUS_FORTIFY(params)
     --~ 1$s is monster name, 2$s bodypart in accusative
     gapi.add_msg(fill(locale.gettext("The %1$s strikes your %2$s, but your armor protects you."), name, part_name))
   end
-  you:on_hit(z, part)
+  you:on_hit(monster, part)
   you:check_dead_state()
   return true
 end

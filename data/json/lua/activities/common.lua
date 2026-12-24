@@ -63,7 +63,6 @@ local roll_remainder = function(x)
 end
 
 return {
-  add_choice = examine.add_choice,
   copy_values = copy_values,
   fill = require("lua/lib/text").fill,
   format = format,

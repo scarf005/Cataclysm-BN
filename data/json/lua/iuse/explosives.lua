@@ -1,8 +1,8 @@
 -- Uses of grenades, firecrackers and other things with a fuse, by the id that items name in `use_action`.
 
+require("lua/lib/methods")
 local helpers = require("lua/iuse/helpers")
-local charges_to_use, is_diving, one_in, tell =
-  helpers.charges_to_use, helpers.is_diving, helpers.one_in, helpers.tell
+local one_in = helpers.one_in
 
 local fd_acid = FieldTypeId.new("fd_acid")
 local fd_fire = FieldTypeId.new("fd_fire")
@@ -22,11 +22,10 @@ local no_age = TimeDuration.from_turns(0)
 
 local uses = {}
 
----@param pos TripointBubMs
----@param opts { volume: string, category: string, text: string, id: string, variant: string }
-local sound = function(pos, opts)
+---@param opts { pos: TripointBubMs, volume: string, category: string, text: string, id: string, variant: string }
+local sound = function(opts)
   gapi.sound({
-    pos = pos,
+    pos = opts.pos,
     volume = opts.volume,
     category = opts.category,
     text = opts.text,
@@ -38,47 +37,45 @@ end
 ---@param pos TripointBubMs
 ---@param volume string
 local hiss = function(pos, volume)
-  sound(pos, { volume = volume, category = "alarm", text = locale.gettext("ssss…"), id = "misc", variant = "lit_fuse" })
+  sound({ pos = pos, volume = volume, category = "alarm", text = locale.gettext("ssss…"), id = "misc", variant = "lit_fuse" })
 end
 
 ---@param pos TripointBubMs
 ---@param volume string
 local bang = function(pos, volume)
-  sound(pos, { volume = volume, category = "combat", text = locale.gettext("Bang!"), id = "explosion", variant = "small" })
+  sound({ pos = pos, volume = volume, category = "combat", text = locale.gettext("Bang!"), id = "explosion", variant = "small" })
 end
 
 ---Leaves a field on the tiles up to `radius` away.
----@param pos TripointBubMs
----@param opts { field: FieldTypeId, radius: integer, intensity: fun(): integer }
-local spread = function(pos, opts)
+---@param opts { pos: TripointBubMs, field: FieldTypeId, radius: integer, intensity: fun(): integer }
+local spread = function(opts)
   local map = gapi.get_map()
   local field = opts.field:int_id()
-  for _, tile in ipairs(map:points_in_radius(pos, opts.radius)) do
+  for _, tile in ipairs(map:points_in_radius(opts.pos, opts.radius)) do
     map:add_field_at(tile, field, opts.intensity(), no_age)
   end
 end
 
----@param user Character
-local please_pyromaniac = function(user)
-  if not user:has_trait(trait_pyromania) then return end
-  user:add_morale(morale_startfire, 15, 15, TimeDuration.from_hours(8), TimeDuration.from_hours(6), false)
-  user:rem_morale(morale_nofire)
-  tell(user, { kind = MsgType.good, text = locale.gettext("Fire…  Good…") })
+function Character:enjoy_fire()
+  if not self:has_trait(trait_pyromania) then return end
+  self:add_morale(morale_startfire, 15, 15, TimeDuration.from_hours(8), TimeDuration.from_hours(6), false)
+  self:rem_morale(morale_nofire)
+  self:tell({ kind = MsgType.good, text = locale.gettext("Fire…  Good…") })
 end
 
 ---@param params ItemUseParams
 uses.FIRECRACKER = function(params)
   local user, item = params.user, params.item
-  if is_diving(user) then return 0 end
+  if user:is_kept_by_diving() then return 0 end
   if not user:use_charges_if_avail(item_fire, 1) then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You need a source of fire!") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("You need a source of fire!") })
     return 0
   end
-  tell(user, { text = locale.gettext("You light the firecracker.") })
+  user:tell({ text = locale.gettext("You light the firecracker.") })
   item:convert(item_firecracker_act)
   item.charges = 2
   item:activate()
-  return charges_to_use(item)
+  return item:charges_per_use()
 end
 
 ---@param params ItemUseParams
@@ -92,7 +89,7 @@ uses.FIRECRACKER_ACT = {
     local item = params.item
     if item.charges > 0 then
       local text = locale.gettext("You've already lit the %s, try throwing it instead.")
-      tell(params.user, { kind = MsgType.info, text = string.format(text, helpers.name_of(item)) })
+      params.user:tell({ kind = MsgType.info, text = string.format(text, item:full_name()) })
       return 0
     end
     bang_when_burnt_down(params)
@@ -108,12 +105,12 @@ uses.FIRECRACKER_ACT = {
 ---@param params ItemUseParams
 uses.FIRECRACKER_PACK = function(params)
   local user, item = params.user, params.item
-  if is_diving(user) then return 0 end
+  if user:is_kept_by_diving() then return 0 end
   if not user:has_charges(item_fire, 1) then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You need a source of fire!") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("You need a source of fire!") })
     return 0
   end
-  tell(user, { text = locale.gettext("You light the pack of firecrackers.") })
+  user:tell({ text = locale.gettext("You light the pack of firecrackers.") })
   item:convert(item_firecracker_pack_act)
   item.charges = 26
   item:set_age(no_age)
@@ -152,10 +149,11 @@ uses.FIRECRACKER_PACK_ACT = {
 uses.MOLOTOV_LIT = function(params)
   local user, pos = params.user, params.pos
   if gapi.is_carrying(user, params.item) and not gapi.query_yn(locale.gettext("Really smash it on yourself?")) then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You should probably throw it instead.") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("You should probably throw it instead.") })
     return 0
   end
-  spread(pos, {
+  spread({
+    pos = pos,
     field = fd_fire,
     radius = 1,
     intensity = function()
@@ -163,7 +161,7 @@ uses.MOLOTOV_LIT = function(params)
       return one_in(5) and intensity + 1 or intensity
     end,
   })
-  please_pyromaniac(user)
+  user:enjoy_fire()
   return 1
 end
 
@@ -171,7 +169,7 @@ end
 local spill_acid = function(params)
   if gapi.is_carrying(params.user, params.item) then return 0 end
   params.item.charges = -1
-  spread(params.pos, { field = fd_acid, radius = 1, intensity = function() return 3 end })
+  spread({ pos = params.pos, field = fd_acid, radius = 1, intensity = function() return 3 end })
   return 1
 end
 
@@ -189,8 +187,8 @@ local burn_when_run_down = function(params)
     end
   end
   gapi.explosion({ pos = pos, damage = 1, radius = 1.31, fire = true, source = user })
-  spread(pos, { field = fd_incendiary, radius = 2, intensity = function() return 3 end })
-  please_pyromaniac(user)
+  spread({ pos = pos, field = fd_incendiary, radius = 2, intensity = function() return 3 end })
+  user:enjoy_fire()
 end
 
 uses.GRENADE_INC_ACT = {
@@ -198,7 +196,7 @@ uses.GRENADE_INC_ACT = {
   use = function(params)
     if params.item.charges > 0 then
       local text = locale.gettext("You've already released the handle, try throwing it instead.")
-      tell(params.user, { kind = MsgType.info, text = text })
+      params.user:tell({ kind = MsgType.info, text = text })
       return 0
     end
     burn_when_run_down(params)
@@ -206,7 +204,8 @@ uses.GRENADE_INC_ACT = {
   end,
   ---@param params ItemUseParams
   on_tick = function(params)
-    sound(params.pos, {
+    sound({
+      pos = params.pos,
       volume = "40 dB",
       category = "alarm",
       text = locale.gettext("Tick!"),
@@ -239,68 +238,63 @@ uses.THROWABLE_EXTINGUISHER_ACT = { use = put_out_fire, on_tick = function(param
 ---@param params ItemUseParams
 uses.DEBUG_GRENADE = function(params)
   local item = params.item
-  tell(params.user, { text = string.format(locale.gettext("You pull the pin on the %s."), helpers.name_of(item)) })
+  params.user:tell({ text = string.format(locale.gettext("You pull the pin on the %s."), item:full_name()) })
   item:convert(item_debug_grenade_act)
   item.charges = 5
   item:activate()
-  return charges_to_use(item)
+  return item:charges_per_use()
 end
 
 ---Raises or lowers a skill at random by one level.
----@param person Character
----@param change 1 | -1
-local shift_skill = function(person, change)
+---@param opts { by: 1 | -1 }
+function Character:shift_random_skill(opts)
   local skill = gapi.random_skill()
   if skill:is_null() then return end
-  local level = person:get_skill_level(skill) + change
-  if level >= 0 and level <= max_skill then person:mod_skill_level(skill, change) end
+  local level = self:get_skill_level(skill) + opts.by
+  if level >= 0 and level <= max_skill then self:mod_skill_level(skill, opts.by) end
 end
 
 ---Raises or lowers every stat by up to half of it.
----@param person Character
----@param direction 1 | -1
-local shift_stats = function(person, direction)
+---@param opts { direction: 1 | -1 }
+function Character:shift_stats(opts)
   ---@param stat integer
-  local share = function(stat) return direction * gapi.rng(0, stat // 2) end
-  person:mod_base_stats({
-    strength = share(person:get_str_base()),
-    dexterity = share(person:get_dex_base()),
-    intelligence = share(person:get_int_base()),
-    perception = share(person:get_per_base()),
+  local share = function(stat) return opts.direction * gapi.rng(0, stat // 2) end
+  self:mod_base_stats({
+    strength = share(self:get_str_base()),
+    dexterity = share(self:get_dex_base()),
+    intelligence = share(self:get_int_base()),
+    perception = share(self:get_per_base()),
   })
 end
 
----@param person Character
 ---@param change fun(hp: integer): integer
-local change_hp = function(person, change)
-  person:recalc_hp()
-  for _, part in ipairs(person:get_all_body_parts(false)) do
-    local hp = person:get_part_hp_cur(part)
-    if hp > 0 then person:set_part_hp_cur(part, math.min(change(hp), person:get_part_hp_max(part))) end
+function Character:change_all_hp(change)
+  self:recalc_hp()
+  for _, part in ipairs(self:get_all_body_parts(false)) do
+    local hp = self:get_part_hp_cur(part)
+    if hp > 0 then self:set_part_hp_cur(part, math.min(change(hp), self:get_part_hp_max(part))) end
   end
 end
 
 ---A number between `low` and `high`, both in thousandths.
----@param low integer
----@param high integer
+---@param opts { low: integer, high: integer }
 ---@return number
-local factor = function(low, high) return gapi.rng(low, high) / 1000 end
+local factor = function(opts) return gapi.rng(opts.low, opts.high) / 1000 end
 
 ---Removes up to four mutations, as a purifier does.
----@param user Character
-local purify = function(user)
-  local left = user:get_unlocked_mutations()
+function Character:purify()
+  local left = self:get_unlocked_mutations()
   if #left == 0 then
-    tell(user, { text = locale.gettext("You feel cleansed.") })
+    self:tell({ text = locale.gettext("You feel cleansed.") })
     return
   end
   for _ = 1, math.min(4, gapi.rng(1, #left)) do
     local mutation = table.remove(left, gapi.rng(1, #left))
     if mutation:obj().purifiable then
-      user:remove_mutation(mutation, false)
+      self:remove_mutation(mutation, false)
     else
       local text = locale.gettext("You feel a slight itching inside, but it passes.")
-      tell(user, { kind = MsgType.warning, text = text })
+      self:tell({ kind = MsgType.warning, text = text })
     end
   end
 end
@@ -312,10 +306,9 @@ local blast_radius = 3
 local flash = function(pos, color) gapi.show_explosion({ pos = pos, radius = blast_radius, color = color }) end
 
 ---Calls the function that fits each creature near a tile.
----@param pos TripointBubMs
----@param change { monster: fun(monster: Monster)?, person: fun(person: Character) }
-local for_each_creature = function(pos, change)
-  for _, creature in ipairs(gapi.get_map():get_creatures_in_radius(pos, blast_radius)) do
+---@param change { pos: TripointBubMs, monster: fun(monster: Monster)?, person: fun(person: Character) }
+local for_each_creature = function(change)
+  for _, creature in ipairs(gapi.get_map():get_creatures_in_radius(change.pos, blast_radius)) do
     local monster, person = creature:as_monster(), creature:as_character()
     if monster and change.monster then change.monster(monster) end
     if person then change.person(person) end
@@ -351,17 +344,18 @@ local debug_effects = {
     shout = function() return locale.gettext("BUFFS!") end,
     effect = function(pos)
       flash(pos, "green")
-      for_each_creature(pos, {
+      for_each_creature({
+        pos = pos,
         monster = function(monster)
-          monster:set_speed_base(math.floor(monster:get_speed_base() * factor(1100, 2000)))
-          monster:set_hp(math.floor(monster:get_hp() * factor(1100, 2000)))
+          monster:set_speed_base(math.floor(monster:get_speed_base() * factor({ low = 1100, high = 2000 })))
+          monster:set_hp(math.floor(monster:get_hp() * factor({ low = 1100, high = 2000 })))
         end,
         person = function(person)
-          shift_stats(person, 1)
+          person:shift_stats({ direction = 1 })
           if person:is_avatar() then
-            change_hp(person, function(hp) return math.floor(hp * factor(1000, 1200)) end)
+            person:change_all_hp(function(hp) return math.floor(hp * factor({ low = 1000, high = 1200 })) end)
           end
-          shift_skill(person, 1)
+          person:shift_random_skill({ by = 1 })
         end,
       })
     end,
@@ -370,15 +364,16 @@ local debug_effects = {
     shout = function() return locale.gettext("NERFS!") end,
     effect = function(pos)
       flash(pos, "red")
-      for_each_creature(pos, {
+      for_each_creature({
+        pos = pos,
         monster = function(monster)
           monster:set_speed_base(gapi.rng(0, monster:get_speed_base()))
           monster:set_hp(gapi.rng(1, monster:get_hp()))
         end,
         person = function(person)
-          shift_stats(person, -1)
-          if person:is_avatar() then change_hp(person, function(hp) return gapi.rng(1, hp) end) end
-          shift_skill(person, -1)
+          person:shift_stats({ direction = -1 })
+          if person:is_avatar() then person:change_all_hp(function(hp) return gapi.rng(1, hp) end) end
+          person:shift_random_skill({ by = -1 })
         end,
       })
     end,
@@ -387,7 +382,8 @@ local debug_effects = {
     shout = function() return locale.gettext("REVERTS!") end,
     effect = function(pos)
       flash(pos, "pink")
-      for_each_creature(pos, {
+      for_each_creature({
+        pos = pos,
         monster = function(monster)
           monster:set_speed_base(monster:get_type():obj().speed)
           monster:set_hp(monster:get_hp_max())
@@ -395,7 +391,7 @@ local debug_effects = {
         end,
         person = function(person)
           person:revert_environmental_effects()
-          if person:is_avatar() then purify(person) end
+          if person:is_avatar() then person:purify() end
         end,
       })
     end,
@@ -413,7 +409,8 @@ local debug_effects = {
     effect = function(pos)
       gapi.add_msg(MsgType.info, locale.gettext('"EEPY!"'))
       flash(pos, "magenta")
-      for_each_creature(pos, {
+      for_each_creature({
+        pos = pos,
         person = function(person) person:fall_asleep(TimeDuration.from_minutes(5)) end,
       })
     end,
@@ -425,7 +422,8 @@ local go_off_when_run_down = function(params)
   if params.item.charges ~= 0 then return end
   local chosen = assert(debug_effects[gapi.rng(1, #debug_effects)])
   if chosen.shout then
-    sound(params.pos, {
+    sound({
+      pos = params.pos,
       volume = "120 dB",
       category = "electronic_speech",
       text = chosen.shout(),
@@ -442,15 +440,16 @@ uses.DEBUG_GRENADE_ACT = {
     local item = params.item
     if item.charges > 0 then
       local text = locale.gettext("You've already pulled the %s's pin, try throwing it instead.")
-      tell(params.user, { kind = MsgType.info, text = string.format(text, helpers.name_of(item)) })
+      params.user:tell({ kind = MsgType.info, text = string.format(text, item:full_name()) })
       return 0
     end
     go_off_when_run_down(params)
-    return charges_to_use(item)
+    return item:charges_per_use()
   end,
   ---@param params ItemUseParams
   on_tick = function(params)
-    sound(params.pos, {
+    sound({
+      pos = params.pos,
       volume = "40 dB",
       category = "electronic_speech",
       text = locale.gettext("Merged!"),

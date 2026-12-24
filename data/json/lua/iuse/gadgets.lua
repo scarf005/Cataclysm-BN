@@ -1,8 +1,9 @@
 -- Uses of tools, toys, traps and pet food, by the id that items name in `use_action`.
 
+require("lua/lib/methods")
 local helpers = require("lua/iuse/helpers")
-local charges_to_use, name_of, one_in, tell = helpers.charges_to_use, helpers.name_of, helpers.one_in, helpers.tell
-local dice, fill, is_diving, is_riding = helpers.dice, helpers.fill, helpers.is_diving, helpers.is_riding
+local one_in = helpers.one_in
+local dice, fill = helpers.dice, helpers.fill
 
 local activity_game = ActivityTypeId.new("ACT_GENERIC_GAME")
 local activity_haircut = ActivityTypeId.new("ACT_HAIRCUT")
@@ -64,63 +65,60 @@ local uses = {}
 local offset = function(x, y) return TripointRelMs.new(x, y, 0) end
 
 ---Lets an NPC react to pet food in its mouth.
----@param user Character
 ---@param opts { food: Item, person: Npc }
-local feed_person = function(user, opts)
+function Character:feed_person(opts)
   local food, person = opts.food, opts.person
   if not gapi.query_yn(locale.gettext("Are you sure you want to feed a person the pet food?")) then
-    tell(user, { text = locale.gettext("Never mind.") })
+    self:tell({ text = locale.gettext("Never mind.") })
     return
   end
-  tell(user, { text = fill(locale.gettext("You put your %1$s into %2$s's mouth!"), name_of(food), person.name) })
-  if person:is_ally(user) or gapi.x_in_y(9, 10) then
+  self:tell({ text = fill(locale.gettext("You put your %1$s into %2$s's mouth!"), food:full_name(), person.name) })
+  if person:is_ally(self) or gapi.x_in_y(9, 10) then
     person:say(
       locale.gettext(
         "Okay, but please, don't give me this again.  I don't want to eat pet food in the cataclysm all day."
       )
     )
   else
-    tell(user, { text = fill(locale.gettext("%s knocks it out from your hand!"), person.name) })
+    self:tell({ text = fill(locale.gettext("%s knocks it out from your hand!"), person.name) })
     person:make_angry()
   end
-  user:consume_charges(food, 1)
+  self:consume_charges(food, 1)
 end
 
 ---Whether a monster that needs a tamer of its kind trusts the user.
----@param user Character
 ---@param groups MutationBranchId[][]
 ---@return boolean
-local is_trusted = function(user, groups)
+function Character:is_trusted_tamer(groups)
   local trusted = true
   -- Only the last group counts.
   for _, group in ipairs(groups) do
     trusted = false
     for _, trait in ipairs(group) do
-      trusted = trusted or user:has_trait(trait)
+      trusted = trusted or self:has_trait(trait)
     end
   end
   return trusted
 end
 
 ---Why the monster does not take the food, or nil if it does.
----@param user Character
 ---@param opts { food: Item, monster: Monster }
 ---@return string?
-local refusal_of = function(user, opts)
+function Character:find_food_refusal(opts)
   local food, monster = opts.food, opts.monster
   local kind = monster:get_type():obj()
   -- Feral survivors don't get to tame normal critters.
-  if user:has_trait(trait_feral) then
+  if self:has_trait(trait_feral) then
     return fill(locale.gettext("You reach for the %s, but it recoils away from you!"), kind:nname(1))
   end
   if not kind:eats_pet_food(food) then
     return fill(locale.gettext("The %s doesn't want that kind of food."), kind:nname(1))
   end
   local taming = kind:get_pet_food()
-  if not is_trusted(user, taming.tamer_traits) then
+  if not self:is_trusted_tamer(taming.tamer_traits) then
     return fill(locale.gettext("The %s does not trust your kind."), kind:nname(1))
   end
-  if taming.min_skill > 0 and user:get_skill_level(taming.skill) < taming.min_skill then
+  if taming.min_skill > 0 and self:get_skill_level(taming.skill) < taming.min_skill then
     return fill(
       locale.gettext("You are not skilled enough to tame the %s (requires %s %d)."),
       monster:get_name(),
@@ -130,29 +128,28 @@ local refusal_of = function(user, opts)
   end
 end
 
----@param user Character
 ---@param opts { food: Item, monster: Monster }
-local feed_monster = function(user, opts)
+function Character:feed_monster(opts)
   local food, monster = opts.food, opts.monster
   local kind = monster:get_type()
   if monster:is_hallucination() then
-    tell(user, { text = fill(locale.gettext("You try to feed the %s some %s, but it vanishes!"), kind:obj():nname(1), name_of(food)) })
+    self:tell({ text = fill(locale.gettext("You try to feed the %s some %s, but it vanishes!"), kind:obj():nname(1), food:full_name()) })
     monster:die(nil)
     return
   end
-  local refusal = refusal_of(user, opts)
+  local refusal = self:find_food_refusal(opts)
   if refusal then
-    tell(user, { text = refusal })
+    self:tell({ text = refusal })
     return
   end
 
   if kind == mon_dog_thing then
     local bite = DamageInstance.new(DamageType.DT_CUT, gapi.rng(1, 10), 0, 1, 1)
-    user:deal_damage(monster, body_hand:int_id(), bite)
-    tell(user, { kind = MsgType.bad, text = locale.gettext("You want to feed it the pet food, but it bites your fingers!") })
+    self:deal_damage(monster, body_hand:int_id(), bite)
+    self:tell({ kind = MsgType.bad, text = locale.gettext("You want to feed it the pet food, but it bites your fingers!") })
     if one_in(5) then
-      tell(user, { text = locale.gettext("Apparently it's more interested in your flesh than the pet food in your hand!") })
-      user:consume_charges(food, 1)
+      self:tell({ text = locale.gettext("Apparently it's more interested in your flesh than the pet food in your hand!") })
+      self:consume_charges(food, 1)
       return
     end
   end
@@ -165,40 +162,40 @@ local feed_monster = function(user, opts)
     and monster:has_effect(effect_pet)
     and not gapi.query_yn(fill(locale.gettext("The %s is already well-fed.  Feed it anyway?"), name))
   then
-    tell(user, { text = locale.gettext("Never mind.") })
+    self:tell({ text = locale.gettext("Never mind.") })
     return
   end
-  tell(user, { text = fill(locale.gettext("You feed your %1$s to the %2$s."), name_of(food), name) })
+  self:tell({ text = fill(locale.gettext("You feed your %1$s to the %2$s."), food:full_name(), name) })
   local feed = kind:obj():get_pet_food().feed
-  tell(user, { text = fill(feed ~= "" and feed or locale.gettext("The %1$s is your pet now!"), name) })
-  monster:make_pet(user)
+  self:tell({ text = fill(feed ~= "" and feed or locale.gettext("The %1$s is your pet now!"), name) })
+  monster:make_pet(self)
   -- A well-fed animal breeds, gives milk, grows and heals better.
   monster:add_effect(effect_well_fed, TimeDuration.from_hours(24))
   if not is_fed then
-    tell(user, { kind = MsgType.good, text = fill(locale.gettext("The %s looks healthier and more productive."), name) })
+    self:tell({ kind = MsgType.good, text = fill(locale.gettext("The %s looks healthier and more productive."), name) })
   end
-  user:consume_charges(food, 1)
-  monster:on_pet_bonding(user)
+  self:consume_charges(food, 1)
+  monster:on_pet_bonding(self)
 end
 
 ---@param params ItemUseParams
 uses.PETFOOD = function(params)
   local user, food = params.user, params.item
   if not food:is_comestible() then
-    tell(user, { text = fill(locale.gettext("You doubt someone would want to eat %1$s."), name_of(food)) })
+    user:tell({ text = fill(locale.gettext("You doubt someone would want to eat %1$s."), food:full_name()) })
     return 0
   end
-  local pos = gapi.choose_adjacent(fill(locale.gettext("Tame which animal with the %s?"), name_of(food)))
+  local pos = gapi.choose_adjacent(fill(locale.gettext("Tame which animal with the %s?"), food:full_name()))
   if not pos then return 0 end
   user:mod_moves(-moves_per_second)
   local person = gapi.get_npc_at(pos)
   local monster = gapi.get_monster_at(pos, true)
   if person then
-    feed_person(user, { food = food, person = person })
+    user:feed_person({ food = food, person = person })
   elseif monster then
-    feed_monster(user, { food = food, monster = monster })
+    user:feed_monster({ food = food, monster = monster })
   else
-    tell(user, { text = locale.gettext("There is nothing to be fed here.") })
+    user:tell({ text = locale.gettext("There is nothing to be fed here.") })
   end
   return 0
 end
@@ -213,7 +210,7 @@ uses.RADIO_MOD = function(params)
     filter = function(it) return it:has_flag(flag_radio_modable) end,
   })
   if not item then
-    tell(user, { text = locale.gettext("You do not have that item!") })
+    user:tell({ text = locale.gettext("You do not have that item!") })
     return 0
   end
   local colors = { locale.gettext('"Red"'), locale.gettext('"Blue"'), locale.gettext('"Green"') }
@@ -226,13 +223,13 @@ uses.RADIO_MOD = function(params)
   local signal, color = radio_signals[choice], colors[choice]
   if not signal or not color then return 0 end
   if item:has_flag(flag_radio_mod) and item:has_flag(signal) then
-    tell(user, { text = locale.gettext("This item has been modified this way already.") })
+    user:tell({ text = locale.gettext("This item has been modified this way already.") })
     return 0
   end
   user:remove_radio_mod(item)
-  tell(user, { text = fill(
+  user:tell({ text = fill(
       locale.gettext("You modify your %1$s to listen for %2$s activation signal on the radio."),
-      name_of(item),
+      item:full_name(),
       color
     ) })
   for _, flag in ipairs({ flag_radio_activation, flag_radiocaritem, flag_radio_mod, signal }) do
@@ -242,10 +239,9 @@ uses.RADIO_MOD = function(params)
 end
 
 ---The first mod in a tool that comes off.
----@param tool Item
 ---@return Item?
-local find_removable_mod = function(tool)
-  for _, mod in ipairs(tool:get_contents()) do
+function Item:find_removable_mod()
+  for _, mod in ipairs(self:get_contents()) do
     if mod:is_toolmod() and not mod:is_irremovable() then return mod end
   end
 end
@@ -257,7 +253,7 @@ uses.REMOVE_ALL_MODS = function(params)
     title = locale.gettext("Remove mods from tool?"),
     failure = locale.gettext("You don't have any modified tools."),
     radius = 1,
-    check = function(found) return find_removable_mod(found.item) ~= nil or found.item:has_flag(flag_radio_mod) end,
+    check = function(found) return found.item:find_removable_mod() ~= nil or found.item:has_flag(flag_radio_mod) end,
   })
   if not tool then
     gapi.add_msg(MsgType.info, locale.gettext("Never mind."))
@@ -265,21 +261,20 @@ uses.REMOVE_ALL_MODS = function(params)
   end
   -- Unloading asks the player.
   if tool:ammo_remaining() > 0 and not (user:is_avatar() and gapi.unload_item(tool)) then return 0 end
-  local mod = find_removable_mod(tool)
+  local mod = tool:find_removable_mod()
   if mod then
-    gapi.add_msg(MsgType.info, fill(locale.gettext("You remove the %s from the tool."), name_of(mod)))
+    gapi.add_msg(MsgType.info, fill(locale.gettext("You remove the %s from the tool."), mod:full_name()))
     user:i_add_or_drop(mod:detach())
   end
   user:remove_radio_mod(tool)
   return 0
 end
 
----@param user Character
 ---@param critter Monster
-local spray_monster = function(user, critter)
+function Character:spray_monster(critter)
   local is_seen = gapi.get_avatar():sees(critter)
   local tell_seen = function(text)
-    if is_seen then tell(user, { text = fill(text, critter:name(1)) }) end
+    if is_seen then self:tell({ text = fill(text, critter:name(1)) }) end
   end
   critter:mod_moves(-2 * moves_per_second)
   local is_blinded = one_in(2) and critter:has_flag(MonsterFlag.SEES)
@@ -288,7 +283,7 @@ local spray_monster = function(user, critter)
   if is_blinded then tell_seen(locale.gettext("The %s looks blinded.")) end
   if critter:get_type():obj().phase == Phase.liquid then
     tell_seen(locale.gettext("The %s is frozen!"))
-    critter:apply_damage(user, body_torso:int_id(), gapi.rng(20, 60), false)
+    critter:apply_damage(self, body_torso:int_id(), gapi.rng(20, 60), false)
     critter:set_speed_base(critter:get_speed_base() // 2)
   end
 end
@@ -303,7 +298,7 @@ uses.EXTINGUISHER = function(params)
   local map = gapi.get_map()
   map:mod_field_int_at(pos, field_fire:int_id(), -gapi.rng(2, 3))
   local critter = gapi.get_monster_at(pos, true)
-  if critter then spray_monster(user, critter) end
+  if critter then user:spray_monster(critter) end
   local target = gapi.get_creature_at(pos, true)
   if target and target:has_effect(effect_onfire) then target:remove_effect(effect_onfire) end
   -- A little of it reaches the tile behind.
@@ -312,7 +307,7 @@ uses.EXTINGUISHER = function(params)
     local behind = pos + offset(pos.x - from.x, pos.y - from.y)
     map:mod_field_int_at(behind, field_fire:int_id(), math.min(-gapi.rng(0, 1) + gapi.rng(0, 1), 0))
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
@@ -326,12 +321,12 @@ uses.TAZER = function(params)
     pos = chosen
   end
   if pos == user:get_pos_ms() then
-    tell(user, { kind = MsgType.info, text = locale.gettext("Umm.  No.") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("Umm.  No.") })
     return 0
   end
   local target = gapi.get_creature_at(pos, true)
   if not target then
-    tell(user, { text = locale.gettext("There's nothing to zap there!") })
+    user:tell({ text = locale.gettext("There's nothing to zap there!") })
     return 0
   end
   local name = target:disp_name(false, false)
@@ -348,7 +343,7 @@ uses.TAZER = function(params)
 
   -- Dexterity and melee skill help to hit.
   local aim = math.floor(3 + user.dex_cur / 2.5 + user:get_skill_level(skill_melee) * 2)
-  if dice(aim, 10) < dice(math.floor(target:get_dodge()), 10) then
+  if dice({ count = aim, sides = 10 }) < dice({ count = math.floor(target:get_dodge()), sides = 10 }) then
     user:add_msg_player_or_npc(
       MsgType.neutral,
       fill(locale.gettext("You attempt to shock %s, but miss."), name),
@@ -371,52 +366,50 @@ uses.TAZER = function(params)
     end
   end
   if person then person:on_attacked(user) end
-  return charges_to_use(item)
+  return item:charges_per_use()
 end
 
 ---Turns into the item with `_on` after its id.
 ---@param params ItemUseParams
 uses.UNPACK_ITEM = function(params)
   local user, item = params.user, params.item
-  if is_diving(user) then return 0 end
+  if user:is_kept_by_diving() then return 0 end
   user:mod_moves(-10 * moves_per_second)
-  tell(user, { text = fill(locale.gettext("You unpack your %s for use."), name_of(item)) })
+  user:tell({ text = fill(locale.gettext("You unpack your %s for use."), item:full_name()) })
   item:convert(ItypeId.new(item:get_type():str() .. "_on"))
   item:deactivate()
   return 0
 end
 
 ---The type that an unpacked or unfolded item folds back into, or its own type if it has no other.
----@param item Item
 ---@return ItypeId
-local folded_type = function(item) return ItypeId.new((item:get_type():str():gsub("_on$", ""))) end
+function Item:get_folded_type() return ItypeId.new((self:get_type():str():gsub("_on$", ""))) end
 
 ---@param params ItemUseParams
 uses.PACK_ITEM = function(params)
   local user, item = params.user, params.item
-  if is_diving(user) then return 0 end
+  if user:is_kept_by_diving() then return 0 end
   -- Worn items have positions below -1.
   if user:get_item_position(item) < -1 then
-    tell(user, { kind = MsgType.info, text = fill(locale.gettext("You can't pack your %s until you take it off."), name_of(item)) })
+    user:tell({ kind = MsgType.info, text = fill(locale.gettext("You can't pack your %s until you take it off."), item:full_name()) })
     return 0
   end
-  local folded = folded_type(item)
+  local folded = item:get_folded_type()
   if folded == item:get_type() then
     gdebug.debugmsg("no item type to turn it into (" .. item:get_type():str() .. ")!")
     return 0
   end
   user:mod_moves(-10 * moves_per_second)
-  tell(user, { text = fill(locale.gettext("You pack your %s for storage."), name_of(item)) })
+  user:tell({ text = fill(locale.gettext("You pack your %s for storage."), item:full_name()) })
   item:convert(folded)
   item:deactivate()
   return 0
 end
 
 ---The bionic that takes power over a cable.
----@param user Character
 ---@return BionicDataId?
-local cable_bionic = function(user)
-  for _, bionic in ipairs(user:get_bionics()) do
+function Character:find_cable_bionic()
+  for _, bionic in ipairs(self:get_bionics()) do
     if bionic:obj().is_remote_fueled then return bionic end
   end
 end
@@ -424,23 +417,23 @@ end
 ---@param params ItemUseParams
 uses.SOLARPACK = function(params)
   local user, item = params.user, params.item
-  local bionic = cable_bionic(user)
+  local bionic = user:find_cable_bionic()
   if not bionic then
-    tell(user, { text = locale.gettext("You have no cable charging system to plug it in, so you leave it alone.") })
+    user:tell({ text = locale.gettext("You have no cable charging system to plug it in, so you leave it alone.") })
     return 0
   end
   if not user:has_active_bionic(bionic) then
-    tell(user, { text = locale.gettext("Activate your cable charging system to take advantage of it.") })
+    user:tell({ text = locale.gettext("Activate your cable charging system to take advantage of it.") })
   end
   if item:is_armor() and not user:is_worn(item) then
-    tell(user, { text = fill(locale.gettext("You need to wear the %1$s before you can unfold it."), name_of(item)) })
+    user:tell({ text = fill(locale.gettext("You need to wear the %1$s before you can unfold it."), item:full_name()) })
     return 0
   end
   if user:worn_with_flag(flag_solarpack_on, BodyPartTypeId.NULL_ID():int_id()) then
-    tell(user, { text = fill(locale.gettext("You cannot use the %1$s with another of it's kind."), name_of(item)) })
+    user:tell({ text = fill(locale.gettext("You cannot use the %1$s with another of it's kind."), item:full_name()) })
     return 0
   end
-  tell(user, { text = locale.gettext("You unfold solar array from the pack.  You still need to connect it with a cable.") })
+  user:tell({ text = locale.gettext("You unfold solar array from the pack.  You still need to connect it with a cable.") })
   item:convert(ItypeId.new(item:get_type():str() .. "_on"))
   return 0
 end
@@ -448,9 +441,9 @@ end
 ---@param params ItemUseParams
 uses.SOLARPACK_OFF = function(params)
   local user, item = params.user, params.item
-  tell(user, { text = user:is_worn(item) and locale.gettext("You unplug and fold your portable solar array into the pack.")
+  user:tell({ text = user:is_worn(item) and locale.gettext("You unplug and fold your portable solar array into the pack.")
       or locale.gettext("You fold your portable solar array into the pack.") })
-  item:convert(folded_type(item))
+  item:convert(item:get_folded_type())
   item:deactivate()
   return 0
 end
@@ -460,7 +453,7 @@ uses.WATER_PURIFIER = function(params)
   local user = params.user
   -- One charge purifies 2 L, which is 8 charges of water.
   local water_per_charge = 8
-  if is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   local container = gapi.inv_map_splice({
     title = locale.gettext("Purify what?"),
     failure = locale.gettext("You don't have water to purify."),
@@ -472,12 +465,12 @@ uses.WATER_PURIFIER = function(params)
   })
   local water = container and container:get_contents()[1]
   if not water then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You do not have that item!") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("You do not have that item!") })
     return 0
   end
   local charges = math.max(water.charges // water_per_charge, 1)
   if not params.item:units_sufficient(user, charges) then
-    tell(user, { kind = MsgType.info, text = locale.gettext("That volume of water is too large to purify.") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("That volume of water is too large to purify.") })
     return 0
   end
   user:mod_moves(-2 * moves_per_second)
@@ -490,12 +483,12 @@ end
 ---@param params ItemUseParams
 uses.ARROW_FLAMABLE = function(params)
   local user, item = params.user, params.item
-  if is_diving(user) then return 0 end
+  if user:is_kept_by_diving() then return 0 end
   if not user:use_charges_if_avail(item_fire, 1) then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You need a source of fire!") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("You need a source of fire!") })
     return 0
   end
-  tell(user, { text = locale.gettext("You light the arrow!") })
+  user:tell({ text = locale.gettext("You light the arrow!") })
   user:mod_moves(-moves_per_second)
   if item.charges == 1 then
     item:convert(item_arrow_lit)
@@ -510,21 +503,20 @@ end
 ---@param params ItemUseParams
 uses.PORTAL = function(params)
   local user = params.user
-  if not params.item:ammo_sufficient() or is_riding(user) then return 0 end
+  if not params.item:ammo_sufficient() or user:is_kept_by_riding() then return 0 end
   local x, y = gapi.rng(-2, 2), gapi.rng(-2, 2)
   gapi.get_map():set_trap_at(user:get_pos_ms() + offset(x, y), trap_portal:int_id())
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---Finds a random tile up to two tiles from the user in at most ten tries.
----@param user Character
 ---@param is_wanted fun(pos: TripointBubMs): boolean
 ---@return TripointBubMs? pos
 ---@return integer tries
-local find_near = function(user, is_wanted)
+function Character:find_random_tile_near(is_wanted)
   for try = 1, 10 do
     local x, y = gapi.rng(-2, 2), gapi.rng(-2, 2)
-    local pos = user:get_pos_ms() + offset(x, y)
+    local pos = self:get_pos_ms() + offset(x, y)
     if is_wanted(pos) then return pos, try end
   end
   return nil, 10
@@ -536,7 +528,7 @@ uses.CAN_GOO = function(params)
   local user, item = params.user, params.item
   local map = gapi.get_map()
   local you = gapi.get_avatar()
-  local pos, tries = find_near(user, function(p) return map:is_passable(p) end)
+  local pos, tries = user:find_random_tile_near(function(p) return map:is_passable(p) end)
   -- The tenth try comes too late.
   if not pos or tries == 10 then
     gapi.add_msg(locale.gettext("Nothing happens."))
@@ -556,10 +548,7 @@ uses.CAN_GOO = function(params)
     if goo then goo.friendly = -1 end
   end
   if gapi.x_in_y(3, 4) then
-    local pit = find_near(
-      user,
-      function(p) return map:is_passable(p) and map:get_trap_at(p):str_id():is_null() end
-    )
+    local pit = user:find_random_tile_near(function(p) return map:is_passable(p) and map:get_trap_at(p):str_id():is_null() end)
     if pit then
       if you:sees(pit) then
         gapi.add_msg(MsgType.warning, locale.gettext("A nearby splatter of goo forms into a goo pit."))
@@ -567,12 +556,12 @@ uses.CAN_GOO = function(params)
       map:set_trap_at(pit, trap_goo:int_id())
     end
   end
-  if item.charges <= charges_to_use(item) then
+  if item.charges <= item:charges_per_use() then
     item.charges = 0
     item:convert(item_canister_empty)
     return 0
   end
-  return charges_to_use(item)
+  return item:charges_per_use()
 end
 
 ---Calls a friendly vortex three tiles away.
@@ -591,14 +580,14 @@ uses.VORTEX = function(params)
     vortex = gapi.place_critter_around(mon_vortex, user:get_pos_ms() + offset(x, y), 0)
   end
   if vortex then
-    tell(user, { kind = MsgType.warning, text = locale.gettext("Air swirls all over…") })
+    user:tell({ kind = MsgType.warning, text = locale.gettext("Air swirls all over…") })
     user:mod_moves(-moves_per_second)
     vortex.friendly = -1
   else
-    tell(user, { kind = MsgType.warning, text = locale.gettext("Air swirls around you for a moment.") })
+    user:tell({ kind = MsgType.warning, text = locale.gettext("Air swirls around you for a moment.") })
   end
   item:convert(item_spiral_stone)
-  return charges_to_use(item)
+  return item:charges_per_use()
 end
 
 ---Opens a rift in each corner nearby.
@@ -611,7 +600,7 @@ uses.CALL_OF_TINDALOS = function(params)
       gapi.add_msg(MsgType.info, locale.gettext("You hear a low-pitched echoing howl."))
     end
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---Sends out a hologram that walks away and draws attention.
@@ -619,14 +608,14 @@ end
 uses.DIRECTIONAL_HOLOGRAM = function(params)
   local user, item = params.user, params.item
   if item:is_armor() and not user:is_worn(item) then
-    tell(user, { text = fill(locale.gettext("You need to wear the %1$s before activating it."), name_of(item)) })
+    user:tell({ text = fill(locale.gettext("You need to wear the %1$s before activating it."), item:full_name()) })
     return 0
   end
   local pos = gapi.choose_adjacent(locale.gettext("Choose hologram direction."))
   if not pos then return 0 end
   local hologram = gapi.place_critter_around(mon_hologram, pos, 0)
   if not hologram then
-    tell(user, { kind = MsgType.info, text = locale.gettext("Can't create a hologram there.") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("Can't create a hologram there.") })
     return 0
   end
   local from = user:get_pos_ms()
@@ -637,22 +626,22 @@ uses.DIRECTIONAL_HOLOGRAM = function(params)
   hologram:set_summon_time(TimeDuration.from_seconds(60))
   hologram:set_move_target(from + offset(distance * (pos.x - from.x), distance * (pos.y - from.y)))
   user:mod_moves(-1)
-  return charges_to_use(item)
+  return item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 uses.LADDER = function(params)
   local user = params.user
-  if is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   local pos = gapi.choose_adjacent(locale.gettext("Put the ladder where?"))
   if not pos then return 0 end
   local map = gapi.get_map()
   local is_open = map:is_passable(pos) or map:has_flag_at("LIQUID", pos)
   if not is_open or gapi.get_creature_at(pos) or not map:get_furn_at(pos):str_id():is_null() then
-    tell(user, { kind = MsgType.bad, text = locale.gettext("Can't place it there.") })
+    user:tell({ kind = MsgType.bad, text = locale.gettext("Can't place it there.") })
     return 0
   end
-  tell(user, { text = locale.gettext("You set down the ladder.") })
+  user:tell({ text = locale.gettext("You set down the ladder.") })
   user:mod_moves(-5 * moves_per_second)
   map:set_furn_at(pos, furniture_ladder:int_id())
   return 1
@@ -668,14 +657,14 @@ uses.MOP = function(params)
     if (not is_blind or one_in(3)) and map:mop_spills(pos) then mopped = mopped + 1 end
   end
   if is_blind then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You move the mop around, unsure whether it's doing any good.") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("You move the mop around, unsure whether it's doing any good.") })
   elseif mopped == 0 then
-    tell(user, { kind = MsgType.bad, text = locale.gettext("There's nothing to mop there.") })
+    user:tell({ kind = MsgType.bad, text = locale.gettext("There's nothing to mop there.") })
   else
-    tell(user, { kind = MsgType.info, text = locale.gettext("You mop up the spill.") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("You mop up the spill.") })
   end
   user:mod_moves(-150 * mopped)
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
@@ -687,10 +676,10 @@ uses.WEAK_ANTIBIOTIC = function(params)
     locale.gettext("<npcname> takes some weak antibiotics.")
   )
   if user:has_effect(effect_infected) and not user:has_effect(effect_weak_antibiotic) then
-    tell(user, { kind = MsgType.good, text = locale.gettext("The throbbing of the infection diminishes.  Slightly.") })
+    user:tell({ kind = MsgType.good, text = locale.gettext("The throbbing of the infection diminishes.  Slightly.") })
   end
   user:add_effect(effect_weak_antibiotic, TimeDuration.from_hours(12))
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
@@ -702,36 +691,36 @@ uses.STRONG_ANTIBIOTIC = function(params)
     locale.gettext("<npcname> takes some strong antibiotics.")
   )
   if user:has_effect(effect_infected) and not user:has_effect(effect_strong_antibiotic) then
-    tell(user, { kind = MsgType.good, text = locale.gettext("You feel much better - almost entirely.") })
+    user:tell({ kind = MsgType.good, text = locale.gettext("You feel much better - almost entirely.") })
   end
   user:add_effect(effect_strong_antibiotic, TimeDuration.from_hours(12))
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 uses.SHAVEKIT = function(params)
   local user = params.user
-  if is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   if params.item:ammo_sufficient() then
     user:assign_lua_activity({ type = activity_shave, duration = TimeDuration.from_minutes(5) })
   else
-    tell(user, { text = locale.gettext("You need soap to use this.") })
+    user:tell({ text = locale.gettext("You need soap to use this.") })
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 uses.HAIRKIT = function(params)
-  if is_riding(params.user) then return 0 end
+  if params.user:is_kept_by_riding() then return 0 end
   params.user:assign_lua_activity({ type = activity_haircut, duration = TimeDuration.from_minutes(30) })
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 ---@param params ItemUseParams
 uses.PLAY_GAME = function(params)
   local user, item = params.user, params.item
-  if gapi.query_yn(fill(locale.gettext("Play a game with the %s?"), name_of(item))) then
-    tell(user, { text = locale.gettext("You start playing.") })
+  if gapi.query_yn(fill(locale.gettext("Play a game with the %s?"), item:full_name())) then
+    user:tell({ text = locale.gettext("You start playing.") })
     user:assign_lua_activity({
       type = activity_game,
       duration = TimeDuration.from_minutes(30),
@@ -746,7 +735,7 @@ end
 uses.DOLLCHAT = function(params)
   local user, item = params.user, params.item
   if not item:units_sufficient(user) then
-    tell(user, { kind = MsgType.info, text = fill(locale.gettext("The %s's batteries are dead."), name_of(item)) })
+    user:tell({ kind = MsgType.info, text = fill(locale.gettext("The %s's batteries are dead."), item:full_name()) })
     return 0
   end
   local pos = user:get_pos_ms()
@@ -762,9 +751,9 @@ uses.DOLLCHAT = function(params)
   })
   -- Nobody reads about sounds from where they stand.
   if user:can_hear(pos, line.volume) then
-    tell(user, { text = fill(locale.gettext('You hear "%s"'), line.text) })
+    user:tell({ text = fill(locale.gettext('You hear "%s"'), line.text) })
   end
-  return charges_to_use(item)
+  return item:charges_per_use()
 end
 
 ---@param params ItemUseParams
@@ -794,7 +783,7 @@ uses.BELL = function(params)
       )
     end
   end
-  return charges_to_use(item)
+  return item:charges_per_use()
 end
 
 ---Eats the seed.
@@ -802,7 +791,7 @@ end
 uses.SEED = function(params)
   local question = locale.gettext("Sure you want to eat the %s?  You could plant it in a mound of dirt.")
   if params.user:is_npc() or gapi.query_yn(fill(question, params.item:get_colored_name())) then
-    return charges_to_use(params.item)
+    return params.item:charges_per_use()
   end
   return 0
 end
@@ -811,7 +800,7 @@ end
 ---@param params ItemUseParams
 uses.RPGDIE = function(params)
   local user, die = params.user, params.item
-  if is_riding(user) then return 0 end
+  if user:is_kept_by_riding() then return 0 end
   local sides = math.floor(die:get_var_num("die_num_sides", 0))
   if sides == 0 then
     local kinds = { 4, 6, 8, 10, 12, 20, 50 }
@@ -821,15 +810,15 @@ uses.RPGDIE = function(params)
   local roll = gapi.rng(1, sides)
   --~ %1$d: roll number, %2$d: side number of a die, %3$s: die item name
   local text = locale.pgettext("dice", "You roll a %1$d on your %2$d sided %3$s")
-  tell(user, { text = fill(text, roll, sides, name_of(die)) })
+  user:tell({ text = fill(text, roll, sides, die:full_name()) })
   if roll == sides then gapi.add_msg(MsgType.good, locale.gettext("Critical!")) end
   return 0
 end
 
 ---@param params ItemUseParams
 uses.COIN_FLIP = function(params)
-  tell(params.user, { kind = MsgType.info, text = fill(locale.gettext("You flip a %s."), name_of(params.item)) })
-  tell(params.user, { kind = MsgType.info, text = one_in(2) and locale.gettext("Heads!") or locale.gettext("Tails!") })
+  params.user:tell({ kind = MsgType.info, text = fill(locale.gettext("You flip a %s."), params.item:full_name()) })
+  params.user:tell({ kind = MsgType.info, text = one_in(2) and locale.gettext("Heads!") or locale.gettext("Tails!") })
   return 0
 end
 
@@ -864,12 +853,12 @@ uses.MAGIC_8_BALL = function(params)
       locale.gettext("Very doubtful."),
     },
   }
-  tell(user, { kind = MsgType.info, text = fill(locale.gettext("You ask the %s, then flip it."), name_of(ball)) })
+  user:tell({ kind = MsgType.info, text = fill(locale.gettext("You ask the %s, then flip it."), ball:full_name()) })
   local choice = gapi.rng(1, 20)
   for _, mood in ipairs({ MsgType.good, MsgType.info, MsgType.bad }) do
     local answer = answers[mood][choice]
     if answer then
-      tell(user, { kind = mood, text = fill(locale.gettext("The %s says: %s"), name_of(ball), answer) })
+      user:tell({ kind = mood, text = fill(locale.gettext("The %s says: %s"), ball:full_name(), answer) })
       return 0
     end
     choice = choice - #answers[mood]
@@ -878,44 +867,43 @@ uses.MAGIC_8_BALL = function(params)
 end
 
 ---Moves for work of this many seconds in the light here.
----@param user Character
 ---@param seconds integer
 ---@return integer
-local fine_work = function(user, seconds)
+function Character:fine_work_moves(seconds)
   -- The small part makes up for the fewer digits of the factor.
-  return math.floor(seconds * user:fine_detail_vision_mod() + 0.00001) * moves_per_second
+  return math.floor(seconds * self:fine_detail_vision_mod() + 0.00001) * moves_per_second
 end
 
 ---@param params ItemUseParams
 uses.GUN_REPAIR = function(params)
   local user = params.user
   local skill = user:get_skill_level(skill_mechanics)
-  if not params.item:units_sufficient(user) or is_diving(user) or is_riding(user) then return 0 end
+  if not params.item:units_sufficient(user) or user:is_kept_by_diving() or user:is_kept_by_riding() then return 0 end
   if skill < 2 then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You need a mechanics skill of 2 to use this repair kit.") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("You need a mechanics skill of 2 to use this repair kit.") })
     return 0
   end
   local gun = gapi.choose_item({ title = locale.gettext("Select the firearm to repair") })
   if not gun then
-    tell(user, { kind = MsgType.info, text = locale.gettext("You do not have that item!") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("You do not have that item!") })
     return 0
   end
   if not gun:is_firearm() then
-    tell(user, { kind = MsgType.info, text = locale.gettext("That isn't a firearm!") })
+    user:tell({ kind = MsgType.info, text = locale.gettext("That isn't a firearm!") })
     return 0
   end
   if gun:has_flag(flag_no_repair) then
-    tell(user, { kind = MsgType.info, text = fill(locale.gettext("You cannot repair your %s."), name_of(gun)) })
+    user:tell({ kind = MsgType.info, text = fill(locale.gettext("You cannot repair your %s."), gun:full_name()) })
     return 0
   end
   local damage = gun:get_damage()
   if damage <= gun:get_min_damage() then
-    tell(user, { kind = MsgType.info, text = fill(locale.gettext("You cannot improve your %s any more this way."), name_of(gun)) })
+    user:tell({ kind = MsgType.info, text = fill(locale.gettext("You cannot improve your %s any more this way."), gun:full_name()) })
     return 0
   end
   if damage <= 0 and skill < 8 then
-    tell(user, { kind = MsgType.info, text = fill(locale.gettext("Your %s is already in peak condition."), name_of(gun)) })
-    tell(user, { kind = MsgType.info, text = locale.gettext("With a higher mechanics skill, you might be able to improve it.") })
+    user:tell({ kind = MsgType.info, text = fill(locale.gettext("Your %s is already in peak condition."), gun:full_name()) })
+    user:tell({ kind = MsgType.info, text = locale.gettext("With a higher mechanics skill, you might be able to improve it.") })
     return 0
   end
 
@@ -929,7 +917,7 @@ uses.GUN_REPAIR = function(params)
     id = "tool",
     variant = "repair_kit",
   })
-  user:mod_moves(-fine_work(user, seconds))
+  user:mod_moves(-user:fine_work_moves(seconds))
   user:practice(skill_mechanics, 10, max_skill_to_practice, false)
   if damage <= 0 or damage > damage_per_level then
     gun:mod_damage(-damage_per_level)
@@ -938,13 +926,13 @@ uses.GUN_REPAIR = function(params)
   end
   local name, after = gun:tname(1, false, 0), gun:durability_indicator(true)
   if damage <= 0 then
-    tell(user, { kind = MsgType.good, text = fill(locale.gettext("You accurize your %s."), name) })
+    user:tell({ kind = MsgType.good, text = fill(locale.gettext("You accurize your %s."), name) })
   elseif damage > damage_per_level then
-    tell(user, { kind = MsgType.good, text = fill(locale.gettext("You repair your %s!  ( %s-> %s)"), name, before, after) })
+    user:tell({ kind = MsgType.good, text = fill(locale.gettext("You repair your %s!  ( %s-> %s)"), name, before, after) })
   else
-    tell(user, { kind = MsgType.good, text = fill(locale.gettext("You repair your %s completely!  ( %s-> %s)"), name, before, after) })
+    user:tell({ kind = MsgType.good, text = fill(locale.gettext("You repair your %s completely!  ( %s-> %s)"), name, before, after) })
   end
-  return charges_to_use(params.item)
+  return params.item:charges_per_use()
 end
 
 return uses

@@ -13,8 +13,8 @@ local item_eye = ItypeId.new("petrified_eye")
 
 local common = require("lua/examine_common")
 local season_winter, one_in = common.season_winter, common.one_in
-local furn_at, ter_at, set_furn, set_ter = common.furn_at, common.ter_at, common.set_furn, common.set_ter
-local ter_name, look, tell, harvest = common.ter_name, common.look, common.tell, common.harvest
+local set_furn, set_ter = common.set_furn, common.set_ter
+local look = common.look
 
 -- Kilns and arc furnaces turn what lies in them into something else over some hours.
 -- These are functions so that the texts follow a change of the language.
@@ -70,22 +70,20 @@ local arcfurnace = function()
   }
 end
 
----@param item Item
 ---@param materials MaterialTypeId[]
-local made_of_any = function(item, materials)
+function Item:is_made_of_any(materials)
   for _, material in ipairs(materials) do
-    if item:is_made_of(material) then return true end
+    if self:is_made_of(material) then return true end
   end
   return false
 end
 
 ---Puts a batch of `id` that fills `volume` milliliters at `pos`, even on a tile that takes no items.
----@param pos TripointBubMs
----@param opts { id: ItypeId, charges: integer }
-local put_batch = function(pos, opts)
+---@param opts { pos: TripointBubMs, id: ItypeId, charges: integer }
+local put_batch = function(opts)
   local batch = gapi.create_item(opts.id, -1)
   batch.charges = opts.charges
-  gapi.get_map():add_item_unchecked(pos, batch)
+  gapi.get_map():add_item_unchecked(opts.pos, batch)
 end
 
 ---@param id ItypeId
@@ -98,8 +96,8 @@ local start_oven = function(get_oven)
     local oven = get_oven()
     local user, pos = params.user, params.pos
     local map = gapi.get_map()
-    local full = oven.full_of[furn_at(map, pos)]
-    if not full then error("Examined furniture cannot be fired: " .. furn_at(map, pos)) end
+    local full = oven.full_of[map:furn_id_at(pos)]
+    if not full then error("Examined furniture cannot be fired: " .. map:furn_id_at(pos)) end
 
     local items = map:get_items_at(pos):items()
     local total = 0
@@ -110,7 +108,7 @@ local start_oven = function(get_oven)
           gapi.add_msg(line)
         end
         return
-      elseif not made_of_any(item, oven.materials) then
+      elseif not item:is_made_of_any(oven.materials) then
         gapi.add_msg(MsgType.bad, string.format(oven.wrong_item, item:tname(1, false, 0)))
         return
       end
@@ -141,7 +139,7 @@ local start_oven = function(get_oven)
     user:use_charges(oven.fire, oven.charges)
     map:clear_items_at(pos)
     set_furn(pos, full)
-    put_batch(pos, { id = oven.unfinished, charges = charges })
+    put_batch({ pos = pos, id = oven.unfinished, charges = charges })
     gapi.add_msg(oven.started)
   end
 end
@@ -154,9 +152,9 @@ local empty_oven = function(get_oven)
     local map = gapi.get_map()
     local empty = nil
     for empty_id, full_id in pairs(oven.full_of) do
-      if full_id == furn_at(map, pos) then empty = empty_id end
+      if full_id == map:furn_id_at(pos) then empty = empty_id end
     end
-    if not empty then error("Examined furniture is not fired: " .. furn_at(map, pos)) end
+    if not empty then error("Examined furniture is not fired: " .. map:furn_id_at(pos)) end
 
     local items = map:get_items_at(pos):items()
     local first = items[1]
@@ -194,7 +192,7 @@ local empty_oven = function(get_oven)
     end
     local charges = charges_in(oven.product, total)
     gapi.add_msg(string.format(oven.finished, charges))
-    put_batch(pos, { id = oven.product, charges = charges })
+    put_batch({ pos = pos, id = oven.product, charges = charges })
     set_furn(pos, empty)
   end
 end
@@ -218,8 +216,8 @@ local switches = {
 examine.fswitch = function(params)
   local user, pos = params.user, params.pos
   local map = gapi.get_map()
-  if not gapi.query_yn(string.format(locale.gettext("Flip the %s?"), ter_name(map, pos))) then return look(params) end
-  local switch = switches[ter_at(map, pos)] or {}
+  if not gapi.query_yn(string.format(locale.gettext("Flip the %s?"), map:ter_name_at(pos))) then return look(params) end
+  local switch = switches[map:ter_id_at(pos)] or {}
   local swaps = {} ---@type table<string, string?>
   for _, color in ipairs(switch) do
     swaps["t_rock_" .. color] = "t_floor_" .. color
@@ -230,7 +228,7 @@ examine.fswitch = function(params)
     if not switch.every_other_row or row % 2 == 1 then
       for x = 0, map:get_map_size() - 1 do
         local tile = TripointBubMs.new(x, pos.y + row, pos.z)
-        local swapped = swaps[ter_at(map, tile)]
+        local swapped = swaps[map:ter_id_at(tile)]
         if swapped then set_ter(tile, swapped) end
       end
     end
@@ -262,7 +260,7 @@ examine.pedestal_wyrm = function(params)
   for y = 0, map:get_map_size() - 1 do
     for x = 0, map:get_map_size() - 1 do
       local tile = TripointBubMs.new(x, y, z)
-      if ter_at(map, tile) == "t_orifice" then gapi.place_critter_around(wyrm, tile, 1) end
+      if map:ter_id_at(tile) == "t_orifice" then gapi.place_critter_around(wyrm, tile, 1) end
     end
   end
 
@@ -316,10 +314,10 @@ examine.bars = function(params)
   -- Most likely places for rigid gear that would catch on the bars.
   if encumbered(body_torso) and encumbered(body_head) and (encumbered(body_foot_l) or encumbered(body_foot_r)) then
     local text = locale.gettext("Your amorphous body could slip though the %s, but your cumbersome gear can't.")
-    gapi.add_msg(MsgType.info, string.format(text, ter_name(map, pos)))
+    gapi.add_msg(MsgType.info, string.format(text, map:ter_name_at(pos)))
     return
   end
-  if not gapi.query_yn(string.format(locale.gettext("Slip through the %s?"), ter_name(map, pos))) then
+  if not gapi.query_yn(string.format(locale.gettext("Slip through the %s?"), map:ter_name_at(pos))) then
     return look(params)
   end
   user:mod_moves(-2)
@@ -341,7 +339,7 @@ examine.pit = function(params)
   if not gapi.query_yn(locale.gettext("Place a plank over the pit?")) then return end
   user:consume_component(item_2x4, 1)
   local map = gapi.get_map()
-  local covered = covered_pits[ter_at(map, pos)]
+  local covered = covered_pits[map:ter_id_at(pos)]
   if covered then set_ter(pos, covered) end
   gapi.add_msg(locale.gettext("You place a plank of wood over the pit."))
   user:mod_moves(-1)
@@ -354,7 +352,7 @@ examine.pit_covered = function(params)
   local map = gapi.get_map()
   gapi.add_msg(locale.gettext("You remove the plank."))
   map:create_item_at(user:get_pos_ms(), item_2x4, -1)
-  local here = ter_at(map, pos)
+  local here = map:ter_id_at(pos)
   for open, covered in pairs(covered_pits) do
     if here == covered then set_ter(pos, open) end
   end
@@ -407,8 +405,8 @@ examine.flower_cactus = function(params)
     user:apply_damage(nil, arm_r:int_id(), 4, false)
   end
   set_furn(pos, "f_null")
-  harvest(user, { id = "cactus_pad" })
-  harvest(user, { id = "seed_cactus" })
+  user:take_harvest({ id = "cactus_pad" })
+  user:take_harvest({ id = "seed_cactus" })
 end
 
 -- The tile itself and then its neighbors, in the order the C++ spiral visited them.
@@ -434,7 +432,7 @@ local egg_sack = function(spider)
       end
     end
     for _ = 1, gapi.rng(4, 20) do
-      harvest(user, { id = "spider_egg", drop = count >= 1 })
+      user:take_harvest({ id = "spider_egg", drop = count >= 1 })
     end
     if count == 1 then
       gapi.add_msg(MsgType.warning, string.format(locale.gettext("A spiderling bursts from the %s!"), name))

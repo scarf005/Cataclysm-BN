@@ -2,7 +2,7 @@
 
 require("lua/monster_attacks/methods")
 local common = require("lua/monster_attacks/common")
-local one_in, distance, fill = common.one_in, common.distance, common.fill
+local one_in, fill = common.one_in, common.fill
 
 local bp_torso = BodyPartTypeId.new("torso")
 local effect_dragging = EffectTypeId.new("dragging")
@@ -45,7 +45,7 @@ function Monster:is_shaken_off(who)
     })
     return true
   end
-  local weapon = common.weapon_of(who)
+  local weapon = who:get_weapon()
   local can_throw = not who:is_armed() or (weapon ~= nil and who:style_has_weapon(weapon:get_type()))
   if who:is_throw_immune() and can_throw then
     who:add_msg({
@@ -71,7 +71,7 @@ function Monster:reach_for(target)
       target = target,
       player = fill(locale.gettext("The %s gropes at you, but you dodge!"), self:name(1)),
       npc = fill(locale.gettext("The %s gropes at <npcname>, but they dodge!"), self:name(1)),
-      type = common.msg_type(target, { avatar = MsgType.warning, other = MsgType.info }),
+      type = target:choose_msg_type({ avatar = MsgType.warning, other = MsgType.info }),
       reflex = true,
     })
   then
@@ -133,7 +133,7 @@ function attacks.GRAB_DRAG(params)
   local from, held_at = monster:get_pos_ms(), target:get_pos_ms()
   local back = TripointBubMs.new(2 * from.x - held_at.x, 2 * from.y - held_at.y, 2 * from.z - held_at.z)
   local mtype = monster:get_type():obj()
-  if monster:can_move_to(back) and target:stability_roll() < common.dice(mtype.melee_sides, mtype.melee_dice) then
+  if monster:can_move_to(back) and target:stability_roll() < common.dice({ count = mtype.melee_sides, sides = mtype.melee_dice }) then
     monster:move_to(back, false, false, 1.0)
     -- The monster may not have moved, or something else took its place.
     if not gapi.is_empty(from) then return false end
@@ -184,7 +184,7 @@ function Monster:pull_in(target)
       target = target,
       player = fill(locale.gettext("The %s's arms fly out at you, but you dodge!"), self:name(1)),
       npc = fill(locale.gettext("The %s's arms fly out at <npcname>, but they dodge!"), self:name(1)),
-      type = common.msg_type(target, { avatar = MsgType.warning, other = MsgType.info }),
+      type = target:choose_msg_type({ avatar = MsgType.warning, other = MsgType.info }),
       reflex = true,
     })
   then
@@ -194,7 +194,7 @@ function Monster:pull_in(target)
 
   local mtype = self:get_type():obj()
   local strength = math.max(mtype.melee_sides * mtype.melee_dice // 10, self:get_grab_strength())
-  target:pull_towards({ pos = self:get_pos_ms(), distance = math.min(strength, distance(self, target) + 1) })
+  target:pull_towards({ pos = self:get_pos_ms(), distance = math.min(strength, self:tiles_to(target) + 1) })
   if seen then
     local body = mtype:get_body_type()
     local has_arms = body == "human" or body == "angel"
@@ -211,7 +211,7 @@ when.RANGED_PULL = { target_within = 3, without_effect = "grabbing" }
 function attacks.RANGED_PULL(params)
   local monster = params.monster
   local target = monster:attack_target()
-  return target ~= nil and distance(monster, target) > 1 and monster:pull_in(target)
+  return target ~= nil and monster:tiles_to(target) > 1 and monster:pull_in(target)
 end
 
 function Monster:roar()
@@ -257,7 +257,7 @@ function attacks.FLESH_TENDRIL(params)
     return false
   end
 
-  local dist = distance(monster, target)
+  local dist = monster:tiles_to(target)
   if dist > 3 and one_in(12) then
     monster:shed_gasbag()
     return true
@@ -289,7 +289,7 @@ function Monster:find_patient()
   for _, creature in ipairs(map:get_creatures_in_radius(pos, 6)) do
     local who = creature:as_character()
     if who and who:has_any_bionic() and self:sees(who) then
-      local dist = distance(self, who)
+      local dist = self:tiles_to(who)
       local way = { from = pos, to = who:get_pos_ms(), range = 10, cost_min = 0, cost_max = 100 }
       if dist < nearest_distance and map:clear_path(way) then
         nearest, nearest_distance = who, dist

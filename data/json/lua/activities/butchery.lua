@@ -69,9 +69,8 @@ local yield_left = {
 ---@field skill integer
 ---@field tool integer @level of the best tool
 
----@param item Item
 ---@return boolean
-local is_dressed = function(item) return item:has_flag(flag_dressed) or item:has_flag(flag_dressed_badly) end
+function Item:is_field_dressed() return self:has_flag(flag_dressed) or self:has_flag(flag_dressed_badly) end
 
 ---@param kind MonsterTypeRaw
 ---@param type string
@@ -88,13 +87,12 @@ end
 local quality_for = function(method) return method == "ACT_DISSECT" and quality_cut_fine or quality_butcher end
 
 ---Moves that a method takes on a corpse.
----@param corpse Item
 ---@param method string
 ---@return integer
-local moves_to_cut = function(corpse, method)
-  local moves = moves_by_size[corpse:get_mtype():obj().size]
+function Item:moves_to_cut(method)
+  local moves = moves_by_size[self:get_mtype():obj().size]
   if method == "ACT_BUTCHER_FULL" then
-    local clean = corpse:has_flag(flag_dressed) and not corpse:has_flag(flag_dressed_badly)
+    local clean = self:has_flag(flag_dressed) and not self:has_flag(flag_dressed_badly)
     moves = moves * (clean and 4 or 6)
   elseif method == "ACT_QUARTER" then
     moves = math.max(1000, moves // 4)
@@ -103,7 +101,7 @@ local moves_to_cut = function(corpse, method)
   elseif method == "ACT_DISSECT" then
     moves = moves * 4
   end
-  if corpse:has_flag(flag_quartered) then moves = moves // 4 end
+  if self:has_flag(flag_quartered) then moves = moves // 4 end
   return moves
 end
 
@@ -119,13 +117,12 @@ local judge_scalpel = function(level)
 end
 
 ---What a full butchery of a big corpse lacks.
----@param user Character
 ---@return string[]
-local missing_workshop = function(user)
+function Character:find_missing_workshop()
   local missing = {}
   local map = gapi.get_map()
-  local pos = user:get_pos_ms()
-  local inventory = user:crafting_inventory()
+  local pos = self:get_pos_ms()
+  local inventory = self:crafting_inventory()
   local has_rack = map:find_flag_near({ pos = pos, flag = "BUTCHER_EQ" }) ~= nil
     or inventory:has_item_with_flag(flag_butcher_rack)
   if not has_rack then
@@ -148,32 +145,31 @@ local missing_workshop = function(user)
 end
 
 ---Why this corpse is not fit for a method.
----@param corpse Item
 ---@param method string
 ---@return string[]
-local unfit_reasons = function(corpse, method)
+function Item:find_unfit_reasons(method)
   local reasons = {}
-  local kind = corpse:get_mtype():obj()
-  local quartered = corpse:has_flag(flag_quartered)
+  local kind = self:get_mtype():obj()
+  local quartered = self:has_flag(flag_quartered)
   if method == "ACT_DISSECT" then
-    if quartered or corpse:has_flag(flag_dressed_badly) then
+    if quartered or self:has_flag(flag_dressed_badly) then
       reasons[1] = locale.gettext("It would be futile to search for implants inside this badly damaged corpse.")
     end
   elseif method == "ACT_FIELD_DRESS" then
-    if is_dressed(corpse) then reasons[1] = locale.gettext("This corpse is already field dressed.") end
+    if self:is_field_dressed() then reasons[1] = locale.gettext("This corpse is already field dressed.") end
   elseif method == "ACT_SKIN" then
-    if corpse:has_flag(flag_skinned) then reasons[1] = locale.gettext("This corpse is already skinned.") end
+    if self:has_flag(flag_skinned) then reasons[1] = locale.gettext("This corpse is already skinned.") end
   elseif method == "ACT_QUARTER" then
     if kind.size == MonsterSize.TINY then
       reasons[#reasons + 1] = locale.gettext("This corpse is too small to quarter without damaging.")
     end
     if quartered then reasons[#reasons + 1] = locale.gettext("This is already quartered.") end
-    if not is_dressed(corpse) and gives(kind, "offal") then
+    if not self:is_field_dressed() and gives(kind, "offal") then
       reasons[#reasons + 1] = locale.gettext("You need to perform field dressing before quartering.")
     end
   elseif method == "ACT_BLEED" then
-    if corpse:has_flag(flag_bled) then reasons[#reasons + 1] = locale.gettext("This has already been bled.") end
-    if is_dressed(corpse) and gives(kind, "offal") then
+    if self:has_flag(flag_bled) then reasons[#reasons + 1] = locale.gettext("This has already been bled.") end
+    if self:is_field_dressed() and gives(kind, "offal") then
       reasons[#reasons + 1] = locale.gettext("Field dressed corpses no longer have blood.")
     end
     if quartered then reasons[#reasons + 1] = locale.gettext("Quartered corpses no longer have blood.") end
@@ -181,14 +177,13 @@ local unfit_reasons = function(corpse, method)
   return reasons
 end
 
----@param user Character
 ---@param kind MonsterTypeRaw
 ---@return boolean
-local is_taboo = function(user, kind)
+function Character:has_taboo_against(kind)
   local is_human = kind.id:is_null() or (kind:in_species(species_human) and not kind:in_species(species_zombie))
   if not is_human then return false end
   for _, trait in ipairs(traits_callous) do
-    if user:has_trait_flag(trait) then return false end
+    if self:has_trait_flag(trait) then return false end
   end
   return true
 end
@@ -227,11 +222,11 @@ local consider = function(opts)
     plan.verdict = "never"
   end
   local is_big = kind.size >= MonsterSize.MEDIUM
-  local lacks_workshop = opts.method == "ACT_BUTCHER_FULL" and is_big and object(missing_workshop(user))
-  local is_unfit = object(unfit_reasons(opts.corpse, opts.method))
+  local lacks_workshop = opts.method == "ACT_BUTCHER_FULL" and is_big and object(user:find_missing_workshop())
+  local is_unfit = object(opts.corpse:find_unfit_reasons(opts.method))
   if plan.verdict == "yes" and (lacks_workshop or is_unfit) then plan.verdict = "not_this" end
   if
-    is_taboo(user, kind)
+    user:has_taboo_against(kind)
     and object({ locale.gettext("Would you dare desecrate the mortal remains of a fellow human being?") })
     and plan.verdict == "yes"
   then
@@ -241,17 +236,16 @@ local consider = function(opts)
 end
 
 ---Lets the avatar decide on a human corpse, and lets it weigh on whoever cuts it.
----@param user Character
 ---@return boolean
-local dares = function(user)
-  if user:is_avatar() then
+function Character:dares_to_desecrate()
+  if self:is_avatar() then
     if
       not gapi.query_yn(locale.gettext("Would you dare desecrate the mortal remains of a fellow human being?"))
     then
-      user:add_msg({ type = MsgType.good, player = locale.gettext("It needs a coffin, not a knife.") })
+      self:add_msg({ type = MsgType.good, player = locale.gettext("It needs a coffin, not a knife.") })
       return false
     end
-    user:add_msg({
+    self:add_msg({
       type = MsgType.bad,
       player = pick({
         locale.gettext("You clench your teeth at the prospect of this gruesome job."),
@@ -260,7 +254,7 @@ local dares = function(user)
       }),
     })
   end
-  user:add_morale(morale_butcher, -50, 0, TimeDuration.from_days(2), TimeDuration.from_hours(3), false, nil)
+  self:add_morale(morale_butcher, -50, 0, TimeDuration.from_days(2), TimeDuration.from_hours(3), false, nil)
   return true
 end
 
@@ -273,7 +267,7 @@ local start_corpse = function(params, corpse)
   local activity = params.activity
   local method = activity:id_str()
   local plan = consider({ user = user, corpse = corpse, method = method })
-  if plan.verdict == "ask" and not dares(user) then
+  if plan.verdict == "ask" and not user:dares_to_desecrate() then
     activity:drop_last_target()
     return true
   end
@@ -286,7 +280,7 @@ local start_corpse = function(params, corpse)
     activity:drop_last_target()
     return true
   end
-  activity:plan_work(user, moves_to_cut(corpse, method))
+  activity:plan_work(user, corpse:moves_to_cut(method))
   activity.index = 0
   return true
 end
@@ -390,7 +384,7 @@ end
 ---@return boolean
 local is_taken = function(work, type)
   local corpse = work.corpse
-  local opened = is_dressed(corpse) or corpse:has_flag(flag_quartered)
+  local opened = corpse:is_field_dressed() or corpse:has_flag(flag_quartered)
   if type == "skin" then return corpse:has_flag(flag_skinned) end
   if type == "offal" then return opened end
   if type == "blood" then return opened or corpse:has_flag(flag_bled) or work.method ~= "ACT_BLEED" end
@@ -460,10 +454,9 @@ local roll_yield = function(opts)
 end
 
 ---Whether the butcher works for a zone, which has to find the results again.
----@param user Character
 ---@return boolean
-local works_for_zone = function(user)
-  local waiting = user:get_backlog_activity()
+function Character:butchers_for_zone()
+  local waiting = self:get_backlog_activity()
   local id = waiting and waiting:str()
   return id == "ACT_MULTIPLE_BUTCHER" or id == "ACT_MULTIPLE_DISSECT"
 end
@@ -511,7 +504,7 @@ local take_yield = function(opts)
     flags = entry.flags,
     faults = entry.faults,
     mtype = work.kind.id,
-    vars = not is_liquid and works_for_zone(user) and { activity_var = user.name } or nil,
+    vars = not is_liquid and user:butchers_for_zone() and { activity_var = user.name } or nil,
     pour = work.method == "ACT_BLEED",
   })
   user:add_msg({ type = MsgType.good, player = string.format(locale.gettext("You harvest: %s"), kind:get_name(amount)) })
@@ -678,11 +671,10 @@ endings.ACT_SKIN = function(work)
 end
 
 ---Cuts a corpse in four. The one that is there becomes the first quarter.
----@param user Character
 ---@param corpse Item
-local quarter = function(user, corpse)
+function Character:quarter(corpse)
   corpse:set_flag(flag_quartered)
-  user:add_msg({
+  self:add_msg({
     type = MsgType.good,
     player = string.format(
       locale.gettext("You roughly slice the corpse of %s into four parts and set them aside."),
@@ -690,7 +682,7 @@ local quarter = function(user, corpse)
     ),
   })
   for _ = 1, 3 do
-    gapi.get_map():add_item(user:get_pos_ms(), corpse:copy())
+    gapi.get_map():add_item(self:get_pos_ms(), corpse:copy())
   end
 end
 
@@ -749,7 +741,7 @@ local FINISH = function(params)
 
   activity.index = 1
   if activity:id_str() == "ACT_QUARTER" then
-    quarter(user, corpse)
+    user:quarter(corpse)
     return true
   end
 
@@ -877,11 +869,10 @@ end
 local red = function(text) return "<color_red>" .. text .. "</color>" end
 
 ---What the best tool of the avatar is like for a method.
----@param user Character
 ---@param method string
 ---@return string
-local describe_tool = function(user, method)
-  local level = user:best_quality(quality_for(method))
+function Character:describe_butchery_tool(method)
+  local level = self:best_quality(quality_for(method))
   if method == "ACT_DISSECT" then
     return level and string.format(locale.gettext("Your best tool has <color_cyan>%d fine cutting</color>."), level)
       or locale.gettext("You have no fine cutting tool.")
@@ -905,7 +896,7 @@ local MENU = function(params)
     local moves = 0
     local has_part = not choice.needs
     for _, corpse in ipairs(corpses) do
-      moves = moves + moves_to_cut(corpse, choice.method)
+      moves = moves + corpse:moves_to_cut(choice.method)
       if choice.needs then has_part = has_part or gives(corpse:get_mtype():obj(), choice.needs) end
     end
     local lit = can_see or choice.dark or false
@@ -915,7 +906,7 @@ local MENU = function(params)
     elseif not has_part then
       note = red(choice.lacks or "")
     end
-    local desc = choice.desc .. "  " .. describe_tool(user, choice.method)
+    local desc = choice.desc .. "  " .. user:describe_butchery_tool(choice.method)
     for _, problem in ipairs(consider({ user = user, corpse = first, method = choice.method }).problems) do
       desc = desc .. "\n" .. red(problem)
     end

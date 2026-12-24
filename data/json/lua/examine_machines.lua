@@ -1,10 +1,9 @@
 -- Examine actions of vats, taps and machines, by the name that terrain and furniture give in `examine_action`.
 
+require("lua/lib/methods")
 local common = require("lua/examine_common")
-local furn_at, set_furn, set_ter = common.furn_at, common.set_furn, common.set_ter
+local set_furn, set_ter = common.set_furn, common.set_ter
 local look, fill, find_flag_near = common.look, common.fill, common.find_flag_near
-local add_choice = common.add_choice
-local name_of = common.name_of
 
 local skill_cooking = SkillId.new("cooking")
 local quality_drill = QualityId.new("DRILL")
@@ -29,32 +28,30 @@ local examine = {}
 ---@return string
 local vat_text = function(text, brew)
   local percent = brew:volume():to_milliliter() * 100.0 / vat_milliliters
-  return string.format(text, name_of(brew), brew.charges, percent)
+  return string.format(text, brew:full_name(), brew.charges, percent)
 end
 
 ---Moves everything but the first brew next to the vat, since the vat takes no other items.
----@param map Map
 ---@param pos TripointBubMs
 ---@return Item? brew
-local keep_one_brew = function(map, pos)
+function Map:keep_one_brew_at(pos)
   local brew
-  local stack = map:get_items_at(pos)
+  local stack = self:get_items_at(pos)
   for _, item in ipairs(stack:items()) do
     if item:is_brewable() and not brew then
       brew = item
     else
-      stack:insert(map:detach_item_at(pos, item))
+      stack:insert(self:detach_item_at(pos, item))
     end
   end
   return brew
 end
 
 ---Lets the user pick a brew that they carry.
----@param user Character
 ---@return ItypeId?
-local choose_brew = function(user)
+function Character:choose_brew()
   local types, seen = {}, {}
-  for _, item in ipairs(user:items_with(function(item) return item:is_brewable() end)) do
+  for _, item in ipairs(self:items_with(function(item) return item:is_brewable() end)) do
     local id = item:get_type()
     if not seen[id:str()] then
       seen[id:str()] = true
@@ -81,7 +78,7 @@ end
 examine.fvat_empty = function(params)
   local user, pos = params.user, params.pos
   local map = gapi.get_map()
-  local brew = keep_one_brew(map, pos)
+  local brew = map:keep_one_brew_at(pos)
   local charges, vat_full, ferment = 0, false, false
   local brew_type
   if brew then
@@ -90,22 +87,22 @@ examine.fvat_empty = function(params)
     gapi.add_msg(vat_text(locale.gettext("This keg contains %s (%d), %0.f%% full."), brew))
     local menu = UiList.new()
     menu:text(locale.gettext("Select an action"))
-    add_choice(menu, {
+    menu:add_choice({
       text = string.format(locale.gettext("Add more %s to the vat"), brew_type:obj():get_name(1)),
       enable = user:charges_of(brew_type) > 0,
     })
-    add_choice(menu, {
-      text = string.format(locale.gettext("Remove %s from the vat"), name_of(brew)),
+    menu:add_choice({
+      text = string.format(locale.gettext("Remove %s from the vat"), brew:full_name()),
       enable = brew:is_liquid(),
     })
-    add_choice(menu, { text = locale.gettext("Start fermenting cycle") })
+    menu:add_choice({ text = locale.gettext("Start fermenting cycle") })
     local choice = menu:query()
     if choice == 1 then return gapi.handle_liquid_in_place({ item = brew }) end
     if choice ~= 0 and choice ~= 2 then return gapi.add_msg(locale.gettext("Never mind.")) end
     ferment = choice == 2
   else
     gapi.add_msg(locale.gettext("This keg is empty."))
-    brew_type = choose_brew(user)
+    brew_type = user:choose_brew()
     if not brew_type then return end
   end
 
@@ -147,14 +144,14 @@ examine.fvat_full = function(params)
   end
   for _, item in ipairs(map:get_items_at(pos):items()) do
     if not item:is_liquid() then
-      gapi.add_msg(string.format(locale.gettext("You remove %s from the vat."), name_of(item)))
+      gapi.add_msg(string.format(locale.gettext("You remove %s from the vat."), item:full_name()))
       map:add_item(user:get_pos_ms(), map:detach_item_at(pos, item))
     end
   end
   local brew = map:get_items_at(pos):items()[1]
   if not brew then return set_furn(pos, "f_fvat_empty") end
 
-  local name = name_of(brew)
+  local name = brew:full_name()
   if not brew:is_brewable() then
     gapi.add_msg(string.format(locale.gettext("There's a vat of fermented %s there."), name))
     gapi.handle_liquid_in_place({ item = brew })
@@ -184,7 +181,7 @@ examine.fvat_full = function(params)
   for _, result in ipairs(results) do
     local booze = gapi.create_old_item({ type = result, age = age, charges = charges })
     if booze:is_liquid() then
-      gapi.add_msg(string.format(locale.gettext("The %s is now ready for bottling."), name_of(booze)))
+      gapi.add_msg(string.format(locale.gettext("The %s is now ready for bottling."), booze:full_name()))
     end
     map:add_item_unchecked(pos, booze)
   end
@@ -193,9 +190,8 @@ examine.fvat_full = function(params)
 end
 
 ---Lets the player choose a container for sap and puts it under the tap.
----@param map Map
 ---@param pos TripointBubMs
-local place_sap_container = function(map, pos)
+function Map:place_sap_container_at(pos)
   local container = gapi.inv_map_splice({
     title = locale.gettext("Which container?"),
     failure = "",
@@ -203,7 +199,7 @@ local place_sap_container = function(map, pos)
     check = function(it) return it.item:remaining_capacity_for_id(item_maple_sap, true) > 0 end,
   })
   if container then
-    map:add_item_here(pos, container:detach())
+    self:add_item_here(pos, container:detach())
   else
     gapi.add_msg(MsgType.info, locale.gettext("No container added.  The sap will just spill on the ground."))
   end
@@ -232,7 +228,7 @@ examine.tree_maple = function(params)
   user:mod_moves(-2000)
   local map = gapi.get_map()
   set_ter(pos, "t_tree_maple_tapped")
-  place_sap_container(map, pos)
+  map:place_sap_container_at(pos)
 end
 
 ---@param params ExamineParams
@@ -245,7 +241,7 @@ local remove_tap = function(params, container)
   end
   local map = gapi.get_map()
   local spile = gapi.create_item(item_tree_spile, -1)
-  gapi.add_msg(string.format(locale.gettext("You remove the %s."), name_of(spile)))
+  gapi.add_msg(string.format(locale.gettext("You remove the %s."), spile:full_name()))
   map:add_item(user:get_pos_ms(), spile)
   if container then map:add_item(user:get_pos_ms(), container:detach()) end
   map:clear_items_at(pos)
@@ -264,22 +260,22 @@ examine.tree_maple_tapped = function(params)
 
   local sap_name = item_maple_sap:obj():get_name(1)
   local menu = UiList.new()
-  add_choice(menu, { text = locale.gettext("Remove tap") })
-  add_choice(menu, {
+  menu:add_choice({ text = locale.gettext("Remove tap") })
+  menu:add_choice({
     text = string.format(locale.gettext("Add a container to receive the %s"), sap_name),
     enable = container == nil,
   })
-  add_choice(menu, {
+  menu:add_choice({
     text = string.format(locale.gettext("Harvest current %s (%d)"), sap_name, sap and sap.charges or 0),
     enable = sap ~= nil,
   })
-  add_choice(menu, { text = locale.gettext("Remove container"), enable = container ~= nil })
+  menu:add_choice({ text = locale.gettext("Remove container"), enable = container ~= nil })
   menu:text(locale.gettext("Select an action"))
   local choice = menu:query()
   if choice == 0 then
     remove_tap(params, container)
   elseif choice == 1 then
-    place_sap_container(map, pos)
+    map:place_sap_container_at(pos)
   elseif choice == 2 then
     gapi.handle_liquid_in_place({ item = sap, radius = pickup_range })
   elseif choice == 3 and container then
@@ -305,13 +301,13 @@ local weigh_scrap = function(items, metal)
     end
     if not pure then
       local text = locale.gettext("You realize this isn't going to work because %1$s is not made purely of %2$s.")
-      gapi.add_msg(fill(text, name_of(item), metal:name()))
+      gapi.add_msg(fill(text, item:full_name(), metal:name()))
       return nil
     end
     if item:is_container() and not item:is_container_empty() then
       local text =
         locale.gettext("You realize this isn't going to work because %1$s has not been emptied of its contents.")
-      gapi.add_msg(fill(text, name_of(item)))
+      gapi.add_msg(fill(text, item:full_name()))
       return nil
     end
     total = total + item:weight():to_milligram()
@@ -428,11 +424,10 @@ local roll_upgrade = function(id)
   end
 end
 
----@param user Character
 ---@param pos TripointBubMs
-local start_cloning = function(user, pos)
+function Character:start_cloning(pos)
   local womb
-  for _, item in ipairs(user:wielded_items()) do
+  for _, item in ipairs(self:wielded_items()) do
     if not womb and item:get_type() == item_womb and not item:has_fault(fault_nonsterile) then womb = item end
   end
   if not womb then
@@ -443,7 +438,7 @@ local start_cloning = function(user, pos)
     gapi.popup(locale.gettext("You need to remove the radio mod first."))
     return
   end
-  local samples = user:items_with(function(item) return item:get_type() == item_dna end)
+  local samples = self:items_with(function(item) return item:get_type() == item_dna end)
   if #samples == 0 then
     gapi.popup(locale.gettext("You have no valid specimen samples."))
     return
@@ -456,7 +451,7 @@ local start_cloning = function(user, pos)
   end
   local chosen = samples[menu:query() + 1]
   if not chosen then return end
-  user:mod_moves(-250)
+  self:mod_moves(-250)
 
   local specimen = chosen:get_var_str("specimen_sample", "")
   local name = chosen:get_var_str("specimen_name", "")
@@ -465,7 +460,7 @@ local start_cloning = function(user, pos)
   for _, item in ipairs(samples) do
     if item:get_var_str("specimen_sample", "") == specimen then
       if item.charges <= 1 then
-        user:remove_carrier(item)
+        self:remove_carrier(item)
       else
         item:mod_charges(-1)
       end
@@ -520,7 +515,7 @@ examine.cloning_vat_examine = function(params)
   local user, pos = params.user, params.pos
   local map = gapi.get_map()
   local item = map:get_items_at(pos):items()[1]
-  if furn_at(map, pos) == "f_cloning_vat_active" then
+  if map:furn_id_at(pos) == "f_cloning_vat_active" then
     if item then cancel_cloning(pos, item) end
     return
   end
@@ -528,34 +523,32 @@ examine.cloning_vat_examine = function(params)
   menu:text(locale.gettext("What to do with the cloning vat?"))
   menu:add(0, item and locale.gettext("Get contents") or locale.gettext("Begin incubation"))
   if menu:query() ~= 0 then return end
-  if not item then return start_cloning(user, pos) end
-  if gapi.query_yn(string.format(locale.gettext("Take %s from the cloning vat?"), name_of(item))) then
+  if not item then return user:start_cloning(pos) end
+  if gapi.query_yn(string.format(locale.gettext("Take %s from the cloning vat?"), item:full_name())) then
     user:wield_detached(map:detach_item_at(pos, item))
   end
 end
 
 ---Uses up what a requirement asks for. If something is missing, tells what, and returns false.
----@param user Character
 ---@param requirement RequirementData
 ---@return boolean
-local pay = function(user, requirement)
-  if not user:has_requirement(requirement) then
+function Character:pay_requirement(requirement)
+  if not self:has_requirement(requirement) then
     gapi.popup(requirement:list_missing())
     return false
   end
-  user:use_requirement(requirement)
+  self:use_requirement(requirement)
   return true
 end
 
 ---Lets the player choose what a nanofabricator template makes.
----@param template Item
 ---@return ItypeId?
-local choose_nanofab_product = function(template)
+function Item:choose_nanofab_product()
   local ids = {}
-  if template:has_var("NANOFAB_GROUP_ID") then
-    ids = gapi.get_item_group_types(template:get_var_str("NANOFAB_GROUP_ID", ""))
-  elseif template:has_var("NANOFAB_ITEM_ID") then
-    ids = { ItypeId.new(template:get_var_str("NANOFAB_ITEM_ID", "")) }
+  if self:has_var("NANOFAB_GROUP_ID") then
+    ids = gapi.get_item_group_types(self:get_var_str("NANOFAB_GROUP_ID", ""))
+  elseif self:has_var("NANOFAB_ITEM_ID") then
+    ids = { ItypeId.new(self:get_var_str("NANOFAB_ITEM_ID", "")) }
   end
   if #ids <= 1 then return ids[1] end
   local menu = UiList.new()
@@ -579,7 +572,7 @@ examine.nanofab = function(params)
     radius = pickup_range,
     check = function(it) return it.item:has_var("NANOFAB_GROUP_ID") or it.item:has_var("NANOFAB_ITEM_ID") end,
   })
-  local id = template and choose_nanofab_product(template)
+  local id = template and template:choose_nanofab_product()
   if not id then return end
 
   local product = gapi.create_item(id, -1)
@@ -591,7 +584,7 @@ examine.nanofab = function(params)
     product = gapi.create_item(id, input:query_int())
   end
   local units = math.max(1, product:volume():to_milliliter() // 250)
-  if not pay(user, assert(requirements.get("nanofabricator")) * units) then return end
+  if not user:pay_requirement(assert(requirements.get("nanofabricator")) * units) then return end
   if product:is_armor() and product:has_flag(flag_varsize) then product:set_flag(flag_fit) end
   if product:is_liquid() then return gapi.handle_all_liquid(product, pickup_range) end
   map:add_item(outlet, product)
@@ -605,7 +598,7 @@ examine.nanoforge = function(params)
   local outlet = find_flag_near(params.pos, "NANOFORGE_BODY")
   if not outlet then return end
   local product = gapi.create_item(ItypeId.new("alloy_sheet"), -1)
-  if pay(params.user, assert(requirements.get("superalloy_forge"))) then map:add_item(outlet, product) end
+  if params.user:pay_requirement(assert(requirements.get("superalloy_forge"))) then map:add_item(outlet, product) end
 end
 
 return examine

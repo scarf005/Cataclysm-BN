@@ -174,10 +174,10 @@ end
 ---@field stands_on string What is on the tile of the figure.
 
 ---Collects what is on some tiles. `figure` is the tile of the person or monster that they surround.
----@param photo PhotoScene
----@param opts { tiles: VisibleTile[], center: TripointBubMs, figure: boolean }
+---@param opts { photo: PhotoScene, tiles: VisibleTile[], center: TripointBubMs, figure: boolean }
 ---@return PhotoSurroundings
-local collect = function(photo, opts)
+local collect = function(opts)
+  local photo = opts.photo
   ---@type PhotoSurroundings
   local around = {
     furniture = new_things(),
@@ -274,71 +274,67 @@ local figure_states = function()
   }
 end
 
----@param creature Creature
 ---@param subject string
 ---@return { text: string, pose: string? }
-local describe_state = function(creature, subject)
+function Creature:describe_state(subject)
   local texts = {}
   local pose = nil
   for _, state in ipairs(figure_states()) do
-    if creature:get_effect_int(EffectTypeId.new(state.effect)) > (state.above or 0) then
+    if self:get_effect_int(EffectTypeId.new(state.effect)) > (state.above or 0) then
       if state.text then table.insert(texts, subject .. state.text) end
       pose = state.pose or pose
     end
   end
-  local sadness = creature:get_effect_int(effect_sad)
+  local sadness = self:get_effect_int(effect_sad)
   if sadness > 950 then
     table.insert(texts, subject .. locale.pgettext("Someone", " looks <color_blue>depressed</color>. "))
   elseif sadness > 500 then
     table.insert(texts, subject .. locale.pgettext("Someone", " looks <color_blue>sad</color>. "))
   end
-  if creature:get_pain() > 30 then
+  if self:get_pain() > 30 then
     table.insert(texts, subject .. locale.pgettext("Someone", " is writhing in <color_red>pain</color>. "))
   end
-  if creature:has_effect(effect_riding) then
+  if self:has_effect(effect_riding) then
     pose = locale.gettext("rides")
-    local mount = gapi.get_monster_at(creature:bub_pos(), false)
+    local mount = gapi.get_monster_at(self:bub_pos(), false)
     if mount then
       table.insert(texts, subject .. string.format(locale.gettext(" is riding %s. "), highlight(mount:name(1))))
     end
   end
-  if creature:has_effect(effect_glowy_led) then
+  if self:has_effect(effect_glowy_led) then
     table.insert(texts, locale.gettext("A bionic LED is <color_yellow>glowing</color> softly. "))
   end
   return { text = (table.concat(texts):gsub(" $", "")), pose = pose }
 end
 
----@param who Character
 ---@return string
-local describe_looks = function(who)
-  local appearance = gapi.get_appearance(who)
+function Character:describe_looks()
+  local appearance = gapi.get_appearance(self)
   local texts = {}
   if #appearance.looks > 0 then
-    table.insert(texts, who.name .. locale.gettext(" has ") .. list(appearance.looks) .. ".")
+    table.insert(texts, self.name .. locale.gettext(" has ") .. list(appearance.looks) .. ".")
   end
-  local weapon = who:wielded_items()[1]
-  if who:is_armed() and weapon then
-    table.insert(texts, who.name .. locale.gettext(" is wielding a ") .. weapon:tname(1, true, 0) .. ".")
+  local weapon = self:wielded_items()[1]
+  if self:is_armed() and weapon then
+    table.insert(texts, self.name .. locale.gettext(" is wielding a ") .. weapon:tname(1, true, 0) .. ".")
   end
   local worn = {}
-  for _, item in ipairs(who:get_worn_items()) do
+  for _, item in ipairs(self:get_worn_items()) do
     table.insert(worn, item:tname(1, true, 0))
   end
   local clothes = #worn > 0 and locale.gettext("is wearing: ") .. list(worn) .. "."
     or locale.gettext("is not wearing anything.")
-  table.insert(texts, who.name .. " " .. clothes)
+  table.insert(texts, self.name .. " " .. clothes)
   if appearance.mutations ~= "" then table.insert(texts, locale.gettext("Traits: ") .. appearance.mutations) end
   return table.concat(texts, "\n\n")
 end
 
----@param monster Monster
 ---@return string
-local quote_description = function(monster) return '"' .. monster:get_type():obj():get_description() .. '"' end
+function Monster:quote_description() return '"' .. self:get_type():obj():get_description() .. '"' end
 
----@param monster Monster
 ---@return boolean
-scene.is_unreal = function(monster)
-  return monster:is_hallucination() or monster:get_type():obj():in_species(species_hallucination)
+function Monster:is_unreal()
+  return self:is_hallucination() or self:get_type():obj():in_species(species_hallucination)
 end
 
 ---The tiles next to another one.
@@ -357,13 +353,13 @@ end
 ---@field name string
 ---@field text string
 
----@param photo PhotoScene
----@param opts { creature: Creature, name: string, subject: string, pose: string, tile: VisibleTile }
+---@param opts { photo: PhotoScene, creature: Creature, name: string, subject: string, pose: string, tile: VisibleTile }
 ---@return PhotoFigure
-local describe_figure = function(photo, opts)
+local describe_figure = function(opts)
+  local photo = opts.photo
   local center = opts.tile.pos
-  local state = describe_state(opts.creature, opts.subject)
-  local around = collect(photo, { tiles = neighbors(photo.tiles, center), center = center, figure = true })
+  local state = opts.creature:describe_state(opts.subject)
+  local around = collect({ photo = photo, tiles = neighbors(photo.tiles, center), center = center, figure = true })
   local text = (state.pose or opts.pose)
     .. string.format(locale.pgettext("someone stands/sits *on* something", " on %s."), around.stands_on)
   if state.text ~= "" then text = text .. " " .. state.text end
@@ -403,7 +399,8 @@ local describe_people = function(photo, aim)
   ---@param opts { creature: Creature, name: string, subject: string, pose: string, looks: string }
   local add = function(tile, opts)
     table.insert(people.looks, { name = opts.name, text = opts.looks })
-    local figure = describe_figure(photo, {
+    local figure = describe_figure({
+      photo = photo,
       creature = opts.creature,
       name = opts.name,
       subject = opts.subject,
@@ -417,7 +414,7 @@ local describe_people = function(photo, aim)
     if monster and monster:has_effect(effect_ridden) then
       -- Only the avatar can ride.
       who = gapi.get_avatar()
-      table.insert(people.looks, { name = monster:name(1), text = quote_description(monster) })
+      table.insert(people.looks, { name = monster:name(1), text = monster:quote_description() })
     end
     if who then
       if not who:is_hallucination() then
@@ -428,17 +425,17 @@ local describe_people = function(photo, aim)
           name = who.name,
           subject = who.name,
           pose = is_low and locale.gettext("is sitting") or locale.gettext("is standing"),
-          looks = describe_looks(who),
+          looks = who:describe_looks(),
         })
       end
-    elseif monster and not scene.is_unreal(monster) then
+    elseif monster and not monster:is_unreal() then
       table.insert(people.monsters, monster)
       add(tile, {
         creature = monster,
         name = monster:name(1),
         subject = locale.pgettext("Pronoun", "It"),
         pose = locale.gettext("is standing"),
-        looks = quote_description(monster),
+        looks = monster:quote_description(),
       })
     end
   end
@@ -606,7 +603,7 @@ scene.describe = function(opts)
   ---@type PhotoScene
   local photo = { tiles = tiles, described = {}, vehicles = {} }
   local people = describe_people(photo, aim)
-  local background = collect(photo, { tiles = tiles, center = aim, figure = false })
+  local background = collect({ photo = photo, tiles = tiles, center = aim, figure = false })
 
   local name
   local text = locale.gettext("This is a photo of ")

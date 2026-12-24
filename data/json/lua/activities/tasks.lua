@@ -2,7 +2,6 @@
 -- playing games, trying to sleep, and an NPC that walks up to an animal to ride it.
 
 local common = require("lua/activities/common")
-local add_choice = common.add_choice
 local one_in = common.one_in
 local x_in_y = common.x_in_y
 
@@ -55,12 +54,11 @@ local plan_pulping = function(params)
 end
 
 ---Whether a corpse can rise again and may be smashed.
----@param corpse Item
 ---@param avoid_acid boolean
 ---@return boolean
-local needs_pulping = function(corpse, avoid_acid)
-  if not corpse:is_corpse() then return false end
-  local kind = corpse:get_mtype():obj()
+function Item:needs_pulping(avoid_acid)
+  if not self:is_corpse() then return false end
+  local kind = self:get_mtype():obj()
   if not kind:has_flag(MonsterFlag.REVIVES) and kind.zombify_into:is_null() then return false end
   local blood = kind:get_blood_type()
   return not (avoid_acid and blood and blood:obj().has_acid)
@@ -137,7 +135,7 @@ local pulp_turn = function(params)
   local count = function() activity.index = activity.index + 1 end
   local moves = 0
   for _, corpse in ipairs(gapi.get_map():get_items_at(pulping.pos):items()) do
-    if needs_pulping(corpse, avoid_acid) then
+    if corpse:needs_pulping(avoid_acid) then
       local spent = smash({ pulping = pulping, corpse = corpse, moves = moves, on_pulped = count })
       if not spent then return end
       moves = spent
@@ -365,9 +363,9 @@ local ask_to_keep_trying = function(params)
   if user:get_value("sleep_query") == "false" then return end
   local menu = UiList.new()
   menu:text(locale.gettext("You have trouble sleeping, keep trying?"))
-  add_choice(menu, { text = locale.gettext("Stop trying to fall asleep and get up."), hotkey = "S" })
-  add_choice(menu, { text = locale.gettext("Continue trying to fall asleep."), hotkey = "c" })
-  add_choice(menu, { text = locale.gettext("Continue trying to fall asleep and don't ask again."), hotkey = "C" })
+  menu:add_choice({ text = locale.gettext("Stop trying to fall asleep and get up."), hotkey = "S" })
+  menu:add_choice({ text = locale.gettext("Continue trying to fall asleep."), hotkey = "c" })
+  menu:add_choice({ text = locale.gettext("Continue trying to fall asleep and don't ask again."), hotkey = "C" })
   local answer = menu:query()
   if answer <= 0 then
     params.activity:set_to_null()

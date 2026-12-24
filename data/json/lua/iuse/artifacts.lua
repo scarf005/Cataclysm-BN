@@ -1,7 +1,8 @@
 -- What activating an artifact does, by the names that its type lists in `effects_activated`.
 
+require("lua/lib/methods")
 local helpers = require("lua/iuse/helpers")
-local name_of, one_in, tell = helpers.name_of, helpers.one_in, helpers.tell
+local one_in = helpers.one_in
 
 local effect_adrenaline = EffectTypeId.new("adrenaline")
 local effect_attention = EffectTypeId.new("attention")
@@ -31,17 +32,12 @@ local no_age = TimeDuration.from_turns(0)
 ---@return TimeDuration
 local between = function(low, high) return low:make_random(high) end
 
----@param user Character
----@param text string
-local warn = function(user, text) tell(user, { kind = MsgType.warning, text = text }) end
-
 ---Calls `visit` for each monster near a character, hallucinations included.
----@param user Character
 ---@param visit fun(monster: Monster)
-local for_each_monster_near = function(user, visit)
-  local center = user:get_pos_ms()
+function Character:for_each_monster_near(visit)
+  local center = self:get_pos_ms()
   -- The filter takes a circle, so this asks for the one around the square and leaves out the rest.
-  local near = gapi.get_monsters_if({ within_range_of = { range = reach * math.sqrt(2), monsters = { user } } })
+  local near = gapi.get_monsters_if({ within_range_of = { range = reach * math.sqrt(2), monsters = { self } } })
   for _, monster in ipairs(near) do
     local pos = monster:get_pos_ms()
     local distance = pos.z == center.z and pos:square_dist(center)
@@ -50,8 +46,7 @@ local for_each_monster_near = function(user, visit)
 end
 
 ---Lets lightning run from the user in one of eight directions, with bends.
----@param user Character
-local strike = function(user)
+function Character:cast_lightning()
   local dx, dy = 0, 0
   while dx == 0 and dy == 0 do
     dx, dy = gapi.rng(-1, 1), gapi.rng(-1, 1)
@@ -62,7 +57,7 @@ local strike = function(user)
     if not one_in(4) then return step end
     return step == 0 and gapi.rng(0, 1) * 2 - 1 or 0
   end
-  local map, pos, field = gapi.get_map(), user:get_pos_ms(), fd_electricity:int_id()
+  local map, pos, field = gapi.get_map(), self:get_pos_ms(), fd_electricity:int_id()
   for _ = 1, gapi.rng(4, 12) do
     pos = pos + Point.new(dx, dy)
     map:add_field_at(pos, field, gapi.rng(2, 3), no_age)
@@ -71,19 +66,17 @@ local strike = function(user)
 end
 
 ---A tile on the edge of the square 5 tiles around a character.
----@param user Character
 ---@return TripointBubMs
-local edge_tile = function(user)
+function Character:find_edge_tile()
   local along, side = gapi.rng(-5, 5), one_in(2) and -5 or 5
-  return user:get_pos_ms() + (one_in(2) and Point.new(along, side) or Point.new(side, along))
+  return self:get_pos_ms() + (one_in(2) and Point.new(along, side) or Point.new(side, along))
 end
 
----@param user Character
 ---@return boolean
-local summon_shadow = function(user)
+function Character:summon_shadow()
   for _ = 1, 10 do
-    local pos = edge_tile(user)
-    local shadow = gapi.get_map():sees(pos, user:get_pos_ms()) and gapi.place_critter_at(mon_shadow, pos)
+    local pos = self:find_edge_tile()
+    local shadow = gapi.get_map():sees(pos, self:get_pos_ms()) and gapi.place_critter_at(mon_shadow, pos)
     if shadow then
       shadow:randomize_special("DISAPPEAR")
       return true
@@ -108,7 +101,7 @@ local effects = {
       variant = "thunder_near",
     })
     for _ = 1, gapi.rng(2, 4) do
-      strike(params.user)
+      params.user:cast_lightning()
     end
   end,
   AEA_FIREBALL = function(params)
@@ -116,13 +109,13 @@ local effects = {
     if pos then gapi.explosion({ pos = pos, damage = 24, radius = 0.919, fire = true, source = params.user }) end
   end,
   AEA_ADRENALINE = function(params)
-    tell(params.user, { kind = MsgType.good, text = locale.gettext("You're filled with a roaring energy!") })
+    params.user:tell({ kind = MsgType.good, text = locale.gettext("You're filled with a roaring energy!") })
     params.user:add_effect(effect_adrenaline, between(TimeDuration.from_minutes(2), TimeDuration.from_minutes(3)))
   end,
   AEA_MAP = function(params)
     local user = params.user
     if overmapbuffer.reveal(user:global_square_location():to_omt(), 20) then
-      warn(user, locale.gettext("You have a vision of the surrounding area…"))
+      user:tell({ kind = MsgType.warning, text = locale.gettext("You have a vision of the surrounding area…") })
       user:mod_moves(-100)
     end
   end,
@@ -134,10 +127,10 @@ local effects = {
         seen = seen or gapi.get_avatar():sees(tile)
       end
     end
-    if seen then warn(params.user, locale.gettext("Blood soaks out of the ground and walls.")) end
+    if seen then params.user:tell({ kind = MsgType.warning, text = locale.gettext("Blood soaks out of the ground and walls.") }) end
   end,
   AEA_FATIGUE = function(params)
-    warn(params.user, locale.gettext("The fabric of space seems to decay."))
+    params.user:tell({ kind = MsgType.warning, text = locale.gettext("The fabric of space seems to decay.") })
     local pos = params.user:get_pos_ms() + Point.new(gapi.rng(-3, 3), gapi.rng(-3, 3))
     gapi.get_map():add_field_at(pos, fd_fatigue:int_id(), gapi.rng(1, 2), no_age)
   end,
@@ -168,17 +161,14 @@ local effects = {
     end
   end,
   AEA_HEAL = function(params)
-    tell(params.user, { kind = MsgType.good, text = locale.gettext("You feel healed.") })
+    params.user:tell({ kind = MsgType.good, text = locale.gettext("You feel healed.") })
     params.user:healall(2)
   end,
   AEA_CONFUSED = function(params)
-    for_each_monster_near(
-      params.user,
-      function(monster) monster:add_effect(effect_stunned, TimeDuration.from_turns(gapi.rng(5, 15))) end
-    )
+    params.user:for_each_monster_near(function(monster) monster:add_effect(effect_stunned, TimeDuration.from_turns(gapi.rng(5, 15))) end)
   end,
   AEA_ENTRANCE = function(params)
-    for_each_monster_near(params.user, function(monster)
+    params.user:for_each_monster_near(function(monster)
       if monster.friendly == 0 and gapi.rng(0, 600) > monster:get_hp() then monster:make_friendly() end
     end)
   end,
@@ -186,18 +176,18 @@ local effects = {
     local user = params.user
     local roll = gapi.rng(1, 10)
     if roll <= 4 then
-      warn(user, locale.gettext("Flies buzz around you."))
+      user:tell({ kind = MsgType.warning, text = locale.gettext("Flies buzz around you.") })
       return
     end
     local kind, count = mon_wasp, gapi.rng(1, 2)
     if roll <= 7 then
-      warn(user, locale.gettext("Giant flies appear!"))
+      user:tell({ kind = MsgType.warning, text = locale.gettext("Giant flies appear!") })
       kind, count = mon_fly, gapi.rng(2, 4)
     elseif roll <= 9 then
-      warn(user, locale.gettext("Giant bees appear!"))
+      user:tell({ kind = MsgType.warning, text = locale.gettext("Giant bees appear!") })
       kind, count = mon_bee, gapi.rng(1, 3)
     else
-      warn(user, locale.gettext("Giant wasps appear!"))
+      user:tell({ kind = MsgType.warning, text = locale.gettext("Giant wasps appear!") })
     end
     for _ = 1, count do
       local bug = gapi.place_critter_around(kind, user:get_pos_ms(), 1)
@@ -209,7 +199,7 @@ local effects = {
   end,
   AEA_TELEPORT = function(params) params.user:teleport() end,
   AEA_LIGHT = function(params)
-    tell(params.user, { text = string.format(locale.gettext("The %s glows brightly!"), name_of(params.item)) })
+    params.user:tell({ text = string.format(locale.gettext("The %s glows brightly!"), params.item:full_name()) })
     gapi.add_timed_event({ type = "artifact_light", delay = TimeDuration.from_minutes(3) })
   end,
   AEA_GROWTH = function(params) gapi.run_monster_attack("GROWPLANTS", params.user:get_pos_ms()) end,
@@ -227,7 +217,7 @@ local effects = {
     end
   end,
   AEA_PAIN = function(params)
-    tell(params.user, { kind = MsgType.bad, text = locale.gettext("You're wracked with pain!") })
+    params.user:tell({ kind = MsgType.bad, text = locale.gettext("You're wracked with pain!") })
     -- Even those who feel no pain feel this.
     params.user:mod_pain_noresist(gapi.rng(5, 15))
   end,
@@ -235,11 +225,11 @@ local effects = {
     if not one_in(3) then params.user:mutate() end
   end,
   AEA_PARALYZE = function(params)
-    tell(params.user, { kind = MsgType.bad, text = locale.gettext("You're paralyzed!") })
+    params.user:tell({ kind = MsgType.bad, text = locale.gettext("You're paralyzed!") })
     params.user:mod_moves(-gapi.rng(50, 200))
   end,
   AEA_FIRESTORM = function(params)
-    tell(params.user, { kind = MsgType.bad, text = locale.gettext("Fire rains down around you!") })
+    params.user:tell({ kind = MsgType.bad, text = locale.gettext("Fire rains down around you!") })
     local map = gapi.get_map()
     for _, tile in ipairs(map:points_in_radius(params.user:get_pos_ms(), 3)) do
       if not one_in(3) then
@@ -248,11 +238,11 @@ local effects = {
     end
   end,
   AEA_ATTENTION = function(params)
-    warn(params.user, locale.gettext("You feel like your action has attracted attention."))
+    params.user:tell({ kind = MsgType.warning, text = locale.gettext("You feel like your action has attracted attention.") })
     params.user:add_effect(effect_attention, between(TimeDuration.from_hours(1), TimeDuration.from_hours(3)))
   end,
   AEA_TELEGLOW = function(params)
-    warn(params.user, locale.gettext("You feel unhinged."))
+    params.user:tell({ kind = MsgType.warning, text = locale.gettext("You feel unhinged.") })
     params.user:add_effect(effect_teleglow, between(TimeDuration.from_minutes(30), TimeDuration.from_minutes(120)))
   end,
   AEA_NOISE = function(params)
@@ -261,7 +251,7 @@ local effects = {
       pos = params.user:get_pos_ms(),
       volume = "135 dB",
       category = "combat",
-      text = string.format(text, params.user:disp_name(true, false), name_of(params.item)),
+      text = string.format(text, params.user:disp_name(true, false), params.item:full_name()),
       id = "misc",
       variant = "shockwave",
     })
@@ -273,7 +263,7 @@ local effects = {
       pos = user:get_pos_ms(),
       volume = "100 dB",
       category = "alert",
-      text = string.format(text, user:disp_name(true, false), name_of(params.item)),
+      text = string.format(text, user:disp_name(true, false), params.item:full_name()),
       id = "shout",
       variant = "scream",
     })
@@ -282,34 +272,34 @@ local effects = {
     end
   end,
   AEA_DIM = function(params)
-    tell(params.user, { text = locale.gettext("The sky starts to dim.") })
+    params.user:tell({ text = locale.gettext("The sky starts to dim.") })
     gapi.add_timed_event({ type = "dim", delay = TimeDuration.from_minutes(5) })
   end,
   AEA_FLASH = function(params)
-    tell(params.user, { text = string.format(locale.gettext("The %s flashes brightly!"), name_of(params.item)) })
+    params.user:tell({ text = string.format(locale.gettext("The %s flashes brightly!"), params.item:full_name()) })
     gapi.flashbang(params.user:get_pos_ms())
   end,
   AEA_VOMIT = function(params)
-    tell(params.user, { kind = MsgType.bad, text = locale.gettext("A wave of nausea passes through you!") })
+    params.user:tell({ kind = MsgType.bad, text = locale.gettext("A wave of nausea passes through you!") })
     params.user:vomit()
   end,
   AEA_SHADOWS = function(params)
     local count = 0
     for _ = 1, gapi.rng(4, 8) do
-      if summon_shadow(params.user) then count = count + 1 end
+      if params.user:summon_shadow() then count = count + 1 end
     end
     if count > 1 then
-      warn(params.user, locale.gettext("Shadows form around you."))
+      params.user:tell({ kind = MsgType.warning, text = locale.gettext("Shadows form around you.") })
     elseif count == 1 then
-      warn(params.user, locale.gettext("A shadow forms nearby."))
+      params.user:tell({ kind = MsgType.warning, text = locale.gettext("A shadow forms nearby.") })
     end
   end,
   AEA_STAMINA_EMPTY = function(params)
-    tell(params.user, { kind = MsgType.bad, text = locale.gettext("Your body feels like jelly.") })
+    params.user:tell({ kind = MsgType.bad, text = locale.gettext("Your body feels like jelly.") })
     params.user:set_stamina(params.user:get_stamina() // gapi.rng(3, 8))
   end,
   AEA_FUN = function(params)
-    tell(params.user, { kind = MsgType.good, text = locale.gettext("You're filled with euphoria!") })
+    params.user:tell({ kind = MsgType.good, text = locale.gettext("You're filled with euphoria!") })
     params.user:add_morale(
       morale_feeling_good,
       gapi.rng(20, 50),
@@ -342,7 +332,7 @@ local activate = function(params)
     if not effect then error("unknown artifact effect " .. name) end
     effect({ user = user, item = item })
   end
-  return helpers.charges_to_use(item)
+  return item:charges_per_use()
 end
 
 return { ARTIFACT = activate }

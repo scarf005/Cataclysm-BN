@@ -210,16 +210,15 @@ function Monster:set_up_lamps(opts)
 end
 
 ---Sometimes turns a lamp to another direction.
----@param settings Item
-local function turn_lamp(settings)
+function Item:turn_lamp()
   if not one_in(5) then return end
   if not one_in(5) then
-    settings:set_var_num("SL_DIR", gapi.rng(0, 7))
+    self:set_var_num("SL_DIR", gapi.rng(0, 7))
     return
   end
   local preferred = gapi.rng(0, 3) * 2
   local key = preferences[preferred]
-  if key and settings:get_var_str(key, "") == "TRUE" then settings:set_var_num("SL_DIR", preferred) end
+  if key and self:get_var_str(key, "") == "TRUE" then self:set_var_num("SL_DIR", preferred) end
 end
 
 ---Moves the light of one lamp towards the avatar, or on its way if the monster does not see them.
@@ -276,7 +275,7 @@ function attacks.SEARCHLIGHT(params)
   for i = 1, lamps do
     local settings = items[i]
     if not settings or settings:get_var_str("SL_POWER", "") == "OFF" then return true end
-    turn_lamp(settings)
+    settings:turn_lamp()
     monster:sweep(settings)
   end
   return true

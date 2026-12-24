@@ -50,11 +50,10 @@ local read_operation = function(params)
 end
 
 ---Whether the avatar sees the operation. A patient under narcosis sees it only without feeling pain.
----@param user Character
 ---@return boolean
-local is_seen = function(user)
+function Character:is_operation_seen()
   local avatar = gapi.get_avatar()
-  return avatar:sees(user:get_pos_ms())
+  return avatar:sees(self:get_pos_ms())
     and (
       not avatar:has_effect(effect_narcosis)
       or avatar:has_bionic(bionic_painkiller)
@@ -63,9 +62,9 @@ local is_seen = function(user)
 end
 
 ---Tells the avatar what happens to the patient, for each body part that the bionic takes room in.
----@param operation Operation
----@param texts { type: MsgType, you: string, npc: string, parts: BodyPartTypeId[]? }
-local tell_patient = function(operation, texts)
+---@param texts { operation: Operation, type: MsgType, you: string, npc: string, parts: BodyPartTypeId[]? }
+local tell_patient = function(texts)
+  local operation = texts.operation
   if not texts.parts then
     operation.user:add_msg_player_or_npc(texts.type, texts.you, texts.npc)
     return
@@ -81,12 +80,13 @@ end
 ---@param parts BodyPartTypeId[]
 local fail_catastrophically = function(operation, parts)
   local user = operation.user
-  local seen = is_seen(user)
+  local seen = user:is_operation_seen()
   user:remove_effect(effect_under_operation)
   operation.activity:set_to_null()
   if seen then
     gapi.add_msg(MsgType.bad, locale.gettext("The autodoc suffers a catastrophic failure."))
-    tell_patient(operation, {
+    tell_patient({
+      operation = operation,
       type = MsgType.bad,
       you = locale.gettext("The Autodoc's failure damages you greatly."),
       npc = locale.gettext("The Autodoc's failure damages <npcname> greatly."),
@@ -104,7 +104,8 @@ local fail_catastrophically = function(operation, parts)
     user:add_effect(effect_bleed, hour, part, operation.difficulty)
     user:apply_damage(nil, part:int_id(), damage, false)
     if seen then
-      tell_patient(operation, {
+      tell_patient({
+        operation = operation,
         type = MsgType.bad,
         you = locale.gettext("Your %s is ripped open."),
         npc = locale.gettext("<npcname>'s %s is ripped open."),
@@ -170,13 +171,15 @@ end
 ---@param parts BodyPartTypeId[]
 local report_cutting = function(operation, parts)
   if #parts == 0 then
-    tell_patient(operation, {
+    tell_patient({
+      operation = operation,
       type = MsgType.info,
       you = locale.gettext("The Autodoc is meticulously cutting you open."),
       npc = locale.gettext("The Autodoc is meticulously cutting <npcname> open."),
     })
   elseif operation.autodoc then
-    tell_patient(operation, {
+    tell_patient({
+      operation = operation,
       type = MsgType.info,
       you = locale.gettext("The Autodoc is meticulously cutting your %s open."),
       npc = locale.gettext("The Autodoc is meticulously cutting <npcname>'s %s open."),
@@ -190,7 +193,8 @@ end
 local report_stitching = function(operation, parts)
   if not operation.autodoc then return end
   if operation.success <= 0 then
-    tell_patient(operation, {
+    tell_patient({
+      operation = operation,
       type = MsgType.bad,
       you = locale.gettext(
         "The Autodoc is moving erratically through the rest of its program, not actually stitching your wounds."
@@ -200,13 +204,15 @@ local report_stitching = function(operation, parts)
       ),
     })
   elseif #parts == 0 then
-    tell_patient(operation, {
+    tell_patient({
+      operation = operation,
       type = MsgType.info,
       you = locale.gettext("The Autodoc is stitching you back up."),
       npc = locale.gettext("The Autodoc is stitching <npcname> back up."),
     })
   else
-    tell_patient(operation, {
+    tell_patient({
+      operation = operation,
       type = MsgType.info,
       you = locale.gettext("The Autodoc is stitching your %s back up."),
       npc = locale.gettext("The Autodoc is stitching <npcname>'s %s back up."),
@@ -216,16 +222,15 @@ local report_stitching = function(operation, parts)
 end
 
 ---Keeps the patient asleep until the operation ends.
----@param user Character
 ---@param time_left TimeDuration
-local keep_asleep = function(user, time_left)
+function Character:keep_asleep(time_left)
   local missing = time_left
-  if user:has_effect(effect_narcosis) then
-    missing = time_left - user:get_effect_dur(effect_narcosis)
+  if self:has_effect(effect_narcosis) then
+    missing = time_left - self:get_effect_dur(effect_narcosis)
     if missing:to_turns() < 0 then return end
   end
-  user:add_effect(effect_narcosis, missing)
-  user:add_effect(effect_sleep, missing)
+  self:add_effect(effect_narcosis, missing)
+  self:add_effect(effect_sleep, missing)
 end
 
 ---@param params LuaActivityCallbackParams
@@ -235,7 +240,7 @@ local turn = function(params)
   local map = gapi.get_map()
   local pos = user:get_pos_ms()
   local parts = operation.bionic:is_valid() and operation.bionic:obj():get_occupied_parts() or {}
-  local seen = is_seen(user)
+  local seen = user:is_operation_seen()
   local time_left = operation.activity:time_left()
 
   if operation.autodoc and map:is_inbounds(pos) then
@@ -255,7 +260,7 @@ local turn = function(params)
     report_stitching(operation, parts)
   end
 
-  keep_asleep(user, time_left)
+  user:keep_asleep(time_left)
 end
 
 ---@class OperationResult

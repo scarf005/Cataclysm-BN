@@ -1,7 +1,7 @@
 -- Examine action of the Autodoc, on its own or in a vehicle.
 
 local common = require("lua/examine_common")
-local add_entry, fill = common.add_entry, common.fill
+local fill = common.fill
 
 local activity_operation = ActivityTypeId.new("ACT_OPERATION")
 local effect_antibiotics = {
@@ -37,11 +37,10 @@ local disinfectant_intensity = 14
 local couch_flag = "AUTODOC_COUCH"
 
 ---Shows a popup about the patient, whom the texts call `you` or `<npcname>`.
----@param patient Character
 ---@param texts { you: string, them: string }
-local popup_about = function(patient, texts)
-  if patient:is_avatar() then return gapi.popup(texts.you) end
-  local name = patient:disp_name(false, false)
+function Character:popup_about(texts)
+  if self:is_avatar() then return gapi.popup(texts.you) end
+  local name = self:disp_name(false, false)
   gapi.popup((texts.them:gsub("<npcname>", function() return name end)))
 end
 
@@ -55,51 +54,47 @@ local allies = function()
 end
 
 ---The user or an ally on this tile.
----@param user Character
 ---@param tile TripointBubMs
 ---@return Character?
-local helper_at = function(user, tile)
-  if user:get_pos_ms() == tile then return user end
+function Character:find_helper_at(tile)
+  if self:get_pos_ms() == tile then return self end
   for _, npc in ipairs(allies()) do
     if npc:get_pos_ms() == tile then return npc end
   end
 end
 
----@param map Map
 ---@param tile TripointBubMs
 ---@return boolean
-local is_couch = function(map, tile)
-  return map:has_furn_flag_at(couch_flag, tile) or map:has_vehicle_part_with_feature_at(tile, couch_flag)
+function Map:is_couch_at(tile)
+  return self:has_furn_flag_at(couch_flag, tile) or self:has_vehicle_part_with_feature_at(tile, couch_flag)
 end
 
 ---The couch next to the Autodoc with someone on it, or else any couch.
----@param user Character
 ---@param pos TripointBubMs
 ---@return TripointBubMs? couch
 ---@return Character? patient
-local find_couch = function(user, pos)
+function Character:find_couch(pos)
   local map = gapi.get_map()
   local couch
   for _, tile in ipairs(map:points_in_radius(pos, 1)) do
     -- A ramp continues a floor above or below.
     local rise = map:has_flag_at("RAMP_UP", tile) and 1 or map:has_flag_at("RAMP_DOWN", tile) and -1 or 0
     local place = tile + TripointRelMs.new(0, 0, rise)
-    if is_couch(map, place) then
+    if map:is_couch_at(place) then
       couch = place
-      local patient = helper_at(user, place)
+      local patient = self:find_helper_at(place)
       if patient then return couch, patient end
     end
   end
   return couch, nil
 end
 
----@param user Character
 ---@param pos TripointBubMs
 ---@return boolean
-local has_operator = function(user, pos)
+function Character:has_operator_at(pos)
   local map = gapi.get_map()
   for _, tile in ipairs(map:points_in_radius(pos, 1)) do
-    if not is_couch(map, tile) and helper_at(user, tile) then return true end
+    if not map:is_couch_at(tile) and self:find_helper_at(tile) then return true end
   end
   return false
 end
@@ -132,9 +127,8 @@ local cyborg_on = function(couch)
   end
 end
 
----@param user Character
 ---@param couch TripointBubMs
-local treat_cyborg = function(user, couch)
+function Character:treat_cyborg(couch)
   local cyborg = cyborg_on(couch)
   if not cyborg then
     gapi.popup(
@@ -154,8 +148,8 @@ local treat_cyborg = function(user, couch)
   end
   local menu = UiList.new()
   menu:text(locale.gettext("Autodoc Mk. XI.  Status: Online.  Please choose operation."))
-  add_entry(menu, { id = 1, key = "i", text = locale.gettext("Choose Compact Bionic Module to install.") })
-  add_entry(menu, { id = 2, key = "u", text = locale.gettext("Choose installed bionic to uninstall.") })
+  menu:add_entry({ id = 1, key = "i", text = locale.gettext("Choose Compact Bionic Module to install.") })
+  menu:add_entry({ id = 2, key = "u", text = locale.gettext("Choose installed bionic to uninstall.") })
   local choice = menu:query()
   if choice == 1 then
     gapi.popup(locale.gettext("ERROR NO SPACE AVAILABLE.  Operation impossible.  Exiting."))
@@ -167,7 +161,7 @@ local treat_cyborg = function(user, couch)
       bionics:add(index, locale.gettext("C0RR#PTED?D#TA"))
     end
     if bionics:query() == 0 then
-      gapi.rescue_cyborg({ item = cyborg, pos = couch, installer = user })
+      gapi.rescue_cyborg({ item = cyborg, pos = couch, installer = self })
     else
       gapi.popup(locale.gettext("UNKNOWN COMMAND.  Autodoc Mk. XI. Crashed."))
     end
@@ -175,11 +169,10 @@ local treat_cyborg = function(user, couch)
 end
 
 ---The user, or an ally who is better at this. Nil if the player gives up because that ally sleeps.
----@param user Character
 ---@param difficulty integer
 ---@return Character?
-local best_installer = function(user, difficulty)
-  local own_skill = user:bionics_skill(surgery_skills)
+function Character:find_best_installer(difficulty)
+  local own_skill = self:bionics_skill(surgery_skills)
   local own_chance = gapi.bionic_success_chance(own_skill, difficulty)
   local better = {}
   for index, ally in ipairs(allies()) do
@@ -202,41 +195,39 @@ local best_installer = function(user, difficulty)
     )
     if not gapi.query_yn(fill(text, name, chance, own_chance)) then return nil end
   end
-  return user
+  return self
 end
 
----@param user Character
 ---@param patient Character
-local install = function(user, patient)
-  local item = user:choose_bionic({ patient = patient })
+function Character:install_bionic_in(patient)
+  local item = self:choose_bionic({ patient = patient })
   if not item then return end
   local id = item:get_type()
   local bionic = id:obj():slot_bionic()
   local difficulty = bionic.difficulty
-  local installer = best_installer(user, difficulty)
+  local installer = self:find_best_installer(difficulty)
   if not installer then return end
 
   local program = bionic.installation_data
-  local has_program = #user:crafting_inventory():items_with(function(it) return it:get_type() == program end) > 0
+  local has_program = #self:crafting_inventory():items_with(function(it) return it:get_type() == program end) > 0
   local skill = has_program and program_skill or -1
   if not patient:operate({ install = id, installer = installer, skill = skill, check = true }) then return end
 
   local needed = patient:needs_anesthesia()
   local duration = gapi.activity_time(work_per_difficulty * difficulty)
   patient:anesthetize({ duration = duration, installer = installer, needed = needed })
-  if needed then user:use_requirement(assert(requirements.get("anesthetic")) * (difficulty * 14)) end
+  if needed then self:use_requirement(assert(requirements.get("anesthetic")) * (difficulty * 14)) end
   item:detach()
-  user:invalidate_crafting_inventory()
+  self:invalidate_crafting_inventory()
   installer:mod_moves(-moves_to_set_up)
   patient:operate({ install = id, installer = installer, skill = skill })
   if has_program then patient:consume_item(program, 1) end
 end
 
 ---Lets the player choose one of the bionics of the patient, shown as items that the avatar has for as long.
----@param user Character
 ---@param patient Character
 ---@return ItypeId?
-local choose_installed = function(user, patient)
+function Character:choose_bionic_of(patient)
   local avatar = gapi.get_avatar()
   for _, bionic in ipairs(patient:get_bionics()) do
     local id = ItypeId.new(bionic:str())
@@ -248,45 +239,43 @@ local choose_installed = function(user, patient)
       avatar:add_item(shown)
     end
   end
-  local item = user:choose_bionic({ patient = patient, remove = true })
+  local item = self:choose_bionic({ patient = patient, remove = true })
   local id = item and item:get_type()
   avatar:remove_items_if({ flags = flag_in_cbm })
   return id
 end
 
 ---Kinds of tools at hand that have anesthetics left.
----@param user Character
 ---@return ItypeId[]
-local anesthesia_tools = function(user)
+function Character:find_anesthesia_tools()
   local found = {}
-  for _, item in ipairs(user:crafting_inventory():items_with(function(it) return it:get_quality("ANESTHESIA") > 0 end)) do
+  for _, item in ipairs(self:crafting_inventory():items_with(function(it) return it:get_quality("ANESTHESIA") > 0 end)) do
     if item:ammo_remaining() >= 1 then table.insert(found, item:get_type()) end
   end
   return found
 end
 
----@param user Character
 ---@param patient Character
-local uninstall = function(user, patient)
+function Character:uninstall_bionic_of(patient)
   local needed = patient:needs_anesthesia()
-  local tools = needed and anesthesia_tools(user) or {}
+  local tools = needed and self:find_anesthesia_tools() or {}
   if not patient:has_bionics() then
-    return popup_about(patient, {
+    return patient:popup_about({
       you = locale.gettext("You don't have any bionics installed."),
       them = locale.gettext("<npcname> doesn't have any bionics installed."),
     })
   end
-  local item_id = choose_installed(user, patient)
+  local item_id = self:choose_bionic_of(patient)
   if not item_id then return end
   local bionic = item_id:obj():slot_bionic()
   local id, difficulty = bionic.bionic_id, bionic.difficulty
-  local installer = best_installer(user, difficulty)
+  local installer = self:find_best_installer(difficulty)
   if not installer or not patient:operate({ remove = id, installer = installer, check = true }) then return end
 
   local duration = gapi.activity_time(work_per_difficulty * difficulty)
   patient:anesthetize({ duration = duration, installer = installer, needed = needed })
   -- 2 ml a minute.
-  if needed then user:use_any_tool(tools, difficulty * 40) end
+  if needed then self:use_any_tool(tools, difficulty * 40) end
   installer:mod_moves(-moves_to_set_up)
   patient:operate({ remove = id, installer = installer })
 end
@@ -295,9 +284,8 @@ end
 ---@field id ItypeId
 ---@field missing string
 
----@param patient Character
 ---@param autodoc { pos: TripointBubMs, stock: table<string, integer?> } How many splints of each type it has.
-local splint_limbs = function(patient, autodoc)
+function Character:splint_limbs(autodoc)
   local stock = autodoc.stock
   local arm, leg = stock[item_arm_splint:str()], stock[item_leg_splint:str()]
   if arm == 0 and leg == 0 then
@@ -317,10 +305,10 @@ local splint_limbs = function(patient, autodoc)
     leg_r = { id = item_leg_splint, missing = no_leg },
   }
   local found = false
-  for _, part in ipairs(patient:get_all_body_parts(true)) do
-    if patient:is_limb_broken(part) then
+  for _, part in ipairs(self:get_all_body_parts(true)) do
+    if self:is_limb_broken(part) then
       found = true
-      patient:mod_moves(-moves_per_treatment)
+      self:mod_moves(-moves_per_treatment)
       local splint = splints[part:str_id():str()]
       if splint and stock[splint.id:str()] == 0 then
         gapi.popup(splint.missing)
@@ -328,36 +316,35 @@ local splint_limbs = function(patient, autodoc)
         if splint then
           local taken = gapi.get_map():take_items({ pos = autodoc.pos, radius = 1, type = splint.id, count = 1 })
           for _, item in ipairs(taken) do
-            patient:wear_detached(item, false)
+            self:wear_detached(item, false)
           end
         end
-        if patient:worn_with_flag(flag_splint, part) then
+        if self:worn_with_flag(flag_splint, part) then
           local name = gapi.body_part_name(part)
-          patient:add_msg_player_or_npc(
+          self:add_msg_player_or_npc(
             MsgType.good,
             string.format(locale.gettext("The machine rapidly sets and splints your broken %s."), name),
             string.format(locale.gettext("The machine rapidly sets and splints <npcname>'s broken %s."), name)
           )
-          local missing = patient:get_part_hp_max(part) // 2 - patient:get_part_hp_cur(part)
-          if missing > 0 then patient:heal(part, missing) end
+          local missing = self:get_part_hp_max(part) // 2 - self:get_part_hp_cur(part)
+          if missing > 0 then self:heal(part, missing) end
         end
       end
     end
   end
   if not found then
-    popup_about(patient, {
+    self:popup_about({
       you = locale.gettext("You have no limbs that require splinting."),
       them = locale.gettext("<npcname> doesn't have limbs that require splinting."),
     })
   end
 end
 
----@param patient Character
-local treat_infection = function(patient)
-  if not patient:has_effect(effect_infected) then return end
+function Character:treat_infection()
+  if not self:has_effect(effect_infected) then return end
   for _, antibiotic in ipairs(effect_antibiotics) do
-    if patient:has_effect(antibiotic) then
-      patient:add_msg_player_or_npc(
+    if self:has_effect(antibiotic) then
+      self:add_msg_player_or_npc(
         MsgType.info,
         locale.gettext(
           "The autodoc detected a bacterial infection in your body, but as it also detected you've already taken antibiotics, it decided not to apply another dose right now."
@@ -369,9 +356,9 @@ local treat_infection = function(patient)
       return
     end
   end
-  patient:add_effect(effect_antibiotics[1], TimeDuration.from_hours(12))
-  patient:mod_pain(3)
-  patient:add_msg_player_or_npc(
+  self:add_effect(effect_antibiotics[1], TimeDuration.from_hours(12))
+  self:mod_pain(3)
+  self:add_msg_player_or_npc(
     MsgType.good,
     locale.gettext("The autodoc detected a bacterial infection in your body and injected antibiotics to treat it."),
     locale.gettext(
@@ -380,22 +367,21 @@ local treat_infection = function(patient)
   )
 end
 
----@param user Character
 ---@param patient Character
-local treat_wounds = function(user, patient)
+function Character:treat_wounds_of(patient)
   if
     not patient:has_effect(effect_bleed)
     and not patient:has_effect(effect_infected)
     and not patient:has_effect(effect_bite)
   then
-    user:add_msg_player_or_npc(
+    self:add_msg_player_or_npc(
       MsgType.info,
       locale.gettext("You don't have any wounds that need treatment."),
       locale.gettext("<npcname> doesn't have any wounds that need treatment.")
     )
     return
   end
-  treat_infection(patient)
+  patient:treat_infection()
   for _, limb in ipairs(patient:get_all_body_parts(true)) do
     local part, name = limb:str_id(), gapi.body_part_name(limb)
     if patient:has_effect(effect_bleed, part) then
@@ -421,17 +407,16 @@ local treat_wounds = function(user, patient)
   patient:mod_moves(-moves_per_treatment)
 end
 
----@param patient Character
-local treat_radiation = function(patient)
-  patient:mod_moves(-moves_per_treatment)
-  local level = patient:get_rad()
-  patient:add_msg_player_or_npc(
+function Character:treat_radiation()
+  self:mod_moves(-moves_per_treatment)
+  local level = self:get_rad()
+  self:add_msg_player_or_npc(
     MsgType.info,
     string.format(locale.gettext("The autodoc scanned you and detected a radiation level of %d mSv."), level),
     string.format(locale.gettext("The autodoc scanned <npcname> and detected a radiation level of %d mSv."), level)
   )
-  if level ~= 0 and patient:has_effect(effect_pblue) then
-    patient:add_msg_player_or_npc(
+  if level ~= 0 and self:has_effect(effect_pblue) then
+    self:add_msg_player_or_npc(
       MsgType.info,
       locale.gettext(
         "The autodoc detected an anti-radiation drug in your bloodstream, so it decided not to administer another dose right now."
@@ -445,10 +430,10 @@ local treat_radiation = function(patient)
       MsgType.good,
       locale.gettext("The autodoc administered an anti-radiation drug to treat radiation poisoning.")
     )
-    patient:mod_pain(3)
-    patient:add_effect(effect_pblue, TimeDuration.from_hours(1))
+    self:mod_pain(3)
+    self:add_effect(effect_pblue, TimeDuration.from_hours(1))
   end
-  local leak = patient:leak_level(flag_radioactive)
+  local leak = self:leak_level(flag_radioactive)
   if leak ~= 0 then
     local text = locale.gettext(
       "Warning!  Autodoc detected a radiation leak of %d mSv from items in patient's possession.  Urgent decontamination procedures highly recommended."
@@ -457,11 +442,10 @@ local treat_radiation = function(patient)
   end
 end
 
----@param patient Character
-local analyze_blood = function(patient)
-  patient:mod_moves(-moves_per_treatment)
-  patient:conduct_blood_analysis()
-  patient:add_msg_player_or_npc(
+function Character:analyze_blood()
+  self:mod_moves(-moves_per_treatment)
+  self:conduct_blood_analysis()
+  self:add_msg_player_or_npc(
     MsgType.info,
     locale.gettext("The autodoc analyzed your blood."),
     locale.gettext("The autodoc analyzed <npcname>'s blood.")
@@ -486,11 +470,11 @@ local examine = {}
 ---@param params ExamineParams
 examine.autodoc = function(params)
   local user, pos = params.user, params.pos
-  local couch, patient = find_couch(user, pos)
+  local couch, patient = user:find_couch(pos)
   if not couch then
     return gapi.popup(locale.gettext("No connected couches found.  Operation impossible.  Exiting."))
   end
-  if not patient then return treat_cyborg(user, couch) end
+  if not patient then return user:treat_cyborg(couch) end
   if patient:has_activity(activity_operation) then
     local text = locale.gettext(
       "Operation underway.  Please wait until the end of the current procedure.  Estimated time remaining: %s."
@@ -511,7 +495,7 @@ examine.autodoc = function(params)
     local count = stock[id]
     if count then stock[id] = count + 1 end
   end
-  local header = has_operator(user, pos)
+  local header = user:has_operator_at(pos)
       and locale.gettext("Autodoc Mk. XI.  Status: Online.  Please choose operation")
     or operator_warning()
   local supplies = locale.gettext(
@@ -519,25 +503,25 @@ examine.autodoc = function(params)
   )
   local menu = UiList.new()
   menu:text(header .. string.format(supplies, stock[item_arm_splint:str()], stock[item_leg_splint:str()]))
-  add_entry(menu, { id = 0, key = "i", text = locale.gettext("Choose Compact Bionic Module to install") })
-  add_entry(menu, { id = 1, key = "u", text = locale.gettext("Choose installed bionic to uninstall") })
-  add_entry(menu, { id = 2, key = "s", text = locale.gettext("Splint broken limbs") })
-  add_entry(menu, { id = 3, key = "w", text = locale.gettext("Treat wounds") })
-  add_entry(menu, { id = 4, key = "r", text = locale.gettext("Check radiation level") })
-  add_entry(menu, { id = 5, key = "b", text = locale.gettext("Conduct blood analysis") })
+  menu:add_entry({ id = 0, key = "i", text = locale.gettext("Choose Compact Bionic Module to install") })
+  menu:add_entry({ id = 1, key = "u", text = locale.gettext("Choose installed bionic to uninstall") })
+  menu:add_entry({ id = 2, key = "s", text = locale.gettext("Splint broken limbs") })
+  menu:add_entry({ id = 3, key = "w", text = locale.gettext("Treat wounds") })
+  menu:add_entry({ id = 4, key = "r", text = locale.gettext("Check radiation level") })
+  menu:add_entry({ id = 5, key = "b", text = locale.gettext("Conduct blood analysis") })
   local choice = menu:query()
   if choice == 0 then
-    install(user, patient)
+    user:install_bionic_in(patient)
   elseif choice == 1 then
-    uninstall(user, patient)
+    user:uninstall_bionic_of(patient)
   elseif choice == 2 then
-    splint_limbs(patient, { pos = pos, stock = stock })
+    patient:splint_limbs({ pos = pos, stock = stock })
   elseif choice == 3 then
-    treat_wounds(user, patient)
+    user:treat_wounds_of(patient)
   elseif choice == 4 then
-    treat_radiation(patient)
+    patient:treat_radiation()
   elseif choice == 5 then
-    analyze_blood(patient)
+    patient:analyze_blood()
   end
 end
 

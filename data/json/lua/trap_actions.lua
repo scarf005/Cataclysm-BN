@@ -23,9 +23,8 @@ local bio_shock_absorber = BionicDataId.new("bio_shock_absorber")
 ---@return integer
 local trunc = function(value) return value < 0 and math.ceil(value) or math.floor(value) end
 
----@param who Creature
 ---@return boolean
-local is_tiny = function(who) return who:get_size() == MonsterSize.TINY end
+function Creature:is_tiny() return self:get_size() == MonsterSize.TINY end
 
 ---@param pos TripointBubMs
 ---@return boolean
@@ -35,47 +34,42 @@ local went_off = function(pos)
 end
 
 ---@class TrapSound
+---@field pos TripointBubMs
 ---@field volume string Such as "60 dB".
 ---@field text string
 ---@field variant string Of the audio clips for traps.
 
----@param pos TripointBubMs
 ---@param opts TrapSound
-local sound = function(pos, opts)
-  gapi.sound({ pos = pos, volume = opts.volume, category = "combat", text = opts.text, id = "trap", variant = opts.variant })
+local sound = function(opts)
+  gapi.sound({ pos = opts.pos, volume = opts.volume, category = "combat", text = opts.text, id = "trap", variant = opts.variant })
 end
 
 ---@param part string
 ---@return BodyPartTypeIntId
 local body_part = function(part) return BodyPartTypeId.new(part):int_id() end
 
----@param who Creature
 ---@param opts { part: string, damage: DamageInstance }
-local hurt = function(who, opts) who:deal_damage(nil, body_part(opts.part), opts.damage) end
+function Creature:damage_part(opts) self:deal_damage(nil, body_part(opts.part), opts.damage) end
 
----@param kind DamageType
----@param amount number
+---@param opts { type: DamageType, amount: number }
 ---@return DamageInstance
-local damage_of = function(kind, amount) return DamageInstance.new(kind, amount, 0, 1, 1) end
+local damage_of = function(opts) return DamageInstance.new(opts.type, opts.amount, 0, 1, 1) end
 
----@param who Creature
 ---@param opts { low: integer, high: integer } Damage to each foot.
-local cut_feet = function(who, opts)
+function Creature:cut_feet(opts)
   for _, part in ipairs({ "foot_l", "foot_r" }) do
-    hurt(who, { part = part, damage = damage_of(DamageType.DT_CUT, gapi.rng(opts.low, opts.high)) })
+    self:damage_part({ part = part, damage = damage_of({ type = DamageType.DT_CUT, amount = gapi.rng(opts.low, opts.high) }) })
   end
 end
 
 ---Tells the avatar about the monster that it rides. `%s` in the text is its name.
----@param who Creature
 ---@param opts { type: MsgType, text: string }
-local tell_rider = function(who, opts)
-  if who:has_effect(effect_ridden) then gapi.add_msg(opts.type, string.format(opts.text, who:get_name())) end
+function Creature:tell_rider(opts)
+  if self:has_effect(effect_ridden) then gapi.add_msg(opts.type, string.format(opts.text, self:get_name())) end
 end
 
 ---Slows down a monster, or the avatar who rides it.
----@param who Creature
-local slow_monster = function(who) (who:has_effect(effect_ridden) and gapi.get_avatar() or who):mod_moves(-80) end
+function Creature:slow_mount() (self:has_effect(effect_ridden) and gapi.get_avatar() or self):mod_moves(-80) end
 
 ---@param part string
 ---@return string
@@ -100,10 +94,9 @@ local empty_tile_near = function(pos)
   if #free > 0 then return free[gapi.rng(1, #free)] end
 end
 
----@param pos TripointBubMs
----@param opts { item: string, charges: integer? }
-local drop = function(pos, opts)
-  gapi.get_map():spawn_items({ pos = pos, item = ItypeId.new(opts.item), count = 1, charges = opts.charges })
+---@param opts { pos: TripointBubMs, item: string, charges: integer? }
+local drop = function(opts)
+  gapi.get_map():spawn_items({ pos = opts.pos, item = ItypeId.new(opts.item), count = 1, charges = opts.charges })
 end
 
 ---@param pos TripointBubMs
@@ -115,13 +108,13 @@ local actions = {}
 function actions.bubble(params)
   local who = params.target
   if who then
-    if is_tiny(who) then return false end
+    if who:is_tiny() then return false end
     who:add_msg({
       type = MsgType.warning,
       player = locale.gettext("You step on some bubble wrap!"),
       npc = locale.gettext("<npcname> steps on some bubble wrap!"),
     })
-    tell_rider(who, { type = MsgType.warning, text = locale.gettext("Your %s steps on some bubble wrap!") })
+    who:tell_rider({ type = MsgType.warning, text = locale.gettext("Your %s steps on some bubble wrap!") })
   end
   gapi.sound({
     pos = params.pos,
@@ -138,7 +131,7 @@ end
 function actions.glass(params)
   local who = params.target
   if who then
-    if is_tiny(who) then return false end
+    if who:is_tiny() then return false end
     who:add_msg({
       type = MsgType.warning,
       player = locale.gettext("You step on some glass!"),
@@ -147,13 +140,13 @@ function actions.glass(params)
     local damage = gapi.rng(-10, 10)
     if damage > 0 then
       if who:is_monster() then who:mod_moves(-80) end
-      hurt(who, { part = "foot_l", damage = damage_of(DamageType.DT_CUT, damage) })
-      hurt(who, { part = "foot_r", damage = damage_of(DamageType.DT_CUT, damage) })
+      who:damage_part({ part = "foot_l", damage = damage_of({ type = DamageType.DT_CUT, amount = damage }) })
+      who:damage_part({ part = "foot_r", damage = damage_of({ type = DamageType.DT_CUT, amount = damage }) })
       who:check_dead_state()
     end
   end
   gapi.add_msg(locale.gettext("The shards shatter!"))
-  sound(params.pos, { volume = "60 dB", text = locale.gettext("glass cracking!"), variant = "glass" })
+  sound({ pos = params.pos, volume = "60 dB", text = locale.gettext("glass cracking!"), variant = "glass" })
   return went_off(params.pos)
 end
 
@@ -170,9 +163,9 @@ end
 ---@param params TrapParams
 function actions.beartrap(params)
   local who = params.target
-  if who and is_tiny(who) then return false end
+  if who and who:is_tiny() then return false end
   -- Loud, so that players hear if a trap they set nearby went off.
-  sound(params.pos, { volume = "80 dB", text = locale.gettext("SNAP!"), variant = "bear_trap" })
+  sound({ pos = params.pos, volume = "80 dB", text = locale.gettext("SNAP!"), variant = "bear_trap" })
   if who then
     local part = side_of("leg")
     who:add_msg({
@@ -180,14 +173,14 @@ function actions.beartrap(params)
       player = locale.gettext("A bear trap closes on your foot!"),
       npc = locale.gettext("A bear trap closes on <npcname>'s foot!"),
     })
-    tell_rider(who, { type = MsgType.warning, text = locale.gettext("Your %s is caught by a beartrap!") })
+    who:tell_rider({ type = MsgType.warning, text = locale.gettext("Your %s is caught by a beartrap!") })
     who:add_effect(effect_beartrap, one_turn, BodyPartTypeId.new(part))
-    local damage = damage_of(DamageType.DT_BASH, 12)
+    local damage = damage_of({ type = DamageType.DT_BASH, amount = 12 })
     damage:add_damage(DamageType.DT_CUT, 18, 0, 1, 1)
-    hurt(who, { part = part, damage = damage })
+    who:damage_part({ part = part, damage = damage })
     who:check_dead_state()
   else
-    drop(params.pos, { item = "beartrap" })
+    drop({ pos = params.pos, item = "beartrap" })
   end
   return went_off(params.pos)
 end
@@ -195,18 +188,18 @@ end
 ---@param params TrapParams
 function actions.board(params)
   local who = params.target
-  if not who or is_tiny(who) then return false end
+  if not who or who:is_tiny() then return false end
   who:add_msg({
     type = MsgType.bad,
     player = locale.gettext("You step on a spiked board!"),
     npc = locale.gettext("<npcname> steps on a spiked board!"),
   })
   if who:is_monster() then
-    tell_rider(who, { type = MsgType.warning, text = locale.gettext("Your %s stepped on a spiked board!") })
-    slow_monster(who)
-    cut_feet(who, { low = 3, high = 5 })
+    who:tell_rider({ type = MsgType.warning, text = locale.gettext("Your %s stepped on a spiked board!") })
+    who:slow_mount()
+    who:cut_feet({ low = 3, high = 5 })
   else
-    cut_feet(who, { low = 6, high = 10 })
+    who:cut_feet({ low = 6, high = 10 })
   end
   who:check_dead_state()
   return went_off(params.pos)
@@ -215,17 +208,17 @@ end
 ---@param params TrapParams
 function actions.caltrops(params)
   local who = params.target
-  if not who or is_tiny(who) then return false end
+  if not who or who:is_tiny() then return false end
   who:add_msg({
     type = MsgType.bad,
     player = locale.gettext("You step on a sharp metal caltrop!"),
     npc = locale.gettext("<npcname> steps on a sharp metal caltrop!"),
   })
   if who:is_monster() then
-    tell_rider(who, { type = MsgType.warning, text = locale.gettext("Your %s steps on a sharp metal caltrop!") })
-    slow_monster(who)
+    who:tell_rider({ type = MsgType.warning, text = locale.gettext("Your %s steps on a sharp metal caltrop!") })
+    who:slow_mount()
   end
-  cut_feet(who, { low = 9, high = who:is_monster() and 15 or 30 })
+  who:cut_feet({ low = 9, high = who:is_monster() and 15 or 30 })
   who:check_dead_state()
   return went_off(params.pos)
 end
@@ -233,18 +226,18 @@ end
 ---@param params TrapParams
 function actions.caltrops_glass(params)
   local who = params.target
-  if not who or is_tiny(who) then return false end
+  if not who or who:is_tiny() then return false end
   who:add_msg({
     type = MsgType.bad,
     player = locale.gettext("You step on a sharp glass caltrop!"),
     npc = locale.gettext("<npcname> steps on a sharp glass caltrop!"),
   })
   if who:is_monster() then who:mod_moves(-80) end
-  cut_feet(who, { low = 9, high = who:is_monster() and 15 or 30 })
+  who:cut_feet({ low = 9, high = who:is_monster() and 15 or 30 })
   who:check_dead_state()
   if gapi.get_avatar():sees(params.pos) then
     gapi.add_msg(locale.gettext("The shards shatter!"))
-    sound(params.pos, { volume = "60 dB", text = locale.gettext("glass cracking!"), variant = "glass_caltrops" })
+    sound({ pos = params.pos, volume = "60 dB", text = locale.gettext("glass cracking!"), variant = "glass_caltrops" })
   end
   return went_off(params.pos)
 end
@@ -252,7 +245,7 @@ end
 ---@param params TrapParams
 function actions.tripwire(params)
   local who = params.target
-  if not who or is_tiny(who) then return false end
+  if not who or who:is_tiny() then return false end
   who:add_msg({
     type = MsgType.bad,
     player = locale.gettext("You trip over a tripwire!"),
@@ -262,7 +255,7 @@ function actions.tripwire(params)
   if monster then
     if monster:has_effect(effect_ridden) then
       local you = gapi.get_avatar()
-      tell_rider(who, { type = MsgType.bad, text = locale.gettext("Your %s trips over a tripwire!") })
+      who:tell_rider({ type = MsgType.bad, text = locale.gettext("Your %s trips over a tripwire!") })
       local tile = empty_tile_near(params.pos)
       if tile then
         you:set_pos_ms(tile)
@@ -273,7 +266,7 @@ function actions.tripwire(params)
     else
       monster:stumble()
     end
-    if gapi.rng(0, 10) > monster:get_dodge() then hurt(who, { part = "torso", damage = damage_of(DamageType.DT_TRUE, gapi.rng(1, 4)) }) end
+    if gapi.rng(0, 10) > monster:get_dodge() then who:damage_part({ part = "torso", damage = damage_of({ type = DamageType.DT_TRUE, amount = gapi.rng(1, 4) }) }) end
   elseif person then
     local tile = empty_tile_near(params.pos)
     if tile then person:set_pos_ms(tile) end
@@ -285,12 +278,11 @@ function actions.tripwire(params)
 end
 
 ---A shot at a person. Returns whether it hit.
----@param who Character
 ---@param opts { dodged: boolean, roll_damage: (fun(): DamageInstance), shots: integer }
 ---@return boolean
-local shoot_person = function(who, opts)
+function Character:take_trap_shot(opts)
   if opts.dodged then
-    who:add_msg({
+    self:add_msg({
       type = MsgType.neutral,
       player = locale.gettext("You dodge the shot!"),
       npc = locale.gettext("<npcname> dodges the shot!"),
@@ -299,17 +291,17 @@ local shoot_person = function(who, opts)
   end
   local part = shot_part()
   --~ %s is bodypart
-  who:add_msg({
+  self:add_msg({
     type = MsgType.bad,
     player = string.format(locale.gettext("Your %s is hit!"), gapi.body_part_name(body_part(part))),
   })
   for _ = 1, opts.shots do
-    hurt(who, { part = part, damage = opts.roll_damage() })
+    self:damage_part({ part = part, damage = opts.roll_damage() })
   end
   return true
 end
 
-local bolt_damage = function() return damage_of(DamageType.DT_STAB, gapi.rng(30, 45)) end
+local bolt_damage = function() return damage_of({ type = DamageType.DT_STAB, amount = gapi.rng(30, 45) }) end
 
 -- Could be slugs or shot, so the damage is generic.
 local shell_damage = function() return DamageInstance.new(DamageType.DT_BULLET, gapi.rng(60, 80), 0, 1.5, 1) end
@@ -319,7 +311,7 @@ function actions.crossbow(params)
   local who = params.target
   local hit = false
   if who then
-    tell_rider(who, { type = MsgType.neutral, text = locale.gettext("Your %s triggers a crossbow trap.") })
+    who:tell_rider({ type = MsgType.neutral, text = locale.gettext("Your %s triggers a crossbow trap.") })
     who:add_msg({
       type = MsgType.neutral,
       player = locale.gettext("You trigger a crossbow trap!"),
@@ -327,7 +319,7 @@ function actions.crossbow(params)
     })
     local person = who:as_character()
     if person then
-      hit = shoot_person(person, {
+      hit = person:take_trap_shot({
         dodged = one_in(4) or gapi.rng(8, 20) <= person:get_dodge(),
         roll_damage = bolt_damage,
         shots = 1,
@@ -344,7 +336,7 @@ function actions.crossbow(params)
       hit = one_in(chance[who:get_size()])
       if hit then
         if seen then gapi.add_msg(MsgType.bad, string.format(locale.gettext("A bolt shoots out and hits the %s!"), who:get_name())) end
-        hurt(who, { part = "torso", damage = bolt_damage() })
+        who:damage_part({ part = "torso", damage = bolt_damage() })
       elseif seen then
         gapi.add_msg(MsgType.neutral, string.format(locale.gettext("A bolt shoots out, but misses the %s."), who:get_name()))
       end
@@ -353,7 +345,7 @@ function actions.crossbow(params)
   -- A bolt that hits can break.  `trigger_items` in JSON cannot be random yet.
   local broken = hit and one_in(10)
   if who then who:check_dead_state() end
-  if not broken then drop(params.pos, { item = "bolt_steel", charges = 1 }) end
+  if not broken then drop({ pos = params.pos, item = "bolt_steel", charges = 1 }) end
   return went_off(params.pos)
 end
 
@@ -371,7 +363,7 @@ function actions.shotgun(params)
   if who then
     -- Both barrels are two separate attacks.
     local shots = params.trap == "tr_shotgun_2" and 2 or 1
-    tell_rider(who, { type = MsgType.neutral, text = locale.gettext("Your %s triggers a shotgun trap!") })
+    who:tell_rider({ type = MsgType.neutral, text = locale.gettext("Your %s triggers a shotgun trap!") })
     who:add_msg({
       type = MsgType.neutral,
       player = locale.gettext("You trigger a shotgun trap!"),
@@ -379,13 +371,13 @@ function actions.shotgun(params)
     })
     local person = who:as_character()
     if person then
-      shoot_person(person, { dodged = gapi.rng(5, 50) <= person:get_dodge(), roll_damage = shell_damage, shots = shots })
+      person:take_trap_shot({ dodged = gapi.rng(5, 50) <= person:get_dodge(), roll_damage = shell_damage, shots = shots })
     else
       if gapi.get_avatar():sees(who) then
         gapi.add_msg(MsgType.bad, string.format(locale.gettext("A shotgun fires and hits the %s!"), who:get_name()))
       end
       for _ = 1, shots do
-        hurt(who, { part = "torso", damage = shell_damage() })
+        who:damage_part({ part = "torso", damage = shell_damage() })
       end
     end
     who:check_dead_state()
@@ -397,15 +389,15 @@ end
 function actions.blade(params)
   local who = params.target
   if not who then return false end
-  tell_rider(who, { type = MsgType.bad, text = locale.gettext("A blade swings out and hacks your %s!") })
+  who:tell_rider({ type = MsgType.bad, text = locale.gettext("A blade swings out and hacks your %s!") })
   who:add_msg({
     type = MsgType.bad,
     player = locale.gettext("A blade swings out and hacks your torso!"),
     npc = locale.gettext("A blade swings out and hacks <npcname>s torso!"),
   })
-  local damage = damage_of(DamageType.DT_BASH, 12)
+  local damage = damage_of({ type = DamageType.DT_BASH, amount = 12 })
   damage:add_damage(DamageType.DT_CUT, 30, 0, 1, 1)
-  hurt(who, { part = "torso", damage = damage })
+  who:damage_part({ part = "torso", damage = damage })
   who:check_dead_state()
   return went_off(params.pos)
 end
@@ -413,17 +405,17 @@ end
 ---@param params TrapParams
 function actions.snare_light(params)
   local who = params.target
-  sound(params.pos, { volume = "40 dB", text = locale.gettext("Snap!"), variant = "snare" })
+  sound({ pos = params.pos, volume = "40 dB", text = locale.gettext("Snap!"), variant = "snare" })
   if not who then return false end
   local part = side_of("leg")
-  tell_rider(who, { type = MsgType.bad, text = locale.gettext("A snare closes on your %s's leg!") })
+  who:tell_rider({ type = MsgType.bad, text = locale.gettext("A snare closes on your %s's leg!") })
   who:add_msg({
     type = MsgType.bad,
     player = locale.gettext("A snare closes on your leg."),
     npc = locale.gettext("A snare closes on <npcname>s leg."),
   })
   who:add_effect(effect_lightsnare, one_turn, BodyPartTypeId.new(part))
-  if who:is_monster() and is_tiny(who) then hurt(who, { part = part, damage = damage_of(DamageType.DT_BASH, 10) }) end
+  if who:is_monster() and who:is_tiny() then who:damage_part({ part = part, damage = damage_of({ type = DamageType.DT_BASH, amount = 10 }) }) end
   who:check_dead_state()
   return went_off(params.pos)
 end
@@ -431,11 +423,11 @@ end
 ---@param params TrapParams
 function actions.snare_heavy(params)
   local who = params.target
-  sound(params.pos, { volume = "50 dB", text = locale.gettext("Snap!"), variant = "snare" })
+  sound({ pos = params.pos, volume = "50 dB", text = locale.gettext("Snap!"), variant = "snare" })
   if not who then return false end
   local part = side_of("leg")
   local part_name = gapi.body_part_name_accusative(body_part(part))
-  tell_rider(who, { type = MsgType.bad, text = locale.gettext("A snare closes on your %s's leg!") })
+  who:tell_rider({ type = MsgType.bad, text = locale.gettext("A snare closes on your %s's leg!") })
   --~ %s is bodypart name in accusative.
   who:add_msg({
     type = MsgType.bad,
@@ -446,13 +438,13 @@ function actions.snare_heavy(params)
   local damage = 10
   if who:is_monster() then
     local size = who:get_size()
-    if is_tiny(who) or size == MonsterSize.SMALL then
+    if who:is_tiny() or size == MonsterSize.SMALL then
       damage = 20
     elseif size ~= MonsterSize.MEDIUM then
       damage = 0
     end
   end
-  hurt(who, { part = part, damage = damage_of(DamageType.DT_BASH, damage) })
+  who:damage_part({ part = part, damage = damage_of({ type = DamageType.DT_BASH, amount = damage }) })
   who:check_dead_state()
   return went_off(params.pos)
 end
@@ -467,7 +459,7 @@ function actions.landmine(params)
   local who = params.target
   if who then
     -- tiny animals are too light to trigger land mines
-    if is_tiny(who) then return false end
+    if who:is_tiny() then return false end
     who:add_msg({
       type = MsgType.bad,
       player = locale.gettext("You trigger a land mine!"),
@@ -541,7 +533,7 @@ function actions.goo(params)
     end
     if one_in(3) then
       who:add_msg({ type = MsgType.bad, player = locale.gettext("The acidic goo eats away at your feet.") })
-      cut_feet(who, { low = 5, high = 5 })
+      who:cut_feet({ low = 5, high = 5 })
       who:check_dead_state()
     end
     return went_off(params.pos)
@@ -559,8 +551,7 @@ function actions.goo(params)
   return went_off(params.pos)
 end
 
----@param who Creature
-local dissect = function(who)
+function Creature:dissect_alive()
   for _, cut in ipairs({
     { "head", 15 },
     { "torso", 20 },
@@ -573,7 +564,7 @@ local dissect = function(who)
     { "foot_l", 10 },
     { "foot_r", 10 },
   }) do
-    hurt(who, { part = cut[1], damage = damage_of(DamageType.DT_CUT, cut[2]) })
+    self:damage_part({ part = cut[1], damage = damage_of({ type = DamageType.DT_CUT, amount = cut[2] }) })
   end
 end
 
@@ -598,7 +589,7 @@ function actions.dissector(params)
     end
     local rider = who:has_effect(effect_ridden) and gapi.get_character_at(who:get_pos_ms())
     if rider then
-      dissect(rider)
+      rider:dissect_alive()
       if you:sees(pos) then
         rider:add_msg({
           type = MsgType.bad,
@@ -610,11 +601,11 @@ function actions.dissector(params)
     end
   end
   --~ the sound of a dissector dissecting
-  sound(pos, { volume = "70 dB", text = locale.gettext("BRZZZAP"), variant = "dissector" })
+  sound({ pos = pos, volume = "70 dB", text = locale.gettext("BRZZZAP"), variant = "dissector" })
   if you:sees(pos) then
     gapi.add_msg(MsgType.bad, string.format(locale.gettext("Electrical beams emit from the floor and slice the %s!"), who:get_name()))
   end
-  dissect(who)
+  who:dissect_alive()
   who:check_dead_state()
   return went_off(pos)
 end
@@ -631,15 +622,14 @@ local pit_effectiveness = function(pos)
 end
 
 ---Whether a person lands softly in a pit, with the message for it.
----@param who Character
 ---@return boolean
-local lands_softly = function(who)
-  if who:has_trait(trait_wings_bird) or one_in(2) and who:has_trait(trait_wings_butterfly) then
-    who:add_msg({ type = MsgType.neutral, player = locale.gettext("You flap your wings and flutter down gracefully.") })
-  elseif who:has_trait(trait_web_rappel) then
-    who:add_msg({ type = MsgType.neutral, player = locale.gettext("You quickly spin a line of silk and rappel down.") })
-  elseif who:has_active_bionic(bio_shock_absorber) then
-    who:add_msg({
+function Character:lands_softly()
+  if self:has_trait(trait_wings_bird) or one_in(2) and self:has_trait(trait_wings_butterfly) then
+    self:add_msg({ type = MsgType.neutral, player = locale.gettext("You flap your wings and flutter down gracefully.") })
+  elseif self:has_trait(trait_web_rappel) then
+    self:add_msg({ type = MsgType.neutral, player = locale.gettext("You quickly spin a line of silk and rappel down.") })
+  elseif self:has_active_bionic(bio_shock_absorber) then
+    self:add_msg({
       type = MsgType.info,
       player = locale.gettext("You hit the ground hard, but your shock absorbers handle the impact admirably!"),
     })
@@ -649,17 +639,16 @@ local lands_softly = function(who)
   return true
 end
 
----@param who Creature
-local throw_rider = function(who)
-  if not who:has_effect(effect_ridden) then return end
-  tell_rider(who, { type = MsgType.bad, text = locale.gettext("Your %s falls into a pit!") })
+function Creature:throw_rider()
+  if not self:has_effect(effect_ridden) then return end
+  self:tell_rider({ type = MsgType.bad, text = locale.gettext("Your %s falls into a pit!") })
   gapi.get_avatar():forced_dismount()
 end
 
 ---@param params TrapParams
 function actions.pit(params)
   local who = params.target
-  if not who or is_tiny(who) then return false end
+  if not who or who:is_tiny() then return false end
   local effectiveness = pit_effectiveness(params.pos)
   who:add_msg({
     type = MsgType.bad,
@@ -669,18 +658,18 @@ function actions.pit(params)
   who:add_effect(effect_in_pit, one_turn)
   local person = who:as_character()
   if not person then
-    throw_rider(who)
+    who:throw_rider()
     for _, part in ipairs({ "leg_l", "leg_r" }) do
-      hurt(who, { part = part, damage = damage_of(DamageType.DT_BASH, effectiveness * gapi.rng(10, 20)) })
+      who:damage_part({ part = part, damage = damage_of({ type = DamageType.DT_BASH, amount = effectiveness * gapi.rng(10, 20) }) })
     end
-  elseif not lands_softly(person) then
+  elseif not person:lands_softly() then
     local dodge = trunc(person:get_dodge())
     local damage = trunc(effectiveness * gapi.rng(10, 20) - gapi.rng(dodge, dodge * 5))
     if damage > 0 then
       person:add_msg({ type = MsgType.bad, player = locale.gettext("You hurt yourself!") })
       person:hurtall(gapi.rng(damage // 2, damage), person, true)
       for _, part in ipairs({ "leg_l", "leg_r" }) do
-        hurt(person, { part = part, damage = damage_of(DamageType.DT_BASH, damage) })
+        person:damage_part({ part = part, damage = damage_of({ type = DamageType.DT_BASH, amount = damage }) })
       end
     else
       person:add_msg({ type = MsgType.neutral, player = locale.gettext("You land nimbly.") })
@@ -712,25 +701,25 @@ local fall_on = function(params, pit)
   if person then
     local dodge = trunc(person:get_dodge())
     local damage = trunc(pit_effectiveness(pos) * gapi.rng(pit.low, pit.high))
-    if not lands_softly(person) then
+    if not person:lands_softly() then
       if damage == 0 or gapi.rng(5, 30) < dodge then
         person:add_msg({ type = MsgType.neutral, player = pit.avoided })
       else
         local part = pit.parts[gapi.rng(1, 10)] or "torso"
         person:add_msg({ type = MsgType.bad, player = string.format(pit.hit, gapi.body_part_name_accusative(body_part(part))) })
-        hurt(person, { part = part, damage = damage_of(DamageType.DT_CUT, damage) })
+        person:damage_part({ part = part, damage = damage_of({ type = DamageType.DT_CUT, amount = damage }) })
       end
     end
   else
-    throw_rider(who)
-    hurt(who, { part = "torso", damage = damage_of(DamageType.DT_CUT, gapi.rng(20, 50)) })
+    who:throw_rider()
+    who:damage_part({ part = "torso", damage = damage_of({ type = DamageType.DT_CUT, amount = gapi.rng(20, 50) }) })
   end
   who:check_dead_state()
   if one_in(pit.break_chance) then
     if gapi.get_avatar():sees(pos) then gapi.add_msg(pit.broken) end
     dig_pit(pos)
     for _ = 1, pit.pieces do
-      if one_in(3) then drop(pos, { item = pit.debris }) end
+      if one_in(3) then drop({ pos = pos, item = pit.debris }) end
     end
   end
   return went_off(pos)
@@ -739,7 +728,7 @@ end
 ---@param params TrapParams
 function actions.pit_spikes(params)
   local who = params.target
-  if not who or is_tiny(who) then return false end
+  if not who or who:is_tiny() then return false end
   who:add_msg({
     type = MsgType.bad,
     player = locale.gettext("You fall in a spiked pit!"),
@@ -761,7 +750,7 @@ end
 ---@param params TrapParams
 function actions.pit_glass(params)
   local who = params.target
-  if not who or is_tiny(who) then return false end
+  if not who or who:is_tiny() then return false end
   who:add_msg({
     type = MsgType.bad,
     player = locale.gettext("You fall in a pit filled with glass shards!"),
@@ -781,19 +770,18 @@ function actions.pit_glass(params)
 end
 
 ---Heat damage of lava to a monster, by what it is made of.
----@param monster Monster
 ---@return integer
-local lava_damage = function(monster)
+function Monster:get_lava_damage()
   local made_of = function(...)
     for _, material in ipairs({ ... }) do
-      if monster:made_of(MaterialTypeId.new(material)) then return true end
+      if self:made_of(MaterialTypeId.new(material)) then return true end
     end
     return false
   end
   -- TODO: MATERIALS use fire resistance
   if made_of("kevlar", "steel") then return 5 end
   if made_of("stone") then return 15 end
-  if monster:get_type():obj().phase == Phase.liquid or made_of("paper", "powder", "wood", "cotton", "wool") then return 200 end
+  if self:get_type():obj().phase == Phase.liquid or made_of("paper", "powder", "wood", "cotton", "wool") then return 200 end
   if made_of("veggy") then return 80 end
   return made_of("flesh", "iflesh") and 50 or 30
 end
@@ -812,10 +800,10 @@ function actions.lava(params)
     if monster:has_effect(effect_ridden) then
       gapi.add_msg(MsgType.bad, common.fill(locale.gettext("Your %1$s is burned by the %2$s!"), monster:get_name(), params.name))
     end
-    hurt(who, { part = "torso", damage = damage_of(DamageType.DT_HEAT, lava_damage(monster)) })
+    who:damage_part({ part = "torso", damage = damage_of({ type = DamageType.DT_HEAT, amount = monster:get_lava_damage() }) })
   else
     for _, part in ipairs({ "foot_l", "foot_r", "leg_l", "leg_r" }) do
-      hurt(who, { part = part, damage = damage_of(DamageType.DT_HEAT, 20) })
+      who:damage_part({ part = part, damage = damage_of({ type = DamageType.DT_HEAT, amount = 20 }) })
     end
   end
   who:check_dead_state()
@@ -823,20 +811,19 @@ function actions.lava(params)
 end
 
 ---Tries to get out of a sinkhole with something to throw.
----@param who Character
 ---@param opts { item: string, difficulty: integer }
 ---@return boolean
-local climbs_out = function(who, opts)
-  local map, pos = gapi.get_map(), who:get_pos_ms()
+function Character:climbs_out(opts)
+  local map, pos = gapi.get_map(), self:get_pos_ms()
   local lose = function(text)
-    who:add_msg({ type = MsgType.bad, player = text })
-    who:use_amount(ItypeId.new(opts.item), 1)
+    self:add_msg({ type = MsgType.bad, player = text })
+    self:use_amount(ItypeId.new(opts.item), 1)
     local x = gapi.rng(-1, 1)
-    drop(pos + TripointRelMs.new(x, gapi.rng(-1, 1), 0), { item = opts.item })
+    drop({ pos = pos + TripointRelMs.new(x, gapi.rng(-1, 1), 0), item = opts.item })
     return false
   end
-  local skill = who:get_skill_level(SkillId.new("throw"))
-  if gapi.rng(skill, skill + who.str_cur + who.dex_cur) < opts.difficulty then return lose(locale.gettext("You fail to attach it…")) end
+  local skill = self:get_skill_level(SkillId.new("throw"))
+  if gapi.rng(skill, skill + self.str_cur + self.dex_cur) < opts.difficulty then return lose(locale.gettext("You fail to attach it…")) end
   local safe = {}
   for _, tile in ipairs(map:points_in_radius(pos, 1)) do
     if map:is_passable(tile) and not map:is_obstructed_by_vehicle(pos, tile) and map:get_trap_at(tile):str_id():str() ~= "tr_pit" then
@@ -844,32 +831,31 @@ local climbs_out = function(who, opts)
     end
   end
   if #safe == 0 then return lose(locale.gettext("There's nowhere to pull yourself to, and you sink!")) end
-  who:add_msg({
+  self:add_msg({
     type = MsgType.good,
     player = locale.gettext("You pull yourself to safety!"),
     npc = locale.gettext("<npcname> steps on a sinkhole, but manages to pull themselves to safety."),
   })
-  who:set_pos_ms(safe[gapi.rng(1, #safe)])
+  self:set_pos_ms(safe[gapi.rng(1, #safe)])
   return true
 end
 
----@param who Character
 ---@return boolean
-local escapes_sinkhole = function(who)
+function Character:escapes_sinkhole()
   -- Don't ask NPCs - they always want to do the first thing that comes to their minds
   local uses = function(item, question)
-    return who:has_item_with_id(ItypeId.new(item), false) and (not who:is_avatar() or gapi.query_yn(question))
+    return self:has_item_with_id(ItypeId.new(item), false) and (not self:is_avatar() or gapi.query_yn(question))
   end
   if uses("grapnel", locale.gettext("You step into a sinkhole!  Throw your grappling hook out to try to catch something?")) then
-    return climbs_out(who, { item = "grapnel", difficulty = 6 })
+    return self:climbs_out({ item = "grapnel", difficulty = 6 })
   elseif uses("bullwhip", locale.gettext("You step into a sinkhole!  Throw your whip out to try and snag something?")) then
-    return climbs_out(who, { item = "bullwhip", difficulty = 8 })
+    return self:climbs_out({ item = "bullwhip", difficulty = 8 })
   elseif uses("rope_30", locale.gettext("You step into a sinkhole!  Throw your rope out to try to catch something?")) then
-    return climbs_out(who, { item = "rope_30", difficulty = 12 })
+    return self:climbs_out({ item = "rope_30", difficulty = 12 })
   elseif
-    who:has_trait(trait_web_rappel) and gapi.query_yn(locale.gettext("You step into a sinkhole!  Throw a web out to try to catch something?"))
+    self:has_trait(trait_web_rappel) and gapi.query_yn(locale.gettext("You step into a sinkhole!  Throw a web out to try to catch something?"))
   then
-    return climbs_out(who, { item = "rope_30", difficulty = 3 })
+    return self:climbs_out({ item = "rope_30", difficulty = 3 })
   end
   return false
 end
@@ -877,10 +863,10 @@ end
 ---@param params TrapParams
 function actions.sinkhole(params)
   local who, pos = params.target, params.pos
-  if not who or is_tiny(who) then return false end
+  if not who or who:is_tiny() then return false end
   local person = who:as_character()
   if person then
-    local escaped = escapes_sinkhole(person)
+    local escaped = person:escapes_sinkhole()
     who:add_msg({
       type = MsgType.warning,
       player = locale.gettext("The sinkhole collapses!"),
@@ -894,7 +880,7 @@ function actions.sinkhole(params)
       npc = locale.gettext("<npcname> falls into a sinkhole!"),
     })
   elseif who:has_effect(effect_ridden) then
-    tell_rider(who, { type = MsgType.bad, text = locale.gettext("Your %s falls into a sinkhole!") })
+    who:tell_rider({ type = MsgType.bad, text = locale.gettext("Your %s falls into a sinkhole!") })
     gapi.get_avatar():forced_dismount()
   end
   went_off(pos)
@@ -937,7 +923,7 @@ function actions.temple_toggle(params)
   local who = params.target
   if not who or not who:is_avatar() then return false end
   gapi.add_msg(locale.gettext("You hear the grinding of shifting rock."))
-  local color = toggled_color[common.ter_at(gapi.get_map(), params.pos)]
+  local color = toggled_color[gapi.get_map():ter_id_at(params.pos)]
   if color then
     local rock = TerId.new("t_rock_" .. color):int_id()
     local floor = TerId.new("t_floor_" .. color):int_id()
@@ -976,7 +962,7 @@ function actions.glow(params)
     flashes(params.pos, person)
   else
     if one_in(3) then
-      hurt(who, { part = "torso", damage = damage_of(DamageType.DT_ACID, gapi.rng(5, 10)) })
+      who:damage_part({ part = "torso", damage = damage_of({ type = DamageType.DT_ACID, amount = gapi.rng(5, 10) }) })
       who:set_speed_base(trunc(who:get_speed_base() * 0.9))
     end
     if who:has_effect(effect_ridden) then flashes(params.pos, gapi.get_avatar()) end
@@ -1005,9 +991,9 @@ function actions.hum(params)
 end
 
 ---Lets a monster appear five tiles away, in sight of the trap, and removes the trap then.
----@param pos TripointBubMs
----@param opts { monster: string, text: string }
-local summon = function(pos, opts)
+---@param opts { pos: TripointBubMs, monster: string, text: string }
+local summon = function(opts)
+  local pos = opts.pos
   local map = gapi.get_map()
   for _ = 1, 10 do
     local across = one_in(2)
@@ -1033,7 +1019,7 @@ end
 function actions.shadow(params)
   local who = params.target
   if not who or not who:is_avatar() then return false end
-  summon(params.pos, { monster = "mon_shadow", text = locale.gettext("A shadow forms nearby.") })
+  summon({ pos = params.pos, monster = "mon_shadow", text = locale.gettext("A shadow forms nearby.") })
   return went_off(params.pos)
 end
 
@@ -1050,7 +1036,7 @@ function actions.snake(params)
     variant = "snake_hiss",
   })
   if one_in(6) then gapi.get_map():remove_trap_at(pos) end
-  if one_in(3) then summon(pos, { monster = "mon_shadow_snake", text = locale.gettext("A shadowy snake forms nearby.") }) end
+  if one_in(3) then summon({ pos = pos, monster = "mon_shadow_snake", text = locale.gettext("A shadowy snake forms nearby.") }) end
   return went_off(pos)
 end
 
@@ -1063,7 +1049,7 @@ function actions.drain(params)
   if person then
     person:hurtall(1, nil, true)
   else
-    hurt(who, { part = "torso", damage = damage_of(DamageType.DT_TRUE, 1) })
+    who:damage_part({ part = "torso", damage = damage_of({ type = DamageType.DT_TRUE, amount = 1 }) })
   end
   who:check_dead_state()
   return went_off(params.pos)

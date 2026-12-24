@@ -1,7 +1,8 @@
 -- Uses of tools that show and change the connections of electric and fluid grids between overmap tiles.
 
+require("lua/lib/methods")
 local helpers = require("lua/iuse/helpers")
-local charges_to_use, fill, tell = helpers.charges_to_use, helpers.fill, helpers.tell
+local fill = helpers.fill
 
 local lowest_level, highest_level = -10, 10
 
@@ -67,12 +68,11 @@ local describe = function(counts)
 end
 
 ---Makes the player pay for a connection. Returns whether they did.
----@param user Character
 ---@param opts { requirement: string, size: integer, summary: string }
 ---@return boolean
-local pay = function(user, opts)
+function Character:pay_connection(opts)
   local needed = assert(requirements.get(opts.requirement)) * opts.size
-  if not user:has_requirement(needed) then
+  if not self:has_requirement(needed) then
     gapi.popup(string.format("%s\n%s\n%s", opts.summary, needed:list_missing(), needed:list_all()))
     return false
   end
@@ -86,7 +86,7 @@ local pay = function(user, opts)
     question = string.format("%s\n%s\n%s", opts.summary, needed:list_all(), locale.gettext("Are you sure?"))
   end
   if not gapi.query_yn(question) then return false end
-  user:use_requirement(needed)
+  self:use_requirement(needed)
   return true
 end
 
@@ -115,12 +115,12 @@ local modify_connections = function(kind)
     end
     local from, to = kind.tiles(here), kind.tiles(there)
     local same = contains(from, there)
-    local paid = pay(params.user, {
+    local paid = params.user:pay_connection({
       requirement = kind.requirement,
       size = same and 0 or #from + #to,
       summary = describe({ from = #from, to = #to, same = same }),
     })
-    if paid and kind.join(here, there) then return charges_to_use(params.item) end
+    if paid and kind.join(here, there) then return params.item:charges_per_use() end
     return 0
   end
 end
@@ -138,13 +138,13 @@ uses.REPORT_FLUID_GRID_CONNECTIONS = function(params)
   for _, direction in ipairs(fluid.connections(here)) do
     table.insert(names, gapi.direction_name(gapi.direction_from(direction)))
   end
-  tell(user, {
+  user:tell({
     text = #names == 0 and locale.gettext("This fluid grid has no connections.")
       or string.format(locale.gettext("This fluid grid has connections: %s."), table.concat(names, ", ")),
   })
 
   local storage = overmapbuffer.fluid_grid_storage_at(here)
-  tell(user, {
+  user:tell({
     text = fill(
       locale.gettext("Fluid stored: %1$s/%2$s %3$s."),
       gapi.format_volume(storage.stored),
@@ -159,7 +159,7 @@ uses.REPORT_FLUID_GRID_CONNECTIONS = function(params)
       table.insert(liquids, fill(locale.gettext("%1$s: %2$s"), name, gapi.format_volume(liquid.volume)))
     end
   end
-  tell(user, {
+  user:tell({
     text = #liquids == 0 and locale.gettext("Fluids: empty.")
       or string.format(locale.gettext("Fluids: %s."), table.concat(liquids, ", ")),
   })

@@ -1,9 +1,9 @@
 -- Examine actions of fireplaces, furnaces, cookers and portals, by the name that terrain and
 -- furniture give in `examine_action`.
 
+require("lua/lib/methods")
 local common = require("lua/examine_common")
-local add_choice, look, tell, fill = common.add_choice, common.look, common.tell, common.fill
-local furn_at, furn_name = common.furn_at, common.furn_name
+local look, fill = common.look, common.fill
 local run_menu, pick = require("lua/examine_menu").run_menu, require("lua/examine_menu").pick
 local cooker = require("lua/multicooker")
 
@@ -26,13 +26,6 @@ local menu_without_entries = -1024
 
 local examine = require("lua/gas_station").examine
 
----Shows a message only if the user is the avatar.
----@param user Character
----@param text string
-local inform = function(user, text)
-  if user:is_avatar() then gapi.add_msg(MsgType.info, text) end
-end
-
 ---Whether an item put up the furniture on a tile, so that it can be taken down again.
 ---@param pos TripointBubMs
 ---@return boolean
@@ -52,7 +45,7 @@ end
 ---@return { message: string, prompt: string, apply: fun() }
 local transformation = function(pos)
   local map = gapi.get_map()
-  if furn_at(map, pos) ~= "f_null" then
+  if map:furn_id_at(pos) ~= "f_null" then
     local furn = map:get_furn_at(pos):obj()
     return {
       message = furn:examine_message(),
@@ -84,7 +77,7 @@ examine.transform = function(params)
   if not has_items and not deployed and not can_climb then return change() end
 
   local prompt = result.prompt
-  local name = furn_name(map, pos)
+  local name = map:furn_name_at(pos)
   ---@type ExamineMenuEntry[]
   local entries = {}
   if has_items then
@@ -135,7 +128,7 @@ examine.rubble = function(params)
   local occupied = map:get_vehicle_at(pos)
     or map:get_trap_at(pos):str_id():str() ~= "tr_null"
     or gapi.get_creature_at(pos)
-  local question = string.format(locale.gettext("Clear up that %s?"), furn_name(map, pos))
+  local question = string.format(locale.gettext("Clear up that %s?"), map:furn_name_at(pos))
   if occupied and not gapi.query_yn(question) then return end
   local duration = TimeDuration.from_minutes(minutes)
   user:assign_lua_activity({ type = ACT_CLEAR_RUBBLE, duration = duration, pos = pos })
@@ -145,7 +138,7 @@ end
 examine.fireplace = function(params)
   local user, pos = params.user, params.pos
   local map = gapi.get_map()
-  local name = furn_name(map, pos)
+  local name = map:furn_name_at(pos)
   local fire = field_fire:int_id()
   local burning = map:has_field_at(pos, fire) or map:has_flag_at("USABLE_FIRE", pos)
 
@@ -165,7 +158,7 @@ examine.fireplace = function(params)
         map:remove_field_at(pos, fire)
         user:mod_moves(-200)
         local text = locale.gettext("With a few determined moves you put out the fire in the %s.")
-        inform(user, string.format(text, name))
+        user:tell({ kind = MsgType.info, text = string.format(text, name) })
       end,
     }
   else
@@ -178,7 +171,7 @@ examine.fireplace = function(params)
       run = function()
         if not starter then return end
         local text = locale.gettext("You attempt to start a fire with your %s…")
-        tell(user, string.format(text, starter:tname(1, true, 0)))
+        user:tell({ text = string.format(text, starter:tname(1, true, 0)) })
         gapi.invoke_item(user, { item = starter, action = "firestarter", pos = pos })
       end,
     }
@@ -188,7 +181,7 @@ examine.fireplace = function(params)
         hotkey = "b",
         run = function()
           if not map:add_field_at(pos, fire, 1, TimeDuration.from_turns(0)) then
-            inform(user, locale.gettext("You can't light a fire there."))
+            user:tell({ kind = MsgType.info, text = locale.gettext("You can't light a fire there.") })
             return
           end
           local cost = bionic_lighter:obj().power_activate:to_joule()
@@ -205,7 +198,7 @@ examine.fireplace = function(params)
       run = function()
         local question = locale.gettext("Really take down the %s while it's on fire?")
         if burning and not gapi.query_yn(string.format(question, name)) then return end
-        inform(user, string.format(locale.gettext("You take down the %s."), name))
+        user:tell({ kind = MsgType.info, text = string.format(locale.gettext("You take down the %s."), name) })
         gapi.get_map():take_down_furniture(pos, pos)
       end,
     }
@@ -551,7 +544,7 @@ local choose_job = function(params, at_hand)
   local add_job = function(opts)
     local job = opts.job
     local cost = cooker.job_cost(job)
-    add_choice(opts.menu, {
+    opts.menu:add_choice({
       text = string.format(opts.text, opts.name, cost.charges),
       enable = gapi.can_make_recipe({ recipe = job.recipe, inventory = at_hand, batch = job.batch }),
     })
@@ -626,7 +619,7 @@ local take_dish = function(params)
     local recipe = RecipeId.new(map:get_furn_var_at(pos, "RECIPE"))
     if not gapi.has_containers_for_recipe(user, recipe) then
       local text = locale.gettext("You don't have a suitable container to store your %s.")
-      inform(user, string.format(text, name))
+      user:tell({ kind = MsgType.info, text = string.format(text, name) })
       return
     end
     gapi.handle_all_liquid(dish, pickup_range)
@@ -636,7 +629,7 @@ local take_dish = function(params)
   cooker.end_job(pos)
   if user:is_avatar() then
     local text = locale.gettext("You got the %s from the %s.")
-    gapi.add_msg(MsgType.good, string.format(text, name, furn_name(map, pos)))
+    gapi.add_msg(MsgType.good, string.format(text, name, map:furn_name_at(pos)))
   end
 end
 
@@ -665,7 +658,7 @@ examine.multicooker = function(params)
     end
   else
     if cooker.grid_at(pos):get_resource() < cooker.number_var(pos, "CHARGE_START") then
-      tell(user, locale.gettext("Batteries are low."))
+      user:tell({ text = locale.gettext("Batteries are low.") })
       return
     end
     entry = {

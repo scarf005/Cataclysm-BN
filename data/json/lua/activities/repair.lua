@@ -3,8 +3,8 @@
 -- The first target is the tool, unless furniture or a vehicle stands in for it, and the second is
 -- what to repair. The first of `values` says when to stop and ask again.
 
+require("lua/lib/methods")
 local common = require("lua/activities/common")
-local add_choice = common.add_choice
 local format = common.format
 
 ---@enum RepairRepeat
@@ -15,10 +15,6 @@ local Repeat = {
   full = 3,
   event = 4,
 }
-
----@param item Item
----@return string
-local name_of = function(item) return item:tname(1, true, 0) end
 
 ---@class Repair
 ---@field user Character
@@ -68,7 +64,7 @@ local try = function(repair, target)
     activity:drain_power_source(tool, charges)
   end
   if not tool:units_sufficient(user) then
-    user:add_msg({ player = string.format(locale.gettext("Your %s ran out of charges"), name_of(tool)) })
+    user:add_msg({ player = string.format(locale.gettext("Your %s ran out of charges"), tool:full_name()) })
     return nil
   end
 
@@ -114,7 +110,7 @@ local describe = function(repair, target)
   end
 
   return table.concat({
-    format(locale.gettext("%s %s\n"), plan.action, name_of(target)),
+    format(locale.gettext("%s %s\n"), plan.action, target:full_name()),
     format(
       locale.gettext("Charges: <color_light_blue>%s/%s</color> %s (%s per use)\n"),
       tool:ammo_remaining(),
@@ -140,11 +136,11 @@ end
 local ask_repeat = function(title)
   local menu = UiList.new()
   menu:text(title)
-  add_choice(menu, { text = locale.gettext("Repeat once"), hotkey = "1" })
-  add_choice(menu, { text = locale.gettext("Repeat until reinforced"), hotkey = "2" })
-  add_choice(menu, { text = locale.gettext("Repeat until fully repaired, but don't reinforce"), hotkey = "3" })
-  add_choice(menu, { text = locale.gettext("Repeat until success/failure/level up"), hotkey = "4" })
-  add_choice(menu, { text = locale.gettext("Back to item selection"), hotkey = "5" })
+  menu:add_choice({ text = locale.gettext("Repeat once"), hotkey = "1" })
+  menu:add_choice({ text = locale.gettext("Repeat until reinforced"), hotkey = "2" })
+  menu:add_choice({ text = locale.gettext("Repeat until fully repaired, but don't reinforce"), hotkey = "3" })
+  menu:add_choice({ text = locale.gettext("Repeat until success/failure/level up"), hotkey = "4" })
+  menu:add_choice({ text = locale.gettext("Back to item selection"), hotkey = "5" })
   local answers = { Repeat.once, Repeat.forever, Repeat.full, Repeat.event, Repeat.ask }
   return answers[menu:query() + 1]
 end
@@ -205,7 +201,7 @@ local finish = function(params)
       end
       if choice == Repeat.full and target:get_damage() <= 0 then
         local text = locale.gettext("Your %s is already fully repaired.")
-        user:add_msg({ type = MsgType.info, player = string.format(text, name_of(target)) })
+        user:add_msg({ type = MsgType.info, player = string.format(text, target:full_name()) })
         choice = Repeat.ask
       end
     until choice ~= Repeat.ask

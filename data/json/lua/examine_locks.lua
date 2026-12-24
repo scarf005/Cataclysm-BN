@@ -1,9 +1,9 @@
 -- Examine actions of locked doors and safes, by the name that terrain and furniture
 -- give in `examine_action`.
 
+require("lua/lib/methods")
 local common = require("lua/examine_common")
-local furn_at, furn_name, ter_name = common.furn_at, common.furn_name, common.ter_name
-local set_furn, tell, fill, one_in = common.set_furn, common.tell, common.fill, common.one_in
+local set_furn, fill, one_in = common.set_furn, common.fill, common.one_in
 
 local ACT_CRACKING = ActivityTypeId.new("ACT_CRACKING")
 local bionic_lockpick = BionicDataId.new("bio_lockpick")
@@ -22,16 +22,16 @@ local examine = {}
 
 ---@param pos TripointBubMs
 ---@return boolean
-local has_furn = function(pos) return furn_at(gapi.get_map(), pos) ~= "f_null" end
+local has_furn = function(pos) return gapi.get_map():furn_id_at(pos) ~= "f_null" end
 
 ---Name of what is locked.
 ---@param pos TripointBubMs
 ---@return string
 local target_name = function(pos)
   local map = gapi.get_map()
-  if has_furn(pos) then return furn_name(map, pos) end
+  if has_furn(pos) then return map:furn_name_at(pos) end
   local vehicle = map:get_vehicle_at(pos)
-  return vehicle and vehicle:name() or ter_name(map, pos)
+  return vehicle and vehicle:name() or map:ter_name_at(pos)
 end
 
 ---Level of prying that opens what is on a tile.
@@ -43,10 +43,9 @@ local needed_pry_level = function(pos)
   return map:get_ter_at(pos):obj():pry_quality()
 end
 
----@param user Character
 ---@return boolean
-local is_low = function(user)
-  local mode = user:get_movement_mode()
+function Character:is_crouched_or_prone()
+  local mode = self:get_movement_mode()
   return mode == CharacterMoveMode.crouch or mode == CharacterMoveMode.prone
 end
 
@@ -62,14 +61,13 @@ local find_best_tool = function(opts)
   return best
 end
 
----@param user Character
 ---@return PryingTool?
-local find_prying_tool = function(user)
+function Character:find_prying_tool()
   ---@type PryingTool?
   local tool
-  local item = find_best_tool({ user = user, action = "CROWBAR", quality = "PRY" })
+  local item = find_best_tool({ user = self, action = "CROWBAR", quality = "PRY" })
   if item then tool = { name = item:tname(1, true, 0), level = item:get_quality("PRY"), item = item } end
-  if user:has_active_bionic(bionic_tools) then
+  if self:has_active_bionic(bionic_tools) then
     local toolset = gapi.create_item(item_toolset, -1)
     local level = toolset:get_quality("PRY")
     if not tool or level > tool.level then tool = { name = toolset:tname(1, true, 0), level = level } end
@@ -82,9 +80,9 @@ end
 local pry = function(params, tool)
   local user, pos = params.user, params.pos
   local map = gapi.get_map()
-  local name = has_furn(pos) and furn_name(map, pos) or ter_name(map, pos)
+  local name = has_furn(pos) and map:furn_name_at(pos) or map:ter_name_at(pos)
   --~ %1$s: terrain/furniture name, %2$s: prying tool name
-  tell(user, fill(locale.gettext("You attempt to pry open the %1$s using your %2$s…"), name, tool.name))
+  user:tell({ text = fill(locale.gettext("You attempt to pry open the %1$s using your %2$s…"), name, tool.name) })
   if tool.item then
     gapi.invoke_item(user, { item = tool.item, action = "CROWBAR", pos = pos })
   else
@@ -97,8 +95,8 @@ end
 ---@return boolean
 local pry_safe = function(params)
   local needed = needed_pry_level(params.pos)
-  if needed <= 0 or is_low(params.user) then return false end
-  local tool = find_prying_tool(params.user)
+  if needed <= 0 or params.user:is_crouched_or_prone() then return false end
+  local tool = params.user:find_prying_tool()
   if not tool or tool.level < needed then return false end
   pry(params, tool)
   return true
@@ -131,7 +129,7 @@ local pick_lock = function(params)
   local tool = find_best_tool({ user = user, action = "PICK_LOCK", quality = "LOCKPICK" })
   if not tool then return false end
   local text = locale.gettext("You attempt to pick lock of %1$s using your %2$s…")
-  tell(user, fill(text, target_name(pos), tool:tname(1, true, 0)))
+  user:tell({ text = fill(text, target_name(pos), tool:tname(1, true, 0)) })
   local use = { item = tool, action = "PICK_LOCK", pos = pos }
   local problem = gapi.get_item_use_problem(user, use)
   if not problem then
@@ -154,10 +152,10 @@ examine.locked_object = function(params)
   local user, pos = params.user, params.pos
   local pickable = gapi.has_pickable_lock(pos)
   -- Who crouches would rather pick the lock.
-  if pickable and is_low(user) and pick_lock(params) then return end
+  if pickable and user:is_crouched_or_prone() and pick_lock(params) then return end
 
   -- A tool that is too weak for this leaves the lock to pick.
-  local tool = find_prying_tool(user)
+  local tool = user:find_prying_tool()
   if tool and tool.level >= needed_pry_level(pos) then return pry(params, tool) end
   if pickable and pick_lock(params) then return end
 
@@ -176,14 +174,13 @@ examine.locked_object = function(params)
 end
 
 ---Two hours, less for a mechanic, for sharp senses and for a stethoscope, but at least five minutes.
----@param user Character
 ---@return TimeDuration
-local safecracking_time = function(user)
-  local minutes = 120 - 10 * user:get_skill_level(skill_mechanics)
-  minutes = minutes - 5 * math.max(0, user:get_per() - 10)
-  if user:has_item_with_flag(flag_safecrack, false) then minutes = minutes - 10 end
+function Character:safecracking_time()
+  local minutes = 120 - 10 * self:get_skill_level(skill_mechanics)
+  minutes = minutes - 5 * math.max(0, self:get_per() - 10)
+  if self:has_item_with_flag(flag_safecrack, false) then minutes = minutes - 10 end
   -- Poor hearing takes longer.
-  local hearing = 5 * (user:hearing_ability() - 1)
+  local hearing = 5 * (self:hearing_ability() - 1)
   return TimeDuration.from_seconds(math.floor(math.max(minutes - hearing, 5) * 60))
 end
 
@@ -200,20 +197,14 @@ examine.safe = function(params)
       user:mod_moves(-1000)
       -- The chance to guess three numbers up to 30.
       if one_in(27000) then
-        tell(
-          user,
-          locale.gettext(
+        user:tell({ text = locale.gettext(
             "Lacking the skill to crack this without tools, you mess with the dial for a little bit… and it opens!"
-          )
-        )
+          ) })
         set_furn(pos, "f_safe_o")
       else
-        tell(
-          user,
-          locale.gettext(
+        user:tell({ text = locale.gettext(
             "Lacking the skill to crack this without tools, you mess with the dial for a little bit."
-          )
-        )
+          ) })
       end
       return
     end
@@ -236,7 +227,7 @@ examine.safe = function(params)
     can_decode and locale.gettext("You begin to expertly decode the safe.")
       or locale.gettext("You start cracking the safe.")
   )
-  user:assign_lua_activity({ type = ACT_CRACKING, duration = safecracking_time(user), pos = pos })
+  user:assign_lua_activity({ type = ACT_CRACKING, duration = user:safecracking_time(), pos = pos })
 end
 
 ---@param params ExamineParams

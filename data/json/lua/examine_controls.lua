@@ -1,7 +1,8 @@
 -- Examine actions of switches, readers, doors, traps and of what only shows a text.
 
+require("lua/lib/methods")
 local common = require("lua/examine_common")
-local look, tell = common.look, common.tell
+local look = common.look
 
 local trait_debug_build = MutationBranchId.new("DEBUG_HS")
 local trap_unfinished = TrapId.new("tr_unfinished_construction")
@@ -29,18 +30,17 @@ end
 
 ---@param params ExamineParams
 examine.controls_gate = function(params)
-  local name = common.ter_name(gapi.get_map(), params.pos)
+  local name = gapi.get_map():ter_name_at(params.pos)
   if not gapi.query_yn(string.format(locale.gettext("Use the %s?"), name)) then return look(params) end
   gapi.toggle_gate(params.pos)
 end
 
 ---Removes the turrets that the card tells apart friend from foe for.
----@param user Character
 ---@param pos TripointBubMs
-local remove_turrets = function(user, pos)
+function Character:remove_turrets_near(pos)
   local place = gapi.bub_to_abs(pos):to_omt()
   for _, monster in ipairs(gapi.get_monsters_near_omt({ center = place })) do
-    if monster:has_flag(MonsterFlag.ID_CARD_DESPAWN) and monster:attitude_to(user) == Attitude.Hostile then
+    if monster:has_flag(MonsterFlag.ID_CARD_DESPAWN) and monster:attitude_to(self) == Attitude.Hostile then
       monster:erase()
     end
   end
@@ -50,11 +50,11 @@ end
 examine.cardreader = function(params)
   local user, pos = params.user, params.pos
   local map = gapi.get_map()
-  local card = ItypeId.new(cards[common.ter_at(map, pos)] or "id_industrial")
+  local card = ItypeId.new(cards[map:ter_id_at(pos)] or "id_industrial")
   if user:has_item_with_id(card, false) and gapi.query_yn(locale.gettext("Swipe your ID card?")) then
     user:mod_moves(-1)
     local opened = map:open_locked_doors_near(pos)
-    remove_turrets(user, pos)
+    user:remove_turrets_near(pos)
     if not opened then return gapi.add_msg(locale.gettext("The nearby doors are already opened.")) end
     gapi.add_msg(locale.gettext("You insert your ID card."))
     gapi.add_msg(MsgType.good, locale.gettext("The nearby doors unlock."))
@@ -91,7 +91,7 @@ end
 ---@param params ExamineParams
 examine.notify = function(params)
   local map = gapi.get_map()
-  local has_furniture = common.furn_at(map, params.pos) ~= "f_null"
+  local has_furniture = map:furn_id_at(params.pos) ~= "f_null"
   local text = has_furniture and map:get_furn_at(params.pos):obj():examine_message()
     or map:get_ter_at(params.pos):obj():examine_message()
   if text ~= "" then gapi.popup(text) end
@@ -120,25 +120,25 @@ examine.door_peephole = function(params)
   local map = gapi.get_map()
   if map:is_outside(user:get_pos_ms()) then
     if map:has_flag_at("OPENCLOSE_INSIDE", pos) then return gapi.call_builtin_examine("locked_object", user, pos) end
-    return tell(user, locale.gettext("You cannot look through the peephole from the outside."))
+    return user:tell({ text = locale.gettext("You cannot look through the peephole from the outside.") })
   end
   local door = { pos = pos, user = user, inside = true }
   local choice = 0
   if not map:can_open_door(door) then
     local menu = UiList.new()
     menu:text(locale.gettext("Do what with the door?"))
-    common.add_choice(menu, { text = locale.gettext("Peek through peephole.") })
-    common.add_choice(menu, { text = locale.gettext("Open door.") })
+    menu:add_choice({ text = locale.gettext("Peek through peephole.") })
+    menu:add_choice({ text = locale.gettext("Open door.") })
     choice = menu:query()
   end
   if choice == 0 then
     gapi.peek(pos - user:get_pos_ms())
-    tell(user, locale.gettext("You peek through the peephole."))
+    user:tell({ text = locale.gettext("You peek through the peephole.") })
   elseif choice == 1 then
     map:open_door(door)
-    tell(user, locale.gettext("You open the door."))
+    user:tell({ text = locale.gettext("You open the door.") })
   else
-    tell(user, locale.gettext("Never mind."))
+    user:tell({ text = locale.gettext("Never mind.") })
   end
 end
 
