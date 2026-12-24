@@ -341,6 +341,7 @@ auto pool_row_id( const points_left::point_limit limit ) -> std::string
 struct paged_entry {
     std::string id;
     std::string label;
+    std::string description;
     int points = 0;
     /// The avatar has it.
     bool chosen = false;
@@ -361,7 +362,7 @@ auto paged_rows( const std::array<std::vector<paged_entry>, 3> &pages,
         rows.push_back( { .id = heading, .label = heading_labels[page], .selectable = false, .header = true } );
         for( const auto &entry : pages[page] ) {
             rows.push_back( {
-                .id = entry.id, .label = entry.label,
+                .id = entry.id, .label = entry.label, .description = entry.description,
                 .columns = { { .key = "points", .label = _( "points" ), .value = std::to_string( entry.points ), .color = std::string{} } },
                 .color = entry.blocked && !entry.chosen ? string_from_color( c_dark_gray ) : std::string{},
                 .parent_id = heading, .toggled = entry.chosen,
@@ -1232,7 +1233,7 @@ tab_direction set_traits( avatar &u, points_left &points )
         auto pages = std::array<std::vector<paged_entry>, 3> {};
         for( auto page = 0; page < used_pages; ++page ) {
             pages[page] = vStartingTraits[page] | std::views::transform( [&]( const trait_entry & entry ) {
-                return paged_entry{ .id = trait_row_id( entry ), .label = entry.id->name(), .points = entry.id->points, .chosen = entry.avatar_has, .blocked = entry.conflicts || entry.forbidden };
+                return paged_entry{ .id = trait_row_id( entry ), .label = entry.id->name(), .description = entry.id->desc(), .points = entry.id->points, .chosen = entry.avatar_has, .blocked = entry.conflicts || entry.forbidden };
             } ) | std::ranges::to<std::vector>();
         }
         const auto line = iCurrentLine[iCurWorkingPage];
@@ -1242,8 +1243,7 @@ tab_direction set_traits( avatar &u, points_left &points )
         const auto list = std::string{ "newchar:traits" };
         return creation_view( u, {
             .tab = "traits", .points = points,
-            .content = with_info( "newchar:trait", ec::list( { .id = list, .rows = paged_rows( pages, used_pages ), .selection = "single", .activate = "newchar:trait_pick" } ),
-            shown != nullptr ? shown->id->desc() : std::string{} ),
+            .content = ec::list( { .id = list, .rows = paged_rows( pages, used_pages ), .selection = "single", .activate = "newchar:trait_pick" } ),
 .stats = points.is_freeform() ? std::vector<ec::panel_stat> {} : trait_point_stats( num_good, num_bad, max_trait_points ),
             .affordances = { select_affordance( "newchar:trait_pick", list ) },
             .focus_component = list, .focus_row = shown != nullptr ? trait_row_id( *shown ) : std::string{},
@@ -1491,7 +1491,7 @@ tab_direction set_bionics( avatar &u, points_left &points )
         auto pages = std::array<std::vector<paged_entry>, 3> {};
         for( auto page = 0; page < used_pages; ++page ) {
             pages[page] = vStartingBionics[page] | std::views::transform( [&]( const bionic_entry & entry ) {
-                return paged_entry{ .id = bionic_row_id( entry ), .label = entry.id->name.translated(), .points = entry.id->points, .chosen = entry.avatar_has, .blocked = entry.conflicts || entry.forbidden };
+                return paged_entry{ .id = bionic_row_id( entry ), .label = entry.id->name.translated(), .description = entry.id->description.translated(), .points = entry.id->points, .chosen = entry.avatar_has, .blocked = entry.conflicts || entry.forbidden };
             } ) | std::ranges::to<std::vector>();
         }
         const auto line = iCurrentLine[iCurWorkingPage];
@@ -1501,8 +1501,7 @@ tab_direction set_bionics( avatar &u, points_left &points )
         const auto list = std::string{ "newchar:bionics" };
         return creation_view( u, {
             .tab = "bionics", .points = points,
-            .content = with_info( "newchar:bionic", ec::list( { .id = list, .rows = paged_rows( pages, used_pages ), .selection = "single", .activate = "newchar:bionic_pick" } ),
-            shown != nullptr ? shown->id->description.translated() : std::string{} ),
+            .content = ec::list( { .id = list, .rows = paged_rows( pages, used_pages ), .selection = "single", .activate = "newchar:bionic_pick" } ),
 .stats = points.is_freeform() ? std::vector<ec::panel_stat> {} : trait_point_stats( num_good, num_bad, max_trait_points ),
             .affordances = { select_affordance( "newchar:bionic_pick", list ) },
             .focus_component = list, .focus_row = shown != nullptr ? bionic_row_id( *shown ) : std::string{},
