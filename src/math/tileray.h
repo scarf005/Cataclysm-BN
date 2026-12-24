@@ -50,10 +50,6 @@ public:
     /** convert to a string representation of the azimuth from north, in integer degrees */
     auto to_string_azimuth_from_north() const -> std::string;
 
-    // return dx for point at "od" distance in orthogonal direction
-    auto ortho_dx(int od) const -> int;
-    // return dy for point at "od" distance in orthogonal direction
-    auto ortho_dy(int od) const -> int;
     auto mostly_vertical() const -> bool; // return if ray is mostly vertical
 
     void advance(int num = 1);     // move to the next tile (calculate last dx, dy)

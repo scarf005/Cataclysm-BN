@@ -396,16 +396,6 @@ static auto slope_of(const std::vector<tripoint>& line) -> std::tuple<double, do
     return std::make_tuple(normDx, normDy, normDz);
 }
 
-auto get_normalized_angle(point start, point end) -> float {
-    // Taking the abs value of the difference puts the values in the first quadrant.
-    const float absx = std::abs(std::max(start.x, end.x) - std::min(start.x, end.x));
-    const float absy = std::abs(std::max(start.y, end.y) - std::min(start.y, end.y));
-    const float max = std::max(absx, absy);
-    if (max == 0) { return 0; }
-    const float min = std::min(absx, absy);
-    return min / max;
-}
-
 auto move_along_line(const tripoint& loc, const std::vector<tripoint>& line, const int distance)
     -> tripoint {
     // May want to optimize this, but it's called fairly infrequently as part of specific attack

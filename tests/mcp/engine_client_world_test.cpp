@@ -107,11 +107,17 @@ auto find_cell(const ec::world_state& state, const ec::position& p) -> const ec:
     const auto found = state.cells.find(p);
     return found == state.cells.end() ? nullptr : &*found->second.facts;
 }
-/// The `cells` of the wire form of squares with these facts.
+/// The `cells` of a snapshot of squares with these facts, in their order.
 auto wire_cells(const std::vector<ec::cell_facts>& facts) -> nlohmann::json {
-    auto page = ec::cells_page{};
-    for (const auto& each : facts) { page.cells.push_back({.facts = each}); }
-    return nlohmann::json::parse(ec::serialize_cells(page))["cells"];
+    auto shown = ec::snapshot{};
+    for (const auto& each : facts) {
+        const auto at = ec::position{.x = static_cast<int>(shown.value.world.cells.size())};
+        shown.value.world.cells.emplace(at, ec::cell{.at = at, .facts = each});
+    }
+    const auto wire = ec::serialize_snapshot(shown);
+    REQUIRE(wire);
+    REQUIRE(wire->parts.size() == 1);
+    return nlohmann::json::parse(wire->parts.front())["cells"];
 }
 
 /// Independent oracle: ordinary sight and raw stored memory at z 0, no capture code involved.

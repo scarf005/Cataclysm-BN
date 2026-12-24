@@ -822,12 +822,6 @@ public:
         units::angle dir, const tripoint_mnt_veh& pivot, const tripoint_mnt_veh& p,
         point_rel_ms& q) const;
 
-    // Translate rotated tile coordinates "p" into mount coordinates "q" using given pivot direction
-    // and anchor
-    void coord_translate_reverse(
-        units::angle dir, const tripoint_mnt_veh& pivot, const tripoint_rel_ms& p,
-        tripoint_mnt_veh& q) const;
-
     auto mount_to_bubble(const tripoint_mnt_veh& mount) const -> tripoint_bub_ms;
     auto mount_to_bubble(const tripoint_mnt_veh& mount, const tripoint_rel_veh& offset) const
         -> tripoint_bub_ms;
@@ -908,8 +902,6 @@ public:
 
     // Checks how much certain fuel left in tanks.
     auto fuel_left(const itype_id& ftype, bool recurse = false) const -> int;
-    // Checks how much of the part p's current fuel is left
-    auto fuel_left(int p, bool recurse = false) const -> int;
     // Checks how much of an engine's current fuel is left in the tanks.
     auto engine_fuel_left(int e, bool recurse = false) const -> int;
     auto fuel_capacity(const itype_id& ftype) const -> int;
@@ -917,7 +909,6 @@ public:
     // drains a fuel type (e.g. for the kitchen unit)
     // returns amount actually drained, does not engage reactor
     auto drain(const itype_id& ftype, int amount) -> int;
-    auto drain(int index, int amount) -> int;
     /**
      * Consumes enough fuel by energy content. Does not support cable draining.
      * @param ftype Type of fuel

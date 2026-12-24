@@ -152,16 +152,6 @@ auto tileray::to_string_azimuth_from_north() const -> std::string {
     return std::to_string(std::lround(to_degrees(dir() + 90_degrees)) % 360) + "°";
 }
 
-auto tileray::ortho_dx(int od) const -> int {
-    od *= -sy[quadrant()];
-    return mostly_vertical() ? od : 0;
-}
-
-auto tileray::ortho_dy(int od) const -> int {
-    od *= sx[quadrant()];
-    return mostly_vertical() ? 0 : od;
-}
-
 auto tileray::mostly_vertical() const -> bool { return abs_d.x() <= abs_d.y(); }
 
 void tileray::advance(int num) {

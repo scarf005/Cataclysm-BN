@@ -18,8 +18,6 @@ class turret_data;
 namespace avatar_action
 {
 
-using melee_action_callback = std::function < auto() -> void >;
-
 /** Eat food or fuel  'E' (or 'a') */
 void eat( avatar &you );
 void eat( avatar &you, item *loc );
@@ -38,7 +36,6 @@ inline bool move( avatar &you, map &m, const point_rel_ms &d )
 /** Handles swimming by the player. Called by avatar_action::move(). */
 void swim( map &m, avatar &you, const tripoint_bub_ms &p );
 
-auto handle_melee_action( const melee_action_callback &callback ) -> void;
 auto melee_attack_while_handling_manual_combat_mode( avatar &you, Creature &target ) -> void;
 auto autoattack( avatar &you, map &m ) -> void;
 auto toggle_manual_combat_mode() -> void;

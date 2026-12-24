@@ -19,14 +19,6 @@ TEST_CASE("utf8_width", "[catacharset][i18n]") {
     CHECK(utf8_width("à̸̠你⃫", false) == 3);
 }
 
-TEST_CASE("utf8_display_split", "[catacharset][i18n]") {
-    CHECK(utf8_display_split("你好") == std::vector<std::string>{"你", "好"});
-    CHECK(utf8_display_split("à") == std::vector<std::string>{"à"});
-    CHECK(utf8_display_split("y\u0300") == std::vector<std::string>{"y\u0300"});
-    CHECK(utf8_display_split("à̸̠你⃫") == std::vector<std::string>{"à̸̠", "你⃫"});
-    CHECK(utf8_display_split("    ") == std::vector<std::string>{" ", " ", " ", " "});
-}
-
 TEST_CASE("base64", "[catacharset]") {
     CHECK(base64_encode("hello") == "#aGVsbG8=");
     CHECK(base64_decode("#aGVsbG8=") == "hello");

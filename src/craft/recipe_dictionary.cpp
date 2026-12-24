@@ -146,17 +146,6 @@ auto recipe_subset::nested() const -> std::vector<const recipe*> {
     return res;
 }
 
-auto recipe_subset::expanded() const -> std::vector<const recipe*> {
-    std::vector<const recipe*> res;
-
-    std::copy_if(recipes.begin(), recipes.end(), std::back_inserter(res), [&](const recipe* r) {
-        if ((!*r && !r->is_nested()) || r->obsolete) { return false; }
-        return uistate.expanded_recipes.find(r->ident()) != uistate.expanded_recipes.end();
-    });
-
-    return res;
-}
-
 auto recipe_subset::search(
     const search_type key, const std::string& txt, const std::function<bool(int)>* cond,
     bool mode) const -> std::vector<const recipe*> {

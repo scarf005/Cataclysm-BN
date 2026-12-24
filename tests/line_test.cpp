@@ -189,17 +189,6 @@ TEST_CASE("3D_bresenham", "[line]") {
     }
 }
 
-TEST_CASE("test_normalized_angle", "[line]") {
-    CHECK(get_normalized_angle(point_zero, {10, 0}) == Approx(0.0));
-    CHECK(get_normalized_angle(point_zero, {0, 10}) == Approx(0.0));
-    CHECK(get_normalized_angle(point_zero, {-10, 0}) == Approx(0.0));
-    CHECK(get_normalized_angle(point_zero, {0, -10}) == Approx(0.0));
-    CHECK(get_normalized_angle(point_zero, {10, 10}) == Approx(1.0));
-    CHECK(get_normalized_angle(point_zero, {-10, 10}) == Approx(1.0));
-    CHECK(get_normalized_angle(point_zero, {10, -10}) == Approx(1.0));
-    CHECK(get_normalized_angle(point_zero, {-10, -10}) == Approx(1.0));
-}
-
 TEST_CASE("Test bounds for mapping x/y/z/ offsets to direction enum", "[line]") {
 
     // Test the unit cube, which are the only values this function is valid for.

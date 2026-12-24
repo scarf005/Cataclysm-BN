@@ -1500,13 +1500,6 @@ auto least_bytes(const std::vector<cell>& cells) -> std::size_t {
             return sum + around + shared_texts().of(value.facts).size();
         });
 }
-auto serialize_cells(const cells_page& page) -> std::string {
-    return object_text([&](json_writer& out) {
-        member(out, "at", page.at);
-        member(out, "cells", page.cells);
-        member(out, "forgotten", page.forgotten);
-    });
-}
 auto serialize_event(json_writer& out, const event_value& value) -> void { write(out, value); }
 auto serialize_event(const event_value& value) -> std::string {
     auto out = json_writer{};

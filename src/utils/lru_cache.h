@@ -12,7 +12,6 @@ public:
 
     void insert(int limit, const Key&, const Value&);
     auto get(const Key&, const Value& default_) const -> Value;
-    void remove(const Key&);
 
     void clear();
     auto list() const -> const std::list<Pair>&;

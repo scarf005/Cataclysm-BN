@@ -2525,11 +2525,6 @@ std::vector<itype_id> Character::get_fuel_available( const bionic_id &bio ) cons
     return stored_fuels;
 }
 
-int Character::get_fuel_type_available( const itype_id &fuel ) const
-{
-    return get_value_as_int( fuel.str() ).value_or( 0 );
-}
-
 int Character::get_fuel_capacity( const itype_id &fuel ) const
 {
     const auto amount_stored = get_value_as_int( fuel.str() ).value_or( 0 );
@@ -2965,11 +2960,6 @@ void Character::inv_clear()
     inv.clear();
 }
 
-void Character::dump_inv( std::vector<item *> &to )
-{
-    inv.dump( to );
-}
-
 int Character::inv_position_by_item( item *it ) const
 {
     return inv.position_by_item( it );
@@ -2988,21 +2978,6 @@ void Character::inv_update_invlet_cache_with_item( item &it )
 std::map<char, itype_id> &Character::inv_assigned_invlet()
 {
     return inv.assigned_invlet;
-}
-
-int Character::inv_position_by_type( const itype_id &type ) const
-{
-    return inv.position_by_type( type );
-}
-
-item &Character::inv_find_item( int position )
-{
-    return inv.find_item( position );
-}
-
-const item &Character::inv_find_item( int position ) const
-{
-    return inv.find_item( position );
 }
 
 void Character::inv_set_stack_favorite( int position, bool favorite )

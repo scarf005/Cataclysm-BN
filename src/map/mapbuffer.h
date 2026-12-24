@@ -357,8 +357,6 @@ public:
         -> bool;
     auto get_items(const tripoint_abs_ms& p, mapbuffer_lookup_options options = {})
         -> location_vector<item>*;
-    auto water_from(const tripoint_abs_ms& p, mapbuffer_lookup_options options = {})
-        -> detached_ptr<item>;
     auto add_item_or_charges(
         const tripoint_abs_ms& p, detached_ptr<item>&& new_item,
         const mapbuffer_add_item_or_charges_options& options = {}) -> detached_ptr<item>;
@@ -390,8 +388,6 @@ public:
     auto get_submaps_with_active_items() const -> std::set<tripoint_abs_sm>;
     auto get_active_items_in_radius(
         const tripoint_abs_ms& center, int radius, special_item_type type) -> std::vector<item*>;
-    auto refresh_luminous_item_submap_index(
-        const tripoint_abs_ms& p, mapbuffer_lookup_options options = {}) -> bool;
     auto refresh_luminous_item_submap_index(
         const tripoint_abs_sm& p, mapbuffer_lookup_options options = {}) -> bool;
     /// A copy, for worker threads add submaps meanwhile.

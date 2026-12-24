@@ -3505,12 +3505,6 @@ void vehicle::coord_translate(
     q = rotate_to_world(dir, pivot, p).xy();
 }
 
-void vehicle::coord_translate_reverse(
-    units::angle dir, const tripoint_mnt_veh& pivot, const tripoint_rel_ms& p,
-    tripoint_mnt_veh& q) const {
-    q = rotate_to_local(dir, pivot, p);
-}
-
 auto vehicle::mount_to_bubble(const tripoint_mnt_veh& mount) const -> tripoint_bub_ms {
     return bub_ms_location() + rotate_to_world(pivot_rotation[0], pivot_anchor[0], mount);
 }
@@ -3793,9 +3787,6 @@ auto vehicle::fuel_left(const itype_id& ftype, bool recurse) const -> int {
 
     return fl;
 }
-auto vehicle::fuel_left(const int p, bool recurse) const -> int {
-    return fuel_left(parts[p].fuel_current(), recurse);
-}
 
 auto vehicle::engine_fuel_left(const int e, bool recurse) const -> int {
     if (static_cast<size_t>(e) < engines.size()) {
@@ -3842,24 +3833,6 @@ auto vehicle::drain(const itype_id& ftype, int amount) -> int {
         }
     }
 
-    invalidate_mass();
-    return drained;
-}
-
-auto vehicle::drain(const int index, int amount) -> int {
-    if (index < 0 || index >= static_cast<int>(parts.size())) {
-        debugmsg("Tried to drain an invalid part index: %d", index);
-        return 0;
-    }
-    vehicle_part& pt = parts[index];
-    if (pt.ammo_current() == fuel_type_battery) { return drain(fuel_type_battery, amount); }
-    if (!pt.is_tank() || !pt.ammo_remaining()) {
-        debugmsg("Tried to drain something without any liquid: %s amount: %d ammo: %d", pt.name(),
-                 amount, pt.ammo_remaining());
-        return 0;
-    }
-
-    const int drained = pt.ammo_consume(amount, bub_part_location(pt));
     invalidate_mass();
     return drained;
 }

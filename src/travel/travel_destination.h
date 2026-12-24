@@ -7,7 +7,6 @@
 class avatar;
 
 auto avatar_knows_travel_destination(const avatar& you, const tripoint_bub_ms& p) -> bool;
-auto should_draw_travel_line_overlay(bool target_line, bool target_known) -> bool;
 
 /// Returns the route for "Travel to" an item or a looked-at tile. The route stops one step before
 /// @p target. If no route reaches @p target, the route goes to the closest reachable tile next to

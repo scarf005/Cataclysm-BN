@@ -2239,63 +2239,6 @@ auto mapbuffer::get_items(const tripoint_abs_ms& p, const mapbuffer_lookup_optio
     return &tile->sm->get_items(tile->local);
 }
 
-auto mapbuffer::water_from(const tripoint_abs_ms& p, const mapbuffer_lookup_options options)
-    -> detached_ptr<item> {
-    const auto tile = lookup_tile(*this, p, options);
-    if (!tile) { return detached_ptr<item>(); }
-
-    if (has_flag("SALT_WATER", p)) {
-        return item::spawn("salt_water", calendar::start_of_cataclysm, item::INFINITE_CHARGES);
-    }
-
-    auto sm = tile->sm;
-    auto local = tile->local;
-
-    const ter_id terrain_id = sm->get_ter(local);
-    if (terrain_id == t_sewage) {
-        detached_ptr<item> ret =
-            item::spawn("water_sewage", calendar::start_of_cataclysm, item::INFINITE_CHARGES);
-        ret->poison = rng(1, 7);
-        return ret;
-    }
-
-
-    // The examine action water_source requires a valid liquid from this function.
-    if (terrain_id.obj().examine_action_id == "water_source") {
-        detached_ptr<item> ret =
-            item::spawn("water", calendar::start_of_cataclysm, item::INFINITE_CHARGES);
-        int poison_chance = 0;
-        if (terrain_id.obj().has_flag(TFLAG_DEEP_WATER)) {
-            if (terrain_id.obj().has_flag(TFLAG_CURRENT)) {
-                poison_chance = 20;
-            } else {
-                poison_chance = 4;
-            }
-        } else {
-            if (terrain_id.obj().has_flag(TFLAG_CURRENT)) {
-                poison_chance = 10;
-            } else {
-                poison_chance = 3;
-            }
-        }
-        if (one_in(poison_chance)) { ret->poison = rng(1, 4); }
-        return ret;
-    }
-    const furn_t ob = sm->get_furn(local).obj();
-    if (ob.examine_action_id == "water_source") {
-        return item::spawn("water", calendar::start_of_cataclysm, item::INFINITE_CHARGES);
-    }
-    if (ob.examine_action_id == "clean_water_source"
-        || terrain_id.obj().examine_action_id == "clean_water_source") {
-        return item::spawn("water_clean", calendar::start_of_cataclysm, item::INFINITE_CHARGES);
-    }
-    if (ob.examine_action_id == "liquid_source") {
-        // Terrains have no "provides_liquids" to work with generic source
-        return item::spawn(ob.provides_liquids, calendar::turn, item::INFINITE_CHARGES);
-    }
-    return detached_ptr<item>();
-}
-
 auto mapbuffer::add_item_or_charges(
     const tripoint_abs_ms& p, detached_ptr<item>&& new_item,
     const mapbuffer_add_item_or_charges_options& options) -> detached_ptr<item> {
@@ -2615,11 +2558,6 @@ auto mapbuffer::forget_active_item_submap_index(const tripoint_abs_sm& p) -> voi
 auto mapbuffer::get_submaps_with_active_items() const -> std::set<tripoint_abs_sm> {
     const auto lock = std::lock_guard(submaps_mutex_);
     return submaps_with_active_items_;
-}
-
-auto mapbuffer::refresh_luminous_item_submap_index(
-    const tripoint_abs_ms& p, const mapbuffer_lookup_options options) -> bool {
-    return refresh_luminous_item_submap_index(project_to<coords::sm>(p), options);
 }
 
 auto mapbuffer::refresh_luminous_item_submap_index(

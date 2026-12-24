@@ -97,12 +97,6 @@ auto as_cpp(const sol::object& obj) -> std::optional<cpp_coord_value_t<Coord>> {
     return std::nullopt;
 }
 
-template <cpp_coord_point Coord, typename LuaCoord>
-auto expect_cpp(const LuaCoord& coord) -> cpp_coord_value_t<Coord> {
-    if (const auto result = as_cpp<Coord>(coord)) { return *result; }
-    throw std::runtime_error("Lua coordinate kind does not match requested C++ coordinate type");
-}
-
 template <typename Coord>
 auto coord_from_lua(lua_State* L, const int index, sol::stack::record& tracking)
     -> std::optional<Coord> {

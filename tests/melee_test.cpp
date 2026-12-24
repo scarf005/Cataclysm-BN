@@ -132,26 +132,6 @@ TEST_CASE("melee technique prompt suppression guard", "[melee]") {
     CHECK(!melee::is_technique_prompt_suppressed());
 }
 
-TEST_CASE("manual combat mode controls melee action suppression", "[melee]") {
-    clear_all_state();
-
-    auto suppressed_during_callback = false;
-
-    g->manual_combat_mode = false;
-    avatar_action::handle_melee_action([&suppressed_during_callback]() {
-        suppressed_during_callback = melee::is_technique_prompt_suppressed();
-    });
-    CHECK(suppressed_during_callback);
-    CHECK(!melee::is_technique_prompt_suppressed());
-
-    g->manual_combat_mode = true;
-    avatar_action::handle_melee_action([&suppressed_during_callback]() {
-        suppressed_during_callback = melee::is_technique_prompt_suppressed();
-    });
-    CHECK(!suppressed_during_callback);
-    CHECK(!melee::is_technique_prompt_suppressed());
-}
-
 TEST_CASE("manual technique queries include counter techniques", "[melee]") {
     clear_all_state();
 

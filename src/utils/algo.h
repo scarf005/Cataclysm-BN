@@ -245,9 +245,6 @@ auto operator|(R&& r, Self&& adaptor) {
     return std::invoke(std::forward<Self>(adaptor), std::forward<R>(r));
 }
 
-template <typename Proj> inline auto max_by(Proj&& proj) {
-    return MaxAdaptor<std::decay_t<Proj>>(std::forward<Proj>(proj));
-}
 inline auto max() { return MaxAdaptor(std::identity{}); }
 
 template <typename Proj> inline auto min_by(Proj&& proj) {

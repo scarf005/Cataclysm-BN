@@ -52,10 +52,6 @@ std::string wstr_to_utf8( const std::wstring &wstr );
 std::string utf32_to_utf8( const std::u32string &str );
 std::u32string utf8_to_utf32( const std::string &str );
 
-// Split the given string into displayed characters.  Each element of the returned vector
-// contains one 'regular' codepoint and all subsequent combining characters.
-std::vector<std::string> utf8_display_split( const std::string & );
-
 /**
  * UTF8-Wrapper over std::string.
  * It looks and feels like a std::string, but uses code points counts

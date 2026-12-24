@@ -63,7 +63,6 @@
 
 namespace {
 
-const auto effect_blind = efftype_id("blind");
 
 static const auto effect_in_pit = efftype_id("in_pit");
 static const auto effect_bleed = efftype_id("bleed");
@@ -1033,64 +1032,6 @@ TEST_CASE("gas_on_a_floor_spreads_sideways_but_not_down", "[map][field]") {
         });
     CHECK(neighbours_with_gas > 0);
     CHECK(here.get_field_intensity(below, gas) == 0);
-}
-
-TEST_CASE("auto_stair_travel_finds_remembered_stairs", "[map][stair][autotravel]") {
-    clear_all_state();
-    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
-    g->u.clear_map_memory();
-
-    const auto origin = tripoint_bub_ms(60, 60, 0);
-    const auto remembered_stairs = origin + tripoint_rel_ms::east() * 5;
-    auto& here = get_map();
-
-    g->u.setpos(origin);
-    here.ter_set(remembered_stairs, ter_id("t_floor"));
-    g->u.memorize_terrain_tile(bub_to_abs(remembered_stairs), "t_stairs_up", 0, 0);
-
-    const auto found_stairs = g->find_local_stairs_leading_to(here, origin.z() + 1);
-
-    REQUIRE(found_stairs);
-    CHECK(*found_stairs == remembered_stairs);
-}
-
-TEST_CASE("auto_stair_travel_finds_unseen_loaded_stairs", "[map][stair][autotravel]") {
-    clear_all_state();
-    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
-    g->u.clear_map_memory();
-
-    const auto origin = tripoint_bub_ms(60, 60, 0);
-    const auto unseen_stairs = origin + tripoint_rel_ms::east() * 5;
-    auto& you = g->u;
-    auto& here = get_map();
-
-    you.setpos(origin);
-    you.add_effect(effect_blind, 1_days, bodypart_str_id::NULL_ID());
-    here.ter_set(unseen_stairs, ter_id("t_stairs_up"));
-
-    REQUIRE(!you.sees(unseen_stairs));
-    const auto found_stairs = g->find_local_stairs_leading_to(here, origin.z() + 1);
-
-    REQUIRE(found_stairs);
-    CHECK(*found_stairs == unseen_stairs);
-}
-
-TEST_CASE("auto_stair_travel_finds_ramp_transitions", "[map][stair][autotravel]") {
-    clear_all_state();
-    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
-
-    const auto origin = tripoint_bub_ms(60, 60, 0);
-    const auto ramp_down = origin + tripoint_rel_ms::east() * 5;
-    auto& you = g->u;
-    auto& here = get_map();
-
-    you.setpos(origin);
-    here.ter_set(ramp_down, ter_id("t_ramp_down_low"));
-
-    const auto found_stairs = g->find_local_stairs_leading_to(here, origin.z() - 1);
-
-    REQUIRE(found_stairs);
-    CHECK(*found_stairs == ramp_down);
 }
 
 TEST_CASE("current_ramp_transition_finds_vertical_destination", "[map][stair][autotravel]") {

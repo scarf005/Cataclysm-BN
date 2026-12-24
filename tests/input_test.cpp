@@ -75,23 +75,14 @@ TEST_CASE("deleted local keybindings fall back to global bindings", "[input][key
 }
 
 TEST_CASE("manual combat default bindings reserve backtab for the toggle", "[input][keybindings]") {
-    const auto autoattack_key = inp_mngr.get_first_char_for_action("autoattack", "DEFAULTMODE");
-    const auto toggle_key = inp_mngr.get_first_char_for_action(
-        "toggle_manual_combat_mode",
-        "DEFAUL"
-        "TMOD"
-        "E");
-    const auto removed_manual_attack_key = inp_mngr.get_first_char_for_action(
-        "manual_attack",
-        "DEF"
-        "AUL"
-        "TMO"
-        "D"
-        "E");
+    const auto first_key = [](const std::string& action) {
+        const auto keys = inp_mngr.get_input_for_action(action, "DEFAULTMODE");
+        return keys.empty() ? 0 : keys.front().get_first_input();
+    };
 
-    CHECK(autoattack_key == inp_mngr.get_keycode("TAB"));
-    CHECK(toggle_key == inp_mngr.get_keycode("BACKTAB"));
-    CHECK(removed_manual_attack_key == 0);
+    CHECK(first_key("autoattack") == inp_mngr.get_keycode("TAB"));
+    CHECK(first_key("toggle_manual_combat_mode") == inp_mngr.get_keycode("BACKTAB"));
+    CHECK(first_key("manual_attack") == 0);
 }
 
 /// Registers HELP_KEYBINDINGS twice. The headless engine lists it once, so a client sees no

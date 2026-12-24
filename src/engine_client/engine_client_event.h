@@ -216,14 +216,6 @@ auto apply_batch(snapshot& receiver, const event_batch& batch) -> std::expected<
 /// `type` for a published change set, e.g. `cells.seen`.
 auto classify(const changes& delta) -> std::string;
 
-/// What the avatar knows inside a box of one level, as of `at`.
-struct cells_page {
-    clock_point at = {};
-    std::vector<cell> cells = {};
-    /// Squares of the box inside the loaded coverage that the avatar knows nothing about.
-    std::vector<position> forgotten = {};
-};
-auto serialize_cells(const cells_page& page) -> std::string;
 /// Whether the events written from now on name squares of the same facts as one cell. The
 /// controller decides it for everyone, and begins a subscription with a snapshot, which names every
 /// square.

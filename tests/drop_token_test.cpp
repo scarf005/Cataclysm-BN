@@ -292,9 +292,9 @@ TEST_CASE("full backpack drop", "[activity][drop_token]") {
         WHEN("he considers dropping only one of the bags, but all of the items") {
             drop_locations drop;
             drop.push_back(drop_location(*dummy.worn.front(), 1));
-            std::vector<item*> dump;
-            dummy.dump_inv(dump);
-            for (item* it : dump) { drop.push_back(drop_location(*it, 1)); }
+            for (auto* const it : dummy.inv_dump()) {
+                if (!dummy.is_worn(*it)) { drop.push_back(drop_location(*it, 1)); }
+            }
             std::list<pickup::act_item> drop_list = pickup::reorder_for_dropping(dummy, drop);
             THEN("at most half of the non-bag items will have zero drop cost") {
                 const size_t actual_zero_cost = std::

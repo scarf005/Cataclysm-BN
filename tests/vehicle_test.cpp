@@ -752,59 +752,22 @@ TEST_CASE("overlapping_vehicles_make_wreck") {
     clear_items(-OVERMAP_DEPTH);
 }
 
-static void test_coord_translate(
-    units::angle dir, const tripoint_mnt_veh& pivot, const tripoint_mnt_veh& p,
-    tripoint_rel_ms& q) {
-    tileray tdir(dir);
-    tdir.advance(p.x() - pivot.x());
-    q.x() = tdir.dx() + tdir.ortho_dx(p.y() - pivot.y());
-    q.y() = tdir.dy() + tdir.ortho_dy(p.y() - pivot.y());
-}
-
-TEST_CASE("check_vehicle_rotation_against_old", "[.]") {
-    clear_all_state();
-    const tripoint_bub_ms test_origin(60, 60, 0);
-    const auto vehicle_origin = test_origin;
-    vehicle* veh_ptr = get_map().add_vehicle(vproto_id("bicycle"), vehicle_origin, 0_degrees, 0, 0);
-    const tripoint_mnt_veh pivot;
-
-    for (int dir = 0; dir < 24; dir++) {
-        for (int x = -5; x <= 5; x++) {
-            for (int y = -5; y <= 5; y++) {
-                tripoint_mnt_veh p = {x, y, 0};
-                point_rel_ms oldRes;
-                veh_ptr->coord_translate(15_degrees * dir, pivot, p, oldRes);
-
-                tripoint_rel_ms newRes;
-                test_coord_translate(15_degrees * dir, pivot, p, newRes);
-
-                CHECK(oldRes.x() == newRes.x());
-                CHECK(oldRes.y() == newRes.y());
-            }
-        }
-    }
-}
-
+/// A square found from a mount point leads back to that mount point, whatever way the vehicle
+/// faces.
 TEST_CASE("vehicle_rotation_reverse") {
     clear_all_state();
     const tripoint_bub_ms test_origin(60, 60, 0);
     const auto vehicle_origin = test_origin;
     vehicle* veh_ptr = get_map().add_vehicle(vproto_id("bicycle"), vehicle_origin, 0_degrees, 0, 0);
-    const tripoint_mnt_veh pivot;
+    REQUIRE(veh_ptr != nullptr);
 
-    for (int dir = 0; dir < 24; dir++) {
-        for (int x = -5; x <= 5; x++) {
-            for (int y = -5; y <= 5; y++) {
-                tripoint_mnt_veh p = {x, y, 0};
-                point_rel_ms result;
-                veh_ptr->coord_translate(15_degrees * dir, pivot, p, result);
-
-                tripoint_mnt_veh reversed;
-                veh_ptr->coord_translate_reverse(
-                    15_degrees * dir, pivot, tripoint_rel_ms(result, 0), reversed);
-
-                CHECK(reversed.x() == p.x());
-                CHECK(reversed.y() == p.y());
+    for (const auto step : std::views::iota(0, 24)) {
+        veh_ptr->set_facing_and_pivot(15_degrees * step, tripoint_mnt_veh(), false);
+        for (const auto x : std::views::iota(-5, 6)) {
+            for (const auto y : std::views::iota(-5, 6)) {
+                const auto mount = tripoint_mnt_veh{x, y, 0};
+                CAPTURE(step, mount);
+                CHECK(veh_ptr->bubble_to_mount(veh_ptr->mount_to_bubble(mount)) == mount);
             }
         }
     }

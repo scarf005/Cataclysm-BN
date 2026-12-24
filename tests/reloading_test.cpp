@@ -229,14 +229,14 @@ TEST_CASE("reload_gun_with_swappable_magazine", "[reload],[gun]") {
 
     gun.put_in(std::move(mag));
 
-    int gun_pos = dummy.inv_position_by_type(itype_glock_19);
-    REQUIRE(gun_pos != INT_MIN);
-    item& glock = dummy.i_at(gun_pos);
     // We're expecting the magazine to end up in the inventory.
-    REQUIRE(avatar_funcs::unload_item(dummy, glock));
-    int magazine_pos = dummy.inv_position_by_type(itype_glockmag);
-    REQUIRE(magazine_pos != INT_MIN);
-    item& magazine = dummy.inv_find_item(magazine_pos);
+    REQUIRE(avatar_funcs::unload_item(dummy, gun));
+    const auto magazines = dummy.items_with([](const item& it) {
+        return it.typeId() == itype_glockmag;
+    });
+    REQUIRE(magazines.size() == 1);
+    REQUIRE(dummy.inv_position_by_item(magazines.front()) != INT_MIN);
+    auto& magazine = *magazines.front();
     REQUIRE(magazine.ammo_remaining() == 0);
 
     int ammo_pos = dummy.inv_position_by_item(&ammo);

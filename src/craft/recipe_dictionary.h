@@ -157,9 +157,6 @@ public:
     /** Find nested recipe groups */
     auto nested() const -> std::vector<const recipe*>;
 
-    /** Find expanded recipes */
-    auto expanded() const -> std::vector<const recipe*>;
-
     /** Find recipes matching query (left anchored partial matches are supported) */
     auto search(
         const search_type key, const std::string& txt, const std::function<bool(int)>* cond,

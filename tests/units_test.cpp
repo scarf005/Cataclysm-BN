@@ -94,8 +94,6 @@ TEST_CASE("fahrenheit_deltas_preserve_fractional_celsius", "[units][bodytemp]") 
     CHECK(units::from_fahrenheit_delta(-1) == units::from_millidegree_celsius_delta(-555));
     CHECK(9_f_delta == 5_c_delta);
     CHECK(units::from_fahrenheit_delta(0) == 0_c_delta);
-    CHECK(units::to_fahrenheit_delta(2.5_c_delta) == 4);
-    CHECK(units::to_fahrenheit_delta<double>(2.5_c_delta) == Approx(4.5));
     CHECK(units::to_millidegree_celsius_delta(units::from_fahrenheit_delta(0.9)) == Approx(500));
 }
 

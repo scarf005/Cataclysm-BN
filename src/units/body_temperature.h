@@ -45,12 +45,6 @@ constexpr auto to_millidegree_celsius_delta(
 }
 
 template <typename value_type>
-constexpr auto to_fahrenheit_delta(
-    const quantity<value_type, temperature_delta_in_millidegree_celsius_tag>& v) -> value_type {
-    return to_millidegree_celsius_delta(v) * 9.0 / 5000.0;
-}
-
-template <typename value_type>
 constexpr auto from_legacy_bodypart_temp(const value_type temp) -> units::temperature {
     return units::from_millidegree_celsius(27000.0 + temp * 2.0);
 }

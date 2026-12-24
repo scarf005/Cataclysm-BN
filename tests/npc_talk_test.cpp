@@ -26,6 +26,7 @@
 #include "utils/string_formatter.h"
 #include "utils/string_id.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 #include <sstream>
@@ -809,8 +810,15 @@ TEST_CASE("npc_talk_effects_advanced", "[npc_talk]") {
         REQUIRE(player_character.cash == 1000);
         REQUIRE(has_item(player_character, "bottle_plastic", 1));
         REQUIRE(has_beer_bottle(player_character, 2));
-        REQUIRE(player_character.wield(player_character.i_at(
-            player_character.inv_position_by_type(itype_id("bottle_glass")))));
+        const auto bottles = player_character.items_with([](const item& it) {
+            return it.is_container();
+        });
+        REQUIRE(bottles.size() == 2);
+        // The glass bottle is the heavier one.
+        const auto heavier = std::ranges::max_element(bottles, {}, [](const auto* bottle) {
+            return bottle->weight();
+        });
+        REQUIRE(player_character.wield(**heavier));
         talk_effect_t& effects = d.responses[1].success;
         effects.apply(d);
         CHECK_FALSE(has_item(player_character, "bottle_plastic", 1));

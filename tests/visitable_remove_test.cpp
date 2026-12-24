@@ -309,12 +309,9 @@ TEST_CASE("visitable_remove", "[visitable]") {
 
                 AND_WHEN("the final water is removed") {
                     std::vector<detached_ptr<item>> del;
-                    p.remove_all_items_with([&liquid_id, &del](detached_ptr<item>&& e) {
-                        if (e->typeId() == liquid_id) {
-                            del.push_back(std::move(e));
-                            return detached_ptr<item>();
-                        }
-                        return std::move(e);
+                    p.remove_items_with([&liquid_id, &del](detached_ptr<item>&& e) {
+                        if (e->typeId() == liquid_id) { del.push_back(std::move(e)); }
+                        return VisitResponse::NEXT;
                     });
 
                     THEN("no water remain in the players possession") {
@@ -370,12 +367,9 @@ TEST_CASE("visitable_remove", "[visitable]") {
 
         WHEN("all the bottles are removed") {
             std::vector<detached_ptr<item>> del;
-            sel.remove_all_items_with([&container_id, &del](detached_ptr<item>&& e) {
-                if (e->typeId() == container_id) {
-                    del.push_back(std::move(e));
-                    return detached_ptr<item>();
-                }
-                return std::move(e);
+            sel.remove_items_with([&container_id, &del](detached_ptr<item>&& e) {
+                if (e->typeId() == container_id) { del.push_back(std::move(e)); }
+                return VisitResponse::NEXT;
             });
 
             THEN("no bottles remain on the map") { REQUIRE(count_items(sel, container_id) == 0); }

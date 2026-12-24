@@ -259,8 +259,6 @@ auto octile_dist(point loc1, point loc2, int multiplier = 1) -> int;
 // get angle of direction represented by point
 auto atan2(point) -> units::angle;
 
-// Get the magnitude of the slope ranging from 0.0 to 1.0
-auto get_normalized_angle(point start, point end) -> float;
 auto continue_line(const std::vector<tripoint>& line, int distance) -> std::vector<tripoint>;
 auto squares_in_direction(point p1, point p2) -> std::vector<point>;
 // Returns a vector of squares adjacent to @from that are closer to @to than @from is.

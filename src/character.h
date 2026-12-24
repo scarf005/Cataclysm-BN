@@ -1106,8 +1106,6 @@ class Character : public Creature, public location_visitable<Character>
         /**Return list of available fuel for this bionic*/
         std::vector<itype_id> get_fuel_available( const bionic_id &bio ) const;
         /**Return available space to store specified fuel*/
-        int get_fuel_type_available( const itype_id &fuel ) const;
-        /**Return available space to store specified fuel*/
         int get_fuel_capacity( const itype_id &fuel ) const;
         /**Return total space to store specified fuel*/
         int get_total_fuel_capacity( const itype_id &fuel ) const;
@@ -1338,7 +1336,6 @@ class Character : public Creature, public location_visitable<Character>
         void inv_unsort();
 
         void inv_clear();
-        void dump_inv( std::vector<item *> &to );
 
         std::map<char, itype_id> &inv_assigned_invlet();
 
@@ -1355,11 +1352,6 @@ class Character : public Creature, public location_visitable<Character>
         void rust_iron_items();
 
         void inv_set_stack_favorite( int position, bool favorite );
-
-        const item &inv_find_item( int position ) const;
-        item &inv_find_item( int position );
-
-        int inv_position_by_type( const itype_id &type ) const;
 
         /**
          * Returns all equipped items that require a limb to be held.

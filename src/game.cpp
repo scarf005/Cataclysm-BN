@@ -941,23 +941,6 @@ auto avatar_knows_zlevel_transition_at( const avatar_remembers_stairs_at_options
 
 } // namespace
 
-std::optional<tripoint_bub_ms> game::find_local_stairs_leading_to( map &mp, const int z_after )
-{
-    const auto movez = z_after - get_levz();
-    const auto going_down = movez == -1;
-    const auto going_up = movez == 1;
-
-    //i tried 40, 80, and 100 here and got the same result almost every time? works for our purposes though
-    for( const auto &candidate : closest_points_first( u.bub_pos(), 80 ) ) {
-        if( avatar_knows_zlevel_transition_at( { .you = u, .here = mp, .candidate = candidate,
-                                               .going_up = going_up, .going_down = going_down } ) ) {
-            return candidate;
-        }
-    }
-
-    return std::nullopt;
-}
-
 auto game::suggest_auto_walk_to_stairs( Character &u, map &m, const std::string &direction ) -> bool
 {
     const auto can_autowalk_stairs = get_option<bool>( "SUGGEST_AUTOWALK_STAIRCASE" );

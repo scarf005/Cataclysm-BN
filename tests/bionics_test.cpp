@@ -283,8 +283,6 @@ TEST_CASE("microreactor_fuel_consumption", "[bionics] [reactor]") {
         setup_reactor(dummy, bio_reactor, 0);
         dummy.set_value(itype_plut_cell.str(), malformed_fuel_stock);
 
-        CHECK_NOTHROW(dummy.get_fuel_type_available(itype_plut_cell));
-        CHECK(dummy.get_fuel_type_available(itype_plut_cell) == 0);
         CHECK_NOTHROW(dummy.get_fuel_capacity(itype_plut_cell));
         CHECK_NOTHROW(dummy.update_fuel_storage(itype_plut_cell));
     }

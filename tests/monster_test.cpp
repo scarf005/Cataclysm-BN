@@ -344,12 +344,22 @@ static auto can_catch_player(
     return -1000;
 }
 
+namespace {
+
+/// The slope of a line that covers `offset`: 0 along an axis, 1 along a diagonal.
+auto slope_of(const point offset) -> float {
+    const auto [shorter, longer] = std::minmax({std::abs(offset.x), std::abs(offset.y)});
+    return longer == 0 ? 0.0F : static_cast<float>(shorter) / longer;
+}
+
+} // namespace
+
 // Verify that the named monster has the expected effective speed, not reduced
 // due to wasted motion from shambling.
 static void check_shamble_speed(
     const std::string& monster_type, const tripoint_bub_ms& destination) {
     // Scale the scaling factor based on the ratio of diagonal to cardinal steps.
-    const float slope = get_normalized_angle(point_zero, destination.raw().xy());
+    const auto slope = slope_of(destination.raw().xy());
     const float diagonal_multiplier = 1.0 + (get_option<bool>("CIRCLEDIST") ? (slope * 0.41) : 0.0);
     INFO(monster_type << " " << destination);
     // Wandering makes things nondeterministic, so look at the distribution rather than a target
@@ -390,7 +400,7 @@ static void test_moves_to_squares(const std::string& monster_type, const bool wr
                 // Bail out if we already have enough samples for this angle.
                 if (turns_at_angle[angle * 100].n() >= required_samples) { continue; }
                 // Scale the scaling factor based on the ratio of diagonal to cardinal steps.
-                const float slope = get_normalized_angle({50, 50}, {x, y});
+                const auto slope = slope_of({x - 50, y - 50});
                 const float diagonal_multiplier =
                     1.0 + (get_option<bool>("CIRCLEDIST") ? (slope * 0.41) : 0.0);
                 turns_at_angle[angle * 100].new_type();

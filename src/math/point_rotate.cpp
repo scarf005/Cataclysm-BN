@@ -4,24 +4,6 @@
 #include "overmap/omdata.h"
 #include "overmap/overmapbuffer.h"
 
-auto rotate(point p, point dim, int turns) -> point {
-    switch (turns) {
-        case 1:
-            return {dim.y - p.y - 1, p.x};
-        case 2:
-            // NOLINTNEXTLINE(cata-use-point-arithmetic)
-            return {dim.x - p.x - 1, dim.y - p.y - 1};
-        case 3:
-            return {p.y, dim.x - p.x - 1};
-        default:
-            return p;
-    }
-}
-
-auto rotate(const tripoint& p, point dim, int turns) -> tripoint {
-    return {rotate(p.xy(), dim, turns), p.z};
-}
-
 auto rotate_point_sm(const tripoint_bub_ms& p, const tripoint_bub_ms& orig, int turns)
     -> tripoint_bub_ms {
     const tripoint_rel_ms p_sm = p - orig.xy();

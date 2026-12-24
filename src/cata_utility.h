@@ -35,16 +35,6 @@ struct null_deleter {
 };
 
 /**
- * Round a floating point value down to the nearest integer
- *
- * Optimized floor function, similar to std::floor but faster.
- */
-inline int fast_floor( double v )
-{
-    return static_cast<int>( v ) - ( v < static_cast<int>( v ) );
-}
-
-/**
  * Round a value up at a given decimal place.
  *
  * @param val Value to be rounded.

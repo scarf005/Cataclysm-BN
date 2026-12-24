@@ -16,14 +16,6 @@ auto lru_cache<Key, Value>::get(const Key& pos, const Value& default_) const -> 
     return default_;
 }
 
-template <typename Key, typename Value> void lru_cache<Key, Value>::remove(const Key& pos) {
-    auto found = map.find(pos);
-    if (found != map.end()) {
-        ordered_list.erase(found->second);
-        map.erase(found);
-    }
-}
-
 template <typename Key, typename Value>
 void lru_cache<Key, Value>::insert(int limit, const Key& pos, const Value& t) {
     auto found = map.find(pos);

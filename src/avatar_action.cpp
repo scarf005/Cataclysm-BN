@@ -930,17 +930,6 @@ auto avatar_action::autoattack( avatar &you, map &m ) -> void
     attack_best_hostile( you, m );
 }
 
-auto avatar_action::handle_melee_action( const melee_action_callback &callback ) -> void
-{
-    if( g->manual_combat_mode ) {
-        callback();
-        return;
-    }
-
-    const melee::technique_prompt_suppression_guard suppress_technique_prompt;
-    callback();
-}
-
 auto avatar_action::melee_attack_while_handling_manual_combat_mode( avatar &you,
         Creature &target ) -> void
 {

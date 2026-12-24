@@ -266,33 +266,6 @@ typename location_vector<T>::iterator location_vector<T>::insert( typename
 }
 
 template<typename T>
-typename location_vector<T>::iterator location_vector<T>::insert( typename
-        location_vector<T>::iterator it,
-        typename std::vector<detached_ptr<T>>::iterator start,
-        typename std::vector<detached_ptr<T>>::iterator end )
-{
-    for( auto iter = start; iter != end; iter++ ) {
-        if( !*iter ) {
-            continue;
-        }
-        T *raw = iter->release();
-        //Only insert it if it's not already here
-        if( &*loc != raw->saved_loc ) {
-            raw->saved_loc = nullptr;
-            raw->set_location( &*loc );
-            if( destroyed ) {
-                raw->destroy_in_place();
-            }
-            it = location_vector<T>::iterator( contents.insert( it.it, raw ), *this );
-        } else {
-            raw->resolve_saved_loc();
-            raw->set_location( &*loc );
-        }
-    }
-    return it;
-}
-
-template<typename T>
 typename location_vector<T>::const_iterator location_vector<T>::begin() const
 {
     return location_vector<T>::const_iterator( contents.cbegin(), *this );
