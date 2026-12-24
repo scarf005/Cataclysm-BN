@@ -157,7 +157,7 @@ local spread_marloss = function(user)
   local spores = 0
   for _, pos in ipairs(gapi.closest_points_first(center, 4)) do
     if map:is_passable(pos) then
-      local distance = pos:rl_dist(center)
+      local distance = assert(pos:rl_dist(center))
       if gapi.x_in_y(1, distance) then marlossify(map, pos) end
       if not gapi.get_creature_at(pos) and one_in(10 + 5 * distance) and one_in(spores * 2) then
         local spore = gapi.place_critter_around(mon_spore, pos, 0)

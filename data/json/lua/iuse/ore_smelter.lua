@@ -2,7 +2,7 @@ local ui = require("lib.ui")
 
 local SMELTER_FULL = FurnId.new("f_ore_smelter_full")
 local SMELTER_EMPTY = FurnId.new("f_ore_smelter_empty")
-local REQ_FUEL = requirements.get("ore_smelter_fuel")
+local REQ_FUEL = assert(requirements.get("ore_smelter_fuel"))
 
 local SMELT_DURATION = TimeDuration.from_hours(4):to_turns()
 
@@ -54,15 +54,11 @@ local MSG_RETRIEVE = locale.gettext("You retrieve the materials from the smelter
 ---@param ores Item[]
 local function store_ores(map, pos, ores)
     local consumed_ores = {}
-    ---@type table<ItypeId, integer>
+    ---@type table<string, integer>
     local ores_per_type = {}
     for _, mtl_item in ipairs(ores) do
         local itm_type_str = mtl_item:get_type():str()
-        if ores_per_type[itm_type_str] == nil then
-            ores_per_type[itm_type_str] = 1
-        else
-            ores_per_type[itm_type_str] = ores_per_type[itm_type_str] + 1
-        end
+        ores_per_type[itm_type_str] = (ores_per_type[itm_type_str] or 0) + 1
         table.insert(consumed_ores, mtl_item)
     end
     for itm_type_str, ore_count in pairs(ores_per_type) do
@@ -113,7 +109,7 @@ end
 local examine_full = function(params)
     local map = gapi.get_map()
     local started_str = map:get_furn_var_at(params.pos, VKEY_STARTED)
-    local started_int = tonumber(started_str)
+    local started_int = math.tointeger(tonumber(started_str))
     local started_turns
     if started_int == nil then
         gdebug.log_error("Furniture did not have starting time.")
@@ -136,7 +132,7 @@ local examine_full = function(params)
         local var_ore_key = string.format(VKEY_RESOURCE_PREFIX, ore_type_str)
         local ore_amount_str = map:get_furn_var_at(params.pos, var_ore_key)
         if ore_amount_str and ore_amount_str ~= "" then
-            local ore_amount = tonumber(ore_amount_str)
+            local ore_amount = math.tointeger(tonumber(ore_amount_str))
             if ore_amount and ore_amount > 0 then
               local res_type = ORE_TO_RESULT[ore_type_str]
               map:create_item_at(params.pos, res_type, ore_amount)

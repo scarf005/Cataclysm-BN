@@ -1,15 +1,15 @@
 local storage = game.mod_storage[game.current_mod]
 
 ---@class mod_option
---- @field key string
---- @field name string
---- @field type type
---- @field min_val number
---- @field max_val number
---- @field desc string
---- @field default string | number | boolean
---- @field set_value function? -> nil
---- @field get_value function? -> number | string | boolean
+---@field key string
+---@field name string
+---@field type string
+---@field min_val number?
+---@field max_val number?
+---@field desc string
+---@field default string | number | boolean
+---@field set_value (fun(value: any))|nil
+---@field get_value (fun(): any)|nil
 
 ---@type mod_option
 local OPT_SPAWN_CHANCE = {
@@ -147,14 +147,14 @@ OPT_PULPING_CHANCE.get_value = function()
 end
 
 ---@class mod_options
---- @field spawn_chance mod_option
---- @field rare_chance mod_option
---- @field vanish_period_days mod_option
---- @field vanish_base_rate mod_option
---- @field pulping_enabled mod_option
---- @field pulping_civ_limit mod_option
---- @field pulping_radius mod_option
---- @field pulping_chance mod_option
+---@field spawn_chance mod_option
+---@field rare_chance mod_option
+---@field vanish_period_days mod_option
+---@field vanish_base_rate mod_option
+---@field pulping_enabled mod_option
+---@field pulping_civ_limit mod_option
+---@field pulping_radius mod_option
+---@field pulping_chance mod_option
 
 ---@type mod_options
 local export_options = {

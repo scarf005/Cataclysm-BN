@@ -83,6 +83,7 @@ end
 
 local items = {}
 
+---@param params ItemUseParams
 items.ANTICONVULSANT = function(params)
   local user = params.user
   tell(user, { text = locale.gettext("You take some anticonvulsant medication.") })
@@ -98,6 +99,7 @@ items.ANTICONVULSANT = function(params)
   return charges_to_use(params.item)
 end
 
+---@param params ItemUseParams
 items.POISON = function(params)
   local user = params.user
   if user:has_trait(trait_eatdead) then return charges_to_use(params.item) end
@@ -205,6 +207,7 @@ items.ANTIFUNGAL = dry(function(params)
   return charges_to_use(params.item)
 end)
 
+---@param params ItemUseParams
 items.ANTIBIOTIC = function(params)
   local user = params.user
   user:add_msg_player_or_npc(
@@ -238,6 +241,7 @@ items.EYEDROPS = dry(function(params)
   return charges_to_use(item)
 end)
 
+---@param params ItemUseParams
 items.THORAZINE = function(params)
   local user = params.user
   if user:has_effect(effect_took_thorazine) then
@@ -258,6 +262,7 @@ items.THORAZINE = function(params)
   return charges_to_use(params.item)
 end
 
+---@param params ItemUseParams
 items.PROZAC = function(params)
   local user = params.user
   if user:has_effect(effect_took_prozac) then
@@ -272,6 +277,7 @@ items.PROZAC = function(params)
   return charges_to_use(params.item)
 end
 
+---@param params ItemUseParams
 items.INHALER = function(params)
   local user = params.user
   user:add_msg_player_or_npc(
@@ -292,6 +298,7 @@ items.INHALER = function(params)
   return charges_to_use(params.item)
 end
 
+---@param params ItemUseParams
 items.OXYGEN_BOTTLE = function(params)
   local user = params.user
   local name = name_of(params.item)
@@ -315,6 +322,7 @@ items.OXYGEN_BOTTLE = function(params)
   return charges_to_use(params.item)
 end
 
+---@param params ItemUseParams
 items.JET_INJECTOR = function(params)
   local user = params.user
   if not params.item:ammo_sufficient() then
@@ -335,6 +343,7 @@ items.JET_INJECTOR = function(params)
   return charges_to_use(params.item)
 end
 
+---@param params ItemUseParams
 items.MEDITATE = function(params)
   local user = params.user
   if user:is_mounted() then
@@ -350,6 +359,7 @@ items.MEDITATE = function(params)
   return charges_to_use(params.item)
 end
 
+---@param params ItemUseParams
 items.PHEROMONE = function(params)
   local user = params.user
   local pos = params.pos
@@ -442,15 +452,16 @@ items.XANAX = function(params)
 end
 
 ---@class AlcoholStrength
----@field lasts integer How long the drink lasts, in seconds.
----@field per_strength integer What each point of strength takes off, in seconds.
----@field metabolized integer `lasts` for a character who digests alcohol.
+---@field lasts integer @How long the drink lasts, in seconds.
+---@field per_strength integer @What each point of strength takes off, in seconds.
+---@field metabolized integer @`lasts` for a character who digests alcohol.
 ---@field metabolized_per_strength integer
----@field tolerance integer What tolerance takes off, and what a light weight adds.
+---@field tolerance integer @What tolerance takes off, and what a light weight adds.
 
 ---@param strength AlcoholStrength
 ---@return fun(params: ItemUseParams): integer
 local alcohol = function(strength)
+  ---@param params ItemUseParams
   return function(params)
     local user = params.user
     local seconds = strength.lasts - strength.per_strength * user.str_max
@@ -816,7 +827,7 @@ items.BLOOD_DRAW = function(params)
     local kind = corpse:get_mtype():obj()
     local field = kind:get_blood_type()
     if field and field:obj().has_acid then return keep_acid(syringe, user) end
-    local blood = gapi.create_item(kind:get_blood_item(), -1)
+    local blood = gapi.create_item(assert(kind:get_blood_item()), -1)
     blood:set_age(corpse:age())
     return keep_drawn(syringe, blood)
   end

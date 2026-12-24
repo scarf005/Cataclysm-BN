@@ -7,6 +7,8 @@ local flag_hidden_hallu = JsonFlagId.new("HIDDEN_HALLU")
 
 local season_winter = 3
 
+---@param chance integer
+---@return boolean
 local one_in = function(chance) return gapi.rng(0, chance - 1) == 0 end
 
 ---@param map Map
@@ -72,6 +74,17 @@ local find_flag_near = function(pos, flag)
   end
 end
 
+---Adds an entry to a menu. The menu returns the place of the chosen entry, counted from 0.
+---@param menu UiList
+---@param opts { text: string, enable: boolean?, hotkey: string? }
+local add_choice = function(menu, opts)
+  local index = #menu.entries
+  menu:add(index, opts.text)
+  local entry = assert(menu.entries[index + 1])
+  if opts.enable ~= nil then entry.enable = opts.enable end
+  if opts.hotkey then entry:set_hotkey(opts.hotkey) end
+end
+
 ---@param map Map
 ---@param pos TripointBubMs
 ---@return string
@@ -115,5 +128,6 @@ return {
   look = look,
   tell = tell,
   fill = fill,
+  add_choice = add_choice,
   harvest = harvest,
 }

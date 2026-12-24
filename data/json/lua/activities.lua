@@ -1,6 +1,8 @@
 -- Turns and ends of the activities that name one of these keys as `on_turn` or `on_finish` in
 -- player_activities.jsonc.
 
+local fill = require("lua/examine_common").fill
+
 local act_multiple_chop_trees = ActivityTypeId.new("ACT_MULTIPLE_CHOP_TREES")
 local act_multiple_fish = ActivityTypeId.new("ACT_MULTIPLE_FISH")
 local act_tidy_up = ActivityTypeId.new("ACT_TIDY_UP")
@@ -168,10 +170,15 @@ end
 ---@return integer
 local share_work = function(user, moves) return moves * (10 - #user:get_crafting_helpers(3)) // 10 end
 
+---The tile an activity works on.
+---@param params LuaActivityCallbackParams
+---@return TripointBubMs
+local place_of = function(params) return gapi.abs_to_bub((assert(params.pos, "the activity has no place"))) end
+
 ---@param params LuaActivityCallbackParams
 ---@param opts { id: string, variant: string, volume: string, clip_volume: string?, clip_percent: integer?, category: string, text: string, interval: TimeDuration? }
 local make_noise = function(params, opts)
-  local pos = gapi.abs_to_bub(params.pos)
+  local pos = place_of(params)
   local percent = opts.clip_percent or gapi.get_heard_volume(pos, opts.clip_volume or opts.volume)
   gapi.play_activity_sound(opts.id, opts.variant, percent)
   -- A sound each turn would be too much.
@@ -197,7 +204,7 @@ local mark_result = function(user, item) item:set_var_str("activity_var", user.n
 local finish_mining = function(params, texts)
   local user = params.user
   local map = gapi.get_map()
-  local pos = gapi.abs_to_bub(params.pos)
+  local pos = place_of(params)
   tire_digger(params)
   params.activity:set_to_null()
   user:add_msg_player_or_npc(MsgType.good, texts.player, texts.npc)
@@ -233,15 +240,6 @@ local tell_user = function(user, ...)
   if user:is_avatar() then gapi.add_msg(...) end
 end
 
----Fills the numbered places of a text, such as `%1$s`, which a translation can reorder.
----@param text string
----@param ... string
----@return string
-local fill = function(text, ...)
-  local values = { ... }
-  return (text:gsub("%%(%d)%$s", function(index) return values[math.tointeger(index)] end))
-end
-
 ---Work on many tiles that sent the fisher here ends by tidying up.
 ---@param user Character
 local stop_zone_fishing = function(user)
@@ -256,7 +254,7 @@ local catch_fish = function(user)
   local map = gapi.get_map()
   local pos = user:get_pos_ms()
   local group = monster_groups.get_monsters_from_group(MonsterGroupId.new("GROUP_FISH"))
-  local fish = group[gapi.rng(1, #group)]
+  local fish = assert(group[gapi.rng(1, #group)], "GROUP_FISH is empty")
   map:create_corpse_at(pos, fish, gapi.current_turn() + TimeDuration.from_turns(gapi.rng(0, 3 * 60 * 60)))
   tell_user(user, MsgType.good, string.format(locale.gettext("You caught a %s."), fish:obj():nname(1)))
   for _, item in pairs(map:get_items_at(pos):items()) do
@@ -292,7 +290,7 @@ end
 activities.FORAGE_FINISH = function(params)
   local user = params.user
   local map = gapi.get_map()
-  local bush = map:abs_to_bub(params.pos)
+  local bush = place_of(params)
   -- The forager may have been moved away from the bush.
   if user:get_pos_ms():square_dist(bush) > 1 then return end
 
@@ -437,7 +435,7 @@ end
 ---@param params LuaActivityCallbackParams
 activities.CLEAR_RUBBLE_FINISH = function(params)
   local map = gapi.get_map()
-  local pos = gapi.abs_to_bub(params.pos)
+  local pos = place_of(params)
   local rubble = map:get_furn_at(pos):obj()
   if params.user:is_avatar() then
     gapi.add_msg(MsgType.info, string.format(locale.gettext("You clear up the %s."), rubble:name()))
@@ -464,7 +462,7 @@ activities.BURROW_FINISH = function(params)
   tire_digger(params)
   params.activity:set_to_null()
   if params.user:is_avatar() then gapi.add_msg(MsgType.good, locale.gettext("You finish burrowing.")) end
-  gapi.get_map():destroy(gapi.abs_to_bub(params.pos), true)
+  gapi.get_map():destroy(place_of(params), true)
 end
 
 ---@param params LuaActivityCallbackParams
@@ -511,7 +509,7 @@ end
 ---@param params LuaActivityCallbackParams
 activities.CHURN_FINISH = function(params)
   if params.user:is_avatar() then gapi.add_msg(locale.gettext("You finish churning up the earth here.")) end
-  gapi.get_map():set_ter_at(gapi.abs_to_bub(params.pos), TerId.new("t_dirtmound"):int_id())
+  gapi.get_map():set_ter_at(place_of(params), TerId.new("t_dirtmound"):int_id())
   params.user:resume_multi_activity()
 end
 
@@ -531,7 +529,7 @@ end
 ---@param params LuaActivityCallbackParams
 activities.FILL_PIT_FINISH = function(params)
   local map = gapi.get_map()
-  local pos = gapi.abs_to_bub(params.pos)
+  local pos = place_of(params)
   local pit = map:get_ter_at(pos):obj()
   map:set_ter_at(pos, pit.fill_result:int_id())
   tire(params.user, {
@@ -547,21 +545,20 @@ activities.FILL_PIT_FINISH = function(params)
 end
 
 ---@param params LuaActivityCallbackParams
-activities.PRY_NAILS_TURN = function(params)
-  gapi.play_activity_sound("tool", "hammer", gapi.get_heard_volume(gapi.abs_to_bub(params.pos), "70 dB"))
-end
+activities.PRY_NAILS_TURN =
+  function(params) gapi.play_activity_sound("tool", "hammer", gapi.get_heard_volume(place_of(params), "70 dB")) end
 
 ---@param params LuaActivityCallbackParams
 activities.PRY_NAILS_FINISH = function(params)
   local user = params.user
   local map = gapi.get_map()
-  local pos = gapi.abs_to_bub(params.pos)
+  local pos = place_of(params)
   local boards = map:get_ter_at(pos):obj()
   if user:is_avatar() then gapi.add_msg(locale.gettext("You pry out the nails from the terrain.")) end
   user:practice(skill_fabrication, 1, 1, false)
   local nails, planks = table.unpack(boards:nail_pull_items())
-  map:create_item_at(user:get_pos_ms(), item_nail, nails)
-  create_items(user:get_pos_ms(), { id = item_plank, count = planks })
+  map:create_item_at(user:get_pos_ms(), item_nail, assert(nails))
+  create_items(user:get_pos_ms(), { id = item_plank, count = assert(planks) })
   map:set_ter_at(pos, boards.nail_pull_result:int_id())
 end
 
@@ -581,7 +578,7 @@ end
 activities.CHOP_LOGS_FINISH = function(params)
   local user = params.user
   local map = gapi.get_map()
-  local pos = gapi.abs_to_bub(params.pos)
+  local pos = place_of(params)
   local wood = map:get_ter_at(pos):obj():str_id():str()
   local yields = {}
   if wood == "t_trunk" then
@@ -612,13 +609,13 @@ end
 ---@param params LuaActivityCallbackParams
 activities.CHOP_PLANKS_FINISH = function(params)
   local user = params.user
-  local pos = gapi.abs_to_bub(params.pos)
+  local pos = place_of(params)
   local tell = function(...)
     if user:is_avatar() then gapi.add_msg(...) end
   end
   -- Fabrication gives more planks from a log.
-  local planks = math.modf(gapi.normal_roll(2 + user:get_skill_level(skill_fabrication), 1))
-  planks = math.tointeger(planks)
+  local rolled = math.modf(gapi.normal_roll(2 + user:get_skill_level(skill_fabrication), 1))
+  local planks = assert(math.tointeger(rolled))
   local wasted = max_planks_per_log - planks
   local splinters = gapi.rng(wasted, wasted * 3)
   planks = math.min(planks, max_planks_per_log)
@@ -667,7 +664,7 @@ end
 ---@param params LuaActivityCallbackParams
 activities.HOTWIRE_CAR_FINISH = function(params)
   local x, y, skill = table.unpack(params.activity.values)
-  local pos = gapi.abs_to_bub(TripointAbsMs.new(x, y, params.user:get_pos_ms().z))
+  local pos = gapi.abs_to_bub(TripointAbsMs.new(assert(x), assert(y), params.user:get_pos_ms().z))
   local vehicle = gapi.get_map():get_vehicle_at(pos)
   if not vehicle then
     gdebug.log_error("hotwiring: the vehicle is gone")
@@ -692,7 +689,7 @@ end
 ---@param params LuaActivityCallbackParams
 activities.MAKE_ZLAVE_FINISH = function(params)
   local user = params.user
-  local body
+  local body ---@type Item?
   for _, item in pairs(gapi.get_map():get_items_at(user:get_pos_ms()):items()) do
     if item:display_name(1) == params.activity.str_values[1] then body = item end
   end
@@ -709,7 +706,7 @@ activities.MAKE_ZLAVE_FINISH = function(params)
   local tell = function(type, text)
     if user:is_avatar() then gapi.add_msg(type, text) end
   end
-  local success = params.activity.values[1]
+  local success = params.activity.values[1] or 0
   if success > 0 then
     practice(2, 5)
     tell(
@@ -816,8 +813,8 @@ end
 activities.PLANT_SEED_FINISH = function(params)
   local user = params.user
   local map = gapi.get_map()
-  local pos = gapi.abs_to_bub(params.pos)
-  local id = ItypeId.new(params.activity.str_values[1])
+  local pos = place_of(params)
+  local id = ItypeId.new((assert(params.activity.str_values[1], "planting: no seed")))
   local seed_type = id:obj()
   local seed = user:use_one(id)
   if seed then
@@ -887,15 +884,13 @@ end
 activities.CHOP_TREE_FINISH = function(params)
   local user = params.user
   local map = gapi.get_map()
-  local pos = gapi.abs_to_bub(params.pos)
-  local direction = TripointRelMs.new(0, 0, 0)
+  local pos = place_of(params)
+  local direction = TripointRelMs.new(0, 0, 0) ---@type TripointRelMs?
   if not user:is_npc() then
     if user:get_backlog_activity() ~= act_multiple_chop_trees then
-      local chosen
       repeat
-        chosen = gapi.choose_direction(locale.gettext("Select a direction for the tree to fall in."))
-      until chosen
-      direction = chosen
+        direction = gapi.choose_direction(locale.gettext("Select a direction for the tree to fall in."))
+      until direction
     end
   elseif not gapi.get_creature_at(pos) and not map:get_vehicle_at(pos) then
     -- An NPC lets the tree fall to any of the nine tiles around it.
@@ -905,6 +900,7 @@ activities.CHOP_TREE_FINISH = function(params)
 
   local to_x = gapi.rng(-1, 1)
   local to_y = gapi.rng(-1, 1)
+  direction = assert(direction)
   local to = pos + TripointRelMs.new(3 * direction.x + to_x, 3 * direction.y + to_y, 0)
   local trunk = TerId.new("t_trunk"):int_id()
   for _, p in ipairs(gapi.line_to(pos, to, gapi.rng(1, 8))) do
@@ -932,8 +928,7 @@ end
 ---@param params LuaActivityCallbackParams
 activities.START_ENGINES_FINISH = function(params)
   params.activity:set_to_null()
-  local vehicle = gapi.get_remote_vehicle()
-    or (params.pos and gapi.get_map():get_vehicle_at(gapi.abs_to_bub(params.pos)))
+  local vehicle = gapi.get_remote_vehicle() or (params.pos and gapi.get_map():get_vehicle_at(place_of(params)))
   if not vehicle then return end
 
   local attempted, fuelled_attempted, started, fuelled_started, other_started = 0, 0, 0, 0, 0
@@ -956,7 +951,7 @@ activities.START_ENGINES_FINISH = function(params)
   end
   vehicle:set_engine_on(started > 0)
 
-  local say = function(text, ...) gapi.add_msg(string.format(text, vehicle:name()), ...) end
+  local say = function(text) gapi.add_msg(string.format(text, vehicle:name())) end
   if attempted == 0 then
     gapi.add_msg(MsgType.info, string.format(locale.gettext("The %s doesn't have an engine!"), vehicle:name()))
   elseif fuelled_attempted == 0 then
@@ -1009,7 +1004,7 @@ activities.TRAIN_FINISH = function(params)
     local xp = string.unpack("f", string.pack("f", studying:exp_modifier(user) * (params.activity.values[1] or 0)))
     local whole, rest = math.modf(xp)
     if rest > 0 and gapi.x_in_y(rest, 1) then whole = whole + 1 end
-    studying:gain_exp(math.tointeger(whole))
+    studying:gain_exp(assert(math.tointeger(whole)))
     tell_user(
       user,
       MsgType.good,
@@ -1070,7 +1065,7 @@ activities.TRAIN_SKILL_TURN = function(params)
   local tool = activity:get_power_tool()
   if not tool then return fail("training: the tool is gone") end
   local charges = tool.charges
-  local number = function(key) return math.tointeger(tonumber(user:get_value(key)) or 0) end
+  local number = function(key) return math.tointeger(tonumber(user:get_value(key))) or 0 end
   local interval = number("training_iuse_skill_interval")
   if interval <= 0 then return fail("training_iuse_skill_interval is invalid") end
 
@@ -1142,10 +1137,16 @@ local cut_tile = function(pos, kind)
   local map = gapi.get_map()
   local furn = map:get_furn_at(pos):obj()
   local has_furn = furn:str_id():str() ~= "f_null"
-  local tile = has_furn and furn or map:get_ter_at(pos):obj()
-  local data = tile:get_cut_data(kind)
+  local ter = map:get_ter_at(pos):obj()
+  local data
+  if has_furn then
+    data = furn:get_cut_data(kind)
+  else
+    data = ter:get_cut_data(kind)
+  end
   if not data or not data.result:is_valid() then
-    gdebug.log_warn(string.format("%s: cannot cut %s", kind, tile:str_id():str()))
+    local name = has_furn and furn:str_id():str() or ter:str_id():str()
+    gdebug.log_warn(string.format("%s: cannot cut %s", kind, name))
     return nil
   end
   if has_furn then
@@ -1197,7 +1198,7 @@ end
 
 ---@param params LuaActivityCallbackParams
 activities.HACKSAW_FINISH = function(params)
-  local pos = gapi.abs_to_bub(params.pos)
+  local pos = place_of(params)
   local data = cut_tile(pos, "hacksaw")
   if not data then return end
   drop_byproducts(pos, { byproducts = data.byproducts })
@@ -1211,7 +1212,7 @@ end
 
 ---@param params LuaActivityCallbackParams
 activities.BOLTCUT_FINISH = function(params)
-  local pos = gapi.abs_to_bub(params.pos)
+  local pos = place_of(params)
   local data = cut_tile(pos, "boltcut")
   if not data then return end
   gapi.sound({
@@ -1243,7 +1244,7 @@ end
 ---@param params LuaActivityCallbackParams
 activities.OXYTORCH_FINISH = function(params)
   local map = gapi.get_map()
-  local pos = gapi.abs_to_bub(params.pos)
+  local pos = place_of(params)
   local data = cut_tile(pos, "oxytorch")
   if not data then return end
   -- A cut wall can reject items with no free tile nearby. The rest lands at the feet of the worker.
@@ -1257,17 +1258,24 @@ activities.OXYTORCH_FINISH = function(params)
   tell_cut(params.user, data)
 end
 
+---The dug tile and the tile for the spoil.
+---@param params LuaActivityCallbackParams
+---@return TripointBubMs, TripointBubMs
+local dug_places = function(params)
+  local pos, deposit = table.unpack(params.activity.coords)
+  return gapi.abs_to_bub(assert(pos)), gapi.abs_to_bub(assert(deposit))
+end
+
 ---Leaves the dug terrain and its spoil, and tires the digger. The dug tile and the tile for the spoil are
 ---coords, the new terrain and the item group of the spoil str_values.
 ---@param params LuaActivityCallbackParams
 ---@return string name of the new terrain
 local finish_digging = function(params)
   local map = gapi.get_map()
-  local pos, deposit = table.unpack(params.activity.coords)
+  local pos, deposit = dug_places(params)
   local result, spoil = table.unpack(params.activity.str_values)
-  pos = gapi.abs_to_bub(pos)
-  map:set_ter_at(pos, TerId.new(result):int_id())
-  map:create_item_group_at(gapi.abs_to_bub(deposit), spoil)
+  map:set_ter_at(pos, TerId.new(assert(result)):int_id())
+  map:create_item_group_at(deposit, assert(spoil))
   tire(params.user, { moves = params.activity.moves_total, kcal = 80, thirst = 720, fatigue = 360, stamina = 10 })
   return map:get_ter_at(pos):obj():name()
 end
@@ -1294,7 +1302,7 @@ local exhume = function(user, opts)
   local map = gapi.get_map()
   local coffin = "f_coffin_c"
   if one_in(10) then
-    local id = grave_monsters[gapi.rng(1, #grave_monsters)]
+    local id = assert(grave_monsters[gapi.rng(1, #grave_monsters)])
     gapi.place_critter_around(MonsterTypeId.new(id), opts.deposit, 0)
     coffin = "f_coffin_o"
     tell_user(user, MsgType.warning, locale.gettext("Something crawls out of the coffin!"))
@@ -1313,10 +1321,9 @@ activities.DIG_TURN = function(params) dig_noise(params, "60 dB") end
 
 ---@param params LuaActivityCallbackParams
 activities.DIG_FINISH = function(params)
-  local pos, deposit = table.unpack(params.activity.coords)
-  pos = gapi.abs_to_bub(pos)
+  local pos, deposit = dug_places(params)
   local grave = gapi.get_map():get_ter_at(pos):str_id():str() == "t_grave"
-  if grave then exhume(params.user, { pos = pos, deposit = gapi.abs_to_bub(deposit) }) end
+  if grave then exhume(params.user, { pos = pos, deposit = deposit }) end
   local name = finish_digging(params)
   tell_user(
     params.user,
@@ -1336,7 +1343,7 @@ activities.DIG_CHANNEL_FINISH = function(params)
 end
 
 ---@param params LuaActivityCallbackParams
-activities.TOGGLE_GATE_FINISH = function(params) gapi.toggle_gate(gapi.abs_to_bub(params.pos)) end
+activities.TOGGLE_GATE_FINISH = function(params) gapi.toggle_gate(place_of(params)) end
 
 ---Sounds an alarm at the feet of the user.
 ---@param user Character
@@ -1366,7 +1373,7 @@ end
 ---The lock on a tile: what is in the way of it, how to open it and what the player reads then. Nil if
 ---there is none to pick.
 ---@param pos TripointBubMs
----@return { open: fun(), message: string, vehicle: Vehicle? }?
+---@return { open: fun(), message: string, vehicle: WrappedVehicle? }?
 local find_lock = function(pos)
   local map = gapi.get_map()
   local furn = map:get_furn_at(pos):obj()
@@ -1377,17 +1384,19 @@ local find_lock = function(pos)
     if not map:has_vehicle_part_with_feature_at(pos, "DOOR_LOCKING", true) then return nil end
     return { open = function() map:unlock_vehicle_door_at(pos) end, message = text, vehicle = vehicle }
   end
-  local tile = has_furn and furn or map:get_ter_at(pos):obj()
-  if tile.lockpick_result:is_null() then return nil end
-  local message = tile:lockpick_message()
+  local ter = map:get_ter_at(pos):obj()
+  local open, message
+  if has_furn then
+    if furn.lockpick_result:is_null() then return nil end
+    open = function() map:set_furn_at(pos, furn.lockpick_result:int_id()) end
+    message = furn:lockpick_message()
+  else
+    if ter.lockpick_result:is_null() then return nil end
+    open = function() map:set_ter_at(pos, ter.lockpick_result:int_id()) end
+    message = ter:lockpick_message()
+  end
   return {
-    open = function()
-      if has_furn then
-        map:set_furn_at(pos, tile.lockpick_result:int_id())
-      else
-        map:set_ter_at(pos, tile.lockpick_result:int_id())
-      end
-    end,
+    open = open,
     message = message ~= "" and message or text,
     vehicle = vehicle,
   }
@@ -1398,7 +1407,7 @@ end
 activities.LOCKPICK_FINISH = function(params)
   local user = params.user
   local map = gapi.get_map()
-  local pos = gapi.abs_to_bub(params.pos)
+  local pos = place_of(params)
   local tool = params.activity.tools[1]
   local bionic_tool = params.activity.str_values[1] or ""
   local pick = tool
@@ -1414,7 +1423,7 @@ activities.LOCKPICK_FINISH = function(params)
   local quality = pick:get_quality("LOCKPICK") - pick:get_damage() / 2000
   local pick_roll = math.floor(math.max(0, 5 * (1.3 ^ skill + quality) + user.dex_cur / 4))
   local lock_roll = gapi.rng(1, 120)
-  local practice = 0
+  local practice = 0 ---@type number
   local destroyed = false
   if perfect or pick_roll >= lock_roll then
     practice = lock_roll
@@ -1479,7 +1488,7 @@ end
 activities.HACKING_FINISH = function(params)
   local user = params.user
   local map = gapi.get_map()
-  local pos = gapi.abs_to_bub(params.pos)
+  local pos = place_of(params)
   user:practice(skill_computer, 20, max_skill_to_practice, false)
   -- Four points of intelligence are worth one skill level, counted from 8.
   local insight = user.int_cur - 8

@@ -54,7 +54,7 @@ local fmt_function_signature = function(arg_list, ret_type, class_name, meta)
   end
 
   local params_str = table.concat(params, ", ")
-  local lua_ret_type = map_cpp_type_to_lua(ret_type, false)
+  local lua_ret_type = get_meta_return(meta) or map_cpp_type_to_lua(ret_type, false)
   local ret_str = ""
   if lua_ret_type ~= "nil" then ret_str = ": " .. lua_ret_type end
 
@@ -215,7 +215,7 @@ local fmt_function_field = function(member, class_name)
   if member.comment and member.comment ~= "" then
     ---@param m string
     local op = function(m)
-      if string.match(m, "^@param") or is_luals_metadata_line(m) then return nil end
+      if string.match(m, "^@param") or string.match(m, "^@return") or is_luals_metadata_line(m) then return nil end
       return m
     end
     ret = ret .. " @" .. string_concat_matches(member.comment, "([^\r\n]+)", "<br />", op)
@@ -613,6 +613,15 @@ doc_gen_func.impl = function()
 ---@field on_pickup? fun(params: ItemStateParams)
 ---@field on_drop? fun(params: ItemStateParams): boolean
 
+---@class ItrapParams
+---@field target Character
+---@field trap any
+---@field pos TripointBubMs
+
+---@class ItrapFunctionTable
+---@field can_trigger? fun(params: ItrapParams): boolean
+---@field on_trigger? fun(params: ItrapParams)
+
 ---@class IconsumeFunctionTable
 ---@field on_get_consume_values? fun(params: ItemGetConsumeValuesParams) @changes the values the game shows and applies for this item; runs often, must have no side effects
 ---@field on_try_consume? fun(params: ItemTryConsumeParams): boolean @runs before the food's edibility checks and eat-confirmation prompt, or before medication is applied (even before the required-tool check); return false to interrupt the consume, modify params.nutrition/params.thirst/params.fun/params.fun_max to override them, set params.skip_cannibalism to true to skip the human-flesh consequence (overrides also affect the "eat anyway?" warnings); callback side effects persist even if the checks fail or the player declines
@@ -638,6 +647,7 @@ doc_gen_func.impl = function()
 ---@field iwieldable_functions table<string, IwieldableFunctionTable>
 ---@field iwearable_functions table<string, IwearableFunctionTable>
 ---@field iequippable_functions table<string, IequippableFunctionTable>
+---@field itrap_functions table<string, ItrapFunctionTable>
 ---@field istate_functions table<string, IstateFunctionTable>
 ---@field iconsume_functions table<string, IconsumeFunctionTable>
 ---@field imelee_functions table<string, table<string, function>>
@@ -658,6 +668,9 @@ doc_gen_func.impl = function()
 ---@field hooks hooks
 ---@field current_mod string
 ---@field current_mod_path string
+---@field enchanter_can_make table<string, fun(params: { enchant_info_id: string }): boolean>
+---@field enchanter_can_use_on table<string, fun(params: { enchant_info_id: string, item: Item }): boolean>
+---@field add_lua_condition fun(name: string, entry: function|table<string, function>) @Adds a condition that JSON can name, for all mods or by mod id with `global` as the default.
 ---@field cata_internal table
 ---@field add_hook fun(hook_name: string, entry: HookEntry) @Registers a hook.
 game = {}
@@ -808,6 +821,7 @@ item_consume_params = {}
 ---@field batch_size integer
 ---@field hot_result boolean
 ---@field dehydrated_result boolean
+---@field crafting_menu boolean @true when the crafting menu shows a preview
 on_craft_result = {}
 
 ---@class OnConstructionCompleteParams

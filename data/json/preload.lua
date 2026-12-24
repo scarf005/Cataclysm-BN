@@ -15,9 +15,9 @@ game.iuse_functions["sonar_scan"] = function(...) return mod.sonar_scan(...) end
 game.iuse_functions["CORRUPTED_FILE"] = function(params) return mod.corrupted_file.open(params) end
 game.iuse_functions["ARTIFACT_ANALYZER"] = function(...) return mod.artifact_analyzer.menu(...) end
 game.iuse_functions["OBJ_VAR_VIEWER"] = function(...) return mod.item_var_viewer.menu(...) end
-game.examine_functions["PLUMBING_SHOWER_EXAMINE"] = function(...) return mod.plumbing.examine_shower(...) end
-game.examine_functions["PLUMBING_BATHTUB_EXAMINE"] = function(...) return mod.plumbing.examine_bathtub(...) end
-game.activity_functions["PLUMBING_FINISH_WASH"] = function(...) return mod.plumbing.finish_wash(...) end
+game.examine_functions["PLUMBING_SHOWER_EXAMINE"] = function(...) mod.plumbing.examine_shower(...) end
+game.examine_functions["PLUMBING_BATHTUB_EXAMINE"] = function(...) mod.plumbing.examine_bathtub(...) end
+game.activity_functions["PLUMBING_FINISH_WASH"] = function(...) mod.plumbing.finish_wash(...) end
 for name, finish in pairs(require("lua/activities")) do
   game.activity_functions[name] = finish
 end
@@ -34,7 +34,7 @@ for _, uses in ipairs({ require("lua/iuse/items"), require("lua/iuse/mutagens") 
     game.iuse_functions[name] = use
   end
 end
-game.bionic_functions["bio_minirose"] = { on_activate = function(...) return mod.minirose.on_activate(...) end }
+game.bionic_functions["bio_minirose"] = { on_activate = function(...) mod.minirose.on_activate(...) end }
 
 gapi.add_on_every_x_hook(TimeDuration.from_turns(1), function(...)
   if not mod.needs_trait_tick() then return end
@@ -82,5 +82,5 @@ game.add_hook("on_make_mapgen_factory_list", function(params)
   params.results:insert(#params.results + 1, "lab_finale_1level_ice")
 end)
 
-game.examine_functions["ORE_SMELTER_EMPTY"] = function(...) return mod.ore_smelter.examine_empty(...) end
-game.examine_functions["ORE_SMELTER_FULL"] = function(...) return mod.ore_smelter.examine_full(...) end
+game.examine_functions["ORE_SMELTER_EMPTY"] = function(...) mod.ore_smelter.examine_empty(...) end
+game.examine_functions["ORE_SMELTER_FULL"] = function(...) mod.ore_smelter.examine_full(...) end

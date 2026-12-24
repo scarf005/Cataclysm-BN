@@ -159,13 +159,14 @@ local empty_oven = function(get_oven)
     if not empty then error("Examined furniture is not fired: " .. furn_at(map, pos)) end
 
     local items = map:get_items_at(pos):items()
-    if #items == 0 then
+    local first = items[1]
+    if not first then
       gapi.add_msg(oven.empty)
       set_furn(pos, empty)
       return
     end
     gapi.add_msg(oven.there)
-    local left = oven.duration:to_turns() - items[1]:age():to_turns()
+    local left = oven.duration:to_turns() - first:age():to_turns()
     if left > 0 then
       local hours = left // 3600
       local minutes = left // 60 + 1
@@ -219,7 +220,7 @@ examine.fswitch = function(params)
   local map = gapi.get_map()
   if not gapi.query_yn(string.format(locale.gettext("Flip the %s?"), ter_name(map, pos))) then return look(params) end
   local switch = switches[ter_at(map, pos)] or {}
-  local swaps = {}
+  local swaps = {} ---@type table<string, string?>
   for _, color in ipairs(switch) do
     swaps["t_rock_" .. color] = "t_floor_" .. color
     swaps["t_floor_" .. color] = "t_rock_" .. color
@@ -242,11 +243,10 @@ end
 examine.pedestal_wyrm = function(params)
   local user, pos = params.user, params.pos
   local map = gapi.get_map()
-  local items = map:get_items_at(pos):items()
-  if #items == 0 then return end
+  local first = map:get_items_at(pos):items()[1]
+  if not first then return end
   if
-    items[1]:get_type() ~= item_eye
-    or not gapi.query_yn(locale.gettext("Remove the petrified eye from the pedestal?"))
+    first:get_type() ~= item_eye or not gapi.query_yn(locale.gettext("Remove the petrified eye from the pedestal?"))
   then
     look(params)
     gapi.add_msg(locale.gettext("You decided to leave the petrified eye on the pedestal…"))

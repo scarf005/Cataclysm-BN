@@ -347,7 +347,7 @@ mod.pick_teleporter = function(who, eidx, pos)
   local abs_omt = abs_pos:to_omt()
   local anchor = mod.anchor_list[eidx]
   if not anchor then return 0 end
-  local distance = abs_omt:rl_dist(anchor)
+  local distance = assert(abs_omt:rl_dist(anchor))
   local teleporter_list_key = {}
   local ui_pick_teleporter = UiList.new()
   ui_pick_teleporter:title(locale.gettext("Use which station?"))

@@ -3,6 +3,7 @@
 local common = require("lua/examine_common")
 local furn_at, set_furn, set_ter = common.furn_at, common.set_furn, common.set_ter
 local look, fill, find_flag_near = common.look, common.fill, common.find_flag_near
+local add_choice = common.add_choice
 
 local skill_cooking = SkillId.new("cooking")
 local quality_drill = QualityId.new("DRILL")
@@ -92,11 +93,15 @@ examine.fvat_empty = function(params)
     gapi.add_msg(vat_text(locale.gettext("This keg contains %s (%d), %0.f%% full."), brew))
     local menu = UiList.new()
     menu:text(locale.gettext("Select an action"))
-    menu:add(0, string.format(locale.gettext("Add more %s to the vat"), brew_type:obj():get_name(1)))
-    menu.entries[1].enable = user:charges_of(brew_type) > 0
-    menu:add(1, string.format(locale.gettext("Remove %s from the vat"), name_of(brew)))
-    menu.entries[2].enable = brew:is_liquid()
-    menu:add(2, locale.gettext("Start fermenting cycle"))
+    add_choice(menu, {
+      text = string.format(locale.gettext("Add more %s to the vat"), brew_type:obj():get_name(1)),
+      enable = user:charges_of(brew_type) > 0,
+    })
+    add_choice(menu, {
+      text = string.format(locale.gettext("Remove %s from the vat"), name_of(brew)),
+      enable = brew:is_liquid(),
+    })
+    add_choice(menu, { text = locale.gettext("Start fermenting cycle") })
     local choice = menu:query()
     if choice == 1 then return gapi.handle_liquid_in_place({ item = brew }) end
     if choice ~= 0 and choice ~= 2 then return gapi.add_msg(locale.gettext("Never mind.")) end
@@ -126,7 +131,7 @@ examine.fvat_empty = function(params)
   end
   if not vat_full and not ferment then return end
 
-  map:get_items_at(pos):items()[1]:set_age(TimeDuration.from_turns(0))
+  assert(map:get_items_at(pos):items()[1]):set_age(TimeDuration.from_turns(0))
   set_furn(pos, "f_fvat_full")
   if vat_full then
     gapi.add_msg(locale.gettext("The vat is full, so you close the lid and start the fermenting cycle."))
@@ -262,13 +267,16 @@ examine.tree_maple_tapped = function(params)
 
   local sap_name = item_maple_sap:obj():get_name(1)
   local menu = UiList.new()
-  menu:add(0, locale.gettext("Remove tap"))
-  menu:add(1, string.format(locale.gettext("Add a container to receive the %s"), sap_name))
-  menu.entries[2].enable = container == nil
-  menu:add(2, string.format(locale.gettext("Harvest current %s (%d)"), sap_name, sap and sap.charges or 0))
-  menu.entries[3].enable = sap ~= nil
-  menu:add(3, locale.gettext("Remove container"))
-  menu.entries[4].enable = container ~= nil
+  add_choice(menu, { text = locale.gettext("Remove tap") })
+  add_choice(menu, {
+    text = string.format(locale.gettext("Add a container to receive the %s"), sap_name),
+    enable = container == nil,
+  })
+  add_choice(menu, {
+    text = string.format(locale.gettext("Harvest current %s (%d)"), sap_name, sap and sap.charges or 0),
+    enable = sap ~= nil,
+  })
+  add_choice(menu, { text = locale.gettext("Remove container"), enable = container ~= nil })
   menu:text(locale.gettext("Select an action"))
   local choice = menu:query()
   if choice == 0 then
@@ -277,14 +285,14 @@ examine.tree_maple_tapped = function(params)
     place_sap_container(map, pos)
   elseif choice == 2 then
     gapi.handle_liquid_in_place({ item = sap, radius = pickup_range })
-  elseif choice == 3 then
+  elseif choice == 3 and container then
     gapi.pick_up(container)
   end
 end
 
 ---Weighs what lies in the compactor. Nil, after telling why, if it cannot be made into this metal.
 ---@param items Item[]
----@param metal MaterialType
+---@param metal MaterialTypeRaw
 ---@return integer? milligrams
 local weigh_scrap = function(items, metal)
   local accepted = { [metal:str_id():str()] = true }
@@ -337,9 +345,9 @@ examine.recycle_compactor = function(params)
   for index, id in ipairs(metals) do
     menu:add(index - 1, id:obj():name())
   end
-  local metal = metals[menu:query() + 1]
-  if not metal then return gapi.add_msg(locale.gettext("Never mind.")) end
-  metal = metal:obj()
+  local chosen = metals[menu:query() + 1]
+  if not chosen then return gapi.add_msg(locale.gettext("Never mind.")) end
+  local metal = chosen:obj()
 
   local map = gapi.get_map()
   local total = weigh_scrap(map:get_items_at(pos):items(), metal)
@@ -401,7 +409,8 @@ end
 local turns_to_clone = function(id)
   local monster = MonsterTypeId.new(id)
   if monster:is_null() or not monster:is_valid() then return 43200 end
-  return 43200 * math.max(1, monster:obj().size + 1)
+  local size = monster:obj().size --[[@as integer]]
+  return 43200 * math.max(1, size + 1)
 end
 
 ---Now and then a clone grows into a monster that its kind would evolve into.
@@ -500,7 +509,8 @@ local cancel_cloning = function(pos, clone)
   })
   local map = gapi.get_map()
   map:remove_item_at(pos, clone)
-  local remains = gapi.create_item(ItypeId.new(({ "arm", "leg", "fetus" })[gapi.rng(0, 2) + 1]), 1)
+  local part = assert(({ "arm", "leg", "fetus" })[gapi.rng(1, 3)])
+  local remains = gapi.create_item(ItypeId.new(part), 1)
   local womb = gapi.create_item(item_womb, 1)
   womb:add_fault(fault_nonsterile)
   map:add_item_unchecked(pos, womb)
@@ -584,7 +594,7 @@ examine.nanofab = function(params)
     product = gapi.create_item(id, input:query_int())
   end
   local units = math.max(1, product:volume():to_milliliter() // 250)
-  if not pay(user, requirements.get("nanofabricator") * units) then return end
+  if not pay(user, assert(requirements.get("nanofabricator")) * units) then return end
   if product:is_armor() and product:has_flag(flag_varsize) then product:set_flag(flag_fit) end
   if product:is_liquid() then return gapi.handle_all_liquid(product, pickup_range) end
   map:add_item(outlet, product)
@@ -598,7 +608,7 @@ examine.nanoforge = function(params)
   local outlet = find_flag_near(params.pos, "NANOFORGE_BODY")
   if not outlet then return end
   local product = gapi.create_item(ItypeId.new("alloy_sheet"), -1)
-  if pay(params.user, requirements.get("superalloy_forge")) then map:add_item(outlet, product) end
+  if pay(params.user, assert(requirements.get("superalloy_forge"))) then map:add_item(outlet, product) end
 end
 
 return examine

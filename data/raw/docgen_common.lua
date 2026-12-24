@@ -85,6 +85,11 @@ function get_meta_param_specs(meta)
   return tbl
 end
 
+---The return type that the binding states, for one that its C++ type does not tell, such as a pointer that can be null.
+---@param meta string?
+---@return string?
+function get_meta_return(meta) return meta and string.match("\n" .. meta, "\n@return ([^\r\n]+)") end
+
 ---@param line string
 ---@return boolean
 function is_luals_metadata_line(line)

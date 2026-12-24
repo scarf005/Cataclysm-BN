@@ -300,9 +300,11 @@ void cata::detail::reg_creature( sol::state &lua )
 
         SET_FX_T( knock_back_to, void( const tripoint_bub_ms & ) );
 
+        DOC_PARAMS( "source: Creature?", "part: BodyPartTypeIntId", "damage: DamageInstance" );
         SET_FX_T( deal_damage, dealt_damage_instance( Creature * source, bodypart_id bp,
                   const damage_instance & dam ) );
 
+        DOC_PARAMS( "source: Creature?", "part: BodyPartTypeIntId", "amount: integer", "bypass_med: boolean" );
         SET_FX_T( apply_damage, void( Creature * source, bodypart_id bp, int amount,
                                       bool bypass_med ) );
 
@@ -1028,6 +1030,7 @@ void cata::detail::reg_character( sol::state &lua )
 
         SET_FX_T( can_run, bool() );
 
+        DOC_PARAMS( "damage: integer", "source: Creature?", "disturb: boolean" );
         SET_FX_T( hurtall, void( int dam, Creature * source, bool ) );
 
         SET_FX_T( hitall, int( int dam, int vary, Creature * source ) );
@@ -1361,6 +1364,7 @@ void cata::detail::reg_character( sol::state &lua )
         SET_FX_T( all_items, std::vector<item *>( bool need_charges ) const );
 
         DOC( "Filters items" );
+        DOC_PARAMS( "filter: fun(item: Item): boolean" );
         luna::set_fx( ut, "items_with", &Character::items_with );
 
         DOC( "Returns items from the inventory, wielded and worn, matching every given filter as an array of Item.  " );

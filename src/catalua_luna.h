@@ -868,4 +868,10 @@ inline void doc_params( const Ts &... args )
     ( cc( args ), ... );
 }
 
+/// States the return type, for one that the C++ type does not tell, such as "Monster?" for a pointer that can be null.
+inline auto doc_returns( const std::string &type ) -> void
+{
+    detail::current_comment.push_back( "@return " + type );
+}
+
 } // namespace luna

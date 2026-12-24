@@ -1,8 +1,3 @@
----@class ItrapParams
----@field target Character
----@field trap any
----@field pos TripointBubMs
-
 ---@class SprinklerLiquid
 ---@field liquid ItypeId
 ---@field field string
@@ -36,9 +31,7 @@ local sprinkler_spray_radius = 1
 local function find_sprinkler_liquid(omt)
   for _, entry in ipairs(sprinkler_liquids) do
     local charges = overmapbuffer.fluid_grid_liquid_charges_at(omt, entry.liquid)
-    if charges > 0 then
-      return entry, charges
-    end
+    if charges > 0 then return entry, charges end
   end
   return nil, 0
 end
@@ -88,7 +81,10 @@ function traps.manhack_hatch_on_trigger(params)
     bot.friendly = -1
     gapi.add_msg(MsgType.bad, locale.gettext("The manhack hatch opens and a manhack flies out!"))
   else
-    gapi.add_msg(MsgType.warning, locale.gettext("The manhack hatch opens, but there is no room for the manhack to emerge!"))
+    gapi.add_msg(
+      MsgType.warning,
+      locale.gettext("The manhack hatch opens, but there is no room for the manhack to emerge!")
+    )
   end
 end
 

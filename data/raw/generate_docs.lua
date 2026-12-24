@@ -72,7 +72,8 @@ end
 local fmt_prose = function(line)
   local parts = {}
   local is_code = false
-  for part in string.gmatch(line .. "`", "([^`]*)`") do
+  for text in string.gmatch(line .. "`", "([^`]*)`") do
+    local part = text
     if not is_code then
       part = string.gsub(part, "%s+", " ")
       part = string.gsub(part, "%*([^%*%s][^%*]-)%*", "_%1_")
@@ -89,7 +90,7 @@ end
 ---@param text string
 local fmt_quote = function(text)
   local lines = {}
-  local kinds = {}
+  local kinds = {} ---@type string[]
   local in_fence = false
   for line in string.gmatch(text, "[^\n]+") do
     local is_fence_line = string.match(line, "^%s*```") ~= nil
@@ -110,8 +111,9 @@ local fmt_quote = function(text)
   local continues = { text = "text", item = "continuation", continuation = "continuation" }
   local out = {}
   for i, line in ipairs(lines) do
-    local kind = kinds[i]
-    if i > 1 and group(kind) ~= group(kinds[i - 1]) then table.insert(out, ">") end
+    local kind = assert(kinds[i])
+    local before = kinds[i - 1]
+    if before and group(kind) ~= group(before) then table.insert(out, ">") end
     if kind == "code" then
       table.insert(out, "> " .. line)
     else
@@ -241,7 +243,7 @@ local fmt_one_member = function(typename, member)
       "\n",
       ---@param m string
       function(m)
-        if string.match(m, "^@param") then return nil end
+        if string.match(m, "^@param") or string.match(m, "^@return") then return nil end
         if is_luals_metadata_line(m) then
           local formatted = fmt_luals_metadata_line(m)
           if formatted == nil then return nil end

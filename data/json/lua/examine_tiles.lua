@@ -5,6 +5,7 @@ local common = require("lua/examine_common")
 local season_winter, one_in = common.season_winter, common.one_in
 local ter_at, set_furn, set_ter = common.ter_at, common.set_furn, common.set_ter
 local furn_name, look, tell, harvest = common.furn_name, common.look, common.tell, common.harvest
+local add_choice = common.add_choice
 
 local trait_arachnid_arms = MutationBranchId.new("ARACHNID_ARMS_OK")
 local trait_insect_arms = MutationBranchId.new("INSECT_ARMS_OK")
@@ -132,11 +133,12 @@ examine.curtains = function(params)
   local terrain = map:get_ter_at(pos):obj()
   local menu = UiList.new()
   menu:text(locale.gettext("Do what with the curtains?"))
-  menu:add(0, locale.gettext("Peek through the closed curtains."))
-  menu.entries[1].enable = curtained and terrain.close:is_null()
-  menu.entries[1]:set_hotkey("p")
-  menu:add(1, locale.gettext("Tear down the curtains."))
-  menu.entries[2]:set_hotkey("t")
+  add_choice(menu, {
+    text = locale.gettext("Peek through the closed curtains."),
+    enable = curtained and terrain.close:is_null(),
+    hotkey = "p",
+  })
+  add_choice(menu, { text = locale.gettext("Tear down the curtains."), hotkey = "t" })
   local choice = menu:query()
   if choice == 0 then
     gapi.peek(pos - user:get_pos_ms())

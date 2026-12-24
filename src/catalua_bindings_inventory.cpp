@@ -53,6 +53,7 @@ void cata::detail::reg_inventory( sol::state &lua )
         SET_FX( count_item );
 
         DOC( "The items that pass a filter, a function of the item." );
+        DOC_PARAMS( "filter: fun(item: Item): boolean" );
         luna::set_fx( ut, "items_with", []( const inventory & inv, const sol::function & filter ) -> std::vector<item *> {
             return inv.items_with( [&filter]( const item & it ) { return filter( it ).get<bool>(); } );
         } );

@@ -13,7 +13,7 @@ local FLAG_FIELD_DRESS_FAILED = JsonFlagId.new("FIELD_DRESS_FAILED")
 -- ============================================================================
 TRY_TRIES = 5 -- Number of attempts to find a nearby empty tile
 -- NPC exclusive area list (avoid spawning wild civilians in these areas)
----@type table<string>
+---@type string[]
 local NPC_TERRAINS = {
   "refctr", -- Refugee center related
   "evac_center", -- Evac center related
@@ -304,7 +304,7 @@ end
 mod.configure_options = function()
   while true do
     local menu = UiList.new()
-    local id_map = {}
+    local id_map = {} ---@type table<integer, mod_option>
     menu:title("Configure Civilians Mod")
     local opt_i = 1
     for _, opt in pairs(options) do
@@ -315,7 +315,7 @@ mod.configure_options = function()
 
     local choice = menu:query()
     if choice < 0 then return end
-    local chosen_option = id_map[choice]
+    local chosen_option = assert(id_map[choice])
     local value = prompt_setting(chosen_option)
     if value ~= nil then chosen_option.set_value(value) end
   end

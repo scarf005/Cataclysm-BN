@@ -1121,6 +1121,7 @@ void cata::detail::reg_game_api( sol::state &lua )
         | std::ranges::to<std::vector<material_id>>();
     } );
 
+    DOC_RETURNS( "Creature?" );
     luna::set_fx( lib, "get_creature_at", sol::overload(
     []( const tripoint_bub_ms & p, sol::optional<bool> allow_hallucination ) -> Creature * {
         return g->critter_at<Creature>( p, allow_hallucination.value_or( false ) );
@@ -1152,6 +1153,7 @@ void cata::detail::reg_game_api( sol::state &lua )
         you.assign_activity( std::make_unique<player_activity>( std::make_unique<pickup_activity_actor>(
         std::vector<pickup::pick_drop_selection> { { &it, std::nullopt, {} } }, you.bub_pos() ) ) );
     } );
+    DOC_RETURNS( "Monster?" );
     luna::set_fx( lib, "get_monster_at", sol::overload(
     []( const tripoint_bub_ms & p, sol::optional<bool> allow_hallucination ) -> monster * {
         return g->critter_at<monster>( p, allow_hallucination.value_or( false ) );
@@ -1159,9 +1161,11 @@ void cata::detail::reg_game_api( sol::state &lua )
     []( const tripoint & p, sol::optional<bool> allow_hallucination ) -> monster * {
         return g->critter_at<monster>( tripoint_bub_ms( p ), allow_hallucination.value_or( false ) );
     } ) );
+    DOC_RETURNS( "Monster?" );
     luna::set_fx( lib, "place_monster_at", sol::overload(
     []( const mtype_id & id, const tripoint_bub_ms & p ) { return place_lua_monster_around( id, p, 0 ); },
     []( const mtype_id & id, const tripoint & p ) { return place_lua_monster_around( id, tripoint_bub_ms( p ), 0 ); } ) );
+    DOC_RETURNS( "Monster?" );
     luna::set_fx( lib, "place_monster_around", sol::overload(
     []( const mtype_id & id, const tripoint_bub_ms & p, const int radius ) {
         return place_lua_monster_around( id, p, radius );
@@ -1172,6 +1176,7 @@ void cata::detail::reg_game_api( sol::state &lua )
     luna::set_fx( lib, "spawn_hallucination", sol::overload(
                       []( const tripoint_bub_ms & p ) -> bool { return g->spawn_hallucination( p ); },
                       []( const tripoint & p ) -> bool { return g->spawn_hallucination( tripoint_bub_ms( p ) ); } ) );
+    DOC_RETURNS( "Character?" );
     luna::set_fx( lib, "get_character_at", sol::overload(
     []( const tripoint_bub_ms & p, sol::optional<bool> allow_hallucination ) -> Character * {
         return g->critter_at<Character>( p, allow_hallucination.value_or( false ) );
@@ -1179,6 +1184,7 @@ void cata::detail::reg_game_api( sol::state &lua )
     []( const tripoint & p, sol::optional<bool> allow_hallucination ) -> Character * {
         return g->critter_at<Character>( tripoint_bub_ms( p ), allow_hallucination.value_or( false ) );
     } ) );
+    DOC_RETURNS( "NPC?" );
     luna::set_fx( lib, "get_npc_at", sol::overload(
     []( const tripoint_bub_ms & p, sol::optional<bool> allow_hallucination ) -> npc * {
         return g->critter_at<npc>( p, allow_hallucination.value_or( false ) );
@@ -1244,6 +1250,7 @@ void cata::detail::reg_game_api( sol::state &lua )
     DOC( "Plays an audio clip until the activity of the avatar ends. Creatures do not hear it." );
     luna::set_fx( lib, "play_activity_sound", &sfx::play_activity_sound );
     DOC( "Volume in percent at which the avatar hears a sound of `volume`, such as `\"60 dB\"`, from `pos`." );
+    DOC_PARAMS( "pos: TripointBubMs", "volume: string|integer" );
     luna::set_fx( lib, "get_heard_volume", []( const tripoint_bub_ms & pos,
     const sol::object & volume ) -> int {
         return sfx::get_heard_volume( pos, decibels_from_lua( volume ) );
@@ -1283,6 +1290,7 @@ void cata::detail::reg_game_api( sol::state &lua )
     DOC( "The name of the weight units that the player chose." );
     luna::set_fx( lib, "weight_units", []() -> std::string { return weight_units(); } );
     DOC( "Like place_monster_around, but the monster does not start out evolved." );
+    DOC_RETURNS( "Monster?" );
     luna::set_fx( lib, "place_critter_around",
     []( const mtype_id & id, const tripoint_bub_ms & center, int radius ) -> monster * { // *NOPAD*
         return g->place_critter_around( id, center, radius );
@@ -1356,6 +1364,7 @@ void cata::detail::reg_game_api( sol::state &lua )
     DOC( "* `failure` (string): Message shown when no item passes the filter.  " );
     DOC( "* `check` (function): Filter called with a table { item = Item }. Must return a boolean.  " );
     DOC( "* `radius` (integer, optional): Search radius for nearby items. Defaults to the pickup range." );
+    DOC_RETURNS( "Item?" );
     luna::set_fx( lib, "inv_map_splice", []( sol::table opts ) -> item* {
         auto title = opts.get<std::string>( "title" );
         auto failure = opts.get<std::string>( "failure" );
