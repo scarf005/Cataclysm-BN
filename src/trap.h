@@ -278,7 +278,8 @@ struct trap {
         LUA_TYPE_OPS( trap, id );
 };
 
-const trap_function &trap_function_from_string( const std::string &function_name );
+/// The C++ function with this name, else one that runs the function of this name in Lua.
+auto trap_function_from_string( const std::string &function_name ) -> trap_function;
 
 extern trap_id
 tr_null,

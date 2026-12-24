@@ -197,18 +197,18 @@ auto get_lua_callback( lua_state &state, const std::string table_name,
 }
 
 auto run_lua_callback( const std::string table_name, const std::string &callback_id,
-                       const std::function<void( sol::table & )> &fill_params ) -> void
+                       const std::function<void( sol::table & )> &fill_params ) -> sol::object
 {
     lua_state *state = get_active_lua_state();
     if( state == nullptr ) {
         debugmsg( "Lua callback '%s' requested before Lua state was initialized", callback_id );
-        return;
+        return sol::lua_nil;
     }
 
     sol::protected_function callback = get_lua_callback( *state, table_name, callback_id );
     if( callback == sol::lua_nil ) {
         debugmsg( "Lua callback '%s' was not found in game.%s", callback_id, table_name );
-        return;
+        return sol::lua_nil;
     }
 
     try {
@@ -216,9 +216,11 @@ auto run_lua_callback( const std::string table_name, const std::string &callback
         fill_params( params );
         sol::protected_function_result res = callback( params );
         check_func_result( res );
+        return res.return_count() > 0 ? res.get<sol::object>() : sol::object( sol::lua_nil );
     } catch( std::runtime_error &e ) {
         debugmsg( "Failed to run Lua callback '%s' from game.%s: %s", callback_id, table_name,
                   e.what() );
+        return sol::lua_nil;
     }
 }
 
@@ -1155,8 +1157,13 @@ void reg_lua_icallback_actors( lua_state &state, Item_factory &ifactory )
             std::string key;
             try {
                 key = ref.first.as<std::string>();
+                if( ref.second.get_type() == sol::type::function ) {
+                    // The action of a trap, which run_lua_trap looks up by its name.
+                    ++it;
+                    continue;
+                }
                 if( ref.second.get_type() != sol::type::table ) {
-                    throw std::runtime_error( "itrap entry must be a table" );
+                    throw std::runtime_error( "itrap entry must be a table or a function" );
                 }
 
                 const auto tbl = ref.second.as<sol::table>();
@@ -1318,6 +1325,26 @@ auto run_lua_examine( const std::string &callback_id, player &who,
         }
         params["terrain"] = here.ter( pos ).id();
     } );
+}
+
+auto has_lua_trap( const std::string &action ) -> bool
+{
+    auto *state = get_active_lua_state();
+    return state != nullptr && get_lua_callback( *state, "itrap_functions", action ) != sol::lua_nil;
+}
+
+auto run_lua_trap( const lua_trap_options &opts ) -> bool
+{
+    const auto went_off = run_lua_callback( "itrap_functions", opts.action, [&]( sol::table & params ) {
+        const auto &trap_here = get_map().tr_at( opts.pos );
+        if( opts.who != nullptr ) {
+            params["target"] = opts.who;
+        }
+        params["pos"] = opts.pos;
+        params["trap"] = trap_here.id.str();
+        params["name"] = trap_here.name();
+    } );
+    return went_off.is<bool>() && went_off.as<bool>();
 }
 
 auto run_lua_harvest( const lua_harvest_options &opts ) -> void

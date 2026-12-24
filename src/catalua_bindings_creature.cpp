@@ -15,6 +15,7 @@
 #include "catalua/catalua_impl.h"
 #include "catalua_item_filters.h"
 #include "catalua/lua_combat.h"
+#include "catalua/lua_options.h"
 #include "catalua/catalua_log.h"
 #include "catalua/lua_options.h"
 #include "catalua_luna.h"
@@ -56,6 +57,7 @@
 #include "recipe.h"
 #include "requirements.h"
 #include "skill.h"
+#include "teleport.h"
 #include "trap.h"
 #include "type_id.h"
 #include "utils/sprite_override.h"
@@ -329,9 +331,13 @@ void cata::detail::reg_creature( sol::state &lua )
         SET_FX_T( is_avatar, bool() const );
         SET_FX_T( is_npc, bool() const );
         SET_FX_T( is_monster, bool() const );
+        DOC_RETURNS( "Monster?" );
         SET_FX_T( as_monster, monster * () );
+        DOC_RETURNS( "Npc?" );
         SET_FX_T( as_npc, npc * () );
+        DOC_RETURNS( "Character?" );
         SET_FX_T( as_character, Character * () );
+        DOC_RETURNS( "Avatar?" );
         SET_FX_T( as_avatar, avatar * () );
 
         SET_FX_T( dodge_roll, float() );
@@ -348,6 +354,15 @@ void cata::detail::reg_creature( sol::state &lua )
         DOC( "Tells the player what happens to the creature. Options: `player`, the text if it is the avatar, `npc`, the text if it is someone the avatar sees, with `<npcname>` for the name, and `type`, a MsgType." );
         DOC_PARAMS( "opts: { player: string, npc: string?, type: MsgType? }" );
         luna::set_fx( ut, "add_msg", &cata::lua_combat::add_msg );
+        DOC( "Throws the creature to a random tile nearby, which can kill it or whoever stands there. Returns false if something holds it back." );
+        luna::set_fx( ut, "teleport", []( Creature & cr ) -> bool { return teleport::teleport( cr ); } );
+        DOC( "Gives an effect that body armor and other protection of a part can stop. Options: `effect`, `part`, a BodyPartTypeId, `strength` against the protection, and `duration`. Returns whether it got through." );
+        luna::set_fx( ut, "add_env_effect", []( Creature & cr, const sol::table & opts ) -> bool {
+            static constexpr auto known = std::to_array<std::string_view>( { "effect", "part", "strength", "duration" } );
+            cata::reject_unknown_options( "Creature:add_env_effect", opts, known );
+            return cr.add_env_effect( opts.get<efftype_id>( "effect" ), opts.get<bodypart_str_id>( "part" ),
+                                      opts.get<int>( "strength" ), opts.get<time_duration>( "duration" ) );
+        } );
         SET_FX_T( stability_roll, float() const );
 
         SET_FX_T( attitude_to, Attitude( const Creature & ) const );

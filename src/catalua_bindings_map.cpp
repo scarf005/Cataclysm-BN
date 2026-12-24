@@ -538,6 +538,9 @@ void cata::detail::reg_map( sol::state &lua )
         int radius ) -> std::vector<Creature *> {
             return m.get_creatures_in_radius( center, radius ) | std::ranges::to<std::vector>();
         } );
+        DOC( "Whether nothing blocks the view between two tiles." );
+        luna::set_fx( ut, "sees", []( const map & m, const tripoint_bub_ms & from,
+                                      const tripoint_bub_ms & to ) -> bool { return m.sees( from, to, -1 ); } );
         DOC( "Whether there is a straight line of sight that one could walk along. Options: `from`, `to`, `range`, and `cost_min` and `cost_max`, the limits of the movement cost of each tile." );
         luna::set_fx( ut, "clear_path", []( const map & m, const sol::table & opts ) -> bool {
             static constexpr auto known = std::to_array<std::string_view>( { "from", "to", "range", "cost_min", "cost_max" } );
@@ -879,6 +882,8 @@ void cata::detail::reg_map( sol::state &lua )
         luna::set_fx( ut, "set_trap_at", &map::trap_set );
         DOC( "Disarms a trap using your skills and stats, with consequences depending on success or failure." );
         luna::set_fx( ut, "disarm_trap_at", &map::disarm_trap );
+        DOC( "Does what the JSON of the trap says for after it went off: drops its `trigger_items` and removes it if `remove_on_trigger` is set." );
+        luna::set_fx( ut, "finish_trap_at", []( map & m, const tripoint_bub_ms & p ) { m.tr_at( p ).trigger_aftermath( m, p ); } );
         DOC( "Simpler version of `set_trap_at` with `trap_null`." );
         luna::set_fx( ut, "remove_trap_at", &map::remove_trap );
 

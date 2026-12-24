@@ -252,10 +252,11 @@ mod.on_mon_death = function(params)
   ---@type Monster|nil
   local monster = params.mon
   if not killer or not monster then return end
-  if not killer:is_avatar() then return end
+  local you = killer:as_avatar()
+  if not you then return end
   if monster:is_hallucination() then return end
 
-  add_xp(killer:as_character(), monster_xp(monster))
+  add_xp(you, monster_xp(monster))
 end
 
 ---@param params table
@@ -265,10 +266,11 @@ mod.on_character_death = function(params)
   ---@type Character|nil
   local character = params.char
   if not killer or not character then return end
-  if not killer:is_avatar() then return end
+  local you = killer:as_avatar()
+  if not you then return end
   if character:is_avatar() then return end
 
-  add_xp(killer:as_character(), 10)
+  add_xp(you, 10)
 end
 
 ---@param params table

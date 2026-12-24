@@ -11,6 +11,7 @@
 #include "catalua_item_filters.h"
 #include "catalua/catalua_log.h"
 #include "catalua/lua_options.h"
+#include "explosion.h"
 #include "gates.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
@@ -180,6 +181,24 @@ auto lua_sound( const sol::table &opts ) -> void
         event.monfaction = group->mon_faction;
     }
     sounds::sound( event );
+}
+
+/// Blows up a tile, from the options table of gapi.explosion.
+auto lua_explosion( const sol::table &opts ) -> void
+{
+    static constexpr auto known = std::to_array<std::string_view>( {
+        "pos", "damage", "radius", "fire", "fragment_damage", "fragment_range", "fragment_armor_mult"
+    } );
+    cata::reject_unknown_options( "gapi.explosion", opts, known );
+    auto data = explosion_data{ .damage = opts.get<int>( "damage" ), .radius = opts.get<float>( "radius" ),
+                                .fire = opts.get_or( "fire", false ) };
+    if( const auto damage = opts.get<sol::optional<float>>( "fragment_damage" ) ) {
+        auto &fragment = data.fragment.emplace();
+        fragment.range = opts.get<int>( "fragment_range" );
+        fragment.speed = 1000;
+        fragment.impact.add_damage( DT_BULLET, *damage, 0, opts.get_or( "fragment_armor_mult", 1.0f ) );
+    }
+    explosion_handler::explosion( opts.get<tripoint_bub_ms>( "pos" ), data, nullptr );
 }
 
 /// Lets the player choose an item, from the options table of gapi.choose_item.
@@ -1230,6 +1249,10 @@ void cata::detail::reg_game_api( sol::state &lua )
     DOC( "Makes a sound that creatures hear and react to." );
     DOC( "Options: `pos`, `volume` such as `\"60 dB\"`, `category` such as `activity`, `text` to describe it, `id` and `variant` of the audio clip, `source`, the Character or Monster who makes it, and `movement` if it comes from moving." );
     luna::set_fx( lib, "sound", &lua_sound );
+    DOC( "Blows up a tile. Options: `pos`, `damage`, `radius`, `fire`, and for fragments `fragment_damage`, `fragment_range` and `fragment_armor_mult`, which multiplies the armor against them." );
+    luna::set_fx( lib, "explosion", &lua_explosion );
+    DOC( "Blinds and deafens whoever is near a tile, the avatar included." );
+    luna::set_fx( lib, "flashbang", []( const tripoint_bub_ms & pos ) { explosion_handler::flashbang( pos, false, "explosion" ); } );
     DOC( "Queues an event for later. Options: `type` such as `spawn_wyrms` or `temple_open`, `delay`, a TimeDuration, `pos`, the TripointAbsSm it happens at instead of the place of the avatar, and `once` to skip it if one of its type waits already." );
     luna::set_fx( lib, "add_timed_event", &lua_add_timed_event );
     DOC( "Works the gate whose control is on a tile, at once. Tells the player what happened." );

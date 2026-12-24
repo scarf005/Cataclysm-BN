@@ -622,6 +622,13 @@ doc_gen_func.impl = function()
 ---@field can_trigger? fun(params: ItrapParams): boolean
 ---@field on_trigger? fun(params: ItrapParams)
 
+---What a function for the `action` of a trap gets.
+---@class TrapParams
+---@field target Creature? @Who set it off. Nil if an item did.
+---@field pos TripointBubMs
+---@field trap string @The id of the trap.
+---@field name string @The translated name of the trap.
+
 ---@class IconsumeFunctionTable
 ---@field on_get_consume_values? fun(params: ItemGetConsumeValuesParams) @changes the values the game shows and applies for this item; runs often, must have no side effects
 ---@field on_try_consume? fun(params: ItemTryConsumeParams): boolean @runs before the food's edibility checks and eat-confirmation prompt, or before medication is applied (even before the required-tool check); return false to interrupt the consume, modify params.nutrition/params.thirst/params.fun/params.fun_max to override them, set params.skip_cannibalism to true to skip the human-flesh consequence (overrides also affect the "eat anyway?" warnings); callback side effects persist even if the checks fail or the player declines
@@ -647,7 +654,7 @@ doc_gen_func.impl = function()
 ---@field iwieldable_functions table<string, IwieldableFunctionTable>
 ---@field iwearable_functions table<string, IwearableFunctionTable>
 ---@field iequippable_functions table<string, IequippableFunctionTable>
----@field itrap_functions table<string, ItrapFunctionTable>
+---@field itrap_functions table<string, ItrapFunctionTable | fun(params: TrapParams): boolean> @a table by the id of a trap with the `lua` action, or a function by the `action` of a trap
 ---@field istate_functions table<string, IstateFunctionTable>
 ---@field iconsume_functions table<string, IconsumeFunctionTable>
 ---@field imelee_functions table<string, table<string, function>>

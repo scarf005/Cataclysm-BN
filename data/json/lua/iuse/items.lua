@@ -723,8 +723,9 @@ items.RADGLOVE = function(params)
   ---@param text string
   ---@param speech string
   local report = function(text, speech)
-    if user:is_npc() then
-      user:as_npc():say(speech)
+    local speaker = user:as_npc()
+    if speaker then
+      speaker:say(speech)
     else
       tell(user, { kind = MsgType.info, text = text })
     end

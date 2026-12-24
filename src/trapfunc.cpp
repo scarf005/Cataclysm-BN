@@ -1,6 +1,7 @@
 #include "avatar.h"
 #include "game/bodypart.h"
 #include "calendar.h"
+#include "catalua.h"
 #include "catalua/catalua_icallback_actor.h"
 #include "character.h"
 #include "character_functions.h"
@@ -1578,13 +1579,7 @@ bool trapfunc::lua( const tripoint_bub_ms &p, Creature *target, item * )
 
 
 
-/**
- * Takes the name of a trap function and returns a function pointer to it.
- * @param function_name The name of the trapfunc function to find.
- * @return A function object with a pointer to the matched function,
- *         or to trapfunc::none if there is no match.
- */
-const trap_function &trap_function_from_string( const std::string &function_name )
+auto trap_function_from_string( const std::string &function_name ) -> trap_function
 {
     static const std::unordered_map<std::string, trap_function> funmap = {{
             { "none", trapfunc::none },
@@ -1631,7 +1626,11 @@ const trap_function &trap_function_from_string( const std::string &function_name
         return iter->second;
     }
 
-    debugmsg( "Could not find a trapfunc function matching '%s'!", function_name );
-    static const trap_function null_fun = trapfunc::none;
-    return null_fun;
+    if( !cata::has_lua_trap( function_name ) ) {
+        debugmsg( "Could not find a trap action '%s'!", function_name );
+        return trapfunc::none;
+    }
+    return [function_name]( const tripoint_bub_ms & p, Creature * c, item * ) {
+        return cata::run_lua_trap( { .action = function_name, .who = c, .pos = p } );
+    };
 }

@@ -479,10 +479,8 @@ local function level_up_allies(killer, monster_hp, xp_gain)
     return
   end
 
-  if not killer:is_npc() then return end
-
   local killer_npc = killer:as_npc()
-  if not killer_npc:is_player_ally() then return end
+  if not killer_npc or not killer_npc:is_player_ally() then return end
 
   level_up(avatar, monster_hp, half_xp_gain)
 

@@ -13,6 +13,7 @@
 
 class addiction;
 class Character;
+class Creature;
 class lua_monster_callback_actor;
 class Item_factory;
 class item;
@@ -57,6 +58,16 @@ void run_on_every_x_hooks( lua_state &state );
 auto has_lua_examine( const std::string &callback_id ) -> bool;
 auto run_lua_examine( const std::string &callback_id, player &who,
                       const tripoint_bub_ms &pos ) -> void;
+/// Whether `game.itrap_functions` has a function for this `action` of a trap.
+auto has_lua_trap( const std::string &action ) -> bool;
+struct lua_trap_options {
+    const std::string &action;
+    /// Null if an item set the trap off.
+    Creature *who;
+    tripoint_bub_ms pos;
+};
+/// Returns whether the trap went off.
+auto run_lua_trap( const lua_trap_options &opts ) -> bool;
 struct lua_harvest_options {
     /// Name in `game.harvest_functions` (without the "lua:" prefix).
     std::string callback_id;
