@@ -1,23 +1,48 @@
 #include "avatar.h"
+#include "cata_utility.h"
 #include "catacharset.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
+#include "creature_tracker.h"
+#include "debug.h"
+#include "dimension_info.h"
+#include "filesystem.h"
 #include "fluid_grid.h"
 #include "fresh_world.h"
 #include "game.h"
+#include "game/map_constants.h"
+#include "game/power_link.h"
+#include "item.h"
+#include "json.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/mapbuffer_registry.h"
+#include "map/submap.h"
+#include "map/submap_load_manager.h"
+#include "map_helpers.h"
+#include "monster.h"
+#include "npc.h"
+#include "options.h"
+#include "options_helpers.h"
+#include "output.h"
 #include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
+#include "player_helpers.h"
 #include "state_helpers.h"
 #include "type_id.h"
+#include "vehicle/veh_type.h"
+#include "vehicle/vehicle.h"
 #include "world.h"
+#include "worldfactory.h"
 
+#include <cstdlib>
+#include <filesystem>
 #include <iterator>
 #include <ostream>
+#include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -73,6 +98,79 @@ auto put_water(int charges) -> tripoint_abs_omt {
 
 auto water_at(const tripoint_abs_omt& at) -> int {
     return fluid_grid::liquid_charges_at(at, itype_id("water"));
+}
+
+/// A far dimension that the player has been in, with a garage far from every square that was made,
+/// and a power portal at home whose other end is there. Mapgen puts two bandits in the garage.
+struct portal_to_garage {
+    portal_to_garage(): far("portal_far_" + get_pid_string()) {
+        disable_mapgen = false;
+        REQUIRE(go(far, origin));
+        garage = get_avatar().abs_omt_pos() + point_rel_omt(30, 0);
+        get_overmapbuffer(far).ter_set(garage, oter_id("bandit_garage_1_north"));
+        REQUIRE(go(dimension_id(), origin));
+
+        auto& here = get_map();
+        const auto at = get_avatar().bub_pos() + tripoint_rel_ms(2, 0, 0);
+        here.furn_set(at, furn_str_id("test_f_gate_node"));
+        socket = {.dim = dimension_id(), .pos = map_local_to_abs(here, at)};
+        power_link::connect(socket, {.dim = far, .pos = project_to<coords::ms>(garage)});
+        load();
+    }
+    portal_to_garage(const portal_to_garage&) = delete;
+    auto operator=(const portal_to_garage&) -> portal_to_garage& = delete;
+    ~portal_to_garage() {
+        go(dimension_id(), origin);
+        power_link::cut(socket);
+        load();
+        g->delete_dimension(far);
+        disable_mapgen = mapgen_was_off;
+        clear_all_state();
+    }
+
+    static auto load() -> void {
+        submap_loader.update();
+        submap_loader.drain_lazy_loads();
+    }
+    auto go(const dimension_id& to, const tripoint_abs_sm& at) const -> bool {
+        const auto type = to.is_empty() ? world_type_id() : world_type_id("default");
+        return g->travel_to_dimension(to, type, std::nullopt, at);
+    }
+    /// Travel to the far dimension, to the garage.
+    auto visit() const -> bool {
+        return go(far,
+                  project_to<coords::sm>(garage) - point_rel_sm(g_half_mapsize, g_half_mapsize));
+    }
+    auto bandits() const -> size_t {
+        return get_overmapbuffer(far).get_npcs_near_omt(garage, 0).size();
+    }
+    /// The squares of the garage that are in memory.
+    auto squares() const -> std::vector<submap*> {
+        const auto base = project_to<coords::sm>(garage);
+        auto found = std::vector<submap*>{};
+        for (const auto offset : {point_zero, point_east, point_south, point_south_east}) {
+            auto* const sm = MAPBUFFER_REGISTRY.get(far).lookup_submap_in_memory(base + offset);
+            if (sm) { found.push_back(sm); }
+        }
+        return found;
+    }
+
+    const bool mapgen_was_off = disable_mapgen;
+    const override_option npcs = override_option("STATIC_NPC", "true");
+    const tripoint_abs_sm origin = player_reality_bubble_origin();
+    dimension_id far;
+    tripoint_abs_omt garage;
+    power_link::link_end socket;
+};
+
+auto items_in(const std::vector<submap*>& squares) -> size_t {
+    auto count = size_t{0};
+    for (auto* const sm : squares) {
+        for (auto x = 0; x < SEEX; ++x) {
+            for (auto y = 0; y < SEEY; ++y) { count += sm->get_items({x, y}).size(); }
+        }
+    }
+    return count;
 }
 
 } // namespace
@@ -224,4 +322,278 @@ TEST_CASE("a reset dimension keeps no liquid", "[dimension][save][fluid]") {
 
     CHECK(water_at(at) == 0);
     CHECK(fluid_grid::grid_at(at).size() == 1);
+}
+
+/// Travel wrote only the dimension that was left, and then dropped the overmaps of the other
+/// one. What a power portal had made there was gone.
+TEST_CASE("travel keeps what mapgen put in the other end of a power portal", "[dimension][save]") {
+    clear_all_state();
+    const auto portal = portal_to_garage();
+    REQUIRE(portal.bandits() == 2);
+    REQUIRE(portal.squares().size() == 4);
+    portal.squares().front()->get_items({1, 1}).push_back(item::spawn("test_rock"));
+    const auto items = items_in(portal.squares());
+
+    REQUIRE(portal.visit());
+
+    CHECK(portal.bandits() == 2);
+    CHECK(items_in(portal.squares()) == items);
+    cata_printf("items in the far garage: %zu\n", items);
+    // A save that has the NPCs of a square and not the square would make it, and them, again.
+    CHECK(g->get_active_world()->read_map_omt(portal.far.str(), portal.garage, [](JsonIn&) {}));
+}
+
+/// Pausing the portal unloads the far area, and its monsters go to the overmap.
+TEST_CASE("travel keeps a monster that a paused power portal unloads", "[dimension][save]") {
+    clear_all_state();
+    const auto portal = portal_to_garage();
+    auto monsters = [&] {
+        auto found = 0;
+        for (const auto& one :
+             MAPBUFFER_REGISTRY.get(portal.far).creature_tracker().get_monsters_list()) {
+            found += one && !one->is_dead() && one->unique_name == "tagged";
+        }
+        return found;
+    };
+    {
+        const auto zombie = make_shared_fast<monster>(mtype_id("mon_zombie"));
+        zombie->unique_name = "tagged";
+        zombie->set_dimension(portal.far);
+        zombie->spawn(
+            abs_to_map_local(get_map(), project_to<coords::ms>(portal.garage) + point_rel_ms(3, 3)));
+        REQUIRE(MAPBUFFER_REGISTRY.get(portal.far).creature_tracker().add(zombie));
+    }
+    REQUIRE(monsters() == 1);
+    power_link::set_paused(portal.socket, true);
+    portal_to_garage::load();
+    REQUIRE(monsters() == 0);
+
+    REQUIRE(portal.visit());
+
+    CHECK(monsters() == 1);
+}
+
+/// The squares of the far area stay in memory over the travel, with what is in them.
+TEST_CASE("travel keeps the items and vehicles of a loaded portal area", "[dimension][save]") {
+    clear_all_state();
+    const auto portal = portal_to_garage();
+    const auto spot = project_to<coords::ms>(portal.garage) + point_rel_ms(12, 12);
+    const auto vehicles = [&] {
+        auto count = size_t{0};
+        for (auto* const sm : portal.squares()) { count += sm->vehicles.size(); }
+        return count;
+    };
+    // Mapgen can put its own there.
+    const auto before = vehicles();
+    {
+        auto area = map{2};
+        area.bind_dimension(portal.far);
+        area.load(project_to<coords::sm>(portal.garage).xy(), false);
+        const auto at = abs_to_map_local(area, spot);
+        // Room for the item and the bicycle, whatever mapgen put there.
+        for (auto dx = -3; dx <= 3; ++dx) {
+            for (auto dy = -3; dy <= 3; ++dy) {
+                area.ter_set(at + point(dx, dy), ter_str_id("t_pavement"));
+                area.furn_set(at + point(dx, dy), furn_str_id("f_null"));
+            }
+        }
+        area.add_item_or_charges(at, item::spawn("test_rock"));
+        REQUIRE(
+            area.add_vehicle(vproto_id("bicycle_test"), at + point_south, 0_degrees, 0, 0, false));
+    }
+    REQUIRE(get_option<int>("POWER_PORTAL_LOAD_RADIUS") == 3);
+    const auto items = items_in(portal.squares());
+    REQUIRE(vehicles() == before + 1);
+
+    REQUIRE(portal.visit());
+
+    CHECK(items_in(portal.squares()) == items);
+    CHECK(vehicles() == before + 1);
+}
+
+/// A save that the database refuses leaves the player, the NPCs, the monsters and the vehicle
+/// where they were, and the next travel goes through.
+TEST_CASE("a travel whose save fails puts everything back", "[dimension][save]") {
+    clear_all_state();
+    const auto two = two_dimensions();
+    REQUIRE(g->save(false));
+    auto& here = get_map();
+    auto& player = get_avatar();
+    const auto spot = player.bub_pos();
+    for (auto dx = -3; dx <= 3; ++dx) {
+        for (auto dy = -3; dy <= 3; ++dy) {
+            here.ter_set(spot + point(dx, dy), ter_str_id("t_pavement"));
+            here.furn_set(spot + point(dx, dy), furn_str_id("f_null"));
+        }
+    }
+    REQUIRE(here.add_vehicle(vproto_id("bicycle_test"), spot, 0_degrees, 0, 0, false));
+    here.board_vehicle(spot, &player);
+    REQUIRE(player.in_vehicle);
+    const auto other_npc = spawn_npc(spot + point(3, 0), "test_talker").getID();
+    spawn_test_monster("mon_zombie", spot + point(-3, 0));
+
+    // A folder where the database of the character goes: the save cannot write its view.
+    const auto path =
+        std::filesystem::path(two.place.info.folder_path())
+        / (base64_encode(player.get_save_id()) + ".sqlite3");
+    std::filesystem::remove(path);
+    REQUIRE(std::filesystem::create_directory(path));
+
+    auto travelled = true;
+    capture_debugmsg_during([&] { travelled = two.go(two.other); });
+
+    CHECK_FALSE(travelled);
+    CHECK(g->get_current_dimension_id() == dimension_id());
+    CHECK_FALSE(g->get_active_world()->is_save_tx_active());
+    CHECK(player.in_vehicle);
+    CHECK(g->critter_by_id<npc>(other_npc) != nullptr);
+    CHECK(g->critter_at<monster>(spot + point(-3, 0)) != nullptr);
+
+    REQUIRE(std::filesystem::remove(path));
+    CHECK(two.go(two.other));
+}
+
+/// Arriving drops the overmaps of the destination. The record of the unique specials that exist
+/// went with them, so one could be placed twice.
+TEST_CASE("travel keeps the unique specials of a dimension", "[dimension][save]") {
+    clear_all_state();
+    const auto two = two_dimensions();
+    auto& home = get_overmapbuffer(dimension_id());
+    auto placed = std::istringstream{R"(["test_placed_once"])"};
+    auto json = JsonIn(placed);
+    home.deserialize_placed_unique_specials(json);
+    REQUIRE(home.contains_unique_special(overmap_special_id("test_placed_once")));
+
+    REQUIRE(two.go(two.other));
+    REQUIRE(two.go(dimension_id()));
+
+    CHECK(home.contains_unique_special(overmap_special_id("test_placed_once")));
+}
+
+/// An overmap that does not load is blank in memory. Arriving reads it again, so that a file that
+/// was mended is seen without a restart.
+TEST_CASE("an overmap that failed to load is read again on arrival", "[dimension][save]") {
+    clear_all_state();
+    const auto two = two_dimensions();
+    constexpr auto away = tripoint_abs_omt(OMAPX * 3 + 10, 20, 0);
+    const auto pos = project_to<coords::om>(away.xy());
+    const auto garage = oter_id("bandit_garage_1_north");
+    REQUIRE(two.go(two.other));
+    get_overmapbuffer(two.other).ter_set(away, garage);
+    REQUIRE(two.go(dimension_id()));
+    auto* const world = g->get_active_world();
+    auto good = std::string{};
+    REQUIRE(world->read_overmap(two.other.str(), pos, [&](std::istream& in) {
+        good.assign(std::istreambuf_iterator<char>(in), {});
+    }));
+    const auto write = [&](const std::string& text) {
+        world->start_save_tx();
+        world->write_overmap(two.other.str(), pos, [&](std::ostream& out) { out << text; });
+        world->commit_save_tx();
+    };
+    write("not an overmap");
+    unload_overmapbuffer_dimension(two.other);
+    const auto opening = capture_debugmsg_during([&] {
+        get_overmapbuffer(two.other).get_om_global(away);
+    });
+    REQUIRE_THAT(opening, Catch::Matchers::Contains("failed to load"));
+    write(good);
+
+    REQUIRE(two.go(two.other));
+
+    CHECK(get_overmapbuffer(two.other).ter(away) == garage);
+}
+
+/// The overmaps of one character say what that one has seen.
+TEST_CASE("another character of the world does not see the map of the first", "[dimension][save]") {
+    clear_all_state();
+    const auto two = two_dimensions();
+    const auto at = get_avatar().abs_omt_pos() + point(40, 0);
+    const auto first = get_avatar().get_save_id();
+    const auto second = "second" + get_pid_string();
+    get_avatar().set_save_id(second);
+    REQUIRE(g->save(false));
+    get_avatar().set_save_id(first);
+    get_overmapbuffer(dimension_id()).set_seen(at, true);
+    REQUIRE(two.go(two.other));
+    get_overmapbuffer(two.other).set_seen(at, true);
+    REQUIRE(two.go(dimension_id()));
+    REQUIRE(g->save(false));
+
+    // As the menu does before it loads a character.
+    g->setup(false);
+    REQUIRE(g->load(save_t::from_save_id(second)));
+    CHECK_FALSE(get_overmapbuffer(dimension_id()).seen(at));
+    REQUIRE(two.go(two.other));
+    CHECK_FALSE(get_overmapbuffer(two.other).seen(at));
+    REQUIRE(two.go(dimension_id()));
+
+    g->setup(false);
+    REQUIRE(g->load(save_t::from_save_id(first)));
+    CHECK(get_overmapbuffer(dimension_id()).seen(at));
+}
+
+/// The other half of the test below, run by it in a process of its own.
+TEST_CASE("reopened after a travel", "[.reopened]") {
+    const auto* const from = std::getenv("REOPEN_WORLD");
+    REQUIRE(from != nullptr);
+    auto* const before = world_generator->active_world->info;
+    auto info = *before;
+    info.world_name = std::filesystem::path(from).filename().string();
+    // The other process closed it. The test program empties its own user folder when it starts,
+    // so the copy is made here.
+    std::filesystem::copy(from, info.folder_path(), std::filesystem::copy_options::recursive);
+    info.world_save_format = save_format::V2_COMPRESSED_SQLITE3;
+    format_world::open(info);
+    // The squares of the world that the test program made are at the same places. Drop them, as
+    // quickload does.
+    MAPBUFFER_REGISTRY.for_each([](const dimension_id&, mapbuffer& buffer) { buffer.clear(); });
+    g->setup(false);
+    const auto restore = restore_on_out_of_scope(disable_mapgen);
+    disable_mapgen = false;
+    REQUIRE(g->load(save_t::from_save_id(std::getenv("REOPEN_SAVE"))));
+    const auto seen = project_to<coords::omt>(get_avatar().abs_pos()) + point(40, 0);
+    fluid_grid::load(get_map());
+    CHECK(water_at(project_to<coords::omt>(map_local_to_abs(get_map(), tank_place()))) == 10);
+    CHECK(get_overmapbuffer(dimension_id()).seen(seen));
+    const auto other = dimension_id(std::getenv("REOPEN_OTHER"));
+    REQUIRE(g->travel_to_dimension(
+        other, world_type_id("default"), std::nullopt, player_reality_bubble_origin()));
+    CHECK(get_overmapbuffer(other).seen(seen));
+    REQUIRE(g->travel_to_dimension(
+        dimension_id(), world_type_id(), std::nullopt, player_reality_bubble_origin()));
+    // The test program uses the active world after the test, and `info` ends here.
+    format_world::open(*before);
+}
+
+TEST_CASE("a world opens again in a new process after a travel", "[dimension][save]") {
+    clear_all_state();
+    auto two = two_dimensions();
+    // A save leaves the squares out while mapgen is off, and making the world turned it off.
+    const auto restore = restore_on_out_of_scope(disable_mapgen);
+    disable_mapgen = false;
+    const auto seen = project_to<coords::omt>(get_avatar().abs_pos()) + point(40, 0);
+    put_water(10);
+    get_overmapbuffer(dimension_id()).set_seen(seen, true);
+    REQUIRE(two.go(two.other));
+    get_overmapbuffer(two.other).set_seen(seen, true);
+    REQUIRE(two.go(dimension_id()));
+    REQUIRE(g->save(false));
+    const auto save_id = get_avatar().get_save_id();
+    const auto folder = std::filesystem::path(two.place.info.folder_path());
+    // Close its databases before the other process copies them.
+    format_world::open(*two.place.before);
+
+    const auto user = folder.parent_path().parent_path() / ("reopen" + get_pid_string());
+    const auto log = user.string() + ".log";
+    const auto command =
+        "REOPEN_WORLD='" + folder.string() + "' REOPEN_SAVE='" + save_id + "' REOPEN_OTHER='"
+        + two.other.str() + "' '" + std::filesystem::read_symlink("/proc/self/exe").string()
+        + "' -w NoTests --rng-seed 424242 --user-dir='" + user.string()
+        + "/' 'reopened after a travel' > '" + log + "' 2>&1";
+    CHECK(std::system(command.c_str()) == 0);
+
+    format_world::open(two.place.info);
+    g->setup(false);
+    REQUIRE(g->load(save_t::from_save_id(save_id)));
 }

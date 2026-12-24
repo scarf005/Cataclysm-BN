@@ -143,7 +143,6 @@
 #include "output.h"
 #include "overmap/omdata.h"
 #include "overmap/overmap.h"
-#include "overmap/overmap_notes.h"
 #include "overmap/overmap_place.h"
 #include "overmap/overmap_ui.h"
 #include "overmap/overmapbuffer.h"
@@ -15711,19 +15710,7 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
 
         // Lazy load workers can load overmaps and submaps while they are saved.
         submap_loader.drain_lazy_loads();
-        try {
-            active_world->start_save_tx();
-            overmap_notes::write_unsaved();
-            get_overmapbuffer( current_dimension_id_ ).save( current_dimension_id_ );
-            MAPBUFFER_REGISTRY.get( old_dim_id ).save();
-            if( save_dimension_data() && player.save_map_memory() ) {
-                active_world->commit_save_tx();
-                saved = true;
-            }
-        } catch( const std::exception &err ) {
-            popup( _( "Failed to save map data: %s" ), err.what() );
-        }
-        if( !saved ) {
+        const auto stay = [&]() {
             active_world->rollback_save_tx();
             load_npcs();
             here.spawn_monsters( true );
@@ -15731,6 +15718,25 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
                 here.board_vehicle( player.bub_pos(), &player );
                 player.controlling_vehicle = controlling_vehicle;
             }
+        };
+        try {
+            active_world->start_save_tx();
+            // All dimensions, because arriving drops the overmaps of the destination and power
+            // portals change dimensions that the player is not in.
+            save_all_overmapbuffers();
+            MAPBUFFER_REGISTRY.save_all();
+            if( save_dimension_data() && player.save_map_memory() ) {
+                active_world->commit_save_tx();
+                saved = true;
+            }
+        } catch( const std::exception &err ) {
+            popup( _( "Failed to save map data: %s" ), err.what() );
+        } catch( ... ) {
+            stay();
+            throw;
+        }
+        if( !saved ) {
+            stay();
             return false;
         }
     }
@@ -15783,9 +15789,17 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
         // slot — nothing is lost.
         here.bind_dimension( to );
         // Flush the destination dimension's cached overmaps so they are freshly
-        // loaded from disk on demand.
+        // loaded from disk on demand. The record of placed unique specials stays, because
+        // nothing reads it again from disk here.
         auto &overmaps = get_overmapbuffer( to );
+        auto specials = std::stringstream{};
+        {
+            auto json = JsonOut( specials );
+            overmaps.serialize_placed_unique_specials( json );
+        }
         overmaps.clear();
+        auto json = JsonIn( specials );
+        overmaps.deserialize_placed_unique_specials( json );
 
         if( !loaded_dimensions_.contains( to ) ) {
             loaded_dimensions_[to] = dimension_info{
