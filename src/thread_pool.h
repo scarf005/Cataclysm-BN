@@ -14,6 +14,20 @@
 #include <utility>
 #include <vector>
 
+#if defined( __has_feature )
+#if __has_feature( thread_sanitizer )
+#include <sanitizer/tsan_interface.h>
+#define CATA_TSAN_LATCH( operation, latch ) __tsan_##operation( &( latch ) )
+#endif
+#endif
+#if !defined( CATA_TSAN_LATCH )
+#define CATA_TSAN_LATCH( operation, latch ) static_cast<void>( 0 )
+#endif
+
+/// ThreadSanitizer does not see the acquire of std::latch::wait: libstdc++ 16 may return a counter that
+/// its own, uninstrumented code read while it spun. It then reports every value a parallel loop hands back
+/// as a race. CATA_TSAN_LATCH states the order that the latch already gives, and hides no other access.
+
 /**
  * Persistent thread pool for parallelizing game work.
  *
@@ -177,11 +191,13 @@ void parallel_for( int begin, int end, F &&f )
                     first_ex = std::current_exception();
                 }
             }
+            CATA_TSAN_LATCH( release, latch );
             latch.count_down();
         } );
     }
 
     latch.wait();
+    CATA_TSAN_LATCH( acquire, latch );
     if( first_ex ) {
         std::rethrow_exception( first_ex );
     }
@@ -234,11 +250,13 @@ void parallel_for_chunked( int begin, int end, int chunk_size, F &&f )
                     first_ex = std::current_exception();
                 }
             }
+            CATA_TSAN_LATCH( release, latch );
             latch.count_down();
         } );
     }
 
     latch.wait();
+    CATA_TSAN_LATCH( acquire, latch );
     if( first_ex ) {
         std::rethrow_exception( first_ex );
     }
