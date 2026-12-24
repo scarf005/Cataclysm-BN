@@ -16,6 +16,7 @@
 #include "catacharset.h"
 #include "catalua/catalua_icallback_actor.h"
 #include "catalua/consume_callbacks.h"
+#include "catalua/lua_use_options.h"
 #include "character.h"
 #include "character_encumbrance.h"
 #include "character_functions.h"
@@ -4723,10 +4724,9 @@ nc_color item::color_in_inventory( const player &p ) const
     // Only item not otherwise colored gets colored as favorite
     nc_color ret = is_favorite ? c_white : c_light_gray;
     if( type->can_use( "learn_spell" ) ) {
-        const use_function *iuse = get_use( "learn_spell" );
-        const learn_spell_actor *actor_ptr =
-            static_cast<const learn_spell_actor *>( iuse->get_actor_ptr() );
-        for( const std::string &spell_id_str : actor_ptr->spells ) {
+        for( const std::string &spell_id_str : cata::use_option_texts( {
+        .type = *type, .action = "learn_spell", .option = "spells"
+    } ) ) {
             const spell_id sp_id( spell_id_str );
             if( p.magic->knows_spell( sp_id ) && !p.magic->get_spell( sp_id ).is_max_level() ) {
                 ret = c_yellow;

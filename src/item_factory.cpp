@@ -1048,8 +1048,6 @@ void Item_factory::init()
     add_actor( std::make_unique<detach_gunmods_actor>() );
     add_actor( std::make_unique<mutagen_actor>() );
     add_actor( std::make_unique<mutagen_iv_actor>() );
-    add_actor( std::make_unique<learn_spell_actor>() );
-    add_actor( std::make_unique<cast_spell_actor>() );
     add_actor( std::make_unique<sew_advanced_actor>() );
     add_actor( std::make_unique<multicooker_iuse>() );
     add_actor( std::make_unique<hand_crank_actor>() );

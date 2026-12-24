@@ -6,12 +6,16 @@
 #include "catalua_luna_doc.h"
 #include "coordinates.h"
 #include "item.h"
+#include "magic/magic.h"
+#include "magic/spellbook_callback.h"
 #include "map/submap_load_manager.h"
 #include "overmap/overmap_ui.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "player.h"
 #include "popup.h"
+#include "type_id.h"
+#include "ui.h"
 #include "uistate.h"
 
 #include <map>
@@ -49,6 +53,20 @@ auto highlight(const sol::table& places) -> void {
     }
 }
 
+auto query_spells(uilist& menu, const sol::table& spells) -> int {
+    auto details = spellbook_callback{};
+    for (auto i = std::size_t{1}; i <= spells.size(); ++i) {
+        details.add_spell(spells.get<spell_id>(i));
+    }
+    menu.w_width_setup = 80;
+    menu.w_height_setup = 24;
+    menu.pad_left_setup = 38;
+    menu.callback = &details;
+    menu.query();
+    menu.callback = nullptr;
+    return menu.ret;
+}
+
 } // namespace
 
 auto cata::item_uses_map::reg_game_api(luna::userlib& lib) -> void {
@@ -75,6 +93,17 @@ auto cata::item_uses_map::reg_methods(sol::state& lua) -> void {
         [](omt_find_params& params, const std::string& text) -> void {
             params.popup = make_shared_fast<throbber_popup>(text);
         });
+
+    auto cast = lua.get<sol::usertype<spell>>("Spell");
+    DOC("How many moves this character needs to cast the spell.");
+    luna::set_fx(cast, "casting_time", [](const spell& sp, const Character& who) -> int {
+        return sp.casting_time(who);
+    });
+
+    auto menu = lua.get<sol::usertype<uilist>>("UiList");
+    DOC("Like `query`, for a menu with one entry for each of these spells: shows the details of the one under the cursor.");
+    DOC_PARAMS("spells: SpellTypeId[]");
+    luna::set_fx(menu, "query_spells", &query_spells);
 
     auto it = lua.get<sol::usertype<item>>("Item");
     DOC("Whether this character has used the item before, such as a map or a book.");

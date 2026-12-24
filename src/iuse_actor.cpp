@@ -50,7 +50,6 @@
 #include "json.h"
 #include "math/line.h"
 #include "locations.h"
-#include "magic/magic.h"
 #include "map/field_type.h"
 #include "map/map.h"
 #include "map/map_selector.h"
@@ -104,7 +103,6 @@
 #include "weather/weather.h"
 #include "world.h"
 #include "game/world_type.h"
-#include "magic/spellbook_callback.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
 
@@ -130,8 +128,6 @@ static const activity_id ACT_HAND_CRANK( "ACT_HAND_CRANK" );
 static const activity_id ACT_MAKE_ZLAVE( "ACT_MAKE_ZLAVE" );
 static const activity_id ACT_RELOAD( "ACT_RELOAD" );
 static const activity_id ACT_REPAIR_ITEM( "ACT_REPAIR_ITEM" );
-static const activity_id ACT_SPELLCASTING( "ACT_SPELLCASTING" );
-static const activity_id ACT_STUDY_SPELL( "ACT_STUDY_SPELL" );
 static const activity_id ACT_START_FIRE( "ACT_START_FIRE" );
 static const activity_id ACT_VIBE( "ACT_VIBE" );
 static const activity_id ACT_TRAIN_SKILL( "ACT_TRAIN_SKILL" );
@@ -2082,184 +2078,6 @@ int passivenoise_actor::use( player &p, item &it, bool t, const tripoint_bub_ms 
             p.add_msg_if_player( _( held_message ) );
         }
     }
-    return 0;
-}
-
-std::unique_ptr<iuse_actor> learn_spell_actor::clone() const
-{
-    return std::make_unique<learn_spell_actor>( *this );
-}
-
-void learn_spell_actor::load( const JsonObject &obj )
-{
-    spells = obj.get_string_array( "spells" );
-}
-
-void learn_spell_actor::info( const item &, std::vector<iteminfo> &dump ) const
-{
-    std::string message;
-    if( spells.size() == 1 ) {
-        message = _( "This can teach you a spell." );
-    } else {
-        message = _( "This can teach you a number of spells." );
-    }
-    dump.emplace_back( "DESCRIPTION", message );
-    dump.emplace_back( "DESCRIPTION", _( "Spells Contained:" ) );
-    for( const std::string &sp : spells ) {
-        dump.emplace_back( "SPELL", spell_id( sp ).obj().name.translated() );
-    }
-}
-
-int learn_spell_actor::use( player &p, item &, bool, const tripoint_bub_ms & ) const
-{
-    if( !character_funcs::can_see_fine_details( p ) ) {
-        p.add_msg_if_player( _( "It's too dark to read." ) );
-        return 0;
-    }
-    std::vector<uilist_entry> uilist_initializer;
-    uilist spellbook_uilist;
-    spellbook_callback sp_cb;
-    bool know_it_all = true;
-    for( const std::string &sp_id_str : spells ) {
-        const spell_id sp_id( sp_id_str );
-        sp_cb.add_spell( sp_id );
-        uilist_entry entry( sp_id.obj().name.translated() );
-        if( p.magic->knows_spell( sp_id ) ) {
-            const spell sp = p.magic->get_spell( sp_id );
-            entry.ctxt = string_format( _( "Level %u" ), sp.get_level() );
-            if( sp.is_max_level() ) {
-                entry.ctxt += _( " (Max)" );
-                entry.enabled = false;
-            } else {
-                know_it_all = false;
-            }
-        } else {
-            if( p.magic->can_learn_spell( p, sp_id ) ) {
-                entry.ctxt = _( "Study to Learn" );
-                know_it_all = false;
-            } else {
-                entry.ctxt = _( "Can't learn!" );
-                entry.enabled = false;
-            }
-        }
-        uilist_initializer.emplace_back( entry );
-    }
-
-    if( know_it_all ) {
-        add_msg( m_info, _( "You already know everything this could teach you." ) );
-        return 0;
-    }
-
-    spellbook_uilist.entries = uilist_initializer;
-    spellbook_uilist.w_height_setup = 24;
-    spellbook_uilist.w_width_setup = 80;
-    spellbook_uilist.callback = &sp_cb;
-    spellbook_uilist.title = _( "Study a spell:" );
-    spellbook_uilist.pad_left_setup = 38;
-    spellbook_uilist.query();
-    const int action = spellbook_uilist.ret;
-    if( action < 0 ) {
-        return 0;
-    }
-    const bool knows_spell = p.magic->knows_spell( spells[action] );
-    std::unique_ptr<player_activity> study_spell = std::make_unique<player_activity>( ACT_STUDY_SPELL,
-            p.magic->time_to_learn_spell( p, spells[action] ) );
-    study_spell->str_values = {
-        "", // reserved for "until you gain a spell level" option [0]
-        "learn"
-    }; // [1]
-    study_spell->values = { 0, 0, 0 };
-    if( knows_spell ) {
-        study_spell->str_values[1] = "study";
-        const int study_time = uilist( _( "Spend how long studying?" ), {
-            { to_moves<int>( 30_minutes ), true, -1, _( "30 minutes" ) },
-            { to_moves<int>( 1_hours ), true, -1, _( "1 hour" ) },
-            { to_moves<int>( 2_hours ), true, -1, _( "2 hours" ) },
-            { to_moves<int>( 4_hours ), true, -1, _( "4 hours" ) },
-            { to_moves<int>( 8_hours ), true, -1, _( "8 hours" ) },
-            { 10100, true, -1, _( "Until you gain a spell level" ) }
-        } );
-        if( study_time <= 0 ) {
-            return 0;
-        }
-        study_spell->moves_total = study_time;
-    }
-    study_spell->moves_left = study_spell->moves_total;
-    if( study_spell->moves_total == 10100 ) {
-        study_spell->str_values[0] = "gain_level";
-        study_spell->values[0] = 0; // reserved for xp
-        study_spell->values[1] = 0; // reserved for levels
-    }
-    study_spell->name = spells[action];
-    p.assign_activity( std::move( study_spell ), false );
-    return 0;
-}
-
-std::unique_ptr<iuse_actor> cast_spell_actor::clone() const
-{
-    return std::make_unique<cast_spell_actor>( *this );
-}
-
-void cast_spell_actor::load( const JsonObject &obj )
-{
-    no_fail = obj.get_bool( "no_fail" );
-    item_spell = spell_id( obj.get_string( "spell_id" ) );
-    spell_level = obj.get_int( "level" );
-    need_worn = obj.get_bool( "need_worn", false );
-    need_wielding = obj.get_bool( "need_wielding", false );
-}
-
-void cast_spell_actor::info( const item &, std::vector<iteminfo> &dump ) const
-{
-    //~ %1$s: spell name, %2$i: spell level
-    const std::string message = string_format( _( "This item casts %1$s at level %2$i." ),
-                                item_spell->name, spell_level );
-    dump.emplace_back( "DESCRIPTION", message );
-    if( no_fail ) {
-        dump.emplace_back( "DESCRIPTION", _( "This item never fails." ) );
-    }
-}
-
-int cast_spell_actor::use( player &p, item &it, bool, const tripoint_bub_ms & ) const
-{
-    if( need_worn && !p.is_worn( it ) ) {
-        p.add_msg_if_player( m_info, _( "You need to wear the %1$s before activating it." ), it.tname() );
-        return 0;
-    }
-    if( need_wielding && !p.is_wielding( it ) ) {
-        p.add_msg_if_player( m_info, _( "You need to wield the %1$s before activating it." ), it.tname() );
-        return 0;
-    }
-
-    spell casting = spell( spell_id( item_spell ) );
-
-    std::unique_ptr<player_activity> cast_spell = std::make_unique<player_activity>( ACT_SPELLCASTING,
-            casting.casting_time( p ) );
-    // [0] this is used as a spell level override for items casting spells
-    cast_spell->values.emplace_back( spell_level );
-    if( no_fail ) {
-        // [1] if this value is 1, the spell never fails
-        cast_spell->values.emplace_back( 1 );
-    } else {
-        // [1]
-        cast_spell->values.emplace_back( 0 );
-    }
-    cast_spell->name = casting.id().c_str();
-    if( it.has_flag( flag_USE_PLAYER_ENERGY ) ) {
-        // [2] this value overrides the mana cost if set to 0
-        // Have to check whether the player actually has enough energy or not
-        if( p.magic->has_enough_energy( p, casting ) ) {
-            cast_spell->values.emplace_back( 1 );
-        } else {
-            p.add_msg_if_player( m_info, _( "You lack the energy to cast %s." ), casting.name() );
-            return 0;
-        }
-    } else {
-        // [2]
-        cast_spell->values.emplace_back( 0 );
-    }
-    p.assign_activity( std::move( cast_spell ), false );
-    p.activity->targets.emplace_back( &it );
     return 0;
 }
 

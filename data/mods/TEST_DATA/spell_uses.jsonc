@@ -1,0 +1,68 @@
+[
+  {
+    "type": "GENERIC",
+    "id": "test_spell_wand",
+    "name": {
+      "str": "test wand",
+    },
+    "description": "It casts a spell while someone wields it.",
+    "symbol": "/",
+    "color": "white",
+    "material": "wood",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "use_action": {
+      "type": "cast_spell",
+      "spell_id": "test_spell_pew",
+      "no_fail": true,
+      "level": 3,
+      "need_wielding": true,
+    },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_spell_wand_draining",
+    "copy-from": "test_spell_wand",
+    "name": {
+      "str": "draining test wand",
+    },
+    "extend": {
+      "flags": ["USE_PLAYER_ENERGY"],
+    },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_spell_ring",
+    "copy-from": "test_spell_wand",
+    "name": {
+      "str": "test ring",
+    },
+    "use_action": {
+      "type": "cast_spell",
+      "spell_id": "test_spell_pew",
+      "no_fail": false,
+      "level": 2,
+      "need_worn": true,
+    },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_spell_book",
+    "name": {
+      "str": "test spellbook",
+    },
+    "description": "It teaches two spells.",
+    "symbol": "?",
+    "color": "white",
+    "material": "paper",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "use_action": {
+      "type": "learn_spell",
+      "spells": [
+        "test_spell_pew",
+        "test_spell_lava",
+      ],
+    },
+  },
+]

@@ -9,12 +9,14 @@
 #include "item/digital_media.h"
 #include "item/iteminfo_query.h"
 #include "itype.h"
+#include "magic/magic.h"
 #include "map_helpers.h"
 #include "mcp/client_screen_support.h"
 #include "monster.h"
 #include "npc.h"
 #include "output.h"
 #include "overmap/overmapbuffer.h"
+#include "player_activity.h"
 #include "ret_val.h"
 #include "state_helpers.h"
 #include "type_id.h"
@@ -389,4 +391,76 @@ TEST_CASE("a genome workstation copies and upgrades a sample", "[iuse][lua][geno
     CHECK(type_of(other) == "mon_test_genome");
     CHECK(you.charges_of(itype_id("biomaterial")) == 100 - tries);
     CHECK(you.charges_of(itype_id("mutagen")) == 100 - tries);
+}
+
+/// The cast keeps the level, the certainty and the price that the item gives it, and the item.
+TEST_CASE("an item casts its spell", "[iuse][lua][magic]") {
+    auto& you = start_state();
+    const auto casts = [&](const std::string& id) {
+        you.cancel_activity();
+        you.set_primary_weapon(item::spawn(itype_id(id), calendar::turn));
+        CHECK(use({.tool = you.primary_weapon()}) == 0);
+        return you.has_activity(activity_id("ACT_SPELLCASTING"));
+    };
+
+    // Another wand like the wielded one is no help.
+    auto& carried = give("test_spell_wand");
+    use({.tool = carried});
+    CHECK_FALSE(you.has_activity(activity_id("ACT_SPELLCASTING")));
+    REQUIRE(casts("test_spell_wand"));
+    CHECK(you.activity->name == "test_spell_pew");
+    CHECK(you.activity->values == std::vector<int>{3, 1, 0});
+    CHECK(you.activity->moves_total == 100);
+    REQUIRE(you.activity->targets.size() == 1);
+    CHECK(&*you.activity->targets.front() == &you.primary_weapon());
+
+    you.magic->set_mana(0);
+    CHECK_FALSE(casts("test_spell_wand_draining"));
+    you.magic->set_mana(100);
+    REQUIRE(casts("test_spell_wand_draining"));
+    CHECK(you.activity->values == std::vector<int>{3, 1, 1});
+
+    CHECK_FALSE(casts("test_spell_ring"));
+    CHECK(you.primary_weapon().info_string(iteminfo_query::all).contains("at level 2"));
+}
+
+/// A new spell takes as long as it is hard, and one that the reader knows as long as they choose.
+/// The color of the book tells what it still teaches.
+TEST_CASE("a spellbook teaches the chosen spell", "[iuse][lua][magic]") {
+    auto& you = start_state();
+    you.magic = pimpl<known_magic>();
+    const auto pew = spell_id("test_spell_pew");
+    const auto lava = spell_id("test_spell_lava");
+    auto& book = give("test_spell_book");
+    const auto reads = [&](const std::string& keys) {
+        you.cancel_activity();
+        CHECK(use({.tool = book, .keys = keys}) == 0);
+        return you.has_activity(activity_id("ACT_STUDY_SPELL"));
+    };
+
+    CHECK(book.color_in_inventory(you) == c_light_blue);
+    CHECK_FALSE(reads(""));
+    REQUIRE(reads("2"));
+    CHECK(you.activity->name == "test_spell_lava");
+    CHECK(you.activity->str_values == std::vector<std::string>{"", "learn"});
+    CHECK(you.activity->moves_total == you.magic->time_to_learn_spell(you, lava));
+
+    you.magic->learn_spell(pew, you, true);
+    you.magic->learn_spell(lava, you, true);
+    CHECK(book.color_in_inventory(you) == c_yellow);
+    CHECK_FALSE(reads("1"));
+    REQUIRE(reads("11"));
+    CHECK(you.activity->name == "test_spell_pew");
+    CHECK(you.activity->str_values == std::vector<std::string>{"", "study"});
+    CHECK(you.activity->moves_total == to_moves<int>(30_minutes));
+    REQUIRE(reads("16"));
+    CHECK(you.activity->str_values == std::vector<std::string>{"gain_level", "study"});
+
+    you.magic->get_spell(pew).set_level(pew->max_level);
+    CHECK_FALSE(reads("1"));
+    you.magic->get_spell(lava).set_level(lava->max_level);
+    CHECK_FALSE(reads("2"));
+    you.add_effect(efftype_id("blind"), 1_hours);
+    CHECK_FALSE(reads("2"));
+    you.magic = pimpl<known_magic>();
 }
