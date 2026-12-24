@@ -1,6 +1,7 @@
 #include "item_factory_test.h"
 
 #include "cata_utility.h"
+#include "catalua/lua_use_options.h"
 #include "catch/catch.hpp"
 #include "debug.h"
 #include "flag.h"
@@ -8,7 +9,6 @@
 #include "item_factory.h"
 #include "item_group.h"
 #include "itype.h"
-#include "iuse_actor.h"
 #include "json.h"
 #include "map/mapdata.h"
 #include "type_id.h"
@@ -232,10 +232,10 @@ TEST_CASE("deployable_tools_are_used_up", "[item_factory]") {
     for (const auto* type : item_controller->all() | filter(deploys_without_ammo)) {
         CAPTURE(type->get_id());
         CHECK(type->has_flag(flag_DESTROY_ON_DECHARGE));
-        const auto* deploy = dynamic_cast<const deploy_furn_actor*>(
-            type->get_use("deploy_furn")->get_actor_ptr());
-        REQUIRE(deploy != nullptr);
-        const auto& deconstruct = deploy->furn_type.obj().deconstruct;
+        const auto furniture = cata::use_option_texts(
+            {.type = *type, .action = "deploy_furn", .option = "furn_type"});
+        REQUIRE(furniture.size() == 1);
+        const auto& deconstruct = furn_str_id(furniture.front()).obj().deconstruct;
         CHECK(deconstruct.can_do);
         CHECK(item_group::group_contains_item(deconstruct.drop_group, type->get_id()));
     }

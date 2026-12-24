@@ -494,6 +494,12 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         luna::set_fx( ut, "get_fuel_types", []( const furn_t &f ) -> std::vector<itype_id> {
             return f.crafting_ammo_item_types() | std::views::transform( &itype::get_id ) | std::ranges::to<std::vector>();
         } );
+        DOC( "Whether crafting works on it as on a workbench." );
+        luna::set_fx( ut, "is_workbench", []( const furn_t &f ) -> bool { return !!f.workbench; } );
+        DOC( "The tools that this furniture stands in for when someone crafts next to it." );
+        luna::set_fx( ut, "get_pseudo_items", []( const furn_t &f ) -> std::vector<itype_id> {
+            return f.crafting_pseudo_items | std::ranges::to<std::vector>();
+        } );
         DOC( "How far away tiles fall when this is destroyed." );
         luna::set_fx( ut, "collapse_radius", []( const furn_t &f ) -> int { return f.bash.collapse_radius; } );
         DOC( "Item group that breaking this gives." );

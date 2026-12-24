@@ -290,21 +290,6 @@ local read_addictions = function(given)
   return addictions
 end
 
----Joins names as in "a, b, and c".
----@param names string[]
----@return string
-local enumerate = function(names)
-  local text = names[1] or ""
-  for index = 2, #names do
-    local separator = locale.gettext(", ")
-    if index == #names then
-      separator = #names > 2 and locale.gettext(", and ") or locale.gettext(" and ")
-    end
-    text = text .. separator .. names[index]
-  end
-  return text
-end
-
 ---What a drug needs and the character lacks. A character with the bionic syringe needs no other.
 ---@param options ConsumeDrugOptions
 ---@return ItypeId?
@@ -387,7 +372,7 @@ uses.consume_drug = {
       end
     end
     if #vitamins > 0 then
-      table.insert(lines, { category = "TOOL", text = locale.gettext("Vitamins (RDA): "), format = enumerate(vitamins) })
+      table.insert(lines, { category = "TOOL", text = locale.gettext("Vitamins (RDA): "), format = helpers.enumerate(vitamins, "and") })
     end
     for _, tool in ipairs(options.tools_needed) do
       if tool.id == "syringe" then

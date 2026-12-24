@@ -25,6 +25,24 @@ helpers.fill = function(text, ...)
   )
 end
 
+---Joins names as in "a, b, and c" or "a, b, or c".
+---@param names string[]
+---@param conjunction "and"|"or"
+---@return string
+helpers.enumerate = function(names, conjunction)
+  local text = names[1] or ""
+  local pair, last = locale.gettext(" and "), locale.gettext(", and ")
+  if conjunction == "or" then
+    pair, last = locale.gettext(" or "), locale.gettext(", or ")
+  end
+  for index = 2, #names do
+    local separator = locale.gettext(", ")
+    if index == #names then separator = #names > 2 and last or pair end
+    text = text .. separator .. names[index]
+  end
+  return text
+end
+
 ---Whether the user rides, which stops most work. Tells the avatar so.
 ---@return boolean
 function Character:is_kept_by_riding()

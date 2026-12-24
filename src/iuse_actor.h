@@ -352,27 +352,6 @@ class place_monster_iuse : public iuse_actor
         std::unique_ptr<iuse_actor> clone() const override;
 };
 
-
-/**
- * Implements deployable furniture from items
- */
-class deploy_furn_actor : public iuse_actor
-{
-    public:
-        /**
-         * furniture type id the item should create
-         */
-        string_id<furn_t> furn_type;
-
-        deploy_furn_actor() : iuse_actor( "deploy_furn" ) {}
-
-        ~deploy_furn_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        auto can_use( const Character &, const item &, bool,
-                      const tripoint_bub_ms & ) const -> ret_val<bool> override;
-        std::unique_ptr<iuse_actor> clone() const override;
-        void info( const item &, std::vector<iteminfo> & ) const override;
 };
 
 /**

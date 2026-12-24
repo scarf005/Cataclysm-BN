@@ -1,0 +1,31 @@
+[
+  {
+    "type": "furniture",
+    "id": "f_test_deployed",
+    "name": "test table",
+    "description": "Put up by a test item.",
+    "symbol": "T",
+    "color": "white",
+    "move_cost_mod": 1,
+    "required_str": 0,
+    "flags": ["FLAT_SURF", "CAN_SIT", "NOITEM"],
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_deployable",
+    "name": { "str": "test folded table" },
+    "description": "Unfolds.",
+    "symbol": "T",
+    "color": "white",
+    "material": "wood",
+    "weight": "1 kg",
+    "volume": "1 L",
+    "use_action": { "type": "deploy_furn", "furn_type": "f_test_deployed" },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_deployable_copied",
+    "copy-from": "test_deployable",
+    "name": { "str": "test copied table" },
+  },
+]

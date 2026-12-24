@@ -6,7 +6,6 @@
 #include "action.h"
 #include "action_time_scale.h"
 #include "activity_handlers.h"
-#include "addiction.h"
 #include "item/ammo.h"
 #include "animation.h"
 #include "utils/assign.h"
@@ -24,7 +23,6 @@
 #include "character.h"
 #include "character_functions.h"
 #include "character_id.h"
-#include "item/clothing_mod.h"
 #include "crafting.h"
 #include "creature.h"
 #include "debug.h"
@@ -85,7 +83,6 @@
 #include "utils/string_formatter.h"
 #include "string_input_popup.h"
 #include "utils/string_utils.h"
-#include "text_snippets.h"
 #include "translations.h"
 #include "trap.h"
 #include "type_id.h"
@@ -99,7 +96,6 @@
 #include "vehicle/vpart_position.h"
 #include "vehicle/vpart_range.h"
 #include "visitable.h"
-#include "item/vitamin.h"
 #include "weather/weather.h"
 #include "world.h"
 #include "game/world_type.h"
@@ -147,7 +143,6 @@ static const fault_id fault_bionic_nonsterile( "fault_bionic_nonsterile" );
 
 
 static const itype_id itype_brazier( "brazier" );
-static const itype_id itype_char_smoker( "char_smoker" );
 static const itype_id itype_fire( "fire" );
 static const itype_id itype_fertilizer( "fertilizer" );
 
@@ -1076,127 +1071,6 @@ int place_monster_iuse::use( player &p, item &it, bool, const tripoint_bub_ms &p
     if( newmon.type->id == mtype_id( "mon_laserturret" ) && !g->is_in_sunlight( newmon.bub_pos() ) ) {
         p.add_msg_if_player( _( "A flashing LED on the laser turret appears to indicate low light." ) );
     }
-    return 1;
-}
-
-std::unique_ptr<iuse_actor> deploy_furn_actor::clone() const
-{
-    return std::make_unique<deploy_furn_actor>( *this );
-}
-
-void deploy_furn_actor::info( const item &, std::vector<iteminfo> &dump ) const
-{
-    std::vector<std::string> can_function_as;
-    const furn_t &the_furn = furn_type.obj();
-    const std::string furn_name = the_furn.name();
-    const std::set<itype_id> &pseudo_list = the_furn.crafting_pseudo_items;
-
-    if( the_furn.workbench ) {
-        can_function_as.emplace_back( _( "a <info>crafting station</info>" ) );
-    }
-    if( the_furn.has_flag( "BUTCHER_EQ" ) ) {
-        can_function_as.emplace_back(
-            _( "a place to hang <info>corpses for butchering</info>" ) );
-    }
-    if( the_furn.has_flag( "FLAT_SURF" ) ) {
-        can_function_as.emplace_back(
-            _( "a flat surface to <info>butcher</info> onto or <info>eat meals</info> from" ) );
-    }
-    if( the_furn.has_flag( "CAN_SIT" ) ) {
-        can_function_as.emplace_back( _( "a place to <info>sit</info>" ) );
-    }
-    if( the_furn.has_flag( "HIDE_PLACE" ) ) {
-        can_function_as.emplace_back( _( "a place to <info>hide</info>" ) );
-    }
-    if( the_furn.has_flag( "FIRE_CONTAINER" ) ) {
-        can_function_as.emplace_back( _( "a safe place to <info>contain a fire</info>" ) );
-    }
-    if( pseudo_list.contains( itype_char_smoker ) ) {
-        can_function_as.emplace_back( _( "a place to <info>smoke or dry food</info> for preservation" ) );
-    }
-
-    if( can_function_as.empty() ) {
-        dump.emplace_back( "DESCRIPTION",
-                           string_format( _( "Can be <info>activated</info> to deploy as furniture (<stat>%s</stat>)." ),
-                                          furn_name ) );
-    } else {
-        std::string furn_usages = enumerate_as_string( can_function_as, enumeration_conjunction::or_ );
-        dump.emplace_back( "DESCRIPTION",
-                           string_format(
-                               _( "Can be <info>activated</info> to deploy as furniture (<stat>%s</stat>), which can then be used as %s." ),
-                               furn_name, furn_usages ) );
-    }
-}
-
-void deploy_furn_actor::load( const JsonObject &obj )
-{
-    furn_type = furn_str_id( obj.get_string( "furn_type" ) );
-}
-
-auto deploy_furn_actor::can_use( const Character &, const item &it, bool,
-                                 const tripoint_bub_ms & ) const -> ret_val<bool>
-{
-    if( it.is_container() && !it.is_container_empty() ) {
-        return ret_val<bool>::make_failure( _( "Empty the %s first." ), it.tname() );
-    }
-    return ret_val<bool>::make_success();
-}
-
-int deploy_furn_actor::use( player &p, item &it, bool t, const tripoint_bub_ms &pos ) const
-{
-    if( t ) {
-        return 0;
-    }
-
-    if( p.is_mounted() ) {
-        p.add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    tripoint_bub_ms pnt = pos;
-    if( const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent( _( "Deploy where?" ) ) ) {
-        pnt = *pnt_;
-    } else {
-        return 0;
-    }
-
-    if( pnt == p.bub_pos() ) {
-        p.add_msg_if_player( m_info,
-                             _( "You attempt to become one with the furniture.  It doesn't work." ) );
-        return 0;
-    }
-
-    map &here = get_map();
-    optional_vpart_position veh_there = here.veh_at( pnt );
-    if( veh_there.has_value() ) {
-        // TODO: check for protrusion+short furniture, wheels+tiny furniture, NOCOLLIDE flag, etc.
-        // and/or integrate furniture deployment with construction (which already seems to perform these checks sometimes?)
-        p.add_msg_if_player( m_info, _( "The space under %s is too cramped to deploy a %s in." ),
-                             veh_there.value().vehicle().disp_name(), it.tname() );
-        return 0;
-    }
-
-    // For example: dirt = 2, long grass = 3
-    if( here.move_cost( pnt ) != 2 && here.move_cost( pnt ) != 3 ) {
-        p.add_msg_if_player( m_info, _( "You can't deploy a %s there." ), it.tname() );
-        return 0;
-    }
-
-    if( here.has_furn( pnt ) ) {
-        p.add_msg_if_player( m_info, _( "There is already furniture at that location." ) );
-        return 0;
-    }
-
-    // It shouldn't be possible to deploy a NOITEM furniture on top of items.
-    const furn_t &furn_obj = furn_type.obj();
-    if( ( furn_obj.has_flag( TFLAG_SEALED ) || furn_obj.has_flag( TFLAG_NOITEM ) ) &&
-        !here.i_at( pnt ).empty() ) {
-        p.add_msg_if_player( m_info, _( "Can't put that here - items in the way." ) );
-        return 0;
-    }
-
-    here.furn_set( pnt, furn_type );
-    here.furn_vars( pnt )->merge( it.item_vars() );
-    p.mod_moves( to_turns<int>( 2_seconds ) );
     return 1;
 }
 
