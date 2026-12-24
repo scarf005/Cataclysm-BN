@@ -11,6 +11,7 @@
     }
 
 MAKE_CLASS_NULL_ID( activity_type, "ACT_NULL" )
+MAKE_CLASS_NULL_ID( addiction_type_data, "" )
 MAKE_CLASS_NULL_ID( ammunition_type, "NULL" )
 MAKE_CLASS_NULL_ID( anatomy, "null_anatomy" )
 MAKE_CLASS_NULL_ID( disease_type, "null" )
@@ -41,6 +42,7 @@ MAKE_CLASS_NULL_ID( overmap_land_use_code, "" )
 MAKE_CLASS_NULL_ID( overmap_special, "" )
 MAKE_CLASS_NULL_ID( perk, "null" )
 MAKE_CLASS_NULL_ID( recipe, "null" )
+MAKE_CLASS_NULL_ID( scent_type, "" )
 MAKE_CLASS_NULL_ID( SkillDisplayType, "none" )
 MAKE_CLASS_NULL_ID( Skill, "none" )
 MAKE_CLASS_NULL_ID( spell_type, "spell_none" )
