@@ -619,12 +619,17 @@ doc_gen_func.impl = function()
 ---@field newline? boolean False if the next line goes on beside this one
 ---@field lower_is_better? boolean Colors a lower value green when two items are compared
 
+---@class ItemCheckParams
+---@field type ItypeRaw
+---@field options table The options of the use in JSON, as `read` returned them. Do not change them.
+
 ---@class IuseFunctionTable
 ---@field use fun(params: ItemUseParams): integer
 ---@field can_use? fun(params: ItemUseParams): boolean, string? After false, the reason that the player sees
 ---@field on_tick? fun(params: ItemUseParams) Runs on every turn that the item is active
 ---@field info? fun(params: ItemInfoParams): string|ItemInfoLine[] What the description of the item shows
 ---@field read? fun(options: table): table Runs once when JSON loads. Returns a new table with every option that the use knows.
+---@field check? fun(params: ItemCheckParams): string? Runs once for each item type when all JSON is loaded. Returns what is wrong with it.
 
 ---@class IwieldableFunctionTable
 ---@field on_wield? fun(params: ItemEquipParams)

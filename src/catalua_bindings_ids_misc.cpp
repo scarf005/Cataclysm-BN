@@ -1,4 +1,5 @@
 #include "catalua_bindings_ids_common.h"
+#include "addiction/addiction_type.h"
 #include "construction.h"
 #include "craft/construction_category.h"
 #include "craft/construction_group.h"
@@ -13,6 +14,7 @@
 #include "game/perk.h"
 #include "requirements.h"
 #include "scenario.h"
+#include "scent_map.h"
 #include "type_id.h"
 #include "item/vitamin.h"
 
@@ -21,6 +23,8 @@ auto cata::detail::reg_game_ids_misc( sol::state &lua ) -> void
     reg_id<MOD_INFORMATION, false>( lua );
     reg_id<MonsterGroup, false>( lua );
     reg_id<scenario, false>( lua );
+    reg_id<scent_type, false>( lua );
+    reg_id<addiction_type_data, false>( lua );
     reg_id<weapon_category, false>( lua );
     reg_id<emit, false>( lua );
     reg_id<fault, false>( lua );

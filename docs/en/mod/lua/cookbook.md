@@ -607,6 +607,10 @@ Return every option that the use knows, under its name in JSON. The game reports
 missing from the returned table as unknown, with the file and the line, so a misspelt name does not pass
 in silence. A use without `read` takes no options. An error in `read` stops the load.
 
+`read` runs before all JSON is there, so it cannot tell whether an id exists. Register `check` for that.
+It runs once for each item type after the load, gets `type`, an `ItypeRaw`, and `options`, and returns
+what is wrong, or nothing.
+
 ```lua
 game.iuse_functions["my_lamp"] = {
     read = function(options)

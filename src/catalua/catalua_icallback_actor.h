@@ -32,6 +32,8 @@ struct lua_iuse_functions {
     sol::protected_function info = sol::lua_nil;
     /// Gets the options from JSON, and returns a new table with those that the other functions get.
     sol::protected_function read = sol::lua_nil;
+    /// Runs once for each item type when all JSON is loaded. Returns what is wrong, or nil.
+    sol::protected_function check = sol::lua_nil;
 };
 
 /** Dynamic iuse_actor provided by Lua. */

@@ -835,6 +835,7 @@ void reg_lua_icallback_actors( lua_state &state, Item_factory &ifactory )
                         .on_tick = tbl.get_or<sol::function>( "on_tick", sol::lua_nil ),
                         .info = tbl.get_or<sol::function>( "info", sol::lua_nil ),
                         .read = tbl.get_or<sol::function>( "read", sol::lua_nil ),
+                        .check = tbl.get_or<sol::function>( "check", sol::lua_nil ),
                     };
                     ifactory.add_actor( std::make_unique<lua_iuse_actor>(
                                             key,

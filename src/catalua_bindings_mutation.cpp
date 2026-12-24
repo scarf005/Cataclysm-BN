@@ -183,15 +183,15 @@ void cata::detail::mod_mutation_category_trait( sol::state &lua )
 
         SET_MEMB_RO( id );
         SET_FX_T( name, std::string() const );
-        SET_MEMB_RO( mutagen_message );
-        SET_MEMB_RO( iv_message );
-        SET_MEMB_RO( iv_sound_message );
-        SET_MEMB_RO( iv_sound_id );
-        SET_MEMB_RO( iv_sound_variant );
-        SET_MEMB_RO( iv_sleep_message );
-        SET_MEMB_RO( junkie_message );
-        SET_MEMB_RO( memorial_message_male );
-        SET_MEMB_RO( memorial_message_female );
+        SET_FX_T( mutagen_message, std::string() const );
+        SET_FX_T( iv_message, std::string() const );
+        SET_FX_T( iv_sound_message, std::string() const );
+        SET_FX_T( iv_sound_id, std::string() const );
+        SET_FX_T( iv_sound_variant, std::string() const );
+        SET_FX_T( iv_sleep_message, std::string() const );
+        SET_FX_T( junkie_message, std::string() const );
+        SET_FX_T( memorial_message_male, std::string() const );
+        SET_FX_T( memorial_message_female, std::string() const );
         DOC( "The traits that you gain when you break the thresholds for this category." );
         SET_MEMB_RO( threshold_muts );
         SET_MEMB_RO( mutagen_hunger );

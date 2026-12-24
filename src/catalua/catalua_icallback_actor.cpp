@@ -59,11 +59,19 @@ void lua_iuse_actor::load(const JsonObject& obj) {
 }
 
 void lua_iuse_actor::finalize(const itype_id& id) {
+    const auto report = [&](const std::string& problem) {
+        debugmsg("Item %s, use action '%s': %s", id.str(), type, problem);
+    };
     try {
-        get_options();
-    } catch (const std::runtime_error& e) {
-        debugmsg("Item %s, use action '%s': %s", id.str(), type, e.what());
-    }
+        const auto read = get_options();
+        if (funcs.check == sol::lua_nil) { return; }
+        auto params =
+            sol::state_view(funcs.check.lua_state())
+                .create_table_with("type", &id.obj(), "options", read);
+        auto res = sol::protected_function_result(funcs.check(params));
+        check_func_result(res);
+        if (const auto problem = res.get<sol::optional<std::string>>()) { report(*problem); }
+    } catch (const std::runtime_error& e) { report(e.what()); }
 }
 
 auto lua_iuse_actor::get_options() const -> sol::table {

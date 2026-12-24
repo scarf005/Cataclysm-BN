@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "calendar.h"
+#include "catalua_type_operators.h"
 #include "coordinates.h"
 #include "enums.h" // IWYU pragma: keep
 #include "math/point.h"
@@ -33,6 +34,8 @@ class scent_type
 
         scenttype_id id;
         std::set<species_id> receptive_species;
+
+        LUA_TYPE_OPS( scent_type, id );
 };
 
 class scent_map

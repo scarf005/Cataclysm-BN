@@ -10,6 +10,7 @@
 #include "catalua.h"
 #include "catalua/catalua_bindings_examine_tiles.h"
 #include "catalua/device_bindings.h"
+#include "catalua/item_uses_body.h"
 #include "catalua/item_uses_map.h"
 #include "catalua/lua_use_options.h"
 #include "catalua_bindings_utils.h"
@@ -1305,6 +1306,7 @@ void cata::reg_all_bindings( sol::state &lua )
     reg_perk( lua );
     device_bindings::reg_methods( lua );
     reg_use_options( lua );
+    item_uses_body::reg_methods( lua );
     item_uses_map::reg_methods( lua );
     reg_activity_work( lua );
 }

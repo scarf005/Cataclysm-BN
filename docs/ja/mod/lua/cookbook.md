@@ -147,6 +147,10 @@ end
 行番号を付けて不明なオプションとして報告されます。`read` のない使用はオプションを受け取りません。`read` でエラーが起きると
 読み込みが止まります。
 
+`read` は JSON をすべて読み込む前に実行されるため、ある id が存在するかどうかは分かりません。その確認は `check` に登録します。
+`check` は読み込みの後にアイテムの種類ごとに一度実行され、`ItypeRaw` の `type` と `options` を受け取り、間違いを文章で返すか、
+何も返しません。
+
 ```lua
 game.iuse_functions["my_lamp"] = {
     read = function(options)
