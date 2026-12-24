@@ -2,10 +2,8 @@
 
 #include "color.h"
 #include "coordinates.h"
-#include "cursesdef.h"
 #include "input.h"
 #include "inventory.h"
-#include "memory_fast.h"
 #include "player_activity_ptr.h"
 #include "type_id.h"
 
@@ -32,7 +30,6 @@ enum task_reason {
     DOUBLE_STACK // Player cannot interact with a vehicle that is blocked off by another vehicle
 };
 
-class ui_adaptor;
 class vehicle;
 struct vehicle_part;
 struct vehicle_preview_window;
@@ -41,9 +38,6 @@ namespace engine_client {
 class screen_scope;
 struct screen_view;
 } // namespace engine_client
-
-// For marking 'leaking' tanks/reactors/batteries
-const std::string leak_marker = "<color_red>*</color>";
 
 class veh_interact {
     using part_selector = std::function<bool(const vehicle_part& pt)>;
@@ -66,15 +60,6 @@ private:
 
     tripoint_mnt_veh vehicle_cursor = tripoint_mnt_veh::zero();
     tripoint_rel_ms stored_view_offset;
-    /* starting offset for vehicle parts description display and max offset for scrolling */
-    int start_at = 0;
-    int start_limit = 0;
-    /* starting offset for the parts list display */
-    int parts_list_offset = 0;
-    /* starting offset for the overview and the max offset for scrolling */
-    int overview_offset = 0;
-    int overview_limit = 0;
-
     const vpart_info* sel_vpart_info = nullptr;
     // Command currently being run by the player
     char sel_cmd = ' ';
@@ -82,24 +67,7 @@ private:
     const vehicle_part* sel_vehicle_part = nullptr;
 
     int cpart = -1;
-    int page_size;
-    int fuel_index = 0; /** Starting index of where to start printing fuels from */
-    // height of the stats window
-    const int stats_h = 8;
-    catacurses::window w_border;
-    catacurses::window w_mode;
-    catacurses::window w_msg;
-    catacurses::window w_disp;
-    catacurses::window w_parts;
-    catacurses::window w_stats;
-    catacurses::window w_list;
-    catacurses::window w_details;
-    catacurses::window w_name;
-
     std::unique_ptr<vehicle_preview_window> tile_preview;
-
-    bool ui_hidden = false;
-    weak_ptr_fast<ui_adaptor> ui;
 
     std::optional<std::string> title;
     std::optional<std::string> msg;
@@ -122,13 +90,13 @@ private:
     /// open task picks from.
     auto client_view() -> engine_client::screen_view;
 
+    /// The terrain or another vehicle keeps parts off the square under the cursor.
+    bool cursor_obstructed = false;
+
     // maximum level of available lifting equipment (if any)
     int max_lift;
     // maximum level of available jacking equipment (if any)
     int max_jack;
-
-    auto create_or_get_ui_adaptor() -> shared_ptr_fast<ui_adaptor>;
-    void hide_ui(bool hide);
 
     auto serialize_activity() -> std::unique_ptr<player_activity>;
 
@@ -138,7 +106,7 @@ private:
         int moves) const -> bool;
 
     auto part_at(tripoint_bub_ms d) -> int;
-    void move_cursor(tripoint_rel_veh d, int dstart_at = 0);
+    void move_cursor(tripoint_rel_veh d);
     auto cant_do(char mode) -> task_reason;
     auto can_potentially_install(const vpart_info& vpart) -> bool;
     /** Move index (parameter pos) according to input action:
@@ -150,7 +118,6 @@ private:
      * @return false if the action is not a move action, the index is not changed in this case.
      */
     auto move_in_list(int& pos, const std::string& action, int size, int header = 0) const -> bool;
-    void move_fuel_cursor(int delta);
 
     /**
      * @name Task handlers
@@ -174,48 +141,15 @@ private:
     void do_relabel();
     /*@}*/
 
-    void display_grid();
-    void display_veh();
-    void display_veh_tiles();
-    void display_stats() const;
-    void display_name();
-    void display_mode();
-    void display_list(size_t pos, const std::vector<const vpart_info*>& list, int header = 0);
-    void display_details(const vpart_info* part);
-
     struct part_option {
-        part_option(
-            const std::string& key, vehicle_part* part, char hotkey,
-            std::function<void(const vehicle_part& pt, const catacurses::window& w, int y)> details)
-            : key(key),
-              part(part),
-              hotkey(hotkey),
-              details(details) {}
-
-        part_option(
-            const std::string& key, vehicle_part* part, char hotkey,
-            std::function<void(const vehicle_part& pt, const catacurses::window& w, int y)> details,
-            std::function<void(const vehicle_part& pt)> message)
-            : key(key),
-              part(part),
-              hotkey(hotkey),
-              details(details),
-              message(message) {}
-
         std::string key;
-        vehicle_part* part;
-
-        /** Can @param action be run for this entry? */
-        char hotkey;
-
-        /** Writes any extra details for this entry */
-        std::function<void(const vehicle_part& pt, const catacurses::window& w, int y)> details;
-
+        vehicle_part* part = nullptr;
+        /// Can the open task be run for this entry?
+        char hotkey = '\0';
         /** Writes to message window when part is selected */
-        std::function<void(const vehicle_part& pt)> message;
+        std::function<void(const vehicle_part& pt)> message = {};
     };
     std::vector<part_option> overview_opts;
-    std::map<std::string, std::function<void(const catacurses::window&, int)>> overview_headers;
     using overview_enable_t = std::function<bool(const vehicle_part& pt)>;
     using overview_action_t = std::function<void(vehicle_part& pt)>;
     overview_enable_t overview_enable;
@@ -223,7 +157,6 @@ private:
     int overview_pos = -1;
 
     void calc_overview();
-    void display_overview();
     /**
      * Display overview of parts, optionally with interactive selection of one part
      *
@@ -233,12 +166,10 @@ private:
      * @param action callback when part is selected.
      */
     void overview(const overview_enable_t& enable = {}, const overview_action_t& action = {});
-    void move_overview_line(int);
 
     void count_durability();
 
     std::string total_durability_text;
-    nc_color total_durability_color;
 
     /** Returns the most damaged part's index, or -1 if they're all healthy. */
     auto get_most_damaged_part() const -> vehicle_part*;
@@ -286,7 +217,6 @@ private:
 
     /* called by exec() */
     void cache_tool_availability();
-    void allocate_windows();
     void do_main_loop();
 
     void cache_tool_availability_update_lifting(const tripoint_bub_ms& world_cursor_pos);

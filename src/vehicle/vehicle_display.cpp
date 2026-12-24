@@ -27,6 +27,8 @@
 
 static const std::string part_location_structure("structure");
 static const itype_id itype_battery("battery");
+/// `bat_energy_j` of vehicle.cpp, which has internal linkage there.
+constexpr auto joules_per_battery_unit = 1000;
 static const itype_id fuel_type_muscle("muscle");
 
 auto vehicle::disp_name() const -> std::string { return string_format(_("the %s"), name); }
@@ -185,6 +187,56 @@ auto part_list_label_of(const vehicle& veh, const int part, const bool detail) -
     return {partname, "-", "-"};
 }
 
+auto fuel_trend_of(const vehicle& veh, const itype_id& fuel_type) -> std::optional<fuel_trend> {
+    const auto cap = veh.fuel_capacity(fuel_type);
+    const auto f_left = veh.fuel_left(fuel_type);
+    const auto fuel_data = veh.fuel_used_last_turn.find(fuel_type);
+    auto rate = 0;
+    std::string units;
+    if (fuel_data != veh.fuel_used_last_turn.end()) {
+        rate = -veh.consumption_per_hour(fuel_type, fuel_data->second);
+        units = _("mL");
+    }
+    if (fuel_type == itype_battery) {
+        // Whole units only: `power_to_energy_bat` draws a random number for the rest, which
+        // reading a view must not do.
+        rate += static_cast<int>(
+            static_cast<int64_t>(veh.net_battery_charge_rate_w()) * to_seconds<int64_t>(1_hours)
+            / joules_per_battery_unit);
+        units = _("kJ");
+    }
+    if (rate == 0) { return std::nullopt; }
+    const auto filling = rate > 0;
+    auto tank_use = filling ? cap - f_left : f_left;
+    if (!tank_use) { return std::nullopt; }
+    const auto tank_goal = std::string(filling ? _("full") : _("empty"));
+    // TODO!: push up
+    auto& fitem = *item::spawn_temporary(fuel_type);
+    const auto charges_per_L = fitem.charges_per_volume(1_liter);
+    if (charges_per_L == 0 || charges_per_L == item::INFINITE_CHARGES) { return std::nullopt; }
+    const auto charges_per_mL = charges_per_L / 1000.0f;
+    tank_use = tank_use / charges_per_mL;
+
+    // promote to double so esimate doesn't overflow for high fuel values
+    // 3600 * tank_use overflows signed 32 bit when tank_use is over ~596523
+    const auto turns = to_turns<double>(60_minutes);
+    const auto estimate = time_duration::from_turns(turns * tank_use / std::abs(rate));
+
+    // The text continues a line; the view shows it alone.
+    const auto alone = [](const std::string& text) {
+        return text.starts_with(", ") ? text.substr(2) : text;
+    };
+    return fuel_trend{
+        .label = alone(
+            debug_mode
+                ? string_format(_(", %d %s(%4.2f%%)/hour, %s until %s"), rate, units,
+                                100.0 * rate / cap, to_string_clipped(estimate), tank_goal)
+                : string_format(_(", %3.1f%% / hour, %s until %s"), 100.0 * rate / cap,
+                                to_string_clipped(estimate), tank_goal)),
+        .filling = filling,
+    };
+}
+
 /**
  * Prints a list of all parts to the screen inside of a boxed window, possibly
  * highlighting a selected one.
@@ -245,81 +297,6 @@ auto vehicle::print_part_list(
     }
 
     return y;
-}
-
-/**
- * Prints a list of descriptions for all parts to the screen inside of a boxed window
- * @param win The window to draw in.
- * @param max_y Draw no further than this y-coordinate.
- * @param width The width of the window.
- * @param p The index of the part being examined.
- * @param start_at Which vehicle part to start printing at.
- * @param start_limit the part index beyond which the display is full
- */
-void vehicle::print_vparts_descs(
-    const catacurses::window& win, int max_y, int width, int p, int& start_at,
-    int& start_limit) const {
-    if (p < 0 || p >= static_cast<int>(parts.size())) { return; }
-
-    std::vector<int> pl = this->parts_at_relative(parts[p].mount, true);
-    std::string msg;
-
-    int lines = 0;
-    /*
-     * start_at and start_limit interaction is little tricky
-     * start_at and start_limit start at 0 when moving to a new frame
-     * if all the descriptions are displayed in the window, start_limit stays at 0 and
-     *    start_at is capped at 0 - so no scrolling at all.
-     * if all the descriptions aren't displayed, start_limit jumps to the last displayed part
-     *    and the next scrollthrough can start there - so scrolling down happens.
-     * when the scroll reaches the point where all the remaining descriptions are displayed in
-     *    the window, start_limit is set to start_at again.
-     * on the next attempted scrolldown, start_limit is set to the nth item, and start_at is
-     *    capped to the nth item, so no more scrolling down.
-     * start_at can always go down, but never below 0, so scrolling up is only possible after
-     *    some scrolling down has occurred.
-     * important! the calling function needs to track p, start_at, and start_limit, and set
-     *    start_limit to 0 if p changes.
-     */
-    start_at = std::max(0, std::min(start_at, start_limit));
-    if (start_at) {
-        msg += std::string("<color_yellow>") + "<  " + _("More parts here…") + "</color>\n";
-        lines += 1;
-    }
-    for (size_t i = start_at; i < pl.size(); i++) {
-        const vehicle_part& vp = parts[pl[i]];
-        std::string possible_msg;
-        const nc_color name_color = vp.is_broken() ? c_dark_gray : c_light_green;
-        possible_msg += colorize(vp.name(), name_color) + "\n";
-        const nc_color desc_color = vp.is_broken() ? c_dark_gray : c_light_gray;
-        // -4 = -2 for left & right padding + -2 for "> "
-        int new_lines = 2 + vp.info().format_description(possible_msg, desc_color, width - 4);
-        if (vp.has_flag(vehicle_part::carrying_flag)) {
-            possible_msg += "  Carrying a vehicle on a rack.\n";
-            new_lines += 1;
-        }
-        if (vp.has_flag(vehicle_part::carried_flag)) {
-            possible_msg +=
-                string_format(_("  Part of a %s carried on a rack.\n"), vp.carried_name());
-            new_lines += 1;
-        }
-
-        possible_msg += "</color>\n";
-        if (lines + new_lines <= max_y) {
-            msg += possible_msg;
-            lines += new_lines;
-            start_limit = start_at;
-        } else {
-            msg += std::string("<color_yellow>") + _("More parts here…") + "  >" + "</color>\n";
-            start_limit = i;
-            break;
-        }
-    }
-    werase(win);
-    // -2 for left & right padding
-    // NOLINTNEXTLINE(cata-use-named-point-constants)
-    fold_and_print(win, point(1, 0), width - 2, c_light_gray, msg);
-    wnoutrefresh(win);
 }
 
 /**
@@ -405,7 +382,7 @@ void vehicle::print_fuel_indicator(
 
 void vehicle::print_fuel_indicator(
     const catacurses::window& win, point p, const itype_id& fuel_type,
-    std::map<itype_id, float> fuel_usages, bool verbose, bool desc) {
+    std::map<itype_id, float> /*fuel_usages*/, bool verbose, bool desc) {
     const char fsyms[5] = {'E', '\\', '|', '/', 'F'};
     nc_color col_indf1 = c_light_gray;
     int cap = fuel_capacity(fuel_type);
@@ -425,50 +402,4 @@ void vehicle::print_fuel_indicator(
         }
     }
     if (desc) { wprintz(win, c_light_gray, " - %s", item::nname(fuel_type)); }
-    if (verbose) {
-        auto fuel_data = fuel_usages.find(fuel_type);
-        int rate = 0;
-        std::string units;
-        if (fuel_data != fuel_usages.end()) {
-            rate = -consumption_per_hour(fuel_type, fuel_data->second);
-            units = _("mL");
-        }
-        if (fuel_type == itype_id("battery")) {
-            rate += power_to_energy_bat(net_battery_charge_rate_w(), 1_hours);
-            units = _("kJ");
-        }
-        if (rate != 0) {
-            int tank_use = 0;
-            nc_color tank_color = c_light_green;
-            std::string tank_goal = _("full");
-            if (rate > 0) {
-                tank_use = cap - f_left;
-                if (!tank_use) { return; }
-            } else {
-                if (!f_left) { return; }
-                tank_use = f_left;
-                tank_color = c_light_red;
-                tank_goal = _("empty");
-            }
-            // TODO!: push up
-            item& fitem = *item::spawn_temporary(fuel_type);
-            int charges_per_L = fitem.charges_per_volume(1_liter);
-            if (charges_per_L == 0 || charges_per_L == item::INFINITE_CHARGES) { return; }
-            float charges_per_mL = charges_per_L / 1000.0f;
-            tank_use = tank_use / charges_per_mL;
-
-            // promote to double so esimate doesn't overflow for high fuel values
-            // 3600 * tank_use overflows signed 32 bit when tank_use is over ~596523
-            double turns = to_turns<double>(60_minutes);
-            time_duration estimate = time_duration::from_turns(turns * tank_use / std::abs(rate));
-
-            if (debug_mode) {
-                wprintz(win, tank_color, _(", %d %s(%4.2f%%)/hour, %s until %s"), rate, units,
-                        100.0 * rate / cap, to_string_clipped(estimate), tank_goal);
-            } else {
-                wprintz(win, tank_color, _(", %3.1f%% / hour, %s until %s"), 100.0 * rate / cap,
-                        to_string_clipped(estimate), tank_goal);
-            }
-        }
-    }
 }
