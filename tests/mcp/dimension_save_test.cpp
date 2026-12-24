@@ -437,6 +437,11 @@ TEST_CASE("a travel whose save fails puts everything back", "[dimension][save]")
     const auto other_npc = spawn_npc(spot + point(3, 0), "test_talker").getID();
     spawn_test_monster("mon_zombie", spot + point(-3, 0));
 
+    // Something for the save to write for this character.
+    get_overmapbuffer(dimension_id()).set_seen(player.abs_omt_pos() + point(20, 0), true);
+    // The server must not hold that database open. It would go on writing into the removed file.
+    g->get_active_world()->release_player_db();
+
     // A folder where the database of the character goes: the save cannot write its view.
     const auto path =
         std::filesystem::path(two.place.info.folder_path())
