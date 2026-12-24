@@ -482,7 +482,8 @@ TEST_CASE("configurable pet tame and training skills", "[pet][monster][skill]") 
     // Local copy of the type so the shared monster data is not mutated.
     // static so the pointer outlives the creature tracker cleanup; re-copied
     // from the fresh monster type in each section that uses it.
-    static mtype custom_type = *mon.type;
+    // Never destroyed, as its Lua attacks would then let go of a Lua state that is gone.
+    static auto& custom_type = *new mtype(*mon.type);
 
     SECTION("defaults are survival with no tame skill requirement") {
         CHECK(mon.type->petfood.tame_skill == skill_survival);
