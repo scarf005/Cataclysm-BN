@@ -3,6 +3,7 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "debug.h"
+#include "engine_client/message_feed.h"
 #include "flag.h"
 #include "game.h"
 #include "game_client/client_memory.h"
@@ -18,6 +19,7 @@
 #include "monster.h"
 #include "morale_types.h"
 #include "npc.h"
+#include "options_helpers.h"
 #include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
 #include "player_activity.h"
@@ -30,8 +32,11 @@
 
 #include <algorithm>
 #include <nlohmann/json.hpp>
+#include <ranges>
+#include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -79,9 +84,7 @@ auto use(Character& who, item& it, const std::vector<int>& keys = {}) -> int {
 auto start_state() -> avatar& {
     clear_all_state();
     calendar::turn = calendar::turn_zero + 12_hours;
-    auto& you = get_avatar();
-    you.name = "Test Photographer";
-    return you;
+    return get_avatar();
 }
 
 auto photos_in(item& camera) -> nlohmann::json {
@@ -148,10 +151,28 @@ auto check_cpp_photos(const nlohmann::json& photos, const std::size_t first) -> 
     CHECK(photos[first + 1] == expected[1]);
 }
 
+/// Takes away the towers that the avatar receives, and gives them back when the test ends. Towers
+/// of the overmap of the avatar go away even if they are too far off.
+auto silence_radio() -> on_out_of_scope {
+    auto& buffer = get_active_overmapbuffer();
+    auto overmaps = std::set<overmap*>{buffer.get_om_global(get_avatar().abs_omt_pos()).om};
+    for (const auto& station : buffer.find_all_radio_stations()) {
+        overmaps.insert(&buffer.get(project_to<coords::om>(station.abs_sm_pos)));
+    }
+    auto silenced = std::vector<std::pair<overmap*, std::vector<radio_tower>>>{};
+    for (auto* const om : overmaps) { silenced.emplace_back(om, std::exchange(om->radios, {})); }
+    return on_out_of_scope([silenced = std::move(silenced)]() {
+        for (const auto& [om, towers] : silenced) { om->radios = towers; }
+    });
+}
+
 /// Whether the last `count` messages contain `text`.
 auto has_message(const std::string& text, const std::size_t count = 1) -> bool {
-    return std::ranges::any_of(Messages::recent_messages(count), [&](const auto& message) {
-        return message.second.contains(text);
+    // The message log of the tests only has a feed.
+    const auto feed = Messages::feed_since({});
+    const auto older = feed.size() - std::min(count, feed.size());
+    return std::ranges::any_of(feed | std::views::drop(older), [&](const auto& message) {
+        return message.text.contains(text);
     });
 }
 
@@ -170,7 +191,7 @@ TEST_CASE("a selfie is saved with the camera", "[iuse][lua][camera]") {
     REQUIRE(photos.size() == 1);
     CHECK(photos[0].size() == 3);
     CHECK(photos[0]["quality"] == 5);
-    CHECK(photos[0]["name"].get<std::string>().contains("Test Photographer"));
+    CHECK(photos[0]["name"].get<std::string>().contains(you.name));
     const auto text = photos[0]["description"].get<std::string>();
     CHECK(text.starts_with("This is a photo of "));
     CHECK(text.contains("is standing on "));
@@ -313,9 +334,7 @@ TEST_CASE("a radio scans the frequencies in a circle", "[iuse][lua][radio]") {
     auto& radio = give(you, "test_radio_on");
     const auto place = get_active_overmapbuffer().get_om_global(you.abs_omt_pos());
     auto& towers = place.om->radios;
-    const auto old_towers = towers;
-    const auto restore = on_out_of_scope([&]() { towers = old_towers; });
-    towers.clear();
+    const auto restore = silence_radio();
     radio.frequency = 7;
     CHECK(use(you, radio, {confirm}) == 1);
     CHECK(radio.frequency == 7);
@@ -355,6 +374,8 @@ TEST_CASE("a music player plays for its owner", "[iuse][lua]") {
 
 /// A scan takes a second. Leaving the menu or the choice of a person takes nothing.
 TEST_CASE("a cancelled radiation scan takes no time", "[iuse][lua]") {
+    // The only person nearby is not picked without asking.
+    const auto asks = override_option("AUTOSELECT_SINGLE_VALID_TARGET", "false");
     auto& you = start_state();
     auto& counter = give(you, "test_geiger_counter");
     const auto moves = you.moves;
@@ -430,6 +451,8 @@ TEST_CASE("a robot is taken over by choice", "[iuse][lua][robot]") {
     CHECK(you.activity->monsters.front().lock().get() == &second);
 
     g->remove_zombie(second);
+    // The game keeps a removed monster until the end of the turn.
+    g->cleanup_dead();
     CHECK(you.activity->monsters.front().expired());
 }
 
@@ -457,6 +480,9 @@ TEST_CASE("photos that the C++ camera saved stay", "[iuse][lua][camera][save]") 
     const auto* const variable = GENERATE("CAMERA_EXTENDED_PHOTOS", "CAMERA_NPC_PHOTOS");
     CAPTURE(variable);
     auto& you = start_state();
+    // The photos call the avatar by this name.
+    const auto old_name = restore_on_out_of_scope<std::string>(you.name);
+    you.name = "Test Photographer";
     auto& camera = give(you, "test_camera");
     item_write_extended_photos(camera_photo_collection(camera), cpp_photos(), variable);
     REQUIRE(camera_photo_collection(camera).get_var(variable) == cpp_photo_text);
@@ -469,7 +495,7 @@ TEST_CASE("photos that the C++ camera saved stay", "[iuse][lua][camera][save]") 
         CHECK_FALSE(shown.contains("<color"));
         CHECK(use(you, camera, {'l', KEY_DOWN, confirm}) == 5);
         CHECK(shown.contains("\"back\\slash\""));
-        check_cpp_photos(photos_in(camera), 0);
+        CHECK(camera_photo_collection(camera).get_var(variable) == cpp_photo_text);
 
         CHECK(use(you, camera, {'t', confirm}) == 5);
     });
@@ -485,6 +511,9 @@ TEST_CASE("photos that the C++ camera saved stay", "[iuse][lua][camera][save]") 
 /// front of those that a memory card adds.
 TEST_CASE("photos that the C++ reader saved stay", "[iuse][lua][reader][save]") {
     auto& you = start_state();
+    // The photos call the avatar by this name.
+    const auto old_name = restore_on_out_of_scope<std::string>(you.name);
+    you.name = "Test Photographer";
     auto& reader = give(you, "test_reader");
     item_write_extended_photos(reader, cpp_photos(), "EIPC_EXTENDED_PHOTOS");
     REQUIRE(reader.get_var("EIPC_EXTENDED_PHOTOS") == cpp_photo_text);
@@ -567,9 +596,7 @@ TEST_CASE("an antenna points to the station of the radio", "[iuse][lua][radio]")
     auto& antenna = give(you, "test_antenna");
     const auto place = get_active_overmapbuffer().get_om_global(you.abs_omt_pos());
     auto& towers = place.om->radios;
-    const auto old_towers = towers;
-    const auto restore = on_out_of_scope([&]() { towers = old_towers; });
-    towers.clear();
+    const auto restore = silence_radio();
     auto tower = radio_tower(
         project_to<coords::sm>(place.local.xy()) + point(0, -10), 100, "test broadcast");
     tower.frequency = 10;
@@ -627,9 +654,7 @@ TEST_CASE("weather devices tell what they measure", "[iuse][lua]") {
     auto& station = give(you, "test_weather_station");
     const auto place = get_active_overmapbuffer().get_om_global(you.abs_omt_pos());
     auto& towers = place.om->radios;
-    const auto old_towers = towers;
-    const auto restore = on_out_of_scope([&]() { towers = old_towers; });
-    towers.clear();
+    const auto restore = silence_radio();
     const auto temperature = print_temperature(get_weather().get_temperature(you.abs_pos()));
     const auto moves = you.moves;
 
