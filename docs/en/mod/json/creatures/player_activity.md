@@ -50,6 +50,9 @@ Use `targets` for the items the activity works on. They must be placed in the wo
 the map or in an inventory. Callbacks read them with `params.activity.targets`, which leaves out
 items that no longer exist.
 
+Use `tools` for the items the activity works with, `coords` for tiles besides `pos` and `str_values`
+for texts. Give `moves` instead of `duration` for work that does not take whole turns.
+
 The built-in butchery activities also take their corpses from `targets`:
 
 ```lua

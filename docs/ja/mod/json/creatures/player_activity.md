@@ -42,6 +42,9 @@ who:assign_lua_activity({
 アクティビティが扱うアイテムは `targets` に入れます。マップや所持品など、ワールド内に置かれたアイテムでなければなりません。
 コールバックでは `params.activity.targets` で読み取ります。すでに存在しないアイテムは含まれません。
 
+使う道具は `tools`、`pos` 以外に必要なマスは `coords`、文字列は `str_values` に入れます。
+ターン単位にならない作業では `duration` の代わりに `moves` を使います。
+
 組み込みの解体アクティビティも `targets` から死体を受け取ります。
 
 ```lua

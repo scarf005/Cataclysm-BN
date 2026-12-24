@@ -2,6 +2,7 @@
 #include "activity_type.h"
 #include "avatar.h"
 #include "avatar_action.h"
+#include "avatar_functions.h"
 #include "bionics.h"
 #include "catalua.h"
 #include "effect.h"
@@ -14,6 +15,7 @@
 #include "catalua/catalua_impl.h"
 #include "catalua_item_filters.h"
 #include "catalua/catalua_log.h"
+#include "catalua/lua_options.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
 #include "catalua_serde.h"
@@ -56,10 +58,12 @@
 #include "type_id.h"
 #include "utils/sprite_override.h"
 
+#include <array>
 #include <climits>
 #include <iterator>
 #include <ranges>
 #include <sstream>
+#include <stdexcept>
 #include <string_view>
 
 LUNA_VAL( player_activity, "PlayerActivity" )
@@ -85,7 +89,9 @@ auto serialize_lua_activity_data( const sol::optional<sol::table> &maybe_data ) 
 
 struct lua_activity_options {
     activity_id activity;
-    time_duration duration;
+    int moves = 0;
+    int index = -1;
+    int item_position = INT_MIN;
     std::string on_finish;
     std::string on_turn;
     std::optional<tripoint_bub_ms> pos;
@@ -93,44 +99,81 @@ struct lua_activity_options {
     bool interruptable = true;
     std::string data;
     std::vector<item *> targets;
+    std::vector<item *> tools;
+    std::vector<tripoint_bub_ms> coords;
+    std::vector<std::string> str_values;
 };
 
-auto read_activity_targets( const sol::table &opts ) -> std::vector<item *>
+/// Reads the list of placed items at `key`.
+auto read_activity_items( const sol::table &opts, const std::string &key ) -> std::vector<item *>
 {
     auto result = std::vector<item *> {};
-    const auto add_target = [&result]( item * it ) -> void {
+    const auto add_item = [&]( item * it ) -> void {
         // A safe_reference cannot track an item without a position.
         if( it && it->has_position() )
         {
             result.push_back( it );
         } else
         {
-            debugmsg( "assign_lua_activity: targets option must only contain items placed in the world" );
+            debugmsg( "assign_lua_activity: %s option must only contain items placed in the world", key );
         }
     };
-    const sol::object raw_targets = opts["targets"];
-    if( !raw_targets.valid() ) {
+    const auto raw_items = opts.get<sol::object>( key );
+    if( !raw_items.valid() ) {
         return result;
     }
-    if( raw_targets.get_type() == sol::type::table ) {
-        for( const auto &[_, value] : raw_targets.as<sol::table>() ) {
+    if( raw_items.get_type() == sol::type::table ) {
+        for( const auto &[_, value] : raw_items.as<sol::table>() ) {
             if( value.is<item>() ) {
-                add_target( &value.as<item &>() );
+                add_item( &value.as<item &>() );
             } else {
-                debugmsg( "assign_lua_activity: targets option must only contain items" );
+                debugmsg( "assign_lua_activity: %s option must only contain items", key );
             }
         }
-    } else if( raw_targets.is<std::vector<item *>>() ) {
+    } else if( raw_items.is<std::vector<item *>>() ) {
         // Lists returned by bindings are userdata, and iterating them as a sol::table gives nothing.
-        std::ranges::for_each( raw_targets.as<std::vector<item *>>(), add_target );
+        std::ranges::for_each( raw_items.as<std::vector<item *>>(), add_item );
     } else {
-        debugmsg( "assign_lua_activity: targets option must be a list of items" );
+        debugmsg( "assign_lua_activity: %s option must be a list of items", key );
     }
     return result;
 }
 
+auto read_activity_coords( const sol::table &opts ) -> std::vector<tripoint_bub_ms>
+{
+    auto result = std::vector<tripoint_bub_ms> {};
+    const auto coords = opts.get<sol::optional<sol::table>>( "coords" );
+    if( !coords ) {
+        return result;
+    }
+    for( auto i = std::size_t{1}; i <= coords->size(); ++i ) {
+        const auto pos = cata::detail::lua_coords::as_cpp<tripoint_bub_ms>( coords->get<sol::object>( i ) );
+        if( !pos ) {
+            throw std::invalid_argument( "assign_lua_activity: coords option must only contain TripointBubMs" );
+        }
+        result.push_back( *pos );
+    }
+    return result;
+}
+
+/// The work to do, from either `duration` or `moves`.
+auto read_activity_moves( const sol::table &opts ) -> int
+{
+    const auto duration = opts.get<sol::optional<time_duration>>( "duration" );
+    const auto moves = opts.get<sol::optional<int>>( "moves" );
+    if( duration.has_value() == moves.has_value() ) {
+        throw std::invalid_argument( "assign_lua_activity: give either duration or moves" );
+    }
+    return moves ? *moves : to_moves<int>( *duration );
+}
+
 auto parse_lua_activity_options( const sol::table &opts ) -> lua_activity_options
 {
+    static constexpr auto known = std::to_array<std::string_view>( {
+        "type", "duration", "moves", "on_finish", "on_turn", "pos", "coords", "name", "interruptable",
+        "data", "targets", "tools", "str_values", "index", "item_position"
+    } );
+    cata::reject_unknown_options( "Character:assign_lua_activity", opts, known );
     // Read the pos option through the direct coord conversion helper.
     // Going through sol::optional<tripoint_bub_ms> relies on sol's ADL-based
     // conversion dispatch, which silently drops the option on MSVC builds.
@@ -146,14 +189,19 @@ auto parse_lua_activity_options( const sol::table &opts ) -> lua_activity_option
     const auto interruptable = opts.get<sol::optional<bool>>( "interruptable" );
     auto result = lua_activity_options{
         .activity = opts.get<activity_id>( "type" ),
-        .duration = opts.get<time_duration>( "duration" ),
+        .moves = read_activity_moves( opts ),
+        .index = opts.get_or( "index", -1 ),
+        .item_position = opts.get_or( "item_position", INT_MIN ),
         .on_finish = on_finish.value_or( "" ),
         .on_turn = on_turn.value_or( "" ),
         .pos = pos,
         .name = opts.get_or<std::string>( "name", "" ),
         .interruptable = interruptable.value_or( true ),
         .data = {},
-        .targets = read_activity_targets( opts ),
+        .targets = read_activity_items( opts, "targets" ),
+        .tools = read_activity_items( opts, "tools" ),
+        .coords = read_activity_coords( opts ),
+        .str_values = opts.get_or( "str_values", std::vector<std::string> {} ),
     };
     const auto data = opts.get<sol::optional<sol::table>>( "data" );
     result.data = serialize_lua_activity_data( data );
@@ -162,9 +210,10 @@ auto parse_lua_activity_options( const sol::table &opts ) -> lua_activity_option
 
 auto make_lua_activity( const lua_activity_options &opts ) -> std::unique_ptr<player_activity>
 {
-    auto act = std::make_unique<player_activity>( opts.activity, to_moves<int>( opts.duration ), -1,
-               INT_MIN, opts.name );
+    auto act = std::make_unique<player_activity>( opts.activity, opts.moves, opts.index,
+               opts.item_position, opts.name );
     act->interruptable_with_kb = opts.interruptable;
+    act->str_values = opts.str_values;
     if( !opts.on_finish.empty() ) {
         act->str_values.push_back( std::string{ lua_activity_on_finish_prefix } + opts.on_finish );
     }
@@ -175,6 +224,7 @@ auto make_lua_activity( const lua_activity_options &opts ) -> std::unique_ptr<pl
         act->str_values.push_back( std::string{ lua_activity_data_prefix } + opts.data );
     }
     std::ranges::for_each( opts.targets, [&act]( item * it ) { act->targets.emplace_back( it ); } );
+    std::ranges::for_each( opts.tools, [&act]( item * it ) { act->add_tool( it ); } );
     auto append_pos = [&act]( const tripoint_bub_ms & pos ) -> tripoint_abs_ms {
         const auto abs_pos = bub_to_abs( pos );
         act->coords.push_back( abs_pos );
@@ -183,6 +233,7 @@ auto make_lua_activity( const lua_activity_options &opts ) -> std::unique_ptr<pl
     if( opts.pos ) {
         act->placement = append_pos( *opts.pos );
     }
+    std::ranges::for_each( opts.coords, append_pos );
     return act;
 }
 
@@ -315,6 +366,7 @@ void cata::detail::reg_creature( sol::state &lua )
         SET_FX_T( is_underwater, bool() const );
         SET_FX_T( set_underwater, void( bool x ) );
         DOC( "Kills the creature. The kill counts for `killer`, if there is one." );
+        DOC_PARAMS( "killer: Creature?" );
         SET_FX_T( die, void( Creature * killer ) );
         SET_FX_T( is_warm, bool() const );
         SET_FX_T( in_species, bool( const species_id & ) const );
@@ -521,6 +573,7 @@ void cata::detail::reg_creature( sol::state &lua )
         SET_FX_T( set_armor_bullet_bonus, void( int ) );
 
         SET_FX_T( get_speed_base, int() const );
+        SET_FX_T( set_speed_base, void( int ) );
         SET_FX_T( get_speed_bonus, int() const );
         SET_FX_T( get_speed_mult, float() const );
         SET_FX_T( get_block_bonus, int() const );
@@ -776,7 +829,17 @@ void cata::detail::reg_monster( sol::state &lua )
 
         SET_FX_T( make_fungus, bool() );
         SET_FX_T( make_friendly, void() );
-        SET_FX_T( make_pet, void() );
+        DOC( "Makes the monster a pet. Given who tamed it, also runs the callbacks for taming." );
+        luna::set_fx( ut, "make_pet", []( monster & m, sol::optional<Character &> tamer ) -> void {
+            if( tamer ) { m.make_pet( *tamer ); }
+            else { m.make_pet(); }
+        } );
+        DOC( "Turns the monster into another type. It keeps its share of hit points." );
+        SET_FX_T( poly, void( const mtype_id & ) );
+        DOC( "How long the monster stays before it vanishes." );
+        SET_FX_T( set_summon_time, void( const time_duration & ) );
+        DOC( "Urge to walk to where it heard a noise. Drops with each move." );
+        SET_MEMB( wandf );
 
         SET_FX_T( make_ally, void( const monster & ) );
 
@@ -1474,16 +1537,27 @@ void cata::detail::reg_character( sol::state &lua )
         DOC( "The callbacks receive a table with keys `user` (Character), `activity` (PlayerActivity), `name`, `data` and `pos`.  " );
         DOC( "Takes a table with keys:  " );
         DOC( "* `type` (ActivityTypeId): Activity type.  " );
-        DOC( "* `duration` (TimeDuration): How long the activity takes.  " );
+        DOC( "* `duration` (TimeDuration): How long the activity takes. Give either this or `moves`.  " );
+        DOC( "* `moves` (integer): The same in moves, of which a normal turn has 100, for work that does not take whole turns.  " );
         DOC( "* `on_finish` (string, optional): Key in `game.activity_functions` called when the activity finishes.  " );
         DOC( "* `on_turn` (string, optional): Key in `game.activity_functions` called every turn of the activity.  " );
         DOC( "* `data` (table, optional): Serializable Lua state passed back to the callbacks as `params.data`.  " );
         DOC( "* `pos` (TripointBubMs, optional): Activity position. Callbacks receive it as `params.pos` in absolute coordinates.  " );
+        DOC( "* `coords` (TripointBubMs[], optional): More tiles that the activity needs. Read them, after `pos` if given, in `params.activity.coords`.  " );
+        DOC( "* `str_values` (string[], optional): Texts to read in `params.activity.str_values`.  " );
+        DOC( "* `index` (integer, optional): A number that the built-in part of some activities reads. Defaults to -1.  " );
+        DOC( "* `item_position` (integer, optional): Position of the item in use, from `get_item_position`. Suspended work resumes only with the same `index`, `item_position`, `name` and `targets`, unless the JSON of the activity says otherwise. It then goes on at the new `pos`.  " );
+        DOC( "* `tools` (Item[], optional): Items the activity works with, under the same rule as `targets`. Read them with `params.activity.tools`.  " );
         DOC( "* `name` (string, optional): Activity name, passed to the callbacks as `params.name`.  " );
         DOC( "* `targets` (Item[], optional): Items the activity works on. They must be placed in the world, for example on the map or in an inventory. Read them in the callbacks with `params.activity.targets`. The built-in butchery activities, such as `ACT_BUTCHER` and `ACT_BLEED`, take their corpses from here and set their own duration. Do not give them `on_finish`, because it replaces the built-in finish step.  " );
         DOC( "* `interruptable` (boolean, optional): Whether a key press can interrupt the activity. Defaults to true." );
         luna::set_fx( ut, "assign_lua_activity", []( UT_CLASS & c, const sol::table & opts ) -> void {
-            c.assign_activity( make_lua_activity( parse_lua_activity_options( opts ) ) );
+            const auto parsed = parse_lua_activity_options( opts );
+            c.assign_activity( make_lua_activity( parsed ) );
+            if( parsed.pos && *c.activity )
+            {
+                c.activity->placement = bub_to_abs( *parsed.pos );
+            }
         } );
 
         DOC( "Aim dispersion in arcminutes. Aiming lowers it toward 0, and firing raises it." );
@@ -1726,6 +1800,12 @@ void cata::detail::reg_character( sol::state &lua )
         luna::set_fx( ut, "get_crafting_helpers", []( const UT_CLASS & c, int max ) -> std::vector<npc *> {
             return character_funcs::get_crafting_helpers( c, max );
         } );
+        DOC( "Whether the item has the charges for one use, counting a UPS or bionic power if it draws from them." );
+        luna::set_fx( ut, "has_enough_charges", []( const UT_CLASS & c, const item & it ) -> bool { return c.has_enough_charges( it, false ); } );
+        DOC( "Takes the radio modification off the item, if it has one, and gives it back." );
+        luna::set_fx( ut, "remove_radio_mod", []( UT_CLASS & c, item & it ) -> void { remove_radio_mod( it, *c.as_player() ); } );
+        DOC( "How many times longer fine work takes in the light here. 1.0 is good light." );
+        luna::set_fx( ut, "fine_detail_vision_mod", []( const UT_CLASS & c ) -> float { return character_funcs::fine_detail_vision_mod( c ); } );
         DOC( "Moves that chopping a tree takes with this tool, without helpers." );
         luna::set_fx( ut, "chop_moves", []( UT_CLASS & c, item & tool ) -> int { return iuse::chop_moves( c, tool ); } );
 
@@ -1857,6 +1937,8 @@ void cata::detail::reg_npc( sol::state &lua )
         SET_FX_T( hostile_anger_level, int() const );
 
         SET_FX_T( make_angry, void() );
+        DOC( "Lets the NPC react to an attack." );
+        SET_FX_T( on_attacked, void( const Creature & ) );
 
         SET_FX_T( is_enemy, bool() const );
 
@@ -2052,6 +2134,8 @@ void cata::detail::reg_avatar( sol::state &lua )
         SET_FX_T( get_active_missions, std::vector<mission *>() const );
         SET_FX_T( get_completed_missions, std::vector<mission *>() const );
         SET_FX_T( get_failed_missions, std::vector<mission *>() const );
+        DOC( "Throws up as any character does, which also spoils the joy of the food eaten before." );
+        SET_FX_T( vomit, void() );
 
         DOC( "Whether the avatar can fire `gun` now. Prints the reason when it cannot." );
         luna::set_fx( ut, "can_fire_weapon", []( UT_CLASS & you, const item & gun ) -> bool { return avatar_action::can_fire_weapon( you, get_map(), gun ); } );

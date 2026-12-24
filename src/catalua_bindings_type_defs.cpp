@@ -11,6 +11,7 @@
 #include "map/mapdata.h"
 #include "activity/tile_work.h"
 #include "iexamine.h"
+#include "item.h"
 #include "item/harvest.h"
 #include "item/material.h"
 #include "game/mission.h"
@@ -20,6 +21,7 @@
 #include "mutation.h"
 #include "mtype.h"
 #include "game/perk.h"
+#include "game/monster_food_lure.h"
 #include "scenario.h"
 #include "skill.h"
 #include "type_id.h"
@@ -29,10 +31,12 @@
 #include "item/vitamin.h"
 
 #include <algorithm>
+#include <format>
 #include <iterator>
 #include <ranges>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -61,10 +65,44 @@ auto lua_cut_data( const Tile &tile, const std::string &kind,
                "byproducts", byproducts );
 }
 
+/// What a prying tool does to a tile, or nil.
+template<typename Tile>
+auto lua_pry_data( const Tile &tile, sol::this_state lua ) -> sol::optional<sol::table>
+{
+    const auto &pry = tile.pry;
+    if( pry.pry_quality == -1 ) {
+        return sol::nullopt;
+    }
+    const auto results = [&pry] {
+        if constexpr( std::is_same_v<Tile, furn_t> )
+        {
+            return std::pair{ pry.new_furn_type, pry.break_furn_type };
+        } else
+        {
+            return std::pair{ pry.new_ter_type, pry.break_ter_type };
+        }
+    }
+    ();
+    const auto in_decibels = []( const int volume ) -> std::string { return std::format( "{} dB", volume ); };
+    auto view = sol::state_view( lua );
+    return view.create_table_with(
+               "quality", pry.pry_quality, "bonus_mult", pry.pry_bonus_mult, "difficulty", pry.difficulty,
+               "alarm", pry.alarm, "breakable", pry.breakable, "fail_message", pry.fail_message.translated(),
+               "opened", view.create_table_with(
+                   "result", results.first, "items", pry.pry_items.str(), "volume", in_decibels( pry.noise ),
+                   "sound", pry.sound.translated(), "message", pry.success_message.translated() ),
+               "broken", view.create_table_with(
+                   "result", results.second, "items", pry.break_items.str(), "volume", in_decibels( pry.break_noise ),
+                   "sound", pry.break_sound.translated(), "message", pry.break_message.translated() ) );
+}
+
 /// What terrain and furniture have in common.
 template<typename Tile>
 auto reg_tile_work( sol::usertype<Tile> &ut ) -> void
 {
+    DOC( "What a prying tool does to this. Nil if it cannot pry this." );
+    DOC( "Keys: `quality`, the least `PRY` level, `bonus_mult`, `difficulty`, `alarm`, `breakable`, `fail_message`, and `opened` and `broken`, each with `result`, the id left after it, `items`, an item group, `volume` such as `\"60 dB\"`, `sound` and `message`." );
+    luna::set_fx( ut, "get_pry_data", &lua_pry_data<Tile> );
     DOC( "What a cutting tool does to this: `hacksaw`, `boltcut` or `oxytorch`. Nil if it cannot cut this." );
     DOC( "Keys: `result`, the id left after it, `duration`, `message`, `sound`, and `byproducts`, a list of `item`, `count`, `random_min` and `random_max`." );
     luna::set_fx( ut, "get_cut_data", &lua_cut_data<Tile> );
@@ -295,6 +333,8 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         SET_MEMB_RO( hp );
         DOC( "Base speed. A human has 100." );
         SET_MEMB_RO( speed );
+        DOC( "Whether this type is solid, liquid or a gas." );
+        SET_MEMB_RO( phase );
         SET_MEMB_RO( size );
         SET_MEMB_RO( volume );
         SET_MEMB_RO( weight );
@@ -329,6 +369,20 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         luna::set_fx( ut, "get_harvest", []( const UT_CLASS & x ) -> std::vector<harvest_entry> {
             return x.harvest->entries() | std::ranges::to<std::vector<harvest_entry>>();
         } );
+        DOC( "How this type is tamed with food. `feed` is the text to show, or empty. `tamer_traits` lists groups of traits of which the tamer needs one. `skill` and `min_skill` are what taming needs." );
+        luna::set_fx( ut, "get_pet_food", []( const UT_CLASS & x, sol::this_state lua ) -> sol::table {
+            const auto &food = x.petfood;
+            auto view = sol::state_view( lua );
+            auto groups = view.create_table();
+            for( const auto &traits : food.tamer_traits )
+            {
+                groups.add( traits | std::ranges::to<std::vector<trait_id>>() );
+            }
+            return view.create_table_with( "feed", food.feed.empty() ? std::string{} : std::string{ _( food.feed ) },
+            "tamer_traits", groups, "skill", food.tame_skill, "min_skill", food.tame_min_skill );
+        } );
+        DOC( "Whether this item is food that this type can be tamed with." );
+        luna::set_fx( ut, "eats_pet_food", []( const UT_CLASS & x, const item & food ) -> bool { return food_lure::matches_pet_food( x, food ); } );
         DOC( "Item id of the meat this type gives. Null id if none." );
         SET_FX( get_meat_itype );
     }
@@ -374,6 +428,14 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         } );
         DOC( "Terrain left after it is filled up." );
         SET_MEMB_RO( fill_result );
+        DOC( "What digging does to this: `quality`, the least `DIG` level, `result`, the terrain left after it, `items`, an item group, and `time`, a TimeDuration. Nil if nobody can dig here." );
+        luna::set_fx( ut, "get_dig_data", []( const ter_t & t,
+        sol::this_state lua ) -> sol::optional<sol::table> {
+            if( !t.is_diggable() ) { return sol::nullopt; }
+            const auto &dig = t.digging_results;
+            return sol::state_view( lua ).create_table_with( "quality", dig.dig_min, "result", dig.result_ter,
+                    "items", dig.result_items.str(), "time", time_duration::from_minutes( dig.num_minutes ) );
+        } );
         SET_MEMB_RO( fill_minutes );
         reg_tile_work( ut );
     }

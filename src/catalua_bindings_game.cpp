@@ -1,6 +1,7 @@
 #include "action_time_scale.h"
 #include "activity_actor_definitions.h"
 #include "avatar.h"
+#include "avatar_functions.h"
 #include "cached_options.h"
 #include "catalua_bindings.h"
 #include "catalua_bindings_game_internal.h"
@@ -53,6 +54,7 @@
 #include "rng.h"
 #include "scenario.h"
 #include "sounds.h"
+#include "speech.h"
 #include "timed_event.h"
 #include "utils/string_utils.h"
 #include "sol/forward.hpp"
@@ -222,12 +224,16 @@ auto lua_choose_item( const sol::table &opts ) -> item * // *NOPAD*
 {
     static constexpr auto known = std::to_array<std::string_view>( { "title", "filter" } );
     cata::reject_unknown_options( "gapi.choose_item", opts, known );
+    const auto title = opts.get<std::string>( "title" );
+    if( !opts["filter"].valid() ) {
+        return game_menus::inv::titled_menu( get_avatar(), title );
+    }
     const auto filter = opts.get<sol::protected_function>( "filter" );
     return game_menus::inv::titled_filter_menu( [&filter]( const item & it ) -> bool {
         auto result = sol::protected_function_result( filter( &it ) );
         check_func_result( result );
         return result.get<bool>();
-    }, get_avatar(), opts.get<std::string>( "title" ) );
+    }, get_avatar(), title );
 }
 
 auto place_lua_monster_around( const mtype_id &id, const tripoint_bub_ms &center,
@@ -1184,7 +1190,7 @@ void cata::detail::reg_game_api( sol::state &lua )
     []( const tripoint & p, sol::optional<bool> allow_hallucination ) -> Character * {
         return g->critter_at<Character>( tripoint_bub_ms( p ), allow_hallucination.value_or( false ) );
     } ) );
-    DOC_RETURNS( "NPC?" );
+    DOC_RETURNS( "Npc?" );
     luna::set_fx( lib, "get_npc_at", sol::overload(
     []( const tripoint_bub_ms & p, sol::optional<bool> allow_hallucination ) -> npc * {
         return g->critter_at<npc>( p, allow_hallucination.value_or( false ) );
@@ -1198,6 +1204,9 @@ void cata::detail::reg_game_api( sol::state &lua )
     sol::optional<bool> allow_vertical ) -> std::optional<tripoint_bub_ms> {
         return choose_adjacent( message, allow_vertical.value_or( false ) );
     } );
+    DOC_PARAMS( "message: string", "failure_message: string",
+                "allowed: ActionId|fun(pos: TripointBubMs): boolean", "allow_vertical: boolean?" );
+    DOC_RETURNS( "TripointBubMs?" );
     luna::set_fx( lib, "choose_adjacent_highlight", sol::overload(
                       []( const std::string & message, const std::string & failure_message, const action_id & actionId,
     sol::optional<bool> allow_vertical ) -> std::optional<tripoint_bub_ms> {
@@ -1277,8 +1286,17 @@ void cata::detail::reg_game_api( sol::state &lua )
         g->invalidate_main_ui_adaptor();
         popup( text );
     } );
-    DOC( "Lets the player choose one of the items at hand. Options: `title`, and `filter`, which gets an Item and returns whether to offer it. Returns nil if the player chooses none." );
+    DOC( "Lets the player choose one of the items at hand. Options: `title`, and optionally `filter`, which gets an Item and returns whether to offer it. Returns nil if the player chooses none." );
+    DOC_RETURNS( "Item?" );
     luna::set_fx( lib, "choose_item", &lua_choose_item );
+    DOC( "Takes the ammo or contents out of an item of the avatar. Returns whether it worked." );
+    luna::set_fx( lib, "unload_item", []( item & it ) -> bool { return avatar_funcs::unload_item( get_avatar(), it ); } );
+    DOC( "A random line of the `speech` JSON with this speaker: `text`, and `volume` in dB." );
+    luna::set_fx( lib, "get_speech", []( const std::string & speaker,
+    sol::this_state lua ) -> sol::table {
+        const auto &line = get_speech( speaker );
+        return sol::state_view( lua ).create_table_with( "text", line.text.translated(), "volume", line.volume );
+    } );
     DOC( "Adds a line to the memorial log that no event stands for, by its id in `src/event/record_texts.cpp`." );
     luna::set_fx( lib, "remember", []( const std::string & id ) { records::remember( id ); } );
     DOC( "A volume as a number in the units that the player chose." );
