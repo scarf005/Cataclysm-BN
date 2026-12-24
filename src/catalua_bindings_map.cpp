@@ -4,6 +4,7 @@
 #include "catalua_bindings_coords_common.h"
 #include "catalua_bindings_utils.h"
 #include "catalua/catalua_coord.h"
+#include "catalua/lua_items.h"
 #include "catalua/lua_options.h"
 #include "gates.h"
 #include "item_group.h"
@@ -716,6 +717,24 @@ void cata::detail::reg_map( sol::state &lua )
         };
         DOC( "Returns whether a vehicle at this position has an available part with the given feature." );
         luna::set_fx( ut, "has_vehicle_part_with_feature_at", has_vehicle_part_with_feature_at_lua );
+
+        DOC( "The items in a vehicle part with this feature on a tile. Counts broken parts too." );
+        luna::set_fx( ut, "get_vehicle_items_at", []( map & m, const tripoint_bub_ms & pos,
+        const std::string & feature ) -> std::vector<item *> {
+            const auto part = vehicle_part_with_feature_at( m, pos, feature, false );
+            return part ? part->vehicle().get_items( part->part_index() ) | std::ranges::to<std::vector<item *>>()
+            : std::vector<item *> {};
+        } );
+        DOC( "Takes items from the map and vehicles, the nearest first. Options: `pos`, `radius`, `type` and `count`. Returns those it found." );
+        DOC_RETURNS( "Detached<Item>[]" );
+        luna::set_fx( ut, "take_items", []( map & m, const sol::table & opts,
+        const sol::this_state lua ) -> sol::table {
+            static constexpr auto known = std::to_array<std::string_view>( { "pos", "radius", "type", "count" } );
+            cata::reject_unknown_options( "Map.take_items", opts, known );
+            auto count = opts.get<int>( "count" );
+            return cata::to_lua_items( lua, m.use_amount( opts.get<tripoint_bub_ms>( "pos" ), opts.get<int>( "radius" ),
+                                       opts.get<itype_id>( "type" ), count ) );
+        } );
 
         const auto get_vehicle_fuel_left_at_lua = []( map & m, const tripoint_bub_ms & pos,
         const std::string & feature, const itype_id & fuel, sol::optional<bool> recurse ) -> int {

@@ -340,7 +340,6 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         DOC( "Whether this type is solid, liquid or a gas." );
         SET_MEMB_RO( phase );
         SET_MEMB_RO( size );
-        SET_MEMB_RO( phase );
         SET_MEMB_RO( volume );
         SET_MEMB_RO( weight );
         SET_FX_T( nname, std::string( unsigned int ) const );

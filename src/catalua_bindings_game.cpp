@@ -2,6 +2,7 @@
 #include "activity_actor_definitions.h"
 #include "avatar.h"
 #include "avatar_functions.h"
+#include "bionics.h"
 #include "cached_options.h"
 #include "catalua_bindings.h"
 #include "catalua_bindings_game_internal.h"
@@ -1283,6 +1284,23 @@ void cata::detail::reg_game_api( sol::state &lua )
     luna::set_fx( lib, "format_volume", []( const units::volume & volume ) { return format_volume( volume ); } );
     DOC( "The short name of the volume units that the player chose." );
     luna::set_fx( lib, "volume_units_abbr", []() -> std::string { return volume_units_abbr(); } );
+    DOC( "The full name of the volume units that the player chose." );
+    luna::set_fx( lib, "volume_units_long", []() -> std::string { return volume_units_long(); } );
+    DOC( "An amount of cents as text in dollars." );
+    luna::set_fx( lib, "format_money", []( const int cents ) -> std::string { return format_money( cents ); } );
+    DOC( "How long an activity with this much work lasts at the current time scale." );
+    luna::set_fx( lib, "activity_time", []( const time_duration & work ) -> time_duration {
+        return time_duration::from_turns( action_time_scale::activity_turns_for_progress( to_moves<int>( work ) ) );
+    } );
+    DOC( "Chance in percent that an operation on a bionic of this difficulty succeeds, given `Character:bionics_skill`." );
+    luna::set_fx( lib, "bionic_success_chance", []( const float skill, const int difficulty ) -> int { return bionic_manip_cos( skill, difficulty ); } );
+    DOC( "Asks whether to take the controlling bionic out of a prototype cyborg, and tries it. Options: `item`, the cyborg, `pos`, the couch it lies on, and `installer`." );
+    luna::set_fx( lib, "rescue_cyborg", []( const sol::table & opts ) {
+        static constexpr auto known = std::to_array<std::string_view>( { "item", "pos", "installer" } );
+        cata::reject_unknown_options( "gapi.rescue_cyborg", opts, known );
+        g->save_cyborg( &opts.get<item &>( "item" ), opts.get<tripoint_bub_ms>( "pos" ),
+                        opts.get<Character &>( "installer" ) );
+    } );
     DOC( "A weight as a number in the units that the player chose." );
     luna::set_fx( lib, "convert_weight", []( const units::mass & weight ) -> double { return convert_weight( weight ); } );
     DOC( "The name of the weight units that the player chose." );

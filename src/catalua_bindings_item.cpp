@@ -490,6 +490,21 @@ void reg_item( sol::state &lua )
         luna::set_fx( ut, "add_fault", []( item & it, const fault_id & fault ) { it.faults.emplace( fault ); } );
         DOC( "Gets the TimeDuration until this item rots" );
         SET_FX( get_rot );
+        SET_FX_N( rotten, "is_rotten" );
+        DOC( "Leaves out this much time from its rotting. Only for an item with the flag PROCESSING." );
+        SET_FX_N( mod_last_rot_check, "skip_rotting" );
+        DOC( "Takes over from the raw item how rotten it is and the flags that crafting hands down. Rotting then goes on from when this item was made." );
+        luna::set_fx( ut, "inherit_from", []( item & it, const item & raw )
+        {
+            it.set_flag( flag_PROCESSING_RESULT );
+            it.set_relative_rot( raw.get_relative_rot() );
+            it.unset_flag( flag_PROCESSING_RESULT );
+            it.inherit_flags( raw, recipe() );
+        } );
+        DOC( "Adds a detached item to what this one is made of. Food gets its nutrition from that." );
+        luna::set_fx( ut, "add_component", []( item & it, detached_ptr<item> &part ) { it.add_component( std::move( part ) ); } );
+        DOC( "How many charges its components made together." );
+        luna::set( ut, "recipe_charges", &item::recipe_charges );
 
         DOC( "Gets the category id this item is in" );
         SET_FX( get_category_id );

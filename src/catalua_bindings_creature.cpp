@@ -17,7 +17,7 @@
 #include "catalua/lua_combat.h"
 #include "catalua/lua_options.h"
 #include "catalua/catalua_log.h"
-#include "catalua/lua_options.h"
+#include "catalua/lua_items.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
 #include "catalua_serde.h"
@@ -34,6 +34,7 @@
 #include "flag.h"
 #include "game/flag_trait.h"
 #include "game.h"
+#include "game_inventory.h"
 #include "inventory.h"
 #include "json.h"
 #include "magic/magic.h"
@@ -1840,6 +1841,26 @@ void cata::detail::reg_character( sol::state &lua )
         {
             c.consume_items( std::vector<item_comp> { item_comp( what, count ) }, 1, is_crafting_component );
         } );
+        DOC( "Uses up this many items from the inventory or nearby, also those that crafting leaves alone. Asks the player where from if there is a choice." );
+        luna::set_fx( ut, "consume_item", []( UT_CLASS & c, const itype_id & what, const int count )
+        {
+            c.consume_items( std::vector<item_comp> { item_comp( what, count ) } );
+        } );
+        DOC( "Takes this many fresh items as a crafting component, from the inventory or nearby. Asks the player where from if there is a choice. Returns the items." );
+        DOC_RETURNS( "Detached<Item>[]" );
+        luna::set_fx( ut, "take_fresh_component", []( UT_CLASS & c, const itype_id & what,
+        const int count, const sol::this_state lua ) -> sol::table {
+            const auto fresh = []( const item & it ) -> bool { return is_crafting_component( it ) && !it.rotten(); };
+            auto nearby = inventory{};
+            nearby.form_from_map( c.bub_pos(), PICKUP_RANGE, &c );
+            nearby.remove_items_with( []( const item & it ) -> bool { return it.rotten(); } );
+            const auto chosen = c.select_item_component( { item_comp( what, count ) }, 1, nearby, true, fresh );
+            return cata::to_lua_items( lua, c.consume_items( chosen, 1, fresh ) );
+        } );
+        DOC( "The wielded item, if it can be put away, the worn items and those in the inventory, without what is inside of them." );
+        SET_FX_N_T( inv_dump, "outer_items", std::vector<item *>() );
+        DOC( "Moves that it takes the character to pick up or put down an item." );
+        luna::set_fx( ut, "handling_moves", []( const UT_CLASS & c, const item & it ) -> int { return c.item_handling_cost( it ); } );
         DOC( "Adds a detached item to the inventory, or drops it if it does not fit." );
         luna::set_fx( ut, "i_add_or_drop", []( UT_CLASS & c, detached_ptr<item> &i )
         {
@@ -1928,6 +1949,56 @@ void cata::detail::reg_character( sol::state &lua )
         DOC( "Consumes tool charges from inventory based on tool component list" );
         luna::set_fx( ut, "consume_tools", []( UT_CLASS & ch, const std::vector<tool_comp> &tools ) -> void {
             ch.consume_tools( tools );
+        } );
+
+        DOC( "Whether an operation needs anesthetics." );
+        luna::set_fx( ut, "needs_anesthesia", []( const UT_CLASS & c ) -> bool { return cbm_needs_anesthesia( c ); } );
+        DOC( "Skill for operations on bionics. Takes three skills, the most important one first." );
+        luna::set_fx( ut, "bionics_skill", []( UT_CLASS & c, const sol::table & skills ) -> float {
+            return c.bionics_adjusted_skill( skills.get<skill_id>( 1 ), skills.get<skill_id>( 2 ), skills.get<skill_id>( 3 ) );
+        } );
+        DOC( "Lets the player choose a bionic to put into a patient, or one to take out with `remove`. That one has to be in the inventory with the flag IN_CBM. Options: `patient` and `remove`." );
+        DOC_RETURNS( "Item?" );
+        luna::set_fx( ut, "choose_bionic", []( UT_CLASS & c, const sol::table & opts ) -> item * { // *NOPAD*
+            static constexpr auto known = std::to_array<std::string_view>( { "patient", "remove" } );
+            cata::reject_unknown_options( "Character.choose_bionic", opts, known );
+            auto &patient = *opts.get<UT_CLASS &>( "patient" ).as_player();
+            return opts.get_or( "remove", false ) ? game_menus::inv::uninstall_bionic( *c.as_player(), patient )
+            : game_menus::inv::install_bionic( *c.as_player(), patient );
+        } );
+        DOC( "Starts an operation of the Autodoc on this character. Returns whether it can be done, after asking about the risks.  " );
+        DOC( "Options: `install`, the ItypeId of a bionic, or `remove`, a BionicDataId, `installer`, `skill` to use instead of that of the installer, and `check` to only ask." );
+        luna::set_fx( ut, "operate", []( UT_CLASS & c, const sol::table & opts ) -> bool {
+            static constexpr auto known = std::to_array<std::string_view>( { "install", "remove", "installer", "skill", "check" } );
+            cata::reject_unknown_options( "Character.operate", opts, known );
+            auto &installer = opts.get<UT_CLASS &>( "installer" );
+            const auto skill = opts.get_or( "skill", -1 );
+            const auto check = opts.get_or( "check", false );
+            if( const auto type = opts.get<sol::optional<itype_id>>( "install" ) )
+            {
+                return check ? c.can_install_bionics( **type, installer, true, skill ) : c.install_bionics( **type,
+                        installer, true, skill );
+            }
+            const auto id = opts.get<bionic_id>( "remove" );
+            return check ? c.can_uninstall_bionic( id, installer, true, skill ) : c.uninstall_bionic( id, installer, true, skill );
+        } );
+        DOC( "Puts this character to sleep for an operation, with the messages for it. Options: `duration`, `installer` and `needed`, whether it takes anesthetics." );
+        luna::set_fx( ut, "anesthetize", []( UT_CLASS & c, const sol::table & opts )
+        {
+            static constexpr auto known = std::to_array<std::string_view>( { "duration", "installer", "needed" } );
+            cata::reject_unknown_options( "Character.anesthetize", opts, known );
+            c.introduce_into_anesthesia( opts.get<time_duration>( "duration" ),
+                                         opts.get<UT_CLASS &>( "installer" ), opts.get<bool>( "needed" ) );
+        } );
+        DOC( "How strongly the carried items with this flag leak, such as RADIOACTIVE." );
+        SET_FX_T( leak_level, int( const flag_id & ) const );
+        DOC( "Shows which drugs and illnesses are in the blood." );
+        SET_FX_T( conduct_blood_analysis, void() const );
+        DOC( "Marks all damage of a body part as disinfected, so it heals faster." );
+        luna::set_fx( ut, "disinfect_part", []( UT_CLASS & c, const bodypart_str_id & hurt )
+        {
+            auto &part = c.get_part( Character::bp_to_hp( hurt ) );
+            part.set_damage_disinfected( part.get_hp_max() - part.get_hp_cur() );
         } );
 
         DOC( "Gets the bonus from the enchantment value. Doesn't handle max logic itself." );

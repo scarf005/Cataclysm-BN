@@ -38,6 +38,8 @@ void cata::detail::reg_ui_elements( sol::state &lua )
         DOC( "Adds an entry with desc and col(third `string`). col is additional text on the right of the entry name." );
         luna::set_fx( ut, "add_w_col", []( uilist & ui, int retval, const std::string & text,
         const std::string & desc, const std::string col ) { ui.addentry_col( retval, true, MENU_AUTOASSIGN, text, col, desc ); } );
+        DOC( "Position of the entry under the cursor, counted from 0. Set it before the query to start there." );
+        luna::set( ut, "selected", &uilist::selected );
         DOC( "Entries from uilist. Remember, in lua, the first element of vector is `entries[1]`, not `entries[0]`." );
         luna::set( ut, "entries", &uilist::entries );
         DOC( "Changes the color. Default color is `c_magenta`." );
