@@ -129,6 +129,8 @@ TEST_CASE("a hot iron burns one wound shut", "[iuse][lua][lua_mark]") {
     const auto head = bodypart_str_id("head");
     you.add_effect(effect_bleed, 10_minutes, torso);
     you.add_effect(effect_bleed, 10_minutes, head);
+    // A new wound bleeds at once by a chance of 1 in 36, which hurts before anything is burnt.
+    you.set_pain(0);
     you.set_moves(100);
     CHECK(burn_denial(you, iron).empty());
     CHECK(use({.who = you, .it = iron, .name = "cauterize"}) == 0);
