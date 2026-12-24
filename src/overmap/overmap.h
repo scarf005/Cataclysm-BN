@@ -234,6 +234,9 @@ public:
      **/
     auto populate(const dimension_id& dim_id) -> void;
 
+    /// Take the notes of the server, without the terrain.
+    auto read_notes() -> void;
+
     auto pos() const -> const point_abs_om& { return loc; }
 
     /**

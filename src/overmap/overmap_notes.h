@@ -51,9 +51,10 @@ private:
 /// if a person_request is held. Any thread may call it.
 auto change(const copy& notes, const change_request& wanted) -> void;
 
-/// Write the overmaps that have changed notes and no document in the world yet, into the open save.
-/// Only the game can make that document, and the server refuses a save that lacks it. An overmap
-/// that was dropped from memory is opened again.
+/// Make what changed notes need and the world lacks, at the start of a save of all overmaps. Only
+/// the game can make a seen document, and the server refuses a save that lacks one. An overmap that
+/// the world has not got is made for the save. A saved one that is not loaded stays so: its seen
+/// document needs no terrain and is written here.
 auto write_unsaved() -> void;
 
 /// A new game drops the overmaps of a failed start. Make the server forget the notes of this

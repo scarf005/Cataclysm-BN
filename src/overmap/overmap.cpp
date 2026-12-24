@@ -1819,6 +1819,10 @@ auto overmap::open(const dimension_id& dim_id) -> void {
         generate(dim_id);
     }
     // Also for a new overmap: the server may hold notes that are not saved yet.
+    read_notes();
+}
+
+auto overmap::read_notes() -> void {
     overmap_notes::read({.dimension = dimension_id_, .pos = loc, .layers = layer});
 }
 

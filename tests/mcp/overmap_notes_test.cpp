@@ -6,9 +6,13 @@
 #include "coordinates.h"
 #include "debug.h"
 #include "filesystem.h"
+#include "fresh_world.h"
 #include "game.h"
 #include "game/map_constants.h"
+#include "map/map.h"
+#include "mongroup.h"
 #include "npc.h"
+#include "output.h"
 #include "overmap/overmap.h"
 #include "overmap/overmap_notes.h"
 #include "overmap/overmapbuffer.h"
@@ -18,7 +22,9 @@
 #include "thread_pool.h"
 #include "type_id.h"
 #include "world.h"
+#include "worldfactory.h"
 
+#include <array>
 #include <future>
 #include <iterator>
 #include <ranges>
@@ -73,6 +79,26 @@ auto open_broken(const dimension_id& dimension, const tripoint_abs_omt& at) -> v
     });
     CHECK_THAT(opening, Catch::Matchers::Contains("failed to load"));
 }
+
+/// Save as travel does, when `travelling`, and otherwise as the save command does.
+auto save_game(bool travelling, const dimension_id& pocket) -> bool {
+    if (!travelling) { return g->save(false); }
+    auto data = pocket_dimension_data{};
+    const auto target = get_avatar().abs_omt_pos();
+    data.entry_point = project_combine(target, point_omt_ms(SEEX, SEEY));
+    data.bounds = dimension_bounds{
+        .min_bound = project_to<coords::sm>(target),
+        .max_bound = project_to<coords::sm>(target) + point_rel_sm::south_east(),
+        .boundary_terrain = ter_str_id("t_pd_border"),
+        .boundary_overmap_terrain = oter_str_id("pd_border"),
+    };
+    return g->travel_to_dimension(
+        pocket, world_type_id("pocket_dimension"), data,
+        project_to<coords::sm>(data.entry_point)
+            - tripoint_rel_sm(g_half_mapsize, g_half_mapsize, 0));
+}
+
+constexpr auto beside = tripoint_abs_omt(OMAPX + 10, 20, 0);
 
 } // namespace
 
@@ -401,4 +427,216 @@ TEST_CASE("a renamed character does not show the other one's notes", "[overmap][
     CHECK(dim.buffer().note(first) == "cache");
     CHECK_FALSE(dim.buffer().has_note(second));
     CHECK_FALSE(dim.buffer().has_note(third));
+}
+
+/// The save writes a seen document for a character who has none. Loading the overmap for it moved
+/// the groups and NPCs over its border into the neighbour, which travel does not write.
+TEST_CASE("a second character's note moves nothing over a border", "[overmap][notes][save]") {
+    const auto in_main = GENERATE(false, true);
+    const auto travelling = GENERATE(false, true);
+    CAPTURE(in_main, travelling);
+    const auto place = format_world(save_format::V2_COMPRESSED_SQLITE3);
+    auto& you = get_avatar();
+    const auto old_id = you.get_save_id();
+    const auto origin = player_reality_bubble_origin();
+    const auto pocket = dimension_id("notes_travel_" + get_pid_string());
+    const auto other = own_dimension("groups");
+    // A fresh world, so the main dimension is as unused as the other one.
+    const auto dim = in_main ? dimension_id() : other.id;
+    const auto buffer = [&]() -> overmapbuffer& { return get_overmapbuffer(dim); };
+    const auto save = [&](const tripoint_abs_omt& at) {
+        g->get_active_world()->start_save_tx();
+        buffer().get_om_global(at).om->save(dim);
+        g->get_active_world()->commit_save_tx();
+    };
+    const auto forget = [&] { unload_overmapbuffer_dimension(dim); };
+    const auto cleanup = on_out_of_scope([&] {
+        you.set_save_id(old_id);
+        forget_overmaps();
+        if (travelling) {
+            g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, origin);
+            g->delete_dimension(pocket);
+        }
+    });
+
+    // Two groups and an NPC of the first overmap stand over its border before the neighbour exists.
+    auto* const om = buffer().get_om_global(first).om;
+    for (const auto population : {4321, 4322}) {
+        auto* const group = buffer().create_horde(
+            mongroup(mongroup_id("GROUP_ZOMBIE"), project_to<coords::sm>(first), 1, population));
+        group->abs_pos = project_to<coords::sm>(beside);
+        if (population == 4322) { group->horde_behaviour = "nemesis"; }
+    }
+    const auto who = make_shared_fast<npc>();
+    who->randomize();
+    who->setID(g->assign_npc_id(), true);
+    const auto at = project_remain<coords::sm>(project_to<coords::ms>(beside));
+    who->spawn_at_precise(at.quotient, at.remainder_tripoint);
+    om->insert_npc(who);
+    buffer().add_note(first, "cache");
+    save(first);
+    buffer().get_om_global(beside);
+    save(beside);
+    forget();
+
+    you.set_save_id("notes_groups" + get_pid_string());
+    buffer().add_note(second, "theirs");
+    forget();
+    REQUIRE(save_game(travelling, pocket));
+
+    // The neighbour alone first, then both: nothing is there twice, and then each is there once.
+    forget();
+    const auto there = [&] {
+        auto* const neighbour = buffer().get_om_global(beside).om;
+        const auto groups = buffer().groups_at(project_to<coords::sm>(beside));
+        auto count = std::vector<int>{};
+        for (const auto population : {4321U, 4322U}) {
+            count.push_back(
+                static_cast<int>(std::ranges::count(groups, population, [](const mongroup* one) {
+                    return one->population;
+                })));
+        }
+        count.push_back(static_cast<int>(
+            std::ranges::count(neighbour->get_npcs(), who->getID(), [](const auto& one) {
+                return one->getID();
+            })));
+        return count;
+    };
+    for (const auto count : there()) { CHECK(count <= 1); }
+    auto* const again = buffer().get_om_global(first).om;
+    CHECK(there() == std::vector<int>{1, 1, 1});
+    CHECK(again->get_npcs().empty());
+    CHECK(buffer().note(second) == "theirs");
+}
+
+/// An overmap that the world has not got is written whole, and loading it can change its
+/// neighbours. Travel wrote it alone.
+TEST_CASE(
+    "a note on an overmap that was never saved writes its neighbours too",
+    "[overmap][notes][save]") {
+    const auto travelling = GENERATE(false, true);
+    CAPTURE(travelling);
+    const auto place = format_world(save_format::V2_COMPRESSED_SQLITE3);
+    const auto origin = player_reality_bubble_origin();
+    const auto pocket = dimension_id("notes_travel_" + get_pid_string());
+    const auto dim = own_dimension("unsaved");
+    const auto cleanup = on_out_of_scope([&] {
+        if (travelling) {
+            g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, origin);
+            g->delete_dimension(pocket);
+        }
+    });
+    constexpr auto sides = std::array{point_north, point_east, point_south, point_west};
+    /// The monster groups on the overmaps at `pos` moved by each of `offsets`.
+    const auto groups = [&](const point_abs_om& pos, const std::vector<point>& offsets) {
+        auto count = size_t{0};
+        for (const auto offset : offsets) {
+            const auto base = project_to<coords::sm>(tripoint_abs_om(pos + offset, 0));
+            for (auto x = 0; x < OMAPX * 2; ++x) {
+                for (auto y = 0; y < OMAPY * 2; ++y) {
+                    count += dim.buffer().groups_at(base + point(x, y)).size();
+                }
+            }
+        }
+        return count;
+    };
+    const auto around = std::vector<point>(sides.begin(), sides.end());
+    // Loading can hand a group back to the middle one, so the reload is compared with all five.
+    auto all = around;
+    all.push_back(point_zero);
+    const auto corner = [](const point_abs_om& pos) {
+        return tripoint_abs_omt(project_combine(pos, point_om_omt(10, 20)), 0);
+    };
+    // Making an overmap moves the groups that it puts over a border into the saved neighbours. Not
+    // every overmap puts one there, so try some. The neighbours go into the world first, because no
+    // overmap can be saved alone once a note waits.
+    constexpr auto tries = 2;
+    for (auto i = 0; i < tries; ++i) {
+        for (const auto side : sides) {
+            const auto at = corner(point_abs_om(i * 4, 0) + side);
+            dim.buffer().get_om_global(at);
+            dim.save(at);
+        }
+    }
+    auto middle = point_abs_om();
+    auto moved = size_t{0};
+    auto found = false;
+    for (auto i = 0; i < tries && !found; ++i) {
+        middle = point_abs_om(i * 4, 0);
+        const auto before = groups(middle, around);
+        dim.buffer().add_note(corner(middle), "cache");
+        const auto after = groups(middle, around);
+        cata_printf("monster groups around, try %d: %zu, then %zu\n", i, before, after);
+        found = after > before;
+        moved = groups(middle, all);
+    }
+    REQUIRE(found);
+
+    REQUIRE(save_game(travelling, pocket));
+
+    dim.forget();
+    for (const auto side : sides) { dim.buffer().get_om_global(corner(middle + side)); }
+    dim.buffer().get_om_global(corner(middle));
+    CHECK(groups(middle, all) == moved);
+}
+
+/// B writes a note on a loaded overmap that A saved, and its file is damaged. When it leaves memory
+/// before B saves, it cannot be opened again: the save must not need that, and leaves the file and
+/// the seen document of A alone. When it stays loaded, the save writes it whole.
+TEST_CASE(
+    "an overmap that cannot be opened again does not block the save", "[overmap][notes][save]") {
+    const auto dropped = GENERATE(true, false);
+    CAPTURE(dropped);
+    clear_all_state();
+    const auto old_id = get_avatar().get_save_id();
+    const auto restore = on_out_of_scope([&] {
+        get_avatar().set_save_id(old_id);
+        forget_overmaps();
+    });
+    const auto dim = own_dimension("lost");
+    dim.buffer().add_note(first, "cache");
+    dim.save(first);
+    auto* const world = g->get_active_world();
+    const auto pos = project_to<coords::om>(first.xy());
+    const auto contents = [](std::string& into) {
+        return [&into](std::istream& in) { into.assign(std::istreambuf_iterator<char>(in), {}); };
+    };
+    auto first_seen = std::string{};
+    world->read_overmap_player_visibility(dim.id.str(), pos, contents(first_seen));
+    REQUIRE_THAT(first_seen, Catch::Matchers::Contains("cache"));
+
+    // Damaged while it is still in memory. No save can follow B's note before the file is bad,
+    // because the server would check that note first.
+    world->start_save_tx();
+    world->write_overmap(dim.id.str(), pos, [](std::ostream& out) { out << "not an overmap"; });
+    world->commit_save_tx();
+    const auto second_id = "notes_lost" + get_pid_string();
+    get_avatar().set_save_id(second_id);
+    dim.buffer().add_note(second, "theirs");
+    dim.buffer().set_seen(second, true);
+    if (dropped) { dim.forget(); }
+
+    auto saved = false;
+    const auto errors = capture_debugmsg_during([&] { saved = g->save(false); });
+
+    CAPTURE(errors);
+    CHECK(saved);
+    auto file = std::string{};
+    world->read_overmap(dim.id.str(), pos, contents(file));
+    CHECK((file == "not an overmap") == dropped);
+    auto seen = std::string{};
+    world->read_overmap_player_visibility(dim.id.str(), pos, contents(seen));
+    CHECK_THAT(seen, Catch::Matchers::Contains("theirs"));
+    CHECK_THAT(seen, !Catch::Matchers::Contains("cache"));
+    get_avatar().set_save_id(old_id);
+    auto first_after = std::string{};
+    world->read_overmap_player_visibility(dim.id.str(), pos, contents(first_after));
+    CHECK(first_after == first_seen);
+    // What B has seen of a loaded overmap is saved. A dropped one took it along, unsaved.
+    if (!dropped) {
+        get_avatar().set_save_id(second_id);
+        dim.reopen(second);
+        CHECK(dim.buffer().seen(second));
+        CHECK(dim.buffer().note(second) == "theirs");
+    }
 }

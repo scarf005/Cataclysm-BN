@@ -15,7 +15,10 @@
 #include "utils/string_formatter.h"
 #include "world.h"
 
+#include <algorithm>
+#include <memory>
 #include <mutex>
+#include <ostream>
 #include <ranges>
 #include <set>
 #include <string>
@@ -76,6 +79,18 @@ auto tell(const world& in, const nlohmann::json& who) -> void {
     }
 }
 
+/// The seen document of a character who has none needs no terrain, so a saved overmap is not
+/// loaded for it. A damaged file cannot be loaded at all.
+auto write_seen_document(const dimension_id& dimension, const point_abs_om& pos) -> void {
+    // Too large for the stack.
+    const auto unseen = std::make_unique<overmap>(pos, dimension);
+    unseen->read_notes();
+    g->get_active_world()
+        ->write_overmap_player_visibility(dimension.str(), pos, [&](std::ostream& out) {
+            unseen->serialize_view(out);
+        });
+}
+
 } // namespace
 
 person_request::person_request(): outer(std::exchange(by_person, true)) {}
@@ -131,19 +146,27 @@ auto write_unsaved() -> void {
     }();
     for (const auto& [name, pos] : pending) {
         auto& world = *g->get_active_world();
+        const auto dimension = dimension_id(name);
+        if (!world.overmap_exists(name, pos)) {
+            get_overmapbuffer(dimension).get(pos);
+            continue;
+        }
+        // The server can put the notes into a seen document by itself, but cannot make one.
         // Another character of the world can have saved the overmap and this one not. The server
-        // is only asked whether the seen document is there: reading a damaged one throws.
+        // is only asked whether the document is there: reading a damaged one throws.
         const auto seen = nlohmann::json{
             {"kind", "seen"}, {"player", player()}, {"dimension", name}, {"at", {pos.x(), pos.y()}}};
-        if (world.overmap_exists(name, pos)
-            && world.request("world.exists", {{"name", seen}}).result.at("found").get<bool>()) {
-            // The server can put the notes into the saved document by itself.
+        if (world.request("world.exists", {{"name", seen}}).result.at("found").get<bool>()) {
             const auto lock = std::lock_guard(copy_lock);
             changed.erase({name, pos});
             continue;
         }
-        const auto dimension = dimension_id(name);
-        get_overmapbuffer(dimension).get(pos).save(dimension);
+        // The save writes every loaded overmap, except one that failed to load.
+        const auto loaded = get_overmapbuffer(dimension).loaded_overmaps();
+        const auto written = std::ranges::any_of(loaded, [&](const overmap* om) {
+            return om->pos() == pos && !om->failed_to_load();
+        });
+        if (!written) { write_seen_document(dimension, pos); }
     }
 }
 
