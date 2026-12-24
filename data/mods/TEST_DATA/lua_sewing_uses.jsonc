@@ -1,6 +1,6 @@
 [
-  { "type": "json_flag", "id": "test_lined" },
-  { "type": "json_flag", "id": "test_plated" },
+  { "type": "json_flag", "id": "test_lined", "context": [] },
+  { "type": "json_flag", "id": "test_plated", "context": [] },
   {
     "type": "clothing_mod",
     "id": "test_lining",
