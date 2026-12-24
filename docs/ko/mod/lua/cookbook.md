@@ -117,6 +117,24 @@ end
 이 테이블에는 Lua로 만든 공격만 들어 있습니다. `GRAB`처럼 아직 C++에 있는 공격도 같은 ID로 등록해 바꿀 수 있지만, 기존 값은
 `nil`입니다.
 
+## 아이템 사용
+
+`game.iuse_functions[id]`에는 함수 하나 또는 다음 표를 넣습니다. JSON의 `use_action`이 이 `id`를 씁니다.
+
+| 콜백      | params 필드           |
+| --------- | --------------------- |
+| `use`     | `user`, `item`, `pos` |
+| `can_use` | `user`, `item`, `pos` |
+| `on_tick` | `user`, `item`, `pos` |
+| `info`    | `item`                |
+
+`use`는 이 사용이 소모하는 충전량을 `int`로 반환합니다. `can_use`는 `bool`을 반환합니다.
+
+`on_tick`은 도화선이 타는 동안처럼 이 사용을 가진 아이템이 켜져 있는 매 턴 실행되며 아무것도 반환하지
+않습니다. 같은 아이템 종류에 `game.istate_functions`의 `on_tick`이 있으면 그것이 대신 실행됩니다.
+
+`info`는 아이템 설명에 들어갈 한 줄을 반환합니다.
+
 [전체 예제(영어)](../../../en/mod/lua/cookbook.md)
 
 ## 게임 실행 중 Lua 다시 불러오기

@@ -22,21 +22,29 @@ struct consumed_values;
 struct dealt_damage_instance;
 struct tripoint;
 
+/// What an entry of `game.iuse_functions` holds. Everything but `use` may be nil.
+struct lua_iuse_functions {
+    sol::protected_function use = sol::lua_nil;
+    sol::protected_function can_use = sol::lua_nil;
+    /// Runs on every turn that the item is active.
+    sol::protected_function on_tick = sol::lua_nil;
+    /// Returns the line that the description of the item shows.
+    sol::protected_function info = sol::lua_nil;
+};
+
 /** Dynamic iuse_actor provided by Lua. */
 class lua_iuse_actor: public iuse_actor {
 private:
-    sol::protected_function use_func;
-    sol::protected_function can_use_func;
+    lua_iuse_functions funcs;
 
 public:
-    lua_iuse_actor(
-        const std::string& type, sol::protected_function&& use_func,
-        sol::protected_function&& can_use_func);
+    lua_iuse_actor(const std::string& type, lua_iuse_functions&& funcs);
     ~lua_iuse_actor() override;
     void load(const JsonObject& obj) override;
     auto use(player& who, item& itm, bool tick, const tripoint_bub_ms& pos) const -> int override;
     auto can_use(const Character&, const item&, bool, const tripoint_bub_ms&) const
         -> ret_val<bool> override;
+    void info(const item& itm, std::vector<iteminfo>& dump) const override;
     auto clone() const -> std::unique_ptr<iuse_actor> override;
 };
 

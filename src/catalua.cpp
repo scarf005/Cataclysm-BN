@@ -823,18 +823,20 @@ void reg_lua_icallback_actors( lua_state &state, Item_factory &ifactory )
                     auto func = ref.second.as<sol::function>();
                     ifactory.add_actor( std::make_unique<lua_iuse_actor>(
                                             key,
-                                            std::move( func ),
-                                            sol::lua_nil ) );
+                                            lua_iuse_functions{ .use = std::move( func ) } ) );
                     break;
                 }
                 case sol::type::table: {
                     const auto tbl = ref.second.as<sol::table>();
-                    auto use_fn = tbl.get<sol::function>( "use" );
-                    auto can_use_fn = tbl.get_or<sol::function>( "can_use", sol::lua_nil );
+                    auto functions = lua_iuse_functions{
+                        .use = tbl.get<sol::function>( "use" ),
+                        .can_use = tbl.get_or<sol::function>( "can_use", sol::lua_nil ),
+                        .on_tick = tbl.get_or<sol::function>( "on_tick", sol::lua_nil ),
+                        .info = tbl.get_or<sol::function>( "info", sol::lua_nil ),
+                    };
                     ifactory.add_actor( std::make_unique<lua_iuse_actor>(
                                             key,
-                                            std::move( use_fn ),
-                                            std::move( can_use_fn ) ) );
+                                            std::move( functions ) ) );
                     break;
                 }
                 default: {

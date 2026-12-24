@@ -569,8 +569,15 @@ table with named fields.
 | --------- | --------------------- |
 | `use`     | `user`, `item`, `pos` |
 | `can_use` | `user`, `item`, `pos` |
+| `on_tick` | `user`, `item`, `pos` |
+| `info`    | `item`                |
 
-`use` returns an `int` (time cost in moves). `can_use` returns `bool`.
+`use` returns an `int`: how many charges the use takes. `can_use` returns `bool`.
+
+`on_tick` runs on every turn that an item with this use is active, for example while a fuse burns. It
+returns nothing. An `on_tick` in `game.istate_functions` for the same item type runs instead of it.
+
+`info` returns a line for the description of the item.
 
 ```lua
 game.iuse_functions["my_custom_item"] = {
@@ -578,7 +585,7 @@ game.iuse_functions["my_custom_item"] = {
         local user = params.user
         local item = params.item
         gdebug.log_info("Using: " .. item:tname(1))
-        return 0  -- Return time cost in moves
+        return 0  -- Takes no charges
     end,
 
     can_use = function(params)

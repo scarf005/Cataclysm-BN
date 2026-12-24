@@ -25,12 +25,9 @@
 
 // --- lua_iuse_actor ---
 
-lua_iuse_actor::lua_iuse_actor(
-    const std::string& type, sol::protected_function&& use_func,
-    sol::protected_function&& can_use_func)
+lua_iuse_actor::lua_iuse_actor(const std::string& type, lua_iuse_functions&& funcs)
     : iuse_actor(type),
-      use_func(std::move(use_func)),
-      can_use_func(std::move(can_use_func)) {}
+      funcs(std::move(funcs)) {}
 
 lua_iuse_actor::~lua_iuse_actor() = default;
 
@@ -40,18 +37,18 @@ void lua_iuse_actor::load(const JsonObject&) {
 
 auto lua_iuse_actor::use(player& who, item& itm, bool tick, const tripoint_bub_ms& pos) const
     -> int {
-    if (tick) {
-        // Legacy tick is no longer supported; use game.istate_functions on_tick instead.
-        return 0;
-    }
+    const auto& func = tick ? funcs.on_tick : funcs.use;
+    if (func == sol::lua_nil) { return 0; }
     try {
-        sol::state_view lua(use_func.lua_state());
+        auto lua = sol::state_view(func.lua_state());
         auto params = lua.create_table();
         params["user"] = who.as_character();
         params["item"] = &itm;
         params["pos"] = cata::detail::lua_coords::to_lua(pos);
-        sol::protected_function_result res = use_func(params);
+        auto res = sol::protected_function_result(func(params));
         check_func_result(res);
+        // Nobody reads what a tick returns.
+        if (tick) { return 0; }
         int ret = res;
         return ret;
     } catch (std::runtime_error& e) {
@@ -63,18 +60,32 @@ auto lua_iuse_actor::use(player& who, item& itm, bool tick, const tripoint_bub_m
 auto lua_iuse_actor::can_use(
     const Character& who, const item& item, bool, const tripoint_bub_ms& pos) const
     -> ret_val<bool> {
-    if (can_use_func != sol::lua_nil) {
-        sol::state_view lua(can_use_func.lua_state());
+    if (funcs.can_use != sol::lua_nil) {
+        auto lua = sol::state_view(funcs.can_use.lua_state());
         auto params = lua.create_table();
         params["user"] = who.as_character();
         params["item"] = &item;
         params["pos"] = cata::detail::lua_coords::to_lua(pos);
-        sol::protected_function_result res = can_use_func(params);
+        auto res = sol::protected_function_result(funcs.can_use(params));
         check_func_result(res);
         const bool ret = res;
         return ret ? ret_val<bool>::make_success() : ret_val<bool>::make_failure();
     }
     return ret_val<bool>::make_success();
+}
+
+void lua_iuse_actor::info(const item& itm, std::vector<iteminfo>& dump) const {
+    if (funcs.info == sol::lua_nil) { return; }
+    try {
+        auto lua = sol::state_view(funcs.info.lua_state());
+        auto params = lua.create_table();
+        params["item"] = &itm;
+        auto res = sol::protected_function_result(funcs.info(params));
+        check_func_result(res);
+        dump.emplace_back("DESCRIPTION", res.get<std::string>());
+    } catch (std::runtime_error& e) {
+        debugmsg("Failed to run the info of iuse_function k='%s': %s", type, e.what());
+    }
 }
 
 auto lua_iuse_actor::clone() const -> std::unique_ptr<iuse_actor> {
@@ -456,7 +467,7 @@ auto call_with_value_params(const sol::protected_function& func, const value_cal
     params["fun"] = base.fun;
     params["fun_max"] = base.fun_max;
     params["skip_cannibalism"] = overrides.skip_cannibalism;
-    sol::protected_function_result res = func(params);
+    auto res = sol::protected_function_result(func(params));
     check_func_result(res);
 
     if (params.get_or("nutrition", base.kcal) != base.kcal) {

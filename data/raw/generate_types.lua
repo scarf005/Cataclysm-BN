@@ -587,9 +587,14 @@ doc_gen_func.impl = function()
 ---@alias LuaActivityFinishFunction fun(params: LuaActivityCallbackParams)
 ---@alias LuaActivityTurnFunction fun(params: LuaActivityCallbackParams)
 
+---@class ItemInfoParams
+---@field item Item
+
 ---@class IuseFunctionTable
 ---@field use fun(params: ItemUseParams): integer
 ---@field can_use? fun(params: ItemUseParams): boolean
+---@field on_tick? fun(params: ItemUseParams) Runs on every turn that the item is active
+---@field info? fun(params: ItemInfoParams): string The line that the description of the item shows
 
 ---@class IwieldableFunctionTable
 ---@field on_wield? fun(params: ItemEquipParams)
