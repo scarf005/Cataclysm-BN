@@ -66,6 +66,8 @@ class MonsterGenerator
 
         /// Adds a special attack, replacing any of the same id.
         void add_attack( std::unique_ptr<mattack_actor> );
+        /// Makes `attacker` carry out a special attack, whether or not its type has it.
+        auto run_attack( const mattack_id &id, monster &attacker ) const -> bool;
 
         void resolve_lua_monster_callbacks(
             const std::map<std::string, std::unique_ptr<lua_monster_callback_actor>> &actors );

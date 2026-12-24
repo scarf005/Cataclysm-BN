@@ -1,0 +1,665 @@
+-- Special attacks of robots, and of those who fight with a tazer.
+
+local common = require("lua/monster_attacks/common")
+local one_in, distance, fill, sound = common.one_in, common.distance, common.fill, common.sound
+
+local effect_assisted = EffectTypeId.new("assisted")
+local effect_countdown = EffectTypeId.new("countdown")
+local effect_drone_marker = EffectTypeId.new("drone_marker")
+local effect_eyebot_depleted = EffectTypeId.new("eyebot_depleted")
+local effect_got_checked = EffectTypeId.new("got_checked")
+local effect_laserlocked = EffectTypeId.new("laserlocked")
+local effect_targeted = EffectTypeId.new("targeted")
+local item_badge_doctor = ItypeId.new("badge_doctor")
+local item_handcuffs = ItypeId.new("e_handcuffs")
+local item_manhack = ItypeId.new("bot_manhack")
+local mon_manhack = MonsterTypeId.new("mon_manhack")
+local trait_churl = MutationBranchId.new("PROF_CHURL")
+
+local attacks = {}
+
+---@param who Character
+---@return Item?
+local function weapon_of(who) return who:wielded_items()[1] end
+
+---@param who Character
+---@return boolean
+local function is_cuffed(who)
+  local weapon = weapon_of(who)
+  return weapon ~= nil and weapon:get_type() == item_handcuffs
+end
+
+---Shocks the target, which can dodge it.
+---@param z Monster
+---@param target Creature
+local function taze(z, target)
+  z:mod_moves(-200)
+  if target:uncanny_dodge() then return end
+  local name = z:name(1)
+  if z:dodge_check(target) then
+    target:add_msg({
+      player = fill(locale.gettext("The %s tries to shock you, but you dodge."), name),
+      npc = fill(locale.gettext("The %s tries to shock <npcname>, but they dodge."), name),
+    })
+    return
+  end
+  local part = target:get_random_body_part(false)
+  local damage =
+    common.hurt(target, { source = z, part = part, type = DamageType.DT_ELECTRIC, amount = gapi.rng(1, 5) })
+  if damage == 0 then
+    target:add_msg({
+      player = fill(locale.gettext("The %s unsuccessfully attempts to shock you."), name),
+      npc = fill(locale.gettext("The %s unsuccessfully attempts to shock <npcname>."), name),
+    })
+    return
+  end
+  local friend = target:attitude_to(gapi.get_avatar()) == Attitude.Friendly
+  target:add_msg({
+    type = friend and MsgType.bad or MsgType.neutral,
+    player = fill(locale.gettext("The %s shocks you!"), name),
+    npc = fill(locale.gettext("The %s shocks <npcname>!"), name),
+  })
+  target:check_dead_state()
+end
+
+---@param params MonsterAttackParams
+function attacks.TAZER(params)
+  local z = params.monster
+  if z:is_disarmed() then return false end
+  local target = z:attack_target()
+  if not target or not z:is_adjacent(target, false) then return false end
+  taze(z, target)
+  return true
+end
+
+---Fires a beam that irradiates the avatar, and may mutate them.
+---@param z Monster
+---@param you Avatar
+local function irradiate(z, you)
+  z:mod_moves(-400)
+  if common.avatar_sees(z) then
+    -- TODO: mutate() doesn't like non-players right now
+    gapi.add_msg(
+      MsgType.bad,
+      fill(
+        locale.gettext("%1$s fires a shimmering beam towards %2$s!"),
+        z:disp_name(false, true),
+        you:disp_name(false, false)
+      )
+    )
+  end
+  if you:uncanny_dodge() then return end
+
+  -- (1) Always fail to dodge 1 in dodge times.
+  -- (2) If okay, dodge if dodge > difficulty.
+  -- (3) Otherwise, fail 1 in (difficulty - dodge) times.
+  local difficulty = 16
+  local dodge = common.whole(you:get_dodge())
+  if not one_in(dodge) and (dodge > difficulty or dodge > gapi.rng(0, difficulty)) then
+    you:add_msg({ player = locale.gettext("You dodge the beam!") })
+  elseif not you:irradiate(gapi.rng(20, 50), false) then
+    you:add_msg({ type = MsgType.good, player = locale.gettext("Your armor protects you from the radiation!") })
+  elseif one_in(6) then
+    you:mutate()
+  else
+    you:add_msg({ type = MsgType.bad, player = locale.gettext("You get pins and needles all over.") })
+  end
+end
+
+---@param z Monster
+---@param free TripointBubMs[]
+local function release_manhack(z, free)
+  z:mod_moves(-200)
+  z:set_ammo(item_manhack, (z:get_ammo(item_manhack) or 0) - 1)
+  common.show(z, locale.gettext("A manhack flies out of one of the holes on the %s!"))
+  local pos = free[gapi.rng(1, #free)]
+  if pos then common.grow_ally(z, { id = mon_manhack, pos = pos }) end
+end
+
+---@param z Monster
+---@param free TripointBubMs[]
+local function leak_acid(z, free)
+  z:mod_moves(-100)
+  common.show(z, locale.gettext("The %s shudders, and some sort of caustic fluid leaks from a its damaged shell!"))
+  local acid = FieldTypeId.new("fd_acid"):int_id()
+  for _, p in ipairs(free) do
+    gapi.get_map():add_field_at(p, acid, 3, TimeDuration.from_turns(0))
+  end
+end
+
+---@param z Monster
+local function posture(z)
+  local lines = {
+    locale.gettext("The %s shudders, letting out an eery metallic whining noise!"),
+    locale.gettext("The %s scratches its long legs along the floor, shooting sparks."),
+    locale.gettext("The %s bleeps inquiringly and focuses a red camera-eye on you."),
+    locale.gettext("The %s's combat arms crackle with electricity."),
+  }
+  local i = gapi.rng(1, #lines)
+  -- Only the electricity takes time.
+  if i == #lines then z:mod_moves(-80) end
+  local line = lines[i]
+  if line then common.show(z, line) end
+end
+
+-- I said SCIENCE again!
+---@param params MonsterAttackParams
+function attacks.SCIENCE(params)
+  local z = params.monster
+  if not z:can_act() then return false end
+  local target = z:attack_target()
+  if not target or not common.in_reach(z, { target = target, range = 5 }) then return false end
+  local dist = distance(z, target)
+  local free = common.free_tiles(z)
+
+  local choices = {}
+  if dist == 1 then table.insert(choices, taze) end
+  -- TODO: mutate() mutates NPCs, but says that it mutated the player
+  local you = target:as_avatar()
+  if you and dist <= 2 then table.insert(choices, function() irradiate(z, you) end) end
+  if #free > 0 then
+    if (z:get_ammo(item_manhack) or 0) > 0 then table.insert(choices, function() release_manhack(z, free) end) end
+    table.insert(choices, function() leak_acid(z, free) end)
+  end
+  table.insert(choices, posture)
+  choices[gapi.rng(1, #choices)](z, target)
+  return true
+end
+
+---The nearest person that the nurse sees and can walk to.
+---@param z Monster
+---@return Character?
+local function find_patient(z)
+  local pos = z:get_pos_ms()
+  local map = gapi.get_map()
+  local patient, nearest
+  for _, critter in ipairs(map:get_creatures_in_radius(pos, 6)) do
+    local who = critter:as_character()
+    if who and z:sees(who) then
+      local at = who:get_pos_ms()
+      local dist = common.tile_distance(pos, at)
+      if
+        (not nearest or dist < nearest)
+        and map:clear_path({ from = pos, to = at, range = 10, cost_min = 0, cost_max = 100 })
+      then
+        patient, nearest = who, dist
+      end
+    end
+  end
+  return patient
+end
+
+---@param params MonsterAttackParams
+function attacks.CHECK_UP(params)
+  local z = params.monster
+  local patient = find_patient(z)
+  if not patient then return false end
+  local function say(text) sound(z, { volume = "60 dB", category = "electronic_speech", text = text }) end
+  -- First we offer the check up, then we wait for the player to come close
+  if not z:has_effect(effect_countdown) then
+    say(
+      locale.gettext(
+        'a soft robotic voice say, "Come here and stand still for a few minutes, I\'ll give you a check-up."'
+      )
+    )
+    z:add_effect(effect_countdown, TimeDuration.from_minutes(30))
+  elseif distance(z, patient) > 1 then
+    -- Giving them some encouragement
+    say(locale.gettext("a soft robotic voice say, \"Come on.  I don't bite, I promise it won't hurt one bit.\""))
+  else
+    say(locale.gettext('a soft robotic voice say, "Here we go.  Just hold still."'))
+    if patient:is_avatar() then gapi.add_msg(MsgType.good, locale.gettext("You get a medical check-up.")) end
+    patient:add_effect(effect_got_checked, TimeDuration.from_turns(10))
+    z:remove_effect(effect_countdown)
+  end
+  return true
+end
+
+---@param params MonsterAttackParams
+function attacks.ASSIST(params)
+  local z = params.monster
+  if common.avatar_sees(z) and one_in(100) then
+    gapi.add_msg(MsgType.info, fill(locale.gettext("The %s is scanning its surroundings."), z:name(1)))
+  end
+  local doctor = find_patient(z)
+  if not doctor then return false end
+  if not doctor:is_wearing(item_badge_doctor) and z:attitude_to(doctor) ~= Attitude.Friendly then return false end
+  local text = locale.gettext('a soft robotic voice say, "Welcome doctor %s.  I\'ll be your assistant today."')
+  sound(z, { volume = "60 dB", category = "electronic_speech", text = fill(text, ch_names.generate(doctor.male)) })
+  doctor:add_effect(effect_assisted, TimeDuration.from_turns(20), BodyPartTypeId.NULL_ID(), 12)
+  return true
+end
+
+---What a police eyebot does when it meets each kind of officer who wears the badge of the job.
+---It leaves one time in `leaves`, and otherwise stays to watch. Without `stay` it always leaves.
+---@return { trait: string, badge: string, leaves: integer?, bye: string, stay: string?, aside: string? }[]
+local function officers()
+  local human_officer = locale.gettext("The %s flashes a LED and departs.  Human officer on scene.")
+  local responding = locale.gettext("The %s acknowledges you as an officer responding, but hangs around to watch.")
+  local obsolete = locale.gettext("Probably some now-obsolete Internal Affairs subroutine…")
+  return {
+    {
+      trait = "PROF_POLICE",
+      badge = "badge_deputy",
+      leaves = 3,
+      bye = human_officer,
+      stay = responding,
+      aside = obsolete,
+    },
+    {
+      trait = "PROF_PD_DET",
+      badge = "badge_detective",
+      leaves = 4,
+      bye = human_officer,
+      stay = responding,
+      aside = locale.gettext("Ops used to do that in case you needed backup…"),
+    },
+    {
+      trait = "PROF_SWAT",
+      badge = "badge_swat",
+      leaves = 3,
+      bye = locale.gettext("The %s flashes a LED and departs.  SWAT's working the area."),
+      stay = locale.gettext("The %s acknowledges you as SWAT onsite, but hangs around to watch."),
+      aside = obsolete,
+    },
+    {
+      trait = "PROF_CYBERCO",
+      badge = "badge_cybercop",
+      leaves = 3,
+      bye = locale.gettext("The %s winks a LED and departs.  One machine to another?"),
+      stay = responding,
+      aside = locale.gettext("Apparently yours aren't the only systems kept alive post-apocalypse."),
+    },
+    {
+      trait = "PROF_FED",
+      badge = "badge_marshal",
+      bye = locale.gettext("The %s flashes a LED and departs.  The Feds got this."),
+    },
+  }
+end
+
+---A friendly robot marks the hostile monsters that it sees.
+---@param z Monster
+local function mark_enemies(z)
+  if common.avatar_sees(z) then
+    gapi.add_msg(MsgType.good, fill(locale.gettext("The %s scans the surrounding area."), z:name(1)))
+  end
+  local you = gapi.get_avatar()
+  local pos = z:get_pos_ms()
+  local circular = gapi.get_option_bool("CIRCLEDIST")
+  for _, target in ipairs(gapi.get_all_monsters()) do
+    local at = target:get_pos_ms()
+    if
+      (circular and at:trig_dist(pos) or at:square_dist(pos)) <= 25
+      and z:sees(target)
+      and target:attitude_to(you) == Attitude.Hostile
+    then
+      target:add_effect(effect_drone_marker, TimeDuration.from_turns(gapi.rng(15, 30)))
+    end
+  end
+end
+
+---A police eyebot takes a picture of the avatar and calls for backup.
+---@param z Monster
+local function report_citizen(z)
+  local you = gapi.get_avatar()
+  local type_id = z:get_type():str()
+  z:mod_moves(-150)
+  gapi.add_msg(MsgType.warning, fill(locale.gettext("The %s takes your picture!"), z:name(1)))
+  -- TODO: Make the player known to the faction
+  local name = locale.gettext("…database connection lost!")
+  if one_in(6) then
+    name = ch_names.generate(you.male)
+  elseif one_in(3) then
+    name = you.name
+  end
+  local function shout(text)
+    sound(z, { volume = "80 dB", category = "alert", text = text, id = "shout", variant = type_id })
+  end
+  shout(fill(locale.gettext('a robotic voice boom, "Citizen %s!"'), name))
+  local weapon = weapon_of(you)
+  if weapon and weapon:is_gun() then
+    shout(locale.gettext('"Drop your gun! Now!"'))
+  elseif weapon then
+    shout(locale.gettext('"Drop your weapon! Now!"'))
+  end
+  local speech = gapi.get_speech(type_id)
+  sound(z, { volume = speech.volume, category = "alert", text = speech.text, id = "speech", variant = type_id })
+  gapi.add_timed_event({
+    type = "robot_attack",
+    delay = TimeDuration.from_turns(gapi.rng(15, 30)),
+    pos = you:global_sm_location(),
+  })
+  z:add_effect(effect_eyebot_depleted, TimeDuration.from_turns(1))
+end
+
+---@param params MonsterAttackParams
+function attacks.PHOTOGRAPH(params)
+  local z = params.monster
+  if z.friendly ~= 0 then
+    mark_enemies(z)
+    return true
+  end
+  -- Non-friendly bots only do something interesting if they're a police bot
+  -- TODO: possibly allow non-friendly military bots to alert other bots to the player's position?
+  if not z:has_flag(MonsterFlag.POLICE_EYEBOT) then return false end
+  local you = gapi.get_avatar()
+  -- We're either too far away from the player, or we already summoned backup
+  if not common.in_reach(z, { target = you, range = 6 }) or z:has_effect(effect_eyebot_depleted) then return false end
+
+  -- Badges should NOT be swappable between roles.
+  for _, officer in ipairs(officers()) do
+    if you:has_trait(MutationBranchId.new(officer.trait)) and you:is_wearing(ItypeId.new(officer.badge)) then
+      local stay = officer.stay
+      if not stay or one_in(officer.leaves or 1) then
+        gapi.add_msg(MsgType.info, fill(officer.bye, z:name(1)))
+        z:vanish()
+        return false
+      end
+      gapi.add_msg(MsgType.info, fill(stay, z:name(1)))
+      gapi.add_msg(MsgType.info, officer.aside)
+      return true
+    end
+  end
+  -- Ignore arrested suspects.
+  if is_cuffed(you) then return false end
+  report_citizen(z)
+  return true
+end
+
+---@param params MonsterAttackParams
+function attacks.COPBOT(params)
+  local z = params.monster
+  local target = z:attack_target()
+  if not target then return false end
+  -- TODO: Make it recognize zeds as human, but ignore animals
+  local foe = target:as_character()
+  local cuffed = foe ~= nil and is_cuffed(foe)
+  -- Taze first, then ask questions (simplifies later checks for non-humans)
+  if not cuffed and z:is_adjacent(target, true) then
+    taze(z, target)
+    return true
+  end
+
+  if not foe or distance(z, foe) > 2 or not z:sees(foe) then
+    if not one_in(3) then
+      sound(z, {
+        volume = "100 dB",
+        category = "alert",
+        text = locale.gettext("a police siren, whoop WHOOP"),
+        id = "environment",
+        variant = "police_siren",
+      })
+      return true
+    end
+    local text = locale.gettext('a robotic voice boom, "Come out with your hands up!"')
+    if foe and z:sees(foe) then
+      if foe:is_unarmed() then
+        text = locale.gettext('a robotic voice boom, "Citizen, Halt!"')
+      elseif cuffed then
+        return true
+      else
+        text = locale.gettext('a robotic voice boom, "Please put down your weapon."')
+      end
+    end
+    sound(z, { volume = "80 dB", category = "alert", text = text, id = "speech", variant = z:get_type():str() })
+    return true
+  end
+
+  -- If cuffed don't attack the player, unless the bot is damaged
+  -- presumably because of the player's actions
+  z.anger = z:get_hp() == z:get_hp_max() and 1 or z:get_type():obj().agro
+  return true
+end
+
+---@class RobotWeapon
+---@field gun string
+---@field ammo string
+---@field max_ammo integer more than this is a mistake in the monster data
+---@field stats { strength: integer, dexterity: integer, intelligence: integer, perception: integer }
+---@field skills table<string, integer>
+---@field warn fun(z: Monster, target: Creature): boolean gives a new target time to get behind cover, and returns whether it did
+---@field empty { volume: string, text: string }[] the sounds without ammo
+---@field fires string
+---@field keeps_aim boolean whether the avatar gets no new warning right after a shot
+
+---The rifle of a robot, which beeps at the avatar before it shoots.
+---@return RobotWeapon
+local function rifle()
+  return {
+    gun = "m4a1",
+    ammo = "556",
+    max_ammo = 3000,
+    stats = { strength = 16, dexterity = 10, intelligence = 8, perception = 12 },
+    skills = { gun = 6, rifle = 8 },
+    warn = function(z, target)
+      if not target:is_avatar() then return false end
+      sound(
+        z,
+        { volume = "60 dB", category = "alarm", text = locale.gettext("beep-beep."), id = "misc", variant = "beep" }
+      )
+      z:add_effect(effect_targeted, TimeDuration.from_turns(8))
+      z:mod_moves(-100)
+      return true
+    end,
+    empty = {
+      { volume = "50 dB", text = locale.gettext("a chk!") },
+      { volume = "60 dB", text = locale.gettext("boop!") },
+    },
+    fires = locale.gettext("The %s opens up with its rifle!"),
+    keeps_aim = true,
+  }
+end
+
+---@return RobotWeapon
+local function grenade_launcher()
+  return {
+    gun = "mgl",
+    ammo = "40x46mm_m433",
+    max_ammo = 200,
+    stats = { strength = 16, dexterity = 10, intelligence = 8, perception = 12 },
+    skills = { gun = 6, launcher = 8 },
+    warn = function(z, target)
+      if not target:is_avatar() then return false end
+      --~ Potential grenading detected.
+      local text = locale.gettext("Those laser dots don't seem very friendly…")
+      --~ Potential grenading detected.
+      if gapi.get_avatar():has_trait(trait_churl) then text = locale.gettext("Thee eye o dat divil be upon me!") end
+      gapi.add_msg(MsgType.warning, text)
+      -- Effect removed in game.cpp, duration doesn't much matter
+      target:add_effect(effect_laserlocked, TimeDuration.from_turns(3))
+      sound(z, {
+        volume = "60 dB",
+        category = "electronic_speech",
+        text = locale.gettext("Targeting."),
+        id = "speech",
+        variant = z:get_type():str(),
+      })
+      z:add_effect(effect_targeted, TimeDuration.from_turns(5))
+      z:mod_moves(-150)
+      return true
+    end,
+    empty = {
+      { volume = "60 dB", text = locale.gettext("a chk!") },
+      { volume = "60 dB", text = locale.gettext("boop!") },
+    },
+    fires = locale.gettext("The %s's grenade launcher fires!"),
+    keeps_aim = true,
+  }
+end
+
+---@return RobotWeapon
+local function missile_tube()
+  return {
+    gun = "atgm_launcher",
+    ammo = "atgm_heat",
+    max_ammo = 4,
+    stats = { strength = 12, dexterity = 8, intelligence = 8, perception = 8 },
+    skills = { gun = 1, launcher = 1 },
+    warn = function(z, target)
+      --~ There will be a ATGM HEAT sent at high speed to your location next turn.
+      target:add_msg({
+        type = MsgType.warning,
+        player = locale.gettext("You're not sure why you've got a laser dot on you…"),
+      })
+      --~ Sound of a atgm tube uncovering swiveling into place
+      sound(z, {
+        volume = "75 dB",
+        category = "combat",
+        text = locale.gettext("whirrrrrclick."),
+        id = "misc",
+        variant = "servomotor",
+      })
+      z:add_effect(effect_targeted, TimeDuration.from_minutes(1))
+      target:add_effect(effect_laserlocked, TimeDuration.from_minutes(1))
+      z:mod_moves(-200)
+      return true
+    end,
+    empty = {
+      { volume = "50 dB", text = locale.gettext("a chk!") },
+      { volume = "60 dB", text = locale.gettext("clank!") },
+    },
+    fires = locale.gettext("The %s's ATGM tube fires!"),
+    keeps_aim = false,
+  }
+end
+
+---@param z Monster
+---@param opts { target: Creature, weapon: RobotWeapon }
+local function shoot(z, opts)
+  local target, weapon = opts.target, opts.weapon
+  local ammo = ItypeId.new(weapon.ammo)
+  local charges = z:get_ammo(ammo) or 0
+  if charges > weapon.max_ammo then
+    gdebug.debugmsg(string.format("Generated too much ammo (%d) for %s: %s", charges, z:name(1), weapon.gun))
+    charges = weapon.max_ammo
+    z:set_ammo(ammo, charges)
+  end
+  if not z:has_effect(effect_targeted) and weapon.warn(z, target) then return end
+  z:mod_moves(-150)
+  if charges <= 0 then
+    for i, noise in ipairs(weapon.empty) do
+      if one_in(i + 2) then
+        sound(z, { volume = noise.volume, category = "combat", text = noise.text, id = "fire_gun", variant = "empty" })
+        break
+      end
+    end
+    return
+  end
+  common.show(z, weapon.fires)
+  z:fire_gun({
+    target = target:get_pos_ms(),
+    gun = ItypeId.new(weapon.gun),
+    ammo = ammo,
+    strength = weapon.stats.strength,
+    dexterity = weapon.stats.dexterity,
+    intelligence = weapon.stats.intelligence,
+    perception = weapon.stats.perception,
+    skills = weapon.skills,
+  })
+  if weapon.keeps_aim and target:is_avatar() then z:add_effect(effect_targeted, TimeDuration.from_turns(3)) end
+end
+
+---The attack target of a hostile robot. A friendly one looks for one itself, and warns the avatar in its way.
+---@param z Monster
+---@param opts { range: integer, trail: boolean } `trail` if the projectile leaves a dangerous one
+---@return Creature?
+local function pick_target(z, opts)
+  if z.friendly == 0 then return z:attack_target() end
+  local found = z:find_hostile_target(opts)
+  if not found.target and found.blocked > 0 and common.avatar_sees(z) then
+    -- because that stupid oaf was in the way!
+    local text = locale.vgettext(
+      "Pointed in your direction, the %s emits an IFF warning beep.",
+      "Pointed in your direction, the %s emits %d annoyed sounding beeps.",
+      found.blocked
+    )
+    gapi.add_msg(MsgType.warning, fill(text, z:name(1), found.blocked))
+  end
+  return found.target
+end
+
+---The heaviest weapon that the robot thinks this target is worth.
+---@param z Monster
+---@param opts { target: Creature, rating: number }
+---@return integer
+local function weapon_cap(z, opts)
+  local target = opts.target
+  local cap = common.whole(opts.rating)
+  -- Their attitude to us and not ours to them, so that bobcats won't get gunned down
+  -- Only monster-types for now - assuming humans are smart enough not to make it obvious
+  -- Unless damaged - then everything is hostile
+  if z:get_hp() <= z:get_hp_max() or (target:is_monster() and target:attitude_to(z) == Attitude.Hostile) then
+    cap = cap + 2
+  end
+  return cap
+end
+
+-- Tazer, M4 or MGL
+---@param params MonsterAttackParams
+function attacks.CHICKENBOT(params)
+  local z = params.monster
+  if z:is_disarmed() then return false end
+  -- Chickenbot uses M4 and 40mm grenades - bullets don't leave trail
+  local target = pick_target(z, { range = 38, trail = false })
+  if not target then return false end
+  local you = gapi.get_avatar()
+  local dist = distance(z, target)
+  local mode
+  if dist == 1 and one_in(2) then
+    -- Use tazer at point-blank range, and even then, not continuously.
+    mode = 1
+  elseif
+    -- Avoid shooting near player if we're friendly.
+    (z.friendly == 0 or distance(target, you) >= 6)
+    -- Only use at long range, unless player is in a vehicle, then tolerate closer targeting.
+    and (dist >= 12 or (you.in_vehicle and dist >= 6))
+  then
+    mode = 3
+  elseif dist >= 4 then
+    -- Don't use machine gun at very close range, under the assumption that targets at that range can dodge?
+    mode = 2
+  else
+    return false
+  end
+  mode = math.min(mode, weapon_cap(z, { target = target, rating = target:power_rating() - 1 }))
+  -- Weak stuff, shouldn't bother with
+  if mode < 0 then return false end
+  if mode <= 1 then
+    -- If we downgraded to taze, but are out of range, don't act.
+    if dist <= 1 then taze(z, target) end
+  elseif mode == 2 then
+    if dist <= 20 then shoot(z, { target = target, weapon = rifle() }) end
+  elseif dist <= 38 then
+    shoot(z, { target = target, weapon = grenade_launcher() })
+  end
+  return true
+end
+
+-- M4, MGL or ATGM
+---@param params MonsterAttackParams
+function attacks.MULTI_ROBOT(params)
+  local z = params.monster
+  if z:is_disarmed() then return false end
+  local target = pick_target(z, { range = 48, trail = true })
+  if not target then return false end
+  local dist = distance(z, target)
+  local cap = weapon_cap(z, { target = target, rating = target:power_rating() })
+  if dist <= 15 then
+    if cap < 1 then return false end
+    shoot(z, { target = target, weapon = rifle() })
+  elseif dist <= 30 then
+    -- A target not worth a grenade is too far for the rifle.
+    if cap < 1 then return false end
+    if cap >= 2 then shoot(z, { target = target, weapon = grenade_launcher() }) end
+  elseif dist < 50 and ((target:is_avatar() and target:as_avatar().in_vehicle) or z.friendly ~= 0 or cap > 4) then
+    -- Primary only kicks in if you're in a vehicle or are big enough to be mistaken for one.
+    -- Or if you've hacked it so the turret's on your side.  ;-)
+    shoot(z, { target = target, weapon = missile_tube() })
+  else
+    return false
+  end
+  return true
+end
+
+return attacks

@@ -21,11 +21,7 @@ bool boomer_glow( monster *z );
 bool resurrect( monster *z );
 bool smash( monster *z );
 void smash_specific( monster *z, Creature *target );
-bool science( monster *z );
-bool growplants( monster *z );
-bool vine( monster *z );
 bool spit_sap( monster *z );
-bool triffid_heartbeat( monster *z );
 /// Generic fungal spore-launch
 bool fungus( monster *z );
 /// Advanced spore-launch (for mods). Uses different spore spawn formula.
@@ -34,44 +30,18 @@ bool fungus( monster *z );
 bool fungus_advanced( monster *z );
 /// Used by Crazy Cataclysm; spawns SpOreos(tm).
 bool fungus_corporate( monster *z );
-/// Directly inject the spores
-bool fungus_inject( monster *z );
-/// Fungal hedgerow rake & inject
-bool fungus_bristle( monster *z );
-/// Sporeling -> fungal creature
-bool fungus_growth( monster *z );
-/// Grow fungal walls
-bool fungus_sprout( monster *z );
-/// Grow fungal hedgerows
-bool fungus_fortify( monster *z );
-bool dermatik( monster *z );
 bool fungal_trail( monster *z );
 bool plant( monster *z );
 bool disappear( monster *z );
-bool formblob( monster *z );
-bool jackson( monster *z );
 bool dogthing( monster *z );
 bool vortex( monster *z );
 bool gene_sting( monster *z );
 bool para_sting( monster *z );
-bool triffid_growth( monster *z );
-bool fear_paralyze( monster *z );
-bool nurse_check_up( monster *z );
-bool nurse_assist( monster *z );
 bool nurse_operate( monster *z );
 bool check_money_left( monster *z );
-bool photograph( monster *z );
-bool tazer( monster *z );
 bool flamethrower( monster *z );
 bool searchlight( monster *z );
-bool copbot( monster *z );
-/// Pick from tazer, M4, MGL
-bool chickenbot( monster *z );
-/// Tazer, flame, M4, MGL, or 120mm!
-bool multi_robot( monster *z );
 bool generator( monster *z );
-bool brandish( monster *z );
-bool flesh_golem( monster *z );
 bool absorb_meat( monster *z );
 bool lunge( monster *z );
 bool longswipe( monster *z );
@@ -101,13 +71,6 @@ bool grenadier_elite( monster *z );
 bool doot( monster *z );
 bool zombie_fuse( monster *z );
 
-void taze( monster *z, Creature *target );
-/// Automated M4
-void rifle( monster *z, Creature *target );
-/// Automated MGL
-void frag( monster *z, Creature *target );
-/// ATGM for Beagle
-void atgm( monster *z, Creature *target );
 void flame( monster *z, Creature *target );
 
 bool dodge_check( monster *z, Creature *target );

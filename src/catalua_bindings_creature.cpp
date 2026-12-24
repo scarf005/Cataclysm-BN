@@ -287,13 +287,15 @@ void cata::detail::reg_creature( sol::state &lua )
         DOC( "Whether the creature gets out of the way by reflex, as some bionics allow. May use up its energy, and tells the player." );
         SET_FX_T( uncanny_dodge, bool() );
         DOC( "Reacts to a dodged attack of `source`, such as by training and by martial arts. A higher `difficulty` trains more." );
-        DOC_PARAMS( "source", "difficulty" );
+        DOC_PARAMS( "source: Creature?", "difficulty: integer" );
         SET_FX_T( on_dodge, void( Creature *, int ) );
         DOC( "Reacts to a hit of `source` in melee, such as with thorns. Deals no damage of the hit itself." );
+        DOC_PARAMS( "source: Creature?", "part: BodyPartTypeIntId" );
         luna::set_fx( ut, "on_hit", []( Creature & cr, Creature * source, const bodypart_id & part ) -> void { cr.on_hit( source, part ); } );
         DOC( "Lets the creature die if its hit points are used up." );
         SET_FX_T( check_dead_state, void() );
         DOC( "Tells the player what happens to the creature. Options: `player`, the text if it is the avatar, `npc`, the text if it is someone the avatar sees, with `<npcname>` for the name, and `type`, a MsgType." );
+        DOC_PARAMS( "opts: { player: string, npc: string?, type: MsgType? }" );
         luna::set_fx( ut, "add_msg", &cata::lua_combat::add_msg );
         SET_FX_T( stability_roll, float() const );
 
@@ -818,6 +820,8 @@ void cata::detail::reg_monster( sol::state &lua )
         DOC( "Rolls whether the target dodges a blow of the monster." );
         luna::set_fx( ut, "dodge_check", []( monster & m, Creature & target ) -> bool { return mattack::dodge_check( &m, &target ); } );
         DOC( "Looks for a creature that a friendly monster can shoot. Options: `range`, `trail` if the projectile leaves a dangerous trail, and `area`, its area of effect. Returns a table with the `target`, or how many were `blocked` by the avatar." );
+        DOC_PARAMS( "opts: { range: integer, trail: boolean?, area: integer? }" );
+        DOC_RETURNS( "{ target: Creature?, blocked: integer }" );
         luna::set_fx( ut, "find_hostile_target", &cata::lua_combat::find_hostile_target );
         DOC( "Fires a gun that is built into the monster and uses up its ammo. Options: `target`, a TripointBubMs, `gun` and `ammo`, their ItypeIds, `strength`, `dexterity`, `intelligence`, `perception` and `skills`, a table of levels by skill id. Returns the number of shots." );
         luna::set_fx( ut, "fire_gun", &cata::lua_combat::fire_gun );

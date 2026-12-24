@@ -4,6 +4,9 @@
 ---@class MonsterAttackParams
 ---@field monster Monster
 
+local common = require("lua/monster_attacks/common")
+local distance, avatar_sees, in_reach, sound = common.distance, common.avatar_sees, common.in_reach, common.sound
+
 local effect_ai_controlled = EffectTypeId.new("ai_controlled")
 local effect_attention = EffectTypeId.new("attention")
 local effect_bite = EffectTypeId.new("bite")
@@ -21,29 +24,15 @@ local mon_creeper_vine = MonsterTypeId.new("mon_creeper_vine")
 local mon_shadow = MonsterTypeId.new("mon_shadow")
 local species_blob = SpeciesTypeId.new("BLOB")
 
-local function distance(a, b) return a:get_pos_ms():rl_dist(b:get_pos_ms()) end
-
-local function avatar_sees(z) return gapi.get_avatar():sees(z) end
-
-local function in_reach(z, target, range) return target ~= nil and distance(z, target) <= range and z:sees(target) end
-
 local function say(lines, msg_type) gapi.add_msg(msg_type or MsgType.neutral, lines[gapi.rng(1, #lines)]) end
 
-local function sound(z, volume, category, text, id, variant)
-  gapi.sound({
-    pos = z:get_pos_ms(),
-    volume = volume,
-    category = category,
-    text = text,
-    id = id,
-    variant = variant,
-    source = z,
-  })
-end
-
-local function cry(z, moves, volume, text, id, variant)
-  z:mod_moves(-moves)
-  sound(z, volume, "alert", text, id, variant)
+---The monster spends its moves on a cry that alerts others. Always returns true.
+---@param z Monster
+---@param opts { moves: integer, volume: string, text: string, id: string, variant: string }
+---@return boolean
+local function cry(z, opts)
+  z:mod_moves(-opts.moves)
+  sound(z, { volume = opts.volume, category = "alert", text = opts.text, id = opts.id, variant = opts.variant })
   return true
 end
 
@@ -61,16 +50,16 @@ local attacks = {}
 ---@param params MonsterAttackParams
 function attacks.SHRIEK(params)
   local z = params.monster
-  if not in_reach(z, z:attack_target(), 4) then return false end
-  return cry(z, 240, 120, locale.gettext("a terrible shriek!"), "shout", "shriek")
+  if not in_reach(z, { target = z:attack_target(), range = 4 }) then return false end
+  return cry(z, { moves = 240, volume = "120 dB", text = locale.gettext("a terrible shriek!"), id = "shout", variant = "shriek" })
 end
 
 ---@param params MonsterAttackParams
 function attacks.SHRIEK_ALERT(params)
   local z = params.monster
-  if not z:can_act() or z:has_effect(effect_shrieking) or not in_reach(z, z:attack_target(), 15) then return false end
+  if not z:can_act() or z:has_effect(effect_shrieking) or not in_reach(z, { target = z:attack_target(), range = 15 }) then return false end
   if avatar_sees(z) then gapi.add_msg(string.format(locale.gettext("The %s begins shrieking!"), z:name(1))) end
-  cry(z, 150, 120, locale.gettext("a piercing wail!"), "shout", "wail")
+  cry(z, { moves = 150, volume = "120 dB", text = locale.gettext("a piercing wail!"), id = "shout", variant = "wail" })
   z:add_effect(effect_shrieking, TimeDuration.from_minutes(1))
   return true
 end
@@ -78,8 +67,8 @@ end
 ---@param params MonsterAttackParams
 function attacks.HOWL(params)
   local z = params.monster
-  if not in_reach(z, z:attack_target(), 4) then return false end
-  cry(z, 200, 100, locale.gettext("an ear-piercing howl!"), "shout", "howl")
+  if not in_reach(z, { target = z:attack_target(), range = 4 }) then return false end
+  cry(z, { moves = 200, volume = "100 dB", text = locale.gettext("an ear-piercing howl!"), id = "shout", variant = "howl" })
   -- A friendly howler may win over one other of its kind.
   if z.friendly ~= 0 then
     for _, other in ipairs(gapi.get_all_monsters()) do
@@ -96,15 +85,15 @@ end
 function attacks.RATTLE(params)
   local z = params.monster
   -- The snake rattles at the avatar, not at its attack target.
-  if not in_reach(z, gapi.get_avatar(), z.friendly ~= 0 and 1 or 4) then return false end
-  return cry(z, 20, 60, locale.gettext("a sibilant rattling sound!"), "misc", "rattling")
+  if not in_reach(z, { target = gapi.get_avatar(), range = z.friendly ~= 0 and 1 or 4 }) then return false end
+  return cry(z, { moves = 20, volume = "60 dB", text = locale.gettext("a sibilant rattling sound!"), id = "misc", variant = "rattling" })
 end
 
 ---@param params MonsterAttackParams
 function attacks.FUNGUS_HAZE(params)
   local z = params.monster
   --~ That spore sound again
-  sound(z, 60, "combat", locale.gettext("Pouf!"), "misc", "puff")
+  sound(z, { volume = "60 dB", category = "combat", text = locale.gettext("Pouf!"), id = "misc", variant = "puff" })
   if avatar_sees(z) then
     gapi.add_msg(MsgType.info, string.format(locale.gettext("The %s pulses, and fresh fungal material bursts forth."), z:name(1)))
   end
@@ -134,16 +123,16 @@ function attacks.FUNGUS_BIG_BLOSSOM(params)
   if firealarm then
     if seen then gapi.add_msg(MsgType.warning, string.format(locale.gettext("The %s suddenly inhales!"), z:name(1))) end
     --~ Sound of a giant fungal blossom inhaling
-    sound(z, 80, "combat", locale.gettext("WOOOSH!"), "misc", "inhale")
+    sound(z, { volume = "80 dB", category = "combat", text = locale.gettext("WOOOSH!"), id = "misc", variant = "inhale" })
     if seen then
       gapi.add_msg(MsgType.bad, string.format(locale.gettext("The %s discharges an immense flow of spores, smothering the flames!"), z:name(1)))
     end
     --~ Sound of a giant fungal blossom blowing out the dangerous fire!
-    sound(z, 80, "combat", locale.gettext("POUFF!"), "misc", "exhale")
+    sound(z, { volume = "80 dB", category = "combat", text = locale.gettext("POUFF!"), id = "misc", variant = "exhale" })
     return true
   end
   --~ That spore sound, much louder
-  sound(z, 70, "combat", locale.gettext("POUF"), "misc", "puff")
+  sound(z, { volume = "70 dB", category = "combat", text = locale.gettext("POUF"), id = "misc", variant = "puff" })
   if seen then
     gapi.add_msg(MsgType.info, string.format(locale.gettext("The %s pulses, and fresh fungal material bursts forth!"), z:name(1)))
   end
@@ -231,7 +220,7 @@ function attacks.CALLBLOBS(params)
   local guards = math.min(#blobs // 3, #posts)
   for i, blob in ipairs(blobs) do
     local post = enemy
-    if i <= guards then post = posts[#posts * (i - 1) // guards + 1] end
+    if i <= guards then post = posts[#posts * (i - 1) // guards + 1] or enemy end
     blob:set_move_target(post)
     if not blob:has_effect(effect_ai_controlled) then blob:add_effect(effect_ai_controlled, TimeDuration.from_turns(1)) end
   end
@@ -375,6 +364,12 @@ function attacks.GROW_VINE(params)
     i = i + 1
   end
   return true
+end
+
+for _, group in ipairs({ "growth", "robots", "creatures" }) do
+  for name, attack in pairs(require("lua/monster_attacks/" .. group)) do
+    attacks[name] = attack
+  end
 end
 
 return attacks

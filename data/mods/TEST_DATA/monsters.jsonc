@@ -296,4 +296,32 @@
       ["STARE", 5],
     ],
   },
+  {
+    "id": "mon_test_gun_robot",
+    "copy-from": "mon_tankbot",
+    "type": "MONSTER",
+    "name": { "str": "test gun robot" },
+    "description": "This monster exists only for testing purposes.",
+  },
+  {
+    "id": "mon_test_tazer_guard",
+    "copy-from": "mon_feral_labsecurity_flashlight",
+    "type": "MONSTER",
+    "name": { "str": "test tazer guard" },
+    "description": "This monster exists only for testing purposes.",
+  },
+  {
+    "id": "mon_test_fungal_tower",
+    "copy-from": "mon_fungaloid_tower",
+    "type": "MONSTER",
+    "name": { "str": "test fungal tower" },
+    "description": "This monster exists only for testing purposes.",
+  },
+  {
+    "id": "mon_test_fungal_hedgerow",
+    "copy-from": "mon_fungal_hedgerow",
+    "type": "MONSTER",
+    "name": { "str": "test fungal hedgerow" },
+    "description": "This monster exists only for testing purposes.",
+  },
 ]

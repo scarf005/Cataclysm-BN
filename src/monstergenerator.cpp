@@ -544,8 +544,6 @@ void MonsterGenerator::init_attack()
     add_hardcoded_attack( "EAT_CROP", mattack::eat_crop );
     add_hardcoded_attack( "EAT_FOOD", mattack::eat_food );
     add_hardcoded_attack( "ANTQUEEN", mattack::antqueen );
-    add_hardcoded_attack( "CHECK_UP", mattack::nurse_check_up );
-    add_hardcoded_attack( "ASSIST", mattack::nurse_assist );
     add_hardcoded_attack( "OPERATE", mattack::nurse_operate );
     add_hardcoded_attack( "PAID_BOT", mattack::check_money_left );
     add_hardcoded_attack( "SHRIEK_STUN", mattack::shriek_stun );
@@ -558,40 +556,19 @@ void MonsterGenerator::init_attack()
     add_hardcoded_attack( "BOOMER_GLOW", mattack::boomer_glow );
     add_hardcoded_attack( "RESURRECT", mattack::resurrect );
     add_hardcoded_attack( "SMASH", mattack::smash );
-    add_hardcoded_attack( "SCIENCE", mattack::science );
-    add_hardcoded_attack( "GROWPLANTS", mattack::growplants );
-    add_hardcoded_attack( "VINE", mattack::vine );
     add_hardcoded_attack( "SPIT_SAP", mattack::spit_sap );
-    add_hardcoded_attack( "TRIFFID_HEARTBEAT", mattack::triffid_heartbeat );
     add_hardcoded_attack( "FUNGUS", mattack::fungus );
     add_hardcoded_attack( "FUNGUS_ADVANCED", mattack::fungus_advanced );
     add_hardcoded_attack( "FUNGUS_CORPORATE", mattack::fungus_corporate );
-    add_hardcoded_attack( "FUNGUS_INJECT", mattack::fungus_inject );
-    add_hardcoded_attack( "FUNGUS_BRISTLE", mattack::fungus_bristle );
-    add_hardcoded_attack( "FUNGUS_GROWTH", mattack::fungus_growth );
-    add_hardcoded_attack( "FUNGUS_SPROUT", mattack::fungus_sprout );
-    add_hardcoded_attack( "FUNGUS_FORTIFY", mattack::fungus_fortify );
-    add_hardcoded_attack( "DERMATIK", mattack::dermatik );
     add_hardcoded_attack( "FUNGAL_TRAIL", mattack::fungal_trail );
     add_hardcoded_attack( "PLANT", mattack::plant );
     add_hardcoded_attack( "DISAPPEAR", mattack::disappear );
-    add_hardcoded_attack( "FORMBLOB", mattack::formblob );
-    add_hardcoded_attack( "JACKSON", mattack::jackson );
     add_hardcoded_attack( "DOGTHING", mattack::dogthing );
     add_hardcoded_attack( "GENE_STING", mattack::gene_sting );
     add_hardcoded_attack( "PARA_STING", mattack::para_sting );
-    add_hardcoded_attack( "TRIFFID_GROWTH", mattack::triffid_growth );
-    add_hardcoded_attack( "FEAR_PARALYZE", mattack::fear_paralyze );
-    add_hardcoded_attack( "PHOTOGRAPH", mattack::photograph );
-    add_hardcoded_attack( "TAZER", mattack::tazer );
     add_hardcoded_attack( "SEARCHLIGHT", mattack::searchlight );
     add_hardcoded_attack( "FLAMETHROWER", mattack::flamethrower );
-    add_hardcoded_attack( "COPBOT", mattack::copbot );
-    add_hardcoded_attack( "CHICKENBOT", mattack::chickenbot );
-    add_hardcoded_attack( "MULTI_ROBOT", mattack::multi_robot );
     add_hardcoded_attack( "GENERATOR", mattack::generator );
-    add_hardcoded_attack( "BRANDISH", mattack::brandish );
-    add_hardcoded_attack( "FLESH_GOLEM", mattack::flesh_golem );
     add_hardcoded_attack( "ABSORB_MEAT", mattack::absorb_meat );
     add_hardcoded_attack( "LUNGE", mattack::lunge );
     add_hardcoded_attack( "LONGSWIPE", mattack::longswipe );
@@ -1297,6 +1274,16 @@ void MonsterGenerator::add_hardcoded_attack( const std::string &type, const mon_
 void MonsterGenerator::add_attack( std::unique_ptr<mattack_actor> ptr )
 {
     add_attack( mtype_special_attack( std::move( ptr ) ) );
+}
+
+auto MonsterGenerator::run_attack( const mattack_id &id, monster &attacker ) const -> bool
+{
+    const auto found = attack_map.find( id );
+    if( found == attack_map.end() ) {
+        debugmsg( "Tried to run unknown monster attack %s", id );
+        return false;
+    }
+    return found->second->call( attacker );
 }
 
 void MonsterGenerator::add_attack( const mtype_special_attack &wrapper )

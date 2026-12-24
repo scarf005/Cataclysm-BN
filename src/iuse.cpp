@@ -63,9 +63,9 @@
 #include "martialarts.h"
 #include "memory_fast.h"
 #include "messages.h"
-#include "monattack.h"
 #include "mongroup.h"
 #include "monster.h"
+#include "monstergenerator.h"
 #include "morale_types.h"
 #include "mtype.h"
 #include "mutation.h"
@@ -3620,7 +3620,7 @@ int iuse::artifact( player *p, item *it, bool, const tripoint_bub_ms & )
 
             case AEA_GROWTH: {
                 monster tmptriffid( mtype_id::NULL_ID(), p->bub_pos() );
-                mattack::growplants( &tmptriffid );
+                MonsterGenerator::generator().run_attack( "GROWPLANTS", tmptriffid );
             }
             break;
 

@@ -1300,6 +1300,7 @@ void cata::detail::reg_game_api( sol::state &lua )
     } );
 
     DOC( "Places a monster exactly on a tile, not evolved. Returns nil if there is no room." );
+    DOC_RETURNS( "Monster?" );
     luna::set_fx( lib, "place_critter_at", []( const mtype_id & id,
     const tripoint_bub_ms & pos ) -> monster * { // *NOPAD*
         return g->place_critter_at( id, pos );
@@ -1311,11 +1312,13 @@ void cata::detail::reg_game_api( sol::state &lua )
     DOC( "The direction from one tile to another." );
     luna::set_fx( lib, "angle_to", []( const tripoint_bub_ms & from,
                                        const tripoint_bub_ms & to ) -> units::angle { return coord_to_angle( from, to ); } );
-    DOC( "One of the things that a speaker, such as a monster type, says: a table with the translated `text` and the `volume` in dB." );
+    DOC( "One of the things that a speaker, such as a monster type, says: a table with the translated `text` and the `volume`, such as `\"60 dB\"`." );
+    DOC_RETURNS( "{ text: string, volume: string }" );
     luna::set_fx( lib, "get_speech", []( const std::string & speaker,
     sol::this_state lua ) -> sol::table {
         const auto &speech = get_speech( speaker );
-        return sol::state_view( lua ).create_table_with( "text", speech.text.translated(), "volume", speech.volume );
+        return sol::state_view( lua ).create_table_with( "text", speech.text.translated(), "volume",
+                std::to_string( speech.volume ) + " dB" );
     } );
     DOC( "Translated name of a body part." );
     luna::set_fx( lib, "body_part_name", []( const bodypart_id & part ) -> std::string { return body_part_name( part ); } );
