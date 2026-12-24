@@ -85,7 +85,7 @@ function Monster:find_young_ants()
   for _, creature in ipairs(gapi.get_map():get_creatures_in_radius(self:get_pos_ms(), 2)) do
     local ant = creature:as_monster()
     local mtype = ant and ant:get_type():obj()
-    if ant and mtype and mtype.upgrades and mtype:get_default_faction() == faction_ant then table.insert(ants, ant) end
+    if ant and mtype and mtype.upgrades and mtype:get_default_faction():str_id() == faction_ant then table.insert(ants, ant) end
   end
   return ants
 end
