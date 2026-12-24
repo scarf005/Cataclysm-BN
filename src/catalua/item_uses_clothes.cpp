@@ -11,6 +11,8 @@
 #include "itype.h"
 #include "type_id.h"
 
+#include <stdexcept>
+
 namespace {
 
 auto get_clothing_mods(sol::this_state state) -> sol::table {
@@ -33,12 +35,11 @@ auto armor_stats(const item& it, const Character& wearer, sol::this_state state)
 }
 
 auto remove_item_keep_contents(Character& who, item& it) -> void {
-    if (who.has_item(it)) {
-        who.i_rem_keep_contents(who.get_item_position(&it));
-        return;
+    if (!who.has_item(it)) {
+        throw std::invalid_argument(
+            "Character:remove_item_keep_contents: the character does not have the item");
     }
-    const auto gone = it.detach();
-    gone->spill_contents(who.bub_pos());
+    who.i_rem_keep_contents(who.get_item_position(&it));
 }
 
 auto reg_item_methods(sol::state& lua) -> void {
@@ -74,7 +75,7 @@ auto cata::item_uses_clothes::reg_methods(sol::state& lua) -> void {
     reg_item_methods(lua);
 
     auto character = lua.get<sol::usertype<Character>>("Character");
-    DOC("Destroys an item that the character has or can reach. What was in it falls to the ground.");
+    DOC("Destroys an item that the character has. What was in it falls to the ground.");
     luna::set_fx(character, "remove_item_keep_contents", &remove_item_keep_contents);
 
     auto stored = lua.get<sol::usertype<inventory>>("Inventory");

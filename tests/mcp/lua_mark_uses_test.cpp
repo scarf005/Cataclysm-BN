@@ -1,6 +1,7 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "catch/catch.hpp"
+#include "game/bodypart.h"
 #include "item.h"
 #include "itype.h"
 #include "iuse.h"
@@ -8,27 +9,30 @@
 #include "mcp/lua_use_support.h"
 #include "type_id.h"
 
-#include <algorithm>
 #include <string>
+#include <vector>
 
+using lua_use_test::act;
+using lua_use_test::answer;
 using lua_use_test::give;
+using lua_use_test::listed_item;
 using lua_use_test::load_use;
+using lua_use_test::no;
+using lua_use_test::pick;
 using lua_use_test::said;
 using lua_use_test::start_state;
+using lua_use_test::take;
+using lua_use_test::type_in;
 using lua_use_test::use;
+using lua_use_test::yes;
 
 namespace {
 
 const auto effect_bite = efftype_id("bite");
 const auto effect_bleed = efftype_id("bleed");
 
-/// How many main body parts have an effect.
-auto count_parts(const Character& who, const efftype_id& effect) -> int {
-    return static_cast<
-        int>(std::ranges::count_if(who.get_all_body_parts(true), [&](const bodypart_id& part) {
-        return who.has_effect(effect, part.id());
-    }));
-}
+/// Chooses the torso in the menu of wounds.
+auto pick_torso() -> answer { return pick(bodypart_str_id("torso")->name_as_heading.translated()); }
 
 /// Why the item cannot burn a wound shut. Empty if it can.
 auto burn_denial(const Character& who, const item& it) -> std::string {
@@ -48,22 +52,23 @@ TEST_CASE("a pen writes on the chosen item", "[iuse][lua][lua_mark]") {
     you.set_primary_weapon(item::spawn(itype_id("test_mark_plank"), calendar::turn));
     auto& held = you.primary_weapon();
     auto& spare = give(you, "test_mark_plank");
-    const auto write = [&](const std::string& keys) {
-        return use({.who = you, .it = pen, .name = "inscribe", .keys = keys});
+    const auto write = [&](const std::vector<answer>& answers) {
+        return use({.who = you, .it = pen, .name = "inscribe", .answers = answers});
     };
     const auto marked = [&](const std::string& variable) {
         return held.has_var(variable) + spare.has_var(variable);
     };
 
-    CHECK(write("") == 0);
+    const auto plank = listed_item{.id = "test_mark_plank", .category = "WEAPON_HELD"};
+    CHECK(write({}) == 0);
     CHECK(said("Never mind."));
-    // Held items come first in the menu. The second key picks a label, and then nothing is typed.
-    CHECK(write("\n\n") == 0);
+    CHECK(write(take(plank)) == 0);
+    CHECK(write(take(plank, {pick("It's a label")})) == 0);
     CHECK(marked("item_label") == 0);
 
-    CHECK(write("\n\nbox\n") == 3);
+    CHECK(write(take(plank, {pick("It's a label"), type_in("my plank")})) == 3);
     CHECK(marked("item_label") == 1);
-    CHECK(held.get_var("item_label") == "box");
+    CHECK(held.get_var("item_label") == "my plank");
     CHECK(held.get_var("item_label_tool") == id);
 }
 
@@ -85,7 +90,9 @@ TEST_CASE("a pen refuses other materials", "[iuse][lua][lua_mark]") {
     auto& you = start_state();
     you.set_primary_weapon(item::spawn(itype_id("test_mark_plate"), calendar::turn));
     auto& pen = give(you, "test_mark_pen");
-    CHECK(use({.who = you, .it = pen, .name = "inscribe", .keys = "\n\nbox\n"}) == 0);
+    CHECK(
+        use({.who = you, .it = pen, .name = "inscribe", .answers = take({.id = "test_mark_plate"})})
+        == 0);
     CHECK(said("You can't write "));
     CHECK_FALSE(you.primary_weapon().has_var("item_label"));
 }
@@ -96,9 +103,11 @@ TEST_CASE("chalk writes on the ground", "[iuse][lua][lua_mark]") {
     auto& chalk = give(you, "test_mark_chalk");
     const auto east = you.bub_pos() + tripoint(1, 0, 0);
     CHECK(use({.who = you, .it = chalk, .name = "inscribe"}) == 0);
-    CHECK(use({.who = you, .it = chalk, .name = "inscribe", .keys = "l"}) == 0);
+    CHECK(use({.who = you, .it = chalk, .name = "inscribe", .answers = {act("RIGHT")}}) == 0);
     CHECK_FALSE(get_map().has_graffiti_at(east));
-    CHECK(use({.who = you, .it = chalk, .name = "inscribe", .keys = "lhi\n"}) == 1);
+    CHECK(
+        use({.who = you, .it = chalk, .name = "inscribe", .answers = {act("RIGHT"), type_in("hi")}})
+        == 1);
     CHECK(get_map().graffiti_at(east) == "hi");
 }
 
@@ -116,19 +125,21 @@ TEST_CASE("a pen needs something to write on", "[iuse][lua][lua_mark]") {
 TEST_CASE("a hot iron burns one wound shut", "[iuse][lua][lua_mark]") {
     auto& you = start_state();
     auto& iron = give(you, "test_burn_iron");
-    for (const auto& part : you.get_all_body_parts(true)) {
-        you.add_effect(effect_bleed, 10_minutes, part.id());
-    }
-    const auto wounds = count_parts(you, effect_bleed);
+    const auto torso = bodypart_str_id("torso");
+    const auto head = bodypart_str_id("head");
+    you.add_effect(effect_bleed, 10_minutes, torso);
+    you.add_effect(effect_bleed, 10_minutes, head);
     you.set_moves(100);
     CHECK(burn_denial(you, iron).empty());
     CHECK(use({.who = you, .it = iron, .name = "cauterize"}) == 0);
-    CHECK(count_parts(you, effect_bleed) == wounds);
+    CHECK(you.has_effect(effect_bleed, torso));
+    CHECK(you.has_effect(effect_bleed, head));
     CHECK(you.get_pain() == 0);
     CHECK(you.get_moves() == 100);
 
-    CHECK(use({.who = you, .it = iron, .name = "cauterize", .keys = "\n"}) == 7);
-    CHECK(count_parts(you, effect_bleed) == wounds - 1);
+    CHECK(use({.who = you, .it = iron, .name = "cauterize", .answers = {pick_torso()}}) == 7);
+    CHECK_FALSE(you.has_effect(effect_bleed, torso));
+    CHECK(you.has_effect(effect_bleed, head));
     CHECK(you.get_pain() == 15);
     CHECK(you.get_moves() == 0);
     CHECK(said("It hurts like hell!"));
@@ -155,8 +166,9 @@ TEST_CASE("burning for fun asks first", "[iuse][lua][lua_mark]") {
     you.set_mutation(trait_id("MASOCHIST"));
     auto& iron = give(you, "test_burn_iron");
     CHECK(burn_denial(you, iron).empty());
-    CHECK(use({.who = you, .it = iron, .name = "cauterize", .keys = "N"}) == 0);
+    CHECK(use({.who = you, .it = iron, .name = "cauterize", .answers = {no()}}) == 0);
     CHECK(you.get_pain() == 0);
-    CHECK(use({.who = you, .it = iron, .name = "cauterize", .keys = "Y\n"}) == 7);
+    CHECK(
+        use({.who = you, .it = iron, .name = "cauterize", .answers = {yes(), pick_torso()}}) == 7);
     CHECK(you.get_pain() > 0);
 }

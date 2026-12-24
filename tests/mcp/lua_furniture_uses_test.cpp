@@ -9,6 +9,7 @@
 
 #include <string>
 
+using lua_use_test::act;
 using lua_use_test::check_use;
 using lua_use_test::give;
 using lua_use_test::load_use;
@@ -37,7 +38,7 @@ TEST_CASE("an item unfolds into furniture", "[iuse][lua][lua_furniture]") {
     CHECK(use({.who = you, .it = folded, .name = "deploy_furn"}) == 0);
     CHECK_FALSE(here.has_furn(east));
 
-    CHECK(use({.who = you, .it = folded, .name = "deploy_furn", .keys = "l"}) == 1);
+    CHECK(use({.who = you, .it = folded, .name = "deploy_furn", .answers = {act("RIGHT")}}) == 1);
     CHECK(here.furn(east).id() == furn_deployed);
     CHECK(here.furn_vars(east)->get("test_owner", "") == "me");
     // The use has always given 2 moves.
@@ -50,27 +51,27 @@ TEST_CASE("furniture needs a free tile", "[iuse][lua][lua_furniture]") {
     auto& here = get_map();
     auto& folded = give(you, "test_deployable");
     const auto east = you.bub_pos() + tripoint(1, 0, 0);
-    const auto deploy = [&](const std::string& keys) {
-        return use({.who = you, .it = folded, .name = "deploy_furn", .keys = keys});
+    const auto deploy = [&](const std::string& where) {
+        return use({.who = you, .it = folded, .name = "deploy_furn", .answers = {act(where)}});
     };
 
     SECTION("the tile of the user") {
-        CHECK(deploy(".") == 0);
+        CHECK(deploy("pause") == 0);
         CHECK(said("You attempt to become one with the furniture."));
     }
     SECTION("a wall") {
         here.ter_set(east, ter_str_id("t_wall").id());
-        CHECK(deploy("l") == 0);
+        CHECK(deploy("RIGHT") == 0);
         CHECK(said("You can't deploy a"));
     }
     SECTION("other furniture") {
         here.furn_set(east, furn_deployed);
-        CHECK(deploy("l") == 0);
+        CHECK(deploy("RIGHT") == 0);
         CHECK(said("There is already furniture"));
     }
     SECTION("items in the way") {
         here.add_item_or_charges(east, item::spawn(itype_id("test_rock"), calendar::turn));
-        CHECK(deploy("l") == 0);
+        CHECK(deploy("RIGHT") == 0);
         CHECK(said("items in the way"));
     }
     CHECK(here.furn(you.bub_pos()).id() != furn_deployed);

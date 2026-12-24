@@ -610,8 +610,10 @@ void Item_factory::finalize_pre( itype &obj )
         if( obj.use_methods.contains( "HOTPLATE" ) ) {
             obj.use_methods.erase( "HOTPLATE" );
             obj.use_methods["TOGGLE_HEATS_FOOD"] = usage_from_string( "TOGGLE_HEATS_FOOD" );
-            auto cauterize = std::istringstream( R"({ "type": "cauterize", "flame": false })" );
+            // In a list, because the text of an object is lost if nothing follows it.
+            auto cauterize = std::istringstream( R"([{ "type": "cauterize", "flame": false }])" );
             auto cauterize_json = JsonIn( cauterize );
+            cauterize_json.start_array();
             obj.use_methods["cauterize"] = usage_from_object( cauterize_json.get_object() ).second;
             obj.item_tags.insert( flag_HEATS_FOOD_USING_CHARGES );
         }

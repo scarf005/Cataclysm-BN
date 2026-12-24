@@ -26,6 +26,8 @@ void cata::detail::reg_ui_elements( sol::state &lua )
         luna::set_fx( ut, "title", []( uilist & ui, const std::string & text ) { ui.title = text; } );
         DOC( "Sets text which is in upper box." );
         luna::set_fx( ut, "text", []( uilist & ui, const std::string & input ) { ui.text = input; } );
+        DOC( "Folds the text in the upper box to this many characters and makes the menu wide enough for it. By default, the text sets the width." );
+        luna::set_fx( ut, "text_width", []( uilist & ui, const int width ) { ui.textwidth = width; } );
         DOC( "Sets footer text which is in lower box. It overwrites descs of entries unless is empty." );
         luna::set_fx( ut, "footer", []( uilist & ui, const std::string & text ) { ui.footer_text = text; } );
         DOC( "Puts a lower box. Footer or entry desc appears on it." );

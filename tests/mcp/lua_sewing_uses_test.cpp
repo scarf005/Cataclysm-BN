@@ -12,21 +12,33 @@
 
 #include <string>
 #include <utility>
+#include <vector>
 
+using lua_use_test::answer;
 using lua_use_test::check_use;
 using lua_use_test::give;
 using lua_use_test::load_use;
+using lua_use_test::no;
+using lua_use_test::pick;
 using lua_use_test::said;
+using lua_use_test::see_refused;
 using lua_use_test::start_state;
+using lua_use_test::take;
 using lua_use_test::use;
+using lua_use_test::yes;
 
 namespace {
 
 const auto flag_lined = flag_id("test_lined");
 const auto flag_plated = flag_id("test_plated");
 const auto patch = itype_id("test_sew_patch");
-/// Picks the clothes, then the first mod.
-const auto pick_lining = std::string("\n\n");
+/// Takes the shirt in hand and then answers.
+auto held_shirt(const std::vector<answer>& then = {}) -> std::vector<answer> {
+    return take({.id = "test_sew_shirt", .category = "WEAPON_HELD"}, then);
+}
+/// The entries of the lining in the menu of mods.
+const auto line = std::string("line it with test cloth");
+const auto unline = std::string("Destroy test lining");
 
 /// Noon, and four patches at hand, enough for two linings of a shirt.
 auto start_sewing() -> avatar& {
@@ -63,27 +75,27 @@ TEST_CASE("a kit lines clothes and undoes it", "[iuse][lua][lua_sewing]") {
     auto& held = you.primary_weapon();
     auto& spare = give(you, "test_sew_shirt");
     make_expert(you);
-    const auto sew = [&](const std::string& keys) {
-        return use({.who = you, .it = kit, .name = "sew_advanced", .keys = keys});
+    const auto sew = [&](const std::vector<answer>& answers) {
+        return use({.who = you, .it = kit, .name = "sew_advanced", .answers = answers});
     };
     const auto warmth = held.get_warmth();
 
-    CHECK(sew("") == 0);
-    CHECK(sew("\n") == 0);
+    CHECK(sew({}) == 0);
+    CHECK(sew(held_shirt()) == 0);
     CHECK_FALSE(held.has_own_flag(flag_lined));
     CHECK(you.amount_of(patch) == 4);
 
     // 750 ml need 750 / 125 + 10 charges and 750 / 750 + 1 patches.
-    CHECK(sew(pick_lining) == 8);
+    CHECK(sew(held_shirt({pick(line)})) == 8);
     CHECK(said("You modify your"));
     CHECK(held.has_own_flag(flag_lined));
     CHECK_FALSE(spare.has_own_flag(flag_lined));
     CHECK(held.get_warmth() > warmth);
     CHECK(you.amount_of(patch) == 2);
 
-    CHECK(sew(pick_lining + "N") == 0);
+    CHECK(sew(held_shirt({pick(unline), no()})) == 0);
     CHECK(held.has_own_flag(flag_lined));
-    CHECK(sew(pick_lining + "Y") == 0);
+    CHECK(sew(held_shirt({pick(unline), yes()})) == 0);
     CHECK_FALSE(held.has_own_flag(flag_lined));
     CHECK(held.get_warmth() == warmth);
     CHECK(you.amount_of(patch) == 2);
@@ -96,7 +108,8 @@ TEST_CASE("a clumsy tailor damages clothes until they are gone", "[iuse][lua][lu
     you.set_primary_weapon(item::spawn(itype_id("test_sew_shirt"), calendar::turn));
     const auto sew = [&] {
         make_clumsy(you);
-        return use({.who = you, .it = kit, .name = "sew_advanced", .keys = pick_lining});
+        return use(
+            {.who = you, .it = kit, .name = "sew_advanced", .answers = held_shirt({pick(line)})});
     };
     CHECK(sew() == 8);
     CHECK(said("You damage your"));
@@ -109,8 +122,9 @@ TEST_CASE("a clumsy tailor damages clothes until they are gone", "[iuse][lua][lu
     CHECK_FALSE(you.is_armed());
 }
 
-/// Clothes that lie next to the tailor can be sewn too, and a bad roll destroys them there.
-TEST_CASE("clothes on the ground can be destroyed", "[iuse][lua][lua_sewing]") {
+/// Clothes that lie next to the tailor can be sewn too. As in C++, a bad roll that destroys them
+/// says so but leaves them there.
+TEST_CASE("clothes on the ground survive being destroyed", "[iuse][lua][lua_sewing]") {
     auto& you = start_sewing();
     auto& kit = give(you, "test_sew_kit");
     auto& here = get_map();
@@ -119,9 +133,14 @@ TEST_CASE("clothes on the ground can be destroyed", "[iuse][lua][lua_sewing]") {
     shirt->set_damage(shirt->max_damage());
     here.add_item_or_charges(east, std::move(shirt));
     make_clumsy(you);
-    CHECK(use({.who = you, .it = kit, .name = "sew_advanced", .keys = pick_lining}) == 8);
+    CHECK(
+        use({.who = you,
+             .it = kit,
+             .name = "sew_advanced",
+             .answers = take({.id = "test_sew_shirt"}, {pick(line)})})
+        == 8);
     CHECK(said("You destroy it!"));
-    CHECK(here.i_at(east).empty());
+    CHECK(here.i_at(east).size() == 1);
 }
 
 /// A restricted mod, too little thread and too few patches each keep an entry from being chosen.
@@ -130,23 +149,22 @@ TEST_CASE("some mods cannot be sewn", "[iuse][lua][lua_sewing]") {
     auto& kit = give(you, "test_sew_kit");
     you.set_primary_weapon(item::spawn(itype_id("test_sew_shirt"), calendar::turn));
     make_expert(you);
-    const auto sew = [&](const std::string& keys) {
-        return use({.who = you, .it = kit, .name = "sew_advanced", .keys = keys});
+    const auto sew = [&](const std::vector<answer>& answers) {
+        return use({.who = you, .it = kit, .name = "sew_advanced", .answers = answers});
     };
 
     SECTION("the clothes do not take plates") {
-        // The second entry.
-        CHECK(sew("\nj\n") == 0);
+        CHECK(sew(held_shirt({see_refused("plate it (incompatible with")})) == 0);
         CHECK_FALSE(you.primary_weapon().has_own_flag(flag_plated));
     }
     SECTION("too little thread") {
         kit.charges = 15;
-        CHECK(sew(pick_lining) == 0);
+        CHECK(sew(held_shirt({see_refused("(need 16 charges loaded)")})) == 0);
         CHECK_FALSE(you.primary_weapon().has_own_flag(flag_lined));
     }
     SECTION("too few patches") {
         you.use_amount(patch, 3);
-        CHECK(sew(pick_lining) == 0);
+        CHECK(sew(held_shirt({see_refused("(need 2 test patches)")})) == 0);
         CHECK_FALSE(you.primary_weapon().has_own_flag(flag_lined));
     }
 }
@@ -158,11 +176,11 @@ TEST_CASE("sewing needs light and a player", "[iuse][lua][lua_sewing]") {
     auto& other = spawn_npc(you.bub_pos() + point(2, 0), "test_talker");
     auto& other_kit = give(other, "test_sew_kit");
     give(other, "test_sew_shirt");
-    CHECK(use({.who = other, .it = other_kit, .name = "sew_advanced", .keys = pick_lining}) == 0);
+    CHECK(use({.who = other, .it = other_kit, .name = "sew_advanced"}) == 0);
 
     set_time(calendar::turn_zero);
     give(you, "test_sew_shirt");
-    CHECK(use({.who = you, .it = kit, .name = "sew_advanced", .keys = pick_lining}) == 0);
+    CHECK(use({.who = you, .it = kit, .name = "sew_advanced"}) == 0);
     CHECK(said("You can't see to sew!"));
 }
 

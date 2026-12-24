@@ -32,6 +32,7 @@ using lua_use_test::load_use;
 using lua_use_test::said;
 using lua_use_test::start_state;
 using lua_use_test::use;
+using lua_use_test::yes;
 
 namespace {
 
@@ -87,10 +88,14 @@ TEST_CASE("the strength of a mutagen adds up in the body", "[iuse][lua][lua_body
     const auto most_left = [](const std::string& id) {
         auto& you = start_state();
         auto most = 0_turns;
+        // Only a weak dose is asked about.
+        const auto answers =
+            id == "test_mutagen_weak" ? std::vector{yes()} : std::vector<lua_use_test::answer>{};
         for (auto i = 0; i < 60; ++i) {
             you.clear_mutations();
             you.clear_effects();
-            CHECK(use({.who = you, .it = give(you, id), .name = "mutagen", .keys = "Y"}) == 1);
+            CHECK(
+                use({.who = you, .it = give(you, id), .name = "mutagen", .answers = answers}) == 1);
             most = std::max(most, you.get_effect_dur(accumulated_mutagen));
         }
         return most;
@@ -110,12 +115,12 @@ TEST_CASE("a weak mutagen is taken only after a yes", "[iuse][lua][lua_body]") {
     you.set_thirst(0);
     CHECK(use({.who = you, .it = dose, .name = "mutagen"}) == 0);
     CHECK(you.get_thirst() == 0);
-    CHECK(use({.who = you, .it = dose, .name = "mutagen", .keys = "Y"}) == 1);
+    CHECK(use({.who = you, .it = dose, .name = "mutagen", .answers = {yes()}}) == 1);
     CHECK(you.get_thirst() > 0);
 
     auto& other = spawn_npc(you.bub_pos() + point(2, 0), "test_talker");
     auto& other_dose = give(other, "test_mutagen_weak");
-    CHECK(use({.who = other, .it = other_dose, .name = "mutagen", .keys = "Y"}) == 0);
+    CHECK(use({.who = other, .it = other_dose, .name = "mutagen"}) == 0);
     CHECK(use({.who = other, .it = give(other, "test_mutagen_strong"), .name = "mutagen"}) == 1);
 }
 
@@ -319,7 +324,7 @@ TEST_CASE("a bionic is installed by hand", "[iuse][lua][lua_body]") {
     CHECK(use({.who = you, .it = module, .name = install}) == 0);
     CHECK_FALSE(you.has_bionic(bionic_id("test_bionic")));
 
-    use({.who = you, .it = module, .name = install, .keys = "Y"});
+    use({.who = you, .it = module, .name = install, .answers = {yes()}});
     CHECK(you.has_bionic(bionic_id("test_bionic")));
     CHECK(allowed(other_module).str() == "You have already installed this bionic.");
 }

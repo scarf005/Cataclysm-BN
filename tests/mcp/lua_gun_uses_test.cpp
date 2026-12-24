@@ -19,8 +19,11 @@
 #include <string>
 
 using lua_use_test::give;
+using lua_use_test::pick;
 using lua_use_test::said;
+using lua_use_test::see_denied;
 using lua_use_test::start_state;
+using lua_use_test::take;
 using lua_use_test::use;
 
 namespace {
@@ -69,7 +72,7 @@ TEST_CASE("a saw shortens the chosen gun", "[iuse][lua][lua_gun]") {
     CHECK(said("Never mind."));
     CHECK(sawn() == 0);
 
-    CHECK(use({.who = you, .it = saw, .name = name, .keys = "\n"}) == 0);
+    CHECK(use({.who = you, .it = saw, .name = name, .answers = take({.id = "test_saw_gun"})}) == 0);
     CHECK(said(barrel ? "You saw down the barrel" : "You saw down the stock"));
     CHECK(sawn() == 1);
 }
@@ -92,12 +95,15 @@ TEST_CASE("some guns cannot be sawn", "[iuse][lua][lua_gun]") {
     CHECK(denial(gun, "stock_denial") == "The stock is already sawn-off.");
 }
 
-/// A gun that is refused cannot be chosen, so the use ends without a change.
+/// The menu says why it refuses a gun.
 TEST_CASE("the menu does not take a gun that cannot be sawn", "[iuse][lua][lua_gun]") {
     auto& you = start_state();
     auto& steel = give(you, "test_saw_gun_steel");
+    const auto denied =
+        see_denied({.id = "test_saw_gun_steel"}, "Can't cut off non-wooden stocks.");
     CHECK(
-        use({.who = you, .it = give(you, "test_gun_saw"), .name = "saw_stock", .keys = "\n"}) == 0);
+        use({.who = you, .it = give(you, "test_gun_saw"), .name = "saw_stock", .answers = {denied}})
+        == 0);
     CHECK(steel.gunmods().empty());
 }
 
@@ -112,11 +118,12 @@ TEST_CASE("a mod is taken off a gun", "[iuse][lua][lua_gun]") {
     add_mod(gun, "test_mod_neg_int");
     CHECK(detach_denial(you, gun).empty());
 
+    const auto mod_name = itype_id("test_mod_neg_int")->nname(1);
     CHECK(use({.who = you, .it = gun, .name = "detach_gunmods"}) == 0);
     CHECK(said("Never mind."));
     CHECK(count_mods(gun, "test_mod_neg_int") == 2);
 
-    CHECK(use({.who = you, .it = gun, .name = "detach_gunmods", .keys = "\n"}) == 0);
+    CHECK(use({.who = you, .it = gun, .name = "detach_gunmods", .answers = {pick(mod_name)}}) == 0);
     CHECK(count_mods(gun, "test_mod_neg_int") == 1);
     CHECK(count_mods(gun, "barrel_small") == 1);
     CHECK(you.has_amount(itype_id("test_mod_neg_int"), 1));
@@ -128,7 +135,7 @@ TEST_CASE("an NPC takes no mods off", "[iuse][lua][lua_gun]") {
     auto& other = spawn_npc(you.bub_pos() + point(2, 0), "test_talker");
     auto& gun = give(other, "test_saw_gun");
     add_mod(gun, "test_mod_neg_int");
-    CHECK(use({.who = other, .it = gun, .name = "detach_gunmods", .keys = "\n"}) == 0);
+    CHECK(use({.who = other, .it = gun, .name = "detach_gunmods"}) == 0);
     CHECK(count_mods(gun, "test_mod_neg_int") == 1);
 }
 

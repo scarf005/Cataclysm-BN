@@ -183,7 +183,11 @@ function Character:choose_clothing_mod(job)
       })
     end
   end
-  local choice = menus.pick_described({ text = locale.gettext("How do you want to modify it?"), entries = actions })
+  local choice = menus.pick_described({
+    text = locale.gettext("How do you want to modify it?"),
+    text_width = 80,
+    entries = actions,
+  })
   return choice and mods[choice]
 end
 
@@ -211,7 +215,8 @@ function Character:sew_clothing_mod(mod, job)
     self:tell({ kind = MsgType.bad, text = fill(text, cloth:tname(1, false, 0), before, after) })
     if destroyed then
       self:tell({ kind = MsgType.bad, text = locale.gettext("You destroy it!") })
-      self:remove_item_keep_contents(cloth)
+      -- Clothes that lie on the ground stay there, as they did in C++.
+      if gapi.is_carrying(self, cloth) then self:remove_item_keep_contents(cloth) end
     end
     return job.charges_needed // 2
   elseif roll <= 10 then
