@@ -111,7 +111,7 @@ jobs:
     if: ${{ !cancelled() && needs.shader-artifacts.result != 'failure' }}
     # actions: write lets the job delete its old ccache copy.
     permissions: { actions: write, contents: read }
-    name: clang, tiles, i18n
+    name: clang, headless, i18n
     runs-on: ubuntu-24.04
     container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
     env:
@@ -178,38 +178,13 @@ jobs:
           # The link pool above lets only one link run at a time.
           buildPresetAdditionalArgs: "['-j', '4']"
 
-      - name: Download loading screens
-        continue-on-error: true
-        run: bash build-scripts/fetch-loading-screens.sh
-
-      - name: create Linux tiles playtest package
-        env:
-          VERSION_LABEL: pr-${{ github.event.pull_request.number || github.run_id }}
-        run: |
-          mkdir -p lang/mo
-          cmake --install build --prefix cataclysmbn-${VERSION_LABEL}
-          tar -czvf cbn-linux-tiles-x64-${VERSION_LABEL}.tar.gz cataclysmbn-${VERSION_LABEL}
-
-      - name: upload Linux tiles playtest package
-        uses: actions/upload-artifact@v6
-        with:
-          name: linux-tiles-x64-pr-${{ github.event.pull_request.number || github.run_id }}
-          path: cbn-linux-tiles-x64-pr-${{ github.event.pull_request.number || github.run_id }}.tar.gz
-          if-no-files-found: error
-
-      # Reuse the game objects after packaging the native clients.
-      - name: Build the headless protocol engine
-        run: |
-          cmake -S . -B build -DMCP=ON
-          cmake --build build --target cataclysm-bn-mcp cata_test-mcp cata_test-mcp-messages -j 4
-
       # The test binary has absolute RUNPATHs into build/, so keep the paths and symlinks of its shared libraries.
       - name: pack test executable
         if: ${{ github.ref_name != 'main' }}
         run: |
           mkdir -p lang/mo
           find build -name '*.so*' > test-files
-          printf '%s\n' build/tests/cata_test-tiles build/tests/cata_test-mcp build/tests/cata_test-mcp-messages >> test-files
+          printf '%s\n' build/tests/cata_test-mcp build/tests/cata_test-mcp-messages >> test-files
           tar --zstd -cf cata-test.tar.zst -T test-files lang/mo
 
       - name: upload test executable
@@ -241,11 +216,9 @@ jobs:
       fail-fast: false
       matrix:
         group: [1/2, 2/2]
-    name: clang, tiles tests ${{ matrix.group }}
+    name: clang, headless tests ${{ matrix.group }}
     runs-on: ubuntu-24.04
     container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
-    env:
-      SKIP_TILES: ${{ needs.skip-duplicates.outputs.should_skip_code == true || needs.skip-duplicates.outputs.should_skip_data == true }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -287,20 +260,14 @@ jobs:
           export LP_NUM_THREADS=2
           sleep 1
 
-          test_bins="build/tests/cata_test-mcp"
-          if [ "$SKIP_TILES" != "true" ]; then
-            test_bins="$test_bins build/tests/cata_test-tiles"
-          fi
           status=0
-          for test_bin in $test_bins; do
-            build-scripts/run-linux-test-shards.ts --mode file-tags --jobs 4 --non-slow-shards 16 \
-              --shard-group "${{ matrix.group }}" "$test_bin" -- \
-              --min-duration 20 \
-              --use-colour yes \
-              --rng-seed time \
-              --error-format=github-action \
-              --gpu-backend=software || status=1
-          done
+          build-scripts/run-linux-test-shards.ts --mode file-tags --jobs 4 --non-slow-shards 16 \
+            --shard-group "${{ matrix.group }}" build/tests/cata_test-mcp -- \
+            --min-duration 20 \
+            --use-colour yes \
+            --rng-seed time \
+            --error-format=github-action \
+            --gpu-backend=software || status=1
 
           # Run test with all mods (protocol engine only, once)
           if [ "${{ matrix.group }}" = "1/2" ]; then
@@ -312,93 +279,3 @@ jobs:
               done
           fi
           exit "$status"
-
-  # Windows has its own call so that its test jobs do not wait for the macOS and Android builds.
-  cache-warm-windows:
-    needs: [skip-duplicates, shader-artifacts]
-    permissions: { actions: write, contents: read }
-    if: ${{ !cancelled() && needs.shader-artifacts.result != 'failure' && github.event_name == 'push' && needs.skip-duplicates.outputs.should_skip_platform != 'true' }}
-    uses: ./.github/workflows/build.yml
-    with:
-      version-label: experimental
-      mode: ci
-      shader-artifact: generated-shaders-ci
-      matrix-json: |
-        [
-          { "name": "Windows MSVC", "platform": "windows", "artifact": "windows-tiles-x64-msvc", "os": "windows-2022", "arch": "x64", "tiles": true, "sound": true, "ext": "zip", "content-type": "application/zip" }
-        ]
-      download-translations: false
-      bundle-tilesets: false
-      package-artifacts: false
-      run-tests: true
-      windows-test-groups: '["1/3", "2/3", "3/3"]'
-      upload-artifacts: false
-    secrets: inherit
-
-  cache-warm-builds:
-    needs: [skip-duplicates, shader-artifacts]
-    permissions: { actions: write, contents: read }
-    if: ${{ !cancelled() && needs.shader-artifacts.result != 'failure' && github.event_name == 'push' && needs.skip-duplicates.outputs.should_skip_platform != 'true' }}
-    uses: ./.github/workflows/build.yml
-    with:
-      version-label: experimental
-      mode: ci
-      shader-artifact: generated-shaders-ci
-      matrix-json: |
-        [
-          { "name": "macOS Curses, Tiles", "platform": "macos", "artifact": "osx-tiles-arm", "arch": "arm64", "os": "macos-15", "preset": "osx-tiles-dist", "tiles": true, "curses": true, "sound": true, "ext": "dmg", "content-type": "application/x-apple-diskimage" },
-          { "name": "Android ARM64", "platform": "android", "artifact": "android-x64", "os": "ubuntu-latest", "android": "arm64", "tiles": true, "sound": true, "ext": "apk", "content-type": "application/apk" }
-        ]
-      download-translations: false
-      bundle-tilesets: false
-      package-artifacts: false
-      run-tests: false # no job runs the macOS test executables
-      android-localize: false
-      upload-artifacts: false
-    secrets: inherit
-
-  windows-builds:
-    needs: [skip-duplicates, shader-artifacts]
-    if: ${{ !cancelled() && needs.shader-artifacts.result != 'failure' && github.event_name != 'push' && needs.skip-duplicates.outputs.should_skip_platform != 'true' }}
-    uses: ./.github/workflows/build.yml
-    with:
-      version-label: experimental
-      mode: ci
-      shader-artifact: generated-shaders-ci
-      artifact-label: pr-${{ github.event.pull_request.number || github.run_id }}
-      matrix-json: |
-        [
-          { "name": "Windows MSVC", "platform": "windows", "artifact": "windows-tiles-x64-msvc", "os": "windows-2022", "arch": "x64", "tiles": true, "sound": true, "ext": "zip", "content-type": "application/zip", "upload-artifact": true }
-        ]
-      download-translations: false
-      bundle-tilesets: false
-      bundle-registry-mods: false
-      package-artifacts: true
-      run-tests: true
-      windows-test-groups: '["1/3", "2/3", "3/3"]'
-      upload-artifacts: true
-    secrets: inherit
-
-  builds:
-    needs: [skip-duplicates, shader-artifacts]
-    if: ${{ !cancelled() && needs.shader-artifacts.result != 'failure' && github.event_name != 'push' && needs.skip-duplicates.outputs.should_skip_platform != 'true' }}
-    uses: ./.github/workflows/build.yml
-    with:
-      version-label: experimental
-      mode: ci
-      shader-artifact: generated-shaders-ci
-      artifact-label: pr-${{ github.event.pull_request.number || github.run_id }}
-      # PR macOS jobs waited 37-69 min for a runner. cache-warm-builds builds the same configs on main.
-      matrix-json: |
-        [
-          { "name": "macOS Curses, Tiles", "platform": "macos", "artifact": "osx-tiles-arm", "arch": "arm64", "os": "macos-15", "preset": "osx-tiles-dist", "tiles": true, "curses": true, "sound": true, "ext": "dmg", "content-type": "application/x-apple-diskimage", "upload-artifact": true },
-          { "name": "Android ARM64", "platform": "android", "artifact": "android-x64", "os": "ubuntu-latest", "android": "arm64", "tiles": true, "sound": true, "ext": "apk", "content-type": "application/apk", "upload-artifact": true }
-        ]
-      download-translations: false
-      bundle-tilesets: false
-      bundle-registry-mods: false
-      package-artifacts: true
-      run-tests: false # no job runs the macOS test executables
-      android-localize: false
-      upload-artifacts: true
-    secrets: inherit

@@ -1,4 +1,4 @@
-name: Clang-tidy (tiles)
+name: Clang-tidy
 
 on:
   # push:
@@ -38,7 +38,6 @@ jobs:
       GIT_CONFIG_VALUE_0: "*"
       CLANG: clang++
       COMPILER: clang++
-      TILES: 1
       SOUND: 1
       BUILD_PATH: "build"
       AFFECTED_FILES: "affected_files.txt"
