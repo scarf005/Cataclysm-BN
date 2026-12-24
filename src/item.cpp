@@ -15,6 +15,7 @@
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "catalua/catalua_icallback_actor.h"
+#include "catalua/lua_use_options.h"
 #include "catalua/consume_callbacks.h"
 #include "catalua/lua_use_options.h"
 #include "character.h"
@@ -1807,15 +1808,16 @@ void item::basic_info( std::vector<iteminfo> &info, const iteminfo_query *parts,
 
         if( item_note != item_vars_.end() && parts->test( iteminfo_parts::DESCRIPTION_NOTES ) ) {
             std::string ntext;
-            const inscribe_actor *use_actor = nullptr;
-            if( item_note_tool != item_vars_.end() ) {
-                const use_function *use_func = itype_id( item_note_tool->second )->get_use( "inscribe" );
-                use_actor = dynamic_cast<const inscribe_actor *>( use_func->get_actor_ptr() );
-            }
-            if( use_actor ) {
+            const auto gerunds = item_note_tool == item_vars_.end()
+                                 ? std::vector<std::string> {}
+                                 :
+            cata::use_option_texts( {
+                .type = *itype_id( item_note_tool->second ), .action = "inscribe", .option = "gerund"
+            } );
+            if( !gerunds.empty() ) {
                 //~ %1$s: gerund (e.g. carved), %2$s: item name, %3$s: inscription text
                 ntext = string_format( pgettext( "carving", "<info>%1$s on the %2$s is:</info> %3$s" ),
-                                       use_actor->gerund, tname(), item_note->second );
+                                       _( gerunds.front() ), tname(), item_note->second );
             } else {
                 //~ %1$s: inscription text
                 ntext = string_format( pgettext( "carving", "Note: %1$s" ), item_note->second );

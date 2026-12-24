@@ -610,9 +610,9 @@ void Item_factory::finalize_pre( itype &obj )
         if( obj.use_methods.contains( "HOTPLATE" ) ) {
             obj.use_methods.erase( "HOTPLATE" );
             obj.use_methods["TOGGLE_HEATS_FOOD"] = usage_from_string( "TOGGLE_HEATS_FOOD" );
-            cauterize_actor cauterize;
-            cauterize.flame = false;
-            obj.use_methods["cauterize"] = cauterize.clone();
+            auto cauterize = std::istringstream( R"({ "type": "cauterize", "flame": false })" );
+            auto cauterize_json = JsonIn( cauterize );
+            obj.use_methods["cauterize"] = usage_from_object( cauterize_json.get_object() ).second;
             obj.item_tags.insert( flag_HEATS_FOOD_USING_CHARGES );
         }
 
@@ -1021,7 +1021,6 @@ void Item_factory::init()
     add_iuse( "PICK_LOCK", &iuse::pick_lock );
 
     add_actor( std::make_unique<bandolier_actor>() );
-    add_actor( std::make_unique<cauterize_actor>() );
     add_actor( std::make_unique<delayed_transform_iuse>() );
     add_actor( std::make_unique<set_transform_iuse>() );
     add_actor( std::make_unique<set_transformed_iuse>() );
@@ -1029,7 +1028,6 @@ void Item_factory::init()
     add_actor( std::make_unique<firestarter_actor>() );
     add_actor( std::make_unique<heal_actor>() );
     add_actor( std::make_unique<holster_actor>() );
-    add_actor( std::make_unique<inscribe_actor>() );
     add_actor( std::make_unique<iuse_transform>() );
     add_actor( std::make_unique<countdown_actor>() );
     add_actor( std::make_unique<passivenoise_actor>() );

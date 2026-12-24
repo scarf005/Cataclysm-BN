@@ -415,66 +415,6 @@ class firestarter_actor : public iuse_actor
 };
 
 /**
- * Writes on stuff (ground or items)
- */
-class inscribe_actor : public iuse_actor
-{
-    public:
-        // Can it write on items/terrain
-        bool on_items = true;
-        bool on_terrain = false;
-
-        // Does it require target material to be from the whitelist?
-        bool material_restricted = true;
-
-        // Materials it can write on
-        std::set<material_id> material_whitelist = {
-            material_id( "wood" ),
-            material_id( "plastic" ),
-            material_id( "glass" ),
-            material_id( "chitin" ),
-            material_id( "iron" ),
-            material_id( "steel" ),
-            material_id( "silver" ),
-            material_id( "bone" )
-        };
-
-        // How will the inscription be described
-        translation verb = to_translation( "Carve" );
-        translation gerund = to_translation( "Carved" );
-
-        bool item_inscription( item &tool, item &cut ) const;
-
-        inscribe_actor( const std::string &type = "inscribe" ) : iuse_actor( type ) {}
-
-        ~inscribe_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
- * Cauterizes a wounded/masochistic survivor
- */
-class cauterize_actor : public iuse_actor
-{
-    public:
-        // Use flame. If false, uses item charges instead.
-        bool flame = true;
-
-        static bool cauterize_effect( player &p, item &it, bool force );
-
-        cauterize_actor( const std::string &type = "cauterize" ) : iuse_actor( type ) {}
-
-        ~cauterize_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        ret_val<bool> can_use( const Character &, const item &, bool,
-                               const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
  * Makes noise of a given volume randomly over time
  */
 class passivenoise_actor : public iuse_actor
