@@ -918,6 +918,8 @@ TEST_CASE("a wrong answer about a special changes nothing", "[calculation][overm
         for (const auto& place : spot.places) { buffer.get_om_global(place).om->serialize(out); }
         return out.str();
     };
+    // Making the second overmap can add monster groups to the first, so make both before comparing.
+    saves();
     const auto cases = std::vector<std::pair<std::string, json>>{
         {"tiles", {{{0, 0, 0}, "no such terrain"}}},
         {"mapgen_arg_index", {{{0, 0, 0}, 1}}},
