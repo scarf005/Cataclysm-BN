@@ -25,6 +25,7 @@ namespace {
 auto east_of_avatar() -> tripoint_bub_ms { return get_avatar().bub_pos() + point_east; }
 
 auto put_furn(const std::string& id) -> void {
+    REQUIRE(furn_str_id(id).is_valid());
     get_map().furn_set(east_of_avatar(), furn_str_id(id));
 }
 
@@ -96,7 +97,7 @@ auto carry_card(const int cents) -> void {
 auto start_with_backpack() -> void {
     start_day();
     get_avatar().wear_item(item::spawn("test_backpack"), false);
-    put_furn("f_atm");
+    get_map().ter_set(east_of_avatar(), ter_str_id("t_atm"));
 }
 
 } // namespace
