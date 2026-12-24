@@ -62,7 +62,6 @@ examine.vending = function(params)
       table.insert(rows, {
         id = ware.id,
         item = ware.item,
-        mark = "1",
         note = gapi.format_money(price),
         columns = {
           { key = "count", label = locale.gettext("Count"), value = "1" },

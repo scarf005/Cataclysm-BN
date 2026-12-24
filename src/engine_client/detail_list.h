@@ -7,7 +7,8 @@
 #include <string>
 #include <vector>
 
-/// A screen that lists entries beside the facts of the one under the cursor.
+/// A screen that lists entries beside the facts of the one under the cursor. Only a client draws
+/// it.
 namespace detail_list {
 
 struct details {
@@ -20,7 +21,6 @@ struct details {
 struct view {
     std::string title = {};
     std::vector<engine_client::panel_stat> stats = {};
-    /// A row prints its mark before its label.
     std::vector<engine_client::row> rows = {};
 };
 
@@ -34,8 +34,7 @@ struct options {
     std::string keys;
     /// Reads the entries, at the start and after each pick.
     std::function<auto()->view> read;
-    /// The facts of an entry, with the text folded to at most `width` characters.
-    std::function<auto(std::size_t index, int width)->details> describe;
+    std::function<auto(std::size_t index)->details> describe;
     /// Picks an entry. Returns whether the screen closes.
     std::function<auto(std::size_t index)->bool> pick;
 };

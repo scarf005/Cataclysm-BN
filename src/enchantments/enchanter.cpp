@@ -85,6 +85,10 @@ auto run_can_use_on_callback(const std::string id, const std::string ench_id, co
     return res.get<bool>();
 }
 
+/// The width the text of an enchantment is folded to: wide enough that a line only breaks where the
+/// text does.
+constexpr auto text_width = 1000;
+
 /// The row ids of the options. An option is named by its id, and one listed again by its place
 /// among its copies.
 auto option_row_ids(const std::vector<enchant_info>& options) -> std::vector<std::string> {
@@ -222,9 +226,9 @@ auto enchantment_selector_menu(std::vector<enchant_info> options, Character& use
                 }
                 return view;
             },
-        .describe = [&](const std::size_t index, const int width) -> detail_list::details {
+        .describe = [&](const std::size_t index) -> detail_list::details {
             return {.title = _("Enchantment Info"),
-                    .text = join(enchantment_info(options[index], user, width, itm), "\n")};
+                    .text = join(enchantment_info(options[index], user, text_width, itm), "\n")};
         },
         .pick =
             [&](const std::size_t index) {

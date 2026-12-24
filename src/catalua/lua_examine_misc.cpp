@@ -200,10 +200,10 @@ struct listed_item {
 
 auto read_listed_item(const sol::table& opts) -> listed_item {
     static constexpr auto known = std::to_array<std::string_view>(
-        {"id", "item", "mark", "note", "columns"});
+        {"id", "item", "note", "columns"});
     cata::reject_unknown_options("gapi.show_item_list: rows", opts, known);
     const auto& shown = opts.get<const item&>("item");
-    auto result = listed_item{
+    return {
         .row = {.id = opts.get<std::string>("id"),
                 .label = shown.tname(),
                 .columns = read_all(opts.get<sol::optional<sol::table>>("columns"), &read_column),
@@ -211,10 +211,6 @@ auto read_listed_item(const sol::table& opts) -> listed_item {
         .note = opts.get<sol::optional<std::string>>("note").value_or(""),
         .shown = &shown,
     };
-    if (const auto mark = opts.get<sol::optional<std::string>>("mark")) {
-        result.row.mark = {.glyph = *mark, .color = {}};
-    }
-    return result;
 }
 
 /// The value that a function of a script returns. An error in it fails the caller too.
@@ -246,12 +242,11 @@ auto show_item_list(const sol::table& opts) -> void {
                       | std::ranges::to<std::vector>(),
             };
         },
-        .describe = [&](const std::size_t index, int /*width*/) -> detail_list::details {
+        .describe = [&](const std::size_t index) -> detail_list::details {
             const auto& entry = listed[index];
-            return {
-                .title = colorize(entry.shown->display_name(), entry.shown->color_in_inventory()),
-                .subtitle = entry.note,
-                .text = entry.shown->info_string()};
+            return {.title = entry.shown->display_name(),
+                    .subtitle = entry.note,
+                    .text = entry.shown->info_string()};
         },
         .pick = [&](const std::size_t index) { return call_lua<bool>(pick, listed[index].row.id); },
     });
@@ -288,11 +283,10 @@ auto cata::detail::reg_game_api_machines(luna::userlib& lib) -> void {
     luna::set_fx(lib, "overmap_terrain_name", [](const tripoint_abs_omt& pos) -> std::string {
         return get_overmapbuffer(get_map().get_bound_dimension()).ter_existing(pos)->get_name();
     });
-    DOC("Lists items beside the description of the one under the cursor until the player leaves, no item is left or `pick` returns true. `read` gives what to show, at the start and after each pick. `pick` gets the id of a row. A row shows its `mark` before the item and its `note` after the name in the description; `columns` are for clients.");
+    DOC("Lists items beside the description of the one under the cursor until the player leaves, no item is left or `pick` returns true. `read` gives what to show, at the start and after each pick. `pick` gets the id of a row. A row has more facts in `columns`, and the description shows its `note` after the name.");
     DOC("@class ItemListRow");
     DOC("@field id string");
     DOC("@field item Item");
-    DOC("@field mark string?");
     DOC("@field note string?");
     DOC("@field columns { key: string, label: string, value: string, color: string? }[]?");
     DOC("@class ItemListView");
