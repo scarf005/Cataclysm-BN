@@ -229,67 +229,6 @@ struct effect_data {
 };
 
 /**
- * This iuse encapsulates the effects of taking a drug.
- */
-class consume_drug_iuse : public iuse_actor
-{
-    public:
-        /** Message to display when drug is consumed. **/
-        std::string activation_message;
-        /** Fields to produce when you take the drug, mostly intended for various kinds of smoke. **/
-        std::map<std::string, int> fields_produced;
-        /** Tool charges needed to take the drug, e.g. fire. **/
-        std::map<itype_id, int> charges_needed;
-        /** Tools needed, but not consumed, e.g. "smoking apparatus". **/
-        std::map<itype_id, int> tools_needed;
-        /** An effect or effects (conditions) to give the player for the stated duration. **/
-        std::vector<effect_data> effects;
-        /** A list of stats and adjustments to them. **/
-        std::map<std::string, int> stat_adjustments;
-        /** The item to fake addiction stats from. **/
-        std::string fake_item;
-        /** Should tolerance affect this drug? **/
-        bool tolerance_lightweight_effected = true;
-        /** The modification applied when the user has a tolerance. **/
-        float tolerance_mod = 1.2;
-        /** The modification applied when the user uis a lightweight. **/
-        float lightweight_mod = .8;
-        /** Number of minutes to use for the too much calculation. p.get_effect_dur(id) > time_duration::to_minutes(too_much_threshold) * ( p.addiction_level( addiction_type_id( attm_addiction_type ) ) + 1 ) **/
-        float too_much_threshold = 10;
-        /** A [string, string] that defines what effect type is linked to an addiction. Example: ["cig", "nicotine"]**/
-        std::vector<std::pair<std::string, std::string>> addiction_type_too_much;
-        /** The id of the item to spawn and activate once consumed. **/
-        std::string lit_item;
-        /** Time until lit_item is activated and extinguished in minutes. **/
-        int smoking_duration = 0;
-        /** Does this item contain THC? Should it make the player think high thoughts? **/
-        bool do_weed_msg = false;
-        /** Make the player think a snippet from this category to themselves. **/
-        std::string snippet_category;
-        /** Chance (1 in snippet_chance) to make the player think a snippet. (Default 5)**/
-        int snippet_chance = 5;
-
-        /** Modify player vitamin_levels by random amount between min (first) and max (second) */
-        std::map<vitamin_id, std::pair<int, int>> vitamins;
-
-        /** How many move points this action takes. */
-        int moves = 100;
-
-        consume_drug_iuse( const std::string &type = "consume_drug" ) : iuse_actor( type ) {}
-
-        ~consume_drug_iuse() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        /// Reports unknown addiction types in `addiction_type_too_much`.
-        void finalize( const itype_id &my_item_type ) override;
-        std::unique_ptr<iuse_actor> clone() const override;
-        void info( const item &, std::vector<iteminfo> & ) const override;
-
-        /** Item produced after using drugs. */
-        std::string used_up_item;
-};
-
-/**
  * This is a @ref iuse_transform that uses the age of the item instead of a counter.
  * The age is calculated from the current turn and the birthday of the item.
  * The player has to activate the item manually, only when the specific
@@ -408,34 +347,6 @@ class place_monster_iuse : public iuse_actor
 
         place_monster_iuse() : iuse_actor( "place_monster" ) { }
         ~place_monster_iuse() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
- * This iuse contains the logic to change one's scent.
- */
-class change_scent_iuse : public iuse_actor
-{
-    public:
-        /** The scent type id of the new scent. */
-        scenttype_id scenttypeid;
-        /** How many move points this action takes. */
-        int moves = 100;
-        /**How many charge are consumed on use*/
-        int charges_to_use = 1;
-        /**Scent value modifier*/
-        int scent_mod = 0;
-        /**How long does the scent stays*/
-        time_duration duration;
-        /**Is the scent mask waterproof*/
-        bool waterproof = false;
-        /**Side effect of using the item*/
-        std::vector<effect_data> effects;
-
-        change_scent_iuse() : iuse_actor( "change_scent" ) { }
-        ~change_scent_iuse() override = default;
         void load( const JsonObject &obj ) override;
         int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
         std::unique_ptr<iuse_actor> clone() const override;

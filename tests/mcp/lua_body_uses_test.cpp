@@ -7,6 +7,12 @@
 #include "game.h"
 #include "init.h"
 #include "item.h"
+#include "item/vitamin.h"
+#include "itype.h"
+#include "iuse.h"
+#include "map/field.h"
+#include "map/map.h"
+#include "map_iterator.h"
 #include "mcp/lua_use_support.h"
 #include "mutation.h"
 #include "npc.h"
@@ -15,8 +21,11 @@
 #include "type_id.h"
 
 #include <algorithm>
+#include <ranges>
 #include <string>
+#include <vector>
 
+using lua_use_test::check_use;
 using lua_use_test::give;
 using lua_use_test::load_use;
 using lua_use_test::said;
@@ -169,4 +178,127 @@ TEST_CASE("the options of a mutagen are checked", "[iuse][lua][lua_body]") {
                    load_use("test_serum", "mutagen_iv", R"({"type": "mutagen_iv", "teir": 2})");
                }),
                Catch::Contains("has no option 'teir'"));
+}
+
+/// A drug that needs a syringe is refused without one, and keeps the dose. A copy of the item has
+/// the options of its base. The second of two equal doses stays.
+TEST_CASE("an injected drug needs a syringe", "[iuse][lua][lua_body]") {
+    const auto id = GENERATE(as<std::string>{}, "test_drug_injected", "test_drug_copied");
+    CAPTURE(id);
+    auto& you = start_state();
+    auto& dose = give(you, id);
+    auto& other_dose = give(you, id);
+    CHECK(use({.who = you, .it = dose, .name = "consume_drug"}) == 0);
+    CHECK(said("You need syringe to consume"));
+    CHECK_FALSE(you.has_effect(efftype_id("test_high")));
+
+    give(you, "syringe");
+    you.set_thirst(0);
+    you.set_moves(1000);
+    const auto calories = you.get_stored_kcal();
+    CHECK(use({.who = you, .it = dose, .name = "consume_drug"}) == 1);
+    CHECK(said("You inject the " + dose.type_name(1)));
+    CHECK(you.get_effect_dur(efftype_id("test_high")) == 2_minutes);
+    CHECK(you.get_effect_dur(efftype_id("test_drunk"), bodypart_str_id("head")) == 30_turns);
+    CHECK(you.get_thirst() == 7);
+    CHECK(you.get_stored_kcal() > calories);
+    CHECK(you.get_moves() == 750);
+    // The syringe stays.
+    CHECK(you.has_amount(itype_id("syringe"), 1));
+    CHECK(you.has_amount(itype_id("rag"), 1));
+    CHECK(other_dose.charges == other_dose.type->charges_default());
+}
+
+/// The bionic syringe is as good, and an NPC needs a syringe as well.
+TEST_CASE("a bionic syringe injects a drug", "[iuse][lua][lua_body]") {
+    auto& you = start_state();
+    you.add_bionic(bionic_id("bio_syringe"));
+    auto& dose = give(you, "test_drug_injected");
+    CHECK(use({.who = you, .it = dose, .name = "consume_drug"}) == 1);
+
+    auto& other = spawn_npc(you.bub_pos() + point(2, 0), "test_talker");
+    auto& other_dose = give(other, "test_drug_injected");
+    CHECK(use({.who = other, .it = other_dose, .name = "consume_drug"}) == 0);
+    give(other, "syringe");
+    CHECK(use({.who = other, .it = other_dose, .name = "consume_drug"}) == 1);
+    CHECK(other.has_effect(efftype_id("test_high")));
+}
+
+/// Smoking needs fire, and one smoke at a time burns.
+TEST_CASE("a second smoke waits until the first is out", "[iuse][lua][lua_body]") {
+    auto& you = start_state();
+    auto& smoke = give(you, "test_drug_smoked");
+    CHECK(use({.who = you, .it = smoke, .name = "consume_drug"}) == 0);
+
+    auto& lighter = give(you, "test_lighter");
+    lighter.charges = 10;
+    CHECK(use({.who = you, .it = smoke, .name = "consume_drug"}) == 1);
+    CHECK(lighter.charges == 9);
+    CHECK(you.has_item_with([](const item& it) {
+        return it.is_active() && it.has_flag(flag_id("LITCIG")) && it.get_counter() == 240;
+    }));
+    const auto around =
+        tripoint_range<tripoint_bub_ms>(you.bub_pos() + point(-2, -2), you.bub_pos() + point(2, 2));
+    CHECK(std::ranges::any_of(around, [](const tripoint_bub_ms& pos) {
+        return get_map().get_field(pos, field_type_id("fd_cigsmoke")) != nullptr;
+    }));
+
+    CHECK(use({.who = you, .it = smoke, .name = "consume_drug"}) == 0);
+    CHECK(said("already smoking"));
+}
+
+/// Without an addiction, ten minutes of the effect are too much.
+TEST_CASE("too much of a drug feels nasty", "[iuse][lua][lua_body]") {
+    const auto minutes = GENERATE(9, 11);
+    auto& you = start_state();
+    you.add_effect(efftype_id("cig"), time_duration::from_minutes(minutes));
+    auto& lighter = give(you, "test_lighter");
+    lighter.charges = 10;
+    use({.who = you, .it = give(you, "test_drug_smoked"), .name = "consume_drug"});
+    CHECK(said("you feel nasty") == (minutes > 10));
+}
+
+/// The description lists the vitamins that the body needs, and that a syringe is needed.
+TEST_CASE("the description of a drug names its vitamins", "[iuse][lua][lua_body]") {
+    start_state();
+    auto lines = std::vector<iteminfo>{};
+    itype_id("test_drug_injected")
+        ->get_use("consume_drug")
+        ->dump_info(*item::spawn("test_drug_injected"), lines);
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0].sName == "Vitamins (RDA): ");
+    CHECK(lines[0].sFmt.starts_with(vitamin_id("calcium")->name() + " ("));
+    CHECK(lines[0].sFmt.ends_with("%)"));
+    CHECK_FALSE(lines[0].sFmt.contains(vitamin_id("test_vitamin")->name()));
+    CHECK_THAT(lines[1].sName, Catch::Contains("syringe"));
+}
+
+/// The mask replaces the smell until the engine restores it.
+TEST_CASE("a scent mask is taken off again", "[iuse][lua][lua_body]") {
+    auto& you = start_state();
+    const auto scent = you.get_type_of_scent();
+    you.set_moves(1000);
+    CHECK(use({.who = you, .it = give(you, "test_scent_mask"), .name = "change_scent"}) == 3);
+    CHECK(you.get_type_of_scent() == scenttype_id("sc_test"));
+    CHECK(you.get_effect_dur(efftype_id("masked_scent")) == 1_hours);
+    CHECK(you.has_effect(efftype_id("test_high")));
+    CHECK(you.get_value("waterproof_scent") == "true");
+    CHECK(you.get_moves() == 800);
+
+    you.restore_scent();
+    CHECK(you.get_type_of_scent() == scent);
+}
+
+/// Ids are checked when all JSON is loaded, and the report names the item.
+TEST_CASE("a drug with an unknown addiction is reported", "[iuse][lua][lua_body]") {
+    start_state();
+    const auto check = [](const std::string& addiction) {
+        return check_use(
+            "test_drug_smoked", "consume_drug",
+            R"({"type": "consume_drug", "addiction_type_too_much": [["cig", ")" + addiction
+                + R"("]]})");
+    };
+    CHECK(check("test_lua_addiction").empty());
+    CHECK_THAT(check("no_such_addiction"),
+               Catch::Contains("test_drug_smoked") && Catch::Contains("no_such_addiction"));
 }

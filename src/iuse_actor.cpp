@@ -134,7 +134,6 @@ static const activity_id ACT_TRAIN_SKILL( "ACT_TRAIN_SKILL" );
 
 static const efftype_id effect_bandaged( "bandaged" );
 static const efftype_id effect_bite( "bite" );
-static const efftype_id effect_cig( "cig" );
 static const efftype_id effect_bleed( "bleed" );
 static const efftype_id effect_pet( "pet" );
 static const efftype_id effect_disinfected( "disinfected" );
@@ -153,7 +152,6 @@ static const itype_id itype_brazier( "brazier" );
 static const itype_id itype_char_smoker( "char_smoker" );
 static const itype_id itype_fire( "fire" );
 static const itype_id itype_stock_small( "stock_small" );
-static const itype_id itype_syringe( "syringe" );
 static const itype_id itype_fertilizer( "fertilizer" );
 
 static const skill_id skill_firstaid( "firstaid" );
@@ -164,9 +162,7 @@ static const species_id ZOMBIE( "ZOMBIE" );
 
 static const trait_id trait_CENOBITE( "CENOBITE" );
 static const trait_id trait_DEBUG_BIONICS( "DEBUG_BIONICS" );
-static const trait_id trait_TOLERANCE( "TOLERANCE" );
 static const trait_id trait_INFRESIST( "INFRESIST" );
-static const trait_id trait_LIGHTWEIGHT( "LIGHTWEIGHT" );
 static const trait_id trait_PYROMANIA( "PYROMANIA" );
 static const trait_id trait_NOPAIN( "NOPAIN" );
 static const trait_id trait_MASOCHIST( "MASOCHIST" );
@@ -769,11 +765,6 @@ int unfold_vehicle_iuse::use( player &p, item &it, bool, const tripoint_bub_ms &
     return 1;
 }
 
-std::unique_ptr<iuse_actor> consume_drug_iuse::clone() const
-{
-    return std::make_unique<consume_drug_iuse>( *this );
-}
-
 static effect_data load_effect_data( const JsonObject &e )
 {
     time_duration time;
@@ -799,238 +790,6 @@ static effect_data load_effect_data( const JsonObject &e )
         return effect_data( efftype_id( e.get_string( "id" ) ), time,
                             get_body_part_token( e.get_string( "bp", "NUM_BP" ) ) );
     }
-}
-
-void consume_drug_iuse::finalize( const itype_id &my_item_type )
-{
-    for( const auto &[effect, addiction] : addiction_type_too_much ) {
-        if( !addiction_type_id( addiction ).is_valid() ) {
-            debugmsg( "Item %s has unknown addiction type \"%s\" in addiction_type_too_much",
-                      my_item_type.str(), addiction );
-        }
-    }
-}
-
-void consume_drug_iuse::load( const JsonObject &obj )
-{
-    obj.read( "activation_message", activation_message );
-    obj.read( "charges_needed", charges_needed );
-    obj.read( "tools_needed", tools_needed );
-
-    if( obj.has_array( "effects" ) ) {
-        for( const JsonObject e : obj.get_array( "effects" ) ) {
-            effects.push_back( load_effect_data( e ) );
-        }
-    }
-    obj.read( "stat_adjustments", stat_adjustments );
-    obj.read( "fields_produced", fields_produced );
-    obj.read( "moves", moves );
-    obj.read( "fake_item", fake_item );
-    obj.read( "lightweight_mod", lightweight_mod );
-    obj.read( "tolerance_mod", tolerance_mod );
-    obj.read( "tolerance_lightweight_effected", tolerance_lightweight_effected ); // default true
-    lit_item = obj.get_string( "lit_item", lit_item );
-    obj.read( "smoking_duration", smoking_duration );
-    obj.read( "too_much_threshold", too_much_threshold );
-    obj.read( "snippet_category", snippet_category );
-    obj.read( "snippet_chance", snippet_chance );
-    obj.read( "do_weed_msg",
-              do_weed_msg ); // i wish i didn't have to do this, but the weed_msg function can't really be easily JSONified
-
-    if( obj.has_array( "addiction_type_too_much" ) ) {
-        for( const JsonArray pair : obj.get_array( "addiction_type_too_much" ) ) {
-            if( pair.size() >= 2 ) {
-                addiction_type_too_much.emplace_back( pair.get_string( 0 ), pair.get_string( 1 ) );
-            }
-        }
-    }
-
-    for( JsonArray vit : obj.get_array( "vitamins" ) ) {
-        auto lo = vit.get_int( 1 );
-        auto hi = vit.size() >= 3 ? vit.get_int( 2 ) : lo;
-        vitamins.emplace( vitamin_id( vit.get_string( 0 ) ), std::make_pair( lo, hi ) );
-    }
-
-    used_up_item = obj.get_string( "used_up_item", used_up_item );
-
-}
-
-void consume_drug_iuse::info( const item &, std::vector<iteminfo> &dump ) const
-{
-    const std::string vits = enumerate_as_string( vitamins.begin(), vitamins.end(),
-    []( const decltype( vitamins )::value_type & v ) {
-        const time_duration rate = get_player_character().vitamin_rate( v.first );
-        if( rate <= 0_turns ) {
-            return std::string();
-        }
-        const int lo = static_cast<int>( v.second.first  * rate / 1_days * 100 );
-        const int hi = static_cast<int>( v.second.second * rate / 1_days * 100 );
-
-        return string_format( lo == hi ? "%s (%i%%)" : "%s (%i-%i%%)", v.first.obj().name(), lo,
-                              hi );
-    } );
-
-    if( !vits.empty() ) {
-        dump.emplace_back( "TOOL", _( "Vitamins (RDA): " ), vits );
-    }
-
-    if( tools_needed.contains( itype_syringe ) ) {
-        dump.emplace_back( "TOOL", _( "You need a <info>syringe</info> to inject this drug." ) );
-    }
-}
-
-int consume_drug_iuse::use( player &p, item &it, bool, const tripoint_bub_ms & ) const
-{
-    auto need_these = tools_needed;
-    if( need_these.contains( itype_syringe ) && p.has_bionic( bio_syringe ) ) {
-        need_these.erase( itype_syringe ); // no need for a syringe with bionics like these!
-    }
-
-    // Check prerequisites first.
-    for( const auto &tool : need_these ) {
-        // Amount == -1 means need one, but don't consume it.
-        if( !p.has_amount( tool.first, 1 ) ) {
-            p.add_msg_player_or_say( _( "You need %1$s to consume %2$s!" ),
-                                     _( "I need a %1$s to consume %2$s!" ),
-                                     item::nname( tool.first ),
-                                     it.type_name( 1 ) );
-            return 0;
-        }
-    }
-    for( const auto &consumable : charges_needed ) {
-        // Amount == -1 means need one, but don't consume it.
-        if( !p.has_charges( consumable.first, ( consumable.second == -1 ) ?
-                            1 : consumable.second ) ) {
-            p.add_msg_player_or_say( _( "You need %1$s to consume %2$s!" ),
-                                     _( "I need a %1$s to consume %2$s!" ),
-                                     item::nname( consumable.first ),
-                                     it.type_name( 1 ) );
-            return 0;
-        }
-    }
-
-    // this is a smokeable item, we need to make sure player isnt already smoking (ripped from iuse::smoking)
-    if( !lit_item.empty() ) {
-        // make sure we're not already smoking something
-        auto cigs = p.items_with( []( const item & it ) {
-            return it.is_active() && it.has_flag( flag_LITCIG );
-        } );
-        if( !cigs.empty() ) {
-            p.add_msg_if_player( m_info, _( "You're already smoking a %s!" ), cigs[0]->tname() );
-            return 0;
-        }
-    }
-
-    // Output message.
-    p.add_msg_if_player( _( activation_message ), it.type_name( 1 ) );
-
-    if( smoking_duration ) {
-        detached_ptr<item> cig;
-        cig = item::spawn( lit_item, calendar::turn );
-        time_duration converted_time = time_duration::from_minutes( smoking_duration );
-
-        cig->activate();
-        cig->set_counter( to_turns<int>( converted_time ) );
-
-        p.i_add( std::move( cig ) );
-    }
-
-    if( do_weed_msg ) {
-        if( one_in( snippet_chance ) ) {
-            weed_msg( p );
-        }
-    }
-
-    // item used to "fake" addiction (ripped from old ecig iuse)
-    if( !fake_item.empty() ) {
-        item *dummy_item = item::spawn_temporary( fake_item, calendar::turn );
-        p.consume_effects( *dummy_item );
-    }
-
-    // Apply the various effects.
-    for( const auto &eff : effects ) {
-        time_duration dur = eff.duration;
-        if( tolerance_lightweight_effected ) {
-            if( p.has_trait( trait_TOLERANCE ) ) {
-                dur *= tolerance_mod;
-            } else if( p.has_trait( trait_LIGHTWEIGHT ) ) {
-                dur *= lightweight_mod;
-            }
-        }
-
-        // only way i could figure out how to do this
-        std::unordered_map<std::string, efftype_id> effect_map = {
-            {"cig", effect_cig}
-            // Add other mappings as needed. I think cigs are the only thing this applies to at the moment.
-        };
-
-        // check if effect were applying is connected to an addiction type
-        for( const auto &entry : addiction_type_too_much ) {
-            const std::string &attm_effect = entry.first;
-            const std::string &attm_addiction_type = entry.second;
-
-            auto it = effect_map.find( attm_effect );
-            if( it != effect_map.end() ) {
-                const efftype_id &id = it->second;
-                if( id.obj() == eff.id.obj() ) {
-                    if( p.get_effect_dur( id ) > time_duration::from_minutes( too_much_threshold ) *
-                        ( p.addiction_level(
-                              addiction_type_id( attm_addiction_type ) ) + 1 ) ) {
-                        p.add_msg_if_player( m_bad, _( "Ugh, too much %s… you feel nasty." ), attm_addiction_type );
-                        break;
-                    }
-                }
-            }
-        }
-
-        p.add_effect( eff.id, eff.duration, convert_bp( eff.bp ) );
-        if( eff.permanent ) {
-            p.get_effect( eff.id, convert_bp( eff.bp ) ).set_permanent();
-        }
-    }
-
-    for( const auto &stat_adjustment : stat_adjustments ) {
-        p.mod_stat( stat_adjustment.first, stat_adjustment.second );
-    }
-    map &here = get_map();
-    for( const auto &field : fields_produced ) {
-        const field_type_id fid = field_type_id( field.first );
-        for( int i = 0; i < 3; i++ ) {
-            here.add_field( {p.bub_pos().x() + rng( -2, 2 ), p.bub_pos().y() + rng( -2, 2 ), p.bub_pos().z()},
-                            fid,
-                            field.second );
-        }
-    }
-
-    // for vitamins that accumulate (max > 0) multivitamins risk causing hypervitaminosis
-    for( const auto &v : vitamins ) {
-        // players with mutations that remove the requirement for a vitamin cannot suffer accumulation of it
-        p.vitamin_mod( v.first, rng( v.second.first, v.second.second ),
-                       p.vitamin_rate( v.first ) <= 0_turns );
-    }
-
-    if( !snippet_category.empty() ) {
-        std::string snippet_string = "";
-        snippet_string = SNIPPET.random_from_category( snippet_category ).value_or(
-                             translation() ).translated();
-        if( one_in( snippet_chance ) ) {
-            p.add_msg_if_player( _( "%s" ), snippet_string );
-        }
-    }
-
-    // Consume charges.
-    for( const auto &consumable : charges_needed ) {
-        if( consumable.second != -1 ) {
-            p.use_charges( consumable.first, consumable.second );
-        }
-    }
-
-    if( !used_up_item.empty() ) {
-        p.i_add_or_drop( item::spawn( used_up_item, it.birthday() ) );
-    }
-
-    p.moves -= moves;
-    return it.type->charges_to_use();
 }
 
 std::unique_ptr<iuse_actor> delayed_transform_iuse::clone() const
@@ -4058,50 +3817,6 @@ int sew_advanced_actor::use( player &p, item &it, bool, const tripoint_bub_ms & 
 std::unique_ptr<iuse_actor> sew_advanced_actor::clone() const
 {
     return std::make_unique<sew_advanced_actor>( *this );
-}
-
-void change_scent_iuse::load( const JsonObject &obj )
-{
-    scenttypeid = scenttype_id( obj.get_string( "scent_typeid" ) );
-    if( !scenttypeid.is_valid() ) {
-        obj.throw_error( "Invalid scent type id.", "scent_typeid" );
-    }
-    if( obj.has_array( "effects" ) ) {
-        for( JsonObject e : obj.get_array( "effects" ) ) {
-            effects.push_back( load_effect_data( e ) );
-        }
-    }
-    assign( obj, "moves", moves );
-    assign( obj, "charges_to_use", charges_to_use );
-    assign( obj, "scent_mod", scent_mod );
-    assign( obj, "duration", duration );
-    assign( obj, "waterproof", waterproof );
-}
-
-int change_scent_iuse::use( player &p, item &it, bool, const tripoint_bub_ms & ) const
-{
-    p.set_value( "prev_scent", p.get_type_of_scent().c_str() );
-    if( waterproof ) {
-        p.set_value( "waterproof_scent", "true" );
-    }
-    p.add_effect( efftype_id( "masked_scent" ), duration, bodypart_str_id::NULL_ID(), scent_mod );
-    p.set_type_of_scent( scenttypeid );
-    p.mod_moves( -moves );
-    add_msg( m_info, _( "You use the %s to mask your scent" ), it.tname() );
-
-    // Apply the various effects.
-    for( const auto &eff : effects ) {
-        p.add_effect( eff.id, eff.duration, convert_bp( eff.bp ) );
-        if( eff.permanent ) {
-            p.get_effect( eff.id, convert_bp( eff.bp ) ).set_permanent();
-        }
-    }
-    return charges_to_use;
-}
-
-std::unique_ptr<iuse_actor> change_scent_iuse::clone() const
-{
-    return std::make_unique<change_scent_iuse>( *this );
 }
 
 void multicooker_iuse::load( const JsonObject &obj )

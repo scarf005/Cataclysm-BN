@@ -1022,7 +1022,6 @@ void Item_factory::init()
 
     add_actor( std::make_unique<bandolier_actor>() );
     add_actor( std::make_unique<cauterize_actor>() );
-    add_actor( std::make_unique<consume_drug_iuse>() );
     add_actor( std::make_unique<delayed_transform_iuse>() );
     add_actor( std::make_unique<set_transform_iuse>() );
     add_actor( std::make_unique<set_transformed_iuse>() );
@@ -1036,7 +1035,6 @@ void Item_factory::init()
     add_actor( std::make_unique<passivenoise_actor>() );
     add_actor( std::make_unique<deploy_furn_actor>() );
     add_actor( std::make_unique<place_monster_iuse>() );
-    add_actor( std::make_unique<change_scent_iuse>() );
     add_actor( std::make_unique<unfold_vehicle_iuse>() );
     add_actor( std::make_unique<place_trap_actor>() );
     add_actor( std::make_unique<emit_actor>() );
