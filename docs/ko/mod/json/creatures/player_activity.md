@@ -71,7 +71,11 @@ who:assign_lua_activity({
 }
 ```
 
-`on_turn`도 같은 방식으로 씁니다. 기본 게임의 함수는 `data/json/lua/activities.lua`에 있습니다.
+`on_turn`도 같은 방식으로 씁니다. 기본 게임의 함수는 `data/json/lua/activities.lua`와
+`data/json/lua/activities/`에 있습니다.
+
+활동은 `on_finish`가 끝나면 종료됩니다. 다음 아이템을 다루는 경우처럼 활동을 이어 가려면
+`params.activity.moves_left`에 남은 작업량을 넣고 `true`를 반환하세요.
 
 ## JSON 속성
 

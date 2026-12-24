@@ -12,6 +12,7 @@ std::string fmt_lua_va( sol::variadic_args va );
 void override_default_print( sol::state &lua );
 void forbid_unsafe_functions( sol::state &lua );
 
+auto reg_activity_work( sol::state &lua ) -> void;
 void reg_avatar( sol::state &lua );
 void reg_bionics( sol::state &lua );
 void mod_bionic_data( sol::state &lua );

@@ -73,7 +73,6 @@
 #include <stdexcept>
 #include <string_view>
 
-LUNA_VAL( player_activity, "PlayerActivity" )
 
 namespace
 {

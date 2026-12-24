@@ -36,6 +36,7 @@ inline constexpr auto callback_tables = std::to_array<callback_table>({
     {"mapgen_functions"},
     // characters and crafting
     {"activity_functions"},
+    {"menu_functions"},
     {"addiction_functions"},
     {"recipe_functions", true},
     {"bionic_functions", true},

@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+class avatar;
 class addiction;
 class Character;
 class Creature;
@@ -95,8 +96,13 @@ auto has_lua_activity_callback( const std::string &callback_id ) -> bool;
 /// The callback given to `assign_lua_activity`, else the one that the activity type names in JSON.
 auto get_lua_activity_on_finish( const player_activity &act ) -> std::string;
 auto get_lua_activity_on_turn( const player_activity &act ) -> std::string;
+/// Runs `on_turn` or `on_finish`. Returns true if the function did, which means for `on_finish` that
+/// the activity goes on.
 auto run_lua_activity_callback( const std::string &callback_id, player &who,
-                                player_activity &act ) -> void;
+                                player_activity &act ) -> bool;
+/// Lets the player choose what to do with these items, with the menu in `game.menu_functions[menu_id]`.
+auto run_lua_item_menu( const std::string &menu_id, avatar &who,
+                        const std::vector<item *> &items ) -> void;
 auto get_lua_callback( lua_state &state, const std::string table_name,
                        const std::string &callback_id ) -> sol::protected_function;
 void run_on_mapgen_postprocess_hooks( lua_state &state, mapgen_constructor &m,

@@ -5,6 +5,7 @@
 #include "catalua_hooks.h"
 #include "catalua_sol.h"
 #include "character.h"
+#include "craft/consume_requirements.h"
 #include "cursesdef.h"
 #include "enchantments/enchantment.h"
 #include "engine_client/engine_client_component.h"
@@ -122,6 +123,32 @@ auto total_requirements(const enchant_info& info) -> requirement_data {
         [](const requirement_data& lhs, const std::pair<requirement_id, int>& rhs) {
             return lhs + (*rhs.first * rhs.second);
         });
+}
+
+auto enchant_item(Character& who, const enchant_options& opts) -> bool {
+    auto& target = opts.target;
+    const auto& offers = opts.furniture->enchanter;
+    const auto offer = std::ranges::find(offers, opts.enchanter_id, &enchant_info::id);
+    if (offer == offers.end()) {
+        debugmsg("%s does not offer the enchantment %s.", opts.furniture.str(), opts.enchanter_id);
+        return false;
+    }
+
+    const auto batches =
+        offer->volume_batch_effect
+            ? static_cast<int>(target.base_volume() / offer->volume_per_batch)
+            : 1;
+    const auto needed = total_requirements(*offer) * std::max(1, batches);
+    who.invalidate_crafting_inventory();
+    if (!needed.can_make_with_inventory(who.crafting_inventory(), return_true<item>)) {
+        return false;
+    }
+    crafting::consume_requirements(who, needed, return_true<item>);
+    who.invalidate_crafting_inventory();
+    target.add_enchantment(offer->to_enchant_with);
+    target.set_var(offer->count_var, target.get_var<int>(offer->count_var, 0) + 1);
+    if (offer->applied_flag_id.is_valid()) { target.set_flag(offer->applied_flag_id); }
+    return true;
 }
 
 auto enchantment_info(const enchant_info& info, Character& crafter, int fold_width, item& itm)

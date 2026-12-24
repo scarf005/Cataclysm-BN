@@ -70,7 +70,11 @@ who:assign_lua_activity({
 }
 ```
 
-`on_turn` も同じ方法で使います。基本ゲームの関数は `data/json/lua/activities.lua` にあります。
+`on_turn` も同じ方法で使います。基本ゲームの関数は `data/json/lua/activities.lua` と
+`data/json/lua/activities/` にあります。
+
+アクティビティは `on_finish` の後に終了します。次のアイテムに進む場合など、続けるには
+`params.activity.moves_left` に残りの作業量を入れて `true` を返してください。
 
 ## JSONプロパティ
 

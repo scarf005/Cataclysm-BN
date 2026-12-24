@@ -1301,4 +1301,5 @@ void cata::reg_all_bindings( sol::state &lua )
     reg_mapgendata( lua );
     reg_perk( lua );
     device_bindings::reg_methods( lua );
+    reg_activity_work( lua );
 }

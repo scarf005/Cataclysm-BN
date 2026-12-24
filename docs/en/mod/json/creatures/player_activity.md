@@ -78,7 +78,11 @@ saved activity finds them again after a load. The callbacks given to `assign_lua
 }
 ```
 
-`on_turn` works the same way. `data/json/lua/activities.lua` has the functions of the base game.
+`on_turn` works the same way. `data/json/lua/activities.lua` and
+`data/json/lua/activities/` have the functions of the base game.
+
+An activity ends after `on_finish`. Return `true` from it to let the activity go on, for example with
+the next item, after giving `params.activity.moves_left` more work.
 
 ## JSON Properties
 

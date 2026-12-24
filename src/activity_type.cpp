@@ -206,8 +206,8 @@ void activity_type::check_consistency()
         const bool has_actor = activity_actors::deserialize_functions.contains( pair.second.id_ );
         const bool has_turn_func = activity_handlers::do_turn_functions.contains( pair.second.id_ );
 
-        if( pair.second.special_ && !( has_turn_func || has_actor ) ) {
-            debugmsg( "%s needs a do_turn function or activity actor if it expects a special behaviour.",
+        if( pair.second.special_ && !( has_turn_func || has_actor || !pair.second.on_turn_.empty() ) ) {
+            debugmsg( "%s needs a do_turn function, activity actor or on_turn if it expects a special behaviour.",
                       pair.second.id_.c_str() );
         }
         for( const auto &callback : {
@@ -258,8 +258,10 @@ bool activity_type::call_finish( player_activity *act, player *p ) const
     const auto callback_id = cata::get_lua_activity_on_finish( *act );
     const auto &pair = activity_handlers::finish_functions.find( id_ );
     if( !callback_id.empty() ) {
-        cata::run_lua_activity_callback( callback_id, *p, *act );
-        act->set_to_null();
+        const auto goes_on = cata::run_lua_activity_callback( callback_id, *p, *act );
+        if( !goes_on ) {
+            act->set_to_null();
+        }
     } else if( pair != activity_handlers::finish_functions.end() ) {
         pair->second( act, p );
     } else {

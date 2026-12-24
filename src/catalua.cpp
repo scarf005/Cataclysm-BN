@@ -204,6 +204,7 @@ auto get_lua_callback( lua_state &state, const std::string table_name,
     return maybe_table->get_or<sol::protected_function>( callback_id, sol::lua_nil );
 }
 
+/// Returns what the callback returned first, or nil.
 auto run_lua_callback( const std::string table_name, const std::string &callback_id,
                        const std::function<void( sol::table & )> &fill_params ) -> sol::object
 {
@@ -1413,10 +1414,20 @@ auto get_lua_activity_on_turn( const player_activity &act ) -> std::string
     return assigned.empty() ? act.id()->on_turn() : assigned;
 }
 
-auto run_lua_activity_callback( const std::string &callback_id, player &who,
-                                player_activity &act ) -> void
+auto run_lua_item_menu( const std::string &menu_id, avatar &who,
+                        const std::vector<item *> &items ) -> void
 {
-    run_lua_callback( "activity_functions", callback_id, [&]( sol::table & params ) {
+    run_lua_callback( "menu_functions", menu_id, [&]( sol::table & params ) {
+        params["user"] = &who;
+        params["items"] = items;
+    } );
+}
+
+auto run_lua_activity_callback( const std::string &callback_id, player &who,
+                                player_activity &act ) -> bool
+{
+    const auto result = run_lua_callback( "activity_functions",
+    callback_id, [&]( sol::table & params ) {
         params["user"] = who.as_character();
         params["activity"] = &act;
         params["name"] = act.name;
@@ -1429,6 +1440,7 @@ auto run_lua_activity_callback( const std::string &callback_id, player &who,
             params["pos"] = act.placement;
         }
     } );
+    return result.is<bool>() && result.as<bool>();
 }
 
 } // namespace cata

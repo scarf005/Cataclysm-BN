@@ -583,8 +583,26 @@ doc_gen_func.impl = function()
 ---@field pos? TripointAbsMs
 ---@field data table
 
+---@class FaultMending
+---@field requirement RequirementData
+---@field message string
+---@field leaves? FaultId
+---@field also_mends? FaultId
+
+---@class RepairPlan
+---@field action string
+---@field teaches boolean
+---@field success number
+---@field damage number
+---@field needed integer
+---@field materials { item: ItypeId, nearby: integer }[]
+
+---@class ItemMenuParams
+---@field user Avatar
+---@field items Item[]
+
 ---@alias LuaActivityFinishParams LuaActivityCallbackParams
----@alias LuaActivityFinishFunction fun(params: LuaActivityCallbackParams)
+---@alias LuaActivityFinishFunction fun(params: LuaActivityCallbackParams): boolean? @Return true to let the activity go on, after giving it more work.
 ---@alias LuaActivityTurnFunction fun(params: LuaActivityCallbackParams)
 
 ---@class ItemInfoParams
@@ -679,6 +697,7 @@ doc_gen_func.impl = function()
 ---@field dialogue_functions table<string, fun(params: DialogueFunctionsParams): string?>
 ---@field addiction_functions table<string, fun(params: { char: Character, addiction: string, intensity: integer, sated: integer })>
 ---@field activity_functions table<string, LuaActivityFinishFunction>
+---@field menu_functions table<string, fun(params: ItemMenuParams)> @menus that let the player choose what to do with items, by id
 ---@field hooks hooks
 ---@field current_mod string
 ---@field current_mod_path string
