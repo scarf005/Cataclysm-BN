@@ -16,6 +16,13 @@ repos:
         files: \.lua$
         pass_filenames: false
         stages: [pre-commit]
+      - id: lua-types
+        name: Type-check Lua with EmmyLua
+        entry: build-scripts/check_lua_types.sh
+        language: system
+        files: \.lua$|^\.emmyrc\.json$
+        pass_filenames: false
+        stages: [pre-commit]
       - id: test-data-ids
         name: Use TEST_DATA ids in new test lines
         entry: deno run --allow-read --allow-run=git scripts/check_test_data_ids.ts

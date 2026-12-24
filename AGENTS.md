@@ -55,6 +55,7 @@ auto print_button( const catacurses::window &w, const button_options &opts ) -> 
 - Type every function parameter with EmmyLua/LuaLS `---@param` (`---@class`/`---@field` for table shapes), including existing and local helpers; match the file's style. No `---@return` only for enforcement when inferable.
 - A new function with 3 or more parameters takes named options: `cry(monster, { moves = 200, volume = "100 dB" })`. The `lua-params` hook checks it. This applies to local helpers and callbacks too.
 - Give values with their unit: `volume = "100 dB"`, `TimeDuration.from_minutes(3)`, `Mass.from_gram(5)`. A new binding takes the unit type, or text such as `"100 dB"`. Accept a plain number only to keep old scripts working.
+- The `lua-types` hook runs `emmylua_check .` and rejects every type error. It reads the binding types from `lua_annotations.lua`, which a build writes. State what the C++ type does not tell with `DOC_PARAMS( "source: Creature?" )` and `DOC_RETURNS( "Monster?" )`.
 - Fix missing binding types at the binding/doc-generation source, never by hard-coding classes in `data/raw/generate_types.lua`.
 - Test C++ Lua bindings with real bound objects; Lua-only mocks are supplementary.
 
