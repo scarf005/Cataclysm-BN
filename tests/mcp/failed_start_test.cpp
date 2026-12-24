@@ -3,6 +3,7 @@
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "game.h"
+#include "map/map.h"
 #include "output.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
@@ -56,6 +57,8 @@ TEST_CASE("a boarded start that finds no place tries again", "[new_game][start_l
     const auto restore = on_out_of_scope([&] {
         you.start_location = location;
         you.random_start_location = random;
+        // The start dropped every square and failed before it loaded the map again.
+        get_map().load(get_map().get_abs_sub(), false);
         clear_all_state();
         ACTIVE_OVERMAP_BUFFER.clear();
         save_master();
