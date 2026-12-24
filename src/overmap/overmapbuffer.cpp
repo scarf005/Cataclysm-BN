@@ -306,7 +306,7 @@ void overmapbuffer::clear() {
     known_non_existing.clear();
     placed_unique_specials.clear();
     pocket_info_.reset();
-    fluid_grid::clear();
+    fluid_grid::clear(*this);
 }
 
 auto overmapbuffer::get_settings(const tripoint_abs_omt& p) -> const regional_settings& {

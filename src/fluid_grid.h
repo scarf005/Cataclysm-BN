@@ -2,6 +2,7 @@
 
 #include "calendar.h"
 #include "coordinates.h"
+#include "memory_fast.h"
 #include "overmap/cube_direction.h"
 #include "type_id.h"
 #include "units.h"
@@ -60,6 +61,15 @@ struct liquid_storage_state {
     }
 };
 
+/// What fluid grids keep for one overmap. It lives in the overmap, so that the overmaps at one
+/// position in two dimensions do not share it, and it goes when the overmap goes.
+struct overmap_state {
+    connection_map connections;
+    std::map<tripoint_om_omt, liquid_storage_state> storage;
+    /// Which squares share a grid, as found so far.
+    std::map<tripoint_om_omt, shared_ptr_fast<std::set<tripoint_om_omt>>> members;
+};
+
 struct seed_liquid_mapgen_opts {
     tripoint_abs_omt p;
     itype_id liquid_type;
@@ -103,6 +113,7 @@ auto add_grid_connection( const tripoint_abs_omt &lhs,
                           const tripoint_abs_omt &rhs ) -> bool;
 auto remove_grid_connection( const tripoint_abs_omt &lhs,
                              const tripoint_abs_omt &rhs ) -> bool;
-auto clear() -> void;
+/// Forget what is cached, when the overmaps of `cleared` are dropped. The pipes stay bound.
+auto clear( const overmapbuffer &cleared ) -> void;
 
 } // namespace fluid_grid

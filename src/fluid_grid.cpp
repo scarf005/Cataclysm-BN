@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <queue>
 #include <ranges>
@@ -37,20 +38,16 @@
 namespace
 {
 
-using connection_store = std::map<point_abs_om, fluid_grid::connection_map>;
-using storage_store =
-    std::map<point_abs_om, std::map<tripoint_om_omt, fluid_grid::liquid_storage_state>>;
 using grid_member_set = std::set<tripoint_om_omt>;
-using grid_member_ptr = shared_ptr_fast<grid_member_set>;
-using grid_member_map = std::map<tripoint_om_omt, grid_member_ptr>;
-using grid_member_cache_store = std::map<point_abs_om, grid_member_map>;
 struct submap_tank_cache_entry {
     units::volume capacity = 0_ml;
     int tank_count = 0;
     std::map<itype_id, units::volume> capacity_by_liquid;
     units::volume autofill_capacity = 0_ml;
 };
-using submap_tank_cache_store = std::map<tripoint_abs_sm, submap_tank_cache_entry>;
+/// The submaps of two dimensions have the same positions.
+using submap_tank_cache_store =
+    std::map<std::pair<dimension_id, tripoint_abs_sm>, submap_tank_cache_entry>;
 using transformer_cache_store = std::map<tripoint_abs_sm, bool>;
 static const itype_id itype_water( "water" );
 static const itype_id itype_water_clean( "water_clean" );
@@ -70,7 +67,7 @@ static overmapbuffer *g_fluid_omb = nullptr;
 
 static auto fluid_omb() -> overmapbuffer &
 {
-    assert( g_fluid_omb && "fluid_grid used before load() or after clear()" );
+    assert( g_fluid_omb && "fluid_grid used before load()" );
     return *g_fluid_omb;
 }
 
@@ -92,41 +89,10 @@ auto tank_capacity_for_furn( const furn_t &furn ) -> std::optional<units::volume
     return std::nullopt;
 }
 
-auto fluid_grid_store() -> connection_store & // *NOPAD*
-{
-    static auto store = connection_store{};
-    return store;
-}
-
-auto empty_connections() -> const fluid_grid::connection_map & // *NOPAD*
-{
-    static const auto empty = fluid_grid::connection_map{};
-    return empty;
-}
-
-auto fluid_storage_store() -> storage_store & // *NOPAD*
-{
-    static auto store = storage_store{};
-    return store;
-}
-
-auto empty_storage() -> const std::map<tripoint_om_omt, fluid_grid::liquid_storage_state>
-& // *NOPAD*
-{
-    static const auto empty = std::map<tripoint_om_omt, fluid_grid::liquid_storage_state> {};
-    return empty;
-}
-
 auto empty_bitset() -> const fluid_grid::connection_bitset & // *NOPAD*
 {
     static const auto empty = fluid_grid::connection_bitset{};
     return empty;
-}
-
-auto grid_members_cache() -> grid_member_cache_store & // *NOPAD*
-{
-    static auto cache = grid_member_cache_store{};
-    return cache;
 }
 
 auto submap_tank_cache() -> submap_tank_cache_store & // *NOPAD*
@@ -510,20 +476,16 @@ auto collect_storage_for_grid( const tripoint_abs_omt &anchor_abs,
     return total;
 }
 
-auto invalidate_grid_members_cache( const point_abs_om &om_pos ) -> void
-{
-    grid_members_cache().erase( om_pos );
-}
-
 auto invalidate_grid_members_cache_at( const tripoint_abs_omt &p ) -> void
 {
     const auto omc = fluid_omb().get_om_global( p );
-    invalidate_grid_members_cache( omc.om->pos() );
+    omc.om->fluid_state().members.clear();
 }
 
 auto invalidate_submap_cache_at( const tripoint_abs_sm &p ) -> void
 {
-    submap_tank_cache().erase( p );
+    const auto omc = fluid_omb().get_om_global( project_to<coords::omt>( p ) );
+    submap_tank_cache().erase( { omc.om->get_dimension_id(), p } );
 }
 
 auto invalidate_transformer_cache_at( const tripoint_abs_sm &p ) -> void
@@ -627,7 +589,7 @@ auto grid_members_for( overmapbuffer &omb, const tripoint_abs_omt &p ) -> const 
 & // *NOPAD*
 {
     const auto omc = omb.get_om_global( p );
-    auto &cache = grid_members_cache()[omc.om->pos()];
+    auto &cache = omc.om->fluid_state().members;
     const auto iter = cache.find( omc.local );
     if( iter != cache.end() ) {
         return *iter->second;
@@ -658,7 +620,8 @@ auto submap_tank_cache_at( const tripoint_abs_sm &sm_coord,
                            mapbuffer &mb ) -> submap_tank_cache_entry
 {
     auto &cache = submap_tank_cache();
-    const auto iter = cache.find( sm_coord );
+    const auto key = std::pair{ mb.get_dimension_id(), sm_coord };
+    const auto iter = cache.find( key );
     if( iter != cache.end() ) {
         return iter->second;
     }
@@ -701,7 +664,7 @@ auto submap_tank_cache_at( const tripoint_abs_sm &sm_coord,
         } );
     } );
 
-    cache.emplace( sm_coord, entry );
+    cache.emplace( key, entry );
     return entry;
 }
 
@@ -1276,11 +1239,19 @@ class fluid_grid_tracker
         }
 
     public:
+        /// Read from `buffer` from now on. What was built from another one is dropped.
+        auto bind( mapbuffer &buffer ) -> void {
+            if( mb == &buffer ) {
+                return;
+            }
+            clear();
+            mb = &buffer;
+        }
+
         auto load( const map &m ) -> void {
             mb = &MAPBUFFER_REGISTRY.get( m.get_bound_dimension() );
             parent_storage_grids.clear();
             empty_storage_grid.reset();
-            grid_members_cache().clear();
             submap_tank_cache().clear();
             transformer_cache().clear();
             const auto p_min = m.get_abs_sub();
@@ -1397,33 +1368,23 @@ namespace fluid_grid
 
 auto connections_for( overmap &om ) -> connection_map & // *NOPAD*
 {
-    return fluid_grid_store()[om.pos()];
+    return om.fluid_state().connections;
 }
 
 auto connections_for( const overmap &om ) -> const connection_map & // *NOPAD*
 {
-    const auto &store = fluid_grid_store();
-    const auto iter = store.find( om.pos() );
-    if( iter == store.end() ) {
-        return empty_connections();
-    }
-    return iter->second;
+    return om.fluid_state().connections;
 }
 
 auto storage_for( overmap &om ) -> std::map<tripoint_om_omt, liquid_storage_state> & // *NOPAD*
 {
-    return fluid_storage_store()[om.pos()];
+    return om.fluid_state().storage;
 }
 
 auto storage_for( const overmap &om ) -> const std::map<tripoint_om_omt, liquid_storage_state>
 & // *NOPAD*
 {
-    const auto &store = fluid_storage_store();
-    const auto iter = store.find( om.pos() );
-    if( iter == store.end() ) {
-        return empty_storage();
-    }
-    return iter->second;
+    return om.fluid_state().storage;
 }
 
 auto grid_at( const tripoint_abs_omt &p ) -> std::set<tripoint_abs_omt>
@@ -1496,6 +1457,11 @@ auto seed_liquid_charges_for_mapgen( const seed_liquid_mapgen_opts &options )
         debugmsg( "seed_liquid_charges_for_mapgen called without mapgen context" );
         return 0;
     }
+
+    // Mapgen workers can seed the same grid. The caches and the storage it writes have no locks
+    // of their own.
+    static auto seeding = std::mutex {};
+    const auto lock = std::lock_guard( seeding );
 
     const auto grid = grid_at_for_omb( *options.overmap_buffer, options.p );
     if( grid.empty() ) {
@@ -1798,6 +1764,9 @@ auto update( time_point to ) -> void
 auto bind_dimension( const dimension_id &dim_id ) -> void
 {
     g_fluid_omb = &get_overmapbuffer( dim_id );
+    // Squares change while the new dimension loads, before load() is called. Their grids must not be
+    // read from the buffer of the old one, which has none of their tanks and would cut the liquid.
+    get_fluid_grid_tracker().bind( MAPBUFFER_REGISTRY.get( dim_id ) );
 }
 
 auto load( const map &m ) -> void
@@ -2148,15 +2117,14 @@ auto remove_grid_connection( const tripoint_abs_omt &lhs, const tripoint_abs_omt
     return true;
 }
 
-auto clear() -> void
+auto clear( const overmapbuffer &cleared ) -> void
 {
-    fluid_grid_store().clear();
-    fluid_storage_store().clear();
-    get_fluid_grid_tracker().clear();
-    grid_members_cache().clear();
+    // The pipes and liquids went with the overmaps. These only hold copies.
     submap_tank_cache().clear();
     transformer_cache().clear();
-    g_fluid_omb = nullptr;
+    if( g_fluid_omb == &cleared ) {
+        get_fluid_grid_tracker().clear();
+    }
 }
 
 } // namespace fluid_grid

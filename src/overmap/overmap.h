@@ -3,6 +3,7 @@
 #include "coordinates.h"
 #include "cube_direction.h"
 #include "enums.h"
+#include "fluid_grid.h"
 #include "game/map_constants.h"
 #include "mapgen/mapgen_arguments.h"
 #include "math/point.h"
@@ -341,8 +342,12 @@ private:
     /** Mapping of overmap coordinate to bits representing NESW+up+down connectivity. */
     std::map<tripoint_om_omt, std::bitset<six_cardinal_directions.size()>>
         electric_grid_connections;
+    fluid_grid::overmap_state fluid_state_;
 
 public:
+    /// Only fluid_grid reads and changes it.
+    auto fluid_state() -> fluid_grid::overmap_state& { return fluid_state_; }
+    auto fluid_state() const -> const fluid_grid::overmap_state& { return fluid_state_; }
     void set_electric_grid_connections(
         const tripoint_om_omt& p, const std::bitset<six_cardinal_directions.size()>& connections);
 

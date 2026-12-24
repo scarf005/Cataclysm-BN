@@ -200,7 +200,8 @@ TEST_CASE("fluid grids preserve multiple liquid types", "[overmap][fluid_grid]")
     fluid_grid::storage_for(owning_overmap)[owning_omc.local].capacity = 0_ml;
     auto saved_data = std::ostringstream{};
     owning_overmap.serialize(saved_data);
-    fluid_grid::clear();
+    fluid_grid::storage_for(owning_overmap).clear();
+    fluid_grid::connections_for(owning_overmap).clear();
     auto loaded_data = std::istringstream{saved_data.str()};
     owning_overmap.unserialize(loaded_data, "multifluid grid save test");
     fluid_grid::load(here);
