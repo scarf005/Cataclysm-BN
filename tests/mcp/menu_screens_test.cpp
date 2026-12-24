@@ -1,4 +1,5 @@
 #include "avatar.h"
+#include "bionics.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "engine_client/engine_client_component.h"
@@ -6,6 +7,7 @@
 #include "game.h"
 #include "main_menu.h"
 #include "mod_manager.h"
+#include "mutation.h"
 #include "options_helpers.h"
 #include "player_helpers.h"
 #include "skill.h"
@@ -378,9 +380,8 @@ TEST_CASE(
                 case 6:
                     return run_action("NEXT_TAB");
                 case 7:
-                    CHECK_FALSE(
-                        row_of(screen, "newchar:traits", "trait:test_choice_first")
-                            .description.empty());
+                    CHECK(row_of(screen, "newchar:traits", "trait:test_choice_first").description
+                          == trait_id("test_choice_first")->desc());
                     return pick("trait", "test_choice_first");
                 case 8:
                     REQUIRE(you.has_trait(trait_id("test_choice_first")));
@@ -393,9 +394,9 @@ TEST_CASE(
                     CHECK(you.has_trait(trait_id("test_choice_first")));
                     return run_action("NEXT_TAB");
                 case 11:
-                    CHECK_FALSE(
-                        row_of(screen, "newchar:bionics", "bionic:test_choice_storage")
-                            .description.empty());
+                    CHECK(
+                        row_of(screen, "newchar:bionics", "bionic:test_choice_storage").description
+                        == bionic_id("test_choice_storage")->description.translated());
                     you.set_max_power_level(1_kJ);
                     return pick("bionic", "test_choice_storage");
                 case 12:

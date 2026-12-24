@@ -11,6 +11,8 @@
 #include "type_id.h"
 #include "world.h"
 
+#include <string>
+
 namespace {
 
 /// The rows a client sends to answer a yes/no question.
@@ -40,6 +42,29 @@ auto save_master() -> void {
     g->get_active_world()->commit_save_tx();
 }
 
+/// The boarded start of the test scenario that finds no place. Restores the avatar and the world.
+struct unplaced_start {
+    unplaced_start() {
+        you.start_location = start_location_id("test_sloc_unplaced");
+        you.random_start_location = false;
+    }
+    unplaced_start(const unplaced_start&) = delete;
+    auto operator=(const unplaced_start&) -> unplaced_start& = delete;
+    ~unplaced_start() {
+        you.start_location = location;
+        you.random_start_location = random;
+        // The start dropped every square and failed before it loaded the map again.
+        get_map().load(get_map().get_abs_sub(), false);
+        clear_all_state();
+        ACTIVE_OVERMAP_BUFFER.clear();
+        save_master();
+    }
+
+    avatar& you = get_avatar();
+    const start_location_id location = you.start_location;
+    const bool random = you.random_start_location;
+};
+
 } // namespace
 
 /// No overmap has the terrain of this boarded start and no special places it, so the game asks to
@@ -51,26 +76,13 @@ auto save_master() -> void {
 TEST_CASE("a boarded start that finds no place tries again", "[new_game][start_location][slow]") {
     using namespace client_screen_test;
     clear_all_state();
-    auto& you = get_avatar();
-    const auto location = you.start_location;
-    const auto random = you.random_start_location;
-    const auto restore = on_out_of_scope([&] {
-        you.start_location = location;
-        you.random_start_location = random;
-        // The start dropped every square and failed before it loaded the map again.
-        get_map().load(get_map().get_abs_sub(), false);
-        clear_all_state();
-        ACTIVE_OVERMAP_BUFFER.clear();
-        save_master();
-    });
     const auto placed = overmap_special_id("test_special_args");
     ACTIVE_OVERMAP_BUFFER.clear();
     ACTIVE_OVERMAP_BUFFER.claim_unique_specials({placed});
     save_master();
     // Only the saved record can bring it back.
     ACTIVE_OVERMAP_BUFFER.clear();
-    you.start_location = start_location_id("test_sloc_unplaced");
-    you.random_start_location = false;
+    const auto start = unplaced_start{};
 
     constexpr auto noted = tripoint_abs_omt(33, 47, 0);
     auto questions = 0;
@@ -97,4 +109,35 @@ TEST_CASE("a boarded start that finds no place tries again", "[new_game][start_l
     ACTIVE_OVERMAP_BUFFER.get_om_global(noted);
     CHECK_FALSE(ACTIVE_OVERMAP_BUFFER.has_note(noted));
     CHECK(ACTIVE_OVERMAP_BUFFER.contains_unique_special(placed));
+}
+
+/// The server refuses to drop its notes, here because a save is open. The retry would give the new
+/// overmaps the notes of the dropped ones, so the game says why and gives up the start.
+TEST_CASE("a start whose notes cannot be dropped is given up", "[new_game][start_location][slow]") {
+    using namespace client_screen_test;
+    clear_all_state();
+    const auto start = unplaced_start{};
+
+    auto questions = 0;
+    auto messages = std::string{};
+    auto started = true;
+    {
+        const auto screen = screen_guard{};
+        const auto close = on_out_of_scope([] { g->get_active_world()->rollback_save_tx(); });
+        open_stack([&] { started = (g.get()->*native_member(start_game_member{}))(); },
+                   [&](const snapshot_t& snapshot, const screen_view&) {
+                       if (snapshot.context != "YESNO") {
+                           messages += top_json().dump();
+                           return input_event(KEY_ESCAPE, input_event_t::keyboard);
+                       }
+                       ++questions;
+                       g->get_active_world()->start_save_tx();
+                       return choose(snapshot, yes_row);
+                   });
+    }
+
+    CHECK_FALSE(started);
+    CHECK(questions == 1);
+    CAPTURE(messages);
+    CHECK(messages.find("no note changes while a save is open") != std::string::npos);
 }
