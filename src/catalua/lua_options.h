@@ -2,6 +2,7 @@
 
 #include "catalua_sol_fwd.h"
 
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -12,5 +13,11 @@ namespace cata {
 auto reject_unknown_options(
     const std::string& function, const sol::table& opts, std::span<const std::string_view> known)
     -> void;
+
+/// A whole number that fits in an int, or nothing.
+auto lua_integer(const sol::object& value) -> std::optional<int>;
+
+/// Decibels of a volume: text such as "60 dB", or a plain number from older scripts.
+auto decibels_from_lua(const sol::object& value) -> short;
 
 } // namespace cata

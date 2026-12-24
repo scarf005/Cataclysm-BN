@@ -554,8 +554,9 @@ void reg_item( sol::state &lua )
         SET_FX( ammo_required );
         DOC( "Whether the item holds enough ammo or charges for `qty` uses. Defaults to 1." );
         luna::set_fx( ut, "ammo_sufficient", []( const UT_CLASS & it, sol::optional<int> qty ) -> bool { return it.ammo_sufficient( qty.value_or( 1 ) ); } );
-        DOC( "Whether the item has the charges for one use, counting a UPS that the character has if the item draws from it." );
-        luna::set_fx( ut, "units_sufficient", []( const UT_CLASS & it, const Character & who ) -> bool { return it.units_sufficient( who ); } );
+        DOC( "Whether the item has the charges for one use, or `qty` charges, counting a UPS that the character has if the item draws from it." );
+        luna::set_fx( ut, "units_sufficient", []( const UT_CLASS & it, const Character & who,
+        sol::optional<int> qty ) -> bool { return it.units_sufficient( who, qty.value_or( -1 ) ); } );
         SET_FX( ammo_current );
 
         DOC( "The tile that the item is on, or that its owner stands on." );
@@ -651,6 +652,11 @@ void reg_item( sol::state &lua )
             return self.damage_level( max );
         }
                       ) );
+
+        DOC( "The mark that names show for damage. `bool` is whether to show one for an undamaged item." );
+        luna::set_fx( ut, "durability_indicator", []( const item & it, sol::optional<bool> include_intact ) -> std::string {
+            return it.durability_indicator( include_intact.value_or( false ) );
+        } );
 
         DOC( "Get minimum possible damage value (can be negative for reinforced items). Default is -1000, configurable via 'damage_states' in JSON." );
         luna::set_fx( ut, "get_min_damage", &item::min_damage );

@@ -806,6 +806,7 @@
     "verb": "clearing that rubble",
     "on_finish": "CLEAR_RUBBLE_FINISH",
     "morale_blocked": true,
+    "no_resume": true,
     "complex_moves": { "max_assistants": 8, "light": true, "speed": true, "stats": [["STR"]], "qualities": [["DIG"]] },
   },
   {

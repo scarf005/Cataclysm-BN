@@ -1,6 +1,7 @@
 #include "action_time_scale.h"
 #include "activity_actor_definitions.h"
 #include "avatar.h"
+#include "avatar_functions.h"
 #include "cached_options.h"
 #include "catalua_bindings.h"
 #include "catalua_bindings_game_internal.h"
@@ -150,45 +151,6 @@ auto lua_add_timed_event( const sol::table &opts ) -> void
     }
 }
 
-auto lua_integer( const sol::object &value ) -> std::optional<int>
-{
-    if( value.get_type() != sol::type::number ) {
-        return std::nullopt;
-    }
-    const auto number = value.as<double>();
-    if( std::trunc( number ) != number ) {
-        return std::nullopt;
-    }
-    // Casting an out-of-range value (which includes infinities) to int is
-    // undefined behavior, so reject it instead of wrapping it around.
-    if( number < static_cast<double>( std::numeric_limits<int>::min() ) ||
-        number > static_cast<double>( std::numeric_limits<int>::max() ) ) {
-        return std::nullopt;
-    }
-    return static_cast<int>( number );
-}
-
-/// Decibels of a volume from Lua: text such as "60 dB", or a plain number from older scripts.
-auto decibels_from_lua( const sol::object &value ) -> short
-{
-    auto decibels = std::optional<int> {};
-    if( value.get_type() == sol::type::string ) {
-        const auto text = value.as<std::string>();
-        const auto *const end = text.data() + text.size();
-        auto number = 0;
-        const auto parsed = std::from_chars( text.data(), end, number );
-        if( parsed.ec == std::errc{} && std::string_view( parsed.ptr, end ) == " dB" ) {
-            decibels = number;
-        }
-    } else {
-        decibels = lua_integer( value );
-    }
-    if( !decibels || !std::in_range<short>( *decibels ) ) {
-        throw std::invalid_argument( "a volume must be text such as \"60 dB\", or a whole number of decibels" );
-    }
-    return static_cast<short>( *decibels );
-}
-
 /// Makes a sound that creatures can hear, from the options table of gapi.sound.
 auto lua_sound( const sol::table &opts ) -> void
 {
@@ -197,7 +159,7 @@ auto lua_sound( const sol::table &opts ) -> void
     } );
     cata::reject_unknown_options( "gapi.sound", opts, known );
     auto event = sound_event{
-        .volume = decibels_from_lua( opts.get<sol::object>( "volume" ) ),
+        .volume = cata::decibels_from_lua( opts.get<sol::object>( "volume" ) ),
         .origin = opts.get<tripoint_bub_ms>( "pos" ),
         .category = io::string_to_enum<sounds::sound_t>( opts.get<std::string>( "category" ) ),
         .description = opts.get_or<std::string>( "text", "" ),
@@ -225,12 +187,16 @@ auto lua_choose_item( const sol::table &opts ) -> item * // *NOPAD*
 {
     static constexpr auto known = std::to_array<std::string_view>( { "title", "filter" } );
     cata::reject_unknown_options( "gapi.choose_item", opts, known );
+    const auto title = opts.get<std::string>( "title" );
+    if( !opts["filter"].valid() ) {
+        return game_menus::inv::titled_menu( get_avatar(), title );
+    }
     const auto filter = opts.get<sol::protected_function>( "filter" );
     return game_menus::inv::titled_filter_menu( [&filter]( const item & it ) -> bool {
         auto result = sol::protected_function_result( filter( &it ) );
         check_func_result( result );
         return result.get<bool>();
-    }, get_avatar(), opts.get<std::string>( "title" ) );
+    }, get_avatar(), title );
 }
 
 auto place_lua_monster_around( const mtype_id &id, const tripoint_bub_ms &center,
@@ -703,7 +669,7 @@ auto character_id_from_lua( const sol::object &value ) -> std::optional<int>
         }
         return id;
     }
-    return lua_integer( value );
+    return cata::lua_integer( value );
 }
 
 auto event_field_to_string( cata_variant_type type, const std::string &field_name,
@@ -728,7 +694,7 @@ auto event_field_to_string( cata_variant_type type, const std::string &field_nam
             }
             break;
         case cata_variant_type::int_:
-            if( const auto number = lua_integer( value ) ) {
+            if( const auto number = cata::lua_integer( value ) ) {
                 return std::to_string( *number );
             }
             break;
@@ -736,7 +702,7 @@ auto event_field_to_string( cata_variant_type type, const std::string &field_nam
             auto text = std::optional<std::string>();
             if( value.get_type() == sol::type::string ) {
                 text = value.as<std::string>();
-            } else if( const auto number = lua_integer( value ) ) {
+            } else if( const auto number = cata::lua_integer( value ) ) {
                 text = std::to_string( *number );
             }
             if( !text ) {
@@ -1187,7 +1153,7 @@ void cata::detail::reg_game_api( sol::state &lua )
     []( const tripoint & p, sol::optional<bool> allow_hallucination ) -> Character * {
         return g->critter_at<Character>( tripoint_bub_ms( p ), allow_hallucination.value_or( false ) );
     } ) );
-    DOC_RETURNS( "NPC?" );
+    DOC_RETURNS( "Npc?" );
     luna::set_fx( lib, "get_npc_at", sol::overload(
     []( const tripoint_bub_ms & p, sol::optional<bool> allow_hallucination ) -> npc * {
         return g->critter_at<npc>( p, allow_hallucination.value_or( false ) );
@@ -1201,6 +1167,9 @@ void cata::detail::reg_game_api( sol::state &lua )
     sol::optional<bool> allow_vertical ) -> std::optional<tripoint_bub_ms> {
         return choose_adjacent( message, allow_vertical.value_or( false ) );
     } );
+    DOC_PARAMS( "message: string", "failure_message: string",
+                "allowed: ActionId|fun(pos: TripointBubMs): boolean", "allow_vertical: boolean?" );
+    DOC_RETURNS( "TripointBubMs?" );
     luna::set_fx( lib, "choose_adjacent_highlight", sol::overload(
                       []( const std::string & message, const std::string & failure_message, const action_id & actionId,
     sol::optional<bool> allow_vertical ) -> std::optional<tripoint_bub_ms> {
@@ -1256,7 +1225,7 @@ void cata::detail::reg_game_api( sol::state &lua )
     DOC_PARAMS( "pos: TripointBubMs", "volume: string|integer" );
     luna::set_fx( lib, "get_heard_volume", []( const tripoint_bub_ms & pos,
     const sol::object & volume ) -> int {
-        return sfx::get_heard_volume( pos, decibels_from_lua( volume ) );
+        return sfx::get_heard_volume( pos, cata::decibels_from_lua( volume ) );
     } );
     DOC( "Makes a sound that creatures hear and react to." );
     DOC( "Options: `pos`, `volume` such as `\"60 dB\"`, `category` such as `activity`, `text` to describe it, `id` and `variant` of the audio clip, `source`, the Character or Monster who makes it, and `movement` if it comes from moving." );
@@ -1280,8 +1249,11 @@ void cata::detail::reg_game_api( sol::state &lua )
         g->invalidate_main_ui_adaptor();
         popup( text );
     } );
-    DOC( "Lets the player choose one of the items at hand. Options: `title`, and `filter`, which gets an Item and returns whether to offer it. Returns nil if the player chooses none." );
+    DOC( "Lets the player choose one of the items at hand. Options: `title`, and optionally `filter`, which gets an Item and returns whether to offer it. Returns nil if the player chooses none." );
+    DOC_RETURNS( "Item?" );
     luna::set_fx( lib, "choose_item", &lua_choose_item );
+    DOC( "Takes the ammo or contents out of an item of the avatar. Returns whether it worked." );
+    luna::set_fx( lib, "unload_item", []( item & it ) -> bool { return avatar_funcs::unload_item( get_avatar(), it ); } );
     DOC( "Adds a line to the memorial log that no event stands for, by its id in `src/event/record_texts.cpp`." );
     luna::set_fx( lib, "remember", []( const std::string & id ) { records::remember( id ); } );
     DOC( "A volume as a number in the units that the player chose." );

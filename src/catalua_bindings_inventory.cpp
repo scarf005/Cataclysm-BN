@@ -58,6 +58,11 @@ void cata::detail::reg_inventory( sol::state &lua )
             return inv.items_with( [&filter]( const item & it ) { return filter( it ).get<bool>(); } );
         } );
 
+        DOC( "Highest level of a tool quality such as `DIG` among the items. INT_MIN if none has it." );
+        luna::set_fx( ut, "max_quality", []( const inventory & inv, const std::string & id ) -> int {
+            return inv.max_quality( quality_id( id ) );
+        } );
+
         DOC( "Find item at position" );
         luna::set_fx( ut, "find_item",
                       sol::resolve<item &( int )>( &inventory::find_item ) );

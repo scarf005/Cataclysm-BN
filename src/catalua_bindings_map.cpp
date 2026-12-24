@@ -687,6 +687,12 @@ void cata::detail::reg_map( sol::state &lua )
         DOC( "Whether creatures can walk on the tile, with its furniture and vehicle parts. Ignores creatures there." );
         luna::set_fx( ut, "is_passable",
                       sol::resolve<bool( const tripoint_bub_ms & ) const>( &map::passable ) );
+        DOC( "What it costs to walk onto the tile: 2 on open ground, more on rough ground and 0 if nobody can." );
+        luna::set_fx( ut, "move_cost", []( const map & m, const tripoint_bub_ms & p ) -> int { return m.move_cost( p ); } );
+        DOC( "Whether the tile is an open corner between walls." );
+        luna::set_fx( ut, "is_cornerfloor", &map::is_cornerfloor );
+        DOC( "Cleans up spilled liquids and blood on the tile. Returns whether there were any." );
+        luna::set_fx( ut, "mop_spills", []( map & m, const tripoint_bub_ms & p ) -> bool { return m.mop_spills( p ); } );
         DOC( "Whether a vehicle that stands at an angle closes the diagonal way between two adjacent tiles." );
         luna::set_fx( ut, "is_obstructed_by_vehicle",
                       sol::resolve<bool( const tripoint_bub_ms &, const tripoint_bub_ms & ) const>

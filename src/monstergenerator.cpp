@@ -656,11 +656,6 @@ void pet_food_data::load( const JsonObject &jo )
     optional( jo, was_loaded, "tame_min_skill", tame_min_skill );
 }
 
-auto pet_food_data::tame_skill_requirement_met( const Character &ch ) const -> bool
-{
-    return tame_min_skill <= 0 || ch.get_skill_level( tame_skill ) >= tame_min_skill;
-}
-
 void pet_food_data::deserialize( JsonIn &jsin )
 {
     JsonObject data = jsin.get_object();

@@ -43,6 +43,9 @@ who:assign_lua_activity({
 활동이 다루는 아이템은 `targets`에 넣습니다. 지도나 소지품처럼 월드 안에 놓인 아이템이어야 합니다. 콜백에서는
 `params.activity.targets`로 읽으며, 이미 없어진 아이템은 빠집니다.
 
+활동에 쓰는 도구는 `tools`에, `pos` 말고 더 필요한 타일은 `coords`에, 글은 `str_values`에 넣습니다. 턴 단위로 나누어떨어지지
+않는 작업은 `duration` 대신 `moves`를 씁니다.
+
 기본 도축 활동도 `targets`에서 시체를 가져옵니다.
 
 ```lua
