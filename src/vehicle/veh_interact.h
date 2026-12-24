@@ -32,7 +32,6 @@ enum task_reason {
 
 class vehicle;
 struct vehicle_part;
-struct vehicle_preview_window;
 
 namespace engine_client {
 class screen_scope;
@@ -67,7 +66,6 @@ private:
     const vehicle_part* sel_vehicle_part = nullptr;
 
     int cpart = -1;
-    std::unique_ptr<vehicle_preview_window> tile_preview;
 
     std::optional<std::string> title;
     std::optional<std::string> msg;

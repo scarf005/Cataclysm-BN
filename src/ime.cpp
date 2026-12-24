@@ -2,7 +2,6 @@
 
 #if defined(CATA_ANDROID_APP)
 #include "options.h"
-#include "sdltiles.h"
 #endif
 
 #ifdef _WIN32

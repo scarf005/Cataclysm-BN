@@ -7,7 +7,7 @@
 #include "panels.h"
 #include "state_helpers.h"
 
-#if defined(TILES) || defined(_WIN32)
+#if defined(_WIN32)
 
 /// Check that draw_overmap_chunk draws the auto-travel route (Character::omt_path) like the
 /// overmap. omt_path lists the destination first and the player last. The route has 2 tiles east,

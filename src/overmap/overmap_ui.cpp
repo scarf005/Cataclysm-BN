@@ -1,14 +1,11 @@
 #include "overmap_ui.h"
 
+#include "../ime.h"
 #include "activity_actor_definitions.h"
 #include "all_enum_values.h"
 #include "avatar.h"
 #include "cached_options.h"
 #include "calendar.h"
-#ifdef TILES
-#    include "cata_tiles.h"
-#endif // TILES
-#include "../ime.h"
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "clzones.h"
@@ -55,7 +52,6 @@
 #include "player_activity.h"
 #include "regional_settings.h"
 #include "rng.h"
-#include "sdltiles.h"
 #include "sounds.h"
 #include "string_input_popup.h"
 #include "translations.h"
@@ -752,10 +748,6 @@ static auto show_notes_manager(const tripoint_abs_omt& origin) -> tripoint_abs_o
     return result;
 }
 
-#if defined(TILES)
-tiles_redraw_info redraw_info;
-#endif
-
 
 static void create_note(const tripoint_abs_omt& curs) {
     std::string color_notes = _("Color codes: ");
@@ -1155,7 +1147,7 @@ static auto get_overmap_path_to(const tripoint_abs_omt dest, bool driving)
 }
 
 auto curses_indexes(const nc_color& color) -> curses_indexes_pair {
-#if defined(TILES) || defined(_WIN32)
+#if defined(_WIN32)
     const auto& pair = cata_cursesport::colorpairs[color.to_color_pair_index()];
 #else
     const auto pair = ncurses::color_pair(color);
@@ -1269,17 +1261,6 @@ static auto display(const tripoint_abs_omt& orig, const draw_data_t& data = draw
         uistate.overmap_show_overlays = true;
     }
 
-#if defined(TILES)
-    // The tiles overmap draws itself; the text window stays blank for it.
-    ui.on_redraw([&](const ui_adaptor&) {
-        if (use_tiles && use_tiles_overmap) {
-            redraw_info = tiles_redraw_info{curs, uistate.overmap_show_overlays};
-            werase(g->w_overmap);
-            // trigger the actual redraw code in sdltiles.cpp
-            wnoutrefresh(g->w_overmap);
-        }
-    });
-#endif // TILES
 
     const auto screen = ec::screen_scope(
         ictxt, "overmap",
@@ -1302,7 +1283,7 @@ static auto display(const tripoint_abs_omt& orig, const draw_data_t& data = draw
     do {
 
         ui_manager::redraw();
-#if (defined TILES || defined _WIN32 || defined WINDOWS)
+#if defined(_WIN32) || defined(WINDOWS)
         int scroll_timeout = get_option<int>("EDGE_SCROLL");
         // If EDGE_SCROLL is disabled, it will have a value of -1.
         // blinking won't work if handle_input() is passed a negative integer.

@@ -27,10 +27,6 @@
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "debug.h"
-#if defined(TILES)
-#   include "character_preview.h"
-#   include "cata_tiles.h"
-#endif
 #include "character.h"
 #include "character_martial_arts.h"
 #include "color.h"
@@ -70,7 +66,6 @@
 #include "item.h"
 #include "rng.h"
 #include "scenario.h"
-#include "sdltiles.h"
 #include "skill.h"
 #include "start_location.h"
 #include "utils/string_formatter.h"
@@ -410,36 +405,6 @@ auto trait_point_stats( const int num_good, const int num_bad,
 
 } // namespace
 
-#if defined(TILES)
-namespace
-{
-/// What a tab does for the character preview, the one part of it that is still drawn.
-struct preview_ui_options {
-    std::function < auto() -> void > prepare;
-    std::function < auto() -> void > display;
-};
-class preview_ui
-{
-    public:
-        explicit preview_ui( preview_ui_options options ) : options( std::move( options ) ) {
-            ui.on_screen_resize( [this]( ui_adaptor & ) {
-                resize();
-            } );
-            ui.on_redraw( [this]( const ui_adaptor & ) {
-                this->options.display();
-            } );
-            resize();
-        }
-    private:
-        void resize() {
-            options.prepare();
-            ui.position_from_window( catacurses::stdscr );
-        }
-        preview_ui_options options;
-        ui_adaptor ui;
-};
-} // namespace
-#endif
 
 void Character::pick_name()
 {
@@ -1247,36 +1212,6 @@ tab_direction set_traits( avatar &u, points_left &points )
         traits_size[i] = vStartingTraits[i].size();
     }
 
-#if defined(TILES)
-    character_preview_window character_preview;
-    character_preview.init( &u );
-    const bool use_character_preview = get_option<bool>( "USE_CHARACTER_PREVIEW" ) &&
-                                       get_option<bool>( "USE_TILES" );
-    const auto preview = preview_ui( { .prepare = [&]()
-    {
-        const int int_page_width = std::min( ( TERMX - 4 ) / used_pages, 38 );
-        if( use_character_preview ) {
-            constexpr int preview_nlines_min = 7;
-            constexpr int preview_ncols_min = 10;
-            const int preview_nlines = std::max( ( TERMY - 9 ) / 3, preview_nlines_min );
-            const int preview_ncols = std::max( ( TERMX - int_page_width * 3 - 4 ) / 3 - 5, preview_ncols_min );
-            constexpr auto orientation = character_preview_window::Orientation{
-                character_preview_window::TOP_RIGHT,
-                character_preview_window::Margin{0, 2, 5, 0}
-            };
-            character_preview.prepare(
-                preview_nlines, preview_ncols,
-                &orientation, int_page_width * 3 + 5
-            );
-        }
-    }, .display = [&]()
-    {
-        if( use_character_preview ) {
-            character_preview.display();
-        }
-    }
-                                     } );
-#endif
 
     input_context ctxt( "NEW_CHAR_TRAITS" );
     ctxt.register_cardinal();
@@ -1289,11 +1224,6 @@ tab_direction set_traits( avatar &u, points_left &points )
     ctxt.register_action( "REROLL_CHARACTER_WITH_SCENARIO" );
     ctxt.register_action( "REROLL_APPEARANCE" );
     ctxt.register_action( "QUIT" );
-#if defined(TILES)
-    ctxt.register_action( "zoom_in" );
-    ctxt.register_action( "zoom_out" );
-    ctxt.register_action( "TOGGLE_CHARACTER_PREVIEW_CLOTHES" );
-#endif
 
 
     // The pages of traits as one list under their headings, each switched on while the avatar has
@@ -1337,17 +1267,6 @@ tab_direction set_traits( avatar &u, points_left &points )
                 action = call->activates ? "CONFIRM" : "";
             }
         }
-#if defined(TILES)
-        if( action == "zoom_in" && use_character_preview ) {
-            character_preview.zoom_in();
-        }
-        if( action == "zoom_out" && use_character_preview ) {
-            character_preview.zoom_out();
-        }
-        if( action == "TOGGLE_CHARACTER_PREVIEW_CLOTHES" && use_character_preview ) {
-            character_preview.toggle_clothes();
-        }
-#endif
         if( action == "LEFT" ) {
             iCurWorkingPage--;
             if( iCurWorkingPage < 0 ) {
@@ -1451,13 +1370,6 @@ tab_direction set_traits( avatar &u, points_left &points )
             //inc_type is either -1 or 1, so we can just multiply by it to invert
             if( inc_type != 0 ) {
                 u.toggle_trait( cur_trait );
-#if defined(TILES)
-                // If character had trait - it's now removed. Trait could blocked some clothes, need to retoggle
-                if( has_trait && character_preview.clothes_showing() ) {
-                    character_preview.toggle_clothes();
-                    character_preview.toggle_clothes();
-                }
-#endif
                 points.trait_points -= mdata.points * inc_type;
                 if( iCurWorkingPage == 0 ) {
                     num_good += mdata.points * inc_type;
@@ -1468,19 +1380,10 @@ tab_direction set_traits( avatar &u, points_left &points )
 
             recalc_display_cache();
         } else if( action == "PREV_TAB" ) {
-#if defined(TILES)
-            character_preview.clear();
-#endif
             return tab_direction::BACKWARD;
         } else if( action == "NEXT_TAB" ) {
-#if defined(TILES)
-            character_preview.clear();
-#endif
             return tab_direction::FORWARD;
         } else if( action == "QUIT" && query_yn( _( "Return to main menu?" ) ) ) {
-#if defined(TILES)
-            character_preview.clear();
-#endif
             return tab_direction::QUIT;
         }
     } while( true );
@@ -1569,36 +1472,6 @@ tab_direction set_bionics( avatar &u, points_left &points )
         bionics_size[i] = vStartingBionics[i].size();
     }
 
-#if defined(TILES)
-    character_preview_window character_preview;
-    character_preview.init( &u );
-    const bool use_character_preview = get_option<bool>( "USE_CHARACTER_PREVIEW" ) &&
-                                       get_option<bool>( "USE_TILES" );
-    const auto preview = preview_ui( { .prepare = [&]()
-    {
-        const int int_page_width = std::min( ( TERMX - 4 ) / used_pages, 38 );
-        if( use_character_preview ) {
-            constexpr int preview_nlines_min = 7;
-            constexpr int preview_ncols_min = 10;
-            const int preview_nlines = std::max( ( TERMY - 9 ) / 3, preview_nlines_min );
-            const int preview_ncols = std::max( ( TERMX - int_page_width * 3 - 4 ) / 3 - 5, preview_ncols_min );
-            constexpr auto orientation = character_preview_window::Orientation{
-                character_preview_window::TOP_RIGHT,
-                character_preview_window::Margin{0, 2, 5, 0}
-            };
-            character_preview.prepare(
-                preview_nlines, preview_ncols,
-                &orientation, int_page_width * 3 + 5
-            );
-        }
-    }, .display = [&]()
-    {
-        if( use_character_preview ) {
-            character_preview.display();
-        }
-    }
-                                     } );
-#endif
 
     input_context ctxt( "NEW_CHAR_TRAITS" );
     ctxt.register_cardinal();
@@ -1611,11 +1484,6 @@ tab_direction set_bionics( avatar &u, points_left &points )
     ctxt.register_action( "REROLL_CHARACTER_WITH_SCENARIO" );
     ctxt.register_action( "REROLL_APPEARANCE" );
     ctxt.register_action( "QUIT" );
-#if defined(TILES)
-    ctxt.register_action( "zoom_in" );
-    ctxt.register_action( "zoom_out" );
-    ctxt.register_action( "TOGGLE_CHARACTER_PREVIEW_CLOTHES" );
-#endif
 
 
     // The pages of bionics as one list under their headings, each switched on while the avatar
@@ -1659,17 +1527,6 @@ tab_direction set_bionics( avatar &u, points_left &points )
                 action = call->activates ? "CONFIRM" : "";
             }
         }
-#if defined(TILES)
-        if( action == "zoom_in" && use_character_preview ) {
-            character_preview.zoom_in();
-        }
-        if( action == "zoom_out" && use_character_preview ) {
-            character_preview.zoom_out();
-        }
-        if( action == "TOGGLE_CHARACTER_PREVIEW_CLOTHES" && use_character_preview ) {
-            character_preview.toggle_clothes();
-        }
-#endif
         if( action == "LEFT" ) {
             iCurWorkingPage--;
             if( iCurWorkingPage < 0 ) {
@@ -1827,13 +1684,6 @@ tab_direction set_bionics( avatar &u, points_left &points )
             //inc_type is either -1 or 1, so we can just multiply by it to invert
             if( inc_type != 0 ) {
                 u.toggle_bionic( cur_bionic );
-#if defined(TILES)
-                // If character had trait - it's now removed. Trait could blocked some clothes, need to retoggle
-                if( has_bionic && character_preview.clothes_showing() ) {
-                    character_preview.toggle_clothes();
-                    character_preview.toggle_clothes();
-                }
-#endif
                 points.trait_points -= bio.points * inc_type;
 
                 if( iCurWorkingPage == 0 ) {
@@ -1845,19 +1695,10 @@ tab_direction set_bionics( avatar &u, points_left &points )
 
             recalc_display_cache();
         } else if( action == "PREV_TAB" ) {
-#if defined(TILES)
-            character_preview.clear();
-#endif
             return tab_direction::BACKWARD;
         } else if( action == "NEXT_TAB" ) {
-#if defined(TILES)
-            character_preview.clear();
-#endif
             return tab_direction::FORWARD;
         } else if( action == "QUIT" && query_yn( _( "Return to main menu?" ) ) ) {
-#if defined(TILES)
-            character_preview.clear();
-#endif
             return tab_direction::QUIT;
         }
     } while( true );
@@ -2060,12 +1901,6 @@ tab_direction set_profession( avatar &u, points_left &points,
     int cur_id = 0;
     tab_direction retval = tab_direction::NONE;
 
-#if defined(TILES)
-    character_preview_window character_preview;
-    character_preview.init( &u );
-    const bool use_character_preview = get_option<bool>( "USE_CHARACTER_PREVIEW" ) &&
-                                       get_option<bool>( "USE_TILES" );
-#endif
 
     input_context ctxt( "NEW_CHAR_PROFESSIONS" );
     ctxt.register_updown();
@@ -2088,47 +1923,6 @@ tab_direction set_profession( avatar &u, points_left &points,
         points.skill_points -= u.prof->point_cost();
     }
 
-#if defined(TILES)
-    const auto preview = preview_ui( { .prepare = [&]()
-    {
-        const int int_page_width = 55;
-        if( use_character_preview ) {
-            constexpr int preview_nlines_min = 7;
-            constexpr int preview_ncols_min = 10;
-            const int preview_nlines = std::max( ( TERMY - 9 ) / 3, preview_nlines_min );
-            const int preview_ncols = std::max( ( TERMX - int_page_width * 3 - 4 ) / 3 - 5, preview_ncols_min );
-            constexpr auto orientation = character_preview_window::Orientation{
-                character_preview_window::TOP_RIGHT,
-                character_preview_window::Margin{0, 2, 5, 0}
-            };
-            character_preview.prepare(
-                preview_nlines, preview_ncols,
-                &orientation, int_page_width * 3 + 5
-            );
-        }
-    }, .display = [&]()
-    {
-        const bool cur_id_is_valid = cur_id >= 0 && static_cast<size_t>( cur_id ) < sorted_profs.size();
-        // Use a temporary avatar with the highlighted profession so the preview reflects the
-        // selection rather than the currently assigned profession.
-        if( use_character_preview ) {
-            if( cur_id_is_valid ) {
-                // Temporarily assign the highlighted profession to `u` so the
-                // preview code that inspects `av.prof` shows the correct bionics
-                // and profession-related overlays. Restore after display.
-                auto old_prof = u.prof;
-                u.prof = sorted_profs[cur_id];
-                character_preview.init( &u );
-                character_preview.display();
-                u.prof = old_prof;
-                character_preview.init( &u );
-            } else {
-                character_preview.display();
-            }
-        }
-    }
-                                     } );
-#endif
 
     // The professions the scenario permits, the avatar's switched on, beside the description and
     // the starting kit of the one under the cursor.
@@ -2223,22 +2017,11 @@ tab_direction set_profession( avatar &u, points_left &points,
             if( cur_id > profs_length - 1 ) {
                 cur_id = 0;
             }
-            // Update preview immediately when moving selection
-#if defined(TILES)
-            if( use_character_preview ) {
-                ui_manager::redraw();
-            }
-#endif
         } else if( action == "UP" ) {
             cur_id--;
             if( cur_id < 0 ) {
                 cur_id = profs_length - 1;
             }
-#if defined(TILES)
-            if( use_character_preview ) {
-                ui_manager::redraw();
-            }
-#endif
         } else if( action == "RANDOMIZE" ) {
             cur_id = rng( 0, profs_length - 1 );
         } else if( action == "CONFIRM" ) {
@@ -3071,36 +2854,6 @@ tab_direction set_description( avatar &you, const bool allow_reroll,
         _( "<color_red>* Random location *</color> (<color_white>%d</color> variants)" );
     const std::string START_LOC_TEXT_TEMPLATE = _( "%s (<color_white>%d</color> variants)" );
 
-#if defined(TILES)
-    character_preview_window character_preview;
-    character_preview.init( &you );
-    const bool use_character_preview = get_option<bool>( "USE_CHARACTER_PREVIEW" ) &&
-                                       get_option<bool>( "USE_TILES" );
-    const auto preview = preview_ui( { .prepare = [&]()
-    {
-        const int int_page_width = 38;
-        if( use_character_preview ) {
-            constexpr int preview_nlines_min = 7;
-            constexpr int preview_ncols_min = 10;
-            const int preview_nlines = std::max( ( TERMY - 9 ) / 3, preview_nlines_min );
-            const int preview_ncols = std::max( ( TERMX - int_page_width * 3 - 4 ) / 3 - 5, preview_ncols_min );
-            constexpr auto orientation = character_preview_window::Orientation{
-                character_preview_window::TOP_RIGHT,
-                character_preview_window::Margin{0, 2, 5, 0}
-            };
-            character_preview.prepare(
-                preview_nlines, preview_ncols,
-                &orientation, int_page_width * 3 + 5
-            );
-        }
-    }, .display = [&]()
-    {
-        if( use_character_preview ) {
-            character_preview.display();
-        }
-    }
-                                     } );
-#endif
 
     input_context ctxt( "NEW_CHAR_DESCRIPTION" );
     ctxt.register_cardinal();
@@ -3115,11 +2868,6 @@ tab_direction set_description( avatar &you, const bool allow_reroll,
     ctxt.register_action( "REROLL_CHARACTER_WITH_SCENARIO" );
     ctxt.register_action( "CONFIRM", to_translation( "Edit selected field" ) );
     ctxt.register_action( "QUIT" );
-#if defined(TILES)
-    ctxt.register_action( "zoom_in" );
-    ctxt.register_action( "zoom_out" );
-    ctxt.register_action( "TOGGLE_CHARACTER_PREVIEW_CLOTHES" );
-#endif
 
     uilist select_location;
     select_location.text = _( "Select a starting location." );
@@ -3267,17 +3015,6 @@ return error == std::errc{} &&end == text.data() + text.size() ? std::optional{ 
                 }
             }
         }
-#if defined(TILES)
-        if( action == "zoom_in" && use_character_preview ) {
-            character_preview.zoom_in();
-        }
-        if( action == "zoom_out" && use_character_preview ) {
-            character_preview.zoom_out();
-        }
-        if( action == "TOGGLE_CHARACTER_PREVIEW_CLOTHES" && use_character_preview ) {
-            character_preview.toggle_clothes();
-        }
-#endif
         if( action == "NEXT_TAB" ) {
             if( !points.is_valid() ) {
                 if( points.skill_points_left() < 0 ) {
@@ -3300,23 +3037,14 @@ return error == std::errc{} &&end == text.data() + text.size() ? std::optional{ 
                     continue;
                 } else {
                     you.pick_name();
-#if defined(TILES)
-                    character_preview.clear();
-#endif
                     return tab_direction::FORWARD;
                 }
             } else if( query_yn( _( "Are you SURE you're finished?" ) ) ) {
-#if defined(TILES)
-                character_preview.clear();
-#endif
                 return tab_direction::FORWARD;
             } else {
                 continue;
             }
         } else if( action == "PREV_TAB" ) {
-#if defined(TILES)
-            character_preview.clear();
-#endif
             return tab_direction::BACKWARD;
         } else if( action == "RIGHT" ) {
             switch( current_selector ) {
@@ -3436,9 +3164,6 @@ return error == std::errc{} &&end == text.data() + text.size() ? std::optional{ 
             }
 
         } else if( action == "QUIT" && query_yn( _( "Return to main menu?" ) ) ) {
-#if defined(TILES)
-            character_preview.clear();
-#endif
             return tab_direction::QUIT;
         }
     } while( true );

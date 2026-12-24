@@ -40,7 +40,6 @@
 #include "math/point.h"
 #include "popup.h"
 #include "sdlsound.h"
-#include "sdltiles.h"
 #include "sounds.h"
 #include "utils/string_formatter.h"
 #include "string_input_popup.h"
@@ -50,10 +49,6 @@
 #include "ui_manager.h"
 #include "utils/json_files.h"
 #include "worldfactory.h"
-
-#if defined(TILES)
-#include "cata_tiles.h"
-#endif // TILES
 
 #if defined(CATA_ANDROID_APP)
 #include <jni.h>
@@ -972,22 +967,14 @@ bool options_manager::cOpt::is_hidden() const
             return false;
 
         case COPT_SDL_HIDE:
-#if defined(TILES)
-            return true;
-#else
             return false;
-#endif
 
         case COPT_CURSES_HIDE:
-#if !defined(TILES) // If not defined.  it's curses interface.
             return true;
-#else
-            return false;
-#endif
 
         case COPT_POSIX_CURSES_HIDE:
             // Check if we on windows and using wincurses.
-#if defined(TILES) || defined(_WIN32)
+#if defined(_WIN32)
             return false;
 #else
             return !protocol_engine();
@@ -2355,39 +2342,6 @@ void options_manager::add_options_graphics()
 
     add_empty_line();
 
-#if defined(TILES)
-    add_option_group( graphics, Group( "font_params", to_translation( "Font settings" ),
-                                       to_translation( "Font display settings.  To change font type or source file, edit fonts.json in config directory." ) ),
-    [&]( auto & page_id ) {
-        add( "USE_DRAW_ASCII_LINES_ROUTINE", page_id, translate_marker( "SDL ASCII lines" ),
-             translate_marker( "Use SDL ASCII line drawing routine instead of Unicode Line Drawing characters.  Use this option when your selected font doesn't contain necessary glyphs." ),
-             true, COPT_CURSES_HIDE );
-
-        add( "FONT_BLENDING", page_id, translate_marker( "Font blending" ),
-             translate_marker( "If true, fonts will look better." ),
-             false, COPT_CURSES_HIDE );
-
-        add( "FONT_WIDTH", page_id, translate_marker( "Font width" ),
-             translate_marker( "Set the font width.  Requires restart." ),
-             8, 100, 8, COPT_CURSES_HIDE );
-
-        static auto font_size_options = std::array<std::array<std::string, 3>, 8> {{
-                {"FONT_HEIGHT",         translate_marker( "Font height" ),         translate_marker( "Set the font height.  Requires restart." )},
-                {"FONT_SIZE",           translate_marker( "Font size" ),           translate_marker( "Set the font size.  Requires restart." )},
-                {"MAP_FONT_WIDTH",      translate_marker( "Map font width" ),      translate_marker( "Set the map font width.  Requires restart." )},
-                {"MAP_FONT_HEIGHT",     translate_marker( "Map font height" ),     translate_marker( "Set the map font height.  Requires restart." )},
-                {"MAP_FONT_SIZE",       translate_marker( "Map font size" ),       translate_marker( "Set the map font size.  Requires restart." )},
-                {"OVERMAP_FONT_WIDTH",  translate_marker( "Overmap font width" ),  translate_marker( "Set the overmap font width.  Requires restart." )},
-                {"OVERMAP_FONT_HEIGHT", translate_marker( "Overmap font height" ), translate_marker( "Set the overmap font height.  Requires restart." )},
-                {"OVERMAP_FONT_SIZE",   translate_marker( "Overmap font size" ),   translate_marker( "Set the overmap font size.  Requires restart." )}
-            }
-        };
-        for( auto &&[option, option_name, option_desc] : font_size_options ) {
-            add( option, page_id, option_name, option_desc, 8, 100, 16, COPT_CURSES_HIDE );
-        }
-    } );
-#endif // TILES
-
     add( "ENABLE_ASCII_ART_ITEM", graphics,
          translate_marker( "Enable ASCII art in item descriptions" ),
          translate_marker( "When available item description will show a picture of the item in ascii art." ),
@@ -2553,14 +2507,6 @@ void options_manager::add_options_graphics()
 
     add_empty_line();
 
-#if defined(TILES)
-    std::vector<options_manager::id_and_option> display_list = cata_tiles::build_display_list();
-    add( "DISPLAY", graphics, translate_marker( "Display" ),
-         translate_marker( "Sets which video display will be used to show the game.  Requires restart." ),
-         display_list,
-         display_list.front().first, COPT_CURSES_HIDE );
-#endif
-
 #if !defined(CATA_ANDROID_APP) // Android is always fullscreen
     add( "FULLSCREEN", graphics, translate_marker( "Fullscreen" ),
          translate_marker( "Starts Cataclysm in one of the fullscreen modes.  Requires restart." ),
@@ -2574,26 +2520,10 @@ void options_manager::add_options_graphics()
 #endif
 
 #if !defined(CATA_ANDROID_APP)
-#   if !defined(TILES)
     // No renderer selection in non-TILES mode
     add( "RENDERER", graphics, translate_marker( "Renderer" ),
     translate_marker( "Set which renderer to use.  Requires restart." ),   {   { "software", translate_marker( "software" ) } },
     "software", COPT_CURSES_HIDE );
-#   else
-    std::vector<options_manager::id_and_option> renderer_list = cata_tiles::build_renderer_list();
-    std::string default_renderer = renderer_list.front().first;
-#   if defined(_WIN32)
-    for( const id_and_option &renderer : renderer_list ) {
-        if( renderer.first == "direct3d11" ) {
-            default_renderer = renderer.first;
-            break;
-        }
-    }
-#   endif
-    add( "RENDERER", graphics, translate_marker( "Renderer" ),
-         translate_marker( "Set which renderer to use.  Requires restart." ), renderer_list,
-         default_renderer, COPT_CURSES_HIDE );
-#   endif
 
 #else
     add( "SOFTWARE_RENDERING", graphics, translate_marker( "Software rendering" ),
@@ -2602,17 +2532,6 @@ void options_manager::add_options_graphics()
          android_get_default_setting( "Software rendering", false ),
          COPT_CURSES_HIDE
        );
-#endif
-
-#if defined(TILES)
-    add( "TEXTURE_STREAMING", graphics, translate_marker( "Texture Streaming" ),
-         translate_marker( "Use texture-streaming instead of render-to-texture for dynamic graphics. Requires restart." ),
-    {
-        { "auto", translate_marker( "Auto" ) },
-        { "on", translate_marker( "Enable" ) },
-        { "off", translate_marker( "Disable" ) }
-    },
-    "auto" );
 #endif
 
 #if defined(SDL_HINT_RENDER_BATCHING)
@@ -3528,75 +3447,6 @@ void options_manager::add_options_android()
 #endif
 }
 
-#if defined(TILES)
-// Helper method to isolate #ifdeffed tiles code.
-static void refresh_tiles( bool used_tiles_changed, bool pixel_minimap_height_changed, bool ingame,
-                           bool force_tile_change )
-{
-    if( used_tiles_changed ) {
-        // Disable UIs below to avoid accessing the tile context during loading.
-        ui_adaptor dummy( ui_adaptor::disable_uis_below {} );
-        //try and keep SDL calls limited to source files that deal specifically with them
-        const auto tilesName = get_option<std::string>( "TILES" );
-        const auto omTilesName = get_option<std::string>( "OVERMAP_TILES" );
-        try {
-            tilecontext->reinit();
-            std::vector<mod_id> dummy;
-
-            tilecontext->load_tileset(
-                tilesName,
-                ingame ? world_generator->active_world->info->active_mod_order : dummy,
-                /*precheck=*/false,
-                /*force=*/force_tile_change,
-                /*pump_events=*/true
-            );
-            //game_ui::init_ui is called when zoom is changed
-            g->reset_zoom();
-            g->mark_main_ui_adaptor_resize();
-            tilecontext->do_tile_loading_report( []( const std::string & str ) {
-                DebugLog( DL::Info, DC::Main ) << str;
-            } );
-        } catch( const std::exception &err ) {
-            popup( _( "Loading the tileset failed: %s" ), err.what() );
-            use_tiles = false;
-            use_tiles_overmap = false;
-        }
-        if( tilesName == omTilesName ) {
-            overmap_tilecontext = tilecontext;
-        } else {
-            try {
-                repoint_overmap_tilecontext();
-                std::vector<mod_id> dummy;
-
-                overmap_tilecontext->load_tileset(
-                    omTilesName,
-                    ingame ? world_generator->active_world->info->active_mod_order : dummy,
-                    /*precheck=*/false,
-                    /*force=*/force_tile_change,
-                    /*pump_events=*/true
-                );
-                //game_ui::init_ui is called when zoom is changed
-                g->reset_zoom();
-                g->mark_main_ui_adaptor_resize();
-                overmap_tilecontext->do_tile_loading_report( []( const std::string & str ) {
-                    DebugLog( DL::Info, DC::Main ) << str;
-                } );
-            } catch( const std::exception &err ) {
-                popup( _( "Loading the overmap tileset failed: %s" ), err.what() );
-                use_tiles = false;
-                use_tiles_overmap = false;
-            }
-        }
-    } else if( ingame && pixel_minimap_option && pixel_minimap_height_changed ) {
-        g->mark_main_ui_adaptor_resize();
-    }
-}
-#else
-static void refresh_tiles( bool, bool, bool, bool )
-{
-}
-#endif // TILES
-
 std::string
 options_manager::PageItem::fmt_tooltip( const Group &group,
                                         const options_manager::options_container &cont ) const
@@ -3613,7 +3463,7 @@ options_manager::PageItem::fmt_tooltip( const Group &group,
             std::string ret = string_format( "%s #%s",
                                              opt.getTooltip(),
                                              opt.getDefaultText() );
-#if defined(TILES) || defined(_WIN32)
+#if defined(_WIN32)
             if( opt_name == "TERMINAL_X" ) {
                 int new_window_width = 0;
                 new_window_width = projected_window_width();
@@ -4058,10 +3908,7 @@ std::string{ _( "Current world" ) } :
     bool options_changed = false;
     bool world_options_changed = false;
     bool lang_changed = false;
-    bool used_tiles_changed = false;
-    bool pixel_minimap_changed = false;
     bool terminal_size_changed = false;
-    bool force_tile_change = false;
     bool colored_lighting_changed = false;
 
     for( auto &iter : OPTIONS_OLD ) {
@@ -4072,25 +3919,7 @@ std::string{ _( "Current world" ) } :
                 world_options_changed = true;
             }
 
-            if( iter.first == "PIXEL_MINIMAP_HEIGHT"
-                || iter.first == "PIXEL_MINIMAP_RATIO"
-                || iter.first == "PIXEL_MINIMAP_MODE"
-                || iter.first == "PIXEL_MINIMAP_SCALE_TO_FIT" ) {
-                pixel_minimap_changed = true;
-
-            } else if( iter.first == "TILES" || iter.first == "USE_TILES" || iter.first == "STATICZEFFECT" ||
-                       iter.first == "MEMORY_MAP_MODE" || iter.first == "OVERMAP_TILES" ||
-                       iter.first == "NIGHT_VISION_COLOR" || iter.first == "NIGHT_VISION_DEFAULT_COLOR" ||
-                       iter.first == "ENHANCED_NIGHT_VISION_COLOR" ||
-                       iter.first == "ENHANCED_NIGHT_VISION_DEFAULT_COLOR" ) {
-                used_tiles_changed = true;
-                if( iter.first == "STATICZEFFECT" || iter.first == "MEMORY_MAP_MODE" ||
-                    iter.first == "NIGHT_VISION_COLOR" || iter.first == "NIGHT_VISION_DEFAULT_COLOR" ||
-                    iter.first == "ENHANCED_NIGHT_VISION_COLOR" ||
-                    iter.first == "ENHANCED_NIGHT_VISION_DEFAULT_COLOR" ) {
-                    force_tile_change = true;
-                }
-            } else if( iter.first == "USE_LANG" ) {
+            if( iter.first == "USE_LANG" ) {
                 lang_changed = true;
 
             } else if( iter.first == "TERMINAL_X" || iter.first == "TERMINAL_Y" ) {
@@ -4127,8 +3956,6 @@ std::string{ _( "Current world" ) } :
         } else {
             lang_changed = false;
             terminal_size_changed = false;
-            used_tiles_changed = false;
-            pixel_minimap_changed = false;
             colored_lighting_changed = false;
             OPTIONS = OPTIONS_OLD;
             if( ingame && world_options_changed ) {
@@ -4143,7 +3970,7 @@ std::string{ _( "Current world" ) } :
     calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
     calendar::set_season_length( ::get_option<int>( "SEASON_LENGTH" ) );
 
-#if !defined(CATA_ANDROID_APP) && (defined(TILES) || defined(_WIN32))
+#if !defined(CATA_ANDROID_APP) && defined(_WIN32)
     if( terminal_size_changed ) {
         int scaling_factor = get_scaling_factor();
         int TERMX = ::get_option<int>( "TERMINAL_X" );
@@ -4159,8 +3986,6 @@ std::string{ _( "Current world" ) } :
 #else
     ( void ) terminal_size_changed;
 #endif
-
-    refresh_tiles( used_tiles_changed, pixel_minimap_changed, ingame, force_tile_change );
 
     return "";
 }
@@ -4247,16 +4072,10 @@ void options_manager::cache_to_globals()
     display_mod_source = ::get_option<bool>( "MOD_SOURCE" );
     display_object_ids = ::get_option<bool>( "SHOW_IDS" );
     trigdist = ::get_option<bool>( "CIRCLEDIST" );
-#if defined(TILES)
-    use_tiles = ::get_option<bool>( "USE_TILES" );
-    colored_lighting = use_tiles && ::get_option<bool>( "COLORED_LIGHTING" );
-    use_tiles_overmap = ::get_option<bool>( "USE_TILES_OVERMAP" );
-#else
     use_tiles = false;
     // A protocol client draws tiles from the published map, colored light included.
     colored_lighting = protocol_engine() && ::get_option<bool>( "COLORED_LIGHTING" );
     use_tiles_overmap = false;
-#endif
     use_pinyin_search = ::get_option<bool>( "USE_PINYIN_SEARCH" );
     log_from_top = ::get_option<std::string>( "LOG_FLOW" ) == "new_top";
     message_ttl = ::get_option<int>( "MESSAGE_TTL" );
@@ -4342,14 +4161,6 @@ void options_manager::cache_to_globals()
         preload_config::set_compute_accel(
             preload_config::compute_accel_from_string(
                 ::get_option<std::string>( "COMPUTE_ACCELERATION" ) ) );
-    }
-#endif
-
-#if defined(TILES)
-    if( options.contains( "TEXTURE_STREAMING" ) ) {
-        preload_config::set_texture_streaming(
-            preload_config::tristate_from_string(
-                ::get_option<std::string>( "TEXTURE_STREAMING" ) ) );
     }
 #endif
 }

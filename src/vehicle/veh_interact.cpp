@@ -73,12 +73,6 @@
 #include <utility>
 #include <vector>
 
-#if defined(TILES)
-#    include "vehicle_preview.h"
-#else
-struct vehicle_preview_window {};
-#endif
-
 static const itype_id fuel_type_battery("battery");
 
 static const itype_id itype_battery("battery");
@@ -1093,12 +1087,6 @@ void veh_interact::do_main_loop() {
                           _(owner_fac->name));
                 }
             }
-#if defined(TILES)
-        } else if (action == "ZOOM_IN") {
-            if (tile_preview) { tile_preview->zoom_in(); }
-        } else if (action == "ZOOM_OUT") {
-            if (tile_preview) { tile_preview->zoom_out(); }
-#endif
         }
         if (sel_cmd != ' ') { finish = true; }
     }

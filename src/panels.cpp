@@ -2065,11 +2065,7 @@ namespace
 /// Tiles draw the pixel minimap, and the headless protocol engine draws it as colored cells.
 auto has_minimap_panel() -> bool
 {
-#if defined(TILES)
-    return true;
-#else
     return protocol_engine();
-#endif
 }
 } // namespace
 

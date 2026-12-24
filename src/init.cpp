@@ -74,7 +74,6 @@
 #include "requirements.h"
 #include "sdl/rotatable_symbols.h"
 #include "scenario.h"
-#include "sdltiles.h"
 #include "skill.h"
 #include "sounds.h"
 #include "speech.h"
@@ -104,11 +103,6 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
-
-#if defined(TILES)
-#  include "mod_tileset.h"
-#  include "tileset_loading.h"
-#endif
 
 namespace
 {
@@ -441,9 +435,6 @@ void DynamicDataLoader::initialize()
     add( "rotatable_symbol", &rotatable_symbols::load );
     add( "named_color", &RGBColor::load_named_color );
     add( "vehicle_blacklist", &vehicle_prototype::load_vehicle_blacklist );
-#if defined(TILES)
-    add( "mod_tileset", &load_mod_tileset );
-#else
     // No TILES - no tilesets, but the headless protocol engine lists them for its clients
     if( protocol_engine() ) {
         add( "mod_tileset", []( const JsonObject & jo, const std::string & /*src*/,
@@ -453,7 +444,6 @@ void DynamicDataLoader::initialize()
     } else {
         add( "mod_tileset", &load_ignored_type );
     }
-#endif
     for( const auto &[json_type, func] : generic_factory_base::get_all_loaders() ) {
         add( json_type, func );
     }
@@ -606,9 +596,6 @@ void DynamicDataLoader::unload_data()
     VehicleGroup::reset();
     l10n_data::unload_mod_catalogues();
     RGBColor::unload_names();
-#if defined(TILES)
-    reset_mod_tileset();
-#endif
 
     // Has to be cleaned last in case one of the above data collections
     // holds references to Lua functions or tables.
@@ -652,9 +639,6 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
             { _( "Overmap terrain" ), &overmap_terrains::finalize },
             { _( "Zone manager" ), &zone_manager::reset_manager },
             { _( "Vehicle prototypes" ), &vehicle_prototype::finalize },
-#if defined(TILES)
-            { _( "Tileset" ), &tileset_loading::load_for_active_world },
-#endif
             { _( "Monster groups" ), &MonsterGroup::finalize_all },
             { _( "Monster factions" ), &monfactions::finalize },
             { _( "Factions" ), &npc_factions::finalize },
@@ -663,9 +647,6 @@ void DynamicDataLoader::finalize_loaded_data( loading_ui &ui )
             { _( "Harvest lists" ), &harvest_list::finalize_all },
             { _( "Mutations" ), &mutation_branch::finalize_all },
             { _( "Localization" ), &l10n_data::load_mod_catalogues },
-#if defined(TILES)
-            { _( "Tileset" ), &load_tileset },
-#endif
         }
     };
 
@@ -813,13 +794,6 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
     }
 
     DynamicDataLoader &loader = DynamicDataLoader::get_instance();
-
-#if defined(TILES)
-    // The tileset loads last, but decoding its images can start now on idle threads.
-    tileset_loading::decode_images_ahead();
-    const auto discard_tileset_images = on_out_of_scope(
-                                            &tileset_loading::discard_images_decoded_ahead );
-#endif
 
     cata::lua_sidebar_widgets::clear_widgets();
     loader.lua = cata::make_wrapped_state();

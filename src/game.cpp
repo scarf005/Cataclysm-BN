@@ -166,7 +166,6 @@
 #include "safemode_ui.h"
 #include "salvage.h"
 #include "scenario.h"
-#include "sdltiles.h"
 #include "skill.h"
 #include "sounds.h"
 #include "start_location.h"
@@ -238,11 +237,7 @@
 
 class computer;
 
-#if defined(TILES)
-#include "cata_tiles.h"
-#endif // TILES
-
-#if !(defined(_WIN32) || defined(TILES))
+#if !defined(_WIN32)
 #include <langinfo.h>
 #include <cstring>
 #endif
@@ -578,7 +573,7 @@ void game::load_static_data()
     get_distraction_manager().load();
 }
 
-#if !(defined(_WIN32) || defined(TILES))
+#if !defined(_WIN32)
 // in ncurses_def.cpp, and as no-ops in the headless frontend
 void check_encoding();
 void ensure_term_size();
@@ -590,24 +585,18 @@ void game_ui::init_ui()
     static bool first_init = true;
 
     if( first_init ) {
-#if !(defined(_WIN32) || defined(TILES))
+#if !defined(_WIN32)
         check_encoding();
 #endif
 
         first_init = false;
 
-#if defined(TILES)
-        //class variable to track the option being active
-        //only set once, toggle action is used to change during game
-        pixel_minimap_option = get_option<bool>( "PIXEL_MINIMAP" );
-#else
         // The headless protocol engine draws the minimap as colored cells.
         if( protocol_engine() ) { pixel_minimap_option = get_option<bool>( "PIXEL_MINIMAP" ); }
-#endif // TILES
     }
 
     // First get TERMX, TERMY
-#if defined(TILES) || defined(_WIN32)
+#if defined(_WIN32)
     TERMX = get_terminal_width();
     TERMY = get_terminal_height();
 
@@ -640,71 +629,16 @@ void game_ui::init_ui()
 
 void game::toggle_fullscreen()
 {
-#if !defined(TILES)
     fullscreen = !fullscreen;
     mark_main_ui_adaptor_resize();
-#else
-    toggle_fullscreen_window();
-#endif
 }
 
 void game::toggle_pixel_minimap()
 {
-#if defined(TILES)
-    if( pixel_minimap_option ) {
-        clear_window_area( w_pixel_minimap );
-    }
-    pixel_minimap_option = !pixel_minimap_option;
-    mark_main_ui_adaptor_resize();
-#endif // TILES
 }
 
 void game::reload_tileset( [[maybe_unused]] const std::function<void( std::string )> &out )
 {
-#if defined(TILES)
-    // Disable UIs below to avoid accessing the tile context during loading.
-    ui_adaptor ui( ui_adaptor::disable_uis_below {} );
-    const auto tilesName = get_option<std::string>( "TILES" );
-    const auto omTilesName = get_option<std::string>( "OVERMAP_TILES" );
-    const auto saved_zoom = g->get_zoom();
-    try {
-        tilecontext->reinit();
-        std::vector<mod_id> dummy;
-        tilecontext->load_tileset(
-            tilesName,
-            world_generator->active_world ? world_generator->active_world->info->active_mod_order : dummy,
-            /*precheck=*/false,
-            /*force=*/true,
-            /*pump_events=*/true
-        );
-        tilecontext->do_tile_loading_report( out );
-    } catch( const std::exception &err ) {
-        popup( _( "Loading the tileset failed: %s" ), err.what() );
-    }
-    if( tilesName == omTilesName ) {
-        overmap_tilecontext = tilecontext;
-    } else {
-        try {
-            repoint_overmap_tilecontext();
-            std::vector<mod_id> dummy;
-            overmap_tilecontext->load_tileset(
-                omTilesName,
-                world_generator->active_world ? world_generator->active_world->info->active_mod_order : dummy,
-                /*precheck=*/false,
-                /*force=*/true,
-                /*pump_events=*/true
-            );
-            overmap_tilecontext->do_tile_loading_report( out );
-        } catch( const std::exception &err ) {
-            popup( _( "Loading the overmap tileset failed: %s" ), err.what() );
-        }
-    }
-    // Reload resets the tile context scale to its default; reapply the previous zoom explicitly
-    // even when the numeric zoom value did not change.
-    tileset_zoom = saved_zoom;
-    rescale_tileset( tileset_zoom );
-    g->mark_main_ui_adaptor_resize();
-#endif // TILES
 }
 
 // temporarily switch out of fullscreen for functions that rely
@@ -3785,7 +3719,7 @@ std::pair<tripoint_rel_ms, tripoint_rel_ms> game::mouse_edge_scrolling( input_co
     ( void ) ctxt;
     ( void ) speed;
     ( void ) iso;
-#if (defined TILES || defined _WIN32 || defined WINDOWS)
+#if defined(_WIN32) || defined(WINDOWS)
     const auto event = ctxt.get_raw_input();
     auto now = std::chrono::steady_clock::now();
     const auto throttled = now < last_mouse_edge_scroll + std::chrono::milliseconds( rate );
@@ -4004,10 +3938,6 @@ input_context get_default_mode_input_context()
 #if !defined(CATA_ANDROID_APP)
     ctxt.register_action( "toggle_fullscreen" );
 #endif
-#if defined(TILES)
-    ctxt.register_action( "toggle_pixel_minimap" );
-    ctxt.register_action( "toggle_zone_overlay" );
-#endif // TILES
     ctxt.register_action( "toggle_panel_adm" );
     ctxt.register_action( "reload_tileset" );
     ctxt.register_action( "toggle_auto_features" );
@@ -5093,15 +5023,7 @@ shared_ptr_fast<game::draw_callback_t>
                                         g->u.bub_pos().y() - getmaxy( g->w_terrain ) / 2 ) );
 
             tripoint_rel_ms offset;
-#if defined(TILES)
-            if( use_tiles ) {
-                offset = tripoint_rel_ms::zero(); //TILES
-            } else {
-#endif
-                offset = tripoint_rel_ms( offset2, 0 ); //CURSES
-#if defined(TILES)
-            }
-#endif
+            offset = tripoint_rel_ms( offset2, 0 ); //CURSES
 
             const tripoint_abs_ms start( std::min( zone_start->x(), zone_end->x() ),
                                          std::min( zone_start->y(), zone_end->y() ),
@@ -9360,12 +9282,6 @@ std::optional<tripoint_bub_ms> game::look_debug()
 void game::draw_look_around_cursor( const tripoint_bub_ms &lp, const visibility_variables &cache )
 {
     if( !liveview.is_enabled() ) {
-#if defined( TILES )
-        if( is_draw_tiles_mode() ) {
-            draw_cursor( lp );
-            return;
-        }
-#endif
         const auto view_center = u.bub_pos() + u.view_offset;
         visibility_type visibility = VIS_HIDDEN;
         const bool inbounds = m.inbounds( lp );
@@ -10846,15 +10762,7 @@ look_around_result game::look_around( bool show_window, tripoint_bub_ms &center,
         ui->on_screen_resize( [&]( ui_adaptor & ui ) {
             int panel_width = panel_manager::get_manager().get_current_layout().begin()->get_width();
 
-#if defined(TILES)
-            const int minimap_height_opt = get_option<int>( "PIXEL_MINIMAP_HEIGHT" );
-            const int minimap_height = minimap_height_opt > 0 ? minimap_height_opt : panel_width / 2;
-            int height = pixel_minimap_option
-                         ? TERMY - minimap_height
-                         : TERMY;
-#else
             int height = TERMY;
-#endif
 
             // If particularly small, base height on panel width irrespective of other elements.
             // Value here is attempting to get a square-ish result assuming 1x2 proportioned font.
@@ -10920,10 +10828,6 @@ look_around_result game::look_around( bool show_window, tripoint_bub_ms &center,
         ctxt.register_action( "zoom_in" );
         ctxt.register_action( "debug_tileset" );
     }
-#if defined(TILES)
-    ctxt.register_action( "toggle_pixel_minimap" );
-    ctxt.register_action( "toggle_zone_overlay" );
-#endif // TILES
 
     const int old_levz = get_levz();
 
@@ -10947,19 +10851,10 @@ look_around_result game::look_around( bool show_window, tripoint_bub_ms &center,
             std::string fast_scroll_text = string_format( _( "%s - %s" ),
                                            ctxt.get_desc( "TOGGLE_FAST_SCROLL" ),
                                            ctxt.get_action_name( "TOGGLE_FAST_SCROLL" ) );
-#if defined(TILES)
-            std::string pixel_minimap_text = string_format( _( "%s - %s" ),
-                                             ctxt.get_desc( "toggle_pixel_minimap" ),
-                                             ctxt.get_action_name( "toggle_pixel_minimap" ) );
-#endif // TILES
 
             center_print( w_info, getmaxy( w_info ) - 2, c_light_gray, extended_descr_text );
             mvwprintz( w_info, point( 1, getmaxy( w_info ) - 1 ), fast_scroll ? c_light_green : c_green,
                        fast_scroll_text );
-#if defined(TILES)
-            right_print( w_info, getmaxy( w_info ) - 1, 1, pixel_minimap_option ? c_light_green : c_green,
-                         pixel_minimap_text );
-#endif // TILES
 
             // print current position
             center_print( w_info, 1, c_white, string_format( _( "Cursor At: (%d,%d,%d)" ), lx, ly, lz ) );
@@ -10995,14 +10890,6 @@ look_around_result game::look_around( bool show_window, tripoint_bub_ms &center,
 
     is_looking = true;
     const auto prev_offset = u.view_offset;
-#if defined(TILES)
-    const float prev_tileset_zoom = tileset_zoom;
-    while( is_moving_zone && square_dist( start_point, end_point ) > 256 / get_zoom() &&
-           get_zoom() != 4 ) {
-        zoom_out();
-    }
-    mark_main_ui_adaptor_resize();
-#endif
     const auto position_of = []( const tripoint_bub_ms & position ) {
         return game_client::interaction_position{ .x = position.x(), .y = position.y(), .z = position.z() };
     };
@@ -11213,14 +11100,6 @@ look_around_result game::look_around( bool show_window, tripoint_bub_ms &center,
                           lp;
     }
 
-#if defined(TILES)
-    if( is_moving_zone && get_zoom() != prev_tileset_zoom ) {
-        // Reset the tileset zoom to the previous value
-        set_zoom( prev_tileset_zoom );
-        mark_main_ui_adaptor_resize();
-    }
-#endif
-
     return result;
 }
 
@@ -11351,131 +11230,46 @@ static void centerlistview( const tripoint_rel_ms &active_item_position, int ui_
 
 }
 
-#if defined(TILES)
-static constexpr int MAXIMUM_ZOOM_LEVEL = 4;
-static constexpr int MINIMUM_ZOOM_LEVEL = 64;
-
-static float calc_next_zoom( float cur_zoom, int direction )
-{
-    const int step_count = get_option<int>( "ZOOM_STEP_COUNT" );
-    const double nth_root_2 = std::pow( 2, 1. / step_count );
-    // What is our current zoom index:
-    // nth_root_2 ** step = cur_zoom
-    // log( nth_root_2 ** step ) = log( cur_zoom )
-    // step = log(cur_zoom) / log( nth_root_2 )
-    const double expected_cur_ndx = log( cur_zoom ) / log( nth_root_2 );
-
-    // Round to closest integer
-    const size_t zoom_level = std::round( expected_cur_ndx ) + direction;
-
-    // calculate next zoom value, and wrap if needed
-    double next_zoom = std::pow( nth_root_2, zoom_level );
-    if( next_zoom < MAXIMUM_ZOOM_LEVEL - 0.0001f ) {
-        next_zoom = MINIMUM_ZOOM_LEVEL;
-    } else if( next_zoom > MINIMUM_ZOOM_LEVEL + 0.0001f ) {
-        next_zoom = MAXIMUM_ZOOM_LEVEL;
-    }
-
-    return next_zoom;
-}
-
-#endif
 void game::zoom_out()
 {
-#if defined(TILES)
-    tileset_zoom = calc_next_zoom( tileset_zoom, -1 );
-    rescale_tileset( tileset_zoom );
-#endif
 }
 
 void game::zoom_out_overmap()
 {
-#if defined(TILES)
-    if( overmap_tileset_zoom > MAXIMUM_ZOOM_LEVEL ) {
-        overmap_tileset_zoom /= 2;
-    } else {
-        overmap_tileset_zoom = 64;
-    }
-    overmap_tilecontext->set_draw_scale( overmap_tileset_zoom );
-#endif
 }
 
 void game::zoom_in()
 {
-#if defined(TILES)
-    tileset_zoom = calc_next_zoom( tileset_zoom, 1 );
-    rescale_tileset( tileset_zoom );
-#endif
 }
 
 void game::zoom_in_overmap()
 {
-#if defined(TILES)
-    if( overmap_tileset_zoom == 64 ) {
-        overmap_tileset_zoom = MAXIMUM_ZOOM_LEVEL;
-    } else {
-        overmap_tileset_zoom *= 2;
-    }
-    overmap_tilecontext->set_draw_scale( overmap_tileset_zoom );
-#endif
 }
 
 auto game::reapply_overmap_zoom() -> void
 {
-#if defined(TILES)
-    // a failed in-game tileset reload can leave a context with no tileset loaded
-    if( use_tiles && use_tiles_overmap && overmap_tilecontext &&
-        overmap_tilecontext->current_tileset() ) {
-        overmap_tilecontext->set_draw_scale( overmap_tileset_zoom );
-    }
-#endif
 }
 
 auto game::reset_overmap_zoom() -> void
 {
-#if defined(TILES)
-    overmap_tileset_zoom = DEFAULT_TILESET_ZOOM;
-    reapply_overmap_zoom();
-#endif
 }
 
 void game::reset_zoom()
 {
-#if defined(TILES)
-    tileset_zoom = DEFAULT_TILESET_ZOOM;
-    rescale_tileset( tileset_zoom );
-#endif // TILES
 }
 
 void game::set_zoom( const float level )
 {
-#if defined(TILES)
-    if( tileset_zoom != level ) {
-        tileset_zoom = level;
-        rescale_tileset( tileset_zoom );
-    }
-#else
     static_cast<void>( level );
-#endif // TILES
 }
 
 auto game::reapply_zoom() -> void
 {
-#if defined(TILES)
-    // rescale unconditionally: a shared overmap context may have changed the scale behind our back
-    if( use_tiles && tilecontext ) {
-        rescale_tileset( tileset_zoom );
-    }
-#endif
 }
 
 float game::get_zoom() const
 {
-#if defined(TILES)
-    return tileset_zoom;
-#else
     return DEFAULT_TILESET_ZOOM;
-#endif
 }
 
 int game::get_moves_since_last_save() const
@@ -11488,38 +11282,6 @@ int game::get_user_action_counter() const
     return user_action_counter;
 }
 
-#if defined(TILES)
-bool game::take_screenshot( const std::string &path ) const
-{
-    return save_screenshot( path );
-}
-
-bool game::take_screenshot() const
-{
-    // check that the current '<world>/screenshots' directory exists
-    std::string map_directory = get_active_world()->info->folder_path() + "/screenshots/";
-    assure_dir_exist( map_directory );
-
-    // build file name: <map_dir>/screenshots/[<character_name>]_<date>.png
-    // Date format is a somewhat ISO-8601 compliant GMT time date (except for some characters that wouldn't pass on most file systems like ':').
-    std::time_t time = std::time( nullptr );
-    std::stringstream date_buffer;
-    date_buffer << std::put_time( std::gmtime( &time ), "%F_%H-%M-%S_%z" );
-    const std::string tmp_file_name = string_format( "[%s]_%s.png", get_player_character().get_name(),
-                                      date_buffer.str() );
-    const std::string file_name = ensure_valid_file_name( tmp_file_name );
-    const std::string current_file_path = map_directory + file_name;
-
-    // Take a screenshot of the viewport.
-    if( take_screenshot( current_file_path ) ) {
-        popup( _( "Successfully saved your screenshot to: %s" ), map_directory );
-        return true;
-    } else {
-        popup( _( "An error occurred while trying to save the screenshot." ) );
-        return false;
-    }
-}
-#else
 bool game::take_screenshot( const std::string &/*path*/ ) const
 {
     popup( _( "This binary was not compiled with tiles support." ) );
@@ -11531,7 +11293,6 @@ bool game::take_screenshot() const
     popup( _( "This binary was not compiled with tiles support." ) );
     return false;
 }
-#endif
 
 //helper method so we can keep list_items shorter
 void game::reset_item_list_state( const catacurses::window &window, int height,
@@ -15037,11 +14798,6 @@ void game::resize_reality_bubble_to( int new_size )
     const auto discard_bubble_sized_state = []() {
         // Discard pathfinding objects sized for the old bubble.
         Pathfinding::clear_pool();
-#if defined(TILES)
-        if( tilecontext ) {
-            tilecontext->reset_minimap();
-        }
-#endif
     };
     if( reading_save ) {
         discard_bubble_sized_state();
@@ -15198,9 +14954,6 @@ void game::update_performance_bubble()
 
 void game::on_options_changed()
 {
-#if defined(TILES)
-    tilecontext->on_options_changed();
-#endif
     // Only rebuild distribution grids when an actual game world is loaded.
     // grid_trackers_ hold stale tracked_submaps_ after quitting to the main
     // menu, which would cause make_distribution_grid_at() to dereference a
