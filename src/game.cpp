@@ -1022,6 +1022,13 @@ bool game::start_game()
     refresh_display();
 
     load_master();
+    // A retry drops the overmaps, and with them this record of the world. Keep it as it was read,
+    // without the specials of a failed try.
+    const auto recorded_specials = get_overmapbuffer( current_dimension_id_ ).unique_specials()
+    | std::views::transform( []( const std::string & id ) {
+        return overmap_special_id( id );
+    } )
+    | std::ranges::to<std::vector>();
 
     // Populate the overworld dimension_info so get_current_dimension_info() is valid
     // from the very start of a new game.  Use the "default" world_type from JSON so
@@ -1048,7 +1055,7 @@ bool game::start_game()
 
     // Overmap and map seeds include the reroll count. Count each retry, so that the retry generates
     // another map. The game seed stays, because the weather and the forests of saved overmaps use it.
-    const auto query_gen_failed = [this]() -> bool {
+    const auto query_gen_failed = [this, &recorded_specials]() -> bool {
         const auto retry = query_yn(
             _( "Try again?\n\nIt may require several attempts until the game finds a valid starting location." ) );
         map_rerolls_ += retry ? 1 : 0;
@@ -1058,8 +1065,14 @@ bool game::start_game()
             // this point; no dimension travel has occurred, so primary == active.
             MAPBUFFER.clear();
             get_overmapbuffer( current_dimension_id_ ).clear();
+            get_overmapbuffer( current_dimension_id_ ).claim_unique_specials( recorded_specials );
             // The server holds the notes of the dropped overmaps, and would give them to the new ones.
-            overmap_notes::discard( current_dimension_id_ );
+            try {
+                overmap_notes::discard( current_dimension_id_ );
+            } catch( const std::exception &err ) {
+                ::popup( _( "The game cannot start: %s" ), err.what() );
+                return false;
+            }
         }
         return retry;
     };

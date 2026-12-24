@@ -8,6 +8,7 @@
 #include "overmap/overmapbuffer_registry.h"
 #include "state_helpers.h"
 #include "type_id.h"
+#include "world.h"
 
 namespace {
 
@@ -25,6 +26,18 @@ template <typename Tag, typename Tag::type Member> struct native_test_member {
     friend auto native_member(Tag /*tag*/) -> typename Tag::type { return Member; }
 };
 template struct native_test_member<start_game_member, &game::start_game>;
+/// Writes the record of the world, which `start_game` reads back.
+struct save_master_member {
+    using type = auto (game::*)() -> bool;
+    friend auto native_member(save_master_member) -> type;
+};
+template struct native_test_member<save_master_member, &game::save_factions_missions_npcs>;
+
+auto save_master() -> void {
+    g->get_active_world()->start_save_tx();
+    REQUIRE((g.get()->*native_member(save_master_member{}))());
+    g->get_active_world()->commit_save_tx();
+}
 
 } // namespace
 
@@ -32,7 +45,8 @@ template struct native_test_member<start_game_member, &game::start_game>;
 /// try again. The retry used to prepare a map at the invalid place first, which reads outside the
 /// map caches of a boarded start. Answer "yes" once and "no" once: the game must ask twice and
 /// give up. A note of the first attempt, as map generation makes them, must not be on the map of
-/// the second one, which is made after the game dropped the first.
+/// the second one, which is made after the game dropped the first. A unique special that the world
+/// has placed before must stay recorded, or it could be placed a second time.
 TEST_CASE("a boarded start that finds no place tries again", "[new_game][start_location][slow]") {
     using namespace client_screen_test;
     clear_all_state();
@@ -43,7 +57,15 @@ TEST_CASE("a boarded start that finds no place tries again", "[new_game][start_l
         you.start_location = location;
         you.random_start_location = random;
         clear_all_state();
+        ACTIVE_OVERMAP_BUFFER.clear();
+        save_master();
     });
+    const auto placed = overmap_special_id("test_special_args");
+    ACTIVE_OVERMAP_BUFFER.clear();
+    ACTIVE_OVERMAP_BUFFER.claim_unique_specials({placed});
+    save_master();
+    // Only the saved record can bring it back.
+    ACTIVE_OVERMAP_BUFFER.clear();
     you.start_location = start_location_id("test_sloc_unplaced");
     you.random_start_location = false;
 
@@ -71,4 +93,5 @@ TEST_CASE("a boarded start that finds no place tries again", "[new_game][start_l
     // The second search made this overmap again and asked the server for its notes.
     ACTIVE_OVERMAP_BUFFER.get_om_global(noted);
     CHECK_FALSE(ACTIVE_OVERMAP_BUFFER.has_note(noted));
+    CHECK(ACTIVE_OVERMAP_BUFFER.contains_unique_special(placed));
 }
