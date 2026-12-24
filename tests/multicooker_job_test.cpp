@@ -1,6 +1,8 @@
 #include "active_tile_data_def.h"
 #include "avatar.h"
 #include "calendar.h"
+#include "cata_utility.h"
+#include "catalua.h"
 #include "catalua/catalua_impl.h"
 #include "catalua_sol.h"
 #include "catch/catch.hpp"
@@ -15,6 +17,7 @@
 #include "overmap/overmapbuffer_registry.h"
 #include "recipe.h"
 #include "state_helpers.h"
+#include "type_id.h"
 
 #include <string>
 
@@ -33,15 +36,25 @@ struct cooker_setup {
     tripoint_bub_ms pos;
 };
 
-/// Calls a function of the Lua module that keeps the jobs of multicookers.
+/// The Lua module that keeps the jobs of multicookers. Scripts can load modules only while the mod
+/// that holds them loads.
+auto load_job_module() -> sol::table {
+    auto& state = *DynamicDataLoader::get_instance().lua;
+    const auto done = on_out_of_scope([&state]() { cata::clear_mod_being_loaded(state); });
+    cata::set_mod_being_loaded(state, mod_id("bn"));
+    return state.lua.safe_script("return require('lua/multicooker')").get<sol::table>();
+}
+
+/// Calls a function of that module.
 auto call_job(const std::string& function, const tripoint_bub_ms& pos) -> sol::object {
     auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    lua["test_cooker"] = load_job_module();
     lua["test_cooker_pos"] = pos;
     auto result = lua.safe_script(
-        "return require('lua/multicooker')." + function
-        + "({ pos = test_cooker_pos, recipe = RecipeId.new('" + recipe_meat_cooked.str()
-        + "'), batch = 1 })");
+        "return test_cooker." + function + "({ pos = test_cooker_pos, recipe = RecipeId.new('"
+        + recipe_meat_cooked.str() + "'), batch = 1 })");
     lua["test_cooker_pos"] = sol::lua_nil;
+    lua["test_cooker"] = sol::lua_nil;
     return result.get<sol::object>();
 }
 
@@ -52,8 +65,10 @@ auto start_job(const cooker_setup& setup) -> bool {
 auto end_job(const cooker_setup& setup) -> void {
     auto& lua = DynamicDataLoader::get_instance().lua->lua;
     lua["test_cooker_pos"] = setup.pos;
-    lua.safe_script("require('lua/multicooker').end_job(test_cooker_pos)");
+    lua["test_cooker"] = load_job_module();
+    lua.safe_script("test_cooker.end_job(test_cooker_pos)");
     lua["test_cooker_pos"] = sol::lua_nil;
+    lua["test_cooker"] = sol::lua_nil;
 }
 
 auto job_duration(const cooker_setup& setup) -> time_duration {
