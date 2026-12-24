@@ -1044,7 +1044,6 @@ void Item_factory::init()
     add_iuse( "BOLTCUTTERS", &iuse::boltcutters );
     add_iuse( "TOW_ATTACH", &iuse::tow_attach );
     add_iuse( "CABLE_ATTACH", &iuse::cable_attach );
-    add_iuse( "CAMERA", &iuse::camera );
     add_iuse( "CAPTURE_MONSTER_ACT", &iuse::capture_monster_act );
     add_iuse( "CAPTURE_MONSTER_VEH", &iuse::capture_monster_veh );
     add_iuse( "DIVE_TANK", &iuse::dive_tank );
@@ -1052,7 +1051,6 @@ void Item_factory::init()
     add_iuse( "DISASSEMBLE", &iuse::disassemble );
     add_iuse( "CRAFT", &iuse::craft );
     add_iuse( "EHANDCUFFS", &iuse::ehandcuffs );
-    add_iuse( "EINKTABLETPC", &iuse::einktabletpc );
     add_iuse( "FIRECRACKER", &iuse::firecracker );
     add_iuse( "FIRECRACKER_ACT", &iuse::firecracker_act );
     add_iuse( "FIRECRACKER_PACK", &iuse::firecracker_pack );

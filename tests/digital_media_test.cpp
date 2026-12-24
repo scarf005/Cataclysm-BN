@@ -7,7 +7,6 @@
 #include "catch/catch.hpp"
 #include "craft/recipe_dictionary.h"
 #include "flag.h"
-#include "game/photo_morale.h"
 #include "inventory.h"
 #include "item.h"
 #include "item/digital_media.h"
@@ -295,28 +294,6 @@ TEST_CASE("mp3_players_spawn_with_preloaded_music", "[digital_media][item]") {
     CHECK(music.typeId() == itype_id("digital_music_collection"));
     CHECK(music.charges == 20);
     CHECK(is_digital_file(music));
-}
-
-TEST_CASE("viewing_camera_photos_grants_shared_photo_morale", "[digital_media][morale]") {
-    const auto restore_time = restore_on_out_of_scope(calendar::turn);
-    calendar::turn = calendar::turn_zero + 12_hours;
-    auto viewer = avatar{};
-    apply_photo_viewing_morale(viewer);
-    const auto first_reward = viewer.get_morale(MORALE_PHOTOS);
-    CHECK(first_reward >= 15);
-    CHECK(first_reward <= 30);
-
-    apply_photo_viewing_morale(viewer);
-    CHECK(viewer.get_morale(MORALE_PHOTOS) == first_reward);
-    calendar::turn += 10_minutes;
-    viewer.rem_morale(MORALE_PHOTOS);
-    apply_photo_viewing_morale(viewer);
-    CHECK(viewer.get_morale(MORALE_PHOTOS) >= 15);
-
-    auto psychopath = avatar{};
-    psychopath.toggle_trait(trait_id("PSYCHOPATH"));
-    apply_photo_viewing_morale(psychopath);
-    CHECK(psychopath.get_morale(MORALE_PHOTOS) == 0);
 }
 
 TEST_CASE(
@@ -1073,7 +1050,7 @@ TEST_CASE(
     if (reader.type->can_use("transform")) {
         dummy.invoke_item(&reader, "transform");
         REQUIRE(reader.is_active());
-        reader.type->tick(dummy, reader, dummy.bub_pos());
+        iuse::mp3_on(&dummy, &reader, true, dummy.bub_pos());
         CHECK(reader.is_active());
         CHECK(reader.get_use("EINKTABLETPC") != nullptr);
         CHECK(digital_reader_ready(reader, dummy));

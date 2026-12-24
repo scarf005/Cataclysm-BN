@@ -30,6 +30,8 @@ void cata::detail::reg_ui_elements( sol::state &lua )
         luna::set_fx( ut, "footer", []( uilist & ui, const std::string & text ) { ui.footer_text = text; } );
         DOC( "Puts a lower box. Footer or entry desc appears on it." );
         luna::set_fx( ut, "desc_enabled", []( uilist & ui, bool value ) { ui.desc_enabled = value; } );
+        DOC( "Whether the cursor can rest on disabled entries, to show why they are disabled." );
+        luna::set_fx( ut, "hilight_disabled", []( uilist & ui, bool value ) { ui.hilight_disabled = value; } );
         DOC( "Adds an entry. `string` is its name, and `int` is what it returns. If `int` is `-1`, the number is decided orderly." );
         luna::set_fx( ut, "add", []( uilist & ui, int retval, const std::string & text ) { ui.addentry( retval, true, MENU_AUTOASSIGN, text ); } );
         DOC( "Adds an entry with desc(second `string`). `desc_enabled(true)` is required for showing desc." );

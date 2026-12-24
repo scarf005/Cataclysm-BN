@@ -69,8 +69,6 @@ int toolmod_attach( player *, item *, bool, const tripoint_bub_ms & );
 int robotcontrol( player *, item *, bool, const tripoint_bub_ms & );
 // Helper for validating a potential taget of robot control
 bool robotcontrol_can_target( player *, const monster & );
-int einktabletpc( player *, item *, bool, const tripoint_bub_ms & );
-int camera( player *, item *, bool, const tripoint_bub_ms & );
 int ehandcuffs( player *, item *, bool, const tripoint_bub_ms & );
 int foodperson( player *, item *, bool, const tripoint_bub_ms & );
 int tow_attach( player *, item *, bool, const tripoint_bub_ms & );

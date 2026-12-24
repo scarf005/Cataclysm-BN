@@ -311,7 +311,8 @@ auto lua_radio_stations(sol::this_state state) -> sol::table {
     for (const auto& station : get_active_overmapbuffer().find_all_radio_stations()) {
         out.add(lua.create_table_with(
             "frequency", station.tower->frequency, "strength", station.signal_strength, "pos",
-            tripoint_abs_sm(station.abs_sm_pos, get_avatar().abs_sm_pos().z()), "message",
+            tripoint_abs_sm(station.abs_sm_pos, get_avatar().abs_sm_pos().z()), "direction",
+            direction_from(get_avatar().abs_sm_pos().xy(), station.abs_sm_pos), "message",
             station.tower->message, "is_weather_radio",
             station.tower->type == radio_type::WEATHER_RADIO, "is_broadcast",
             station.tower->type == radio_type::MESSAGE_BROADCAST));
@@ -415,11 +416,11 @@ auto cata::detail::reg_game_api_devices(luna::userlib& lib) -> void {
     DOC_RETURNS("ItemUse[]");
     luna::set_fx(lib, "get_item_uses", &lua_item_uses);
     DOC("Lets a character run a use action of an item, with what it costs.");
-    DOC_PARAMS("who: Character", "opts: { item: Item, use: string }");
+    DOC_PARAMS("who: Character", "opts: { item: Item, action: string }");
     luna::set_fx(lib, "invoke_item", [](Character& who, const sol::table& opts) -> void {
-        static constexpr auto known = std::to_array<std::string_view>({"item", "use"});
+        static constexpr auto known = std::to_array<std::string_view>({"item", "action"});
         cata::reject_unknown_options("gapi.invoke_item", opts, known);
-        who.as_player()->invoke_item(&opts.get<item&>("item"), opts.get<std::string>("use"));
+        who.as_player()->invoke_item(&opts.get<item&>("item"), opts.get<std::string>("action"));
     });
     DOC("Lets the avatar read a book. Returns whether it started.");
     luna::set_fx(lib, "read", [](item& book) -> bool { return get_avatar().read(&book); });
@@ -493,11 +494,16 @@ auto cata::detail::reg_game_api_devices(luna::userlib& lib) -> void {
     DOC("@field frequency integer");
     DOC("@field strength integer How well it is received. More is better.");
     DOC("@field pos TripointAbsSm");
+    DOC("@field direction Direction Where it is from the avatar.");
     DOC("@field message string");
     DOC("@field is_broadcast boolean Whether it sends `message`.");
     DOC("@field is_weather_radio boolean Whether it sends the forecast for its place.");
     DOC_RETURNS("RadioStation[]");
     luna::set_fx(lib, "get_radio_stations", &lua_radio_stations);
+    DOC("Radiation of a tile in mSv per hour.");
+    luna::set_fx(lib, "get_radiation", [](const tripoint_bub_ms& pos) -> int {
+        return get_map().get_radiation(pos);
+    });
     DOC("The weather forecast for the area around a place.");
     luna::set_fx(lib, "get_weather_forecast", [](const tripoint_abs_sm& pos) -> std::string {
         return weather_forecast(pos.xy());

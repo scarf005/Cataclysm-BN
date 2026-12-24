@@ -117,8 +117,11 @@ auto reg_tile_work( sol::usertype<Tile> &ut ) -> void
         return tile.has_curtains() ? sol::make_optional( tile.curtain_transform ) : sol::nullopt;
     } );
     DOC( "Whether examining it runs this action of the base game, such as `cardreader`." );
-    luna::set_fx( ut, "has_examine_action", []( const Tile & tile, const std::string & name ) -> bool {
-        return iexamine::has_action( tile, name );
+    luna::set_fx( ut, "has_examine_action", []( const Tile & tile, const std::string & name,
+    sol::this_state lua ) -> bool {
+        // C++ does not know the name of an action that Lua defines, and would report an error.
+        const auto in_lua = sol::state_view( lua )["game"]["examine_functions"][name].valid();
+        return in_lua && tile.examine != &iexamine::lua_examine ? false : iexamine::has_action( tile, name );
     } );
     DOC( "Text of `message` in its JSON, which some examine actions show. Empty if there is none." );
     luna::set_fx( ut, "examine_message", []( const Tile & tile ) -> std::string { return tile.message.empty() ? std::string{} : _( tile.message ); } );
