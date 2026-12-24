@@ -1,11 +1,9 @@
 -- What several monster attacks share.
 
-local common = {}
-
----Whether a chance of one in `chance` comes up.
----@param chance integer
----@return boolean
-function common.one_in(chance) return chance <= 1 or gapi.rng(0, chance - 1) == 0 end
+local common = {
+  one_in = require("lua/lib/random").one_in,
+  fill = require("lua/lib/text").fill,
+}
 
 ---@param number integer
 ---@param sides integer
@@ -16,16 +14,6 @@ function common.dice(number, sides)
     sum = sum + gapi.rng(1, sides)
   end
   return sum
-end
-
----Puts values into a text. The text may number its places, as in `%1$s`, so that a translation can reorder them.
----@param text string
----@param ... string|integer
----@return string
-function common.fill(text, ...)
-  if not text:find("%%%d%$") then return string.format(text, ...) end
-  local values = { ... }
-  return (text:gsub("%%(%d)%$[sd]", function(index) return tostring(values[tonumber(index) or 0]) end))
 end
 
 ---Drops the fraction of a number.

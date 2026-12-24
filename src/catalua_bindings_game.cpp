@@ -1337,8 +1337,6 @@ void cata::detail::reg_game_api( sol::state &lua )
     luna::set_fx( lib, "body_part_name", []( const bodypart_id & part ) -> std::string { return body_part_name( part ); } );
     DOC( "Translated name of a body part as the object of a sentence. Some languages change it there." );
     luna::set_fx( lib, "body_part_name_accusative", []( const bodypart_id & part ) -> std::string { return body_part_name_accusative( part ); } );
-    DOC( "Writes a sentence of the memorial, by its id, into the memorial of the avatar." );
-    luna::set_fx( lib, "add_memorial", []( const std::string & sentence ) -> void { records::remember( sentence ); } );
 
     DOC( "The points up to this far away, nearest first." );
     luna::set_fx( lib, "closest_points_first", []( const tripoint_bub_ms & center, int radius ) {

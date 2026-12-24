@@ -10,9 +10,8 @@ local body_mouth = BodyPartTypeId.new("mouth")
 
 local season_winter = 3
 
----@param chance integer
----@return boolean
-local one_in = function(chance) return gapi.rng(0, chance - 1) == 0 end
+local one_in = require("lua/lib/random").one_in
+local fill = require("lua/lib/text").fill
 
 ---@param map Map
 ---@param pos TripointBubMs
@@ -51,19 +50,6 @@ end
 ---@param text string
 local tell = function(user, text)
   if user:is_avatar() then gapi.add_msg(text) end
-end
-
----Fills the numbered places of a text, such as `%1$s` or `%2$.3f`, which a translation can reorder.
----@param text string
----@return string
-local fill = function(text, ...)
-  local values = { ... }
-  return (
-    text:gsub(
-      "%%(%d)%$([%d%.]*%a)",
-      function(index, format) return string.format("%" .. format, values[math.tointeger(index)]) end
-    )
-  )
 end
 
 ---The first tile next to `pos`, or `pos` itself, that has this flag. Nil if there is none.

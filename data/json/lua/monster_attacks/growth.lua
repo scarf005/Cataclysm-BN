@@ -393,7 +393,7 @@ local function open_gateway(z, you)
   you:set_mutation(trait_thresh_marloss)
   -- We only show you the door.  You walk through it on your own.
   gapi.get_map():set_ter_at(you:get_pos_ms(), ter("t_marloss"))
-  gapi.add_memorial("shown_gateway")
+  gapi.remember("shown_gateway")
   gapi.add_msg(
     MsgType.good,
     locale.gettext("You wake up in a marloss bush.  Almost *cradled* in it, actually, as though it grew there for you.")
