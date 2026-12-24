@@ -816,7 +816,6 @@ class npc : public player
         /// What `print_info` prints, a fact per line.
         auto info_facts() const -> std::vector<engine_client::fact>;
         std::string opinion_text() const;
-        int faction_display( const catacurses::window &fac_w, int width ) const;
 
         // Interaction with the player
         void form_opinion( const Character &u );

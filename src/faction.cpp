@@ -25,7 +25,6 @@
 #include "text_snippets.h"
 #include "translations.h"
 #include "type_id.h"
-#include "ui_manager.h"
 
 #include <array>
 #include <bitset>
@@ -362,10 +361,6 @@ auto faction_facts( const faction &fac ) -> std::vector<std::string>
 struct follower_line {
     std::string text;
     nc_color color = c_light_gray;
-    /// Columns right of the pane's left edge.
-    int indent = 0;
-    /// The text folds over as many rows as it needs, and a blank row follows it.
-    bool folds = false;
 };
 /// What the follower pane says of a follower, and how the avatar can reach them.
 struct follower_card {
@@ -459,7 +454,7 @@ auto follower_card_of( const npc &follower ) -> follower_card
          thirst_pair.second );
     add( _( "Fatigue: " ) + ( fatigue_pair.first.empty() ? nominal : fatigue_pair.first ),
          fatigue_pair.second );
-    card.lines.push_back( { .text = _( "Wielding: " ) + follower.primary_weapon().tname(), .color = c_white, .folds = true } );
+    card.lines.push_back( { .text = _( "Wielding: " ) + follower.primary_weapon().tname(), .color = c_white } );
 
     const auto skillslist = Skill::get_skills_sorted_by( [&]( const Skill & a, const Skill & b ) {
         const int level_a = follower.get_skill_level( a.ident() );
@@ -482,8 +477,8 @@ auto follower_card_of( const npc &follower ) -> follower_card
                                   follower.best_skill().obj().name(), follower.best_skill_level() );
     add( best_skill_text, col );
     add( best_three_noncombat + skill_strs[0], col );
-    card.lines.push_back( { .text = skill_strs[1], .color = col, .indent = 20 } );
-    card.lines.push_back( { .text = skill_strs[2], .color = col, .indent = 20 } );
+    card.lines.push_back( { .text = skill_strs[1], .color = col } );
+    card.lines.push_back( { .text = skill_strs[2], .color = col } );
     return card;
 }
 
@@ -496,50 +491,8 @@ auto follower_text( const follower_card &card ) -> std::string
 }
 } // namespace
 
-void faction::faction_display( const catacurses::window &fac_w, const int width ) const
-{
-    auto y = 2;
-    for( const auto &fact : faction_facts( *this ) ) {
-        mvwprintz( fac_w, point( width, ++y ), c_light_gray, fact );
-    }
-    fold_and_print( fac_w, point( width, ++y ), getmaxx( fac_w ) - width - 2, c_light_gray, _( desc ) );
-}
-
-auto npc::faction_display( const catacurses::window &fac_w, const int width ) const -> int
-{
-    const auto card = follower_card_of( *this );
-    auto y = 2;
-    for( const auto &line : card.lines ) {
-        ++y;
-        if( line.folds ) {
-            y += fold_and_print( fac_w, point( width + line.indent, y ), getmaxx( fac_w ) - width - 2,
-                                 line.color, line.text );
-        } else {
-            mvwprintz( fac_w, point( width + line.indent, y ), line.color, line.text );
-        }
-    }
-    return card.reach;
-}
-
 void faction_manager::display() const
 {
-    catacurses::window w_missions;
-    int entries_per_page = 0;
-
-    ui_adaptor ui;
-    ui.on_screen_resize( [&]( ui_adaptor & ui ) {
-        const point term( TERMY > FULL_SCREEN_HEIGHT ? ( TERMY - FULL_SCREEN_HEIGHT ) / 2 : 0,
-                          TERMX > FULL_SCREEN_WIDTH ? ( TERMX - FULL_SCREEN_WIDTH ) / 2 : 0 );
-
-        w_missions = catacurses::newwin( FULL_SCREEN_HEIGHT, FULL_SCREEN_WIDTH,
-                                         point( term.y, term.x ) );
-
-        entries_per_page = FULL_SCREEN_HEIGHT - 4;
-
-        ui.position_from_window( w_missions );
-    } );
-    ui.mark_resize();
-
     enum class tab_mode : int {
         TAB_FOLLOWERS = 0,
         TAB_OTHERFACTIONS,
@@ -576,131 +529,6 @@ void faction_manager::display() const
 
     std::vector<mtype_id> creatures; // Creatures we've recorded
     mtype_id cur_creature = mtype_id::NULL_ID();
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        werase( w_missions );
-
-        for( int i = 3; i < FULL_SCREEN_HEIGHT - 1; i++ ) {
-            mvwputch( w_missions, point( 30, i ), BORDER_COLOR, LINE_XOXO );
-        }
-
-        const std::vector<std::pair<tab_mode, std::string>> tabs = {
-            { tab_mode::TAB_FOLLOWERS, _( "YOUR FOLLOWERS" ) },
-            { tab_mode::TAB_OTHERFACTIONS, _( "OTHER FACTIONS" ) },
-            { tab_mode::TAB_LORE, _( "LORE" ) },
-            { tab_mode::TAB_CREATURES, _( "CREATURES" ) },
-        };
-        draw_tabs( w_missions, tabs, tab );
-        draw_border_below_tabs( w_missions );
-
-        mvwputch( w_missions, point( 30, 2 ), BORDER_COLOR,
-                  tab == tab_mode::TAB_FOLLOWERS ? ' ' : LINE_OXXX ); // ^|^
-        mvwputch( w_missions, point( 30, FULL_SCREEN_HEIGHT - 1 ), BORDER_COLOR, LINE_XXOX ); // _|_
-        const nc_color col = c_white;
-
-        // entries_per_page * page number
-        const size_t top_of_page = entries_per_page * ( selection / entries_per_page );
-
-        switch( tab ) {
-            case tab_mode::TAB_FOLLOWERS: {
-                const std::string no_ally = _( "You have no followers" );
-                if( !followers.empty() ) {
-                    draw_scrollbar( w_missions, selection, entries_per_page, active_vec_size,
-                                    point( 0, 3 ) );
-                    for( size_t i = top_of_page; i < active_vec_size; i++ ) {
-                        const int y = i - top_of_page + 3;
-                        trim_and_print( w_missions, point( 1, y ), 28, selection == i ? hilite( col ) : col,
-                                        followers[i]->disp_name() );
-                    }
-                    if( npc_ ) {
-                        int retval = npc_->faction_display( w_missions, 31 );
-                        if( retval == 2 ) {
-                            radio_interactable = true;
-                        } else if( retval == 1 ) {
-                            interactable = true;
-                        }
-                    } else {
-                        mvwprintz( w_missions, point( 31, 4 ), c_light_red, no_ally );
-                    }
-                    break;
-                } else {
-                    mvwprintz( w_missions, point( 31, 4 ), c_light_red, no_ally );
-                }
-            }
-            break;
-            case tab_mode::TAB_OTHERFACTIONS: {
-                const std::string no_fac = _( "You don't know of any factions." );
-                if( active_vec_size > 0 ) {
-                    draw_scrollbar( w_missions, selection, entries_per_page, active_vec_size,
-                                    point( 0, 3 ) );
-                    for( size_t i = top_of_page; i < active_vec_size; i++ ) {
-                        const int y = i - top_of_page + 3;
-                        trim_and_print( w_missions, point( 1, y ), 28, selection == i ? hilite( col ) : col,
-                                        _( valfac[i]->name ) );
-                    }
-                    if( cur_fac ) {
-                        cur_fac->faction_display( w_missions, 31 );
-                    } else {
-                        mvwprintz( w_missions, point( 31, 4 ), c_light_red, no_fac );
-                    }
-                    break;
-                } else {
-                    mvwprintz( w_missions, point( 31, 4 ), c_light_red, no_fac );
-                }
-            }
-            break;
-            case tab_mode::TAB_LORE: {
-                const std::string no_lore = _( "You haven't learned anything about the world." );
-                if( active_vec_size > 0 ) {
-                    draw_scrollbar( w_missions, selection, entries_per_page, active_vec_size,
-                                    point( 0, 3 ) );
-                    for( size_t i = top_of_page; i < active_vec_size && i < top_of_page + entries_per_page; i++ ) {
-                        const int y = i - top_of_page + 3;
-                        trim_and_print( w_missions, point( 1, y ), 28, selection == i ? hilite( col ) : col,
-                                        _( lore[i].second ) );
-                    }
-                    if( snippet != nullptr ) {
-                        int y = 2;
-                        fold_and_print( w_missions, point( 31, ++y ), getmaxx( w_missions ) - 31 - 2, c_light_gray,
-                                        SNIPPET.get_snippet_by_id( snippet->first ).value().translated() );
-                    } else {
-                        mvwprintz( w_missions, point( 31, 4 ), c_light_red, no_lore );
-                    }
-                    break;
-                } else {
-                    mvwprintz( w_missions, point( 31, 4 ), c_light_red, no_lore );
-                }
-            }
-            break;
-            case tab_mode::TAB_CREATURES: {
-                const std::string no_creatures =
-                    _( "You haven't recorded sightings of any creatures.  Taking photos can be a good way to keep track of them." );
-                const int w = getmaxx( w_missions ) - 31 - 2;
-                if( active_vec_size > 0 ) {
-                    draw_scrollbar( w_missions, selection, entries_per_page, active_vec_size,
-                                    point( 0, 3 ) );
-                    for( size_t i = top_of_page; i < active_vec_size && i < top_of_page + entries_per_page; i++ ) {
-                        const int y = i - top_of_page + 3;
-                        trim_and_print( w_missions, point( 1, y ), 28, selection == i ? hilite( col ) : col,
-                                        string_format( "%s  %s", colorize( creatures[i]->sym,
-                                                       selection == i ? hilite( creatures[i]->color ) : creatures[i]->color ),
-                                                       creatures[i]->nname() ) );
-                    }
-                    if( !cur_creature.is_null() ) {
-                        cur_creature->faction_display( w_missions, point( 31, 3 ), w );
-                    } else {
-                        fold_and_print( w_missions, point( 31, 4 ), w, c_light_red, no_creatures );
-                    }
-                    break;
-                } else {
-                    fold_and_print( w_missions, point( 31, 4 ), w, c_light_red, no_creatures );
-                }
-            }
-            default:
-                break;
-        }
-        wnoutrefresh( w_missions );
-    } );
 
     for( const auto &elem : get_avatar().get_snippets() ) {
         std::optional<translation> name = SNIPPET.get_name_by_id( elem );
@@ -792,7 +620,8 @@ void faction_manager::display() const
                 }
                 detail = !cur_creature.is_null() && selection < creatures.size() ?
                          string_format( "%s  %s", colorize( cur_creature->sym, cur_creature->color ),
-                                        cur_creature->nname() ) + "\n\n" + cur_creature->get_description() : std::string{};
+                                        cur_creature->nname() ) + "\n\n" + join( cur_creature->fact_lines(), "\n" ) + "\n\n" +
+                         cur_creature->get_description() : std::string{};
                 empty = _( "You haven't recorded sightings of any creatures.  Taking photos can be a good way to keep track of them." );
                 break;
             default:
@@ -858,9 +687,7 @@ void faction_manager::display() const
         }
         npc_ = nullptr;
         cur_fac = nullptr;
-        interactable = false;
         snippet = nullptr;
-        radio_interactable = false;
 
         if( tab < tab_mode::FIRST_TAB || tab >= tab_mode::NUM_TABS ) {
             debugmsg( "The sanity check failed because tab=%d", static_cast<int>( tab ) );
@@ -890,7 +717,10 @@ void faction_manager::display() const
             active_vec_size = creatures.size();
         }
 
-        ui_manager::redraw();
+        // How the follower under the cursor can be reached.
+        const auto under_cursor = npc_ ? follower_card_of( *npc_ ).reach : 0;
+        interactable = under_cursor == 1;
+        radio_interactable = under_cursor == 2;
         auto action = std::string{ ctxt.handle_input() };
         // A client shows a tab, or moves the cursor to an entry; Enter on a follower is the native CONFIRM,
         // which talks to them, or calls them back from a mission.

@@ -262,13 +262,9 @@ const behavior::node_t *mtype::get_goals() const
     return &goals;
 }
 
-void mtype::faction_display( catacurses::window &w, const point &top_left, const int width ) const
+auto mtype::fact_lines() const -> std::vector<std::string>
 {
-    int y = 0;
-    // Name & symbol
-    trim_and_print( w, top_left + point( 2, y ), width, c_white, string_format( "%s  %s", colorize( sym,
-                    color ), nname() ) );
-    y++;
+    auto lines = std::vector<std::string> {};
     // Difficulty
     std::string diff_str;
     if( difficulty < 3 ) {
@@ -284,18 +280,13 @@ void mtype::faction_display( catacurses::window &w, const point &top_left, const
     } else {
         diff_str = _( "<color_red>Fatally dangerous!</color>" );
     }
-    trim_and_print( w, top_left + point( 0, ++y ), width, c_light_gray,
-                    string_format( "%s: %s", colorize( _( "Difficulty" ), c_white ), diff_str ) );
+    lines.push_back( string_format( "%s: %s", colorize( _( "Difficulty" ), c_white ), diff_str ) );
     // Origin
-    std::vector<std::string> origin_list =
-        foldstring( string_format( "%s: %s", colorize( _( "Origin" ), c_white ),
-                                   enumerate_as_string( src.begin(), src.end(),
+    lines.push_back( string_format( "%s: %s", colorize( _( "Origin" ), c_white ),
+                                    enumerate_as_string( src.begin(), src.end(),
     []( const std::pair<mtype_id, mod_id> &source ) {
         return string_format( "'%s'", source.second->name() );
-    }, enumeration_conjunction::arrow ) ), width );
-    for( const std::string &org : origin_list ) {
-        trim_and_print( w, top_left + point( 0, ++y ), width, c_light_gray, org );
-    }
+    }, enumeration_conjunction::arrow ) ) );
     // Size
     const std::map<creature_size, std::string> size_map = {
         {creature_size::tiny, translate_marker( "Tiny" )},
@@ -305,18 +296,13 @@ void mtype::faction_display( catacurses::window &w, const point &top_left, const
         {creature_size::huge, translate_marker( "Huge" )}
     };
     auto size_iter = size_map.find( size );
-    trim_and_print( w, top_left + point( 0, ++y ), width, c_light_gray,
-                    string_format( "%s: %s", colorize( _( "Size" ), c_white ),
-                                   size_iter == size_map.end() ? _( "Unknown" ) : _( size_iter->second ) ) );
+    lines.push_back( string_format( "%s: %s", colorize( _( "Size" ), c_white ),
+                                    size_iter == size_map.end() ? _( "Unknown" ) : _( size_iter->second ) ) );
     // Species
-    std::vector<std::string> species_list =
-        foldstring( string_format( "%s: %s", colorize( _( "Species" ), c_white ),
+    lines.push_back( string_format( "%s: %s", colorize( _( "Species" ), c_white ),
     enumerate_as_string( species_descriptions(), []( const std::string & sp ) {
         return colorize( sp, c_yellow );
-    } ) ), width );
-    for( const std::string &sp : species_list ) {
-        trim_and_print( w, top_left + point( 0, ++y ), width, c_light_gray, sp );
-    }
+    } ) ) );
     // Senses
     std::vector<std::string> senses_str;
     if( has_flag( MF_HEARS ) ) {
@@ -328,30 +314,29 @@ void mtype::faction_display( catacurses::window &w, const point &top_left, const
     if( has_flag( MF_SMELLS ) ) {
         senses_str.emplace_back( colorize( _( "smell" ), c_yellow ) );
     }
-    trim_and_print( w, top_left + point( 0, ++y ), width, c_light_gray,
-                    string_format( "%s: %s", colorize( _( "Senses" ), c_white ), enumerate_as_string( senses_str ) ) );
+    lines.push_back( string_format( "%s: %s", colorize( _( "Senses" ), c_white ),
+                                    enumerate_as_string( senses_str ) ) );
     // Abilities
     if( has_flag( MF_SWIMS ) ) {
-        trim_and_print( w, top_left + point( 0, ++y ), width, c_white, _( "It can swim." ) );
+        lines.emplace_back( _( "It can swim." ) );
     }
     if( has_flag( MF_FLIES ) ) {
-        trim_and_print( w, top_left + point( 0, ++y ), width, c_white, _( "It can fly." ) );
+        lines.emplace_back( _( "It can fly." ) );
     }
     if( has_flag( MF_DIGS ) ) {
-        trim_and_print( w, top_left + point( 0, ++y ), width, c_white, _( "It can burrow underground." ) );
+        lines.emplace_back( _( "It can burrow underground." ) );
     }
     if( has_flag( MF_CLIMBS ) ) {
-        trim_and_print( w, top_left + point( 0, ++y ), width, c_white, _( "It can climb." ) );
+        lines.emplace_back( _( "It can climb." ) );
     }
     if( has_flag( MF_GRABS ) ) {
-        trim_and_print( w, top_left + point( 0, ++y ), width, c_white, _( "It can grab." ) );
+        lines.emplace_back( _( "It can grab." ) );
     }
     if( has_flag( MF_VENOM ) ) {
-        trim_and_print( w, top_left + point( 0, ++y ), width, c_white, _( "It can inflict poison." ) );
+        lines.emplace_back( _( "It can inflict poison." ) );
     }
     if( has_flag( MF_PARALYZE ) ) {
-        trim_and_print( w, top_left + point( 0, ++y ), width, c_white, _( "It can inflict paralysis." ) );
+        lines.emplace_back( _( "It can inflict paralysis." ) );
     }
-    // Description
-    fold_and_print( w, top_left + point( 0, y + 2 ), width, c_light_gray, get_description() );
+    return lines;
 }

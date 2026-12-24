@@ -12,8 +12,6 @@
 
 #include "avatar.h"
 #include "cata_utility.h"
-#include "catacharset.h" // used for utf8_width()
-#include "character_display.h"
 #include "character_encumbrance.h"
 #include "color.h"
 #include "item/clothing_utils.h"
@@ -31,7 +29,6 @@
 #include "utils/string_formatter.h"
 #include "utils/string_utils.h"
 #include "translations.h"
-#include "ui_manager.h"
 #include "units/units_utility.h"
 
 
@@ -155,52 +152,6 @@ std::string body_part_names( const std::vector<bodypart_id> &parts )
     }
 
     return enumerate_as_string( names );
-}
-
-void draw_mid_pane( const catacurses::window &w_sort_middle,
-                    location_vector<item>::const_iterator const &worn_item_it,
-                    const Character &c, const bodypart_id &bp )
-{
-    item *const &worn_item = *worn_item_it;
-    const int win_width = getmaxx( w_sort_middle );
-    const size_t win_height = static_cast<size_t>( getmaxy( w_sort_middle ) );
-    // NOLINTNEXTLINE(cata-use-named-point-constants)
-    size_t i = fold_and_print( w_sort_middle, point( 1, 0 ), win_width - 1, c_white,
-                               worn_item->type_name( 1 ) ) - 1;
-    std::vector<std::string> props = clothing_properties( *worn_item, win_width - 3, c, bp );
-    nc_color color = c_light_gray;
-    for( std::string &iter : props ) {
-        print_colored_text( w_sort_middle, point( 2, ++i ), color, c_light_gray, iter );
-    }
-
-    std::vector<std::string> prot = clothing_protection( *worn_item, win_width - 3 );
-    if( i + prot.size() < win_height ) {
-        for( std::string &iter : prot ) {
-            print_colored_text( w_sort_middle, point( 2, ++i ), color, c_light_gray, iter );
-        }
-    } else {
-        return;
-    }
-
-    i++;
-    std::vector<std::string> layer_desc = foldstring( clothing_layer( *worn_item ), win_width );
-    if( i + layer_desc.size() < win_height && !clothing_layer( *worn_item ).empty() ) {
-        for( std::string &iter : layer_desc ) {
-            mvwprintz( w_sort_middle, point( 0, ++i ), c_light_blue, iter );
-        }
-    }
-
-    i++;
-    std::vector<std::string> desc = clothing_flags_description( *worn_item );
-    if( !desc.empty() ) {
-        for( size_t j = 0; j < desc.size() && i + j < win_height; ++j ) {
-            i += fold_and_print( w_sort_middle, point( 0, i ), win_width, c_light_blue, desc[j] );
-        }
-    }
-
-    for( const auto &message : penalty_messages( worn_item_it, c, bp ) ) {
-        i += fold_and_print( w_sort_middle, point( 0, i ), win_width, c_light_gray, message );
-    }
 }
 
 auto penalty_messages( location_vector<item>::const_iterator const &worn_item_it,
@@ -425,39 +376,8 @@ static std::vector<layering_item_info> items_cover_bp( const Character &c, const
     return s;
 }
 
-static void draw_grid( const catacurses::window &w, int left_pane_w, int mid_pane_w )
-{
-    const int win_w = getmaxx( w );
-    const int win_h = getmaxy( w );
-
-    draw_border( w );
-    mvwhline( w, point( 1, 2 ), 0, win_w - 2 );
-    mvwvline( w, point( left_pane_w + 1, 3 ), 0, win_h - 4 );
-    mvwvline( w, point( left_pane_w + mid_pane_w + 2, 3 ), 0, win_h - 4 );
-
-    // intersections
-    mvwputch( w, point( 0, 2 ), BORDER_COLOR, LINE_XXXO );
-    mvwputch( w, point( win_w - 1, 2 ), BORDER_COLOR, LINE_XOXX );
-    mvwputch( w, point( left_pane_w + 1, 2 ), BORDER_COLOR, LINE_OXXX );
-    mvwputch( w, point( left_pane_w + 1, win_h - 1 ), BORDER_COLOR, LINE_XXOX );
-    mvwputch( w, point( left_pane_w + mid_pane_w + 2, 2 ), BORDER_COLOR, LINE_OXXX );
-    mvwputch( w, point( left_pane_w + mid_pane_w + 2, win_h - 1 ), BORDER_COLOR, LINE_XXOX );
-
-    wnoutrefresh( w );
-}
-
 void show_armor_layers_ui( Character &who )
 {
-    /* Define required height of the right pane:
-    * + 3 - horizontal lines;
-    * + 1 - caption line;
-    * + 2 - innermost/outermost string lines;
-    * + num_of_parts - sub-categories (torso, head, eyes, etc.);
-    * + 1 - gap;
-    * number of lines required for displaying all items is calculated dynamically,
-    * because some items can have multiple entries (i.e. cover a few parts of body).
-    */
-
     const auto all_parts = who.get_all_body_parts();
     const int num_of_parts = all_parts.size();
 
@@ -470,44 +390,11 @@ void show_armor_layers_ui( Character &who )
     }
     armor_cat.insert( bodypart_str_id::NULL_ID().id() );
 
-    int req_right_h = 3 + 1 + 2 + num_of_parts + 1;
-    for( const bodypart_id &cover : armor_cat ) {
-        for( const item * const &elem : who.worn ) {
-            if( elem->covers( cover ) ) {
-                req_right_h++;
-            }
-        }
-    }
-
-    /* Define required height of the mid pane:
-    * + 3 - horizontal lines;
-    * + 1 - caption line;
-    * + 8 - general properties
-    * + 13 - ASSUMPTION: max possible number of flags @ item
-    * + num_of_parts+1 - warmth & enc block
-    */
-    const int req_mid_h = 3 + 1 + 8 + 13 + num_of_parts + 1;
-
-    int win_h = 0;
-    int win_w = 0;
-    point win;
-
-    int cont_h   = 0;
-    int left_w   = 0;
-    int right_w  = 0;
-    int middle_w = 0;
-
     int tabindex = 0;
     const int tabcount = num_of_parts + 1;
 
     int leftListIndex  = 0;
-    int leftListOffset = 0;
     int selected       = -1;
-
-    int rightListOffset = 0;
-
-    int leftListLines = 0;
-    int rightListLines = 0;
 
     std::vector<int> tmp_worn;
 
@@ -517,39 +404,6 @@ void show_armor_layers_ui( Character &who )
         std::advance( it, worn_index );
         return it;
     };
-
-    // Layout window
-    catacurses::window w_sort_armor;
-    // Subwindows (between lines)
-    catacurses::window w_sort_cat;
-    catacurses::window w_sort_left;
-    catacurses::window w_sort_middle;
-    catacurses::window w_sort_right;
-    catacurses::window w_encumb;
-
-    ui_adaptor ui;
-    ui.on_screen_resize( [&]( ui_adaptor & ui ) {
-        win_h = std::min( TERMY, std::max( { FULL_SCREEN_HEIGHT, req_right_h, req_mid_h } ) );
-        win_w = FULL_SCREEN_WIDTH + ( TERMX - FULL_SCREEN_WIDTH ) * 3 / 4;
-        win.x = TERMX / 2 - win_w / 2;
-        win.y = TERMY / 2 - win_h / 2;
-        cont_h = win_h - 4;
-        left_w = ( win_w - 4 ) / 3;
-        right_w = left_w;
-        middle_w = ( win_w - 4 ) - left_w - right_w;
-        leftListLines = rightListLines = cont_h - 2;
-        w_sort_armor = catacurses::newwin( win_h, win_w, win );
-        w_sort_cat = catacurses::newwin( 1, win_w - 4, win + point( 2, 1 ) );
-        w_sort_left = catacurses::newwin( cont_h, left_w, win + point( 1, 3 ) );
-        w_sort_middle = catacurses::newwin( cont_h - num_of_parts - 1, middle_w,
-                                            win + point( 2 + left_w, 3 ) );
-        w_sort_right = catacurses::newwin( cont_h, right_w,
-                                           win + point( 3 + left_w + middle_w, 3 ) );
-        w_encumb = catacurses::newwin( num_of_parts + 1, middle_w,
-                                       win + point( 2 + left_w, -1 + 3 + cont_h - num_of_parts ) );
-        ui.position_from_window( w_sort_armor );
-    } );
-    ui.mark_resize();
 
     input_context ctxt( "SORT_ARMOR" );
     ctxt.register_cardinal();
@@ -575,7 +429,6 @@ void show_armor_layers_ui( Character &who )
     };
 
     int leftListSize = 0;
-    int rightListSize = 0;
 
     const auto combine_bp = [&who]( const bodypart_id & cover ) -> bool {
         const auto opposite = bodypart_id( cover.obj().opposite_part );
@@ -592,170 +445,6 @@ void show_armor_layers_ui( Character &who )
         }
         return rl;
     };
-
-    ui.on_redraw( [&]( ui_adaptor & ui ) {
-        draw_grid( w_sort_armor, left_w, middle_w );
-
-        werase( w_sort_cat );
-        werase( w_sort_left );
-        werase( w_sort_middle );
-        werase( w_sort_right );
-        werase( w_encumb );
-
-        const bodypart_id &bp = armor_cat[ tabindex ];
-
-        // top bar
-        wprintz( w_sort_cat, c_white, _( "Sort Armor" ) );
-        const auto name = bp.id() ? body_part_name_as_heading( bp, 1 ) : _( "All" );
-        wprintz( w_sort_cat, c_yellow, "  << %s >>", name );
-        right_print( w_sort_cat, 0, 0, c_white, string_format(
-                         _( "[<color_yellow>%s</color>] Hide sprite.  "
-                            "[<color_yellow>%s</color>] Change side.  "
-                            "Press [<color_yellow>%s</color>] for help.  "
-                            "Press [<color_yellow>%s</color>] to change keybindings." ),
-                         ctxt.get_desc( "TOGGLE_CLOTH" ),
-                         ctxt.get_desc( "CHANGE_SIDE" ),
-                         ctxt.get_desc( "USAGE_HELP" ),
-                         ctxt.get_desc( "HELP_KEYBINDINGS" ) ) );
-
-        if( leftListLines > leftListSize ) {
-            leftListOffset = 0;
-        } else if( leftListOffset + leftListLines > leftListSize ) {
-            leftListOffset = leftListSize - leftListLines;
-        }
-        if( leftListOffset > leftListIndex ) {
-            leftListOffset = leftListIndex;
-        } else if( leftListOffset + leftListLines <= leftListIndex ) {
-            leftListOffset = leftListIndex + 1 - leftListLines;
-        }
-
-        // Left header
-        mvwprintz( w_sort_left, point_zero, c_light_gray, _( "(Innermost)" ) );
-        right_print( w_sort_left, 0, 0, c_light_gray, string_format( _( "Storage (%s)" ),
-                     volume_units_abbr() ) );
-        // Left list
-        const int max_drawindex = std::min( leftListSize - leftListOffset, leftListLines );
-        for( int drawindex = 0; drawindex < max_drawindex; drawindex++ ) {
-            int itemindex = leftListOffset + drawindex;
-
-            if( itemindex == leftListIndex ) {
-                mvwprintz( w_sort_left, point( 0, drawindex + 1 ), c_yellow, ">>" );
-            }
-
-            std::string worn_armor_name = ( *access_tmp_worn( itemindex ) )->display_name();
-            item_penalties const penalties =
-                get_item_penalties( access_tmp_worn( itemindex ), who, bp );
-
-            const int offset_x = ( itemindex == selected ) ? 4 : 3;
-            trim_and_print( w_sort_left, point( offset_x, drawindex + 1 ), left_w - offset_x - 3,
-                            penalties.color_for_stacking_badness(), worn_armor_name );
-            right_print( w_sort_left, drawindex + 1, 0, c_light_gray,
-                         format_volume( ( *access_tmp_worn( itemindex ) )->get_storage() ) );
-            if( ( *access_tmp_worn( itemindex ) )->has_flag( json_flag_HIDDEN ) ) {
-                //~ Hint: Letter to show which piece of armor is Hidden in the layering menu
-                mvwprintz( w_sort_left, point( offset_x - 1, drawindex + 1 ), c_cyan, _( "H" ) );
-            }
-        }
-
-        // Total armor for the given part (Ignoring the "All" condition)
-        if( bp.id() ) {
-            mvwprintz( w_sort_left, point( 0, cont_h - 6 ), c_white, _( "Total Protection:" ) );
-            mvwprintz( w_sort_left, point( 2, cont_h - 5 ), c_light_gray,
-                       _( "Bash: " ) + std::to_string( who.get_armor_bash( bp ) ) );
-            mvwprintz( w_sort_left, point( 2, cont_h - 4 ), c_light_gray,
-                       _( "Cut: " ) + std::to_string( who.get_armor_cut( bp ) ) );
-            // Assuming that float armor values are rounded and not floored or truncated
-            mvwprintz( w_sort_left, point( 2, cont_h - 3 ), c_light_gray,
-                       _( "Stab: " ) + std::to_string( static_cast<int>( std::round( who.get_armor_cut(
-                                   bp ) * 0.8f ) ) ) );
-            mvwprintz( w_sort_left, point( 2, cont_h - 2 ), c_light_gray,
-                       _( "Ballistic: " ) + std::to_string( who.get_armor_bullet( bp ) ) );
-        }
-
-        // Left footer
-        mvwprintz( w_sort_left, point( 0, cont_h - 1 ), c_light_gray, _( "(Outermost)" ) );
-        if( leftListOffset + leftListLines < leftListSize ) {
-            // TODO: replace it by right_print()
-            mvwprintz( w_sort_left, point( left_w - utf8_width( _( "<more>" ) ), cont_h - 1 ),
-                       c_light_blue, _( "<more>" ) );
-        }
-        if( leftListSize == 0 ) {
-            // TODO: replace it by right_print()
-            mvwprintz( w_sort_left, point( left_w - utf8_width( _( "<empty>" ) ), cont_h - 1 ),
-                       c_light_blue, _( "<empty>" ) );
-        }
-
-        // Items stats
-        if( leftListSize > 0 ) {
-            draw_mid_pane( w_sort_middle, access_tmp_worn( leftListIndex ), who, bp );
-        } else {
-            // NOLINTNEXTLINE(cata-use-named-point-constants)
-            fold_and_print( w_sort_middle, point( 1, 0 ), middle_w - 1, c_white,
-                            _( "Nothing to see here!" ) );
-        }
-
-        mvwprintz( w_encumb, point_east, c_white, _( "Encumbrance and Warmth" ) );
-        character_display::print_encumbrance( ui, w_encumb, who, -1,
-                                              ( leftListSize > 0 ) ? *access_tmp_worn( leftListIndex ) : nullptr );
-
-        // Right header
-        mvwprintz( w_sort_right, point_zero, c_light_gray, _( "(Innermost)" ) );
-        right_print( w_sort_right, 0, 0, c_light_gray, _( "Encumbrance" ) );
-
-        const auto rl = right_list_parts();
-
-        // Right list
-        rightListSize = 0;
-        for( const bodypart_id cover : rl ) {
-            rightListSize += items_cover_bp( who, cover ).size() + 1;
-        }
-        if( rightListLines > rightListSize ) {
-            rightListOffset = 0;
-        } else if( rightListOffset + rightListLines > rightListSize ) {
-            rightListOffset = rightListSize - rightListLines;
-        }
-        int pos = 1, curr = 0;
-        for( const bodypart_id cover : rl ) {
-            if( cover.id().is_null() ) {
-                continue;
-            }
-            if( curr >= rightListOffset && pos <= rightListLines ) {
-                const bool is_highlighted = cover == bp || ( combine_bp( cover ) &&
-                                            static_cast<bodypart_id>( cover.obj().opposite_part ) == bp );
-
-                mvwprintz( w_sort_right, point( 1, pos ), ( is_highlighted ? c_yellow : c_white ),
-                           "%s:", body_part_name_as_heading( cover, combine_bp( cover ) ? 2 : 1 ) );
-                pos++;
-            }
-            curr++;
-            for( layering_item_info &elem : items_cover_bp( who, cover ) ) {
-                if( curr >= rightListOffset && pos <= rightListLines ) {
-                    nc_color color = elem.penalties.color_for_stacking_badness();
-                    trim_and_print( w_sort_right, point( 2, pos ), right_w - 5, color,
-                                    elem.name );
-                    char plus = elem.penalties.badness() > 0 ? '+' : ' ';
-                    mvwprintz( w_sort_right, point( right_w - 4, pos ), c_light_gray, "%3d%c",
-                               elem.encumber, plus );
-                    pos++;
-                }
-                curr++;
-            }
-        }
-
-        // Right footer
-        mvwprintz( w_sort_right, point( 0, cont_h - 1 ), c_light_gray, _( "(Outermost)" ) );
-        if( rightListOffset + rightListLines < rightListSize ) {
-            // TODO: replace it by right_print()
-            mvwprintz( w_sort_right, point( right_w - utf8_width( _( "<more>" ) ), cont_h - 1 ), c_light_blue,
-                       _( "<more>" ) );
-        }
-        // F5
-        wnoutrefresh( w_sort_cat );
-        wnoutrefresh( w_sort_left );
-        wnoutrefresh( w_sort_middle );
-        wnoutrefresh( w_sort_right );
-        wnoutrefresh( w_encumb );
-    } );
 
     // A tab is named by its body part, a worn item by its type and how many of that type are worn
     // inside it.
@@ -872,7 +561,8 @@ void show_armor_layers_ui( Character &who )
                     .id = "armor", .relation = "detail", .active = "armor:worn",
                     .children = ec::children_of(
                     ec::panel( {
-                        .id = "armor:protection", .title = bp.id() ? _( "Total Protection:" ) : std::string{}, .stats = std::move( stats ),
+                        .id = "armor:protection", .title = bp.id() ? _( "Total Protection:" ) : std::string{},
+                        .subtitle = string_format( "%s → %s", _( "(Innermost)" ), _( "(Outermost)" ) ), .stats = std::move( stats ),
                         .child = ec::list( { .id = "armor:worn", .rows = std::move( worn ), .selection = "single", .activate = "armor:pick", .empty = _( "Nothing to see here!" ) } ),
                     } ),
                     ec::panel( {
@@ -942,7 +632,6 @@ void show_armor_layers_ui( Character &who )
         int new_index_upper_bound = std::max( 0, leftListSize - 1 );
         leftListIndex = std::min( leftListIndex, new_index_upper_bound );
 
-        ui_manager::redraw();
         const std::string action = ctxt.handle_input();
         if( who.is_npc() && action == "ASSIGN_INVLETS" ) {
             // It doesn't make sense to assign invlets to NPC items
@@ -974,7 +663,7 @@ void show_armor_layers_ui( Character &who )
                 const auto found = std::ranges::find( armor_cat, row, part_id );
                 if( found != armor_cat.end() ) {
                     tabindex = static_cast<int>( std::distance( armor_cat.begin(), found ) );
-                    leftListIndex = leftListOffset = 0;
+                    leftListIndex = 0;
                     selected = -1;
                 }
             } else if( call->affordance_id == "armor:pick" ) {
@@ -996,28 +685,16 @@ void show_armor_layers_ui( Character &who )
         if( action == "UP" && leftListSize > 0 ) {
             if( leftListIndex > 0 ) {
                 leftListIndex--;
-                if( leftListIndex < leftListOffset ) {
-                    leftListOffset = leftListIndex;
-                }
             } else {
                 leftListIndex = leftListSize - 1;
-                if( leftListLines >= leftListSize ) {
-                    leftListOffset = 0;
-                } else {
-                    leftListOffset = leftListSize - leftListLines;
-                }
             }
 
             shift_selected_item();
         } else if( action == "DOWN" && leftListSize > 0 ) {
             if( leftListIndex + 1 < leftListSize ) {
                 leftListIndex++;
-                if( leftListIndex >= leftListOffset + leftListLines ) {
-                    leftListOffset = leftListIndex + 1 - leftListLines;
-                }
             } else {
                 leftListIndex = 0;
-                leftListOffset = 0;
             }
 
             shift_selected_item();
@@ -1026,20 +703,12 @@ void show_armor_layers_ui( Character &who )
             if( tabindex < 0 ) {
                 tabindex = tabcount - 1;
             }
-            leftListIndex = leftListOffset = 0;
+            leftListIndex = 0;
             selected = -1;
         } else if( action == "RIGHT" ) {
             tabindex = ( tabindex + 1 ) % tabcount;
-            leftListIndex = leftListOffset = 0;
+            leftListIndex = 0;
             selected = -1;
-        } else if( action == "NEXT_TAB" ) {
-            if( rightListOffset + rightListLines < rightListSize ) {
-                rightListOffset++;
-            }
-        } else if( action == "PREV_TAB" ) {
-            if( rightListOffset > 0 ) {
-                rightListOffset--;
-            }
         } else if( action == "MOVE_ARMOR" ) {
             if( selected >= 0 ) {
                 selected = -1;

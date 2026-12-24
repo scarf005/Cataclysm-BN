@@ -23,25 +23,11 @@
 #include "utils/string_id.h"
 #include "utils/string_utils.h"
 #include "translations.h"
-#include "ui_manager.h"
 #include "value_ptr.h"
 
 // '!' and '=' are uses as default bindings in the menu
 const invlet_wrapper
 mutation_chars( "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\"#&()*+./:;@[\\]^_{|}" );
-
-static void draw_exam_window( const catacurses::window &win, const int border_y )
-{
-    const int width = getmaxx( win );
-    mvwputch( win, point( 0, border_y ), BORDER_COLOR, LINE_XXXO );
-    mvwhline( win, point( 1, border_y ), LINE_OXOX, width - 2 );
-    mvwputch( win, point( width - 1, border_y ), BORDER_COLOR, LINE_XOXX );
-}
-
-const auto shortcut_desc = []( const std::string &comment, const std::string &keys )
-{
-    return string_format( comment, string_format( "[<color_yellow>%s</color>]", keys ) );
-};
 
 enum class mutation_menu_mode {
     activating,
@@ -66,39 +52,6 @@ static trait_id GetTrait( std::vector<trait_id> active, std::vector<trait_id> pa
         mut_id = passive[cursor];
     }
     return mut_id;
-}
-
-static void show_mutations_titlebar( const catacurses::window &window,
-                                     const mutation_menu_mode menu_mode, const input_context &ctxt )
-{
-    werase( window );
-    std::string desc;
-    if( menu_mode == mutation_menu_mode::reassigning ) {
-        desc += std::string( _( "Reassigning." ) ) + "  " +
-                _( "Select a mutation to reassign or press [<color_yellow>SPACE</color>] to cancel. " );
-    }
-    if( menu_mode == mutation_menu_mode::activating ) {
-        desc += colorize( _( "Activating" ),
-                          c_green ) + "  " + shortcut_desc( _( "%s to examine mutation, " ),
-                                  ctxt.get_desc( "TOGGLE_EXAMINE" ) );
-    }
-    if( menu_mode == mutation_menu_mode::examining ) {
-        desc += colorize( _( "Examining" ),
-                          c_light_blue ) + "  " + shortcut_desc( _( "%s to activate mutation, " ),
-                                  ctxt.get_desc( "TOGGLE_EXAMINE" ) );
-    }
-    if( menu_mode == mutation_menu_mode::hiding ) {
-        desc += colorize( _( "Hiding" ), c_cyan ) + "  " + shortcut_desc( _( "%s to activate mutation, " ),
-                ctxt.get_desc( "TOGGLE_EXAMINE" ) );
-    }
-    if( menu_mode != mutation_menu_mode::reassigning ) {
-        desc += shortcut_desc( _( "%s to reassign invlet, " ), ctxt.get_desc( "REASSIGN" ) );
-    }
-    desc += shortcut_desc( _( "%s to toggle sprite visibility, " ), ctxt.get_desc( "TOGGLE_SPRITE" ) );
-    desc += shortcut_desc( _( "%s to change keybindings." ), ctxt.get_desc( "HELP_KEYBINDINGS" ) );
-    // NOLINTNEXTLINE(cata-use-named-point-constants)
-    fold_and_print( window, point( 1, 0 ), getmaxx( window ) - 1, c_white, desc );
-    wnoutrefresh( window );
 }
 
 static std::optional<trait_id> trait_by_invlet( const mutation_collection &mutations, int ch )
@@ -156,44 +109,7 @@ detail::mutations_ui_result detail::show_mutations_ui_internal( Character &who )
         }
     }
 
-    // maximal number of rows in both columns
-    const int mutations_count = std::max( passive.size(), active.size() );
-
-    const int TITLE_HEIGHT = 2;
-    const int DESCRIPTION_HEIGHT = 5;
-    // + lines with text in titlebar, local
-    const int HEADER_LINE_Y = TITLE_HEIGHT + 1;
-    const int list_start_y = HEADER_LINE_Y + 2;
-
-    // Main window
-    /** Total required height is:
-    * top frame line:                                         + 1
-    * height of title window:                                 + TITLE_HEIGHT
-    * line after the title:                                   + 1
-    * line with active/passive mutation captions:               + 1
-    * height of the biggest list of active/passive mutations:   + mutations_count
-    * line before mutation description:                         + 1
-    * height of description window:                           + DESCRIPTION_HEIGHT
-    * bottom frame line:                                      + 1
-    * TOTAL: TITLE_HEIGHT + mutations_count + DESCRIPTION_HEIGHT + 5
-    */
-
-    int HEIGHT = 0;
-    int WIDTH = 0;
-    catacurses::window wBio;
-
-    int DESCRIPTION_LINE_Y = 0;
-    catacurses::window w_description;
-
-    catacurses::window w_title;
-
-    int second_column = 0;
-
-    int scroll_position = 0;
     int cursor = 0;
-    int max_scroll_position = 0;
-    int list_height = 0;
-    int half_list_view_location = 0;
     mutation_menu_mode menu_mode = mutation_menu_mode::activating;
     mutation_tab_mode tab_mode;
     if( !passive.empty() ) {
@@ -203,46 +119,6 @@ detail::mutations_ui_result detail::show_mutations_ui_internal( Character &who )
     } else {
         tab_mode = mutation_tab_mode::none;
     }
-
-    const auto recalc_max_scroll_position = [&]() {
-        list_height = ( menu_mode == mutation_menu_mode::examining ?
-                        DESCRIPTION_LINE_Y : HEIGHT - 1 ) - list_start_y;
-        max_scroll_position = mutations_count - list_height;
-        half_list_view_location = list_height / 2;
-        if( max_scroll_position < 0 ) {
-            scroll_position = 0;
-        } else if( scroll_position > max_scroll_position ) {
-            scroll_position = max_scroll_position;
-        }
-    };
-
-    ui_adaptor ui;
-    ui.on_screen_resize( [&]( ui_adaptor & ui ) {
-        HEIGHT = std::min( TERMY, std::max( FULL_SCREEN_HEIGHT,
-                                            TITLE_HEIGHT + mutations_count + DESCRIPTION_HEIGHT + 5 ) );
-        WIDTH = FULL_SCREEN_WIDTH + ( TERMX - FULL_SCREEN_WIDTH ) / 2;
-        const point START( ( TERMX - WIDTH ) / 2, ( TERMY - HEIGHT ) / 2 );
-        wBio = catacurses::newwin( HEIGHT, WIDTH, START );
-
-        // Description window @ the bottom of the bionic window
-        const int DESCRIPTION_START_Y = START.y + HEIGHT - DESCRIPTION_HEIGHT - 1;
-        DESCRIPTION_LINE_Y = DESCRIPTION_START_Y - START.y - 1;
-        w_description = catacurses::newwin( DESCRIPTION_HEIGHT, WIDTH - 2,
-                                            point( START.x + 1, DESCRIPTION_START_Y ) );
-
-        // Title window
-        const int TITLE_START_Y = START.y + 1;
-        w_title = catacurses::newwin( TITLE_HEIGHT, WIDTH - 2,
-                                      point( START.x + 1, TITLE_START_Y ) );
-
-        recalc_max_scroll_position();
-
-        // X-coordinate of the list of active mutations
-        second_column = 32 + ( TERMX - FULL_SCREEN_WIDTH ) / 4;
-
-        ui.position_from_window( wBio );
-    } );
-    ui.mark_resize();
 
     input_context ctxt( "MUTATIONS" );
     ctxt.register_updown();
@@ -265,105 +141,6 @@ detail::mutations_ui_result detail::show_mutations_ui_internal( Character &who )
 #endif
 
     std::optional<trait_id> examine_id;
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        werase( wBio );
-        draw_border( wBio, BORDER_COLOR, _( " MUTATIONS " ) );
-        // Draw line under title
-        mvwhline( wBio, point( 1, HEADER_LINE_Y ), LINE_OXOX, WIDTH - 2 );
-        // Draw symbols to connect additional lines to border
-        mvwputch( wBio, point( 0, HEADER_LINE_Y ), BORDER_COLOR, LINE_XXXO ); // |-
-        mvwputch( wBio, point( WIDTH - 1, HEADER_LINE_Y ), BORDER_COLOR, LINE_XOXX ); // -|
-
-        // Captions
-        mvwprintz( wBio, point( 2, HEADER_LINE_Y + 1 ), c_light_blue, _( "Passive:" ) );
-        mvwprintz( wBio, point( second_column, HEADER_LINE_Y + 1 ), c_light_blue, _( "Active:" ) );
-
-        if( menu_mode == mutation_menu_mode::examining ) {
-            draw_exam_window( wBio, DESCRIPTION_LINE_Y );
-        }
-        nc_color type;
-        if( passive.empty() ) {
-            mvwprintz( wBio, point( 2, list_start_y ), c_light_gray, _( "None" ) );
-        } else {
-            for( int i = scroll_position; static_cast<size_t>( i ) < passive.size(); i++ ) {
-                const mutation_branch &md = passive[i].obj();
-                const char_trait_data &td = who.my_mutations[passive[i]];
-                const bool is_highlighted = cursor == i;
-                if( i - scroll_position == list_height ) {
-                    break;
-                }
-                if( is_highlighted && tab_mode == mutation_tab_mode::passive ) {
-                    type = who.has_base_trait( passive[i] ) ? c_cyan_yellow : c_light_cyan_yellow;
-                } else {
-                    type = who.has_base_trait( passive[i] ) ? c_cyan : c_light_cyan;
-                }
-                mvwprintz( wBio, point( 2, list_start_y + i - scroll_position ),
-                           type, "%c %s", td.key, md.name() );
-                if( !td.show_sprite ) {
-                    //~ Hint: Letter to show which mutation is Hidden in the mutation menu
-                    wprintz( wBio, c_cyan, _( " H" ) );
-                }
-            }
-        }
-
-        if( active.empty() ) {
-            mvwprintz( wBio, point( second_column, list_start_y ), c_light_gray, _( "None" ) );
-        } else {
-            for( int i = scroll_position; static_cast<size_t>( i ) < active.size(); i++ ) {
-                const mutation_branch &md = active[i].obj();
-                const char_trait_data &td = who.my_mutations[active[i]];
-                const bool is_highlighted = cursor == i;
-                if( i - scroll_position == list_height ) {
-                    break;
-                }
-                if( td.powered ) {
-                    if( is_highlighted && tab_mode == mutation_tab_mode::active ) {
-                        type = who.has_base_trait( active[i] ) ? c_green_yellow : c_light_green_yellow;
-                    } else {
-                        type = who.has_base_trait( active[i] ) ? c_green : c_light_green;
-                    }
-                } else {
-                    if( is_highlighted && tab_mode == mutation_tab_mode::active ) {
-                        type = who.has_base_trait( active[i] ) ? c_red_yellow : c_light_red_yellow;
-                    } else {
-                        type = who.has_base_trait( active[i] ) ? c_red : c_light_red;
-                    }
-                }
-                // TODO: track resource(s) used and specify
-                mvwputch( wBio, point( second_column, list_start_y + i - scroll_position ),
-                          type, td.key );
-                std::string mut_desc;
-                mut_desc += md.name();
-                if( md.cost > 0 && md.cooldown > 0 ) {
-                    //~ RU means Resource Units
-                    mut_desc += string_format( _( " - %d RU / %d turns" ),
-                                               md.cost, md.cooldown );
-                } else if( md.cost > 0 ) {
-                    //~ RU means Resource Units
-                    mut_desc += string_format( _( " - %d RU" ), md.cost );
-                } else if( md.cooldown > 0 ) {
-                    mut_desc += string_format( _( " - %d turns" ), md.cooldown );
-                }
-                if( td.powered ) {
-                    mut_desc += _( " - Active" );
-                }
-                mvwprintz( wBio, point( second_column + 2, list_start_y + i - scroll_position ),
-                           type, mut_desc );
-            }
-        }
-
-        draw_scrollbar( wBio, scroll_position, list_height, mutations_count,
-                        point( 0, list_start_y ), c_white, true );
-        wnoutrefresh( wBio );
-        show_mutations_titlebar( w_title, menu_mode, ctxt );
-
-        if( menu_mode == mutation_menu_mode::examining && examine_id.has_value() ) {
-            werase( w_description );
-            fold_and_print( w_description, point_zero, WIDTH - 2, c_light_blue, examine_id.value()->desc() );
-            wnoutrefresh( w_description );
-        }
-    } );
 
     // A tab is named by the kind of mutation it lists, and a mutation by its id.
     const auto tab_id = []( const mutation_tab_mode mode ) { return mode == mutation_tab_mode::active ? "active" : "passive"; };
@@ -413,9 +190,15 @@ detail::mutations_ui_result detail::show_mutations_ui_internal( Character &who )
         const auto tab_of = [&]( const mutation_tab_mode mode, const std::string & label ) {
             return ec::tab_entry{ .id = tab_id( mode ), .label = label, .selected = mode == tab_mode, .enabled = !list_of( mode ).empty() };
         };
-        const auto mode_name = menu_mode == mutation_menu_mode::reassigning ? _( "Reassigning." ) :
-                               menu_mode == mutation_menu_mode::examining ? _( "Examining" ) :
-                               menu_mode == mutation_menu_mode::hiding ? _( "Hiding" ) : _( "Activating" );
+        const auto mode_name = menu_mode == mutation_menu_mode::reassigning ?
+                               std::string{ _( "Reassigning." ) } + "  " + remove_color_tags(
+                                   _( "Select a mutation to reassign or press [<color_yellow>SPACE</color>] to cancel. " ) ) :
+                               std::string{ menu_mode == mutation_menu_mode::examining ? _( "Examining" ) :
+                                            menu_mode == mutation_menu_mode::hiding ? _( "Hiding" ) : _( "Activating" ) };
+        // A letter describes a mutation without moving the cursor while examining.
+        const auto described = menu_mode == mutation_menu_mode::examining && examine_id ? examine_id :
+                               at < shown.size() ? std::optional{ shown[at] } :
+                               std::nullopt;
         return ec::screen_view{
             .title = trim( _( " MUTATIONS " ) ),
             .root = ec::panel( {
@@ -433,7 +216,7 @@ detail::mutations_ui_result detail::show_mutations_ui_internal( Character &who )
                             .rows = shown | std::views::transform( row_of ) | std::ranges::to<std::vector>(),
                             .selection = "single", .activate = "mutations:pick", .empty = _( "None" ),
                         } ),
-                        ec::component{ .id = "mutations:detail", .body = ec::text_body{ .markup = at < shown.size() ? colorize( shown[at]->name(), c_white ) + "\n" + colorize( shown[at]->desc(), c_light_blue ) : std::string{} } } ),
+                        ec::component{ .id = "mutations:detail", .body = ec::text_body{ .markup = described ? colorize( ( *described )->name(), c_white ) + "\n" + colorize( ( *described )->desc(), c_light_blue ) : std::string{} } } ),
                     } ),
                 } ),
             } ),
@@ -450,8 +233,6 @@ detail::mutations_ui_result detail::show_mutations_ui_internal( Character &who )
     mutations_ui_result ret;
     bool exit = false;
     while( !exit ) {
-        recalc_max_scroll_position();
-        ui_manager::redraw();
         bool handled = false;
         auto action = std::string{ ctxt.handle_input() };
         // A client shows a tab, or moves the cursor to a mutation; Enter on it is the native CONFIRM,
@@ -463,7 +244,6 @@ detail::mutations_ui_result detail::show_mutations_ui_internal( Character &who )
                                   mutation_tab_mode::passive;
                 if( row == tab_id( mode ) && mode != tab_mode && !list_of( mode ).empty() ) {
                     tab_mode = mode;
-                    scroll_position = 0;
                     cursor = 0;
                     examine_id = list_of( mode ).front();
                 }
@@ -478,8 +258,6 @@ detail::mutations_ui_result detail::show_mutations_ui_internal( Character &who )
                 continue;
             }
             cursor = static_cast<int>( std::distance( shown.begin(), found ) );
-            scroll_position = max_scroll_position < 0 ? 0 : clamp( cursor - half_list_view_location, 0,
-                              max_scroll_position );
             examine_id = *found;
             if( !call->activates ) {
                 continue;
@@ -603,15 +381,7 @@ detail::mutations_ui_result detail::show_mutations_ui_internal( Character &who )
                 } else {
                     cursor = 0;
                 }
-                if( scroll_position < max_scroll_position &&
-                    cursor - scroll_position > list_height - half_list_view_location ) {
-                    scroll_position++;
-                }
-                if( scroll_position > 0 && cursor - scroll_position < half_list_view_location ) {
-                    scroll_position = std::max( cursor - half_list_view_location, 0 );
-                }
 
-                // Draw the description, shabby workaround
                 examine_id = GetTrait( active, passive, cursor, tab_mode );
 
             } else if( action == "UP" ) {
@@ -629,16 +399,6 @@ detail::mutations_ui_result detail::show_mutations_ui_internal( Character &who )
                 } else {
                     cursor = lim;
                 }
-                if( scroll_position > 0 && cursor - scroll_position < half_list_view_location ) {
-                    scroll_position--;
-                }
-                if( scroll_position < max_scroll_position &&
-                    cursor - scroll_position > list_height - half_list_view_location ) {
-                    scroll_position =
-                        std::max( std::min<int>( lim + 1 - list_height,
-                                                 cursor - half_list_view_location ), 0 );
-                }
-
                 examine_id = GetTrait( active, passive, cursor, tab_mode );
             } else if( action == "NEXT_TAB" || action == "PREV_TAB" ) {
                 if( tab_mode == mutation_tab_mode::active && !passive.empty() ) {
@@ -648,9 +408,8 @@ detail::mutations_ui_result detail::show_mutations_ui_internal( Character &who )
                 } else {
                     continue;
                 }
-                examine_id = GetTrait( active, passive, cursor, tab_mode );
-                scroll_position = 0;
                 cursor = 0;
+                examine_id = GetTrait( active, passive, cursor, tab_mode );
             } else if( action == "CONFIRM" ) {
                 trait_id mut_id;
                 if( tab_mode == mutation_tab_mode::active ) {
