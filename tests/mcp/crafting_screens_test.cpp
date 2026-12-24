@@ -423,26 +423,25 @@ TEST_CASE(
                 case 0: {
                     CHECK(screen.kind == "enchanter");
                     CHECK(screen.role == "screen");
-                    CHECK(row_ids(screen, "enchanter:options")
+                    CHECK(row_ids(screen, "enchanter:items")
                           == std::vector<std::string>{refused_row, free_row});
                     CHECK(screen.focus_row == refused_row);
-                    const auto& lacking = row_named(screen, "enchanter:options", refused_row);
+                    const auto& lacking = row_named(screen, "enchanter:items", refused_row);
                     CHECK_FALSE(lacking.enabled);
                     CHECK(
                         lacking.denial == "You have insufficient items to make this enchantment.");
-                    CHECK(row_named(screen, "enchanter:options", free_row).enabled);
-                    CHECK(text_of(screen, "enchanter:info").find("Time to complete")
+                    CHECK(row_named(screen, "enchanter:items", free_row).enabled);
+                    CHECK(text_of(screen, "enchanter:text").find("Time to complete")
                           != std::string::npos);
                     check_same_at_both_sizes();
-                    return invoke_event(screen, "enchanter:select", {.row = free_row});
+                    return invoke_event(screen, "enchanter:pick", {.row = free_row});
                 }
                 case 1:
                     CHECK(screen.focus_row == free_row);
-                    CHECK(text_of(screen, "enchanter:info").find("Applications Left: 1")
+                    CHECK(text_of(screen, "enchanter:text").find("Applications Left: 1")
                           != std::string::npos);
-                    REQUIRE(offers(screen, "bn:activate:enchanter:select"));
-                    return invoke_event(
-                        screen, "bn:activate:enchanter:select", {.row = refused_row});
+                    REQUIRE(offers(screen, "bn:activate:enchanter:pick"));
+                    return invoke_event(screen, "bn:activate:enchanter:pick", {.row = refused_row});
                 case 2:
                     CHECK(screen.kind != "enchanter");
                     CHECK(snapshot.message.find("insufficient items") != std::string::npos);
@@ -450,7 +449,7 @@ TEST_CASE(
                 case 3:
                     CHECK(screen.kind == "enchanter");
                     CHECK(screen.focus_row == refused_row);
-                    return invoke_event(screen, "bn:activate:enchanter:select", {.row = free_row});
+                    return invoke_event(screen, "bn:activate:enchanter:pick", {.row = free_row});
                 default:
                     FAIL_CHECK("the selector reads input after it closed");
                     return run_action("QUIT");

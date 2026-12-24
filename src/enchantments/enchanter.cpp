@@ -5,21 +5,18 @@
 #include "catalua_sol.h"
 #include "character.h"
 #include "craft/consume_requirements.h"
-#include "cursesdef.h"
 #include "enchantments/enchantment.h"
-#include "engine_client/engine_client_component.h"
+#include "engine_client/detail_list.h"
 #include "flag.h"
 #include "game.h"
 #include "game_inventory.h"
 #include "generic_readers.h"
 #include "iexamine.h"
-#include "input.h"
 #include "item.h"
 #include "itype.h"
 #include "json.h"
 #include "map/map.h"
 #include "map/mapdata.h"
-#include "math/point.h"
 #include "messages.h"
 #include "output.h"
 #include "player.h"
@@ -28,8 +25,6 @@
 #include "skill.h"
 #include "translations.h"
 #include "type_id.h"
-#include "ui.h"
-#include "ui_manager.h"
 #include "uistate.h"
 #include "utils/generic_factory.h"
 #include "utils/string_formatter.h"
@@ -89,16 +84,6 @@ auto run_can_use_on_callback(const std::string id, const std::string ench_id, co
     }
     return res.get<bool>();
 }
-
-namespace ec = engine_client;
-
-/// The components and affordances of the enchantment selector.
-constexpr auto enchanter_options = "enchanter:options";
-constexpr auto enchanter_select = "enchanter:select";
-
-/// The width a client's text of an enchantment is folded to: wide enough that a line only breaks
-/// where the text does.
-constexpr auto client_text_width = 1000;
 
 /// The row ids of the options. An option is named by its id, and one listed again by its place
 /// among its copies.
@@ -203,82 +188,8 @@ auto enchantment_info(const enchant_info& info, Character& crafter, int fold_wid
 
 auto enchantment_selector_menu(std::vector<enchant_info> options, Character& user, item& itm)
     -> int {
-    units::volume vol = itm.base_volume();
-    auto crafting_inv = user.crafting_inventory(true);
-    int width = 0;
-    int height = 0;
-    catacurses::window w_ench;
-    catacurses::window w_info;
-    ui_adaptor ui;
-
-    input_context ctxt("CRAFTING");
-    ctxt.register_action("QUIT");
-    ctxt.register_action("CONFIRM");
-    ctxt.register_action("UP");
-    ctxt.register_action("DOWN");
-    ctxt.register_action("PAGE_UP", to_translation("Fast scroll up"));
-    ctxt.register_action("PAGE_DOWN", to_translation("Fast scroll down"));
-    ctxt.register_action("HELP_KEYBINDINGS");
-
-    ui.on_screen_resize([&](ui_adaptor& ui) {
-        width = TERMX / 2 - 2;
-        height = TERMY - 2;
-
-        w_ench = catacurses::newwin(TERMY, TERMX / 2, point(0, 0));
-        w_info = catacurses::newwin(TERMY, TERMX / 2, point(TERMX / 2, 0));
-
-        ui.position(point(0, 0), point(TERMX, TERMY));
-    });
-    ui.mark_resize();
-
-    std::vector<std::string> names;
-    for (const auto& ench_info : options) { names.push_back(ench_info.name); }
-    int line = 0;
-    int names_scroll_min = 0;
-    int names_scroll_max = 0;
-    int info_lines = 0;
-    int info_scroll = 0;
-    int info_scroll_max = 0;
-    int num_options = names.size();
-    ui.on_redraw([&](ui_adaptor& ui) {
-        werase(w_ench);
-        calcStartPos(names_scroll_min, line, height, num_options);
-        names_scroll_max = std::min(num_options, names_scroll_min + height);
-        for (int i = names_scroll_min; i < names_scroll_max; ++i) {
-            const bool highlight = i == line;
-            const point print_from(2, i - names_scroll_min + 1);
-            nc_color col = highlight ? c_white : c_dark_gray;
-            if (highlight) { ui.set_cursor(w_ench, print_from); }
-            trim_and_print(w_ench, print_from, width, col, names[i]);
-        }
-        draw_scrollbar(w_ench, line, TERMY, num_options, point(width, 0));
-        draw_border(w_ench, c_white, "Enchantment Options", c_white);
-        wnoutrefresh(w_ench);
-        werase(w_info);
-        draw_scrollbar(w_info, line, height, num_options, point(width, 0));
-        draw_border(w_info, c_white, "Enchantment Info", c_white);
-        if (num_options != 0) {
-            const std::vector<std::string>& info =
-                enchantment_info(options[line], user, width, itm);
-            const int total_lines = info.size();
-            info_lines = total_lines;
-            info_scroll_max = std::min(total_lines, info_scroll + height);
-            for (int i = info_scroll; i < info_scroll_max; ++i) {
-                trim_and_print(w_info, point(2, i - info_scroll + 1), width, c_white, info[i]);
-            }
-
-            if (total_lines > height) {
-                scrollbar()
-                    .offset_x(width)
-                    .content_size(total_lines)
-                    .viewport_pos(info_scroll)
-                    .viewport_size(height)
-                    .apply(w_info);
-            }
-        }
-        wnoutrefresh(w_info);
-    });
-
+    const auto vol = itm.base_volume();
+    const auto crafting_inv = user.crafting_inventory(true);
     // Why the player cannot apply the option to the item now; empty when they can.
     const auto refusal_of = [&](const enchant_info& info) -> std::string {
         const auto total_reqs =
@@ -293,101 +204,40 @@ auto enchantment_selector_menu(std::vector<enchant_info> options, Character& use
         return {};
     };
     const auto row_ids = option_row_ids(options);
-    // The options beside the facts of the one under the cursor; an option the player cannot apply
-    // says why.
-    const auto enchanter_view = [&]() -> ec::screen_view {
-        const auto has_line = line >= 0 && line < num_options;
-        auto rows = std::vector<ec::row>{};
-        for (auto index = 0; index < num_options; ++index) {
-            const auto refusal = refusal_of(options[index]);
-            rows.push_back(
-                {.id = row_ids[index],
-                 .label = names[index],
-                 .denial = refusal,
-                 .enabled = refusal.empty(),
-                 .selected = index == line});
-        }
-        auto parts = ec::children_of(ec::list(
-            {.id = enchanter_options,
-             .rows = std::move(rows),
-             .selection = "single",
-             .activate = enchanter_select}));
-        if (has_line) {
-            parts.push_back(ec::panel(
-                {.id = "enchanter:detail",
-                 .title = _("Enchantment Info"),
-                 .child = ec::component{
-                     .id = "enchanter:info",
-                     .body = ec::text_body{
-                         .markup =
-                             join(enchantment_info(options[line], user, client_text_width, itm),
-                                  "\n")}}}));
-        }
-        return {
-            .title = _("Enchantment Options"),
-            .root = ec::split(
-                {.id = "enchanter",
-                 .relation = "detail",
-                 .active = enchanter_options,
-                 .children = std::move(parts)}),
-            .affordances = {ec::invoke_affordance(
-                {.id = enchanter_select,
-                 .label = _("Select"),
-                 .args = {.row = ec::row_shape{.component_id = enchanter_options}},
-                 .role = "select"})},
-            .focus_component = enchanter_options,
-            .focus_row = has_line ? row_ids[line] : std::string{},
-        };
-    };
-    const auto screen = ec::screen_scope(
-        ctxt, "enchanter",
-        {.role = "screen", .view = [&](const ec::boundary_state&) { return enchanter_view(); }});
-
-    while (true) {
-        ui_manager::redraw();
-        const int scroll_info_lines = catacurses::getmaxy(w_info) - 4;
-        auto action = std::string{ctxt.handle_input()};
-        // A client moves the cursor to an option, as the native keys do; Enter on it is the native
-        // CONFIRM.
-        if (const auto call = ec::invoked(ctxt.get_raw_input());
-            call && call->affordance_id == enchanter_select && call->args.row) {
-            action.clear();
-            const auto found = std::ranges::find(row_ids, *call->args.row);
-            if (found != row_ids.end()) {
-                line = static_cast<int>(std::distance(row_ids.begin(), found));
-                info_scroll = 0;
-                if (call->activates) { action = "CONFIRM"; }
-            }
-        }
-        if (action == "PAGE_UP") {
-            info_scroll -= scroll_info_lines;
-            if (info_scroll < 0) { info_scroll = info_lines - height; }
-        } else if (action == "PAGE_DOWN") {
-            info_scroll += scroll_info_lines;
-            if (info_scroll > info_lines - height) { info_scroll = 0; }
-        } else if (action == "DOWN") {
-            line++;
-            info_scroll = 0;
-        } else if (action == "UP") {
-            line--;
-            info_scroll = 0;
-        } else if (action == "CONFIRM") {
-            if (const auto refusal = refusal_of(options[line]); !refusal.empty()) {
-                popup(refusal);
-            } else {
-                return line;
-            }
-        } else if (action == "QUIT") {
-            return -1;
-        }
-        if (line < 0) {
-            line = num_options - 1;
-        } else if (line >= static_cast<int>(num_options)) {
-            line = 0;
-        }
-    }
-    // This should never be reached really
-    return line;
+    auto chosen = -1;
+    detail_list::show({
+        .kind = "enchanter",
+        .role = "screen",
+        .keys = "CRAFTING",
+        .read =
+            [&] {
+                auto view = detail_list::view{.title = _("Enchantment Options")};
+                for (const auto& [id, info] : std::views::zip(row_ids, options)) {
+                    const auto refusal = refusal_of(info);
+                    view.rows.push_back(
+                        {.id = id,
+                         .label = info.name,
+                         .denial = refusal,
+                         .enabled = refusal.empty()});
+                }
+                return view;
+            },
+        .describe = [&](const std::size_t index, const int width) -> detail_list::details {
+            return {.title = _("Enchantment Info"),
+                    .text = join(enchantment_info(options[index], user, width, itm), "\n")};
+        },
+        .pick =
+            [&](const std::size_t index) {
+                const auto refusal = refusal_of(options[index]);
+                if (!refusal.empty()) {
+                    popup(refusal);
+                    return false;
+                }
+                chosen = static_cast<int>(index);
+                return true;
+            },
+    });
+    return chosen;
 }
 
 } // namespace enchanter
