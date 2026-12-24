@@ -386,7 +386,7 @@ uses.UNPACK_ITEM = function(params)
   return 0
 end
 
----The type that an unpacked or unfolded item folds back into.
+---The type that an unpacked or unfolded item folds back into, or its own type if it has no other.
 ---@param item Item
 ---@return ItypeId
 local folded_type = function(item) return ItypeId.new((item:get_type():str():gsub("_on$", ""))) end
@@ -401,7 +401,7 @@ uses.PACK_ITEM = function(params)
     return 0
   end
   local folded = folded_type(item)
-  if not folded then
+  if folded == item:get_type() then
     gdebug.debugmsg("no item type to turn it into (" .. item:get_type():str() .. ")!")
     return 0
   end

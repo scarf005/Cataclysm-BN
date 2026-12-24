@@ -238,12 +238,6 @@ static const mtype_id mon_wasp( "mon_wasp" );
 static const bionic_id bio_eye_optic( "bio_eye_optic" );
 static const bionic_id bio_shock( "bio_shock" );
 
-// terrain/furn flags
-static const std::string flag_CURRENT( "CURRENT" );
-static const std::string flag_FISHABLE( "FISHABLE" );
-static const std::string flag_PLANT( "PLANT" );
-static const std::string flag_PLOWABLE( "PLOWABLE" );
-
 // how many characters per turn of radio
 static constexpr int RADIO_PER_TURN = 25;
 
