@@ -1,5 +1,6 @@
 #include "avatar.h"
 #include "calendar.h"
+#include "cata_utility.h"
 #include "catalua.h"
 #include "catch/catch.hpp"
 #include "debug.h"
@@ -17,6 +18,7 @@
 #include "state_helpers.h"
 #include "trap.h"
 #include "type_id.h"
+#include "units_temperature.h"
 #include "weather/weather.h"
 
 #include <functional>
@@ -147,6 +149,10 @@ TEST_CASE("a Marloss crop becomes what the Mycus wants", "[examine][lua]") {
 TEST_CASE("a field asks for the seed to plant", "[examine][lua]") {
     clear_all_state();
     calendar::turn = calendar::turn_zero + calendar::season_length() * 1.5 + 12_hours;
+    // The weather keeps its temperature until the game refreshes it.
+    const auto restore = restore_on_out_of_scope<units::temperature>(get_weather().temperature);
+    get_weather().temperature = 18_c;
+    get_weather().clear_temp_cache();
     auto& you = get_avatar();
     get_map().ter_set(east_of_avatar(), ter_id("t_test_field"));
     REQUIRE(warm_enough_to_plant(you.abs_pos()));

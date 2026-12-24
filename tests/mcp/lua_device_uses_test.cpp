@@ -236,17 +236,17 @@ TEST_CASE("a cable joins two vehicles", "[iuse][lua][vehicle]") {
 
     CHECK(plug("") == 0);
     CHECK_FALSE(cable.has_var("p1"));
-    // Without a cable charger the first entry is disabled, and the second one is the vehicle.
-    CHECK(plug("2l") == 0);
+    // Without a cable charger the first entry is disabled and has no key.
+    CHECK(plug("1l") == 0);
     CHECK(cable.get_var("p1", 0.0) == state_vehicle);
     CHECK(cable.is_active());
 
     // The menu now starts with the entry that detaches the cable.
-    CHECK(plug("3l") == 0);
+    CHECK(plug("2l") == 0);
     CHECK_FALSE(cable.has_var("p2"));
     CHECK(count_parts(east, "test_jumper_cable") == 0);
 
-    CHECK(plug("3h") == 1);
+    CHECK(plug("2h") == 1);
     CHECK(count_parts(east, "test_jumper_cable") == 1);
     CHECK(count_parts(west, "test_jumper_cable") == 1);
 }
@@ -272,6 +272,7 @@ TEST_CASE("a fluid grid stays apart without parts", "[iuse][lua]") {
     auto& you = start_state();
     auto& tool = give("test_rock");
     const auto here = project_to<coords::omt>(you.abs_pos());
+    fluid_grid::load(get_map());
     const auto message = capture_debugmsg_during([&] {
         for (const auto* const keys : {"", "1", "1Y"}) {
             use({.tool = tool, .name = "MODIFY_FLUID_GRID_CONNECTIONS", .keys = keys});

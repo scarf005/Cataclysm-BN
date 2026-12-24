@@ -273,6 +273,8 @@ TEST_CASE("trying to sleep asks whether to go on", "[activity][lua]") {
     const auto keeps_trying = GENERATE(true, false);
     auto& you = start_state();
     you.set_fatigue(-1000);
+    // The answer not to ask again stays with the character.
+    you.remove_value("sleep_query");
     you.add_effect(efftype_id("meth"), 1_hours);
     start("ACT_TRY_SLEEP", 1000000, {});
     calendar::turn = calendar::turn_zero + 12_hours + 30_minutes - 1_turns;
