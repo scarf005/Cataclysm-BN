@@ -26,7 +26,6 @@
 #include "utils/string_utils.h"
 #include "text_snippets.h"
 #include "translations.h"
-#include "ui_manager.h"
 #include "path_display.h"
 
 help &get_help()
@@ -106,29 +105,6 @@ std::string help::get_dir_grid()
     return movement;
 }
 
-void help::draw_menu( const catacurses::window &win )
-{
-    werase( win );
-    // NOLINTNEXTLINE(cata-use-named-point-constants)
-    int y = fold_and_print( win, point( 1, 0 ), getmaxx( win ) - 2, c_white,
-                            _( "Please press one of the following for help on that topic:\n"
-                               "Press ESC to return to the game." ) ) + 1;
-
-    size_t half_size = help_texts.size() / 2 + 1;
-    int second_column = divide_round_up( getmaxx( win ), 2 );
-    for( size_t i = 0; i < help_texts.size(); i++ ) {
-        std::string cat_name = _( help_texts[i].first );
-        if( i < half_size ) {
-            second_column = std::max( second_column, utf8_width( cat_name ) + 4 );
-        }
-
-        shortcut_print( win, point( i < half_size ? 1 : second_column, y + i % half_size ),
-                        c_white, c_light_blue, cat_name );
-    }
-
-    wnoutrefresh( win );
-}
-
 std::string help::get_note_colors()
 {
     std::string text = _( "Note colors: " );
@@ -143,21 +119,12 @@ std::string help::get_note_colors()
 
 void help::display_help()
 {
-    catacurses::window w_help_border;
-    catacurses::window w_help;
-
-    ui_adaptor ui;
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        w_help_border = catacurses::newwin( FULL_SCREEN_HEIGHT, FULL_SCREEN_WIDTH,
-                                            point( TERMX > FULL_SCREEN_WIDTH ? ( TERMX - FULL_SCREEN_WIDTH ) / 2 : 0,
-                                                    TERMY > FULL_SCREEN_HEIGHT ? ( TERMY - FULL_SCREEN_HEIGHT ) / 2 : 0 ) );
-        w_help = catacurses::newwin( FULL_SCREEN_HEIGHT - 2, FULL_SCREEN_WIDTH - 2,
-                                     point( 1 + ( TERMX > FULL_SCREEN_WIDTH ? ( TERMX - FULL_SCREEN_WIDTH ) / 2 : 0 ),
-                                            1 + ( TERMY > FULL_SCREEN_HEIGHT ? ( TERMY - FULL_SCREEN_HEIGHT ) / 2 : 0 ) ) );
-        ui.position_from_window( w_help_border );
+    // The window `scrollable_text` reads its size from.
+    const auto help_window = []() {
+        return catacurses::newwin( FULL_SCREEN_HEIGHT, FULL_SCREEN_WIDTH,
+                                   point( TERMX > FULL_SCREEN_WIDTH ? ( TERMX - FULL_SCREEN_WIDTH ) / 2 : 0,
+                                          TERMY > FULL_SCREEN_HEIGHT ? ( TERMY - FULL_SCREEN_HEIGHT ) / 2 : 0 ) );
     };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
 
     ctxt.register_cardinal();
     ctxt.register_action( "QUIT" );
@@ -166,12 +133,6 @@ void help::display_help()
     ctxt.register_action( "ANY_INPUT" );
 
     std::string action;
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        draw_border( w_help_border, BORDER_COLOR, _( " HELP " ), c_black_white );
-        wnoutrefresh( w_help_border );
-        draw_menu( w_help );
-    } );
 
     // A topic is named by its order in the help data, the index its hotkeys share.
     const auto topic_id = []( const int order ) { return "topic:" + std::to_string( order ); };
@@ -229,27 +190,16 @@ void help::display_help()
         } );
 
         if( !i18n_help_texts.empty() ) {
-            ui.on_screen_resize( nullptr );
-
-            const auto get_w_help_border = [&]() {
-                init_windows( ui );
-                return w_help_border;
-            };
-
-            scrollable_text( get_w_help_border, _( " HELP " ),
+            scrollable_text( help_window, _( " HELP " ),
                              std::accumulate( i18n_help_texts.begin() + 1, i18n_help_texts.end(),
                                               i18n_help_texts.front(),
             []( const std::string & lhs, const std::string & rhs ) {
                 return lhs + "\n\n" + rhs;
             } ) );
-
-            ui.on_screen_resize( init_windows );
         }
     };
 
     do {
-        ui_manager::redraw();
-
         action = ctxt.handle_input();
         // A client reads a topic by its row, as its hotkey does natively.
         if( const auto call = engine_client::invoked( ctxt.get_raw_input() );

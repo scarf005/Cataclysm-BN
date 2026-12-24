@@ -3597,36 +3597,6 @@ static void refresh_tiles( bool, bool, bool, bool )
 }
 #endif // TILES
 
-static void draw_borders_external(
-    const catacurses::window &w, int horizontal_level, const std::set<int> &vert_lines,
-    const bool world_options_only )
-{
-    if( !world_options_only ) {
-        draw_border( w, BORDER_COLOR, _( " OPTIONS " ) );
-    }
-    // intersections
-    mvwputch( w, point( 0, horizontal_level ), BORDER_COLOR, LINE_XXXO ); // |-
-    mvwputch( w, point( getmaxx( w ) - 1, horizontal_level ), BORDER_COLOR, LINE_XOXX ); // -|
-    for( auto &x : vert_lines ) {
-        mvwputch( w, point( x + 1, getmaxy( w ) - 1 ), BORDER_COLOR, LINE_XXOX ); // _|_
-    }
-    wnoutrefresh( w );
-}
-
-static void draw_borders_internal( const catacurses::window &w, std::set<int> &vert_lines )
-{
-    for( int i = 0; i < getmaxx( w ); ++i ) {
-        if( vert_lines.contains( i ) ) {
-            // intersection
-            mvwputch( w, point( i, 0 ), BORDER_COLOR, LINE_OXXX );
-        } else {
-            // regular line
-            mvwputch( w, point( i, 0 ), BORDER_COLOR, LINE_OXOX );
-        }
-    }
-    wnoutrefresh( w );
-}
-
 std::string
 options_manager::PageItem::fmt_tooltip( const Group &group,
                                         const options_manager::options_container &cont ) const
@@ -3685,15 +3655,6 @@ constexpr auto options_activate = "options:activate";
 constexpr auto options_set = "options:set";
 } // namespace
 
-/** String with color */
-struct string_col {
-    std::string s;
-    nc_color col;
-
-    string_col() : col( c_black ) { }
-    string_col( const std::string &s, nc_color col ) : s( s ), col( col ) { }
-};
-
 std::string options_manager::show( bool ingame, const bool world_options_only,
                                    const std::function<bool()> &on_quit )
 {
@@ -3717,14 +3678,8 @@ std::string options_manager::show( bool ingame, const bool world_options_only,
         ingame = false;
     }
 
-    std::set<int> vert_lines;
-    vert_lines.insert( 4 );
-    vert_lines.insert( 60 );
-
     int iCurrentPage = world_options_only ? iWorldOptPage : 0;
     int iCurrentLine = 0;
-    int iStartPos = 0;
-
     std::unordered_map<std::string, bool> groups_state;
     groups_state.emplace( "", true ); // Non-existent group
     for( const Group &g : groups_ ) {
@@ -3738,224 +3693,6 @@ std::string options_manager::show( bool ingame, const bool world_options_only,
     ctxt.register_action( "PREV_TAB" );
     ctxt.register_action( "CONFIRM" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
-
-    const int iWorldOffset = world_options_only ? 2 : 0;
-    int iMinScreenWidth = 0;
-    const int iTooltipHeight = 4;
-    int iContentHeight = 0;
-
-    catacurses::window w_options_border;
-    catacurses::window w_options_tooltip;
-    catacurses::window w_options_header;
-    catacurses::window w_options;
-
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        if( OPTIONS.contains( "TERMINAL_X" ) ) {
-            if( OPTIONS_OLD.contains( "TERMINAL_X" ) ) {
-                OPTIONS_OLD["TERMINAL_X"] = OPTIONS["TERMINAL_X"];
-            }
-            if( WOPTIONS_OLD.contains( "TERMINAL_X" ) ) {
-                WOPTIONS_OLD["TERMINAL_X"] = OPTIONS["TERMINAL_X"];
-            }
-        }
-        if( OPTIONS.contains( "TERMINAL_Y" ) ) {
-            if( OPTIONS_OLD.contains( "TERMINAL_Y" ) ) {
-                OPTIONS_OLD["TERMINAL_Y"] = OPTIONS["TERMINAL_Y"];
-            }
-            if( WOPTIONS_OLD.contains( "TERMINAL_Y" ) ) {
-                WOPTIONS_OLD["TERMINAL_Y"] = OPTIONS["TERMINAL_Y"];
-            }
-        }
-
-        iMinScreenWidth = std::max( FULL_SCREEN_WIDTH, TERMX / 2 );
-        const int iOffsetX = TERMX > FULL_SCREEN_WIDTH ? ( TERMX - iMinScreenWidth ) / 2 : 0;
-        iContentHeight = TERMY - 3 - iTooltipHeight - iWorldOffset;
-
-        w_options_border  = catacurses::newwin( TERMY, iMinScreenWidth,
-                                                point( iOffsetX, 0 ) );
-        w_options_tooltip = catacurses::newwin( iTooltipHeight, iMinScreenWidth - 2,
-                                                point( 1 + iOffsetX, 1 + iWorldOffset ) );
-        w_options_header  = catacurses::newwin( 1, iMinScreenWidth - 2,
-                                                point( 1 + iOffsetX, 1 + iTooltipHeight + iWorldOffset ) );
-        w_options         = catacurses::newwin( iContentHeight, iMinScreenWidth - 2,
-                                                point( 1 + iOffsetX, iTooltipHeight + 2 + iWorldOffset ) );
-
-        ui.position_from_window( w_options_border );
-    };
-
-    ui_adaptor ui;
-    ui.on_screen_resize( init_windows );
-    init_windows( ui );
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        werase( w_options_header );
-        werase( w_options_border );
-        werase( w_options_tooltip );
-        werase( w_options );
-
-        if( world_options_only ) {
-            worldfactory::draw_worldgen_tabs( w_options_border, 1 );
-        }
-
-        draw_borders_external( w_options_border, iTooltipHeight + 1 + iWorldOffset, vert_lines,
-                               world_options_only );
-        draw_borders_internal( w_options_header, vert_lines );
-
-        auto &cOPTIONS = ( ingame || world_options_only ) && iCurrentPage == iWorldOptPage ?
-                         ACTIVE_WORLD_OPTIONS : OPTIONS;
-
-        const Page &page = pages_[iCurrentPage];
-        const std::vector<PageItem> &page_items = page.items_;
-
-        // Cache visible entries
-        std::vector<int> visible_items;
-        visible_items.reserve( page_items.size() );
-        int curr_line_visible = 0;
-        const auto is_visible = [&]( int i ) -> bool {
-            const PageItem &it = page_items[i];
-            switch( it.type )
-            {
-                case ItemType::GroupHeader:
-                    return true;
-                case ItemType::BlankLine:
-                case ItemType::Option:
-                    return groups_state[it.group];
-                default:
-                    abort();
-            }
-        };
-        for( int i = 0; i < static_cast<int>( page_items.size() ); i++ ) {
-            if( is_visible( i ) ) {
-                visible_items.push_back( i );
-                if( i == iCurrentLine ) {
-                    curr_line_visible = static_cast<int>( visible_items.size() ) - 1;
-                }
-            }
-        }
-
-        // Format name & value strings for given entry
-        const auto fmt_name_value = [&]( const PageItem & it, bool is_selected )
-        -> std::pair<string_col, string_col> {
-            const auto in_group_prefix = "  ";
-            switch( it.type )
-            {
-                case ItemType::BlankLine: {
-                    std::string name = it.group.empty() ? "" : in_group_prefix;
-                    return { string_col( name, c_white ), string_col() };
-                }
-                case ItemType::GroupHeader: {
-                    bool expanded = groups_state[it.group];
-                    std::string name = expanded ? "- " : "+ ";
-                    name += find_group( it.group ).name_.translated();
-                    return std::make_pair( string_col( name, c_white ), string_col() );
-                }
-                case options_manager::ItemType::Option: {
-                    const auto overridden = external_overrides.find( it.data );
-                    const auto is_overridden = overridden != external_overrides.end();
-                    const auto &opt = is_overridden ? overridden->second : cOPTIONS.find( it.data )->second;
-                    const auto hasPrerequisite = is_overridden || opt.hasPrerequisite();
-                    const auto hasPrerequisiteFulfilled = !is_overridden && opt.checkPrerequisite();
-
-                    std::string name_prefix = it.group.empty() ? "" : in_group_prefix;
-                    string_col name( name_prefix + opt.getMenuText(), !hasPrerequisite ||
-                                     hasPrerequisiteFulfilled ? c_white : c_light_gray );
-
-                    nc_color cLineColor;
-                    if( hasPrerequisite && !hasPrerequisiteFulfilled ) {
-                        cLineColor = c_light_gray;
-                    } else if( opt.getValue() == "false" || opt.getValue() == "disabled" || opt.getValue() == "off" ) {
-                        cLineColor = c_light_red;
-                    } else {
-                        cLineColor = c_light_green;
-                    }
-
-                    string_col value( opt.getValueName(), is_selected ? hilite( cLineColor ) : cLineColor );
-
-                    return std::make_pair( name, value );
-                }
-                default:
-                    abort();
-            }
-        };
-
-        // Draw separation lines
-        for( int x : vert_lines ) {
-            for( int y = 0; y < iContentHeight; y++ ) {
-                mvwputch( w_options, point( x, y ), BORDER_COLOR, LINE_XOXO );
-            }
-        }
-
-        // Update scroll position
-        calcStartPos( iStartPos, curr_line_visible, iContentHeight,
-                      static_cast<int>( visible_items.size() ) );
-
-        // where the column with the names starts
-        const size_t name_col = 5;
-        // where the column with the values starts
-        const size_t value_col = 62;
-        // 2 for the space between name and value column, 3 for the ">> "
-        const size_t name_width = value_col - name_col - 2 - 3;
-        const size_t value_width = getmaxx( w_options ) - value_col;
-        // Draw options
-        for( int i = iStartPos;
-             i < iStartPos + ( iContentHeight > static_cast<int>( visible_items.size() ) ?
-                               static_cast<int>( visible_items.size() ) : iContentHeight ); i++ ) {
-
-            int line_pos = i - iStartPos; // Current line position in window.
-
-            mvwprintz( w_options, point( 1, line_pos ), c_white, "%d", visible_items[i] + 1 );
-
-            bool is_selected = visible_items[i] == iCurrentLine;
-            if( is_selected ) {
-                mvwprintz( w_options, point( name_col, line_pos ), c_yellow, ">>" );
-            }
-
-            const PageItem &curr_item = page_items[visible_items[i]];
-            auto name_value = fmt_name_value( curr_item, is_selected );
-
-            const std::string name = utf8_truncate( name_value.first.s, name_width );
-            mvwprintz( w_options, point( name_col + 3, line_pos ), name_value.first.col, name );
-
-            const std::string value = utf8_truncate( name_value.second.s, value_width );
-            mvwprintz( w_options, point( value_col, line_pos ), name_value.second.col, value );
-        }
-
-        draw_scrollbar( w_options_border, iCurrentLine, iContentHeight,
-                        static_cast<int>( visible_items.size() ),
-                        point( 0, iTooltipHeight + 2 + iWorldOffset ), BORDER_COLOR );
-        wnoutrefresh( w_options_border );
-
-        //Draw Tabs
-        if( !world_options_only ) {
-            mvwprintz( w_options_header, point( 7, 0 ), c_white, "" );
-            for( int i = 0; i < static_cast<int>( pages_.size() ); i++ ) {
-                wprintz( w_options_header, c_white, "[" );
-                if( ingame && i == iWorldOptPage ) {
-                    wprintz( w_options_header, iCurrentPage == i ? hilite( c_light_green ) : c_light_green,
-                             _( "Current world" ) );
-                } else {
-                    wprintz( w_options_header, iCurrentPage == i ? hilite( c_light_green ) : c_light_green,
-                             "%s", pages_[i].name_ );
-                }
-                wprintz( w_options_header, c_white, "]" );
-                wputch( w_options_header, BORDER_COLOR, LINE_OXOX );
-            }
-        }
-
-        wnoutrefresh( w_options_header );
-
-        const PageItem &curr_item = page_items[iCurrentLine];
-        std::string tooltip = curr_item.fmt_tooltip( find_group( curr_item.group ), cOPTIONS );
-        fold_and_print( w_options_tooltip, point_zero, iMinScreenWidth - 2, c_white, tooltip );
-
-        if( ingame && iCurrentPage == iWorldOptPage ) {
-            mvwprintz( w_options_tooltip, point( 3, 3 ), c_light_red, "%s", _( "Note: " ) );
-            wprintz( w_options_tooltip, c_white, "%s",
-                     _( "Some of these options may produce unexpected results if changed." ) );
-        }
-        wnoutrefresh( w_options_tooltip );
-
-        wnoutrefresh( w_options );
-    } );
 
     // What a client can set on an option directly, from the same values the native menu cycles through.
     const auto field_of = []( const std::string & id, const cOpt & opt ) -> ec::form_field {
@@ -4130,6 +3867,10 @@ std::string{ _( "Current world" ) } :
                 .select = options_page, .child = std::move( body ),
             } );
         }
+        if( world_options_only )
+        {
+            body = worldgen_tabs( 1, std::move( body ) );
+        }
         return {
             .title = world_options_only ? _( "World options" ) : _( "Options" ), .root = std::move( body ),
             .affordances = std::move( affordances ), .focus_component = options_items,
@@ -4139,8 +3880,6 @@ std::string{ _( "Current world" ) } :
     const auto screen = ec::screen_scope( ctxt, "options", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return options_view(); } } );
 
     while( true ) {
-        ui_manager::redraw();
-
         Page &page = pages_[iCurrentPage];
         auto &page_items = page.items_;
 
@@ -4177,7 +3916,6 @@ std::string{ _( "Current world" ) } :
                 search.clear();
                 iCurrentPage = static_cast<int>( page_index - pages_.begin() );
                 iCurrentLine = 0;
-                iStartPos = 0;
             } else if( row != page_items.end() ) {
                 iCurrentLine = static_cast<int>( row - page_items.begin() );
                 if( id == options_activate ) {
@@ -4281,7 +4019,6 @@ std::string{ _( "Current world" ) } :
             } while( !is_listed( page_items[iCurrentLine] ) );
         } else if( action == "NEXT_TAB" ) {
             iCurrentLine = 0;
-            iStartPos = 0;
             iCurrentPage++;
             if( iCurrentPage >= static_cast<int>( pages_.size() ) ) {
                 iCurrentPage = 0;
@@ -4289,7 +4026,6 @@ std::string{ _( "Current world" ) } :
             sfx::play_variant_sound( "menu_move", "default", 100 );
         } else if( action == "PREV_TAB" ) {
             iCurrentLine = 0;
-            iStartPos = 0;
             iCurrentPage--;
             if( iCurrentPage < 0 ) {
                 iCurrentPage = pages_.size() - 1;

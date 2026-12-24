@@ -15,7 +15,6 @@
 #include "output.h"
 #include "math/point.h"
 #include "translations.h"
-#include "ui_manager.h"
 #include "utils/string_utils.h"
 #include "world.h"
 
@@ -186,32 +185,6 @@ bool auto_note_manager_gui::was_changed() const
 
 void auto_note_manager_gui::show()
 {
-    const int iHeaderHeight = 3;
-    int iContentHeight = 0;
-    catacurses::window w_border;
-    catacurses::window w_header;
-    catacurses::window w;
-
-    ui_adaptor ui;
-    ui.on_screen_resize( [&]( ui_adaptor & ui ) {
-        iContentHeight = FULL_SCREEN_HEIGHT - 2 - iHeaderHeight;
-
-        const point iOffset( TERMX > FULL_SCREEN_WIDTH ? ( TERMX - FULL_SCREEN_WIDTH ) / 2 : 0,
-                             TERMY > FULL_SCREEN_HEIGHT ? ( TERMY - FULL_SCREEN_HEIGHT ) / 2 : 0 );
-
-        w_border = catacurses::newwin( FULL_SCREEN_HEIGHT, FULL_SCREEN_WIDTH,
-                                       iOffset );
-
-        w_header = catacurses::newwin( iHeaderHeight, FULL_SCREEN_WIDTH - 2,
-                                       iOffset + point_south_east );
-
-        w = catacurses::newwin( iContentHeight, FULL_SCREEN_WIDTH - 2,
-                                iOffset + point( 1, iHeaderHeight + 1 ) );
-
-        ui.position_from_window( w_border );
-    } );
-    ui.mark_resize();
-
     // ===========================================================================
     // If the display cache contains no entries, the player might not have discovered any of
     // the map extras. In this case, we switch to a special state that alerts the user of this
@@ -220,8 +193,6 @@ void auto_note_manager_gui::show()
     const int cacheSize = static_cast<int>( displayCache.size() );
 
     int currentLine = 0;
-    int startPosition = 0;
-    int endPosition = 0;
 
     input_context ctx{ "AUTO_NOTES" };
     ctx.register_action( "QUIT" );
@@ -236,104 +207,6 @@ void auto_note_manager_gui::show()
         ctx.register_action( "DISABLE_MAPEXTRA_NOTE" );
         ctx.register_action( "CHANGE_MAPEXTRA_CHARACTER" );
     }
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        // == Draw border
-        draw_border( w_border, BORDER_COLOR, _( " AUTO NOTES MANAGER " ) );
-        mvwputch( w_border, point( 0, 2 ), c_light_gray, LINE_XXXO );
-        mvwputch( w_border, point( 79, 2 ), c_light_gray, LINE_XOXX );
-        mvwputch( w_border, point( 61, FULL_SCREEN_HEIGHT - 1 ), c_light_gray, LINE_XXOX );
-        wnoutrefresh( w_border );
-
-        // == Draw header
-        int tmpx = 0;
-        tmpx += shortcut_print( w_header, point( tmpx, 0 ), c_white, c_light_green, _( "<E>nable" ) ) + 2;
-        tmpx += shortcut_print( w_header, point( tmpx, 0 ), c_white, c_light_green, _( "<D>isable" ) ) + 2;
-        shortcut_print( w_header, point( tmpx, 0 ), c_white, c_light_green, _( "<Enter> - Toggle" ) );
-
-        // Draw horizontal line and corner pieces of the table
-        for( int x = 0; x < 78; x++ ) {
-            if( x == 51 || x == 60 ) {
-                mvwputch( w_header, point( x, 1 ), c_light_gray, LINE_OXXX );
-                mvwputch( w_header, point( x, 2 ), c_light_gray, LINE_XOXO );
-            } else {
-                mvwputch( w_header, point( x, 1 ), c_light_gray, LINE_OXOX );
-            }
-        }
-
-        mvwprintz( w_header, point( 1, 2 ), c_white, _( "Map Extra" ) );
-        mvwprintz( w_header, point( 53, 2 ), c_white, _( "Symbol" ) );
-        mvwprintz( w_header, point( 62, 2 ), c_white, _( "Enabled" ) );
-
-        wnoutrefresh( w_header );
-
-        mvwprintz( w_header, point( 39, 0 ), c_white, _( "Auto notes enabled:" ) );
-
-        int currentX = 60;
-        currentX += shortcut_print( w_header, point( currentX, 0 ),
-                                    get_option<bool>( "AUTO_NOTES" ) ? c_light_green : c_light_red, c_white,
-                                    get_option<bool>( "AUTO_NOTES" ) ? _( "True" ) : _( "False" ) );
-
-        currentX += shortcut_print( w_header, point( currentX, 0 ), c_white, c_light_green, "  " );
-        shortcut_print( w_header, point( currentX, 0 ), c_white, c_light_green, _( "<S>witch " ) );
-
-        // Clear table
-        for( int y = 0; y < iContentHeight; y++ ) {
-            for( int x = 0; x < 79; x++ ) {
-                // The middle beams needs special treatment
-                if( x == 51 || x == 60 ) {
-                    mvwputch( w, point( x, y ), c_light_gray, LINE_XOXO );
-                } else {
-                    mvwputch( w, point( x, y ), c_black, ' ' );
-                }
-            }
-        }
-
-        draw_scrollbar( w_border, currentLine, iContentHeight, cacheSize, point( 0, 4 ) );
-
-        if( emptyMode ) {
-            // NOLINTNEXTLINE(cata-use-named-point-constants)
-            mvwprintz( w, point( 1, 0 ), c_light_gray,
-                       _( "Discover more special encounters to populate this list" ) );
-        } else {
-            calcStartPos( startPosition, currentLine, iContentHeight, displayCache.size() );
-            endPosition = startPosition + ( iContentHeight > cacheSize ? cacheSize : iContentHeight );
-
-            for( int i = startPosition; i < endPosition; ++i ) {
-                const string_id<map_extra> &displayCacheEntry = displayCache[i];
-                const auto &cacheEntry = mapExtraCache[displayCacheEntry];
-
-                const auto lineColor = ( i == currentLine ) ? hilite( c_white ) : c_white;
-                const auto statusColor = cacheEntry.second ? c_green : c_red;
-                const auto statusString = cacheEntry.second ?
-                                          pgettext( "auto notes status value", "yes" ) :
-                                          pgettext( "auto notes status value", "no" );
-                const auto charColor = cacheEntry.first.color;
-                const auto displayChar = cacheEntry.first.get_symbol();
-
-                mvwprintz( w, point( 1, i - startPosition ), lineColor, "" );
-
-                if( i == currentLine ) {
-                    wprintz( w, c_yellow, ">> " );
-                } else {
-                    wprintz( w, c_yellow, "   " );
-                }
-
-                wprintz( w, lineColor, "%s", cacheEntry.first.name() );
-
-                // Print the character this map extra is indicated by on the map
-                mvwprintz( w, point( 55, i - startPosition ), charColor, "%s", displayChar );
-                // Since yes is longer than no, we need to clear the space for the status string before
-                // displaying the current text. Otherwise artifacts might occur.
-                mvwprintz( w, point( 64, i - startPosition ), statusColor, "     " );
-                mvwprintz( w, point( 64, i - startPosition ), statusColor, "%s", statusString );
-            }
-        }
-
-        wnoutrefresh( w_header );
-        wnoutrefresh( w_border );
-        wnoutrefresh( w );
-    } );
 
     // The discovered map extras with their map symbol and whether they get a note, and the switch
     // of auto notes itself.
@@ -382,8 +255,6 @@ void auto_note_manager_gui::show()
                                                              } );
 
     while( true ) {
-        ui_manager::redraw();
-
         auto currentAction = std::string{ ctx.handle_input() };
 
         // A client moves the cursor to a map extra, as the native keys do; Enter on it is the native

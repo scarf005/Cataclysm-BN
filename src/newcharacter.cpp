@@ -52,6 +52,7 @@
 #include "map/lightmap.h"
 #include "utils/mapsharing.h"
 #include "martialarts.h"
+#include "math/rng_scope.h"
 #include "monster.h"
 #include "mutation.h"
 #include "name.h"
@@ -142,28 +143,11 @@ static auto first_selectable_scenario( const std::vector<const scenario *> &scen
 }
 
 // Colors used in this file: (Most else defaults to c_light_gray)
-#define COL_STAT_ACT        c_white   // Selected stat
 #define COL_STAT_BONUS      c_light_green // Bonus
 #define COL_STAT_NEUTRAL    c_white   // Neutral Property
 #define COL_STAT_PENALTY    c_light_red   // Penalty
-#define COL_TR_GOOD         c_green   // Good trait descriptive text
-#define COL_TR_GOOD_OFF_ACT c_light_gray  // A toggled-off good trait
-#define COL_TR_GOOD_ON_ACT  c_light_green // A toggled-on good trait
-#define COL_TR_GOOD_OFF_PAS c_dark_gray  // A toggled-off good trait
-#define COL_TR_GOOD_ON_PAS  c_green   // A toggled-on good trait
-#define COL_TR_BAD          c_red     // Bad trait descriptive text
-#define COL_TR_BAD_OFF_ACT  c_light_gray  // A toggled-off bad trait
-#define COL_TR_BAD_ON_ACT   c_light_red   // A toggled-on bad trait
-#define COL_TR_BAD_OFF_PAS  c_dark_gray  // A toggled-off bad trait
-#define COL_TR_BAD_ON_PAS   c_red     // A toggled-on bad trait
-#define COL_TR_NEUT         c_brown     // Neutral trait descriptive text
-#define COL_TR_NEUT_OFF_ACT c_dark_gray  // A toggled-off neutral trait
-#define COL_TR_NEUT_ON_ACT  c_yellow   // A toggled-on neutral trait
-#define COL_TR_NEUT_OFF_PAS c_dark_gray  // A toggled-off neutral trait
-#define COL_TR_NEUT_ON_PAS  c_brown     // A toggled-on neutral trait
 #define COL_SKILL_USED      c_green   // A skill with at least one point
 #define COL_HEADER          c_white   // Captions, like "Profession items"
-#define COL_NOTE_MINOR      c_light_gray  // Just regular note
 
 enum {
     HIGH_STAT = 14 // The point after which stats cost double
@@ -257,6 +241,8 @@ struct creation_view_options {
     points_left points;
     ec::component content;
     std::vector<ec::panel_stat> stats = {};
+    /// What the entry under the cursor would cost beyond the one taken now.
+    int net_cost = 0;
     std::vector<ec::affordance> affordances = {};
     std::vector<ec::denial> denials = {};
     std::string focus_component = {};
@@ -278,6 +264,9 @@ auto creation_view( const avatar &u, creation_view_options options ) -> ec::scre
     }
     if( points.limit == points_left::MULTI_POOL || points.limit == points_left::ONE_POOL ) {
         stats.push_back( { .key = "points_left", .label = _( "Points left" ), .value = std::to_string( points.skill_points_left() ), .tone = points.is_valid() ? "" : "bad" } );
+    }
+    if( options.net_cost != 0 ) {
+        stats.push_back( { .key = "net_cost", .label = _( "Point change" ), .value = string_format( "%+d", -options.net_cost ), .tone = options.net_cost > 0 ? "bad" : "good" } );
     }
     std::ranges::move( options.stats, std::back_inserter( stats ) );
     auto entries = tabs | std::views::transform( [&]( const creation_tab & tab ) {
@@ -420,6 +409,37 @@ auto trait_point_stats( const int num_good, const int num_bad,
 }
 
 } // namespace
+
+#if defined(TILES)
+namespace
+{
+/// What a tab does for the character preview, the one part of it that is still drawn.
+struct preview_ui_options {
+    std::function < auto() -> void > prepare;
+    std::function < auto() -> void > display;
+};
+class preview_ui
+{
+    public:
+        explicit preview_ui( preview_ui_options options ) : options( std::move( options ) ) {
+            ui.on_screen_resize( [this]( ui_adaptor & ) {
+                resize();
+            } );
+            ui.on_redraw( [this]( const ui_adaptor & ) {
+                this->options.display();
+            } );
+            resize();
+        }
+    private:
+        void resize() {
+            options.prepare();
+            ui.position_from_window( catacurses::stdscr );
+        }
+        preview_ui_options options;
+        ui_adaptor ui;
+};
+} // namespace
+#endif
 
 void Character::pick_name()
 {
@@ -798,62 +818,9 @@ void avatar::begin( const character_type type )
     apply_persistent_morale();
 }
 
-static void draw_character_tabs( const catacurses::window &w, const std::string &sTab,
-                                 const profession_id &prof )
-{
-    const auto tab_captions = creation_tabs( prof ) | std::views::transform( &creation_tab::label ) |
-                              std::ranges::to<std::vector>();
-
-    draw_tabs( w, tab_captions, sTab );
-    draw_border_below_tabs( w );
-
-    for( int i = 1; i < TERMX - 1; i++ ) {
-        mvwputch( w, point( i, 4 ), BORDER_COLOR, LINE_OXOX );
-    }
-    mvwputch( w, point( 0, 4 ), BORDER_COLOR, LINE_XXXO ); // |-
-    mvwputch( w, point( TERMX - 1, 4 ), BORDER_COLOR, LINE_XOXX ); // -|
-}
-static void draw_points( const catacurses::window &w, points_left &points, int netPointCost = 0 )
-{
-    // Clear line (except borders)
-    mvwprintz( w, point( 2, 3 ), c_black, std::string( getmaxx( w ) - 3, ' ' ) );
-    std::string points_msg = points.to_string();
-    int pMsg_length = utf8_width( remove_color_tags( points_msg ), true );
-    nc_color color = c_light_gray;
-    print_colored_text( w, point( 2, 3 ), color, c_light_gray, points_msg );
-    if( netPointCost > 0 ) {
-        mvwprintz( w, point( pMsg_length + 2, 3 ), c_red, "(-%d)", std::abs( netPointCost ) );
-    } else if( netPointCost < 0 ) {
-        mvwprintz( w, point( pMsg_length + 2, 3 ), c_green, "(+%d)", std::abs( netPointCost ) );
-    }
-}
-
-template <class Compare>
-void draw_sorting_indicator( const catacurses::window &w_sorting, const input_context &ctxt,
-                             Compare sorter )
-{
-    const auto sort_order = sorter.sort_by_points ? _( "points" ) : _( "name" );
-    const auto sort_text = string_format(
-                               _( "<color_white>Sort by:</color> %1$s "
-                                  "(Press <color_light_green>%2$s</color> to change sorting.)" ),
-                               sort_order, ctxt.get_desc( "SORT" ) );
-    fold_and_print( w_sorting, point_zero, ( TERMX / 2 ), c_light_gray, sort_text );
-}
-
 tab_direction set_points( avatar &u, points_left &points )
 {
     tab_direction retval = tab_direction::NONE;
-
-    ui_adaptor ui;
-    catacurses::window w;
-    catacurses::window w_description;
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        w = catacurses::newwin( TERMY, TERMX, point_zero );
-        w_description = catacurses::newwin( TERMY - 6, TERMX - 35, point( 31, 5 ) );
-        ui.position_from_window( w );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
 
     input_context ctxt( "NEW_CHAR_POINTS" );
     ctxt.register_cardinal();
@@ -890,31 +857,6 @@ tab_direction set_points( avatar &u, points_left &points )
 
     int highlighted = 0;
 
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        draw_character_tabs( w, _( "POINTS" ), u.prof );
-
-        const auto &cur_opt = opts[highlighted];
-
-        draw_points( w, points );
-
-        // Clear the bottom of the screen.
-        werase( w_description );
-
-        for( int i = 0; i < static_cast<int>( opts.size() ); i++ ) {
-            nc_color color = ( points.limit == std::get<0>( opts[i] ) ? COL_SKILL_USED : c_light_gray );
-            if( highlighted == i ) {
-                color = hilite( color );
-            }
-            mvwprintz( w, point( 2, 5 + i ), color, std::get<1>( opts[i] ) );
-        }
-
-        fold_and_print( w_description, point_zero, getmaxx( w_description ),
-                        COL_SKILL_USED, std::get<2>( cur_opt ) );
-
-        wnoutrefresh( w );
-        wnoutrefresh( w_description );
-    } );
-
     // The point pools the options allow, the chosen one switched on, beside the description of the
     // one under the cursor.
     const auto screen = ec::screen_scope( ctxt, "new_character", { .role = "screen", .view = [&]( const ec::boundary_state & )
@@ -940,7 +882,6 @@ tab_direction set_points( avatar &u, points_left &points )
         } else if( highlighted >= static_cast<int>( opts.size() ) ) {
             highlighted = 0;
         }
-        ui_manager::redraw();
         auto action = std::string{ ctxt.handle_input() };
         // A client moves the cursor to a pool by its row; Enter on it chooses the pool, as the
         // native CONFIRM does.
@@ -1058,7 +999,6 @@ tab_direction set_stats( avatar &u, points_left &points )
     const int max_stat_points = points.is_freeform() ? 20 : MAX_STAT;
 
     unsigned char sel = 1;
-    const int iSecondColumn = std::max( 27, utf8_width( points.to_string(), true ) + 9 );
     input_context ctxt( "NEW_CHAR_STATS" );
     ctxt.register_updown();
     ctxt.register_action( "LEFT", to_translation( "Decrease stat" ) );
@@ -1068,18 +1008,6 @@ tab_direction set_stats( avatar &u, points_left &points )
     ctxt.register_action( "RANDOMIZE" );
     ctxt.register_action( "NEXT_TAB" );
     ctxt.register_action( "QUIT" );
-
-    ui_adaptor ui;
-    catacurses::window w;
-    catacurses::window w_description;
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        w = catacurses::newwin( TERMY, TERMX, point_zero );
-        w_description = catacurses::newwin( 8, TERMX - iSecondColumn - 1,
-                                            point( iSecondColumn, 6 ) );
-        ui.position_from_window( w );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
 
     // There is no map loaded currently, so any access to the map will
     // fail (player::suffer, called from player::reset_stats), might access
@@ -1097,61 +1025,6 @@ tab_direction set_stats( avatar &u, points_left &points )
     // array in map::build_seen_cache()
     old_pos.x() = 0;
     u.Character::setpos( old_pos );
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        werase( w );
-        draw_character_tabs( w, _( "STATS" ), u.prof );
-        fold_and_print( w, point( 2, 16 ), getmaxx( w ) - 4, COL_NOTE_MINOR,
-                        _( "    <color_light_green>%s</color> / <color_light_green>%s</color> to select a statistic.\n"
-                           "    <color_light_green>%s</color> to increase the statistic.\n"
-                           "    <color_light_green>%s</color> to decrease the statistic.\n"
-                           "\n"
-                           "    <color_light_green>%s</color> lets you view and alter keybindings.\n"
-                           "    <color_light_green>%s</color> takes you to the next tab.\n"
-                           "    <color_light_green>%s</color> returns you to the main menu." ),
-                        ctxt.get_desc( "UP" ), ctxt.get_desc( "DOWN" ),
-                        ctxt.get_desc( "RIGHT" ), ctxt.get_desc( "LEFT" ),
-                        ctxt.get_desc( "HELP_KEYBINDINGS" ), ctxt.get_desc( "NEXT_TAB" ), ctxt.get_desc( "PREV_TAB" )
-                      );
-
-        // This is description line, meaning its length excludes first column and border
-        const std::string clear_line( getmaxx( w ) - iSecondColumn - 1, ' ' );
-        mvwprintz( w, point( iSecondColumn, 3 ), c_black, clear_line );
-        for( int i = 6; i < 13; i++ ) {
-            mvwprintz( w, point( iSecondColumn, i ), c_black, clear_line );
-        }
-
-        draw_points( w, points );
-
-        mvwprintz( w, point( 2, 6 ), c_light_gray, _( "Strength:" ) );
-        mvwprintz( w, point( 16, 6 ), c_light_gray, "%2d", u.str_max );
-        mvwprintz( w, point( 2, 7 ), c_light_gray, _( "Dexterity:" ) );
-        mvwprintz( w, point( 16, 7 ), c_light_gray, "%2d", u.dex_max );
-        mvwprintz( w, point( 2, 8 ), c_light_gray, _( "Intelligence:" ) );
-        mvwprintz( w, point( 16, 8 ), c_light_gray, "%2d", u.int_max );
-        mvwprintz( w, point( 2, 9 ), c_light_gray, _( "Perception:" ) );
-        mvwprintz( w, point( 16, 9 ), c_light_gray, "%2d", u.per_max );
-
-        werase( w_description );
-        // The selected statistic stands out, with a warning where raising it costs double.
-        const auto stats = stat_entries( u );
-        if( sel >= 1 && sel <= 4 ) {
-            const auto &shown = stats[sel - 1];
-            mvwprintz( w, point( 2, 5 + sel ), COL_STAT_ACT, shown.label );
-            mvwprintz( w, point( 16, 5 + sel ), COL_STAT_ACT, "%2d", shown.value );
-            if( shown.value >= HIGH_STAT ) {
-                mvwprintz( w, point( iSecondColumn, 3 ), c_light_red, stat_warning( sel ) );
-            }
-        }
-        if( sel == 1 ) {
-            u.recalc_hp();
-        }
-        fold_and_print( w_description, point_zero, getmaxx( w_description ) - 1, COL_STAT_NEUTRAL,
-                        stat_details( u, sel ) );
-
-        wnoutrefresh( w );
-        wnoutrefresh( w_description );
-    } );
 
     // The four statistics with their values, beside what the one under the cursor does. A client
     // raises or lowers a statistic by its row, as the native RIGHT and LEFT do.
@@ -1180,7 +1053,9 @@ tab_direction set_stats( avatar &u, points_left &points )
                                                                  } );
 
     do {
-        ui_manager::redraw();
+        if( sel == 1 ) {
+            u.recalc_hp();
+        }
         auto action = std::string{ ctxt.handle_input() };
         // A client moves the cursor to a statistic by its row, and raises or lowers it there.
         if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
@@ -1366,35 +1241,20 @@ tab_direction set_traits( avatar &u, points_left &points )
     recalc_display_cache();
 
     int iCurWorkingPage = 0;
-    int iStartPos[3] = { 0, 0, 0 };
     int iCurrentLine[3] = { 0, 0, 0 };
     size_t traits_size[3];
     for( int i = 0; i < 3; i++ ) {
         traits_size[i] = vStartingTraits[i].size();
     }
 
-    size_t iContentHeight;
-    size_t page_width;
-
-    ui_adaptor ui;
-    catacurses::window w;
-    catacurses::window w_description;
-
 #if defined(TILES)
     character_preview_window character_preview;
     character_preview.init( &u );
     const bool use_character_preview = get_option<bool>( "USE_CHARACTER_PREVIEW" ) &&
                                        get_option<bool>( "USE_TILES" );
-#endif
-
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        w = catacurses::newwin( TERMY, TERMX, point_zero );
-        w_description = catacurses::newwin( 3, TERMX - 2, point( 1, TERMY - 4 ) );
-        page_width = std::min( ( TERMX - 4 ) / used_pages, 38 );
-
-#if defined(TILES)
-        const int int_page_width = static_cast<int>( page_width );
-
+    const auto preview = preview_ui( { .prepare = [&]()
+    {
+        const int int_page_width = std::min( ( TERMX - 4 ) / used_pages, 38 );
         if( use_character_preview ) {
             constexpr int preview_nlines_min = 7;
             constexpr int preview_ncols_min = 10;
@@ -1409,21 +1269,14 @@ tab_direction set_traits( avatar &u, points_left &points )
                 &orientation, int_page_width * 3 + 5
             );
         }
-#endif
-
-        ui.position_from_window( w );
-
-        iContentHeight = TERMY - 9;
-
-        for( int i = 0; i < 3; i++ ) {
-            // Shift start position to avoid iterating beyond end
-            int total = static_cast<int>( traits_size[i] );
-            int heigth = static_cast<int>( iContentHeight );
-            iStartPos[i] = std::min( iStartPos[i], std::max( 0, total - heigth ) );
+    }, .display = [&]()
+    {
+        if( use_character_preview ) {
+            character_preview.display();
         }
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
+    }
+                                     } );
+#endif
 
     input_context ctxt( "NEW_CHAR_TRAITS" );
     ctxt.register_cardinal();
@@ -1442,117 +1295,6 @@ tab_direction set_traits( avatar &u, points_left &points )
     ctxt.register_action( "TOGGLE_CHARACTER_PREVIEW_CLOTHES" );
 #endif
 
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        werase( w );
-        werase( w_description );
-
-        draw_character_tabs( w, _( "TRAITS" ), u.prof );
-
-        draw_points( w, points );
-        int full_string_length = 0;
-        const int remaining_points_length = utf8_width( points.to_string(), true );
-        if( !points.is_freeform() ) {
-            std::string full_string =
-                string_format( "<color_light_green>%2d/%-2d</color> <color_light_red>%3d/-%-2d</color>",
-                               num_good, max_trait_points, num_bad, max_trait_points );
-            fold_and_print( w, point( remaining_points_length + 3, 3 ), getmaxx( w ) - 2, c_white,
-                            full_string );
-            full_string_length = utf8_width( full_string, true ) + remaining_points_length + 3;
-        } else {
-            full_string_length = remaining_points_length + 3;
-        }
-
-        for( int iCurrentPage = 0; iCurrentPage < 3; iCurrentPage++ ) {
-            nc_color col_on_act, col_off_act, col_on_pas, col_off_pas, hi_on, hi_off, col_tr;
-            switch( iCurrentPage ) {
-                case 0:
-                    col_on_act = COL_TR_GOOD_ON_ACT;
-                    col_off_act = COL_TR_GOOD_OFF_ACT;
-                    col_on_pas = COL_TR_GOOD_ON_PAS;
-                    col_off_pas = COL_TR_GOOD_OFF_PAS;
-                    col_tr = COL_TR_GOOD;
-                    break;
-                case 1:
-                    col_on_act = COL_TR_BAD_ON_ACT;
-                    col_off_act = COL_TR_BAD_OFF_ACT;
-                    col_on_pas = COL_TR_BAD_ON_PAS;
-                    col_off_pas = COL_TR_BAD_OFF_PAS;
-                    col_tr = COL_TR_BAD;
-                    break;
-                default:
-                    col_on_act = COL_TR_NEUT_ON_ACT;
-                    col_off_act = COL_TR_NEUT_OFF_ACT;
-                    col_on_pas = COL_TR_NEUT_ON_PAS;
-                    col_off_pas = COL_TR_NEUT_OFF_PAS;
-                    col_tr = COL_TR_NEUT;
-                    break;
-            }
-
-            int &start = iStartPos[iCurrentPage];
-            int current = iCurrentLine[iCurrentPage];
-            calcStartPos( start, current, iContentHeight, traits_size[iCurrentPage] );
-            int end = start + static_cast<int>( std::min( traits_size[iCurrentPage], iContentHeight ) );
-
-            for( int i = start; i < end; i++ ) {
-                const trait_entry &entry = vStartingTraits[iCurrentPage][i];
-                const mutation_branch &mdata = entry.id.obj();
-                if( current == i && iCurrentPage == iCurWorkingPage ) {
-                    int points = mdata.points;
-                    bool negativeTrait = points < 0;
-                    if( negativeTrait ) {
-                        points *= -1;
-                    }
-                    mvwprintz( w, point( full_string_length + 3, 3 ), col_tr,
-                               vgettext( "%s %s %d point", "%s %s %d points", points ),
-                               mdata.name(),
-                               negativeTrait ? _( "earns" ) : _( "costs" ),
-                               points );
-                    fold_and_print( w_description, point_zero,
-                                    TERMX - 2, col_tr,
-                                    mdata.desc() );
-                }
-
-                nc_color col;
-                if( iCurWorkingPage == iCurrentPage ) {
-                    if( entry.avatar_has ) {
-                        col = col_on_act;
-                    } else if( entry.conflicts || entry.forbidden ) {
-                        col = c_dark_gray;
-                    } else {
-                        col = col_off_act;
-                    }
-                    if( current == i ) {
-                        col = hilite( col );
-                    }
-                } else {
-                    if( entry.avatar_has ) {
-                        col = col_on_pas;
-                    } else if( entry.conflicts || entry.forbidden ) {
-                        col = c_light_gray;
-                    } else {
-                        col = col_off_pas;
-                    }
-                }
-
-                int cur_y = 5 + i - start;
-                int cur_x = 2 + iCurrentPage * page_width;
-                mvwprintz( w, point( cur_x, cur_y ), col, utf8_truncate( mdata.name(), page_width - 2 ) );
-            }
-
-            draw_scrollbar( w, iCurrentLine[iCurrentPage], iContentHeight, traits_size[iCurrentPage],
-                            point( page_width * iCurrentPage, 5 ) );
-        }
-        // Draws main window, traits description window and character preview window
-        wnoutrefresh( w );
-        wnoutrefresh( w_description );
-#if defined(TILES)
-        // Draws character preview
-        if( use_character_preview ) {
-            character_preview.display();
-        }
-#endif
-    } );
 
     // The pages of traits as one list under their headings, each switched on while the avatar has
     // it, beside the description of the one under the cursor.
@@ -1821,35 +1563,20 @@ tab_direction set_bionics( avatar &u, points_left &points )
     recalc_display_cache();
 
     int iCurWorkingPage = 0;
-    int iStartPos[3] = { 0, 0, 0 };
     int iCurrentLine[3] = { 0, 0, 0 };
     size_t bionics_size[3];
     for( int i = 0; i < 3; i++ ) {
         bionics_size[i] = vStartingBionics[i].size();
     }
 
-    size_t iContentHeight;
-    size_t page_width;
-
-    ui_adaptor ui;
-    catacurses::window w;
-    catacurses::window w_description;
-
 #if defined(TILES)
     character_preview_window character_preview;
     character_preview.init( &u );
     const bool use_character_preview = get_option<bool>( "USE_CHARACTER_PREVIEW" ) &&
                                        get_option<bool>( "USE_TILES" );
-#endif
-
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        w = catacurses::newwin( TERMY, TERMX, point_zero );
-        w_description = catacurses::newwin( 3, TERMX - 2, point( 1, TERMY - 4 ) );
-        page_width = std::min( ( TERMX - 4 ) / used_pages, 38 );
-
-#if defined(TILES)
-        const int int_page_width = static_cast<int>( page_width );
-
+    const auto preview = preview_ui( { .prepare = [&]()
+    {
+        const int int_page_width = std::min( ( TERMX - 4 ) / used_pages, 38 );
         if( use_character_preview ) {
             constexpr int preview_nlines_min = 7;
             constexpr int preview_ncols_min = 10;
@@ -1864,21 +1591,14 @@ tab_direction set_bionics( avatar &u, points_left &points )
                 &orientation, int_page_width * 3 + 5
             );
         }
-#endif
-
-        ui.position_from_window( w );
-
-        iContentHeight = TERMY - 9;
-
-        for( int i = 0; i < 3; i++ ) {
-            // Shift start position to avoid iterating beyond end
-            int total = static_cast<int>( bionics_size[i] );
-            int heigth = static_cast<int>( iContentHeight );
-            iStartPos[i] = std::min( iStartPos[i], std::max( 0, total - heigth ) );
+    }, .display = [&]()
+    {
+        if( use_character_preview ) {
+            character_preview.display();
         }
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
+    }
+                                     } );
+#endif
 
     input_context ctxt( "NEW_CHAR_TRAITS" );
     ctxt.register_cardinal();
@@ -1897,117 +1617,6 @@ tab_direction set_bionics( avatar &u, points_left &points )
     ctxt.register_action( "TOGGLE_CHARACTER_PREVIEW_CLOTHES" );
 #endif
 
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        werase( w );
-        werase( w_description );
-
-        draw_character_tabs( w, _( "BIONICS" ), u.prof );
-
-        draw_points( w, points );
-        int full_string_length = 0;
-        const int remaining_points_length = utf8_width( points.to_string(), true );
-        if( !points.is_freeform() ) {
-            std::string full_string =
-                string_format( "<color_light_green>%2d/%-2d</color> <color_light_red>%3d/-%-2d</color>",
-                               num_good, max_trait_points, num_bad, max_trait_points );
-            fold_and_print( w, point( remaining_points_length + 3, 3 ), getmaxx( w ) - 2, c_white,
-                            full_string );
-            full_string_length = utf8_width( full_string, true ) + remaining_points_length + 3;
-        } else {
-            full_string_length = remaining_points_length + 3;
-        }
-
-        for( int iCurrentPage = 0; iCurrentPage < 3; iCurrentPage++ ) {
-            nc_color col_on_act, col_off_act, col_on_pas, col_off_pas, hi_on, hi_off, col_tr;
-            switch( iCurrentPage ) {
-                case 0:
-                    col_on_act = COL_TR_GOOD_ON_ACT;
-                    col_off_act = COL_TR_GOOD_OFF_ACT;
-                    col_on_pas = COL_TR_GOOD_ON_PAS;
-                    col_off_pas = COL_TR_GOOD_OFF_PAS;
-                    col_tr = COL_TR_GOOD;
-                    break;
-                case 1:
-                    col_on_act = COL_TR_BAD_ON_ACT;
-                    col_off_act = COL_TR_BAD_OFF_ACT;
-                    col_on_pas = COL_TR_BAD_ON_PAS;
-                    col_off_pas = COL_TR_BAD_OFF_PAS;
-                    col_tr = COL_TR_BAD;
-                    break;
-                default:
-                    col_on_act = COL_TR_NEUT_ON_ACT;
-                    col_off_act = COL_TR_NEUT_OFF_ACT;
-                    col_on_pas = COL_TR_NEUT_ON_PAS;
-                    col_off_pas = COL_TR_NEUT_OFF_PAS;
-                    col_tr = COL_TR_NEUT;
-                    break;
-            }
-
-            int &start = iStartPos[iCurrentPage];
-            int current = iCurrentLine[iCurrentPage];
-            calcStartPos( start, current, iContentHeight, bionics_size[iCurrentPage] );
-            int end = start + static_cast<int>( std::min( bionics_size[iCurrentPage], iContentHeight ) );
-
-            for( int i = start; i < end; i++ ) {
-                const bionic_entry &entry = vStartingBionics[iCurrentPage][i];
-                const bionic_data &bio = entry.id.obj();
-                if( current == i && iCurrentPage == iCurWorkingPage ) {
-                    int points = bio.points;
-                    bool negativeTrait = points < 0;
-                    if( negativeTrait ) {
-                        points *= -1;
-                    }
-                    mvwprintz( w, point( full_string_length + 3, 3 ), col_tr,
-                               vgettext( "%s %s %d point", "%s %s %d points", points ),
-                               bio.name,
-                               negativeTrait ? _( "earns" ) : _( "costs" ),
-                               points );
-                    fold_and_print( w_description, point_zero,
-                                    TERMX - 2, col_tr,
-                                    bio.description.translated() );
-                }
-
-                nc_color col;
-                if( iCurWorkingPage == iCurrentPage ) {
-                    if( entry.avatar_has ) {
-                        col = col_on_act;
-                    } else if( entry.conflicts || entry.forbidden ) {
-                        col = c_dark_gray;
-                    } else {
-                        col = col_off_act;
-                    }
-                    if( current == i ) {
-                        col = hilite( col );
-                    }
-                } else {
-                    if( entry.avatar_has ) {
-                        col = col_on_pas;
-                    } else if( entry.conflicts || entry.forbidden ) {
-                        col = c_light_gray;
-                    } else {
-                        col = col_off_pas;
-                    }
-                }
-
-                int cur_y = 5 + i - start;
-                int cur_x = 2 + iCurrentPage * page_width;
-                mvwprintz( w, point( cur_x, cur_y ), col, utf8_truncate( bio.name.translated(), page_width - 2 ) );
-            }
-
-            draw_scrollbar( w, iCurrentLine[iCurrentPage], iContentHeight, bionics_size[iCurrentPage],
-                            point( page_width * iCurrentPage, 5 ) );
-        }
-        // Draws main window, traits description window and character preview window
-        wnoutrefresh( w );
-        wnoutrefresh( w_description );
-#if defined(TILES)
-        // Draws character preview
-        if( use_character_preview ) {
-            character_preview.display();
-        }
-#endif
-    } );
 
     // The pages of bionics as one list under their headings, each switched on while the avatar
     // has it or the profession installs it, beside the description of the one under the cursor.
@@ -2280,6 +1889,47 @@ struct {
 namespace
 {
 
+/// The items `prof` starts the avatar with: wielded, worn and carried.
+auto profession_items_text( const profession &prof, const avatar &u ) -> std::string
+{
+    // Built to be shown, so it draws from the draw stream, not the game's.
+    const auto scope = rng_scope( rng_gfx_engine() );
+    auto buffer = std::string{};
+    const auto prof_items = prof.items( u.male, u.get_mutations() );
+    buffer += colorize( _( "Items:" ), c_light_blue ) + "\n";
+    if( prof_items.empty() ) {
+        buffer += pgettext( "set_profession_item", "None" ) + std::string( "\n" );
+    } else {
+        // TODO: If the item group is randomized *at all*, these will be different each time
+        // and it won't match what you actually start with
+        // TODO: Put like items together like the inventory does, so we don't have to scroll
+        // through a list of a dozen forks.
+        auto buffer_wielded = std::string{};
+        auto buffer_worn = std::string{};
+        auto buffer_inventory = std::string{};
+        for( const auto &it : prof_items ) {
+            if( it->has_flag( json_flag_no_auto_equip ) ) {
+                buffer_inventory += it->display_name() + "\n";
+            } else if( it->has_flag( json_flag_auto_wield ) ) {
+                buffer_wielded += it->display_name() + "\n";
+            } else if( it->is_armor() ) {
+                buffer_worn += it->display_name() + "\n";
+            } else {
+                buffer_inventory += it->display_name() + "\n";
+            }
+        }
+        buffer += colorize( _( "Wielded:" ), c_cyan ) + "\n";
+        buffer += !buffer_wielded.empty() ? buffer_wielded : pgettext( "set_profession_item_wielded",
+                  "None\n" );
+        buffer += colorize( _( "Worn:" ), c_cyan ) + "\n";
+        buffer += !buffer_worn.empty() ? buffer_worn : pgettext( "set_profession_item_worn", "None\n" );
+        buffer += colorize( _( "Inventory:" ), c_cyan ) + "\n";
+        buffer += !buffer_inventory.empty() ? buffer_inventory : pgettext( "set_profession_item_inventory",
+                  "None\n" );
+    }
+    return buffer;
+}
+
 /// What the profession tab lists of what `prof` starts the avatar with: addictions, traits,
 /// skills, items, bionics, pets, vehicle, spells, perks, money and companions.
 auto profession_details( const profession &prof, const avatar &u ) -> std::string
@@ -2329,39 +1979,7 @@ auto profession_details( const profession &prof, const avatar &u ) -> std::strin
         }
     }
 
-    // Profession items
-    const auto prof_items = prof.items( u.male, u.get_mutations() );
-    buffer += colorize( _( "Items:" ), c_light_blue ) + "\n";
-    if( prof_items.empty() ) {
-        buffer += pgettext( "set_profession_item", "None" ) + std::string( "\n" );
-    } else {
-        // TODO: If the item group is randomized *at all*, these will be different each time
-        // and it won't match what you actually start with
-        // TODO: Put like items together like the inventory does, so we don't have to scroll
-        // through a list of a dozen forks.
-        auto buffer_wielded = std::string{};
-        auto buffer_worn = std::string{};
-        auto buffer_inventory = std::string{};
-        for( const auto &it : prof_items ) {
-            if( it->has_flag( json_flag_no_auto_equip ) ) {
-                buffer_inventory += it->display_name() + "\n";
-            } else if( it->has_flag( json_flag_auto_wield ) ) {
-                buffer_wielded += it->display_name() + "\n";
-            } else if( it->is_armor() ) {
-                buffer_worn += it->display_name() + "\n";
-            } else {
-                buffer_inventory += it->display_name() + "\n";
-            }
-        }
-        buffer += colorize( _( "Wielded:" ), c_cyan ) + "\n";
-        buffer += !buffer_wielded.empty() ? buffer_wielded : pgettext( "set_profession_item_wielded",
-                  "None\n" );
-        buffer += colorize( _( "Worn:" ), c_cyan ) + "\n";
-        buffer += !buffer_worn.empty() ? buffer_worn : pgettext( "set_profession_item_worn", "None\n" );
-        buffer += colorize( _( "Inventory:" ), c_cyan ) + "\n";
-        buffer += !buffer_inventory.empty() ? buffer_inventory : pgettext( "set_profession_item_inventory",
-                  "None\n" );
-    }
+    buffer += profession_items_text( prof, u );
 
     // Profession bionics, active bionics shown first
     auto prof_CBMs = prof.CBMs();
@@ -2441,55 +2059,16 @@ tab_direction set_profession( avatar &u, points_left &points,
 {
     int cur_id = 0;
     tab_direction retval = tab_direction::NONE;
-    int desc_offset = 0;
-    int iContentHeight = 0;
-    int iStartPos = 0;
 
-    ui_adaptor ui;
-    catacurses::window w;
-    catacurses::window w_description;
-    catacurses::window w_sorting;
-    catacurses::window w_genderswap;
-    catacurses::window w_items;
 #if defined(TILES)
     character_preview_window character_preview;
     character_preview.init( &u );
     const bool use_character_preview = get_option<bool>( "USE_CHARACTER_PREVIEW" ) &&
                                        get_option<bool>( "USE_TILES" );
 #endif
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        iContentHeight = TERMY - 10;
-        w = catacurses::newwin( TERMY, TERMX, point_zero );
-        w_description = catacurses::newwin( 4, TERMX - 2, point( 1, TERMY - 5 ) );
-        w_sorting = catacurses::newwin( 1, 55, point( TERMX / 2, 5 ) );
-        w_genderswap = catacurses::newwin( 1, 55, point( TERMX / 2, 6 ) );
-        w_items = catacurses::newwin( iContentHeight - 2, 55, point( TERMX / 2, 7 ) );
-#if defined(TILES)
-        const int int_page_width = 55;
-
-        if( use_character_preview ) {
-            constexpr int preview_nlines_min = 7;
-            constexpr int preview_ncols_min = 10;
-            const int preview_nlines = std::max( ( TERMY - 9 ) / 3, preview_nlines_min );
-            const int preview_ncols = std::max( ( TERMX - int_page_width - 4 ) / 3 - 5,
-                                                preview_ncols_min );
-            constexpr auto orientation = character_preview_window::Orientation{
-                character_preview_window::TOP_RIGHT,
-                character_preview_window::Margin{0, 2, 5, 0}
-            };
-            character_preview.prepare(
-                preview_nlines, preview_ncols,
-                &orientation, int_page_width + 5
-            );
-        }
-#endif
-        ui.position_from_window( w );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
 
     input_context ctxt( "NEW_CHAR_PROFESSIONS" );
-    ctxt.register_cardinal();
+    ctxt.register_updown();
     ctxt.register_action( "CONFIRM" );
     ctxt.register_action( "CHANGE_GENDER" );
     ctxt.register_action( "PREV_TAB" );
@@ -2509,120 +2088,29 @@ tab_direction set_profession( avatar &u, points_left &points,
         points.skill_points -= u.prof->point_cost();
     }
 
-    int iheight = 0;
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        werase( w );
-        draw_character_tabs( w, _( "PROFESSION" ), u.prof );
-
-        // Draw filter indicator
-        for( int i = 1; i < getmaxx( w ) - 1; i++ ) {
-            mvwputch( w, point( i, getmaxy( w ) - 1 ), BORDER_COLOR, LINE_OXOX );
-        }
-        const auto filter_indicator = filterstring.empty() ? _( "no filter" )
-                                      : filterstring;
-        mvwprintz( w, point( 2, getmaxy( w ) - 1 ), c_light_gray, "<%s>", filter_indicator );
-
-        const bool cur_id_is_valid = cur_id >= 0 && static_cast<size_t>( cur_id ) < sorted_profs.size();
-
-        werase( w_description );
-        if( cur_id_is_valid ) {
-            int netPointCost = sorted_profs[cur_id]->point_cost() - u.prof->point_cost();
-            bool can_pick = can_pick_prof( *sorted_profs[cur_id], u, points.skill_points_left() );
-            const std::string clear_line( getmaxx( w ) - 2, ' ' );
-
-            // Clear the bottom of the screen and header.
-            mvwprintz( w, point( 1, 3 ), c_light_gray, clear_line );
-
-            int pointsForProf = sorted_profs[cur_id]->point_cost();
-            bool negativeProf = pointsForProf < 0;
-            if( negativeProf ) {
-                pointsForProf *= -1;
-            }
-            // Draw header.
-            draw_points( w, points, netPointCost );
-            std::string prof_msg_temp;
-            if( negativeProf ) {
-                //~ 1s - profession name, 2d - current character points.
-                prof_msg_temp = vgettext( "Profession %1$s earns %2$d point",
-                                          "Profession %1$s earns %2$d points",
-                                          pointsForProf );
-            } else {
-                //~ 1s - profession name, 2d - current character points.
-                prof_msg_temp = vgettext( "Profession %1$s costs %2$d point",
-                                          "Profession %1$s costs %2$d points",
-                                          pointsForProf );
-            }
-
-            int pMsg_length = utf8_width( remove_color_tags( points.to_string() ) );
-            mvwprintz( w, point( pMsg_length + 9, 3 ), can_pick ? c_green : c_light_red, prof_msg_temp.c_str(),
-                       sorted_profs[cur_id]->gender_appropriate_name( u.male ),
-                       pointsForProf );
-
-            fold_and_print( w_description, point_zero, TERMX - 2, c_green,
-                            sorted_profs[cur_id]->description( u.male ) );
-        }
-
-        //Draw options
-        calcStartPos( iStartPos, cur_id, iContentHeight, profs_length );
-        const int end_pos = iStartPos + ( ( iContentHeight > profs_length ) ?
-                                          profs_length : iContentHeight );
-        int i;
-        for( i = iStartPos; i < end_pos; i++ ) {
-            mvwprintz( w, point( 2, 5 + i - iStartPos ), c_light_gray,
-                       "                                             " ); // Clear the line
-            nc_color col;
-            if( u.prof != sorted_profs[i] ) {
-                col = ( cur_id_is_valid && sorted_profs[i] == sorted_profs[cur_id] ? h_light_gray : c_light_gray );
-            } else {
-                col = ( cur_id_is_valid &&
-                        sorted_profs[i] == sorted_profs[cur_id] ? hilite( COL_SKILL_USED ) : COL_SKILL_USED );
-            }
-            mvwprintz( w, point( 2, 5 + i - iStartPos ), col,
-                       sorted_profs[i]->gender_appropriate_name( u.male ) );
-        }
-        //Clear rest of space in case stuff got filtered out
-        for( ; i < iStartPos + iContentHeight; ++i ) {
-            mvwprintz( w, point( 2, 5 + i - iStartPos ), c_light_gray,
-                       "                                             " ); // Clear the line
-        }
-
-        werase( w_items );
-        werase( w_sorting );
-        werase( w_genderswap );
-        if( cur_id_is_valid ) {
-            const auto buffer = profession_details( *sorted_profs[cur_id], u );
-            const auto scroll_msg = string_format(
-                                        _( "Press <color_light_green>%1$s</color> or <color_light_green>%2$s</color> to scroll." ),
-                                        ctxt.get_desc( "LEFT" ),
-                                        ctxt.get_desc( "RIGHT" ) );
-            iheight = print_scrollable( w_items, desc_offset, buffer, c_light_gray, scroll_msg );
-
-            draw_sorting_indicator( w_sorting, ctxt, profession_sorter );
-
-            std::string g_switch_msg = u.male ?
-                                       //~ Gender switch message. 1s - change key name, 2s - profession name.
-                                       _( "Press <color_light_green>%1$s</color> to switch "
-                                          "to <color_magenta>%2$s</color> (<color_pink>female</color>)." ) :
-                                       //~ Gender switch message. 1s - change key name, 2s - profession name.
-                                       _( "Press <color_light_green>%1$s</color> to switch "
-                                          "to <color_magenta>%2$s</color> (<color_light_cyan>male</color>)." );
-            fold_and_print( w_genderswap, point_zero, ( TERMX / 2 ), c_light_gray, g_switch_msg.c_str(),
-                            ctxt.get_desc( "CHANGE_GENDER" ),
-                            sorted_profs[cur_id]->gender_appropriate_name( !u.male ) );
-        }
-
-        draw_scrollbar( w, cur_id, iContentHeight, profs_length, point( 0, 5 ) );
-
-        wnoutrefresh( w );
-        wnoutrefresh( w_description );
-        wnoutrefresh( w_items );
-        wnoutrefresh( w_genderswap );
-        wnoutrefresh( w_sorting );
 #if defined(TILES)
-        // Draws character preview. Use a temporary avatar with the highlighted
-        // profession so the preview reflects the selection rather than the
-        // currently assigned profession.
+    const auto preview = preview_ui( { .prepare = [&]()
+    {
+        const int int_page_width = 55;
+        if( use_character_preview ) {
+            constexpr int preview_nlines_min = 7;
+            constexpr int preview_ncols_min = 10;
+            const int preview_nlines = std::max( ( TERMY - 9 ) / 3, preview_nlines_min );
+            const int preview_ncols = std::max( ( TERMX - int_page_width * 3 - 4 ) / 3 - 5, preview_ncols_min );
+            constexpr auto orientation = character_preview_window::Orientation{
+                character_preview_window::TOP_RIGHT,
+                character_preview_window::Margin{0, 2, 5, 0}
+            };
+            character_preview.prepare(
+                preview_nlines, preview_ncols,
+                &orientation, int_page_width * 3 + 5
+            );
+        }
+    }, .display = [&]()
+    {
+        const bool cur_id_is_valid = cur_id >= 0 && static_cast<size_t>( cur_id ) < sorted_profs.size();
+        // Use a temporary avatar with the highlighted profession so the preview reflects the
+        // selection rather than the currently assigned profession.
         if( use_character_preview ) {
             if( cur_id_is_valid ) {
                 // Temporarily assign the highlighted profession to `u` so the
@@ -2638,8 +2126,9 @@ tab_direction set_profession( avatar &u, points_left &points,
                 character_preview.display();
             }
         }
+    }
+                                     } );
 #endif
-    } );
 
     // The professions the scenario permits, the avatar's switched on, beside the description and
     // the starting kit of the one under the cursor.
@@ -2650,6 +2139,8 @@ tab_direction set_profession( avatar &u, points_left &points,
             return ec::row{
                 .id = profession_row_id( prof ), .label = prof->gender_appropriate_name( u.male ),
                 .columns = { { .key = "points", .label = _( "points" ), .value = std::to_string( prof->point_cost() ), .color = std::string{} } },
+.color = can_pick_prof( *prof, u, points.skill_points_left() ) ? std::string{} :
+                string_from_color( c_light_red ),
                 .toggled = u.prof == prof,
             };
         } ) | std::ranges::to<std::vector>();
@@ -2661,7 +2152,13 @@ tab_direction set_profession( avatar &u, points_left &points,
         return creation_view( u, {
             .tab = "profession", .points = points,
             .content = with_info( "newchar:profession", ec::list( { .id = list, .rows = std::move( rows ), .selection = "single", .activate = "newchar:profession_pick", .filterable = true, .filter = filterstring, .search = "newchar:profession_filter" } ), info ),
-            .stats = { { .key = "sort", .label = ctxt.get_action_name( "SORT" ), .value = profession_sorter.sort_by_points ? _( "points" ) : _( "name" ) } },
+            .stats = {
+                { .key = "sort", .label = ctxt.get_action_name( "SORT" ), .value = profession_sorter.sort_by_points ? _( "points" ) : _( "name" ) },
+                // What CHANGE_GENDER would switch from, and what the job is then called.
+                { .key = "gender", .label = trim( _( "Gender:" ) ), .value = u.male ? _( "Male" ) : _( "Female" ) },
+                { .key = "other_gender_name", .label = u.male ? _( "Female" ) : _( "Male" ), .value = valid ? sorted_profs[cur_id]->gender_appropriate_name( !u.male ) : std::string{} },
+            },
+            .net_cost = valid ? sorted_profs[cur_id]->point_cost() - u.prof->point_cost() : 0,
             .affordances = {
                 select_affordance( "newchar:profession_pick", list ),
                 filter_affordance( "newchar:profession_filter", ctxt.get_action_name( "FILTER" ), filterstring ),
@@ -2717,7 +2214,6 @@ tab_direction set_profession( avatar &u, points_left &points,
             } else if( call->affordance_id == "newchar:profession_pick" && call->args.row ) {
                 if( const auto found = index_of_row( sorted_profs, *call->args.row, profession_row_id ) ) {
                     cur_id = static_cast<int>( *found );
-                    desc_offset = 0;
                     action = call->activates ? "CONFIRM" : "";
                 }
             }
@@ -2727,7 +2223,6 @@ tab_direction set_profession( avatar &u, points_left &points,
             if( cur_id > profs_length - 1 ) {
                 cur_id = 0;
             }
-            desc_offset = 0;
             // Update preview immediately when moving selection
 #if defined(TILES)
             if( use_character_preview ) {
@@ -2739,22 +2234,13 @@ tab_direction set_profession( avatar &u, points_left &points,
             if( cur_id < 0 ) {
                 cur_id = profs_length - 1;
             }
-            desc_offset = 0;
 #if defined(TILES)
             if( use_character_preview ) {
                 ui_manager::redraw();
             }
 #endif
-        } else if( action == "LEFT" ) {
-            if( desc_offset > 0 ) {
-                desc_offset--;
-            }
         } else if( action == "RANDOMIZE" ) {
             cur_id = rng( 0, profs_length - 1 );
-        } else if( action == "RIGHT" ) {
-            if( desc_offset < iheight ) {
-                desc_offset++;
-            }
         } else if( action == "CONFIRM" ) {
             for( const auto &perk : u.prof->get_perks() ) {
                 u.remove_perk( perk );
@@ -2894,47 +2380,17 @@ auto skill_cost_hint( const Character &u, const Skill &skill ) -> std::string
 
 tab_direction set_skills( avatar &u, points_left &points )
 {
-    ui_adaptor ui;
-    catacurses::window w;
-    catacurses::window w_description;
-    int iContentHeight = 0;
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        iContentHeight = TERMY - 6;
-        w = catacurses::newwin( TERMY, TERMX, point_zero );
-        w_description = catacurses::newwin( iContentHeight, TERMX - 35, point( 31, 5 ) );
-        ui.position_from_window( w );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
-
     auto sorted_skills = Skill::get_skills_sorted_by( []( const Skill & a, const Skill & b ) {
         return localized_compare( std::make_pair( a.display_category(), a.name() ),
                                   std::make_pair( b.display_category(), b.name() ) );
     } );
 
-    skill_displayType_id current_category = skill_displayType_id::NULL_ID();
-    // Actual line that the skill takes up.
-    int display_line = 0;
-    std::vector<std::pair<const Skill *, int>> skill_list;
-    for( const Skill *skl : sorted_skills ) {
-        if( current_category != skl->display_category() ) {
-            current_category = skl->display_category();
-            display_line++;
-        }
-        skill_list.emplace_back( skl, display_line );
-        display_line++;
-    }
-
-    const int num_skills = skill_list.size();
-    int cur_offset = 0;
+    const auto num_skills = static_cast<int>( sorted_skills.size() );
     int cur_pos = 0;
-    const Skill *currentSkill = skill_list[cur_pos].first;
-    int selected = 0;
+    auto currentSkill = sorted_skills[cur_pos];
 
     input_context ctxt( "NEW_CHAR_SKILLS" );
     ctxt.register_cardinal();
-    ctxt.register_action( "SCROLL_DOWN" );
-    ctxt.register_action( "SCROLL_UP" );
     ctxt.register_action( "PREV_TAB" );
     ctxt.register_action( "NEXT_TAB" );
     ctxt.register_action( "RANDOMIZE" );
@@ -2947,101 +2403,16 @@ tab_direction set_skills( avatar &u, points_left &points )
     std::copy( pskills.begin(), pskills.end(),
                std::inserter( prof_skills, prof_skills.begin() ) );
 
-    const int remaining_points_length = utf8_width( points.to_string(), true );
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        draw_character_tabs( w, _( "SKILLS" ), u.prof );
-
-        draw_points( w, points );
-        // Clear the bottom of the screen.
-        werase( w_description );
-        mvwprintz( w, point( remaining_points_length + 9, 3 ), c_light_gray,
-                   std::string( getmaxx( w ) - remaining_points_length - 10, ' ' ) );
-
-        // Write the hint as to upgrade costs
-        const auto cost = skill_increment_cost( u, currentSkill->ident() );
-        const auto color = points.skill_points_left() >= cost ? COL_SKILL_USED : c_light_red;
-        mvwprintz( w, point( remaining_points_length + 9, 3 ), color, skill_cost_hint( u, *currentSkill ) );
-
-        const auto rec_disp = skill_details( u, *currentSkill, prof_skills );
-
-        const auto vFolded = foldstring( rec_disp, getmaxx( w_description ) );
-        int iLines = vFolded.size();
-
-        if( selected < 0 ) {
-            selected = 0;
-        } else if( iLines < iContentHeight ) {
-            selected = 0;
-        } else if( selected >= iLines - iContentHeight ) {
-            selected = iLines - iContentHeight;
-        }
-
-        fold_and_print_from( w_description, point_zero, getmaxx( w_description ),
-                             selected, COL_SKILL_USED, rec_disp );
-
-        draw_scrollbar( w, selected, iContentHeight, iLines,
-                        point( getmaxx( w ) - 1, 5 ), BORDER_COLOR, true );
-
-        // skill_list[cur_pos].second - 1 so the first skill is considered the first item on scrollbar.
-        // display_line - 1 and iContentHeight - 1 compensates for the offset by the prior.
-        // same application in the draw_scrolbar function later.
-        calcStartPos( cur_offset, skill_list[cur_pos].second - 1, iContentHeight - 1, display_line - 1 );
-        current_category = skill_displayType_id::NULL_ID();
-        for( int i = 0; i < num_skills && skill_list[i].second - cur_offset - 1 < iContentHeight; ++i ) {
-            const int y = 5 + skill_list[i].second - cur_offset;
-            // Necessary because cur_offset doesn't indicate the first object to read. A bit hacky.
-            if( y < 5 ) {
-                continue;
-            }
-            const skill_displayType_id &display_type = skill_list[i].first->display_category();
-            const Skill *thisSkill = skill_list[i].first;
-            if( current_category != display_type && y - 1 >= 5 ) {
-                // Clear the line
-                mvwprintz( w, point( 2, y - 1 ), c_light_gray, std::string( getmaxx( w ) - 3, ' ' ) );
-                mvwprintz( w, point( 2, y - 1 ), c_yellow, display_type->display_string() );
-                current_category = display_type;
-            }
-            if( y < iContentHeight + 5 ) {
-                // Clear the line. 2 for x-coord because category names will be scrolled over.
-                mvwprintz( w, point( 2, y ), c_light_gray, std::string( getmaxx( w ) - 3, ' ' ) );
-                if( u.get_skill_level( thisSkill->ident(), true ) == 0 ) {
-                    mvwprintz( w, point( 4, y ),
-                               ( i == cur_pos ? h_light_gray : c_light_gray ), thisSkill->name() );
-                } else {
-                    mvwprintz( w, point( 4, y ),
-                               ( i == cur_pos ? hilite( COL_SKILL_USED ) : COL_SKILL_USED ),
-                               thisSkill->name() );
-                    mvwprintz( w, point( 20, y ),
-                               ( i == cur_pos ? hilite( COL_SKILL_USED ) : COL_SKILL_USED ),
-                               " (%d)", u.get_skill_level( thisSkill->ident(), true ) );
-                }
-            }
-            for( auto &prof_skill : u.prof->skills() ) {
-                if( prof_skill.first == thisSkill->ident() ) {
-                    wprintz( w, ( i == cur_pos ? h_white : c_white ), " (+%d)",
-                             static_cast<int>( prof_skill.second ) );
-                    break;
-                }
-            }
-        }
-
-        draw_scrollbar( w, skill_list[cur_pos].second - 1, iContentHeight - 1, display_line - 1, point( 0,
-                        5 ) );
-
-        wnoutrefresh( w );
-        wnoutrefresh( w_description );
-    } );
-
     // The skills under their category headings with the levels bought and given by the profession,
     // beside the description and recipes of the one under the cursor. A client raises or lowers a
     // skill by its row, as the native RIGHT and LEFT do.
-    const auto skill_row_id = []( const std::pair<const Skill *, int> &entry ) { return "skill:" + entry.first->ident().str(); };
+    const auto skill_row_id = []( const Skill * entry ) { return "skill:" + entry->ident().str(); };
     const auto screen = ec::screen_scope( ctxt, "new_character", { .role = "screen", .view = [&]( const ec::boundary_state & )
     {
         auto rows = std::vector<ec::row> {};
         auto heading = std::string{};
-        for( const auto &entry : skill_list ) {
-            const auto &skill = *entry.first;
+        for( const auto *entry : sorted_skills ) {
+            const auto &skill = *entry;
             const auto category = "category:" + skill.display_category().str();
             if( category != heading ) {
                 heading = category;
@@ -3070,21 +2441,20 @@ tab_direction set_skills( avatar &u, points_left &points )
                 row_affordance( "newchar:skill_raise", ctxt.get_action_name( "RIGHT" ), list ),
                 row_affordance( "newchar:skill_lower", ctxt.get_action_name( "LEFT" ), list ),
             },
-            .focus_component = list, .focus_row = skill_row_id( skill_list[cur_pos] ),
+            .focus_component = list, .focus_row = skill_row_id( sorted_skills[cur_pos] ),
         } );
     }
                                                                  } );
 
     do {
-        ui_manager::redraw();
         auto action = std::string{ ctxt.handle_input() };
         // A client moves the cursor to a skill by its row, and raises or lowers it there.
         if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
-            const auto found = index_of_row( skill_list, *call->args.row, skill_row_id );
+            const auto found = index_of_row( sorted_skills, *call->args.row, skill_row_id );
             action.clear();
             if( found ) {
                 cur_pos = static_cast<int>( *found );
-                currentSkill = skill_list[cur_pos].first;
+                currentSkill = sorted_skills[cur_pos];
                 if( call->affordance_id == "newchar:skill_raise" ) {
                     action = "RIGHT";
                 } else if( call->affordance_id == "newchar:skill_lower" ) {
@@ -3094,10 +2464,10 @@ tab_direction set_skills( avatar &u, points_left &points )
         }
         if( action == "DOWN" ) {
             cur_pos = modulo( cur_pos + 1, num_skills );
-            currentSkill = skill_list[cur_pos].first;
+            currentSkill = sorted_skills[cur_pos];
         } else if( action == "UP" ) {
             cur_pos = modulo( cur_pos - 1, num_skills );
-            currentSkill = skill_list[cur_pos].first;
+            currentSkill = sorted_skills[cur_pos];
         } else if( action == "RANDOMIZE" ) {
             cur_pos = modulo( rng( 0, num_skills - 1 ), num_skills );
         } else if( action == "LEFT" ) {
@@ -3125,10 +2495,6 @@ tab_direction set_skills( avatar &u, points_left &points )
                 points.previous_skills.try_emplace( id, skill );
                 skill.level( level == 0 ? 2 : level + 1 );
             }
-        } else if( action == "SCROLL_DOWN" ) {
-            selected++;
-        } else if( action == "SCROLL_UP" ) {
-            selected--;
         } else if( action == "PREV_TAB" ) {
             return tab_direction::BACKWARD;
         } else if( action == "NEXT_TAB" ) {
@@ -3141,19 +2507,6 @@ tab_direction set_skills( avatar &u, points_left &points )
 
 tab_direction set_magic( avatar &u, points_left &points )
 {
-    ui_adaptor ui;
-    catacurses::window w;
-    catacurses::window w_description;
-    int iContentHeight = 0;
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        iContentHeight = TERMY - 6;
-        w = catacurses::newwin( TERMY, TERMX, point_zero );
-        w_description = catacurses::newwin( iContentHeight, TERMX / 2 - 4, point( TERMX / 2, 5 ) );
-        ui.position_from_window( w );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
-
     std::vector<spell_id> sorted_spells;
     for( spell_type spell : spell_type::get_all() ) {
         if( spell.starting_spell || g->scen->spellquery( spell.id ) ||
@@ -3177,134 +2530,27 @@ tab_direction set_magic( avatar &u, points_left &points )
         return false;
     } );
 
-    // Actual line that the skill takes up.
-    int display_line = 0;
-    trait_id current_spell_class = trait_id::NULL_ID();
-    std::vector<std::pair<spell_id, int>> spell_list;
-    for( const spell_id &spell : sorted_spells ) {
-        if( current_spell_class != spell->spell_class ) {
-            current_spell_class = spell->spell_class;
-            display_line++;
-        }
-        spell_list.emplace_back( spell, display_line );
-        display_line++;
-    }
-
-    const int num_spells = spell_list.size();
-    int cur_offset = 0;
+    const auto num_spells = static_cast<int>( sorted_spells.size() );
     int cur_pos = 0;
-    spell_id current_spell = spell_list[cur_pos].first;
-    int selected = 0;
+    auto current_spell = sorted_spells[cur_pos];
 
     input_context ctxt( "NEW_CHAR_SKILLS" );
     ctxt.register_cardinal();
-    ctxt.register_action( "SCROLL_DOWN" );
-    ctxt.register_action( "SCROLL_UP" );
     ctxt.register_action( "PREV_TAB" );
     ctxt.register_action( "NEXT_TAB" );
     ctxt.register_action( "RANDOMIZE" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
     ctxt.register_action( "QUIT" );
 
-    const int remaining_points_length = utf8_width( points.to_string(), true );
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        draw_character_tabs( w, _( "MAGIC" ), u.prof );
-
-        draw_points( w, points );
-        // Clear the bottom of the screen.
-        werase( w_description );
-        mvwprintz( w, point( remaining_points_length + 9, 3 ), c_light_gray,
-                   std::string( getmaxx( w ) - remaining_points_length - 10, ' ' ) );
-
-        // Write the hint as to upgrade costs
-        const bool knows = u.magic->knows_spell( current_spell );
-        const int cost = knows ? current_spell->increase_points : current_spell->starting_points;
-        // We have two different strings to pluralize, so we have to use two
-        // translation calls.
-        const nc_color color = points.trait_points_left() >= cost ? COL_SKILL_USED : c_light_red;
-        mvwprintz( w, point( remaining_points_length + 9, 3 ), color,
-                   //~ Second string is e.g. "1 level" or "2 levels"
-                   vgettext( "Upgrading %s by 1 level costs %d point",
-                             "Upgrading %s by 1 level costs %d points", cost ),
-                   current_spell->name, cost );
-
-        std::string rec_disp = current_spell->description.translated();
-
-        const auto vFolded = foldstring( rec_disp, getmaxx( w_description ) );
-        int iLines = vFolded.size();
-
-        if( selected < 0 ) {
-            selected = 0;
-        } else if( iLines < iContentHeight ) {
-            selected = 0;
-        } else if( selected >= iLines - iContentHeight ) {
-            selected = iLines - iContentHeight;
-        }
-
-        fold_and_print_from( w_description, point_zero, getmaxx( w_description ),
-                             selected, COL_SKILL_USED, rec_disp );
-
-        draw_scrollbar( w, selected, iContentHeight, iLines,
-                        point( getmaxx( w ) - 1, 5 ), BORDER_COLOR, true );
-
-        // spell_list[cur_pos].second - 1 so the first skill is considered the first item on scrollbar.
-        // display_line - 1 and iContentHeight - 1 compensates for the offset by the prior.
-        // same application in the draw_scrolbar function later.
-        calcStartPos( cur_offset, spell_list[cur_pos].second - 1, iContentHeight - 1, display_line - 1 );
-        current_spell_class = trait_id::NULL_ID();
-        for( int i = 0; i < num_spells && spell_list[i].second - cur_offset - 1 < iContentHeight; ++i ) {
-            const int y = 5 + spell_list[i].second - cur_offset;
-            // Necessary because cur_offset doesn't indicate the first object to read. A bit hacky.
-            if( y < 5 ) {
-                continue;
-            }
-            const trait_id &spell_class = spell_list[i].first->spell_class;
-            const spell_id &thisspell = spell_list[i].first;
-            if( current_spell_class != spell_class && y - 1 >= 5 ) {
-                // Clear the line
-                mvwprintz( w, point( 2, y - 1 ), c_light_gray, std::string( getmaxx( w ) - 3, ' ' ) );
-                if( spell_class == trait_id( "NONE" ) ) {
-                    mvwprintz( w, point( 2, y - 1 ), c_yellow, _( "Classless" ) );
-                } else {
-                    mvwprintz( w, point( 2, y - 1 ), c_yellow, spell_class->name() );
-                }
-                current_spell_class = spell_class;
-            }
-            if( y < iContentHeight + 5 ) {
-                // Clear the line. 2 for x-coord because category names will be scrolled over.
-                mvwprintz( w, point( 2, y ), c_light_gray, std::string( getmaxx( w ) - 3, ' ' ) );
-                if( !u.magic->knows_spell( thisspell ) ) {
-                    mvwprintz( w, point( 4, y ),
-                               ( i == cur_pos ? h_light_gray : c_light_gray ), thisspell->name.translated() );
-                } else {
-                    mvwprintz( w, point( 4, y ),
-                               ( i == cur_pos ? hilite( COL_SKILL_USED ) : COL_SKILL_USED ),
-                               thisspell->name.translated() );
-                    mvwprintz( w, point( TERMX / 2 - 10, y ),
-                               ( i == cur_pos ? hilite( COL_SKILL_USED ) : COL_SKILL_USED ),
-                               " (%d)", u.magic->get_spell( thisspell ).get_level() );
-                }
-            }
-        }
-
-        draw_scrollbar( w, spell_list[cur_pos].second - 1, iContentHeight - 1, display_line - 1, point( 0,
-                        5 ) );
-
-        wnoutrefresh( w );
-        wnoutrefresh( w_description );
-    } );
-
     // The spells under their class headings with the levels the avatar knows them at, beside the
     // description of the one under the cursor. A client learns or forgets a level of a spell by
     // its row, as the native RIGHT and LEFT do.
-    const auto spell_row_id = []( const std::pair<spell_id, int> &entry ) { return "spell:" + entry.first.str(); };
+    const auto spell_row_id = []( const spell_id & entry ) { return "spell:" + entry.str(); };
     const auto screen = ec::screen_scope( ctxt, "new_character", { .role = "screen", .view = [&]( const ec::boundary_state & )
     {
         auto rows = std::vector<ec::row> {};
         auto heading = std::string{};
-        for( const auto &entry : spell_list ) {
-            const auto &spell = entry.first;
+        for( const auto &spell : sorted_spells ) {
             const auto classless = spell->spell_class == trait_id( "NONE" );
             const auto category = "class:" + spell->spell_class.str();
             if( category != heading ) {
@@ -3313,7 +2559,7 @@ tab_direction set_magic( avatar &u, points_left &points )
             }
             const auto knows = u.magic->knows_spell( spell );
             rows.push_back( {
-                .id = spell_row_id( entry ), .label = spell->name.translated(),
+                .id = spell_row_id( spell ), .label = spell->name.translated(),
                 .columns = { { .key = "level", .label = _( "level" ), .value = knows ? std::to_string( u.magic->get_spell( spell ).get_level() ) : std::string{}, .color = std::string{} } },
                 .parent_id = heading, .toggled = knows,
             } );
@@ -3333,21 +2579,20 @@ tab_direction set_magic( avatar &u, points_left &points )
                 row_affordance( "newchar:spell_raise", ctxt.get_action_name( "RIGHT" ), list ),
                 row_affordance( "newchar:spell_lower", ctxt.get_action_name( "LEFT" ), list ),
             },
-            .focus_component = list, .focus_row = spell_row_id( spell_list[cur_pos] ),
+            .focus_component = list, .focus_row = spell_row_id( sorted_spells[cur_pos] ),
         } );
     }
                                                                  } );
 
     do {
-        ui_manager::redraw();
         auto action = std::string{ ctxt.handle_input() };
         // A client moves the cursor to a spell by its row, and learns or forgets a level of it there.
         if( const auto call = ec::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
-            const auto found = index_of_row( spell_list, *call->args.row, spell_row_id );
+            const auto found = index_of_row( sorted_spells, *call->args.row, spell_row_id );
             action.clear();
             if( found ) {
                 cur_pos = static_cast<int>( *found );
-                current_spell = spell_list[cur_pos].first;
+                current_spell = sorted_spells[cur_pos];
                 if( call->affordance_id == "newchar:spell_raise" ) {
                     action = "RIGHT";
                 } else if( call->affordance_id == "newchar:spell_lower" ) {
@@ -3357,14 +2602,14 @@ tab_direction set_magic( avatar &u, points_left &points )
         }
         if( action == "DOWN" ) {
             cur_pos = modulo( cur_pos + 1, num_spells );
-            current_spell = spell_list[cur_pos].first;
+            current_spell = sorted_spells[cur_pos];
         } else if( action == "UP" ) {
             cur_pos = modulo( cur_pos - 1, num_spells );
-            current_spell = spell_list[cur_pos].first;
+            current_spell = sorted_spells[cur_pos];
         } else if( action == "RANDOMIZE" ) {
             cur_pos = modulo( rng( 0, num_spells - 1 ), num_spells );
         } else if( action == "LEFT" ) {
-            const spell_id &thisspell = spell_list[cur_pos].first;
+            const auto &thisspell = sorted_spells[cur_pos];
             bool knows = u.magic->knows_spell( thisspell );
             const int level = knows ? u.magic->get_spell( thisspell ).get_level() : -1;
             if( knows ) {
@@ -3377,7 +2622,7 @@ tab_direction set_magic( avatar &u, points_left &points )
                 }
             }
         } else if( action == "RIGHT" ) {
-            const spell_id &thisspell = spell_list[cur_pos].first;
+            const auto &thisspell = sorted_spells[cur_pos];
             if( !u.magic->can_learn_spell( u, thisspell ) ) {
                 popup( _( "You cannot learn this spell!" ) );
             } else if( g->scen->is_forbidden_spell( thisspell ) ) {
@@ -3397,10 +2642,6 @@ tab_direction set_magic( avatar &u, points_left &points )
                     }
                 }
             }
-        } else if( action == "SCROLL_DOWN" ) {
-            selected++;
-        } else if( action == "SCROLL_UP" ) {
-            selected--;
         } else if( action == "PREV_TAB" ) {
             return tab_direction::BACKWARD;
         } else if( action == "NEXT_TAB" ) {
@@ -3492,7 +2733,11 @@ auto scenario_details( const scenario &scen, const avatar &u ) -> std::string
     const auto default_prof = *std::min_element( permitted.begin(), permitted.end(), psorter );
     auto text = colorize( _( "Professions:" ),
                           COL_HEADER ) + "\n" + scen.prof_count_str() + _( ", default:\n" ) +
-                default_prof->gender_appropriate_name( u.male ) + "\n\n";
+                default_prof->gender_appropriate_name( u.male );
+    if( const auto cost = default_prof->point_cost(); cost != 0 ) {
+        text += colorize( string_format( " (%+d)", -cost ), cost > 0 ? c_red : c_green );
+    }
+    text += "\n\n";
     text += colorize( _( "Scenario Location:" ), COL_HEADER ) + "\n" +
             string_format( _( "%s (%d locations, %d variants)" ), scen.start_name(),
                            scen.start_location_count(),
@@ -3511,32 +2756,6 @@ tab_direction set_scenario( avatar &u, points_left &points,
 {
     int cur_id = 0;
     tab_direction retval = tab_direction::NONE;
-    int iContentHeight = 0;
-    int iStartPos = 0;
-
-    ui_adaptor ui;
-    catacurses::window w;
-    catacurses::window w_description;
-    catacurses::window w_sorting;
-    catacurses::window w_profession;
-    catacurses::window w_location;
-    catacurses::window w_vehicle;
-    catacurses::window w_flags;
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        iContentHeight = TERMY - 10;
-        w = catacurses::newwin( TERMY, TERMX, point_zero );
-        w_description = catacurses::newwin( 4, TERMX - 2, point( 1, TERMY - 5 ) );
-        w_sorting = catacurses::newwin( 2, ( TERMX / 2 ) - 1, point( TERMX / 2, 5 ) );
-        w_profession = catacurses::newwin( 4, ( TERMX / 2 ) - 1, point( TERMX / 2, 7 ) );
-        w_location = catacurses::newwin( 3, ( TERMX / 2 ) - 1, point( TERMX / 2, 11 ) );
-        w_vehicle = catacurses::newwin( 3, ( TERMX / 2 ) - 1, point( TERMX / 2, 14 ) );
-        // 11 = 2 + 4 + 3 + 3, so we use rest of space for flags
-        w_flags = catacurses::newwin( iContentHeight - 14, ( TERMX / 2 ) - 1,
-                                      point( TERMX / 2, 17 ) );
-        ui.position_from_window( w );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
 
     input_context ctxt( "NEW_CHAR_SCENARIOS" );
     ctxt.register_cardinal();
@@ -3558,162 +2777,6 @@ tab_direction set_scenario( avatar &u, points_left &points,
         points.skill_points += u.prof->point_cost();
     }
 
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        werase( w );
-        draw_character_tabs( w, _( "SCENARIO" ), u.prof );
-
-        // Draw filter indicator
-        for( int i = 1; i < getmaxx( w ) - 1; i++ ) {
-            mvwputch( w, point( i, getmaxy( w ) - 1 ), BORDER_COLOR, LINE_OXOX );
-        }
-        const auto filter_indicator = filterstring.empty() ? _( "no filter" )
-                                      : filterstring;
-        mvwprintz( w, point( 2, getmaxy( w ) - 1 ), c_light_gray, "<%s>", filter_indicator );
-
-        const bool cur_id_is_valid = cur_id >= 0 && static_cast<size_t>( cur_id ) < sorted_scens.size();
-
-        werase( w_description );
-        if( cur_id_is_valid ) {
-            int netPointCost = sorted_scens[cur_id]->point_cost() - g->scen->point_cost();
-            bool can_pick = sorted_scens[cur_id]->can_pick( *g->scen, points.skill_points_left() );
-            const std::string clear_line( getmaxx( w_description ), ' ' );
-
-            // Clear the bottom of the screen and header.
-            mvwprintz( w, point( 1, 3 ), c_light_gray, clear_line );
-
-            int pointsForScen = sorted_scens[cur_id]->point_cost();
-            bool negativeScen = pointsForScen < 0;
-            if( negativeScen ) {
-                pointsForScen *= -1;
-            }
-
-            // Draw header.
-            draw_points( w, points, netPointCost );
-
-            std::string scen_msg_temp;
-            if( negativeScen ) {
-                //~ 1s - scenario name, 2d - current character points.
-                scen_msg_temp = vgettext( "Scenario %1$s earns %2$d point",
-                                          "Scenario %1$s earns %2$d points",
-                                          pointsForScen );
-            } else {
-                //~ 1s - scenario name, 2d - current character points.
-                scen_msg_temp = vgettext( "Scenario %1$s costs %2$d point",
-                                          "Scenario %1$s cost %2$d points",
-                                          pointsForScen );
-            }
-
-            int pMsg_length = utf8_width( remove_color_tags( points.to_string() ) );
-            mvwprintz( w, point( pMsg_length + 9, 3 ), can_pick ? c_green : c_light_red, scen_msg_temp.c_str(),
-                       sorted_scens[cur_id]->gender_appropriate_name( u.male ),
-                       pointsForScen );
-
-            const std::string scenDesc = sorted_scens[cur_id]->description( u.male );
-
-            if( sorted_scens[cur_id]->has_flag( "CITY_START" ) && !scenario_sorter.cities_enabled ) {
-                const std::string scenUnavailable =
-                    _( "This scenario is not available in this world due to city size settings." );
-                fold_and_print( w_description, point_zero, TERMX - 2, c_red, scenUnavailable );
-                // NOLINTNEXTLINE(cata-use-named-point-constants)
-                fold_and_print( w_description, point( 0, 1 ), TERMX - 2, c_green, scenDesc );
-            } else {
-                fold_and_print( w_description, point_zero, TERMX - 2, c_green, scenDesc );
-            }
-        }
-
-        //Draw options
-        calcStartPos( iStartPos, cur_id, iContentHeight, scens_length );
-        const int end_pos = iStartPos + ( ( iContentHeight > scens_length ) ?
-                                          scens_length : iContentHeight );
-        int i;
-        for( i = iStartPos; i < end_pos; i++ ) {
-            mvwprintz( w, point( 2, 5 + i - iStartPos ), c_light_gray,
-                       "                                             " );
-            nc_color col;
-            if( g->scen != sorted_scens[i] ) {
-                if( cur_id_is_valid && sorted_scens[i] == sorted_scens[cur_id] &&
-                    sorted_scens[i]->has_flag( "CITY_START" ) && !scenario_sorter.cities_enabled ) {
-                    col = h_dark_gray;
-                } else if( cur_id_is_valid && sorted_scens[i] != sorted_scens[cur_id] &&
-                           sorted_scens[i]->has_flag( "CITY_START" ) && !scenario_sorter.cities_enabled ) {
-                    col = c_dark_gray;
-                } else {
-                    col = ( cur_id_is_valid && sorted_scens[i] == sorted_scens[cur_id] ? h_light_gray : c_light_gray );
-                }
-            } else {
-                col = ( cur_id_is_valid &&
-                        sorted_scens[i] == sorted_scens[cur_id] ? hilite( COL_SKILL_USED ) : COL_SKILL_USED );
-            }
-            mvwprintz( w, point( 2, 5 + i - iStartPos ), col,
-                       sorted_scens[i]->gender_appropriate_name( u.male ) );
-
-        }
-        //Clear rest of space in case stuff got filtered out
-        for( ; i < iStartPos + iContentHeight; ++i ) {
-            mvwprintz( w, point( 2, 5 + i - iStartPos ), c_light_gray,
-                       "                                             " ); // Clear the line
-        }
-
-        werase( w_sorting );
-        werase( w_profession );
-        werase( w_location );
-        werase( w_vehicle );
-        werase( w_flags );
-
-        if( cur_id_is_valid ) {
-            draw_sorting_indicator( w_sorting, ctxt, scenario_sorter );
-
-            mvwprintz( w_profession, point_zero, COL_HEADER, _( "Professions:" ) );
-            wprintz( w_profession, c_light_gray,
-                     string_format( _( "\n%s" ), sorted_scens[cur_id]->prof_count_str() ) );
-            wprintz( w_profession, c_light_gray, _( ", default:\n" ) );
-
-            auto psorter = profession_sorter;
-            psorter.sort_by_points = true;
-            const auto permitted = sorted_scens[cur_id]->permitted_professions();
-            const auto default_prof = *std::min_element( permitted.begin(), permitted.end(), psorter );
-            const int prof_points = default_prof->point_cost();
-            wprintz( w_profession, c_light_gray,
-                     default_prof->gender_appropriate_name( u.male ) );
-            if( prof_points > 0 ) {
-                wprintz( w_profession, c_red, " (-%d)", prof_points );
-            } else if( prof_points < 0 ) {
-                wprintz( w_profession, c_green, " (+%d)", -prof_points );
-            }
-
-            mvwprintz( w_location, point_zero, COL_HEADER, _( "Scenario Location:" ) );
-            wprintz( w_location, c_light_gray, ( "\n" ) );
-            wprintz( w_location, c_light_gray,
-                     string_format( _( "%s (%d locations, %d variants)" ),
-                                    sorted_scens[cur_id]->start_name(),
-                                    sorted_scens[cur_id]->start_location_count(),
-                                    sorted_scens[cur_id]->start_location_targets_count() ) );
-
-            mvwprintz( w_vehicle, point_zero, COL_HEADER, _( "Scenario Vehicle:" ) );
-            wprintz( w_vehicle, c_light_gray, ( "\n" ) );
-            if( sorted_scens[cur_id]->vehicle() ) {
-                wprintz( w_vehicle, c_light_gray, _( sorted_scens[cur_id]->vehicle()->name ) );
-            }
-
-            mvwprintz( w_flags, point_zero, COL_HEADER, _( "Scenario Flags:" ) );
-            wprintz( w_flags, c_light_gray, ( "\n" ) );
-
-            for( const auto &flag : scenario_flag_names( *sorted_scens[cur_id] ) ) {
-                wprintz( w_flags, c_light_gray, flag );
-                wprintz( w_flags, c_light_gray, ( "\n" ) );
-            }
-        }
-
-        draw_scrollbar( w, cur_id, iContentHeight, scens_length, point( 0, 5 ) );
-        wnoutrefresh( w );
-        wnoutrefresh( w_description );
-        wnoutrefresh( w_sorting );
-        wnoutrefresh( w_profession );
-        wnoutrefresh( w_location );
-        wnoutrefresh( w_vehicle );
-        wnoutrefresh( w_flags );
-    } );
-
     // The scenarios, the chosen one switched on and the ones the city size rules out off, beside
     // the description and the start of the one under the cursor.
     const auto scenario_row_id = []( const scenario * scen ) { return "scenario:" + scen->ident().str(); };
@@ -3726,6 +2789,8 @@ tab_direction set_scenario( avatar &u, points_left &points,
                 .denial = unavailable( scen ) ? _( "This scenario is not available in this world due to city size settings." ) : std::string{},
                 .enabled = !unavailable( scen ),
                 .columns = { { .key = "points", .label = _( "points" ), .value = std::to_string( scen->point_cost() ), .color = std::string{} } },
+.color = scen->can_pick( *g->scen, points.skill_points_left() ) ? std::string{} :
+                string_from_color( c_light_red ),
                 .toggled = g->scen == scen,
             };
         } ) | std::ranges::to<std::vector>();
@@ -3738,6 +2803,7 @@ tab_direction set_scenario( avatar &u, points_left &points,
             .tab = "scenario", .points = points,
             .content = with_info( "newchar:scenario", ec::list( { .id = list, .rows = std::move( rows ), .selection = "single", .activate = "newchar:scenario_pick", .filterable = true, .filter = filterstring, .search = "newchar:scenario_filter" } ), info ),
             .stats = { { .key = "sort", .label = ctxt.get_action_name( "SORT" ), .value = scenario_sorter.sort_by_points ? _( "points" ) : _( "name" ) } },
+            .net_cost = valid ? sorted_scens[cur_id]->point_cost() - g->scen->point_cost() : 0,
             .affordances = {
                 select_affordance( "newchar:scenario_pick", list ),
                 filter_affordance( "newchar:scenario_filter", ctxt.get_action_name( "FILTER" ), filterstring ),
@@ -3795,7 +2861,6 @@ tab_direction set_scenario( avatar &u, points_left &points,
             recalc_scens = false;
         }
 
-        ui_manager::redraw();
         auto action = std::string{ ctxt.handle_input() };
         // A client moves the cursor to a scenario by its row; Enter on it takes the scenario, as the
         // native CONFIRM does. The filter text replaces the one the native prompt edits.
@@ -3860,32 +2925,14 @@ enum description_selector {
     AGE
 };
 
-static void draw_height( const catacurses::window &w_height, const avatar &you,
-                         const bool highlight )
-{
-    werase( w_height );
-    mvwprintz( w_height, point_zero, highlight ? h_light_gray : c_light_gray, _( "Height:" ) );
-    unsigned height_pos = 1 + utf8_width( _( "Height:" ) );
-    mvwprintz( w_height, point( height_pos, 0 ), c_white, string_format( _( "%d cm" ),
-               you.base_height() ) );
-    wnoutrefresh( w_height );
-}
-
-static void draw_age( const catacurses::window &w_age, const avatar &you, const bool highlight )
-{
-    werase( w_age );
-    mvwprintz( w_age, point_zero, highlight ? h_light_gray : c_light_gray, _( "Age:" ) );
-    unsigned age_pos = 1 + utf8_width( _( "Age:" ) );
-    mvwprintz( w_age, point( age_pos, 0 ), c_white, string_format( "%d", you.base_age() ) );
-    wnoutrefresh( w_age );
-}
 } // namespace char_creation
 
 namespace
 {
 
 /// What the overview tab shows the character starts with: the scenario and profession, the stats,
-/// the traits, the bionics and the skills.
+/// the traits, perks, bionics, spells and skills, then the vehicle, companions, money, pets,
+/// addictions and items.
 auto overview_text( const avatar &you, const points_left &points ) -> std::string
 {
     const auto line = []( const std::string & text ) { return "  " + text + "\n"; };
@@ -3909,6 +2956,15 @@ auto overview_text( const avatar &you, const points_left &points ) -> std::strin
         text += line( colorize( _( "None!" ), c_light_red ) );
     }
 
+    auto perks = you.prof->get_perks();
+    std::ranges::copy( g->scen->get_perks(), std::back_inserter( perks ) );
+    if( !perks.empty() ) {
+        text += "\n" + colorize( _( "Perks: " ), COL_HEADER ) + "\n";
+        for( const auto &perk : perks ) {
+            text += line( perk->get_name() );
+        }
+    }
+
     text += "\n" + colorize( _( "Bionics: " ), COL_HEADER ) + "\n";
     auto bionics = you.prof->CBMs();
     for( const auto &bio : you.get_bionic_collection() ) {
@@ -3924,8 +2980,21 @@ auto overview_text( const avatar &you, const points_left &points ) -> std::strin
         text += line( colorize( _( "None!" ), c_light_red ) );
     }
 
+    text += "\n" + colorize( _( "Spells: " ), COL_HEADER ) + "\n";
+    for( const auto &[id, level] : you.prof->spells() ) {
+        text += line( string_format( _( "%s level %d" ), id->name, level ) );
+    }
+    if( you.magic->knows_spell() ) {
+        for( const auto *known : you.magic->get_spells() ) {
+            text += line( string_format( _( "%s level %d" ), known->id()->name, known->get_level() ) );
+        }
+    } else if( you.prof->spells().empty() ) {
+        text += line( colorize( _( "None!" ), c_light_red ) );
+    }
+
     text += "\n" + colorize( _( "Skills:" ), COL_HEADER ) + "\n";
     auto has_skills = false;
+    auto category = skill_displayType_id::NULL_ID();
     for( const auto *skill : Skill::get_skills_sorted_by( []( const Skill & a, const Skill & b ) {
     return localized_compare( std::make_pair( a.display_category(), a.name() ),
                               std::make_pair( b.display_category(), b.name() ) );
@@ -3939,6 +3008,10 @@ auto overview_text( const avatar &you, const points_left &points ) -> std::strin
             level += found != given.end() ? static_cast<int>( found->second ) : 0;
         }
         if( level > 0 ) {
+            if( category != skill->display_category() ) {
+                category = skill->display_category();
+                text += colorize( category->display_string(), c_yellow ) + "\n";
+            }
             text += line( string_format( "%s %d", skill->name() + ":", level ) );
             has_skills = true;
         }
@@ -3946,6 +3019,45 @@ auto overview_text( const avatar &you, const points_left &points ) -> std::strin
     if( !has_skills ) {
         text += line( colorize( _( "None!" ), c_light_red ) );
     }
+
+    const auto section = [&]( const std::string & title, const std::vector<std::string> &names ) {
+        text += "\n" + colorize( title, COL_HEADER ) + "\n";
+        for( const auto &name : names ) {
+            text += line( name );
+        }
+        if( names.empty() ) {
+            text += line( colorize( _( "None!" ), c_light_red ) );
+        }
+    };
+    auto vehicles = std::vector<std::string> {};
+    for( const auto &id : { g->scen->vehicle(), you.prof->vehicle() } ) {
+        if( id ) {
+            vehicles.emplace_back( _( id->name ) );
+        }
+    }
+    section( _( "Vehicle: " ), vehicles );
+    auto companions = std::vector<std::string> {};
+    for( const auto &id : you.prof->npcs() ) {
+        if( id.is_valid() ) {
+            companions.push_back( id->get_name() );
+        }
+    }
+    section( _( "Companions: " ), companions );
+    const auto cash = you.prof->starting_cash();
+    section( _( "Cash: " ), { cash ? format_money( *cash ) : std::string{ _( "Random!" ) } } );
+    auto pets = std::vector<std::string> {};
+    for( const auto &id : you.prof->pets() ) {
+        if( id.is_valid() ) {
+            pets.push_back( monster( id ).get_name() );
+        }
+    }
+    section( _( "Pets: " ), pets );
+    auto addictions = std::vector<std::string> {};
+    for( const auto &addict : you.prof->addictions() ) {
+        addictions.push_back( addiction_name( addict ) );
+    }
+    section( _( "Addictions: " ), addictions );
+    text += "\n" + profession_items_text( *you.prof, you );
     return text;
 }
 
@@ -3959,58 +3071,14 @@ tab_direction set_description( avatar &you, const bool allow_reroll,
         _( "<color_red>* Random location *</color> (<color_white>%d</color> variants)" );
     const std::string START_LOC_TEXT_TEMPLATE = _( "%s (<color_white>%d</color> variants)" );
 
-    ui_adaptor ui;
-    catacurses::window w;
-    catacurses::window w_name;
-    catacurses::window w_gender;
-    catacurses::window w_location;
-    catacurses::window w_stats;
-    catacurses::window w_traits;
-    catacurses::window w_bionics;
-    catacurses::window w_misc;
-    catacurses::window w_gear;
-    catacurses::window w_scenario;
-    catacurses::window w_profession;
-    catacurses::window w_skills;
-    catacurses::window w_guide;
-    catacurses::window w_height;
-    catacurses::window w_age;
-
 #if defined(TILES)
     character_preview_window character_preview;
     character_preview.init( &you );
     const bool use_character_preview = get_option<bool>( "USE_CHARACTER_PREVIEW" ) &&
                                        get_option<bool>( "USE_TILES" );
-#endif
-
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        // Row 1
-        w = catacurses::newwin( TERMY, TERMX, point_zero );
-        w_name = catacurses::newwin( 3, 42, point( 2, 5 ) );
-        w_gender = catacurses::newwin( 2, 33, point( 46, 5 ) );
-        w_height = catacurses::newwin( 1, 20, point( 80, 5 ) );
-        w_location = catacurses::newwin( 2, 60, point( 100, 5 ) );
-        w_scenario = catacurses::newwin( 1, std::max( 1, TERMX - 161 ), point( 160, 5 ) );
-        w_profession = catacurses::newwin( 1, std::max( 1, TERMX - 161 ), point( 160, 6 ) );
-
-        // Row 2
-        w_age = catacurses::newwin( 1, 12, point( 80, 6 ) );
-
-        // Big Row
-        w_stats = catacurses::newwin( 6, 20, point( 2, 9 ) );
-        w_skills = catacurses::newwin( std::max( 1, TERMY - 17 ), 25, point( 2, 16 ) );
-        w_traits = catacurses::newwin( std::max( 1, TERMY - 10 ), 30, point( 28, 9 ) );
-        w_bionics = catacurses::newwin( std::max( 1, TERMY - 10 ), 30, point( 59, 9 ) );
-        w_misc = catacurses::newwin( std::max( 1, TERMY - 10 ), 30, point( 90, 9 ) );
-        w_gear = catacurses::newwin( std::max( 1, TERMY - 10 ), std::max( 1, TERMX - 122 ), point( 121,
-                                     9 ) );
-
-        // Very bottom Row
-        w_guide = catacurses::newwin( 6, std::max( 1, TERMX - 3 ), point( 2, TERMY - 7 ) );
-
-#if defined(TILES)
+    const auto preview = preview_ui( { .prepare = [&]()
+    {
         const int int_page_width = 38;
-
         if( use_character_preview ) {
             constexpr int preview_nlines_min = 7;
             constexpr int preview_ncols_min = 10;
@@ -4018,23 +3086,21 @@ tab_direction set_description( avatar &you, const bool allow_reroll,
             const int preview_ncols = std::max( ( TERMX - int_page_width * 3 - 4 ) / 3 - 5, preview_ncols_min );
             constexpr auto orientation = character_preview_window::Orientation{
                 character_preview_window::TOP_RIGHT,
-                character_preview_window::Margin{0, 2, 10, 0}
+                character_preview_window::Margin{0, 2, 5, 0}
             };
             character_preview.prepare(
                 preview_nlines, preview_ncols,
                 &orientation, int_page_width * 3 + 5
             );
         }
+    }, .display = [&]()
+    {
+        if( use_character_preview ) {
+            character_preview.display();
+        }
+    }
+                                     } );
 #endif
-
-        ui.position_from_window( w );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
-
-    const unsigned namebar_pos = 1 + utf8_width( _( "Name:" ) );
-    unsigned male_pos = 1 + utf8_width( _( "Gender:" ) );
-    unsigned female_pos = 2 + male_pos + utf8_width( _( "Male" ) );
 
     input_context ctxt( "NEW_CHAR_DESCRIPTION" );
     ctxt.register_cardinal();
@@ -4090,424 +3156,6 @@ tab_direction set_description( avatar &you, const bool allow_reroll,
     char_creation::description_selector current_selector = char_creation::NAME;
 
     bool no_name_entered = false;
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        draw_character_tabs( w, _( "OVERVIEW" ), you.prof );
-
-        draw_points( w, points );
-
-        //Draw the line between editable and non-editable stuff.
-        for( int i = 0; i < getmaxx( w ); ++i ) {
-            if( i == 0 ) {
-                mvwputch( w, point( i, 8 ), BORDER_COLOR, LINE_XXXO );
-            } else if( i == getmaxx( w ) - 1 ) {
-                wputch( w, BORDER_COLOR, LINE_XOXX );
-            } else {
-                wputch( w, BORDER_COLOR, LINE_OXOX );
-            }
-        }
-        wnoutrefresh( w );
-
-        wclear( w_stats );
-        wclear( w_traits );
-        wclear( w_bionics );
-        wclear( w_skills );
-        wclear( w_guide );
-
-        std::vector<std::string> vStatNames;
-        mvwprintz( w_stats, point_zero, COL_HEADER, _( "Stats:" ) );
-        vStatNames.emplace_back( _( "Strength:" ) );
-        vStatNames.emplace_back( _( "Dexterity:" ) );
-        vStatNames.emplace_back( _( "Intelligence:" ) );
-        vStatNames.emplace_back( _( "Perception:" ) );
-        int pos = 0;
-        for( size_t i = 0; i < vStatNames.size(); i++ ) {
-            std::string theName = "\t" + vStatNames[i];
-            pos = ( utf8_width( theName ) > pos ?
-                    utf8_width( theName ) : pos );
-            mvwprintz( w_stats, point( 0, i + 1 ), c_light_gray, theName );
-        }
-        mvwprintz( w_stats, point( pos + 1, 1 ), c_light_gray, "%2d", you.str_max );
-        mvwprintz( w_stats, point( pos + 1, 2 ), c_light_gray, "%2d", you.dex_max );
-        mvwprintz( w_stats, point( pos + 1, 3 ), c_light_gray, "%2d", you.int_max );
-        mvwprintz( w_stats, point( pos + 1, 4 ), c_light_gray, "%2d", you.per_max );
-        wnoutrefresh( w_stats );
-
-        mvwprintz( w_traits, point_zero, COL_HEADER, _( "Traits: " ) );
-        std::vector<trait_id> current_traits = points.limit == points_left::TRANSFER ? you.get_mutations() :
-                                               you.get_base_traits();
-        std::sort( current_traits.begin(), current_traits.end(), trait_display_sort );
-        if( current_traits.empty() ) {
-            wprintz( w_traits, c_light_red, _( "None!" ) );
-        } else {
-            for( size_t i = 0; i < current_traits.size(); i++ ) {
-                pos = i + 1;
-                const auto current_trait = current_traits[i];
-                trim_and_print( w_traits, point( 0, pos ), getmaxx( w_traits ) - 1,
-                                current_trait->get_display_color(), "\t" + current_trait->name() );
-            }
-        }
-
-        if( !you.prof->get_perks().empty() || !g->scen->get_perks().empty() ) {
-            pos++;
-            mvwprintz( w_traits, point( 0, pos ), COL_HEADER, _( "Perks: " ) );
-            pos++;
-            for( const perk_id &perk : you.prof->get_perks() ) {
-                trim_and_print( w_traits, point( 0, pos ), getmaxx( w_traits ) - 1,
-                                c_white, "\t" + perk->get_name() );
-                pos++;
-            }
-            for( const perk_id &perk : g->scen->get_perks() ) {
-                trim_and_print( w_traits, point( 0, pos ), getmaxx( w_traits ) - 1,
-                                c_white, "\t" + perk->get_name() );
-                pos++;
-            }
-        }
-
-        wnoutrefresh( w_traits );
-
-        mvwprintz( w_bionics, point_zero, COL_HEADER, _( "Bionics: " ) );
-
-        std::vector<bionic_id> current_bionics;
-        for( auto id : you.prof->CBMs() ) {
-            current_bionics.push_back( id );
-        }
-        for( auto bio : you.get_bionic_collection() ) {
-            current_bionics.push_back( bio.id );
-        }
-
-        std::sort( current_bionics.begin(), current_bionics.end(), []( const bionic_id & a,
-        const bionic_id & b ) {
-            return localized_compare( a->name.translated(), b->name.translated() );
-        } );
-
-        pos = 1;
-        if( current_bionics.empty() ) {
-            wprintz( w_bionics, c_light_red, _( "None!" ) );
-        } else {
-            for( size_t i = 0; i < current_bionics.size(); i++ ) {
-                const auto current_bionic = current_bionics[i];
-                trim_and_print( w_bionics, point( 0, pos ), getmaxx( w_bionics ) - 1,
-                                c_white, "\t" + current_bionic->name.translated() );
-                pos++;
-            }
-        }
-
-        mvwprintz( w_bionics, point( 0, pos ), COL_HEADER, _( "Spells: " ) );
-        pos++;
-        if( !you.prof->spells().empty() ) {
-            for( const std::pair<spell_id, int> spell_pair : you.prof->spells() ) {
-                trim_and_print( w_bionics, point( 0, pos ), getmaxx( w_bionics ) - 1,
-                                c_white, "\t" + string_format( _( "%s level %d" ), spell_pair.first->name, spell_pair.second ) );
-                pos++;
-            }
-        }
-        if( you.magic->knows_spell() ) {
-            for( const spell *spell : you.magic->get_spells() ) {
-                trim_and_print( w_bionics, point( 0, pos ), getmaxx( w_bionics ) - 1,
-                                c_white, "\t" + string_format( _( "%s level %d" ), spell->id()->name, spell->get_level() ) );
-                pos++;
-            }
-        }
-        if( you.prof->spells().empty() && !you.magic->knows_spell() ) {
-            wprintz( w_bionics, c_light_red, _( "None!" ) );
-        }
-
-
-        wnoutrefresh( w_bionics );
-
-        mvwprintz( w_skills, point_zero, COL_HEADER, _( "Skills:" ) );
-
-        auto skillslist = Skill::get_skills_sorted_by( [&]( const Skill & a, const Skill & b ) {
-            return localized_compare( std::make_pair( a.display_category(), a.name() ),
-                                      std::make_pair( b.display_category(), b.name() ) );
-        } );
-
-        int line = 1;
-        bool has_skills = false;
-        profession::StartingSkillList list_skills = you.prof->skills();
-        skill_displayType_id last_category = skill_displayType_id::NULL_ID();
-        for( auto &elem : skillslist ) {
-            // Here we can display the actual level because it is not editing it
-            int level = you.get_skill_level( elem->ident(), false );
-
-            if( points.limit != points_left::TRANSFER ) {
-                for( auto &prof_skill : you.prof->skills() ) {
-                    if( prof_skill.first == elem->ident() ) {
-                        level += static_cast<int>( prof_skill.second );
-                        break;
-                    }
-                }
-            }
-
-            if( level > 0 ) {
-                if( last_category != elem->display_category() ) {
-                    last_category = elem->display_category();
-                    mvwprintz( w_skills, point( 0, line ), c_yellow,
-                               "\t" + elem->display_category()->display_string() );
-                    line++;
-                }
-                mvwprintz( w_skills, point( 2, line ), c_light_gray,
-                           elem->name() + ":" );
-                mvwprintz( w_skills, point( 22, line ), c_light_gray, "%-2d",
-                           level );
-                line++;
-                has_skills = true;
-            }
-        }
-        if( !has_skills ) {
-            mvwprintz( w_skills, point( utf8_width( _( "Skills:" ) ) + 1, 0 ), c_light_red, _( "None!" ) );
-        }
-        wnoutrefresh( w_skills );
-
-
-        fold_and_print( w_guide, point( 0, getmaxy( w_guide ) - 4 ), ( TERMX / 2 ), c_light_gray,
-                        _( "Press <color_light_green>%s</color> or <color_light_green>%s</color> "
-                           "to cycle through name, height, and age." ),
-                        ctxt.get_desc( "LEFT" ),
-                        ctxt.get_desc( "RIGHT" ) );
-
-        fold_and_print( w_guide, point( 0, getmaxy( w_guide ) - 3 ), ( TERMX / 2 ), c_light_gray,
-                        _( "Press <color_light_green>%s</color> and <color_light_green>%s</color> to change height and age." ),
-                        ctxt.get_desc( "UP" ),
-                        ctxt.get_desc( "DOWN" ) );
-
-        fold_and_print( w_guide, point( 0, getmaxy( w_guide ) - 2 ), ( TERMX / 2 ), c_light_gray,
-                        _( "Press <color_light_green>%s</color> to enter popup input." ),
-                        ctxt.get_desc( "CONFIRM" ) );
-
-        fold_and_print( w_guide, point( 0, getmaxy( w_guide ) - 1 ), ( TERMX / 2 ), c_light_gray,
-                        _( "Press <color_light_green>%s</color> to finish character creation "
-                           "or <color_light_green>%s</color> to go back." ),
-                        ctxt.get_desc( "NEXT_TAB" ),
-                        ctxt.get_desc( "PREV_TAB" ) );
-        if( allow_reroll ) {
-            fold_and_print( w_guide, point( 0, getmaxy( w_guide ) - 5 ), ( TERMX / 2 ), c_light_gray,
-                            _( "Press <color_light_green>%s</color> to save character template, "
-                               "<color_light_green>%s</color> to re-roll or <color_light_green>%s</color> for random scenario." ),
-                            ctxt.get_desc( "SAVE_TEMPLATE" ),
-                            ctxt.get_desc( "REROLL_CHARACTER" ),
-                            ctxt.get_desc( "REROLL_CHARACTER_WITH_SCENARIO" ) );
-        } else {
-            fold_and_print( w_guide, point( 0, getmaxy( w_guide ) - 5 ), ( TERMX / 2 ), c_light_gray,
-                            _( "Press <color_light_green>%s</color> to save a template of this character." ),
-                            ctxt.get_desc( "SAVE_TEMPLATE" ) );
-        }
-        wnoutrefresh( w_guide );
-
-        wclear( w_name );
-        mvwprintz( w_name, point_zero,
-                   current_selector == char_creation::NAME ? h_light_gray : c_light_gray, _( "Name:" ) );
-        if( no_name_entered ) {
-            mvwprintz( w_name, point( namebar_pos, 0 ), h_light_gray, _( "--- NO NAME ENTERED ---" ) );
-        } else if( you.name.empty() ) {
-            mvwprintz( w_name, point( namebar_pos, 0 ), c_light_gray, _( "--- RANDOM NAME ---" ) );
-        } else {
-            mvwprintz( w_name, point( namebar_pos, 0 ), c_white, you.name );
-        }
-
-        if( !MAP_SHARING::isSharing() ) { // no random names when sharing maps
-            // NOLINTNEXTLINE(cata-use-named-point-constants)
-            fold_and_print( w_name, point( 0, 1 ), ( TERMX / 2 ), c_light_gray,
-                            _( "Press <color_light_green>%s</color> to edit.\nPress <color_light_green>%s</color> to randomize description." ),
-                            ctxt.get_desc( "CONFIRM" ), ctxt.get_desc( "RANDOMIZE_CHAR_DESCRIPTION" ) );
-        }
-        wnoutrefresh( w_name );
-
-        mvwprintz( w_gender, point_zero, c_light_gray, _( "Gender:" ) );
-        mvwprintz( w_gender, point( male_pos, 0 ), ( you.male ? c_light_cyan : c_light_gray ),
-                   _( "Male" ) );
-        mvwprintz( w_gender, point( female_pos, 0 ), ( you.male ? c_light_gray : c_pink ),
-                   _( "Female" ) );
-        // NOLINTNEXTLINE(cata-use-named-point-constants)
-        fold_and_print( w_gender, point( 0, 1 ), ( TERMX / 2 ), c_light_gray,
-                        _( "Press <color_light_green>%s</color> to switch gender" ),
-                        ctxt.get_desc( "CHANGE_GENDER" ) );
-        wnoutrefresh( w_gender );
-
-        char_creation::draw_age( w_age, you, current_selector == char_creation::AGE );
-        char_creation::draw_height( w_height, you, current_selector == char_creation::HEIGHT );
-
-        const std::string location_prompt = string_format(
-                                                _( "Press <color_light_green>%s</color> to select location." ),
-                                                ctxt.get_desc( "CHOOSE_LOCATION" ) );
-
-        werase( w_location );
-        // NOLINTNEXTLINE(cata-use-named-point-constants)
-        fold_and_print( w_location, point( 0, 1 ), ( TERMX / 2 ), c_light_gray, location_prompt );
-        mvwprintz( w_location, point_zero, c_light_gray, _( "Starting location:" ) );
-        // ::find will return empty location if id was not found. Debug msg will be printed too.
-        mvwprintz( w_location, point( utf8_width( _( "Starting location:" ) ) + 1, 0 ),
-                   you.random_start_location ? c_red : c_white,
-                   you.random_start_location ? remove_color_tags( random_start_location_text ) :
-                   string_format( remove_color_tags( START_LOC_TEXT_TEMPLATE ),
-                                  you.start_location.obj().name(),
-                                  you.start_location.obj().targets_count() ) );
-        wnoutrefresh( w_location );
-
-        mvwprintz( w_bionics, point_zero, COL_HEADER, _( "Bionics: " ) );
-        if( current_bionics.empty() ) {
-            wprintz( w_traits, c_light_red, _( "None!" ) );
-        } else {
-            for( size_t i = 0; i < current_bionics.size(); i++ ) {
-                const auto current_bionic = current_bionics[i];
-                trim_and_print( w_bionics, point( 0, i + 1 ), getmaxx( w_traits ) - 1,
-                                c_white, "\t" + current_bionic->name.translated() );
-            }
-        }
-
-        werase( w_misc );
-        int misc_point = 1;
-        mvwprintz( w_misc, point_zero, c_white, _( "Vehicle: " ) );
-        const vproto_id scen_veh = g->scen->vehicle();
-        const vproto_id prof_veh = you.prof->vehicle();
-        if( !scen_veh && !prof_veh ) {
-            wprintz( w_misc, c_light_red, _( "None!" ) );
-        }
-        if( scen_veh ) {
-            trim_and_print( w_misc, point( 0, misc_point ), getmaxx( w_misc ) - 1,
-                            c_white, "\t" + _( scen_veh->name ) );
-            misc_point++;
-        }
-        if( prof_veh ) {
-            trim_and_print( w_misc, point( 0, misc_point ), getmaxx( w_misc ) - 1,
-                            c_white, "\t" + _( prof_veh->name ) );
-            misc_point++;
-        }
-        std::vector<npc_class_id> npcs = you.prof->npcs();
-        mvwprintz( w_misc, point( 0, misc_point ), c_white, _( "Companions: " ) );
-        misc_point ++;
-        if( !npcs.empty() ) {
-            for( const npc_class_id &id : npcs ) {
-                if( id.is_valid() ) {
-                    const npc_class &npc_cls = id.obj();
-                    trim_and_print( w_misc, point( 0, misc_point ), getmaxx( w_misc ) - 1,
-                                    c_white, "\t" + npc_cls.get_name() );
-                    misc_point ++;
-                }
-            }
-        } else {
-            wprintz( w_misc, c_light_red, _( "None!" ) );
-        }
-
-        mvwprintz( w_misc, point( 0, misc_point ), c_white, _( "Cash: " ) );
-
-        if( !you.prof->starting_cash() ) {
-            wprintz( w_misc, c_white, _( "Random!" ) );
-        } else {
-            wprintz( w_misc, c_white, format_money( you.prof->starting_cash().value() ) );
-        }
-        misc_point++;
-
-        mvwprintz( w_misc, point( 0, misc_point ), c_white, _( "Pets: " ) );
-        misc_point++;
-        if( you.prof->pets().empty() ) {
-            wprintz( w_misc, c_light_red, _( "None!" ) );
-        } else {
-            for( mtype_id &id : you.prof->pets() ) {
-                if( id.is_valid() ) {
-                    monster pet( id );
-                    trim_and_print( w_misc, point( 0, misc_point ), getmaxx( w_misc ) - 1,
-                                    c_white, "\t" + pet.get_name() );
-                    misc_point ++;
-                }
-            }
-        }
-
-        mvwprintz( w_misc, point( 0, misc_point ), c_white, _( "Addictions: " ) );
-        misc_point++;
-        if( you.prof->addictions().empty() ) {
-            wprintz( w_misc, c_light_red, _( "None!" ) );
-        } else {
-            for( addiction &addict : you.prof->addictions() ) {
-                trim_and_print( w_misc, point( 0, misc_point ), getmaxx( w_misc ) - 1,
-                                c_white, "\t" + addiction_name( addict ) );
-                misc_point ++;
-            }
-        }
-
-        wnoutrefresh( w_misc );
-
-        werase( w_gear );
-
-        const auto prof_items = you.prof->items( you.male, you.get_mutations() );
-
-        int item_point = 1;
-
-        mvwprintz( w_gear, point( 0, 0 ), c_white, _( "Items: " ) );
-
-        if( prof_items.empty() ) {
-            wprintz( w_gear, c_light_red, _( "None!" ) );
-        } else {
-            std::vector<std::string> wielded;
-            std::vector<std::string> worn;
-            std::vector<std::string> inventory;
-            for( const auto &it : prof_items ) {
-                if( it->has_flag( json_flag_no_auto_equip ) ) {
-                    inventory.push_back( it->display_name() );
-                } else if( it->has_flag( json_flag_auto_wield ) ) {
-                    wielded.push_back( it->display_name() );
-                } else if( it->is_armor() ) {
-                    worn.push_back( it->display_name() );
-                } else {
-                    inventory.push_back( it->display_name() );
-                }
-            }
-
-            mvwprintz( w_gear, point( 1, item_point ), c_yellow, _( "Wielded: " ) );
-            item_point ++;
-            if( wielded.empty() ) {
-                wprintz( w_gear, c_light_red, _( "None!" ) );
-            } else {
-                for( std::string name : wielded ) {
-                    trim_and_print( w_gear, point( 0, item_point ), getmaxx( w_gear ) - 1,
-                                    c_white, "\t\t" + name );
-                    item_point ++;
-                }
-            }
-            mvwprintz( w_gear, point( 1, item_point ), c_yellow, _( "Worn: " ) );
-            item_point ++;
-            if( worn.empty() ) {
-                wprintz( w_gear, c_light_red, _( "None!" ) );
-            } else {
-                for( std::string name : worn ) {
-                    trim_and_print( w_gear, point( 0, item_point ), getmaxx( w_gear ) - 1,
-                                    c_white, "\t\t" + name );
-                    item_point ++;
-                }
-            }
-            mvwprintz( w_gear, point( 1, item_point ), c_yellow, _( "Inventory: " ) );
-            item_point ++;
-            if( inventory.empty() ) {
-                wprintz( w_gear, c_light_red, _( "None!" ) );
-            } else {
-                for( std::string name : inventory ) {
-                    trim_and_print( w_gear, point( 0, item_point ), getmaxx( w_gear ) - 1,
-                                    c_white, "\t\t" + name );
-                    item_point ++;
-                }
-            }
-        }
-
-        wnoutrefresh( w_gear );
-
-        werase( w_scenario );
-        mvwprintz( w_scenario, point_zero, COL_HEADER, _( "Scenario: " ) );
-        wprintz( w_scenario, c_light_gray, g->scen->gender_appropriate_name( you.male ) );
-        wnoutrefresh( w_scenario );
-
-        werase( w_profession );
-        mvwprintz( w_profession, point_zero, COL_HEADER, _( "Profession: " ) );
-        wprintz( w_profession, c_light_gray, you.prof->gender_appropriate_name( you.male ) );
-        wnoutrefresh( w_profession );
-
-#if defined(TILES)
-        // Draws character preview
-        if( use_character_preview ) {
-            character_preview.display();
-        }
-#endif
-    } );
-
     // do not switch IME mode now, but restore previous mode on return
     ime_sentry sentry( ime_sentry::keep );
 
@@ -4524,7 +3172,7 @@ tab_direction set_description( avatar &you, const bool allow_reroll,
         for( const auto &loc : start_locations::get_all() )
         {
             if( g->scen->allowed_start( loc.id ) ) {
-                locations.push_back( { .id = loc.id.str(), .label = loc.name() } );
+                locations.push_back( { .id = loc.id.str(), .label = string_format( remove_color_tags( START_LOC_TEXT_TEMPLATE ), loc.name(), loc.targets_count() ) } );
             }
         }
         const auto number_field = [&]( const char *id, const std::string & label, const int value, const int min, const int max )
@@ -4543,6 +3191,15 @@ tab_direction set_description( avatar &you, const bool allow_reroll,
             // The name is the shared map's user name.
             std::erase_if( fields, []( const ec::form_field & field ) { return field.id == "name"; } );
         }
+        // The name field is empty, or gone, where the overview says what stands for it.
+        const auto name_note = !you.name.empty() ? ( MAP_SHARING::isSharing() ? you.name : std::string{} )
+                               : no_name_entered ? std::string{ _( "--- NO NAME ENTERED ---" ) }
+                               :
+                               std::string{ _( "--- RANDOM NAME ---" ) };
+        const auto name_line = name_note.empty() ? std::string{} :
+                               colorize( _( "Name:" ), COL_HEADER ) + " " + name_note + "\n";
+        // The height field is a bare number; this says its unit.
+        const auto height_line = colorize( _( "Height:" ), COL_HEADER ) + " " + string_format( _( "%d cm" ), you.base_height() ) + "\n";
         const auto selected_field = current_selector == char_creation::NAME ? "name" : current_selector == char_creation::HEIGHT ? "height" : "age";
         return creation_view( you, {
             .tab = "overview", .points = points,
@@ -4550,7 +3207,7 @@ tab_direction set_description( avatar &you, const bool allow_reroll,
                 .id = "newchar:overview", .relation = "detail", .active = "newchar:fields",
                 .children = ec::children_of(
                 ec::component{ .id = "newchar:fields", .affordances = { "newchar:set" }, .body = ec::form_body{ .fields = std::move( fields ) } },
-                ec::component{ .id = "newchar:summary", .body = ec::text_body{ .markup = overview_text( you, points ) } } ),
+                ec::component{ .id = "newchar:summary", .body = ec::text_body{ .markup = name_line + height_line + overview_text( you, points ) } } ),
             } ),
             .affordances = {
                 ec::invoke_affordance( {

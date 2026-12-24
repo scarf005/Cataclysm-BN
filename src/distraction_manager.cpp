@@ -15,7 +15,6 @@
 #include "utils/path_info.h"
 #include "math/point.h"
 #include "translations.h"
-#include "ui_manager.h"
 #include "uistate.h"
 #include "fstream_utils.h"
 
@@ -73,33 +72,7 @@ distraction_desc = {
 
 void distraction_manager_gui::show()
 {
-    const int iHeaderHeight = 4;
-    int iContentHeight = 0;
     const int num_distractions = distraction_desc.size();
-    catacurses::window w_border;
-    catacurses::window w_header;
-    catacurses::window w;
-
-    ui_adaptor ui;
-    ui.on_screen_resize( [&]( ui_adaptor & ui ) {
-        iContentHeight = FULL_SCREEN_HEIGHT - 2 - iHeaderHeight;
-
-        const point iOffset( TERMX > FULL_SCREEN_WIDTH ? ( TERMX - FULL_SCREEN_WIDTH ) / 2 : 0,
-                             TERMY > FULL_SCREEN_HEIGHT ? ( TERMY - FULL_SCREEN_HEIGHT ) / 2 : 0 );
-
-        w_border = catacurses::newwin( FULL_SCREEN_HEIGHT, FULL_SCREEN_WIDTH,
-                                       iOffset );
-
-        w_header = catacurses::newwin( iHeaderHeight, FULL_SCREEN_WIDTH - 2,
-                                       iOffset + point_south_east );
-
-        w = catacurses::newwin( iContentHeight, FULL_SCREEN_WIDTH - 2,
-                                iOffset + point( 1, iHeaderHeight + 1 ) );
-
-        ui.position_from_window( w_border );
-    } );
-    ui.mark_resize();
-
     std::vector<distraction_type> distractions_status;
     distractions_status.reserve( distraction_desc.size() );
     for( auto &dist : distraction_desc ) {
@@ -107,7 +80,6 @@ void distraction_manager_gui::show()
     };
 
     int currentLine = 0;
-    int startPosition = 0;
     distraction_type cur_distraction = distractions_status[currentLine];
 
     input_context ctx{ "DISTRACTION_MANAGER" };
@@ -115,72 +87,6 @@ void distraction_manager_gui::show()
     ctx.register_action( "QUIT" );
     ctx.register_action( "HELP_KEYBINDINGS" );
     ctx.register_action( "CONFIRM" );
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        // Draw border
-        draw_border( w_border, BORDER_COLOR, _( "Distractions manager" ) );
-        mvwputch( w_border, point( 0, iHeaderHeight - 1 ), c_light_gray, LINE_XXXO );
-        mvwputch( w_border, point( 79, iHeaderHeight - 1 ), c_light_gray, LINE_XOXX );
-        mvwputch( w_border, point( 61, FULL_SCREEN_HEIGHT - 1 ), c_light_gray, LINE_XXOX );
-        wnoutrefresh( w_border );
-
-        // Draw header
-        werase( w_header );
-        fold_and_print( w_header, point_zero, getmaxx( w_header ), c_white,
-                        _( distraction_desc.at( cur_distraction ).second.c_str() ) );
-
-        // Draw horizontal line and corner pieces of the table
-        for( int x = 0; x < 78; x++ ) {
-            if( x == 60 ) {
-                mvwputch( w_header, point( x, iHeaderHeight - 2 ), c_light_gray, LINE_OXXX );
-                mvwputch( w_header, point( x, iHeaderHeight - 1 ), c_light_gray, LINE_XOXO );
-            } else {
-                mvwputch( w_header, point( x, iHeaderHeight - 2 ), c_light_gray, LINE_OXOX );
-            }
-        }
-
-        wnoutrefresh( w_header );
-
-        // Clear table
-        for( int y = 0; y < iContentHeight; y++ ) {
-            for( int x = 0; x < 79; x++ ) {
-                if( x == 60 ) {
-                    mvwputch( w, point( x, y ), c_light_gray, LINE_XOXO );
-                } else {
-                    mvwputch( w, point( x, y ), c_black, ' ' );
-                }
-            }
-        }
-
-        draw_scrollbar( w_border, currentLine, iContentHeight, num_distractions, point( 0,
-                        iHeaderHeight + 1 ) );
-
-        calcStartPos( startPosition, currentLine, iContentHeight, num_distractions );
-
-        for( int i = startPosition; i < num_distractions; ++i ) {
-            if( !distractions.contains( distractions_status[i] ) ) {
-                debugmsg( "Distraction not valid for Distraction Manager" );
-                continue;
-            }
-
-            const nc_color line_color = i == currentLine ? hilite( c_white ) : c_white;
-            const nc_color status_color = distractions.at(
-                                              distractions_status[i] ) ? c_red : c_light_green;
-            const std::string status_string = distractions.at( distractions_status[i] ) ? _( "Disabled" ) :
-                                              _( "Enabled" );
-
-            // Print distraction types
-            mvwprintz( w, point( 1, i - startPosition ), line_color, "%s",
-                       _( distraction_desc.at( distractions_status[i] ).first.c_str() ) );
-
-            // Print "Enabled/Disabled" text
-            mvwprintz( w, point( 62, i - startPosition ), status_color, "%s", status_string );
-        }
-
-        wnoutrefresh( w_header );
-        wnoutrefresh( w_border );
-        wnoutrefresh( w );
-    } );
 
     // A distraction is named by the name its setting is saved under.
     const auto row_id = []( const distraction_type type ) {
@@ -231,8 +137,6 @@ void distraction_manager_gui::show()
             } ) | std::ranges::to<std::vector>(), currentLine );
         }
         cur_distraction = distractions_status[currentLine];
-        ui_manager::redraw();
-
         auto currentAction = std::string{ ctx.handle_input() };
 
         // A client moves the cursor to a distraction, as the native keys do; Enter on it is the

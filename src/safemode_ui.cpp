@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
-#include <map>
 #include <array>
 #include <memory>
 #include <optional>
@@ -33,7 +32,6 @@
 #include "string_input_popup.h"
 #include "utils/string_utils.h"
 #include "translations.h"
-#include "ui_manager.h"
 #include "world.h"
 
 namespace
@@ -93,9 +91,6 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
     auto global_rules_old = global_rules;
     auto character_rules_old = character_rules;
 
-    const int header_height = 4;
-    int content_height = 0;
-
     enum Columns : int {
         COLUMN_RULE,
         COLUMN_ATTITUDE,
@@ -104,42 +99,11 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
         COLUMN_CATEGORY
     };
 
-    std::map<int, int> column_pos;
-    column_pos[COLUMN_RULE] = 4;
-    column_pos[COLUMN_ATTITUDE] = column_pos[COLUMN_RULE] + 38;
-    column_pos[COLUMN_PROXIMITY] = column_pos[COLUMN_ATTITUDE] + 10;
-    column_pos[COLUMN_WHITE_BLACKLIST] = column_pos[COLUMN_PROXIMITY] + 6;
-    column_pos[COLUMN_CATEGORY] = column_pos[COLUMN_WHITE_BLACKLIST] + 11;
-
-    const int num_columns = column_pos.size();
-
-    catacurses::window w_border;
-    catacurses::window w_header;
-    catacurses::window w;
-
-    ui_adaptor ui;
-
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        content_height = FULL_SCREEN_HEIGHT - 2 - header_height;
-
-        const point offset( TERMX > FULL_SCREEN_WIDTH ? ( TERMX - FULL_SCREEN_WIDTH ) / 2 : 0,
-                            TERMY > FULL_SCREEN_HEIGHT ? ( TERMY - FULL_SCREEN_HEIGHT ) / 2 : 0 );
-
-        w_border = catacurses::newwin( FULL_SCREEN_HEIGHT, FULL_SCREEN_WIDTH, offset );
-        w_header = catacurses::newwin( header_height, FULL_SCREEN_WIDTH - 2,
-                                       offset + point_south_east );
-        w = catacurses::newwin( content_height, FULL_SCREEN_WIDTH - 2,
-                                offset + point( 1, header_height + 1 ) );
-
-        ui.position_from_window( w_border );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
+    const auto num_columns = COLUMN_CATEGORY + 1;
 
     int tab = GLOBAL_TAB;
     int line = 0;
     int column = 0;
-    int start_pos = 0;
     bool changes_made = false;
     input_context ctxt( "SAFEMODE" );
     ctxt.register_cardinal();
@@ -162,133 +126,6 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
         ctxt.register_action( "SWITCH_SAFEMODE_OPTION" );
         ctxt.register_action( "SWAP_RULE_GLOBAL_CHAR" );
     }
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        draw_border( w_border, BORDER_COLOR, custom_name_in );
-
-        mvwputch( w_border, point( 0, 3 ), c_light_gray, LINE_XXXO ); // |-
-        mvwputch( w_border, point( 79, 3 ), c_light_gray, LINE_XOXX ); // -|
-
-        for( auto &column : column_pos ) {
-            // _|_
-            mvwputch( w_border, point( column.second + 1, FULL_SCREEN_HEIGHT - 1 ), c_light_gray, LINE_XXOX );
-        }
-
-        wnoutrefresh( w_border );
-
-        static const std::vector<std::string> hotkeys = {{
-                translate_marker( "<A>dd" ), translate_marker( "<R>emove" ),
-                translate_marker( "<C>opy" ), translate_marker( "<M>ove" ),
-                translate_marker( "<E>nable" ), translate_marker( "<D>isable" ),
-                translate_marker( "<T>est" )
-            }
-        };
-
-        int tmpx = 0;
-        for( auto &hotkey : hotkeys ) {
-            tmpx += shortcut_print( w_header, point( tmpx, 0 ), c_white, c_light_green, _( hotkey ) ) + 2;
-        }
-
-        tmpx = 0;
-        tmpx += shortcut_print( w_header, point( tmpx, 1 ), c_white, c_light_green,
-                                _( "<+-> Move up/down" ) ) + 2;
-        tmpx += shortcut_print( w_header, point( tmpx, 1 ), c_white, c_light_green,
-                                _( "<Enter>-Edit" ) ) + 2;
-        shortcut_print( w_header, point( tmpx, 1 ), c_white, c_light_green, _( "<Tab>-Switch Page" ) );
-
-        for( int i = 0; i < 78; i++ ) {
-            mvwputch( w_header, point( i, 2 ), c_light_gray, LINE_OXOX ); // Draw line under header
-        }
-
-        for( auto &pos : column_pos ) {
-            mvwputch( w_header, point( pos.second, 2 ), c_light_gray, LINE_OXXX );
-            mvwputch( w_header, point( pos.second, 3 ), c_light_gray, LINE_XOXO );
-        }
-
-        mvwprintz( w_header, point( 1, 3 ), c_white, "#" );
-        mvwprintz( w_header, point( column_pos[COLUMN_RULE] + 4, 3 ), c_white, _( "Rules" ) );
-        mvwprintz( w_header, point( column_pos[COLUMN_ATTITUDE] + 2, 3 ), c_white, _( "Attitude" ) );
-        mvwprintz( w_header, point( column_pos[COLUMN_PROXIMITY] + 2, 3 ), c_white, _( "Dist" ) );
-        mvwprintz( w_header, point( column_pos[COLUMN_WHITE_BLACKLIST] + 2, 3 ), c_white, _( "B/W" ) );
-        mvwprintz( w_header, point( column_pos[COLUMN_CATEGORY] + 2, 3 ), c_white, pgettext( "category",
-                   "Cat" ) );
-
-        int locx = 17;
-        locx += shortcut_print( w_header, point( locx, 2 ), c_white,
-                                ( tab == GLOBAL_TAB ) ? hilite( c_white ) : c_white, _( "[<Global>]" ) ) + 1;
-        shortcut_print( w_header, point( locx, 2 ), c_white,
-                        ( tab == CHARACTER_TAB ) ? hilite( c_white ) : c_white, _( "[<Character>]" ) );
-
-        locx = 55;
-        mvwprintz( w_header, point( locx, 0 ), c_white, _( "Safe Mode enabled:" ) );
-        locx += shortcut_print( w_header, point( locx, 1 ),
-                                ( ( get_option<bool>( "SAFEMODE" ) ) ? c_light_green : c_light_red ), c_white,
-                                ( ( get_option<bool>( "SAFEMODE" ) ) ? _( "True" ) : _( "False" ) ) );
-        locx += shortcut_print( w_header, point( locx, 1 ), c_white, c_light_green, "  " );
-        locx += shortcut_print( w_header, point( locx, 1 ), c_white, c_light_green, _( "<S>witch" ) );
-        shortcut_print( w_header, point( locx, 1 ), c_white, c_light_green, "  " );
-
-        wnoutrefresh( w_header );
-
-        // Clear the lines
-        for( int i = 0; i < content_height; i++ ) {
-            for( int j = 0; j < 79; j++ ) {
-                mvwputch( w, point( j, i ), c_black, ' ' );
-            }
-
-            for( auto &pos : column_pos ) {
-                mvwputch( w, point( pos.second, i ), c_light_gray, LINE_XOXO );
-            }
-        }
-
-        auto &current_tab = ( tab == GLOBAL_TAB ) ? global_rules : character_rules;
-
-        if( tab == CHARACTER_TAB && g->u.name.empty() ) {
-            character_rules.clear();
-            mvwprintz( w, point( 15, 8 ), c_white, _( "Please load a character first to use this page!" ) );
-        } else if( empty() ) {
-            mvwprintz( w, point( 15, 8 ), c_white, _( "Safe Mode manager currently inactive." ) );
-            mvwprintz( w, point( 15, 9 ), c_white, _( "Default rules are used.  Add a rule to activate." ) );
-            mvwprintz( w, point( 15, 10 ), c_white, _( "Press ~ to add a default ruleset to get started." ) );
-        }
-
-        draw_scrollbar( w_border, line, content_height, current_tab.size(), point( 0, 5 ) );
-        wnoutrefresh( w_border );
-
-        calcStartPos( start_pos, line, content_height, current_tab.size() );
-
-        // display safe mode
-        for( int i = start_pos; i < static_cast<int>( current_tab.size() ); i++ ) {
-            if( i >= start_pos &&
-                i < start_pos + std::min( content_height, static_cast<int>( current_tab.size() ) ) ) {
-
-                auto rule = current_tab[i];
-
-                nc_color line_color = ( rule.active ) ? c_white : c_light_gray;
-
-                mvwprintz( w, point( 1, i - start_pos ), line_color, "%d", i + 1 );
-                mvwprintz( w, point( 5, i - start_pos ), c_yellow, ( line == i ) ? ">> " : "   " );
-
-                auto draw_column = [&]( Columns column_in, const std::string & text_in ) {
-                    mvwprintz( w, point( column_pos[column_in] + 2, i - start_pos ),
-                               ( line == i && column == column_in ) ? hilite( line_color ) : line_color,
-                               text_in
-                             );
-                };
-
-                draw_column( COLUMN_RULE, ( rule.rule.empty() ) ? _( "<empty rule>" ) : rule.rule );
-                draw_column( COLUMN_ATTITUDE, ( rule.category == Categories::HOSTILE_SPOTTED ) ?
-                             Creature::get_attitude_ui_data( rule.attitude ).first.translated() : "---" );
-                draw_column( COLUMN_PROXIMITY, ( ( rule.category == Categories::SOUND ) ||
-                                                 !rule.whitelist ) ? std::to_string( rule.proximity ) : "---" );
-                draw_column( COLUMN_WHITE_BLACKLIST, rule.whitelist ? _( "Whitelist" ) : _( "Blacklist" ) );
-                draw_column( COLUMN_CATEGORY, ( rule.category == Categories::SOUND ) ? _( "Sound" ) :
-                             _( "Hostile" ) );
-            }
-        }
-
-        wnoutrefresh( w );
-    } );
 
     // The page a character's rules are on until a character is loaded: it takes no edit.
     const auto locked = [&]() { return tab == CHARACTER_TAB && g->u.name.empty(); };
@@ -372,11 +209,13 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
             parts.push_back( { .id = safemode_editor, .affordances = { safemode_set }, .body = ec::form_body{ .fields = std::move( fields ) } } );
         }
         const auto enabled = get_option<bool>( "SAFEMODE" );
+        // LEFT and RIGHT pick what CONFIRM edits.
+        const auto column_names = std::array<std::string, 5> { _( "Rules" ), _( "Attitude" ), _( "Dist" ), _( "B/W" ), pgettext( "category", "Cat" ) };
         return {
             .title = trim( custom_name_in ),
             .root = ec::panel( {
                 .id = "safemode:panel",
-                .stats = { { .key = "enabled", .label = _( "Safe Mode enabled:" ), .value = enabled ? _( "True" ) : _( "False" ), .tone = enabled ? "good" : "bad" } },
+                .stats = { { .key = "enabled", .label = _( "Safe Mode enabled:" ), .value = enabled ? _( "True" ) : _( "False" ), .tone = enabled ? "good" : "bad" }, { .key = "column", .label = _( "Column" ), .value = column_names[column] } },
                 .child = ec::tabs( {
                     .id = safemode_tabs,
                     .tabs = {
@@ -404,13 +243,15 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
     const auto screen = ec::screen_scope( ctxt, "safemode", { .role = "screen", .view = [&]( const ec::boundary_state & ) { return safemode_view(); } } );
 
     while( true ) {
+        // Without a loaded character the page holds no rules.
+        if( locked() ) {
+            character_rules.clear();
+        }
         auto &current_tab = ( tab == GLOBAL_TAB ) ? global_rules : character_rules;
         if( search.active() ) {
             search.refresh( current_tab | std::views::transform( rule_label ) | std::ranges::to<std::vector>(),
                             line );
         }
-
-        ui_manager::redraw();
 
         auto action = std::string{ ctxt.handle_input() };
 
@@ -539,58 +380,27 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
         } else if( action == "CONFIRM" && !current_tab.empty() ) {
             changes_made = true;
             if( column == COLUMN_RULE ) {
-                catacurses::window w_help;
-                ui_adaptor help_ui;
-                const auto init_help_window = [&]( ui_adaptor & help_ui ) {
-                    const point offset( TERMX > FULL_SCREEN_WIDTH ? ( TERMX - FULL_SCREEN_WIDTH ) / 2 : 0,
-                                        TERMY > FULL_SCREEN_HEIGHT ? ( TERMY - FULL_SCREEN_HEIGHT ) / 2 : 0 );
-
-                    w_help = catacurses::newwin( FULL_SCREEN_HEIGHT / 2 - 2, FULL_SCREEN_WIDTH * 3 / 4,
-                                                 offset + point( 19 / 2, 7 + FULL_SCREEN_HEIGHT / 2 / 2 ) );
-
-                    help_ui.position_from_window( w_help );
-                };
-                init_help_window( help_ui );
-                help_ui.on_screen_resize( init_help_window );
-
-                help_ui.on_redraw( [&]( const ui_adaptor & ) {
-                    switch( current_tab[line].category ) {
-                        case Categories::HOSTILE_SPOTTED:
-                            // NOLINTNEXTLINE(cata-use-named-point-constants)
-                            fold_and_print( w_help, point( 1, 1 ), 999, c_white,
-                                            _(
-                                                "* is used as a Wildcard.  A few Examples:\n"
-                                                "\n"
-                                                "human          matches every NPC\n"
-                                                "zombie         matches the monster name exactly\n"
-                                                "acidic zo*     matches monsters beginning with 'acidic zo'\n"
-                                                "*mbie          matches monsters ending with 'mbie'\n"
-                                                "*cid*zo*ie     multiple * are allowed\n"
-                                                "AcI*zO*iE      case insensitive search" )
-                                          );
-                            break;
-                        case Categories::SOUND:
-                            // NOLINTNEXTLINE(cata-use-named-point-constants)
-                            fold_and_print( w_help, point( 1, 1 ), 999, c_white,
-                                            _(
-                                                "* is used as a Wildcard.  A few Examples:\n"
-                                                "\n"
-                                                "footsteps      matches the sound name exactly\n"
-                                                "a loud ba*     matches sounds beginning with 'a loud ba'\n"
-                                                "*losion!       matches sounds ending with 'losion!'\n"
-                                                "a *oud*ba*     multiple * are allowed\n"
-                                                "*LoU*bA*       case insensitive search" )
-                                          );
-                            break;
-                        default:
-                            break;
-                    }
-                    draw_border( w_help );
-                    wnoutrefresh( w_help );
-                } );
-
+                const auto examples = current_tab[line].category == Categories::SOUND ?
+                                      _(
+                                          "* is used as a Wildcard.  A few Examples:\n"
+                                          "\n"
+                                          "footsteps      matches the sound name exactly\n"
+                                          "a loud ba*     matches sounds beginning with 'a loud ba'\n"
+                                          "*losion!       matches sounds ending with 'losion!'\n"
+                                          "a *oud*ba*     multiple * are allowed\n"
+                                          "*LoU*bA*       case insensitive search" ) :
+                                      _(
+                                          "* is used as a Wildcard.  A few Examples:\n"
+                                          "\n"
+                                          "human          matches every NPC\n"
+                                          "zombie         matches the monster name exactly\n"
+                                          "acidic zo*     matches monsters beginning with 'acidic zo'\n"
+                                          "*mbie          matches monsters ending with 'mbie'\n"
+                                          "*cid*zo*ie     multiple * are allowed\n"
+                                          "AcI*zO*iE      case insensitive search" );
                 current_tab[line].rule = wildcard_trim_rule( string_input_popup()
                                          .title( _( "Safe Mode Rule:" ) )
+                                         .description( examples )
                                          .width( 30 )
                                          .text( current_tab[line].rule )
                                          .query_string() );
@@ -723,32 +533,6 @@ void safemode::test_pattern( const int tab_in, const int row_in )
         }
     }
 
-    int start_pos = 0;
-    int content_height = 0;
-    int content_width = 0;
-
-    catacurses::window w_test_rule_border;
-    catacurses::window w_test_rule_content;
-
-    ui_adaptor ui;
-    const auto init_windows = [&]( ui_adaptor & ui ) {
-        const point offset( 15 + ( TERMX > FULL_SCREEN_WIDTH ? ( TERMX - FULL_SCREEN_WIDTH ) / 2 : 0 ),
-                            5 + ( TERMY > FULL_SCREEN_HEIGHT ? ( TERMY - FULL_SCREEN_HEIGHT ) / 2 :
-                                  0 ) );
-
-        content_height = FULL_SCREEN_HEIGHT - 8;
-        content_width = FULL_SCREEN_WIDTH - 30;
-
-        w_test_rule_border = catacurses::newwin( content_height + 2, content_width,
-                             offset );
-        w_test_rule_content = catacurses::newwin( content_height, content_width - 2,
-                              offset + point_south_east );
-
-        ui.position_from_window( w_test_rule_border );
-    };
-    init_windows( ui );
-    ui.on_screen_resize( init_windows );
-
     int nmatch = creature_list.size();
     const std::string buf = string_format( vgettext( "%1$d monster matches: %2$s",
                                            "%1$d monsters match: %2$s",
@@ -760,41 +544,6 @@ void safemode::test_pattern( const int tab_in, const int row_in )
     ctxt.register_updown();
     ctxt.register_action( "QUIT" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        draw_border( w_test_rule_border, BORDER_COLOR, buf, hilite( c_white ) );
-        center_print( w_test_rule_border, content_height + 1, red_background( c_white ),
-                      _( "Lists monsters regardless of their attitude." ) );
-
-        wnoutrefresh( w_test_rule_border );
-
-        // Clear the lines
-        for( int i = 0; i < content_height; i++ ) {
-            for( int j = 0; j < 79; j++ ) {
-                mvwputch( w_test_rule_content, point( j, i ), c_black, ' ' );
-            }
-        }
-
-        calcStartPos( start_pos, line, content_height, creature_list.size() );
-
-        // display safe mode
-        for( int i = start_pos; i < static_cast<int>( creature_list.size() ); i++ ) {
-            if( i >= start_pos &&
-                i < start_pos + std::min( content_height, static_cast<int>( creature_list.size() ) ) ) {
-                nc_color line_color = c_white;
-
-                mvwprintz( w_test_rule_content, point( 0, i - start_pos ), line_color, "%d", i + 1 );
-                mvwprintz( w_test_rule_content, point( 4, i - start_pos ), line_color, "" );
-
-                wprintz( w_test_rule_content, c_yellow, ( line == i ) ? ">> " : "   " );
-
-                wprintz( w_test_rule_content, ( line == i ) ? hilite( line_color ) : line_color,
-                         creature_list[i] );
-            }
-        }
-
-        wnoutrefresh( w_test_rule_content );
-    } );
 
     // The monsters the rule matches, and the note under them on what it leaves out.
     const auto screen = ec::screen_scope( ctxt, "safemode_test", { .view = [&]( const ec::boundary_state & )
@@ -819,8 +568,6 @@ void safemode::test_pattern( const int tab_in, const int row_in )
                                                                  } );
 
     while( true ) {
-        ui_manager::redraw();
-
         const std::string action = ctxt.handle_input();
         if( action == "DOWN" ) {
             line++;
