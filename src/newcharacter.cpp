@@ -1938,16 +1938,27 @@ tab_direction set_profession( avatar &u, points_left &points,
         const auto info = valid ? sorted_profs[cur_id]->description( u.male ) + "\n\n" + profession_details(
                               *sorted_profs[cur_id], u ) :
                           std::string{};
+        auto stats = std::vector<ec::panel_stat> {
+            { .key = "sort", .label = ctxt.get_action_name( "SORT" ), .value = profession_sorter.sort_by_points ? _( "points" ) : _( "name" ) },
+            { .key = "gender", .label = trim( _( "Gender:" ) ), .value = u.male ? _( "Male" ) : _( "Female" ) },
+        };
+        if( valid ) {
+            // The drawn tab's sentence, which every translation has.
+            stats.push_back( { .key = "other_gender_name", .label = remove_color_tags( string_format( u.male ?
+                               //~ Gender switch message. 1s - change key name, 2s - profession name.
+                               _( "Press <color_light_green>%1$s</color> to switch "
+                                  "to <color_magenta>%2$s</color> (<color_pink>female</color>)." ) :
+                               //~ Gender switch message. 1s - change key name, 2s - profession name.
+                               _( "Press <color_light_green>%1$s</color> to switch "
+                                  "to <color_magenta>%2$s</color> (<color_light_cyan>male</color>)." ),
+                               ctxt.get_desc( "CHANGE_GENDER" ),
+                               sorted_profs[cur_id]->gender_appropriate_name( !u.male ) ) ) } );
+        }
         const auto list = std::string{ "newchar:professions" };
         return creation_view( u, {
             .tab = "profession", .points = points,
             .content = with_info( "newchar:profession", ec::list( { .id = list, .rows = std::move( rows ), .selection = "single", .activate = "newchar:profession_pick", .filterable = true, .filter = filterstring, .search = "newchar:profession_filter" } ), info ),
-            .stats = {
-                { .key = "sort", .label = ctxt.get_action_name( "SORT" ), .value = profession_sorter.sort_by_points ? _( "points" ) : _( "name" ) },
-                // What CHANGE_GENDER would switch from, and what the job is then called.
-                { .key = "gender", .label = trim( _( "Gender:" ) ), .value = u.male ? _( "Male" ) : _( "Female" ) },
-                { .key = "other_gender_name", .label = u.male ? _( "Female" ) : _( "Male" ), .value = valid ? sorted_profs[cur_id]->gender_appropriate_name( !u.male ) : std::string{} },
-            },
+            .stats = std::move( stats ),
             .net_cost = valid ? sorted_profs[cur_id]->point_cost() - u.prof->point_cost() : 0,
             .affordances = {
                 select_affordance( "newchar:profession_pick", list ),

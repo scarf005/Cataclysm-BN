@@ -40,7 +40,7 @@ TEST_CASE(
     auto stage = 0;
     open_stack(
         [] { Messages::display_messages(); },
-        [&](const snapshot_t&, const ec::screen_view& screen) {
+        [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
             switch (stage++) {
                 case 0: {
                     CHECK(screen.kind == "messages");
@@ -68,12 +68,22 @@ TEST_CASE(
                 }
                 case 2:
                     CHECK(log_of(screen).rows.size() == 2);
+                    return run_action("FILTER");
+                case 3:
+                    // The prompt says what a filter may name, as the drawn one did.
+                    REQUIRE(snapshot.field);
+                    CHECK_FALSE(snapshot.title.empty());
+                    CHECK(snapshot.field->description.contains(
+                        "Valid message-type values are: good, bad"));
+                    return cancel(snapshot);
+                case 4:
+                    CHECK(log_of(screen).rows.size() == 2);
                     return run_action("QUIT");
                 default:
                     FAIL("the message log outlived its quit");
                     return run_action("QUIT");
             }
         });
-    CHECK(stage == 3);
+    CHECK(stage == 5);
     Messages::clear_messages();
 }

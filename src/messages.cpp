@@ -525,7 +525,9 @@ void Messages::dialog::init( ui_adaptor &ui )
     w_fh_y = w_y + w_height - w_fh_height;
     w_filter_help = catacurses::newwin( w_fh_height, w_fh_width, point( w_fh_x, w_fh_y ) );
 
-    // Initialize filter input
+    // Initialize filter input. The client shows the title and the description; the window here draws neither.
+    filter.title( ctxt.get_action_name( "FILTER" ) );
+    filter.description( trim( remove_color_tags( filter_help_text() ) ) );
     filter.window( w_filter_help, point( border_width + 2, w_fh_height - 1 ),
                    w_fh_width - border_width - 2 );
 

@@ -503,7 +503,13 @@ TEST_CASE(
                               .markup.contains("Items:"));
                     CHECK_FALSE(has_stat(screen, "newchar", "net_cost"));
                     CHECK(has_stat(screen, "newchar", "gender"));
-                    CHECK_FALSE(stat_value(screen, "newchar", "other_gender_name").empty());
+                    // A sentence, as the drawn tab had: a gender beside a job's name said nothing.
+                    const auto& stats = body_of<ec::panel_body>(screen, "newchar").stats;
+                    const auto other_gender =
+                        std::ranges::find(stats, "other_gender_name", &ec::panel_stat::key);
+                    REQUIRE(other_gender != stats.end());
+                    CHECK(other_gender->label.contains("to switch to "));
+                    CHECK(other_gender->value.empty());
                     const auto points_of = [&](const std::string& id) {
                         return row_of(screen, "newchar:professions", id).columns.front().value;
                     };
