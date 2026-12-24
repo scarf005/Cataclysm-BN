@@ -1,11 +1,13 @@
 #include "catalua/lua_options.h"
 
 #include "catalua_sol.h"
+#include "json.h"
 #include "utils/string_formatter.h"
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -32,6 +34,35 @@ auto cata::lua_integer(const sol::object& value) -> std::optional<int> {
         return std::nullopt;
     }
     return static_cast<int>(number);
+}
+
+auto cata::json_value_to_lua(sol::state_view lua, JsonIn& jsin) -> sol::object {
+    if (jsin.test_object()) {
+        auto out = lua.create_table();
+        jsin.start_object();
+        while (!jsin.end_object()) {
+            const auto key = jsin.get_member_name();
+            out[key] = json_value_to_lua(lua, jsin);
+        }
+        return out;
+    }
+    if (jsin.test_array()) {
+        auto out = lua.create_table();
+        jsin.start_array();
+        while (!jsin.end_array()) { out.add(json_value_to_lua(lua, jsin)); }
+        return out;
+    }
+    if (jsin.test_string()) { return sol::make_object(lua, jsin.get_string()); }
+    if (jsin.test_bool()) { return sol::make_object(lua, jsin.get_bool()); }
+    if (jsin.test_null()) {
+        jsin.skip_null();
+        return sol::make_object(lua, sol::lua_nil);
+    }
+    const auto number = jsin.get_float();
+    const auto whole = static_cast<int64_t>(number);
+    return static_cast<double>(whole) == number
+             ? sol::make_object(lua, whole)
+             : sol::make_object(lua, number);
 }
 
 auto cata::decibels_from_lua(const sol::object& value) -> short {

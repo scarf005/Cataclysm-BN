@@ -1,0 +1,87 @@
+[
+  {
+    "type": "GENERIC",
+    "id": "test_use_options_short",
+    "name": {
+      "str": "test item with a short use",
+    },
+    "description": "Its use is in use_options.lua.",
+    "symbol": "*",
+    "color": "white",
+    "material": "steel",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "use_action": {
+      "type": "test_use_options",
+      "//": "A comment is not an option.",
+      "duration": "1 minute 30 seconds",
+      "weight": "150 kg",
+      "note": "short",
+      "targets": [
+        "mon_zombie",
+        "mon_test_reload",
+      ],
+    },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_use_options_long",
+    "name": {
+      "str": "test item with a long use",
+    },
+    "description": "Its use is in use_options.lua.",
+    "symbol": "*",
+    "color": "white",
+    "material": "steel",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "use_action": {
+      "type": "test_use_options",
+      "menu_text": "Use for long",
+      "duration": "2 h",
+      "note": "long",
+      "targets": [
+        "mon_zombie",
+      ],
+    },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_use_options_copied",
+    "copy-from": "test_use_options_short",
+    "name": {
+      "str": "test item with a copied use",
+    },
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_use_options_named",
+    "name": {
+      "str": "test item that only names its use",
+    },
+    "description": "Its use is in use_options.lua.",
+    "symbol": "*",
+    "color": "white",
+    "material": "steel",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "use_action": "test_use_options",
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_use_options_refused",
+    "name": {
+      "str": "test item whose use is refused",
+    },
+    "description": "Its use is in use_options.lua.",
+    "symbol": "*",
+    "color": "white",
+    "material": "steel",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "use_action": {
+      "type": "test_use_options",
+      "note": "refused",
+    },
+  },
+]

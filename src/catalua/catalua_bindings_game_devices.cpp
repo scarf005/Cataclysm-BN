@@ -62,36 +62,6 @@
 
 namespace {
 
-/// Reads the next JSON value. An object becomes a table with text keys, and an array a list.
-auto read_json_value(sol::state_view lua, JsonIn& jsin) -> sol::object {
-    if (jsin.test_object()) {
-        auto out = lua.create_table();
-        jsin.start_object();
-        while (!jsin.end_object()) {
-            const auto key = jsin.get_member_name();
-            out[key] = read_json_value(lua, jsin);
-        }
-        return out;
-    }
-    if (jsin.test_array()) {
-        auto out = lua.create_table();
-        jsin.start_array();
-        while (!jsin.end_array()) { out.add(read_json_value(lua, jsin)); }
-        return out;
-    }
-    if (jsin.test_string()) { return sol::make_object(lua, jsin.get_string()); }
-    if (jsin.test_bool()) { return sol::make_object(lua, jsin.get_bool()); }
-    if (jsin.test_null()) {
-        jsin.skip_null();
-        return sol::make_object(lua, sol::lua_nil);
-    }
-    const auto number = jsin.get_float();
-    const auto whole = static_cast<int64_t>(number);
-    return static_cast<double>(whole) == number
-             ? sol::make_object(lua, whole)
-             : sol::make_object(lua, number);
-}
-
 auto write_json_value(const sol::object& value, JsonOut& jsout) -> void {
     switch (value.get_type()) {
         case sol::type::string:
@@ -555,7 +525,7 @@ auto cata::detail::reg_game_api_devices(luna::userlib& lib) -> void {
         try {
             auto stream = std::istringstream(text);
             auto jsin = JsonIn(stream);
-            return read_json_value(sol::state_view(lua), jsin);
+            return cata::json_value_to_lua(sol::state_view(lua), jsin);
         } catch (const JsonError&) { return sol::make_object(lua, sol::lua_nil); }
     });
     DOC("Writes a value as JSON text. A list and an empty table become an array, any other table an object.");

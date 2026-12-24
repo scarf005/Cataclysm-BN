@@ -1,0 +1,175 @@
+#include "avatar.h"
+#include "cata_utility.h"
+#include "catalua.h"
+#include "catalua/catalua_impl.h"
+#include "catalua_sol.h"
+#include "catch/catch.hpp"
+#include "debug.h"
+#include "init.h"
+#include "item.h"
+#include "itype.h"
+#include "iuse.h"
+#include "json.h"
+#include "state_helpers.h"
+#include "type_id.h"
+
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+const auto use_name = std::string("test_use_options");
+
+auto lua() -> sol::state& { return DynamicDataLoader::get_instance().lua->lua; }
+
+/// What the functions of the test use note.
+auto seen() -> sol::table { return lua()["test_use_options"]; }
+
+/// What the function of the test use that ran last noted.
+auto last_run() -> std::string {
+    const auto ran = seen()["ran"].get_or(std::string("nothing"));
+    seen()["ran"] = sol::lua_nil;
+    return ran;
+}
+
+auto actor_of(const std::string& id) -> const iuse_actor& {
+    const auto* const use = itype_id(id)->get_use(use_name);
+    REQUIRE(use != nullptr);
+    return *use->get_actor_ptr();
+}
+
+auto run_use(const std::string& id) -> std::string {
+    auto& you = get_avatar();
+    auto it = item::spawn(id);
+    CHECK(actor_of(id).use(you, *it, false, you.bub_pos()) == 0);
+    return last_run();
+}
+
+auto info_of(const std::string& id) -> std::vector<iteminfo> {
+    auto lines = std::vector<iteminfo>{};
+    itype_id(id)->get_use(use_name)->dump_info(*item::spawn(id), lines);
+    return lines;
+}
+
+/// Loads a use as a mod would, on a copy, so that no item changes.
+auto load_use(const std::string& json) -> std::unique_ptr<iuse_actor> {
+    auto stream = std::istringstream(json);
+    auto jsin = JsonIn(stream, "data/mods/some_mod/items.json");
+    auto actor = actor_of("test_use_options_short").clone();
+    actor->load(jsin.get_object());
+    return actor;
+}
+
+} // namespace
+
+/// Two items share the function and differ in JSON. An item made with copy-from has the options of
+/// its base, and one that only names the use has the defaults.
+TEST_CASE("each item gives its options to a Lua use", "[lua][lua_use_options]") {
+    clear_all_state();
+    const auto reads = seen()["reads"].get<int>();
+
+    CHECK(run_use("test_use_options_short") == "use:short:90 s:150 kg:2");
+    CHECK(run_use("test_use_options_long") == "use:long:7200 s:2 kg:1");
+    CHECK(run_use("test_use_options_short") == "use:short:90 s:150 kg:2");
+    CHECK(run_use("test_use_options_copied") == "use:short:90 s:150 kg:2");
+    CHECK(run_use("test_use_options_named") == "use:default:60 s:2 kg:0");
+    CHECK(actor_of("test_use_options_long").get_name() == "Use for long");
+
+    // `read` ran while the JSON loaded, and not again.
+    CHECK(seen()["reads"].get<int>() == reads);
+}
+
+TEST_CASE("every function of a Lua use gets its options", "[lua][lua_use_options]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    const auto& actor = actor_of("test_use_options_short");
+    auto it = item::spawn("test_use_options_short");
+
+    CHECK(actor.use(you, *it, true, you.bub_pos()) == 0);
+    CHECK(last_run() == "tick:short:90 s:150 kg:2");
+    CHECK(actor.can_use(you, *it, false, you.bub_pos()).success());
+    CHECK(last_run() == "can_use:short:90 s:150 kg:2");
+
+    const auto refused = item::spawn("test_use_options_refused");
+    const auto answer =
+        actor_of("test_use_options_refused").can_use(you, *refused, false, you.bub_pos());
+    CHECK_FALSE(answer.success());
+    CHECK(answer.str() == "not with this note");
+
+    const auto lines = info_of("test_use_options_long");
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0].sType == "DESCRIPTION");
+    CHECK(lines[0].sName == "Note: long");
+    CHECK(lines[0].sValue == "-999");
+    CHECK(lines[1].sType == "TOOL");
+    CHECK(lines[1].sName == "Seconds: ");
+    CHECK(lines[1].sValue == "7200");
+    CHECK(lines[1].bLowerIsBetter);
+    CHECK(lines[1].bNewLine);
+}
+
+/// A misspelt option must not pass in silence. The report names the file, the use and the option,
+/// and the rest of the item still loads.
+TEST_CASE("an unknown option of a Lua use is reported", "[lua][lua_use_options]") {
+    clear_all_state();
+    auto actor = std::unique_ptr<iuse_actor>{};
+    const auto text = capture_debugmsg_during([&] {
+        actor = load_use(R"({"type": "test_use_options", "note": "kept", "durration": "1 h"})");
+    });
+    CHECK_THAT(text, Catch::Contains("use action 'test_use_options' has no option 'durration'"));
+    CHECK_THAT(text, Catch::Contains("data/mods/some_mod/items.json"));
+    CHECK_FALSE(text.contains("'note'"));
+
+    auto& you = get_avatar();
+    auto it = item::spawn("test_use_options_short");
+    actor->use(you, *it, false, you.bub_pos());
+    CHECK(last_run() == "use:kept:60 s:2 kg:0");
+}
+
+/// A value that `read` refuses stops the load, as a wrong value does for a use in C++.
+TEST_CASE("a wrong option of a Lua use names its use and its file", "[lua][lua_use_options]") {
+    const auto value = GENERATE(as<std::string>{}, "5 parsecs", "soon", "");
+    CAPTURE(value);
+    CHECK_THROWS_WITH(
+        load_use(R"({"type": "test_use_options", "duration": ")" + value + R"("})"),
+        Catch::Contains("use action 'test_use_options'")
+            && Catch::Contains("\"" + value + "\" is not a quantity")
+            && Catch::Contains("data/mods/some_mod/items.json"));
+}
+
+/// A use without `read` knows no options.
+TEST_CASE("a Lua use without `read` takes no options", "[lua][lua_use_options]") {
+    const auto* const use = itype_id("test_reload_item")->get_use("test_reload");
+    REQUIRE(use != nullptr);
+    const auto load = [&](const std::string& json) {
+        return capture_debugmsg_during([&] {
+            auto stream = std::istringstream(json);
+            auto jsin = JsonIn(stream);
+            use->get_actor_ptr()->clone()->load(jsin.get_object());
+        });
+    };
+    CHECK(load(R"({"type": "test_reload", "menu_text": "Try", "//": "note"})").empty());
+    CHECK_THAT(load(R"({"type": "test_reload", "duration": "1 h"})"),
+               Catch::Contains("use action 'test_reload' has no option 'duration'"));
+}
+
+/// A reload brings a new function and does not read JSON, so the options must stay.
+TEST_CASE("a Lua reload keeps the options of a use", "[lua][lua_use_options][lua_reload]") {
+    clear_all_state();
+    const auto undo = on_out_of_scope([] {
+        lua()["reload_test_code"] = sol::lua_nil;
+        cata::reload_lua_code();
+        clear_all_state();
+    });
+    lua()["reload_test_code"] = R"(
+        game.iuse_functions["test_use_options"].use = function(params)
+            _G.test_use_options.ran = "new:" .. params.options.note
+            return 0
+        end)";
+    CHECK(capture_debugmsg_during([] { cata::reload_lua_code(); }).empty());
+    CHECK(run_use("test_use_options_short") == "new:short");
+    CHECK(run_use("test_use_options_long") == "new:long");
+    CHECK(run_use("test_use_options_named") == "new:default");
+}

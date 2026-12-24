@@ -28,14 +28,20 @@ struct lua_iuse_functions {
     sol::protected_function can_use = sol::lua_nil;
     /// Runs on every turn that the item is active.
     sol::protected_function on_tick = sol::lua_nil;
-    /// Returns the line that the description of the item shows.
+    /// Returns the lines that the description of the item shows.
     sol::protected_function info = sol::lua_nil;
+    /// Gets the options from JSON, and returns a new table with those that the other functions get.
+    sol::protected_function read = sol::lua_nil;
 };
 
 /** Dynamic iuse_actor provided by Lua. */
 class lua_iuse_actor: public iuse_actor {
 private:
     lua_iuse_functions funcs;
+    /// Copies of this use share them. Not valid until they are read.
+    mutable sol::table options;
+
+    auto read_options(const sol::table& given) const -> sol::table;
 
 public:
     lua_iuse_actor(const std::string& type, lua_iuse_functions&& funcs);
@@ -45,6 +51,10 @@ public:
     auto can_use(const Character&, const item&, bool, const tripoint_bub_ms&) const
         -> ret_val<bool> override;
     void info(const item& itm, std::vector<iteminfo>& dump) const override;
+    void finalize(const itype_id& id) override;
+    /// What the functions of the use get as `params.options`. JSON that only names the use gives
+    /// none, so `read` gets an empty table then.
+    auto get_options() const -> sol::table;
     auto clone() const -> std::unique_ptr<iuse_actor> override;
 };
 

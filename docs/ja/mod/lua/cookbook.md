@@ -121,19 +121,49 @@ end
 
 `game.iuse_functions[id]` には関数、または次のテーブルを入れます。JSON の `use_action` がこの `id` を使います。
 
-| コールバック | params のフィールド   |
-| ------------ | --------------------- |
-| `use`        | `user`, `item`, `pos` |
-| `can_use`    | `user`, `item`, `pos` |
-| `on_tick`    | `user`, `item`, `pos` |
-| `info`       | `item`                |
+| コールバック | params のフィールド              |
+| ------------ | -------------------------------- |
+| `use`        | `user`, `item`, `pos`, `options` |
+| `can_use`    | `user`, `item`, `pos`, `options` |
+| `on_tick`    | `user`, `item`, `pos`, `options` |
+| `info`       | `item`, `options`                |
 
-`use` は、その使用で消費するチャージ数を `int` で返します。`can_use` は `bool` を返します。
+`use` は、その使用で消費するチャージ数を `int` で返します。`can_use` は `bool` を返し、`false` の後にプレイヤーへ
+表示する理由も返せます。
 
 `on_tick` は、導火線が燃えている間のように、この使用を持つアイテムが作動している毎ターンに実行され、何も返しません。
 同じアイテムタイプに `game.istate_functions` の `on_tick` があれば、代わりにそちらが実行されます。
 
-`info` は、アイテムの説明に加える 1 行を返します。
+`info` は、アイテムの説明に加える 1 行、または行のリストを返します。各行は `text` と、必要に応じて `category`、`value`、
+`format`、`decimal`、`newline`、`lower_is_better` を持つテーブルです。
+
+### JSON のオプション
+
+アイテムは JSON で使用にオプションを渡せます。受け取るには `read` を登録します。`read` は JSON の読み込み時に一度だけ
+オプションのテーブルを受け取り、新しいテーブルを返します。ほかのコールバックはそれを `params.options` として受け取ります。
+デフォルト値を補い、単位付きの文字列を `TimeDuration.parse` と `Mass.parse` で変換する場所です。
+
+この使用が知っているオプションを、すべて JSON と同じ名前で返してください。返したテーブルにないオプションは、ファイルと
+行番号を付けて不明なオプションとして報告されます。`read` のない使用はオプションを受け取りません。`read` でエラーが起きると
+読み込みが止まります。
+
+```lua
+game.iuse_functions["my_lamp"] = {
+    read = function(options)
+        return { duration = TimeDuration.parse(options.duration or "5 minutes") }
+    end,
+    use = function(params)
+        gdebug.log_info(params.options.duration:to_seconds())
+        return 0
+    end,
+}
+```
+
+```json
+"use_action": { "type": "my_lamp", "duration": "1 h 30 m" }
+```
+
+`copy-from` で作ったアイテムは元のオプションを持ちます。オプションはアイテムタイプに属するので、変更しないでください。
 
 [すべての例（英語）](../../../en/mod/lua/cookbook.md)
 
@@ -156,5 +186,5 @@ Lua ファイルを編集した後、`Reload Lua Code` に割り当てたキー�
 - `game.iuse_functions` のように JSON が参照するテーブルに追加した新しい名前や、`can_use` などの新しいフィールド。
 - 削除したコールバックや、関数からテーブルに変えたコールバック。再起動するまで以前のコードが実行されます。
 
-メッセージなしで再起動が必要なもの: JSON ファイル、`finalize.lua`、コールバックのテーブルにある関数以外の値。
+メッセージなしで再起動が必要なもの: JSON ファイルと `read` が作ったオプション、`finalize.lua`、コールバックのテーブルにある関数以外の値。
 再読み込みでは `on_game_load` フックは実行されません。

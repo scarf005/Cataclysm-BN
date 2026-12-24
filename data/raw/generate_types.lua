@@ -542,6 +542,7 @@ doc_gen_func.impl = function()
 ---@field user Character
 ---@field item Item
 ---@field pos TripointBubMs
+---@field options table The options of the use in JSON, as `read` returned them. Do not change them.
 
 ---@class ItemEquipCheckParams
 ---@field user Character
@@ -607,12 +608,23 @@ doc_gen_func.impl = function()
 
 ---@class ItemInfoParams
 ---@field item Item
+---@field options table The options of the use in JSON, as `read` returned them. Do not change them.
+
+---@class ItemInfoLine
+---@field text string
+---@field category? string `DESCRIPTION` if left out. The game compares two items by the lines of the others, such as `TOOL`.
+---@field value? number Shown after the text
+---@field format? string Text around the value, which replaces `<num>` in it
+---@field decimal? boolean Shows the value with two decimals, not as a whole number
+---@field newline? boolean False if the next line goes on beside this one
+---@field lower_is_better? boolean Colors a lower value green when two items are compared
 
 ---@class IuseFunctionTable
 ---@field use fun(params: ItemUseParams): integer
----@field can_use? fun(params: ItemUseParams): boolean
+---@field can_use? fun(params: ItemUseParams): boolean, string? After false, the reason that the player sees
 ---@field on_tick? fun(params: ItemUseParams) Runs on every turn that the item is active
----@field info? fun(params: ItemInfoParams): string The line that the description of the item shows
+---@field info? fun(params: ItemInfoParams): string|ItemInfoLine[] What the description of the item shows
+---@field read? fun(options: table): table Runs once when JSON loads. Returns a new table with every option that the use knows.
 
 ---@class IwieldableFunctionTable
 ---@field on_wield? fun(params: ItemEquipParams)

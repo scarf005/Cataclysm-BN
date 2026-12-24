@@ -565,19 +565,21 @@ table with named fields.
 
 ### game.iuse_functions
 
-| Callbacks | params fields         |
-| --------- | --------------------- |
-| `use`     | `user`, `item`, `pos` |
-| `can_use` | `user`, `item`, `pos` |
-| `on_tick` | `user`, `item`, `pos` |
-| `info`    | `item`                |
+| Callbacks | params fields                    |
+| --------- | -------------------------------- |
+| `use`     | `user`, `item`, `pos`, `options` |
+| `can_use` | `user`, `item`, `pos`, `options` |
+| `on_tick` | `user`, `item`, `pos`, `options` |
+| `info`    | `item`, `options`                |
 
-`use` returns an `int`: how many charges the use takes. `can_use` returns `bool`.
+`use` returns an `int`: how many charges the use takes. `can_use` returns `bool`, and after `false`
+also the reason that the player sees.
 
 `on_tick` runs on every turn that an item with this use is active, for example while a fuse burns. It
 returns nothing. An `on_tick` in `game.istate_functions` for the same item type runs instead of it.
 
-`info` returns a line for the description of the item.
+`info` returns a line for the description of the item, or a list of lines. Each line is a table with
+`text` and, if needed, `category`, `value`, `format`, `decimal`, `newline` and `lower_is_better`.
 
 ```lua
 game.iuse_functions["my_custom_item"] = {
@@ -594,6 +596,49 @@ game.iuse_functions["my_custom_item"] = {
     end
 }
 ```
+
+#### Options from JSON
+
+An item can give its use options in JSON. Register `read` to take them. It gets them as a table once,
+when the JSON loads, and returns a new table, which the other callbacks get as `params.options`. Fill in
+defaults there, and turn text with units into quantities with `TimeDuration.parse` and `Mass.parse`.
+
+Return every option that the use knows, under its name in JSON. The game reports each option that is
+missing from the returned table as unknown, with the file and the line, so a misspelt name does not pass
+in silence. A use without `read` takes no options. An error in `read` stops the load.
+
+```lua
+game.iuse_functions["my_lamp"] = {
+    read = function(options)
+        return {
+            duration = TimeDuration.parse(options.duration or "5 minutes"),
+            fuel = options.fuel or error("fuel is missing"),
+        }
+    end,
+    can_use = function(params)
+        if params.item:get_var_num("used", 0) > 0 then
+            return false, locale.gettext("It has burnt out.")
+        end
+        return true
+    end,
+    use = function(params)
+        gdebug.log_info(params.options.duration:to_seconds())
+        return 0
+    end,
+    info = function(params)
+        return {
+            { category = "TOOL", text = locale.gettext("Burns for minutes: "), value = params.options.duration:to_minutes() },
+        }
+    end,
+}
+```
+
+```json
+"use_action": { "type": "my_lamp", "duration": "1 h 30 m", "fuel": "lamp_oil" }
+```
+
+Items made with `copy-from` have the options of their base. The options belong to the item type, so do
+not change them.
 
 ### Item lifecycle callbacks
 
@@ -1404,5 +1449,5 @@ What needs a restart. The game names the callbacks in a message:
 - A new name in a table that JSON refers to, such as `game.iuse_functions`, or a new field such as `can_use`.
 - A function that you removed, or changed from a function to a table. Its old code runs until then.
 
-What needs a restart without a message: JSON files, `finalize.lua`, and everything in a table of callbacks that
-is not a function. A reload does not run the `on_game_load` hooks.
+What needs a restart without a message: JSON files and the options that `read` made of them, `finalize.lua`,
+and everything in a table of callbacks that is not a function. A reload does not run the `on_game_load` hooks.

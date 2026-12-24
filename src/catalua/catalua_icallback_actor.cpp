@@ -5,12 +5,14 @@
 #include "catalua/catalua_impl.h"
 #include "catalua/consume_callbacks.h"
 #include "catalua/lua_options.h"
+#include "catalua/lua_use_options.h"
 #include "character.h"
 #include "creature.h"
 #include "debug.h"
 #include "game/damage.h"
 #include "item.h"
 #include "itype.h"
+#include "json.h"
 #include "magic/magic.h"
 #include "monster.h"
 #include "mutation.h"
@@ -31,8 +33,44 @@ lua_iuse_actor::lua_iuse_actor(const std::string& type, lua_iuse_functions&& fun
 
 lua_iuse_actor::~lua_iuse_actor() = default;
 
-void lua_iuse_actor::load(const JsonObject&) {
-    // TODO: custom data
+auto lua_iuse_actor::read_options(const sol::table& given) const -> sol::table {
+    if (funcs.read == sol::lua_nil) { return given; }
+    auto res = sol::protected_function_result(funcs.read(given));
+    check_func_result(res);
+    if (res.get_type() != sol::type::table || res.get<sol::table>() == given) {
+        throw std::runtime_error("`read` must return a new table with the options that it knows");
+    }
+    return res;
+}
+
+void lua_iuse_actor::load(const JsonObject& obj) {
+    const auto given = cata::use_options_from_json(funcs.use.lua_state(), obj);
+    try {
+        options = read_options(given);
+    } catch (const std::runtime_error& e) {
+        obj.throw_error(string_format("use action '%s': %s", type, e.what()), "type");
+    }
+    const auto reads = funcs.read != sol::lua_nil;
+    for (const auto& [key, value] : given) {
+        const auto name = key.as<std::string>();
+        if (reads && options.get<sol::object>(name).get_type() != sol::type::lua_nil) { continue; }
+        obj.show_warning(string_format("use action '%s' has no option '%s'", type, name), name);
+    }
+}
+
+void lua_iuse_actor::finalize(const itype_id& id) {
+    try {
+        get_options();
+    } catch (const std::runtime_error& e) {
+        debugmsg("Item %s, use action '%s': %s", id.str(), type, e.what());
+    }
+}
+
+auto lua_iuse_actor::get_options() const -> sol::table {
+    if (!options.valid()) {
+        options = read_options(sol::state_view(funcs.use.lua_state()).create_table());
+    }
+    return options;
 }
 
 auto lua_iuse_actor::use(player& who, item& itm, bool tick, const tripoint_bub_ms& pos) const
@@ -45,6 +83,7 @@ auto lua_iuse_actor::use(player& who, item& itm, bool tick, const tripoint_bub_m
         params["user"] = who.as_character();
         params["item"] = &itm;
         params["pos"] = cata::detail::lua_coords::to_lua(pos);
+        params["options"] = get_options();
         auto res = sol::protected_function_result(func(params));
         check_func_result(res);
         // Nobody reads what a tick returns.
@@ -60,18 +99,25 @@ auto lua_iuse_actor::use(player& who, item& itm, bool tick, const tripoint_bub_m
 auto lua_iuse_actor::can_use(
     const Character& who, const item& item, bool, const tripoint_bub_ms& pos) const
     -> ret_val<bool> {
-    if (funcs.can_use != sol::lua_nil) {
+    if (funcs.can_use == sol::lua_nil) { return ret_val<bool>::make_success(); }
+    try {
         auto lua = sol::state_view(funcs.can_use.lua_state());
         auto params = lua.create_table();
         params["user"] = who.as_character();
         params["item"] = &item;
         params["pos"] = cata::detail::lua_coords::to_lua(pos);
+        params["options"] = get_options();
         auto res = sol::protected_function_result(funcs.can_use(params));
         check_func_result(res);
         const bool ret = res;
-        return ret ? ret_val<bool>::make_success() : ret_val<bool>::make_failure();
+        if (ret) { return ret_val<bool>::make_success(); }
+        const auto reason =
+            res.return_count() > 1 ? res.get<sol::optional<std::string>>(1) : sol::nullopt;
+        return ret_val<bool>::make_failure(std::string("%s"), reason.value_or(""));
+    } catch (const std::runtime_error& e) {
+        debugmsg("Failed to run can_use of iuse_function k='%s': %s", type, e.what());
     }
-    return ret_val<bool>::make_success();
+    return ret_val<bool>::make_failure();
 }
 
 void lua_iuse_actor::info(const item& itm, std::vector<iteminfo>& dump) const {
@@ -80,10 +126,11 @@ void lua_iuse_actor::info(const item& itm, std::vector<iteminfo>& dump) const {
         auto lua = sol::state_view(funcs.info.lua_state());
         auto params = lua.create_table();
         params["item"] = &itm;
+        params["options"] = get_options();
         auto res = sol::protected_function_result(funcs.info(params));
         check_func_result(res);
-        dump.emplace_back("DESCRIPTION", res.get<std::string>());
-    } catch (std::runtime_error& e) {
+        cata::add_info_lines(res.get<sol::object>(), dump);
+    } catch (const std::exception& e) {
         debugmsg("Failed to run the info of iuse_function k='%s': %s", type, e.what());
     }
 }

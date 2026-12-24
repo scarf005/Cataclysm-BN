@@ -55,5 +55,6 @@ game.examine_functions["test_reload"] = note_run("examine", nil)
 game.activity_functions["test_reload"] = note_run("activity", nil)
 game.itrap_functions["test_reload"] = note_run("trap", true)
 game.monster_attack_functions["test_reload"] = note_run("attack", true)
+game.iuse_functions["test_use_options"] = require("use_options")
 -- A test edits this file by setting this code.
 if _G.reload_test_code then _G.reload_test_run(_G.reload_test_code) end

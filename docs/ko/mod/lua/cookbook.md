@@ -121,19 +121,48 @@ end
 
 `game.iuse_functions[id]`에는 함수 하나 또는 다음 표를 넣습니다. JSON의 `use_action`이 이 `id`를 씁니다.
 
-| 콜백      | params 필드           |
-| --------- | --------------------- |
-| `use`     | `user`, `item`, `pos` |
-| `can_use` | `user`, `item`, `pos` |
-| `on_tick` | `user`, `item`, `pos` |
-| `info`    | `item`                |
+| 콜백      | params 필드                      |
+| --------- | -------------------------------- |
+| `use`     | `user`, `item`, `pos`, `options` |
+| `can_use` | `user`, `item`, `pos`, `options` |
+| `on_tick` | `user`, `item`, `pos`, `options` |
+| `info`    | `item`, `options`                |
 
-`use`는 이 사용이 소모하는 충전량을 `int`로 반환합니다. `can_use`는 `bool`을 반환합니다.
+`use`는 이 사용이 소모하는 충전량을 `int`로 반환합니다. `can_use`는 `bool`을 반환하며, `false` 뒤에 플레이어에게
+보일 이유도 반환할 수 있습니다.
 
 `on_tick`은 도화선이 타는 동안처럼 이 사용을 가진 아이템이 켜져 있는 매 턴 실행되며 아무것도 반환하지
 않습니다. 같은 아이템 종류에 `game.istate_functions`의 `on_tick`이 있으면 그것이 대신 실행됩니다.
 
-`info`는 아이템 설명에 들어갈 한 줄을 반환합니다.
+`info`는 아이템 설명에 들어갈 한 줄 또는 줄의 목록을 반환합니다. 각 줄은 `text`와, 필요하면 `category`, `value`,
+`format`, `decimal`, `newline`, `lower_is_better`를 가진 테이블입니다.
+
+### JSON 옵션
+
+아이템은 JSON에서 사용에 옵션을 줄 수 있습니다. 옵션을 받으려면 `read`를 등록합니다. `read`는 JSON을 불러올 때 한 번
+옵션 테이블을 받고 새 테이블을 반환합니다. 다른 콜백은 그 테이블을 `params.options`로 받습니다. 기본값을 채우고,
+단위가 있는 문자열을 `TimeDuration.parse`와 `Mass.parse`로 바꾸는 곳입니다.
+
+이 사용이 아는 옵션을 모두 JSON과 같은 이름으로 반환하세요. 반환한 테이블에 없는 옵션은 게임이 파일과 줄 번호를 붙여
+알 수 없는 옵션으로 알립니다. `read`가 없는 사용은 옵션을 받지 않습니다. `read`에서 오류가 나면 불러오기가 멈춥니다.
+
+```lua
+game.iuse_functions["my_lamp"] = {
+    read = function(options)
+        return { duration = TimeDuration.parse(options.duration or "5 minutes") }
+    end,
+    use = function(params)
+        gdebug.log_info(params.options.duration:to_seconds())
+        return 0
+    end,
+}
+```
+
+```json
+"use_action": { "type": "my_lamp", "duration": "1 h 30 m" }
+```
+
+`copy-from`으로 만든 아이템은 원본의 옵션을 가집니다. 옵션은 아이템 종류에 속하므로 바꾸지 마세요.
 
 [전체 예제(영어)](../../../en/mod/lua/cookbook.md)
 
@@ -156,5 +185,5 @@ Lua 파일을 고친 뒤 `Reload Lua Code`에 지정한 키를 누르거나, Lua
 - `game.iuse_functions`처럼 JSON이 참조하는 테이블에 새로 추가한 이름이나 `can_use` 같은 새 필드.
 - 지웠거나 함수에서 테이블로 바꾼 콜백. 다시 시작할 때까지 이전 코드가 실행됩니다.
 
-메시지 없이 다시 시작해야 하는 것: JSON 파일, `finalize.lua`, 콜백 테이블에서 함수가 아닌 값. 다시 불러올 때
+메시지 없이 다시 시작해야 하는 것: JSON 파일과 `read`가 만든 옵션, `finalize.lua`, 콜백 테이블에서 함수가 아닌 값. 다시 불러올 때
 `on_game_load` 훅은 실행되지 않습니다.
