@@ -2,13 +2,13 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_utility.h"
+#include "catalua.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "clzones.h"
 #include "construction.h"
 #include "construction_partial.h"
 #include "craft/construction_group.h"
-#include "iexamine.h"
 #include "inventory.h"
 #include "item.h"
 #include "json.h"
@@ -92,7 +92,7 @@ TEST_CASE("unfinished construction needs the skill to go on", "[construction]") 
         const auto resume = GENERATE(true, false);
         const auto screen = screen_guard{};
         auto questions = 0;
-        open_stack([&] { iexamine::trap(you, site); },
+        open_stack([&] { cata::run_lua_examine("trap", you, site); },
                    [&](const snapshot_t&, const screen_view&) -> input_event {
                        return run_action(questions++ == 0 && !resume ? "NO" : "YES");
                    });

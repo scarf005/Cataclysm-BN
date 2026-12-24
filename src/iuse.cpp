@@ -3370,9 +3370,9 @@ static std::string colorized_ter_name_flags_at( const tripoint_bub_ms &point,
         return name;
     }
     if( !ter->open.is_null() || ( ter->examine != iexamine::none &&
-                                  ter->examine != iexamine::fungus &&
+                                  !iexamine::has_action( *ter, "fungus" ) &&
                                   ter->examine != iexamine::water_source &&
-                                  ter->examine != iexamine::dirtmound ) ) {
+                                  !iexamine::has_action( *ter, "dirtmound" ) ) ) {
         return name;
     }
     for( const ter_str_id &ter_good : ter_whitelist ) {

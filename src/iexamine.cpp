@@ -127,16 +127,10 @@
 
 static const activity_id ACT_CLEAR_RUBBLE( "ACT_CLEAR_RUBBLE" );
 static const activity_id ACT_CRACKING( "ACT_CRACKING" );
-static const activity_id ACT_FORAGE( "ACT_FORAGE" );
 static const auto ACT_HACKING = activity_id( "ACT_HACKING" );
 static const activity_id ACT_PLANT_SEED( "ACT_PLANT_SEED" );
 
-static const efftype_id effect_bleed( "bleed" );
-static const efftype_id effect_downed( "downed" );
 static const efftype_id effect_earphones( "earphones" );
-static const efftype_id effect_grabbed( "grabbed" );
-static const efftype_id effect_stunned( "stunned" );
-static const efftype_id effect_zapped( "zapped" );
 
 static const itype_id itype_battery( "battery" );
 static const itype_id itype_cash_card( "cash_card" );
@@ -147,47 +141,19 @@ static const itype_id itype_water_clean( "water_clean" );
 static const itype_id itype_electrohack( "electrohack" );
 static const auto itype_plumber_toolkit = itype_id( "plumber_toolkit" );
 static const itype_id itype_fertilizer( "fertilizer" );
-static const itype_id itype_fungal_seeds( "fungal_seeds" );
-static const itype_id itype_grapnel( "grapnel" );
-static const itype_id itype_hickory_root( "hickory_root" );
-static const itype_id itype_id_industrial( "id_industrial" );
-static const itype_id itype_id_military( "id_military" );
-static const itype_id itype_id_science( "id_science" );
-static const itype_id itype_marloss_berry( "marloss_berry" );
-static const itype_id itype_marloss_seed( "marloss_seed" );
-static const itype_id itype_mycus_fruit( "mycus_fruit" );
 
-static const trap_str_id tr_unfinished_construction( "tr_unfinished_construction" );
 
 static const skill_id skill_mechanics( "mechanics" );
 static const skill_id skill_survival( "survival" );
 
 static const ter_str_id t_dimensional_portal( "t_dimensional_portal" );
-static const ter_str_id t_web_bridge( "t_web_bridge" );
 
-static const trait_id trait_BADKNEES( "BADKNEES" );
-static const trait_id trait_BEAK_HUM( "BEAK_HUM" );
 static const trait_id trait_BURROW( "BURROW" );
-static const trait_id trait_DEBUG_HS( "DEBUG_HS" );
 static const trait_id trait_ILLITERATE( "ILLITERATE" );
-static const trait_id trait_M_DEFENDER( "M_DEFENDER" );
-static const trait_id trait_M_DEPENDENT( "M_DEPENDENT" );
-static const trait_id trait_M_FERTILE( "M_FERTILE" );
-static const trait_id trait_M_SPORES( "M_SPORES" );
-static const trait_id trait_PROBOSCIS( "PROBOSCIS" );
-static const trait_id trait_THRESH_FISH( "THRESH_FISH" );
-static const trait_id trait_THRESH_MARLOSS( "THRESH_MARLOSS" );
-static const trait_id trait_THRESH_MYCUS( "THRESH_MYCUS" );
-static const trait_id trait_WEB_BRIDGE( "WEB_BRIDGE" );
 
 static const quality_id qual_DIG( "DIG" );
 static const quality_id qual_LOCKPICK( "LOCKPICK" );
 
-static const mtype_id mon_dark_wyrm( "mon_dark_wyrm" );
-static const mtype_id mon_fungal_blossom( "mon_fungal_blossom" );
-static const mtype_id mon_spider_cellar_giant_s( "mon_spider_cellar_giant_s" );
-static const mtype_id mon_spider_web_s( "mon_spider_web_s" );
-static const mtype_id mon_spider_widow_giant_s( "mon_spider_widow_giant_s" );
 
 static const bionic_id bio_fingerhack( "bio_fingerhack" );
 static const bionic_id bio_lighter( "bio_lighter" );
@@ -199,7 +165,6 @@ static const itype_id itype_toolset( "toolset" );
 static const std::string flag_CLIMBABLE( "CLIMBABLE" );
 static const std::string flag_CLIMB_SIMPLE( "CLIMB_SIMPLE" );
 static const std::string flag_GROWTH_HARVEST( "GROWTH_HARVEST" );
-static const std::string flag_OPENCLOSE_INSIDE( "OPENCLOSE_INSIDE" );
 
 // @TODO maybe make this a property of the item (depend on volume/type)
 
@@ -591,31 +556,6 @@ void iexamine::toilet( player &p, const tripoint_bub_ms &examp )
     }
 }
 
-/** Toggle the lights in a overmap terrain*/
-void iexamine::toggle_lights( player &/*p*/, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    const auto flag = here.has_flag_furn( "L_OFF", examp ) ? "L_OFF" : "L_ON";
-
-    add_msg( _( here.furn( examp ).obj().message ) );
-
-    for( const auto &light_loc : here.find_furnitures_with_flag_in_omt( examp, flag ) ) {
-        here.furn_set( light_loc, here.get_furn_transforms_into( light_loc ) );
-    };
-}
-
-/**
- * Open or close gate.
- */
-void iexamine::controls_gate( player &p, const tripoint_bub_ms &examp )
-{
-    if( !query_yn( _( "Use the %s?" ), get_map().tername( examp ) ) ) {
-        none( p, examp );
-        return;
-    }
-    g->toggle_gate( examp );
-}
-
 auto iexamine::try_start_hacking( player &p, const tripoint_bub_ms &examp ) -> bool
 {
     if( p.has_trait( trait_ILLITERATE ) ) {
@@ -657,52 +597,6 @@ auto iexamine::try_start_hacking( player &p, const tripoint_bub_ms &examp ) -> b
     act->values = { use_bionic };
     p.assign_activity( std::move( act ) );
     return true;
-}
-
-/**
- * Use id/hack reader. Using an id despawns turrets.
- */
-void iexamine::cardreader( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    itype_id card_type = ( here.ter( examp ) == t_card_science ? itype_id_science :
-                           here.ter( examp ) == t_card_military ? itype_id_military :
-                           itype_id_industrial );
-    if( p.has_amount( card_type, 1 ) && query_yn( _( "Swipe your ID card?" ) ) ) {
-        p.mod_moves( -to_turns<int>( 1_seconds ) );
-        const auto open = doors::open_locked_door_rows( here, examp );
-        for( monster &critter : g->all_monsters() ) {
-            // Check 1) same overmap coords, 2) turret, 3) hostile
-            if( project_to<coords::omt>( critter.abs_pos() ) == project_to<coords::omt>(
-                    bub_to_abs( examp ) ) &&
-                critter.has_flag( MF_ID_CARD_DESPAWN ) &&
-                critter.attitude_to( p ) == Attitude::A_HOSTILE ) {
-                g->remove_zombie( critter );
-            }
-        }
-        if( open ) {
-            add_msg( _( "You insert your ID card." ) );
-            add_msg( m_good, _( "The nearby doors unlock." ) );
-            p.use_amount( card_type, 1 );
-        } else {
-            add_msg( _( "The nearby doors are already opened." ) );
-        }
-    } else if( query_yn( _( "Attempt to hack this card-reader?" ) ) ) {
-        try_start_hacking( p, examp );
-    }
-}
-
-void iexamine::intercom( player &p, const tripoint_bub_ms &examp )
-{
-    const std::vector<npc *> intercom_npcs = g->get_npcs_if( [examp]( const npc & npc_ ) {
-        return npc_.myclass == npc_class_id( "NC_ROBOFAC_INTERCOM" ) &&
-               rl_dist( npc_.bub_pos(), examp ) < 10;
-    } );
-    if( intercom_npcs.empty() ) {
-        p.add_msg_if_player( m_info, _( "No one responds." ) );
-    } else {
-        intercom_npcs.front()->talk_to_u( false );
-    }
 }
 
 /**
@@ -1037,29 +931,6 @@ void iexamine::locked_object_pickable( player &p, const tripoint_bub_ms &examp )
 }
 
 /**
- * Display popup with reference to "The Enigma of Amigara Fault."
- */
-void iexamine::fault( player &, const tripoint_bub_ms & )
-{
-    popup( _( "This wall is perfectly vertical.  Odd, twisted holes are set in it, leading\n"
-              "as far back into the solid rock as you can see.  The holes are humanoid in\n"
-              "shape, but with long, twisted, distended limbs." ) );
-}
-
-/**
- * Display popup message pulled from the object's message property
- */
-void iexamine::notify( player &, const tripoint_bub_ms &pos )
-{
-    std::string message = g->m.has_furn( pos ) ?
-                          g->m.furn( pos ).obj().message :
-                          g->m.ter( pos ).obj().message;
-    if( !message.empty() ) {
-        popup( _( message ) );
-    }
-}
-
-/**
 * Transform the examined object into the object specified by its transforms_into property. If the new object has a message property,
 * it is displayed as if the notify examine_action was used.
 */
@@ -1141,212 +1012,6 @@ void iexamine::transform( player &p, const tripoint_bub_ms &pos )
 }
 
 /**
- * Unlock/open door or attempt to peek through peephole.
- */
-void iexamine::door_peephole( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    if( here.is_outside( p.bub_pos() ) ) {
-        // if door is a locked type attempt to open
-        if( here.has_flag( flag_OPENCLOSE_INSIDE, examp ) ) {
-            locked_object( p, examp );
-        } else {
-            p.add_msg_if_player( _( "You cannot look through the peephole from the outside." ) );
-        }
-
-        return;
-    }
-
-    if( here.can_open_door( &p, examp, true ) ) {
-        g->peek( examp - p.bub_pos() );
-        p.add_msg_if_player( _( "You peek through the peephole." ) );
-    } else {
-        // Peek through the peephole, or open the door.
-        const int choice = uilist( _( "Do what with the door?" ), {
-            _( "Peek through peephole." ),
-            _( "Open door." )
-        } );
-        if( choice == 0 ) {
-            // Peek
-            g->peek( examp - p.bub_pos() );
-            p.add_msg_if_player( _( "You peek through the peephole." ) );
-        } else if( choice == 1 ) {
-            here.open_door( &p, examp, true );
-            p.add_msg_if_player( _( "You open the door." ) );
-        } else {
-            p.add_msg_if_player( _( "Never mind." ) );
-        }
-    }
-}
-
-/**
- * Helper method to see if player has traits, hunger and mouthwear for drinking nectar.
- */
-static bool can_drink_nectar( const player &p, const item &nectar )
-{
-    return ( p.has_active_mutation( trait_PROBOSCIS )  ||
-             p.has_active_mutation( trait_BEAK_HUM ) ) &&
-           ( ( p.max_stored_kcal() - p.get_stored_kcal() ) >
-             nectar.get_comestible()->default_nutrition.kcal ) &&
-           ( !( p.wearing_something_on( bodypart_id( "mouth" ) ) ) );
-}
-
-/**
- * Consume Nectar. -15 hunger.
- */
-static bool drink_nectar( player &p )
-{
-    item &nectar = *item::spawn_temporary( "nectar", calendar::turn, 1 );
-    if( can_drink_nectar( p, nectar ) ) {
-        p.moves -= to_moves<int>( 30_seconds );
-        add_msg( _( "You drink some nectar." ) );
-        p.eat( nectar );
-        return true;
-    }
-
-    return false;
-}
-
-/**
- * Spawn an item after harvesting the plant
- */
-static void handle_harvest( player &p, const std::string &itemid, bool force_drop )
-{
-    detached_ptr<item> harvest = item::spawn( itemid );
-    if( harvest->has_flag( flag_FORAGE_POISON ) && one_in( 10 ) ) {
-        harvest->set_flag( flag_HIDDEN_POISON );
-        harvest->poison = rng( 2, 7 );
-    }
-    if( harvest->has_flag( flag_FORAGE_HALLU ) && !harvest->has_flag( flag_HIDDEN_POISON ) &&
-        one_in( 10 ) ) {
-        harvest->set_flag( flag_HIDDEN_HALLU );
-    }
-    // Drop items that're exceed available space and things that aren't comestibles
-    if( !force_drop && p.can_pick_volume( *harvest ) &&
-        p.can_pick_weight( *harvest, !get_option<bool>( "DANGEROUS_PICKUPS" ) ) ) {
-
-        p.add_msg_if_player( _( "You harvest: %s." ), harvest->tname() );
-        p.i_add( std::move( harvest ) );
-    } else {
-        p.add_msg_if_player( _( "You harvest and drop: %s." ), harvest->tname() );
-        get_map().add_item_or_charges( p.bub_pos(), std::move( harvest ) );
-    }
-}
-
-static bool harvest_common( player &p, const tripoint_bub_ms &examp, bool furn, bool nectar,
-                            bool auto_forage = false )
-{
-    map &here = get_map();
-    const auto hid = here.get_harvest( examp );
-    if( hid.is_null() || hid->empty() ) {
-        if( !auto_forage ) {
-            p.add_msg_if_player( m_info, _( "Nothing can be harvested from this currently." ) );
-        }
-        if( p.manual_examine ) {
-            iexamine::none( p, examp );
-        }
-        return false;
-    }
-
-    const auto &harvest = hid.obj();
-
-    // If nothing can be harvested, neither can nectar
-    // Incredibly low priority TODO: Allow separating nectar seasons
-    if( nectar && drink_nectar( p ) ) {
-        return false;
-    }
-
-    if( p.is_player() && !auto_forage &&
-        !query_yn( _( "Pick %s?" ), furn ? here.furnname( examp ) : here.tername(
-                       examp ) ) ) {
-        iexamine::none( p, examp );
-        return false;
-    }
-
-    int lev = p.get_skill_level( skill_survival );
-    bool got_anything = false;
-    for( const auto &entry : harvest ) {
-        float min_num = entry.base_num.first + lev * entry.scale_num.first;
-        float max_num = entry.base_num.second + lev * entry.scale_num.second;
-        int roll = std::min<int>( entry.max, std::round( rng_float( min_num, max_num ) ) );
-        if( roll >= 1 ) {
-            got_anything = true;
-            for( int i = 0; i < roll; i++ ) {
-                handle_harvest( p, entry.drop, entry.no_auto_pickup );
-            }
-        }
-    }
-
-    if( !got_anything ) {
-        p.add_msg_if_player( m_bad, _( "You couldn't harvest anything." ) );
-    }
-
-    iexamine::practice_survival_while_foraging( &p );
-
-    p.mod_moves( -to_moves<int>( rng( 5_seconds, 15_seconds ) ) );
-    return true;
-}
-
-void iexamine::harvest_furn_nectar( player &p, const tripoint_bub_ms &examp )
-{
-    bool auto_forage = get_option<bool>( "AUTO_FEATURES" ) &&
-                       ( get_option<std::string>( "AUTO_FORAGING" ) == "flowers" ||
-                         get_option<std::string>( "AUTO_FORAGING" ) == "both" );
-    if( harvest_common( p, examp, true, true, auto_forage ) ) {
-        map &here = get_map();
-        get_map().furn_set( examp, here.get_furn_transforms_into( examp ) );
-    }
-}
-
-void iexamine::harvest_furn( player &p, const tripoint_bub_ms &examp )
-{
-    bool auto_forage = get_option<bool>( "AUTO_FEATURES" ) &&
-                       ( get_option<std::string>( "AUTO_FORAGING" ) == "flowers" ||
-                         get_option<std::string>( "AUTO_FORAGING" ) == "both" );
-    if( harvest_common( p, examp, true, false, auto_forage ) ) {
-        map &here = get_map();
-        get_map().furn_set( examp, here.get_furn_transforms_into( examp ) );
-    }
-}
-
-void iexamine::harvest_ter_nectar( player &p, const tripoint_bub_ms &examp )
-{
-    bool auto_forage = get_option<bool>( "AUTO_FEATURES" ) &&
-                       ( get_option<std::string>( "AUTO_FORAGING" ) == "both" ||
-                         get_option<std::string>( "AUTO_FORAGING" ) == "bushes" ||
-                         get_option<std::string>( "AUTO_FORAGING" ) == "flowers" ||
-                         get_option<std::string>( "AUTO_FORAGING" ) == "trees" );
-    if( harvest_common( p, examp, false, true, auto_forage ) ) {
-        map &here = get_map();
-        here.ter_set( examp, here.get_ter_transforms_into( examp ) );
-    }
-}
-
-void iexamine::harvest_ter( player &p, const tripoint_bub_ms &examp )
-{
-    bool auto_forage = get_option<bool>( "AUTO_FEATURES" ) &&
-                       ( get_option<std::string>( "AUTO_FORAGING" ) == "both" ||
-                         get_option<std::string>( "AUTO_FORAGING" ) == "flowers" ||
-                         get_option<std::string>( "AUTO_FORAGING" ) == "trees" );
-    if( harvest_common( p, examp, false, false, auto_forage ) ) {
-        map &here = get_map();
-        here.ter_set( examp, here.get_ter_transforms_into( examp ) );
-    }
-}
-
-/**
- * Remove furniture. Add spore effect.
- */
-void iexamine::fungus( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    add_msg( _( "The %s crumbles into spores!" ), here.furnname( examp ) );
-    fungal_effects( *g, here ).create_spores( examp, &p );
-    here.furn_set( examp, f_null );
-    p.moves -= 50;
-}
-
-/**
  *  Make lists of unique seed types and names for the menu(no multiple hemp seeds etc)
  */
 std::vector<seed_tuple> iexamine::get_seed_entries( const std::vector<item *> &seed_inv )
@@ -1410,60 +1075,6 @@ void iexamine::plant_seed( player &p, const tripoint_bub_ms &examp, const itype_
     act->placement = bub_to_abs( examp );
     act->str_values.emplace_back( seed_id );
     p.assign_activity( std::move( act ) );
-}
-
-/**
- * If it's warm enough, pick one of the player's seeds and plant it.
- */
-void iexamine::dirtmound( player &p, const tripoint_bub_ms &examp )
-{
-
-    if( !warm_enough_to_plant( g->u.abs_pos() ) ) {
-        add_msg( m_info, _( "It is too cold to plant anything now." ) );
-        return;
-    }
-    map &here = get_map();
-    /* ambient_light_at() not working?
-    if (here.ambient_light_at(examp) < LIGHT_AMBIENT_LOW) {
-        add_msg(m_info, _("It is too dark to plant anything now."));
-        return;
-    }*/
-    std::vector<item *> seed_inv = p.items_with( []( const item & itm ) {
-        return itm.is_seed();
-    } );
-    if( seed_inv.empty() ) {
-        add_msg( m_info, _( "You have no seeds to plant." ) );
-        return;
-    }
-    if( !here.i_at( examp ).empty() ) {
-        add_msg( _( "Something's lying there…" ) );
-        return;
-    }
-
-    auto seed_entries = get_seed_entries( seed_inv );
-
-    int seed_index = query_seed( seed_entries );
-
-    // Did we cancel?
-    if( seed_index < 0 || seed_index >= static_cast<int>( seed_entries.size() ) ) {
-        add_msg( _( "You saved your seeds for later." ) );
-        return;
-    }
-    const auto &seed_id = std::get<0>( seed_entries[seed_index] );
-
-    // Separate temp check because for now we permit growing regular plants underground with artificial heating
-    if( !seed_id.obj().has_flag( flag_CAN_PLANT_UNDERGROUND ) && examp.z() < 0 &&
-        get_weather().get_temperature( bub_to_abs( examp ) ) < 10_c ) {
-        add_msg( _( "It's too cold down here to plant this type of seed underground." ) );
-        return;
-    }
-
-    if( !here.has_flag_ter_or_furn( seed_id->seed->required_terrain_flag, examp ) ) {
-        add_msg( _( "This type of seed can not be planted in this location." ) );
-        return;
-    }
-
-    plant_seed( p, examp, seed_id );
 }
 
 /**
@@ -1543,11 +1154,9 @@ void iexamine::harvest_plant( player &p, const tripoint_bub_ms &examp, bool from
     }
     item *&seed = *seed_it;
     seed_it = map_stack::iterator();
-    const itype_id &seedType = seed->typeId();
     const std::string &harvest_action = seed->type->seed->harvest_action;
     if( harvest_action.rfind( "lua:", 0 ) == 0 ) {
-        // A seed with a Lua harvest action fully replaces the hardcoded harvest
-        // behavior, including the fungal seed special cases below.
+        // The harvest action does all that is done below for other seeds.
         cata::run_lua_harvest( {
             .callback_id = harvest_action.substr( 4 ),
             .who = p,
@@ -1570,56 +1179,31 @@ void iexamine::harvest_plant( player &p, const tripoint_bub_ms &examp, bool from
         }
         return;
     }
-    if( seedType == itype_fungal_seeds ) {
-        fungus( p, examp );
-        here.i_clear( examp );
-    } else if( seedType == itype_marloss_seed ) {
-        fungus( p, examp );
-        here.i_clear( examp );
-        if( p.has_trait( trait_M_DEPENDENT ) && ( p.get_kcal_percent() < 0.8f ||
-                p.get_thirst() > thirst_levels::very_thirsty ) ) {
-            here.ter_set( examp, t_marloss );
-            add_msg( m_info,
-                     _( "We have altered this unit's configuration to extract and provide local nutriment.  The Mycus provides." ) );
-        } else if( ( p.has_trait( trait_M_DEFENDER ) ) || ( ( p.has_trait( trait_M_SPORES ) ||
-                   p.has_trait( trait_M_FERTILE ) ) &&
-                   one_in( 2 ) ) ) {
-            g->place_critter_at( mon_fungal_blossom, examp );
-            add_msg( m_info, _( "The seed blooms forth!  We have brought true beauty to this world." ) );
-        } else if( ( p.has_trait( trait_THRESH_MYCUS ) ) || one_in( 4 ) ) {
-            here.furn_set( examp, f_flower_marloss );
-            add_msg( m_info, _( "The seed blossoms rather rapidly…" ) );
-        } else {
-            here.furn_set( examp, f_flower_fungal );
-            add_msg( m_info, _( "The seed blossoms into a flower-looking fungus." ) );
-        }
-    } else { // Generic seed, use the seed item data
-        int skillLevel = p.get_skill_level( skill_survival );
-        ///\EFFECT_SURVIVAL increases number of plants harvested from a seed
-        int plant_count = rng( skillLevel / 2, skillLevel );
-        plant_count *= here.furn( examp )->plant->harvest_multiplier;
-        const int max_harvest_count = get_option<int>( "MAX_HARVEST_COUNT" );
-        if( plant_count >= max_harvest_count ) {
-            plant_count = max_harvest_count;
-        } else if( plant_count <= 0 ) {
-            plant_count = 1;
-        }
-        const int seedCount = std::max( 1, rng( plant_count / 4, plant_count / 2 ) );
-        auto harvest = get_cultivated_harvest( *seed, {
-            .plant_count = plant_count,
-            .seed_count = seedCount,
-            .byproducts = true
-        } );
-        here.i_clear( examp );
-        here.furn_set( examp, furn_str_id( here.furn( examp )->plant->transform ) );
-        for( auto &i : harvest ) {
-            if( from_activity ) {
-                i->set_var( "activity_var", p.name );
-            }
-            here.add_item_or_charges( examp, std::move( i ) );
-        }
-        p.moves -= to_moves<int>( 10_seconds );
+    const auto skillLevel = p.get_skill_level( skill_survival );
+    ///\EFFECT_SURVIVAL increases number of plants harvested from a seed
+    auto plant_count = rng( skillLevel / 2, skillLevel );
+    plant_count *= here.furn( examp )->plant->harvest_multiplier;
+    const auto max_harvest_count = get_option<int>( "MAX_HARVEST_COUNT" );
+    if( plant_count >= max_harvest_count ) {
+        plant_count = max_harvest_count;
+    } else if( plant_count <= 0 ) {
+        plant_count = 1;
     }
+    const auto seedCount = std::max( 1, rng( plant_count / 4, plant_count / 2 ) );
+    auto harvest = get_cultivated_harvest( *seed, {
+        .plant_count = plant_count,
+        .seed_count = seedCount,
+        .byproducts = true
+    } );
+    here.i_clear( examp );
+    here.furn_set( examp, furn_str_id( here.furn( examp )->plant->transform ) );
+    for( auto &i : harvest ) {
+        if( from_activity ) {
+            i->set_var( "activity_var", p.name );
+        }
+        here.add_item_or_charges( examp, std::move( i ) );
+    }
+    p.moves -= to_moves<int>( 10_seconds );
 }
 
 ret_val<bool> iexamine::can_fertilize( player &p, const tripoint_bub_ms &tile,
@@ -1717,44 +1301,6 @@ itype_id iexamine::choose_fertilizer( player &p, const std::string &pname, bool 
     return f_types[f_index];
 
 }
-void iexamine::aggie_plant( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    // Can't use item_stack::only_item() since there might be fertilizer
-    map_stack items = here.i_at( examp );
-    map_stack::iterator seed_it = std::ranges::find_if( items,
-    []( const item * const & it ) {
-        return it->is_seed();
-    } );
-
-    if( seed_it == items.end() ) {
-        debugmsg( "Missing seed for plant at (%d, %d, %d)", examp.x(), examp.y(), examp.z() );
-        here.i_clear( examp );
-        here.furn_set( examp, f_null );
-        return;
-    }
-
-    const item *const &seed = *seed_it;
-    seed_it = map_stack::iterator();
-
-    const std::string pname = seed->get_plant_name();
-
-    if( here.has_flag_furn( flag_GROWTH_HARVEST, examp ) &&
-        query_yn( _( "Harvest the %s?" ), pname ) ) {
-        harvest_plant( p, examp );
-    } else if( !here.has_flag_furn( flag_GROWTH_HARVEST, examp ) ) {
-        if( here.i_at( examp ).size() > 1 ) {
-            add_msg( m_info, _( "This %s has already been fertilized." ), pname );
-            return;
-        }
-        itype_id fertilizer = choose_fertilizer( p, pname, true /*ask player for confirmation */ );
-
-        if( !fertilizer.is_empty() ) {
-            fertilize_plant( p, examp, fertilizer );
-        }
-    }
-}
-
 void iexamine::autoclave_empty( player &p, const tripoint_bub_ms & )
 {
     item *bionic = game_menus::inv::sterilize_cbm( p );
@@ -2661,177 +2207,6 @@ detached_ptr<item> iexamine::pour_into_keg( const tripoint_bub_ms &pos,
     return std::move( liquid );
 }
 
-static void pick_plant( player &p, const tripoint_bub_ms &examp,
-                        const itype_id &itemType, ter_id new_ter, bool seeds = false )
-{
-    map &here = get_map();
-    bool auto_forage = get_option<bool>( "AUTO_FEATURES" ) &&
-                       get_option<std::string>( "AUTO_FORAGING" ) != "off";
-    if( p.is_player() && !auto_forage &&
-        !query_yn( _( "Harvest the %s?" ), here.tername( examp ) ) ) {
-        iexamine::none( p, examp );
-        return;
-    }
-
-    const int survival = p.get_skill_level( skill_survival );
-    p.practice( skill_survival, 6 );
-
-    int plantBase = rng( 2, 5 );
-    ///\EFFECT_SURVIVAL increases number of plants harvested
-    int plantCount = rng( plantBase, plantBase + survival / 2 );
-    plantCount = std::min( plantCount, 12 );
-
-    here.spawn_item( p.bub_pos(), itemType, plantCount, 0, calendar::turn );
-
-    if( seeds ) {
-        // FIXME: shouldn't derive seed type by string manipulation
-        here.spawn_item( p.bub_pos(), itype_id( "seed_" + itemType.str() ), 1,
-                         rng( plantCount / 4, plantCount / 2 ), calendar::turn );
-    }
-
-    here.ter_set( examp, new_ter );
-}
-
-void iexamine::tree_hickory( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    if( harvest_common( p, examp, false, false ) ) {
-        here.ter_set( examp, here.get_ter_transforms_into( examp ) );
-    }
-    if( !p.has_quality( qual_DIG ) ) {
-        p.add_msg_if_player( m_info, _( "You have no tool to dig with…" ) );
-        return;
-    }
-    if( p.is_player() &&
-        !query_yn( _( "Dig up %s?  This kills the tree!" ), here.tername( examp ) ) ) {
-        return;
-    }
-
-    ///\EFFECT_SURVIVAL increases hickory root number per tree
-    here.spawn_item( p.bub_pos(), itype_hickory_root, rng( 1, 3 + p.get_skill_level( skill_survival ) ),
-                     0,
-                     calendar::turn );
-    here.ter_set( examp, t_tree_hickory_dead );
-    ///\EFFECT_SURVIVAL speeds up hickory root digging
-    p.moves -= to_moves<int>( 20_seconds ) / ( p.get_skill_level( skill_survival ) + 1 ) + 100;
-}
-
-void iexamine::shrub_marloss( player &p, const tripoint_bub_ms &examp )
-{
-    if( p.has_trait( trait_THRESH_MYCUS ) ) {
-        pick_plant( p, examp, itype_mycus_fruit, t_shrub_fungal );
-    } else if( p.has_trait( trait_THRESH_MARLOSS ) ) {
-        map &here = get_map();
-        here.spawn_item( p.bub_pos(), itype_mycus_fruit, 1, 0, calendar::turn );
-        here.ter_set( examp, t_fungus );
-        add_msg( m_info, _( "The shrub offers up a fruit, then crumbles into a fungal bed." ) );
-    } else {
-        pick_plant( p, examp, itype_marloss_berry, t_shrub_fungal );
-    }
-}
-
-void iexamine::tree_marloss( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    if( p.has_trait( trait_THRESH_MYCUS ) ) {
-        pick_plant( p, examp, itype_mycus_fruit, t_tree_fungal );
-        if( p.has_trait( trait_M_DEPENDENT ) && one_in( 3 ) ) {
-            // Folks have a better shot at keeping fed.
-            add_msg( m_info,
-                     _( "We have located a particularly vital nutrient deposit underneath this location." ) );
-            add_msg( m_good, _( "Additional nourishment is available." ) );
-            here.ter_set( examp, t_marloss_tree );
-        }
-    } else if( p.has_trait( trait_THRESH_MARLOSS ) ) {
-        here.spawn_item( p.bub_pos(), itype_mycus_fruit, 1, 0, calendar::turn );
-        here.ter_set( examp, t_tree_fungal );
-        add_msg( m_info, _( "The tree offers up a fruit, then shrivels into a fungal tree." ) );
-    } else {
-        pick_plant( p, examp, itype_marloss_berry, t_tree_fungal );
-    }
-}
-
-void iexamine::shrub_wildveggies( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    // Ask if there's something possibly more interesting than this shrub here
-    if( ( !here.i_at( examp ).empty() ||
-          here.veh_at( examp ) ||
-          !here.tr_at( examp ).is_null() ||
-          g->critter_at( examp ) != nullptr ) &&
-        !query_yn( _( "Forage through %s?" ), here.tername( examp ) ) ) {
-        none( p, examp );
-        return;
-    }
-
-    add_msg( _( "You forage through the %s." ), here.tername( examp ) );
-    ///\EFFECT_SURVIVAL speeds up foraging
-    int move_cost = 100000 / ( 2 * p.get_skill_level( skill_survival ) + 5 );
-    ///\EFFECT_PER randomly speeds up foraging
-    move_cost /= rng( std::max( 4, p.per_cur ), 4 + p.per_cur * 2 );
-    p.assign_activity( ACT_FORAGE, move_cost, 0 );
-    p.activity->placement = bub_to_abs( examp );
-    p.activity->auto_resume = true;
-    return;
-}
-
-void iexamine::trap( player &p, const tripoint_bub_ms &examp )
-{
-    map &here = get_map();
-    const auto &tr = here.tr_at( examp );
-    if( !p.is_player() || tr.is_null() ) {
-        return;
-    }
-    const int possible = tr.get_difficulty();
-    bool seen = tr.can_see( examp, p );
-    if( tr.loadid == tr_unfinished_construction || here.partial_con_at( tripoint_bub_ms( examp ) ) ) {
-        partial_con *pc = here.partial_con_at( tripoint_bub_ms( examp ) );
-        if( pc ) {
-            const construction &built = pc->id.obj();
-            if( !character_funcs::can_see_fine_details( p ) && !built.dark_craftable &&
-                !p.has_trait( trait_DEBUG_HS ) ) {
-                add_msg( m_info, _( "It is too dark to construct right now." ) );
-                return;
-            }
-            if( !query_yn( _( "Unfinished task: %s, %d%% complete here, continue construction?" ),
-                           built.group->name(), pc->counter / 100000 ) ) {
-                if( query_yn( _( "Cancel construction?" ) ) ) {
-                    here.disarm_trap( examp );
-                    for( detached_ptr<item> &it : pc->components.clear() ) {
-                        here.add_item_or_charges( p.bub_pos(), std::move( it ) );
-                    }
-                    here.partial_con_remove( examp );
-                    return;
-                } else {
-                    return;
-                }
-            } else if( !p.has_trait( trait_DEBUG_HS ) && !p.meets_skill_requirements( built ) ) {
-                add_msg( m_info, _( "%s can't work on this construction anymore." ), p.disp_name() );
-                return;
-            } else {
-                p.assign_activity( std::make_unique<player_activity>( std::make_unique<construction_activity_actor>
-                                   ( bub_to_abs( examp ) ) ) );
-                return;
-            }
-        } else {
-            return;
-        }
-    }
-    if( seen && possible >= 99 ) {
-        add_msg( m_info, _( "That %s looks too dangerous to mess with.  Best leave it alone." ),
-                 tr.name() );
-        return;
-    }
-    // Some traps are not actual traps. Those should get a different query.
-    if( seen && possible == 0 &&
-        tr.get_avoidance() == 0 ) { // Separated so saying no doesn't trigger the other query.
-        if( query_yn( _( "There is a %s there.  Take down?" ), tr.name() ) ) {
-            here.disarm_trap( examp );
-        }
-    } else if( seen && query_yn( _( "There is a %s there.  Disarm?" ), tr.name() ) ) {
-        here.disarm_trap( examp );
-    }
-}
 //Note that these three functions are checked by pointer in map::water_from. Yes it's awful.
 void iexamine::water_source( player &, const tripoint_bub_ms &examp )
 {
@@ -3754,575 +3129,6 @@ void iexamine::pay_gas( player &p, const tripoint_bub_ms &examp )
     }
 }
 
-namespace
-{
-
-struct jump_over_tile_state {
-    tripoint_abs_ms examp = tripoint_abs_ms::zero();
-    tripoint_abs_ms dest = tripoint_abs_ms::zero();
-};
-
-static constexpr auto jump_over_tile_base_move_cost = 200;
-static constexpr auto jump_over_tile_min_strength = 4;
-static constexpr auto jump_over_tile_stamina_burn_ratio = 14;
-static const auto dashing_effect = efftype_id( "dashing" );
-
-auto jump_over_tile_carried_weight_percentage( const player &p ) -> int
-{
-    const auto carried_weight_grams = units::to_gram( p.weight_carried() );
-    const auto carry_capacity_grams = units::to_gram( std::max( p.weight_capacity(), 1_gram ) );
-    return std::clamp( static_cast<int>( carried_weight_grams * 100 / carry_capacity_grams ), 0, 100 );
-}
-
-auto scale_jump_over_tile_cost_round_up( const int value, const int numerator,
-        const int denominator ) -> int
-{
-    return divide_round_up( value * numerator, denominator );
-}
-
-auto jump_over_tile_move_cost( const player &p ) -> int
-{
-    return p.run_cost( jump_over_tile_base_move_cost );
-}
-
-auto jump_over_tile_stamina_cost( const player &p, const int move_cost ) -> int
-{
-    const auto base_stamina_cost = scale_jump_over_tile_cost_round_up(
-                                       get_option<int>( "PLAYER_BASE_STAMINA_BURN_RATE" ) * move_cost,
-                                       jump_over_tile_stamina_burn_ratio, 100 );
-    return scale_jump_over_tile_cost_round_up(
-               base_stamina_cost, 100 + jump_over_tile_carried_weight_percentage( p ), 100 );
-}
-
-auto get_jump_over_tile_state( const player &p,
-                               const tripoint_bub_ms &examp_bub ) -> jump_over_tile_state
-{
-    const auto examp = bub_to_abs( examp_bub );
-    const auto impulse = ( examp - p.abs_pos() ).xy() * 2;
-    return {
-        .examp = examp,
-        .dest = p.abs_pos() + impulse,
-    };
-}
-
-auto jump_over_tile_has_stumble_risk( const map &here,
-                                      const tripoint_bub_ms &jumped_tile ) -> bool
-{
-    return here.has_flag( "WINDOW", jumped_tile ) || here.has_furn( jumped_tile );
-}
-
-auto jump_over_tile_bashes_window( const map &here, const player &p,
-                                   const tripoint_bub_ms &jumped_tile ) -> bool
-{
-    if( !here.impassable( jumped_tile ) || !here.has_flag( "WINDOW", jumped_tile ) ||
-        !here.is_bashable_ter( jumped_tile ) ) {
-        return false;
-    }
-
-    const auto &bash = here.ter( jumped_tile ).obj().bash;
-    if( !bash.ter_set ) {
-        return false;
-    }
-
-    return ( bash.ter_set->movecost > 0 ||
-             bash.ter_set->has_flag( TFLAG_THIN_OBSTACLE ) ||
-             bash.ter_set->has_flag( TFLAG_SMALL_PASSAGE ) ) &&
-           here.bash_rating( p.get_str(), jumped_tile ) > 0;
-}
-
-auto jump_over_tile_can_cross_impassable( const map &here, const player &p,
-        const tripoint_bub_ms &jumped_tile ) -> bool
-{
-    return here.has_flag( flag_CLIMB_SIMPLE, jumped_tile ) ||
-           jump_over_tile_bashes_window( here, p, jumped_tile );
-}
-
-auto jump_over_tile_can_land_on_ledge( mapbuffer &buffer,
-                                       const tripoint_abs_ms &landing_tile ) -> bool
-{
-    const auto tile_reader = buffer.make_abs_tile_reader();
-    const auto landing = tile_reader.get_tile( landing_tile );
-    if( !landing ) {
-        return false;
-    }
-
-    if( landing->get_trap() != tr_ledge && landing->get_ter_t().trap != tr_ledge ) {
-        return false;
-    }
-
-    return buffer.valid_move( landing_tile, landing_tile + tripoint_rel_ms::below(),
-    { .flying = true } );
-}
-
-auto bash_window_for_jump( map &here, const player &p,
-                           const tripoint_bub_ms &jumped_tile ) -> bool
-{
-    const auto bash = bash_params{
-        .strength = std::max( p.get_str(), 1 ),
-        .silent = false,
-        .destroy = false,
-        .bash_floor = false,
-        .roll = static_cast<float>( rng_float( 0, 1.0f ) ),
-        .bashing_from_above = false,
-        .caused_by_player = p.is_avatar(),
-    };
-    const auto bash_result = here.bash( jumped_tile, bash );
-    return bash_result.success && !here.impassable( jumped_tile );
-}
-
-auto jump_over_tile_window_cut_bodyparts( const player &p ) -> std::vector<bodypart_id>
-{
-    static const auto risky_bodyparts = std::array{
-        bodypart_id( "hand_l" ), bodypart_id( "hand_r" ),
-        bodypart_id( "arm_l" ), bodypart_id( "arm_r" ),
-        bodypart_id( "leg_l" ), bodypart_id( "leg_r" ),
-        bodypart_id( "torso" )
-    };
-    namespace ranges = std::ranges;
-    using namespace std::views;
-
-    return risky_bodyparts
-    | filter( [&p]( const bodypart_id & bp ) {
-        return !p.wearing_something_on( bp );
-    } )
-    | ranges::to<std::vector>();
-}
-
-auto maybe_cut_from_smashing_window( player &p,
-                                     const std::string &obstacle_name ) -> void
-{
-    const auto exposed_bodyparts = jump_over_tile_window_cut_bodyparts( p );
-    if( exposed_bodyparts.empty() ) {
-        return;
-    }
-
-    if( one_in( 3 ) || x_in_y( 1 + p.dex_cur / 2.0, 40 ) ||
-        ( p.mutation_value( "movecost_obstacle_modifier" ) <= 0.5f && !one_in( 4 ) ) ||
-        ( p.has_trait( trait_id( "THICKSKIN" ) ) && one_in( 8 ) ) ) {
-        return;
-    }
-
-    const auto bp = random_entry( exposed_bodyparts );
-    const auto damaged_bp = bp->main_part.id();
-    if( p.deal_damage( nullptr, bp, damage_instance( DT_CUT, rng( 1, 10 ) ) ).total_damage() > 0 ) {
-        add_msg( m_bad, _( "You smash through the %1$s and cut your %2$s on the broken glass!" ),
-                 obstacle_name, body_part_name_accusative( damaged_bp ) );
-    }
-}
-
-auto maybe_cut_from_sharp_jump_terrain( player &p, map &here,
-                                        const tripoint_bub_ms &sharp_tile ) -> void
-{
-    if( !here.has_flag( "SHARP", sharp_tile ) || here.veh_at( sharp_tile ) ) {
-        return;
-    }
-
-    if( one_in( 3 ) || x_in_y( 1 + p.dex_cur / 2.0, 40 ) ||
-        ( p.mutation_value( "movecost_obstacle_modifier" ) <= 0.5f && !one_in( 4 ) ) ||
-        ( p.has_trait( trait_id( "THICKSKIN" ) ) && one_in( 8 ) ) ) {
-        return;
-    }
-
-    const auto bp = p.get_random_body_part();
-    const auto damaged_bp = bp->main_part.id();
-    if( p.deal_damage( nullptr, bp, damage_instance( DT_CUT, rng( 1, 10 ) ) ).total_damage() > 0 ) {
-        add_msg( m_bad, _( "You cut your %1$s on the %2$s as you leap over it!" ),
-                 body_part_name_accusative( damaged_bp ),
-                 here.has_flag_ter( "SHARP", sharp_tile ) ? here.tername( sharp_tile ) : here.furnname(
-                     sharp_tile ) );
-        if( one_in( 2 ) && !p.is_immune_effect( effect_bleed ) ) {
-            p.add_effect( effect_bleed, rng( 2_minutes, 5_minutes ), bp.id() );
-        }
-    }
-}
-
-auto jump_over_tile_stumble_roll( const player &p ) -> bool
-{
-    if( p.has_trait( trait_id( "PARKOUR" ) ) ) {
-        return false;
-    }
-
-    auto climb = p.dex_cur;
-    if( p.has_trait( trait_BADKNEES ) ) {
-        climb /= 2;
-    }
-    if( p.mutation_value( "movecost_obstacle_modifier" ) != 0.0f ) {
-        climb = static_cast<int>( climb / p.mutation_value( "movecost_obstacle_modifier" ) );
-    }
-    return one_in( std::max( climb, 1 ) );
-}
-
-auto apply_jump_stumble_fall_damage( player &p ) -> void
-{
-    static const auto stumble_bps = std::array{
-        bodypart_id( "hand_l" ), bodypart_id( "hand_r" ),
-        bodypart_id( "leg_l" ), bodypart_id( "leg_r" ),
-    };
-
-    for( const auto &bp : stumble_bps ) {
-        p.deal_damage( nullptr, bp, damage_instance( DT_BASH, rng( 1, 2 ) ) );
-    }
-}
-
-auto confirm_dangerous_jump_landing( const player &p,
-                                     const tripoint_abs_ms &dest ) -> bool
-{
-    if( !p.is_avatar() ) {
-        return true;
-    }
-
-    if( get_option<std::string>( "DANGEROUS_TERRAIN_WARNING_PROMPT" ) == "IGNORE" ) {
-        return true;
-    }
-
-    return g->prompt_dangerous_tile( abs_to_bub( dest ), _( "Really jump into %s?" ), false );
-}
-
-auto confirm_crash_through_window( const player &p,
-                                   const std::string &obstacle_name ) -> bool
-{
-    if( !p.is_avatar() ) {
-        return true;
-    }
-
-    return query_yn( _( "Crash through the %s?" ), obstacle_name );
-}
-
-auto can_jump_over_tile_impl( const player &p, const tripoint_bub_ms &examp_bub ) -> bool
-{
-    const auto jump_state = get_jump_over_tile_state( p, examp_bub );
-    const auto dir = jump_state.examp - p.abs_pos();
-    if( jump_state.examp == p.abs_pos() || dir.z() != 0 ||
-        std::abs( dir.x() ) > 1 || std::abs( dir.y() ) > 1 ) {
-        return false;
-    }
-
-    if( !iexamine::can_start_jump_over_tile( p ) ) {
-        return false;
-    }
-
-    auto &buffer = p.get_mapbuffer();
-    auto &here = get_map();
-    const auto jumped_tile = abs_to_bub( jump_state.examp );
-    if( here.impassable( jumped_tile ) &&
-        !jump_over_tile_can_cross_impassable( here, p, jumped_tile ) ) {
-        return false;
-    }
-
-    if( const auto blocking_creature = buffer.creature_at( jump_state.examp ) ) {
-        if( blocking_creature->get_size() >= p.get_size() ) {
-            return false;
-        }
-    }
-
-    const auto landing_tile = abs_to_bub( jump_state.dest );
-    if( here.impassable( landing_tile ) &&
-        !jump_over_tile_can_land_on_ledge( buffer, jump_state.dest ) ) {
-        return false;
-    }
-
-    if( buffer.creature_at( jump_state.dest ) ) {
-        return false;
-    }
-
-    return true;
-}
-
-} // namespace
-
-auto iexamine::can_start_jump_over_tile( const player &p ) -> bool
-{
-    if( p.get_str() < jump_over_tile_min_strength ) {
-        p.add_msg_if_player( m_warning, _( "You are too weak to jump over an obstacle." ) );
-        return false;
-    }
-
-    const auto stamina_cost = jump_over_tile_stamina_cost( p, jump_over_tile_move_cost( p ) );
-    if( p.get_stamina() < stamina_cost ) {
-        p.add_msg_if_player( m_warning, _( "You're too exhausted to jump over an obstacle." ) );
-        return false;
-    }
-
-    if( p.get_working_leg_count() < 2 ) {
-        p.add_msg_if_player( m_bad, _( "You need two functional legs to jump." ) );
-        return false;
-    }
-
-    if( p.is_mounted() ) {
-        p.add_msg_if_player( m_warning, _( "Your steed cannot jump this far." ) );
-        return false;
-    }
-
-    // fish mutants get to act like dolphins
-    auto &here = get_map();
-    if( here.has_flag( "DEEP_WATER", p.bub_pos() ) && !p.has_trait( trait_THRESH_FISH ) ) {
-        p.add_msg_if_player( m_warning, _( "You cannot jump from water." ) );
-        return false;
-    }
-    // a generic return for things you generally can't jump from
-    if( p.has_effect( effect_grabbed ) || p.has_effect( effect_zapped ) ||
-        p.has_effect( effect_stunned ) ) {
-        p.add_msg_if_player( m_bad, _( "You can't jump in your current state!" ) );
-        return false;
-    }
-
-    if( p.has_effect( effect_downed ) || p.movement_mode_is( CMM_PRONE ) ) {
-        p.add_msg_if_player( m_bad, _( "You need to stand up in order to jump!" ) );
-        return false;
-    }
-
-    return true;
-}
-
-auto iexamine::can_jump_over_tile( const player &p, const tripoint_bub_ms &examp ) -> bool
-{
-    return can_jump_over_tile_impl( p, examp );
-}
-
-auto iexamine::jump_over_tile( player &p, const tripoint_bub_ms &examp ) -> bool
-{
-    if( p.in_vehicle ) {
-        if( !character_funcs::can_fly( p ) &&
-            !query_yn( _( "Do you really want to jump off the vehicle?" ) ) ) {
-            return false;
-        }
-    }
-
-    if( !can_jump_over_tile_impl( p, examp ) ) {
-        return false;
-    }
-
-    const auto jump_state = get_jump_over_tile_state( p, examp );
-    if( !confirm_dangerous_jump_landing( p, jump_state.dest ) ) {
-        return false;
-    }
-
-    if( p.in_vehicle ) {
-        get_map().unboard_vehicle( p.bub_pos() );
-    }
-
-    const auto move_cost = jump_over_tile_move_cost( p );
-    const auto stamina_cost = jump_over_tile_stamina_cost( p, move_cost );
-    auto &here = get_map();
-    const auto jumped_tile = abs_to_bub( jump_state.examp );
-    const auto jumped_obstacle_name = here.name( jumped_tile );
-    const auto bashed_window = jump_over_tile_bashes_window( here, p, jumped_tile );
-    if( bashed_window && !confirm_crash_through_window( p, jumped_obstacle_name ) ) {
-        return false;
-    }
-    const auto stumbled = ( bashed_window || jump_over_tile_has_stumble_risk( here, jumped_tile ) ) &&
-                          jump_over_tile_stumble_roll( p );
-    p.mod_moves( -move_cost );
-    p.mod_stamina( -stamina_cost, false );
-    if( bashed_window ) {
-        if( !bash_window_for_jump( here, p, jumped_tile ) ) {
-            add_msg( m_warning, _( "You fail to crash through the %s." ), jumped_obstacle_name );
-            return false;
-        }
-        add_msg( m_info, _( "You crash through the %s." ), jumped_obstacle_name );
-        maybe_cut_from_smashing_window( p, jumped_obstacle_name );
-    } else {
-        add_msg( m_info, _( "You leap across." ) );
-        maybe_cut_from_sharp_jump_terrain( p, here, jumped_tile );
-    }
-    p.setpos( jump_state.dest );
-    if( stumbled ) {
-        add_msg( m_bad, _( "You misjudge the leap past %s and crash to the ground." ),
-                 jumped_obstacle_name );
-        apply_jump_stumble_fall_damage( p );
-        p.add_effect( effect_downed, rng( 2_turns, 3_turns ), bodypart_str_id::NULL_ID(), 0, true );
-    }
-    here.creature_on_trap( p, false );
-    return true;
-}
-
-void iexamine::ledge( player &p, const tripoint_bub_ms &examp_bub )
-{
-    const auto examp = bub_to_abs( examp_bub );
-    const auto dir = ( examp - p.abs_pos() ).xy();
-    enum ledge_action : int { jump_over, climb_down, pull_up_rope, spin_web_bridge };
-    if( p.in_vehicle ) {
-        if( !character_funcs::can_fly( p ) &&
-            !query_yn( _( "Do you really want to jump off the vehicle?" ) ) ) {
-            return;
-        }
-        get_map().unboard_vehicle( p.bub_pos() );
-    }
-    auto &buffer = p.get_mapbuffer();
-    const auto tile_reader = buffer.make_abs_tile_reader();
-    const auto player_tile = tile_reader.get_tile( p.abs_pos() );
-    if( player_tile && player_tile->get_ter() == t_open_air &&
-        !character_funcs::can_fly( p ) ) {
-        auto where = p.abs_pos();
-        auto below = where + tripoint_rel_ms::below();
-
-        // Keep going down until we find a tile that is NOT open air
-        while( true ) {
-            const auto below_tile = tile_reader.get_tile( below );
-            if( !below_tile || below_tile->get_ter() != t_open_air ||
-                !buffer.valid_move( where, below, { .flying = true } ) ) {
-                break;
-            }
-            where += tripoint_rel_ms::below();
-            below += tripoint_rel_ms::below();
-        }
-        // where now represents the first NON-open-air tile or the last valid move before hitting one
-        const int height = p.abs_pos().z() - below.z();
-
-        if( height > 0 ) {
-            g->vertical_move( -height, true );  // fall onto the solid tile
-            return;
-        }
-    }
-
-    uilist cmenu;
-    cmenu.text = _( "There is a ledge here.  What do you want to do?" );
-    cmenu.addentry( ledge_action::jump_over, true, 'j', _( "Jump over." ) );
-    cmenu.addentry( ledge_action::climb_down, true, 'c', _( "Climb down." ) );
-    //if the tile below has a grappling hook, you can pull it up
-    auto below_rope = examp;
-    below_rope.z()--;
-    const auto below_rope_tile = tile_reader.get_tile( below_rope );
-    std::optional<std::string> below_rope_name;
-    if( below_rope_tile && below_rope_tile->get_furn_t().has_flag( "REMOVE_FROM_ABOVE" ) ) {
-        below_rope_name = below_rope_tile->get_furn().obj().name();
-        cmenu.addentry( ledge_action::pull_up_rope, true, 'r', _( "Pull up the %s." ),
-                        *below_rope_name );
-    }
-    if( p.has_trait( trait_WEB_BRIDGE ) ) {
-        cmenu.addentry( ledge_action::spin_web_bridge, true, 'w', _( "Spin Web Bridge." ) );
-    }
-
-    cmenu.query();
-    switch( cmenu.ret ) {
-        case ledge_action::jump_over: {
-            iexamine::jump_over_tile( p, examp_bub );
-            break;
-        }
-        case ledge_action::climb_down: {
-            auto where = examp;
-            auto below = where + tripoint_rel_ms::below();
-            while( buffer.valid_move( where, below, { .flying = true } ) ) {
-                where += tripoint_rel_ms::below();
-                below += tripoint_rel_ms::below();
-            }
-
-            const int height = examp.z() - where.z();
-            if( height == 0 ) {
-                p.add_msg_if_player( _( "You can't climb down there." ) );
-                return;
-            }
-
-            const bool has_grapnel = p.has_amount( itype_grapnel, 1 );
-            const auto climb_cost = map_funcs::climbing_cost( buffer, where, examp );
-            const auto fall_mod = p.fall_damage_mod();
-            const std::string query_str = vgettext( "Looks like %d story.  Jump down?",
-                                                    "Looks like %d stories.  Jump down?",
-                                                    height );
-
-            if( height > 1 && !query_yn( query_str.c_str(), height ) ) {
-                return;
-            } else if( height == 1 ) {
-                enum class climb_result {
-                    one_way_dangerous, one_way_unclimbable,
-                    both_way_safe, both_way_grapnel, both_way_hard_to_climb,
-                };
-                const auto get_climb_result = [&]() {
-                    if( has_grapnel ) {
-                        return climb_result::both_way_grapnel;
-                    }
-                    if( climb_cost.has_value() ) {
-                        return climb_cost.value() < 200
-                               ? climb_result::both_way_safe
-                               : climb_result::both_way_hard_to_climb;
-                    } else {
-                        return fall_mod > 0.8
-                               ? climb_result::one_way_dangerous
-                               : climb_result::one_way_unclimbable;
-                    }
-                };
-                const auto get_message = []( climb_result res ) {
-                    switch( res ) {
-                        case climb_result::both_way_safe:
-                            return _( "You climb down." );
-                        case climb_result::both_way_grapnel:
-                            return _( "You tie the rope around your waist and begin to climb down." );
-                        case climb_result::both_way_hard_to_climb:
-                            return _( "You climb down but feel that it won't be easy to climb back up." );
-                        case climb_result::one_way_dangerous:
-                            return _( "You probably won't be able to get up and jumping down may hurt.  Jump?" );
-                        case climb_result::one_way_unclimbable:
-                            return _( "You probably won't be able to get back up.  Climb down?" );
-                    }
-                    std::unreachable();
-                };
-                add_msg( m_debug, "climb_cost: %d", climb_cost.value_or( -1 ) );
-                const auto result = get_climb_result();
-                const auto message = get_message( result );
-                switch( result ) {
-                    case climb_result::both_way_safe:
-                    case climb_result::both_way_grapnel:
-                    case climb_result::both_way_hard_to_climb:
-                        p.add_msg_if_player( message );
-                        break;
-                    case climb_result::one_way_dangerous:
-                    case climb_result::one_way_unclimbable:
-                    default:
-                        if( !query_yn( message ) ) {
-                            return;
-                        }
-                }
-            }
-
-            p.moves -= to_moves<int>( 1_seconds + 1_seconds * fall_mod );
-            p.setpos( examp );
-
-            if( climb_cost > 0 || rng_float( 0.8, 1.0 ) > fall_mod ) {
-                // One tile of falling less (possibly zero)
-                g->vertical_move( -1, true );
-            }
-            buffer.creature_on_trap( p );
-            break;
-        }
-        case ledge_action::pull_up_rope: {
-            p.add_msg_if_player( m_info, _( "You pull up the %s." ),
-                                 below_rope_name.value_or( std::string{} ) );
-            map_funcs::take_down_deployed_furniture( buffer, below_rope, p.abs_pos() );
-            break;
-        }
-        case ledge_action::spin_web_bridge: {
-
-            if( !can_use_mutation_warn( trait_WEB_BRIDGE, p ) ) {
-                break;
-            }
-            static constexpr auto range = 6; //this means we could web across a gap of 5.
-            auto success_range = 0;
-            auto success = false;
-            for( const auto i : std::views::iota( 2, range + 1 ) ) {
-                //break at the first non empty space encountered
-                const auto tile = tile_reader.get_tile( p.abs_pos() + dir * i );
-                if( !tile || tile->get_ter() != t_open_air ) {
-                    success_range = i;
-                    success = true;
-                    break;
-                }
-            }
-            if( !success ) {
-                p.add_msg_if_player( _( "There is nothing for your to attach your web to!" ) );
-            } else {
-                for( const auto i : std::views::iota( 1, success_range ) ) {
-                    buffer.set_ter( p.abs_pos() + dir * i, t_web_bridge );
-                }
-                p.mutation_spend_resources( trait_WEB_BRIDGE );
-            }
-            break;
-        }
-        default:
-            p.add_msg_if_player( _( "You decided to step back from the ledge." ) );
-            break;
-    }
-}
-
 void iexamine::workbench( player &, const tripoint_bub_ms & )
 {
     // Dummied out and only used for function equality check
@@ -4366,24 +3172,6 @@ void iexamine::dimensional_portal( player &p, const tripoint_bub_ms &examp )
         default:
             add_msg( m_info, _( "Never mind." ) );
     }
-}
-
-void iexamine::check_power( player &, const tripoint_bub_ms &examp )
-{
-    tripoint_abs_ms abspos( bub_to_abs( examp ) );
-    battery_tile *battery = active_tiles::furn_at<battery_tile>( abspos );
-    if( battery != nullptr ) {
-        add_msg( m_info,
-                 _( "This battery stores %d out of %d kJ of electric power." ),
-                 battery->get_resource(), battery->max_stored );
-    }
-    const auto grid = get_distribution_grid_tracker().grid_at( abspos );
-    int tot_amt = grid.get_resource();
-    int loc_amt = grid.get_resource( false );
-    int max_amt = grid.get_resource_capacity();
-    add_msg( m_info,
-             _( "This electric grid locally stores %d out of %d kJ, and has connections to %d kJ of electric power." ),
-             loc_amt, max_amt, tot_amt - loc_amt );
 }
 
 void iexamine::power_portal( player &p, const tripoint_bub_ms &examp )
@@ -4875,30 +3663,11 @@ iexamine_function iexamine_function_from_string( const std::string &function_nam
             { "vending", &iexamine::vending },
             { "toilet", &iexamine::toilet },
             { "elevator", &iexamine::elevator },
-            { "toggle_lights", &iexamine::toggle_lights},
-            { "controls_gate", &iexamine::controls_gate },
-            { "cardreader", &iexamine::cardreader },
-            { "intercom", &iexamine::intercom },
             { "rubble", &iexamine::rubble },
             { "safe", &iexamine::safe },
-            { "fault", &iexamine::fault },
-            { "notify", &iexamine::notify },
             { "transform", &iexamine::transform },
-            { "door_peephole", &iexamine::door_peephole },
-            { "fungus", &iexamine::fungus },
-            { "dirtmound", &iexamine::dirtmound },
-            { "aggie_plant", &iexamine::aggie_plant },
             { "keg", &iexamine::keg },
-            { "harvest_furn_nectar", &iexamine::harvest_furn_nectar },
-            { "harvest_furn", &iexamine::harvest_furn },
-            { "harvest_ter_nectar", &iexamine::harvest_ter_nectar },
-            { "harvest_ter", &iexamine::harvest_ter },
-            { "shrub_marloss", &iexamine::shrub_marloss },
             { "translocator", &iexamine::translocator },
-            { "tree_marloss", &iexamine::tree_marloss },
-            { "tree_hickory", &iexamine::tree_hickory },
-            { "shrub_wildveggies", &iexamine::shrub_wildveggies },
-            { "trap", &iexamine::trap },
             { "water_source", &iexamine::water_source },
             { "clean_water_source", &iexamine::clean_water_source },
             { "liquid_source", &iexamine::liquid_source },
@@ -4912,10 +3681,8 @@ iexamine_function iexamine_function_from_string( const std::string &function_nam
             { "locked_object_pickable", &iexamine::locked_object_pickable },
             { "autoclave_empty", &iexamine::autoclave_empty },
             { "fireplace", &iexamine::fireplace },
-            { "ledge", &iexamine::ledge },
             { "workbench", &iexamine::workbench },
             { "dimensional_portal", &iexamine::dimensional_portal },
-            { "check_power", &iexamine::check_power },
             { "power_portal", &iexamine::power_portal },
             { "portal", &iexamine::portal },
             { "migo_nerve_cluster", &iexamine::migo_nerve_cluster },
@@ -4937,11 +3704,3 @@ iexamine_function iexamine_function_from_string( const std::string &function_nam
     return &iexamine::none;
 }
 
-void iexamine::practice_survival_while_foraging( player *p )
-{
-    ///\EFFECT_INT Intelligence caps survival skill gains from foraging
-    const int max_forage_skill = p->int_cur / 2 + 1;
-    const int max_exp = 2 * max_forage_skill;
-    // Award experience for foraging attempt regardless of success
-    p->practice( skill_survival, rng( 1, max_exp ), max_forage_skill );
-}

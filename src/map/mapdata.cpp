@@ -1171,20 +1171,14 @@ namespace {
 
 /// Auto-forage classes of the examine actions that AUTO_FORAGING harvested
 /// before `forage_class` existed.
-auto default_forage_class(const iexamine_function examine) -> forage_class {
-    const auto combine = [](forage_class a, forage_class b) {
-        return static_cast<forage_class>(static_cast<uint8_t>(a) | static_cast<uint8_t>(b));
-    };
-    if (examine == &iexamine::shrub_marloss || examine == &iexamine::shrub_wildveggies) {
-        return forage_class::bushes;
+auto default_forage_class(const std::string& action) -> forage_class {
+    if (action == "shrub_marloss" || action == "shrub_wildveggies") { return forage_class::bushes; }
+    if (action == "harvest_ter_nectar") {
+        return static_cast<forage_class>(
+            static_cast<uint8_t>(forage_class::bushes) | static_cast<uint8_t>(forage_class::trees));
     }
-    if (examine == &iexamine::harvest_ter_nectar) {
-        return combine(forage_class::bushes, forage_class::trees);
-    }
-    if (examine == &iexamine::tree_marloss || examine == &iexamine::harvest_ter) {
-        return forage_class::trees;
-    }
-    if (examine == &iexamine::harvest_furn || examine == &iexamine::harvest_furn_nectar) {
+    if (action == "tree_marloss" || action == "harvest_ter") { return forage_class::trees; }
+    if (action == "harvest_furn" || action == "harvest_furn_nectar") {
         return forage_class::flowers;
     }
     return forage_class::none;
@@ -1236,7 +1230,7 @@ void map_data_common_t::load(const JsonObject& jo, const std::string& src) {
         // classes, so mods that predate forage_class keep working. An entry
         // that replaces the inherited examine_action (copy-from or a mod
         // override) gets the default of its own action, not the inherited one.
-        forage_classes = default_forage_class(examine);
+        forage_classes = default_forage_class(examine_action_id);
     }
 
     if (jo.has_array("harvest_by_season")) {

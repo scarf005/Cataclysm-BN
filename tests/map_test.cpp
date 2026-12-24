@@ -8,6 +8,7 @@
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_utility.h"
+#include "catalua.h"
 #include "catalua/catalua_impl.h"
 #include "catalua_sol.h"
 #include "catch/catch.hpp"
@@ -22,7 +23,6 @@
 #include "game.h"
 #include "game/bodypart.h"
 #include "game/map_constants.h"
-#include "iexamine.h"
 #include "init.h"
 #include "item.h"
 #include "iuse_actor.h"
@@ -313,6 +313,21 @@ TEST_CASE("moving through a sharp window frame can cause bleeding") {
     CHECK(started_bleeding);
 }
 
+namespace {
+
+auto can_jump(player& who, const tripoint_bub_ms& pos) -> bool {
+    return cata::can_run_lua_examine("jump_over_tile", who, pos);
+}
+
+/// Returns whether the jump moved `who`.
+auto jump(player& who, const tripoint_bub_ms& pos) -> bool {
+    const auto start = who.bub_pos();
+    cata::run_lua_examine("jump_over_tile", who, pos);
+    return who.bub_pos() != start;
+}
+
+} // namespace
+
 TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][movement][jump]") {
     clear_all_state();
 
@@ -335,8 +350,8 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
 
     SECTION("can jump across clear adjacent ground") {
         const auto moves_before = g->u.moves;
-        CHECK(iexamine::can_jump_over_tile(g->u, middle));
-        REQUIRE(iexamine::jump_over_tile(g->u, middle));
+        CHECK(can_jump(g->u, middle));
+        REQUIRE(jump(g->u, middle));
         CHECK(g->u.bub_pos() == landing);
         CHECK(g->u.moves < moves_before);
     }
@@ -345,8 +360,8 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
         here.ter_set(middle, ter_id("t_railing"));
 
         const auto moves_before = g->u.moves;
-        CHECK(iexamine::can_jump_over_tile(g->u, middle));
-        REQUIRE(iexamine::jump_over_tile(g->u, middle));
+        CHECK(can_jump(g->u, middle));
+        REQUIRE(jump(g->u, middle));
         CHECK(g->u.bub_pos() == landing);
         CHECK(g->u.moves < moves_before);
     }
@@ -355,8 +370,8 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
         const auto dangerous_prompt = override_option("DANGEROUS_TERRAIN_WARNING_PROMPT", "IGNORE");
         here.ter_set(landing, ter_id("t_open_air"));
         const auto moves_before = g->u.moves;
-        CHECK(iexamine::can_jump_over_tile(g->u, middle));
-        REQUIRE(iexamine::jump_over_tile(g->u, middle));
+        CHECK(can_jump(g->u, middle));
+        REQUIRE(jump(g->u, middle));
         CHECK(g->u.bub_pos() == landing_below);
         CHECK(g->u.moves < moves_before);
     }
@@ -364,32 +379,32 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
     SECTION("cannot jump over impassable furniture") {
         here.furn_set(middle, furn_id("f_bookcase"));
 
-        CHECK_FALSE(iexamine::can_jump_over_tile(g->u, middle));
-        CHECK_FALSE(iexamine::jump_over_tile(g->u, middle));
+        CHECK_FALSE(can_jump(g->u, middle));
+        CHECK_FALSE(jump(g->u, middle));
         CHECK(g->u.bub_pos() == origin);
     }
 
     SECTION("can jump over CLIMB_SIMPLE furniture") {
         here.furn_set(middle, furn_id("f_barricade_road"));
 
-        CHECK(iexamine::can_jump_over_tile(g->u, middle));
-        REQUIRE(iexamine::jump_over_tile(g->u, middle));
+        CHECK(can_jump(g->u, middle));
+        REQUIRE(jump(g->u, middle));
         CHECK(g->u.bub_pos() == landing);
     }
 
     SECTION("cannot jump through walls") {
         here.ter_set(middle, ter_id("t_wall"));
 
-        CHECK_FALSE(iexamine::can_jump_over_tile(g->u, middle));
-        CHECK_FALSE(iexamine::jump_over_tile(g->u, middle));
+        CHECK_FALSE(can_jump(g->u, middle));
+        CHECK_FALSE(jump(g->u, middle));
         CHECK(g->u.bub_pos() == origin);
     }
 
     SECTION("cannot jump through trees") {
         here.ter_set(middle, ter_id("t_tree"));
 
-        CHECK_FALSE(iexamine::can_jump_over_tile(g->u, middle));
-        CHECK_FALSE(iexamine::jump_over_tile(g->u, middle));
+        CHECK_FALSE(can_jump(g->u, middle));
+        CHECK_FALSE(jump(g->u, middle));
         CHECK(g->u.bub_pos() == origin);
     }
 
@@ -397,8 +412,8 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
         here.ter_set(middle, ter_id("t_window"));
         auto& jumper = spawn_window_jump_npc(origin, 8);
 
-        CHECK(iexamine::can_jump_over_tile(jumper, middle));
-        REQUIRE(iexamine::jump_over_tile(jumper, middle));
+        CHECK(can_jump(jumper, middle));
+        REQUIRE(jump(jumper, middle));
         CHECK(jumper.bub_pos() == landing);
         CHECK(here.ter(middle) == ter_id("t_window_frame"));
     }
@@ -407,8 +422,8 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
         here.ter_set(middle, ter_id("t_window_reinforced"));
         reset_jumping_player(g->u, origin, 20);
 
-        CHECK_FALSE(iexamine::can_jump_over_tile(g->u, middle));
-        CHECK_FALSE(iexamine::jump_over_tile(g->u, middle));
+        CHECK_FALSE(can_jump(g->u, middle));
+        CHECK_FALSE(jump(g->u, middle));
         CHECK(g->u.bub_pos() == origin);
     }
 
@@ -421,8 +436,8 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
             reset_jumping_player(jumper, origin, 2);
 
             const auto hp_before = jumper.get_hp();
-            CHECK(iexamine::can_jump_over_tile(jumper, middle));
-            REQUIRE(iexamine::jump_over_tile(jumper, middle));
+            CHECK(can_jump(jumper, middle));
+            REQUIRE(jump(jumper, middle));
             if (jumper.get_hp() < hp_before) {
                 took_damage = true;
                 break;
@@ -440,8 +455,8 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
             reset_jumping_player(g->u, origin, 2);
 
             const auto hp_before = g->u.get_hp();
-            CHECK(iexamine::can_jump_over_tile(g->u, middle));
-            REQUIRE(iexamine::jump_over_tile(g->u, middle));
+            CHECK(can_jump(g->u, middle));
+            REQUIRE(jump(g->u, middle));
             if (g->u.get_hp() < hp_before) {
                 took_damage = true;
                 break;
@@ -458,8 +473,8 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
             here.ter_set(middle, ter_id("t_fence_barbed"));
             reset_jumping_player(g->u, origin, 2);
 
-            CHECK(iexamine::can_jump_over_tile(g->u, middle));
-            REQUIRE(iexamine::jump_over_tile(g->u, middle));
+            CHECK(can_jump(g->u, middle));
+            REQUIRE(jump(g->u, middle));
             if (g->u.has_effect(effect_bleed)) {
                 started_bleeding = true;
                 break;
@@ -482,8 +497,8 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
             const auto arm_hp_before =
                 jumper.get_part_hp_cur(bodypart_id("arm_l"))
                 + jumper.get_part_hp_cur(bodypart_id("arm_r"));
-            CHECK(iexamine::can_jump_over_tile(jumper, middle));
-            REQUIRE(iexamine::jump_over_tile(jumper, middle));
+            CHECK(can_jump(jumper, middle));
+            REQUIRE(jump(jumper, middle));
             const auto arm_hp_after =
                 jumper.get_part_hp_cur(bodypart_id("arm_l"))
                 + jumper.get_part_hp_cur(bodypart_id("arm_r"));
@@ -504,8 +519,8 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
             + g->u.get_part_hp_cur(bodypart_id("leg_l"))
             + g->u.get_part_hp_cur(bodypart_id("leg_r"));
 
-        CHECK(iexamine::can_jump_over_tile(g->u, middle));
-        REQUIRE(iexamine::jump_over_tile(g->u, middle));
+        CHECK(can_jump(g->u, middle));
+        REQUIRE(jump(g->u, middle));
         CHECK(g->u.bub_pos() == landing);
         CHECK(g->u.has_effect(effect_downed));
         const auto limb_hp_after =
@@ -523,8 +538,8 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
         auto& blocking_creature = spawn_test_monster("mon_zombie", middle);
         REQUIRE(blocking_creature.get_size() >= g->u.get_size());
 
-        CHECK_FALSE(iexamine::can_jump_over_tile(g->u, middle));
-        CHECK_FALSE(iexamine::jump_over_tile(g->u, middle));
+        CHECK_FALSE(can_jump(g->u, middle));
+        CHECK_FALSE(jump(g->u, middle));
         CHECK(g->u.bub_pos() == origin);
     }
 
@@ -533,16 +548,16 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
         auto& blocking_creature = spawn_test_monster("mon_dog", middle);
         REQUIRE(blocking_creature.get_size() < g->u.get_size());
 
-        CHECK(iexamine::can_jump_over_tile(g->u, middle));
-        REQUIRE(iexamine::jump_over_tile(g->u, middle));
+        CHECK(can_jump(g->u, middle));
+        REQUIRE(jump(g->u, middle));
         CHECK(g->u.bub_pos() == landing);
     }
 
     SECTION("can jump while carrying more than a quarter of capacity") {
         burden_jumping_player(g->u, 0.3f);
 
-        CHECK(iexamine::can_jump_over_tile(g->u, middle));
-        REQUIRE(iexamine::jump_over_tile(g->u, middle));
+        CHECK(can_jump(g->u, middle));
+        REQUIRE(jump(g->u, middle));
         CHECK(g->u.bub_pos() == landing);
     }
 
@@ -569,8 +584,8 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
             const auto carried_weight_percentage = std::
                 clamp(static_cast<int>(carried_weight_grams * 100 / carry_capacity_grams), 0, 100);
             const auto stamina_before = g->u.get_stamina();
-            CHECK(iexamine::can_jump_over_tile(g->u, middle));
-            REQUIRE(iexamine::jump_over_tile(g->u, middle));
+            CHECK(can_jump(g->u, middle));
+            REQUIRE(jump(g->u, middle));
             return jump_stamina_result{
                 .actual_burn = stamina_before - g->u.get_stamina(),
                 .expected_burn =
@@ -592,7 +607,7 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
         g->u.set_str_bonus(0);
         g->u.str_cur = g->u.get_str();
 
-        CHECK_FALSE(iexamine::can_start_jump_over_tile(g->u));
+        CHECK_FALSE(can_jump(g->u, middle));
     }
 
     SECTION("cannot start when stamina is below the jump cost") {
@@ -602,9 +617,8 @@ TEST_CASE("jump_over_tile_is_generic_but_reuses_ledge_landing_rules", "[map][mov
         REQUIRE(required_stamina > 0);
         g->u.set_stamina(required_stamina - 1);
 
-        CHECK_FALSE(iexamine::can_start_jump_over_tile(g->u));
-        CHECK_FALSE(iexamine::can_jump_over_tile(g->u, middle));
-        CHECK_FALSE(iexamine::jump_over_tile(g->u, middle));
+        CHECK_FALSE(can_jump(g->u, middle));
+        CHECK_FALSE(jump(g->u, middle));
         CHECK(g->u.bub_pos() == origin);
     }
 }

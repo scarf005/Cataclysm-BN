@@ -1059,8 +1059,8 @@ override) does not inherit `forage_class`; set it again if needed.
 When a plant is harvested, the behavior is normally chosen from the seed's
 `seed_data`. A seed may instead delegate its entire harvest to Lua by setting
 `"harvest_action": "lua:NAME"` inside its `seed_data`; the callback in
-`game.harvest_functions["NAME"]` then fully replaces the hardcoded harvest
-(including the special fungal seed handling):
+`game.harvest_functions["NAME"]` then does the whole harvest. The seeds of
+fungal flowers do this in `data/json/lua/harvests.lua`:
 
 | Callback | params fields                          |
 | -------- | -------------------------------------- |
@@ -1108,6 +1108,22 @@ same tile forever. That fallback is triggered by the `GROWTH_HARVEST` flag
 itself, so multi-stage crops cannot skip the transform: a callback that turns
 the plant into a _different_ harvestable stage has that stage immediately
 replaced by the new furniture's own default transform.
+
+### Checking whether an action is possible
+
+A key such as Jump highlights the tiles where its action works. A function of
+the same name in `game.examine_checks` tells that. It gets `user` and `pos`,
+returns a `bool`, and must not change anything or print messages:
+
+```lua
+local can_jump = game.examine_checks["jump_over_tile"]
+game.examine_checks["jump_over_tile"] = function( params )
+    return params.user:get_stamina() > 5000 and can_jump( params )
+end
+```
+
+The function in `game.examine_functions` runs on its own, so it has to make the
+same check.
 
 ## Monster Special Attacks
 

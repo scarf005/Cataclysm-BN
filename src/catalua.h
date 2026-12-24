@@ -68,6 +68,10 @@ struct lua_trap_options {
 };
 /// Returns whether the trap went off.
 auto run_lua_trap( const lua_trap_options &opts ) -> bool;
+/// Whether an examine action of Lua would do something here, by the function of the same name in
+/// `game.examine_checks`. False if there is none.
+auto can_run_lua_examine( const std::string &callback_id, player &who,
+                          const tripoint_bub_ms &pos ) -> bool;
 struct lua_harvest_options {
     /// Name in `game.harvest_functions` (without the "lua:" prefix).
     std::string callback_id;

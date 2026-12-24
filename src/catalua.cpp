@@ -355,6 +355,7 @@ void init_global_state_tables( lua_state &state, const std::vector<mod_id> &modl
     gt["itrap_functions"] = lua.create_table();
     gt["addiction_functions"] = lua.create_table();
     gt["examine_functions"] = lua.create_table();
+    gt["examine_checks"] = lua.create_table();
     gt["harvest_functions"] = lua.create_table();
     gt["activity_functions"] = lua.create_table();
 
@@ -1345,6 +1346,28 @@ auto run_lua_trap( const lua_trap_options &opts ) -> bool
         params["name"] = trap_here.name();
     } );
     return went_off.is<bool>() && went_off.as<bool>();
+}
+
+auto can_run_lua_examine( const std::string &callback_id, player &who,
+                          const tripoint_bub_ms &pos ) -> bool
+{
+    auto *state = get_active_lua_state();
+    if( state == nullptr ) {
+        return false;
+    }
+    const auto check = get_lua_callback( *state, "examine_checks", callback_id );
+    if( check == sol::lua_nil ) {
+        return false;
+    }
+    try {
+        auto params = state->lua.create_table_with( "user", who.as_character(), "pos", pos );
+        auto res = sol::protected_function_result{ check( params ) };
+        check_func_result( res );
+        return res.get<bool>();
+    } catch( const std::runtime_error &e ) {
+        debugmsg( "Failed to run game.examine_checks[\"%s\"]: %s", callback_id, e.what() );
+        return false;
+    }
 }
 
 auto run_lua_harvest( const lua_harvest_options &opts ) -> void

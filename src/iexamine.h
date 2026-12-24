@@ -29,35 +29,13 @@ void vending( player &p, const tripoint_bub_ms &examp );
 void toilet( player &p, const tripoint_bub_ms &examp );
 auto fluid_grid_fixture( player &p, const tripoint_bub_ms &examp ) -> void;
 void elevator( player &p, const tripoint_bub_ms &examp );
-void toggle_lights( player &p, const tripoint_bub_ms &examp );
-void controls_gate( player &p, const tripoint_bub_ms &examp );
-void cardreader( player &p, const tripoint_bub_ms &examp );
-void intercom( player &p, const tripoint_bub_ms &examp );
 void rubble( player &p, const tripoint_bub_ms &examp );
 void deployed_furniture( player &p, const tripoint_bub_ms &pos );
 void safe( player &p, const tripoint_bub_ms &examp );
 void gunsafe_el( player &p, const tripoint_bub_ms &examp );
-void harvest_furn_nectar( player &p, const tripoint_bub_ms &examp );
-void harvest_furn( player &p, const tripoint_bub_ms &examp );
-void harvest_ter_nectar( player &p, const tripoint_bub_ms &examp );
-void harvest_ter( player &p, const tripoint_bub_ms &examp );
 void locked_object( player &p, const tripoint_bub_ms &examp );
 void locked_object_pickable( player &p, const tripoint_bub_ms &examp );
-void fault( player &p, const tripoint_bub_ms &examp );
-void notify( player &p, const tripoint_bub_ms &pos );
 void transform( player &p, const tripoint_bub_ms &pos );
-void door_peephole( player &p, const tripoint_bub_ms &examp );
-void flower_tulip( player &p, const tripoint_bub_ms &examp );
-void flower_spurge( player &p, const tripoint_bub_ms &examp );
-void flower_bluebell( player &p, const tripoint_bub_ms &examp );
-void fungus( player &p, const tripoint_bub_ms &examp );
-void dirtmound( player &p, const tripoint_bub_ms &examp );
-void aggie_plant( player &p, const tripoint_bub_ms &examp );
-void tree_hickory( player &p, const tripoint_bub_ms &examp );
-void shrub_marloss( player &p, const tripoint_bub_ms &examp );
-void tree_marloss( player &p, const tripoint_bub_ms &examp );
-void shrub_wildveggies( player &p, const tripoint_bub_ms &examp );
-void trap( player &p, const tripoint_bub_ms &examp );
 void water_source( player &p, const tripoint_bub_ms &examp );
 void clean_water_source( player &, const tripoint_bub_ms &examp );
 void liquid_source( player &p, const tripoint_bub_ms &examp );
@@ -68,14 +46,9 @@ void keg( player &p, const tripoint_bub_ms &examp );
 void reload_furniture( player &p, const tripoint_bub_ms &examp );
 void use_furn_fake_item( player &p, const tripoint_bub_ms &examp );
 void pay_gas( player &p, const tripoint_bub_ms &examp );
-void ledge( player &p, const tripoint_bub_ms &examp );
-auto can_start_jump_over_tile( const player &p ) -> bool;
-auto can_jump_over_tile( const player &p, const tripoint_bub_ms &examp ) -> bool;
-auto jump_over_tile( player &p, const tripoint_bub_ms &examp ) -> bool;
 void translocator( player &p, const tripoint_bub_ms &examp );
 void workbench( player &p, const tripoint_bub_ms &examp );
 void dimensional_portal( player &p, const tripoint_bub_ms &examp );
-void check_power( player &p, const tripoint_bub_ms &examp );
 void migo_nerve_cluster( player &p, const tripoint_bub_ms &examp );
 void multicooker( player &p, const tripoint_bub_ms &pos );
 void enchanter( player &p, const tripoint_bub_ms &pos );
@@ -105,9 +78,6 @@ ret_val<bool> can_fertilize( player &p, const tripoint_bub_ms &tile, const itype
 
 /// Starts to hack the lock on a tile with a tool or a bionic. Returns whether it started.
 auto try_start_hacking( player &p, const tripoint_bub_ms &examp ) -> bool;
-
-// Skill training common functions
-void practice_survival_while_foraging( player *p );
 
 void power_portal( player &p, const tripoint_bub_ms &examp );
 /** Generic dimensional portal (portal_tile active tile). */

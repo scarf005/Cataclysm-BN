@@ -28,14 +28,21 @@ for _, file in ipairs({
   "lua/examine",
   "lua/examine_atm",
   "lua/examine_autodoc",
+  "lua/examine_controls",
   "lua/examine_food",
+  "lua/examine_ledges",
   "lua/examine_machines",
+  "lua/examine_plants",
   "lua/examine_tiles",
 }) do
   for name, examine in pairs(require(file)) do
     game.examine_functions[name] = examine
   end
 end
+for name, harvest in pairs(require("lua/harvests")) do
+  game.harvest_functions[name] = harvest
+end
+game.examine_checks["jump_over_tile"] = require("lua/jump").can_jump
 for name, attack in pairs(require("lua/monster_attacks")) do
   game.monster_attack_functions[name] = attack
 end

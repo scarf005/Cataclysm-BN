@@ -263,6 +263,8 @@ auto cata::detail::reg_character_tile_use(sol::usertype<Character>& ut) -> void 
 }
 
 auto cata::detail::reg_game_api_tile_use(luna::userlib& lib) -> void {
+    DOC("A random number between two others, with fractions.");
+    luna::set_fx(lib, "rng_float", sol::resolve<double(double, double)>(&rng_float));
     DOC("Asks which of these seeds to use. Returns nil if the player chooses none.");
     luna::set_fx(lib, "choose_seed", &choose_seed);
     DOC("Whether plants can grow at a tile now.");

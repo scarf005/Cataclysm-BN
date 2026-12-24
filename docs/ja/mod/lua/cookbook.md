@@ -2,6 +2,20 @@
 title: Luaスクリプトの例
 ---
 
+## 調べる動作ができるか確認する
+
+ジャンプのようなキーは、動作できるマスを強調表示します。`game.examine_checks` に同じ名前で登録した関数がそれを判定します。
+関数は `user` と `pos` を受け取って `bool` を返します。状態を変えたり、メッセージを出したりしてはいけません。
+
+```lua
+local can_jump = game.examine_checks["jump_over_tile"]
+game.examine_checks["jump_over_tile"] = function(params)
+    return params.user:get_stamina() > 5000 and can_jump(params)
+end
+```
+
+`game.examine_functions` の関数はこの確認とは別に実行されるため、同じ条件を自分で確認する必要があります。
+
 ## モンスターの特殊攻撃
 
 モンスターの特殊攻撃を Lua 関数で作成できます。`game.monster_attack_functions` に攻撃の ID で登録します。

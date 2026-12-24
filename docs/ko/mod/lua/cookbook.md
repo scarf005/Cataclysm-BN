@@ -2,6 +2,20 @@
 title: Lua 스크립트 예제
 ---
 
+## 조사 동작을 할 수 있는지 확인하기
+
+점프 같은 키는 동작할 수 있는 칸을 강조해서 보여 줍니다. `game.examine_checks`에 같은 이름으로 등록한 함수가 이를
+알려 줍니다. 함수는 `user`와 `pos`를 받아 `bool`을 반환하며, 상태를 바꾸거나 메시지를 출력하면 안 됩니다.
+
+```lua
+local can_jump = game.examine_checks["jump_over_tile"]
+game.examine_checks["jump_over_tile"] = function(params)
+    return params.user:get_stamina() > 5000 and can_jump(params)
+end
+```
+
+`game.examine_functions`의 함수는 이 확인과 따로 실행되므로 같은 조건을 직접 확인해야 합니다.
+
 ## 몬스터 특수 공격
 
 몬스터의 특수 공격을 Lua 함수로 만들 수 있습니다. `game.monster_attack_functions`에 공격 ID로 등록합니다.

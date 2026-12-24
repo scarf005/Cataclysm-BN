@@ -3,6 +3,7 @@
 #include "avatar.h"
 #include "cata_utility.h"
 #include "catacharset.h"
+#include "catalua.h"
 #include "character.h"
 #include "crafting.h"
 #include "creature.h"
@@ -887,7 +888,7 @@ bool can_interact_at( action_id action, const tripoint_bub_ms &p )
         case ACTION_EXAMINE:
             return can_examine_at( p );
         case ACTION_JUMP:
-            return iexamine::can_jump_over_tile( get_avatar(), p );
+            return cata::can_run_lua_examine( "jump_over_tile", get_avatar(), p );
         case ACTION_PICKUP:
         case ACTION_PICKUP_ALL:
         case ACTION_PICKUP_FEET:

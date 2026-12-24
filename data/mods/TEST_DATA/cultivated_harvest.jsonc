@@ -31,4 +31,11 @@
     "name": "test harvest both seed",
     "seed_data": { "harvest_inherit_poison": true },
   },
+  {
+    "type": "GENERIC",
+    "id": "test_harvest_marloss",
+    "copy-from": "test_harvest_default",
+    "name": "test harvest Marloss seed",
+    "seed_data": { "harvest_action": "lua:marloss_flower" },
+  },
 ]

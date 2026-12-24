@@ -460,4 +460,15 @@
     "examine_action": "curtains",
     "curtain_transform": "t_test_curtain_grate",
   },
+  {
+    "type": "terrain",
+    "id": "t_test_field",
+    "name": "test field",
+    "description": "Soil that takes seeds.",
+    "symbol": ".",
+    "color": "brown",
+    "move_cost": 2,
+    "flags": ["TRANSPARENT", "FLAT", "PLANTABLE"],
+    "examine_action": "dirtmound",
+  },
 ]

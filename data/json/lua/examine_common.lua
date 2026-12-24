@@ -4,6 +4,9 @@ local flag_forage_poison = JsonFlagId.new("FORAGE_POISON")
 local flag_forage_hallu = JsonFlagId.new("FORAGE_HALLU")
 local flag_hidden_poison = JsonFlagId.new("HIDDEN_POISON")
 local flag_hidden_hallu = JsonFlagId.new("HIDDEN_HALLU")
+local trait_proboscis = MutationBranchId.new("PROBOSCIS")
+local trait_beak = MutationBranchId.new("BEAK_HUM")
+local body_mouth = BodyPartTypeId.new("mouth")
 
 local season_winter = 3
 
@@ -147,6 +150,16 @@ local harvest = function(user, opts)
   end
 end
 
+---Whether the user can drink nectar and is hungry enough for it.
+---@param user Character
+---@param nectar Item
+---@return boolean
+local can_drink = function(user, nectar)
+  return (user:has_active_mutation(trait_proboscis) or user:has_active_mutation(trait_beak))
+    and user:max_stored_kcal() - user:get_stored_kcal() > nectar:get_kcal()
+    and not user:wearing_something_on(body_mouth:int_id())
+end
+
 return {
   season_winter = season_winter,
   one_in = one_in,
@@ -165,4 +178,5 @@ return {
   name_of = name_of,
   add_entry = add_entry,
   ask_amount = ask_amount,
+  can_drink = can_drink,
 }

@@ -5,14 +5,13 @@ local common = require("lua/examine_common")
 local season_winter, one_in = common.season_winter, common.one_in
 local ter_at, set_furn, set_ter = common.ter_at, common.set_furn, common.set_ter
 local furn_name, look, tell, harvest = common.furn_name, common.look, common.tell, common.harvest
+local can_drink = common.can_drink
 local add_choice = common.add_choice
 
 local trait_arachnid_arms = MutationBranchId.new("ARACHNID_ARMS_OK")
 local trait_insect_arms = MutationBranchId.new("INSECT_ARMS_OK")
 local trait_bad_knees = MutationBranchId.new("BADKNEES")
 local trait_burrow = MutationBranchId.new("BURROW")
-local trait_proboscis = MutationBranchId.new("PROBOSCIS")
-local trait_beak = MutationBranchId.new("BEAK_HUM")
 local trait_illiterate = MutationBranchId.new("ILLITERATE")
 local body_null = BodyPartTypeId.NULL_ID()
 local body_torso = BodyPartTypeId.new("torso")
@@ -318,16 +317,6 @@ local is_dead = function(params)
   gapi.add_msg(MsgType.info, locale.gettext("This flower is dead.  You can't get it."))
   look(params)
   return true
-end
-
----Whether the user can drink nectar and is hungry enough for it.
----@param user Character
----@param nectar Item
----@return boolean
-local can_drink = function(user, nectar)
-  return (user:has_active_mutation(trait_proboscis) or user:has_active_mutation(trait_beak))
-    and user:max_stored_kcal() - user:get_stored_kcal() > nectar:get_kcal()
-    and not user:wearing_something_on(body_mouth:int_id())
 end
 
 ---Asks whether to pick the flower on a tile.

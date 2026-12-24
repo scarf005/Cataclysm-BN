@@ -21,6 +21,7 @@
 #include "game/bodypart.h"
 #include "cached_options.h"
 #include "calendar.h"
+#include "catalua.h"
 #include "cata_cartesian_product.h"
 #include "cata_utility.h"
 #include "catacharset.h"
@@ -9199,7 +9200,7 @@ void game::examine( const tripoint_bub_ms &examp )
     }
 
     if( !m.tr_at( examp ).is_null() && !u.is_mounted() ) {
-        iexamine::trap( u, examp );
+        cata::run_lua_examine( "trap", u, examp );
     } else if( !m.tr_at( examp ).is_null() && u.is_mounted() ) {
         add_msg( m_warning, _( "You cannot do that while mounted." ) );
     }
@@ -13624,7 +13625,6 @@ bool game::prompt_dangerous_tile( const tripoint_bub_ms &dest_loc,
                                   std::string_view query_message,
                                   const bool allow_ledge_examine ) const
 {
-    static const iexamine_function ledge_examine = iexamine_function_from_string( "ledge" );
     std::vector<std::string> harmful_stuff = get_dangerous_tile( dest_loc );
 
     if( harmful_stuff.empty() || u.has_effect( dashing_effect ) ) {
@@ -13640,7 +13640,7 @@ bool game::prompt_dangerous_tile( const tripoint_bub_ms &dest_loc,
         if( character_funcs::can_fly( get_avatar() ) ) {
             return true;
         }
-        ledge_examine( u, dest_loc );
+        cata::run_lua_examine( "ledge", u, dest_loc );
         return false;
     } else {
         auto crit = u.mounted_creature.get();
@@ -14339,15 +14339,23 @@ auto game::place_player( const tripoint_bub_ms &dest_loc ) -> point_rel_sm
 
         const std::string forage_type = get_option<std::string>( "AUTO_FORAGING" );
         if( forage_type != "off" ) {
+            // lua_examine looks at the furniture first, and the plant can be the terrain under it.
+            const auto examine_plant = [&]( const map_data_common_t &plant, const tripoint_bub_ms & pos ) {
+                if( plant.examine == &iexamine::lua_examine ) {
+                    cata::run_lua_examine( plant.examine_action_id, u, pos );
+                } else {
+                    plant.examine( u, pos );
+                }
+            };
             const auto forage = [&]( const tripoint_bub_ms & pos ) {
                 const auto &xter = m.ter( pos ).obj();
                 const auto &xfurn = m.furn( pos ).obj();
                 switch( pick_auto_forage_target( xter.forage_classes, xfurn.forage_classes, forage_type ) ) {
                     case auto_forage_target::terrain:
-                        xter.examine( u, pos );
+                        examine_plant( xter, pos );
                         break;
                     case auto_forage_target::furniture:
-                        xfurn.examine( u, pos );
+                        examine_plant( xfurn, pos );
                         break;
                     case auto_forage_target::none:
                         break;
