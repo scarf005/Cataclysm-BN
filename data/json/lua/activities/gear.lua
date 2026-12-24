@@ -43,7 +43,7 @@ local reload_finish = function(params)
   local count = activity.index
   activity:set_to_null()
   if not gear or not ammo or count <= 0 then
-    gdebug.log_error("reloading: the item or its ammunition is gone")
+    gdebug.debugmsg("reloading: the item or its ammunition is gone")
     return
   end
 
@@ -87,7 +87,7 @@ local gunmod_finish = function(params)
   local tool = activity.name
   activity:set_to_null()
   if not gun or not mod or not chance or not risk or not gun:accepts_gunmod(mod) then
-    gdebug.log_error("attaching a gun mod: the gun and the mod do not fit or are gone")
+    gdebug.debugmsg("attaching a gun mod: the gun and the mod do not fit or are gone")
     return
   end
   if tool ~= "" and charges and charges > 0 then user:use_charges(ItypeId.new(tool), charges) end
@@ -121,12 +121,12 @@ local mend_finish = function(params)
   local method = activity.str_values[1]
   activity:set_to_null()
   if not item or not method or not item:has_fault(fault) then
-    gdebug.log_error("mending: the item, its fault or the method is missing")
+    gdebug.debugmsg("mending: the item, its fault or the method is missing")
     return
   end
   local mending = item:get_mending({ fault = fault, method = method })
   if not mending then
-    gdebug.log_error("mending: no method " .. method .. " for " .. fault:str())
+    gdebug.debugmsg("mending: no method " .. method .. " for " .. fault:str())
     return
   end
 
@@ -155,7 +155,7 @@ end
 ---@param params LuaActivityCallbackParams
 local enchant_turn = function(params)
   if params.activity.tools[1] then return end
-  gdebug.log_error("enchanting: the item is gone")
+  gdebug.debugmsg("enchanting: the item is gone")
   params.activity:set_to_null()
 end
 
@@ -165,7 +165,7 @@ local enchant_finish = function(params)
   local furniture = params.activity.str_values[1]
   local enchanter = params.activity.str_values[2]
   if not item or not furniture or not enchanter or not FurnId.new(furniture):is_valid() then
-    gdebug.log_error("enchanting: the item or the furniture is gone")
+    gdebug.debugmsg("enchanting: the item or the furniture is gone")
     return
   end
   local done = params.user:enchant_item({ item = item, furniture = FurnId.new(furniture), enchanter = enchanter })

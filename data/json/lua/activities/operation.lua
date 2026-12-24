@@ -138,7 +138,7 @@ local attempt = function(operation, seen)
   local possible = user:has_bionic(bionic)
   if operation.installs then possible = bionic:is_valid() end
   if not possible then
-    gdebug.log_error(
+    gdebug.debugmsg(
       string.format(
         operation.installs and "%s is not a valid bionic" or "Tried to uninstall %s, but it is not installed",
         bionic:str()

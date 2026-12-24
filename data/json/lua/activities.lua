@@ -213,7 +213,7 @@ local finish_mining = function(texts)
   if tool then
     user:consume_charges(tool, tool:ammo_required())
   else
-    gdebug.log_error("mining: the tool is gone")
+    gdebug.debugmsg("mining: the tool is gone")
   end
   if user:resume_multi_activity() then
     for _, item in pairs(map:get_items_at(pos):items()) do
@@ -306,7 +306,7 @@ activities.SHEAR_FINISH = function(params)
   local shears = params.activity.targets[1]
   local animal = get_animal(params)
   if not shears or not animal then
-    gdebug.log_error("shearing: the shears or the animal are gone")
+    gdebug.debugmsg("shearing: the shears or the animal are gone")
     return
   end
 
@@ -325,7 +325,7 @@ end
 activities.MILK_FINISH = function(params)
   local animal = get_animal(params)
   if not animal then
-    gdebug.log_error("milking: the animal is gone")
+    gdebug.debugmsg("milking: the animal is gone")
     return
   end
 
@@ -585,7 +585,7 @@ activities.CHOP_LOGS_FINISH = function(params)
 
   local tool = params.activity.tools[1]
   if not tool then
-    gdebug.log_error("chopping logs: the tool is gone")
+    gdebug.debugmsg("chopping logs: the tool is gone")
     return
   end
   user:tire({ moves = user:moves_with_help(user:chop_moves(tool)), kcal = 80, thirst = 720, fatigue = 360, stamina = 10 })
@@ -636,7 +636,7 @@ activities.WAIT_STAMINA_FINISH = function(params)
   local target, initial = table.unpack(params.activity.values)
   if target then
     if stamina < target and stamina <= (initial or stamina) then
-      gdebug.log_error(string.format("waited for %d stamina, but it stays at %d", target, stamina))
+      gdebug.debugmsg(string.format("waited for %d stamina, but it stays at %d", target, stamina))
     end
   elseif not user:is_avatar() then
     return
@@ -653,7 +653,7 @@ activities.HOTWIRE_CAR_FINISH = function(params)
   local pos = gapi.abs_to_bub(TripointAbsMs.new(assert(x), assert(y), params.user:get_pos_ms().z))
   local vehicle = gapi.get_map():get_vehicle_at(pos)
   if not vehicle then
-    gdebug.log_error("hotwiring: the vehicle is gone")
+    gdebug.debugmsg("hotwiring: the vehicle is gone")
     return
   end
   if skill > gapi.rng(1, 6) then
@@ -769,7 +769,7 @@ end
 activities.MIND_SPLICER_FINISH = function(params)
   local card = params.activity.targets[1]
   if not card then
-    gdebug.log_error("mind splicing: the data card is gone")
+    gdebug.debugmsg("mind splicing: the data card is gone")
     return
   end
   if params.user:is_avatar() then
@@ -785,7 +785,7 @@ activities.TOOLMOD_ADD_FINISH = function(params)
   local tool = params.activity.tools[1]
   local mod = params.activity.targets[1]
   if not tool or not mod then
-    gdebug.log_error("attaching a mod: the tool or the mod is gone")
+    gdebug.debugmsg("attaching a mod: the tool or the mod is gone")
     return
   end
   if params.user:is_avatar() then
@@ -903,7 +903,7 @@ activities.CHOP_TREE_FINISH = function(params)
 
   local tool = params.activity.tools[1]
   if not tool then
-    gdebug.log_error("chopping a tree: the tool is gone")
+    gdebug.debugmsg("chopping a tree: the tool is gone")
     return
   end
   local moves = user:chop_moves(tool)
@@ -984,7 +984,7 @@ activities.TRAIN_FINISH = function(params)
     gapi.send_event("learns_martial_art", { character = user, martial_art = name })
     user:learn_style(style)
   elseif not spell:is_valid() then
-    gdebug.log_error("training finished without a valid skill, style or spell name")
+    gdebug.debugmsg("training finished without a valid skill, style or spell name")
   elseif gapi.get_avatar():get_magic():knows_spell(spell) then
     local studying = user:get_magic():get_spell(spell)
     -- The game counts the experience with single precision before rounding it.
@@ -1042,7 +1042,7 @@ activities.TRAIN_SKILL_TURN = function(params)
     if text then gapi.add_msg(MsgType.info, text) end
   end
   local fail = function(text)
-    gdebug.log_error(text)
+    gdebug.debugmsg(text)
     stop()
   end
   local tool = activity:get_power_tool()

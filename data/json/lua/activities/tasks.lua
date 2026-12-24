@@ -211,7 +211,7 @@ local start_fire_finish = function(params)
   local user = params.user
   local tool = params.activity.tools[1]
   if not tool or not tool:find_usable("firestarter") then
-    gdebug.log_error("starting a fire: the tool is gone")
+    gdebug.debugmsg("starting a fire: the tool is gone")
     return
   end
   local type = tool:get_type():obj()
@@ -230,7 +230,7 @@ local first_aid_finish = function(params)
   local medicine = params.activity:get_target(1)
   local part = params.activity.str_values[1]
   if not medicine or not part or not params.user:treat_part({ item = medicine, part = BodyPartTypeId.new(part) }) then
-    gdebug.log_error("first aid: the medicine is gone")
+    gdebug.debugmsg("first aid: the medicine is gone")
   end
 end
 

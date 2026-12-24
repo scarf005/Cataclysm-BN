@@ -63,7 +63,7 @@ end
 local read_finish = function(params)
   local book = params.activity:get_target(1)
   if not book then
-    gdebug.log_error("reading: the book is gone")
+    gdebug.debugmsg("reading: the book is gone")
     return
   end
   -- This ends the activity, or starts to read on.

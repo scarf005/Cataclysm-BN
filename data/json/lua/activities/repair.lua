@@ -39,7 +39,7 @@ local find_tool = function(params)
   local tool = main and main:find_usable(use)
   local how = tool and tool:get_repair_tool(use)
   if not main or not tool or not how then
-    gdebug.log_error("repairing: the tool is gone")
+    gdebug.debugmsg("repairing: the tool is gone")
     return nil
   end
   return { user = params.user, activity = activity, main = main, tool = tool, how = how }
