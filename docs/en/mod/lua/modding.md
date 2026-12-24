@@ -34,7 +34,8 @@ There is no filesystem watcher, so hot-reload must be triggered manually via a c
 window by pressing the corresponding hotkey, or by running `gdebug.reload_lua_code()` command.
 Running the command from regular Lua scripts may have unintended consequences, use at your own risk!
 
-Note that not all code can be hot-reloaded, it'll be explained in later sections.
+Hot-reload runs [`preload.lua`](#preloadlua) and [`main.lua`](#mainlua) again. The
+[cookbook](./cookbook.md#reloading-lua-while-the-game-runs) lists what still needs a restart.
 
 ## Game data loading
 
@@ -55,7 +56,7 @@ What we care about here is the mod loading stage. It has a number of sub-steps:
 3. It checks remaining mods on the list, and throws error if a mod needs Lua, but the game build
    does NOT support Lua
 4. It also throws a warning if game's Lua API version differs from the one used by the mod
-5. For every mod on the list that uses Lua, it runs the mod's [`preload.lua`](#preloadlua) script
+5. (R) For every mod on the list that uses Lua, it runs the mod's [`preload.lua`](#preloadlua) script
    (if present)
 6. It goes over all mods in same order as in the list, and loads JSON definitions from each mod's
    folder
@@ -73,14 +74,12 @@ intended use cases will be explained below.
 
 You can use only one script, two or all three, depending on your needs.
 
-When executing hot-reload, the game repeats the step marked with (R). That means if you want the
-code you're working on to be hot-reloadable, put it into [`main.lua`](#mainlua).
+When executing hot-reload, the game repeats the steps marked with (R). JSON is not loaded again.
 
 ### `preload.lua`
 
 This script is supposed to register event hooks and set up definitions that will then be referred by
-game JSON loading system (e.g. item use actions). Note that you can registers them here, and define
-them in some later stage (e.g. in [`main.lua`](#mainlua) to allow hot-reload to affect your hooks).
+game JSON loading system (e.g. item use actions).
 
 ### `finalize.lua`
 

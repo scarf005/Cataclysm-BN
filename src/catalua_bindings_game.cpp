@@ -1045,15 +1045,14 @@ void cata::detail::reg_game_api( sol::state &lua )
     []( sol::this_state lua_this, time_duration interval, sol::protected_function f ) {
         sol::state_view lua( lua_this );
         std::vector<on_every_x_hooks> &hooks = lua["game"]["cata_internal"]["on_every_x_hooks"];
+        const auto added = on_every_x_hooks::entry{ .run = f };
         for( auto &entry : hooks ) {
             if( entry.interval == interval ) {
-                entry.functions.push_back( f );
+                entry.functions.push_back( added );
                 return;
             }
         }
-        std::vector<sol::protected_function> vec;
-        vec.push_back( f );
-        hooks.push_back( on_every_x_hooks{ interval, vec } );
+        hooks.push_back( { .interval = interval, .functions = { added } } );
     } );
 
     DOC( "Register a Lua-defined action menu entry in the in-game action menu.  " );

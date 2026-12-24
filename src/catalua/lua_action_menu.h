@@ -25,6 +25,8 @@ struct entry_options {
 
 auto register_entry(const entry_options& opts) -> void;
 auto clear_entries() -> void;
+/// Puts back entries that get_entries returned.
+auto set_entries(std::vector<entry> entries) -> void;
 auto get_entries() -> const std::vector<entry>&;
 auto run_entry(const std::string& id) -> bool;
 } // namespace cata::lua_action_menu

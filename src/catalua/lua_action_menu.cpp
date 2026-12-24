@@ -62,6 +62,8 @@ auto register_entry(const entry_options& opts) -> void {
 
 auto clear_entries() -> void { entries_storage().clear(); }
 
+auto set_entries(std::vector<entry> entries) -> void { entries_storage() = std::move(entries); }
+
 auto get_entries() -> const std::vector<entry>& { return entries_storage(); }
 
 auto run_entry(const std::string& id) -> bool {

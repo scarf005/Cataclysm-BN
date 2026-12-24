@@ -36,6 +36,8 @@ struct widget_options {
 
 auto register_widget(const widget_options& opts) -> void;
 auto clear_widgets() -> void;
+/// Puts back widgets that get_widgets returned.
+auto set_widgets(std::vector<widget_entry> widgets) -> void;
 auto get_widgets() -> const std::vector<widget_entry>&;
 auto find_widget(std::string_view id) -> const widget_entry*;
 } // namespace cata::lua_sidebar_widgets

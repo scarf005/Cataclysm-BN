@@ -57,6 +57,10 @@ auto register_widget(const widget_options& opts) -> void {
 
 auto clear_widgets() -> void { widgets_storage().clear(); }
 
+auto set_widgets(std::vector<widget_entry> widgets) -> void {
+    widgets_storage() = std::move(widgets);
+}
+
 auto get_widgets() -> const std::vector<widget_entry>& { return widgets_storage(); }
 
 auto find_widget(const std::string_view id) -> const widget_entry* {

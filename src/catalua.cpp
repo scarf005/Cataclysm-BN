@@ -44,6 +44,7 @@ constexpr int LUA_API_VERSION = 2;
 #include "item_factory.h"
 #include "json.h"
 #include "catalua/lua_action_menu.h"
+#include "catalua/lua_reload.h"
 #include "catalua/lua_sidebar_widgets.h"
 #include "magic/magic.h"
 #include "map/map.h"
@@ -52,6 +53,7 @@ constexpr int LUA_API_VERSION = 2;
 #include "messages.h"
 #include "mod_manager.h"
 #include "mutation.h"
+#include "output.h"
 #include "utils/path_info.h"
 #include "player_activity.h"
 #include "math/point.h"
@@ -146,15 +148,21 @@ void show_lua_console()
 void reload_lua_code()
 {
     cata::lua_state &state = *DynamicDataLoader::get_instance().lua;
-    const auto &packs = world_generator->active_world->info->active_mod_order;
     try {
-        cata::lua_action_menu::clear_entries();
-        const int lua_mods = init::load_main_lua_scripts( state, packs );
-        add_msg( m_good, _( "Reloaded %1$d lua mods." ), lua_mods );
-    } catch( std::runtime_error &e ) {
-        debugmsg( "%s", e.what() );
+        const auto notes = reload_mods( state );
+        add_msg( m_good, _( "Reloaded %1$d lua mods." ), notes.mods );
+        if( !notes.added.empty() ) {
+            add_msg( m_warning, _( "Restart the game to use these new callbacks: %s" ),
+                     enumerate_as_string( notes.added ) );
+        }
+        if( !notes.kept.empty() ) {
+            add_msg( m_warning,
+                     _( "These callbacks are gone or changed their form.  Their old code runs until you restart the game: %s" ),
+                     enumerate_as_string( notes.kept ) );
+        }
+    } catch( const std::exception &e ) {
+        debugmsg( "The old Lua code still runs, because the new code failed to load: %s", e.what() );
     }
-    clear_mod_being_loaded( state );
     // Refresh the cached flag so worker threads immediately see any change to
     // on_mapgen_postprocess hook registration caused by the reload.
     refresh_mapgen_postprocess_hook_presence( state );
@@ -335,6 +343,7 @@ void init_global_state_tables( lua_state &state, const std::vector<mod_id> &modl
     it["mod_storage"] = mod_storage;
     it["hook_test_results"] = lua.create_table();
     it["on_every_x_hooks"] = std::vector<cata::on_every_x_hooks>();
+    it["script_hooks"] = lua.create_table();
     gt["hooks"] = hooks;
 
     // Runtime infrastructure
@@ -343,49 +352,9 @@ void init_global_state_tables( lua_state &state, const std::vector<mod_id> &modl
     gt["mod_storage"] = make_readonly_table( lua, mod_storage );
     gt["hooks"] = make_readonly_table( lua, hooks );
 
-    // item functions
-    gt["iuse_functions"] = lua.create_table();
-    gt["iwieldable_functions"] = lua.create_table();
-    gt["iwearable_functions"] = lua.create_table();
-    gt["iequippable_functions"] = lua.create_table();
-    gt["istate_functions"] = lua.create_table();
-    gt["iconsume_functions"] = lua.create_table();
-    gt["imelee_functions"] = lua.create_table();
-    gt["iranged_functions"] = lua.create_table();
-    gt["itrap_functions"] = lua.create_table();
-    gt["addiction_functions"] = lua.create_table();
-    gt["examine_functions"] = lua.create_table();
-    gt["examine_checks"] = lua.create_table();
-    gt["harvest_functions"] = lua.create_table();
-    gt["activity_functions"] = lua.create_table();
-
-    gt["recipe_functions"] = lua.create_table();
-    gt["construction_functions"] = lua.create_table();
-
-    // dialogue callbacks, keyed by the id of the talk topic the selected response leads to
-    gt["dialogue_functions"] = lua.create_table();
-
-    // bionic/mutation functions
-    gt["bionic_functions"] = lua.create_table();
-    gt["mutation_functions"] = lua.create_table();
-    gt["horde_behaviours"] = lua.create_table();
-
-    // mapgen functions
-    gt["mapgen_functions"] = lua.create_table();
-
-    // monster / npc functions
-    gt["monster_ai_functions"] = lua.create_table();
-    gt["monster_attitude_functions"] = lua.create_table();
-    gt["monster_functions"] = lua.create_table();
-    gt["monster_attack_functions"] = lua.create_table();
-    gt["npc_ai_functions"] = lua.create_table();
-
-    // enchanter functions
-    gt["enchanter_can_make"] = lua.create_table();
-    gt["enchanter_can_use_on"] = lua.create_table();
-
-    // spell functions
-    gt["spell_functions"] = lua.create_table();
+    for( const auto &table : callback_tables ) {
+        gt[table.name] = lua.create_table();
+    }
 
     // hooks
     cata::define_hooks( state );
@@ -828,19 +797,19 @@ void reg_lua_icallback_actors( lua_state &state, Item_factory &ifactory )
 {
     sol::state &lua = state.lua;
 
-    const sol::table iuse_funcs = lua.globals()["game"]["iuse_functions"];
-    const sol::table iwieldable_funcs = lua.globals()["game"]["iwieldable_functions"];
-    const sol::table iwearable_funcs = lua.globals()["game"]["iwearable_functions"];
-    const sol::table iequippable_funcs = lua.globals()["game"]["iequippable_functions"];
-    const sol::table istate_funcs = lua.globals()["game"]["istate_functions"];
-    const sol::table iconsume_funcs = lua.globals()["game"]["iconsume_functions"];
-    const sol::table imelee_funcs = lua.globals()["game"]["imelee_functions"];
-    const sol::table iranged_funcs = lua.globals()["game"]["iranged_functions"];
-    const sol::table itrap_funcs = lua.globals()["game"]["itrap_functions"];
-    const sol::table monster_funcs = lua.globals()["game"]["monster_functions"];
-    const sol::table spell_funcs = lua.globals()["game"]["spell_functions"];
+    const auto iuse_funcs = live_functions( lua, "iuse_functions" );
+    const auto iwieldable_funcs = live_functions( lua, "iwieldable_functions" );
+    const auto iwearable_funcs = live_functions( lua, "iwearable_functions" );
+    const auto iequippable_funcs = live_functions( lua, "iequippable_functions" );
+    const auto istate_funcs = live_functions( lua, "istate_functions" );
+    const auto iconsume_funcs = live_functions( lua, "iconsume_functions" );
+    const auto imelee_funcs = live_functions( lua, "imelee_functions" );
+    const auto iranged_funcs = live_functions( lua, "iranged_functions" );
+    const auto itrap_funcs = live_functions( lua, "itrap_functions" );
+    const auto monster_funcs = live_functions( lua, "monster_functions" );
+    const auto spell_funcs = live_functions( lua, "spell_functions" );
 
-    const sol::table recipe_funcs = lua.globals()["game"]["recipe_functions"];
+    const auto recipe_funcs = live_functions( lua, "recipe_functions" );
 
     auto it = iuse_funcs.begin();
     while( it != iuse_funcs.end() ) {
@@ -880,7 +849,7 @@ void reg_lua_icallback_actors( lua_state &state, Item_factory &ifactory )
     }
 
     // Before the JSON loads, which names the attacks by id.
-    const auto mattack_funcs = sol::table( lua.globals()["game"]["monster_attack_functions"] );
+    const auto mattack_funcs = live_functions( lua, "monster_attack_functions" );
     for( const auto &ref : mattack_funcs ) {
         std::string key;
         try {
@@ -1095,7 +1064,7 @@ void reg_lua_icallback_actors( lua_state &state, Item_factory &ifactory )
     }
 
     // --- bionic callback registration ---
-    const sol::table bionic_funcs = lua.globals()["game"]["bionic_functions"];
+    const auto bionic_funcs = live_functions( lua, "bionic_functions" );
     {
         auto it = bionic_funcs.begin();
         while( it != bionic_funcs.end() ) {
@@ -1123,7 +1092,7 @@ void reg_lua_icallback_actors( lua_state &state, Item_factory &ifactory )
     }
 
     // --- mutation callback registration ---
-    const sol::table mutation_funcs = lua.globals()["game"]["mutation_functions"];
+    const auto mutation_funcs = live_functions( lua, "mutation_functions" );
     {
         auto it = mutation_funcs.begin();
         while( it != mutation_funcs.end() ) {
@@ -1287,7 +1256,7 @@ void run_on_every_x_hooks( lua_state &state )
                     entry.functions.begin(), entry.functions.end(),
             [&entry]( auto & func ) {
                 try {
-                    sol::protected_function_result res = func();
+                    sol::protected_function_result res = func.run();
                     check_func_result( res );
                     // erase function only if it returns a boolean AND it's false
                     return res.get_type() == sol::type::boolean && !res.get<bool>();

@@ -37,6 +37,7 @@
 #include "language.h"
 #include "loading_ui.h"
 #include "utils/lru_cache.h"
+#include "catalua/lua_reload.h"
 #include "catalua/lua_sidebar_widgets.h"
 #include "map/emit.h"
 #include "map/map_feature_descriptions.h"
@@ -899,6 +900,7 @@ auto init::load_main_lua_scripts( cata::lua_state &state, const std::vector<mod_
         cata::set_mod_being_loaded( state, mod );
         cata::run_mod_main_script( state, mod );
     }
+    cata::mark_script_hooks( state.lua );
     const auto loaded = std::ranges::distance( range );
     panel_manager::get_manager().sync_lua_panels();
     return loaded;

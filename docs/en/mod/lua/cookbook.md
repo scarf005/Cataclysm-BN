@@ -1325,3 +1325,25 @@ local function log_corpse_species( item )
     end
 end
 ```
+
+## Reloading Lua while the game runs
+
+Edit a Lua file, then bind and press the `Reload Lua Code` key, or run `gdebug.reload_lua_code()` in the Lua
+console. The game runs `preload.lua` and `main.lua` of every mod again, and reads each file that they `require`
+from disk. Items, monsters, traps, furniture and activities that already exist use the new functions.
+
+If a file has an error, the game reports it and all the old code stays in use.
+
+What stays the same:
+
+- `game.mod_storage` keeps its values. A value that `preload.lua` sets counts only if the world has none yet.
+- `game.mod_runtime` keeps the values that the scripts do not set again.
+- Hooks run once. A hook that a callback added in the middle of the game stays, too.
+
+What needs a restart. The game names the callbacks in a message:
+
+- A new name in a table that JSON refers to, such as `game.iuse_functions`, or a new field such as `can_use`.
+- A function that you removed, or changed from a function to a table. Its old code runs until then.
+
+What needs a restart without a message: JSON files, `finalize.lua`, and everything in a table of callbacks that
+is not a function. A reload does not run the `on_game_load` hooks.

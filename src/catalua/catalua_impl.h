@@ -5,8 +5,14 @@
 
 namespace cata {
 struct on_every_x_hooks {
+    struct entry {
+        sol::protected_function run;
+        /// Whether a script registered it while the mods loaded, so that it does so again in a
+        /// reload.
+        bool from_script = false;
+    };
     time_duration interval;
-    std::vector<sol::protected_function> functions;
+    std::vector<entry> functions;
 };
 
 /**

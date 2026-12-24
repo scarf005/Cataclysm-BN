@@ -28,3 +28,23 @@ game.itrap_functions["tr_test_lua_table"] = {
   on_trigger = note_target("on"),
   on_trigger_aftermath = note_target("after"),
 }
+
+-- For tests/mcp/lua_reload_test.cpp. Each callback notes that it ran.
+---@generic T
+---@param what string
+---@param result T
+---@return fun(): T
+local note_run = function(what, result)
+  return function()
+    _G.reload_test_ran = what .. ":old"
+    return result
+  end
+end
+require("reload_counter")
+game.iuse_functions["test_reload"] = note_run("use", 0)
+game.examine_functions["test_reload"] = note_run("examine", nil)
+game.activity_functions["test_reload"] = note_run("activity", nil)
+game.itrap_functions["test_reload"] = note_run("trap", true)
+game.monster_attack_functions["test_reload"] = note_run("attack", true)
+-- A test edits this file by setting this code.
+if _G.reload_test_code then assert(load(_G.reload_test_code))() end
