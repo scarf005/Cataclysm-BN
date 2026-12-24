@@ -6,6 +6,7 @@
 #include "effect.h"
 #include "game.h"
 #include "item.h"
+#include "map/lightmap.h"
 #include "map/map.h"
 #include "map_helpers.h"
 #include "monster.h"
@@ -13,6 +14,7 @@
 #include "output.h"
 #include "player_helpers.h"
 #include "state_helpers.h"
+#include "timed_event.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -64,9 +66,13 @@ struct fixed_square {
         clear_all_state();
         build_test_map(ter_id("t_floor"));
         g->place_player(at);
-        get_map().invalidate_map_cache(0);
-        get_map().build_map_cache(0, true);
-        get_map().update_visibility_cache(0);
+        // The light word is part of what the panels print. An earlier case can have left an
+        // artifact's light in the event queue, and `build_test_map` does not build the lightmap.
+        g->timed_events = timed_event_manager{};
+        set_time(calendar::turn_zero);
+        const auto light = get_map().ambient_light_at(at + tripoint_east);
+        REQUIRE(
+            get_light_level(std::max(1.0f, LIGHT_AMBIENT_LIT - light + 1.0f)).first == "very dark");
     }
 };
 
