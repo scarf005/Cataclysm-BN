@@ -3,6 +3,7 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_presentation.h"
 #include "engine_client/engine_client_session.h"
 #include "engine_client/game_session.h"
 #include "game.h"
@@ -157,6 +158,7 @@ struct fixture {
         avatar_x = 0;
         authority.set_world_capture(&capture_test_world);
     }
+    ~fixture() { presentation::collect(false); }
     /// Feed `text`, then stop at the next native input. Ending without queued input ends the
     /// server for good, so every step but the last must submit a command.
     auto pump(const std::string& text) -> bool {

@@ -96,6 +96,8 @@ struct watched_session {
         patch_with(&ec::world::capture_patch);
         publish();
     }
+    /// A session starts to collect facts, and a later test would publish what is left of them.
+    ~watched_session() { ec::presentation::collect(false); }
     /// Publishes the patches of `patch` from now on, with the oracle on.
     auto patch_with(const ec::world_patch_fn patch) -> void {
         patches = std::make_shared<ec::patch_publisher>(&ec::world::capture_world, patch);
