@@ -832,6 +832,10 @@ static auto legend_of(const screen_state& state, const cell_view& view)
     for (const auto* const rows : {&facts.debug, &facts.mission, &facts.mission_names}) {
         std::ranges::copy(*rows, std::back_inserter(lines));
     }
+    // The zone the zone manager asked to show, when the cursor is on it.
+    if (!view.sZoneName.empty() && view.tripointZone.xy() == state.center.xy()) {
+        lines.push_back(string_format("%s %s", _("Zone:"), view.sZoneName));
+    }
     for (const auto& line :
          corner_facts_of(state.center, view.has_debug_vision, view.npcs_near_player)) {
         lines.push_back(line.text);

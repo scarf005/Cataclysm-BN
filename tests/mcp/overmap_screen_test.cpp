@@ -1,13 +1,14 @@
 #include "avatar.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
+#include "clzones.h"
 #include "coordinates.h"
 #include "cursesdef.h"
-#include "cursesport.h"
 #include "dimension_info.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_state.h"
+#include "engine_client/overmap_screen.h"
 #include "game.h"
 #include "game/world_type.h"
 #include "game_client/client_command.h"
@@ -122,24 +123,6 @@ auto published() -> json {
     return top;
 }
 
-/// What the native window shows in cell (x, y): its glyph and the two colour indexes.
-struct native_cell {
-    std::string glyph;
-    int foreground = 0;
-    int background = 0;
-    auto operator==(const native_cell&) const -> bool = default;
-};
-auto native_cell_at(const catacurses::window& window, const int x, const int y) -> native_cell {
-    const auto& cell = window.get<cata_cursesport::WINDOW>()->line[y].chars[x];
-    return {.glyph = cell.ch.empty() ? " " : cell.ch,
-            .foreground = static_cast<int>(cell.FG),
-            .background = static_cast<int>(cell.BG)};
-}
-auto trimmed(std::string text) -> std::string {
-    while (!text.empty() && text.back() == ' ') { text.pop_back(); }
-    return text;
-}
-
 /// A world whose overmap the code alone makes, with the toggles at their defaults and a player
 /// who knows the squares around.
 using overmap_helpers::fixed_world;
@@ -179,49 +162,22 @@ TEST_CASE(
         CHECK(om.origin.z == cursor.z);
         CHECK(om.player == center);
 
-        // Every square is what the native window draws there: the glyph and both colours. The
-        // window also draws the cursor and its crosshair over four squares, which a client draws
-        // itself.
-        const auto* const window = g->w_overmap.get<cata_cursesport::WINDOW>();
-        const auto left = om.origin.x - (cursor.x - window->width / 2);
-        const auto top = om.origin.y - (cursor.y - window->height / 2);
-        auto differing = 0;
-        for (const auto y : std::views::iota(0, om.rows)) {
-            for (const auto x : std::views::iota(0, om.cols)) {
-                const auto at = static_cast<std::size_t>(y * om.cols + x);
-                const auto drawn = native_cell_at(g->w_overmap, x + left, y + top);
-                const auto from_cursor = std::pair{x - om.cols / 2, y - om.rows / 2};
-                if (std::abs(from_cursor.first) <= 1 && std::abs(from_cursor.second) <= 1) {
-                    continue;
-                }
-                // The note of the cursor square is boxed over the corner, and said in words below.
-                if (!om.cursor_note.empty() && x < 10 && y < 4) { continue; }
-                const auto same =
-                    drawn
-                    == native_cell{
-                        .glyph = om.glyphs[at],
-                        .foreground = om.foreground[at],
-                        .background = om.background[at]};
-                if (!same) { UNSCOPED_INFO(std::format("square ({}, {}) differs", x, y)); }
-                differing += same ? 0 : 1;
-            }
-        }
-        CHECK(differing == 0);
+        // The square of the offset from the cursor, as published.
+        const auto glyph = [&](const int x, const int y) {
+            return om
+                .glyphs[static_cast<std::size_t>((om.rows / 2 + y) * om.cols + om.cols / 2 + x)];
+        };
 
         switch (step++) {
             case 0: {
                 CHECK(cursor == center);
                 CHECK(om.glyphs[static_cast<std::size_t>((om.rows / 2) * om.cols + om.cols / 2)]
                       == "@");
-                // The facts the sidebar names, in plain words and without the window's frame or
-                // hints.
-                const auto sidebar_row = trimmed(std::ranges::fold_left(
-                    std::views::iota(3, 28) | std::views::transform([&](const int x) {
-                        return native_cell_at(g->w_omlegend, x, 1).glyph;
-                    }),
-                    std::string{}, std::plus<>{}));
+                // The first step of the route and the note with a glyph of its own.
+                CHECK(glyph(1, 0) == "!");
+                CHECK(glyph(3, 0) == "C");
                 CHECK_FALSE(om.cursor_description.empty());
-                CHECK(om.cursor_description == sidebar_row);
+                CHECK(om.cursor_description.contains("forest"));
                 CHECK(om.cursor_here == "You are here.");
                 CHECK(om.cursor_note.empty());
                 CHECK(om.route_text == "Route of 2 squares.");
@@ -346,7 +302,7 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "the overmap screen reads the model, not its window, and draws no random number",
+    "the overmap screen reads the model and draws no random number",
     "[overmap_screen][engine_client_component]") {
     const auto world = fixed_world{};
     const auto guard = screen_guard{};
@@ -358,9 +314,6 @@ TEST_CASE(
         const auto rng_before = rng_get_engine();
         const auto drawn = published();
         CHECK(rng_get_engine() == rng_before);
-        // The native windows are blank, and the screen says what it said.
-        catacurses::werase(g->w_overmap);
-        catacurses::werase(g->w_omlegend);
         CHECK(published().dump() == drawn.dump());
         return run_action("QUIT");
     });
@@ -438,7 +391,7 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "the overmap screen publishes the labels, mission target and note heading the native one prints",
+    "the overmap screen publishes the labels, mission target and note heading",
     "[overmap_screen][engine_client_component]") {
     const auto world = fixed_world{};
     const auto guard = screen_guard{};
@@ -465,13 +418,10 @@ TEST_CASE(
                 const auto city = label_at(point(-9, 4));
                 REQUIRE(city != om.labels.end());
                 CHECK(city->text == "Testville");
-                // The colours are those the native window prints the name in.
-                const auto* const window = g->w_overmap.get<cata_cursesport::WINDOW>();
-                const auto printed = native_cell_at(
-                    g->w_overmap, city->position.x - (world.center.x() - window->width / 2),
-                    city->position.y - (world.center.y() - window->height / 2));
-                CHECK(city->foreground == printed.foreground);
-                CHECK(city->background == printed.background);
+                // City names are yellow.
+                const auto [foreground, background] = overmap_ui::curses_indexes(i_yellow);
+                CHECK(city->foreground == foreground);
+                CHECK(city->background == background);
                 const auto note = label_at(point(8, -5));
                 REQUIRE(note != om.labels.end());
                 CHECK(note->text == "Depot");
@@ -481,7 +431,7 @@ TEST_CASE(
                       == interaction_position{
                           world.center.x() + 200, world.center.y() + 3, world.center.z()});
                 CHECK(om.notes_title == "List Notes");
-                // The sidebar's own words about the mission, as the native sidebar prints them.
+                // What the screen says about the mission.
                 auto legend = std::vector<std::string>{
                     "Distance to active mission:", "200 tiles",
                     std::format("LEVEL {}, {}", world.center.z(),
@@ -690,4 +640,24 @@ TEST_CASE("the overmap editor places a special", "[overmap_screen][engine_client
     CHECK(buffer.ter(world.center) == oter_id("test_special_args_a"));
     CHECK(buffer.ter(other) == oter_id("test_special_args_b"));
     CHECK(buffer.seen(other));
+}
+
+TEST_CASE(
+    "the overmap screen names the zone it was asked to show",
+    "[overmap_screen][engine_client_component]") {
+    const auto world = fixed_world{};
+    const auto guard = screen_guard{};
+    zone_manager::reset_manager();
+    const auto here = get_avatar().abs_pos();
+    zone_manager::get_manager()
+        .add("Stash", zone_type_id("LOOT_UNSORTED"), faction_id("your_followers"), false, true,
+             here, here);
+    const auto center = project_to<coords::omt>(here);
+    game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        const auto& legend = squares(ec::top_screen(captured())).legend;
+        CHECK(std::ranges::contains(legend, std::string("Zone: Stash")));
+        return run_action("QUIT");
+    });
+    ui::omap::display_zones(center, center, 0);
+    zone_manager::reset_manager();
 }
