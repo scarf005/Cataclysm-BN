@@ -160,3 +160,26 @@ TEST_CASE("a lua sound needs no source", "[lua]") {
                sol::script_pass_on_error)
             .valid());
 }
+
+TEST_CASE("a lua volume is text in dB or a plain number", "[lua]") {
+    clear_all_state();
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    const auto heard = [&](const std::string& volume) {
+        return lua.safe_script(
+            "return gapi.get_heard_volume(TripointBubMs.new(62, 60, 0), " + volume + ")",
+            sol::script_pass_on_error);
+    };
+
+    const auto text = heard("'60 dB'");
+    const auto number = heard("60");
+    REQUIRE(text.valid());
+    REQUIRE(number.valid());
+    CHECK(text.get<int>() == number.get<int>());
+    CHECK(heard("'90 dB'").get<int>() > text.get<int>());
+
+    for (const auto* const wrong :
+         {"'60'", "'60dB'", "'60 dBA'", "'loud'", "60.5", "99999", "nil"}) {
+        CAPTURE(wrong);
+        CHECK_FALSE(heard(wrong).valid());
+    }
+}

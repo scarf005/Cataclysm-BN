@@ -148,6 +148,45 @@ auto lua_add_timed_event( const sol::table &opts ) -> void
     }
 }
 
+auto lua_integer( const sol::object &value ) -> std::optional<int>
+{
+    if( value.get_type() != sol::type::number ) {
+        return std::nullopt;
+    }
+    const auto number = value.as<double>();
+    if( std::trunc( number ) != number ) {
+        return std::nullopt;
+    }
+    // Casting an out-of-range value (which includes infinities) to int is
+    // undefined behavior, so reject it instead of wrapping it around.
+    if( number < static_cast<double>( std::numeric_limits<int>::min() ) ||
+        number > static_cast<double>( std::numeric_limits<int>::max() ) ) {
+        return std::nullopt;
+    }
+    return static_cast<int>( number );
+}
+
+/// Decibels of a volume from Lua: text such as "60 dB", or a plain number from older scripts.
+auto decibels_from_lua( const sol::object &value ) -> short
+{
+    auto decibels = std::optional<int> {};
+    if( value.get_type() == sol::type::string ) {
+        const auto text = value.as<std::string>();
+        const auto *const end = text.data() + text.size();
+        auto number = 0;
+        const auto parsed = std::from_chars( text.data(), end, number );
+        if( parsed.ec == std::errc{} && std::string_view( parsed.ptr, end ) == " dB" ) {
+            decibels = number;
+        }
+    } else {
+        decibels = lua_integer( value );
+    }
+    if( !decibels || !std::in_range<short>( *decibels ) ) {
+        throw std::invalid_argument( "a volume must be text such as \"60 dB\", or a whole number of decibels" );
+    }
+    return static_cast<short>( *decibels );
+}
+
 /// Makes a sound that creatures can hear, from the options table of gapi.sound.
 auto lua_sound( const sol::table &opts ) -> void
 {
@@ -156,7 +195,7 @@ auto lua_sound( const sol::table &opts ) -> void
     } );
     cata::reject_unknown_options( "gapi.sound", opts, known );
     auto event = sound_event{
-        .volume = opts.get<short>( "volume" ),
+        .volume = decibels_from_lua( opts.get<sol::object>( "volume" ) ),
         .origin = opts.get<tripoint_bub_ms>( "pos" ),
         .category = io::string_to_enum<sounds::sound_t>( opts.get<std::string>( "category" ) ),
         .description = opts.get_or<std::string>( "text", "" ),
@@ -635,24 +674,6 @@ auto event_type_from_string( const std::string &name ) -> event_type
 auto is_reserved_event( const event_type type ) -> bool
 {
     return type == event_type::game_start || type == event_type::game_over;
-}
-
-auto lua_integer( const sol::object &value ) -> std::optional<int>
-{
-    if( value.get_type() != sol::type::number ) {
-        return std::nullopt;
-    }
-    const auto number = value.as<double>();
-    if( std::trunc( number ) != number ) {
-        return std::nullopt;
-    }
-    // Casting an out-of-range value (which includes infinities) to int is
-    // undefined behavior, so reject it instead of wrapping it around.
-    if( number < static_cast<double>( std::numeric_limits<int>::min() ) ||
-        number > static_cast<double>( std::numeric_limits<int>::max() ) ) {
-        return std::nullopt;
-    }
-    return static_cast<int>( number );
 }
 
 auto character_id_from_lua( const sol::object &value ) -> std::optional<int>
@@ -1222,12 +1243,13 @@ void cata::detail::reg_game_api( sol::state &lua )
     luna::set_fx( lib, "play_ambient_variant_sound", &sfx::play_ambient_variant_sound );
     DOC( "Plays an audio clip until the activity of the avatar ends. Creatures do not hear it." );
     luna::set_fx( lib, "play_activity_sound", &sfx::play_activity_sound );
-    DOC( "Volume in percent at which the avatar hears a sound of `volume` dB from `pos`." );
-    luna::set_fx( lib, "get_heard_volume", []( const tripoint_bub_ms & pos, int volume ) -> int {
-        return sfx::get_heard_volume( pos, volume );
+    DOC( "Volume in percent at which the avatar hears a sound of `volume`, such as `\"60 dB\"`, from `pos`." );
+    luna::set_fx( lib, "get_heard_volume", []( const tripoint_bub_ms & pos,
+    const sol::object & volume ) -> int {
+        return sfx::get_heard_volume( pos, decibels_from_lua( volume ) );
     } );
     DOC( "Makes a sound that creatures hear and react to." );
-    DOC( "Options: `pos`, `volume` in dB, `category` such as `activity`, `text` to describe it, `id` and `variant` of the audio clip, and `source`, the Character or Monster who makes it." );
+    DOC( "Options: `pos`, `volume` such as `\"60 dB\"`, `category` such as `activity`, `text` to describe it, `id` and `variant` of the audio clip, and `source`, the Character or Monster who makes it." );
     luna::set_fx( lib, "sound", &lua_sound );
     DOC( "Queues an event for later. Options: `type` such as `spawn_wyrms` or `temple_open`, `delay`, a TimeDuration, `pos`, the TripointAbsSm it happens at instead of the place of the avatar, and `once` to skip it if one of its type waits already." );
     luna::set_fx( lib, "add_timed_event", &lua_add_timed_event );
