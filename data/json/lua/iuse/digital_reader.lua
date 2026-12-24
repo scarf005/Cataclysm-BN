@@ -14,7 +14,6 @@ local flag_encrypted = JsonFlagId.new("MC_ENCRYPTED")
 local flag_fix_farsight = JsonFlagId.new("FIX_FARSIGHT")
 local flag_has_data = JsonFlagId.new("MC_HAS_DATA")
 local morale_music = MoraleTypeDataId.new("morale_music")
-local no_body_part = BodyPartTypeIntId.new(BodyPartTypeId.NULL_ID())
 local skill_computer = SkillId.new("computer")
 local trait_hyperopic = MutationBranchId.new("HYPEROPIC")
 local trait_illiterate = MutationBranchId.new("ILLITERATE")
@@ -56,7 +55,8 @@ function Character:can_read_screen()
     self:tell({ kind = MsgType.info, text = locale.gettext("You cannot read a computer screen.") })
     return false
   end
-  local has_help = self:worn_with_flag(flag_fix_farsight, no_body_part)
+  local any_body_part = BodyPartTypeIntId.new(BodyPartTypeId.NULL_ID())
+  local has_help = self:worn_with_flag(flag_fix_farsight, any_body_part)
     or self:has_effect(effect_contacts)
     or self:has_bionic(bionic_eye_optic)
   if self:has_trait(trait_hyperopic) and not has_help then
