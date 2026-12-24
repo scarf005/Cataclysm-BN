@@ -617,3 +617,26 @@ TEST_CASE("pipes added to an open overmap join its grids", "[dimension][fluid]")
 
     CHECK(fluid_grid::grid_at(at).contains(at + point_south));
 }
+
+/// The save writes what this character has seen of an overmap. It must not write only that, and
+/// lose the note, for one that another character saved.
+TEST_CASE("a new character's note on a saved overmap stays", "[dimension][save][notes]") {
+    clear_all_state();
+    const auto first = get_avatar().get_save_id();
+    const auto two = two_dimensions();
+    const auto restore = on_out_of_scope([&] {
+        get_avatar().set_save_id(first);
+        forget_overmaps();
+    });
+    const auto at = get_avatar().abs_omt_pos() + point(2, 0);
+    get_overmapbuffer(dimension_id()).get_om_global(at);
+    REQUIRE(g->save(false));
+    forget_overmaps();
+    get_avatar().set_save_id("second" + get_pid_string());
+    get_overmapbuffer(dimension_id()).add_note(at, "theirs");
+
+    REQUIRE(two.go(two.other));
+    REQUIRE(two.go(dimension_id()));
+
+    CHECK(get_overmapbuffer(dimension_id()).note(at) == "theirs");
+}
