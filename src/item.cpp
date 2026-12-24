@@ -15,7 +15,6 @@
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "catalua/catalua_icallback_actor.h"
-#include "catalua/lua_use_options.h"
 #include "catalua/consume_callbacks.h"
 #include "catalua/lua_use_options.h"
 #include "character.h"

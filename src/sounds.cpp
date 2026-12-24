@@ -2917,6 +2917,8 @@ void sounds::reset_sounds()
     map.m_sound_cache.sound_instances.clear();
     sound_markers.clear();
     map.m_sound_cache.sound_list_filtered.clear();
+    // Without this, an old count can reach the limit in the middle of the next turn, which drops its sounds.
+    map.m_sound_cache.sounds_this_turn = 0;
     sound_batch_floodfill_que.clear();
 }
 
