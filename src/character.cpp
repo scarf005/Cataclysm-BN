@@ -124,6 +124,7 @@
 #include "weather/weather_gen.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <climits>
 #include <cmath>
@@ -9546,7 +9547,8 @@ mutation_category_id Character::get_highest_category() const
 namespace
 {
 
-auto trait_generation = 0;
+// Workers that make a map give NPCs their mutations.
+auto trait_generation = std::atomic<int> { 0 };
 
 } // namespace
 
