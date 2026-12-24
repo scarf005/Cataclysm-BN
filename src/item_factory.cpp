@@ -1011,7 +1011,6 @@ void Item_factory::add_item_type( const itype &def )
 
 void Item_factory::init()
 {
-    add_iuse( "ARTIFACT", &iuse::artifact );
     add_iuse( "AUTOCLAVE", &iuse::autoclave );
     add_iuse( "BOLTCUTTERS", &iuse::boltcutters );
     add_iuse( "CRAFT", &iuse::craft );

@@ -1,0 +1,22 @@
+// Copies of the items that tests/mcp/lua_device_uses_test.cpp uses.
+[
+  { "type": "TOOL", "id": "test_lighter", "copy-from": "lighter", "name": "TEST lighter" },
+  { "type": "TOOL", "id": "test_firecracker", "copy-from": "firecracker", "name": "TEST firecracker" },
+  { "type": "TOOL", "id": "test_molotov_lit", "copy-from": "molotov_lit", "name": "TEST molotov" },
+  { "type": "TOOL", "id": "test_fire_grenade", "copy-from": "grenade_inc_act", "name": "TEST fire grenade" },
+  { "type": "TOOL_ARMOR", "id": "test_gas_mask", "copy-from": "mask_gas", "name": "TEST gas mask" },
+  { "type": "TOOL_ARMOR", "id": "test_scuba_tank", "copy-from": "small_scuba_tank", "name": "TEST tank" },
+  {
+    "type": "TOOL_ARMOR",
+    "id": "test_scuba_tank_on",
+    "copy-from": "small_scuba_tank_on",
+    "name": "TEST tank (on)",
+    "revert_to": "test_scuba_tank",
+  },
+  { "type": "GENERIC", "id": "test_cage", "copy-from": "chicken_cage", "name": "TEST cage" },
+  { "type": "TOOL", "id": "test_tow_cable", "copy-from": "hd_tow_cable", "name": "TEST tow cable" },
+  { "type": "vehicle_part", "id": "test_tow_cable", "copy-from": "hd_tow_cable", "item": "test_tow_cable" },
+  { "type": "TOOL", "id": "test_radio_control", "copy-from": "radiocontrol", "name": "TEST radio control" },
+  { "type": "TOOL", "id": "test_radio_car_on", "copy-from": "radio_car_on", "name": "TEST radio car" },
+  { "type": "TOOL", "id": "test_vehicle_remote", "copy-from": "remotevehcontrol", "name": "TEST vehicle remote" },
+]

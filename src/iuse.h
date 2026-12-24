@@ -38,20 +38,11 @@ int fish_trap( player *, item *, bool, const tripoint_bub_ms & );
 // Helper for validating a potential taget of robot control
 bool robotcontrol_can_target( player *, const monster & );
 
-// MACGUFFINS
-
-
 int autoclave( player *, item *, bool, const tripoint_bub_ms & );
 
 
 int craft( player *, item *, bool, const tripoint_bub_ms & );
 
-
-// ARTIFACTS
-/* This function is used when an artifact is activated.
-   It examines the item's artifact-specific properties.
-   See artifact.h for a list.                        */
-int artifact( player *, item *, bool, const tripoint_bub_ms & );
 
 // Helper for listening to music, might deserve a better home, but not sure where.
 void play_music( player &p, const tripoint_bub_ms &source, int volume, int max_morale );

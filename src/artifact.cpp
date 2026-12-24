@@ -664,14 +664,14 @@ it_artifact_tool::it_artifact_tool()
     artifact->dream_msg_met    = artifact_dream_data[static_cast<int>( ACR_NULL )].msg_met;
     artifact->dream_freq_unmet = artifact_dream_data[static_cast<int>( ACR_NULL )].freq_unmet;
     artifact->dream_freq_met   = artifact_dream_data[static_cast<int>( ACR_NULL )].freq_met;
-    use_methods.emplace( "ARTIFACT", use_function( "ARTIFACT", &iuse::artifact ) );
+    use_methods.emplace( "ARTIFACT", item_controller->usage_from_string( "ARTIFACT" ) );
 }
 
 it_artifact_tool::it_artifact_tool( const JsonObject &jo )
 {
     tool = cata::make_value<islot_tool>();
     artifact = cata::make_value<islot_artifact>();
-    use_methods.emplace( "ARTIFACT", use_function( "ARTIFACT", &iuse::artifact ) );
+    use_methods.emplace( "ARTIFACT", item_controller->usage_from_string( "ARTIFACT" ) );
     deserialize( jo );
     set_artifact_origin( *this );
 }
