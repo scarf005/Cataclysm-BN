@@ -510,7 +510,7 @@
     "name": { "str": "test grenadier" },
     "description": "This monster exists only for testing purposes.",
     "death_drops": {},
-    "starting_ammo": { "bot_gasbomb_hack": 2 },
+    "starting_ammo": { "bot_gasbomb_hack": 2, "test_timed_bomb": 1 },
     "death_function": ["DETONATE"],
   },
   {

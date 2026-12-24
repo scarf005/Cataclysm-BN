@@ -226,8 +226,8 @@ auto cata::detail::reg_monster_attacks(sol::usertype<item>& ut) -> void {
 }
 
 auto cata::detail::reg_monster_attacks(sol::usertype<itype>& ut) -> void {
-    DOC("What this item turns into when it is used, such as a lit bomb, or nil. Keys: `target` and `charges`, how many it starts with, its maximum if the user sets a timer.");
-    DOC_RETURNS("{ target: ItypeId, charges: integer }?");
+    DOC("What this item turns into when it is used, such as a lit bomb, or nil. Keys: `target`, `charges`, how many it starts with, its maximum if the user sets a timer, and `target_charges`, the number in JSON even then, -1 if there is none.");
+    DOC_RETURNS("{ target: ItypeId, charges: integer, target_charges: integer }?");
     luna::set_fx(
         ut, "get_transform",
         [](const itype& type, sol::this_state lua) -> sol::optional<sol::table> {
@@ -235,7 +235,8 @@ auto cata::detail::reg_monster_attacks(sol::usertype<itype>& ut) -> void {
             if (!change) { return sol::nullopt; }
             return sol::state_view(lua).create_table_with(
                 "target", change->target, "charges",
-                change->set_timer ? change->target->maximum_charges() : change->ammo_qty);
+                change->set_timer ? change->target->maximum_charges() : change->ammo_qty,
+                "target_charges", change->ammo_qty);
         });
     DOC("How many tiles away the explosion of this lit bomb is dangerous. Nil if it is no lit bomb.");
     luna::set_fx(ut, "get_blast_radius", &blast_radius);

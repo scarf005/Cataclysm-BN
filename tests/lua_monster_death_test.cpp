@@ -3,12 +3,14 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "debug.h"
+#include "engine_client/message_feed.h"
 #include "event/kill_tracker.h"
 #include "game.h"
 #include "item.h"
 #include "map/map.h"
 #include "map_helpers.h"
 #include "memory_fast.h"
+#include "messages.h"
 #include "mondeath.h"
 #include "monster.h"
 #include "morale_types.h"
@@ -199,25 +201,50 @@ TEST_CASE("a hallucination leaves nothing", "[monster][lua][mdeath]") {
     CHECK(count_items_at(mon.bub_pos(), is_corpse) == 0);
 }
 
-/// It carries two bombs and drops up to three, so it must drop these two, lit, and a corpse that
-/// has none left.
+/// It carries three bombs and drops up to three, so it must drop exactly these, lit, with the
+/// charges of the game for a known bomb and those of JSON for any other. They are as old as the
+/// cataclysm. The corpse remembers that it has none left.
 TEST_CASE("a dying grenadier drops the bombs that it has left", "[monster][lua][mdeath]") {
     clear_all();
+    calendar::turn = calendar::start_of_cataclysm + 1_days;
     auto& mon = spawn_east("mon_test_grenadier", 30);
     const auto keep = g->shared_from(mon);
     const auto pos = mon.bub_pos();
     mon.set_hp(0);
     CHECK(capture_debugmsg_during([&] { mon.die(nullptr); }).empty());
-    CHECK(
-        count_items_at(
-            pos,
-            [](const item& it) -> bool {
-                return it.typeId() == itype_id("gasbomb_act") && it.is_active() && it.charges == 20;
-            })
-        == 2);
+    const auto count_lit = [&](const std::string& type, const int charges) -> int {
+        return count_items_at(pos, [&](const item& it) -> bool {
+            return it.typeId() == itype_id(type) && it.is_active() && it.charges == charges
+                && it.birthday() == calendar::start_of_cataclysm;
+        });
+    };
+    CHECK(count_lit("gasbomb_act", 20) == 2);
+    CHECK(count_lit("smokebomb_act", 7) == 1);
     CHECK(count_items_at(
               pos, [](const item& it) -> bool { return it.is_corpse() && it.has_var("no_ammo"); })
           == 1);
+}
+
+/// The dancers become hulks. The game tells the end of the music once for each living monster.
+TEST_CASE("the music stops for every living monster", "[monster][lua][mdeath]") {
+    clear_all();
+    calendar::turn = calendar::turn_zero + 12_hours;
+    auto& dancer = spawn_east("mon_zombie_dancer", 5);
+    spawn_east("mon_test_zombie", 7);
+    spawn_east("mon_test_zombie", 9);
+    const auto dead = spawn_dead(1);
+    g->reset_light_level();
+    auto& here = get_map();
+    here.invalidate_map_cache(0);
+    here.build_map_cache(0);
+    here.update_visibility_cache(0);
+    REQUIRE(get_avatar().sees(*dead));
+    Messages::clear_messages();
+    mdeath::run("JACKSON", *dead);
+    CHECK(dancer.type->id == mtype_id("mon_zombie_hulk"));
+    CHECK(
+        std::ranges::count(Messages::feed_since({}), "The music stops!", &Messages::feed_entry::text)
+        == 3);
 }
 
 TEST_CASE("a glowing boomer covers whoever stands next to it", "[monster][lua][mdeath]") {
@@ -260,7 +287,8 @@ TEST_CASE("the jabberwock makes a sharp sword vorpal", "[monster][lua][mdeath]")
 }
 
 /// The engine asks for GUILT when the avatar kills a monster with that flag. The morale loss is 50
-/// for the first kill, half of that after 50 kills and nothing from 100 on.
+/// for the first kill and falls to nothing at 100 kills. The product is cut to a whole number, and
+/// in single precision 90% of 50 is just below 45.
 TEST_CASE("the avatar feels less guilty with each kill", "[monster][lua][mdeath]") {
     clear_all();
     auto& you = get_avatar();
@@ -277,6 +305,14 @@ TEST_CASE("the avatar feels less guilty with each kill", "[monster][lua][mdeath]
         }
     };
     SECTION("first kill") { CHECK(kill(2, -10) == -50); }
+    SECTION("after 10 kills") {
+        kills_so_far(10);
+        CHECK(kill(2, -10) == -44);
+    }
+    SECTION("after 30 kills") {
+        kills_so_far(30);
+        CHECK(kill(2, -10) == -34);
+    }
     SECTION("after 50 kills") {
         kills_so_far(50);
         CHECK(kill(2, -10) == -25);

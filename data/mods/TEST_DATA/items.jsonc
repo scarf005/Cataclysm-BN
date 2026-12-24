@@ -663,6 +663,21 @@
   },
   {
     "type": "GENERIC",
+    "id": "test_timed_bomb",
+    "copy-from": "gasbomb",
+    "name": "TEST timed bomb",
+    "description": "A bomb whose timer the user sets, for test purposes",
+    "use_action": {
+      "type": "transform",
+      "target": "smokebomb_act",
+      "active": true,
+      "set_timer": true,
+      "target_charges": 7,
+      "menu_text": "Arm bomb",
+    },
+  },
+  {
+    "type": "GENERIC",
     "id": "test_sharp_sword",
     "name": "TEST sharp sword",
     "description": "A sword that cuts far better than it bashes, for test purposes",

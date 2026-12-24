@@ -278,11 +278,14 @@ end
 
 ---@param params MonsterDeathParams
 function deaths.JACKSON(params)
-  for _, dancer in ipairs(gapi.get_monsters_if({ type_ids = { mon_zombie_dancer } })) do
-    dancer:poly(mon_zombie_hulk)
-    dancer:remove_effect(effect_ai_controlled)
+  for _, critter in ipairs(gapi.get_monsters_if({})) do
+    if critter:get_type() == mon_zombie_dancer then
+      critter:poly(mon_zombie_hulk)
+      critter:remove_effect(effect_ai_controlled)
+    end
+    -- Once for each monster that lives, dancer or not.
+    params.monster:show({ text = locale.gettext("The music stops!"), type = MsgType.warning })
   end
-  params.monster:show({ text = locale.gettext("The music stops!"), type = MsgType.warning })
 end
 
 -- Only the last one of its kind frees the avatar and leaves an artifact.
@@ -425,7 +428,7 @@ local function light_bomb(id)
   local bomb = drone_bombs[id:str()]
   if bomb then return { type = ItypeId.new(bomb.type), charges = bomb.charges } end
   local lit = id:obj():get_transform()
-  return lit and { type = lit.target, charges = lit.charges }
+  return lit and { type = lit.target, charges = lit.target_charges }
 end
 
 ---Picks up to this many of the bombs that the monster still carries, each with the same chance.
@@ -485,7 +488,9 @@ function deaths.DETONATE(params)
   monster:leave_corpse()
   local map = gapi.get_map()
   for _, bomb in ipairs(bombs) do
-    local lit = gapi.create_item(bomb.type, bomb.charges)
+    local age = gapi.current_turn() - gapi.start_of_cataclysm()
+    local lit = gapi.create_old_item({ type = bomb.type, age = age })
+    lit.charges = bomb.charges
     lit:activate()
     map:add_item(monster:get_pos_ms(), lit)
   end
@@ -594,13 +599,14 @@ function deaths.GUILT(params)
     gapi.add_msg(MsgType.bad, fill(locale.gettext("You feel guilty for killing %s."), monster:name(1)))
   end
 
-  -- Each kill makes the next one easier.
-  local left = most_guilty_kills - kills
-  local penalty = 50 * left // most_guilty_kills
+  -- Each kill makes the next one easier. The share is rounded to single precision, which decides
+  -- whether a product such as 50 * 0.9 ends just below a whole number: 10 kills leave 44, not 45.
+  local share = 1.0 - string.unpack("f", string.pack("f", kills / most_guilty_kills))
+  local penalty = math.floor(50 * share)
   if monster:in_species(species_zombie) then penalty = you:ease_zombie_guilt(penalty) end
-  local duration = TimeDuration.from_minutes(30) * left / most_guilty_kills
-  local decay_start = TimeDuration.from_minutes(3) * left / most_guilty_kills
-  you:add_morale(morale_killed_monster, -penalty, -(250 * left // most_guilty_kills), duration, decay_start, false)
+  local duration = TimeDuration.from_turns(math.floor(TimeDuration.from_minutes(30):to_turns() * share))
+  local decay_start = TimeDuration.from_turns(math.floor(TimeDuration.from_minutes(3):to_turns() * share))
+  you:add_morale(morale_killed_monster, -penalty, -math.floor(250 * share), duration, decay_start, false)
 end
 
 return deaths
