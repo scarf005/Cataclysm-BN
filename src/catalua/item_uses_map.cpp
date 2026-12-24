@@ -2,25 +2,31 @@
 
 #include "avatar.h"
 #include "catalua/catalua_coord.h"
+#include "catalua/lua_options.h"
 #include "catalua_bindings_utils.h"
 #include "catalua_luna_doc.h"
 #include "coordinates.h"
 #include "item.h"
 #include "magic/magic.h"
 #include "magic/spellbook_callback.h"
+#include "map/map.h"
 #include "map/submap_load_manager.h"
 #include "overmap/overmap_ui.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "player.h"
 #include "popup.h"
+#include "trap.h"
 #include "type_id.h"
 #include "ui.h"
 #include "uistate.h"
+#include "vehicle/vehicle.h"
 
+#include <array>
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -67,6 +73,58 @@ auto query_spells(uilist& menu, const sol::table& spells) -> int {
     return menu.ret;
 }
 
+/// Puts a new vehicle on the map, from the options table of Map:place_vehicle.
+auto place_vehicle(map& here, const sol::table& opts) -> sol::optional<wrapped_vehicle> {
+    static constexpr auto known = std::to_array<std::string_view>(
+        {"pos", "prototype", "fuel", "folds_into"});
+    cata::reject_unknown_options("Map:place_vehicle", opts, known);
+    constexpr auto undamaged = 0;
+    auto* const veh = here.add_vehicle(
+        vproto_id(opts.get<std::string>("prototype")), opts.get<tripoint_bub_ms>("pos"), 0_degrees,
+        opts.get_or("fuel", 0), undamaged, false, false, true);
+    if (veh == nullptr) { return sol::nullopt; }
+    const auto folded = opts.get<sol::optional<itype_id>>("folds_into");
+    if (folded && !veh->is_foldable()) {
+        veh->tags.insert("convertible");
+        veh->tags.insert("convertible:" + folded->str());
+    }
+    return wrapped_vehicle{.pos = veh->bub_ms_location(), .v = veh};
+}
+
+/// Emits a field, from the options table of Map:emit_field.
+auto emit_field(map& here, const sol::table& opts) -> void {
+    static constexpr auto known = std::to_array<std::string_view>({"pos", "source", "scale"});
+    cata::reject_unknown_options("Map:emit_field", opts, known);
+    here.emit_field(
+        opts.get<tripoint_bub_ms>("pos"), opts.get<emit_id>("source"), opts.get_or("scale", 1.0f));
+}
+
+auto reg_map_methods(sol::state& lua) -> void {
+    auto here = lua.get<sol::usertype<map>>("Map");
+    DOC("Puts a new, undamaged vehicle on the map, unlocked and with its keys. Returns nil if it has no room.");
+    DOC("Options: `pos`, `prototype`, the id of the vehicle in JSON, `fuel`, how full its tanks and batteries are in percent, 0 if left out, and `folds_into`, the item that it can be folded into if its parts cannot fold.");
+    DOC_PARAMS(
+        "opts: { pos: TripointBubMs, prototype: string, fuel: integer?, folds_into: ItypeId? }");
+    luna::set_fx(here, "place_vehicle", &place_vehicle);
+    DOC("Lets an emission from JSON put its fields on a tile once, as a monster or a furniture with this emission would. The field flows on to the tiles around when one is full.");
+    DOC("Options: `pos`, `source` and `scale`, which multiplies the amount and is 1 if left out.");
+    DOC_PARAMS("opts: { pos: TripointBubMs, source: FieldEmitId, scale: number? }");
+    luna::set_fx(here, "emit_field", &emit_field);
+    DOC("Sets off the trap on a tile, with this creature as its victim.");
+    DOC_PARAMS("pos: TripointBubMs", "victim: Creature");
+    luna::set_fx(
+        here, "trigger_trap_at",
+        [](const map& m, const tripoint_bub_ms& pos, Creature& victim) -> void {
+            m.tr_at(pos).trigger(pos, &victim);
+        });
+
+    auto trap_type = lua.get<sol::usertype<trap>>("TrapRaw");
+    DOC("How far the trap reaches from its middle, in tiles. 0 for a trap of one tile.");
+    luna::set_fx(trap_type, "get_radius", [](const trap& tr) -> int {
+        return tr.get_trap_radius();
+    });
+}
+
 } // namespace
 
 auto cata::item_uses_map::reg_game_api(luna::userlib& lib) -> void {
@@ -86,6 +144,7 @@ auto cata::item_uses_map::reg_overmapbuffer(luna::userlib& lib) -> void {
 }
 
 auto cata::item_uses_map::reg_methods(sol::state& lua) -> void {
+    reg_map_methods(lua);
     auto search = lua.get<sol::usertype<omt_find_params>>("OmtFindParams");
     DOC("Shows a text while the next search runs.");
     luna::set_fx(

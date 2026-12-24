@@ -348,14 +348,14 @@ end
 function deaths.GAS(params)
   local monster = params.monster
   monster:make_burst_noise({ volume = "80 dB" })
-  gapi.get_map():emit_field(monster:get_pos_ms(), FieldEmitId.new("emit_toxic_blast"))
+  gapi.get_map():emit_field({ pos = monster:get_pos_ms(), source = FieldEmitId.new("emit_toxic_blast") })
 end
 
 ---@param params MonsterDeathParams
 function deaths.SMOKEBURST(params)
   local monster = params.monster
   monster:make_burst_noise({ volume = "80 dB" })
-  gapi.get_map():emit_field(monster:get_pos_ms(), FieldEmitId.new("emit_smoke_blast"))
+  gapi.get_map():emit_field({ pos = monster:get_pos_ms(), source = FieldEmitId.new("emit_smoke_blast") })
 end
 
 ---@param params MonsterDeathParams
@@ -369,7 +369,7 @@ function deaths.FUNGALBURST(params)
     return
   end
   monster:make_burst_noise({ volume = "90 dB", text = locale.gettext("a %s explodes!") })
-  map:emit_field(pos, FieldEmitId.new("emit_fungal_blast"))
+  map:emit_field({ pos = pos, source = FieldEmitId.new("emit_fungal_blast") })
 end
 
 ---Whether the weapon cuts well enough and is large enough to become vorpal.

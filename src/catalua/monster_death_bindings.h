@@ -2,7 +2,6 @@
 
 #include "catalua_luna.h"
 
-class map;
 class monster;
 struct mtype;
 
@@ -10,7 +9,6 @@ struct mtype;
 /// registered.
 namespace cata::detail {
 
-auto reg_monster_deaths(sol::usertype<map>& ut) -> void;
 auto reg_monster_deaths(sol::usertype<monster>& ut) -> void;
 auto reg_monster_deaths(sol::usertype<mtype>& ut) -> void;
 

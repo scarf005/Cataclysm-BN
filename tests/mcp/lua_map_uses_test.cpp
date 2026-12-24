@@ -3,13 +3,16 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
+#include "debug.h"
 #include "game_client/client_memory.h"
 #include "input.h"
 #include "item.h"
 #include "item/digital_media.h"
 #include "item/iteminfo_query.h"
 #include "itype.h"
+#include "iuse.h"
 #include "magic/magic.h"
+#include "map/map.h"
 #include "map_helpers.h"
 #include "mcp/client_screen_support.h"
 #include "monster.h"
@@ -19,9 +22,13 @@
 #include "player_activity.h"
 #include "ret_val.h"
 #include "state_helpers.h"
+#include "trap.h"
 #include "type_id.h"
 #include "uistate.h"
+#include "vehicle/vehicle.h"
+#include "vehicle/vpart_position.h"
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <set>
@@ -464,4 +471,167 @@ TEST_CASE("a spellbook teaches the chosen spell", "[iuse][lua][magic]") {
     you.add_effect(efftype_id("blind"), 1_hours);
     CHECK_FALSE(reads("2"));
     you.magic = pimpl<known_magic>();
+}
+
+/// The middle of a wide trap lies further away than the chosen tile, and its edge is another trap.
+TEST_CASE("a wide trap covers the tiles around its middle", "[iuse][lua][trap]") {
+    auto& you = start_state();
+    auto& here = get_map();
+    const auto id = GENERATE("test_wide_trap_kit", "test_wide_trap_kit_copied");
+    CAPTURE(id);
+    auto& kit = give(id);
+    const auto middle = you.bub_pos() + point(2, 0);
+    const auto traps = [&](const std::string& type) {
+        const auto tiles = here.points_in_radius(you.bub_pos(), 4);
+        return std::ranges::count_if(tiles, [&](const tripoint_bub_ms& tile) {
+            return here.tr_at(tile).id == trap_str_id(type);
+        });
+    };
+
+    CHECK(use({.tool = kit}) == 0);
+    here.ter_set(middle, ter_id("t_test_indestructible_wall"));
+    CHECK(use({.tool = kit, .keys = "l"}) == 0);
+    CHECK(traps("tr_test_wide") == 0);
+    CHECK(traps("tr_test_edge") == 0);
+
+    here.ter_set(middle, ter_id("t_dirt"));
+    you.set_moves(100);
+    CHECK(use({.tool = kit, .keys = "l"}) == 1);
+    CHECK(you.get_moves() == 60);
+    CHECK(here.tr_at(middle).id == trap_str_id("tr_test_wide"));
+    CHECK(traps("tr_test_edge") == 8);
+    CHECK(you.knows_trap(middle));
+    CHECK(you.knows_trap(middle + point(1, 1)));
+
+    // The next kit finds the traps of the first one.
+    CHECK(use({.tool = give(id), .keys = "l"}) == 0);
+    CHECK(traps("tr_test_edge") == 8);
+}
+
+TEST_CASE("a trap needs a fitting tile", "[iuse][lua][trap]") {
+    auto& you = start_state();
+    auto& here = get_map();
+    auto& wire = give("test_wire_kit");
+    const auto tile = you.bub_pos() + point(1, 0);
+    const auto wall = ter_id("t_test_indestructible_wall");
+    const auto is_set = [&] { return here.tr_at(tile).id == trap_str_id("tr_test_edge"); };
+
+    here.ter_set(tile + point(0, -1), wall);
+    here.ter_set(tile + point(1, 1), wall);
+    CHECK(use({.tool = wire, .keys = "l"}) == 0);
+    CHECK_FALSE(is_set());
+
+    here.ter_set(tile + point(0, 1), wall);
+    you.set_underwater(true);
+    CHECK(use({.tool = wire, .keys = "l"}) == 0);
+    you.set_underwater(false);
+    // The tile of the user.
+    CHECK(use({.tool = wire, .keys = "."}) == 0);
+    CHECK_FALSE(is_set());
+
+    // A trap that nobody saw goes off, and stays the only one.
+    here.trap_set(tile, trap_str_id("tr_test_snare_light"));
+    REQUIRE_FALSE(you.knows_trap(tile));
+    CHECK(use({.tool = wire, .keys = "l"}) == 0);
+    CHECK(you.has_effect(efftype_id("lightsnare")));
+    CHECK_FALSE(is_set());
+
+    here.remove_trap(tile);
+    CHECK(use({.tool = wire, .keys = "l"}) == 1);
+    CHECK(is_set());
+}
+
+/// Who has no shovel is not asked, and who does not answer leaves the trap in the open.
+TEST_CASE("a trap can be buried", "[iuse][lua][trap]") {
+    auto& you = start_state();
+    auto& here = get_map();
+    auto& mine = give("test_mine_kit");
+    const auto tile = you.bub_pos() + point(1, 0);
+    here.ter_set(tile, ter_id("t_dirt"));
+    const auto places = [&](const std::string& keys) {
+        here.remove_trap(tile);
+        you.set_moves(100);
+        CHECK(use({.tool = mine, .keys = keys}) == 1);
+        return here.tr_at(tile).id.str();
+    };
+
+    CHECK(places("lY") == "tr_test_edge");
+    CHECK(you.get_moves() == 0);
+    give("test_digger");
+    CHECK(places("l") == "tr_test_edge");
+    CHECK(places("lN") == "tr_test_edge");
+    CHECK(places("lY") == "tr_test_snare_light");
+    CHECK(you.get_moves() == 30);
+    CHECK(you.knows_trap(tile));
+
+    // Nobody digs in a floor.
+    here.ter_set(tile, ter_id("t_floor"));
+    CHECK(places("lY") == "tr_test_edge");
+}
+
+TEST_CASE("a folded vehicle takes its place on the map", "[iuse][lua][vehicle]") {
+    auto& you = start_state();
+    auto& here = get_map();
+    auto& folded = give("test_folded_vehicle");
+    auto& other = give("test_folded_vehicle");
+    const auto vehicle_here = [&]() -> vehicle* {
+        return veh_pointer_or_null(here.veh_at(you.bub_pos()));
+    };
+
+    CHECK(use({.tool = folded}) == 0);
+    CHECK(vehicle_here() == nullptr);
+
+    give("test_pipe");
+    you.set_moves(100);
+    CHECK(use({.tool = folded}) == 1);
+    CHECK(you.get_moves() == 40);
+    auto* const veh = vehicle_here();
+    REQUIRE(veh != nullptr);
+    CHECK(veh->type == vproto_id("test_unfolded_vehicle"));
+    CHECK(veh->tags.contains("convertible"));
+    CHECK(veh->tags.contains("convertible:test_folded_vehicle"));
+    CHECK(veh->fuel_left(itype_id("battery")) > 0);
+    CHECK(you.in_vehicle);
+
+    // The first one is in the way of the second.
+    CHECK(use({.tool = other}) == 0);
+    CHECK(here.get_vehicles().size() == 1);
+
+    here.unboard_vehicle(you.bub_pos());
+    clear_vehicles();
+    you.set_underwater(true);
+    CHECK(use({.tool = other}) == 0);
+    you.set_underwater(false);
+    CHECK(vehicle_here() == nullptr);
+}
+
+/// A stack emits for each of its charges only if its JSON says so.
+TEST_CASE("fumes grow with the charges of an item", "[iuse][lua][emit]") {
+    auto& you = start_state();
+    auto& here = get_map();
+    const auto fumes_of = [&](const std::string& id) {
+        clear_fields(you.bub_pos().z());
+        auto pills = item::spawn(itype_id(id), calendar::turn, 3);
+        CHECK(use({.tool = *pills}) == 1);
+        auto sum = 0;
+        for (const auto& tile : here.points_in_radius(you.bub_pos(), 3)) {
+            sum += here.get_field_intensity(tile, field_type_id("test_fd_nonflammable"));
+        }
+        return sum;
+    };
+    CHECK(fumes_of("test_fuming_pill") == 3);
+    CHECK(fumes_of("test_fuming_pill_alike") == 1);
+}
+
+/// A use that counts charges is an error on an item without them, and then counts none.
+TEST_CASE("an item without charges cannot scale its fumes", "[iuse][lua][emit]") {
+    const auto* const emits = itype_id("test_fuming_pill")->get_use("emit_actor");
+    REQUIRE(emits != nullptr);
+    const auto report_for = [&](const std::string& id) {
+        return capture_debugmsg_during([&] {
+            emits->get_actor_ptr()->clone()->finalize(itype_id(id));
+        });
+    };
+    CHECK(report_for("test_fuming_pill").empty());
+    CHECK_THAT(report_for("test_pipe"), Catch::Contains("scale_qty"));
 }
