@@ -4,7 +4,6 @@
 #include "catalua_sol.h"
 
 #include <cstddef>
-#include <iterator>
 #include <stdexcept>
 
 auto cata::read_tiles(const sol::object& list) -> std::vector<tripoint_bub_ms> {
@@ -20,9 +19,10 @@ auto cata::read_tiles(const sol::object& list) -> std::vector<tripoint_bub_ms> {
         if (!pos) { refuse(); }
         result.push_back(*pos);
     }
-    // A table with named entries is not a list.
-    if (static_cast<std::size_t>(std::distance(entries.begin(), entries.end())) != result.size()) {
-        refuse();
-    }
+    // A table with named entries is not a list. std::distance would copy the iterators, and every
+    // copy takes its entries off the Lua stack when it ends.
+    auto total = std::size_t{0};
+    for ([[maybe_unused]] const auto& entry : entries) { ++total; }
+    if (total != result.size()) { refuse(); }
     return result;
 }
