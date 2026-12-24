@@ -1068,6 +1068,8 @@ bool game::start_game()
                 // this point; no dimension travel has occurred, so primary == active.
                 MAPBUFFER.clear();
                 get_overmapbuffer( current_dimension_id_ ).clear();
+                // There is no place to prepare, so look for another one first.
+                continue;
             } else {
                 return false;
             }

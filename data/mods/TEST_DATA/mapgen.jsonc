@@ -47,6 +47,22 @@
     "flags": ["NO_ROTATE"],
   },
   {
+    "type": "overmap_terrain",
+    "id": "test_start_unplaced",
+    "name": "start location that nothing places",
+    "sym": "x",
+    "color": "white",
+    "see_cost": 2,
+    "flags": ["NO_ROTATE"],
+  },
+  {
+    "type": "start_location",
+    "id": "test_sloc_unplaced",
+    "name": "Unplaced (boarded up)",
+    "terrain": ["test_start_unplaced"],
+    "flags": ["BOARDED"],
+  },
+  {
     "type": "overmap_special",
     "id": "test_special_args",
     "overmaps": [
@@ -129,7 +145,7 @@
   {
     "type": "mapgen",
     "method": "json",
-    "om_terrain": ["test_special_args_b"],
+    "om_terrain": ["test_special_args_b", "test_start_unplaced"],
     "object": { "fill_ter": "t_fragile_floor" },
   },
 ]
