@@ -4,11 +4,12 @@
     build-scripts/run-test-parts.py out/build/linux-full/tests/cata_test-mcp \\
         out/build/linux-full/tests/cata_test-mcp-messages
 
-The cases of one source file stay together and in order, as they may share an expensive state. Only a
-file that is longer than a fair share is cut. The files that need a compute device run with software
-GPU compute, all others with CPU compute. At the end the script prints the failures of all parts and
-checks that every case ran. Each part but the first holds a job of the GNU make job pool that
-MAKEFLAGS names, if any (--jobserver-auth=fifo:PATH), so tests and compilers share the CPU.
+The cases of one source file stay together and in order, as they may share an expensive state. Only
+a file that is longer than a fair share is cut. The files that need a compute device run with
+software GPU compute, all others with CPU compute. At the end the script prints the failures of all
+parts and checks that every case ran. With --cases it runs and checks only the cases that a file
+names. Each part but the first holds a job of the GNU make job pool that MAKEFLAGS names, if any
+(--jobserver-auth=fifo:PATH), so tests and compilers share the CPU.
 """
 
 import argparse
@@ -127,6 +128,20 @@ def list_cases(program):
     if twice:
         sys.exit(f"{program}: two cases are named {twice[0]}")
     return [(file, exact) for (file, _), exact in zip(cases, names)]
+
+
+def select_cases(listed, path):
+    """The listed cases that the file names, one exact name on each line."""
+    names = [line.strip() for line in path.read_text().splitlines() if line.strip()]
+    if not names:
+        sys.exit(f"{path}: names no case")
+    known = {name for cases in listed.values() for _, name in cases}
+    unknown = [name for name in dict.fromkeys(names) if name not in known]
+    if unknown:
+        sys.exit("\n".join(f"{path}: no case is named {name}" for name in unknown))
+    wanted = set(names)
+    return {program: [case for case in cases if case[1] in wanted]
+            for program, cases in listed.items()}
 
 
 def pattern(name):
@@ -365,6 +380,9 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("program", nargs="+", help="test programs")
     parser.add_argument("-n", "--parts", type=int, default=4)
+    parser.add_argument("--cases", type=pathlib.Path,
+                        help="run only the cases that this file names, one exact name on each line, "
+                             "as --list-test-names-only prints them")
     parser.add_argument("--server", default=os.environ.get("EXP_SERVER"),
                         help="exp-server that calculates for the tests (default: EXP_SERVER)")
     parser.add_argument("--seed", type=int, default=424242)
@@ -387,6 +405,8 @@ def main():
     except (OSError, ValueError):
         known = {}
     listed = {os.path.abspath(p): list_cases(os.path.abspath(p)) for p in args.program}
+    if args.cases:
+        listed = select_cases(listed, args.cases)
     total = sum(known.get(n, UNKNOWN_SECONDS) for cases in listed.values() for _, n in cases)
     limit = total / args.parts / 4
     units = [u for p, cases in listed.items() for u in make_units(p, cases, known, limit)]
