@@ -10,6 +10,7 @@
 #include "game/bodypart.h"
 #include "calendar.h"
 #include "catalua_bindings.h"
+#include "catalua/catalua_bindings_examine_tiles.h"
 #include "catalua_bindings_utils.h"
 #include "catalua/catalua_coord.h"
 #include "catalua/catalua_impl.h"
@@ -2010,6 +2011,8 @@ void cata::detail::reg_character( sol::state &lua )
         SET_FX( add_perk );
         SET_FX( remove_perk );
         SET_FX( has_perk );
+
+        reg_character_tile_use( ut );
     }
 #undef UT_CLASS // #define UT_CLASS Character
 
@@ -2150,6 +2153,9 @@ void cata::detail::reg_npc( sol::state &lua )
         DOC( "Sets the first topic of the npc's chatbin. Note that some circumstances may cause this to not be the first topic used, such as player allies." );
 
         luna::set_fx( ut, "set_first_topic", []( UT_CLASS & npchar, const std::string & str ) -> void { npchar.chatbin.first_topic = str; } );
+
+        DOC( "Id of its NPC class, such as `NC_DOCTOR`." );
+        luna::set_fx( ut, "get_class_id", []( const UT_CLASS & npchar ) -> std::string { return npchar.myclass.str(); } );
 
         DOC( "Triggers the npc menu to open." );
         luna::set_fx( ut, "npc_menu", []( UT_CLASS & npchar, sol::optional<bool> force ) -> void { g->npc_menu( npchar, force.value_or( false ) ); } );

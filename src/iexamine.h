@@ -13,6 +13,7 @@
 #include "type_id.h"
 
 class item;
+struct map_data_common_t;
 class player;
 
 using seed_tuple = std::tuple<itype_id, std::string, int>;
@@ -115,4 +116,9 @@ void portal( player &p, const tripoint_bub_ms &examp );
 } //namespace iexamine
 
 using iexamine_function = void ( * )( player &, const tripoint_bub_ms & );
+namespace iexamine
+{
+/// Whether examining `tile` runs the action of this name, written in C++ or in Lua.
+auto has_action( const map_data_common_t &tile, const std::string &name ) -> bool;
+} // namespace iexamine
 iexamine_function iexamine_function_from_string( const std::string &function_name );

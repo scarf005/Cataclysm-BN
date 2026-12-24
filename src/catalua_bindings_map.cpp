@@ -2,6 +2,7 @@
 #include "calendar.h"
 #include "catalua_bindings.h"
 #include "catalua_bindings_coords_common.h"
+#include "catalua/catalua_bindings_examine_tiles.h"
 #include "catalua_bindings_utils.h"
 #include "catalua/catalua_coord.h"
 #include "catalua/lua_items.h"
@@ -926,6 +927,8 @@ void cata::detail::reg_map( sol::state &lua )
         luna::set_fx( ut, "destroy", []( map & m, tripoint_bub_ms point, sol::optional<bool> silent ) { m.destroy( point, silent.value_or( false ) ); } );
         luna::set_fx( ut, "destroy_furn", []( map & m, tripoint_bub_ms point, sol::optional<bool> silent ) { m.destroy_furn( point, silent.value_or( false ) ); } );
         luna::set_fx( ut, "set_temperature", []( map & m, tripoint_bub_ms point, int temp ) { m.set_temperature( point, temp ); } );
+
+        reg_map_tile_use( ut );
     }
 
     // Register mapgen constructor surface to be used in Lua mapgen hooks.
@@ -1233,6 +1236,8 @@ void cata::detail::reg_distribution_grid( sol::state &lua )
         luna::set_fx( ut, "get_contents", &distribution_grid::get_contents );
         DOC( "Get power generation and consumption statistics for the grid" );
         luna::set_fx( ut, "get_power_stat", &distribution_grid::get_power_stat );
+        DOC( "The most that this grid can store, without the grids it is connected to." );
+        luna::set_fx( ut, "get_resource_capacity", &distribution_grid::get_resource_capacity );
     }
 
     {

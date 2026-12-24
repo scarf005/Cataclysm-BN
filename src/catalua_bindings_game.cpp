@@ -5,6 +5,7 @@
 #include "bionics.h"
 #include "cached_options.h"
 #include "catalua_bindings.h"
+#include "catalua/catalua_bindings_examine_tiles.h"
 #include "catalua_bindings_game_internal.h"
 #include "catalua_bindings_utils.h"
 #include "catalua/catalua_coord.h"
@@ -1550,6 +1551,7 @@ void cata::detail::reg_game_api( sol::state &lua )
 
     reg_game_api_creature_queries( lib );
     reg_game_api_world_helpers( lib );
+    reg_game_api_tile_use( lib );
 
     luna::finalize_lib( lib );
 }

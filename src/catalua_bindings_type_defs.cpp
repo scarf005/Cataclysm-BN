@@ -116,10 +116,10 @@ auto reg_tile_work( sol::usertype<Tile> &ut ) -> void
     } );
     DOC( "Whether examining it runs this action of the base game, such as `cardreader`." );
     luna::set_fx( ut, "has_examine_action", []( const Tile & tile, const std::string & name ) -> bool {
-        // Every action written in Lua shares one C++ function, so its own name tells them apart.
-        return tile.examine == &iexamine::lua_examine ? tile.examine_action_id == name
-        : tile.examine == iexamine_function_from_string( name );
+        return iexamine::has_action( tile, name );
     } );
+    DOC( "Text of `message` in its JSON, which some examine actions show. Empty if there is none." );
+    luna::set_fx( ut, "examine_message", []( const Tile & tile ) -> std::string { return tile.message.empty() ? std::string{} : _( tile.message ); } );
 }
 
 } // namespace
@@ -293,6 +293,8 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         luna::set_fx( ut, "scale_max", []( const UT_CLASS & x ) -> float { return x.scale_num.second; } );
         DOC( "Upper limit of the amount." );
         SET_MEMB_RO( max );
+        DOC( "Whether a harvest leaves this on the ground instead of taking it." );
+        SET_MEMB_RO( no_auto_pickup );
     }
 #undef UT_CLASS
 

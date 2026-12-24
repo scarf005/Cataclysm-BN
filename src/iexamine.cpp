@@ -4848,6 +4848,13 @@ void iexamine::multicooker( player &p, const tripoint_bub_ms &pos )
     }
 }
 
+auto iexamine::has_action( const map_data_common_t &tile, const std::string &name ) -> bool
+{
+    // Every action written in Lua shares one C++ function, so its own name tells them apart.
+    return tile.examine == &iexamine::lua_examine ? tile.examine_action_id == name
+           : tile.examine == iexamine_function_from_string( name );
+}
+
 /**
  * Given then name of one of the above functions, returns the matching function
  * pointer. If no match is found, defaults to iexamine::none but prints out a

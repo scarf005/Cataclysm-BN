@@ -8,6 +8,7 @@
 #include "player.h"
 #include "weather/weather_type.h"
 #include "catalua.h"
+#include "catalua/catalua_bindings_examine_tiles.h"
 #include "catalua_bindings_utils.h"
 #include "catalua/catalua_log.h"
 #include "catalua_luna.h"
@@ -1280,6 +1281,7 @@ void cata::reg_all_bindings( sol::state &lua )
     reg_mission_type( lua );
     reg_recipe( lua );
     reg_construction( lua );
+    reg_trap( lua );
     reg_coords_library( lua );
     reg_monster_type_ids( lua );
     reg_monster_groups( lua );
