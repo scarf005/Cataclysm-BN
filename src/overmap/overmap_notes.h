@@ -34,8 +34,21 @@ struct change_request {
 /// Take the notes of all levels from the server. Throws if it cannot read them.
 auto read(const copy& notes) -> void;
 
-/// Ask the server for a change. A refused one is shown to the player and leaves the copy as it was.
-/// Any thread may call it.
+/// Hold one around a change that a person asked for, so a refused one is shown to them. The game
+/// makes the other changes by itself, some many times in one walk, and those are only logged.
+class person_request {
+public:
+    person_request();
+    ~person_request();
+    person_request(const person_request&) = delete;
+    auto operator=(const person_request&) -> person_request& = delete;
+
+private:
+    bool outer;
+};
+
+/// Ask the server for a change. A refused one leaves the copy as it was, and is shown to the player
+/// if a person_request is held. Any thread may call it.
 auto change(const copy& notes, const change_request& wanted) -> void;
 
 /// Write the overmaps that have changed notes and no document in the world yet, into the open save.

@@ -41,6 +41,12 @@ auto told = viewer{};
 /// Where apply() waits for the reason of a refusal on its thread.
 thread_local auto* asked_by = static_cast<std::optional<std::string>*>(nullptr);
 
+/// A person_request is held.
+thread_local auto by_person = false;
+
+/// The server would take a change of such an overmap, and could not save it without its documents.
+auto not_loaded() -> std::string { return _("This part of the overmap could not be loaded."); }
+
 auto nobody() -> nlohmann::json { return {{"player", nullptr}, {"dimension", nullptr}}; }
 
 /// The character as the server names its documents.
@@ -72,6 +78,10 @@ auto tell(const world& in, const nlohmann::json& who) -> void {
 
 } // namespace
 
+person_request::person_request(): outer(std::exchange(by_person, true)) {}
+
+person_request::~person_request() { by_person = outer; }
+
 auto read(const copy& notes) -> void {
     const auto lock = std::lock_guard(copy_lock);
     const auto answer = g->get_active_world()->request(
@@ -89,8 +99,7 @@ auto change(const copy& notes, const change_request& wanted) -> void {
     const auto at = project_combine(notes.pos, wanted.at);
     auto refusal = std::string{};
     if (notes.load_failed) {
-        // The server would take it, and could not save it without the documents of the overmap.
-        refusal = _("This part of the overmap could not be loaded.");
+        refusal = not_loaded();
     } else {
         const auto lock = std::lock_guard(copy_lock);
         try {
@@ -108,8 +117,10 @@ auto change(const copy& notes, const change_request& wanted) -> void {
     if (refusal.empty()) { return; }
     if (asked_by) {
         *asked_by = refusal;
-    } else {
+    } else if (by_person) {
         calculation::tell_player(string_format(_("The note was not changed: %s"), refusal));
+    } else {
+        DebugLog(DL::Warn, DC::Main) << "A note was not changed: " << refusal;
     }
 }
 
@@ -151,6 +162,9 @@ auto apply(const client_change& wanted) -> std::optional<std::string> {
         return _("That square is in another dimension.");
     }
     auto& buffer = ACTIVE_OVERMAP_BUFFER;
+    // Its notes were not read, so it would seem to have none.
+    const auto* const om = buffer.get_existing(project_to<coords::om>(at.xy()));
+    if (om && om->failed_to_load()) { return not_loaded(); }
     const auto set = change.is_object() && change.contains("set");
     // The overmap screen offers the others only on a note, and the buffer ignores them without one.
     if (!set && !buffer.has_note(at)) { return _("There is no note on this square."); }

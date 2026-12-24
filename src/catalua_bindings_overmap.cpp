@@ -12,6 +12,7 @@
 #include "itype.h"
 #include "mongroup.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_notes.h"
 #include "overmap/overmap_types.h"
 #include "overmap/overmapbuffer.h"
 #include "type_id.h"
@@ -251,6 +252,8 @@ void cata::detail::reg_overmap( sol::state &lua )
     DOC( "Set a player note at the given position. Pass nil or empty string to clear." );
     luna::set_fx( lib, "set_note",
     []( const tripoint_abs_omt & pos, const sol::optional<std::string> &note_text ) -> void {
+        // A mod can call this from a menu of its own, so a refusal is shown.
+        const auto person = overmap_notes::person_request{};
         if( note_text.has_value() && !note_text->empty() )
         {
             get_active_overmapbuffer().add_note( pos, *note_text );

@@ -7,6 +7,7 @@
 #include "debug.h"
 #include "filesystem.h"
 #include "game.h"
+#include "game/map_constants.h"
 #include "npc.h"
 #include "overmap/overmap.h"
 #include "overmap/overmap_notes.h"
@@ -59,6 +60,20 @@ struct own_dimension {
 constexpr auto first = tripoint_abs_omt(10, 20, 0);
 constexpr auto second = tripoint_abs_omt(12, 20, 0);
 
+/// Put terrain that does not load where the overmap of `at` is saved, and open it.
+auto open_broken(const dimension_id& dimension, const tripoint_abs_omt& at) -> void {
+    auto* const world = g->get_active_world();
+    world->start_save_tx();
+    world->write_overmap(dimension.str(), project_to<coords::om>(at.xy()), [](std::ostream& out) {
+        out << "not an overmap";
+    });
+    world->commit_save_tx();
+    const auto opening = capture_debugmsg_during([&] {
+        get_overmapbuffer(dimension).get_om_global(at);
+    });
+    CHECK_THAT(opening, Catch::Matchers::Contains("failed to load"));
+}
+
 } // namespace
 
 /// A saved overmap that is not open must open for a question or a deletion, in every dimension.
@@ -106,11 +121,15 @@ TEST_CASE("a refused note change is shown and changes nothing", "[overmap][notes
         const auto screen = screen_guard{};
         g->get_active_world()->start_save_tx();
         const auto end_save = on_out_of_scope([] { g->get_active_world()->rollback_save_tx(); });
-        open_stack([&] { dim.buffer().add_note(first, "lost"); },
-                   [&](const snapshot_t&, const screen_view&) {
-                       shown = top_json().dump();
-                       return input_event(KEY_ESCAPE, input_event_t::keyboard);
-                   });
+        open_stack(
+            [&] {
+                const auto person = overmap_notes::person_request{};
+                dim.buffer().add_note(first, "lost");
+            },
+            [&](const snapshot_t&, const screen_view&) {
+                shown = top_json().dump();
+                return input_event(KEY_ESCAPE, input_event_t::keyboard);
+            });
     }
 
     CHECK_THAT(shown, Catch::Matchers::Contains("The note was not changed"));
@@ -217,13 +236,7 @@ TEST_CASE("a note on an overmap that did not load is refused", "[overmap][notes]
     using namespace client_screen_test;
     clear_all_state();
     const auto dim = own_dimension("broken");
-    auto* const world = g->get_active_world();
-    const auto pos = project_to<coords::om>(first.xy());
-    world->start_save_tx();
-    world->write_overmap(dim.id.str(), pos, [](std::ostream& out) { out << "not an overmap"; });
-    world->commit_save_tx();
-    const auto opening = capture_debugmsg_during([&] { dim.buffer().get_om_global(first); });
-    CHECK_THAT(opening, Catch::Matchers::Contains("failed to load"));
+    open_broken(dim.id, first);
 
     auto shown = std::string{};
     auto saved = false;
@@ -231,6 +244,7 @@ TEST_CASE("a note on an overmap that did not load is refused", "[overmap][notes]
         const auto screen = screen_guard{};
         open_stack(
             [&] {
+                const auto person = overmap_notes::person_request{};
                 dim.buffer().add_note(first, "lost");
                 saved = g->save(false);
             },
@@ -243,6 +257,55 @@ TEST_CASE("a note on an overmap that did not load is refused", "[overmap][notes]
     CHECK_THAT(shown, Catch::Matchers::Contains("The note was not changed"));
     CHECK_FALSE(dim.buffer().has_note(first));
     CHECK(saved);
+}
+
+/// The game makes notes by itself, of ore for one up to many times in one walk. A message for each
+/// refused one would wait for a key every time.
+TEST_CASE(
+    "automatic notes on an overmap that did not load wait for no key", "[overmap][notes][save]") {
+    using namespace client_screen_test;
+    clear_all_state();
+    const auto dim = own_dimension("automatic");
+    open_broken(dim.id, first);
+
+    auto waits = 0;
+    auto saved = false;
+    {
+        const auto screen = screen_guard{};
+        open_stack(
+            [&] {
+                for (const auto x : std::views::iota(0, 3)) {
+                    dim.buffer().add_note(first + point(x, 0), "Signs of iron ore nearby.");
+                }
+                saved = g->save(false);
+            },
+            [&](const snapshot_t&, const screen_view&) {
+                ++waits;
+                return input_event(KEY_ESCAPE, input_event_t::keyboard);
+            });
+    }
+
+    CHECK(waits == 0);
+    CHECK_FALSE(dim.buffer().has_note(first));
+    CHECK(saved);
+}
+
+/// The server lists the notes it has of an overmap that did not load, so a client can ask to delete
+/// or mark one. The answer gives the real reason, not that there is no note.
+TEST_CASE("a client's note change on a broken overmap says why", "[overmap][notes]") {
+    clear_all_state();
+    // Far from where other tests play, because the overworld keeps the broken file.
+    constexpr auto at = tripoint_abs_omt(61 * OMAPX + 10, 20, 0);
+    open_broken(g->get_current_dimension_id(), at);
+
+    const auto changes = std::vector<nlohmann::json>{
+        {{"set", "C:cache"}}, "delete", {{"danger", {{"on", true}, {"radius", 2}}}}};
+    for (const auto& change : changes) {
+        CAPTURE(change.dump());
+        const auto refusal =
+            overmap_notes::apply({.dimension = {}, .at = at, .change = change}).value_or("");
+        CHECK_THAT(refusal, Catch::Matchers::Contains("could not be loaded"));
+    }
 }
 
 /// The save only asks whether the character has a seen document. Reading a damaged one there

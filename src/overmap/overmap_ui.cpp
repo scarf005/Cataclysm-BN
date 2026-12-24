@@ -45,6 +45,7 @@
 #include "overmap.h"
 #include "overmap_label.h"
 #include "overmap_label_note.h"
+#include "overmap_notes.h"
 #include "overmap_place.h"
 #include "overmap_special.h"
 #include "overmap_types.h"
@@ -505,6 +506,7 @@ public:
         }
         _selected = menu->selected;
         if (_selected >= 0 && _selected < static_cast<int>(_notes->size())) {
+            const auto person = overmap_notes::person_request{};
             if (action == "DELETE_NOTE") {
                 if (ACTIVE_OVERMAP_BUFFER.has_note(note_location())
                     && query_confirm_delete(ask_when_deleting)) {
@@ -823,6 +825,7 @@ static void create_note(const tripoint_abs_omt& curs) {
 
     disable_ime();
 
+    const auto person = overmap_notes::person_request{};
     if (!esc_pressed && new_note.empty() && !old_note.empty()) {
         if (query_yn(_("Really delete note?"))) { ACTIVE_OVERMAP_BUFFER.delete_note(curs); }
     } else if (!esc_pressed && old_note != new_note) {
@@ -1322,6 +1325,7 @@ static auto display(const tripoint_abs_omt& orig, const draw_data_t& data = draw
             create_note(curs);
         } else if (action == "DELETE_NOTE") {
             if (ACTIVE_OVERMAP_BUFFER.has_note(curs) && query_yn(_("Really delete note?"))) {
+                const auto person = overmap_notes::person_request{};
                 ACTIVE_OVERMAP_BUFFER.delete_note(curs);
             }
         } else if (action == "LIST_NOTES") {

@@ -279,6 +279,8 @@ public:
     auto note(const tripoint_om_omt& p) const -> const std::string&;
     void add_note(const tripoint_om_omt& p, std::string message);
     void delete_note(const tripoint_om_omt& p);
+    /// Its terrain could not be read, so it is never saved.
+    auto failed_to_load() const -> bool { return load_failed; }
     void mark_note_dangerous(const tripoint_om_omt& p, int radius, bool is_dangerous);
 
     auto has_extra(const tripoint_om_omt& p) const -> bool;
