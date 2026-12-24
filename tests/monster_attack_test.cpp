@@ -8,8 +8,8 @@
 #include "item.h"
 #include "map_helpers.h"
 #include "mattack_common.h"
-#include "monattack.h"
 #include "monster.h"
+#include "monstergenerator.h"
 #include "mtype.h"
 #include "state_helpers.h"
 #include "type_id.h"
@@ -344,7 +344,7 @@ TEST_CASE("hearing protection blocks screecher daze", "[monster][sound]") {
     auto setup = setup_shriek_stun_test();
     REQUIRE(!setup.target.wear_item(item::spawn(protected_item), false));
 
-    REQUIRE(mattack::shriek_stun(&setup.screecher));
+    REQUIRE(MonsterGenerator::generator().run_attack("SHRIEK_STUN", setup.screecher));
 
     CHECK_FALSE(setup.target.has_effect(effect_dazed));
 }
@@ -352,7 +352,7 @@ TEST_CASE("hearing protection blocks screecher daze", "[monster][sound]") {
 TEST_CASE("screecher dazes unprotected targets", "[monster][sound]") {
     auto setup = setup_shriek_stun_test();
 
-    REQUIRE(mattack::shriek_stun(&setup.screecher));
+    REQUIRE(MonsterGenerator::generator().run_attack("SHRIEK_STUN", setup.screecher));
 
     CHECK(setup.target.has_effect(effect_dazed));
 }

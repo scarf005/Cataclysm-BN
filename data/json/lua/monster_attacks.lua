@@ -402,7 +402,7 @@ function attacks.GROW_VINE(params)
 end
 
 local entries = common.with_conditions(attacks, when)
-for _, group in ipairs({ "growth", "robots", "creatures", "strikes", "shots" }) do
+for _, group in ipairs({ "growth", "robots", "creatures", "strikes", "shots", "grabs", "spores", "habits", "devices" }) do
   for name, attack in pairs(require("lua/monster_attacks/" .. group)) do
     entries[name] = attack
   end

@@ -83,6 +83,12 @@ handlers = {
         }
     },
     {
+        "can_revive", []( LuaValue & val ) -> item_predicate {
+            const auto expected = val.as<bool>();
+            return [expected]( const item & it ) -> bool { return ( it.is_active() && it.can_revive() ) == expected; };
+        }
+    },
+    {
         "flags", []( LuaValue & val ) -> item_predicate {
             const auto flags = lua_value_to_set<flag_id>( val );
             return [flags]( const item & it ) -> bool {

@@ -13,14 +13,12 @@
    cost, the more 'slots' it takes up, and freq is how frequent they spawn. See `mongroupdef.cpp`
 4. If you want your monster to drop items, edit `monster_drops.json`. Make a new array for your
    monster type with all the map item groups it may carry, and a chance value for each.
-5. Your monster may have a special attack, a `monattack::function` reference. Edit `monattack.h` and
-   include the function in the class definition; edit `monstergenerator.cpp` and add the
-   translation, then edit `monattack.cpp` and define your function. Functions may be shared among
-   different monster types. Be aware that the function should contain a statement that the monster
-   uses to decide whether or not to use the attack, and if they do, should reset the monster's
-   attack timer.
-6. Just like attacks, some monsters may have a special function called when they die. This works the
-   same as attacks, but the relevant files are `mondeath.h` and `mondeath.cpp`.
+5. Your monster may have a special attack. Write it in Lua, in `data/json/lua/monster_attacks/`, as a
+   function that returns whether the attack happened, and name its id in `special_attacks` of the
+   monster. State when it can happen in `when`, so that the engine only calls it then. See
+   [Monster Special Attacks](../mod/lua/cookbook.md#monster-special-attacks).
+6. Some monsters may have a special function called when they die. The relevant files are
+   `mondeath.h` and `mondeath.cpp`.
 7. If you add flags, document them in `json_flags.md`, and `mtype.h`. Please. Or we will replace
    your blood with acid in the night.
 

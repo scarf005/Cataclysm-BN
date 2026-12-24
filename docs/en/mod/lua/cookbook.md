@@ -1242,7 +1242,7 @@ end
 If the old entry is a table, call its `attack` and pass on its `when`.
 
 The table holds only attacks written in Lua. For an attack that is still in C++,
-such as `GRAB`, a mod can register a replacement, but the old value is `nil`.
+such as `SMASH`, a mod can register a replacement, but the old value is `nil`.
 
 ## Custom Addiction Types
 

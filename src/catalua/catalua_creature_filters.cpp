@@ -46,7 +46,7 @@ auto filter_friendly_to(const FilterContext& context, const std::vector<Creature
 } // namespace
 
 static auto filter_limit(FilterContext& context, size_t limit) -> bool {
-    if (context.output.size() > limit) {
+    if (context.output.size() >= limit) {
         context.past_limit = true;
         return false;
     }

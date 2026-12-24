@@ -9,6 +9,7 @@
 #include "catalua_bindings_utils.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
+#include "catalua/monster_attack_bindings.h"
 #include "character.h"
 #include "color.h"
 #include "game/disease.h"
@@ -311,6 +312,7 @@ void reg_item( sol::state &lua )
 #define UT_CLASS item
     {
         sol::usertype<item> ut = luna::new_usertype<item>( lua, luna::no_bases, luna::no_constructor );
+        cata::detail::reg_monster_attacks( ut );
 
         luna::set_fx( ut, "get_type", &item::typeId );
         DOC( "Monster type of a corpse. Null id if the item has none. Use `:obj()` on the id to read its species, flags and other data." );
@@ -722,6 +724,7 @@ void reg_itype( sol::state &lua )
     {
         DOC( "Slots for various item type properties. Each slot may contain a valid value or nil" );
         sol::usertype<itype> ut = luna::new_usertype<itype>( lua, luna::no_bases, luna::no_constructor );
+        cata::detail::reg_monster_attacks( ut );
 
         VALUE_PTR_MEMB_N( container, "slot_container" );
         VALUE_PTR_MEMB_N( tool, "slot_tool" );

@@ -1427,13 +1427,15 @@ void cata::detail::reg_game_api( sol::state &lua )
     } );
 
     DOC( "Returns items on the map within a radius of a point, matching every given filter, as an array of Item.  " );
-    DOC( "Items inside containers on the ground are included.  " );
+    DOC( "Items inside containers on the ground are included, unless `nested` is false.  " );
     DOC( "Takes a table where each key is a filter; unknown keys show a debug message and are ignored. Available filters:  " );
     DOC( "* `pos` (Tripoint): Center point to search around.  " );
     DOC( "* `radius` (integer, optional): Search radius in tiles. Defaults to the pickup range.  " );
+    DOC( "* `nested` (boolean, optional): Whether to look into containers. Defaults to true.  " );
     DOC( "* `category` (string or string[]): Item category id is one of these, e.g. \"food\".  " );
     DOC( "* `type` (ItemTypeId or ItemTypeId[]): Item type is one of these.  " );
     DOC( "* `is_food` (boolean): Whether the item is food.  " );
+    DOC( "* `can_revive` (boolean): Whether the item is a corpse that can rise again.  " );
     DOC( "* `flags` (FlagId or FlagId[]): Item has at least one of these flags.  " );
     DOC( "* `need_charges` (boolean): Tool items must have charges left.  " );
     DOC( "* `has_charges` (table): { id = ItemTypeId, amount = integer }: item type is `id` and has at least `amount` charges.  " );
@@ -1444,7 +1446,8 @@ void cata::detail::reg_game_api( sol::state &lua )
         sol::state_view lua( s );
         const auto pos = filters["pos"].get<tripoint_bub_ms>();
         const auto radius = filters.get_or<int>( "radius", PICKUP_RANGE );
-        const auto parsed = item_filters_from_lua( filters, { "pos", "radius" } );
+        const auto nested = filters.get_or( "nested", true );
+        const auto parsed = item_filters_from_lua( filters, { "pos", "radius", "nested" } );
         if( parsed.worn || parsed.wielded )
         {
             debugmsg( "`worn`/`wielded` filters are not applicable to map items and were ignored" );
@@ -1461,9 +1464,9 @@ void cata::detail::reg_game_api( sol::state &lua )
         {
             for( const auto *it : g->m.i_at( pt ) ) {
                 // visit_items covers the item itself and everything inside its containers
-                const_cast<item *>( it )->visit_items( [&collect]( item * node, item * ) -> VisitResponse {
+                const_cast<item *>( it )->visit_items( [&]( item * node, item * ) -> VisitResponse {
                     collect( node );
-                    return VisitResponse::NEXT;
+                    return nested ? VisitResponse::NEXT : VisitResponse::SKIP;
                 } );
             }
         }

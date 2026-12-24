@@ -20,8 +20,11 @@
 #include "type_id.h"
 
 #include <algorithm>
+#include <functional>
+#include <ranges>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -619,7 +622,7 @@ TEST_CASE("Map:spread_field fills only what one can walk to", "[lua][mattack]") 
                Catch::Contains("Map:spread_field: unknown option 'raduis'"));
 }
 
-TEST_CASE("Lua gets monsters by friendliness and flags", "[monster][lua][mattack]") {
+TEST_CASE("Lua gets monsters by friendliness, flags and number", "[monster][lua][mattack]") {
     clear_all_state();
     const auto pos = get_avatar().bub_pos() + tripoint_rel_ms(10, 0, 0);
     auto& queen = spawn_test_monster("mon_test_leech_queen", pos);
@@ -635,4 +638,389 @@ TEST_CASE("Lua gets monsters by friendliness and flags", "[monster][lua][mattack
     CHECK(find("{ friendly = true, flags = { MonsterFlag.QUEEN } }") == std::vector{&pet_queen});
     CHECK(find("{ friendly = false }") == std::vector{&queen});
     CHECK(find("{ friendly = true }").size() == 2);
+    CHECK(find("{ friendly = true, limit = 1 }").size() == 1);
+    CHECK(find("{ limit = 2 }").size() == 2);
+    CHECK(find("{ limit = 3 }").size() == 3);
+    CHECK(find("{ limit = 0 }").empty());
+}
+
+namespace {
+/// A monster in the open, away from the avatar and without a target.
+auto spawn_apart(const std::string& type) -> monster& {
+    clear_all_state();
+    clear_map();
+    return spawn_test_monster(type, get_avatar().bub_pos() + tripoint_rel_ms(20, 0, 0));
+}
+
+auto count_monsters(const std::string& type) -> int {
+    return std::ranges::count_if(g->all_monsters(), [&](const monster& mon) -> bool {
+        return !mon.is_dead() && mon.type->id == mtype_id(type);
+    });
+}
+
+const auto grabbed = efftype_id("grabbed");
+const auto grabbing = efftype_id("grabbing");
+} // namespace
+
+TEST_CASE("a Lua grab holds only a target next to the monster", "[monster][lua][mattack]") {
+    SECTION("next to it") {
+        auto& mon = spawn_striker(1);
+        auto& you = get_avatar();
+        for (auto i = 0; i < 200 && !you.has_effect(grabbed); ++i) { run_attack("GRAB", mon); }
+        CHECK(you.has_effect(grabbed));
+        CHECK(mon.has_effect(grabbing));
+        CHECK_FALSE(run_attack("GRAB", mon));
+    }
+    SECTION("too far away") {
+        auto& mon = spawn_striker(2);
+        CHECK_FALSE(run_attack("GRAB", mon));
+        CHECK_FALSE(get_avatar().has_effect(grabbed));
+    }
+    SECTION("without a target") {
+        auto& mon = spawn_striker(1);
+        mon.unset_dest();
+        CHECK_FALSE(run_attack("GRAB", mon));
+        CHECK_FALSE(run_attack("GRAB_DRAG", mon));
+        CHECK_FALSE(run_attack("RANGED_PULL", mon));
+        CHECK_FALSE(run_attack("SUICIDE", mon));
+    }
+}
+
+TEST_CASE(
+    "Lua arms pull a target close unless something is in the way", "[monster][lua][mattack]") {
+    auto& mon = spawn_striker(3);
+    auto& you = get_avatar();
+    const auto start = you.bub_pos();
+    SECTION("free way") {
+        for (auto i = 0; i < 200 && !you.has_effect(grabbed); ++i) {
+            run_attack("RANGED_PULL", mon);
+        }
+        CHECK(you.has_effect(grabbed));
+        CHECK(you.bub_pos() != start);
+        CHECK_FALSE(run_attack("RANGED_PULL", mon));
+    }
+    SECTION("a creature between them") {
+        spawn_test_monster("mon_test_striker", start + tripoint_rel_ms(1, 0, 0));
+        spawn_test_monster("mon_test_striker", start + tripoint_rel_ms(2, 0, 0));
+        CHECK_FALSE(run_attack("RANGED_PULL", mon));
+        CHECK(you.bub_pos() == start);
+    }
+}
+
+TEST_CASE("a Lua dragger takes its victim along", "[monster][lua][mattack]") {
+    clear_all_state();
+    clear_map();
+    auto& you = get_avatar();
+    const auto start = you.bub_pos();
+    auto& mon = spawn_test_monster("mon_test_dragger", start + tripoint_rel_ms(1, 0, 0));
+    for (auto i = 0; i < 300 && you.bub_pos() == start; ++i) {
+        mon.set_dest(you.bub_pos());
+        mon.remove_effect(grabbing);
+        mon.set_moves(1000);
+        you.set_all_parts_hp_to_max();
+        run_attack("GRAB_DRAG", mon);
+    }
+    CHECK(you.bub_pos() == start + tripoint_rel_ms(1, 0, 0));
+    CHECK(mon.bub_pos() == start + tripoint_rel_ms(2, 0, 0));
+}
+
+TEST_CASE("a Lua nurse robot calms down without a patient", "[monster][lua][mattack]") {
+    auto& bot = spawn_apart("mon_test_nursebot");
+    bot.anger = 50;
+    CHECK_FALSE(run_attack("OPERATE", bot));
+    CHECK(bot.anger == 0);
+}
+
+TEST_CASE("Map:fungalize spreads through the air only where it is open", "[lua][mattack][fungus]") {
+    clear_all_state();
+    clear_map();
+    auto& here = get_map();
+    const auto center = get_avatar().bub_pos() + tripoint_rel_ms(20, 0, 0);
+    const auto wall = ter_id("t_wall");
+    const auto count_fungus = [&]() -> int {
+        const auto tiles = here.points_in_radius(center, 2);
+        return std::ranges::count_if(tiles, [&](const tripoint_bub_ms& p) -> bool {
+            return here.has_flag_ter("FUNGUS", p);
+        });
+    };
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    const auto run =
+        lua.script("return function(pos) for _ = 1, 50 do gapi.get_map():fungalize({ pos = pos, "
+                   "radius = 2, airborne = true }) end end")
+            .get<sol::protected_function>();
+    SECTION("behind walls") {
+        for (const auto& p : here.points_in_radius(center, 1)) {
+            if (p != center) { here.ter_set(p, wall); }
+        }
+        REQUIRE(run(center).valid());
+        CHECK(count_fungus() == 0);
+    }
+    SECTION("in the open") {
+        REQUIRE(run(center).valid());
+        CHECK_FALSE(here.has_flag_ter("FUNGUS", center));
+    }
+}
+
+TEST_CASE("a Lua spore bursts on plain ground", "[monster][lua][mattack][fungus]") {
+    auto& spore = spawn_apart("mon_test_spore");
+    CHECK(run_attack("PLANT", spore));
+    CHECK(spore.get_hp() == 0);
+}
+
+TEST_CASE("a Lua fungus takes its time to puff", "[monster][lua][mattack][fungus]") {
+    const auto attack = GENERATE("FUNGUS", "FUNGUS_ADVANCED", "FUNGUS_CORPORATE");
+    CAPTURE(attack);
+    auto& mon = spawn_striker(10);
+    CHECK(run_attack(attack, mon));
+    CHECK(mon.get_moves() == 800);
+}
+
+TEST_CASE("a Lua ant queen lays, hatches and feeds", "[monster][lua][mattack]") {
+    auto& queen = spawn_apart("mon_test_ant_queen");
+    auto& here = get_map();
+    const auto egg = itype_id("ant_egg");
+    CHECK(run_attack("ANTQUEEN", queen));
+    REQUIRE(here.i_at(queen.bub_pos()).size() == 1);
+
+    SECTION("two tiles with eggs hatch one larva each") {
+        const auto first = queen.bub_pos() + tripoint_rel_ms(1, 0, 0);
+        const auto second = queen.bub_pos() + tripoint_rel_ms(0, 2, 0);
+        here.add_item(first, item::spawn(egg));
+        here.add_item(first, item::spawn(egg));
+        here.add_item(second, item::spawn(egg));
+        const auto before = g->num_creatures();
+        CHECK(run_attack("ANTQUEEN", queen));
+        CHECK(g->num_creatures() == before + 2);
+        CHECK(here.i_at(first).size() == 1);
+        CHECK(here.i_at(second).empty());
+        CHECK(here.i_at(queen.bub_pos()).size() == 1);
+    }
+    SECTION("only one of two larvae grows") {
+        for (const auto y : {-1, 1}) {
+            spawn_test_monster("mon_test_ant_larva", queen.bub_pos() + tripoint_rel_ms(0, y, 0));
+        }
+        CHECK(run_attack("ANTQUEEN", queen));
+        CHECK(count_monsters("mon_test_ant_larva") == 1);
+    }
+}
+
+TEST_CASE("a Lua zombie fuses with one ally of two", "[monster][lua][mattack]") {
+    auto& mon = spawn_striker(3);
+    const auto pos = mon.bub_pos();
+    SECTION("two equal allies") {
+        auto& first = spawn_test_monster("mon_test_striker", pos + tripoint_rel_ms(1, 0, 0));
+        auto& second = spawn_test_monster("mon_test_striker", pos + tripoint_rel_ms(1, 1, 0));
+        first.faction = mon.faction;
+        second.faction = mon.faction;
+        CHECK(run_attack("ZOMBIE_FUSE", mon));
+        CHECK(first.is_dead() != second.is_dead());
+        CHECK(mon.has_effect(efftype_id("grown_of_fuse")));
+    }
+    SECTION("a stranger in the last tile that it looks at") {
+        auto& stranger = spawn_test_monster("mon_test_ant_queen", pos + tripoint_rel_ms(1, 1, 0));
+        CHECK_FALSE(run_attack("ZOMBIE_FUSE", mon));
+        CHECK_FALSE(stranger.is_dead());
+    }
+}
+
+TEST_CASE("a Lua necromancer charges before it raises a corpse", "[monster][lua][mattack]") {
+    const auto raising = efftype_id("raising");
+    auto& mon = spawn_apart("mon_test_necromancer");
+    auto& here = get_map();
+    SECTION("nobody to raise") {
+        CHECK_FALSE(run_attack("RESURRECT", mon));
+        CHECK(mon.anger == 100);
+        CHECK_FALSE(mon.has_effect(raising));
+    }
+    SECTION("one of two corpses") {
+        for (const auto x : {2, 3}) {
+            auto corpse = item::make_corpse(mtype_id("mon_test_zombie"), calendar::turn, "");
+            corpse->activate();
+            here.add_item(mon.bub_pos() + tripoint_rel_ms(x, 0, 0), std::move(corpse));
+        }
+        mon.set_moves(100);
+        CHECK_FALSE(run_attack("RESURRECT", mon));
+        CHECK(mon.has_effect(raising));
+        CHECK(mon.get_moves() < 0);
+        for (auto i = 0; i < 100 && count_monsters("mon_test_zombie") == 0; ++i) {
+            mon.set_moves(100);
+            run_attack("RESURRECT", mon);
+        }
+        CHECK(count_monsters("mon_test_zombie") == 1);
+        CHECK_FALSE(mon.has_effect(raising));
+        CHECK(mon.anger == 5);
+        CHECK(mon.get_speed_base() < mon.type->speed);
+    }
+}
+
+TEST_CASE("a Lua bomb drone lights its bomb near the target", "[monster][lua][mattack]") {
+    const auto countdown = efftype_id("countdown");
+    const auto kamikaze = std::string("KAMIKAZE");
+    auto& drone = spawn_native_attacker({.attack = kamikaze, .type = "mon_test_bomb_drone"});
+    SECTION("counts down and goes off") {
+        CHECK(run_attack(kamikaze, drone));
+        REQUIRE(drone.has_effect(countdown));
+        CHECK_FALSE(run_attack(kamikaze, drone));
+        CHECK_FALSE(drone.is_dead());
+        drone.remove_effect(countdown);
+        drone.add_effect(countdown, 1_turns);
+        CHECK_FALSE(run_attack(kamikaze, drone));
+        CHECK(drone.is_dead());
+    }
+    SECTION("without a bomb") {
+        drone.ammo.clear();
+        CHECK(run_attack(kamikaze, drone));
+        CHECK_FALSE(drone.special_attack_enabled(kamikaze));
+        CHECK_FALSE(drone.has_effect(countdown));
+    }
+}
+
+TEST_CASE("a Lua drone carrier sends out one hack at a time", "[monster][lua][mattack]") {
+    const auto attack = std::string("GRENADIER_ELITE");
+    auto& mon = spawn_native_attacker(
+        {.attack = attack, .type = "mon_test_drone_carrier", .distance = 5});
+    const auto ammo_left = [&]() -> int {
+        return std::ranges::fold_left(mon.ammo | std::views::values, 0, std::plus{});
+    };
+    mon.set_moves(100);
+    const auto before = g->num_creatures();
+    const auto full = ammo_left();
+    SECTION("hostile") {
+        CHECK(run_attack(attack, mon));
+        CHECK(g->num_creatures() == before + 1);
+        CHECK(ammo_left() == full - 1);
+        // C-4 and mininukes wait until a quarter of all is gone.
+        CHECK(mon.ammo.at(itype_id("bot_mininuke_hack")) == 1);
+    }
+    SECTION("friendly") {
+        mon.friendly = -1;
+        CHECK_FALSE(run_attack(attack, mon));
+        CHECK(ammo_left() == full);
+    }
+    SECTION("out of ammo") {
+        for (auto& [type, count] : mon.ammo) { count = 0; }
+        CHECK(run_attack(attack, mon));
+        CHECK(g->num_creatures() == before);
+        CHECK_FALSE(mon.special_attack_enabled(attack));
+    }
+}
+
+TEST_CASE("Lua searchlights have a lamp less when damaged", "[monster][lua][mattack]") {
+    auto& mon = spawn_native_attacker(
+        {.attack = "SEARCHLIGHT", .type = "mon_test_searchlight", .distance = 5});
+    SECTION("whole") {
+        CHECK(run_attack("SEARCHLIGHT", mon));
+        CHECK(mon.get_items().size() == 3);
+    }
+    SECTION("damaged") {
+        mon.set_hp(mon.get_hp_max() - 1);
+        CHECK(run_attack("SEARCHLIGHT", mon));
+        CHECK(mon.get_items().size() == 2);
+    }
+    SECTION("off") {
+        run_attack("SEARCHLIGHT", mon);
+        clear_fields(mon.bub_pos().z());
+        for (auto* const lamp : mon.get_items()) { lamp->set_var("SL_POWER", "OFF"); }
+        CHECK(run_attack("SEARCHLIGHT", mon));
+        CHECK(count_fields(mon.bub_pos(), 10, "fd_spotlight") == 0);
+    }
+}
+
+TEST_CASE("a Lua grocery robot leaves when it is no longer paid", "[monster][lua][mattack]") {
+    auto& bot = spawn_apart("mon_test_grocerybot");
+    const auto pet = efftype_id("pet");
+    bot.friendly = -1;
+    bot.add_effect(pet, 1_hours);
+    SECTION("paid") {
+        bot.add_effect(efftype_id("paid"), 1_hours);
+        CHECK_FALSE(run_attack("PAID_BOT", bot));
+        CHECK(bot.friendly == -1);
+    }
+    SECTION("not paid") {
+        CHECK(run_attack("PAID_BOT", bot));
+        CHECK(bot.friendly == 0);
+        CHECK_FALSE(bot.has_effect(pet));
+    }
+}
+
+TEST_CASE("Lua monsters eat what lies next to them", "[monster][lua][mattack]") {
+    auto& mon = spawn_striker(10);
+    auto& here = get_map();
+    const auto near = mon.bub_pos() + tripoint_rel_ms(1, 0, 0);
+    const auto far = mon.bub_pos() + tripoint_rel_ms(2, 0, 0);
+    here.add_item(near, item::spawn("test_rot_food"));
+    here.add_item(near, item::spawn("test_rot_food"));
+    here.add_item(far, item::spawn("test_rot_food"));
+    CHECK(run_attack("EAT_FOOD", mon));
+    CHECK(here.i_at(near).size() == 1);
+    CHECK(run_attack("EAT_FOOD", mon));
+    CHECK(run_attack("EAT_FOOD", mon));
+    CHECK(here.i_at(near).empty());
+    CHECK(here.i_at(far).size() == 1);
+    CHECK_FALSE(run_attack("ABSORB_MEAT", mon));
+}
+
+TEST_CASE("a Lua hound stays where it is without a corner", "[monster][lua][mattack]") {
+    auto& mon = spawn_native_attacker(
+        {.attack = "TINDALOS_TELEPORT", .type = "mon_test_time_hound", .distance = 8});
+    const auto start = mon.bub_pos();
+    CHECK(run_attack("TINDALOS_TELEPORT", mon));
+    CHECK(mon.bub_pos() == start);
+}
+
+TEST_CASE("Lua monsters burst or vanish", "[monster][lua][mattack]") {
+    auto& mon = spawn_striker(2);
+    SECTION("vanish") {
+        const auto pos = mon.bub_pos();
+        CHECK(run_attack("DISAPPEAR", mon));
+        CHECK(mon.is_dead());
+        CHECK(get_map().i_at(pos).empty());
+    }
+    SECTION("burst") {
+        CHECK_FALSE(run_attack("SUICIDE", mon));
+        CHECK(mon.is_dead());
+    }
+}
+
+TEST_CASE("Map:get_cone is the same to both sides in every direction", "[lua][mattack]") {
+    clear_all_state();
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    const auto run =
+        lua.script("return function(from, to) return gapi.get_map():get_cone({ from = from, "
+                   "to = to, range = 4, half_angle = Angle.from_degrees(20) }) end")
+            .get<sol::protected_function>();
+    const auto from = tripoint_bub_ms(60, 60, 0);
+    const auto step =
+        GENERATE(tripoint_rel_ms(3, 0, 0), tripoint_rel_ms(-3, 0, 0), tripoint_rel_ms(0, 3, 0),
+                 tripoint_rel_ms(0, -3, 0));
+    CAPTURE(step);
+    const auto cone = run(from, from + step).get<std::vector<tripoint_bub_ms>>();
+    CHECK(cone.size() == 8);
+    CHECK_FALSE(std::ranges::contains(cone, from));
+    CHECK(std::ranges::contains(cone, from + step));
+}
+
+TEST_CASE("Map:find_tiles matches every option", "[lua][mattack]") {
+    clear_all_state();
+    clear_map();
+    auto& here = get_map();
+    const auto center = get_avatar().bub_pos();
+    here.ter_set(center + tripoint_rel_ms(1, 0, 0), ter_id("t_wall"));
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    const auto find = [&](const std::string& extra) -> sol::protected_function_result {
+        return lua
+            .script("return function(pos) return gapi.get_map():find_tiles({ pos = pos, radius = 1"
+                    + extra + " }) end")
+            .get<sol::protected_function>()(center);
+    };
+    using tiles = std::vector<tripoint_bub_ms>;
+    CHECK(find("").get<tiles>().size() == 9);
+    // Neither the wall nor the tile of the avatar is free.
+    CHECK(find(", empty = true").get<tiles>().size() == 7);
+    CHECK(find(", terrain = TerId.new('t_wall')").get<tiles>().size() == 1);
+    CHECK(find(", terrain = TerId.new('t_wall'), empty = true").get<tiles>().empty());
+    const auto mistake = find(", emtpy = true");
+    REQUIRE_FALSE(mistake.valid());
+    CHECK_THAT(mistake.get<sol::error>().what(),
+               Catch::Contains("Map:find_tiles: unknown option 'emtpy'"));
 }

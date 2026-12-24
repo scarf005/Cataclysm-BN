@@ -541,34 +541,8 @@ void MonsterGenerator::init_death()
 void MonsterGenerator::init_attack()
 {
     add_hardcoded_attack( "NONE", mattack::none );
-    add_hardcoded_attack( "EAT_CROP", mattack::eat_crop );
-    add_hardcoded_attack( "EAT_FOOD", mattack::eat_food );
-    add_hardcoded_attack( "ANTQUEEN", mattack::antqueen );
-    add_hardcoded_attack( "OPERATE", mattack::nurse_operate );
-    add_hardcoded_attack( "PAID_BOT", mattack::check_money_left );
-    add_hardcoded_attack( "SHRIEK_STUN", mattack::shriek_stun );
     add_hardcoded_attack( "PULL_METAL_WEAPON", mattack::pull_metal_weapon );
-    add_hardcoded_attack( "RESURRECT", mattack::resurrect );
     add_hardcoded_attack( "SMASH", mattack::smash );
-    add_hardcoded_attack( "FUNGUS", mattack::fungus );
-    add_hardcoded_attack( "FUNGUS_ADVANCED", mattack::fungus_advanced );
-    add_hardcoded_attack( "FUNGUS_CORPORATE", mattack::fungus_corporate );
-    add_hardcoded_attack( "FUNGAL_TRAIL", mattack::fungal_trail );
-    add_hardcoded_attack( "PLANT", mattack::plant );
-    add_hardcoded_attack( "DISAPPEAR", mattack::disappear );
-    add_hardcoded_attack( "DOGTHING", mattack::dogthing );
-    add_hardcoded_attack( "SEARCHLIGHT", mattack::searchlight );
-    add_hardcoded_attack( "ABSORB_MEAT", mattack::absorb_meat );
-    add_hardcoded_attack( "TINDALOS_TELEPORT", mattack::tindalos_teleport );
-    add_hardcoded_attack( "FLESH_TENDRIL", mattack::flesh_tendril );
-    add_hardcoded_attack( "SUICIDE", mattack::suicide );
-    add_hardcoded_attack( "KAMIKAZE", mattack::kamikaze );
-    add_hardcoded_attack( "GRENADIER", mattack::grenadier );
-    add_hardcoded_attack( "GRENADIER_ELITE", mattack::grenadier_elite );
-    add_hardcoded_attack( "RANGED_PULL", mattack::ranged_pull );
-    add_hardcoded_attack( "GRAB", mattack::grab );
-    add_hardcoded_attack( "GRAB_DRAG", mattack::grab_drag );
-    add_hardcoded_attack( "ZOMBIE_FUSE", mattack::zombie_fuse );
 }
 
 void MonsterGenerator::init_defense()

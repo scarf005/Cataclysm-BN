@@ -4,6 +4,7 @@
 #include "catalua_bindings.h"
 #include "catalua_bindings_utils.h"
 #include "catalua_luna_doc.h"
+#include "catalua/monster_attack_bindings.h"
 #include "game/damage.h"
 #include "faction.h"
 #include "itype.h"
@@ -310,6 +311,7 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
 #define UT_CLASS mtype
     {
         auto ut = luna::new_usertype<mtype>( lua, luna::no_bases, luna::no_constructor );
+        cata::detail::reg_monster_attacks( ut );
 
         SET_MEMB_RO( id );
         SET_MEMB_RO( difficulty );
@@ -461,6 +463,7 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
 #define UT_CLASS furn_t
     {
         auto ut = luna::new_usertype<furn_t>( lua, luna::no_bases, luna::no_constructor );
+        cata::detail::reg_monster_attacks( ut );
 
         luna::set_fx( ut, "str_id", []( const furn_t &x ) -> furn_str_id { return x.id; } );
         luna::set_fx( ut, "int_id", []( const furn_t &x ) -> furn_id { return x.id.id(); } );
