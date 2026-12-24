@@ -1,4 +1,5 @@
 #include "avatar.h"
+#include "catalua.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "dialogue.h"
@@ -7,7 +8,6 @@
 #include "engine_client/item_facts.h"
 #include "faction.h"
 #include "game.h"
-#include "iexamine.h"
 #include "item.h"
 #include "map/map.h"
 #include "map_helpers.h"
@@ -101,7 +101,7 @@ TEST_CASE(
     const auto guard = screen_guard{};
     auto stage = 0;
     open_stack(
-        [&] { iexamine::vending(you, spot); },
+        [&] { cata::run_lua_examine("vending", you, spot); },
         [&](const snapshot_t&, const ec::screen_view& screen) {
             switch (stage++) {
                 case 0: {

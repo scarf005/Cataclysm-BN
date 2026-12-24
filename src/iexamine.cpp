@@ -43,7 +43,6 @@
 #include "construction_partial.h"
 #include "craft_command.h"
 #include "item/cultivated_harvest.h"
-#include "cursesdef.h"
 #include "game/damage.h"
 #include "data_vars.h"
 #include "debug.h"
@@ -51,7 +50,6 @@
 #include "dimension_info.h"
 #include "distribution_grid.h"
 #include "effect.h"
-#include "engine_client/engine_client_component.h"
 #include "enums.h"
 #include "event/event.h"
 #include "event/event_bus.h"
@@ -64,7 +62,6 @@
 #include "gates.h"
 #include "handle_liquid.h"
 #include "item/harvest.h"
-#include "input.h"
 #include "int_id.h"
 #include "inventory.h"
 #include "item.h"
@@ -113,7 +110,6 @@
 #include "translations.h"
 #include "trap.h"
 #include "ui.h"
-#include "ui_manager.h"
 #include "uistate.h"
 #include "units.h"
 #include "units/units_utility.h"
@@ -262,269 +258,6 @@ void iexamine::translocator( player &, const tripoint_bub_ms &examp )
             }
         } else {
             add_msg( _( "Never mind." ) );
-        }
-    }
-}
-
-/**
- * Generates vending machine UI and allows players to purchase contained items with a cash card.
- */
-void iexamine::vending( player &p, const tripoint_bub_ms &examp )
-{
-    constexpr int moves_cost = to_turns<int>( 5_seconds );
-    int money = p.charges_of( itype_cash_card );
-    auto vend_items = get_map().i_at( examp );
-
-    if( vend_items.empty() ) {
-        add_msg( m_info, _( "The vending machine is empty." ) );
-        return;
-    }
-
-    if( !money ) {
-        popup( _( "You need some money on a cash card to buy things." ) );
-    }
-
-    int w_items_w = 0;
-    int w_info_w = 0;
-    int list_lines = 0;
-    int lines_above = 0;
-    int lines_below = 0;
-    constexpr int first_item_offset = 3; // header size
-
-    catacurses::window w;
-    catacurses::window w_item_info;
-
-    ui_adaptor ui;
-    ui.on_screen_resize( [&]( ui_adaptor & ui ) {
-        const point padding( std::max( 0, TERMX - FULL_SCREEN_WIDTH ) / 4, std::max( 0,
-                             TERMY - FULL_SCREEN_HEIGHT ) / 6 );
-        const int window_h   = FULL_SCREEN_HEIGHT + std::max( 0, TERMY - FULL_SCREEN_HEIGHT ) * 2 / 3;
-        const int window_w   = FULL_SCREEN_WIDTH + std::max( 0, TERMX - FULL_SCREEN_WIDTH ) / 2;
-        w_items_w  = window_w / 2;
-        w_info_w   = window_w - w_items_w;
-        list_lines = window_h - 4; // minus for header and footer
-
-        lines_above = list_lines / 2;                  // lines above the selector
-        lines_below = list_lines / 2 + list_lines % 2; // lines below the selector
-
-        w = catacurses::newwin( window_h, w_items_w,
-                                padding );
-        w_item_info = catacurses::newwin( window_h, w_info_w,
-                                          padding + point( w_items_w, 0 ) );
-
-        ui.position( padding, point( window_w, window_h ) );
-    } );
-    ui.mark_resize();
-
-    bool used_machine = false;
-    input_context ctxt( "VENDING_MACHINE" );
-    ctxt.register_updown();
-    ctxt.register_action( "CONFIRM" );
-    ctxt.register_action( "QUIT" );
-    ctxt.register_action( "HELP_KEYBINDINGS" );
-
-    std::vector<std::vector<item *>> item_map;
-    for( item *&it : vend_items ) {
-        // |# {name}|
-        // 123      4
-        std::string name = it->tname();
-        bool found = false;
-        for( auto item_list : item_map ) {
-            if( item_list.front()->tname() == name ) {
-                item_list.push_back( it );
-                found = true;
-                break;
-            }
-        }
-        if( !found ) {
-            item_map.push_back( {it} );
-        }
-    }
-
-    int cur_pos = 0;
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        const int num_items = item_map.size();
-        const int page_size = std::min( num_items, list_lines );
-
-        werase( w );
-        wborder( w, LINE_XOXO, LINE_XOXO, LINE_OXOX, LINE_OXOX,
-                 LINE_OXXO, LINE_OOXX, LINE_XXOO, LINE_XOOX );
-        mvwhline( w, point( 1, first_item_offset - 1 ), LINE_OXOX, w_items_w - 2 );
-        mvwaddch( w, point( 0, first_item_offset - 1 ), LINE_XXXO ); // |-
-        mvwaddch( w, point( w_items_w - 1, first_item_offset - 1 ), LINE_XOXX ); // -|
-
-        trim_and_print( w, point( 2, 1 ), w_items_w - 3, c_light_gray,
-                        _( "Money left: %s" ), format_money( money ) );
-
-        // Keep the item selector centered in the page.
-        int page_beg;
-        if( cur_pos < num_items - cur_pos ) {
-            page_beg = std::max( 0, cur_pos - lines_above );
-        } else {
-            int page_end = std::min( num_items, cur_pos + lines_below );
-            page_beg = std::max( 0, page_end - list_lines );
-        }
-
-        for( int line = 0; line < page_size; ++line ) {
-            const int i = page_beg + line;
-            const auto &elem = item_map[i];
-            const auto item_color = elem.front()->color_in_inventory( p );
-            const auto line_color = i == cur_pos ? hilite( item_color ) : item_color;
-            const auto count = elem.size();
-            const auto c = count < 10 ? char( '0' + count ) : '*';
-            trim_and_print( w, point( 1, first_item_offset + line ), w_items_w - 3, line_color,
-                            "%c %s", c, elem.front()->tname().c_str() );
-        }
-
-        draw_scrollbar( w, cur_pos, list_lines, num_items, point( 0, first_item_offset ) );
-        wnoutrefresh( w );
-
-        // Item info
-        auto &cur_items = item_map[static_cast<size_t>( cur_pos )];
-        auto &cur_item  = cur_items.back();
-
-        werase( w_item_info );
-        // | {line}|
-        // 12      3
-        const auto info_text = cur_item->info_string();
-        const auto info_width = std::max( 0, w_info_w - 3 );
-        if( info_width > 0 ) {
-            const auto info_lines = foldstring( info_text, info_width );
-            for( int info_line = 0; info_line < static_cast<int>( info_lines.size() ); ++info_line ) {
-                const auto line_pos = point( 2, 1 + info_line );
-                const auto &line_text = info_lines[info_line];
-                if( line_text == "--" ) {
-                    mvwhline( w_item_info, line_pos, LINE_OXOX, info_width );
-                } else if( !line_text.empty() ) {
-                    trim_and_print( w_item_info, line_pos, info_width, c_light_gray, line_text );
-                }
-            }
-        }
-        wborder( w_item_info, LINE_XOXO, LINE_XOXO, LINE_OXOX, LINE_OXOX,
-                 LINE_OXXO, LINE_OOXX, LINE_XXOO, LINE_XOOX );
-
-        //+<{name}>+
-        //12      34
-        const auto name_color = cur_item->color_in_inventory( p );
-        const auto cost = format_money( cur_item->price( false ) );
-        const std::string header_text = string_format( "<%s> %s",
-                                        colorize( cur_item->display_name(), name_color ),
-                                        cost );
-        trim_and_print( w_item_info, point_east, std::max( 0, w_info_w - 3 ), c_light_gray, header_text );
-        wnoutrefresh( w_item_info );
-    } );
-
-    // An entry is named by the type of the item it sells, counted among the entries of that type
-    // before it.
-    const auto entry_id = [&]( const size_t index ) {
-        const auto type = item_map[index].front()->typeId();
-        const auto alike = std::ranges::count_if( item_map | std::views::take( index ),
-        [&]( const auto & entry ) { return entry.front()->typeId() == type; } );
-        const auto own = "item:" + type.str();
-        return alike == 0 ? own : own + "#" + std::to_string( alike );
-    };
-    const auto screen = engine_client::screen_scope( ctxt, "vending", { .view = [&]( const engine_client::boundary_state & )
-    {
-        namespace ec = engine_client;
-        auto rows = std::vector<ec::row> {};
-        for( auto index = size_t{ 0 }; index < item_map.size(); ++index ) {
-            const auto &shown = *item_map[index].back();
-            const auto price = shown.price( false );
-            rows.push_back( {
-                .id = entry_id( index ), .label = shown.tname(),
-                .columns = {
-                    { .key = "count", .label = _( "Count" ), .value = std::to_string( item_map[index].size() ), .color = string_from_color( c_light_gray ) },
-                    { .key = "price", .label = _( "Price" ), .value = format_money( price ), .color = string_from_color( price > money ? c_red : c_light_gray ) },
-                },
-                .color = string_from_color( shown.color_in_inventory( p ) ),
-            } );
-        }
-        const auto &cur_item = *item_map[static_cast<size_t>( cur_pos )].back();
-        return ec::screen_view{
-            .title = get_map().furnname( examp ),
-            .root = ec::panel( {
-                .id = "vending",
-                .stats = { { .key = "money", .label = _( "Money left:" ), .value = format_money( money ) } },
-                .child = ec::split( {
-                    .id = "vending:parts", .relation = "detail", .active = "vending:items",
-                    .children = ec::children_of(
-                    ec::list( { .id = "vending:items", .rows = std::move( rows ), .selection = "single", .activate = "vending:pick" } ),
-                    ec::panel( {
-                        .id = "vending:info", .title = cur_item.display_name(), .subtitle = format_money( cur_item.price( false ) ),
-                        .child = ec::component{ .id = "vending:text", .body = ec::text_body{ .markup = cur_item.info_string() } },
-                    } ) ),
-                } ),
-            } ),
-            .affordances = {
-                ec::invoke_affordance( { .id = "vending:pick", .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = "vending:items" } }, .role = "select" } ),
-            },
-            .focus_component = "vending:items",
-            .focus_row = entry_id( static_cast<size_t>( cur_pos ) ),
-        };
-    }
-                                                                      } );
-
-    for( ;; ) {
-        ui_manager::redraw();
-
-        const auto num_items = static_cast<int>( item_map.size() );
-
-        auto action = std::string{ ctxt.handle_input() };
-        // A client moves the cursor to an entry; Enter on it is the native CONFIRM, which buys it.
-        if( const auto call = engine_client::invoked( ctxt.get_raw_input() );
-            call && call->affordance_id == "vending:pick" && call->args.row ) {
-            const auto ids = std::views::iota( size_t{ 0 }, item_map.size() ) | std::views::transform(
-                                 entry_id );
-            const auto found = std::ranges::find( ids, *call->args.row );
-            if( found == ids.end() ) {
-                continue;
-            }
-            cur_pos = static_cast<int>( std::ranges::distance( ids.begin(), found ) );
-            if( !call->activates ) {
-                continue;
-            }
-            action = "CONFIRM";
-        }
-
-        // Item info
-        auto &cur_items = item_map[static_cast<size_t>( cur_pos )];
-        auto &cur_item  = cur_items.back();
-
-        if( action == "DOWN" ) {
-            cur_pos = ( cur_pos + 1 ) % num_items;
-        } else if( action == "UP" ) {
-            cur_pos = ( cur_pos + num_items - 1 ) % num_items;
-        } else if( action == "CONFIRM" ) {
-            const int iprice = cur_item->price( false );
-
-            if( iprice > money ) {
-                popup( _( "You can't afford that item." ) );
-                continue;
-            }
-
-            if( !used_machine ) {
-                used_machine = true;
-                p.moves -= moves_cost;
-            }
-
-            money -= iprice;
-            p.use_charges( itype_cash_card, iprice );
-            p.i_add_or_drop( vend_items.remove( cur_item ) );
-
-            cur_items.pop_back();
-            if( !cur_items.empty() ) {
-                continue;
-            }
-
-            item_map.erase( std::begin( item_map ) + cur_pos );
-            if( item_map.empty() ) {
-                add_msg( _( "With a beep, the empty vending machine shuts down." ) );
-                return;
-            } else if( cur_pos == num_items - 1 ) {
-                cur_pos--;
-            }
-        } else if( action == "QUIT" ) {
-            break;
         }
     }
 }
@@ -3660,9 +3393,7 @@ iexamine_function iexamine_function_from_string( const std::string &function_nam
             { "none", &iexamine::none },
             { "deployed_furniture", &iexamine::deployed_furniture },
             { "gaspump", &iexamine::gaspump },
-            { "vending", &iexamine::vending },
             { "toilet", &iexamine::toilet },
-            { "elevator", &iexamine::elevator },
             { "rubble", &iexamine::rubble },
             { "safe", &iexamine::safe },
             { "transform", &iexamine::transform },

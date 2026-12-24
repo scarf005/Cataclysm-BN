@@ -471,4 +471,14 @@
     "flags": ["TRANSPARENT", "FLAT", "PLANTABLE"],
     "examine_action": "dirtmound",
   },
+  {
+    "type": "terrain",
+    "id": "test_elevator",
+    "name": "TEST elevator",
+    "description": "The cabin of an elevator.",
+    "symbol": ".",
+    "color": "magenta",
+    "move_cost": 2,
+    "flags": ["TRANSPARENT", "FLAT", "ELEVATOR"],
+  },
 ]

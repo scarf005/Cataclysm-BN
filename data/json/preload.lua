@@ -45,6 +45,7 @@ for _, file in ipairs({
   "lua/examine_ledges",
   "lua/examine_machines",
   "lua/examine_plants",
+  "lua/examine_shop",
   "lua/examine_tiles",
 }) do
   for name, examine in pairs(require(file)) do

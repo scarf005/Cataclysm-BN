@@ -25,10 +25,8 @@ namespace iexamine
 void none( player &p, const tripoint_bub_ms &examp );
 
 void gaspump( player &p, const tripoint_bub_ms &examp );
-void vending( player &p, const tripoint_bub_ms &examp );
 void toilet( player &p, const tripoint_bub_ms &examp );
 auto fluid_grid_fixture( player &p, const tripoint_bub_ms &examp ) -> void;
-void elevator( player &p, const tripoint_bub_ms &examp );
 void rubble( player &p, const tripoint_bub_ms &examp );
 void deployed_furniture( player &p, const tripoint_bub_ms &pos );
 void safe( player &p, const tripoint_bub_ms &examp );
