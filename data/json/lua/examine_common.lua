@@ -90,6 +90,38 @@ end
 ---@return string
 local furn_name = function(map, pos) return map:get_furn_at(pos):obj():name() end
 
+---@param item Item
+---@return string
+local name_of = function(item) return item:tname(1, true, 0) end
+
+---@class MenuEntry
+---@field id integer What the menu returns for the entry.
+---@field text string
+---@field key string?
+---@field desc string?
+---@field enabled boolean? Defaults to true.
+
+---@param menu UiList
+---@param entry MenuEntry
+local add_entry = function(menu, entry)
+  menu:add_w_desc(entry.id, entry.text, entry.desc or "")
+  local added = menu.entries[#menu.entries]
+  if entry.enabled == false then added.enable = false end
+  if entry.key then added:set_hotkey(entry.key) end
+end
+
+---Asks for a number up to `max`, which the field starts with.
+---@param title string
+---@param max integer
+---@return integer
+local ask_amount = function(title, max)
+  local input = PopupInputStr.new()
+  input:title(title)
+  input:width(20)
+  input:text(tostring(max))
+  return input:query_int()
+end
+
 ---Takes a harvested item, or drops it if it does not fit or `drop` is set.
 ---@param user Character
 ---@param opts { id: string, drop: boolean? }
@@ -130,4 +162,7 @@ return {
   fill = fill,
   add_choice = add_choice,
   harvest = harvest,
+  name_of = name_of,
+  add_entry = add_entry,
+  ask_amount = ask_amount,
 }

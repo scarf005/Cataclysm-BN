@@ -4,6 +4,7 @@ local common = require("lua/examine_common")
 local furn_at, set_furn, set_ter = common.furn_at, common.set_furn, common.set_ter
 local look, fill, find_flag_near = common.look, common.fill, common.find_flag_near
 local add_choice = common.add_choice
+local name_of = common.name_of
 
 local skill_cooking = SkillId.new("cooking")
 local quality_drill = QualityId.new("DRILL")
@@ -21,10 +22,6 @@ local vat_milliliters = 50000
 local pickup_range = 6
 
 local examine = {}
-
----@param item Item
----@return string
-local name_of = function(item) return item:tname(1, true, 0) end
 
 ---How full a vat with this brew is.
 ---@param text string

@@ -25,6 +25,7 @@
 #include "bionics.h"
 #include "game/bodypart.h"
 #include "calendar.h"
+#include "catalua.h"
 #include "character.h"
 #include "character_functions.h"
 #include "character_martial_arts.h"
@@ -2540,7 +2541,7 @@ void activity_handlers::armor_layers_do_turn( player_activity *, player *p )
 
 void activity_handlers::atm_do_turn( player_activity *, player *p )
 {
-    iexamine::atm( *p, p->bub_pos() );
+    cata::run_lua_examine( "atm", *p, p->bub_pos() );
 }
 
 void activity_handlers::cracking_do_turn( player_activity *act, player *p )

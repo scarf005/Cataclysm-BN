@@ -1373,6 +1373,32 @@
     "name": { "str": "test dregs" },
   },
   {
+    "type": "COMESTIBLE",
+    "id": "test_raw_hide",
+    "copy-from": "raw_leather",
+    "name": { "str": "test raw hide" },
+    "smoking_result": "test_smoked_hide",
+  },
+  {
+    "type": "GENERIC",
+    "id": "test_smoked_hide",
+    "copy-from": "cured_hide",
+    "name": { "str": "test smoked hide" },
+  },
+  {
+    "type": "COMESTIBLE",
+    "id": "test_grain",
+    "copy-from": "wheat",
+    "name": { "str": "test grain" },
+    "milling": { "into": "test_flour", "conversion_rate": 15 },
+  },
+  {
+    "type": "COMESTIBLE",
+    "id": "test_flour",
+    "copy-from": "flour",
+    "name": { "str": "test flour" },
+  },
+  {
     "type": "GENERIC",
     "id": "test_steel_scrap",
     "copy-from": "pipe",

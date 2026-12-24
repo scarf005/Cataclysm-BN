@@ -53,7 +53,10 @@ TEST_CASE("drying_mushrooms_preserves_their_effects", "[farming][crafting][food]
         // Firing a smoking rack marks its contents as processing before smoke-out.
         mushroom->set_flag(flag_PROCESSING);
         here.add_item(pos, std::move(mushroom));
-        iexamine::on_smoke_out(pos, calendar::turn);
+        auto timer = item::spawn(itype_id("fake_smoke_plume"), calendar::turn - 6_hours);
+        timer->activate();
+        here.add_item(pos, std::move(timer));
+        here.process_items();
         REQUIRE(here.i_at(pos).size() == 1);
         const auto& product = here.i_at(pos).only_item();
         CHECK(product.typeId() == itype_id("dry_mushroom"));

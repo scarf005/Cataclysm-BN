@@ -2075,7 +2075,7 @@ void vehicle::interact_with(const tripoint_bub_ms& pos, int interact_part) {
             return;
         }
         case USE_AUTODOC: {
-            iexamine::autodoc(you, pos);
+            cata::run_lua_examine("autodoc", you, pos);
             return;
         }
         case FILL_CONTAINER: {

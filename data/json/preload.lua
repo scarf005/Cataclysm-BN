@@ -24,7 +24,14 @@ game.activity_functions["PLUMBING_FINISH_WASH"] = function(...) mod.plumbing.fin
 for name, finish in pairs(require("lua/activities")) do
   game.activity_functions[name] = finish
 end
-for _, file in ipairs({ "lua/examine", "lua/examine_machines", "lua/examine_tiles" }) do
+for _, file in ipairs({
+  "lua/examine",
+  "lua/examine_atm",
+  "lua/examine_autodoc",
+  "lua/examine_food",
+  "lua/examine_machines",
+  "lua/examine_tiles",
+}) do
   for name, examine in pairs(require(file)) do
     game.examine_functions[name] = examine
   end
@@ -37,6 +44,7 @@ for _, uses in ipairs({
   require("lua/iuse/mutagens"),
   require("lua/iuse/tile_work"),
   require("lua/iuse/gadgets"),
+  require("lua/iuse/furniture_timers"),
 }) do
   for name, use in pairs(uses) do
     game.iuse_functions[name] = use

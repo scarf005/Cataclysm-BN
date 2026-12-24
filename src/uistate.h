@@ -88,7 +88,6 @@ class uistatedata
         int wishitem_selected = 0;
         int wishmutate_selected = 0;
         int wishmonster_selected = 0;
-        int iexamine_atm_selected = 0;
 
         debug_menu_state debug_menu;
 

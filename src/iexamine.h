@@ -24,7 +24,6 @@ namespace iexamine
 void none( player &p, const tripoint_bub_ms &examp );
 
 void gaspump( player &p, const tripoint_bub_ms &examp );
-void atm( player &p, const tripoint_bub_ms &examp );
 void vending( player &p, const tripoint_bub_ms &examp );
 void toilet( player &p, const tripoint_bub_ms &examp );
 auto fluid_grid_fixture( player &p, const tripoint_bub_ms &examp ) -> void;
@@ -72,14 +71,7 @@ void ledge( player &p, const tripoint_bub_ms &examp );
 auto can_start_jump_over_tile( const player &p ) -> bool;
 auto can_jump_over_tile( const player &p, const tripoint_bub_ms &examp ) -> bool;
 auto jump_over_tile( player &p, const tripoint_bub_ms &examp ) -> bool;
-void autodoc( player &p, const tripoint_bub_ms &examp );
 void translocator( player &p, const tripoint_bub_ms &examp );
-void on_smoke_out( const tripoint_bub_ms &examp,
-                   const time_point &start_time ); //activates end of smoking effects
-void mill_finalize( player &, const tripoint_bub_ms &examp, const time_point &start_time );
-void cloning_vat_finalize( const tripoint_bub_ms &examp, const time_point &start_time );
-void quern_examine( player &p, const tripoint_bub_ms &examp );
-void smoker_options( player &p, const tripoint_bub_ms &examp );
 void workbench( player &p, const tripoint_bub_ms &examp );
 void dimensional_portal( player &p, const tripoint_bub_ms &examp );
 void check_power( player &p, const tripoint_bub_ms &examp );

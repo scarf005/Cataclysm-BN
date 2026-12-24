@@ -44,7 +44,6 @@
 #include "game.h"
 #include "game_constants.h"
 #include "gun_mode.h"
-#include "iexamine.h"
 #include "int_id.h"
 #include "inventory.h"
 #include "item/sealed_charges.h"
@@ -10241,66 +10240,58 @@ detached_ptr<item> item::process_corpse( detached_ptr<item> &&self, player *carr
     return std::move( self );
 }
 
-detached_ptr<item> item::process_fake_mill( detached_ptr<item> &&self, player * /*carrier*/,
-        const tripoint_bub_ms &pos )
+namespace
+{
+struct furniture_timer_options {
+    const tripoint_bub_ms &pos;
+    /// The furniture that runs with this timer.
+    std::vector<furn_str_id> working;
+    /// Ends the timer at this age, whatever its counter says.
+    time_duration longest = calendar::INDEFINITELY_LONG_DURATION;
+};
+
+/// Runs the `countdown_action` of a timer when its time is up. The timer is gone after that, and if its furniture does not work.
+auto process_furniture_timer( detached_ptr<item> &&self,
+                              const furniture_timer_options &opts ) -> detached_ptr<item>
 {
     if( !self ) {
         return std::move( self );
     }
-    map &here = get_map();
-    if( here.furn( pos ) != furn_str_id( "f_wind_mill_active" ) &&
-        here.furn( pos ) != furn_str_id( "f_water_mill_active" ) ) {
-        self->set_counter( 0 );
-        return detached_ptr<item>(); //destroy fake mill
+    if( !std::ranges::contains( opts.working, get_map().furn( opts.pos ).id() ) ) {
+        return detached_ptr<item>();
     }
-    if( self->age() >= 6_hours || self->item_counter == 0 ) {
-        iexamine::mill_finalize( get_avatar(), pos,
-                                 self->birthday() ); //activate effects when timers goes to zero
-        return detached_ptr<item>(); //destroy fake mill item
+    if( self->get_counter() > 0 && self->age() < opts.longest ) {
+        return std::move( self );
     }
+    self->type->countdown_action.call( get_avatar(), *self, false, opts.pos );
+    return detached_ptr<item>();
+}
+} // namespace
 
-    return std::move( self );
+auto item::process_fake_mill( detached_ptr<item> &&self, player * /*carrier*/,
+                              const tripoint_bub_ms &pos ) -> detached_ptr<item>
+{
+    return process_furniture_timer( std::move( self ), {
+        .pos = pos,
+        .working = { furn_str_id( "f_wind_mill_active" ), furn_str_id( "f_water_mill_active" ) },
+        .longest = 6_hours,
+    } );
 }
 
-detached_ptr<item> item::process_fake_cloning_vat( detached_ptr<item> &&self, player * /*carrier*/,
-        const tripoint_bub_ms &pos )
+auto item::process_fake_cloning_vat( detached_ptr<item> &&self, player * /*carrier*/,
+                                     const tripoint_bub_ms &pos ) -> detached_ptr<item>
 {
-    if( !self ) {
-        return std::move( self );
-    }
-    map &here = get_map();
-    if( here.furn( pos ) != furn_str_id( "f_cloning_vat_active" ) ) {
-        self->item_counter = 0;
-        return detached_ptr<item>(); //destroy fake smoke
-    }
-
-    if( self->item_counter == 0 ) {
-        iexamine::cloning_vat_finalize( pos, self->birthday() ); //activate effects when timers goes to zero
-        return detached_ptr<item>(); //destroy fake smoke when it 'burns out'
-    }
-
-    return std::move( self );
+    return process_furniture_timer( std::move( self ), { .pos = pos, .working = { furn_str_id( "f_cloning_vat_active" ) } } );
 }
 
-detached_ptr<item> item::process_fake_smoke( detached_ptr<item> &&self, player * /*carrier*/,
-        const tripoint_bub_ms &pos )
+auto item::process_fake_smoke( detached_ptr<item> &&self, player * /*carrier*/,
+                               const tripoint_bub_ms &pos ) -> detached_ptr<item>
 {
-    if( !self ) {
-        return std::move( self );
-    }
-    map &here = get_map();
-    if( here.furn( pos ) != furn_str_id( "f_smoking_rack_active" ) &&
-        here.furn( pos ) != furn_str_id( "f_metal_smoking_rack_active" ) ) {
-        self->set_counter( 0 );
-        return detached_ptr<item>(); //destroy fake smoke
-    }
-
-    if( self->age() >= 6_hours || self->item_counter == 0 ) {
-        iexamine::on_smoke_out( pos, self->birthday() ); //activate effects when timers goes to zero
-        return detached_ptr<item>(); //destroy fake smoke when it 'burns out'
-    }
-
-    return std::move( self );
+    return process_furniture_timer( std::move( self ), {
+        .pos = pos,
+        .working = { furn_str_id( "f_smoking_rack_active" ), furn_str_id( "f_metal_smoking_rack_active" ) },
+        .longest = 6_hours,
+    } );
 }
 
 detached_ptr<item> item::process_litcig( detached_ptr<item> &&self, player *carrier,
