@@ -921,35 +921,6 @@ class detach_gunmods_actor : public iuse_actor
         void finalize( const itype_id &my_item_type ) override;
 };
 
-class mutagen_actor : public iuse_actor
-{
-    public:
-        mutation_category_id mutation_category;
-        bool is_weak = false;
-        bool is_strong = false;
-
-        mutagen_actor() : iuse_actor( "mutagen" ) {}
-
-        ~mutagen_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-class mutagen_iv_actor : public iuse_actor
-{
-    public:
-        mutation_category_id mutation_category;
-        unsigned short tier;
-
-        mutagen_iv_actor() : iuse_actor( "mutagen_iv" ) {}
-
-        ~mutagen_iv_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
 
 /**
  * Modify clothing

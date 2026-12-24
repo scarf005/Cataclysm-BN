@@ -132,14 +132,12 @@ static const activity_id ACT_START_FIRE( "ACT_START_FIRE" );
 static const activity_id ACT_VIBE( "ACT_VIBE" );
 static const activity_id ACT_TRAIN_SKILL( "ACT_TRAIN_SKILL" );
 
-static const efftype_id effect_accumulated_mutagen( "accumulated_mutagen" );
 static const efftype_id effect_bandaged( "bandaged" );
 static const efftype_id effect_bite( "bite" );
 static const efftype_id effect_cig( "cig" );
 static const efftype_id effect_bleed( "bleed" );
 static const efftype_id effect_pet( "pet" );
 static const efftype_id effect_disinfected( "disinfected" );
-static const efftype_id effect_downed( "downed" );
 static const efftype_id effect_infected( "infected" );
 static const efftype_id effect_hallu( "hallu" );
 static const efftype_id effect_recover( "recover" );
@@ -173,7 +171,6 @@ static const trait_id trait_PYROMANIA( "PYROMANIA" );
 static const trait_id trait_NOPAIN( "NOPAIN" );
 static const trait_id trait_MASOCHIST( "MASOCHIST" );
 static const trait_id trait_MASOCHIST_MED( "MASOCHIST_MED" );
-static const trait_id trait_MUT_JUNKIE( "MUT_JUNKIE" );
 
 
 static const itype_id itype_UPS( "UPS" );
@@ -3758,158 +3755,6 @@ void detach_gunmods_actor::finalize( const itype_id &my_item_type )
     if( !my_item_type->gun ) {
         debugmsg( "Item %s has detach_gunmods_actor actor, but it's a gun.", my_item_type.c_str() );
     }
-}
-
-std::unique_ptr<iuse_actor> mutagen_actor::clone() const
-{
-    return std::make_unique<mutagen_actor>( *this );
-}
-
-void mutagen_actor::load( const JsonObject &obj )
-{
-    mutation_category = mutation_category_id( obj.get_string( "mutation_category", "ANY" ) );
-    is_weak = obj.get_bool( "is_weak", false );
-    is_strong = obj.get_bool( "is_strong", false );
-}
-
-int mutagen_actor::use( player &p, item &it, bool, const tripoint_bub_ms & ) const
-{
-    mutagen_attempt checks =
-        mutagen_common_checks( p, it, false, mutagen_technique::consumed_mutagen );
-
-    if( !checks.allowed ) {
-        return checks.charges_used;
-    }
-
-    bool no_category = mutation_category == mutation_category_id( "ANY" );
-    bool balanced = get_option<bool>( "BALANCED_MUTATIONS" );
-    int accumulated_mutagen = p.get_effect_int( effect_accumulated_mutagen );
-    if( balanced && !is_strong && is_weak && accumulated_mutagen < 2 && no_category && !p.query_yn(
-            _( "Looking at it just makes you tired.  It probably won't work.  Do you want to try anyway?" )
-        ) ) {
-        return 0;
-    }
-    if( is_weak && !one_in( 3 ) && !balanced ) {
-        // Nothing! Mutagenic flesh often just fails to work.
-        return it.type->charges_to_use();
-    }
-
-    if( balanced && no_category ) {
-        for( int i = ( is_strong ? 1 : 0 ) + ( is_weak ? 0 : 1 ); i > 0; i-- ) {
-            p.add_effect( effect_accumulated_mutagen, 2_days, bodypart_str_id::NULL_ID() );
-        }
-    }
-    const mutation_category_trait &m_category = mutation_category_trait::get_category(
-                mutation_category );
-
-    if( p.has_trait( trait_MUT_JUNKIE ) ) {
-        p.add_msg_if_player( m_good, _( "You quiver with anticipation…" ) );
-        p.add_morale( MORALE_MUTAGEN, 5, 50 );
-    }
-
-    p.add_msg_if_player( m_category.mutagen_message() );
-
-    if( one_in( 6 ) ) {
-        p.add_msg_player_or_npc( m_bad,
-                                 _( "You suddenly feel dizzy, and collapse to the ground." ),
-                                 _( "<npcname> suddenly collapses to the ground!" ) );
-        p.add_effect( effect_downed, 20_turns, bodypart_str_id::NULL_ID(), 0 );
-    }
-
-    int mut_count = 1 + ( is_strong ? one_in( 3 ) : 0 );
-
-    for( int i = 0; i < mut_count; i++ ) {
-        p.mutate_category( m_category.id );
-        p.mod_pain( m_category.mutagen_pain * rng( 1, 5 ) );
-    }
-    // burn calories directly
-    p.mod_stored_nutr( m_category.mutagen_hunger * mut_count );
-    p.mod_thirst( m_category.mutagen_thirst * mut_count );
-    p.mod_fatigue( m_category.mutagen_fatigue * mut_count );
-
-    return it.type->charges_to_use();
-}
-
-std::unique_ptr<iuse_actor> mutagen_iv_actor::clone() const
-{
-    return std::make_unique<mutagen_iv_actor>( *this );
-}
-
-void mutagen_iv_actor::load( const JsonObject &obj )
-{
-    mutation_category = mutation_category_id( obj.get_string( "mutation_category", "ANY" ) );
-    tier = obj.get_int( "tier", 1 ); // fallback of 1 because IV mutagen usually is used for thresholds
-}
-
-int mutagen_iv_actor::use( player &p, item &it, bool, const tripoint_bub_ms & ) const
-{
-    mutagen_attempt checks =
-        mutagen_common_checks( p, it, false, mutagen_technique::injected_mutagen );
-
-    if( !checks.allowed ) {
-        return checks.charges_used;
-    }
-
-    const mutation_category_trait &m_category = mutation_category_trait::get_category(
-                mutation_category );
-
-    if( p.has_trait( trait_MUT_JUNKIE ) ) {
-        p.add_msg_if_player( m_category.junkie_message() );
-    } else {
-        p.add_msg_if_player( m_category.iv_message() );
-    }
-
-    // try to cross the threshold to be able to get post-threshold mutations this iv.
-    test_crossing_threshold( p, m_category, tier );
-
-    // TODO: Remove the "is_player" part, implement NPC screams
-    if( p.is_player() && !( p.has_trait( trait_NOPAIN ) ) && m_category.iv_sound ) {
-        p.mod_pain( m_category.iv_pain );
-        /** @EFFECT_STR increases volume of painful shouting when using IV mutagen */
-        sound_event se;
-        se.origin = p.bub_pos();
-        se.volume = m_category.iv_noise + p.str_cur;
-        se.category = sounds::sound_t::alert;
-        se.description = m_category.iv_sound_message();
-        se.id = m_category.iv_sound_id();
-        se.variant = m_category.iv_sound_variant();
-        sounds::sound( se );
-    }
-
-    int mut_count = m_category.iv_min_mutations;
-    for( int i = 0; i < m_category.iv_additional_mutations; ++i ) {
-        if( !one_in( m_category.iv_additional_mutations_chance ) ) {
-            ++mut_count;
-        }
-    }
-
-    for( int i = 0; i < mut_count; i++ ) {
-        p.mutate_category( m_category.id );
-        p.mod_pain( m_category.iv_pain  * rng( 1, 5 ) );
-    }
-
-    p.mod_stored_kcal( -10 * m_category.iv_hunger * mut_count );
-    p.mod_thirst( m_category.iv_thirst * mut_count );
-    p.mod_fatigue( m_category.iv_fatigue * mut_count );
-
-    if( m_category.id == mutation_category_id( "CHIMERA" ) ) {
-        p.add_morale( MORALE_MUTAGEN_CHIMERA, m_category.iv_morale, m_category.iv_morale_max );
-    } else if( m_category.id == mutation_category_id( "ELFA" ) ) {
-        p.add_morale( MORALE_MUTAGEN_ELF, m_category.iv_morale, m_category.iv_morale_max );
-    } else if( m_category.iv_morale > 0 ) {
-        p.add_morale( MORALE_MUTAGEN_MUTATION, m_category.iv_morale, m_category.iv_morale_max );
-    }
-
-    if( m_category.iv_sleep && !one_in( 3 ) ) {
-        p.add_msg_if_player( m_bad, m_category.iv_sleep_message() );
-        /** @EFFECT_INT reduces sleep duration when using IV mutagen */
-        p.fall_asleep( time_duration::from_turns( m_category.iv_sleep_dur - p.int_cur * 5 ) );
-    }
-
-    // try crossing again after getting new in-category mutations.
-    test_crossing_threshold( p, m_category, tier );
-
-    return it.type->charges_to_use();
 }
 
 void sew_advanced_actor::load( const JsonObject &obj )

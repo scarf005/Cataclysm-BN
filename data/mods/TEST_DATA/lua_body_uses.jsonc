@@ -1,0 +1,36 @@
+[
+  {
+    "type": "COMESTIBLE",
+    "id": "test_mutagen_plain",
+    "copy-from": "purifier",
+    "name": { "str": "test mutagen" },
+    "use_action": "mutagen",
+  },
+  {
+    "type": "COMESTIBLE",
+    "id": "test_mutagen_weak",
+    "copy-from": "purifier",
+    "name": { "str": "test weak mutagen" },
+    "use_action": { "type": "mutagen", "is_weak": true },
+  },
+  {
+    "type": "COMESTIBLE",
+    "id": "test_mutagen_strong",
+    "copy-from": "purifier",
+    "name": { "str": "test strong mutagen" },
+    "use_action": { "type": "mutagen", "is_strong": true },
+  },
+  {
+    "type": "COMESTIBLE",
+    "id": "test_mutagen_strong_copied",
+    "copy-from": "test_mutagen_strong",
+    "name": { "str": "test copied mutagen" },
+  },
+  {
+    "type": "COMESTIBLE",
+    "id": "test_serum",
+    "copy-from": "purifier",
+    "name": { "str": "test serum" },
+    "use_action": { "type": "mutagen_iv", "mutation_category": "URSINE" },
+  },
+]
