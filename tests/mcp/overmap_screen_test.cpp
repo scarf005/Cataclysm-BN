@@ -275,7 +275,8 @@ TEST_CASE(
     auto reads = 0;
     game_client::memory::set_input_provider([&](const int /*timeout*/) {
         ++reads;
-        const auto& om = squares(ec::top_screen(captured()));
+        const auto screen = ec::top_screen(captured());
+        const auto& om = squares(screen);
         if (!tiles) {
             CHECK(om.tiles.empty());
             CHECK(om.looks_like.empty());
@@ -654,7 +655,8 @@ TEST_CASE(
              here, here);
     const auto center = project_to<coords::omt>(here);
     game_client::memory::set_input_provider([&](const int /*timeout*/) {
-        const auto& legend = squares(ec::top_screen(captured())).legend;
+        const auto screen = ec::top_screen(captured());
+        const auto& legend = squares(screen).legend;
         CHECK(std::ranges::contains(legend, std::string("Zone: Stash")));
         return run_action("QUIT");
     });
