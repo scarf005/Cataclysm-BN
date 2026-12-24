@@ -8,6 +8,7 @@
 #include "json.h"
 #include "language.h"
 #include "rng.h"
+#include "thread_pool.h"
 #include "utils/string_utils.h"
 
 // int version/generation that is incremented each time language is changed
@@ -265,6 +266,20 @@ std::string translation::translated( const int num ) const
     if( !needs_translation || raw.empty() ) {
         return raw;
     }
+    const auto translate = [&]() -> std::string {
+        if( !ctxt )
+        {
+            return raw_pl ? vgettext( raw.c_str(), raw_pl->c_str(), num )
+            : detail::_translate_internal( raw );
+        }
+        return raw_pl ? vpgettext( ctxt->c_str(), raw.c_str(), raw_pl->c_str(), num )
+        : pgettext( ctxt->c_str(), raw.c_str() );
+    };
+    // The cache is part of an object that workers share, such as the name of a mutation.
+    // Only the game thread may use it.
+    if( is_pool_worker_thread() ) {
+        return translate();
+    }
     // Note1: `raw`, `raw_pl` and `ctxt` are effectively immutable for caching purposes:
     // in the places where they are changed, cache is explicitly invalidated
     // Note2: if `raw_pl` is defined, `num` becomes part of the "cache key"
@@ -273,22 +288,7 @@ std::string translation::translated( const int num ) const
         ( raw_pl && cached_num != num ) || !cached_translation ) {
         cached_language_version = current_language_version;
         cached_num = num;
-
-        if( !ctxt ) {
-            if( !raw_pl ) {
-                cached_translation = cata::make_value<std::string>( detail::_translate_internal( raw ) );
-            } else {
-                cached_translation = cata::make_value<std::string>(
-                                         vgettext( raw.c_str(), raw_pl->c_str(), num ) );
-            }
-        } else {
-            if( !raw_pl ) {
-                cached_translation = cata::make_value<std::string>( pgettext( ctxt->c_str(), raw.c_str() ) );
-            } else {
-                cached_translation = cata::make_value<std::string>(
-                                         vpgettext( ctxt->c_str(), raw.c_str(), raw_pl->c_str(), num ) );
-            }
-        }
+        cached_translation = cata::make_value<std::string>( translate() );
     }
     return *cached_translation;
 }

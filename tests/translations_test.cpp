@@ -2,8 +2,11 @@
 #include "language.h"
 #include "options.h"
 #include "options_helpers.h"
+#include "thread_pool.h"
 #include "translations.h"
 #include "utils/string_formatter.h"
+
+#include <atomic>
 
 // wrapping in another macro to prevent collection of the test string for translation
 #ifndef TRANSLATE_MACRO
@@ -173,4 +176,31 @@ TEST_CASE("translations_actually_translate", "[translations][i18n]") {
     get_options().get_option(USE_LANG).setValue("en_US");
     get_options().save();
     set_language();
+}
+
+// Workers that make a map name mutations of the NPCs in it. A cache that they share hands one
+// caller the text of another, or frees a string twice.
+TEST_CASE("workers translate through one call of _() at once", "[translations][thread_pool]") {
+    auto wrong = std::atomic<int>{0};
+    parallel_for(0, 8, [&](const int task) {
+        const auto text = std::string(64, static_cast<char>('a' + task));
+        for (auto round = 0; round < 20000; ++round) {
+            if (TRANSLATE_MACRO(text) != text) { ++wrong; }
+        }
+    });
+    CHECK(wrong == 0);
+}
+
+TEST_CASE("workers translate one plural object at once", "[translations][thread_pool]") {
+    const auto one = std::string(64, 'a');
+    const auto many = std::string(64, 'b');
+    const auto shared = pl_translation(one, many);
+    auto wrong = std::atomic<int>{0};
+    parallel_for(0, 8, [&](const int task) {
+        const auto num = 1 + task % 2;
+        for (auto round = 0; round < 20000; ++round) {
+            if (shared.translated(num) != (num == 1 ? one : many)) { ++wrong; }
+        }
+    });
+    CHECK(wrong == 0);
 }

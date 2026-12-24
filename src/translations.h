@@ -111,9 +111,10 @@ static inline local_translation_cache<std::string> get_local_translation_cache(
 } // namespace detail
 
 // Note: in case of std::string argument, the result is copied, this is intended (for safety)
+// The cache is one per thread: workers that make a map translate too.
 #define _( msg ) \
     ( ( []( const auto & arg ) { \
-        static auto cache = ::detail::get_local_translation_cache( arg ); \
+        static thread_local auto cache = ::detail::get_local_translation_cache( arg ); \
         return cache( arg ); \
     } )( msg ) )
 
