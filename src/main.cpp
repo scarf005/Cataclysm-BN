@@ -69,13 +69,6 @@ class ui_adaptor;
 #   include "compute/gpu_platform.h"
 #   include "platform/sdl_video.h"
 #endif
-#if defined(TILES)
-#   if !defined(SDL_MAIN_HANDLED)
-#       define SDL_MAIN_HANDLED
-#   endif
-#   include <SDL3/SDL_main.h>
-#   include "sdl/sdl_wrappers.h"
-#endif
 #include "preload_config.h"
 #include "sdlsound.h"
 
@@ -132,13 +125,6 @@ int start_logger( const char *app_name )
 #endif //__ANDROID__
 
 #if !defined(_WIN32)
-#if defined(TILES)
-[[ noreturn ]]
-static void signal_handler( int )
-{
-    exit_handler( 0 );
-}
-#else
 static void signal_handler( int signal )
 {
     if( signal == SIGINT ) {
@@ -158,7 +144,6 @@ static void signal_handler( int signal )
     }
     exit_handler( 0 );
 }
-#endif //defined(TILES)
 #endif //!defined(_WIN32)
 
 /**
@@ -167,20 +152,7 @@ static void signal_handler( int signal )
  */
 static void report_fatal_error( const std::string &msg )
 {
-#if defined(TILES)
-    if( test_mode ) {
-#endif
-        std::cerr << "Cataclysm BN: Fatal error" << '\n' << msg << '\n';
-#if defined(TILES)
-    } else {
-        SDL_ShowSimpleMessageBox(
-            SDL_MESSAGEBOX_ERROR,
-            "Cataclysm BN: Fatal error",
-            msg.c_str(),
-            nullptr
-        );
-    }
-#endif
+    std::cerr << "Cataclysm BN: Fatal error" << '\n' << msg << '\n';
 }
 
 namespace
@@ -869,7 +841,6 @@ int main( int argc, char *argv[] )
                                    << SDL_VERSIONNUM_MICRO( linked_ver );
 #endif
 
-#if !defined(TILES)
     get_options().init();
     get_options().load();
     get_options().save();
@@ -889,12 +860,6 @@ int main( int argc, char *argv[] )
         return 1;
     }
 #endif
-#elif defined(CATA_SDL)
-    if( test_mode && lua_doc_output_path.empty() && lua_types_output_path.empty() &&
-        !init_sdl_platform( false ) ) {
-        return 1;
-    }
-#endif
 
     // in test mode don't initialize curses to avoid escape sequences being inserted into output stream
     if( !test_mode ) {
@@ -909,7 +874,7 @@ int main( int argc, char *argv[] )
             DebugLog( DL::Error, DC::Main ) << "Error while initializing the interface: " << err.what();
             return 1;
         }
-#if defined(SDL_SOUND) && !defined(TILES)
+#if defined(SDL_SOUND)
         init_sound();
         atexit( shutdown_sound );
         load_soundset();
@@ -921,14 +886,6 @@ int main( int argc, char *argv[] )
         cata_gpu::init();
         atexit( cata_gpu::shutdown );
     }
-#endif
-
-#if defined(TILES)
-    if( test_mode ) {
-        get_options().init();
-        get_options().load();
-    }
-    set_language();
 #endif
 
     rng_set_engine_seed( seed );

@@ -14,7 +14,6 @@
 #include "json.h"
 #include "output.h"
 #include "math/point.h"
-#include "sdl/sdl_wrappers.h"
 #include "utils/string_formatter.h"
 #include "string_input_popup.h"
 #include "utils/string_utils.h"
@@ -795,13 +794,6 @@ void Messages::dialog::input( const ui_adaptor &ui )
             DebugLog( DL::Info, DC::Main ) << " MESSAGE LOG COPY:\n" << clipboard_text;
             std::string popup_msg = _( "Messages written to debug.log" );
 
-#if defined(TILES)
-            // Also copy to clipboard in tiles mode
-            const int clipboard_result = SDL_SetClipboardText( clipboard_text.c_str() );
-            if( clipboard_result == 0 ) {
-                popup_msg = _( "Messages written to debug.log and copied to clipboard" );
-            }
-#endif
             popup( popup_msg );
         } else if( action == "ERASE_HISTORY" ) {
             clear_messages();

@@ -8,7 +8,6 @@
 #include "options_helpers.h"
 #include "sounds.h"
 #include "state_helpers.h"
-#include "tile_helpers.h"
 
 #include <algorithm>
 #include <array>
@@ -113,10 +112,6 @@ TEST_CASE("queued_sounds_outside_resized_map_are_discarded", "[sound][resize]") 
 }
 
 TEST_CASE("sounds_keep_absolute_positions_when_reality_bubble_resizes", "[sound][resize]") {
-#if defined(TILES)
-    const auto tiles = tile_context_fixture(true);
-    REQUIRE(tiles.valid());
-#endif
     clear_all_state();
     auto& here = get_map();
     auto& you = get_avatar();

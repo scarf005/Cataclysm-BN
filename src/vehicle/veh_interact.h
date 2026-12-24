@@ -35,7 +35,6 @@ enum task_reason {
 class ui_adaptor;
 class vehicle;
 struct vehicle_part;
-struct vehicle_preview_window;
 
 namespace engine_client {
 class screen_scope;
@@ -95,8 +94,6 @@ private:
     catacurses::window w_list;
     catacurses::window w_details;
     catacurses::window w_name;
-
-    std::unique_ptr<vehicle_preview_window> tile_preview;
 
     bool ui_hidden = false;
     weak_ptr_fast<ui_adaptor> ui;

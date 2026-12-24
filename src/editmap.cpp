@@ -635,11 +635,9 @@ void editmap::draw_main_ui_overlay()
     const Creature *critter = g->critter_at( target );
 
     map &here = get_map();
-#if !defined( TILES )
     if( uberdraw ) {
         uber_draw_ter( g->w_terrain, &here ); // Bypassing the usual draw methods; not versatile enough
     }
-#endif
 
     // update target point
     if( critter != nullptr ) {
@@ -647,74 +645,35 @@ void editmap::draw_main_ui_overlay()
     } else {
         here.drawsq( g->w_terrain, target, drawsq_params().highlight( true ).center( target ) );
     }
-#ifdef TILES
-    // give some visual indication of different cursor moving modes
-    if( use_tiles && altblink ) {
-        point_bub_ms p[2] = { origin.xy(), target.xy() };
-        if( editshape == editmap_rect || editshape == editmap_rect_filled || p[0] == p[1] ) {
-            if( p[0] == p[1] ) {
-                // ensure more than one cursor is drawn to differ from resizing mode
-                p[0] += point_north_west;
-                p[1] += point_south_east;
-            }
-            for( const auto &pi : p ) {
-                for( const auto &pj : p ) {
-                    g->draw_cursor( tripoint_bub_ms( pi.x(), pj.y(), target.z() ) );
-                }
-            }
-        } else if( editshape == editmap_circle ) {
-            g->draw_cursor( target );
-            g->draw_cursor( tripoint_bub_ms( origin.raw() * 2 - target.raw() ) );
-        } else if( editshape == editmap_line ) {
-            g->draw_cursor( origin );
-            g->draw_cursor( target );
-        }
-    } else {
-#endif
-        g->draw_cursor( target );
-#ifdef TILES
-    }
-#endif
+    g->draw_cursor( target );
 
     // hilight target_list points if blink=true
     if( blink ) {
         for( const auto &p : target_list ) {
-#ifdef TILES
-            if( use_tiles ) {
-                if( draw_target_override ) {
-                    draw_target_override( p );
-                } else {
-                    g->draw_highlight( p );
-                }
-            } else {
-#endif
-                // but only if there's no vehicles/mobs/npcs on a point
-                if( !here.veh_at( p ) && !g->critter_at( p ) ) {
-                    const ter_t &terrain = here.ter( p ).obj();
-                    char t_sym = terrain.symbol();
-                    nc_color t_col = terrain.color();
+            // but only if there's no vehicles/mobs/npcs on a point
+            if( !here.veh_at( p ) && !g->critter_at( p ) ) {
+                const auto &terrain = here.ter( p ).obj();
+                auto t_sym = static_cast<char>( terrain.symbol() );
+                auto t_col = terrain.color();
 
-                    if( here.has_furn( p ) ) {
-                        const furn_t &furniture_type = here.furn( p ).obj();
-                        t_sym = furniture_type.symbol();
-                        t_col = furniture_type.color();
-                    }
-                    const field &t_field = here.field_at( p );
-                    if( t_field.field_count() > 0 ) {
-                        field_type_id t_ftype = t_field.displayed_field_type();
-                        const field_entry *t_fld = t_field.find_field( t_ftype );
-                        if( t_fld != nullptr ) {
-                            t_col = t_fld->color();
-                            t_sym = t_fld->symbol()[0];
-                        }
-                    }
-                    t_col = altblink ? green_background( t_col ) : cyan_background( t_col );
-                    tripoint scrpos = pos2screen( p );
-                    mvwputch( g->w_terrain, scrpos.xy(), t_col, t_sym );
+                if( here.has_furn( p ) ) {
+                    const auto &furniture_type = here.furn( p ).obj();
+                    t_sym = furniture_type.symbol();
+                    t_col = furniture_type.color();
                 }
-#ifdef TILES
+                const auto &t_field = here.field_at( p );
+                if( t_field.field_count() > 0 ) {
+                    auto t_ftype = t_field.displayed_field_type();
+                    const auto *t_fld = t_field.find_field( t_ftype );
+                    if( t_fld != nullptr ) {
+                        t_col = t_fld->color();
+                        t_sym = t_fld->symbol()[0];
+                    }
+                }
+                t_col = altblink ? green_background( t_col ) : cyan_background( t_col );
+                auto scrpos = pos2screen( p );
+                mvwputch( g->w_terrain, scrpos.xy(), t_col, t_sym );
             }
-#endif
         }
     }
 

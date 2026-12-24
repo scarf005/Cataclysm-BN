@@ -18,15 +18,10 @@
 #include "uistate.h"
 #include "utils/wcwidth.h"
 
-#if defined(TILES)
-#include "sdl/sdl_wrappers.h"
-#endif
-
 #if defined(CATA_ANDROID_APP)
 #include <SDL3/SDL.h>
 
 #include "options.h"
-#include "sdltiles.h"
 #endif
 
 #include <algorithm>
@@ -122,9 +117,6 @@ void string_input_popup::create_context()
     ctxt->register_action( "TEXT.HOME" );
     ctxt->register_action( "TEXT.END" );
     ctxt->register_action( "TEXT.DELETE" );
-#if defined(TILES)
-    ctxt->register_action( "TEXT.PASTE" );
-#endif
     ctxt->register_action( "TEXT.INPUT_FROM_FILE" );
     ctxt->register_action( "HELP_KEYBINDINGS" );
     ctxt->register_action( "PAGE_UP" );
@@ -590,19 +582,9 @@ const std::string &string_input_popup::query_string( const bool loop, const bool
             // bail out early if already at length limit
             if( _max_length <= 0 || ret.display_width() < static_cast<size_t>( _max_length ) ) {
                 std::string entered;
-                // A replay records the key, not the clipboard or input.txt. Insert nothing while a
-                // session records or plays, so that playback gives the same text.
-                if( action == "TEXT.PASTE" ) {
-#if defined(TILES)
-                    if( edit.empty() && !replay::active() ) {
-                        char *const clip = SDL_GetClipboardText();
-                        if( clip ) {
-                            entered = clip;
-                            SDL_free( clip );
-                        }
-                    }
-#endif
-                } else if( action == "TEXT.INPUT_FROM_FILE" ) {
+                // A replay records the key, not input.txt. Insert nothing while a session records
+                // or plays, so that playback gives the same text.
+                if( action == "TEXT.INPUT_FROM_FILE" ) {
                     if( edit.empty() && !replay::active() ) {
                         entered = get_input_string_from_file();
                     }

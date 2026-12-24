@@ -38,11 +38,6 @@ set(CMAKE_TLS_VERIFY ON)
 # Build options
 include(CMakeDependentOption)
 include(ExternalProject)
-option(TILES "Build graphical tileset version." "OFF")
-cmake_dependent_option(DYNAMIC_ATLAS
-    "Enable dynamic atlas generation" ON
-    TILES OFF
-)
 option(MCP "Build the headless protocol engine cataclysm-bn-mcp." "OFF")
 option(SOUND "Support for in-game sounds & music." "OFF")
 option(BACKTRACE "Support for printing stack backtraces on crash" "ON")
@@ -69,7 +64,6 @@ option(DYNAMIC_LINKING
 option(USE_UNITY_BUILD "Use unity build." "OFF")
 option(CATA_CCACHE "Try to find and build with ccache" "ON")
 option(TESTS "Compile Cata's tests" "ON")
-option(LUA_DOCS_ON_BUILD "Generate CLI and Lua reference docs after building cataclysm-bn-tiles." ON)
 option(CATA_CLANG_TIDY_PLUGIN "Build Cata's custom clang-tidy plugin" "OFF")
 option(USE_TRACY "Use Tracy profiler" "OFF")
 set(TRACY_VERSION "" CACHE STRING "Tracy version to fetch when source fallback is used")
@@ -152,9 +146,6 @@ endif ()
 if ("${CMAKE_SYSTEM_NAME}" MATCHES "Darwin")
     set(_OS_DARWIN_ 1)
     add_definitions(-DMACOSX)
-    if (TILES)
-        add_definitions(-DOSX_SDL3_LIBS)
-    endif ()
 endif ()
 
 include(CheckCXXCompilerFlag)
@@ -218,7 +209,7 @@ if (USE_OLD_GENERATE_CANONICAL)
     add_definitions(-D_GLIBCXX_USE_OLD_GENERATE_CANONICAL)
 endif ()
 
-if (TILES OR SOUND)
+if (SOUND)
     set(CATA_SDL ON CACHE BOOL
         "Link SDL3 core for GPU platform services used by existing game targets." FORCE)
 endif ()
@@ -270,8 +261,6 @@ endif ()
 
 message(STATUS "GIT_BINARY                    : ${GIT_EXECUTABLE}")
 message(STATUS "DYNAMIC_LINKING               : ${DYNAMIC_LINKING}")
-message(STATUS "TILES                         : ${TILES}")
-message(STATUS "DYNAMIC_ATLAS                 : ${DYNAMIC_ATLAS}")
 message(STATUS "MCP                           : ${MCP}")
 message(STATUS "SOUND                         : ${SOUND}")
 message(STATUS "BACKTRACE                     : ${BACKTRACE}")
@@ -551,76 +540,6 @@ if (WIN32 AND CATA_SDL)
     cata_setup_windows_lavapipe_runtime()
 endif()
 
-if (TILES)
-    # Find SDL3_ttf & SDL3_image for tile rendering
-    message(STATUS "Searching for SDL3_ttf library --")
-    if (NOT CMAKE_FIND_PACKAGE_PREFER_CONFIG)
-        if (NOT BUILD_SDL3)
-            set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)
-            # ^^ Use sdl3_ttf-config.cmake provided by the system or VCPKG
-            find_package(SDL3_ttf CONFIG)
-            set(CMAKE_FIND_PACKAGE_PREFER_CONFIG OFF)
-        endif ()
-        if(NOT SDL3_ttf_FOUND)
-            message("Installing SDL3_ttf from Source")
-            set(SDLTTF_PLUTOSVG OFF)
-            # Install via FetchContent
-            FetchContent_Declare(
-                    SDL3_TTF
-                    URL https://github.com/libsdl-org/SDL_ttf/archive/refs/tags/release-3.2.2.tar.gz
-                    EXCLUDE_FROM_ALL
-            )
-            FetchContent_MakeAvailable(SDL3_TTF)
-            if (DYNAMIC_LINKING)
-                install(TARGETS SDL3_ttf-shared DESTINATION lib)
-            endif ()
-        else()
-            message("Using system SDL3_ttf")
-        endif()
-    endif()
-    if (NOT (SDL3_ttf_FOUND OR TARGET SDL3_ttf::SDL3_ttf OR TARGET SDL3_ttf::SDL3_ttf-static))
-        message(FATAL_ERROR
-                "This project requires SDL3_ttf to be installed to compile in graphical mode. \
-                Please install the SDL3_ttf development libraries, \
-                or try compiling without -DTILES=1 for a text-only compilation. \
-                See CMake compiling guide for details and more info.")
-    endif ()
-
-    message(STATUS "Searching for SDL3_image library --")
-    if (NOT CMAKE_FIND_PACKAGE_PREFER_CONFIG)
-        if (NOT BUILD_SDL3)
-            set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)
-            # ^^ Use sdl3_image-config.cmake provided by the system or VCPKG
-            find_package(SDL3_image CONFIG)
-            set(CMAKE_FIND_PACKAGE_PREFER_CONFIG OFF)
-        endif ()
-        if(NOT SDL3_image_FOUND)
-            message("Installing SDL3_image from Source")
-            set(SDLIMAGE_JXL ON)
-            set(SDLIMAGE_PNG_LIBPNG ON)
-            # Install via FetchContent
-            FetchContent_Declare(
-                    SDL3_IMAGE
-                    URL https://github.com/libsdl-org/SDL_image/archive/refs/tags/release-3.4.4.tar.gz
-                    EXCLUDE_FROM_ALL
-            )
-            FetchContent_MakeAvailable(SDL3_IMAGE)
-            if (DYNAMIC_LINKING)
-                install(TARGETS SDL3_image-shared DESTINATION lib)
-            endif ()
-        else()
-            message("Using system SDL3_image")
-        endif()
-    endif()
-    if (NOT (SDL3_image_FOUND OR TARGET SDL3_image::SDL3_image OR TARGET SDL3_image::SDL3_image-static))
-        message(FATAL_ERROR
-                "This project requires SDL3_image to be installed to compile in graphical mode. \
-                 Please install the SDL3_image development libraries, \
-                 or try compiling without -DTILES=1 for a text-only compilation. \
-                 See docs/en/dev/building/cmake.md for details and more info.")
-    endif ()
-endif ()
-
 if (SOUND)
     if (NOT CATA_SDL)
         message(FATAL_ERROR
@@ -791,13 +710,6 @@ include(build-scripts/SharedPch.cmake)
 add_subdirectory(src)
 add_subdirectory(data)
 
-if (UNIX AND DYNAMIC_LINKING)
-    set(CATA_INSTALL_RPATH "$<IF:$<BOOL:${APPLE}>,@executable_path/lib:@executable_path/lib64,\$ORIGIN/lib:\$ORIGIN/lib64>")
-    if (TARGET cataclysm-bn-tiles)
-        set_target_properties(cataclysm-bn-tiles PROPERTIES INSTALL_RPATH "${CATA_INSTALL_RPATH}")
-    endif()
-endif()
-
 if(TESTS)
     add_subdirectory(tests)
 endif()
@@ -822,20 +734,6 @@ if (RELEASE)
             ${CMAKE_SOURCE_DIR}/VERSION.txt
             DESTINATION .)
     endif()
-    if (TILES)
-        if (USE_PREFIX_DATA_DIR)
-            install(DIRECTORY ${CMAKE_SOURCE_DIR}/gfx
-                TYPE DATA)
-        else()
-            install(DIRECTORY ${CMAKE_SOURCE_DIR}/gfx
-                DESTINATION .)
-        endif()
-    endif()
-    # Install cataclysm-launcher for portable Linux builds
-    if (NOT USE_PREFIX_DATA_DIR AND UNIX AND NOT APPLE)
-        install(PROGRAMS ${CMAKE_SOURCE_DIR}/cataclysm-launcher
-            DESTINATION .)
-    endif()
     if ( NOT USE_XDG_DIR AND NOT USE_HOME_DIR )
         install(DIRECTORY ${CMAKE_SOURCE_DIR}/mods
             DESTINATION .)
@@ -845,128 +743,6 @@ endif()
 if (WIN32 AND CATA_SDL AND TARGET cata_windows_lavapipe_runtime)
     install(DIRECTORY "${CATA_WINDOWS_LAVAPIPE_RUNTIME_DIR}/"
         DESTINATION "mesa/x64")
-endif()
-
-if (APPLE AND RELEASE AND (TILES OR CURSES))
-    if (TILES)
-        set(CATA_OSX_GAME_TARGET cataclysm-bn-tiles)
-    else()
-        set(CATA_OSX_GAME_TARGET cataclysm-bn)
-    endif()
-
-    set(CATA_OSX_APP_DIR "${CMAKE_SOURCE_DIR}/Cataclysm.app")
-    set(CATA_OSX_CONTENTS_DIR "${CATA_OSX_APP_DIR}/Contents")
-    set(CATA_OSX_RESOURCES_DIR "${CATA_OSX_CONTENTS_DIR}/Resources")
-    set(CATA_OSX_DATA_DIR "${CATA_OSX_RESOURCES_DIR}/data")
-    set(CATA_OSX_FRAMEWORKS_DIR "" CACHE PATH "Directory containing macOS SDL3 frameworks for app packaging.")
-    if (NOT CATA_OSX_FRAMEWORKS_DIR)
-        if (EXISTS "$ENV{HOME}/Library/Frameworks/SDL3.framework")
-            set(CATA_OSX_FRAMEWORKS_DIR "$ENV{HOME}/Library/Frameworks")
-        elseif (EXISTS "/Library/Frameworks/SDL3.framework")
-            set(CATA_OSX_FRAMEWORKS_DIR "/Library/Frameworks")
-        endif()
-    endif()
-
-    set(CATA_OSX_COPY_RESOURCE_COMMANDS)
-    if (TILES)
-        list(APPEND CATA_OSX_COPY_RESOURCE_COMMANDS
-            COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/gfx" "${CATA_OSX_RESOURCES_DIR}/gfx")
-    endif()
-    if (CATA_SDL)
-        list(APPEND CATA_OSX_COPY_RESOURCE_COMMANDS
-            COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/shaders" "${CATA_OSX_DATA_DIR}/shaders")
-    endif()
-    if (SOUND)
-        list(APPEND CATA_OSX_COPY_RESOURCE_COMMANDS
-            COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/sound" "${CATA_OSX_DATA_DIR}/sound")
-    endif()
-    find_library(CATA_OSX_NCURSESW_LIBRARY NAMES ncursesw)
-    # Copy ncursesw only when it is a shared library. Universal builds link a static ncurses into the game.
-    if (NOT TILES AND CATA_OSX_NCURSESW_LIBRARY MATCHES "\\.dylib$")
-        find_library(CATA_OSX_FORMW_LIBRARY NAMES formw REQUIRED)
-        file(REAL_PATH "${CATA_OSX_NCURSESW_LIBRARY}" CATA_OSX_NCURSESW_LIBRARY)
-        file(REAL_PATH "${CATA_OSX_FORMW_LIBRARY}" CATA_OSX_FORMW_LIBRARY)
-        get_filename_component(CATA_OSX_NCURSESW_LIBRARY_NAME "${CATA_OSX_NCURSESW_LIBRARY}" NAME)
-        get_filename_component(CATA_OSX_FORMW_LIBRARY_NAME "${CATA_OSX_FORMW_LIBRARY}" NAME)
-        list(APPEND CATA_OSX_COPY_RESOURCE_COMMANDS
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CATA_OSX_NCURSESW_LIBRARY}" "${CATA_OSX_RESOURCES_DIR}/${CATA_OSX_NCURSESW_LIBRARY_NAME}"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CATA_OSX_FORMW_LIBRARY}" "${CATA_OSX_RESOURCES_DIR}/${CATA_OSX_FORMW_LIBRARY_NAME}")
-    endif()
-
-    set(CATA_OSX_COPY_FRAMEWORK_COMMANDS)
-    if (CATA_SDL AND CATA_OSX_FRAMEWORKS_DIR)
-        set(CATA_OSX_FRAMEWORK_NAMES SDL3)
-        if (TILES)
-            list(APPEND CATA_OSX_FRAMEWORK_NAMES SDL3_image SDL3_ttf)
-        endif()
-        if (SOUND)
-            list(APPEND CATA_OSX_FRAMEWORK_NAMES SDL3_mixer)
-        endif()
-        foreach (CATA_OSX_FRAMEWORK_NAME ${CATA_OSX_FRAMEWORK_NAMES})
-            # Use cp -R to keep the framework symlinks. cmake -E copy_directory follows them.
-            list(APPEND CATA_OSX_COPY_FRAMEWORK_COMMANDS
-                COMMAND cp -R "${CATA_OSX_FRAMEWORKS_DIR}/${CATA_OSX_FRAMEWORK_NAME}.framework" "${CATA_OSX_RESOURCES_DIR}/")
-        endforeach()
-        # Load the frameworks through @rpath from the game directory. osx-app copies them there.
-        # A tiles build with CURSES=ON also packages cataclysm-bn into a curses app.
-        foreach (CATA_OSX_RPATH_TARGET cataclysm-bn-tiles cataclysm-bn)
-            if (TARGET ${CATA_OSX_RPATH_TARGET})
-                set_property(TARGET ${CATA_OSX_RPATH_TARGET} APPEND PROPERTY BUILD_RPATH "@executable_path")
-            endif ()
-        endforeach ()
-    endif()
-
-    # Run dylibbundler only for Homebrew SDL libraries. Copy SDL frameworks whole (see above).
-    if (DYNAMIC_LINKING AND NOT CATA_OSX_FRAMEWORKS_DIR)
-        find_program(CATA_OSX_DYLIBBUNDLER dylibbundler REQUIRED)
-        set(CATA_OSX_BUNDLE_RUNTIME_COMMANDS
-            COMMAND "${CATA_OSX_DYLIBBUNDLER}" -od -b
-                -x "${CATA_OSX_RESOURCES_DIR}/$<TARGET_FILE_NAME:${CATA_OSX_GAME_TARGET}>"
-                -d "${CATA_OSX_RESOURCES_DIR}/lib"
-                -p "@executable_path/lib/")
-    endif()
-
-    add_custom_target(osx-app
-        COMMAND ${CMAKE_COMMAND} -E rm -rf "${CATA_OSX_APP_DIR}"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CATA_OSX_CONTENTS_DIR}/MacOS"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CATA_OSX_RESOURCES_DIR}"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CATA_OSX_DATA_DIR}"
-        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/build-data/osx/Info.plist" "${CATA_OSX_CONTENTS_DIR}/Info.plist"
-        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/build-data/osx/Cataclysm.sh" "${CATA_OSX_CONTENTS_DIR}/MacOS/Cataclysm.sh"
-        COMMAND chmod +x "${CATA_OSX_CONTENTS_DIR}/MacOS/Cataclysm.sh"
-        COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:${CATA_OSX_GAME_TARGET}>" "${CATA_OSX_RESOURCES_DIR}/$<TARGET_FILE_NAME:${CATA_OSX_GAME_TARGET}>"
-        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/build-data/osx/AppIcon.icns" "${CATA_OSX_RESOURCES_DIR}/AppIcon.icns"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/font" "${CATA_OSX_DATA_DIR}/font"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/json" "${CATA_OSX_DATA_DIR}/json"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/mods" "${CATA_OSX_DATA_DIR}/mods"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/names" "${CATA_OSX_DATA_DIR}/names"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/raw" "${CATA_OSX_DATA_DIR}/raw"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/motd" "${CATA_OSX_DATA_DIR}/motd"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/credits" "${CATA_OSX_DATA_DIR}/credits"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/title" "${CATA_OSX_DATA_DIR}/title"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/help" "${CATA_OSX_DATA_DIR}/help"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data/lua" "${CATA_OSX_DATA_DIR}/lua"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/lang/mo" "${CATA_OSX_RESOURCES_DIR}/lang/mo"
-        ${CATA_OSX_COPY_RESOURCE_COMMANDS}
-        ${CATA_OSX_COPY_FRAMEWORK_COMMANDS}
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-        DEPENDS ${CATA_OSX_GAME_TARGET} translations)
-
-    add_custom_target(osx-bundle-runtime
-        ${CATA_OSX_BUNDLE_RUNTIME_COMMANDS}
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-        DEPENDS osx-app)
-
-    if (GIT_VERSION)
-        set(CATA_OSX_DMG_VERSION "${GIT_VERSION}")
-    else()
-        set(CATA_OSX_DMG_VERSION unknown)
-    endif()
-    add_custom_target(dmgdist
-        COMMAND plutil -convert binary1 "${CATA_OSX_APP_DIR}/Contents/Info.plist"
-        COMMAND dmgbuild -s build-data/osx/dmgsettings.py "Cataclysm BN" "CataclysmBN-${CATA_OSX_DMG_VERSION}.dmg"
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-        DEPENDS osx-bundle-runtime)
 endif()
 
 configure_file(

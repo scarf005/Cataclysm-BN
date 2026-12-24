@@ -16,8 +16,7 @@ list(FILTER CATACLYSM_BN_SOURCES EXCLUDE REGEX "/src/(lua|sol|third-party)/")
 
 list(REMOVE_ITEM CATACLYSM_BN_SOURCES ${MAIN_CPP} ${MESSAGES_CPP})
 
-# Each frontend links its own terminal and sound: tiles draws with the in-memory curses port and plays SDL sound,
-# and the headless protocol engine draws with the curses port into memory and sends its sounds to the client.
+# The headless protocol engine draws with the curses port into memory and sends its sounds to the client.
 set(CURSESPORT_CPP ${CMAKE_SOURCE_DIR}/src/cursesport.cpp)
 set(SDLSOUND_CPP ${CMAKE_SOURCE_DIR}/src/sdlsound.cpp)
 file(GLOB CATACLYSM_BN_MCP_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/headless/*.cpp)
@@ -67,7 +66,7 @@ add_custom_command(
             -P ${CMAKE_SOURCE_DIR}/src/version.cmake
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
-# Function to setup common properties for both tiles and curses targets
+# Function to setup common properties of the targets
 function(setup_common_target_properties target_name)
     # Add version dependency
     add_dependencies(${target_name} get_version)
@@ -144,33 +143,6 @@ function(link_sdl_mixer target_name)
     target_compile_definitions(${target_name} PUBLIC SDL_SOUND)
 endfunction()
 
-# Split sources into ones that check TILES, DYNAMIC_ATLAS or SDL_SOUND and ones that compile the same for every build.
-function(cata_split_frontend_sources sources frontend_var shared_var)
-    set(frontend)
-    set(shared)
-    foreach (source IN LISTS sources)
-        file(STRINGS ${source} checks LIMIT_COUNT 1
-            REGEX "^[ \t]*#[ \t]*(if|ifdef|ifndef|elif).*(TILES|DYNAMIC_ATLAS|SDL_SOUND)")
-        if (checks)
-            list(APPEND frontend ${source})
-        else ()
-            list(APPEND shared ${source})
-        endif ()
-    endforeach ()
-    set(${frontend_var} ${frontend} PARENT_SCOPE)
-    set(${shared_var} ${shared} PARENT_SCOPE)
-endfunction()
-
-# Fail the build when a shared source sees TILES, DYNAMIC_ATLAS or SDL_SOUND.
-function(cata_guard_shared_sources target_name)
-    if (NOT MSVC)
-        target_compile_options(${target_name} PRIVATE
-            "SHELL:-include \"${CMAKE_SOURCE_DIR}/build-scripts/shared_source_guard.h\"")
-    endif ()
-endfunction()
-
-cata_split_frontend_sources("${CATACLYSM_BN_SOURCES}" CATACLYSM_BN_FRONTEND_SOURCES CATACLYSM_BN_SHARED_SOURCES)
-
 # New functions that need no game type are Rust, so that another engine can use them as they are.
 set(EXP_GRID_DIR ${CMAKE_SOURCE_DIR}/rust/exp-grid)
 # A cross build names its Rust target. Cargo then writes to a directory of that target.
@@ -196,131 +168,27 @@ add_dependencies(exp-grid exp-grid-build)
 target_include_directories(exp-grid INTERFACE ${EXP_GRID_DIR})
 target_link_libraries(exp-grid INTERFACE ${EXP_GRID_LIBRARY})
 
-# Sources that compile the same for every frontend build once for all.
-if (TILES OR MCP)
+# The game without its terminal and sound, which the headless protocol engine and its tests share.
+if (MCP)
     add_library(cataclysm-bn-game OBJECT
-            ${CATACLYSM_BN_SHARED_SOURCES}
+            ${CATACLYSM_BN_SOURCES}
             ${CATACLYSM_BN_HEADERS})
     target_include_directories(cataclysm-bn-game PUBLIC ${CMAKE_SOURCE_DIR}/src)
     setup_common_target_properties(cataclysm-bn-game)
     target_link_libraries(cataclysm-bn-game PUBLIC nlohmann_json::nlohmann_json exp-grid)
-    cata_guard_shared_sources(cataclysm-bn-game)
     if (CATA_SDL)
         link_sdl_core(cataclysm-bn-game)
+    endif ()
+    if (SOUND)
+        link_sdl_mixer(cataclysm-bn-game)
     endif ()
     if (CATA_SHADERS)
         add_dependencies(cataclysm-bn-game cata_shaders)
     endif ()
     # The Lua bindings have other options.
-    set(precompiled ${CATACLYSM_BN_SHARED_SOURCES})
+    set(precompiled ${CATACLYSM_BN_SOURCES})
     list(REMOVE_ITEM precompiled ${CATALUA_BINDINGS_SOURCES})
     cata_shared_pch(cataclysm-bn-game ${CMAKE_SOURCE_DIR}/pch/main_pch.cpp "${precompiled}")
-endif ()
-
-# Build tiles version if requested
-if (TILES)
-    add_library(
-            cataclysm-bn-tiles-common OBJECT
-            ${CATACLYSM_BN_FRONTEND_SOURCES}
-            ${CURSESPORT_CPP}
-            ${SDLSOUND_CPP})
-    target_link_libraries(cataclysm-bn-tiles-common PUBLIC cataclysm-bn-game)
-
-    if (WIN32)
-        add_executable(
-                cataclysm-bn-tiles WIN32
-                ${MAIN_CPP}
-                ${MESSAGES_CPP}
-                ${RESOURCE_RC})
-        if (MSVC)
-            # Use only our RT_MANIFEST from resource.rc
-            target_link_options(cataclysm-bn-tiles PRIVATE "LINKER:/MANIFEST:NO")
-        endif ()
-        target_compile_definitions(cataclysm-bn-tiles PRIVATE USE_WINMAIN)
-    else ()
-        add_executable(cataclysm-bn-tiles
-                ${MAIN_CPP}
-                ${MESSAGES_CPP})
-    endif ()
-
-    setup_common_target_properties(cataclysm-bn-tiles-common)
-
-    # Tiles-specific setup
-    target_compile_definitions(cataclysm-bn-tiles-common PUBLIC TILES)
-    link_sdl_core(cataclysm-bn-tiles-common)
-    if (DYNAMIC_ATLAS)
-        target_compile_definitions(cataclysm-bn-tiles-common PUBLIC DYNAMIC_ATLAS)
-    endif()
-    target_link_libraries(cataclysm-bn-tiles PRIVATE cataclysm-bn-tiles-common cataclysm-bn-game)
-
-    # Windows specific tiles libraries
-    if (WIN32)
-        target_link_libraries(cataclysm-bn-tiles-common PUBLIC setupapi.lib)
-        if (SOUND)
-            target_link_libraries(cataclysm-bn-tiles-common PUBLIC shlwapi.lib)
-        endif()
-    endif()
-
-    if (NOT DYNAMIC_LINKING)
-        target_link_libraries(cataclysm-bn-tiles-common PUBLIC
-            SDL3_image::SDL3_image-static
-            SDL3_ttf::SDL3_ttf-static
-        )
-    else()
-        target_link_libraries(cataclysm-bn-tiles-common PUBLIC
-            SDL3_image::SDL3_image
-            SDL3_ttf::SDL3_ttf
-        )
-    endif ()
-
-    if (SOUND)
-        link_sdl_mixer(cataclysm-bn-tiles-common)
-    endif ()
-
-    if (RELEASE)
-        install(TARGETS cataclysm-bn-tiles RUNTIME)
-    endif ()
-
-    set_target_properties(cataclysm-bn-tiles PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-    if (COMMAND cata_copy_windows_lavapipe_runtime)
-        cata_copy_windows_lavapipe_runtime(cataclysm-bn-tiles)
-    endif()
-
-    if( LUA_DOCS_ON_BUILD AND NOT CMAKE_CROSSCOMPILING )
-        set(CATA_EXE_ENV ${CMAKE_COMMAND} -E env --unset=LD_LIBRARY_PATH $<TARGET_FILE:cataclysm-bn-tiles>)
-        add_custom_command(
-            TARGET cataclysm-bn-tiles POST_BUILD
-            COMMAND ${CATA_EXE_ENV} --cli-doc docs/en/dev/reference/cli_options.md
-            COMMAND ${CATA_EXE_ENV} --lua-doc docs/en/mod/lua/reference/lua.md --lua-types lua_annotations.lua
-            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-            COMMENT "Generating CLI and Lua reference docs"
-            VERBATIM
-        )
-    endif()
-
-    if (CATA_SHADERS)
-        add_dependencies(cataclysm-bn-tiles-common cata_shaders)
-    endif ()
-endif ()
-
-# Frontend sources compiled without TILES, for the headless protocol engine
-if (MCP)
-    add_library(cataclysm-bn-common OBJECT
-            ${CATACLYSM_BN_FRONTEND_SOURCES})
-    target_link_libraries(cataclysm-bn-common PUBLIC cataclysm-bn-game)
-    setup_common_target_properties(cataclysm-bn-common)
-    if (CATA_SDL)
-        link_sdl_core(cataclysm-bn-common)
-    endif()
-    if (SOUND)
-        link_sdl_mixer(cataclysm-bn-common)
-    endif()
-    if (CATA_SHADERS)
-        add_dependencies(cataclysm-bn-common cata_shaders)
-    endif ()
-    if (NOT TILES)
-        cata_shared_pch(cataclysm-bn-common ${CMAKE_SOURCE_DIR}/pch/main_pch.cpp "${CATACLYSM_BN_FRONTEND_SOURCES}")
-    endif ()
 endif ()
 
 # Build the headless protocol engine if requested
@@ -329,7 +197,7 @@ if (MCP)
             ${CATACLYSM_BN_MCP_SOURCES}
             ${CURSESPORT_CPP}
             ${SDLSOUND_CPP})
-    target_link_libraries(cataclysm-bn-mcp-common PUBLIC cataclysm-bn-common)
+    target_link_libraries(cataclysm-bn-mcp-common PUBLIC cataclysm-bn-game)
     setup_common_target_properties(cataclysm-bn-mcp-common)
 
     if (WIN32)
@@ -337,7 +205,7 @@ if (MCP)
     else ()
         add_executable(cataclysm-bn-mcp ${MAIN_CPP} ${MESSAGES_CPP})
     endif ()
-    target_link_libraries(cataclysm-bn-mcp PRIVATE cataclysm-bn-mcp-common cataclysm-bn-common cataclysm-bn-game)
+    target_link_libraries(cataclysm-bn-mcp PRIVATE cataclysm-bn-mcp-common cataclysm-bn-game)
 
     if (RELEASE)
         install(TARGETS cataclysm-bn-mcp RUNTIME)

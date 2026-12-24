@@ -6,9 +6,6 @@
 #include <string>
 #include <vector>
 
-#include "math/point.h"
-
-struct loading_image_cache;
 struct loading_image_selection_state {
     std::vector<std::string> paths;
     std::size_t next_path = 0;
@@ -22,28 +19,12 @@ class loading_image_splash;
 class ui_adaptor;
 class uilist;
 
-struct loading_image_scaling_options {
-    point image_size = point_zero;
-    point screen_size = point_zero;
-};
-
-auto get_scaled_loading_image_size( const loading_image_scaling_options &opts ) ->
-std::optional<point>;
-
 class loading_image_splash
 {
     private:
         std::unique_ptr<background_pane> ui_background;
-        loading_image_selection_state owned_selection_state;
-        loading_image_selection_state *selection_state = nullptr;
-        bool selected_image_for_this_ui = false;
-        std::unique_ptr<loading_image_cache> loading_image_cache_state;
-
-        auto draw_current_loading_image() -> bool;
-
     public:
         loading_image_splash();
-        explicit loading_image_splash( loading_image_selection_state &selection_state );
         ~loading_image_splash();
 };
 

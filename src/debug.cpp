@@ -83,10 +83,6 @@
 #   include <backtrace.h>
 #endif
 
-#if defined(TILES)
-#include "sdl/sdl_wrappers.h"
-#endif // TILES
-
 #if defined(__ANDROID__)
 // used by android_version() function for __system_property_get().
 #include <sys/system_properties.h>
@@ -352,9 +348,6 @@ static void debug_error_prompt(
 #endif
                                     " %s\n" // translated user string: space to continue
                                     " %s\n" // translated user string: ignore key
-#if defined(TILES)
-                                    " %s\n" // translated user string: copy
-#endif // TILES
                                     , _( "An error has occurred!  Written below is the error report:" ),
                                     formatted_report,
 #if defined(BACKTRACE)
@@ -362,9 +355,6 @@ static void debug_error_prompt(
 #endif
                                     _( "Press <color_white>space bar</color> to continue the game." ),
                                     _( "Press <color_white>I</color> (or <color_white>i</color>) to also ignore this particular message in the future." )
-#if defined(TILES)
-                                    , _( "Press <color_white>C</color> (or <color_white>c</color>) to copy this message to the clipboard." )
-#endif // TILES
                                 );
     auto copy_status = std::string{};
     ui.on_redraw( [&]( const ui_adaptor & ) {
@@ -444,17 +434,6 @@ static void debug_error_prompt(
             }
         }
         switch( key ) {
-#if defined(TILES)
-            case 'c':
-            case 'C':
-                if( event.type == input_event_t::keyboard ) {
-                    copy_status = SDL_SetClipboardText( formatted_report.c_str() )
-                                  ? _( "\n Copied to clipboard." )
-                                  : string_format( _( "\n Could not copy to clipboard: %s" ), SDL_GetError() );
-                    ui.invalidate_ui();
-                }
-                break;
-#endif // TILES
             case 'i':
             case 'I':
                 ignored_messages.insert( msg_key );

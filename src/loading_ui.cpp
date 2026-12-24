@@ -6,7 +6,6 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
-#include <future>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -28,44 +27,14 @@
 #include "output.h"
 #include "math/point.h"
 #include "math/rng_scope.h"
-#include "sdltiles.h"
-#include "sdl/sdl_wrappers.h"
 #include "utils/string_utils.h"
-#include "thread_pool.h"
 #include "translations.h"
 #include "ui.h"
 #include "ui_manager.h"
 #include "worldfactory.h"
 
-#if defined( TILES )
-struct loading_image_cache {
-    std::string path;
-    SDL_Texture_Ptr texture;
-    point image_size = point_zero;
-    bool attempted = false;
-};
-#else
-struct loading_image_cache {};
-#endif
-
-auto get_scaled_loading_image_size( const loading_image_scaling_options &opts ) ->
-std::optional<point>
-{
-    if( opts.image_size.x <= 0 || opts.image_size.y <= 0 || opts.screen_size.x <= 0 ||
-        opts.screen_size.y <= 0 ) {
-        return std::nullopt;
-    }
-
-    const auto height_scale = static_cast<double>( opts.screen_size.y ) /
-                              static_cast<double>( opts.image_size.y );
-
-    return point( std::max( 1, static_cast<int>( std::lround( opts.image_size.x * height_scale ) ) ),
-                  opts.screen_size.y );
-}
-
 namespace
 {
-
 
 auto log_loading_image( const std::string &message ) -> void
 {
@@ -216,201 +185,9 @@ auto choose_loading_image_paths() -> std::vector<std::string>
     const auto &world_info = *world_generator->active_world->info;
     const auto candidate_set = get_loading_image_paths( world_info.active_mod_order );
     auto candidates = std::vector<std::string>( candidate_set.begin(), candidate_set.end() );
-    // Only tiles shows loading images.
     std::shuffle( candidates.begin(), candidates.end(), rng_gfx_engine() );
     return candidates;
 }
-
-#if defined( TILES )
-/// Loading images being decoded on worker threads before they are shown, by path.
-auto pending_loading_images() -> std::unordered_map<std::string, std::future<SDL_Surface_Ptr>>
-        & // *NOPAD*
-{
-    static auto images = std::unordered_map<std::string, std::future<SDL_Surface_Ptr>> {};
-    return images;
-}
-
-/// Starts decoding the image at `path` on a worker thread. Each loading context shows another
-/// image, and decoding one on the spot holds the main thread up for tens of milliseconds.
-/// Images decoded ahead earlier are dropped, except the one at `current_path`.
-auto decode_loading_image_ahead( const std::string &path,
-const std::string &current_path = {} ) -> void {
-    auto &pool = get_thread_pool();
-    if( pool.num_workers() == 0 )
-    {
-        return;
-    }
-    std::erase_if( pending_loading_images(), [&]( const auto & pending )
-    {
-        return pending.first != path && pending.first != current_path;
-    } );
-    if( !pending_loading_images().contains( path ) )
-    {
-        pending_loading_images().emplace( path, pool.submit_returning( [path]() {
-            return load_image( path.c_str() );
-        } ) );
-    }
-}
-
-/// The decoded image at `path`: the one decoded ahead if that is about done, else decoded now.
-auto take_loading_image( const std::string &path ) -> SDL_Surface_Ptr
-{
-    if( auto pending = pending_loading_images().extract( path ) ) {
-        // Give a decode that is under way the time it takes, but do not queue behind other work.
-        constexpr auto patience = std::chrono::milliseconds( 100 );
-        if( pending.mapped().wait_for( patience ) == std::future_status::ready ) {
-            return pending.mapped().get();
-        }
-    }
-    return load_image( path.c_str() );
-}
-
-auto get_loading_image_cache( loading_image_cache &cache,
-                              const std::string &loading_image_path ) -> const loading_image_cache *
-{
-    if( loading_image_path.empty() ) {
-        cache = {};
-        return nullptr;
-    }
-
-    if( cache.path != loading_image_path ) {
-        cache = {};
-        cache.path = loading_image_path;
-    }
-
-    if( cache.attempted ) { return cache.texture ? &cache : nullptr; }
-
-    cache.attempted = true;
-
-    try {
-        auto surface = take_loading_image( loading_image_path );
-        cache.image_size = point( surface->w, surface->h );
-        cache.texture = CreateTextureFromSurface( get_sdl_renderer(), surface );
-    } catch( const std::exception &err ) {
-        log_loading_image( string_format( "failed to load image '%s': %s", loading_image_path,
-                                          err.what() ) );
-        cache.path = loading_image_path;
-        cache.image_size = point_zero;
-        cache.attempted = true;
-        return nullptr;
-    }
-
-    if( !cache.texture ) {
-        log_loading_image( string_format( "failed to create texture for '%s'", loading_image_path ) );
-        cache.path = loading_image_path;
-        cache.attempted = true;
-        return nullptr;
-    }
-
-    SDL_SetTextureScaleMode( cache.texture.get(), SDL_SCALEMODE_LINEAR );
-    return &cache;
-}
-
-auto get_loading_image_rect( const point &image_size ) -> std::optional<SDL_Rect>
-{
-    const auto window_size = get_sdl_window_size();
-    const auto buffer_size = get_sdl_display_buffer_size();
-    if( window_size.x <= 0 || window_size.y <= 0 || buffer_size.x <= 0 || buffer_size.y <= 0 ) {
-        return std::nullopt;
-    }
-
-    return get_scaled_loading_image_size( { .image_size = image_size, .screen_size = window_size } )
-    .transform( [&window_size, &buffer_size]( const point & scaled_size ) {
-        const auto output_rect = SDL_Rect{
-            ( window_size.x - scaled_size.x ) / 2,
-            ( window_size.y - scaled_size.y ) / 2,
-            scaled_size.x,
-            scaled_size.y
-        };
-        return SDL_Rect{
-            static_cast<int>( std::lround( static_cast<double>( output_rect.x ) * buffer_size.x /
-                                           window_size.x ) ),
-            static_cast<int>( std::lround( static_cast<double>( output_rect.y ) * buffer_size.y /
-                                           window_size.y ) ),
-            static_cast<int>( std::lround( static_cast<double>( output_rect.w ) * buffer_size.x /
-                                           window_size.x ) ),
-            static_cast<int>( std::lround( static_cast<double>( output_rect.h ) * buffer_size.y /
-                                           window_size.y ) )
-        };
-    } );
-}
-
-auto get_loading_image_author_pos( const std::string &text ) -> std::optional<point>
-{
-    const auto screen_dimensions = get_sdl_display_buffer_size();
-    const auto font_size = get_sdl_font_size();
-    if( screen_dimensions.x <= 0 || screen_dimensions.y <= 0 || font_size.x <= 0 ||
-        font_size.y <= 0 ) {
-        return std::nullopt;
-    }
-
-    const auto text_width = utf8_width( text, true );
-    if( text_width <= 0 ) { return std::nullopt; }
-
-    return point( std::max( 0, screen_dimensions.x - ( text_width + 1 ) * font_size.x ),
-                  std::max( 0, screen_dimensions.y - font_size.y ) );
-}
-
-auto draw_loading_image_author( const std::string &author ) -> bool
-{
-    if( author.empty() ) { return false; }
-
-    const auto text = string_format( _( "by %s" ), author );
-    const auto text_pos = get_loading_image_author_pos( text );
-    if( !text_pos ) { return false; }
-
-    draw_sdl_text_outlined( {
-        .text = text,
-        .pos_pixel = *text_pos,
-        .text_color = catacurses::white,
-        .outline_color = catacurses::black,
-        .outline_thickness = 2
-    } );
-    return true;
-}
-
-auto draw_loading_image_author_if_present( const std::optional<std::string> &author ) -> bool
-{
-    return author.transform( draw_loading_image_author ).value_or( false );
-}
-
-struct sdl_render_state_guard {
-    const SDL_Renderer_Ptr &renderer;
-    point logical_size = point_zero;
-    float scale_x = 1.0f;
-    float scale_y = 1.0f;
-    SDL_Rect viewport = {};
-    std::optional<SDL_Rect> clip_rect;
-    SDL_RendererLogicalPresentation present;
-
-    explicit sdl_render_state_guard( const SDL_Renderer_Ptr &renderer ) : renderer( renderer ) {
-        SDL_GetRenderLogicalPresentation( renderer.get(), &logical_size.x, &logical_size.y,  &present );
-        SDL_GetRenderScale( renderer.get(), &scale_x, &scale_y );
-        SDL_GetRenderViewport( renderer.get(), &viewport );
-        if( SDL_RenderClipEnabled( renderer.get() ) ) {
-            clip_rect.emplace();
-            SDL_GetRenderClipRect( renderer.get(), &*clip_rect );
-        }
-        SDL_SetRenderClipRect( renderer.get(), nullptr );
-        SDL_SetRenderLogicalPresentation( renderer.get(), 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED );
-        SDL_SetRenderScale( renderer.get(), 1.0f, 1.0f );
-        SDL_SetRenderViewport( renderer.get(), nullptr );
-    }
-
-    ~sdl_render_state_guard() {
-        if( logical_size.x > 0 && logical_size.y > 0 ) {
-            SDL_SetRenderLogicalPresentation( renderer.get(), logical_size.x, logical_size.y, present );
-        } else {
-            SDL_SetRenderLogicalPresentation( renderer.get(), 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED );
-            SDL_SetRenderScale( renderer.get(), scale_x, scale_y );
-            SDL_SetRenderViewport( renderer.get(), &viewport );
-        }
-        SDL_SetRenderClipRect( renderer.get(), clip_rect ? &*clip_rect : nullptr );
-    }
-};
-
-#endif // defined( TILES )
-
 } // namespace
 
 auto advance_loading_image( loading_image_selection_state &state ) -> bool
@@ -426,119 +203,21 @@ auto advance_loading_image( loading_image_selection_state &state ) -> bool
 
     state.current_path = state.paths[state.next_path++];
     state.current_author = get_loading_image_author( state.current_path );
-    const auto &next_path = state.paths[state.next_path < state.paths.size() ? state.next_path : 0];
-#if defined( TILES )
-    decode_loading_image_ahead( next_path, state.current_path );
-#else
-    static_cast<void>( next_path );
-#endif
     return true;
 }
 
-#if defined( TILES )
-auto loading_image_splash::draw_current_loading_image() -> bool
-{
-    while( !this->selection_state->current_path.empty() ) {
-        const auto *const cache = get_loading_image_cache( *loading_image_cache_state,
-                                  this->selection_state->current_path );
-        if( cache != nullptr ) {
-            const auto rect = get_loading_image_rect( cache->image_size );
-            if( !rect ) {
-                log_loading_image( string_format( "failed to calculate rect for '%s'",
-                                                  this->selection_state->current_path ) );
-                return false;
-            }
-            const auto &renderer = get_sdl_renderer();
-            const auto render_state_guard = sdl_render_state_guard( renderer );
-            clear_sdl_display_buffer();
-            SDL_FRect fRect{};
-            SDL_RectToFRect( &*rect, &fRect );
-            RenderCopy( renderer, cache->texture, nullptr, &fRect );
-            draw_loading_image_author_if_present( this->selection_state->current_author );
-            return true;
-        }
-        if( !advance_loading_image( *this->selection_state ) ) {
-            break;
-        }
-    }
-
-    return false;
-}
-#endif
-
-#if defined( TILES )
-loading_image_splash::loading_image_splash() : selection_state( &owned_selection_state )
-{
-    loading_image_cache_state = std::make_unique<loading_image_cache>();
-
-    ui_background = std::make_unique<background_pane>( [this]() {
-        if( !get_option<bool>( "LOADING_SCREEN_IMAGES" ) ) {
-            return;
-        }
-        if( !this->selection_state->lookup_attempted && can_choose_loading_image_path() ) {
-            this->selection_state->paths = choose_loading_image_paths();
-            this->selection_state->next_path = 0;
-            this->selection_state->lookup_attempted = true;
-        }
-        if( !selected_image_for_this_ui && this->selection_state->lookup_attempted ) {
-            selected_image_for_this_ui = true;
-            advance_loading_image( *this->selection_state );
-        }
-        draw_current_loading_image();
-    } );
-}
-
-loading_image_splash::loading_image_splash( loading_image_selection_state &selection_state ) :
-    selection_state( &selection_state )
-{
-    loading_image_cache_state = std::make_unique<loading_image_cache>();
-
-    ui_background = std::make_unique<background_pane>( [this]() {
-        if( !get_option<bool>( "LOADING_SCREEN_IMAGES" ) ) {
-            return;
-        }
-        if( !this->selection_state->lookup_attempted && can_choose_loading_image_path() ) {
-            this->selection_state->paths = choose_loading_image_paths();
-            this->selection_state->next_path = 0;
-            this->selection_state->lookup_attempted = true;
-        }
-        if( !selected_image_for_this_ui && this->selection_state->lookup_attempted ) {
-            selected_image_for_this_ui = true;
-            advance_loading_image( *this->selection_state );
-        }
-        draw_current_loading_image();
-    } );
-}
-#else
 loading_image_splash::loading_image_splash()
 {
     ui_background = std::make_unique<background_pane>();
 }
-#endif
 
-loading_image_splash::~loading_image_splash()
-{
-#if defined( TILES )
-    clear_sdl_display_buffer_before_redraw();
-#endif
-}
+loading_image_splash::~loading_image_splash() = default;
 
 loading_ui::loading_ui( bool display )
 {
     if( display && !test_mode ) {
         menu = std::make_unique<uilist>();
         menu->settext( _( "Loading" ) );
-#if defined( TILES )
-        // Pick the images now, so that the first one is being decoded by the time it is shown.
-        if( get_option<bool>( "LOADING_SCREEN_IMAGES" ) && can_choose_loading_image_path() ) {
-            loading_image_selection.paths = choose_loading_image_paths();
-            loading_image_selection.next_path = 0;
-            loading_image_selection.lookup_attempted = true;
-            if( !loading_image_selection.paths.empty() ) {
-                decode_loading_image_ahead( loading_image_selection.paths.front() );
-            }
-        }
-#endif
     }
 }
 
@@ -601,10 +280,6 @@ void loading_ui::report()
 loading_ui::~loading_ui()
 {
     if( reported && loading_observer != nullptr ) { loading_observer( { .done = true } ); }
-#if defined( TILES )
-    pending_loading_images().clear();
-    clear_sdl_display_buffer_before_redraw();
-#endif
 }
 
 void loading_ui::add_entry( const std::string &description )
@@ -628,11 +303,7 @@ void loading_ui::new_context( const std::string &desc )
 void loading_ui::init()
 {
     if( menu != nullptr && ui == nullptr ) {
-#if defined( TILES )
-        ui_splash = std::make_unique<loading_image_splash>( loading_image_selection );
-#else
         ui_splash = std::make_unique<loading_image_splash>();
-#endif
 
         ui = std::make_unique<ui_adaptor>();
         ui->on_screen_resize( [this]( ui_adaptor & ui ) { menu->reposition( ui ); } );
