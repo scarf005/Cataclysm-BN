@@ -378,6 +378,9 @@ TEST_CASE(
                 case 6:
                     return run_action("NEXT_TAB");
                 case 7:
+                    CHECK_FALSE(
+                        row_of(screen, "newchar:traits", "trait:test_choice_first")
+                            .description.empty());
                     return pick("trait", "test_choice_first");
                 case 8:
                     REQUIRE(you.has_trait(trait_id("test_choice_first")));
@@ -390,6 +393,9 @@ TEST_CASE(
                     CHECK(you.has_trait(trait_id("test_choice_first")));
                     return run_action("NEXT_TAB");
                 case 11:
+                    CHECK_FALSE(
+                        row_of(screen, "newchar:bionics", "bionic:test_choice_storage")
+                            .description.empty());
                     you.set_max_power_level(1_kJ);
                     return pick("bionic", "test_choice_storage");
                 case 12:
