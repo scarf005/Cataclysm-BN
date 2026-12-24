@@ -184,6 +184,28 @@ TEST_CASE("a note on a forgotten overmap does not block the save", "[overmap][no
     CHECK(dim.buffer().note(first) == "cache");
 }
 
+/// Another character of the world finds the overmap saved, but has no seen document for it, and
+/// the server cannot make one. The game skipped the overmap, and the whole save was refused.
+TEST_CASE(
+    "a second character's note on a saved overmap does not block the save",
+    "[overmap][notes][save]") {
+    clear_all_state();
+    const auto old_id = get_avatar().get_save_id();
+    const auto restore = on_out_of_scope([&] { get_avatar().set_save_id(old_id); });
+    const auto dim = own_dimension("second");
+    dim.buffer().add_note(first, "cache");
+    dim.save(first);
+
+    get_avatar().set_save_id("notes_second" + get_pid_string());
+    dim.buffer().add_note(second, "theirs");
+    dim.forget();
+
+    REQUIRE(g->save(false));
+    dim.forget();
+    CHECK(dim.buffer().note(second) == "theirs");
+    CHECK_FALSE(dim.buffer().has_note(first));
+}
+
 /// The server cannot read these notes. Its overmap is then never saved, or the server would
 /// refuse the whole save and the player could not save at all.
 TEST_CASE("unreadable notes do not block the save", "[overmap][notes][save]") {

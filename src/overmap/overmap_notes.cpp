@@ -116,7 +116,10 @@ auto write_unsaved() -> void {
         return changed;
     }();
     for (const auto& [name, pos] : pending) {
-        if (g->get_active_world()->overmap_exists(name, pos)) {
+        auto& world = *g->get_active_world();
+        // Another character of the world can have saved the overmap and this one not.
+        if (world.overmap_exists(name, pos)
+            && world.read_overmap_player_visibility(name, pos, [](std::istream&) {})) {
             // The server can put the notes into the saved document by itself.
             const auto lock = std::lock_guard(copy_lock);
             changed.erase({name, pos});
