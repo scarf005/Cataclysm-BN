@@ -1,6 +1,7 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "catch/catch.hpp"
+#include "engine_client/message_feed.h"
 #include "game.h"
 #include "game_client/client_memory.h"
 #include "input.h"
