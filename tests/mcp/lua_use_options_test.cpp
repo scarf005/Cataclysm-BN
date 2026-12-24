@@ -5,16 +5,24 @@
 #include "catalua/lua_use_options.h"
 #include "catalua_sol.h"
 #include "catch/catch.hpp"
+#include "client_screen_support.h"
 #include "debug.h"
+#include "engine_client/engine_client_contract.h"
+#include "engine_client/engine_client_world.h"
+#include "engine_client/item_actions.h"
+#include "game_client/client_interaction.h"
+#include "game_client/client_memory.h"
 #include "init.h"
 #include "item.h"
 #include "itype.h"
 #include "iuse.h"
 #include "json.h"
+#include "map/map.h"
 #include "state_helpers.h"
 #include "translations.h"
 #include "type_id.h"
 
+#include <algorithm>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -241,4 +249,56 @@ TEST_CASE("Lua reads the lines of a use and can show them again", "[lua][lua_use
 
     const sol::table none = get_info(&*it, "nonsense");
     CHECK(none.empty());
+}
+
+/// A client activates an item that has several uses, and gets a menu of those that it can choose.
+TEST_CASE("the menu of an item lists the uses to choose from", "[lua][lua_use_options][client]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    // Clearing the state asks questions while a screen is up.
+    const auto cleanup = on_out_of_scope([] {
+        game_client::memory::set_input_provider({});
+        clear_all_state();
+    });
+    auto& carried = you.i_add(item::spawn("test_use_options_menu"));
+    const auto stacks = engine_client::world::item_stacks(get_map(), you);
+    const auto stack =
+        std::ranges::find(stacks.inventory, "test_use_options_menu", [](const auto& each) {
+            return each.row.appearance.id.value_or("");
+        });
+    REQUIRE(stack != stacks.inventory.end());
+
+    const auto screen = client_screen_test::screen_guard{};
+    auto labels = std::vector<std::string>{};
+    const auto activate_and_choose = [&](const std::string& label) {
+        client_screen_test::open_screen(
+            [&] {
+                CHECK(engine_client::run_item_operation(
+                    {.verb = engine_client::item_verb::act,
+                     .item_id = stack->row.id,
+                     .action_id = "ACTIVATE"}));
+            },
+            [&](const client_screen_test::snapshot_t& menu) {
+                labels.clear();
+                for (const auto& choice : menu.choices) { labels.push_back(choice.label); }
+                const auto chosen =
+                    std::ranges::find(menu.choices, label, &game_client::interaction_choice::label);
+                return chosen == menu.choices.end()
+                         ? client_screen_test::cancel(menu)
+                         : client_screen_test::choose(menu, chosen->id);
+            });
+    };
+
+    activate_and_choose("");
+    CHECK(labels == std::vector<std::string>{"Arm the test item", "Try the test item"});
+    CHECK_FALSE(carried.is_active());
+
+    // The entry after the hidden one runs its own use.
+    seen()["ran"] = sol::lua_nil;
+    activate_and_choose("Try the test item");
+    CHECK(last_run().starts_with("use:chosen:"));
+    CHECK_FALSE(carried.is_active());
+
+    activate_and_choose("Arm the test item");
+    CHECK(carried.is_active());
 }

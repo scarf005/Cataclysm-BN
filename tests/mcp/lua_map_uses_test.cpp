@@ -1,3 +1,4 @@
+#include "activity_handlers.h"
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_utility.h"
@@ -11,6 +12,7 @@
 #include "item/iteminfo_query.h"
 #include "itype.h"
 #include "iuse.h"
+#include "json.h"
 #include "magic/magic.h"
 #include "map/map.h"
 #include "map_helpers.h"
@@ -33,6 +35,7 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -131,6 +134,27 @@ auto is_seen(const tripoint_rel_omt& place) -> bool {
 constexpr auto near_place = tripoint_rel_omt(1, 0, 0);
 constexpr auto far_place = tripoint_rel_omt(0, 4, 0);
 constexpr auto outside = tripoint_rel_omt(5, 0, 0);
+
+auto last_message() -> std::string {
+    const auto messages = Messages::recent_messages(1);
+    return messages.empty() ? std::string{} : messages.front().second;
+}
+
+/// Puts the avatar on a horse.
+auto ride() -> void {
+    auto& you = get_avatar();
+    you.mount_creature(spawn_test_monster("mon_horse", you.bub_pos() + point(1, 0)));
+    REQUIRE(you.is_mounted());
+}
+
+/// How much of the field that the test items emit lies around the avatar.
+auto fumes_around() -> int {
+    auto sum = 0;
+    for (const auto& tile : get_map().points_in_radius(get_avatar().bub_pos(), 3)) {
+        sum += get_map().get_field_intensity(tile, field_type_id("test_fd_nonflammable"));
+    }
+    return sum;
+}
 
 } // namespace
 
@@ -542,6 +566,52 @@ TEST_CASE("a trap needs a fitting tile", "[iuse][lua][trap]") {
     CHECK(is_set());
 }
 
+TEST_CASE("a trap can need some terrain beside it", "[iuse][lua][trap]") {
+    auto& you = start_state();
+    auto& here = get_map();
+    auto& snare = give("test_snare_kit");
+    const auto tile = you.bub_pos() + point(1, 0);
+    CHECK(use({.tool = snare, .keys = "l"}) == 0);
+    CHECK(here.tr_at(tile).is_null());
+
+    here.ter_set(tile + point(1, 1), ter_id("t_test_indestructible_wall"));
+    CHECK(use({.tool = snare, .keys = "l"}) == 1);
+    CHECK(here.tr_at(tile).id == trap_str_id("tr_test_edge"));
+}
+
+TEST_CASE("nobody lays a trap or unfolds a vehicle from a mount", "[iuse][lua][trap][vehicle]") {
+    start_state();
+    auto& snare = give("test_wide_trap_kit");
+    auto& folded = give("test_folded_vehicle");
+    give("test_pipe");
+    ride();
+
+    CHECK(use({.tool = snare, .keys = "l"}) == 0);
+    CHECK(last_message() == "You can't do that while mounted.");
+    CHECK(use({.tool = folded}) == 0);
+    CHECK(last_message() == "You cannot do that while mounted.");
+    CHECK(get_map().get_vehicles().empty());
+}
+
+/// The game does not look into `bury`, so the use reports what nobody reads there.
+TEST_CASE("a wrong `bury` of a trap is reported", "[iuse][lua][trap]") {
+    const auto& mine = itype_id("test_mine_kit")->use_methods.begin()->second;
+    const auto report_for = [&](const std::string& options) {
+        return capture_debugmsg_during([&] {
+            auto stream = std::istringstream(R"({"type": "place_trap", )" + options + "}");
+            auto jsin = JsonIn(stream);
+            const auto actor = mine.get_actor_ptr()->clone();
+            actor->load(jsin.get_object());
+            actor->finalize(itype_id("test_mine_kit"));
+        });
+    };
+    CHECK(report_for(R"("bury_question": "Bury?", "bury": {"moves": 70, "//": "note"})").empty());
+    CHECK_THAT(report_for(R"("bury_question": "Bury?", "bury": {"mooves": 70})"),
+               Catch::Contains("bury has no option 'mooves'"));
+    CHECK_THAT(report_for(R"("bury": {"moves": 70})"),
+               Catch::Contains("bury has no effect without bury_question"));
+}
+
 /// Who has no shovel is not asked, and who does not answer leaves the trap in the open.
 TEST_CASE("a trap can be buried", "[iuse][lua][trap]") {
     auto& you = start_state();
@@ -606,22 +676,29 @@ TEST_CASE("a folded vehicle takes its place on the map", "[iuse][lua][vehicle]")
     CHECK(vehicle_here() == nullptr);
 }
 
-/// A stack emits for each of its charges only if its JSON says so.
+/// A stack emits for each of its charges only if its JSON says so, and a source listed twice emits
+/// once.
 TEST_CASE("fumes grow with the charges of an item", "[iuse][lua][emit]") {
     auto& you = start_state();
-    auto& here = get_map();
     const auto fumes_of = [&](const std::string& id) {
         clear_fields(you.bub_pos().z());
         auto pills = item::spawn(itype_id(id), calendar::turn, 3);
         CHECK(use({.tool = *pills}) == 1);
-        auto sum = 0;
-        for (const auto& tile : here.points_in_radius(you.bub_pos(), 3)) {
-            sum += here.get_field_intensity(tile, field_type_id("test_fd_nonflammable"));
-        }
-        return sum;
+        return fumes_around();
     };
     CHECK(fumes_of("test_fuming_pill") == 3);
     CHECK(fumes_of("test_fuming_pill_alike") == 1);
+}
+
+/// The item breaks: nothing of it reaches the ground.
+TEST_CASE("an item emits when it is dropped", "[iuse][lua][emit]") {
+    auto& you = start_state();
+    REQUIRE(fumes_around() == 0);
+    put_into_vehicle_or_drop(
+        you, item_drop_reason::deliberate,
+        item::spawn(itype_id("test_fuming_vial"), calendar::turn, 3), you.bub_pos());
+    CHECK(fumes_around() == 3);
+    CHECK(get_map().i_at(you.bub_pos()).empty());
 }
 
 /// A use that counts charges is an error on an item without them, and then counts none.
@@ -684,8 +761,7 @@ TEST_CASE("an active item makes noise by itself", "[iuse][lua][sound]") {
         Messages::clear_messages();
         const auto& uses = it.type->use_methods;
         CHECK(uses.begin()->second.call(you, it, true, you.bub_pos()) == 0);
-        const auto messages = Messages::recent_messages(1);
-        return messages.empty() ? std::string{} : messages.front().second;
+        return last_message();
     };
 
     auto& loud = give("test_hummer");

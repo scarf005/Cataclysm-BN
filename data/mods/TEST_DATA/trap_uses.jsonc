@@ -73,6 +73,18 @@
   },
   {
     "type": "GENERIC",
+    "id": "test_snare_kit",
+    "copy-from": "test_wide_trap_kit",
+    "name": { "str": "test snare kit" },
+    "use_action": {
+      "type": "place_trap",
+      "trap": "tr_test_edge",
+      "needs_neighbor_terrain": "t_test_indestructible_wall",
+      "done_message": "You hang the test snare.",
+    },
+  },
+  {
+    "type": "GENERIC",
     "id": "test_digger",
     "copy-from": "test_wide_trap_kit",
     "name": { "str": "test digger" },
@@ -109,7 +121,7 @@
     "type": "emit",
     "id": "test_emit_scaled",
     "field": "test_fd_nonflammable",
-    "intensity": 1,
+    "intensity": 3,
     "qty": 1,
     "chance": 100,
   },
@@ -133,6 +145,14 @@
     "id": "test_fuming_pill_alike",
     "copy-from": "test_fuming_pill",
     "name": { "str_sp": "test pill that always fumes alike" },
-    "use_action": { "type": "emit_actor", "emits": ["test_emit_scaled"] },
+    "use_action": { "type": "emit_actor", "emits": ["test_emit_scaled", "test_emit_scaled"] },
+  },
+  {
+    "type": "COMESTIBLE",
+    "comestible_type": "MED",
+    "id": "test_fuming_vial",
+    "copy-from": "test_fuming_pill",
+    "name": { "str_sp": "test vial that breaks when dropped" },
+    "drop_action": { "type": "emit_actor", "emits": ["test_emit_scaled"], "scale_qty": true },
   },
 ]

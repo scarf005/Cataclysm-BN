@@ -103,4 +103,23 @@
       "note": "countdown",
     },
   },
+  {
+    "type": "GENERIC",
+    "id": "test_use_options_menu",
+    "name": {
+      "str": "test item with several uses",
+    },
+    "description": "One of its uses is not in the menu.",
+    "symbol": "*",
+    "color": "white",
+    "material": "steel",
+    "weight": "100 g",
+    "volume": "100 ml",
+    "countdown_interval": 5,
+    "use_action": [
+      { "type": "countdown", "name": "Arm the test item" },
+      { "type": "passivenoise", "held_message": "The test item hums." },
+      { "type": "test_use_options", "note": "chosen", "label": "Try the test item" },
+    ],
+  },
 ]

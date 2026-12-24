@@ -38,6 +38,28 @@ local read_trap = function(options)
   }
 end
 
+-- What is wrong with the `bury` object of a use, by the options that `read` made of it.
+---@type table<PlaceTrapOptions, string>
+local bury_problems = setmetatable({}, { __mode = "k" })
+
+---@type table<string, true?>
+local bury_options = { trap = true, done_message = true, practice = true, moves = true }
+
+---Finds what `read` drops from `bury`, which the game does not look into.
+---@param options { bury: table?, bury_question: string? }
+---@return string?
+local find_bury_problem = function(options)
+  if not options.bury then return nil end
+  if (options.bury_question or "") == "" then return "bury has no effect without bury_question" end
+  local unknown = {}
+  for name in pairs(options.bury) do
+    if not bury_options[name] and name:sub(1, 2) ~= "//" then table.insert(unknown, ("'%s'"):format(name)) end
+  end
+  if #unknown == 0 then return nil end
+  table.sort(unknown)
+  return "bury has no option " .. table.concat(unknown, ", ")
+end
+
 ---Whether the tiles on two opposite sides are obstacles.
 ---@param pos TripointBubMs
 ---@return boolean
@@ -110,10 +132,13 @@ uses.place_trap = {
     placed.needs_solid_neighbor = options.needs_solid_neighbor or false
     placed.needs_neighbor_terrain = options.needs_neighbor_terrain and TerId.new(options.needs_neighbor_terrain)
     placed.bury_question = options.bury_question or ""
-    placed.bury = read_trap(options.bury or {})
+    -- Without the question nobody can bury the trap, so `bury` is reported and not read.
+    placed.bury = read_trap(placed.bury_question ~= "" and options.bury or {})
     placed.outer_layer_trap = options.outer_layer_trap and TrapId.new(options.outer_layer_trap) or TrapId.NULL_ID()
+    bury_problems[placed] = find_bury_problem(options)
     return placed
   end,
+  check = function(params) return bury_problems[params.options] end,
   use = function(params)
     local user, name = params.user, params.item:full_name()
     ---@type PlaceTrapOptions
@@ -229,15 +254,20 @@ uses.unfold_vehicle = {
 }
 
 ---@class EmitOptions
----@field emits string[]
+---@field emits string[] Each id once
 ---@field scale_qty boolean Emits more for each charge
 
 uses.emit_actor = {
   ---@return EmitOptions
   read = function(options)
     local emits = options.emits or {}
+    local sources, seen = {}, {}
+    for _, source in ipairs(type(emits) == "table" and emits or { emits }) do
+      if not seen[source] then table.insert(sources, source) end
+      seen[source] = true
+    end
     return {
-      emits = type(emits) == "table" and emits or { emits },
+      emits = sources,
       scale_qty = options.scale_qty or false,
     }
   end,
