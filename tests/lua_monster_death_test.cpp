@@ -1,0 +1,290 @@
+#include "avatar.h"
+#include "calendar.h"
+#include "catch/catch.hpp"
+#include "coordinates.h"
+#include "debug.h"
+#include "event/kill_tracker.h"
+#include "game.h"
+#include "item.h"
+#include "map/map.h"
+#include "map_helpers.h"
+#include "memory_fast.h"
+#include "mondeath.h"
+#include "monster.h"
+#include "morale_types.h"
+#include "mtype.h"
+#include "state_helpers.h"
+#include "type_id.h"
+
+#include <algorithm>
+#include <array>
+#include <ranges>
+#include <string>
+
+namespace {
+
+/// A monster on open ground, this far east of the avatar.
+auto spawn_east(const std::string& type, const int distance) -> monster& {
+    return spawn_test_monster(type, get_avatar().bub_pos() + tripoint_rel_ms(distance, 0, 0));
+}
+
+auto clear_all() -> void {
+    clear_all_state();
+    clear_map();
+    g->get_kill_tracker().clear();
+}
+
+auto count_monsters(const std::string& type) -> int {
+    return std::ranges::count_if(g->all_monsters(), [&](const monster& mon) -> bool {
+        return !mon.is_dead() && mon.type->id == mtype_id(type);
+    });
+}
+
+template <typename Predicate>
+auto count_items_at(const tripoint_bub_ms& pos, const Predicate& matches) -> int {
+    return std::ranges::count_if(get_map().i_at(pos), [&](const item* const it) -> bool {
+        return matches(*it);
+    });
+}
+
+auto is_corpse(const item& it) -> bool { return it.is_corpse(); }
+
+/// A monster that already died and left nothing, so that a death function can run on it as the game
+/// runs it. The pointer keeps it alive when the game removes the dead.
+auto spawn_dead(const int distance) -> shared_ptr_fast<monster> {
+    auto& mon = spawn_east("mon_test_vanisher", distance);
+    auto keep = g->shared_from(mon);
+    mon.set_hp(-10);
+    mon.die(nullptr);
+    return keep;
+}
+
+} // namespace
+
+/// Every id that the monsters of the game and of mods can name must run without an error, although
+/// nobody killed the monster. An error in Lua shows up as a debug message.
+TEST_CASE("every monster death function runs without a killer", "[monster][lua][mdeath]") {
+    const auto id = GENERATE(
+        as<std::string>{}, "NORMAL", "SPLATTER", "BROKEN", "ACID", "BOOMER", "BOOMER_GLOW",
+        "KILL_VINES", "VINE_CUT", "TRIFFID_HEART", "FUNGUS", "DISINTEGRATE", "WORM", "DISAPPEAR",
+        "GUILT", "BRAINBLOB", "BLOBSPLIT", "JACKSON", "MELT", "AMIGARA", "THING", "EXPLODE",
+        "FOCUSEDBEAM", "RATKING", "DARKMAN", "GAS", "KILL_BREATHERS", "BROKEN_AMMO", "SMOKEBURST",
+        "FUNGALBURST", "JABBERWOCKY", "DETONATE", "GAMEOVER", "PREG_ROACH", "FIREBALL",
+        "CONFLAGRATION");
+    CAPTURE(id);
+    clear_all();
+    CHECK(mdeath::exists(id));
+    // Only the robot has an item for its wreck, which these two deaths need.
+    const auto type = id.starts_with("BROKEN") ? "mon_test_gun_robot" : "mon_test_vanisher";
+    auto& mon = spawn_east(type, 3);
+    const auto keep = g->shared_from(mon);
+    mon.set_hp(-10);
+    const auto burning = GENERATE(false, true);
+    if (burning) { mon.add_effect(efftype_id("onfire"), 1_minutes); }
+    CHECK(capture_debugmsg_during([&] {
+              mon.die(nullptr);
+              mdeath::run(id, mon);
+          }).empty());
+    clear_all();
+}
+
+TEST_CASE("an unknown monster death function is reported", "[monster][lua][mdeath]") {
+    clear_all();
+    CHECK_FALSE(mdeath::exists("NO_SUCH_DEATH"));
+    const auto mon = spawn_dead(3);
+    CHECK_THAT(capture_debugmsg_during([&] { mdeath::run("NO_SUCH_DEATH", *mon); }),
+               Catch::Contains("NO_SUCH_DEATH"));
+}
+
+/// The type names a function that fails and then one that notes the killer. The failure must not
+/// keep the monster alive or skip the second one.
+TEST_CASE("a mod defines what a monster does when it dies", "[monster][lua][mdeath]") {
+    clear_all();
+    auto& mon = spawn_east("mon_test_lua_death", 3);
+    const auto keep = g->shared_from(mon);
+    auto& you = get_avatar();
+    const auto killed = GENERATE(true, false);
+    CAPTURE(killed);
+    const auto message = capture_debugmsg_during([&] { mon.die(killed ? &you : nullptr); });
+    CHECK_THAT(message, Catch::Contains("broken test death"));
+    CHECK(mon.is_dead());
+    CHECK(mon.get_value("test_lua_death") == (killed ? you.get_name() : "nobody"));
+}
+
+/// The first one explodes near the second, which dies of that and explodes too, while the death
+/// function of the first still runs. The third stands beyond the first blast.
+TEST_CASE("a monster that explodes kills its neighbours in turn", "[monster][lua][mdeath]") {
+    clear_all();
+    auto& first = spawn_east("mon_test_exploder", 20);
+    auto& second = spawn_east("mon_test_exploder", 22);
+    auto& third = spawn_east("mon_test_exploder", 24);
+    const auto keep = std::to_array(
+        {g->shared_from(first), g->shared_from(second), g->shared_from(third)});
+    CHECK(capture_debugmsg_during([&] { first.die(nullptr); }).empty());
+    CHECK(first.is_dead());
+    CHECK(second.is_dead());
+    CHECK(third.is_dead());
+}
+
+TEST_CASE("two equal monsters that die in the same turn both split", "[monster][lua][mdeath]") {
+    clear_all();
+    auto& first = spawn_east("mon_test_splitter", 10);
+    auto& second = spawn_east("mon_test_splitter", 20);
+    const auto keep = std::to_array({g->shared_from(first), g->shared_from(second)});
+    first.die(nullptr);
+    second.die(nullptr);
+    // A speed of 100 less 30 to 50 is enough for blobs of the middle size.
+    CHECK(count_monsters("mon_blob") == 4);
+    for (const auto& blob :
+         g->all_monsters() | std::views::filter([](const monster& mon) {
+             return mon.type->id == mtype_id("mon_blob");
+         })) {
+        CHECK(blob.get_hp() >= 50);
+        CHECK(blob.get_hp() <= 70);
+    }
+}
+
+/// The last of its kind leaves an artifact. Of two that die in the same turn, only the second is.
+TEST_CASE("only the last monster of its kind leaves an artifact", "[monster][lua][mdeath]") {
+    clear_all();
+    auto& first = spawn_east("mon_test_vanisher", 10);
+    auto& second = spawn_east("mon_test_vanisher", 20);
+    const auto keep = std::to_array({g->shared_from(first), g->shared_from(second)});
+    auto& here = get_map();
+    first.die(nullptr);
+    mdeath::run("AMIGARA", first);
+    CHECK(here.i_at(first.bub_pos()).empty());
+    second.die(nullptr);
+    mdeath::run("AMIGARA", second);
+    CHECK(here.i_at(second.bub_pos()).size() == 1);
+}
+
+TEST_CASE("a creeper hub takes every vine with it", "[monster][lua][mdeath]") {
+    clear_all();
+    auto& first = spawn_east("mon_creeper_vine", 10);
+    auto& second = spawn_east("mon_creeper_vine", 11);
+    auto& bystander = spawn_east("mon_test_zombie", 12);
+    const auto keep = std::to_array({g->shared_from(first), g->shared_from(second)});
+    const auto hub = spawn_dead(15);
+    mdeath::run("KILL_VINES", *hub);
+    CHECK(first.is_dead());
+    CHECK(second.is_dead());
+    CHECK(first.get_killer() == hub.get());
+    CHECK_FALSE(bystander.is_dead());
+}
+
+/// A type with SPLATTER always bursts. NORMAL must leave that to it and not burst a second time.
+TEST_CASE("a monster splatters once", "[monster][mdeath]") {
+    clear_all();
+    const auto splatters = GENERATE(true, false);
+    CAPTURE(splatters);
+    auto& mon = spawn_east(splatters ? "mon_test_splatterer" : "mon_test_zombie", 10);
+    const auto keep = g->shared_from(mon);
+    mon.set_hp(0);
+    mon.die(nullptr);
+    const auto gibbed = [](const item& it) -> bool {
+        return it.is_corpse() && it.has_flag(flag_id("GIBBED"));
+    };
+    CHECK(count_items_at(mon.bub_pos(), is_corpse) == (splatters ? 2 : 1));
+    CHECK(count_items_at(mon.bub_pos(), gibbed) == (splatters ? 1 : 0));
+}
+
+TEST_CASE("a hallucination leaves nothing", "[monster][lua][mdeath]") {
+    clear_all();
+    auto& mon = spawn_east("mon_test_zombie", 10);
+    const auto keep = g->shared_from(mon);
+    mon.hallucination = true;
+    mon.set_hp(0);
+    CHECK(capture_debugmsg_during([&] { mon.die(nullptr); }).empty());
+    CHECK(count_items_at(mon.bub_pos(), is_corpse) == 0);
+}
+
+/// It carries two bombs and drops up to three, so it must drop these two, lit, and a corpse that
+/// has none left.
+TEST_CASE("a dying grenadier drops the bombs that it has left", "[monster][lua][mdeath]") {
+    clear_all();
+    auto& mon = spawn_east("mon_test_grenadier", 30);
+    const auto keep = g->shared_from(mon);
+    const auto pos = mon.bub_pos();
+    mon.set_hp(0);
+    CHECK(capture_debugmsg_during([&] { mon.die(nullptr); }).empty());
+    CHECK(
+        count_items_at(
+            pos,
+            [](const item& it) -> bool {
+                return it.typeId() == itype_id("gasbomb_act") && it.is_active() && it.charges == 20;
+            })
+        == 2);
+    CHECK(count_items_at(
+              pos, [](const item& it) -> bool { return it.is_corpse() && it.has_var("no_ammo"); })
+          == 1);
+}
+
+TEST_CASE("a glowing boomer covers whoever stands next to it", "[monster][lua][mdeath]") {
+    clear_all();
+    auto& neighbour = spawn_east("mon_test_zombie", 2);
+    neighbour.set_moves(0);
+    const auto mon = spawn_dead(1);
+    mdeath::run("BOOMER_GLOW", *mon);
+    CHECK(get_avatar().has_effect(efftype_id("boomered")));
+    CHECK(neighbour.get_moves() <= -250);
+}
+
+/// Only a sharp and large weapon in the hand of the avatar learns the technique.
+TEST_CASE("the jabberwock makes a sharp sword vorpal", "[monster][lua][mdeath]") {
+    clear_all();
+    const auto vorpal = matec_id("VORPAL");
+    auto& you = get_avatar();
+    auto& mon = spawn_east("mon_test_vanisher", 3);
+    const auto keep = g->shared_from(mon);
+    mon.set_hp(0);
+    SECTION("sharp") {
+        you.wield(item::spawn("test_sharp_sword"));
+        mon.die(&you);
+        mdeath::run("JABBERWOCKY", mon);
+        CHECK(you.primary_weapon().has_technique(vorpal));
+    }
+    SECTION("blunt") {
+        you.wield(item::spawn("test_normal_sword"));
+        mon.die(&you);
+        mdeath::run("JABBERWOCKY", mon);
+        CHECK_FALSE(you.primary_weapon().has_technique(vorpal));
+    }
+    SECTION("without a killer") {
+        you.wield(item::spawn("test_sharp_sword"));
+        mon.die(nullptr);
+        mdeath::run("JABBERWOCKY", mon);
+        CHECK_FALSE(you.primary_weapon().has_technique(vorpal));
+    }
+    CHECK(count_items_at(mon.bub_pos(), is_corpse) == 1);
+}
+
+/// The engine asks for GUILT when the avatar kills a monster with that flag. The morale loss is 50
+/// for the first kill, half of that after 50 kills and nothing from 100 on.
+TEST_CASE("the avatar feels less guilty with each kill", "[monster][lua][mdeath]") {
+    clear_all();
+    auto& you = get_avatar();
+    const auto kill = [&](const int distance, const int hp) -> int {
+        auto& mon = spawn_east("mon_test_guilt", distance);
+        const auto keep = g->shared_from(mon);
+        mon.set_hp(hp);
+        mon.die(&you);
+        return you.get_morale(MORALE_KILLED_MONSTER);
+    };
+    const auto kills_so_far = [](const int count) -> void {
+        for (auto i = 0; i < count; ++i) {
+            g->get_kill_tracker().add_monster(mtype_id("mon_test_guilt"));
+        }
+    };
+    SECTION("first kill") { CHECK(kill(2, -10) == -50); }
+    SECTION("after 50 kills") {
+        kills_so_far(50);
+        CHECK(kill(2, -10) == -25);
+    }
+    SECTION("after 100 kills") {
+        kills_so_far(100);
+        CHECK(kill(2, -10) == 0);
+    }
+    SECTION("too far away") { CHECK(kill(6, -10) == 0); }
+    SECTION("not by a blow") { CHECK(kill(2, 10) == 0); }
+}

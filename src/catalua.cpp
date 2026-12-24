@@ -1340,6 +1340,21 @@ auto can_run_lua_examine( const std::string &callback_id, player &who,
     }
 }
 
+auto has_lua_death( const std::string &id ) -> bool
+{
+    auto *state = get_active_lua_state();
+    return state != nullptr &&
+           get_lua_callback( *state, "monster_death_functions", id ) != sol::lua_nil;
+}
+
+auto run_lua_death( const std::string &id, monster &dying ) -> void
+{
+    run_lua_callback( "monster_death_functions", id, [&]( sol::table & params ) {
+        params["monster"] = &dying;
+        params["killer"] = dying.get_killer();
+    } );
+}
+
 auto run_lua_harvest( const lua_harvest_options &opts ) -> void
 {
     run_lua_callback( "harvest_functions", opts.callback_id, [&]( sol::table & params ) {

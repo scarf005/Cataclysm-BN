@@ -249,6 +249,20 @@ auto add_death_drop_group( std::vector<item_group_id> &death_drops,
     }
 }
 
+class death_function_reader : public generic_typed_reader<death_function_reader>
+{
+    public:
+        auto get_next( JsonIn &jin ) const -> std::string {
+            const auto start = jin.tell();
+            auto id = jin.get_string();
+            if( !mdeath::exists( id ) ) {
+                jin.seek( start );
+                jin.error( string_format( "invalid monster death function: \"%s\"", id ) );
+            }
+            return id;
+        }
+};
+
 generic_factory<mtype> mon_templates( "Monster types", "MONSTER" );
 generic_factory<species_type> mon_species( "Species", "SPECIES" );
 } // namespace
@@ -263,7 +277,6 @@ MonsterGenerator::MonsterGenerator()
     init_phases();
     init_attack();
     init_defense();
-    init_death();
 }
 
 MonsterGenerator::~MonsterGenerator() = default;
@@ -454,88 +467,6 @@ void MonsterGenerator::init_phases()
     phase_map["LIQUID"] = LIQUID;
     phase_map["GAS"] = GAS;
     phase_map["PLASMA"] = PLASMA;
-}
-
-void MonsterGenerator::init_death()
-{
-    // Drop a body
-    death_map["NORMAL"] = &mdeath::normal;
-    // Explodes in gibs and chunks
-    death_map["SPLATTER"] = &mdeath::splatter;
-    // Acid instead of a body
-    death_map["ACID"] = &mdeath::acid;
-    // Explodes in vomit :3
-    death_map["BOOMER"] = &mdeath::boomer;
-    // Explodes in glowing vomit :3
-    death_map["BOOMER_GLOW"] = &mdeath::boomer_glow;
-    // Kill all nearby vines
-    death_map["KILL_VINES"] = &mdeath::kill_vines;
-    // Kill adjacent vine if it's cut
-    death_map["VINE_CUT"] = &mdeath::vine_cut;
-    // Destroy all roots
-    death_map["TRIFFID_HEART"] = &mdeath::triffid_heart;
-    // Explodes in spores D:
-    death_map["FUNGUS"] = &mdeath::fungus;
-    // Falls apart
-    death_map["DISINTEGRATE"] = &mdeath::disintegrate;
-    // Spawns 2 half-worms
-    death_map["WORM"] = &mdeath::worm;
-    // Hallucination disappears
-    death_map["DISAPPEAR"] = &mdeath::disappear;
-    // Morale penalty
-    death_map["GUILT"] = &mdeath::guilt;
-    // Frees blobs, redirects to brainblob()
-    death_map["BRAINBLOB"] = &mdeath::brainblob;
-    // Creates more blobs
-    death_map["BLOBSPLIT"] = &mdeath::blobsplit;
-    // Reverts dancers
-    death_map["JACKSON"] = &mdeath::jackson;
-    // Normal death, but melts
-    death_map["MELT"] = &mdeath::melt;
-    // Removes hypnosis if last one
-    death_map["AMIGARA"] = &mdeath::amigara;
-    // Turn into a full thing
-    death_map["THING"] = &mdeath::thing;
-    // Damaging explosion
-    death_map["EXPLODE"] = &mdeath::explode;
-    // Blinding ray
-    death_map["FOCUSEDBEAM"] = &mdeath::focused_beam;
-    // Spawns a broken robot.
-    death_map["BROKEN"] = &mdeath::broken;
-    // Cure verminitis
-    death_map["RATKING"] = &mdeath::ratking;
-    // Sight returns to normal
-    death_map["DARKMAN"] = &mdeath::darkman;
-    // Explodes in toxic gas
-    death_map["GAS"] = &mdeath::gas;
-    // All breathers die
-    death_map["KILL_BREATHERS"] = &mdeath::kill_breathers;
-    // Gives a message about destroying ammo and then calls "BROKEN"
-    death_map["BROKEN_AMMO"] = &mdeath::broken_ammo;
-    // Explode like a huge smoke bomb.
-    death_map["SMOKEBURST"] = &mdeath::smokeburst;
-    // Explode with a cloud of fungal haze.
-    death_map["FUNGALBURST"] = &mdeath::fungalburst;
-    // Snicker-snack!
-    death_map["JABBERWOCKY"] = &mdeath::jabberwock;
-    // Take them with you
-    death_map["DETONATE"] = &mdeath::detonate;
-    // Game over!  Defense mode
-    death_map["GAMEOVER"] = &mdeath::gameover;
-    // Spawn some cockroach nymphs
-    death_map["PREG_ROACH"] = &mdeath::preg_roach;
-    // Explode in a fireball
-    death_map["FIREBALL"] = &mdeath::fireball;
-    // Explode in a huge fireball
-    death_map["CONFLAGRATION"] = &mdeath::conflagration;
-
-    /* Currently Unimplemented */
-    // Screams loudly
-    //death_map["SHRIEK"] = &mdeath::shriek;
-    // Wolf's howling
-    //death_map["HOWL"] = &mdeath::howl;
-    // Rattles like a rattlesnake
-    //death_map["RATTLE"] = &mdeath::rattle;
 }
 
 void MonsterGenerator::init_attack()
@@ -791,7 +722,7 @@ void mtype::load( const JsonObject &jo, const std::string &src )
     if( jo.has_object( "on_death" ) ) {
         JsonObject od = jo.get_object( "on_death" );
         // on_death::death_function
-        const auto death_reader = make_flag_reader( gen.death_map, "monster death function" );
+        const auto death_reader = death_function_reader{};
         optional( od, was_loaded, "death_function", dies, death_reader );
 
         // on_death::spawn_mon
@@ -828,13 +759,13 @@ void mtype::load( const JsonObject &jo, const std::string &src )
     }
     /* Load "death_function": instead*/
     else {
-        const auto death_reader = make_flag_reader( gen.death_map, "monster death function" );
+        const auto death_reader = death_function_reader{};
         optional( jo, was_loaded, "death_function", dies, death_reader );
     }
 
     if( dies.empty() && on_death.empty() ) {
         // TODO: really needed? Is an empty `dies` container not allowed?
-        dies.push_back( mdeath::normal );
+        dies.emplace_back( "NORMAL" );
     }
 
     if( jo.has_array( "emit_fields" ) ) {

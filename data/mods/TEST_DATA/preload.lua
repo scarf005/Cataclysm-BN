@@ -24,6 +24,13 @@ game.monster_attack_functions["DANCE"] = function(params)
   return dance(params)
 end
 
+-- For tests/lua_monster_death_test.cpp.
+---@param params MonsterDeathParams
+game.monster_death_functions["test_lua_death"] = function(params)
+  params.monster:set_value("test_lua_death", params.killer and params.killer:get_name() or "nobody")
+end
+game.monster_death_functions["test_lua_death_fails"] = function() error("broken test death") end
+
 -- For tests/mcp/lua_traps_test.cpp. Each callback notes whom it got.
 local note_target = function(name)
   ---@param params ItrapParams

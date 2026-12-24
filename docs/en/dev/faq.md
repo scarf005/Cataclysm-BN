@@ -17,8 +17,12 @@
    function that returns whether the attack happened, and name its id in `special_attacks` of the
    monster. State when it can happen in `when`, so that the engine only calls it then. See
    [Monster Special Attacks](../mod/lua/cookbook.md#monster-special-attacks).
-6. Some monsters may have a special function called when they die. The relevant files are
-   `mondeath.h` and `mondeath.cpp`.
+6. What a monster does when it dies is a list of ids in its `death_function`. Most monsters use
+   `NORMAL` for a corpse, `SPLATTER` for gore or `BROKEN` for the wreck of a robot, which are in
+   `mondeath.cpp`. Write any other in Lua in `data/json/lua/monster_deaths.lua`, or in a mod as
+   `game.monster_death_functions["my_death"] = function(params) ... end` in `preload.lua`. It gets
+   `params.monster` and `params.killer`, which is nil if nobody killed the monster. Call
+   `params.monster:leave_corpse()` or `params.monster:leave_wreck()` to add what most monsters leave.
 7. If you add flags, document them in `json_flags.md`, and `mtype.h`. Please. Or we will replace
    your blood with acid in the night.
 

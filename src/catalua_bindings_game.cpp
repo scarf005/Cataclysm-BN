@@ -17,6 +17,7 @@
 #include "catalua/lua_examine_misc.h"
 #include "catalua/lua_options.h"
 #include "explosion.h"
+#include "explosion_queue.h"
 #include "gates.h"
 #include "catalua_luna.h"
 #include "catalua_luna_doc.h"
@@ -192,7 +193,7 @@ auto lua_sound( const sol::table &opts ) -> void
 auto lua_explosion( const sol::table &opts ) -> void
 {
     static constexpr auto known = std::to_array<std::string_view>( {
-        "pos", "damage", "radius", "fire", "fragment_damage", "fragment_range", "fragment_armor_mult", "source"
+        "pos", "damage", "radius", "fire", "fragment_damage", "fragment_range", "fragment_armor_mult", "source", "at_once"
     } );
     cata::reject_unknown_options( "gapi.explosion", opts, known );
     auto data = explosion_data{ .damage = opts.get<int>( "damage" ), .radius = opts.get<float>( "radius" ),
@@ -205,6 +206,9 @@ auto lua_explosion( const sol::table &opts ) -> void
     }
     explosion_handler::explosion( opts.get<tripoint_bub_ms>( "pos" ), data,
                                   opts.get_or<Creature *>( "source", nullptr ) );
+    if( opts.get_or( "at_once", false ) ) {
+        explosion_handler::get_explosion_queue().execute();
+    }
 }
 
 /// Lets the player choose an item, from the options table of gapi.choose_item.
@@ -1254,7 +1258,7 @@ void cata::detail::reg_game_api( sol::state &lua )
     DOC( "Makes a sound that creatures hear and react to." );
     DOC( "Options: `pos`, `volume` such as `\"60 dB\"`, `category` such as `activity`, `text` to describe it, `id` and `variant` of the audio clip, `source`, the Character or Monster who makes it, and `movement` if it comes from moving." );
     luna::set_fx( lib, "sound", &lua_sound );
-    DOC( "Blows up a tile. Options: `pos`, `damage`, `radius`, `fire`, and for fragments `fragment_damage`, `fragment_range` and `fragment_armor_mult`, which multiplies the armor against them, and `source`, the Creature that gets the kills." );
+    DOC( "Blows up a tile. Options: `pos`, `damage`, `radius`, `fire`, and for fragments `fragment_damage`, `fragment_range` and `fragment_armor_mult`, which multiplies the armor against them, `source`, the Creature that gets the kills, and `at_once` if it cannot wait until the end of the turn." );
     luna::set_fx( lib, "explosion", &lua_explosion );
     DOC( "Blinds and deafens whoever is near a tile, the avatar included." );
     luna::set_fx( lib, "flashbang", []( const tripoint_bub_ms & pos ) { explosion_handler::flashbang( pos, false, "explosion" ); } );

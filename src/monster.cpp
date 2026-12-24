@@ -3917,7 +3917,7 @@ void monster::die( Creature *nkiller )
         if( ( has_flag( MF_GUILT ) && ch->is_player() ) || ( ch->has_trait( trait_PACIFIST ) &&
                 has_flag( MF_HUMAN ) ) ) {
             // has guilt flag or player is pacifist && monster is humanoid
-            mdeath::guilt( *this );
+            mdeath::run( "GUILT", *this );
         }
         g->events().send<event_type::character_kills_monster>( ch->getID(), type->id );
         if( ch->is_player() && ch->has_trait( trait_KILLER ) ) {
@@ -4004,13 +4004,13 @@ void monster::die( Creature *nkiller )
     // Also, perform our death function
     if( is_hallucination() || summon_time_limit ) {
         //Hallucinations always just disappear
-        mdeath::disappear( *this );
+        mdeath::run( "DISAPPEAR", *this );
         return;
     }
 
     //Not a hallucination, go process the death effects.
-    for( const auto &deathfunction : type->dies ) {
-        deathfunction( *this );
+    for( const auto &id : type->dies ) {
+        mdeath::run( id, *this );
     }
     // Process other on-death triggers (spawn monster(s), etc)
     for( const auto &deathfunction : type->on_death ) {

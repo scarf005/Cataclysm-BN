@@ -18,7 +18,12 @@ title: 자주 묻는 질문
 5. 몬스터는 특수 공격을 가질 수 있습니다. `data/json/lua/monster_attacks/`에 공격이 일어났는지를 반환하는 함수로
    Lua로 작성하고, 그 id를 몬스터의 `special_attacks`에 적습니다. 공격할 수 있는 조건을 `when`에 명시하면
    엔진은 그때에만 함수를 호출합니다. [몬스터 특수 공격](../mod/lua/cookbook.md#몬스터-특수-공격)을 참고하세요.
-6. 일부 몬스터는 죽을 때 특별한 함수가 호출될 수 있습니다. 관련 파일은 `mondeath.h`와 `mondeath.cpp`입니다.
+6. 몬스터가 죽을 때 하는 일은 `death_function`에 id 목록으로 적습니다. 대부분의 몬스터는 시체를 남기는 `NORMAL`,
+   살점이 튀는 `SPLATTER`, 로봇의 잔해를 남기는 `BROKEN`을 쓰며, 이 셋은 `mondeath.cpp`에 있습니다. 나머지는
+   `data/json/lua/monster_deaths.lua`에 Lua로 작성합니다. 모드에서는 `preload.lua`에
+   `game.monster_death_functions["my_death"] = function(params) ... end`로 등록합니다. 함수는 `params.monster`와
+   `params.killer`를 받으며, 죽인 이가 없으면 `params.killer`는 nil입니다. 대부분의 몬스터가 남기는 것도 남기려면
+   `params.monster:leave_corpse()`나 `params.monster:leave_wreck()`를 호출하세요.
 7. 플래그를 추가하면 `json_flags.md`와 `mtype.h`에 설명을 적으세요. 부탁합니다. 그러지 않으면
    밤중에 당신의 피를 산으로 바꿔 놓겠습니다.
 

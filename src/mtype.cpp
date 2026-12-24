@@ -7,7 +7,6 @@
 #include "itype.h"
 #include "map/field_type.h"
 #include "mod_manager.h"
-#include "mondeath.h"
 #include "monstergenerator.h"
 #include "output.h"
 #include "utils/string_id.h"
@@ -53,7 +52,7 @@ mtype::mtype()
 
     burn_into = mtype_id::NULL_ID();
     zombify_into = mtype_id::NULL_ID();
-    dies.push_back( &mdeath::normal );
+    dies.emplace_back( "NORMAL" );
     sp_defense = nullptr;
     harvest = harvest_id( "human" );
     luminance = 0;

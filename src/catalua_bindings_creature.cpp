@@ -12,6 +12,7 @@
 #include "catalua_bindings.h"
 #include "catalua/catalua_bindings_examine_tiles.h"
 #include "catalua/monster_attack_bindings.h"
+#include "catalua/monster_death_bindings.h"
 #include "catalua_bindings_utils.h"
 #include "catalua/catalua_coord.h"
 #include "catalua/catalua_impl.h"
@@ -636,6 +637,7 @@ void cata::detail::reg_monster( sol::state &lua )
         );
 
         reg_monster_attacks( ut );
+        reg_monster_deaths( ut );
 
         // Members
         SET_MEMB( friendly );

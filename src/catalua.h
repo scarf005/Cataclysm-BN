@@ -20,6 +20,7 @@ class Item_factory;
 class item;
 class map;
 class mapgen_constructor;
+class monster;
 class player;
 class player_activity;
 class world;
@@ -73,6 +74,10 @@ auto run_lua_trap( const lua_trap_options &opts ) -> bool;
 /// `game.examine_checks`. False if there is none.
 auto can_run_lua_examine( const std::string &callback_id, player &who,
                           const tripoint_bub_ms &pos ) -> bool;
+/// Whether `game.monster_death_functions` has a function with this id.
+auto has_lua_death( const std::string &id ) -> bool;
+/// Runs what a monster does when it dies.
+auto run_lua_death( const std::string &id, monster &dying ) -> void;
 struct lua_harvest_options {
     /// Name in `game.harvest_functions` (without the "lua:" prefix).
     std::string callback_id;

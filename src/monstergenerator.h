@@ -22,7 +22,6 @@ struct dealt_projectile_attack;
 template <typename T> class string_id;
 template<typename T> class generic_factory;
 
-using mon_action_death  = void ( * )( monster & );
 using mon_action_attack = bool ( * )( monster * );
 using mon_action_defend = void ( * )( monster &, Creature *, dealt_projectile_attack const * );
 
@@ -84,7 +83,6 @@ class MonsterGenerator
 
         // Init functions
         void init_phases();
-        void init_death();
         void init_attack();
         void init_defense();
 
@@ -102,7 +100,6 @@ class MonsterGenerator
         std::vector<mtype_id> hallucination_monsters;
 
         std::map<std::string, phase_id> phase_map;
-        std::map<std::string, mon_action_death> death_map;
         std::map<std::string, mon_action_defend> defense_map;
         std::map<std::string, mtype_special_attack> attack_map;
         std::map<mtype_id, std::unique_ptr<lua_monster_callback_actor>> lua_monster_actors;

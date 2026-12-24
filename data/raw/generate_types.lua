@@ -702,6 +702,7 @@ doc_gen_func.impl = function()
 ---@field monster_ai_functions table<string, function>
 ---@field monster_attitude_functions table<string, function>
 ---@field monster_attack_functions table<string, MonsterAttack> @monster special attacks, by id
+---@field monster_death_functions table<string, fun(params: MonsterDeathParams)> @what happens when a monster dies, by id
 ---@field mapgen_functions table<string, MapgenFunction>
 ---@field examine_functions table<string, fun(params: { user: Character, pos: TripointBubMs, terrain: TerId, furniture: FurnId|nil })>
 ---@field examine_checks table<string, fun(params: ExamineParams): boolean> @whether an examine function of the same name would do something

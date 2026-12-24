@@ -2,6 +2,7 @@
 #include "calendar.h"
 #include "catalua_bindings.h"
 #include "catalua/monster_attack_bindings.h"
+#include "catalua/monster_death_bindings.h"
 #include "catalua_bindings_coords_common.h"
 #include "catalua/catalua_bindings_examine_tiles.h"
 #include "catalua_bindings_utils.h"
@@ -444,6 +445,7 @@ void cata::detail::reg_map( sol::state &lua )
     {
         sol::usertype<map> ut = luna::new_usertype<map>( lua, luna::no_bases, luna::no_constructor );
         reg_monster_attacks( ut );
+        reg_monster_deaths( ut );
 
         DOC( "Convert bubble coordinates to absolute coordinates." );
         luna::set_fx( ut, "bub_to_abs",

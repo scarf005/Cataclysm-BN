@@ -62,6 +62,9 @@ game.examine_checks["jump_over_tile"] = require("lua/jump").can_jump
 for name, attack in pairs(require("lua/monster_attacks")) do
   game.monster_attack_functions[name] = attack
 end
+for name, death in pairs(require("lua/monster_deaths")) do
+  game.monster_death_functions[name] = death
+end
 for _, uses in ipairs({
   require("lua/iuse/items"),
   require("lua/iuse/mutagens"),

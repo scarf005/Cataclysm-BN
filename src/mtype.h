@@ -33,7 +33,6 @@ template <typename E> struct enum_traits;
 enum body_part : int;
 enum creature_size : int;
 
-using mon_action_death  = void ( * )( monster & );
 using mon_action_attack = bool ( * )( monster * );
 using mon_action_defend = void ( * )( monster &, Creature *, dealt_projectile_attack const * );
 using bodytype_id = std::string;
@@ -420,7 +419,8 @@ struct mtype {
         std::map<std::string, mtype_special_attack> special_attacks;
         std::vector<std::string> special_attacks_names; // names of attacks, in json load order
 
-        std::vector<mon_action_death>  dies;       // What happens when this monster dies
+        /// Ids of the functions that run when this monster dies, see mondeath.h.
+        std::vector<std::string> dies;
         std::vector<std::function<void( monster & )>> on_death;
 
         // This monster's special "defensive" move that may trigger when the monster is attacked.

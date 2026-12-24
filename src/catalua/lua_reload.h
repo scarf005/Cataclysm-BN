@@ -49,6 +49,7 @@ inline constexpr auto callback_tables = std::to_array<callback_table>({
     {"monster_attitude_functions"},
     {"monster_functions", true},
     {"monster_attack_functions", true},
+    {"monster_death_functions"},
     {"npc_ai_functions"},
     // enchanters
     {"enchanter_can_make"},

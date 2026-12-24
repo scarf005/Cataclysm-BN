@@ -19,7 +19,12 @@ title: よくある質問
    Lua で書き、その id をモンスターの `special_attacks` に指定します。攻撃できる状況を `when` に書くと、
    エンジンはその場合にだけ関数を呼び出します。[モンスターの特殊攻撃](../mod/lua/cookbook.md#モンスターの特殊攻撃)を
    参照してください。
-6. 一部のモンスターは、死亡時に特別な関数が呼び出されます。関連するファイルは `mondeath.h` と `mondeath.cpp` です。
+6. モンスターが死亡時に行うことは、`death_function` に id のリストで指定します。ほとんどのモンスターは、死体を残す
+   `NORMAL`、肉片が飛び散る `SPLATTER`、ロボットの残骸を残す `BROKEN` を使います。この 3 つは `mondeath.cpp` に
+   あります。その他は `data/json/lua/monster_deaths.lua` に Lua で書きます。MOD では `preload.lua` に
+   `game.monster_death_functions["my_death"] = function(params) ... end` と登録します。関数は `params.monster` と
+   `params.killer` を受け取り、倒した者がいなければ `params.killer` は nil です。ほとんどのモンスターが残すものも
+   残すには、`params.monster:leave_corpse()` か `params.monster:leave_wreck()` を呼び出してください。
 7. フラグを追加した場合は、`json_flags.md` と `mtype.h` に説明を書いてください。お願いします。さもないと、
    夜のうちにあなたの血を酸に入れ替えます。
 
