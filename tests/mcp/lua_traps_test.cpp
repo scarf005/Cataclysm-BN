@@ -1,9 +1,11 @@
 #include "avatar.h"
 #include "calendar.h"
+#include "catalua/catalua_impl.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "explosion_queue.h"
 #include "game.h"
+#include "init.h"
 #include "item.h"
 #include "map/map.h"
 #include "map/mapdata.h"
@@ -185,4 +187,20 @@ TEST_CASE("traps that move the victim or explode", "[trap][lua]") {
     explosion_handler::get_explosion_queue().execute();
     CHECK(hulk.get_hp() < hulk.get_hp_max());
     CHECK(has_trap("tr_null", pos));
+}
+
+/// A trap with a table of callbacks used to read through a null pointer when an item set it off.
+/// All three callbacks must run without a target then, and with one for a creature.
+TEST_CASE("an item sets off a trap with a table of Lua callbacks", "[trap][lua]") {
+    clear_all_state();
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    const auto pos = east_of_avatar();
+    const auto calls = [&](Creature* const who) {
+        lua["test_trap_calls"] = sol::lua_nil;
+        set_off("tr_test_lua_table", pos, who);
+        CHECK(has_trap("tr_null", pos));
+        return lua["test_trap_calls"].get<std::string>();
+    };
+    CHECK(calls(nullptr) == "can:nobody on:nobody after:nobody ");
+    CHECK(calls(&spawn_test_monster("mon_zombie", pos)) == "can:someone on:someone after:someone ");
 }

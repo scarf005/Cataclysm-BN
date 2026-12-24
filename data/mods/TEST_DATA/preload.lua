@@ -14,3 +14,17 @@ game.monster_attack_functions["DANCE"] = function(params)
   params.monster:set_value("test_dance", "replaced")
   return dance(params)
 end
+
+-- For tests/mcp/lua_traps_test.cpp. Each callback notes whom it got.
+local note_target = function(name)
+  ---@param params ItrapParams
+  return function(params)
+    _G.test_trap_calls = (_G.test_trap_calls or "") .. name .. ":" .. (params.target and "someone" or "nobody") .. " "
+    return true
+  end
+end
+game.itrap_functions["tr_test_lua_table"] = {
+  can_trigger = note_target("can"),
+  on_trigger = note_target("on"),
+  on_trigger_aftermath = note_target("after"),
+}

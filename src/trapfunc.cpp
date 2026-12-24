@@ -172,8 +172,8 @@ bool trapfunc::cast_spell( const tripoint_bub_ms &p, Creature *critter, item * )
     return true;
 }
 
-static bool lua_trap_can_trigger_check( const Creature &target, const trap &trap,
-                                        const tripoint_bub_ms &loc )
+static auto lua_trap_can_trigger_check( const Creature *target, const trap &trap,
+                                        const tripoint_bub_ms &loc ) -> bool
 {
     // Lua itrap can_trigger prevents triggering when returning false
     if( const auto *itrap_cb = trap.lua_callbacks ) {
@@ -184,15 +184,15 @@ static bool lua_trap_can_trigger_check( const Creature &target, const trap &trap
     return true;
 }
 
-static void lua_trap_on_trigger( Creature &target, trap &trap, const tripoint_bub_ms &loc )
+static auto lua_trap_on_trigger( Creature *target, trap &trap, const tripoint_bub_ms &loc ) -> void
 {
     if( const auto *itrap_cb = trap.lua_callbacks ) {
         itrap_cb->call_on_trigger( target, trap, loc );
     }
 }
 
-static void lua_trap_on_trigger_aftermath( Creature &target, trap &trap,
-        const tripoint_bub_ms &loc )
+static auto lua_trap_on_trigger_aftermath( Creature *target, trap &trap,
+        const tripoint_bub_ms &loc ) -> void
 {
     if( const auto *itrap_cb = trap.lua_callbacks ) {
         itrap_cb->call_on_trigger_aftermath( target, trap, loc );
@@ -201,17 +201,17 @@ static void lua_trap_on_trigger_aftermath( Creature &target, trap &trap,
 
 bool trapfunc::lua( const tripoint_bub_ms &p, Creature *target, item * )
 {
-    // target may be a monster, which is not a Character; pass the Creature directly
+    // The target may be a monster, which is not a Character, or null if an item set the trap off.
     auto trap = g->m.tr_at( p );
-    if( !lua_trap_can_trigger_check( *target, trap, p ) ) {
+    if( !lua_trap_can_trigger_check( target, trap, p ) ) {
         return false;
     }
-    lua_trap_on_trigger( *target, trap, p );
+    lua_trap_on_trigger( target, trap, p );
 
     // This is to respect other json fields, like remove_on_trigger
     trap.trigger_aftermath( g->m, p );
 
-    lua_trap_on_trigger_aftermath( *target, trap, p );
+    lua_trap_on_trigger_aftermath( target, trap, p );
     return true;
 }
 

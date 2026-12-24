@@ -103,6 +103,8 @@ local tesla_damage = 30
 ---@param params ItrapParams
 function traps.tesla_wire_on_trigger(params)
   local who = params.target
+  -- An item that lands on the wire closes no circuit.
+  if not who then return end
   local abs = gapi.bub_to_abs(params.pos)
   local grid = gapi.get_distribution_grid_tracker():grid_at(abs)
   if not grid:is_valid() or grid:get_resource() < tesla_power_cost then

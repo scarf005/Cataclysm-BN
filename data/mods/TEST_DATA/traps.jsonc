@@ -49,6 +49,18 @@
     "action": "temple_toggle",
   },
   {
+    "type": "trap",
+    "id": "tr_test_lua_table",
+    "name": "test trap with Lua callbacks",
+    "color": "white",
+    "symbol": "^",
+    "visibility": 5,
+    "avoidance": 0,
+    "difficulty": 0,
+    "action": "lua",
+    "remove_on_trigger": true,
+  },
+  {
     "type": "MONSTER",
     "id": "mon_test_tiny",
     "copy-from": "mon_zombie",

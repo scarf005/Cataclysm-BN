@@ -286,12 +286,12 @@ public:
         sol::protected_function&& on_trigger_aftermath_func);
 
     /** Returns false to prevent triggering the trap. */
-    auto call_can_trigger(const Creature& who, const trap& trap, const tripoint_bub_ms& loc) const
+    auto call_can_trigger(const Creature* who, const trap& trap, const tripoint_bub_ms& loc) const
         -> bool;
     /** Called after triggering. */
-    void call_on_trigger(Creature& who, trap& trap, const tripoint_bub_ms& loc) const;
+    void call_on_trigger(Creature* who, trap& trap, const tripoint_bub_ms& loc) const;
     /** Called after trap aftermath. */
-    void call_on_trigger_aftermath(Creature& who, trap& trap, const tripoint_bub_ms& loc) const;
+    void call_on_trigger_aftermath(Creature* who, trap& trap, const tripoint_bub_ms& loc) const;
 };
 
 

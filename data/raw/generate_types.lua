@@ -614,13 +614,14 @@ doc_gen_func.impl = function()
 ---@field on_drop? fun(params: ItemStateParams): boolean
 
 ---@class ItrapParams
----@field target Character
+---@field target Creature? @Who set it off. Nil if an item did.
 ---@field trap any
 ---@field pos TripointBubMs
 
 ---@class ItrapFunctionTable
 ---@field can_trigger? fun(params: ItrapParams): boolean
 ---@field on_trigger? fun(params: ItrapParams)
+---@field on_trigger_aftermath? fun(params: ItrapParams)
 
 ---What a function for the `action` of a trap gets.
 ---@class TrapParams
