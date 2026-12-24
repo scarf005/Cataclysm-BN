@@ -1327,24 +1327,6 @@ class sew_advanced_actor : public iuse_actor
         std::unique_ptr<iuse_actor> clone() const override;
 };
 
-/**
- * Make the food hot, for better morale bonus.
- */
-class heat_food_actor : public iuse_actor
-{
-    public:
-        bool uses_fire;
-
-        heat_food_actor( const std::string &type = "heat_food" ) : iuse_actor( type ) {}
-
-        ~heat_food_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        ret_val<bool> can_use( const Character &, const item &, bool,
-                               const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
 class multicooker_iuse : public iuse_actor
 {
     public:
@@ -1433,39 +1415,6 @@ class train_skill_actor : public iuse_actor
 };
 
 
-class iuse_music_player : public iuse_actor
-{
-    public:
-        /** displayed if player sees transformation with %s replaced by item name */
-        translation msg_transform;
-
-        /** type of the resulting item */
-        itype_id target;
-
-        /**does the item requires to be worn to be activable*/
-        bool need_worn = false;
-
-        /**does the item requires to be wielded to be activable*/
-        bool need_wielding = false;
-
-        /** subtracted from @ref Creature::moves when transformation is successful */
-        int moves = 0;
-
-        /** minimum charges (if any) required for transformation */
-        int need_charges = 0;
-
-        /** charges needed for process of transforming item */
-        int transform_charges = 0;
-
-        iuse_music_player( const std::string &type = "music_player" ) : iuse_actor( type ) {}
-
-        ~iuse_music_player() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        ret_val<bool> can_use( const Character &, const item &, bool,
-                               const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
 //TODO: Incomplete class, this should have stuff regarding skill later!
 class iuse_prospect_pick : public iuse_actor
 {
@@ -1635,37 +1584,6 @@ class iuse_pocket_dimension : public iuse_actor
         /// These return false if the travel failed. The player has not moved then.
         auto enter_pocket( player &p, item &it ) const -> bool;
         auto exit_pocket( player &p, item &it ) const -> bool;
-};
-
-/**
- * An item that can be "tuned" to a portal_tile and then used to teleport to it.
- *
- * When used near a matching portal (furniture with a portal_tile whose
- * linkable_item_flag matches @ref required_portal_flag), the item links itself.
- * When used away from a portal while linked, it teleports the player to the
- * portal and optionally stores the origin for a return trip.
- *
- * Item variables stored on the instance:
- *   "portal_linked"            — bool, true once linked
- *   "linked_dim_id"            — string, target dimension
- *   "linked_pos_x/y/z"        — int, target tripoint_abs_ms
- *   "origin_dim_id"            — string, stored on first teleport (if can_return)
- *   "origin_pos_x/y/z"        — int, origin tripoint_abs_ms
- */
-class iuse_portal_link : public iuse_actor
-{
-    public:
-        std::string required_portal_flag;  // portal_tile::linkable_item_flag must match this
-        bool can_return = false;           // store origin for a return trip
-        int charges_per_use = 0;           // charges consumed per teleport
-
-        iuse_portal_link( const std::string &type = "portal_link" ) : iuse_actor( type ) {}
-        ~iuse_portal_link() override = default;
-        void load( const JsonObject &obj ) override;
-        auto use( player &p, item &it, bool, const tripoint_bub_ms &pos ) const -> int override;
-        auto can_use( const Character &, const item &it, bool,
-                      const tripoint_bub_ms &pos ) const -> ret_val<bool> override;
-        auto clone() const -> std::unique_ptr<iuse_actor> override;
 };
 
 class iuse_paint_stuff_config : public iuse_actor

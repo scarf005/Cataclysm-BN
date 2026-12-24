@@ -1,6 +1,7 @@
 #include "item_factory_test.h"
 
 #include "catch/catch.hpp"
+#include "debug.h"
 #include "flag.h"
 #include "item_factory.h"
 #include "item_group.h"
@@ -13,6 +14,9 @@
 #include <fstream>
 #include <memory>
 #include <ranges>
+#include <sstream>
+#include <string>
+#include <tuple>
 
 namespace item_factory_test {
 
@@ -30,6 +34,37 @@ struct idle_use: public iuse_actor {
     }
 };
 } // namespace
+
+/// A mod outside this repository may still name a use that is gone. It gets one message that says
+/// what to write, and where, and the rest of its item loads.
+TEST_CASE("a removed use action says what replaces it", "[item_factory]") {
+    const auto removed = GENERATE(table<std::string, std::string>({
+        {"music_player", R"("internal_name": "music_player")"},
+        {"portal_link", R"(game.iuse_functions["portal_link"])"},
+    }));
+    const auto& [type, advice] = removed;
+    CAPTURE(type);
+    auto factory = Item_factory();
+    const auto by_name = capture_debugmsg_during([&] {
+        CHECK_FALSE(static_cast<bool>(factory.usage_from_string(type)));
+    });
+    CHECK_THAT(by_name, Catch::Contains(advice));
+
+    const auto by_object = capture_debugmsg_during([&] {
+        auto stream = std::istringstream(
+            R"({"type": "GENERIC", "id": "test_removed_use", "name": "test item", "symbol": "*",
+                "color": "white", "description": "", "use_action": { "type": ")"
+            + type + R"(", "target": "test_rock", "charges_per_use": 1 } })");
+        auto jsin = JsonIn(stream, "data/mods/some_mod/items.json");
+        auto item = jsin.get_object();
+        // The loader of the game reads `type` before this.
+        item.allow_omitted_members();
+        factory.load_generic(item, "some_mod");
+    });
+    CHECK_THAT(by_object, Catch::Contains(advice));
+    CHECK_THAT(by_object, Catch::Contains("data/mods/some_mod/items.json"));
+    CHECK_FALSE(by_object.contains("Invalid or misplaced field"));
+}
 
 /// An item that copies another one adds to its uses with `extend` and replaces them otherwise. The
 /// base names its uses as text, as a list or not at all.

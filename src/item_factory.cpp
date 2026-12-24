@@ -1067,15 +1067,12 @@ void Item_factory::init()
     add_actor( std::make_unique<hand_crank_actor>() );
     add_actor( std::make_unique<sex_toy_actor>() );
     add_actor( std::make_unique<train_skill_actor>() );
-    // Obsolete
-    add_actor( std::make_unique<iuse_music_player>() );
     add_actor( std::make_unique<iuse_prospect_pick>() );
     add_actor( std::make_unique<iuse_reveal_contents>() );
     add_actor( std::make_unique<iuse_flowerpot_plant>() );
     add_actor( std::make_unique<iuse_flowerpot_collect>() );
     add_actor( std::make_unique<iuse_dimension_travel>() );
     add_actor( std::make_unique<iuse_pocket_dimension>() );
-    add_actor( std::make_unique<iuse_portal_link>() );
     add_actor( std::make_unique<iuse_paint_stuff>() );
     add_actor( std::make_unique<iuse_paint_stuff_config>() );
 
@@ -3556,6 +3553,23 @@ void Item_factory::emplace_usage( std::map<std::string, use_function> &container
     }
 }
 
+namespace
+{
+
+/// What to do about a use that the game no longer has, for the mods that still name it.
+auto removed_use_advice( const std::string &type ) -> std::optional<std::string>
+{
+    if( type == "music_player" ) {
+        return "The use action music_player is gone.  Use \"type\": \"transform\" with \"internal_name\": \"music_player\" and the same options.";
+    }
+    if( type == "portal_link" ) {
+        return "The use action portal_link is gone, and no other links an item to a portal.  A mod can define one in Lua as game.iuse_functions[\"portal_link\"].";
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
 std::pair<std::string, use_function> Item_factory::usage_from_object( const JsonObject &obj )
 {
     auto type = obj.get_string( "type" );
@@ -3568,6 +3582,13 @@ std::pair<std::string, use_function> Item_factory::usage_from_object( const Json
             repair_actions.insert( type );
         }
         internal_name = type;
+    }
+
+    if( const auto advice = removed_use_advice( type ); advice && !has_iuse( type ) ) {
+        // The options of the use are not wrong by themselves, so the message is the only one.
+        obj.allow_omitted_members();
+        obj.show_warning( *advice, "type" );
+        return std::make_pair( type, use_function() );
     }
 
     use_function method = usage_from_string( type );
@@ -3590,6 +3611,11 @@ use_function Item_factory::usage_from_string( const std::string &type ) const
     auto func = iuse_function_list.find( type );
     if( func != iuse_function_list.end() ) {
         return func->second;
+    }
+
+    if( const auto advice = removed_use_advice( type ) ) {
+        debugmsg( "%s", *advice );
+        return use_function();
     }
 
     // Otherwise, return a hardcoded function we know exists (hopefully)

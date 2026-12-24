@@ -553,18 +553,18 @@ TEST_CASE("a travel whose save failed leaves everyone in place", "[world][save][
     spawn_test_monster("mon_zombie", seat + tripoint(5, 0, 0)).set_hp(17);
     const auto npc_id = spawn_npc(seat + tripoint(0, 5, 0), "test_talker").getID();
 
-    auto device = item::spawn("rock");
-    device->set_var("portal_linked", true);
-    device->set_var("linked_dim_id", "default");
-    device->set_var("linked_pos_x", start.x() + 500);
-    device->set_var("linked_pos_y", start.y());
-    auto portal = iuse_portal_link();
-    portal.can_return = true;
-    portal.charges_per_use = 1;
+    auto device = item::spawn("test_rock");
+    auto travel = iuse_dimension_travel();
+    travel.destination = world_type_id("pocket_dimension");
+    travel.need_charges = 1;
+    // Nothing but the save may stop this journey.
+    REQUIRE(travel.destination.is_valid());
+    REQUIRE(g->get_active_world()->info->world_save_format != save_format::V1);
+    REQUIRE(g->get_current_dimension_id() == dimension_id());
     u.set_save_id(std::string(250, 'x'));
-    CHECK(portal.use(u, *device, false, seat) == 0);
+    CHECK(travel.use(u, *device, false, seat) == 0);
 
-    CHECK_FALSE(device->has_var("origin_stored"));
+    CHECK(g->get_current_dimension_id() == dimension_id());
     CHECK(u.abs_pos() == start);
     CHECK(u.in_vehicle);
     CHECK(u.controlling_vehicle);

@@ -138,7 +138,8 @@ class portal_tile : public active_tile_data
         tripoint_abs_ms target_pos;
         /// Number of submaps to keep resident around target_pos (0 = no preload).
         int load_radius = 0;
-        /// itype flag: items with this flag can link to this portal.
+        /// itype flag: items with this flag can link to this portal. No item of the game does, but
+        /// saves keep it.
         std::string linkable_item_flag;
         /// If true, bio_portal_tap and vp_portal_tap can link to this portal.
         bool allow_bionic_tap = false;
