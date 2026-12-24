@@ -8,6 +8,7 @@
 #include "coordinates.h"
 #include "enums.h"
 #include "fluid_grid.h"
+#include "itype.h"
 #include "mongroup.h"
 #include "overmap/overmap.h"
 #include "overmap/overmap_types.h"
@@ -287,6 +288,25 @@ void cata::detail::reg_overmap( sol::state &lua )
 
     DOC( "Check whether adding a liquid would contaminate the fluid grid at the given TripointAbsOmt position." );
     luna::set_fx( lib, "fluid_grid_would_contaminate", &fluid_grid::would_contaminate );
+
+    DOC( "Joins the fluid grids of two neighboring overmap tiles. Returns true on success." );
+    luna::set_fx( lib, "add_fluid_grid_connection", &fluid_grid::add_grid_connection );
+
+    DOC( "Cuts the fluid grids of two neighboring overmap tiles apart. Returns true on success." );
+    luna::set_fx( lib, "remove_fluid_grid_connection", &fluid_grid::remove_grid_connection );
+
+    DOC( "What the tanks of a fluid grid hold. Returns a table with `stored` and `capacity`, both Volume, and `liquids`, an array of tables with the `type` and `volume` of each liquid." );
+    luna::set_fx( lib, "fluid_grid_storage_at", []( const tripoint_abs_omt & p,
+    sol::this_state lua ) -> sol::table {
+        const auto stats = fluid_grid::storage_stats_at( p );
+        auto liquids = sol::state_view( lua ).create_table();
+        for( const auto &[type, volume] : stats.stored_by_type )
+        {
+            liquids.add( sol::state_view( lua ).create_table_with( "type", type, "volume", volume ) );
+        }
+        return sol::state_view( lua ).create_table_with( "stored", stats.stored,
+                "capacity", stats.capacity, "liquids", liquids );
+    } );
 
     // Horde and monster group methods
     DOC( "List monster groups influencing the given overmap tile (absolute OMT coordinates)." );

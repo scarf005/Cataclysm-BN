@@ -47,8 +47,6 @@
 #include <iterator>
 #include <string_view>
 
-LUNA_VAL( wrapped_vehicle, "WrappedVehicle" )
-
 namespace sol
 {
 template <>

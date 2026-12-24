@@ -53,6 +53,7 @@ class distribution_grid;
 class distribution_grid_tracker;
 class effect;
 class overmapbuffer;
+struct wrapped_vehicle;
 class enchantment;
 class enchantment_value;
 class enchantment_flag;
@@ -255,6 +256,7 @@ LUNA_VAL( explosion_data, "ExplosionData" );
 LUNA_VAL( requirement_data, "RequirementData" );
 LUNA_VAL( inventory, "Inventory" );
 LUNA_VAL( bionic, "Bionic" );
+LUNA_VAL( wrapped_vehicle, "WrappedVehicle" )
 LUNA_VAL( RGBColor, "RGBColor" )
 // Ids for in-game objects
 LUNA_ID( ammunition_type, "AmmunitionType" )
