@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <functional>
 #include <ranges>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -144,14 +145,30 @@ TEST_CASE("unpacking a bag leaves its contents at the feet", "[iuse][lua][lua_ki
 
     const auto contents = items_at_feet();
     REQUIRE_FALSE(contents.empty());
-    const auto fitted = std::ranges::count_if(contents, [](const item* it) {
-        return it->is_armor() && it->has_flag(flag_id("FIT"));
-    });
-    const auto armor = std::ranges::count_if(contents, [](const item* it) {
-        return it->is_armor();
-    });
-    REQUIRE(armor > 0);
-    CHECK(fitted == (id == "test_kit_bag_fitted" ? armor : 0));
+    const auto count = [&](const std::string& type, const bool only_fitted) {
+        return std::ranges::count_if(contents, [&](const item* it) {
+            return it->typeId() == itype_id(type) && (!only_fitted || it->has_flag(flag_id("FIT")));
+        });
+    };
+    REQUIRE(count("test_kit_socks", false) == 2);
+    REQUIRE(count("test_kit_shirt", false) == 1);
+    if (id == "test_kit_bag_fitted") {
+        CHECK(count("test_kit_socks", true) == 2);
+        CHECK(count("test_kit_shirt", true) == 1);
+    }
+}
+
+/// Clothes from an item group fit at random, but two of a kind both fit or both do not.
+TEST_CASE("the pairs of an unpacked bag fit alike", "[iuse][lua][lua_kit]") {
+    auto fitted = std::set<int>{};
+    for (auto i = 0; i < 40; ++i) {
+        start_state();
+        use({.tool = give("test_kit_bag")});
+        fitted.insert(std::ranges::count_if(items_at_feet(), [](const item* it) {
+            return it->typeId() == itype_id("test_kit_socks") && it->has_flag(flag_id("FIT"));
+        }));
+    }
+    CHECK(fitted == std::set{0, 2});
 }
 
 /// Only one of two equal geodes is cracked, and it says what was inside.

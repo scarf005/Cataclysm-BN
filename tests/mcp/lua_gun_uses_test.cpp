@@ -86,7 +86,7 @@ TEST_CASE("some guns cannot be sawn", "[iuse][lua][lua_gun]") {
 
     auto& steel = give(you, "test_saw_gun_steel");
     CHECK(denial(steel, "barrel_denial") == "The barrel is too short.");
-    CHECK(denial(steel, "stock_denial") == "Can't cut off non-wooden stocks");
+    CHECK(denial(steel, "stock_denial") == "Can't cut off non-wooden stocks.");
     CHECK(denial(give(you, "test_saw_gun_pistol"), "stock_denial") == "This doesn't have a stock.");
 
     add_mod(gun, "barrel_small");

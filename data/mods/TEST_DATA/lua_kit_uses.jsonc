@@ -24,10 +24,22 @@
     "use_action": { "type": "weigh_self", "max_weight": "150 kg" },
   },
   {
+    "id": "test_kit_socks",
+    "copy-from": "socks",
+    "type": "ARMOR",
+    "name": { "str_sp": "test socks" },
+  },
+  {
+    "id": "test_kit_shirt",
+    "copy-from": "tshirt",
+    "type": "ARMOR",
+    "name": { "str": "test shirt" },
+  },
+  {
     "type": "item_group",
     "id": "test_kit_bag_contents",
     "subtype": "collection",
-    "items": [{ "item": "socks", "count": 2 }, { "item": "tshirt" }, { "item": "rag" }],
+    "items": [{ "item": "test_kit_socks", "count": 2 }, { "item": "test_kit_shirt" }, { "item": "rag" }],
   },
   {
     "id": "test_kit_bag",
