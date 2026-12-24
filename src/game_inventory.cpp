@@ -1458,60 +1458,6 @@ auto game_menus::inv::listed_menu( player &p,
            : show( listed_inventory_preset<inventory_selector_preset>( opts ) );
 }
 
-class saw_barrel_inventory_preset: public weapon_inventory_preset
-{
-    public:
-        saw_barrel_inventory_preset( const player &p, const item &tool, const saw_barrel_actor &actor ) :
-            weapon_inventory_preset( p ), p( p ), tool( tool ), actor( actor ) {
-        }
-
-        bool is_shown( const item *loc ) const override {
-            return loc->is_gun();
-        }
-
-        std::string get_denial( const item *loc ) const override {
-            const auto ret = actor.can_use_on( p, tool, *loc );
-
-            if( !ret.success() ) {
-                return trim_punctuation_marks( ret.str() );
-            }
-
-            return std::string();
-        }
-
-    private:
-        const player &p;
-        const item &tool;
-        const saw_barrel_actor &actor;
-};
-
-class saw_stock_inventory_preset : public weapon_inventory_preset
-{
-    public:
-        saw_stock_inventory_preset( const player &p, const item &tool, const saw_stock_actor &actor ) :
-            weapon_inventory_preset( p ), p( p ), tool( tool ), actor( actor ) {
-        }
-
-        bool is_shown( const item *loc ) const override {
-            return loc->is_gun();
-        }
-
-        std::string get_denial( const item *loc ) const override {
-            const auto ret = actor.can_use_on( p, tool, *loc );
-
-            if( !ret.success() ) {
-                return trim_punctuation_marks( ret.str() );
-            }
-
-            return std::string();
-        }
-
-    private:
-        const player &p;
-        const item &tool;
-        const saw_stock_actor &actor;
-};
-
 class salvage_inventory_preset : public pickup_inventory_preset
 {
     public:
@@ -1710,44 +1656,6 @@ item *game_menus::inv::repair( player &p, const repair_item_actor *actor,
                          string_format( _( "You have no items that could be repaired with a %s." ),
                                         main_tool->type_name( 1 ) ),
                          get_repair_hint( p, actor, main_tool ) );
-}
-
-item *game_menus::inv::saw_barrel( player &p, item &tool )
-{
-    const auto actor = dynamic_cast<const saw_barrel_actor *>
-                       ( tool.type->get_use( "saw_barrel" )->get_actor_ptr() );
-
-    if( !actor ) {
-        debugmsg( "Tried to use a wrong item." );
-        return nullptr;
-    }
-
-    return inv_internal( p, saw_barrel_inventory_preset( p, tool, *actor ),
-                         _( "Saw barrel" ), 1,
-                         _( "You don't have any guns." ),
-                         string_format( _( "Choose a weapon to use your %s on" ),
-                                        tool.tname( 1, false )
-                                      )
-                       );
-}
-
-item *game_menus::inv::saw_stock( player &p, item &tool )
-{
-    const auto actor = dynamic_cast<const saw_stock_actor *>
-                       ( tool.type->get_use( "saw_stock" )->get_actor_ptr() );
-
-    if( !actor ) {
-        debugmsg( "Tried to use a wrong item." );
-        return &null_item_reference();
-    }
-
-    return inv_internal( p, saw_stock_inventory_preset( p, tool, *actor ),
-                         _( "Saw stock" ), 1,
-                         _( "You don't have any guns." ),
-                         string_format( _( "Choose a weapon to use your %s on" ),
-                                        tool.tname( 1, false )
-                                      )
-                       );
 }
 
 drop_locations game_menus::inv::multidrop( player &p )

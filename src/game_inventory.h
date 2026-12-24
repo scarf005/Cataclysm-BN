@@ -101,10 +101,6 @@ struct listed_menu_options {
 };
 /// Lets the player choose one of the given items. Returns nullptr if the player chooses none.
 auto listed_menu( player &p, const listed_menu_options &opts ) -> item *; // *NOPAD*
-/** Choosing a gun to saw down it's barrel. */
-item *saw_barrel( player &p, item &tool );
-/** Choosing a gun to saw down its stock. */
-item *saw_stock( player &p, item &tool );
 /** Choose item to wear. */
 item *wear( player &p );
 /** Choose item to take off. */

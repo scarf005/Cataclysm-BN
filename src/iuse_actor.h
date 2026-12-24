@@ -782,43 +782,6 @@ class emit_actor : public iuse_actor
         void finalize( const itype_id &my_item_type ) override;
 };
 
-class saw_barrel_actor : public iuse_actor
-{
-    public:
-        saw_barrel_actor( const std::string &type = "saw_barrel" ) : iuse_actor( type ) {}
-
-        void load( const JsonObject &jo ) override;
-        int use( player &p, item &it, bool t, const tripoint_bub_ms &pnt ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-
-        ret_val<bool> can_use_on( const player &p, const item &it, const item &target ) const;
-};
-
-class saw_stock_actor : public iuse_actor
-{
-    public:
-        saw_stock_actor( const std::string &type = "saw_stock" ) : iuse_actor( type ) {}
-
-        void load( const JsonObject &jo ) override;
-        int use( player &p, item &it, bool t, const tripoint_bub_ms &pnt ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-
-        ret_val<bool> can_use_on( const player &p, const item &it, const item &target ) const;
-};
-
-class detach_gunmods_actor : public iuse_actor
-{
-    public:
-        detach_gunmods_actor( const std::string &type = "detach_gunmods" ) : iuse_actor( type ) {}
-
-        void load( const JsonObject & ) override {}
-        int use( player &p, item &it, bool t, const tripoint_bub_ms &pnt ) const override;
-        ret_val<bool> can_use( const Character &, const item &it, bool,
-                               const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-        void finalize( const itype_id &my_item_type ) override;
-};
-
 
 /**
  * Modify clothing
