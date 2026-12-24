@@ -2,6 +2,7 @@
 
 #include "avatar.h"
 #include "calendar.h"
+#include "cata_utility.h"
 #include "character_id.h"
 #include "color.h"
 #include "debug.h"
@@ -79,6 +80,18 @@ static const mtype_id mon_secubot( "mon_secubot" );
 
 static const std::string flag_CONSOLE( "CONSOLE" );
 
+/// What a client gets of the terminal: its lines, under the name of the computer.
+static auto terminal_view( const std::string &name,
+                           const std::vector<std::pair<int, std::string>> &lines ) -> engine_client::screen_view
+{
+    const auto text = lines | std::views::transform( []( const auto & line ) { return std::string( line.first, ' ' ) + line.second; } )
+    | std::ranges::to<std::vector>();
+    return engine_client::screen_view{
+        .title = name,
+        .root = engine_client::component{ .id = "computer:terminal", .body = engine_client::text_body{ .markup = join( text, "\n" ), .role = "terminal_output" } },
+    };
+}
+
 static catacurses::window init_window()
 {
     const int width = FULL_SCREEN_WIDTH;
@@ -106,6 +119,22 @@ void computer_session::use()
     ui.mark_resize();
     ui.on_redraw( [this]( const ui_adaptor & ) {
         refresh();
+    } );
+    // The terminal stays open below its menu and its waits for a key. It reads no input itself, so
+    // no action is registered.
+    const auto ctxt = input_context( "WAIT_FOR_ANY_KEY" );
+    open_terminal = [this, &ctxt]() {
+        terminal_screen = std::make_shared<engine_client::screen_scope>( ctxt, "computer",
+                          engine_client::screen_options{ .role = "screen", .view = [this]( const engine_client::boundary_state & )
+        {
+            return terminal_view( comp.name, lines );
+        }
+                                                       } );
+    };
+    open_terminal();
+    const auto closed = on_out_of_scope( [this]() {
+        terminal_screen.reset();
+        open_terminal = nullptr;
     } );
 
     // Login
@@ -1607,15 +1636,17 @@ computer_session::ynq computer_session::query_ynq( const std::string &text, Args
                          ctxt.describe_key_and_name( "YES", allow_key ),
                          ctxt.describe_key_and_name( "NO", allow_key ),
                          ctxt.describe_key_and_name( "QUIT", allow_key ) );
+    // The question shows the terminal itself, so a second copy of it below would be a second window.
+    terminal_screen.reset();
+    const auto reopen = on_out_of_scope( [this]() {
+        if( open_terminal ) {
+            open_terminal();
+        }
+    } );
     // The terminal's lines end with the question, which the registered YES, NO and QUIT answer.
     const auto screen = engine_client::screen_scope( ctxt, "computer_query", { .view = [&]( const engine_client::boundary_state & )
     {
-        const auto text = lines | std::views::transform( []( const auto & line ) { return std::string( line.first, ' ' ) + line.second; } )
-        | std::ranges::to<std::vector>();
-        return engine_client::screen_view{
-            .title = comp.name,
-            .root = engine_client::component{ .id = "computer:terminal", .body = engine_client::text_body{ .markup = join( text, "\n" ), .role = "terminal_output" } },
-        };
+        return terminal_view( comp.name, lines );
     }
                                                                              } );
 

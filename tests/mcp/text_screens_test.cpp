@@ -467,6 +467,18 @@ TEST_CASE(
     CHECK(stage == 1);
 }
 
+/// How many of the open screens show a computer's terminal.
+auto terminals() -> int {
+    const auto state = ec::capture_boundary({.epoch = "epoch:test",
+                                             .ready = {.phase = "waiting_for_input",
+                                                       .accepts_interaction_commands = true,
+                                                       .accepts_registered_actions = true}});
+    REQUIRE(state.has_value());
+    return static_cast<int>(std::ranges::count_if(ec::interaction_stack(*state), [](const auto& open) {
+        return open.root && ec::find_component(*open.root, "computer:terminal") != nullptr;
+    }));
+}
+
 /// A computer's yes or no question shows the terminal's lines, which end with the question,
 /// and offers the registered answers.
 TEST_CASE(
@@ -486,10 +498,15 @@ TEST_CASE(
                        CHECK(text.markup.find("Bypass security?") != std::string::npos);
                        CHECK(offers(screen, "YES"));
                        CHECK(offers(screen, "NO"));
+                       // One window shows the terminal, not the question and a copy below it.
+                       CHECK(terminals() == 1);
+                       return run_action("NO");
                    }
-                   return run_action("QUIT");
+                   // The terminal is back once the question is answered.
+                   CHECK(terminals() == 1);
+                   return input_event(' ', input_event_t::keyboard);
                });
-    CHECK(stage == 1);
+    CHECK(stage == 2);
 }
 
 /// Cancel a multiline console edit. The console must show the draft again without executing it.

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -9,6 +11,10 @@
 #include "cursesdef.h"
 
 class Character;
+namespace engine_client
+{
+class screen_scope;
+} // namespace engine_client
 
 class computer_session
 {
@@ -27,6 +33,10 @@ class computer_session
         const int width;
         const int height;
         std::vector<std::pair<int, std::string>> lines;
+        /// The terminal as a client sees it, open for the session except while a question shows it.
+        std::shared_ptr<engine_client::screen_scope> terminal_screen;
+        /// Opens `terminal_screen` again; empty outside `use`.
+        std::function<void()> open_terminal;
 
         /** Returns true if the player successfully hacks the computer. Security = -1 defaults to
          *  the main system security. */
