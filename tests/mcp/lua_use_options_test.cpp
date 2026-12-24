@@ -54,13 +54,19 @@ auto info_of(const std::string& id) -> std::vector<iteminfo> {
     return lines;
 }
 
-/// Loads a use as a mod would, on a copy, so that no item changes.
-auto load_use(const std::string& json) -> std::unique_ptr<iuse_actor> {
-    auto stream = std::istringstream(json);
+/// Loads a use from a list, as in a file of a mod, on a copy, so that no item changes. The text of
+/// an object is lost if nothing follows it in the file.
+auto load_copy(const iuse_actor& from, const std::string& json) -> std::unique_ptr<iuse_actor> {
+    auto stream = std::istringstream("[" + json + "]");
     auto jsin = JsonIn(stream, "data/mods/some_mod/items.json");
-    auto actor = actor_of("test_use_options_short").clone();
+    auto actor = from.clone();
+    jsin.start_array();
     actor->load(jsin.get_object());
     return actor;
+}
+
+auto load_use(const std::string& json) -> std::unique_ptr<iuse_actor> {
+    return load_copy(actor_of("test_use_options_short"), json);
 }
 
 } // namespace
@@ -106,7 +112,7 @@ TEST_CASE("every function of a Lua use gets its options", "[lua][lua_use_options
     CHECK(lines[0].sValue == "-999");
     CHECK(lines[1].sType == "TOOL");
     CHECK(lines[1].sName == "Seconds: ");
-    CHECK(lines[1].sValue == "7200");
+    CHECK(lines[1].dValue == 7200);
     CHECK(lines[1].bLowerIsBetter);
     CHECK(lines[1].bNewLine);
 }
@@ -145,11 +151,7 @@ TEST_CASE("a Lua use without `read` takes no options", "[lua][lua_use_options]")
     const auto* const use = itype_id("test_reload_item")->get_use("test_reload");
     REQUIRE(use != nullptr);
     const auto load = [&](const std::string& json) {
-        return capture_debugmsg_during([&] {
-            auto stream = std::istringstream(json);
-            auto jsin = JsonIn(stream);
-            use->get_actor_ptr()->clone()->load(jsin.get_object());
-        });
+        return capture_debugmsg_during([&] { load_copy(*use->get_actor_ptr(), json); });
     };
     CHECK(load(R"({"type": "test_reload", "menu_text": "Try", "//": "note"})").empty());
     CHECK_THAT(load(R"({"type": "test_reload", "duration": "1 h"})"),
@@ -164,6 +166,7 @@ TEST_CASE("a Lua reload keeps the options of a use", "[lua][lua_use_options][lua
         cata::reload_lua_code();
         clear_all_state();
     });
+    lua()["reload_test_run"] = [](const std::string& text) { lua().script(text); };
     lua()["reload_test_code"] = R"(
         game.iuse_functions["test_use_options"].use = function(params)
             _G.test_use_options.ran = "new:" .. params.options.note

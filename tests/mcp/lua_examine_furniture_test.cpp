@@ -1,6 +1,8 @@
 #include "active_tile_data_def.h"
 #include "avatar.h"
 #include "calendar.h"
+#include "cata_utility.h"
+#include "catalua.h"
 #include "catalua/catalua_impl.h"
 #include "catalua_sol.h"
 #include "catch/catch.hpp"
@@ -314,8 +316,15 @@ TEST_CASE("a gas station routes its fuel to one pump", "[examine][lua]") {
 
     auto& lua = lua_state();
     lua["test_console"] = console;
+    // Scripts can load modules only while the mod that holds them loads.
+    lua["test_gas_station"] = [] {
+        auto& state = *DynamicDataLoader::get_instance().lua;
+        const auto done = on_out_of_scope([&] { cata::clear_mod_being_loaded(state); });
+        cata::set_mod_being_loaded(state, mod_id("bn"));
+        return state.lua.safe_script("return require('lua/gas_station')").get<sol::table>();
+    }();
     const auto route = [&]() {
-        return lua.safe_script("return require('lua/gas_station').route_fuel(test_console)")
+        return lua.safe_script("return test_gas_station.route_fuel(test_console)")
             .get<sol::optional<bool>>();
     };
     CHECK(route() == sol::optional<bool>(true));
@@ -326,6 +335,7 @@ TEST_CASE("a gas station routes its fuel to one pump", "[examine][lua]") {
     here.ter_set(tank, t_floor);
     CHECK_FALSE(route());
     lua["test_console"] = sol::lua_nil;
+    lua["test_gas_station"] = sol::lua_nil;
 }
 
 /// A card buys fuel at the price of its liter, and a refund gives the money back.

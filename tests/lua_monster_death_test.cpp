@@ -171,7 +171,8 @@ TEST_CASE("a creeper hub takes every vine with it", "[monster][lua][mdeath]") {
     mdeath::run("KILL_VINES", *hub);
     CHECK(first.is_dead());
     CHECK(second.is_dead());
-    CHECK(first.get_killer() == hub.get());
+    // The game does not record a killer that is itself dead.
+    CHECK(first.get_killer() == nullptr);
     CHECK_FALSE(bystander.is_dead());
 }
 
@@ -229,7 +230,9 @@ TEST_CASE("a dying grenadier drops the bombs that it has left", "[monster][lua][
 TEST_CASE("the music stops for every living monster", "[monster][lua][mdeath]") {
     clear_all();
     calendar::turn = calendar::turn_zero + 12_hours;
-    auto& dancer = spawn_east("mon_zombie_dancer", 5);
+    // The base game does not let dancers spawn.
+    auto& dancer = spawn_east("mon_test_zombie", 5);
+    dancer.poly(mtype_id("mon_zombie_dancer"));
     spawn_east("mon_test_zombie", 7);
     spawn_east("mon_test_zombie", 9);
     const auto dead = spawn_dead(1);
