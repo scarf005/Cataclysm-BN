@@ -28,15 +28,9 @@ namespace iuse
 auto unlocked_mutations( const Character &who ) -> std::vector<trait_id>;
 // TOOLS
 int amputate( player *, item *, bool, const tripoint_bub_ms & );
-int directional_antenna( player *, item *, bool, const tripoint_bub_ms & );
-int radio_off( player *, item *, bool, const tripoint_bub_ms & );
-int radio_on( player *, item *, bool, const tripoint_bub_ms & );
-int noise_emitter_off( player *, item *, bool, const tripoint_bub_ms & );
-int noise_emitter_on( player *, item *, bool, const tripoint_bub_ms & );
 int note_bionics( player *, item *, bool, const tripoint_bub_ms & );
 int ma_manual( player *, item *, bool, const tripoint_bub_ms & );
 int siphon( player *, item *, bool, const tripoint_bub_ms & );
-int geiger( player *, item *, bool, const tripoint_bub_ms & );
 int teleport( player *, item *, bool, const tripoint_bub_ms & );
 int throwable_extinguisher_act( player *, item *, bool, const tripoint_bub_ms & );
 int capture_monster_veh( player *, item *, bool, const tripoint_bub_ms & );
@@ -51,10 +45,8 @@ int firecracker_pack_act( player *, item *, bool, const tripoint_bub_ms & );
 int firecracker( player *, item *, bool, const tripoint_bub_ms & );
 int firecracker_act( player *, item *, bool, const tripoint_bub_ms & );
 int pick_lock( player *, item *, bool, const tripoint_bub_ms & );
-int mp3_on( player *, item *, bool, const tripoint_bub_ms & );
 int dive_tank( player *, item *, bool, const tripoint_bub_ms & );
 int gasmask( player *, item *, bool, const tripoint_bub_ms & );
-int portable_game( player *, item *, bool, const tripoint_bub_ms & );
 void cut_log_into_planks( player & );
 int oxytorch( player *, item *, bool, const tripoint_bub_ms & );
 int hacksaw( player *, item *, bool, const tripoint_bub_ms & );
@@ -66,14 +58,10 @@ int fish_trap( player *, item *, bool, const tripoint_bub_ms & );
 int gun_clean( player *, item *, bool, const tripoint_bub_ms & );
 int gunmod_attach( player *, item *, bool, const tripoint_bub_ms & );
 int toolmod_attach( player *, item *, bool, const tripoint_bub_ms & );
-int robotcontrol( player *, item *, bool, const tripoint_bub_ms & );
 // Helper for validating a potential taget of robot control
 bool robotcontrol_can_target( player *, const monster & );
-int ehandcuffs( player *, item *, bool, const tripoint_bub_ms & );
-int foodperson( player *, item *, bool, const tripoint_bub_ms & );
 int tow_attach( player *, item *, bool, const tripoint_bub_ms & );
 int cable_attach( player *, item *, bool, const tripoint_bub_ms & );
-int weather_tool( player *, item *, bool, const tripoint_bub_ms & );
 int toggle_heats_food( player *, item *, bool, const tripoint_bub_ms & );
 int toggle_ups_charging( player *, item *, bool, const tripoint_bub_ms & );
 int modify_grid_connections( player *, item *, bool, const tripoint_bub_ms & );
@@ -93,7 +81,6 @@ int remoteveh( player *, item *, bool, const tripoint_bub_ms & );
 
 int craft( player *, item *, bool, const tripoint_bub_ms & );
 
-int disassemble( player *, item *, bool, const tripoint_bub_ms & );
 
 // ARTIFACTS
 /* This function is used when an artifact is activated.

@@ -107,19 +107,15 @@
 #include "vehicle/vpart_range.h"
 #include "visitable.h"
 #include "weather/weather.h"
-#include "weather/weather_gen.h"
 
 #include <algorithm>
 #include <array>
 #include <bitset>
 #include <climits>
-#include <cmath>
-#include <cstdlib>
 #include <exception>
 #include <functional>
 #include <iterator>
 #include <list>
-#include <map>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -139,8 +135,6 @@ static const activity_id ACT_ROBOT_CONTROL( "ACT_ROBOT_CONTROL" );
 static const efftype_id effect_adrenaline( "adrenaline" );
 static const efftype_id effect_attention( "attention" );
 static const efftype_id effect_boomered( "boomered" );
-static const efftype_id effect_contacts( "contacts" );
-static const efftype_id effect_docile( "docile" );
 static const efftype_id effect_earphones( "earphones" );
 static const efftype_id effect_glowing( "glowing" );
 static const efftype_id effect_music( "music" );
@@ -151,34 +145,21 @@ static const efftype_id effect_stunned( "stunned" );
 static const efftype_id effect_teleglow( "teleglow" );
 
 static const itype_id itype_battery( "battery" );
-static const itype_id itype_barometer( "barometer" );
-static const itype_id itype_e_handcuffs( "e_handcuffs" );
 static const itype_id itype_fire( "fire" );
 static const itype_id itype_firecracker_act( "firecracker_act" );
 static const itype_id itype_firecracker_pack_act( "firecracker_pack_act" );
-static const itype_id itype_geiger_off( "geiger_off" );
-static const itype_id itype_geiger_on( "geiger_on" );
 static const itype_id itype_debug_grenade_act( "debug_grenade_act" );
-static const itype_id itype_hygrometer( "hygrometer" );
-static const itype_id itype_noise_emitter( "noise_emitter" );
-static const itype_id itype_noise_emitter_on( "noise_emitter_on" );
-static const itype_id itype_radio( "radio" );
 static const itype_id itype_radio_car( "radio_car" );
 static const itype_id itype_radio_car_on( "radio_car_on" );
-static const itype_id itype_radio_on( "radio_on" );
-static const itype_id itype_thermometer( "thermometer" );
 static const itype_id itype_towel( "towel" );
 static const itype_id itype_towel_soiled( "towel_soiled" );
 static const itype_id itype_towel_wet( "towel_wet" );
 static const itype_id itype_UPS( "UPS" );
-static const itype_id itype_weather_reader( "weather_reader" );
 
 static const skill_id skill_computer( "computer" );
 static const skill_id skill_mechanics( "mechanics" );
 static const skill_id skill_survival( "survival" );
 
-static const trait_id trait_HYPEROPIC( "HYPEROPIC" );
-static const trait_id trait_ILLITERATE( "ILLITERATE" );
 static const trait_id trait_PYROMANIA( "PYROMANIA" );
 static const trait_id trait_WAYFARER( "WAYFARER" );
 static const trait_id trait_WAYFARER_SELF( "WAYFARER_SELF" );
@@ -205,10 +186,7 @@ static const mtype_id mon_wasp( "mon_wasp" );
 static const bionic_id bio_eye_optic( "bio_eye_optic" );
 static const bionic_id bio_shock( "bio_shock" );
 
-// how many characters per turn of radio
-static constexpr int RADIO_PER_TURN = 25;
 
-#include "game/iuse_software.h"
 #include "utils/success_chance.h"
 
 void remove_radio_mod( item &it, player &p )
@@ -381,177 +359,6 @@ int iuse::fish_trap( player *p, item *it, bool t, const tripoint_bub_ms &pos )
         }
         return 0;
     }
-}
-
-int iuse::radio_off( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !it->units_sufficient( *p ) ) {
-        p->add_msg_if_player( _( "It's dead." ) );
-    } else {
-        p->add_msg_if_player( _( "You turn the radio on." ) );
-        it->convert( itype_radio_on );
-        it->activate();
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::directional_antenna( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    // Find out if we have an active radio
-    auto radios = p->items_with( []( const item & it ) {
-        return it.typeId() == itype_radio_on;
-    } );
-    // If we don't wield the radio, also check on the ground
-    if( radios.empty() ) {
-        map_stack items = get_map().i_at( p->bub_pos() );
-        for( item * const &an_item : items ) {
-            if( an_item->typeId() == itype_radio_on ) {
-                radios.push_back( an_item );
-            }
-        }
-    }
-    if( radios.empty() ) {
-        add_msg( m_info, _( "Must have an active radio to check for signal direction." ) );
-        return 0;
-    }
-    const item &radio = *radios.front();
-    // Find the radio station its tuned to (if any)
-    const auto tref = get_overmapbuffer( p->get_dimension() ).find_radio_station( radio.frequency );
-    if( !tref ) {
-        p->add_msg_if_player( m_info, _( "You can't find the direction if your radio isn't tuned." ) );
-        return 0;
-    }
-    // Report direction.
-    // TODO: fix point types
-    const tripoint_abs_sm player_pos( p->abs_sm_pos() );
-    direction angle = direction_from( player_pos.xy(), tref.abs_sm_pos );
-    add_msg( _( "The signal seems strongest to the %s." ), direction_name( angle ) );
-    return it->type->charges_to_use();
-}
-
-int iuse::radio_on( player *p, item *it, bool t, const tripoint_bub_ms &pos )
-{
-    if( t ) {
-        // Normal use
-        std::string message = _( "Radio: Kssssssssssssh." );
-        const auto tref = get_overmapbuffer( p->get_dimension() ).find_radio_station( it->frequency );
-        if( tref ) {
-            const auto selected_tower = tref.tower;
-            if( selected_tower->type == radio_type::MESSAGE_BROADCAST ) {
-                message = selected_tower->message;
-            } else if( selected_tower->type == radio_type::WEATHER_RADIO ) {
-                message = weather_forecast( tref.abs_sm_pos );
-            }
-
-            message = obscure_message( message, [&]()->int {
-                int signal_roll = dice( 10, tref.signal_strength * 3 );
-                int static_roll = dice( 10, 100 );
-                if( static_roll > signal_roll )
-                {
-                    if( static_roll < signal_roll * 1.1 && one_in( 4 ) ) {
-                        return 0;
-                    } else {
-                        return '#';
-                    }
-                } else
-                {
-                    return -1;
-                }
-            } );
-
-            std::vector<std::string> segments = foldstring( message, RADIO_PER_TURN );
-            int index = to_turn<int>( calendar::turn ) % segments.size();
-            message = string_format( _( "radio: %s" ), segments[index] );
-        }
-        sound_event se;
-        se.origin = pos;
-        se.volume = 60;
-        se.category = sounds::sound_t::electronic_speech;
-        se.description = message;
-        sounds::sound( se );
-        if( !sfx::is_channel_playing( sfx::channel::radio ) ) {
-            if( one_in( 10 ) ) {
-                sfx::play_ambient_variant_sound( "radio", "static", 100, sfx::channel::radio, 300, -1, 0 );
-            } else if( one_in( 10 ) ) {
-                sfx::play_ambient_variant_sound( "radio", "inaudible_chatter", 100, sfx::channel::radio, 300, -1,
-                                                 0 );
-            }
-        }
-    } else { // Activated
-        int ch = 1;
-        if( it->ammo_remaining() > 0 ) {
-            ch = uilist( _( "Radio:" ), {
-                _( "Scan" ), _( "Turn off" )
-            } );
-        }
-
-        switch( ch ) {
-            case 0: {
-                const int old_frequency = it->frequency;
-                const radio_tower *lowest_tower = nullptr;
-                const radio_tower *lowest_larger_tower = nullptr;
-                for( auto &tref : get_overmapbuffer( p->get_dimension() ).find_all_radio_stations() ) {
-                    const auto new_frequency = tref.tower->frequency;
-                    if( new_frequency == old_frequency ) {
-                        continue;
-                    }
-                    if( new_frequency > old_frequency &&
-                        ( lowest_larger_tower == nullptr || new_frequency < lowest_larger_tower->frequency ) ) {
-                        lowest_larger_tower = tref.tower;
-                    } else if( lowest_tower == nullptr || new_frequency < lowest_tower->frequency ) {
-                        lowest_tower = tref.tower;
-                    }
-                }
-                if( lowest_larger_tower != nullptr ) {
-                    it->frequency = lowest_larger_tower->frequency;
-                } else if( lowest_tower != nullptr ) {
-                    it->frequency = lowest_tower->frequency;
-                }
-            }
-            break;
-            case 1:
-                p->add_msg_if_player( _( "The radio dies." ) );
-                it->convert( itype_radio );
-                it->deactivate();
-                sfx::fade_audio_channel( sfx::channel::radio, 300 );
-                break;
-            default:
-                break;
-        }
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::noise_emitter_off( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !it->units_sufficient( *p ) ) {
-        p->add_msg_if_player( _( "It's dead." ) );
-    } else {
-        p->add_msg_if_player( _( "You turn the noise emitter on." ) );
-        it->convert( itype_noise_emitter_on );
-        it->activate();
-    }
-    return it->type->charges_to_use();
-}
-
-int iuse::noise_emitter_on( player *p, item *it, bool t, const tripoint_bub_ms &pos )
-{
-    if( t ) { // Normal use
-        //~ the sound of a noise emitter when turned on
-        sound_event se;
-        se.origin = pos;
-        se.volume = 100;
-        se.category = sounds::sound_t::alarm;
-        se.description = _( "KXSHHHHRRCRKLKKK!" );
-        se.id = "tool";
-        se.variant = "noise_emitter";
-        sounds::sound( se );
-    } else { // Turning it off
-        p->add_msg_if_player( _( "The infernal racket dies as the noise emitter turns off." ) );
-        it->convert( itype_noise_emitter );
-        it->deactivate();
-    }
-    return it->type->charges_to_use();
 }
 
 // Ugly and uses variables that shouldn't be public
@@ -736,100 +543,6 @@ int iuse::pick_lock( player *p, item *it, bool, const tripoint_bub_ms &pos )
     }
 
     tile_work::start_lockpick( you, { .pos = *target, .moves = duration, .tool = it } );
-    return it->type->charges_to_use();
-}
-
-int iuse::geiger( player *p, item *it, bool t, const tripoint_bub_ms &pos )
-{
-    if( t ) { // Every-turn use when it's on
-        const int rads = g->m.get_radiation( pos );
-        if( rads == 0 ) {
-            return it->type->charges_to_use();
-        }
-        std::string description = rads > 50 ? _( "buzzing" ) :
-                                  rads > 25 ? _( "rapid clicking" ) : _( "clicking" );
-        std::string sound_var = rads > 50 ? _( "geiger_high" ) :
-                                rads > 25 ? _( "geiger_medium" ) : _( "geiger_low" );
-
-        sound_event se;
-        se.origin = pos;
-        se.volume = 50;
-        se.category = sounds::sound_t::alarm;
-        se.description = description;
-        se.id = "tool";
-        se.variant = sound_var;
-        sounds::sound( se );
-        if( !p->can_hear( pos, se.volume ) ) {
-            // can not hear it, but may have alarmed other creatures
-            return it->type->charges_to_use();
-        }
-        if( rads > 50 ) {
-            add_msg( m_warning, _( "The geiger counter buzzes intensely." ) );
-        } else if( rads > 35 ) {
-            add_msg( m_warning, _( "The geiger counter clicks wildly." ) );
-        } else if( rads > 25 ) {
-            add_msg( m_warning, _( "The geiger counter clicks rapidly." ) );
-        } else if( rads > 15 ) {
-            add_msg( m_warning, _( "The geiger counter clicks steadily." ) );
-        } else if( rads > 8 ) {
-            add_msg( m_warning, _( "The geiger counter clicks slowly." ) );
-        } else if( rads > 4 ) {
-            add_msg( _( "The geiger counter clicks intermittently." ) );
-        } else {
-            add_msg( _( "The geiger counter clicks once." ) );
-        }
-        return it->type->charges_to_use();
-    }
-    // Otherwise, we're activating the geiger counter
-    if( it->typeId() == itype_geiger_on ) {
-        add_msg( _( "The geiger counter's SCANNING LED turns off." ) );
-        it->convert( itype_geiger_off );
-        it->deactivate();
-        return 0;
-    }
-
-    int ch = uilist( _( "Geiger counter:" ), {
-        _( "Scan yourself or other person" ), _( "Scan the ground" ), _( "Turn continuous scan on" )
-    } );
-    switch( ch ) {
-        case 0: {
-            const std::function<bool( const tripoint_bub_ms & )> f = [&]( const tripoint_bub_ms & pnt ) {
-                return g->critter_at<npc>( pnt ) != nullptr || g->critter_at<player>( pnt ) != nullptr;
-            };
-
-            const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent_highlight( _( "Scan whom?" ),
-                    _( "There is no one to scan nearby." ), f, false );
-            if( !pnt_ ) {
-                return 0;
-            }
-            const tripoint_bub_ms &pnt = *pnt_;
-            if( pnt == g->u.bub_pos() ) {
-                p->add_msg_if_player( m_info, _( "Your radiation level: %d mSv (%d mSv from items)" ), p->get_rad(),
-                                      p->leak_level( flag_RADIOACTIVE ) );
-                break;
-            }
-            if( npc *const person_ = g->critter_at<npc>( pnt ) ) {
-                npc &person = *person_;
-                p->add_msg_if_player( m_info, _( "%s's radiation level: %d mSv (%d mSv from items)" ),
-                                      person.name, person.get_rad(),
-                                      person.leak_level( flag_RADIOACTIVE ) );
-            }
-            break;
-        }
-        case 1:
-            p->add_msg_if_player( m_info, _( "The ground's radiation level: %d mSv/h" ),
-                                  g->m.get_radiation( p->bub_pos() ) );
-            break;
-        case 2:
-            p->add_msg_if_player( _( "The geiger counter's scan LED turns on." ) );
-            it->convert( itype_geiger_on );
-            it->activate();
-            break;
-        default:
-            return 0;
-    }
-    p->mod_moves( -100 );
-
     return it->type->charges_to_use();
 }
 
@@ -1345,41 +1058,6 @@ void iuse::play_music( player &p, const tripoint_bub_ms &source, const int volum
     }
 }
 
-int iuse::mp3_on( player *p, item *it, bool t, const tripoint_bub_ms &pos )
-{
-    if( t ) { // Normal use
-        if( p->has_item( *it ) ) {
-            // mp3 player in inventory, we can listen
-            if( it->has_flag( flag_id( "DIGITAL_READER" ) ) ) {
-                initialize_digital_media( *it );
-                if( digital_music_playing( *it ).songs == 0 && !digital_music_ready( *p, *it ) ) {
-                    return 0;
-                }
-                play_music( *p, pos, 40, std::max( digital_music_playing( *it ).morale_cap,
-                                                   p->get_morale( MORALE_MUSIC ) ) );
-            } else {
-                play_music( *p, pos, 40, 20 );
-            }
-        }
-    } else { // Turning it off
-        if( it->has_flag( flag_id( "DIGITAL_READER" ) ) ) {
-            finish_digital_music( *p, *it );
-            it->erase_var( "EIPC_MUSIC_ON" );
-        }
-        // Creatively make it so that the reversion isn't hard-coded
-        // There's *probably* a better way to do this, but this works
-        std::string active_item = it->typeId().str();
-        std::string base_item = active_item.erase( active_item.rfind( '_' ) );
-
-        p->add_msg_if_player( _( "The %s turns off." ), it->display_name() );
-        it->convert( itype_id( base_item ) );
-        it->deactivate();
-
-        p->mod_moves( -200 );
-    }
-    return it->type->charges_to_use();
-}
-
 int iuse::dive_tank( player *p, item *it, bool t, const tripoint_bub_ms & )
 {
     if( t ) { // Normal use
@@ -1465,89 +1143,6 @@ int iuse::gasmask( player *p, item *it, bool t, const tripoint_bub_ms &pos )
         it->deactivate();
     }
     return it->type->charges_to_use();
-}
-
-int iuse::portable_game( player *p, item *it, bool t, const tripoint_bub_ms & )
-{
-    if( t ) {
-        return 0;
-    }
-    if( p->is_npc() ) {
-        // Long action
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    if( p->is_underwater() ) {
-        p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-        return 0;
-    }
-    if( p->has_trait( trait_ILLITERATE ) ) {
-        p->add_msg_if_player( m_info, _( "You're illiterate!" ) );
-        return 0;
-    } else if( it->units_remaining( *p ) < ( it->ammo_required() * 15 ) ) {
-        p->add_msg_if_player( m_info, _( "You don't have enough charges to play." ) );
-        return 0;
-    } else {
-        std::string loaded_software = "robot_finds_kitten";
-
-        uilist as_m;
-        as_m.text = _( "What do you want to play?" );
-        as_m.entries.emplace_back( 1, true, '1', _( "Robot finds Kitten" ) );
-        as_m.entries.emplace_back( 2, true, '2', _( "S N A K E" ) );
-        as_m.entries.emplace_back( 3, true, '3', _( "Sokoban" ) );
-        as_m.entries.emplace_back( 4, true, '4', _( "Minesweeper" ) );
-        as_m.entries.emplace_back( 5, true, '5', _( "Lights on!" ) );
-        as_m.entries.emplace_back( 6, true, '6', _( "Play anything for a while" ) );
-        as_m.query();
-
-        switch( as_m.ret ) {
-            case 1:
-                loaded_software = "robot_finds_kitten";
-                break;
-            case 2:
-                loaded_software = "snake_game";
-                break;
-            case 3:
-                loaded_software = "sokoban_game";
-                break;
-            case 4:
-                loaded_software = "minesweeper_game";
-                break;
-            case 5:
-                loaded_software = "lightson_game";
-                break;
-            case 6:
-                loaded_software = "null";
-                break;
-            default:
-                //Cancel
-                return 0;
-        }
-
-        //Play in 15-minute chunks
-        const int moves = to_moves<int>( 15_minutes );
-
-        p->add_msg_if_player( _( "You play on your %s for a while." ), it->tname() );
-        p->assign_activity( ACT_GAME, moves, -1, 0, "gaming" );
-        p->activity->targets.emplace_back( it );
-        std::string end_message;
-        end_message.clear();
-        int game_score = 0;
-
-        play_videogame( loaded_software, end_message, game_score );
-
-        if( !end_message.empty() ) {
-            p->add_msg_if_player( end_message );
-        }
-
-        if( game_score != 0 ) {
-            p->add_morale( MORALE_GAME, game_score, 20, 3_hours, 30_minutes, true );
-        }
-    }
-    return 0;
 }
 
 void iuse::cut_log_into_planks( player &p )
@@ -2314,26 +1909,6 @@ auto is_hackable_robot( const monster &mon ) -> bool
     return mon.has_flag( MF_ELECTRONIC );
 }
 
-auto get_hackable_friendly_monsters( game &game_ref ) -> std::vector<shared_ptr_fast<monster>>
-{
-    auto monsters = game_ref.all_monsters();
-    auto &items = monsters.items;
-    auto results = std::vector<shared_ptr_fast<monster>> {};
-    if( !items ) {
-        return results;
-    }
-    std::ranges::for_each( *items, [&]( const auto & weak_monster ) {
-        auto current = weak_monster.lock();
-        if( !current || current->is_dead() ) {
-            return;
-        }
-        if( current->friendly == 0 || !is_hackable_robot( *current ) ) {
-            return;
-        }
-        results.push_back( std::move( current ) );
-    } );
-    return results;
-}
 } // namespace
 
 bool iuse::robotcontrol_can_target( player *p, const monster &m )
@@ -2342,254 +1917,6 @@ bool iuse::robotcontrol_can_target( player *p, const monster &m )
            && is_hackable_robot( m )
            && m.friendly == 0
            && rl_dist( p->bub_pos(), m.bub_pos() ) <= 10;
-}
-
-int iuse::robotcontrol( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !it->units_sufficient( *p ) ) {
-        p->add_msg_if_player( _( "The %s's batteries are dead." ), it->tname() );
-        return 0;
-
-    }
-    if( p->has_trait( trait_ILLITERATE ) ) {
-        p->add_msg_if_player( _( "You cannot read a computer screen." ) );
-        return 0;
-    }
-
-    if( p->has_trait( trait_HYPEROPIC ) && !p->worn_with_flag( flag_FIX_FARSIGHT ) &&
-        !p->has_effect( effect_contacts ) && !p->has_bionic( bio_eye_optic ) ) {
-        p->add_msg_if_player( m_info,
-                              _( "You'll need to put on reading glasses before you can see the screen." ) );
-        return 0;
-    }
-
-    int choice = uilist( _( "Welcome to hackPRO!:" ), {
-        _( "Prepare IFF protocol override" ),
-        _( "Set friendly robots to passive mode" ),
-        _( "Set friendly robots to combat mode" )
-    } );
-    switch( choice ) {
-        case 0: { // attempt to make a robot friendly
-            uilist pick_robot;
-            pick_robot.text = _( "Choose an endpoint to hack." );
-            // Build a list of all unfriendly robots in range.
-            // TODO: change into vector<Creature*>
-            std::vector< shared_ptr_fast< monster> > mons;
-            std::vector<tripoint_bub_ms> locations;
-            int entry_num = 0;
-            for( const monster &candidate : g->all_monsters() ) {
-                if( robotcontrol_can_target( p, candidate ) ) {
-                    mons.push_back( g->shared_from( candidate ) );
-                    pick_robot.addentry( entry_num++, true, MENU_AUTOASSIGN, candidate.name() );
-                    tripoint_bub_ms seen_loc;
-                    // Show locations of seen robots, center on player if robot is not seen
-                    if( p->sees( candidate ) ) {
-                        seen_loc = candidate.bub_pos();
-                    } else {
-                        seen_loc = p->bub_pos();
-                    }
-                    locations.push_back( seen_loc );
-                }
-            }
-            if( mons.empty() ) {
-                p->add_msg_if_player( m_info, _( "No enemy robots in range." ) );
-                return it->type->charges_to_use();
-            }
-            pointmenu_cb callback( locations );
-            pick_robot.callback = &callback;
-            pick_robot.query();
-            if( pick_robot.ret < 0 || static_cast<size_t>( pick_robot.ret ) >= mons.size() ) {
-                p->add_msg_if_player( m_info, _( "Never mind" ) );
-                return it->type->charges_to_use();
-            }
-            const size_t mondex = pick_robot.ret;
-            shared_ptr_fast< monster > z = mons[mondex];
-            const auto best = success_chance::hacker{ .computer = p->get_skill_level( skill_computer ), .intelligence = p->int_cur, .best = true };
-            if( success_chance::robot_override( best, { .difficulty = z->type->difficulty, .mech = z->has_flag( MF_RIDEABLE_MECH ) } )
-                < -2 &&
-                !query_yn(
-                    _( "Your computer skill and intelligence are too low to ever override the %s.  Try anyway?" ),
-                    z->name() ) ) {
-                p->add_msg_if_player( m_info, _( "Never mind" ) );
-                return it->type->charges_to_use();
-            }
-            p->add_msg_if_player( _( "You start reprogramming the %s into an ally." ), z->name() );
-
-            /** @EFFECT_INT speeds up hacking preperation */
-            /** @EFFECT_COMPUTER speeds up hacking preperation */
-            int move_cost = std::max( 100, 1000 - p->int_cur * 10 - p->get_skill_level( skill_computer ) * 10 );
-            std::unique_ptr<player_activity> act = std::make_unique<player_activity>( ACT_ROBOT_CONTROL,
-                                                   move_cost );
-            act->monsters.emplace_back( z );
-
-            p->assign_activity( std::move( act ) );
-
-            return it->type->charges_to_use();
-        }
-        case 1: { //make all friendly robots stop their purposeless extermination of (un)life.
-            p->moves -= to_moves<int>( 1_seconds );
-            auto hackables = get_hackable_friendly_monsters( *g );
-            const auto f = hackables.empty() ? 0 : 1;
-            std::ranges::for_each( hackables, [&]( const shared_ptr_fast<monster> &critter ) {
-                p->add_msg_if_player( _( "A following %s goes into passive mode." ),
-                                      critter->name() );
-                critter->add_effect( effect_docile, 1_turns );
-            } );
-            if( f == 0 ) {
-                p->add_msg_if_player( _( "You are not commanding any robots." ) );
-                return 0;
-            }
-            return it->type->charges_to_use();
-        }
-        case 2: { //make all friendly robots terminate (un)life with extreme prejudice
-            p->moves -= to_moves<int>( 1_seconds );
-            auto hackables = get_hackable_friendly_monsters( *g );
-            const auto f = hackables.empty() ? 0 : 1;
-            std::ranges::for_each( hackables, [&]( const shared_ptr_fast<monster> &critter ) {
-                p->add_msg_if_player( _( "A following %s goes into combat mode." ),
-                                      critter->name() );
-                critter->remove_effect( effect_docile );
-            } );
-            if( f == 0 ) {
-                p->add_msg_if_player( _( "You are not commanding any robots." ) );
-                return 0;
-            }
-            return it->type->charges_to_use();
-        }
-    }
-    return 0;
-}
-
-int iuse::ehandcuffs( player *p, item *it, bool t, const tripoint_bub_ms &pos )
-{
-
-    if( t ) {
-
-        if( g->m.has_flag( TFLAG_SWIMMABLE, pos ) ) {
-            it->unset_flag( flag_NO_UNWIELD );
-            it->ammo_unset();
-            it->deactivate();
-            add_msg( m_good, _( "%s automatically turned off!" ), it->tname() );
-            return it->type->charges_to_use();
-        }
-
-        if( it->charges == 0 ) {
-
-            sound_event se;
-            se.origin = p->bub_pos();
-            se.volume = 40;
-            se.category = sounds::sound_t::combat;
-            se.description = "Click.";
-            se.id = "tool";
-            se.variant = "handcuffs";
-            sounds::sound( se );
-            it->unset_flag( flag_NO_UNWIELD );
-            it->deactivate();
-
-            if( p->has_item( *it ) && p->primary_weapon().typeId() == itype_e_handcuffs ) {
-                add_msg( m_good, _( "%s on your hands opened!" ), it->tname() );
-            }
-
-            return it->type->charges_to_use();
-        }
-
-        if( p->has_item( *it ) ) {
-            if( p->has_active_bionic( bio_shock ) && p->get_power_level() >= bio_shock->power_trigger &&
-                one_in( 5 ) ) {
-                p->mod_power_level( -bio_shock->power_trigger );
-
-                it->unset_flag( flag_NO_UNWIELD );
-                it->ammo_unset();
-                it->deactivate();
-                add_msg( m_good, _( "The %s crackle with electricity from your bionic, then come off your hands!" ),
-                         it->tname() );
-
-                return it->type->charges_to_use();
-            }
-        }
-
-        if( action_time_scale::once_every_this_tick( 1_minutes ) ) {
-            sound_event se;
-            se.origin = p->bub_pos();
-            se.volume = 70;
-            se.category = sounds::sound_t::alarm;
-            se.description = _( "a police siren, whoop WHOOP." );
-            se.id = "environment";
-            se.variant = "police_siren";
-            sounds::sound( se );
-        }
-
-        const point p2( it->get_var( "HANDCUFFS_X", 0 ), it->get_var( "HANDCUFFS_Y", 0 ) );
-
-        if( ( it->ammo_remaining() > it->type->maximum_charges() - 1000 ) && ( p2.x != pos.x() ||
-                p2.y != pos.y() ) ) {
-            if( p->has_item( *it ) && p->primary_weapon().typeId() == itype_e_handcuffs ) {
-                if( p->is_elec_immune() ) {
-                    if( one_in( 10 ) ) {
-                        add_msg( m_good, _( "The cuffs try to shock you, but you're protected from electricity." ) );
-                    }
-                } else {
-                    add_msg( m_bad, _( "Ouch, the cuffs shock you!" ) );
-
-                    p->apply_damage( nullptr, bodypart_id( "arm_l" ), rng( 0, 2 ) );
-                    p->apply_damage( nullptr, bodypart_id( "arm_r" ), rng( 0, 2 ) );
-                    p->mod_pain( rng( 2, 5 ) );
-
-                }
-
-            } else {
-                add_msg( m_bad, _( "The %s spark with electricity!" ), it->tname() );
-            }
-
-            it->charges -= 50;
-            if( it->charges < 1 ) {
-                it->charges = 1;
-            }
-
-            it->set_var( "HANDCUFFS_X", pos.x() );
-            it->set_var( "HANDCUFFS_Y", pos.y() );
-
-            return it->type->charges_to_use();
-
-        }
-
-        return it->type->charges_to_use();
-
-    }
-
-    if( it->is_active() ) {
-        add_msg( _( "The %s are clamped tightly on your wrists.  You can't take them off." ),
-                 it->tname() );
-    } else {
-        add_msg( _( "The %s have discharged and can be taken off." ), it->tname() );
-    }
-
-    return it->type->charges_to_use();
-}
-
-int iuse::foodperson( player *p, item *it, bool t, const tripoint_bub_ms &pos )
-{
-    if( t ) {
-        if( action_time_scale::once_every_this_tick( 1_minutes ) ) {
-            const SpeechBubble &speech = get_speech( "foodperson_mask" );
-            sound_event se;
-            se.origin = pos;
-            se.volume = speech.volume;
-            se.category = sounds::sound_t::alarm;
-            se.description = speech.text.translated();
-            se.id = "speech";
-            se.variant = "foodperson_mask";
-            sounds::sound( se );
-        }
-        return it->type->charges_to_use();
-    }
-
-    time_duration shift = time_duration::from_turns( it->magazine_current()->ammo_remaining() *
-                          it->type->tool->turns_per_charge - it->turns_active );
-
-    p->add_msg_if_player( m_info, _( "Your HUD lights-up: \"Your shift ends in %s\"." ),
-                          to_string( shift ) );
-    return 0;
 }
 
 int iuse::radiocar( player *p, item *it, bool, const tripoint_bub_ms & )
@@ -3186,7 +2513,6 @@ static cable_state cable_menu( Character *who, cable_state &state, cable_state &
     return cable_state( kmenu.ret );
 }
 
-
 static cable_state tow_cable_menu( cable_state &state, cable_state &state_other, bool towed )
 {
     uilist kmenu;
@@ -3517,97 +2843,6 @@ int iuse::cable_attach( player *who, item *cable, bool, const tripoint_bub_ms & 
     return 0;
 }
 
-int iuse::weather_tool( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    const weather_manager &weather = get_weather();
-    const w_point &weatherPoint = get_weather().get_precise();
-
-    /* Possibly used twice. Worth spending the time to precalculate. */
-    const auto player_local_temp = weather.get_temperature( p->abs_pos() );
-
-    if( it->typeId() == itype_weather_reader ) {
-        p->add_msg_if_player( m_neutral, _( "The %s's monitor slowly outputs the data…" ),
-                              it->tname() );
-    }
-    if( it->has_flag( flag_THERMOMETER ) ) {
-        if( it->typeId() == itype_thermometer ) {
-            p->add_msg_if_player( m_neutral, _( "The %1$s reads %2$s." ), it->tname(),
-                                  print_temperature( player_local_temp ) );
-        } else {
-            p->add_msg_if_player( m_neutral, _( "Temperature: %s." ),
-                                  print_temperature( player_local_temp ) );
-        }
-        // TODO: Don't output air temp if we aren't near air
-        if( g->m.has_flag( TFLAG_SWIMMABLE, p->bub_pos() ) ) {
-            const auto water_temp = weather.get_cur_weather_gen().water_temperatures( {
-                .tracks = {{ .pos = p->abs_pos().xy() }}, .seed = g->get_seed() } ).at( 0 );
-            p->add_msg_if_player( m_neutral, _( "Water temperature: %s." ),
-                                  print_temperature( water_temp ) );
-        }
-    }
-    if( it->has_flag( flag_HYGROMETER ) ) {
-        if( it->typeId() == itype_hygrometer ) {
-            p->add_msg_if_player(
-                m_neutral, _( "The %1$s reads %2$s." ), it->tname(),
-                print_humidity( get_local_humidity( weatherPoint.humidity, get_weather().weather_id,
-                                                    g->is_sheltered( p->bub_pos() ) ) ) );
-        } else {
-            p->add_msg_if_player(
-                m_neutral, _( "Relative Humidity: %s." ),
-                print_humidity( get_local_humidity( weatherPoint.humidity, get_weather().weather_id,
-                                                    g->is_sheltered( p->bub_pos() ) ) ) );
-        }
-    }
-    if( it->has_flag( flag_BAROMETER ) ) {
-        if( it->typeId() == itype_barometer ) {
-            p->add_msg_if_player(
-                m_neutral, _( "The %1$s reads %2$s." ), it->tname(),
-                print_pressure( static_cast<int>( weatherPoint.pressure ) ) );
-        } else {
-            p->add_msg_if_player( m_neutral, _( "Pressure: %s." ),
-                                  print_pressure( static_cast<int>( weatherPoint.pressure ) ) );
-        }
-    }
-    if( it->has_flag( flag_WEATHER_FORECAST ) ) {
-        std::string message = string_format( "", message );
-        const auto tref = get_overmapbuffer( p->get_dimension() ).find_radio_station( it->frequency );
-        if( tref ) {
-            {
-                message = weather_forecast( tref.abs_sm_pos );
-            }
-            p->add_msg_if_player( m_neutral, _( "Automatic weather report %s" ), message );
-        }
-    }
-    if( it->has_flag( flag_WINDMETER ) ) {
-        auto vehwindspeed = units::speed{};
-        if( optional_vpart_position vp = g->m.veh_at( p->bub_pos() ) ) {
-            vehwindspeed = units::from_meters_per_second( cmps_to_mps( std::abs( vp->vehicle().velocity ) ) );
-        }
-        const oter_id &cur_om_ter = get_overmapbuffer( p->get_dimension() ).ter( p->abs_omt_pos() );
-        const auto windpower = get_local_windpower( {
-            .windpower = weather.windspeed + vehwindspeed,
-            .omter = cur_om_ter,
-            .location = p->abs_pos(),
-            .winddirection = weather.winddirection,
-            .sheltered = g->is_sheltered( p->bub_pos() ),
-        } );
-        const auto windpower_vehicle_units = static_cast<int>( std::lround( 100 *
-                                             units::to_meters_per_second( windpower ) ) );
-        std::string dirstring = get_dirstring( weather.winddirection );
-        const auto windchill = get_local_windchill( {
-            .temperature_f = static_cast<double>( units::to_fahrenheit( weatherPoint.temperature ) ),
-            .humidity = weatherPoint.humidity,
-            .wind = windpower,
-        } );
-        p->add_msg_if_player( m_neutral, _( "Wind: %.1f %2$s from the %3$s.\nFeels like: %4$s." ),
-                              convert_velocity( windpower_vehicle_units, VU_VEHICLE ),
-                              velocity_units( VU_VEHICLE ), dirstring,
-                              print_temperature( windchill + units::to_fahrenheit( player_local_temp ) ) );
-    }
-
-    return 0;
-}
-
 int iuse::capture_monster_veh( player *p, item *it, bool, const tripoint_bub_ms &pos )
 {
     if( p->is_mounted() ) {
@@ -3752,7 +2987,6 @@ int iuse::capture_monster_act( player *p, item *it, bool, const tripoint_bub_ms 
     return 0;
 }
 
-
 int iuse::craft( player *p, item *it, bool, const tripoint_bub_ms & )
 {
     if( p->is_mounted() ) {
@@ -3800,25 +3034,6 @@ int iuse::craft( player *p, item *it, bool, const tripoint_bub_ms & )
         craft_activity->targets.emplace_back( it );
         p->assign_activity( std::move( craft_activity ) );
     }
-
-    return 0;
-}
-
-int iuse::disassemble( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( !p->is_avatar() ) {
-        debugmsg( "disassemble iuse is not implemented for NPCs." );
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    if( !p->has_item( *it ) ) {
-        return 0;
-    }
-
-    crafting::disassemble( *p->as_avatar(), *it );
 
     return 0;
 }

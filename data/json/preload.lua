@@ -54,6 +54,7 @@ for _, uses in ipairs({
   require("lua/iuse/furniture_timers"),
   require("lua/iuse/camera").uses,
   require("lua/iuse/digital_reader").uses,
+  require("lua/iuse/electronics").uses,
 }) do
   for name, use in pairs(uses) do
     game.iuse_functions[name] = use

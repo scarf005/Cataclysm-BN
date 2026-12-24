@@ -10,7 +10,6 @@
 #include "item.h"
 #include "item/digital_media.h"
 #include "itype.h"
-#include "map/map.h"
 #include "map_helpers.h"
 #include "mcp/client_screen_support.h"
 #include "monster.h"
@@ -219,4 +218,149 @@ TEST_CASE("a reader deletes only the chosen file", "[iuse][lua][reader]") {
     CHECK(use(you, reader, {'f', KEY_DOWN, confirm, 'd', 'Y'}) == 1);
     REQUIRE(reader.contents.num_item_stacks() == 1);
     CHECK(reader.contents.front().get_var("test_content") == "first");
+}
+
+/// A scan goes to the next higher frequency, and from the highest to the lowest. Two towers can
+/// share a frequency.
+TEST_CASE("a radio scans the frequencies in a circle", "[iuse][lua][radio]") {
+    auto& you = start_state();
+    auto& radio = give(you, "test_radio_on");
+    const auto place = get_active_overmapbuffer().get_om_global(you.abs_omt_pos());
+    auto& towers = place.om->radios;
+    const auto old_towers = towers;
+    const auto restore = on_out_of_scope([&]() { towers = old_towers; });
+    towers.clear();
+    radio.frequency = 7;
+    CHECK(use(you, radio, {confirm}) == 1);
+    CHECK(radio.frequency == 7);
+
+    for (const auto frequency : {30, 10, 10}) {
+        auto tower = radio_tower(project_to<coords::sm>(place.local.xy()), 100, "test broadcast");
+        tower.frequency = frequency;
+        towers.push_back(tower);
+    }
+    use(you, radio, {confirm});
+    CHECK(radio.frequency == 10);
+    use(you, radio, {confirm});
+    CHECK(radio.frequency == 30);
+    use(you, radio, {confirm});
+    CHECK(radio.frequency == 10);
+}
+
+/// A music player gives its music only to the one who carries it, and turns into the item without
+/// the suffix.
+TEST_CASE("a music player plays for its owner", "[iuse][lua]") {
+    auto& you = start_state();
+    auto& player = give(you, "test_mp3_on");
+    player.activate();
+
+    player.type->tick(you, player, you.bub_pos());
+    CHECK(you.get_morale(MORALE_MUSIC) > 0);
+
+    you.rem_morale(MORALE_MUSIC);
+    auto loose = item::spawn("test_mp3_on");
+    loose->type->tick(you, *loose, you.bub_pos());
+    CHECK(you.get_morale(MORALE_MUSIC) == 0);
+
+    CHECK(use(you, player) == 1);
+    CHECK(player.typeId() == itype_id("test_mp3"));
+    CHECK_FALSE(player.is_active());
+}
+
+/// A scan takes a second. Leaving the menu or the choice of a person takes nothing.
+TEST_CASE("a cancelled radiation scan takes no time", "[iuse][lua]") {
+    auto& you = start_state();
+    auto& counter = give(you, "test_geiger_counter");
+    const auto moves = you.moves;
+
+    CHECK(use(you, counter) == 0);
+    CHECK(use(you, counter, {confirm}) == 0);
+    CHECK(you.moves == moves);
+
+    CHECK(use(you, counter, {KEY_DOWN, confirm}) == 1);
+    CHECK(you.moves == moves - 100);
+}
+
+/// Electric cuffs spend charge only when they move, and open when they are empty.
+TEST_CASE("electric cuffs guard until they are empty", "[iuse][lua]") {
+    auto& you = start_state();
+    auto& cuffs = give(you, "test_electric_cuffs");
+    cuffs.activate();
+    cuffs.set_flag(flag_NO_UNWIELD);
+    const auto here = you.bub_pos();
+
+    cuffs.type->tick(you, cuffs, here);
+    CHECK(cuffs.charges == 2950);
+    cuffs.type->tick(you, cuffs, here);
+    CHECK(cuffs.charges == 2950);
+    cuffs.type->tick(you, cuffs, here + point_east);
+    CHECK(cuffs.charges == 2900);
+    CHECK(cuffs.get_var("HANDCUFFS_X", 0) == here.x() + 1);
+    CHECK(cuffs.is_active());
+
+    cuffs.charges = 0;
+    cuffs.type->tick(you, cuffs, here);
+    CHECK_FALSE(cuffs.is_active());
+}
+
+/// Choosing no game starts nothing. The activity works on the console that was used, not on an
+/// equal one.
+TEST_CASE("a game console keeps the player busy", "[iuse][lua]") {
+    auto& you = start_state();
+    give(you, "test_portable_game");
+    auto& console = give(you, "test_portable_game");
+
+    CHECK(use(you, console) == 0);
+    CHECK_FALSE(static_cast<bool>(*you.activity));
+
+    CHECK(use(you, console, {KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, confirm}) == 0);
+    REQUIRE(you.activity->id() == activity_id("ACT_GAME"));
+    CHECK(you.activity->moves_total == to_moves<int>(15_minutes));
+    REQUIRE(you.activity->targets.size() == 1);
+    CHECK(&*you.activity->targets.front() == &console);
+
+    you.cancel_activity();
+    console.charges = 14;
+    use(you, console, {KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, confirm});
+    CHECK_FALSE(static_cast<bool>(*you.activity));
+}
+
+/// The player picks one of two equal robots. The activity forgets it when it is gone.
+TEST_CASE("a robot is taken over by choice", "[iuse][lua][robot]") {
+    auto& you = start_state();
+    auto& controller = give(you, "test_robot_controller");
+    you.int_cur = 20;
+    you.set_skill_level(skill_id("computer"), 10);
+    spawn_test_monster("mon_test_robot", you.bub_pos() + point(3, 0));
+    auto& second = spawn_test_monster("mon_test_robot", you.bub_pos() + point(4, 0));
+
+    CHECK(use(you, controller, {confirm}) == 1);
+    CHECK_FALSE(static_cast<bool>(*you.activity));
+
+    CHECK(use(you, controller, {confirm, KEY_DOWN, confirm}) == 1);
+    REQUIRE(you.activity->id() == activity_id("ACT_ROBOT_CONTROL"));
+    CHECK(you.activity->moves_total == 700);
+    REQUIRE(you.activity->monsters.size() == 1);
+    CHECK(you.activity->monsters.front().lock().get() == &second);
+
+    g->remove_zombie(second);
+    CHECK(you.activity->monsters.front().expired());
+}
+
+/// Only robots that follow the player obey.
+TEST_CASE("friendly robots change between passive and combat mode", "[iuse][lua][robot]") {
+    auto& you = start_state();
+    auto& controller = give(you, "test_robot_controller");
+    auto& enemy = spawn_test_monster("mon_test_robot", you.bub_pos() + point(3, 0));
+    const auto docile = efftype_id("docile");
+
+    CHECK(use(you, controller, {KEY_DOWN, confirm}) == 0);
+
+    auto& ally = spawn_test_monster("mon_test_robot", you.bub_pos() + point(4, 0));
+    ally.friendly = -1;
+    CHECK(use(you, controller, {KEY_DOWN, confirm}) == 1);
+    CHECK(ally.has_effect(docile));
+    CHECK_FALSE(enemy.has_effect(docile));
+    CHECK(use(you, controller, {KEY_DOWN, KEY_DOWN, confirm}) == 1);
+    CHECK_FALSE(ally.has_effect(docile));
 }

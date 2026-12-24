@@ -1047,23 +1047,18 @@ void Item_factory::init()
     add_iuse( "CAPTURE_MONSTER_ACT", &iuse::capture_monster_act );
     add_iuse( "CAPTURE_MONSTER_VEH", &iuse::capture_monster_veh );
     add_iuse( "DIVE_TANK", &iuse::dive_tank );
-    add_iuse( "DIRECTIONAL_ANTENNA", &iuse::directional_antenna );
-    add_iuse( "DISASSEMBLE", &iuse::disassemble );
     add_iuse( "CRAFT", &iuse::craft );
-    add_iuse( "EHANDCUFFS", &iuse::ehandcuffs );
     add_iuse( "FIRECRACKER", &iuse::firecracker );
     add_iuse( "FIRECRACKER_ACT", &iuse::firecracker_act );
     add_iuse( "FIRECRACKER_PACK", &iuse::firecracker_pack );
     add_iuse( "FIRECRACKER_PACK_ACT", &iuse::firecracker_pack_act );
     add_iuse( "FISH_TRAP", &iuse::fish_trap );
-    add_iuse( "FOODPERSON", &iuse::foodperson );
     add_iuse( "GASMASK", &iuse::gasmask,
               translate_marker( "Can be activated to <good>increase environmental "
                                 "protection</good>.  Will consume charges when active, "
                                 "but <info>only when environmental hazards are "
                                 "present</info>."
                               ) );
-    add_iuse( "GEIGER", &iuse::geiger );
     add_iuse( "DEBUG_GRENADE", &iuse::debug_grenade );
     add_iuse( "DEBUG_GRENADE_ACT", &iuse::debug_grenade_act );
     add_iuse( "GRENADE_INC_ACT", &iuse::grenade_inc_act );
@@ -1073,23 +1068,16 @@ void Item_factory::init()
     add_iuse( "HACKSAW", &iuse::hacksaw );
     add_iuse( "MA_MANUAL", &iuse::ma_manual );
     add_iuse( "MOLOTOV_LIT", &iuse::molotov_lit );
-    add_iuse( "MP3_ON", &iuse::mp3_on );
-    add_iuse( "NOISE_EMITTER_OFF", &iuse::noise_emitter_off );
-    add_iuse( "NOISE_EMITTER_ON", &iuse::noise_emitter_on );
     add_iuse( "NOTE_BIONICS", &iuse::note_bionics );
     add_iuse( "OXYTORCH", &iuse::oxytorch );
     add_iuse( "PICK_LOCK", &iuse::pick_lock );
-    add_iuse( "PORTABLE_GAME", &iuse::portable_game );
     add_iuse( "RADIOCAR", &iuse::radiocar );
     add_iuse( "RADIOCARON", &iuse::radiocaron );
     add_iuse( "RADIOCONTROL", &iuse::radiocontrol );
-    add_iuse( "RADIO_OFF", &iuse::radio_off );
-    add_iuse( "RADIO_ON", &iuse::radio_on );
     add_iuse( "REMOTEVEH", &iuse::remoteveh );
     add_iuse( "MODIFY_GRID_CONNECTIONS", &iuse::modify_grid_connections );
     add_iuse( "REPORT_FLUID_GRID_CONNECTIONS", &iuse::report_fluid_grid_connections );
     add_iuse( "MODIFY_FLUID_GRID_CONNECTIONS", &iuse::modify_fluid_grid_connections );
-    add_iuse( "ROBOTCONTROL", &iuse::robotcontrol );
     add_iuse( "SIPHON", &iuse::siphon );
     add_iuse( "TELEPORT", &iuse::teleport );
     add_iuse( "THROWABLE_EXTINGUISHER_ACT", &iuse::throwable_extinguisher_act );
@@ -1097,7 +1085,6 @@ void Item_factory::init()
     add_iuse( "TOGGLE_HEATS_FOOD", &iuse::toggle_heats_food );
     add_iuse( "TOGGLE_UPS_CHARGING", &iuse::toggle_ups_charging );
     add_iuse( "UNFOLD_GENERIC", &iuse::unfold_generic );
-    add_iuse( "WEATHER_TOOL", &iuse::weather_tool );
     add_iuse( "BULLET_VIBE_ON", &iuse::bullet_vibe_on );
 
     // Obsolete - just dummies, won't be called

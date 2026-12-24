@@ -14,7 +14,6 @@
 #include "item/iteminfo_query.h"
 #include "item_group.h"
 #include "itype.h"
-#include "iuse.h"
 #include "iuse_actor.h"
 #include "json.h"
 #include "map/map.h"
@@ -914,7 +913,7 @@ TEST_CASE("different_music_files_have_independent_cooldowns", "[digital_media][i
     CHECK(digital_music_playing(reader).songs == 4);
     CHECK(digital_music_playing(reader).morale_cap == 4);
     dummy.add_morale(MORALE_MUSIC, 9, 9);
-    iuse::mp3_on(&dummy, &reader, true, dummy.bub_pos());
+    reader.type->tick(dummy, reader, dummy.bub_pos());
     CHECK(dummy.get_morale(MORALE_MUSIC) >= 9);
     CHECK_FALSE(listen_to_digital_music(dummy, reader, first));
     CHECK(digital_music_playing(reader).songs == 4);
@@ -1050,7 +1049,7 @@ TEST_CASE(
     if (reader.type->can_use("transform")) {
         dummy.invoke_item(&reader, "transform");
         REQUIRE(reader.is_active());
-        iuse::mp3_on(&dummy, &reader, true, dummy.bub_pos());
+        reader.type->tick(dummy, reader, dummy.bub_pos());
         CHECK(reader.is_active());
         CHECK(reader.get_use("EINKTABLETPC") != nullptr);
         CHECK(digital_reader_ready(reader, dummy));
