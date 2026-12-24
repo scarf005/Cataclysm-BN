@@ -399,3 +399,18 @@ TEST_CASE("every artifact effect runs", "[iuse][lua][artifact]") {
         CHECK(message.empty());
     }
 }
+
+/// A debug grenade does one of six things by chance. This sets off so many that each happens, and
+/// one of them takes away mutations of the avatar.
+TEST_CASE("each effect of a debug grenade runs", "[iuse][lua]") {
+    auto& you = start_state();
+    const auto mutations = {trait_id("test_preview_trait"), trait_id("test_preview_active_trait")};
+    for (const auto& mutation : mutations) { you.set_mutation(mutation); }
+    auto& grenade = *item::spawn_temporary("test_debug_grenade");
+    grenade.charges = 0;
+    const auto message = capture_debugmsg_during([&] {
+        for (auto i = 0; i < 60; ++i) { grenade.type->tick(you, grenade, you.bub_pos()); }
+    });
+    CHECK(message.empty());
+    CHECK(std::ranges::none_of(mutations, [&](const auto& it) { return you.has_trait(it); }));
+}

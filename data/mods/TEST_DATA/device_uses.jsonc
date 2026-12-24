@@ -4,6 +4,13 @@
   { "type": "TOOL", "id": "test_firecracker", "copy-from": "firecracker", "name": "TEST firecracker" },
   { "type": "TOOL", "id": "test_molotov_lit", "copy-from": "molotov_lit", "name": "TEST molotov" },
   { "type": "TOOL", "id": "test_fire_grenade", "copy-from": "grenade_inc_act", "name": "TEST fire grenade" },
+  {
+    "type": "TOOL",
+    "id": "test_debug_grenade",
+    "copy-from": "grenade_inc_act",
+    "name": "TEST debug grenade",
+    "use_action": "DEBUG_GRENADE_ACT",
+  },
   { "type": "TOOL_ARMOR", "id": "test_gas_mask", "copy-from": "mask_gas", "name": "TEST gas mask" },
   { "type": "TOOL_ARMOR", "id": "test_scuba_tank", "copy-from": "small_scuba_tank", "name": "TEST tank" },
   {

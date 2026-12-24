@@ -181,7 +181,7 @@ local burn_when_run_down = function(params)
   local user, pos, map = params.user, params.pos, gapi.get_map()
   local fire = fd_fire:int_id()
   for _ = 1, gapi.rng(3, 5) do
-    local target = pos + Point.new(gapi.rng(-5, 5), gapi.rng(-5, 5))
+    local target = pos + PointRelMs.new(gapi.rng(-5, 5), gapi.rng(-5, 5))
     for _, tile in ipairs(gapi.line_to(pos, target, 0)) do
       map:add_field_at(tile, fire, gapi.rng(0, 2), no_age)
     end
@@ -283,7 +283,11 @@ local factor = function(opts) return gapi.rng(opts.low, opts.high) / 1000 end
 
 ---Removes up to four mutations, as a purifier does.
 function Character:purify()
-  local left = self:get_unlocked_mutations()
+  -- A copy, because one cannot take entries out of a list of the engine.
+  local left = {}
+  for _, mutation in ipairs(self:get_unlocked_mutations()) do
+    table.insert(left, mutation)
+  end
   if #left == 0 then
     self:tell({ text = locale.gettext("You feel cleansed.") })
     return

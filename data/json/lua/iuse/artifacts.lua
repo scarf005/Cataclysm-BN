@@ -59,7 +59,7 @@ function Character:cast_lightning()
   end
   local map, pos, field = gapi.get_map(), self:get_pos_ms(), fd_electricity:int_id()
   for _ = 1, gapi.rng(4, 12) do
-    pos = pos + Point.new(dx, dy)
+    pos = pos + PointRelMs.new(dx, dy)
     map:add_field_at(pos, field, gapi.rng(2, 3), no_age)
     dx, dy = bend(dx), bend(dy)
   end
@@ -69,7 +69,7 @@ end
 ---@return TripointBubMs
 function Character:find_edge_tile()
   local along, side = gapi.rng(-5, 5), one_in(2) and -5 or 5
-  return self:get_pos_ms() + (one_in(2) and Point.new(along, side) or Point.new(side, along))
+  return self:get_pos_ms() + (one_in(2) and PointRelMs.new(along, side) or PointRelMs.new(side, along))
 end
 
 ---@return boolean
@@ -131,7 +131,7 @@ local effects = {
   end,
   AEA_FATIGUE = function(params)
     params.user:tell({ kind = MsgType.warning, text = locale.gettext("The fabric of space seems to decay.") })
-    local pos = params.user:get_pos_ms() + Point.new(gapi.rng(-3, 3), gapi.rng(-3, 3))
+    local pos = params.user:get_pos_ms() + PointRelMs.new(gapi.rng(-3, 3), gapi.rng(-3, 3))
     gapi.get_map():add_field_at(pos, fd_fatigue:int_id(), gapi.rng(1, 2), no_age)
   end,
   AEA_ACIDBALL = function()
@@ -323,7 +323,11 @@ local activate = function(params)
   end
   gapi.send_event("activates_artifact", { character = user, item_name = item:tname(1, false, 0) })
 
-  local left = kind:slot_artifact():effects_activated_names()
+  -- A copy, because one cannot take entries out of a list of the engine.
+  local left = {}
+  for _, name in ipairs(kind:slot_artifact():effects_activated_names()) do
+    table.insert(left, name)
+  end
   local count = gapi.rng(1, #left)
   if count < #left then count = count + gapi.rng(1, #left - count) end
   for _ = 1, math.min(count, #left) do
