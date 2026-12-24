@@ -108,6 +108,8 @@ auto reg_tile_work( sol::usertype<Tile> &ut ) -> void
     luna::set_fx( ut, "get_cut_data", &lua_cut_data<Tile> );
     DOC( "What is left after its lock is picked. Null if it has no lock to pick." );
     luna::set( ut, "lockpick_result", sol::readonly( &Tile::lockpick_result ) );
+    DOC( "Translated description." );
+    luna::set_fx( ut, "get_description", []( const Tile & tile ) -> std::string { return tile.description.translated(); } );
     DOC( "Text to show when its lock opens, or empty." );
     luna::set_fx( ut, "lockpick_message", []( const Tile & tile ) -> std::string { return tile.lockpick_message.translated(); } );
     DOC( "What is left after its curtains are torn down. Nil if it has none." );

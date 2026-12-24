@@ -1266,6 +1266,7 @@ void cata::reg_all_bindings( sol::state &lua )
     reg_point_tripoint( lua );
     reg_item( lua );
     reg_map( lua );
+    reg_digital_media( lua );
     reg_distribution_grid( lua );
     reg_ui_elements( lua );
     reg_colors( lua );

@@ -458,6 +458,8 @@ void reg_item( sol::state &lua )
         luna::set( ut, "charges", &item::charges );
         DOC( "How badly poisoned the item is. Takes effect with the flag `HIDDEN_POISON`." );
         luna::set( ut, "poison", &item::poison );
+        DOC( "What a radio is tuned to." );
+        luna::set( ut, "frequency", &item::frequency );
 
         SET_FX( energy_remaining );
 
