@@ -23,6 +23,13 @@ repos:
         files: \.lua$|^\.emmyrc\.json$
         pass_filenames: false
         stages: [pre-commit]
+      - id: lua-clashes
+        name: Refuse names that Lua gets twice
+        entry: python3 build-scripts/check_lua_clashes.py
+        language: system
+        files: ^data/.*\.lua$|^src/.*catalua.*\.cpp$
+        pass_filenames: false
+        stages: [pre-commit]
       - id: test-data-ids
         name: Use TEST_DATA ids in new test lines
         entry: deno run --allow-read --allow-run=git scripts/check_test_data_ids.ts
