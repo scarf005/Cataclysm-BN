@@ -200,6 +200,8 @@ TEST_CASE("an injected drug needs a syringe", "[iuse][lua][lua_body]") {
 
     give(you, "syringe");
     you.set_thirst(0);
+    // Below the most that a body can store.
+    you.set_stored_kcal(you.max_stored_kcal() / 2);
     you.set_moves(1000);
     const auto calories = you.get_stored_kcal();
     CHECK(use({.who = you, .it = dose, .name = "consume_drug"}) == 1);
@@ -236,7 +238,8 @@ TEST_CASE("a second smoke waits until the first is out", "[iuse][lua][lua_body]"
     auto& smoke = give(you, "test_drug_smoked");
     CHECK(use({.who = you, .it = smoke, .name = "consume_drug"}) == 0);
 
-    auto& lighter = give(you, "test_lighter");
+    // Not with `give`, which would fill it with an ammo that it does not have.
+    auto& lighter = you.i_add(item::spawn(itype_id("test_lighter"), calendar::turn));
     lighter.charges = 10;
     CHECK(use({.who = you, .it = smoke, .name = "consume_drug"}) == 1);
     CHECK(lighter.charges == 9);
@@ -253,15 +256,19 @@ TEST_CASE("a second smoke waits until the first is out", "[iuse][lua][lua_body]"
     CHECK(said("already smoking"));
 }
 
-/// Without an addiction, ten minutes of the effect are too much.
+/// Ten minutes of the effect are too much, and ten more for each level of the addiction, which the
+/// dose itself can start.
 TEST_CASE("too much of a drug feels nasty", "[iuse][lua][lua_body]") {
-    const auto minutes = GENERATE(9, 11);
+    const auto minutes = GENERATE(9, 11, 19, 21);
     auto& you = start_state();
     you.add_effect(efftype_id("cig"), time_duration::from_minutes(minutes));
-    auto& lighter = give(you, "test_lighter");
+    // Not with `give`, which would fill it with an ammo that it does not have.
+    auto& lighter = you.i_add(item::spawn(itype_id("test_lighter"), calendar::turn));
     lighter.charges = 10;
     use({.who = you, .it = give(you, "test_drug_smoked"), .name = "consume_drug"});
-    CHECK(said("you feel nasty") == (minutes > 10));
+    const auto level = you.addiction_level(addiction_type_id("nicotine"));
+    CHECK(level <= 1);
+    CHECK(said("you feel nasty") == (minutes > 10 * (level + 1)));
 }
 
 /// The description lists the vitamins that the body needs, and that a syringe is needed.

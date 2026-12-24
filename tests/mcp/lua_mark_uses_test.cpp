@@ -79,7 +79,7 @@ TEST_CASE("the description shows a note", "[iuse][lua][lua_mark]") {
     plank->set_var("item_note", "hello");
     CHECK_THAT(plank->info_string(), Catch::Contains("Note: hello"));
     plank->set_var("item_note_tool", "test_mark_pen");
-    CHECK_THAT(plank->info_string(), Catch::Contains("Written on the test plank is:"));
+    CHECK_THAT(plank->info_string(), Catch::Contains("Written on the *test plank* is:"));
     // The tool of an old save may no longer write.
     plank->set_var("item_note_tool", "test_mark_plate");
     CHECK_THAT(plank->info_string(), Catch::Contains("Note: hello"));

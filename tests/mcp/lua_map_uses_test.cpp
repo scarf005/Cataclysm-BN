@@ -5,6 +5,7 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "debug.h"
+#include "engine_client/message_feed.h"
 #include "game_client/client_memory.h"
 #include "input.h"
 #include "item.h"
@@ -43,7 +44,8 @@ namespace {
 
 auto start_state() -> avatar& {
     clear_all_state();
-    calendar::turn = calendar::turn_zero + 12_hours;
+    Messages::clear_messages();
+    set_time(calendar::turn_zero + 12_hours);
     return get_avatar();
 }
 
@@ -136,8 +138,8 @@ constexpr auto far_place = tripoint_rel_omt(0, 4, 0);
 constexpr auto outside = tripoint_rel_omt(5, 0, 0);
 
 auto last_message() -> std::string {
-    const auto messages = Messages::recent_messages(1);
-    return messages.empty() ? std::string{} : messages.front().second;
+    const auto messages = Messages::feed_since({});
+    return messages.empty() ? std::string{} : messages.back().text;
 }
 
 /// Puts the avatar on a horse.
@@ -598,8 +600,10 @@ TEST_CASE("a wrong `bury` of a trap is reported", "[iuse][lua][trap]") {
     const auto& mine = itype_id("test_mine_kit")->use_methods.begin()->second;
     const auto report_for = [&](const std::string& options) {
         return capture_debugmsg_during([&] {
-            auto stream = std::istringstream(R"({"type": "place_trap", )" + options + "}");
+            // In a list, because the text of an object is lost if nothing follows it.
+            auto stream = std::istringstream(R"([{"type": "place_trap", )" + options + "}]");
             auto jsin = JsonIn(stream);
+            jsin.start_array();
             const auto actor = mine.get_actor_ptr()->clone();
             actor->load(jsin.get_object());
             actor->finalize(itype_id("test_mine_kit"));

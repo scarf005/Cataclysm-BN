@@ -337,7 +337,7 @@ TEST_CASE("music does not tell monsters whose side it is from", "[iuse][lua][lua
     auto& lua = DynamicDataLoader::get_instance().lua->lua;
     lua["test_user"] = you.as_character();
     lua.script(R"(gapi.sound({
-        pos = test_user:get_pos_ms(), volume = "70 dB", category = "music", source = test_user,
+        pos = test_user:get_pos_ms(), volume = "70 dB", category = "music", text = "music", source = test_user,
     }))");
     REQUIRE(sounds.size() == 1);
     CHECK(sounds.back().sound.monfaction == you.get_faction()->mon_faction);
