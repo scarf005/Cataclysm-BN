@@ -39,6 +39,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <ostream>
 #include <sstream>
@@ -592,7 +593,12 @@ TEST_CASE("a world opens again in a new process after a travel", "[dimension][sa
         + two.other.str() + "' '" + std::filesystem::read_symlink("/proc/self/exe").string()
         + "' -w NoTests --rng-seed 424242 --user-dir='" + user.string()
         + "/' 'reopened after a travel' > '" + log + "' 2>&1";
-    CHECK(std::system(command.c_str()) == 0);
+    const auto status = std::system(command.c_str());
+    auto text = std::ostringstream{};
+    text << std::ifstream(log).rdbuf();
+    const auto child_log = text.str();
+    CAPTURE(child_log);
+    REQUIRE(status == 0);
 
     format_world::open(two.place.info);
     g->setup(false);

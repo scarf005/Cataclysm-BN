@@ -192,10 +192,12 @@ def start(run, args, folder, label):
     run.log = folder / f"{label}.log"
     command = [run.program, f"--user-dir={folder / label}/", "--rng-seed", str(args.seed),
                "--gpu-backend=software", "-w", "NoTests", "--durations", "yes", "-f", str(names)]
-    if args.server:
-        command = [args.server, "--calculate-for", *command]
     env = {k: v for k, v in os.environ.items()
            if k not in ("DISPLAY", "WAYLAND_DISPLAY", "SDL_VIDEODRIVER", "EXP_SERVER")}
+    if args.server:
+        command = [args.server, "--calculate-for", *command]
+        # A case that starts the test program again starts its own server with it.
+        env["EXP_SERVER"] = args.server
     env["SDL_VIDEO_DRIVER"] = "offscreen"
     env["SDL_AUDIODRIVER"] = "dummy"
     env["CATA_TEST_COMPUTE_ACCELERATION"] = run.compute
