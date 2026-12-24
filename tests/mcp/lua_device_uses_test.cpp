@@ -1,17 +1,22 @@
 #include "artifact.h"
 #include "avatar.h"
 #include "calendar.h"
+#include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "debug.h"
 #include "fluid_grid.h"
 #include "game.h"
 #include "game_client/client_memory.h"
+#include "game_constants.h"
+#include "init.h"
 #include "input.h"
 #include "item.h"
 #include "item_factory.h"
 #include "itype.h"
 #include "iuse.h"
+#include "json.h"
+#include "loading_ui.h"
 #include "map/field.h"
 #include "map/field_type.h"
 #include "map/map.h"
@@ -19,6 +24,8 @@
 #include "map_helpers.h"
 #include "mcp/client_screen_support.h"
 #include "monster.h"
+#include "overmap/overmapbuffer.h"
+#include "overmap/overmapbuffer_registry.h"
 #include "state_helpers.h"
 #include "type_id.h"
 #include "vehicle/veh_type.h"
@@ -26,6 +33,7 @@
 #include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 #include "vehicle/vpart_range.h"
+#include "world.h"
 
 #include <algorithm>
 #include <string>
@@ -414,4 +422,68 @@ TEST_CASE("each effect of a debug grenade runs", "[iuse][lua]") {
     });
     CHECK(message.empty());
     CHECK(std::ranges::none_of(mutations, [&](const auto& it) { return you.has_trait(it); }));
+}
+
+/// The artifacts of a world name a use that Lua registers, so they load after the scripts. A world
+/// with a saved artifact did not open again.
+TEST_CASE("a saved artifact loads with the use that Lua gives it", "[iuse][lua][artifact][save]") {
+    start_state();
+    const auto file = std::string{"artifacts_test.gsav"};
+    const auto reload = [](const std::string& artifacts) {
+        // Overmaps point into the data that the load drops.
+        get_active_overmapbuffer().clear();
+        auto ui = loading_ui(false);
+        const auto message = capture_debugmsg_during([&] {
+            init::load_world_modfiles(ui, g->get_active_world(), artifacts);
+        });
+        get_active_overmapbuffer().clear();
+        g->release_active_load_regions();
+        g->m = map(g_mapsize);
+        g->load_map(g->m.get_abs_sub());
+        return message;
+    };
+
+    // The types hold functions of the scripts, so they must not outlive the data that a load drops.
+    auto tool_id = itype_id{};
+    auto armor_id = itype_id{};
+    {
+        auto tool = it_artifact_tool();
+        tool.artifact->effects_activated = {AEA_ADRENALINE};
+        tool.tool->charges_per_use = 0;
+        item_controller->add_item_type(tool);
+        const auto armor = it_artifact_armor();
+        item_controller->add_item_type(armor);
+        tool_id = tool.get_id();
+        armor_id = armor.get_id();
+        REQUIRE(g->get_active_world()->write_to_file(
+            file,
+            [&](std::ostream& out) {
+                auto json = JsonOut(out, true);
+                json.start_array();
+                json.write(tool);
+                json.write(armor);
+                json.end_array();
+            },
+            "artifact file"));
+    }
+    const auto restore = on_out_of_scope([&] {
+        clear_all_state();
+        reload(SAVE_ARTIFACTS);
+        clear_all_state();
+    });
+
+    // The second round reads what a save of the loaded artifacts wrote.
+    for (const auto round : {1, 2}) {
+        CAPTURE(round);
+        CHECK(reload(file).empty());
+        REQUIRE(tool_id.is_valid());
+        CHECK(armor_id.is_valid());
+        auto& you = start_state();
+        auto& artifact = give(tool_id.str());
+        REQUIRE(artifact.type->has_use());
+        CHECK(artifact.type->can_use("ARTIFACT"));
+        use({.tool = artifact, .name = "ARTIFACT"});
+        CHECK(you.has_effect(efftype_id("adrenaline")));
+        REQUIRE(save_artifacts(g->get_active_world(), file));
+    }
 }

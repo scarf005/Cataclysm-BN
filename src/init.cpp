@@ -768,15 +768,27 @@ void DynamicDataLoader::check_consistency( loading_ui &ui )
     finalized = true;
 }
 
+namespace
+{
+/// What load_and_finalize_packs() loads.
+struct pack_load {
+    /// In the correct dependent order.
+    std::vector<mod_id> packs;
+    /// Reads data of the save that adds definitions which name what scripts register.
+    std::function < auto()->void > read_saved = [] {};
+};
+} // namespace
+
 /**
  * Load & finalize specified content packs.
  * @param ui structure for load progress display
  * @param msg string to display whilst loading prompt
- * @param packs content packs to load in correct dependent order
+ * @param load content packs, and what the save adds to them
  */
 static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
-                                     const std::vector<mod_id> &packs )
+                                     const pack_load &load )
 {
+    const auto &[packs, read_saved] = load;
     ui.new_context( msg );
     std::vector<mod_id> missing;
     std::vector<mod_id> available;
@@ -818,6 +830,9 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
     }
 
     cata::reg_lua_icallback_actors( *loader.lua, *item_controller );
+
+    // Saved artifacts name a use that was just registered, and are finalized with the item types.
+    read_saved();
 
     // exp-server reads the same data at the same time, so nobody waits for it.
     auto maps = mapgen_server::start_check( available );
@@ -922,7 +937,7 @@ void init::load_core_bn_modfiles()
     loading_ui ui( false );
     load_and_finalize_packs(
         ui, _( "Loading content packs" ),
-    { mod_management::get_default_core_content_pack() }
+    { .packs = { mod_management::get_default_core_content_pack() } }
     );
 }
 
@@ -934,15 +949,16 @@ void init::load_world_modfiles( loading_ui &ui, const world *world,
     auto &mods = world->info->active_mod_order;
     mods = normalize_mod_load_order( mods );
 
-    // TODO: get rid of artifacts
-    load_artifacts( world, artifacts_file );
-
     // this code does not care about mod dependencies,
     // it assumes that those dependencies are static and
     // are resolved during the creation of the world.
     // That means world->active_mod_order contains a list
     // of mods in the correct order.
-    load_and_finalize_packs( ui, _( "Loading files" ), mods );
+    // TODO: get rid of artifacts
+    load_and_finalize_packs( ui, _( "Loading files" ), {
+        .packs = mods,
+        .read_saved = [&] { load_artifacts( world, artifacts_file ); }
+    } );
 }
 
 auto init::check_mods_for_errors( loading_ui &ui, const std::vector<mod_id> &opts,
@@ -1015,7 +1031,7 @@ auto init::check_mods_for_errors( loading_ui &ui, const std::vector<mod_id> &opt
         mods_list = normalize_mod_load_order( mods_list );
 
         try {
-            load_and_finalize_packs( ui, _( "Checking mods" ), mods_list );
+            load_and_finalize_packs( ui, _( "Checking mods" ), { .packs = mods_list } );
         } catch( const std::exception &err ) {
             std::cerr << "Error loading data: " << err.what() << '\n';
         }
