@@ -16,7 +16,6 @@
 #include "utils/string_id.h"
 #include "utils/string_utils.h"
 #include "translations.h"
-#include "ui_manager.h"
 
 #include <algorithm>
 #include <array>
@@ -53,23 +52,6 @@ static const Creature *seen_critter( const game &g, const tripoint_bub_ms &p )
 
 void game::extended_description( const tripoint_bub_ms &p )
 {
-    ui_adaptor ui;
-    const int top = 3;
-    int width = 0;
-    catacurses::window w_head;
-    catacurses::window w_main;
-    ui.on_screen_resize( [&]( ui_adaptor & ui ) {
-        const int left = 0;
-        const int right = TERMX;
-        const int bottom = TERMY;
-        width = right - left;
-        const int height = bottom - top;
-        w_head = catacurses::newwin( top, TERMX, point_zero );
-        w_main = catacurses::newwin( height, width, point( left, top ) );
-        ui.position( point_zero, point( TERMX, TERMY ) );
-    } );
-    ui.mark_resize();
-
     // Default to critter (if any), furniture (if any), then terrain.
     description_target cur_target = description_target::terrain;
     if( seen_critter( *this, p ) != nullptr ) {
@@ -148,27 +130,6 @@ void game::extended_description( const tripoint_bub_ms &p )
         return desc;
     };
 
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        werase( w_head );
-        mvwprintz( w_head, point_zero, c_white,
-                   _( "[%s] describe creatures, [%s] describe furniture, "
-                      "[%s] describe terrain, [%s] close." ),
-                   ctxt.get_desc( "CREATURE" ), ctxt.get_desc( "FURNITURE" ),
-                   ctxt.get_desc( "TERRAIN" ), ctxt.get_desc( "QUIT" ) );
-
-        // Set up line drawings
-        for( int i = 0; i < TERMX; i++ ) {
-            mvwputch( w_head, point( i, top - 1 ), c_white, LINE_OXOX );
-        }
-
-        wnoutrefresh( w_head );
-
-        const auto desc = describe();
-        werase( w_main );
-        fold_and_print_from( w_main, point_zero, width, 0, c_light_gray, desc );
-        wnoutrefresh( w_main );
-    } );
-
     static constexpr auto targets = std::array{
         std::pair{ "CREATURE", description_target::creature },
         std::pair{ "FURNITURE", description_target::furniture },
@@ -196,7 +157,6 @@ void game::extended_description( const tripoint_bub_ms &p )
                                                                                    } );
 
     do {
-        ui_manager::redraw();
         action = ctxt.handle_input();
         // A client picks a tab, which runs the action of that target.
         if( const auto call = engine_client::invoked( ctxt.get_raw_input() );

@@ -407,17 +407,12 @@ class dialog
     private:
         void init_first_time();
         void init( ui_adaptor &ui );
-        void show();
         void input( const ui_adaptor &ui );
         void do_filter( const std::string &filter_str );
         void set_size();
         static std::vector<std::string> filter_help_text( int width );
 
-        const nc_color border_color;
-        const nc_color filter_color;
         const nc_color time_color;
-        const nc_color bracket_color;
-        const nc_color filter_help_color;
 
         // border_width padding_width         border_width
         //      v           v                     v
@@ -473,9 +468,7 @@ class dialog
 } // namespace Messages
 
 Messages::dialog::dialog()
-    : border_color( BORDER_COLOR ), filter_color( c_white ),
-      time_color( c_light_blue ), bracket_color( c_dark_gray ),
-      filter_help_color( c_cyan )
+    : time_color( c_light_blue )
 {
 }
 
@@ -559,113 +552,6 @@ void Messages::dialog::init( ui_adaptor &ui )
     ui.position_from_window( w );
 
     first_init = false;
-}
-
-void Messages::dialog::show()
-{
-    werase( w );
-    draw_border( w, border_color );
-
-    scrollbar()
-    .offset_x( 0 )
-    .offset_y( border_width )
-    .content_size( folded_filtered.size() )
-    .viewport_pos( offset )
-    .viewport_size( max_lines )
-    .apply( w );
-
-    // Range of window lines to print
-    size_t line_from = 0, line_to;
-    if( offset < folded_filtered.size() ) {
-        line_to = std::min( max_lines, folded_filtered.size() - offset );
-    } else {
-        line_to = 0;
-    }
-
-    if( !log_from_top ) {
-        // Always print from new to old
-        std::swap( line_from, line_to );
-    }
-    std::string prev_time_str;
-    bool printing_range = false;
-    for( size_t line = line_from; line != line_to; ) {
-        // Decrement here if printing from bottom to get the correct line number
-        if( !log_from_top ) {
-            --line;
-        }
-
-        const size_t folded_ind = offset + line;
-        const size_t msg_ind = folded_all[folded_filtered[folded_ind]].first;
-        const game_message &msg = player_messages.history( msg_ind );
-
-        nc_color col = msgtype_to_color( msg.type, false );
-
-        // Print current line
-        print_colored_text( w, point( border_width + time_width + padding_width, border_width + line ),
-                            col, col, folded_all[folded_filtered[folded_ind]].second );
-
-        // Generate aligned time string
-        const time_point msg_time = msg.timestamp_in_turns;
-        const std::string time_str = to_string_clipped( calendar::turn - msg_time, clipped_align::right );
-
-        if( time_str != prev_time_str ) {
-            // Time changed, print time string
-            prev_time_str = time_str;
-            right_print( w, border_width + line, border_width + msg_width + padding_width,
-                         time_color, time_str );
-            printing_range = false;
-        } else {
-            // Print line brackets to mark ranges of time
-            if( printing_range ) {
-                const size_t last_line = log_from_top ? line - 1 : line + 1;
-                wattron( w, bracket_color );
-                mvwaddch( w, point( border_width + time_width - 1, border_width + last_line ), LINE_XOXO );
-                wattroff( w, bracket_color );
-            }
-            wattron( w, bracket_color );
-            mvwaddch( w, point( border_width + time_width - 1, border_width + line ),
-                      log_from_top ? LINE_XXOO : LINE_OXXO );
-            wattroff( w, bracket_color );
-            printing_range = true;
-        }
-
-        // Decrement for !log_from_top is done at the beginning
-        if( log_from_top ) {
-            ++line;
-        }
-    }
-
-    if( filtering ) {
-        wnoutrefresh( w );
-        // Print the help text
-        werase( w_filter_help );
-        draw_border( w_filter_help, border_color );
-        for( size_t line = 0; line < help_text.size(); ++line ) {
-            nc_color col = filter_help_color;
-            print_colored_text( w_filter_help, point( border_width, border_width + line ), col, col,
-                                help_text[line] );
-        }
-        mvwprintz( w_filter_help, point( border_width, w_fh_height - 1 ), border_color, "< " );
-        mvwprintz( w_filter_help, point( w_fh_width - border_width - 2, w_fh_height - 1 ), border_color,
-                   " >" );
-        wnoutrefresh( w_filter_help );
-
-        // This line is preventing this method from being const
-        filter.query( false, true ); // Draw only
-    } else {
-        if( filter_str.empty() ) {
-            mvwprintz( w, point( border_width, w_height - 1 ), border_color,
-                       _( "< %s to filter, %s to reset, %s/%s to adjust size, %s to copy, %s to erase >" ),
-                       ctxt.get_desc( "FILTER" ), ctxt.get_desc( "RESET_FILTER" ),
-                       ctxt.get_desc( "TOGGLE_WIDE_DISPLAY" ), ctxt.get_desc( "TOGGLE_FULL_HEIGHT_DISPLAY" ),
-                       ctxt.get_desc( "COPY_MESSAGE" ), ctxt.get_desc( "ERASE_HISTORY" )
-                     );
-        } else {
-            mvwprintz( w, point( border_width, w_height - 1 ), border_color, "< %s >", filter_str );
-            mvwprintz( w, point( border_width + 2, w_height - 1 ), filter_color, "%s", filter_str );
-        }
-        wnoutrefresh( w );
-    }
 }
 
 void Messages::dialog::do_filter( const std::string &filter_str )
@@ -846,7 +732,10 @@ auto Messages::dialog::view() const -> engine_client::screen_view
             .filterable = true, .filter = filter_str, .search = "messages:filter",
         } ),
         .affordances = {
-            ec::invoke_affordance( { .id = "messages:filter", .label = ctxt.get_action_name( "FILTER" ), .args = { .text = ec::text_shape{ .initial = filter_str } } } ),
+            ec::invoke_affordance( {
+                .id = "messages:filter", .label = ctxt.get_action_name( "FILTER" ), .description = remove_color_tags( join( help_text, "\n" ) ),
+                .args = { .text = ec::text_shape{ .initial = filter_str } },
+            } ),
         },
         .focus_component = "messages:rows",
         .focus_row = offset < folded_filtered.size() ? row_id( folded_all[folded_filtered[offset]].first ) : std::string{},
@@ -860,9 +749,6 @@ void Messages::dialog::run()
         init( ui );
     } );
     ui.mark_resize();
-    ui.on_redraw( [this]( const ui_adaptor & ) {
-        show();
-    } );
 
     const auto screen = engine_client::screen_scope( ctxt, "messages", { .view = [this]( const engine_client::boundary_state & ) { return view(); } } );
     while( !errored && !canceled ) {

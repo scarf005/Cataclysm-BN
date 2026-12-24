@@ -20,11 +20,9 @@
 #include "utils/string_utils.h"
 #include "translations.h"
 #include "ui.h"
-#include "ui_manager.h"
 
 void game::list_missions()
 {
-    catacurses::window w_missions;
 
     enum class tab_mode : int {
         TAB_ACTIVE = 0,
@@ -36,23 +34,11 @@ void game::list_missions()
     };
     tab_mode tab = tab_mode::FIRST_TAB;
     size_t selection = 0;
-    int entries_per_page = 0;
     input_context ctxt( "MISSIONS" );
     ctxt.register_cardinal();
     ctxt.register_action( "CONFIRM" );
     ctxt.register_action( "QUIT" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
-
-    ui_adaptor ui;
-    ui.on_screen_resize( [&]( ui_adaptor & ui ) {
-        w_missions = new_centered_win( FULL_SCREEN_HEIGHT, FULL_SCREEN_WIDTH );
-
-        // content ranges from y=3 to FULL_SCREEN_HEIGHT - 2
-        entries_per_page = FULL_SCREEN_HEIGHT - 4;
-
-        ui.position_from_window( w_missions );
-    } );
-    ui.mark_resize();
 
     std::vector<mission *> umissions;
 
@@ -98,76 +84,6 @@ void game::list_missions()
         }
         return {};
     };
-
-    ui.on_redraw( [&]( const ui_adaptor & ) {
-        werase( w_missions );
-        // entries_per_page * page number
-        const int top_of_page = entries_per_page * ( selection / entries_per_page );
-        const int bottom_of_page =
-            std::min( top_of_page + entries_per_page - 1, static_cast<int>( umissions.size() ) - 1 );
-
-        for( int i = 3; i < FULL_SCREEN_HEIGHT - 1; i++ ) {
-            mvwputch( w_missions, point( 30, i ), BORDER_COLOR, LINE_XOXO );
-        }
-
-        const auto tabs = tab_names | std::views::transform( []( const auto & entry ) {
-            return std::pair{ entry.mode, std::string{ _( entry.label ) } };
-        } ) | std::ranges::to<std::vector>();
-        draw_tabs( w_missions, tabs, tab );
-        draw_border_below_tabs( w_missions );
-
-        mvwputch( w_missions, point( 30, 2 ), BORDER_COLOR,
-                  tab == tab_mode::TAB_COMPLETED ? ' ' : LINE_OXXX ); // ^|^
-        mvwputch( w_missions, point( 30, FULL_SCREEN_HEIGHT - 1 ), BORDER_COLOR, LINE_XXOX ); // _|_
-
-        draw_scrollbar( w_missions, selection, entries_per_page, umissions.size(), point( 0, 3 ) );
-
-        for( int i = top_of_page; i <= bottom_of_page; i++ ) {
-            const auto miss = umissions[i];
-            const nc_color col = u.get_active_mission() == miss ? c_light_green : c_white;
-            const int y = i - top_of_page + 3;
-            trim_and_print( w_missions, point( 1, y ), 28,
-                            static_cast<int>( selection ) == i ? hilite( col ) : col,
-                            miss->name() );
-        }
-
-        if( selection < umissions.size() ) {
-            const auto miss = umissions[selection];
-            const nc_color col = u.get_active_mission() == miss ? c_light_green : c_white;
-            const auto for_npc = for_npc_of( *miss );
-
-            int y = 3;
-            y += fold_and_print( w_missions, point( 31, y ), getmaxx( w_missions ) - 33, col,
-                                 miss->name() + for_npc );
-
-            y++;
-            if( !miss->get_description().empty() ) {
-                y += fold_and_print( w_missions, point( 31, y ), getmaxx( w_missions ) - 33, c_white,
-                                     format_tokenized_description( miss->get_description(), miss->get_likely_rewards() ) );
-            }
-            if( miss->has_deadline() ) {
-                const time_point deadline = miss->get_deadline();
-                mvwprintz( w_missions, point( 31, ++y ), c_white, _( "Deadline: %s" ), to_string( deadline ) );
-
-                if( tab != tab_mode::TAB_COMPLETED ) {
-                    // There's no point in displaying this for a completed mission.
-                    // @ TODO: But displaying when you completed it would be useful.
-                    mvwprintz( w_missions, point( 31, ++y ), c_white, _( "Time remaining: %s" ),
-                               remaining_time( deadline ) );
-                }
-            }
-            if( miss->has_target() ) {
-                const tripoint_abs_omt pos = u.abs_omt_pos();
-                // TODO: target does not contain a z-component, targets are assumed to be on z=0
-                mvwprintz( w_missions, point( 31, ++y ), c_white, _( "Target: %s   You: %s" ),
-                           miss->get_target().to_string(), pos.to_string() );
-            }
-        } else {
-            mvwprintz( w_missions, point( 31, 4 ), c_light_red, _( nope.at( tab ) ) );
-        }
-
-        wnoutrefresh( w_missions );
-    } );
 
     const auto mission_row_id = []( const mission & miss ) { return "mission:" + std::to_string( miss.get_id() ); };
     const auto screen = engine_client::screen_scope( ctxt, "missions", { .view = [&]( const engine_client::boundary_state & )
@@ -251,7 +167,6 @@ void game::list_missions()
                       static_cast<int>( umissions.size() ) );
             selection = 0;
         }
-        ui_manager::redraw();
         auto action = ctxt.handle_input();
         // A client shows a tab, or moves the cursor to a mission; Enter on it is the native CONFIRM.
         if( const auto call = engine_client::invoked( ctxt.get_raw_input() ); call && call->args.row ) {
