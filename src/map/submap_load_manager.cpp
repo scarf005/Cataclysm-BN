@@ -402,24 +402,29 @@ auto submap_load_manager::erase_lazy_omt_job(const omt_key& key) -> void {
     lazy_omt_job_index_.erase(it);
 }
 
+namespace {
+
+/// Waits for a map job. A client is told of a long wait: the job may need a new overmap.
+template <typename Result> auto wait_for_job(const std::future<Result>& job) -> void {
+    ZoneScopedN("slm_lazy_z_wait");
+    auto notice = game_client::waiting_notice{};
+    while (job.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout) {
+        notice.refresh();
+    }
+}
+
+} // namespace
+
 auto submap_load_manager::finish_lazy_omt_job(const omt_key& key) -> bool {
     erase_lazy_omt_job(key);
     const auto it = lazy_omt_futures_.find(key);
     if (it == lazy_omt_futures_.end()) { return false; }
 
-    auto result = lazy_omt_load_result{};
-    {
-        ZoneScopedN("slm_lazy_z_wait");
-        // The worker may have to wait for a new overmap.
-        auto notice = game_client::waiting_notice{};
-        while (it->second.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready) {
-            notice.refresh();
-        }
-        result = it->second.get();
-    }
-    result = complete_lazy_omt_result_on_main_thread(key, std::move(result));
-    const auto generated = result.generated();
+    wait_for_job(it->second);
+    // A job that failed is over too.
+    auto job = std::move(it->second);
     lazy_omt_futures_.erase(it);
+    const auto generated = complete_lazy_omt_result_on_main_thread(key, job.get()).generated();
     if (generated) {
         auto generated_omt_columns = horizontal_omt_set{};
         generated_omt_columns.emplace(key.first, key.second.xy());
