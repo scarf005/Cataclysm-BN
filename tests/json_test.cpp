@@ -1043,3 +1043,20 @@ TEST_CASE("json_object_reports_only_unvisited_members", "[json]") {
     CHECK(message.find(reported + R"( "b")") != std::string::npos);
     CHECK(message.find(reported) == message.rfind(reported));
 }
+
+/// The path of a file in the notice is one that the player can open.
+TEST_CASE("a json error names the whole path of its file", "[json]") {
+    const auto [path, shown] = GENERATE(table<std::string, std::string>({
+        {"/home/a/save/World/uistate.json", "/home/a/save/World/uistate.json"},
+        {"//server/a/uistate.json", "//server/a/uistate.json"},
+        {"/home/a/./b/../save//x.json", "/home/a/save/x.json"},
+        {"./data/json/x.json", "data/json/x.json"},
+        {R"(data\json\x.json)", "data/json/x.json"},
+    }));
+    CAPTURE(path);
+    const auto format = restore_on_out_of_scope<error_log_format_t>(error_log_format);
+    error_log_format = error_log_format_t::human_readable;
+    auto stream = memory_istream("7");
+    auto jsin = JsonIn(stream, path);
+    CHECK_THROWS_WITH(jsin.get_string(), Catch::StartsWith("Json error: " + shown + ":1:"));
+}

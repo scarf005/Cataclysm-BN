@@ -2121,17 +2121,19 @@ bool JsonIn::read( unsigned long &u, bool throw_on_error )
 #endif
 
 /**
- * Get the normal form of a relative path. Does not work on absolute paths.
+ * Get the normal form of a path.
  * Slash and backslash are both treated as path separators and replaced with
  * slash. Trailing slashes are always removed.
  * TODO: figure out how to use std::filesystem on android ndk
  */
-static std::string normalize_relative_path( const std::string &path )
+static std::string normalize_path( const std::string &path )
 {
     if( path.empty() ) {
         // normal form of an empty path is an empty path
         return path;
     }
+    // An absolute path, such as that of a world, stays one.
+    const std::string root( std::min( path.find_first_not_of( "\\/" ), path.size() ), '/' );
     std::vector<std::string> names;
     for( size_t name_start = 0; name_start < path.size(); ) {
         const size_t name_end = std::min( path.find_first_of( "\\/", name_start ),
@@ -2154,9 +2156,9 @@ static std::string normalize_relative_path( const std::string &path )
                                path.size() );
     }
     if( names.empty() ) {
-        return ".";
+        return root.empty() ? "." : root;
     } else {
-        std::string normpath;
+        std::string normpath = root;
         for( auto it = names.begin(); it != names.end(); ++it ) {
             if( it != names.begin() ) {
                 normpath += "/";
@@ -2212,7 +2214,7 @@ static std::string escape_data( std::string str )
 // WARNING: for occasional use only.
 std::string JsonIn::line_number( int offset_modifier )
 {
-    const std::string &name = escape_property( path ? normalize_relative_path( *path )
+    const std::string &name = escape_property( path ? normalize_path( *path )
                               : "<unknown source file>" );
     if( stream && stream->eof() ) {
         switch( error_log_format ) {
