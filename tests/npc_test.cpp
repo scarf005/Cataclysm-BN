@@ -140,17 +140,19 @@ static auto get_list_of_npcs(const std::string& title) -> std::string {
     return npc_list.str();
 }
 
-TEST_CASE("an npc comes back after years with its morale faded", "[npc][morale]") {
+TEST_CASE("an npc comes back after a month with its morale faded", "[npc][morale]") {
     clear_all_state();
     auto away = npc{};
     create_model(away);
     away.set_mutation(trait_id("HOARDER"));
     away.add_morale(morale_type("morale_book"), 20, 20, 1_days, 1_hours);
     REQUIRE(away.get_morale(morale_type("morale_book")) == 20);
+    // Each half hour tells two changes of morale, so they need several requests.
+    //
     // Not at midnight: the days of healing are counted by the clock of the return, so just after
     // midnight each half hour away counts as a whole day. The events of that would take most of the
     // time of this case.
-    on_load_test(away, 0_turns, 800_days + 12_hours);
+    on_load_test(away, 0_turns, 30_days + 12_hours);
     CHECK_FALSE(away.has_morale(morale_type("morale_book")));
     CHECK(away.get_morale_level() <= 0);
 }

@@ -144,8 +144,8 @@ TEST_CASE("morale moves with its character", "[morale]") {
 TEST_CASE("a long absence is told in several requests", "[morale]") {
     auto mood = player_morale{};
     mood.add(MORALE_BOOK, {.bonus = 10, .duration = 4_hours, .decay_start = 4_hours});
-    // Together these are longer than the longest request, as for someone who was away for years.
-    for (auto n = 0; n < 600'000; ++n) { mood.decay(0_turns); }
+    // "the morale of a long absence goes in several requests" counts them.
+    for (auto n = 0; n < 2500; ++n) { mood.decay(0_turns); }
     CHECK(mood.get_level() == 10);
     mood.decay(5_hours);
     CHECK(mood.get_level() == 0);

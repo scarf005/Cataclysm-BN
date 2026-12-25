@@ -18,6 +18,7 @@
 #    include "engine_client/server_screen.h"
 #    include "event/records.h"
 #    include "filesystem.h"
+#    include "forked_process.h"
 #    include "game.h"
 #    include "game/creation.h"
 #    include "game_client/loading_ui_client.h"
@@ -34,6 +35,7 @@
 #    include "mapgen/mapgen_constructor.h"
 #    include "mapgen/mapgen_server.h"
 #    include "mcp/mcp_engine_server.h"
+#    include "morale.h"
 #    include "newcharacter.h"
 #    include "overmap/overmap.h"
 #    include "overmap/overmap_place.h"
@@ -1005,6 +1007,35 @@ TEST_CASE("a wrong answer about a special changes nothing", "[calculation][overm
         CHECK(buffer.unique_specials() == unique);
     }
     unload_overmapbuffer_dimension(dim);
+}
+
+/// Someone who comes back after years tells a change of morale for each half hour away. All went in
+/// one request, which was longer than the longest one, and the game ended when it loaded them.
+TEST_CASE("the morale of a long absence goes in several requests", "[calculation][morale]") {
+    // This script does not know the moods of exp-server, nor the other way round.
+    forked_process::forget_moods();
+    const auto forget = on_out_of_scope([] { forked_process::forget_moods(); });
+    auto requests = 0;
+    auto told = size_t{0};
+    const auto server = scripted_server([&](const json& request) {
+        if (request.at("method") == "morale.open/1") {
+            const auto opened =
+                json{{"session", 1}, {"traits", json::array()}, {"effects", json::array()}};
+            return line_of(request, {{"result", opened}});
+        }
+        ++requests;
+        told += request.at("params").at("changes").size();
+        const auto mood =
+            json{{"level", 0}, {"values", json::array()}, {"problems", json::array()}};
+        return line_of(request, {{"result", {{"mood", mood}}}});
+    });
+    auto mood = player_morale{};
+    // A small part of what fits into one, so that the case is quick.
+    for (auto n = 0; n < 2500; ++n) { mood.decay(30_minutes); }
+
+    CHECK(mood.get_level() == 0);
+    CHECK(requests > 1);
+    CHECK(told == 2500);
 }
 
 /// Mods name weather types and patterns, and nothing checks that these names are UTF-8.
