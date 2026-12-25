@@ -68,6 +68,10 @@ struct menu_load {
     using type = bool (main_menu::*)(const std::string&);
     friend auto menu_member(menu_load) -> type;
 };
+struct menu_start_game {
+    using type = bool (game::*)();
+    friend auto menu_member(menu_start_game) -> type;
+};
 struct menu_row {
     using type = int main_menu::*;
     friend auto menu_member(menu_row) -> type;
@@ -78,6 +82,7 @@ template <typename Tag, typename Tag::type Member> struct open_menu_member {
 template struct open_menu_member<menu_strings, &main_menu::init_strings>;
 template struct open_menu_member<menu_world_tab, &main_menu::world_tab>;
 template struct open_menu_member<menu_row, &main_menu::sel2>;
+template struct open_menu_member<menu_start_game, &game::start_game>;
 template struct open_menu_member<menu_load, &main_menu::load_character_tab>;
 
 /// The row a client sends to answer "yes" to a yes/no question.
@@ -720,7 +725,9 @@ enum class leave_by : int {
     template_menu,
     failed_load,
     failed_load_then_same_world,
-    save_and_quit
+    save_and_quit,
+    failed_load_main_world,
+    template_then_new_character
 };
 
 auto marker_place() -> tripoint_bub_ms { return get_avatar().bub_pos() + tripoint_rel_ms(3, 0, 0); }
@@ -766,24 +773,26 @@ auto use_menu(leave_by way, const std::string& world) -> void {
     (menu.*menu_member(menu_strings{}))();
     menu.*menu_member(menu_row{}) = 1;
     const auto guard = screen_guard{};
+    const auto templating =
+        way == leave_by::template_menu || way == leave_by::template_then_new_character;
     auto questions = 0;
     auto loaded = false;
     const auto message = capture_debugmsg_during([&] {
         open_stack(
             [&] {
-                if (way == leave_by::template_menu) {
+                if (templating) {
                     (menu.*menu_member(menu_world_tab{}))(world);
                 } else {
                     loaded = (menu.*menu_member(menu_load{}))(world);
                 }
             },
             [&](const snapshot_t& snapshot, const ec::screen_view&) {
-                const auto to_template = way == leave_by::template_menu && ++questions == 1;
+                const auto to_template = templating && ++questions == 1;
                 return choose(snapshot, to_template ? "entry:3" : "entry:0");
             });
     });
     REQUIRE_FALSE(loaded);
-    REQUIRE(message.contains("Bad save") == (way != leave_by::template_menu));
+    REQUIRE(message.contains("Bad save") != templating);
 }
 
 auto& menu_lazy_jobs(submap_load_manager& loader);
@@ -815,16 +824,34 @@ auto setup_waits_for_map_jobs() -> bool {
     return saw_data;
 }
 
+/// Starts a new character in the set up world. Its save knows nothing of the last world.
+[[noreturn]] auto save_new_character_elsewhere() -> void {
+    get_avatar() = avatar();
+    REQUIRE(get_avatar().create(character_type::NOW));
+    get_avatar().set_save_id("Newt");
+    REQUIRE(((*g).*menu_member(menu_start_game{}))());
+    REQUIRE(g->save(false));
+    const auto clean = !read_save("Newt").contains("other_marked");
+    CHECK(clean);
+    std::cout.flush();
+    std::_Exit(clean ? EXIT_SUCCESS : EXIT_FAILURE);
+}
+
 /// Leaves a world with a character in another dimension, then saves again, in a second world or in
 /// the same one. The data of the first load is gone at the end, so this ends its process.
 [[noreturn]] auto leave_then_save(leave_by way) -> void {
     auto* const first = world_generator->active_world->info;
     // Never destroyed: the process ends with it open.
     auto* const second = new format_world(save_format::V2_COMPRESSED_SQLITE3);
+    // Opening a world resets it, and without it a save writes no square.
+    disable_mapgen = false;
+    // Its own thing at the place where the first world gets the marker.
+    get_map().furn_set(marker_place(), furn_str_id("f_chair"));
     get_avatar().name = "Bree";
     get_avatar().set_save_id("Bree");
     REQUIRE(g->save(false));
     format_world::open(*first);
+    // Opening a world resets it.
     disable_mapgen = false;
     MAPBUFFER_REGISTRY.for_each([](const dimension_id&, mapbuffer& buffer) { buffer.clear(); });
     g->release_active_load_regions();
@@ -836,19 +863,25 @@ auto setup_waits_for_map_jobs() -> bool {
     get_map().furn_set(marker_place(), furn_str_id("test_fluid_tank"));
     const auto home = project_to<coords::omt>(map_local_to_abs(get_map(), marker_place()));
     const auto other = dimension_id("other_marked");
-    REQUIRE(g->travel_to_dimension(
-        other, world_type_id("default"), std::nullopt, player_reality_bubble_origin()));
-    get_map().furn_set(marker_place(), furn_str_id("test_fluid_tank"));
-    const auto far = project_to<coords::omt>(map_local_to_abs(get_map(), marker_place()));
+    const auto away = way != leave_by::failed_load_main_world;
+    auto far = tripoint_abs_omt{};
+    if (away) {
+        REQUIRE(g->travel_to_dimension(
+            other, world_type_id("default"), std::nullopt, player_reality_bubble_origin()));
+        get_map().furn_set(marker_place(), furn_str_id("test_fluid_tank"));
+        far = project_to<coords::omt>(map_local_to_abs(get_map(), marker_place()));
+    }
     REQUIRE(g->save(false));
     REQUIRE(saved_square_has_marker(dimension_id(), home));
-    REQUIRE(saved_square_has_marker(other, far));
+    REQUIRE((!away || saved_square_has_marker(other, far)));
     // As the player leaves the game for the menu.
     g->uquit = QUIT_SAVED;
     g->cleanup_at_end();
 
     auto good_save = std::string{};
-    if (way == leave_by::failed_load || way == leave_by::failed_load_then_same_world) {
+    const auto from_template =
+        way == leave_by::template_menu || way == leave_by::template_then_new_character;
+    if (!from_template && way != leave_by::save_and_quit) {
         world_generator->set_active_world(first);
         good_save = read_save("Kestrel");
         write_save("Kestrel", broken_after_its_maps(good_save));
@@ -858,12 +891,21 @@ auto setup_waits_for_map_jobs() -> bool {
 
     const auto same = way == leave_by::failed_load_then_same_world;
     world_generator->set_active_world(same ? first : &second->info);
-    if (same) { write_save("Kestrel", good_save); }
+    if (same) {
+        write_save("Kestrel", good_save);
+    } else {
+        // It has a square of its own there, which a foreign one would replace.
+        auto own = std::string{};
+        g->get_active_world()->read_map_omt("", home, [&](JsonIn& in) { own = in.substr(0); });
+        REQUIRE(own.contains("f_chair"));
+        REQUIRE_FALSE(own.contains("test_fluid_tank"));
+    }
     g->setup();
+    if (way == leave_by::template_then_new_character) { save_new_character_elsewhere(); }
     REQUIRE(g->load(save_t::from_save_id(same ? "Kestrel" : "Bree")));
     REQUIRE(g->save(false));
     const auto home_right = saved_square_has_marker(dimension_id(), home) == same;
-    const auto other_right = saved_square_has_marker(other, far) == same;
+    const auto other_right = !away || saved_square_has_marker(other, far) == same;
     const auto waited = setup_waits_for_map_jobs();
     CHECK(home_right);
     CHECK(other_right);
@@ -921,4 +963,20 @@ TEST_CASE("a world keeps its squares after its load failed", "[menu_screens][sav
 
 TEST_CASE("save and quit leaves no square to the next world", "[menu_screens][save]") {
     run_in_new_process("next save after save and quit");
+}
+
+TEST_CASE("next save after a main world load fails", "[.reopened]") {
+    leave_then_save(leave_by::failed_load_main_world);
+}
+
+TEST_CASE("a failed load in the main world leaves no square to the next", "[menu_screens][save]") {
+    run_in_new_process("next save after a main world load fails");
+}
+
+TEST_CASE("next save of a new character after a template", "[.reopened]") {
+    leave_then_save(leave_by::template_then_new_character);
+}
+
+TEST_CASE("a new character knows nothing of the world that was left", "[menu_screens][save]") {
+    run_in_new_process("next save of a new character after a template");
 }
