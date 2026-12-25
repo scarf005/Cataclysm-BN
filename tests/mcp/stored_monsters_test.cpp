@@ -18,6 +18,7 @@
 #include "map_helpers.h"
 #include "mongroup.h"
 #include "monster.h"
+#include "mtype.h"
 #include "npc.h"
 #include "overmap/overmap.h"
 #include "overmap/overmap_place.h"
@@ -596,7 +597,94 @@ TEST_CASE("a trip whose save fails leaves the avatar on the mount", "[monster][d
 
     const auto* const mount = find_active("steed");
     REQUIRE(mount != nullptr);
+    CHECK(count_copies("steed", you.abs_pos()).active == 1);
+    CHECK(count_copies("steed", you.abs_pos()).stored == 0);
+    CHECK(mount->get_storage_item() != nullptr);
+    CHECK(mount->get_items().size() == 2);
+    check_no_items_around(you.bub_pos());
     CHECK(you.is_mounted());
     CHECK(you.mounted_creature.get() == mount);
     CHECK(mount->mounted_player == &you);
+}
+
+TEST_CASE("a mech left behind comes back whole", "[monster][dimension][save]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto two = other_dimension();
+    load_around_avatar();
+    auto& you = get_avatar();
+    auto& mech = spawn_test_monster("mon_mech_recon", you.bub_pos() + point(1, 0));
+    mech.unique_name = "mech";
+    mech.set_battery_item(item::spawn(mech.type->mech_battery));
+    mech.get_battery_item()->ammo_set(itype_id("battery"), 100);
+    you.mount_creature(mech);
+    REQUIRE(you.is_mounted());
+    const auto home = you.abs_pos();
+
+    REQUIRE(two.go(two.id));
+    REQUIRE(two.go(dimension_id()));
+
+    const auto found = count_copies("mech", home);
+    CHECK(found.active == 1);
+    CHECK(found.stored == 0);
+    auto* const back = find_active("mech");
+    REQUIRE(back != nullptr);
+    REQUIRE(back->get_battery_item() != nullptr);
+    CHECK(back->get_battery_item()->ammo_remaining() == 100);
+    CHECK(you.all_items_with_id(itype_id("recon_mech_laser")).empty());
+
+    you.mount_creature(*back);
+
+    CHECK(you.is_mounted());
+    CHECK(you.all_items_with_id(itype_id("recon_mech_laser")).size() == 1);
+}
+
+/// Leaving a pocket puts the avatar on the square the horse stands on.
+TEST_CASE("the mount makes room for a rider who leaves a pocket", "[monster][dimension][save]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto two = other_dimension();
+    load_around_avatar();
+    auto& you = get_avatar();
+    // The map puts an arriving avatar on the corner of a submap.
+    you.setpos(project_to<coords::ms>(project_to<coords::sm>(you.abs_pos())));
+    const auto home = you.abs_pos();
+    auto& horse = spawn_test_monster("mon_horse", you.bub_pos() + point(1, 0));
+    horse.unique_name = "steed";
+    horse.make_pet();
+    horse.set_storage_item(item::spawn(itype_id("backpack")));
+    horse.add_item(item::spawn(itype_id("rock")));
+    horse.add_item(item::spawn(itype_id("rock")));
+    you.mount_creature(horse);
+    REQUIRE(you.is_mounted());
+    const auto stands = you.abs_pos();
+
+    const auto target = tripoint_abs_omt(24, 24, 0);
+    auto pocket = pocket_dimension_data{};
+    pocket.entry_point = project_combine(target, point_omt_ms(SEEX, SEEY));
+    pocket.bounds = dimension_bounds{
+        .min_bound = project_to<coords::sm>(target),
+        .max_bound = project_to<coords::sm>(target) + point_rel_sm::south_east(),
+        .boundary_terrain = ter_str_id("t_pd_border"),
+        .boundary_overmap_terrain = oter_str_id("pd_border"),
+    };
+    const auto half = tripoint_rel_sm(g_half_mapsize, g_half_mapsize, 0);
+    const auto inside = dimension_id("stored_monsters_pocket");
+    const auto forget = on_out_of_scope([&] { g->delete_dimension(inside); });
+    REQUIRE(g->travel_to_dimension(
+        inside, world_type_id("pocket_dimension"), pocket,
+        project_to<coords::sm>(pocket.entry_point) - half));
+    REQUIRE(g->travel_to_dimension(
+        dimension_id(), world_type_id(), std::nullopt, project_to<coords::sm>(stands) - half));
+    REQUIRE(project_to<coords::sm>(you.abs_pos()) == project_to<coords::sm>(stands));
+    you.setpos(stands);
+
+    CHECK(count_copies("steed", home).active == 1);
+    CHECK(count_copies("steed", home).stored == 0);
+    const auto* const back = find_active("steed");
+    REQUIRE(back != nullptr);
+    CHECK_FALSE(you.is_mounted());
+    CHECK_FALSE(back->has_effect(efftype_id("ridden")));
+    CHECK(back->get_storage_item() != nullptr);
+    CHECK(back->get_items().size() == 2);
 }

@@ -15736,7 +15736,9 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
 
     // The mount stays behind, both as the avatar holds it and as the old dimension stored it.
     if( entered && player.is_mounted() ) {
-        get_overmapbuffer( old_dim_id ).part_stored_mount( player, old_player_pos );
+        const auto &ridden = *player.mounted_creature;
+        get_overmapbuffer( old_dim_id ).part_stored_mount( player, ridden.abs_pos() );
+        add_msg( m_info, _( "You leave your %s behind." ), ridden.get_name() );
         mount::part( &player, *player.mounted_creature );
     }
 
