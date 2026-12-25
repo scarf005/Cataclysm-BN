@@ -499,6 +499,8 @@ TEST_CASE("a spellbook teaches the chosen spell", "[iuse][lua][magic]") {
     you.add_effect(efftype_id("blind"), 1_hours);
     CHECK_FALSE(reads("11"));
     you.remove_effect(efftype_id("blind"));
+    // The refusal above was for the blindness.
+    REQUIRE(reads("11"));
     you.magic->get_spell(lava).set_level(lava->max_level);
     CHECK_FALSE(reads("11"));
     you.magic = pimpl<known_magic>();

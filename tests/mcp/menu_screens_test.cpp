@@ -447,6 +447,8 @@ TEST_CASE(
                     CHECK(you.has_trait(trait_id("test_choice_first")));
                     return run_action("NEXT_TAB");
                 case 11:
+                    REQUIRE_FALSE(
+                        bionic_id("test_choice_storage")->description.translated().empty());
                     CHECK(
                         row_of(screen, "newchar:bionics", "bionic:test_choice_storage").description
                         == bionic_id("test_choice_storage")->description.translated());

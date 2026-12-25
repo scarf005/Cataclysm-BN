@@ -464,7 +464,7 @@ TEST_CASE("a renamed character does not show the other one's notes", "[overmap][
 }
 
 /// The save writes a seen document for a character who has none. Loading the overmap for it moved
-/// the groups and NPCs over its border into the neighbour, which travel does not write.
+/// the groups and NPCs over its border into the neighbour, which was not written with it.
 TEST_CASE("a second character's note moves nothing over a border", "[overmap][notes][save]") {
     const auto in_main = GENERATE(false, true);
     const auto travelling = GENERATE(false, true);
@@ -517,6 +517,9 @@ TEST_CASE("a second character's note moves nothing over a border", "[overmap][no
     buffer().add_note(second, "theirs");
     forget();
     REQUIRE(save_game(travelling, pocket));
+    // Neither was loaded for the seen document.
+    CHECK(buffer().is_unloaded_save(project_to<coords::om>(first.xy())));
+    CHECK(buffer().is_unloaded_save(project_to<coords::om>(beside.xy())));
 
     // The neighbour alone first, then both: nothing is there twice, and then each is there once.
     forget();
@@ -544,7 +547,7 @@ TEST_CASE("a second character's note moves nothing over a border", "[overmap][no
 }
 
 /// An overmap that the world has not got is written whole, and loading it can change its
-/// neighbours. Travel wrote it alone.
+/// neighbours. Writing it alone would leave them as they were.
 TEST_CASE(
     "a note on an overmap that was never saved writes its neighbours too",
     "[overmap][notes][save]") {
