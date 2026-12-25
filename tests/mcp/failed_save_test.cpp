@@ -32,6 +32,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 namespace {
@@ -109,18 +110,14 @@ TEST_CASE("a death that is not saved gets no memorial", "[save][death]") {
     }));
 }
 
-/// The name of the character can be longer than that of the save. No folder of the graveyard and no
-/// memorial could have it, so the dead character stayed in the world.
-TEST_CASE("a dead character with a very long name gets a grave", "[save][death]") {
-    clear_all_state();
-    g->place_player_overmap(tripoint_abs_omt::zero());
+namespace {
+/// Saves the avatar under these names and lets it die. Returns the start of the name that its
+/// memorial and its grave have, and removes the grave.
+auto bury(const std::string& id, const std::string& name) -> std::string {
     const auto game_end = end_of_game{};
     const auto keep_world = override_option("WORLD_END", "keep");
-    auto letters = std::string{};
-    for (auto i = 0; i < 100; ++i) { letters += "나"; }
-    const auto id = "long_death_" + get_pid_string();
     g->u.set_save_id(id);
-    g->u.name = letters;
+    g->u.name = name;
     REQUIRE(g->save(false));
     const auto save = g->get_active_world()->info->folder_path() + "/" + base64_encode(id) + ".sav";
     REQUIRE(file_exist(save));
@@ -137,14 +134,54 @@ TEST_CASE("a dead character with a very long name gets a grave", "[save][death]"
         if (entry.path().extension() == ".txt") { memorial = entry.path().stem().string(); }
     }
     REQUIRE_FALSE(memorial.empty());
-    // The start of the name, whole letters only.
-    const auto start = memorial.substr(0, memorial.find('~'));
-    CHECK(start.size() > 150);
-    CHECK(start.size() % 3 == 0);
-    CHECK(letters.starts_with(start));
     const auto grave = PATH_INFO::graveyarddir() + memorial + "/";
     CHECK(file_exist(grave + base64_encode(id) + ".sav"));
     remove_tree(grave);
+    constexpr auto time = std::string_view("-2000-01-01-00-00-00");
+    return memorial.substr(0, memorial.size() - time.size());
+}
+} // namespace
+
+/// The name of the character can be longer than that of the save. No folder of the graveyard and no
+/// memorial could have it, so the dead character stayed in the world.
+TEST_CASE("a dead character with a very long name gets a grave", "[save][death]") {
+    clear_all_state();
+    g->place_player_overmap(tripoint_abs_omt::zero());
+    auto letters = std::string{};
+    for (auto i = 0; i < 100; ++i) { letters += "나"; }
+    auto start = bury("long_death_" + get_pid_string(), letters);
+    REQUIRE(start.ends_with('~'));
+    start.pop_back();
+    // Whole letters only.
+    CHECK(start.size() > 150);
+    CHECK(start.size() % 3 == 0);
+    CHECK(letters.starts_with(start));
+}
+
+/// Older versions could make a save with a name of up to 177 bytes.
+TEST_CASE("a memorial keeps the name of a character with a long save", "[save][death]") {
+    clear_all_state();
+    g->place_player_overmap(tripoint_abs_omt::zero());
+    CHECK(bury(std::string(177, 'a'), "Kestrel") == "Kestrel");
+}
+
+/// A new character cannot have such a name, but one of an older version can.
+TEST_CASE("a character whose name starts with a number sign lives on", "[save][load][death]") {
+    clear_all_state();
+    g->place_player_overmap(tripoint_abs_omt::zero());
+    const auto name = std::string("#Annie");
+    g->u.set_save_id(name);
+    g->u.name = name;
+    REQUIRE(g->save(false));
+    clear_creatures();
+    REQUIRE(g->load(save_t::from_save_id(name)));
+    CHECK(g->u.name == name);
+    REQUIRE(g->save(false));
+    const auto other = "Annie_" + get_pid_string();
+    REQUIRE(g->get_active_world()->rename_player(name, other));
+    CHECK(bury(name, name) == name);
+    g->place_player_overmap(tripoint_abs_omt::zero());
+    CHECK(bury(other, name) == name);
 }
 
 /// Map squares that are still queued at death can add auto notes. The server takes no note while a

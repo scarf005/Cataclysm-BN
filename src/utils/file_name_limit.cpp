@@ -106,10 +106,18 @@ auto fitting_template(const std::string& name, const place& templates) -> std::s
 }
 
 auto fitting_memorial(const std::string& name, const memorial& at) -> std::string {
+    const auto grave_fits = [&](const std::string& start) {
+        return fits(
+            at.graveyard.folder + start + std::string(memorial_ending) + "/"
+                + character_file(at.save_id),
+            at.graveyard);
+    };
+    // The save of an older version can be too long for this. A shorter memorial would not help
+    // then.
+    const auto has_grave = grave_fits("");
     return fitting(name, [&](const std::string& start) {
-        const auto file = start + std::string(memorial_ending);
-        return fits(at.memorials.folder + file + ".txt" + std::string(growing), at.memorials)
-            && fits(at.graveyard.folder + file + "/" + character_file(at.save_id), at.graveyard);
+        const auto file = start + std::string(memorial_ending) + ".txt" + std::string(growing);
+        return fits(at.memorials.folder + file, at.memorials) && (!has_grave || grave_fits(start));
     });
 }
 
