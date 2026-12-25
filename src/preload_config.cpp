@@ -4,6 +4,7 @@
 #include "json.h"
 #include "utils/path_info.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -17,7 +18,7 @@ struct state_t {
     compute_accel accel{ compute_accel::auto_select };
     std::optional<compute_accel> accel_override;
     std::string gpu_backend;
-    bool gpu_backend_override_set = false;
+    std::optional<std::string> gpu_backend_override;
 };
 
 state_t s_state;
@@ -37,9 +38,7 @@ auto load() -> void
                             jObj.get_string( "compute_acceleration", "auto" ) //
                         );
 
-        if( !s_state.gpu_backend_override_set ) {
-            s_state.gpu_backend = jObj.get_string( "gpu_backend", "" );
-        }
+        s_state.gpu_backend = jObj.get_string( "gpu_backend", "" );
     },
     true );
 }
@@ -62,11 +61,13 @@ auto get_compute_accel() -> compute_accel { return s_state.accel_override.value_
 auto set_compute_accel( compute_accel val ) -> void               { s_state.accel = val; }
 auto override_compute_accel( std::optional<compute_accel> val ) -> void { s_state.accel_override = val; }
 
-auto get_gpu_backend_override() -> std::string_view               { return s_state.gpu_backend; }
-auto set_gpu_backend_override( std::string_view s ) -> void
+auto get_gpu_backend_override() -> std::string_view
 {
-    s_state.gpu_backend = s;
-    s_state.gpu_backend_override_set = true;
+    return s_state.gpu_backend_override ? *s_state.gpu_backend_override : s_state.gpu_backend;
+}
+auto set_gpu_backend_override( const std::optional<std::string_view> s ) -> void
+{
+    s_state.gpu_backend_override = s ? std::optional( std::string( *s ) ) : std::nullopt;
 }
 
 auto compute_accel_from_string( std::string_view s ) -> compute_accel

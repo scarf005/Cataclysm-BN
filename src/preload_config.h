@@ -22,8 +22,10 @@ auto set_compute_accel( compute_accel ) -> void;
 /// compute.
 auto override_compute_accel( std::optional<compute_accel> ) -> void;
 
-auto get_gpu_backend_override()                   -> std::string_view;
-auto set_gpu_backend_override( std::string_view ) -> void;
+/// The graphics backend of the command line, or else the one of the profile.
+auto get_gpu_backend_override()                                  -> std::string_view;
+/// For this run only: save() keeps the backend of the profile. std::nullopt goes back to it.
+auto set_gpu_backend_override( std::optional<std::string_view> ) -> void;
 
 auto compute_accel_from_string( std::string_view ) -> compute_accel;
 auto compute_accel_to_string( compute_accel )      -> std::string_view;
