@@ -6,6 +6,7 @@
 #include "cursesdef.h"
 #include "cursesport.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_contract.h"
 #include "game.h"
 #include "game_client/client_command.h"
 #include "game_client/client_input.h"
@@ -88,6 +89,25 @@ TEST_CASE(
                     CHECK(farthest->highlighted);
                     CHECK_FALSE(row(snapshot, items.front())->highlighted);
                     CHECK(rows_with(snapshot, "action:").empty());
+                    // They are offered beside the rows, each with its keys.
+                    const auto state = engine_client::capture_boundary(
+                        {.epoch = "epoch:test",
+                         .ready = {.phase = "waiting_for_input",
+                                   .accepts_interaction_commands = true,
+                                   .accepts_registered_actions = true}});
+                    REQUIRE(state.has_value());
+                    REQUIRE(state->stack != nullptr);
+                    const auto& offered = state->stack->back().affordances;
+                    for (const auto* const id :
+                         {"LEFT", "RIGHT", "EXAMINE", "COMPARE", "TRAVEL_TO", "FILTER",
+                          "RESET_FILTER", "PRIORITY_INCREASE", "PRIORITY_DECREASE", "SORT",
+                          "NEXT_TAB"}) {
+                        CAPTURE(id);
+                        const auto action = std::ranges::
+                            find(offered, std::string(id), &engine_client::affordance::id);
+                        REQUIRE(action != offered.end());
+                        CHECK_FALSE(action->keys.empty());
+                    }
                     return cancel(snapshot);
                 }
                 default:
