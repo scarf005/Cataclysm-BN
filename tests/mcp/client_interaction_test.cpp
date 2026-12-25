@@ -3062,6 +3062,20 @@ TEST_CASE("what a menu draws over an entry reaches the client", "[client][intera
     CHECK(choices[1].columns[0].color == string_from_color(c_white));
 }
 
+TEST_CASE("the colors of a menu entry reach the client", "[client][interaction][mcp]") {
+    const auto guard = screen_guard{};
+    auto menu = uilist{};
+    menu.entries.emplace_back(
+        0, true, 'a', "<color_red>TORSO</color> <color_green>|||||</color>",
+        "<color_red>Bleeding</color>");
+    menu.filterlist();
+    const auto choices = menu.as_interaction().choices;
+    REQUIRE(choices.size() == 1);
+    CHECK(choices[0].label == "TORSO |||||");
+    CHECK(choices[0].markup == "<color_red>TORSO</color> <color_green>|||||</color>");
+    CHECK(choices[0].description == "<color_red>Bleeding</color>");
+}
+
 TEST_CASE(
     "a menu entry's second column reaches the client as a column of its row",
     "[client][interaction][mcp]") {

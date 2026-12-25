@@ -1257,10 +1257,18 @@ auto uilist::as_interaction() const -> game_client::interaction_snapshot
         const auto extra = extra_text( entry.extratxt );
         // A row without words of its own, such as a heading, is named by what is drawn over it.
         const auto heading = entry.txt.empty() && !extra.empty();
+        const auto label = remove_color_tags( entry.txt );
+        // Colors say which part is hurt and how badly, so the client gets them too.
+        const auto markup = label == entry.txt ? std::string{} :
+                            entry.txt;
+        // As native draws it; a row in the menu's own color says nothing.
+        const auto own_color = ( entry.enabled || entry.force_color ) &&
+                               entry.text_color != c_red_red && entry.text_color != text_color;
+        const auto color = heading ? entry.extratxt.color : own_color ? entry.text_color : c_unset;
         snapshot.choices.push_back( {
             .id = "entry:" + std::to_string( entry_index ),
-            .label = heading ? extra : remove_color_tags( entry.txt ),
-            .description = remove_color_tags( entry.desc ) + separator + details.description,
+            .label = heading ? extra : label,
+            .description = entry.desc + separator + details.description,
             .hotkey = entry.hotkey >= 33 && entry.hotkey < 126 ? std::string( 1, static_cast<char>( entry.hotkey ) ) : std::string{},
             .enabled = entry.enabled,
             .selectable = entry.enabled || allow_disabled,
@@ -1271,6 +1279,8 @@ auto uilist::as_interaction() const -> game_client::interaction_snapshot
                 return game_client::interaction_column{ .key = column.key, .label = column.label, .value = column.value };
             } ) | std::ranges::to<std::vector>(), entry.ctxt ),
             .favorite = details.favorite,
+            .color = color == c_unset ? std::string{} : string_from_color( color ),
+            .markup = markup,
             .action_id = entry.action_id,
             .identity = details.identity.empty() ? identities[entry_index] : details.identity,
             .toggled = entry.toggled,
