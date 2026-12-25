@@ -34,6 +34,7 @@
 #include "flag.h"
 #include "flat_set.h"
 #include "fluid_grid.h"
+#include "forget_vehicles.h"
 #include "fragment_cloud.h"
 #include "fungal_effects.h"
 #include "game.h"
@@ -488,7 +489,7 @@ auto map::bind_dimension(const dimension_id& dim) -> void {
     if (changed) {
         // Cached vehicle pointers belong to the old buffer, which may now be unloaded.
         dirty_vehicle_list.clear();
-        for (auto z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z) { clear_vehicle_list(z); }
+        forget_vehicles(*this);
         for (const auto p : bubble_submaps()) {
             update_vehicle_list(get_submap_at(project_to<coords::ms>(p)), p.z());
         }
@@ -943,6 +944,11 @@ void map::clear_vehicle_cache() {
         set_vehicle_cache_dirty(zlev);
     }
     cached_veh_rope.clear();
+}
+
+auto forget_vehicles(map& here) -> void {
+    here.clear_vehicle_cache();
+    for (auto z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z) { here.clear_vehicle_list(z); }
 }
 
 void map::clear_vehicle_list(const int zlev) {
@@ -7366,6 +7372,8 @@ auto actualize_submaps(mapbuffer& buffer, const std::vector<tripoint_abs_sm>& su
 
 void map::load(const point_abs_sm& w, const bool update_vehicle, const bool pump_events) {
     funnel_locations_.clear();
+    // Nothing tells this map later that a vehicle of the old squares has left the memory.
+    forget_vehicles(*this);
     set_abs_sub(w);
     auto columns = std::set<point_abs_omt>{};
     for (const auto p : bubble_submaps()) {

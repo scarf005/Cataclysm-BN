@@ -13,6 +13,7 @@
 #include "filesystem.h"
 #include "flag.h"
 #include "fluid_grid.h"
+#include "forget_vehicles.h"
 #include "fstream_utils.h"
 #include "game.h"
 #include "game_constants.h"
@@ -1196,6 +1197,12 @@ void mapbuffer::clear() {
         submaps.clear();
         forget_recent_lookups();
         pocket_info_.reset();
+    }
+    // The map keeps pointers to its squares and to their vehicles.
+    if (g != nullptr && g->m.get_bound_dimension() == dimension_id_) {
+        forget_vehicles(g->m);
+        // Looks its squares up again.
+        g->m.bind_dimension(dimension_id_);
     }
     if (auto* const w = lender()) { w->forget_map_omts(dimension_id_.str()); }
     const auto lock = std::lock_guard(lent_mutex_);

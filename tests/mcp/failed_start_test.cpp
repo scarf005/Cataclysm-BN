@@ -15,8 +15,10 @@
 #include "output.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
+#include "rng.h"
 #include "state_helpers.h"
 #include "type_id.h"
+#include "units.h"
 #include "world.h"
 
 #include <string>
@@ -187,6 +189,13 @@ TEST_CASE("a retried start drops the people of the first map", "[new_game][start
     const auto older_mission =
         mission::reserve_new(mission_type_id("TEST_MISSION_PLACE"), character_id())->get_id();
     save_master();
+    // The second try drops all squares, this vehicle's too.
+    auto& here = get_map();
+    {
+        const auto same_tries = restore_on_out_of_scope(rng_get_engine());
+        REQUIRE(here.add_vehicle(vproto_id("test_start_boat"), {60, 60, 0}, 0_degrees, 0, 0)
+                != nullptr);
+    }
 
     auto questions = 0;
     auto started = true;
@@ -202,6 +211,7 @@ TEST_CASE("a retried start drops the people of the first map", "[new_game][start
     }
     CHECK_FALSE(started);
     REQUIRE(questions == 2);
+    CHECK(here.access_cache(0).vehicle_list.empty());
     flush_deferred_zones();
 
     auto offered = 0;
