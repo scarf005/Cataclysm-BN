@@ -226,8 +226,8 @@ protected:
     std::string legacy_id_member_name;
 
     bool find_id(const string_id<T>& id, int_id<T>& result) const {
-        if (id._version == version) {
-            result = int_id<T>(id._cid);
+        if (const auto cached = id.cached(); cached.version == version) {
+            result = int_id<T>(cached.cid);
             return is_valid(result);
         }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <type_traits>
@@ -209,6 +210,21 @@ public:
      * to be special. Every string (including the empty one) may be a valid id.
      */
     string_id(): _id() {}
+
+    string_id(const This& other): _id(other._id) { copy_cache(other); }
+    string_id(This&& other) noexcept: _id(std::move(other._id)) { copy_cache(other); }
+    auto operator=(const This& other) -> This& {
+        _id = other._id;
+        copy_cache(other);
+        return *this;
+    }
+    auto operator=(This&& other) noexcept -> This& {
+        _id = std::move(other._id);
+        copy_cache(other);
+        return *this;
+    }
+    ~string_id() = default;
+
     /**
      * Constructor for converting from int_id.
      */
@@ -319,9 +335,40 @@ private:
     // structure that captures the actual "identity" of this string_id
     Identity _id;
 
+    struct cached_cid {
+        int cid = INVALID_CID;
+        int64_t version = INVALID_VERSION;
+    };
+
+    // Threads share ids, such as the static ones, and each may be the first to look one up or may
+    // copy it meanwhile. The number is written before the version and read after it, so that a new
+    // version never comes with an old number. On x86 these are plain loads and stores.
+    auto cached() const -> cached_cid {
+#if defined(__cpp_lib_atomic_ref)
+        const auto version = std::atomic_ref(_version).load(std::memory_order_acquire);
+        return {.cid = std::atomic_ref(_cid).load(std::memory_order_relaxed), .version = version};
+#else
+        // Older Android NDKs have no std::atomic_ref.
+        const auto version = __atomic_load_n(&_version, __ATOMIC_ACQUIRE);
+        return {.cid = __atomic_load_n(&_cid, __ATOMIC_RELAXED), .version = version};
+#endif
+    }
+
     void set_cid_version(int cid, int64_t version) const {
-        _cid = cid;
-        _version = version;
+#if defined(__cpp_lib_atomic_ref)
+        std::atomic_ref(_cid).store(cid, std::memory_order_relaxed);
+        std::atomic_ref(_version).store(version, std::memory_order_release);
+#else
+        __atomic_store_n(&_cid, cid, __ATOMIC_RELAXED);
+        __atomic_store_n(&_version, version, __ATOMIC_RELEASE);
+#endif
+    }
+
+    // Only the other id can be in use by another thread.
+    auto copy_cache(const This& other) -> void {
+        const auto from = other.cached();
+        _cid = from.cid;
+        _version = from.version;
     }
 
     friend class generic_factory<T>;
