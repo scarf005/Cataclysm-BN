@@ -19,6 +19,7 @@
 #include "map_iterator.h"
 #include "mapgen/map_extras.h"
 #include "mapgen/mapgen_arguments.h"
+#include "mapgen/shared_write.h"
 #include "math/line.h"
 #include "memory_fast.h"
 #include "mongroup.h"
@@ -1310,6 +1311,7 @@ auto overmapbuffer::find_random(const tripoint_abs_omt& origin, const omt_find_p
 }
 
 auto overmapbuffer::find_npc(character_id id) -> shared_ptr_fast<npc> {
+    require_game_thread("the people of all overmaps");
     for (auto& it : overmaps) {
         if (auto p = it.second->find_npc(id)) { return p; }
     }

@@ -84,6 +84,7 @@ auto mission_util::start_now(const mission_type_id& type, const character_id& gi
 }
 
 auto mission::find(int id) -> mission* {
+    require_game_thread("the missions");
     const auto iter = world_missions.find(id);
     if (iter != world_missions.end()) { return &iter->second; }
     debugmsg("requested mission with uid %d does not exist", id);
@@ -91,6 +92,7 @@ auto mission::find(int id) -> mission* {
 }
 
 auto mission::get_all_active() -> std::vector<mission*> {
+    require_game_thread("the missions");
     std::vector<mission*> ret;
     ret.reserve(world_missions.size());
     for (auto& pr : world_missions) { ret.push_back(&pr.second); }
@@ -98,7 +100,10 @@ auto mission::get_all_active() -> std::vector<mission*> {
     return ret;
 }
 
-void mission::add_existing(const mission& m) { world_missions[m.uid] = m; }
+void mission::add_existing(const mission& m) {
+    require_game_thread("the missions");
+    world_missions[m.uid] = m;
+}
 
 void mission::process_all() {
     ZoneScoped;

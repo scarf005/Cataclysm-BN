@@ -9,6 +9,7 @@
 #include "init.h"
 #include "map/map.h"
 #include "map/mapbuffer_registry.h"
+#include "map/submap.h"
 #include "map_extras.h"
 #include "mapgen_constructor.h"
 #include "math/point.h"
@@ -51,6 +52,12 @@ mapgen_outbox_scope::mapgen_outbox_scope(mapgen_outbox& outbox)
 mapgen_outbox_scope::~mapgen_outbox_scope() { tl_outbox = outer_; }
 
 auto current_mapgen_outbox() -> mapgen_outbox* { return tl_outbox; }
+
+auto give_up_mapgen_job(std::vector<std::unique_ptr<submap>> squares) -> void {
+    if (tl_outbox == nullptr) { return; }
+    *tl_outbox = {};
+    std::ranges::move(squares, std::back_inserter(tl_outbox->given_up));
+}
 
 auto queue_mapgen_outbox(mapgen_outbox outbox) -> void {
     std::ranges::for_each(outbox.hooks, push_deferred_mapgen_hook);

@@ -8,7 +8,9 @@
 #include <iterator>
 #include <iuse.h>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <stdexcept>
 #include <type_traits>
 #include <unordered_map>
@@ -47,6 +49,7 @@
 
 class player;
 #include "item/material.h"
+#include "mapgen/shared_write.h"
 #include "options.h"
 #include "recipe.h"
 #include "craft/recipe_dictionary.h"
@@ -995,16 +998,33 @@ void Item_factory::add_actor( std::unique_ptr<iuse_actor> ptr )
     iuse_function_list[ type ] = use_function( std::move( ptr ) );
 }
 
+namespace
+{
+
+/// Guards Item_factory::m_runtimes. Several threads load saved squares, and an item without a
+/// definition gets one there. A type stays where it is, so a found one needs no lock.
+auto runtimes_lock = std::shared_mutex {};
+
+/// Returns the type that has the id, which is another one if another thread was first.
+auto add_runtime_type( std::map<itype_id, std::unique_ptr<itype>> &runtimes,
+                       std::unique_ptr<itype> def ) -> itype & // *NOPAD*
+{
+    const auto lock = std::unique_lock( runtimes_lock );
+    const auto id = def->get_id();
+    return *runtimes.try_emplace( id, std::move( def ) ).first->second;
+}
+
+} // namespace
+
 void Item_factory::add_item_type( const itype &def )
 {
-    if( m_runtimes.contains( def.id ) ) {
+    auto added = std::make_unique<itype>( def );
+    auto *const new_item_ptr = added.get();
+    if( &add_runtime_type( m_runtimes, std::move( added ) ) != new_item_ptr ) {
         // Do NOT allow overwriting it, it's undefined behavior
         debugmsg( "Tried to add runtime type %s, but it exists already", def.id.c_str() );
         return;
     }
-
-    auto &new_item_ptr = m_runtimes[ def.id ];
-    new_item_ptr = std::make_unique<itype>( def );
     if( frozen ) {
         finalize_pre( *new_item_ptr );
         finalize_post( *new_item_ptr );
@@ -1589,31 +1609,32 @@ const itype *Item_factory::find_template( const itype_id &id ) const
         return &found->second;
     }
 
-    auto rt = m_runtimes.find( id );
-    if( rt != m_runtimes.end() ) {
-        return rt->second.get();
+    {
+        const auto lock = std::shared_lock( runtimes_lock );
+        const auto rt = m_runtimes.find( id );
+        if( rt != m_runtimes.end() ) {
+            return rt->second.get();
+        }
     }
 
     //If we didn't find the item maybe it is a building instead!
     const recipe_id &making_id = recipe_id( id.c_str() );
     if( oter_str_id( id.c_str() ).is_valid() ) {
-        itype *def = new itype();
+        auto def = std::make_unique<itype>();
         def->id = id;
         def->name = no_translation( string_format( "DEBUG: %s", id.c_str() ) );
         def->description = making_id.obj().description;
-        m_runtimes[ id ].reset( def );
-        return def;
+        return &add_runtime_type( m_runtimes, std::move( def ) );
     }
 
     debugmsg( "Missing item definition: %s", id.c_str() );
 
-    itype *def = new itype();
+    auto def = std::make_unique<itype>();
     def->id = id;
     def->name = no_translation( string_format( "undefined-%s", id.c_str() ) );
     def->description = no_translation( string_format( "Missing item definition for %s.", id.c_str() ) );
 
-    m_runtimes[ id ].reset( def );
-    return def;
+    return &add_runtime_type( m_runtimes, std::move( def ) );
 }
 
 Item_spawn_data *Item_factory::get_group( const item_group_id &item_group_id )
@@ -3725,7 +3746,11 @@ void item_group::debug_spawn()
 
 bool Item_factory::has_template( const itype_id &id ) const
 {
-    return m_templates.contains( id ) || m_runtimes.contains( id );
+    if( m_templates.contains( id ) ) {
+        return true;
+    }
+    const auto lock = std::shared_lock( runtimes_lock );
+    return m_runtimes.contains( id );
 }
 
 std::vector<const itype *> Item_factory::all() const
@@ -3735,21 +3760,21 @@ std::vector<const itype *> Item_factory::all() const
         assert( frozen );
     }
 
+    const auto runtimes = get_runtime_types();
     std::vector<const itype *> res;
-    res.reserve( m_templates.size() + m_runtimes.size() );
+    res.reserve( m_templates.size() + runtimes.size() );
 
     for( const auto &e : m_templates ) {
         res.push_back( &e.second );
     }
-    for( const auto &e : m_runtimes ) {
-        res.push_back( e.second.get() );
-    }
+    res.insert( res.end(), runtimes.begin(), runtimes.end() );
 
     return res;
 }
 
 std::vector<const itype *> Item_factory::get_runtime_types() const
 {
+    const auto lock = std::shared_lock( runtimes_lock );
     std::vector<const itype *> res;
     res.reserve( m_runtimes.size() );
     for( const auto &e : m_runtimes ) {
@@ -3775,8 +3800,8 @@ std::vector<const itype *> Item_factory::find( const std::function<bool( const i
             res.push_back( i );
         }
     }
-    for( const auto &e : m_runtimes ) {
-        const itype *i = e.second.get();
+    // Without the lock, because the function can look for a type as well.
+    for( const auto *const i : get_runtime_types() ) {
         if( func( *i ) ) {
             res.push_back( i );
         }
@@ -3787,8 +3812,9 @@ std::vector<const itype *> Item_factory::find( const std::function<bool( const i
 
 itype_id Item_factory::create_artifact_id() const
 {
+    require_game_thread( "the next artifact id" );
     itype_id id;
-    int i = m_runtimes.size();
+    int i = get_runtime_types().size();
     do {
         id = itype_id( string_format( "artifact_%d", i ) );
         ++i;

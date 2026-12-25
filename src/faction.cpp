@@ -11,6 +11,7 @@
 #include "input.h"
 #include "item.h"
 #include "json.h"
+#include "mapgen/shared_write.h"
 #include "math/line.h"
 #include "mtype.h"
 #include "npc.h"
@@ -289,6 +290,7 @@ faction *faction_manager::get( const faction_id &id, const bool complain )
     for( auto &elem : factions ) {
         if( elem.first == id ) {
             if( !elem.second.validated ) {
+                require_game_thread( "a faction read for the first time" );
                 for( const faction_template &fac_temp : npc_factions::all_templates ) {
                     if( fac_temp.id == id ) {
                         elem.second.currency = fac_temp.currency;
@@ -313,6 +315,7 @@ faction *faction_manager::get( const faction_id &id, const bool complain )
     for( const faction_template &elem : npc_factions::all_templates ) {
         // id isn't already in factions map, so load in the template.
         if( elem.id == id ) {
+            require_game_thread( "a new faction" );
             factions[elem.id] = elem;
             if( !factions.empty() ) {
                 factions[elem.id].validated = true;

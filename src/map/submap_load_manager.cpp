@@ -4,6 +4,7 @@
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_cartesian_product.h"
+#include "cata_utility.h"
 #include "clzones.h"
 #include "debug.h"
 #include "engine_client/calculation.h"
@@ -390,7 +391,6 @@ auto submap_load_manager::run_lazy_omt_job(mapbuffer& mb, const tripoint_abs_omt
                 });
         } catch (const overmap_not_ready&) {
             // Nothing of the square is kept. The game thread makes it.
-            outbox = {};
             result.generation.status = mapgen_result_status::needs_main_thread;
         }
     }
@@ -415,6 +415,9 @@ auto submap_load_manager::complete_lazy_omt_result_on_main_thread(
     queue_mapgen_outbox(std::exchange(result.outbox, {}));
     if (!result.generation.needs_main_thread()) { return result; }
 
+    // The square is as old as the job says, whichever thread makes it.
+    const auto now = restore_on_out_of_scope<time_point>(calendar::turn);
+    calendar::turn = result.turn;
     auto& mb = MAPBUFFER_REGISTRY.get(key.first);
     return load_lazy_omt_zlevel_data(
         mb, key.second,
@@ -517,9 +520,9 @@ auto submap_load_manager::start_lazy_omt_job(const omt_key& key) -> lazy_omt_sta
     if (is_omt_zlevel_loaded(mb, key.second)) { return {}; }
 
     // During a replay, load on this thread. The squares then come at the same point of the turn on
-    // any machine.
-    if (get_thread_pool().num_workers() == 0 || replay::active()
-        || is_any_omt_zlevel_loaded(mb, key.second)) {
+    // any machine. Without workers the pool does the job at once, and the loader takes it as any
+    // other.
+    if (replay::active() || is_any_omt_zlevel_loaded(mb, key.second)) {
         auto result = load_lazy_omt_zlevel_data(
             mb, key.second,
             {

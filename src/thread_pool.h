@@ -59,8 +59,9 @@
  *   • overmapbuffer::add_extra() and add_note() ARE safe from generation workers:
  *     after get_om_global() returns, add_extra() acquires extras_mutex_ and a note change
  *     acquires the lock of overmap_notes.
- *   • Auto-note discovery (auto_note_settings) and Lua spawn hooks in place_npc() are
- *     main-thread-only and are skipped on worker threads via is_pool_worker_thread().
+ *   • Auto-note discovery (auto_note_settings) is main-thread-only and is deferred by map jobs.
+ *   • People, missions, artifact types and the liquid of tanks are main-thread-only. A map job that
+ *     reaches them stops at require_game_thread(), and the main thread makes the square.
  */
 class cata_thread_pool
 {

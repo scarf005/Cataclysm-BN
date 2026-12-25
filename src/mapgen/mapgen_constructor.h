@@ -162,6 +162,9 @@ public:
     auto bash_items(const point_omt_ms& p) -> void;
     auto destroy(const point_omt_ms& p) -> void;
 
+    /// The submaps that generate() made and has not put on the map, for whoever may destroy them.
+    [[nodiscard]] auto release_new_submaps() -> std::vector<std::unique_ptr<submap>>;
+
 private:
     auto submap_at(const point_omt_ms& p) const -> submap*;
     auto tile_at(const point_omt_ms& p) const -> std::pair<submap*, point_sm_ms>;

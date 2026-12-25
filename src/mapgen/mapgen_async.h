@@ -4,8 +4,11 @@
 #include "coordinates.h"
 #include "type_id.h"
 
+#include <memory>
 #include <string>
 #include <vector>
+
+class submap;
 
 namespace cata {
 struct lua_state;
@@ -60,6 +63,8 @@ struct mapgen_outbox {
     std::vector<deferred_mapgen_hook> hooks;
     std::vector<deferred_autonote> autonotes;
     std::vector<deferred_zone> zones;
+    /// Squares that the job gave up. Only the main thread may destroy what lies on them.
+    std::vector<std::shared_ptr<submap>> given_up;
 };
 
 /// While it lives, what mapgen defers on this thread goes to the outbox and not to the queues.
@@ -76,6 +81,10 @@ private:
 
 /// The outbox of this thread, or null without a scope.
 auto current_mapgen_outbox() -> mapgen_outbox*;
+
+/// Drops what the job of this thread has left so far, because the main thread makes its square
+/// anew.
+auto give_up_mapgen_job(std::vector<std::unique_ptr<submap>> squares) -> void;
 
 /// Puts what a job left into the queues.
 auto queue_mapgen_outbox(mapgen_outbox outbox) -> void;

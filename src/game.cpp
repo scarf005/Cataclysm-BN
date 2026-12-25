@@ -121,6 +121,7 @@
 #include "map_item_stack.h"
 #include "map_iterator.h"
 #include "map_memory.h"
+#include "mapgen/shared_write.h"
 #include "utils/mapsharing.h"
 #include "event/records.h"
 #include "mcp/mcp_session.h"
@@ -1677,6 +1678,8 @@ bool game::cleanup_at_end()
 {
     auto world_saved = false;
     if( uquit == QUIT_DIED || uquit == QUIT_SUICIDE ) {
+        // A map job that still runs reads overmaps, and its square can bring people and missions.
+        submap_loader.discard_lazy_loads();
         // Put (non-hallucinations) into the overmap so they are not lost.
         for( monster &critter : all_monsters() ) {
             despawn_monster( critter );
@@ -3417,6 +3420,7 @@ int get_convection_temperature( const tripoint_bub_ms &location )
 
 int game::assign_mission_id()
 {
+    require_game_thread( "the next mission id" );
     int ret = next_mission_id;
     next_mission_id++;
     return ret;
@@ -5550,6 +5554,7 @@ void game::reset_light_level()
 //Gets the next free ID, also used for player ID's.
 character_id game::assign_npc_id()
 {
+    require_game_thread( "the next character id" );
     character_id ret = next_npc_id;
     ++next_npc_id;
     return ret;

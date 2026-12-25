@@ -41,6 +41,7 @@
 #include "npc.h"
 #include "options.h"
 #include "output.h"
+#include "overmap/worker_reads.h"
 #include "popup.h"
 #include "profile.h"
 #include "rng.h"
@@ -3108,8 +3109,8 @@ auto mapbuffer::preload_omt(const tripoint_abs_omt& omt_addr) -> bool {
     auto found = false;
     try {
         found = w != nullptr
-                    ? w->borrow_map_omt(dimension_id_.str(), omt_addr, reader)
-                    : g->get_active_world()->read_map_omt(dimension_id_.str(), omt_addr, reader);
+                  ? w->borrow_map_omt(dimension_id_.str(), omt_addr, reader)
+                  : g->get_active_world()->read_map_omt(dimension_id_.str(), omt_addr, reader);
     } catch (const std::exception& err) {
         // The square is lent already, or exp-server could not read it. Either way the saved one may
         // be good, so it is not made anew, which the next save would store over it.
@@ -3203,7 +3204,11 @@ auto mapbuffer::generate_omt(
         } catch (const needs_game_thread& stop) {
             DebugLog(DL::Info, DC::Map)
                 << "The game thread makes " << omt_addr << " because of " << stop.write;
+            give_up_mapgen_job(constructor.release_new_submaps());
             return {.status = mapgen_result_status::needs_main_thread};
+        } catch (const overmap_not_ready&) {
+            give_up_mapgen_job(constructor.release_new_submaps());
+            throw;
         }
         if (generate_result.needs_main_thread()) { return generate_result; }
         if (!generate_result.is_generated()) { return generate_result; }

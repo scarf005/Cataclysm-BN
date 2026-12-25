@@ -89,6 +89,10 @@ mapgen_constructor::mapgen_constructor(mapbuffer& buffer, const tripoint_abs_omt
 
 mapgen_constructor::~mapgen_constructor() = default;
 
+auto mapgen_constructor::release_new_submaps() -> std::vector<std::unique_ptr<submap>> {
+    return std::exchange(owned_submaps_, {});
+}
+
 auto mapgen_constructor::get_abs_omt() const -> tripoint_abs_omt { return abs_offset_; }
 
 auto mapgen_constructor::get_bound_dimension() const -> const dimension_id& {
@@ -794,12 +798,10 @@ auto mapgen_constructor::place_npc(
     temp->spawn_at_precise(split.quotient, split.remainder_tripoint);
     temp->toggle_trait(trait_NPC_STATIC_NPC);
     get_overmapbuffer(get_bound_dimension()).insert_npc(temp);
-    if (!is_pool_worker_thread()) {
-        cata::run_hooks("on_creature_spawn", [&](sol::table& params) {
-            params["creature"] = temp.get();
-        });
-        cata::run_hooks("on_npc_spawn", [&](sol::table& params) { params["npc"] = temp.get(); });
-    }
+    cata::run_hooks("on_creature_spawn", [&](sol::table& params) {
+        params["creature"] = temp.get();
+    });
+    cata::run_hooks("on_npc_spawn", [&](sol::table& params) { params["npc"] = temp.get(); });
     return temp->getID();
 }
 

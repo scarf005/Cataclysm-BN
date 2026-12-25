@@ -12,6 +12,7 @@
 #include "overmap/overmapbuffer_registry.h"
 #include "regional_settings.h"
 #include "rng.h"
+#include "shared_write.h"
 #include "thread_pool.h"
 #include "translations.h"
 #include "type_id_implement.h"
@@ -82,8 +83,9 @@ auto note_extra(const mapgen_constructor& m, const string_id<map_extra>& id) -> 
     omap.add_extra(abs_omt, id);
 
     // auto_note_settings (unordered_sets) is not thread-safe, so autonote
-    // processing is deferred to the main thread when called from a worker.
-    if (!is_pool_worker_thread()) {
+    // processing is deferred to the main thread when called from a map job. Without workers a job
+    // runs on the main thread, and its note waits all the same.
+    if (!is_pool_worker_thread() && !is_worker_mapgen()) {
         auto_notes::auto_note_settings& autoNoteSettings = get_auto_notes_settings();
 
         autoNoteSettings.set_discovered(id);

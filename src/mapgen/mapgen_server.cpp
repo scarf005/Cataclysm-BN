@@ -478,6 +478,26 @@ struct early_squares {
 auto early_mutex = std::mutex{};
 auto early = early_squares{};
 
+/// The answers for squares that a worker gave up. The game thread takes each when it makes the
+/// square.
+struct given_up_square {
+    question asked;
+    nlohmann::json made;
+};
+auto given_up = std::map<std::pair<dimension_id, tripoint_abs_omt>, given_up_square>{};
+
+/// Take the answer that a worker had for the same question.
+auto take_given_up(const dimension_id& dim, const tripoint_abs_omt& pos, const question& asked)
+    -> std::optional<nlohmann::json> {
+    const auto lock = std::scoped_lock(early_mutex);
+    auto found = given_up.extract({dim, pos});
+    if (found.empty() || found.mapped().asked.when != asked.when
+        || found.mapped().asked.square != asked.square) {
+        return std::nullopt;
+    }
+    return std::move(found.mapped().made);
+}
+
 /// Take a square that came early, if the question would still be the same.
 auto take_early(const dimension_id& dim, const tripoint_abs_omt& pos, const question& asked)
     -> std::optional<nlohmann::json> {
@@ -560,6 +580,8 @@ auto ask(
         // Stop before the arguments are claimed and before anything of the answer is used.
         if (is_worker_mapgen() && made.contains("effects")
             && std::ranges::any_of(made.at("effects"), is_shared_write)) {
+            const auto lock = std::scoped_lock(early_mutex);
+            given_up.insert_or_assign({dim, pos}, given_up_square{.asked = asked, .made = made});
             throw needs_game_thread{"an effect of the answer"};
         }
         const auto* near = static_cast<const city*>(nullptr);
@@ -586,7 +608,9 @@ auto ask(
     };
     while (!result) {
         place(omap, pos, square);
-        if (const auto made = take_early(dim, pos, asked)) {
+        auto made = take_given_up(dim, pos, asked);
+        if (!made) { made = take_early(dim, pos, asked); }
+        if (made) {
             calculation::decode_or_fail(name, *made, use);
             continue;
         }
@@ -654,6 +678,10 @@ auto use(const nlohmann::json& findings) -> void {
         debugmsg("No mapgen terrain exists for \"%s\".", terrain.get<std::string>());
     }
     world_findings = findings;
+    {
+        const auto lock = std::scoped_lock(early_mutex);
+        given_up.clear();
+    }
     const auto lock = std::scoped_lock(reported_mutex);
     reported.clear();
 }

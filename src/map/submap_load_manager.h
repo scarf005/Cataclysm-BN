@@ -1,5 +1,6 @@
 #pragma once
 
+#include "calendar.h"
 #include "coordinates.h"
 #include "mapgen/mapgen_async.h"
 #include "mapgen/mapgen_result.h"
@@ -259,6 +260,8 @@ private:
     struct lazy_omt_load_result {
         mapgen_result generation;
         mapgen_outbox outbox;
+        /// The turn of the job. A square that the main thread makes in its place is of that turn.
+        time_point turn = calendar::turn;
 
         auto generated() const -> bool { return generation.is_generated(); }
     };
