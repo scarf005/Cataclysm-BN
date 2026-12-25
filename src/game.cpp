@@ -508,13 +508,15 @@ static constexpr auto log_lines_extension = ".log.jsonl";
 
 /// A world without the file must not get the favourite recipes of the world before. The file has
 /// only a part of the state, such as not the last ammo of each type, so the rest stays for a load of
-/// the same world. `filters` are those of the list of items, which begin with what the file has.
+/// the same world. Without the file it is another world, which only has the name. `filters` are those
+/// of the list of items, which begin with what the file has.
 static auto load_uistate( const bool is_new_game,
                           const std::initializer_list<std::string *> filters ) -> void
 {
     static auto world_of_state = std::string{};
     const auto &world_name = g->get_active_world()->info->world_name;
-    if( is_new_game || world_name != world_of_state ) {
+    if( is_new_game || world_name != world_of_state ||
+        !g->get_active_world()->file_exist( "uistate.json" ) ) {
         uistate = uistatedata();
         std::ranges::for_each( filters, []( std::string * filter ) { filter->clear(); } );
     }

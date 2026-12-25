@@ -24,6 +24,7 @@
 #include "utils/unread_files.h"
 #include "world.h"
 
+#include <filesystem>
 #include <set>
 #include <string>
 
@@ -285,4 +286,9 @@ TEST_CASE("a start takes no favourites from the world before", "[new_game][save]
     CHECK(uistate.favorite_recipes == std::set{favorite});
     CHECK(uistate.hidden_recipes == std::set{hidden});
     CHECK_FALSE(notes.was_discovered(seen));
+    // Deleted and made again, the world has the same name and no favourites.
+    REQUIRE(std::filesystem::remove(first.info.folder_path() + "/uistate.json"));
+    start();
+    CHECK(uistate.favorite_recipes.empty());
+    CHECK(uistate.hidden_recipes.empty());
 }

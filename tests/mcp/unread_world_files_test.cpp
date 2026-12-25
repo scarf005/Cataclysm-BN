@@ -29,6 +29,7 @@
 #include "worldfactory.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -39,6 +40,7 @@
 #include <map>
 #include <memory>
 #include <ranges>
+#include <set>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -55,6 +57,14 @@ struct item_filter_member {
     using type = std::string game::*;
     friend auto native_member(item_filter_member) -> type;
 };
+struct upvote_member {
+    using type = std::string game::*;
+    friend auto native_member(upvote_member) -> type;
+};
+struct downvote_member {
+    using type = std::string game::*;
+    friend auto native_member(downvote_member) -> type;
+};
 /// The player reaches it with a key, and it is private.
 struct quickload_member {
     using type = void (game::*)();
@@ -65,6 +75,8 @@ template <typename Tag, typename Tag::type Member> struct native_test_member {
 };
 template struct native_test_member<quickload_member, &game::quickload>;
 template struct native_test_member<item_filter_member, &game::sFilter>;
+template struct native_test_member<upvote_member, &game::list_item_upvote>;
+template struct native_test_member<downvote_member, &game::list_item_downvote>;
 auto quickload() -> void { (g.get()->*native_member(quickload_member{}))(); }
 
 /// A character with an own name in a world of its own, saved once.
@@ -90,6 +102,24 @@ struct saved_game {
 
     std::string name_before = get_avatar().name;
     format_world place;
+};
+
+/// What the list of items shows, and which items it puts first and last.
+struct item_filters {
+    auto set(const std::string& text) const -> void {
+        for (auto* const filter : all) { *filter = text; }
+    }
+    auto all_are(const std::string& text) const -> bool {
+        return std::ranges::all_of(all, [&](const auto* filter) { return *filter == text; });
+    }
+
+    std::array<std::string*, 3> all =
+        {&(g.get()->*native_member(item_filter_member{})),
+         &(g.get()->*native_member(upvote_member{})),
+         &(g.get()->*native_member(downvote_member{}))};
+    restore_on_out_of_scope<std::string> shown{*all[0]};
+    restore_on_out_of_scope<std::string> first{*all[1]};
+    restore_on_out_of_scope<std::string> last{*all[2]};
 };
 
 auto put(const std::string& path, const std::string& text) -> void {
@@ -881,25 +911,66 @@ TEST_CASE("a load without lists of the player has empty ones", "[save][load][unr
 /// The file has only a part of the state.
 TEST_CASE("the last ammo stays in its world", "[save][load][unread_files]") {
     const auto state = restore_on_out_of_scope<uistatedata>(uistate);
-    auto& filter = g.get()->*native_member(item_filter_member{});
-    const auto filter_before = restore_on_out_of_scope<std::string>(filter);
+    const auto filters = item_filters();
     const auto own = saved_game();
     open_again();
     const auto kind = ammotype("9mm");
     uistate.lastreload[kind] = itype_id("9mm");
     uistate.construction_filter = "wall";
-    filter = "rock";
+    filters.set("rock");
     // It is in the file, which has none.
     uistate.favorite_recipes = {recipe_id("water_clean")};
     quickload();
     CHECK(uistate.lastreload[kind] == itype_id("9mm"));
     CHECK(uistate.construction_filter == "wall");
-    CHECK(filter == "rock");
+    CHECK(filters.all_are("rock"));
     CHECK(uistate.favorite_recipes.empty());
 
     const auto other = saved_game();
     open_again();
     CHECK(uistate.lastreload.empty());
     CHECK(uistate.construction_filter.empty());
-    CHECK(filter.empty());
+    CHECK(filters.all_are(""));
+}
+
+/// A deleted world and a new one can have the same name. The new one has no such file.
+TEST_CASE("a world without lists takes none of its name", "[save][load][unread_files]") {
+    const auto state = restore_on_out_of_scope<uistatedata>(uistate);
+    const auto filters = item_filters();
+    const auto own = saved_game();
+    open_again();
+    const auto kind = ammotype("9mm");
+    uistate.favorite_recipes = {recipe_id("water_clean")};
+    uistate.lastreload[kind] = itype_id("9mm");
+    filters.set("rock");
+    REQUIRE(fs::remove(own.file("uistate.json")));
+    quickload();
+    CHECK(uistate.favorite_recipes.empty());
+    CHECK(uistate.lastreload.empty());
+    CHECK(filters.all_are(""));
+}
+
+/// The load of the other world stops before the lists of the first one are dropped.
+TEST_CASE("a failed load leaves the lists of the world before", "[save][load][unread_files]") {
+    const auto state = restore_on_out_of_scope<uistatedata>(uistate);
+    const auto filters = item_filters();
+    const auto favorites = std::set{recipe_id("water_clean")};
+    const auto kind = ammotype("9mm");
+    const auto first = saved_game();
+    open_again();
+    uistate.favorite_recipes = favorites;
+    REQUIRE(g->save(false));
+    uistate.lastreload[kind] = itype_id("9mm");
+    filters.set("rock");
+    {
+        const auto second = saved_game();
+        const auto save = save_t::from_save_id(get_avatar().get_save_id());
+        g->get_active_world()->reopen();
+        const auto holder = held_file(second.file(".sav"));
+        capture_debugmsg_during([&] { CHECK_FALSE(g->load(save)); });
+    }
+    open_again();
+    CHECK(uistate.favorite_recipes == favorites);
+    CHECK(uistate.lastreload[kind] == itype_id("9mm"));
+    CHECK(filters.all_are("rock"));
 }
