@@ -24,6 +24,7 @@
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "overmap/worker_reads.h"
+#include "scent_map.h"
 #include "sol/sol.hpp"
 #include "state_helpers.h"
 #include "thread_pool.h"
@@ -731,4 +732,32 @@ TEST_CASE("the items of an old square are converted once", "[mapgen]") {
     }
     REQUIRE(births.size() == 1);
     CHECK(births.front() == calendar::turn_zero + 600_turns);
+}
+
+/// A change of z-level clears the scent of every submap while lazy jobs add new ones.
+TEST_CASE("clearing the scent waits for a thread that adds submaps", "[mapgen][thread_pool]") {
+    clear_all_state();
+    if (get_thread_pool().num_workers() == 0) { return; }
+    const auto dim = worker_dimension("scent");
+    const auto pos = tripoint_abs_sm(0, 0, 0);
+    auto sm = std::make_unique<submap>(pos, dim.id);
+    dim.squares().add_submap(pos, sm);
+
+    auto holding = std::promise<void>();
+    auto cleared = std::promise<void>();
+    auto cleared_under_the_lock = false;
+    auto worker = get_thread_pool().submit_returning([&] {
+        // The lock that add_submap() takes is held until this returns.
+        dim.squares().for_each_submap([&](const auto&) {
+            holding.set_value();
+            cleared_under_the_lock =
+                cleared.get_future().wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+        });
+    });
+    holding.get_future().wait();
+    g->scent.reset();
+    cleared.set_value();
+    worker.get();
+
+    CHECK_FALSE(cleared_under_the_lock);
 }

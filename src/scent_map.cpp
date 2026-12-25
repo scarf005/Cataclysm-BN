@@ -87,9 +87,10 @@ auto scent_map::raw_scent_set( int x, int y, int z, int value ) -> void
 
 void scent_map::reset()
 {
-    // Clear scent from all loaded submaps across every dimension.
+    // Clear scent from all loaded submaps across every dimension. Under the lock of each buffer,
+    // because lazy mapgen jobs add submaps meanwhile.
     MAPBUFFER_REGISTRY.for_each( []( const dimension_id &, mapbuffer & buf ) {
-        std::ranges::for_each( buf, []( auto & entry ) {
+        buf.for_each_submap( []( auto & entry ) {
             auto &[raw_pos, sm_ptr] = entry;
             if( sm_ptr && !sm_ptr->is_uniform ) {
                 std::ranges::fill( std::span( &sm_ptr->scent_values[0][0], SEEX * SEEY ), 0 );
