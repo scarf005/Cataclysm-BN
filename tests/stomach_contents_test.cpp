@@ -10,6 +10,7 @@
 #include "units.h"
 #include "utils/string_formatter.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -23,10 +24,16 @@ static void reset_time() {
     p.set_stored_kcal(p.max_stored_kcal());
 }
 
+/// The body changes every 5 minutes. So only the first hour goes by the turn, as in play, and the
+/// rest in steps that long, as for someone who was away.
 static void pass_time(player& p, time_duration amt) {
-    for (auto turns = 1_turns; turns < amt; turns += 1_turns) {
-        calendar::turn += 1_turns;
-        p.update_body();
+    const auto by_turn = calendar::turn + 1_hours;
+    const auto end = calendar::turn + amt - 1_turns;
+    while (calendar::turn < end) {
+        const auto step =
+            calendar::turn < by_turn ? 1_turns : std::min(5_minutes, end - calendar::turn);
+        calendar::turn += step;
+        p.update_body(step);
     }
 }
 
