@@ -487,6 +487,8 @@ void map_memory::forget_far( const tripoint_abs_ms &pos )
     std::erase_if( unread, [&]( const auto & reg ) {
         return !submaps.contains( project_to<coords::sm>( reg ) );
     } );
+    // The save itself may have found a damaged region.
+    tell_unreadable();
 }
 
 void map_memory::clear()

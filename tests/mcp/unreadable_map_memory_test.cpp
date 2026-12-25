@@ -293,3 +293,30 @@ TEST_CASE("a save during a lock leaves the map memory for the next one", "[map_m
     CHECK(you.get_memorized_tile(east).tile == "f_chair");
     CHECK(you.get_memorized_tile(here).tile == "f_table");
 }
+
+/// The save reads the region again and finds the damage, but nobody looks at the region after it.
+TEST_CASE("a save tells of the damaged map memory that it finds", "[map_memory][save]") {
+    const auto own = forgetful(save_format::V1);
+    auto& you = get_avatar();
+    const auto here = you.abs_pos();
+    const auto file = own.file(".mm1/" + document_of(here));
+    you.memorize_tile(here, "f_chair", 0, 0);
+    REQUIRE(g->save(false));
+    you.clear_map_memory();
+    const auto reading = restore_on_out_of_scope(test_mode);
+    test_mode = false;
+    {
+        const auto blocked = closed_file(file);
+        const auto told = capture_debugmsg_during([&] { (void)you.get_memorized_tile(here); });
+        CHECK(told.contains("Failed to load 1 memory map regions"));
+    }
+    std::ofstream(file) << "broken";
+    you.memorize_tile(here, "f_table", 0, 0);
+    const auto told = capture_debugmsg_during([] { REQUIRE(g->save(false)); });
+    CHECK(told.contains("Failed to load 1 memory map regions"));
+    CHECK_FALSE(told.contains("not saved until they can be read"));
+    CHECK(file_exist(file + ".unreadable"));
+    CHECK(capture_debugmsg_during([] { REQUIRE(g->save(false)); }).empty());
+    you.clear_map_memory();
+    CHECK(you.get_memorized_tile(here).tile == "f_table");
+}
