@@ -63,6 +63,31 @@
     "flags": ["BOARDED"],
   },
   {
+    "type": "overmap_terrain",
+    "id": "test_start_people",
+    "name": "start location with people",
+    "sym": "x",
+    "color": "white",
+    "see_cost": 2,
+    "flags": ["NO_ROTATE"],
+  },
+  {
+    "type": "start_location",
+    "id": "test_sloc_people",
+    "name": "People",
+    "terrain": ["test_start_people"],
+  },
+  {
+    "type": "mapgen",
+    "method": "json",
+    "om_terrain": ["test_start_people"],
+    "object": {
+      "fill_ter": "t_floor",
+      "place_npcs": [{ "class": "test_mission_giver", "x": 5, "y": 5 }],
+      "place_zones": [{ "type": "NPC_NO_INVESTIGATE", "faction": "test_faction", "x": [3, 8], "y": [3, 8] }],
+    },
+  },
+  {
     "type": "overmap_special",
     "id": "test_special_args",
     "overmaps": [

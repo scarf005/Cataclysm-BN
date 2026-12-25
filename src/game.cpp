@@ -124,6 +124,7 @@
 #include "messages.h"
 #include "game/mission.h"
 #include "game/mission_assignment.h"
+#include "game/start_rollback.h"
 #include "monattack.h"
 #include "monexamine.h"
 #include "game/monfaction.h"
@@ -1053,9 +1054,10 @@ bool game::start_game()
                                       u.start_location.obj();
     tripoint_abs_omt omtstart = overmap::invalid_tripoint;
 
+    const auto before_maps = start_rollback();
     // Overmap and map seeds include the reroll count. Count each retry, so that the retry generates
     // another map. The game seed stays, because the weather and the forests of saved overmaps use it.
-    const auto query_gen_failed = [this, &recorded_specials]() -> bool {
+    const auto query_gen_failed = [this, &recorded_specials, &before_maps]() -> bool {
         const auto retry = query_yn(
             _( "Try again?\n\nIt may require several attempts until the game finds a valid starting location." ) );
         map_rerolls_ += retry ? 1 : 0;
@@ -1066,6 +1068,7 @@ bool game::start_game()
             MAPBUFFER.clear();
             get_overmapbuffer( current_dimension_id_ ).clear();
             get_overmapbuffer( current_dimension_id_ ).claim_unique_specials( recorded_specials );
+            before_maps.restore();
             // The server holds the notes of the dropped overmaps, and would give them to the new ones.
             try {
                 overmap_notes::discard( current_dimension_id_ );

@@ -8,6 +8,7 @@
 #include "event/kill_tracker.h"
 #include "game.h"
 #include "game/mission_assignment.h"
+#include "game/start_rollback.h"
 #include "inventory.h"
 #include "item.h"
 #include "item/material.h"
@@ -32,6 +33,7 @@
 #include <list>
 #include <memory>
 #include <numeric>
+#include <set>
 #include <unordered_map>
 #include <utility>
 
@@ -118,6 +120,10 @@ auto mission::to_uid_vector(const std::vector<mission*>& vec) -> std::vector<int
 }
 
 void mission::clear_all() { world_missions.clear(); }
+
+auto keep_only_missions(const std::set<int>& ids) -> void {
+    std::erase_if(world_missions, [&](const auto& one) { return !ids.contains(one.first); });
+}
 
 void mission::on_creature_death(Creature& poor_dead_dude) {
     if (poor_dead_dude.is_hallucination()) { return; }
