@@ -164,3 +164,55 @@ TEST_CASE(
     you.magic->select_spell(you);
     CHECK(reads == 1);
 }
+
+/// The pages of the spell menu come and go with the favorites. A client sees the page that BN
+/// names above the list, and turns to another.
+TEST_CASE("the spell menu shows its categories as tabs", "[spell_menu][engine_client_component]") {
+    clear_all_state();
+    const auto guard = screen_guard{};
+    const auto knowing = knowing_guard{};
+    auto& you = get_avatar();
+    for (const auto* const id : {"test_spell_pew", "test_spell_pew_melee"}) {
+        you.magic->learn_spell(spell_id(id), you, true);
+    }
+    const auto tabs = [](const ec::screen_view& screen) {
+        const auto* const found = ec::find_component(*screen.root, "tabs:categories");
+        return found == nullptr
+                 ? std::vector<ec::tab_entry>{}
+                 : std::get<ec::tabs_body>(found->body).tabs;
+    };
+    auto step = 0;
+    client_screen_test::open_stack(
+        [&] { you.magic->select_spell(you); },
+        [&](const auto& snapshot, const ec::screen_view& screen) {
+            switch (step++) {
+                case 0:
+                    CHECK(tabs(screen).empty());
+                    CHECK(spell_rows(screen).size() == 2);
+                    return run_action("TOGGLE_FAVORITE");
+                case 1: {
+                    const auto pages = tabs(screen);
+                    REQUIRE(pages.size() == 2);
+                    CHECK(pages[0].label == "All");
+                    CHECK(pages[0].selected);
+                    CHECK(pages[1].label == "Favorites");
+                    return client_screen_test::
+                        invoke_event(screen, "bn:category:tabs:categories", {.row = pages[1].id});
+                }
+                case 2:
+                    CHECK(tabs(screen)[1].selected);
+                    REQUIRE(spell_rows(screen).size() == 1);
+                    CHECK(spell_rows(screen).front().favorite);
+                    // The last favorite takes its page along.
+                    return run_action("TOGGLE_FAVORITE");
+                case 3:
+                    CHECK(tabs(screen).empty());
+                    CHECK(spell_rows(screen).size() == 2);
+                    return client_screen_test::cancel(snapshot);
+                default:
+                    FAIL("the spell menu outlived its cancel");
+                    return client_screen_test::cancel(snapshot);
+            }
+        });
+    CHECK(step == 4);
+}

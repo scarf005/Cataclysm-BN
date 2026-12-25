@@ -6,18 +6,22 @@
 #include "debug_menu.h"
 #include "game.h"
 #include "inventory.h"
+#include "item.h"
 #include "map/map.h"
 #include "map_helpers.h"
 #include "monster.h"
 #include "mtype.h"
 #include "mutation.h"
 #include "player_helpers.h"
+#include "replay/replay.h"
+#include "replay_scope.h"
 #include "state_helpers.h"
 #include "type_id.h"
 #include "uistate.h"
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -72,6 +76,17 @@ auto fill(const snapshot_t& snapshot, std::string text) -> input_event {
 }
 
 using step = std::function<auto(const snapshot_t&, const screen_view&)->input_event>;
+
+/// Every row of the menu, on all pages of the list.
+auto all_choices() -> std::vector<game_client::interaction_choice> {
+    constexpr auto page = std::size_t{200};
+    auto all = std::vector<game_client::interaction_choice>{};
+    for (;;) {
+        const auto part = game_client::current_interaction({.offset = all.size(), .limit = page});
+        if (part.choices.empty()) { return all; }
+        all.insert(all.end(), part.choices.begin(), part.choices.end());
+    }
+}
 
 /// Opens a menu and answers its inputs with `steps`, one after the other.
 auto play(const std::function<auto()->void>& open, const std::vector<step>& steps) -> void {
@@ -276,4 +291,188 @@ TEST_CASE("the monster wish menu tells and offers what BN does", "[wish][screens
     REQUIRE(spawned != nullptr);
     CHECK(spawned->type->id == mtype_id("mon_zombie"));
     CHECK(spawned->friendly == -1);
+}
+
+/// The filter leaves no row, and the key t read the trait before the first one.
+TEST_CASE("the key of a wish menu without rows does nothing", "[wish][screens][mcp]") {
+    auto& you = get_avatar();
+    const auto none = [](const snapshot_t&, const screen_view& top) {
+        return invoke_event(top, "bn:filter:list:choices", {.text = "no such name"});
+    };
+    SECTION("mutations") {
+        const auto messages = capture_debugmsg_during([&] {
+            play([&] { debug_menu::wishmutate(&you); },
+                 {none,
+                  [](const snapshot_t& snapshot, const screen_view&) {
+                      CHECK(snapshot.choice_total == 0);
+                      return press('t');
+                  },
+                  leave});
+        });
+        CHECK(messages.empty());
+    }
+    SECTION("effects") {
+        play([&] { debug_menu::effect_edit_menu(you); },
+             {none,
+              [](const snapshot_t& snapshot, const screen_view&) {
+                  CHECK(snapshot.choice_total == 0);
+                  return run_action("REMOVE");
+              },
+              leave});
+    }
+}
+
+/// Many items share a name. The client says which row it means by the id of the item.
+TEST_CASE("a wish key takes the row it was pressed on, not its namesake", "[wish][screens][mcp]") {
+    auto twin = std::string{};
+    play([] { debug_menu::wishitem(&get_avatar()); },
+         {
+             [&](const snapshot_t&, const screen_view& top) {
+                 auto first_of = std::map<std::string, std::string>{};
+                 for (const auto& choice : all_choices()) {
+                     if (!first_of.emplace(choice.label, choice.identity).second) {
+                         twin = choice.identity;
+                         break;
+                     }
+                 }
+                 REQUIRE_FALSE(twin.empty());
+                 return invoke_event(top, key_id('f'), {.row = twin});
+             },
+             [&](const snapshot_t& snapshot, const screen_view&) {
+                 CHECK(snapshot.message == "Select a container");
+                 return cancel(snapshot);
+             },
+             [&](const snapshot_t& snapshot, const screen_view&) {
+                 CHECK(highlighted().identity == twin);
+                 return cancel(snapshot);
+             },
+         });
+}
+
+TEST_CASE("a cancelled container question changes no wish", "[wish][screens][mcp]") {
+    const auto ask = [](const std::string& id) -> step {
+        return [id](const snapshot_t&, const screen_view& top) {
+            return invoke_event(top, key_id('f'), {.row = id});
+        };
+    };
+    play([] { debug_menu::wishitem(&get_avatar()); },
+         {
+             ask("item:rock"),
+             leave,
+             [&](const snapshot_t& snapshot, const screen_view& top) {
+                 CHECK(highlighted().identity == "item:rock");
+                 CHECK_FALSE(highlighted().description.contains("rock (in "));
+                 return ask("item:rock")(snapshot, top);
+             },
+             [](const snapshot_t& snapshot, const screen_view&) {
+                 return choose(snapshot, "entry:1");
+             },
+             ask("item:rock"),
+             leave,
+             [](const snapshot_t& snapshot, const screen_view&) {
+                 CHECK(highlighted().description.contains("rock (in "));
+                 return cancel(snapshot);
+             },
+         });
+}
+
+TEST_CASE("the keys for the tabs turn the pages of the item wish menu", "[wish][screens][mcp]") {
+    const auto turn = [](const std::string& action, const std::size_t expected) -> step {
+        return [=](const snapshot_t&, const screen_view& top) {
+            const auto pages = pages_of(top);
+            const auto shown = std::ranges::find(pages, true, &ec::tab_entry::selected);
+            REQUIRE(shown != pages.end());
+            CHECK(shown - pages.begin() == static_cast<std::ptrdiff_t>(expected % pages.size()));
+            // They navigate, so a client draws no buttons for them beside the tabs.
+            CHECK(affordance_of(top, action).role == "navigate");
+            return invoke_event(top, action);
+        };
+    };
+    play([] { debug_menu::wishitem(&get_avatar()); },
+         {
+             turn("NEXT_TAB", 0),
+             turn("NEXT_TAB", 1),
+             turn("PREV_TAB", 2),
+             turn("PREV_TAB", 1),
+             turn("PREV_TAB", 0),
+             [](const snapshot_t& snapshot, const screen_view& top) {
+                 CHECK(pages_of(top).back().selected);
+                 return cancel(snapshot);
+             },
+         });
+}
+
+/// The recorded inputs name rows and pages. Playback asks no client, so they alone must do the
+/// same to a new game.
+TEST_CASE("replays wishes with their rows, pages and keys", "[wish][screens][mcp][replay]") {
+    const auto scope = replay_scope{};
+    const auto dir = scope.root / "replay";
+    auto& you = get_avatar();
+    const auto hearing = trait_id("GOODHEARING");
+    const auto rock = std::string("item:rock");
+    const auto steps = std::vector<step>{
+        [&](const snapshot_t&, const screen_view& top) {
+            return invoke_event(top, key_id('t'), {.row = "mutation:GOODHEARING"});
+        },
+        leave,
+        [](const snapshot_t&, const screen_view& top) {
+            return invoke_event(top, show_page, {.row = "category:1"});
+        },
+        [](const snapshot_t&, const screen_view& top) {
+            return invoke_event(top, show_page, {.row = "category:0"});
+        },
+        [&](const snapshot_t&, const screen_view& top) {
+            return invoke_event(top, select_row, {.row = rock});
+        },
+        [&](const snapshot_t&, const screen_view& top) {
+            return invoke_event(top, key_id('f'), {.row = rock});
+        },
+        [](const snapshot_t& snapshot, const screen_view&) { return choose(snapshot, "entry:1"); },
+        [&](const snapshot_t&, const screen_view& top) {
+            return invoke_event(top, choose_row, {.row = rock});
+        },
+        [](const snapshot_t& snapshot, const screen_view&) { return fill(snapshot, "3"); },
+        leave,
+    };
+    struct result {
+        bool is_base_trait = false;
+        std::vector<std::string> items;
+        auto operator==(const result&) const -> bool = default;
+    };
+    const auto run = [&](const bool is_recording) {
+        clear_all_state();
+        clear_map();
+        clear_character(you, false);
+        you.set_mutation(hearing);
+        const auto state = restore_on_out_of_scope<uistatedata>(uistate);
+        uistate = uistatedata{};
+        const auto guard = screen_guard{};
+        auto at = std::size_t{0};
+        game_client::memory::set_input_provider([&](const int /*timeout*/) {
+            // Playback reads the client only to wait as long as the player did.
+            if (!is_recording) { return input_event(0, input_event_t::timeout); }
+            CAPTURE(at);
+            REQUIRE(at < steps.size());
+            return steps[at++](game_client::current_interaction(), top_screen_now());
+        });
+        replay::start();
+        debug_menu::wishmutate(&you);
+        debug_menu::wishitem(&you);
+        CHECK(replay::active());
+        replay::stop();
+        CHECK(at == (is_recording ? steps.size() : 0));
+        auto done = result{.is_base_trait = you.has_base_trait(hearing)};
+        // A character without pockets drops them.
+        for (const auto* const carried : you.inv_dump()) { done.items.push_back(carried->tname()); }
+        for (const auto* const dropped : get_map().i_at(you.bub_pos())) {
+            done.items.push_back(dropped->tname());
+        }
+        return done;
+    };
+    REQUIRE(replay::record_to(dir, "w"));
+    const auto recorded = run(true);
+    CHECK(recorded.is_base_trait);
+    CHECK(recorded.items.size() >= 3);
+    REQUIRE(replay::play_from(dir));
+    CHECK(run(false) == recorded);
 }
