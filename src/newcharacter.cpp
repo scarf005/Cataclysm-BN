@@ -50,6 +50,7 @@
 #include "martialarts.h"
 #include "math/rng_scope.h"
 #include "monster.h"
+#include "morale.h"
 #include "mutation.h"
 #include "name.h"
 #include "npc_class.h"
@@ -680,6 +681,13 @@ bool avatar::create( character_type type, const std::string &tempname )
 void avatar::begin( const character_type type )
 {
     recalc_hp();
+
+    // A template can have a trait without its lasting morale: exp-server rolls the traits, and the
+    // list of morale that was read after them is still empty. Give each trait its morale again.
+    for( const trait_id &mut : get_mutations() ) {
+        morale->on_mutation_loss( mut );
+        morale->on_mutation_gain( mut );
+    }
 
     remove_primary_weapon( );
 

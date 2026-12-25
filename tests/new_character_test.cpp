@@ -7,6 +7,7 @@
 #include "item.h"
 #include "itype.h"
 #include "json.h"
+#include "morale_types.h"
 #include "mutation.h"
 #include "newcharacter.h"
 #include "options_helpers.h"
@@ -24,6 +25,7 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -202,6 +204,47 @@ TEST_CASE("exp_server_rolls_characters", "[new_character]") {
     REQUIRE(creation::roll(ch, points, {.any_name = true}));
     CHECK(ch.name != "Ada");
     CHECK_FALSE(creation::reroll(ch, points, "CONFIRM"));
+}
+
+/// Starts a character from what a roll of exp-server gives: a trait, and an empty list of morale.
+/// Before the fix, the morale of the trait was missing, and the first turn of an Optimist or of a
+/// character with a bad temper showed "Morale: morale_perm_optimist (9) is inconsistent".
+/// Does so for each trait that morale reacts to and checks morale as the first turn does.
+TEST_CASE("a_new_character_starts_with_the_morale_of_its_traits", "[new_character][morale]") {
+    clear_all_state();
+    const auto old_scenario = restore_on_out_of_scope<const scenario*>(g->scen);
+    g->scen = scenario::generic();
+    const auto trait =
+        GENERATE("BADTEMPER", "CENOBITE", "FLOWERS", "LEAVES2", "LEAVES3", "MASOCHIST",
+                 "MASOCHIST_MED", "OPTIMISTIC", "ROOTS1", "ROOTS2", "ROOTS3", "UNSTYLISH");
+    CAPTURE(trait);
+    REQUIRE(trait_id(trait).is_valid());
+
+    auto out = std::ostringstream{};
+    auto writer = JsonOut(out);
+    avatar().write_template(writer, points_left{});
+    auto rolled = nlohmann::json::parse(out.str());
+    auto& person = rolled.at(1);
+    REQUIRE(person.at("morale").empty());
+    person["traits"].push_back(trait);
+    person["mutations"][trait] = {{"key", 32}, {"charge", 0}, {"powered", false}};
+
+    auto text = std::istringstream(rolled.dump());
+    auto reader = JsonIn(text);
+    avatar& ch = get_avatar();
+    auto original = std::exchange(ch, avatar());
+    const auto restore = on_out_of_scope([&] { get_avatar() = std::move(original); });
+    auto points = points_left{};
+    ch.read_template(reader, points);
+    ch.prof = profession::generic();
+    ch.set_body();
+    REQUIRE(ch.has_trait(trait_id(trait)));
+    ch.begin(character_type::NOW);
+
+    CHECK(ch.check_and_recover_morale());
+    const auto is = [&](const std::string& id) { return id == trait; };
+    CHECK(ch.get_morale(MORALE_PERM_OPTIMIST) == (is("OPTIMISTIC") ? 9 : 0));
+    CHECK(ch.get_morale(morale_type("morale_perm_badtemper")) == (is("BADTEMPER") ? -9 : 0));
 }
 
 /// Transferred characters start on the overview. It has no appearance reroll.
