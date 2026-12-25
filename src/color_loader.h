@@ -68,17 +68,21 @@ class color_loader
                 copy_file( default_path, custom_path );
             }
 
+            const auto use_loaded_colors = [&]() {
+                for( size_t c = 0; c < main_color_names().size(); c++ ) {
+                    windowsPalette[c] = ccolor( main_color_names()[c] );
+                }
+            };
             try {
                 load_colorfile( custom_path );
-            } catch( const JsonError &err ) {
+                // Throws at a file that has no colors.
+                use_loaded_colors();
+            } catch( const std::exception &err ) {
                 debugmsg( "Failed to load color data from \"%s\": %s", custom_path, err.what() );
 
                 // this should succeed, otherwise the installation is botched
                 load_colorfile( default_path );
-            }
-
-            for( size_t c = 0; c < main_color_names().size(); c++ ) {
-                windowsPalette[c] = ccolor( main_color_names()[c] );
+                use_loaded_colors();
             }
         }
 };

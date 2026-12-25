@@ -1,5 +1,6 @@
 #pragma once
 
+#include <iosfwd>
 #include <optional>
 #include <string>
 
@@ -16,6 +17,11 @@ auto keep_unread_file(const std::string& path) -> void;
 /// Moves a damaged file to where keep_unread_file() would copy it, and returns that place. If it
 /// cannot, the file stays and is noted.
 auto set_aside_damaged_file(const std::string& path) -> std::optional<std::string>;
+
+/// Call it after a reader of JSON. JsonIn::read() returns false at damage, and a reader that does
+/// not look at that keeps an empty list. Throws if the text breaks off or the reader left some of
+/// it.
+auto check_read_to_end(std::istream& in, const std::string& path) -> void;
 
 /// All of a file. Throws if it cannot be read to its end.
 auto whole_file(const std::string& path) -> std::string;

@@ -2,6 +2,7 @@
 
 #include "filesystem.h"
 #include "fstream_utils.h"
+#include "json.h"
 #include "translations.h"
 #include "utils/file_access.h"
 
@@ -58,6 +59,30 @@ auto set_aside_damaged_file(const std::string& path) -> std::optional<std::strin
     } catch (const std::exception&) { return std::nullopt; }
     forget_unread_file(path);
     return place;
+}
+
+auto check_read_to_end(std::istream& in, const std::string& path) -> void {
+    const auto place = [&] {
+        return in.rdbuf()->pubseekoff(0, std::ios_base::cur, std::ios_base::in);
+    };
+    // An object that ends the text leaves the stream failed, and then the place says nothing.
+    const auto is_known = !in.fail();
+    const auto stopped = place();
+    in.clear();
+    in.seekg(0);
+    auto json = JsonIn(in, path);
+    json.skip_value();
+    const auto end = place();
+    in.clear();
+    if (!is_known || stopped >= end) { return; }
+    in.seekg(stopped);
+    auto rest = std::string(static_cast<size_t>(end - stopped), ' ');
+    in.read(rest.data(), static_cast<std::streamsize>(rest.size()));
+    // A reader can stop before the end of a list that it knows the length of.
+    if (rest.find_first_not_of(" \t\r\n]}") == std::string::npos) { return; }
+    in.clear();
+    in.seekg(stopped);
+    json.error("this is not what the game expects here");
 }
 
 auto whole_file(const std::string& path) -> std::string {

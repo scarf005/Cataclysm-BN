@@ -32,10 +32,12 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
 #include <ranges>
 #include <string>
 #include <system_error>
+#include <vector>
 
 namespace ec = engine_client;
 using namespace client_screen_test;
@@ -668,4 +670,103 @@ TEST_CASE("the time of a save with 10,000 objects of a mod", "[.][lua_save_time]
     const auto first = time_of_save();
     const auto second = time_of_save();
     WARN("without: " << without << " s, first: " << first << " s, second: " << second << " s");
+}
+
+namespace {
+
+/// Every plain file of the world, so that a new one cannot be forgotten.
+auto files_of(const saved_game& own) -> std::vector<fs::path> {
+    auto files = std::vector<fs::path>{};
+    for (const auto& entry : fs::recursive_directory_iterator(own.place.info.folder_path())) {
+        const auto name = entry.path().filename().string();
+        // exp-server checks and repairs the databases itself.
+        if (entry.is_regular_file() && !name.contains(".sqlite3") && entry.file_size() > 0) {
+            files.push_back(entry.path());
+        }
+    }
+    return files;
+}
+
+auto has_copy(const fs::path& path, const std::string& text) -> bool {
+    return std::ranges::
+        any_of(fs::directory_iterator(path.parent_path()), [&](const fs::directory_entry& entry) {
+            return entry.path().string().starts_with(path.string() + ".unreadable")
+                && bytes(entry.path().string()) == text;
+        });
+}
+
+} // namespace
+
+/// The zones were lost without a word. Such a file stops the load, or a save keeps a copy of it.
+TEST_CASE(
+    "no damaged file of a world is replaced without a word and a copy",
+    "[save][load][unread_files]") {
+    const auto own = saved_game();
+    const auto save = [] { return g->save(false) && zone_manager::get_manager().save_zones(); };
+    REQUIRE(save());
+    const auto files = files_of(own);
+    // Some of those that the game writes for each character and each world.
+    for (const auto* const name :
+         {".sav", ".zones.json", ".apu.json", ".ano.json", ".sfm.json", "uistate.json",
+          "master.gsav", "lua_state.json"}) {
+        CAPTURE(name);
+        REQUIRE(
+            std::ranges::contains(files, fs::path(own.file(name)).filename(), [](const auto& path) {
+                return path.filename();
+            }));
+    }
+    auto& you = get_avatar();
+    for (const auto* const form : {"cut off", "another form", "empty"}) {
+        auto good = std::map<fs::path, std::string>{};
+        auto damaged = std::map<fs::path, std::string>{};
+        for (const auto& path : files) {
+            CAPTURE(form, path.filename().string());
+            const auto text = bytes(path.string());
+            const auto is_text = form == std::string("another form");
+            const auto bad =
+                is_text ? std::string(R"("text")")
+                : form == std::string("empty")
+                    ? std::string{}
+                    : text.substr(0, text.size() / 2);
+            put(path.string(), bad);
+            you.name = "playing";
+            auto is_ready = false;
+            auto shown = popups_of([&] {
+                is_ready = g->get_active_world()->ready_to_load(you.get_save_id());
+            });
+            const auto name = path.filename().string();
+            if (is_ready && is_text && (name.ends_with(".gsav") || name == "lua_state.json")) {
+                // Only the load itself can tell that these are not what they should be.
+                capture_debugmsg_during([&] { shown = popups_of(quickload); });
+                is_ready = you.name == "saved";
+                g->clear_failed_load_save_block();
+            }
+            if (is_ready) {
+                good.emplace(path, text);
+                damaged.emplace(path, bad);
+                continue;
+            }
+            CHECK(shown.contains(name));
+            CHECK(bytes(path.string()) == bad);
+            put(path.string(), text);
+        }
+        // The others in one go, because a load takes long.
+        you.name = "playing";
+        auto shown = std::string{};
+        const auto told = capture_debugmsg_during([&] { shown = popups_of(quickload); });
+        CHECK(you.name == "saved");
+        CHECK(save());
+        for (const auto& [path, bad] : damaged) {
+            CAPTURE(form, path.filename().string(), told, shown);
+            if (bytes(path.string()) != bad) {
+                const auto name = path.filename().string();
+                CHECK((told.contains(name) || shown.contains(name)));
+                // An empty file has nothing to keep.
+                CHECK((bad.empty() || has_copy(path, bad)));
+            }
+            put(path.string(), good.at(path));
+        }
+        g->get_active_world()->reopen();
+        REQUIRE(g->load(save_t::from_save_id(you.get_save_id())));
+    }
 }

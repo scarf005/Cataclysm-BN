@@ -4358,8 +4358,7 @@ bool game::load( const save_t &name )
     get_auto_notes_settings().load();   // Load character auto notes settings
     get_safemode().load_character(); // Load character safemode rules
     zone_manager::get_manager().load_zones(); // Load character world zones
-    get_active_world()->read_from_file( "uistate.json", []( std::istream & stream ) {
-        JsonIn jsin( stream );
+    get_active_world()->read_from_file_json( "uistate.json", []( JsonIn & jsin ) {
         uistate.deserialize( jsin );
     }, true );
     reload_npcs();

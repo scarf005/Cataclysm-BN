@@ -559,6 +559,7 @@ bool read_from_file_json( const std::string &path, file_read_json_fn reader, boo
     return read_from_file( path, [&]( std::istream & fin ) {
         JsonIn jsin( fin, path );
         reader( jsin );
+        check_read_to_end( fin, path );
     }, optional );
 }
 

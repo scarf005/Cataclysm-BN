@@ -1602,7 +1602,9 @@ void zone_manager::serialize( JsonOut &json ) const
 
 void zone_manager::deserialize( JsonIn &jsin )
 {
-    jsin.read( zones );
+    // Those of the character before must not stay if the file has something else than a list.
+    zones.clear();
+    jsin.read( zones, true );
     zones.erase( std::remove_if( zones.begin(), zones.end(),
     [this]( const zone_data & it ) -> bool {
         const zone_type_id zone_type = it.get_type();
@@ -1692,8 +1694,7 @@ bool zone_manager::save_zones()
 
 void zone_manager::load_zones()
 {
-    g->get_active_world()->read_from_player_file( ".zones.json", [&]( std::istream & fin ) {
-        JsonIn jsin( fin );
+    g->get_active_world()->read_from_player_file_json( ".zones.json", [&]( JsonIn & jsin ) {
         deserialize( jsin );
     }, true );
     revert_vzones();

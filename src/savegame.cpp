@@ -458,22 +458,18 @@ auto game::unserialize( std::istream &fin ) -> bool
 ///// quick shortcuts
 void game::load_shortcuts( std::istream &fin )
 {
+    // Whoever opened the file tells of an error, and keeps a copy of the file.
     JsonIn jsin( fin );
-    try {
-        JsonObject data = jsin.get_object();
+    JsonObject data = jsin.get_object();
 
-        if( get_option<bool>( "ANDROID_SHORTCUT_PERSISTENCE" ) ) {
-            quick_shortcuts_map.clear();
-            for( const JsonMember &member : data.get_object( "quick_shortcuts" ) ) {
-                std::list<input_event> &qslist = quick_shortcuts_map[member.name()];
-                for( const int i : member.get_array() ) {
-                    qslist.push_back( input_event( i, input_event_t::keyboard ) );
-                }
+    if( get_option<bool>( "ANDROID_SHORTCUT_PERSISTENCE" ) ) {
+        quick_shortcuts_map.clear();
+        for( const JsonMember &member : data.get_object( "quick_shortcuts" ) ) {
+            std::list<input_event> &qslist = quick_shortcuts_map[member.name()];
+            for( const int i : member.get_array() ) {
+                qslist.push_back( input_event( i, input_event_t::keyboard ) );
             }
         }
-    } catch( const JsonError &jsonerr ) {
-        debugmsg( "Bad shortcuts json\n%s", jsonerr.c_str() );
-        return;
     }
 }
 

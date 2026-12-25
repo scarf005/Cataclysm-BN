@@ -7,16 +7,21 @@
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "input.h"
+#include "mod_manager.h"
 #include "options.h"
 #include "panels.h"
+#include "preload_config.h"
 #include "safemode_ui.h"
 #include "utils/path_info.h"
 #include "utils/unread_files.h"
+#include "worldfactory.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -70,8 +75,9 @@ struct file_as_it_was {
     ~file_as_it_was() {
         auto error = std::error_code{};
         fs::remove(kind.path, error);
-        fs::remove(kind.path + ".unreadable", error);
-        fs::remove(kind.path + ".unreadable.2", error);
+        for (const auto* const number : {"", ".2", ".3"}) {
+            fs::remove(kind.path + ".unreadable" + number, error);
+        }
         if (before) { std::ofstream(kind.path, std::ios::binary) << *before; }
         forget_unread_file(kind.path);
         kind.load();
@@ -87,6 +93,13 @@ template <typename Tag, typename Tag::type Member> struct native_test_member {
     friend auto native_member(Tag /*tag*/) -> typename Tag::type { return Member; }
 };
 template struct native_test_member<save_panels_member, &panel_manager::save>;
+
+/// The start of the game calls it, and it is private.
+struct load_last_world_member {
+    using type = void (worldfactory::*)();
+    friend auto native_member(load_last_world_member) -> type;
+};
+template struct native_test_member<load_last_world_member, &worldfactory::load_last_world_info>;
 
 /// The player reaches it with the menu of the keys, and it is private.
 struct add_key_member {
@@ -115,6 +128,14 @@ auto file_kinds() -> std::vector<file_kind> {
          [] { inp_mngr.save(); }},
         {"colours", PATH_INFO::custom_colors(), [] { get_all_colors().load_custom(); },
          [] { rewrite(PATH_INFO::custom_colors()); }},
+        {"last world", PATH_INFO::lastworld(),
+         [] { (world_generator.get()->*native_member(load_last_world_member{}))(); },
+         [] { world_generator->save_last_world_info(); }},
+        {"default mods", PATH_INFO::mods_user_default(),
+         [] { mod_management::load_mod_list(PATH_INFO::mods_user_default()); },
+         [] { mod_management::save_mod_list({mod_id("bn")}, PATH_INFO::mods_user_default()); }},
+        {"preload", PATH_INFO::preload(), [] { preload_config::load(); },
+         [] { preload_config::save(); }},
         {"panels", PATH_INFO::panel_options(), [] { panel_manager::get_manager().init(); },
          [] { (panel_manager::get_manager().*native_member(save_panels_member{}))(); }},
     };
@@ -168,9 +189,10 @@ TEST_CASE("settings that cannot be used are not lost", "[save][unread_files]") {
         CHECK(bytes(path));
         CHECK_FALSE(file_exist(copy));
 
-        // Damaged, twice. The first copy stays.
+        // Cut off, twice, and JSON of another form. The first copy stays.
         for (const auto& [text, kept] :
-             {std::pair("[{ first", copy), std::pair("[{ second", copy + ".2")}) {
+             {std::pair("[{ first", copy), std::pair("[{ second", copy + ".2"),
+              std::pair("\"text\"", copy + ".3")}) {
             put(path, text);
             CHECK(capture_debugmsg_during([&] { kind.load(); }).contains(path));
             kind.save();
@@ -259,6 +281,25 @@ TEST_CASE("damaged keybindings leave the default keys", "[save][keybindings][unr
     CHECK(fight_keys() == std::vector{tab.front(), static_cast<int>('q')});
     CHECK(bytes(copy) == damaged);
     CHECK_FALSE(bytes(copy + ".2"));
+}
+
+/// A new file needs an entry in file_kinds(), so that the case above asks what damage to it does.
+TEST_CASE("each settings file of the game is one that is tested", "[save][unread_files]") {
+    const auto kinds = file_kinds();
+    auto before = std::vector<std::unique_ptr<file_as_it_was>>{};
+    for (const auto& kind : kinds) {
+        before.push_back(std::make_unique<file_as_it_was>(kind));
+        kind.save();
+    }
+    for (const auto& entry : fs::directory_iterator(PATH_INFO::config_dir())) {
+        const auto name = entry.path().filename();
+        // The game writes the colors of the terminal only if there are none.
+        if (name.extension() != ".json" || name == "base_colors.json") { continue; }
+        CAPTURE(name.string());
+        CHECK(std::ranges::any_of(kinds, [&](const file_kind& kind) {
+            return fs::path(kind.path).filename() == name;
+        }));
+    }
 }
 
 /// The name of the copy leaves no room for that of its temporary file.

@@ -473,20 +473,11 @@ void worldfactory::remove_world( const std::string &worldname )
 
 void worldfactory::load_last_world_info()
 {
-    cata_ifstream file = std::move( cata_ifstream().mode( cata_ios_mode::binary ).open(
-                                        PATH_INFO::lastworld() ) );
-    if( !file.is_open() ) {
-        return;
-    }
-
-    JsonIn jsin( *file, PATH_INFO::lastworld() );
-    try {
+    read_from_file_json( PATH_INFO::lastworld(), [&]( JsonIn & jsin ) {
         JsonObject data = jsin.get_object();
         last_world_name = data.get_string( "world_name" );
         last_character_name = data.get_string( "character_name" );
-    } catch( const std::exception &e ) {
-        debugmsg( e.what() );
-    }
+    }, true );
 }
 
 void worldfactory::save_last_world_info()
