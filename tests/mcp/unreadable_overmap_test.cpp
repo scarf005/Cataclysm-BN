@@ -13,6 +13,7 @@
 #include "npc.h"
 #include "npc_class.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_place.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "state_helpers.h"
@@ -282,4 +283,28 @@ TEST_CASE("a damaged seen file does not close its overmap", "[overmap][save]") {
 
     CAPTURE(told);
     CHECK_FALSE(overmaps.get(point_abs_om()).failed_to_load());
+}
+
+/// Nothing that comes onto such an overmap is saved. A unique special placed there counted as
+/// placed in the save, and the world had it nowhere.
+TEST_CASE("no special is placed on an unreadable overmap", "[overmap][save]") {
+    clear_all_state();
+    const auto neighbour = unreadable_neighbour();
+    auto& overmaps = unreadable_neighbour::overmaps();
+    const auto special = overmap_special_id("LMOE Shelter Safe");
+    // The start overmap can have it already.
+    overmaps.release_unique_specials({special});
+    const auto in = [](const point_abs_om& om) {
+        return project_combine(om, tripoint_om_omt(90, 90, 0));
+    };
+
+    CHECK_FALSE(overmaps.place_special_at(
+        {.special = special, .places = {in(unreadable_neighbour::west)}}));
+    CHECK_FALSE(overmaps.place_special_near(
+        {.center = in(unreadable_neighbour::west), .max_radius = 10, .special = special}));
+    CHECK_FALSE(overmaps.contains_unique_special(special));
+
+    CHECK(overmaps.place_special_at(
+        {.special = special, .places = {in(unreadable_neighbour::home)}}));
+    CHECK(overmaps.contains_unique_special(special));
 }

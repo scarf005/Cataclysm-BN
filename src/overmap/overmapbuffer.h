@@ -536,7 +536,7 @@ public:
     auto place_special_near(const special_search& search) -> std::optional<placed_special>;
 
 private:
-    auto place_special(nlohmann::json request, const std::vector<overmap*>& oms)
+    auto place_special(nlohmann::json request, std::vector<overmap*> oms)
         -> std::optional<placed_special>;
 
     dimension_id dimension_id_;

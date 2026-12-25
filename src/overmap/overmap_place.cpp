@@ -182,8 +182,13 @@ auto overmap_server::options() -> json {
     };
 }
 
-auto overmapbuffer::place_special(json request, const std::vector<overmap*>& oms)
+auto overmapbuffer::place_special(json request, std::vector<overmap*> oms)
     -> std::optional<placed_special> {
+    const auto is_search = request["place"].contains("near");
+    // An overmap that failed to load is never saved. The save would keep that a unique special
+    // exists, or a mission its target, and not the place itself.
+    const auto closed = std::erase_if(oms, [](const auto* om) { return om->failed_to_load(); });
+    if (oms.empty() || (closed && !is_search)) { return std::nullopt; }
     request["content"] = mapgen_server::content_of(
         world_generator->active_world->info->active_mod_order);
     request["options"] = overmap_server::options();
@@ -191,7 +196,6 @@ auto overmapbuffer::place_special(json request, const std::vector<overmap*>& oms
     request["dimension"] = dimension_id_.str();
     request["unique_specials"] = unique_specials();
 
-    const auto is_search = request["place"].contains("near");
     const auto apply = [&](const json& answer) -> std::optional<placed_special> {
         if (answer.at("special").is_null()) { return std::nullopt; }
         auto result = placed_special{
