@@ -313,6 +313,18 @@ TEST_CASE("a load does not link a vehicle that has no tow cable", "[map][vehicle
     CHECK(second.tow_data.get_towed_by() == nullptr);
 }
 
+TEST_CASE("a load does not link a vehicle to itself", "[map][vehicle]") {
+    const auto start = map_place();
+    const auto place = middle_square() + tripoint_rel_ms(8, 3, 0);
+    auto& veh = put_vehicle(place, true);
+    veh.tow_data.other_towing_point = abs_to_map_local(start.here, place);
+
+    g->validate_linked_vehicles();
+
+    CHECK(veh.tow_data.get_towed() == nullptr);
+    CHECK(veh.tow_data.get_towed_by() == nullptr);
+}
+
 /// A vehicle that rolls off the map stays listed until the map moves. Its square can leave the
 /// memory before that, and the next turn read the vehicle.
 TEST_CASE("the map forgets a vehicle that rolled away and left the memory", "[map][vehicle]") {

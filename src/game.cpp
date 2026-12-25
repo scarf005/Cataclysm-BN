@@ -3436,7 +3436,7 @@ void game::validate_linked_vehicles()
         if( v->tow_data.other_towing_point != tripoint_bub_ms::zero() ) {
             vehicle *other_v = veh_pointer_or_null( m.veh_at( v->tow_data.other_towing_point ) );
             // The point is that of an earlier save or bubble, so another vehicle can be there now.
-            if( other_v && v->has_tow_attached() && other_v->has_tow_attached() ) {
+            if( other_v && other_v != v && v->has_tow_attached() && other_v->has_tow_attached() ) {
                 // the other vehicle is towing us.
                 v->tow_data.set_towing( other_v, v );
                 v->tow_data.other_towing_point = tripoint_bub_ms::zero();
