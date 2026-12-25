@@ -25,7 +25,8 @@ static void reset_time() {
 }
 
 /// The body changes every 5 minutes. So only the first hour goes by the turn, as in play, and the
-/// rest in steps that long, as for someone who was away.
+/// rest in steps that long, as for someone who was away. A fault that takes a little in every call
+/// then counts 3876 times in a day and not 86399 times, so a small one can pass here.
 static void pass_time(player& p, time_duration amt) {
     const auto by_turn = calendar::turn + 1_hours;
     const auto end = calendar::turn + amt - 1_turns;

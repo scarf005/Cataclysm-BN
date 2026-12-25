@@ -1017,6 +1017,7 @@ TEST_CASE("the morale of a long absence goes in several requests", "[calculation
     const auto forget = on_out_of_scope([] { forked_process::forget_moods(); });
     auto requests = 0;
     auto told = size_t{0};
+    auto largest = size_t{0};
     const auto server = scripted_server([&](const json& request) {
         if (request.at("method") == "morale.open/1") {
             const auto opened =
@@ -1024,7 +1025,9 @@ TEST_CASE("the morale of a long absence goes in several requests", "[calculation
             return line_of(request, {{"result", opened}});
         }
         ++requests;
-        told += request.at("params").at("changes").size();
+        const auto changes = request.at("params").at("changes").size();
+        told += changes;
+        largest = std::max(largest, changes);
         const auto mood =
             json{{"level", 0}, {"values", json::array()}, {"problems", json::array()}};
         return line_of(request, {{"result", {{"mood", mood}}}});
@@ -1036,6 +1039,7 @@ TEST_CASE("the morale of a long absence goes in several requests", "[calculation
     CHECK(mood.get_level() == 0);
     CHECK(requests > 1);
     CHECK(told == 2500);
+    CHECK(largest <= 1000);
 }
 
 /// Mods name weather types and patterns, and nothing checks that these names are UTF-8.

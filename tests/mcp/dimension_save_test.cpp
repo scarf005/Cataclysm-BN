@@ -117,8 +117,9 @@ auto put_water(int charges) -> tripoint_abs_omt {
     here.furn_set(tank_place(), furn_str_id("test_fluid_tank"));
     fluid_grid::load(here);
     const auto at = project_to<coords::omt>(map_local_to_abs(here, tank_place()));
-    REQUIRE(fluid_grid::add_grid_connection(at, at + point_east));
-    REQUIRE(fluid_grid::add_liquid_charges(at, itype_id("water"), charges) == charges);
+    // The steps of a case go on after a failure here, so that each says what it finds.
+    CHECK(fluid_grid::add_grid_connection(at, at + point_east));
+    CHECK(fluid_grid::add_liquid_charges(at, itype_id("water"), charges) == charges);
     return at;
 }
 
