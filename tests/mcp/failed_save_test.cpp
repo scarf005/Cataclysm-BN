@@ -18,6 +18,7 @@
 #include "loading_ui.h"
 #include "map/map.h"
 #include "map/submap_load_manager.h"
+#include "map/unread_land.h"
 #include "map_helpers.h"
 #include "mapgen/mapgen_async.h"
 #include "messages.h"
@@ -266,6 +267,39 @@ TEST_CASE("a favourite recipe outlives the character", "[save][death]") {
                    return input_event(KEY_ESCAPE, input_event_t::keyboard);
                });
     CHECK(whole_file(path).contains("water_clean"));
+}
+
+/// The death save is a save of its own, which the game must refuse beside an unread square too.
+TEST_CASE("a death beside an unread square is not saved", "[save][death][unread]") {
+    clear_all_state();
+    g->place_player_overmap(tripoint_abs_omt::zero());
+    const auto game_end = end_of_game{};
+    const auto standing = on_out_of_scope([] { unread_land::new_game(); });
+    unread_land::stand_on();
+
+    const auto screen = screen_guard{};
+    g->uquit = QUIT_DIED;
+    auto told = false;
+    auto asked = false;
+    open_stack(
+        [] { g->cleanup_at_end(); },
+        [&](const snapshot_t&, const screen_view& top) -> input_event {
+            const auto shown = top_json().dump();
+            told = told || shown.find("Part of the saved map") != std::string::npos;
+            // Trying again cannot help, so that is not asked. The end of a world asks its own
+            // question.
+            asked = asked || shown.find("The world is not saved") != std::string::npos;
+            if (std::ranges::contains(top.affordances, "NO", &engine_client::affordance::id)) {
+                return run_action("NO");
+            }
+            return input_event(KEY_ESCAPE, input_event_t::keyboard);
+        });
+    CHECK(told);
+    CHECK_FALSE(asked);
+    const auto files = fs::recursive_directory_iterator(game_end.memorials);
+    CHECK(std::ranges::none_of(files, [](const auto& entry) {
+        return entry.path().extension() == ".txt";
+    }));
 }
 
 /// Map squares that are still queued at death can add auto notes. The server takes no note while a

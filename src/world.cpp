@@ -1,5 +1,6 @@
 #include "world.h"
 #include "engine_client/world_profile.h"
+#include "map/unread_land.h"
 #include "utils/mapsharing.h"
 #include "utils/string_id.h"
 
@@ -595,6 +596,10 @@ void world::start_save_tx()
     if( is_save_tx_active() ) {
         throw std::runtime_error( "Attempted to start a save transaction while one was already in progress" );
     }
+    // Every save starts here: the player's, the one of travel and the one of a death.
+    if( unread_land::stands_on() ) {
+        throw std::runtime_error( unread_land::why_no_save() );
+    }
     save_number = request( "world.begin", json::object() ).result.at( "save" ).get<uint64_t>();
     save_tx_start_ts = now_in_ms();
 }
@@ -603,6 +608,11 @@ int64_t world::commit_save_tx()
 {
     if( !is_save_tx_active() ) {
         throw std::runtime_error( "Attempted to commit a save transaction while none was in progress" );
+    }
+    // A square can fail while the save is open.
+    if( unread_land::stands_on() ) {
+        rollback_save_tx();
+        throw std::runtime_error( unread_land::why_no_save() );
     }
     auto packed = json{};
     try {

@@ -12,6 +12,7 @@
 #include "game/map_constants.h"
 #include "game/world_type.h"
 #include "map/mapbuffer.h"
+#include "map/unread_land.h"
 #include "map_helpers.h"
 #include "name.h"
 #include "player_helpers.h"
@@ -20,6 +21,7 @@
 #include "weather/weather.h"
 
 #include <cstdlib>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -73,6 +75,8 @@ auto set_state_is_clear(const bool is_clear) -> void { state_is_clear = is_clear
 
 auto clear_states(const enum_bitset<test_state>& states) -> void {
     if (std::exchange(state_is_clear, false) && states == full_test_state()) { return; }
+    // A test that could not read a square must not keep the next one from saving.
+    unread_land::new_game();
     auto normalized_states = states;
 
     disable_mapgen = true;

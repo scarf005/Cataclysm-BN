@@ -106,6 +106,7 @@
 #include "location_vector.h"
 #include "locations.h"
 #include "magic/magic.h"
+#include "map/unread_land.h"
 #include "map/field.h"
 #include "map/field_type.h"
 #include "map/auto_forage.h"
@@ -730,6 +731,7 @@ void game::setup( bool load_world_modfiles )
     next_activity_fixed_window_check_ = calendar::turn_zero;
     activity_fixed_window_force_normal_turn_ = false;
     reset_skip_bodytemp_cache();
+    unread_land::new_game();
     saving_blocked_by_failed_load = false;
     uquit = QUIT_NO;   // We haven't quit the game
     bVMonsterLookFire = true;
@@ -1102,6 +1104,8 @@ bool game::start_game()
             // New-game generation only: the player is always in the overworld at
             // this point; no dimension travel has occurred, so primary == active.
             MAPBUFFER.clear();
+            // The squares that could not be read went with the first map.
+            unread_land::new_game();
             get_overmapbuffer( current_dimension_id_ ).clear();
             get_overmapbuffer( current_dimension_id_ ).claim_unique_specials( recorded_specials );
             before_maps.restore();
@@ -1706,7 +1710,7 @@ bool game::cleanup_at_end()
                 popup( _( "Failed to save game data: %s" ), err.what() );
             }
             world->rollback_save_tx();
-        } while( !world_saved &&
+        } while( !world_saved && !unread_land::stands_on() &&
                  query_yn( _( "The world is not saved.  Try again?\n\nWithout this save, the world goes back to the last one, as if %s had not died." ),
                            u.name ) );
     }
@@ -4599,6 +4603,11 @@ bool game::save( bool quitting )
         if( !is_loading_save ) {
             popup( _( "The game is not saved, because it was not loaded to the end.  Load it again." ) );
         }
+        return false;
+    }
+    // An autosave stops before this.
+    if( unread_land::stands_on() ) {
+        add_msg( m_bad, unread_land::why_no_save() );
         return false;
     }
 
@@ -15893,7 +15902,8 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
         update_overmap_seen();
     }
 
-    if( !save_dimension_data() ) {
+    // Arriving can find a square that cannot be read, and then nothing more is saved.
+    if( !unread_land::stands_on() && !save_dimension_data() ) {
         debugmsg( "Failed to save dimension data after dimension travel" );
     }
 
@@ -16883,6 +16893,10 @@ void game::quicksave()
     if( !save_progress::unsaved() ) {
         return;
     }
+    if( unread_land::stands_on() ) {
+        add_msg( m_bad, unread_land::why_no_save() );
+        return;
+    }
     add_msg( m_info, _( "Saving game, this may take a while" ) );
 
     static_popup popup;
@@ -16948,7 +16962,7 @@ void game::quickload()
 void game::autosave()
 {
     // Don't autosave if the player hasn't done anything since the last autosave/quicksave.
-    if( !moves_since_last_save ) {
+    if( !moves_since_last_save || unread_land::stands_on() ) {
         return;
     }
     //Don't autosave if the min-autosave interval has not passed since the last autosave/quicksave.

@@ -38,8 +38,10 @@
 #include "game_client/loading_ui_client.h"
 #include "input.h"
 #include "json.h"
+#include "map/unread_land.h"
 #include "mcp/mcp_server.h"
 #include "mcp/mcp_stdio.h"
+#include "messages.h"
 #include "output.h"
 #include "replay/replay.h"
 #include "runtime_handlers.h"
@@ -328,6 +330,11 @@ auto ask_save(const bool close_prompts) -> bool {
     if (!game_session::running() || g->uquit != QUIT_NO) { return false; }
     // What an open prompt changes counts only once it is over.
     if (!save_progress::unsaved() && engine_client::map_reads_input()) { return false; }
+    if (unread_land::stands_on()) {
+        // The client is told "saves: false", and the player why.
+        add_msg(m_bad, unread_land::why_no_save());
+        return false;
+    }
     session.save_closes_prompts = close_prompts;
     session.asked_save.emplace([] { save_game(false); }, false);
     return true;

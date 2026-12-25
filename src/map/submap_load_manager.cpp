@@ -10,6 +10,7 @@
 #include "engine_client/calculation.h"
 #include "game/map_constants.h"
 #include "game_client/loading_ui_client.h"
+#include "map/unread_land.h"
 #include "mapbuffer.h"
 #include "mapbuffer_registry.h"
 #include "mapgen/mapgen.h"
@@ -352,6 +353,13 @@ auto submap_load_manager::load_or_plan(
     for (auto& load : loads) { load.get(); }
     std::erase_if(missing, [&](const auto& pos) { return is_omt_zlevel_loaded(mb, pos); });
     mapgen::plan(dim, missing);
+    if (!unread_land::any_held_out()) { return; }
+    // The squares that the workers held out join the game now.
+    for (const auto& column : columns) {
+        for (const auto z : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
+            mb.preload_omt(tripoint_abs_omt(column, z));
+        }
+    }
 }
 
 auto submap_load_manager::load_lazy_omt_zlevel_data(

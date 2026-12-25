@@ -52,6 +52,7 @@
 #include "math/line.h"
 #include "magic/magic.h"
 #include "make_static.h"
+#include "map/unread_land.h"
 #include "map/field.h"
 #include "map/field_type.h"
 #include "map/lightmap.h"
@@ -2234,6 +2235,23 @@ bool game::handle_action()
 
     const auto before_action_moves = u.moves;
 
+    // For a save that is asked for while the game stands on a square that cannot be read.
+    const auto take_way_out = [&]() {
+        using enum unread_land::way_out;
+        const auto save = save_t::from_save_id( u.get_save_id() );
+        switch( unread_land::ask_way_out( get_active_world()->info->save_exists( save ) ) ) {
+            case go_on:
+                break;
+            case load:
+                quickload();
+                break;
+            case quit:
+                u.moves = 0;
+                uquit = QUIT_NOSAVED;
+                break;
+        }
+    };
+
     // These actions are allowed while deathcam is active. Registered in game::get_player_input
     if( uquit == QUIT_WATCH || !u.is_dead_state() ) {
         ZoneScopedN( "handle_action_watch_switch" );
@@ -2988,6 +3006,10 @@ bool game::handle_action()
                 break;
 
             case ACTION_SAVE:
+                if( unread_land::stands_on() ) {
+                    take_way_out();
+                    return false;
+                }
                 if( query_yn( _( "Save and quit?" ) ) ) {
                     if( save( true ) ) {
                         u.moves = 0;
@@ -2997,7 +3019,11 @@ bool game::handle_action()
                 break;
 
             case ACTION_QUICKSAVE:
-                quicksave();
+                if( unread_land::stands_on() ) {
+                    take_way_out();
+                } else {
+                    quicksave();
+                }
                 return false;
 
             case ACTION_QUICKLOAD:

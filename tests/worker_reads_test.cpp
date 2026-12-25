@@ -22,6 +22,7 @@
 #include "map/mapdata.h"
 #include "map/submap.h"
 #include "map/submap_load_manager.h"
+#include "map/unread_land.h"
 #include "map_helpers.h"
 #include "mapgen/omt_claim.h"
 #include "mapgen/shared_write.h"
@@ -61,6 +62,7 @@ struct worker_dimension {
     worker_dimension(const worker_dimension&) = delete;
     auto operator=(const worker_dimension&) -> worker_dimension& = delete;
     ~worker_dimension() {
+        unread_land::new_game();
         MAPBUFFER_REGISTRY.unload_dimension(id);
         unload_overmapbuffer_dimension(id);
         g->get_active_world()->delete_dimension_data(id.str());
@@ -677,51 +679,47 @@ TEST_CASE("a square that is lent already is left out", "[mapgen][save][thread_po
         const auto* const sm = dim.squares().lookup_submap_in_memory(base);
         return sm != nullptr && sm->get_ter(point_sm_ms(3, 3)) == t_null;
     };
-    const auto told = [](const std::function<void()>& func) {
-        return capture_debugmsg_during(func).find("Failed to read") != std::string::npos;
-    };
     // Neither a save nor an unload stores the blank, or ends the loan.
     const auto drop = [&] {
         dim.squares().save();
         dim.squares().unload_omt(pos);
     };
 
-    CHECK(told([&] { CHECK_NOTHROW(dim.squares().lookup_submap(base)); }));
+    CHECK_NOTHROW(dim.squares().lookup_submap(base));
+    CHECK(unread_land::stands_on());
     CHECK(is_blank());
     drop();
-    CHECK(told([&] { CHECK_NOTHROW(submap_loader.load_or_plan(dim.id, {pos.xy()})); }));
+    CHECK_NOTHROW(submap_loader.load_or_plan(dim.id, {pos.xy()}));
     CHECK(is_blank());
     drop();
 
-    CHECK(told([&] {
-        REQUIRE(access::start(dim.id, pos));
-        CHECK_NOTHROW(access::finish(dim.id, pos));
-    }));
+    // The jobs of the queued squares read for nobody, so no save is stopped.
+    unread_land::new_game();
+    REQUIRE(access::start(dim.id, pos));
+    CHECK_NOTHROW(access::finish(dim.id, pos));
     CHECK(is_blank());
     drop();
 
     // The other job of the same batch goes on.
     const auto limit = std::chrono::seconds(60);
-    CHECK(told([&] {
-        REQUIRE(access::start(dim.id, pos));
-        REQUIRE(access::start(dim.id, other));
-        REQUIRE(access::ends(dim.id, other, limit));
-        CHECK_NOTHROW(access::reap(dim.id, pos));
-    }));
+    REQUIRE(access::start(dim.id, pos));
+    REQUIRE(access::start(dim.id, other));
+    REQUIRE(access::ends(dim.id, other, limit));
+    CHECK_NOTHROW(access::reap(dim.id, pos));
     CHECK(access::pending() == 0);
     CHECK(is_blank());
     CHECK(is_there(dim.squares(), other));
     drop();
     dim.squares().unload_omt(other);
 
-    CHECK(told([&] {
-        REQUIRE(access::start(dim.id, pos));
-        REQUIRE(access::start(dim.id, other));
-        CHECK_NOTHROW(submap_loader.drain_lazy_loads());
-    }));
+    REQUIRE(access::start(dim.id, pos));
+    REQUIRE(access::start(dim.id, other));
+    CHECK_NOTHROW(submap_loader.drain_lazy_loads());
     CHECK(is_blank());
     CHECK(is_there(dim.squares(), other));
     drop();
+
+    CHECK_FALSE(unread_land::stands_on());
 
     world->give_back_map_omt(dim.id.str(), pos, {});
     REQUIRE(dim.squares().preload_omt(pos));
@@ -729,7 +727,7 @@ TEST_CASE("a square that is lent already is left out", "[mapgen][save][thread_po
 }
 
 /// A saved square without a single submap has nothing that could be lost.
-TEST_CASE("a square that the server fails to read once is not made anew", "[mapgen][save]") {
+TEST_CASE("a square that the server cannot read is not made anew", "[mapgen][save]") {
     clear_all_state();
     const auto dim = worker_dimension("unread");
     const auto pos = tripoint_abs_omt(84 * OMAPX + 30, 41 * OMAPY + 30, 0);
@@ -752,11 +750,9 @@ TEST_CASE("a square that the server fails to read once is not made anew", "[mapg
     // What load_or_generate does, with a table that is away only for the load.
     REQUIRE(run("ALTER TABLE files RENAME TO files_away") == SQLITE_OK);
     auto* found = static_cast<submap*>(nullptr);
-    const auto message = capture_debugmsg_during([&] {
-        found = dim.squares().lookup_submap(base);
-    });
+    found = dim.squares().lookup_submap(base);
     REQUIRE(run("ALTER TABLE files_away RENAME TO files") == SQLITE_OK);
-    CHECK(message.find("Failed to") != std::string::npos);
+    CHECK(unread_land::stands_on());
     if (found == nullptr) { dim.squares().generate_omt(pos, {}); }
 
     dim.squares().save();

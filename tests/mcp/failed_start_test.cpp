@@ -10,6 +10,7 @@
 #include "game/mission.h"
 #include "game/start_rollback.h"
 #include "map/map.h"
+#include "map/unread_land.h"
 #include "map_helpers.h"
 #include "npc.h"
 #include "options_helpers.h"
@@ -109,6 +110,7 @@ TEST_CASE("a boarded start that finds no place tries again", "[new_game][start_l
 
     constexpr auto noted = tripoint_abs_omt(33, 47, 0);
     auto questions = 0;
+    auto held_out_after_retry = true;
     auto started = true;
     {
         const auto screen = screen_guard{};
@@ -122,10 +124,17 @@ TEST_CASE("a boarded start that finds no place tries again", "[new_game][start_l
                 if (snapshot.context != "YESNO") {
                     return input_event(KEY_ESCAPE, input_event_t::keyboard);
                 }
-                return choose(snapshot, ++questions == 1 ? yes_row : no_row);
+                // A square of the first map could not be read.
+                if (++questions == 1) {
+                    unread_land::note_held_out();
+                } else {
+                    held_out_after_retry = unread_land::any_held_out();
+                }
+                return choose(snapshot, questions == 1 ? yes_row : no_row);
             });
     }
 
+    CHECK_FALSE(held_out_after_retry);
     CHECK_FALSE(started);
     CHECK(questions == 2);
     // The second search made this overmap again and asked the server for its notes.

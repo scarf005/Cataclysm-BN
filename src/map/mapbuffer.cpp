@@ -24,6 +24,7 @@
 #include "itype.h"
 #include "json.h"
 #include "map.h"
+#include "map/unread_land.h"
 #include "map_iterator.h"
 #include "map_mutation_hooks.h"
 #include "mapbuffer_registry.h"
@@ -1324,8 +1325,13 @@ void mapbuffer::unload_omt(const tripoint_abs_omt& omt_addr, const bool save) {
 
 auto mapbuffer::lookup_submap(const tripoint_abs_sm& p) -> submap* {
     ZoneScoped;
-    if (auto* const resident = lookup_submap_in_memory(p)) { return resident; }
     const auto omt_addr = project_to<coords::omt>(p);
+    // A blank that a worker left is read again before the game thread uses it.
+    if (unread_land::any_held_out() && !is_pool_worker_thread() && !unread_land::stands_on()
+        && is_held_out(omt_addr)) {
+        preload_omt(omt_addr);
+    }
+    if (auto* const resident = lookup_submap_in_memory(p)) { return resident; }
     auto loaded = false;
     try {
         loaded = preload_omt(omt_addr);
@@ -3095,6 +3101,16 @@ auto mapbuffer::preload_omt(const tripoint_abs_omt& omt_addr) -> bool {
     const auto resident = [this](const tripoint_abs_sm& p) {
         return lookup_submap_in_memory(p) != nullptr;
     };
+    const auto on_game_thread = !is_pool_worker_thread();
+    // A worker could not read this square. Read it again before the game thread uses the blank.
+    if (on_game_thread && unread_land::any_held_out() && !unread_land::stands_on()
+        && is_held_out(omt_addr)) {
+        const auto lock = std::lock_guard(submaps_mutex_);
+        for (const auto& pos : submaps_of(omt_addr)) { submaps.erase(pos); }
+        forget_recent_lookups();
+        const auto lent = std::lock_guard(lent_mutex_);
+        held_out_omts_.erase(omt_addr);
+    }
     if (std::ranges::all_of(submaps_of(omt_addr), resident)) { return false; }
     {
         const auto lock = std::lock_guard(lent_mutex_);
@@ -3107,17 +3123,24 @@ auto mapbuffer::preload_omt(const tripoint_abs_omt& omt_addr) -> bool {
     auto loaded = std::vector<std::pair<tripoint_abs_sm, std::unique_ptr<submap>>>{};
     const auto reader = [&](JsonIn& jsin) { deserialize_into_vec(jsin, loaded, resident); };
     auto found = false;
-    try {
-        found = w != nullptr
-                  ? w->borrow_map_omt(dimension_id_.str(), omt_addr, reader)
-                  : g->get_active_world()->read_map_omt(dimension_id_.str(), omt_addr, reader);
-    } catch (const std::exception& err) {
+    const auto read = [&]() -> std::optional<std::string> {
+        loaded.clear();
+        try {
+            found = w != nullptr
+                      ? w->borrow_map_omt(dimension_id_.str(), omt_addr, reader)
+                      : g->get_active_world()->read_map_omt(dimension_id_.str(), omt_addr, reader);
+        } catch (const std::exception& err) { return err.what(); }
+        return std::nullopt;
+    };
+    auto failure = read();
+    // Once more, unless the game thread is going to do that for a worker.
+    if (failure && on_game_thread) { failure = read(); }
+    if (failure) {
         // The square is lent already, or exp-server could not read it. Either way the saved one may
         // be good, so it is not made anew, which the next save would store over it.
+        DebugLog(DL::Warn, DC::Map) << "Failed to read " << omt_addr << ": " << *failure;
         hold_out(omt_addr);
-        // The message can draw the game, which loads squares.
-        one_loader.unlock();
-        debugmsg("Failed to read %s: %s", omt_addr.to_string(), err.what());
+        if (on_game_thread) { unread_land::stand_on(); }
         return true;
     }
     // A saved square without a single submap has nothing to keep.
@@ -3142,6 +3165,7 @@ auto mapbuffer::hold_out(const tripoint_abs_omt& omt_addr) -> void {
         const auto lock = std::lock_guard(lent_mutex_);
         held_out_omts_.insert(omt_addr);
     }
+    unread_land::note_held_out();
     const auto lock = std::lock_guard(submaps_mutex_);
     for (const auto& pos : submaps_of(omt_addr)) {
         auto sm = std::make_unique<submap>(pos, dimension_id_);
