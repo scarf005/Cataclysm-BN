@@ -4238,7 +4238,7 @@ bool game::load( const std::string &world )
     } catch( const calculation::world_in_use & ) {
         tell_why_not_loaded( string_format(
                                  _( "The world %s is open in another running game.  Close that one first." ),
-                                 world ) );
+                                 world ), {} );
         return false;
     } catch( const std::exception &err ) {
         debugmsg( "cannot load world '%s': %s", world, err.what() );

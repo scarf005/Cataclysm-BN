@@ -860,6 +860,7 @@ auto world::ready_to_load( const std::string &save_id ) const -> bool
     auto own_dimension = save_id.empty() ?
                          std::optional( dimension_data_file( dimension_id() ) ) : std::nullopt;
     auto damaged_dimensions = std::map<std::string, std::string> {};
+    auto files = std::vector<std::string> {};
     for( const auto &path : get_files_from_path( "", folder, false ) ) {
         const auto file = path.substr( path.rfind( '/' ) + 1 );
         const auto endings = { ".gsav", ".json", ".jsonl", ".sav", ".log", ".shortcuts" };
@@ -888,6 +889,7 @@ auto world::ready_to_load( const std::string &save_id ) const -> bool
                 damaged_dimensions.emplace( file, problem );
             } else {
                 problems += problem;
+                files.push_back( whole_path( path ) );
             }
         }
     }
@@ -895,6 +897,7 @@ auto world::ready_to_load( const std::string &save_id ) const -> bool
         // A journey to another dimension tells about its file, and goes on beside a copy.
         if( !own_dimension || file == *own_dimension ) {
             problems += problem;
+            files.push_back( whole_path( folder + "/" + file ) );
         }
     }
     // What was read here says nothing about the load itself.
@@ -912,10 +915,11 @@ auto world::ready_to_load( const std::string &save_id ) const -> bool
             return true;
         }
         problems = "\n\n" + whole_path( mods );
+        files.push_back( whole_path( mods ) );
     }
     tell_why_not_loaded( string_format(
                              _( "The game is not loaded, because it would go on without what these files have:%s\n\n%s  The mods of a world can also be chosen again in the menu of the world." ),
-                             problems, what_to_do_with_unread() ) );
+                             problems, what_to_do_with_unread() ), files );
     return false;
 }
 
@@ -926,7 +930,7 @@ auto world::loaded_whole() const -> bool
     }
     tell_why_not_loaded( string_format(
                              _( "The game is not loaded, because it would go on without what this file has:\n\n%s\n\nNothing was saved.  %s" ),
-                             lost_file, what_to_do_with_unread() ) );
+                             lost_file, what_to_do_with_unread() ), { lost_file.substr( 0, lost_file.find( '\n' ) ) } );
     return false;
 }
 

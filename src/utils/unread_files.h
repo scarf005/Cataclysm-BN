@@ -3,6 +3,7 @@
 #include <iosfwd>
 #include <optional>
 #include <string>
+#include <vector>
 
 // Files that are there, but that the game could not read or make sense of, such as its settings
 // while another program holds them. What the game has instead replaces such a file only beside a
@@ -24,8 +25,12 @@ auto set_aside_damaged_file(const std::string& path) -> std::optional<std::strin
 auto check_read_to_end(std::istream& in, const std::string& path) -> void;
 
 /// Tells the player why a world is not loaded. The engine ends after that if it was started for
-/// this world, and exp-server then shows what is on stderr as the reason.
-auto tell_why_not_loaded(const std::string& reason) -> void;
+/// this world, and exp-server then shows the end of what is on stderr as the reason.
+auto tell_why_not_loaded(const std::string& reason, const std::vector<std::string>& files) -> void;
+/// What goes to stderr. exp-server shows the last eight lines, and an error in the middle of a file
+/// quotes several, so the names of the files come last.
+auto reason_for_server(const std::string& reason, const std::vector<std::string>& files)
+    -> std::string;
 
 /// All of a file. Throws if it cannot be read to its end.
 auto whole_file(const std::string& path) -> std::string;

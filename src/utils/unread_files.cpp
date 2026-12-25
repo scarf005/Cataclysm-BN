@@ -7,10 +7,12 @@
 #include "output.h"
 #include "translations.h"
 #include "utils/file_access.h"
+#include "utils/string_formatter.h"
 
 #include <iostream>
 #include <iterator>
 #include <mutex>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 
@@ -88,9 +90,19 @@ auto check_read_to_end(std::istream& in, const std::string& path) -> void {
     json.error("this is not what the game expects here");
 }
 
-auto tell_why_not_loaded(const std::string& reason) -> void {
-    if (protocol_engine()) { std::cerr << reason << std::endl; }
+auto tell_why_not_loaded(const std::string& reason, const std::vector<std::string>& files) -> void {
+    if (protocol_engine()) { std::cerr << reason_for_server(reason, files) << std::endl; }
     popup("%s", reason);
+}
+
+auto reason_for_server(const std::string& reason, const std::vector<std::string>& files)
+    -> std::string {
+    if (files.empty()) { return reason; }
+    constexpr auto shown = std::size_t{6};
+    auto text = reason + "\n" + _("The game is not loaded because of:");
+    for (const auto& file : files | std::views::take(shown)) { text += "\n" + file; }
+    if (files.size() > shown) { text += string_format(_("\nand %d more"), files.size() - shown); }
+    return text;
 }
 
 auto whole_file(const std::string& path) -> std::string {

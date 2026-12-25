@@ -353,6 +353,33 @@ TEST_CASE("a reader of JSON has to read to the end", "[json][unread_files]") {
     }
 }
 
+/// exp-server shows the last eight lines that are not empty. The error quotes the lines around it.
+TEST_CASE("the end of the reason names the damaged files", "[unread_files]") {
+    auto in = std::istringstream("[\n1,\n2,\n3,\n4,\nbad,\n5,\n6,\n7\n]\n");
+    auto json = JsonIn(in, "master.gsav");
+    auto reason = std::string("The game is not loaded:\n\n/save/master.gsav\n");
+    try {
+        json.skip_value();
+        FAIL("the text is damaged");
+    } catch (const JsonError& err) { reason += err.what(); }
+    reason += "\n\nLoad again.";
+    const auto count = GENERATE(1, 6, 9);
+    auto files = std::vector<std::string>{};
+    for (auto i = 0; i < count; ++i) { files.push_back("/save/" + std::to_string(i)); }
+    auto lines = std::vector<std::string>{};
+    auto text = std::istringstream(reason_for_server(reason, files));
+    for (auto line = std::string{}; std::getline(text, line);) {
+        if (line.find_first_not_of(' ') != std::string::npos) { lines.push_back(line); }
+    }
+    REQUIRE(lines.size() > 8);
+    lines.erase(lines.begin(), lines.end() - 8);
+    CAPTURE(lines);
+    CHECK(std::ranges::contains(lines, "The game is not loaded because of:"));
+    CHECK(std::ranges::contains(lines, "/save/0"));
+    CHECK(std::ranges::contains(lines, "and 3 more") == (count == 9));
+    CHECK(reason_for_server(reason, {}) == reason);
+}
+
 /// A new file needs an entry in file_kinds(), so that the case above asks what damage to it does.
 TEST_CASE("each settings file of the game is one that is tested", "[save][unread_files]") {
     const auto kinds = file_kinds();
