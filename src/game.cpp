@@ -4142,6 +4142,32 @@ void game::load_master()
                                         true );
 }
 
+namespace
+{
+
+/// The files of dimensions whose data is there, but was not read. The game has only what it took
+/// along from another dimension, so it leaves such a file alone until a visit can read it.
+auto unread_dimension_files = std::set<std::string> {};
+
+auto whole_dimension_file( const dimension_id &dim ) -> std::string
+{
+    return g->get_active_world()->info->folder_path() + "/" + dimension_data_file( dim );
+}
+
+auto is_dimension_file_there( const dimension_id &dim ) -> bool
+{
+    try {
+        return g->get_active_world()->file_exist( dimension_data_file( dim ) );
+    } catch( const std::exception & ) {
+        return true;
+    }
+}
+
+/// A load that still runs refuses a save of a script, which is no news for the player.
+auto is_loading_save = false;
+
+} // namespace
+
 bool game::load_dimension_data()
 {
     using namespace std::placeholders;
@@ -4149,9 +4175,15 @@ bool game::load_dimension_data()
     // DO NOT reset region type here - it may have been pre-set by travel_to_dimension
     // Load dimension-specific data from dimension-specific file
     // If file exists, unserialize_dimension_data will set the correct region_type
-    return get_active_world()->read_from_file( dimension_data_file( current_dimension_id_ ),
-            std::bind( &game::unserialize_dimension_data, this, _1 ),
-            true );
+    const auto found = get_active_world()->read_from_file( dimension_data_file( current_dimension_id_ ),
+                       std::bind( &game::unserialize_dimension_data, this, _1 ),
+                       true );
+    if( !found && is_dimension_file_there( current_dimension_id_ ) ) {
+        unread_dimension_files.insert( whole_dimension_file( current_dimension_id_ ) );
+    } else {
+        unread_dimension_files.erase( whole_dimension_file( current_dimension_id_ ) );
+    }
+    return found;
 }
 
 bool game::load( const std::string &world )
@@ -4200,6 +4232,8 @@ bool game::load( const save_t &name )
     using namespace std::placeholders;
 
     saving_blocked_by_failed_load = true;
+    is_loading_save = true;
+    const auto loading_ends = on_out_of_scope( [] { is_loading_save = false; } );
     auto save_json_valid = false;
     const auto validate_save = [&]( std::istream & fin ) { save_json_valid = validate_save_json( fin ); };
     if( !get_active_world()->read_from_file( name.base_path() + SAVE_EXTENSION, validate_save ) ||
@@ -4424,6 +4458,9 @@ bool game::save_factions_missions_npcs()
 //Saves per-dimension data like Weather and overmapbuffer state
 bool game::save_dimension_data()
 {
+    if( unread_dimension_files.contains( whole_dimension_file( current_dimension_id_ ) ) ) {
+        return true;
+    }
     return get_active_world()->write_to_file( dimension_data_file( current_dimension_id_ ), [&](
     std::ostream & fout ) {
         serialize_dimension_data( fout );
@@ -4509,7 +4546,9 @@ bool game::save( bool quitting )
         return false;
     }
     if( saving_blocked_by_failed_load ) {
-        popup( _( "The game is not saved, because it was not loaded to the end.  Load it again." ) );
+        if( !is_loading_save ) {
+            popup( _( "The game is not saved, because it was not loaded to the end.  Load it again." ) );
+        }
         return false;
     }
 
@@ -15641,7 +15680,6 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
             recorded_specials.emplace_back( name );
         }
     }
-    auto is_data_unread = false;
     const auto switch_dimension = [&]( const dimension_id & from, const dimension_id & to,
                                        const world_type_id & type,
     const std::optional<pocket_dimension_data> &bounds ) {
@@ -15695,15 +15733,7 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
 
         // Load saved dimension-specific data (weather, etc.).  This may override
         // current_region_type if a dimension_data file already exists.
-        is_data_unread = !load_dimension_data() && [&] {
-            try
-            {
-                return active_world->file_exist( dimension_data_file( to ) );
-            } catch( const std::exception & )
-            {
-                return true;
-            }
-        }();
+        load_dimension_data();
 
         // Clear stale bounds then install the new ones before load_map() so that
         // loadn() knows which submaps are out-of-bounds for bounded dimensions.
@@ -15798,8 +15828,7 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
         update_overmap_seen();
     }
 
-    // The file can be readable at the next visit, and has more than what the game has now.
-    if( !is_data_unread && !save_dimension_data() ) {
+    if( !save_dimension_data() ) {
         debugmsg( "Failed to save dimension data after dimension travel" );
     }
 

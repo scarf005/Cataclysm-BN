@@ -336,9 +336,8 @@ TEST_CASE(
         .boundary_terrain = ter_str_id("t_pd_border"),
         .boundary_overmap_terrain = oter_str_id("pd_border"),
     };
-    REQUIRE(g->travel_to_dimension(
-        dim, world_type_id("pocket_dimension"), pocket,
-        target - tripoint_rel_sm(g_half_mapsize, g_half_mapsize, 0)));
+    const auto origin = target - tripoint_rel_sm(g_half_mapsize, g_half_mapsize, 0);
+    REQUIRE(g->travel_to_dimension(dim, world_type_id("pocket_dimension"), pocket, origin));
 
     const auto path = own.file("dimension_data.gsav");
     REQUIRE(file_exist(path));
@@ -354,7 +353,36 @@ TEST_CASE(
         CHECK_FALSE(told.contains("Failed to save"));
     }
     CHECK(bytes(path) == text);
+    // Leaving does not write it either.
+    REQUIRE(g->travel_to_dimension(dim, world_type_id("pocket_dimension"), pocket, origin));
+    CHECK(bytes(path) == text);
     CHECK_FALSE(file_exist(path + ".unreadable"));
+
+    // A visit that reads it can.
+    const auto good = std::string(R"({"region_type":"default"})");
+    put(path, good);
+    CHECK(g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, home));
+    CHECK(bytes(path) != good);
+}
+
+/// Its load is still running.
+TEST_CASE("a save of a script in a load shows no popup", "[save][load][lua][unread_files]") {
+    const auto own = saved_game();
+    auto hooks = stored_by_mod::lua()["game"]["hooks"].get<sol::table>();
+    const auto before = hooks["on_game_load"].get<sol::object>();
+    const auto cleanup = on_out_of_scope([&] { hooks["on_game_load"] = before; });
+    auto runs = 0;
+    auto shown = std::string{};
+    auto hook = stored_by_mod::lua().create_table();
+    hook[1] = [&](sol::table /*params*/) {
+        ++runs;
+        shown = popups_of([] { CHECK_FALSE(g->save(false)); });
+    };
+    hooks["on_game_load"] = hook;
+    open_again();
+    CHECK(runs == 1);
+    CHECK_FALSE(shown.contains("Thegameisnotsaved"));
+    CHECK(g->save(false));
 }
 
 TEST_CASE("a start with a world tells which file stops it", "[save][load][unread_files]") {
