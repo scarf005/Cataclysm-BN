@@ -721,15 +721,6 @@ TEST_CASE(
 
 namespace {
 
-enum class leave_by : int {
-    template_menu,
-    failed_load,
-    failed_load_then_same_world,
-    save_and_quit,
-    failed_load_main_world,
-    template_then_new_character
-};
-
 auto marker_place() -> tripoint_bub_ms { return get_avatar().bub_pos() + tripoint_rel_ms(3, 0, 0); }
 
 /// Whether the saved square at `at` of the open world has the furniture of the first world.
@@ -767,28 +758,34 @@ auto broken_after_its_maps(std::string text) -> std::string {
     return text.replace(at, key.size(), key + "5,\"was_stair_monsters\":");
 }
 
-/// Choose "Character to Template" or "Load" in the menu, then the only character.
-auto use_menu(leave_by way, const std::string& world) -> void {
+enum class menu_action : int { template_of, failed_load };
+
+/// Chooses "Character to Template" or "Load" in the menu, then `character`.
+auto use_menu(menu_action action, const WORLDINFO& world, const std::string& character) -> void {
+    const auto found = std::ranges::find_if(world.world_saves, [&](const save_t& save) {
+        return save.decoded_name() == character;
+    });
+    REQUIRE(found != world.world_saves.end());
+    const auto row =
+        "entry:" + std::to_string(std::ranges::distance(world.world_saves.begin(), found));
     auto menu = main_menu{};
     (menu.*menu_member(menu_strings{}))();
     menu.*menu_member(menu_row{}) = 1;
     const auto guard = screen_guard{};
-    const auto templating =
-        way == leave_by::template_menu || way == leave_by::template_then_new_character;
+    const auto templating = action == menu_action::template_of;
     auto questions = 0;
     auto loaded = false;
     const auto message = capture_debugmsg_during([&] {
         open_stack(
             [&] {
                 if (templating) {
-                    (menu.*menu_member(menu_world_tab{}))(world);
+                    (menu.*menu_member(menu_world_tab{}))(world.world_name);
                 } else {
-                    loaded = (menu.*menu_member(menu_load{}))(world);
+                    loaded = (menu.*menu_member(menu_load{}))(world.world_name);
                 }
             },
             [&](const snapshot_t& snapshot, const ec::screen_view&) {
-                const auto to_template = templating && ++questions == 1;
-                return choose(snapshot, to_template ? "entry:3" : "entry:0");
+                return choose(snapshot, templating && ++questions == 1 ? "entry:3" : row);
             });
     });
     REQUIRE_FALSE(loaded);
@@ -812,34 +809,17 @@ auto slow_job(const std::map<Key, std::future<Result>>& /*jobs*/, std::atomic<bo
     });
 }
 
-/// Whether a map job that is still running when the game sets up again ends before the data goes.
-auto setup_waits_for_map_jobs() -> bool {
-    auto saw_data = std::atomic<bool>{false};
-    auto& jobs = menu_lazy_jobs(submap_loader);
-    jobs.emplace(typename std::remove_reference_t<decltype(jobs)>::key_type{},
-                 slow_job(jobs, saw_data));
-    g->setup();
-    // Also without the wait, the job must not outlive `saw_data`.
-    submap_loader.drain_lazy_loads();
-    return saw_data;
+/// As the player leaves a game for the menu.
+auto save_and_quit() -> void {
+    g->uquit = QUIT_SAVED;
+    g->cleanup_at_end();
+    world_generator->set_active_world(nullptr);
 }
 
-/// Starts a new character in the set up world. Its save knows nothing of the last world.
-[[noreturn]] auto save_new_character_elsewhere() -> void {
-    get_avatar() = avatar();
-    REQUIRE(get_avatar().create(character_type::NOW));
-    get_avatar().set_save_id("Newt");
-    REQUIRE(((*g).*menu_member(menu_start_game{}))());
-    REQUIRE(g->save(false));
-    const auto clean = !read_save("Newt").contains("other_marked");
-    CHECK(clean);
-    std::cout.flush();
-    std::_Exit(clean ? EXIT_SUCCESS : EXIT_FAILURE);
-}
-
-/// Leaves a world with a character in another dimension, then saves again, in a second world or in
-/// the same one. The data of the first load is gone at the end, so this ends its process.
-[[noreturn]] auto leave_then_save(leave_by way) -> void {
+/// Every way back to the menu from a world with characters in the main world and outside it, each
+/// followed by a save elsewhere. The process ends here, because the data of its first world is
+/// gone.
+[[noreturn]] auto leave_every_way() -> void {
     auto* const first = world_generator->active_world->info;
     // Never destroyed: the process ends with it open.
     auto* const second = new format_world(save_format::V2_COMPRESSED_SQLITE3);
@@ -851,132 +831,123 @@ auto setup_waits_for_map_jobs() -> bool {
     get_avatar().set_save_id("Bree");
     REQUIRE(g->save(false));
     format_world::open(*first);
-    // Opening a world resets it.
     disable_mapgen = false;
     MAPBUFFER_REGISTRY.for_each([](const dimension_id&, mapbuffer& buffer) { buffer.clear(); });
     g->release_active_load_regions();
     g->m = map(g_mapsize);
     g->load_map(point_abs_sm(g->m.get_abs_sub().x(), g->m.get_abs_sub().y()));
 
-    get_avatar().name = "Kestrel";
-    get_avatar().set_save_id("Kestrel");
     get_map().furn_set(marker_place(), furn_str_id("test_fluid_tank"));
     const auto home = project_to<coords::omt>(map_local_to_abs(get_map(), marker_place()));
+    get_avatar().name = "Robin";
+    get_avatar().set_save_id("Robin");
+    REQUIRE(g->save(false));
     const auto other = dimension_id("other_marked");
-    const auto away = way != leave_by::failed_load_main_world;
-    auto far = tripoint_abs_omt{};
-    if (away) {
-        REQUIRE(g->travel_to_dimension(
-            other, world_type_id("default"), std::nullopt, player_reality_bubble_origin()));
-        get_map().furn_set(marker_place(), furn_str_id("test_fluid_tank"));
-        far = project_to<coords::omt>(map_local_to_abs(get_map(), marker_place()));
-    }
+    REQUIRE(g->travel_to_dimension(
+        other, world_type_id("default"), std::nullopt, player_reality_bubble_origin()));
+    get_map().furn_set(marker_place(), furn_str_id("test_fluid_tank"));
+    const auto far = project_to<coords::omt>(map_local_to_abs(get_map(), marker_place()));
+    get_avatar().name = "Kestrel";
+    get_avatar().set_save_id("Kestrel");
     REQUIRE(g->save(false));
     REQUIRE(saved_square_has_marker(dimension_id(), home));
-    REQUIRE((!away || saved_square_has_marker(other, far)));
-    // As the player leaves the game for the menu.
-    g->uquit = QUIT_SAVED;
-    g->cleanup_at_end();
+    REQUIRE(saved_square_has_marker(other, far));
+    save_and_quit();
 
-    auto good_save = std::string{};
-    const auto from_template =
-        way == leave_by::template_menu || way == leave_by::template_then_new_character;
-    if (!from_template && way != leave_by::save_and_quit) {
-        world_generator->set_active_world(first);
-        good_save = read_save("Kestrel");
-        write_save("Kestrel", broken_after_its_maps(good_save));
-    }
-    world_generator->set_active_world(nullptr);
-    if (way != leave_by::save_and_quit) { use_menu(way, first->world_name); }
-
-    const auto same = way == leave_by::failed_load_then_same_world;
-    world_generator->set_active_world(same ? first : &second->info);
-    if (same) {
-        write_save("Kestrel", good_save);
-    } else {
-        // It has a square of its own there, which a foreign one would replace.
+    auto right = true;
+    const auto check = [&](bool passed, const char* what) {
+        CAPTURE(what);
+        CHECK(passed);
+        right = right && passed;
+    };
+    /// Opens the second world from the menu and saves it. With `job`, a map job runs meanwhile.
+    const auto save_second = [&](const char* after, bool job = false) {
+        world_generator->set_active_world(&second->info);
         auto own = std::string{};
         g->get_active_world()->read_map_omt("", home, [&](JsonIn& in) { own = in.substr(0); });
         REQUIRE(own.contains("f_chair"));
-        REQUIRE_FALSE(own.contains("test_fluid_tank"));
-    }
-    g->setup();
-    if (way == leave_by::template_then_new_character) { save_new_character_elsewhere(); }
-    REQUIRE(g->load(save_t::from_save_id(same ? "Kestrel" : "Bree")));
-    REQUIRE(g->save(false));
-    const auto home_right = saved_square_has_marker(dimension_id(), home) == same;
-    const auto other_right = !away || saved_square_has_marker(other, far) == same;
-    const auto waited = setup_waits_for_map_jobs();
-    CHECK(home_right);
-    CHECK(other_right);
-    CHECK(waited);
-    std::cout.flush();
-    std::_Exit(home_right && other_right && waited ? EXIT_SUCCESS : EXIT_FAILURE);
-}
+        auto saw_data = std::atomic<bool>{false};
+        if (job) {
+            auto& jobs = menu_lazy_jobs(submap_loader);
+            jobs.emplace(typename std::remove_reference_t<decltype(jobs)>::key_type{},
+                         slow_job(jobs, saw_data));
+        }
+        g->setup();
+        // Also without a wait in setup(), the job must not outlive `saw_data`.
+        submap_loader.drain_lazy_loads();
+        if (job) { check(saw_data, "setup() waits for map jobs before the data goes"); }
+        REQUIRE(g->load(save_t::from_save_id("Bree")));
+        REQUIRE(g->save(false));
+        check(!saved_square_has_marker(dimension_id(), home), after);
+        check(!saved_square_has_marker(other, far), after);
+        save_and_quit();
+    };
+    const auto break_save = [&](const std::string& character) {
+        world_generator->set_active_world(first);
+        const auto good = read_save(character);
+        write_save(character, broken_after_its_maps(good));
+        world_generator->set_active_world(nullptr);
+        return good;
+    };
+    const auto mend_save = [&](const std::string& character, const std::string& good) {
+        world_generator->set_active_world(first);
+        write_save(character, good);
+    };
 
-/// The menu loads all game data anew, so each way has a process of its own. The process runs the
-/// case `way`.
-auto run_in_new_process(const std::string& way) -> void {
-    const auto user = PATH_INFO::user_dir() + "next_save" + get_pid_string() + "/";
-    const auto log = PATH_INFO::user_dir() + "next_save" + get_pid_string() + ".log";
-    const auto command =
-        "'" + std::filesystem::read_symlink("/proc/self/exe").string()
-        + "' -w NoTests --rng-seed 424242 --user-dir='" + user + "' '" + way + "' > '" + log
-        + "' 2>&1";
-    const auto status = std::system(command.c_str());
-    auto text = std::ostringstream{};
-    text << std::ifstream(log).rdbuf();
-    const auto child_log = text.str();
-    CAPTURE(way, child_log);
-    CHECK(status == 0);
+    save_second("save and quit", true);
+
+    use_menu(menu_action::template_of, *first, "Kestrel");
+    save_second("Character to Template");
+
+    use_menu(menu_action::template_of, *first, "Kestrel");
+    world_generator->set_active_world(&second->info);
+    g->setup();
+    get_avatar() = avatar();
+    REQUIRE(get_avatar().create(character_type::NOW));
+    get_avatar().set_save_id("Newt");
+    REQUIRE(((*g).*menu_member(menu_start_game{}))());
+    REQUIRE(g->save(false));
+    check(!read_save("Newt").contains("other_marked"), "a new character after a template");
+    save_and_quit();
+
+    auto good = break_save("Robin");
+    use_menu(menu_action::failed_load, *first, "Robin");
+    save_second("a failed load in the main world");
+    mend_save("Robin", good);
+    world_generator->set_active_world(nullptr);
+
+    good = break_save("Kestrel");
+    use_menu(menu_action::failed_load, *first, "Kestrel");
+    save_second("a failed load in another dimension");
+
+    use_menu(menu_action::failed_load, *first, "Kestrel");
+    mend_save("Kestrel", good);
+    g->setup();
+    REQUIRE(g->load(save_t::from_save_id("Kestrel")));
+    REQUIRE(g->save(false));
+    check(saved_square_has_marker(dimension_id(), home), "its own world after a failed load");
+    check(saved_square_has_marker(other, far), "its own world after a failed load");
+
+    std::cout.flush();
+    std::_Exit(right ? EXIT_SUCCESS : EXIT_FAILURE);
 }
 
 } // namespace
 
-TEST_CASE("next save after a character becomes a template", "[.reopened]") {
-    leave_then_save(leave_by::template_menu);
-}
+TEST_CASE("leaving a world every way", "[.reopened]") { leave_every_way(); }
 
-TEST_CASE("next save after a load fails", "[.reopened]") { leave_then_save(leave_by::failed_load); }
-
-TEST_CASE("next save after a load fails in the same world", "[.reopened]") {
-    leave_then_save(leave_by::failed_load_then_same_world);
-}
-
-TEST_CASE("next save after save and quit", "[.reopened]") {
-    leave_then_save(leave_by::save_and_quit);
-}
-
-TEST_CASE(
-    "a template from another dimension leaves no square to the next world",
-    "[menu_screens][save]") {
-    run_in_new_process("next save after a character becomes a template");
-}
-
-TEST_CASE("a failed load leaves no square to the next world", "[menu_screens][save]") {
-    run_in_new_process("next save after a load fails");
-}
-
-TEST_CASE("a world keeps its squares after its load failed", "[menu_screens][save]") {
-    run_in_new_process("next save after a load fails in the same world");
-}
-
-TEST_CASE("save and quit leaves no square to the next world", "[menu_screens][save]") {
-    run_in_new_process("next save after save and quit");
-}
-
-TEST_CASE("next save after a main world load fails", "[.reopened]") {
-    leave_then_save(leave_by::failed_load_main_world);
-}
-
-TEST_CASE("a failed load in the main world leaves no square to the next", "[menu_screens][save]") {
-    run_in_new_process("next save after a main world load fails");
-}
-
-TEST_CASE("next save of a new character after a template", "[.reopened]") {
-    leave_then_save(leave_by::template_then_new_character);
-}
-
-TEST_CASE("a new character knows nothing of the world that was left", "[menu_screens][save]") {
-    run_in_new_process("next save of a new character after a template");
+/// The menu loads all game data anew, so this has a process of its own.
+TEST_CASE("the squares of a world that was left stay in it", "[menu_screens][save]") {
+    const auto user = PATH_INFO::user_dir() + "next_save" + get_pid_string() + "/";
+    const auto log = PATH_INFO::user_dir() + "next_save" + get_pid_string() + ".log";
+    const auto command =
+        "'" + std::filesystem::read_symlink("/proc/self/exe").string()
+        + "' -w NoTests --rng-seed 424242 --user-dir='" + user + "' 'leaving a world every way' > '"
+        + log + "' 2>&1";
+    const auto status = std::system(command.c_str());
+    auto text = std::ostringstream{};
+    text << std::ifstream(log).rdbuf();
+    const auto child_log = text.str();
+    CAPTURE(child_log);
+    CHECK(status == 0);
 }
