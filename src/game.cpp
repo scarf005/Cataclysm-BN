@@ -15792,6 +15792,13 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
     swapping_dimensions = true;
 
     const auto is_new_dimension = !loaded_dimensions_.contains( dim_id );
+    // Another character can have been there, and a refused visit drops the overmaps.
+    auto recorded_specials = std::vector<overmap_special_id> {};
+    if( has_any_overmapbuffer( dim_id ) ) {
+        for( const auto &name : get_overmapbuffer( dim_id ).unique_specials() ) {
+            recorded_specials.emplace_back( name );
+        }
+    }
     const auto switch_dimension = [&]( const dimension_id & from, const dimension_id & to,
                                        const world_type_id & type,
     const std::optional<pocket_dimension_data> &bounds ) {
@@ -15875,6 +15882,9 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
             loaded_dimensions_.erase( dim_id );
             MAPBUFFER_REGISTRY.unload_dimension( dim_id );
             unload_overmapbuffer_dimension( dim_id );
+            if( !recorded_specials.empty() ) {
+                get_overmapbuffer( dim_id ).claim_unique_specials( recorded_specials );
+            }
             // The server holds the notes of these overmaps, and the next save would make the
             // overmaps again for them. Leaving home saved all notes from before.
             try {

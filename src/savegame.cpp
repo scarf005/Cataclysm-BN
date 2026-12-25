@@ -1427,7 +1427,13 @@ void game::unserialize_master( std::istream &fin )
         } else if( name == "evolution_day_offset" ) {
             monster_evolution::set_day_offset( jsin.get_int() );
         } else if( name == "placed_unique_specials" ) {
-            get_overmapbuffer( current_dimension_id_ ).deserialize_placed_unique_specials( jsin );
+            get_overmapbuffer( dimension_id() ).deserialize_placed_unique_specials( jsin );
+        } else if( name == "placed_unique_specials_elsewhere" ) {
+            jsin.start_object();
+            while( !jsin.end_object() ) {
+                auto &buffer = get_overmapbuffer( dimension_id( jsin.get_member_name() ) );
+                buffer.deserialize_placed_unique_specials( jsin );
+            }
         } else if( name == "weather" ) {
             auto w = jsin.get_object();
             w.read( "lightning", get_weather().lightning_active );
@@ -1488,8 +1494,19 @@ void game::serialize_master( std::ostream &fout )
         json.member( "active_missions" );
         mission::serialize_all( json );
 
+        // A load reads this file before it knows the dimension of the player.
         json.member( "placed_unique_specials" );
-        get_overmapbuffer( current_dimension_id_ ).serialize_placed_unique_specials( json );
+        get_overmapbuffer( dimension_id() ).serialize_placed_unique_specials( json );
+        json.member( "placed_unique_specials_elsewhere" );
+        json.start_object();
+        for_each_overmapbuffer( [&]( const dimension_id & dim, const overmapbuffer & buffer ) {
+            if( dim.is_empty() || buffer.unique_specials().empty() ) {
+                return;
+            }
+            json.member( dim.str() );
+            buffer.serialize_placed_unique_specials( json );
+        } );
+        json.end_object();
 
         json.member( "factions", *faction_manager_ptr );
         json.member( "seed", seed );

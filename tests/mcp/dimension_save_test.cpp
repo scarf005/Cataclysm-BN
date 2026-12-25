@@ -482,6 +482,54 @@ TEST_CASE("travel keeps the unique specials of a dimension", "[dimension][save]"
     CHECK(home.contains_unique_special(overmap_special_id("test_placed_once")));
 }
 
+/// The world records which unique specials exist, but wrote only those of the dimension of the
+/// player, and a load gave them to home. So the others could be placed again, and home missed its
+/// own.
+TEST_CASE("each dimension keeps its unique specials over a load", "[dimension][save]") {
+    clear_all_state();
+    const auto two = two_dimensions();
+    const auto at_home = overmap_special_id("test_placed_once");
+    const auto away = overmap_special_id("test_special_args");
+    REQUIRE(get_overmapbuffer(dimension_id()).claim_unique_specials({at_home}));
+    REQUIRE(two.go(two.other));
+    REQUIRE(get_overmapbuffer(two.other).claim_unique_specials({away}));
+    const auto save_from_home = GENERATE(true, false);
+    CAPTURE(save_from_home);
+    if (save_from_home) { REQUIRE(two.go(dimension_id())); }
+    REQUIRE(g->save(false));
+    const auto save_id = get_avatar().get_save_id();
+
+    g->setup(false);
+    REQUIRE(g->load(save_t::from_save_id(save_id)));
+
+    const auto check = [&] {
+        const auto& home = get_overmapbuffer(dimension_id());
+        const auto& other = get_overmapbuffer(two.other);
+        CHECK(home.contains_unique_special(at_home));
+        CHECK_FALSE(home.contains_unique_special(away));
+        CHECK(other.contains_unique_special(away));
+        CHECK_FALSE(other.contains_unique_special(at_home));
+    };
+    check();
+    REQUIRE(two.go(save_from_home ? two.other : dimension_id()));
+    check();
+}
+
+/// A character for whom the dimension is new is refused at its door. What another character found
+/// there still exists.
+TEST_CASE("a refused visit keeps the unique specials of a dimension", "[dimension][save]") {
+    clear_all_state();
+    const auto two = two_dimensions();
+    const auto placed = overmap_special_id("test_placed_once");
+    REQUIRE(get_overmapbuffer(two.other).claim_unique_specials({placed}));
+
+    REQUIRE_FALSE(g->travel_to_dimension(
+        two.other, world_type_id("default"), std::nullopt, two.origin,
+        dimension_preload{.place = [] { return false; }}));
+
+    CHECK(get_overmapbuffer(two.other).contains_unique_special(placed));
+}
+
 /// An overmap that does not load is blank in memory. Arriving reads it again, so that a file that
 /// was mended is seen without a restart.
 TEST_CASE("an overmap that failed to load is read again on arrival", "[dimension][save]") {
