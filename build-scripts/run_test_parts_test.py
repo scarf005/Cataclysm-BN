@@ -21,6 +21,32 @@ import fcntl, os, signal, sys, time
 CASES = [line.split(": ") for line in open(__file__ + ".cases").read().splitlines()]
 
 
+def work(seconds):
+    """Uses CPU time, but gets only a quarter of a CPU, as under a CPU quota."""
+    worker, helper = os.getpid(), os.fork()
+    if helper == 0:
+        while True:
+            os.kill(worker, signal.SIGSTOP)
+            time.sleep(0.075)
+            os.kill(worker, signal.SIGCONT)
+            time.sleep(0.025)
+    while time.process_time() < seconds:
+        pass
+    os.kill(helper, signal.SIGKILL)
+    os.waitpid(helper, 0)
+    os.kill(worker, signal.SIGCONT)
+
+
+def ask_server(serve):
+    """Waits for the answer of a process that calculates it, and for ever if that ends without one."""
+    answer, reply = os.pipe()
+    if os.fork() == 0:
+        serve()
+        os.write(reply, b"1")
+        os._exit(0)
+    os.read(answer, 1)
+
+
 def run(name, parent=0):
     print(f"started: {name}", flush=True)
     failed = name.startswith("fails")
@@ -28,6 +54,16 @@ def run(name, parent=0):
         os.kill(os.getpid(), signal.SIGSEGV)
     if name.startswith("hangs"):
         time.sleep(60)
+    if name.startswith("spins"):
+        work(60)
+    if name.startswith("is slow"):
+        work(1.2)
+    if name.startswith("asks a slow server"):
+        ask_server(lambda: work(1.2))
+    if name.startswith("asks a server that spins"):
+        ask_server(lambda: work(60))
+    if name.startswith("asks a dead server"):
+        ask_server(lambda: os._exit(1))
     if name.startswith("ends the program"):
         os.kill(parent, signal.SIGKILL)
         time.sleep(60)
@@ -139,6 +175,7 @@ class QueueTest(unittest.TestCase):
         self.out = self.folder / f"out{self.runs}"
         env = {name: value for name, value in os.environ.items() if name not in ("EXP_SERVER", "MAKEFLAGS")}
         env["MAKEFLAGS"] = os.environ.get("JOBS", "")
+        self.began = time.time()
         done = subprocess.run(
             [sys.executable, SCRIPT, self.program, "--durations", self.durations, "--out", self.out,
              "--time-limit", "2", *options], env=env, stdout=subprocess.PIPE, text=True, timeout=60)
@@ -170,6 +207,25 @@ class QueueTest(unittest.TestCase):
         self.assertRegex(self.output, r"tests: ran 0 times: crashes")
         self.assertRegex(self.output, r"tests: ran 0 times: hangs")
         self.assertNotIn("ran 0 times: passes", self.output)
+
+    def test_the_limit_counts_the_cpu_time_of_a_case_and_of_its_server(self):
+        for option in ([], ["--shared"]):
+            with self.subTest(option):
+                self.assertEqual(self.run_script("a_test: is slow", "b_test: asks a slow server", options=option), 0,
+                                 self.output)
+                self.assertGreater(max(path.stat().st_mtime for path in self.out.glob("*.log")) - self.began, 4)
+
+    def test_a_case_that_works_or_waits_for_ever_is_ended(self):
+        for case, reason in (("spins", r"in [2-9] s of CPU time"),
+                             ("asks a server that spins", r"in [2-9] s of CPU time"),
+                             ("hangs", r"for \d+ s, with only 0\.\d s of CPU time"),
+                             ("asks a dead server", r"for \d+ s, with only 0\.\d s of CPU time")):
+            with self.subTest(case):
+                self.assertEqual(self.run_script(f"a_test: {case}", "a_test: passes"), 1)
+                self.assertRegex(self.output, rf"No case or section ended {reason}\. The process hangs in: {case}")
+                self.assertRegex(self.output, rf"FAILED \(exit -9, .* CPU\): {case}")
+                self.assertIn("1 of 2 cases", self.output)
+                self.assert_no_process_is_left()
 
     def test_the_end_of_the_program_that_forks_fails_all_cases_that_are_left(self):
         self.assertEqual(self.run_script("a_test: ends the program", "a_test: passes", options=["-n", "1"],

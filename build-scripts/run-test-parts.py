@@ -40,6 +40,8 @@ import time
 # Files whose cases compare GPU compute with the CPU, or return early without a device.
 GPU_FILES = {"vision_test", "shadowcasting_test", "zlevel_visibility_cache_test",
              "visibility_prefetch_test", "engine_client_world_test", "desktop_map_vision_test"}
+TICKS = os.sysconf("SC_CLK_TCK")
+IDLE_SHARE = 0.05  # of one CPU. A process that uses less than this for the time limit hangs, too.
 START_SECONDS = 8.0  # loading the game data, for each process
 SHORTEST_SECONDS = 120.0  # a shorter process would spend much of its time on that
 UNKNOWN_SECONDS = 0.3
@@ -406,29 +408,75 @@ def backtrace(run):
     return "the test program is gone: no backtrace"
 
 
+def cpu_of_groups():
+    """The CPU seconds of the processes in each process group, with the children that they waited for."""
+    used = collections.Counter()
+    for entry in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            # The name of the program is in brackets and can have spaces.
+            fields = (entry / "stat").read_text(errors="replace").rpartition(")")[2].split()
+        except OSError:
+            continue  # It has ended.
+        used[int(fields[2])] += sum(map(int, fields[11:15])) / TICKS
+    return used
+
+
+@dataclasses.dataclass
+class Progress:
+    """What a process group has done since its last case or section ended."""
+    size: int = 0  # of its log
+    count: int = 0  # cases and sections that ended
+    cpu: float = 0.0  # seconds used at the last look
+    spent: float = 0.0  # CPU seconds since the last end
+    rested: float = 0.0  # those since it was last known to work
+    worked: float = 0.0  # when that was
+
+
 class Watch:
-    """Notices that no case or section of a process has ended for the time limit."""
+    """Notices that no case or section of a process ends any more.
+
+    The limit is for the CPU time of the case and of all programs that work for it, such as its
+    exp-server. So a busy computer or a CPU quota cannot make a slow case look like one that hangs. A
+    process that waits for ever uses no CPU. It ends when it has rested for the limit by the clock.
+    """
 
     def __init__(self, limit):
         self.limit = limit
-        self.seen = {}  # log: (its size, how many cases and sections ended, when the last one did)
+        self.seen = {}  # log: Progress
+        self.used, self.looked = {}, 0.0
+
+    def look(self):
+        """Reads the CPU times again if they are old."""
+        if time.monotonic() - self.looked > min(5, self.limit / 8):
+            self.used, self.looked = cpu_of_groups(), time.monotonic()
 
     def check(self, run):
         """Text about the case that hangs, else nothing."""
-        now = time.monotonic()
-        size, count, since = self.seen.get(run.log, (0, 0, run.began))
-        if run.log.exists() and run.log.stat().st_size != size:
+        self.look()
+        now = self.looked
+        it = self.seen.setdefault(run.log, Progress(worked=run.began))
+        # The time of a process whose parent does not wait for it is lost at its end.
+        used, it.cpu = max(0.0, self.used.get(run.pid, 0.0) - it.cpu), self.used.get(run.pid, 0.0)
+        it.spent += used
+        it.rested += used
+        if it.rested >= self.limit * IDLE_SHARE:
+            it.rested, it.worked = 0.0, now
+        if run.log.exists() and run.log.stat().st_size != it.size:
             lines = run.log.read_text(errors="replace").splitlines()
-            size, before = run.log.stat().st_size, count
-            count = sum(1 for line in lines if DURATION.match(line))
-            since = now if count != before else since
-        self.seen[run.log] = size, count, since
-        if now - since < self.limit:
+            it.size, before = run.log.stat().st_size, it.count
+            it.count = sum(1 for line in lines if DURATION.match(line))
+            if it.count != before:
+                it.spent, it.rested, it.worked = 0.0, 0.0, now
+        if it.spent >= self.limit:
+            what = f"in {it.spent:.0f} s of CPU time"
+        elif now - it.worked >= self.limit:
+            what = f"for {now - it.worked:.0f} s, with only {it.rested:.1f} s of CPU time"
+        else:
             return ""
         started = [line.removeprefix(STARTED) for line in run.log.read_text(errors="replace").splitlines()
                    if line.startswith(STARTED)] if run.log.exists() else []
         where = f"in: {started[-1]}" if started else "before the first case"
-        return (f"No case or section ended for {self.limit:.0f} s. The process hangs {where}\n"
+        return (f"No case or section ended {what}. The process hangs {where}\n"
                 + backtrace(run))
 
 
@@ -511,7 +559,8 @@ def run_queue(queue, args, folder):
                 if run.file and run.status == 0:
                     shutil.rmtree(run.log.with_suffix(""), ignore_errors=True)
                 elif run.file:
-                    print(f"FAILED (exit {run.status}, {run.seconds:.0f} s): {run.cases[0]}", flush=True)
+                    print(f"FAILED (exit {run.status}, {run.seconds:.0f} s, {run.cpu:.0f} s CPU): {run.cases[0]}",
+                          flush=True)
             forked = [run for it in warm.values() for run in it.cases.values() if run.pid]
             for run in [run for _, run, _ in active.values()] + forked:
                 if not run.hung:
@@ -595,7 +644,8 @@ def main():
                         help="exp-server that calculates for the tests (default: EXP_SERVER)")
     parser.add_argument("--seed", type=int, default=424242)
     parser.add_argument("--time-limit", type=float, default=600,
-                        help="seconds without the end of a case or section after which a process is killed")
+                        help="CPU seconds without the end of a case or section after which a process is "
+                             "killed, and seconds by the clock for one that uses almost no CPU")
     parser.add_argument("--out", type=pathlib.Path,
                         help="new folder for logs and worlds, kept afterwards")
     parser.add_argument("--durations", type=pathlib.Path,
