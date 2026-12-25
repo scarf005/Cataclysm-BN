@@ -29,6 +29,9 @@ auto await_check(std::future<nlohmann::json> check) -> nlohmann::json;
 /// Report what the result says about the data, and forget what was reported before.
 auto use(const nlohmann::json& findings) -> void;
 
+/// Drop the answers that came for squares nobody made yet. Another game must not use them.
+auto forget_answers() -> void;
+
 /// The sum of the weights of the maps that a terrain has beside those in Lua.
 auto weight_beside_lua(const std::string& terrain) -> int;
 

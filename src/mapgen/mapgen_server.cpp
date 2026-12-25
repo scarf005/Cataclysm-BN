@@ -678,12 +678,15 @@ auto use(const nlohmann::json& findings) -> void {
         debugmsg("No mapgen terrain exists for \"%s\".", terrain.get<std::string>());
     }
     world_findings = findings;
-    {
-        const auto lock = std::scoped_lock(early_mutex);
-        given_up.clear();
-    }
+    forget_answers();
     const auto lock = std::scoped_lock(reported_mutex);
     reported.clear();
+}
+
+auto forget_answers() -> void {
+    const auto lock = std::scoped_lock(early_mutex);
+    early = {};
+    given_up.clear();
 }
 
 auto weight_beside_lua(const std::string& terrain) -> int {

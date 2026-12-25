@@ -19,6 +19,7 @@
 #include "map_iterator.h"
 #include "mapgen/map_extras.h"
 #include "mapgen/mapgen_arguments.h"
+#include "mapgen/mapgen_server.h"
 #include "mapgen/shared_write.h"
 #include "math/line.h"
 #include "memory_fast.h"
@@ -254,6 +255,8 @@ auto overmapbuffer::loaded_overmaps() -> std::vector<overmap*> {
 void overmapbuffer::clear() {
     // Workers that make squares read the overmaps, and need this lock to end.
     submap_loader.discard_lazy_loads();
+    // The answers that the workers left behind belong to these overmaps.
+    mapgen_server::forget_answers();
     write_lock<std::shared_mutex> _l(mutex);
 
     overmaps.clear();
