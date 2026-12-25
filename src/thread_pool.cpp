@@ -2,9 +2,11 @@
 
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <thread>
 
 #include "crash.h"
+#include "forked_process.h"
 #include "options.h"
 #include "rng.h"
 
@@ -81,12 +83,12 @@ void cata_thread_pool::submit( std::function<void()> task )
     cv_.notify_one();
 }
 
-cata_thread_pool &get_thread_pool()
+namespace
 {
-    // Worker count is read once at first call (the static pool is constructed
-    // only once).  Changes to THREAD_POOL_WORKERS or MULTITHREADING_ENABLED
-    // require a restart.
-    static cata_thread_pool pool( []() -> unsigned int {
+
+auto make_thread_pool() -> std::unique_ptr<cata_thread_pool>
+{
+    return std::make_unique<cata_thread_pool>( []() -> unsigned int {
         // Respect the "disable multi-threading" setting.  This is read via
         // get_option<bool>() directly (not the cached parallel_enabled global)
         // because cache_to_globals() has not yet run at pool-init time.
@@ -103,5 +105,27 @@ cata_thread_pool &get_thread_pool()
         const unsigned int hc = std::thread::hardware_concurrency();
         return hc > 1u ? hc - 1u : 0u;
     }() );
+}
+
+// Worker count is read once at first call (the static pool is constructed
+// only once).  Changes to THREAD_POOL_WORKERS or MULTITHREADING_ENABLED
+// require a restart.
+auto current_thread_pool() -> std::unique_ptr<cata_thread_pool> & // *NOPAD*
+{
+    static auto pool = make_thread_pool();
     return pool;
+}
+
+} // namespace
+
+cata_thread_pool &get_thread_pool()
+{
+    return *current_thread_pool();
+}
+
+auto forked_process::start_threads() -> void
+{
+    // The threads of the old pool are not here to be joined.
+    static_cast<void>( current_thread_pool().release() );
+    current_thread_pool() = make_thread_pool();
 }

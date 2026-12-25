@@ -33,7 +33,7 @@ if (BUILD_TESTING AND MCP)
     file(GLOB CATACLYSM_BN_TEST_MCP_SOURCES CONFIGURE_DEPENDS mcp/*.cpp)
     # These tests need the real message log. The main suite links fake_messages.cpp.
     file(GLOB CATA_TEST_REAL_MESSAGES CONFIGURE_DEPENDS mcp/messages/*.cpp)
-    add_executable(cata_test-mcp-messages test_main.cpp map_helpers.cpp player_helpers.cpp
+    add_executable(cata_test-mcp-messages test_main.cpp fork_cases.cpp map_helpers.cpp player_helpers.cpp
         state_helpers.cpp options_helpers.cpp mcp/client_screen_support.cpp ${CATA_TEST_REAL_MESSAGES}
         ${CMAKE_SOURCE_DIR}/src/messages.cpp)
     target_include_directories(cata_test-mcp-messages PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

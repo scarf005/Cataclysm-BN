@@ -23,6 +23,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "engine_client/calculation.h"
+#include "forked_process.h"
 #include "game_client/loading_ui_client.h"
 #include "output.h"
 #include "thread_pool.h"
@@ -112,7 +113,7 @@ auto server_from_environment() -> calculation::server {
 }
 
 /// Read before main() starts a thread, because changing the environment is not thread-safe.
-const auto initial_server = server_from_environment();
+auto initial_server = server_from_environment();
 auto current_server = initial_server;
 /// Counts the calls of use_server(), so that every thread leaves its old connection.
 auto generation = std::atomic<std::uint64_t>{1};
@@ -593,3 +594,8 @@ auto show_worker_reports() -> void {
 }
 
 } // namespace calculation
+
+auto forked_process::use_server(const calculation::server& own) -> void {
+    initial_server = own;
+    calculation::use_server(own);
+}

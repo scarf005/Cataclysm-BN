@@ -14,6 +14,7 @@
 #include "event/kill_tracker.h"
 #include "event/record_texts.h"
 #include "filesystem.h"
+#include "forked_process.h"
 #include "game.h"
 #include "game/bodypart.h"
 #include "game/mission.h"
@@ -574,3 +575,9 @@ auto memorial(const std::string& epitaph) -> std::string {
 }
 
 } // namespace records
+
+auto forked_process::forget_records() -> void {
+    auto& own = records::current();
+    own.session = 0;
+    own.is_defined = false;
+}

@@ -6,6 +6,7 @@
 #include "engine_client/calculation.h"
 #include "engine_client/engine_client_component.h"
 #include "flag.h"
+#include "forked_process.h"
 #include "game/bodypart.h"
 #include "engine_client/engine_client_panels.h"
 #include "item.h"
@@ -61,6 +62,10 @@ class mood_session
             gone_.push_back( id );
         }
 
+        auto forget_all() -> void {
+            session_ = 0;
+        }
+
     private:
         auto open() -> void {
             if( session_ != 0 ) { return; }
@@ -91,6 +96,16 @@ auto moods() -> mood_session & // *NOPAD*
     static auto *const session = new mood_session{};
     return *session;
 }
+
+} // namespace
+
+auto forked_process::forget_moods() -> void
+{
+    moods().forget_all();
+}
+
+namespace
+{
 
 auto next_id() -> std::uint64_t
 {

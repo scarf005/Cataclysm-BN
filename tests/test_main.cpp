@@ -30,6 +30,7 @@
 #include "dimension_info.h"
 #include "engine_client/calculation.h"
 #include "filesystem.h"
+#include "fork_cases.h"
 #include "game.h"
 #include "game/map_constants.h"
 #include "game/mission.h"
@@ -477,6 +478,10 @@ struct CataListener: Catch::TestEventListenerBase {
             cata_printf("Failed test case: %s (%s)\n", stats.testInfo.name.c_str(),
                         assertion_failed ? "assertion failed" : "error logged");
         }
+        if (std::getenv("CATA_TEST_SHOW_STARTS") != nullptr) {
+            cata_printf("ended: %s (%d assertions)\n", stats.testInfo.name.c_str(),
+                        static_cast<int>(stats.totals.assertions.total()));
+        }
         TestEventListenerBase::testCaseEnded(stats);
     }
 
@@ -548,6 +553,9 @@ auto main(int argc, const char* argv[]) -> int {
     option_overrides_t option_overrides_for_test_suite = extract_option_overrides(arg_vec);
 
     const bool dont_save = check_remove_flags(arg_vec, {"-D", "--drop-world"});
+#if !defined(_WIN32)
+    const auto forks_cases = check_remove_flags(arg_vec, {"--fork-cases"});
+#endif
 
     std::string user_dir = extract_user_dir(arg_vec);
 
@@ -583,6 +591,10 @@ auto main(int argc, const char* argv[]) -> int {
             "about,\n");
         cata_printf("                               all contents will be erased!\n");
         cata_printf("  -D, --drop-world             Don't save the world on test failure.\n");
+#if !defined(_WIN32)
+        cata_printf(
+            "  --fork-cases                 Run the cases that the standard input names, each in its own process.\n");
+#endif
         cata_printf("  --option_overrides=n:v[,…]   Name-value pairs of game options for tests.\n");
         cata_printf("                               (overrides config/options.json values)\n");
 #if defined(CATA_SDL)
@@ -642,6 +654,24 @@ auto main(int argc, const char* argv[]) -> int {
     }
 
     bool error_during_initialization = debug_has_error_been_observed();
+
+#if !defined(_WIN32)
+    if (forks_cases) {
+        result = serve_forked_cases(user_dir, [&](const std::string& pattern) {
+            auto config = session.configData();
+            config.testsOrTags = {pattern};
+            session.useConfigData(config);
+            const auto failed = session.run();
+            return failed == 0 && debug_has_error_been_observed() ? EXIT_FAILURE : failed;
+        });
+        if (error_during_initialization) {
+            cata_print_stderr(
+                "Treating result as failure due to error logged during initialization.\n");
+            return EXIT_FAILURE;
+        }
+        return result;
+    }
+#endif
 
     const auto start = std::chrono::system_clock::now();
     std::time_t start_time = std::chrono::system_clock::to_time_t(start);

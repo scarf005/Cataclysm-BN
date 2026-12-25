@@ -6,6 +6,7 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_arena.h"
+#include "fork_cases.h"
 #include "game.h"
 #include "game/map_constants.h"
 #include "game/world_type.h"
@@ -17,6 +18,8 @@
 #include "timed_event.h"
 #include "weather/weather.h"
 
+#include <utility>
+
 namespace {
 
 auto full_test_state() -> enum_bitset<test_state> {
@@ -24,9 +27,14 @@ auto full_test_state() -> enum_bitset<test_state> {
          | state::name | state::arena | state::weather;
 }
 
+auto state_is_clear = false;
+
 } // namespace
 
+auto set_state_is_clear(const bool is_clear) -> void { state_is_clear = is_clear; }
+
 auto clear_states(const enum_bitset<test_state>& states) -> void {
+    if (std::exchange(state_is_clear, false) && states == full_test_state()) { return; }
     auto normalized_states = states;
 
     disable_mapgen = true;

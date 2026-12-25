@@ -1,6 +1,7 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "catch/catch.hpp"
+#include "fork_cases.h"
 #include "game/mission.h"
 #include "state_helpers.h"
 #include "type_id.h"
@@ -15,6 +16,7 @@ TEST_CASE("a cleared avatar lists its mutations as a fresh one would", "[player_
     auto& you = get_avatar();
     // Earlier cases grow the mutation table, whose layout orders the mutations screen.
     you.my_mutations.reserve(20);
+    set_state_is_clear(false);
     clear_all_state();
     auto added = ranges::to<std::vector>(you.my_mutations | keys);
     for (const auto& trait :
