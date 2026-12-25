@@ -64,7 +64,7 @@ auto path_parameter( const std::string &path ) -> json
 }
 
 /// Ask the server, which alone reads and writes the save folder. Throws what went wrong. The answer
-/// can hold something for tell_set_aside().
+/// can hold something for tell_news().
 auto ask_silently( const std::string &method, const json &params,
                    const std::optional<std::string_view> document = std::nullopt ) -> calculation::world_answer
 {
@@ -75,9 +75,16 @@ auto ask_silently( const std::string &method, const json &params,
     return std::move( *answer );
 }
 
+/// What the server has to tell the player about a world. It sends each thing once. An older server
+/// sends no notices.
 /// This can show a popup, which draws the game, so do not hold a lock.
-auto tell_set_aside( const json &result ) -> void
+auto tell_news( const json &result ) -> void
 {
+    if( const auto notices = result.find( "notices" ); notices != result.end() ) {
+        std::ranges::for_each( *notices, []( const json & notice ) {
+            calculation::tell_player( notice.get<std::string>() );
+        } );
+    }
     if( const auto path = result.find( "set_aside" ); path != result.end() ) {
         calculation::tell_player( string_format(
                                       _( "Something else changed the world after its last save, so that save was not used.  It is kept in:\n%s" ),
@@ -109,7 +116,7 @@ auto ask( const std::string &method, const json &params,
           const std::optional<std::string_view> document = std::nullopt ) -> calculation::world_answer
 {
     auto answer = ask_silently( method, params, document );
-    tell_set_aside( answer.result );
+    tell_news( answer.result );
     return answer;
 }
 
@@ -480,7 +487,7 @@ auto world::open( const bool again ) const -> uint64_t
     lock.unlock();
     // The server starts again at the last save.
     overmap_notes::forget_changed();
-    tell_set_aside( opened.result );
+    tell_news( opened.result );
     return number;
 }
 
