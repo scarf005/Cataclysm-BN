@@ -7,6 +7,12 @@
 #include "coordinates.h"
 #include "type_id.h"
 
+/// The file of a world with the data of one dimension.
+inline auto dimension_data_file( const dimension_id &id ) -> std::string
+{
+    return "dimension_data" + ( id.is_empty() ? "" : "_" + id.str() ) + ".gsav";
+}
+
 /**
  * Defines the boundaries for a bounded dimension (pocket dimension).
  *

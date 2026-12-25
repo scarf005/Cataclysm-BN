@@ -8,10 +8,13 @@
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "debug.h"
+#include "dimension_info.h"
 #include "filesystem.h"
 #include "fresh_world.h"
 #include "game.h"
+#include "game/map_constants.h"
 #include "init.h"
+#include "map/map.h"
 #include "state_helpers.h"
 #include "world.h"
 #include "worldfactory.h"
@@ -192,7 +195,7 @@ TEST_CASE("a file that is lost after the check stops the load", "[save][load][un
         CHECK(capture_debugmsg_during([&] {
                   CHECK_FALSE(g->load(save));
               }).contains(fs::path(path).filename().string()));
-        CHECK_FALSE(g->save(false));
+        CHECK(popups_of([] { CHECK_FALSE(g->save(false)); }).contains("Thegameisnotsaved"));
     }
     CHECK(bytes(path) == good);
     world->reopen();
@@ -265,6 +268,63 @@ TEST_CASE(
     CHECK(g->save(false));
     CHECK(bytes(path + ".unreadable") == old);
     CHECK_FALSE(bytes(path).contains(R"("data":inf)"));
+}
+
+TEST_CASE(
+    "damaged data of another dimension does not close the world",
+    "[save][load][dimension][unread_files]") {
+    const auto own = saved_game();
+    put(own.file("dimension_data_elsewhere.gsav"), "[{ broken");
+    get_avatar().name = "playing";
+    quickload();
+    CHECK(get_avatar().name == "saved");
+    CHECK(g->save(false));
+    CHECK(g->get_active_world()->ready_to_load());
+}
+
+/// The game has only what it took along from the dimension before.
+TEST_CASE(
+    "a journey does not write dimension data that it could not read",
+    "[save][dimension][unread_files]") {
+    const auto held = GENERATE(true, false);
+    CAPTURE(held);
+    const auto own = saved_game();
+    const auto dim = dimension_id("unread_journey_" + get_pid_string());
+    const auto home = player_reality_bubble_origin();
+    const auto cleanup = on_out_of_scope([&] {
+        if (g->get_current_dimension_id() == dim) {
+            g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, home);
+        }
+        CHECK(g->delete_dimension(dim));
+    });
+    const auto target = project_to<coords::sm>(tripoint_abs_omt(80, 80, 0));
+    auto pocket = pocket_dimension_data{};
+    pocket.entry_point = project_to<coords::ms>(target);
+    pocket.bounds = dimension_bounds{
+        .min_bound = target,
+        .max_bound = target + point_rel_sm::south_east(),
+        .boundary_terrain = ter_str_id("t_pd_border"),
+        .boundary_overmap_terrain = oter_str_id("pd_border"),
+    };
+    REQUIRE(g->travel_to_dimension(
+        dim, world_type_id("pocket_dimension"), pocket,
+        target - tripoint_rel_sm(g_half_mapsize, g_half_mapsize, 0)));
+
+    const auto path = own.file("dimension_data.gsav");
+    REQUIRE(file_exist(path));
+    const auto text = held ? bytes(path) + "\n\n\n" : std::string("[{ broken");
+    put(path, text);
+    {
+        const auto holder = held ? std::make_unique<held_file>(path) : nullptr;
+        const auto told = capture_debugmsg_during([&] {
+            CHECK(g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, home));
+        });
+        CAPTURE(told);
+        CHECK(told.contains("dimension_data.gsav"));
+        CHECK_FALSE(told.contains("Failed to save"));
+    }
+    CHECK(bytes(path) == text);
+    CHECK_FALSE(file_exist(path + ".unreadable"));
 }
 
 TEST_CASE("a start with a world tells which file stops it", "[save][load][unread_files]") {

@@ -8,6 +8,7 @@
 #include "catacharset.h"
 #include "catalua_serde.h"
 #include "debug.h"
+#include "dimension_info.h"
 #include "engine_client/calculation.h"
 #include "utils/file_name_limit.h"
 #include "filesystem.h"
@@ -28,6 +29,7 @@
 #include <chrono>
 #include <filesystem>
 #include <iterator>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <mutex>
 #include <optional>
@@ -145,6 +147,29 @@ auto check_json( std::istream &in, const std::string &file ) -> void
         std::getline( in, version );
     }
     JsonIn( in, file ).skip_value();
+}
+
+/// The file with the data of the dimension that a character is in. Old saves do not name it.
+auto dimension_file_of( std::istream &save ) -> std::optional<std::string>
+{
+    save.clear();
+    save.seekg( 0 );
+    if( save.peek() == '#' ) {
+        auto version = std::string{};
+        std::getline( save, version );
+    }
+    auto json = JsonIn( save );
+    const auto data = json.get_object();
+    data.allow_omitted_members();
+    if( !data.has_string( "current_dimension_id" ) ) {
+        return std::nullopt;
+    }
+    return dimension_data_file( dimension_id( data.get_string( "current_dimension_id" ) ) );
+}
+
+auto what_to_do_with_unread() -> std::string
+{
+    return _( "Close other programs that use the world, and load again.  Put a good copy in the place of a damaged file, or move it away to go on without it." );
 }
 
 /// Checks of mods run without the server. They make worlds, but never save a game.
@@ -831,6 +856,10 @@ auto world::ready_to_load( const std::string &save_id ) const -> bool
     const auto own = base64_encode( save_id ) + ".";
     const auto own_diary = base64_encode( save_id + "_diary" ) + ".json";
     auto problems = std::string{};
+    // A new character starts in the main dimension.
+    auto own_dimension = save_id.empty() ?
+                         std::optional( dimension_data_file( dimension_id() ) ) : std::nullopt;
+    auto damaged_dimensions = std::map<std::string, std::string> {};
     for( const auto &path : get_files_from_path( "", folder, false ) ) {
         const auto file = path.substr( path.rfind( '/' ) + 1 );
         const auto endings = { ".gsav", ".json", ".jsonl", ".sav", ".log", ".shortcuts" };
@@ -840,18 +869,36 @@ auto world::ready_to_load( const std::string &save_id ) const -> bool
         !::file_exist( path ) ) {
             continue;
         }
+        auto was_read = false;
         try {
             read( file_name( file ), [&]( std::istream & in ) {
+                was_read = true;
                 if( is_needed( file ) ) {
                     check_json( in, file );
+                }
+                if( file == own + "sav" ) {
+                    own_dimension = dimension_file_of( in );
                 }
             } );
         } catch( const calculation::world_in_use & ) {
             throw;
         } catch( const std::exception &err ) {
-            problems += "\n\n" + whole_path( path ) + "\n" + err.what();
+            const auto problem = "\n\n" + whole_path( path ) + "\n" + err.what();
+            if( was_read && file.starts_with( "dimension_data" ) ) {
+                damaged_dimensions.emplace( file, problem );
+            } else {
+                problems += problem;
+            }
         }
     }
+    for( const auto &[file, problem] : damaged_dimensions ) {
+        // A journey to another dimension tells about its file, and goes on beside a copy.
+        if( !own_dimension || file == *own_dimension ) {
+            problems += problem;
+        }
+    }
+    // What was read here says nothing about the load itself.
+    lost_file.clear();
     if( problems.empty() ) {
         // The menu reads these two when it lists the worlds, and they can be readable only now.
         const auto mods = folder + "/mods.json";
@@ -866,8 +913,8 @@ auto world::ready_to_load( const std::string &save_id ) const -> bool
         }
         problems = "\n\n" + whole_path( mods );
     }
-    popup( _( "The game is not loaded, because it would go on without what these files have:%s\n\nClose other programs that use them, and load again.  Put a good copy in the place of a damaged file, or move it away to go on without it.  The mods of a world can also be chosen again in the menu of the world." ),
-           problems );
+    popup( _( "The game is not loaded, because it would go on without what these files have:%s\n\n%s  The mods of a world can also be chosen again in the menu of the world." ),
+           problems, what_to_do_with_unread() );
     return false;
 }
 
@@ -876,8 +923,8 @@ auto world::loaded_whole() const -> bool
     if( lost_file.empty() ) {
         return true;
     }
-    popup( _( "The game is not loaded, because it would go on without what this file has:\n\n%s\n\nNothing was saved.  Load again." ),
-           lost_file );
+    popup( _( "The game is not loaded, because it would go on without what this file has:\n\n%s\n\nNothing was saved.  %s" ),
+           lost_file, what_to_do_with_unread() );
     return false;
 }
 

@@ -4146,18 +4146,10 @@ bool game::load_dimension_data()
 {
     using namespace std::placeholders;
 
-    // Use dimension-specific filename
-    std::string filename = "dimension_data";
-    const std::string dim_prefix = get_dimension_prefix();
-    if( !dim_prefix.empty() ) {
-        filename += "_" + dim_prefix;
-    }
-    filename += ".gsav";
-
     // DO NOT reset region type here - it may have been pre-set by travel_to_dimension
     // Load dimension-specific data from dimension-specific file
     // If file exists, unserialize_dimension_data will set the correct region_type
-    return get_active_world()->read_from_file( filename,
+    return get_active_world()->read_from_file( dimension_data_file( current_dimension_id_ ),
             std::bind( &game::unserialize_dimension_data, this, _1 ),
             true );
 }
@@ -4432,15 +4424,8 @@ bool game::save_factions_missions_npcs()
 //Saves per-dimension data like Weather and overmapbuffer state
 bool game::save_dimension_data()
 {
-    // Use dimension-specific filename
-    std::string filename = "dimension_data";
-    const std::string dim_prefix = get_dimension_prefix();
-    if( !dim_prefix.empty() ) {
-        filename += "_" + dim_prefix;
-    }
-    filename += ".gsav";
-
-    return get_active_world()->write_to_file( filename, [&]( std::ostream & fout ) {
+    return get_active_world()->write_to_file( dimension_data_file( current_dimension_id_ ), [&](
+    std::ostream & fout ) {
         serialize_dimension_data( fout );
     }, _( "dimension data" ) );
 }
@@ -4524,6 +4509,7 @@ bool game::save( bool quitting )
         return false;
     }
     if( saving_blocked_by_failed_load ) {
+        popup( _( "The game is not saved, because it was not loaded to the end.  Load it again." ) );
         return false;
     }
 
@@ -15655,6 +15641,7 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
             recorded_specials.emplace_back( name );
         }
     }
+    auto is_data_unread = false;
     const auto switch_dimension = [&]( const dimension_id & from, const dimension_id & to,
                                        const world_type_id & type,
     const std::optional<pocket_dimension_data> &bounds ) {
@@ -15708,7 +15695,15 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
 
         // Load saved dimension-specific data (weather, etc.).  This may override
         // current_region_type if a dimension_data file already exists.
-        load_dimension_data();
+        is_data_unread = !load_dimension_data() && [&] {
+            try
+            {
+                return active_world->file_exist( dimension_data_file( to ) );
+            } catch( const std::exception & )
+            {
+                return true;
+            }
+        }();
 
         // Clear stale bounds then install the new ones before load_map() so that
         // loadn() knows which submaps are out-of-bounds for bounded dimensions.
@@ -15803,7 +15798,8 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
         update_overmap_seen();
     }
 
-    if( !save_dimension_data() ) {
+    // The file can be readable at the next visit, and has more than what the game has now.
+    if( !is_data_unread && !save_dimension_data() ) {
         debugmsg( "Failed to save dimension data after dimension travel" );
     }
 
