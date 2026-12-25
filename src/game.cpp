@@ -52,6 +52,7 @@
 #include "item/drop_token.h"
 #include "editmap.h"
 #include "enchantments/enchantment_vision.h"
+#include "engine_client/calculation.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_presentation.h"
@@ -4328,6 +4329,10 @@ bool game::load( const std::string &world )
         if( !g->load( wptr->world_saves.front() ) ) {
             return false;
         }
+    } catch( const calculation::world_in_use & ) {
+        popup( _( "The world %s is open in another running game.  Close that one first." ),
+               world );
+        return false;
     } catch( const std::exception &err ) {
         debugmsg( "cannot load world '%s': %s", world, err.what() );
         return false;

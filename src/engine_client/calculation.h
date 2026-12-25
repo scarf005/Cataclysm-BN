@@ -7,6 +7,7 @@
 #include <functional>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -68,9 +69,15 @@ struct world_answer {
     std::string document;
 };
 
+/// Another server has the world, so another running game has it open.
+struct world_in_use: std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 /// Ask for or change something in the world that the server keeps. A change is applied once, also
 /// if the connection breaks. Returns what went wrong, such as a full disk. The program ends as in
-/// demand() if the server is gone or has replaced this engine.
+/// demand() if the server is gone or has replaced this engine. Throws world_in_use if another
+/// server has the world.
 auto ask_world(
     const std::string& name, const nlohmann::json& input,
     std::optional<std::string_view> document = std::nullopt)

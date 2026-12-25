@@ -67,6 +67,8 @@ constexpr auto max_line = size_t{16} * 1024 * 1024;
 constexpr auto world_patience = std::chrono::minutes(5);
 /// The server started another engine, so this one must not write anything.
 constexpr auto stale_code = -32001;
+/// Another server has the world. exp-server has the same number.
+constexpr auto in_use_code = -32002;
 
 /// The longest line with an answer. exp-server has the same limits.
 auto longest_answer(const std::string& name) -> size_t {
@@ -513,6 +515,7 @@ auto ask_world(
     if (const auto error = answer->head.find("error"); error != answer->head.end()) {
         const auto message = error->value("message", std::string{});
         if (error->value("code", 0) == stale_code) { fail(name + " failed: " + message); }
+        if (error->value("code", 0) == in_use_code) { throw world_in_use(message); }
         return std::unexpected(message);
     }
     return world_answer{

@@ -8,6 +8,7 @@
 #include "color.h"
 #include "debug.h"
 #include "distraction_manager.h"
+#include "engine_client/calculation.h"
 #include "engine_client/engine_client_component.h"
 #include "enums.h"
 #include "filesystem.h"
@@ -714,6 +715,10 @@ bool main_menu::new_character_tab()
     try {
         world_generator->set_active_world( world );
         g->setup();
+    } catch( const calculation::world_in_use & ) {
+        popup( _( "The world %s is open in another running game.  Close that one first." ),
+               world->world_name );
+        return false;
     } catch( const std::exception &err ) {
         debugmsg( "Error: %s", err.what() );
         return false;
@@ -808,6 +813,10 @@ bool main_menu::load_character_tab( const std::string &worldname )
     try {
         world_generator->set_active_world( world );
         g->setup();
+    } catch( const calculation::world_in_use & ) {
+        popup( _( "The world %s is open in another running game.  Close that one first." ),
+               world->world_name );
+        return false;
     } catch( const std::exception &err ) {
         debugmsg( "Error: %s", err.what() );
         return false;
