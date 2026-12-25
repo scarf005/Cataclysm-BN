@@ -700,8 +700,9 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
     }
     if (request.method == "bn.interrupt") {
         if (!decode_empty_request(params)) { return invalid(); }
-        // Sleep takes no key, as in BN. A queued one would be played after waking.
-        if (get_avatar().in_sleep_state()) {
+        // Sleep takes no key, as in BN, and a queued one would be played after waking. Trying to
+        // fall asleep is an activity that a key may still stop.
+        if (get_avatar().has_effect(efftype_id("sleep"))) {
             const auto refusal = serialize_application_error(
                 {.kind = error::validation_failed,
                  .at = session_.at(),

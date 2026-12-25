@@ -1746,6 +1746,18 @@ TEST_CASE("an interrupt of sleep is refused and queues no key", "[engine_client_
     CHECK(test.queued.empty());
 }
 
+TEST_CASE("trying to fall asleep can still be interrupted", "[engine_client_robustness]") {
+    auto run = running_activity{};
+    auto& test = run.test;
+    const auto awake = on_out_of_scope([&]() { get_avatar().cancel_activity(); });
+    get_avatar().assign_activity(activity_id("ACT_TRY_SLEEP"), to_moves<int>(1_hours));
+    test.queued.clear();
+    test.poll(rpc("bn.interrupt", "{}", "5"));
+    CHECK_FALSE(contains(test.output.str(), R"("error")"));
+    REQUIRE(test.queued.size() == 1);
+    CHECK(test.queued.front().action == "pause");
+}
+
 TEST_CASE(
     "reads and credits during an activity neither complete nor restart its command",
     "[engine_client_robustness]") {
