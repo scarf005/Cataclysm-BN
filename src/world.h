@@ -5,6 +5,7 @@
 #include <memory>
 #include <nlohmann/json_fwd.hpp>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include "json.h"
@@ -50,6 +51,11 @@ enum save_format : int {
 
     /** Current save format - compressed tuples in SQLite3 */
     V2_COMPRESSED_SQLITE3 = 1,
+};
+
+/// The save has the document, but nothing can read it. The server keeps a copy when it is replaced.
+struct damaged_document : std::runtime_error {
+    using std::runtime_error::runtime_error;
 };
 
 /**
