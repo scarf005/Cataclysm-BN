@@ -20,7 +20,9 @@
 #include "utils/string_formatter.h"
 #include "world.h"
 
+#include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <ostream>
 #include <sqlite3.h>
@@ -61,6 +63,17 @@ struct database {
     auto run(const std::string& text) const -> void {
         REQUIRE(sqlite3_exec(open, text.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
     }
+    /// The stored bytes of a document in hexadecimal digits, or nothing if there is none.
+    auto stored(const std::string& path) const -> std::string {
+        auto bytes = std::string{};
+        const auto keep = [](void* bytes, int, char** columns, char**) {
+            *static_cast<std::string*>(bytes) = columns[0];
+            return 0;
+        };
+        const auto text = "SELECT hex(data) FROM files WHERE path = '" + path + "'";
+        REQUIRE(sqlite3_exec(open, text.c_str(), keep, &bytes, nullptr) == SQLITE_OK);
+        return bytes;
+    }
     auto holds(const std::string& path) const -> bool {
         auto rows = 0;
         const auto count = [](void* sum, int, char**, char**) {
@@ -73,6 +86,21 @@ struct database {
     }
 
     sqlite3* open = nullptr;
+};
+
+/// A loose file that nobody may read.
+struct closed_file {
+    explicit closed_file(std::string path)
+        : path(std::move(path)),
+          before(std::filesystem::status(this->path).permissions()) {
+        std::filesystem::permissions(this->path, std::filesystem::perms::none);
+    }
+    closed_file(const closed_file&) = delete;
+    auto operator=(const closed_file&) -> closed_file& = delete;
+    ~closed_file() { std::filesystem::permissions(path, before); }
+
+    std::string path;
+    std::filesystem::perms before;
 };
 
 auto document_of(const tripoint_abs_ms& pos) -> std::string {
@@ -197,11 +225,7 @@ TEST_CASE("map memory that can be read again is saved again", "[map_memory][save
         you.memorize_tile(far, "f_table", 0, 0);
     };
     if (format == save_format::V1) {
-        namespace fs = std::filesystem;
-        const auto file = fs::path(own.file(".mm1/" + document_of(here)));
-        const auto before = fs::status(file).permissions();
-        fs::permissions(file, fs::perms::none);
-        const auto readable = on_out_of_scope([&] { fs::permissions(file, before); });
+        const auto blocked = closed_file(own.file(".mm1/" + document_of(here)));
         look();
         see();
         // It is left alone for as long as it cannot be read, and the region beside it is saved.
@@ -230,4 +254,42 @@ TEST_CASE("map memory that can be read again is saved again", "[map_memory][save
     you.clear_map_memory();
     check();
     CHECK(you.get_memorized_tile(south + tripoint_south).tile == "f_table");
+}
+
+/// Another program can still have the database when the player saves.
+TEST_CASE("a save during a lock leaves the map memory for the next one", "[map_memory][save]") {
+    const auto own = forgetful(save_format::V2_COMPRESSED_SQLITE3);
+    auto& you = get_avatar();
+    const auto here = you.abs_pos();
+    const auto east = here + tripoint_east;
+    you.memorize_tile(east, "f_chair", 0, 0);
+    REQUIRE(g->save(false));
+    you.clear_map_memory();
+    const auto stored = [&] { return database(own.file(".sqlite3")).stored(document_of(here)); };
+    const auto before = stored();
+    REQUIRE_FALSE(before.empty());
+    const auto reading = restore_on_out_of_scope(test_mode);
+    test_mode = false;
+    {
+        const auto other = database(own.file(".sqlite3"));
+        other.run("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
+        const auto told = capture_debugmsg_during([&] {
+            CHECK(you.get_memorized_tile(east).tile.empty());
+        });
+        CHECK(told.contains("Failed to load 1 memory map regions"));
+        you.memorize_tile(here, "f_table", 0, 0);
+        const auto start = std::chrono::steady_clock::now();
+        CHECK(g->save(false));
+        const auto seconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        WARN("The save took " << seconds << " s while the database was locked.");
+        CHECK(seconds < 15);
+        other.run("ROLLBACK");
+    }
+    CHECK(stored() == before);
+    REQUIRE(g->save(false));
+    CHECK(stored() != before);
+    you.clear_map_memory();
+    CHECK(you.get_memorized_tile(east).tile == "f_chair");
+    CHECK(you.get_memorized_tile(here).tile == "f_table");
 }
