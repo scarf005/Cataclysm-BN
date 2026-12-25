@@ -4,6 +4,7 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "debug.h"
+#include "filesystem.h"
 #include "fresh_world.h"
 #include "game.h"
 #include "game/map_constants.h"
@@ -260,4 +261,25 @@ TEST_CASE("land that could not be kept gives its unique specials back", "[overma
     reload();
     CHECK_FALSE(overmaps().get(*found).failed_to_load());
     CHECK(claims() == wanted);
+}
+
+/// In a world of loose files only the view of the character is blank then. The terrain is good.
+TEST_CASE("a damaged seen file does not close its overmap", "[overmap][save]") {
+    clear_all_state();
+    const auto place = format_world(save_format::V1);
+    auto& overmaps = get_overmapbuffer(dimension_id());
+    overmaps.get(point_abs_om());
+    REQUIRE(g->save(false));
+    const auto path =
+        place.info.folder_path() + "/" + base64_encode(get_avatar().get_save_id()) + ".seen.0.0";
+    REQUIRE(file_exist(path));
+    REQUIRE(write_to_file(path, [](std::ostream& out) {
+        out << "# version 33\n{\"visible\":[5]}";
+    }));
+    forget_overmaps();
+
+    const auto told = capture_debugmsg_during([&] { overmaps.get(point_abs_om()); });
+
+    CAPTURE(told);
+    CHECK_FALSE(overmaps.get(point_abs_om()).failed_to_load());
 }

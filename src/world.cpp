@@ -700,7 +700,8 @@ auto world::parse( const json &name, calculation::world_answer answer,
         // The next save may replace it. The server keeps a copy of the damaged one.
         request( "world.unreadable", {{ "name", name }} );
         const auto kind = name.at( "kind" ).get<std::string>();
-        if( kind == "memory" || kind == "seen" ) {
+        if( kind == "memory" ||
+            ( kind == "seen" && info->world_save_format != save_format::V1 ) ) {
             // A message here would send the client a map, which reads the same document again.
             throw damaged_document( err.what() );
         }
