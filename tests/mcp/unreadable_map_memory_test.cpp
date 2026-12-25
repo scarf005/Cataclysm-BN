@@ -132,3 +132,36 @@ TEST_CASE("unreadable map memory does not end the game", "[map_memory][save]") {
             ? file_exist(own.file(".mm1/" + copy))
             : database(own.file(".sqlite3")).holds(copy)));
 }
+
+/// Nothing is wrong with the save when a read fails, for example because another program has the
+/// file locked. The memory that was new since then replaced all of the old one.
+TEST_CASE("a failed read of map memory loses nothing", "[map_memory][save]") {
+    const auto own = forgetful(save_format::V2_COMPRESSED_SQLITE3);
+    auto& you = get_avatar();
+    const auto here = you.abs_pos();
+    const auto old = here + tripoint_east;
+    you.memorize_tile(old, "f_chair", 0, 0);
+    REQUIRE(g->save(false));
+    you.clear_map_memory();
+    const auto reading = restore_on_out_of_scope(test_mode);
+    test_mode = false;
+    {
+        const auto other = database(own.file(".sqlite3"));
+        other.run("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
+        const auto told = capture_debugmsg_during([&] {
+            CHECK(you.get_memorized_tile(old).tile.empty());
+        });
+        CHECK(told.contains("Failed to load 1 memory map regions"));
+        other.run("ROLLBACK");
+    }
+    you.memorize_tile(here, "f_table", 0, 0);
+    REQUIRE(g->save(false));
+    you.clear_map_memory();
+    CHECK(you.get_memorized_tile(old).tile == "f_chair");
+    // Once it was read, it is saved again.
+    you.memorize_tile(here, "f_table", 0, 0);
+    REQUIRE(g->save(false));
+    you.clear_map_memory();
+    CHECK(you.get_memorized_tile(old).tile == "f_chair");
+    CHECK(you.get_memorized_tile(here).tile == "f_table");
+}

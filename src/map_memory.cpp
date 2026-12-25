@@ -278,12 +278,17 @@ shared_ptr_fast<mm_submap> map_memory::load_submap( const tripoint_abs_sm &sm_po
         mmr.deserialize( jsin );
     };
 
+    unread.erase( reg );
     try {
         if( !g->get_active_world()->read_player_mm_omt( reg, loader ) ) {
             // Region not found
             return nullptr;
         }
     } catch( const std::exception &err ) {
+        // The server keeps a copy of a damaged region, so that one may be replaced.
+        if( dynamic_cast<const damaged_document *>( &err ) == nullptr ) {
+            unread.insert( reg );
+        }
         const auto lock = std::lock_guard( unreadable_lock );
         unreadable.push_back( string_format( "(%d,%d,%d): %s", reg.x(), reg.y(), reg.z(), err.what() ) );
         return nullptr;
@@ -365,7 +370,7 @@ auto map_memory::save() const -> bool
     for( auto &it : regions ) {
         const auto &regp = it.first;
         mm_region &reg = it.second;
-        if( !reg.is_empty() ) {
+        if( !reg.is_empty() && !unread.contains( regp ) ) {
             const auto writer = [&]( std::ostream & fout ) -> void {
                 fout << serialize_wrapper( [&]( JsonOut & jsout )
                 {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <set>
 #include <string>
 
 #include "game/map_constants.h"
@@ -235,6 +236,9 @@ class map_memory
 
     private:
         std::map<tripoint_abs_sm, shared_ptr_fast<mm_submap>> submaps;
+        /// Regions whose last read failed without damage. They are never saved, because the save has more
+        /// of them than this memory.
+        std::set<tripoint_abs_mmr> unread;
         /// Replaced whenever submaps are loaded, dropped or cleared, which no single write shows.
         std::uint64_t owner = 0;
         auto replaced() -> void;
