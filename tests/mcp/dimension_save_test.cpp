@@ -203,51 +203,52 @@ auto items_in(const std::vector<submap*>& squares) -> size_t {
 
 /// The pipes and liquids of all dimensions were in one store, keyed by position alone, and every
 /// travel emptied it.
-TEST_CASE("travel there and back keeps the liquids of home", "[dimension][save][fluid]") {
+///
+/// The steps share a world, which takes most of the time to make.
+TEST_CASE("travel and saves keep the liquids of each dimension", "[dimension][save][fluid]") {
     clear_all_state();
     const auto two = two_dimensions();
     const auto at = put_water(10);
-    REQUIRE(g->save(false));
-    const auto expected = saved_fluid(dimension_id(), at);
-    REQUIRE_THAT(expected, Catch::Matchers::Contains("water"));
+    const auto has_water = Catch::Matchers::Contains("water");
 
     REQUIRE(two.go(two.other));
-    REQUIRE(two.go(dimension_id()));
-
-    CHECK(saved_fluid(dimension_id(), at) == expected);
-    fluid_grid::load(get_map());
-    CHECK(water_at(at) == 10);
-}
-
-TEST_CASE("a save in another dimension keeps the liquids of home", "[dimension][save][fluid]") {
-    clear_all_state();
-    const auto two = two_dimensions();
-    const auto at = put_water(10);
-    REQUIRE(two.go(two.other));
+    // Only the travel has written it.
     const auto expected = saved_fluid(dimension_id(), at);
-    REQUIRE_THAT(expected, Catch::Matchers::Contains("water"));
+    {
+        INFO("a save in another dimension keeps the liquids of home");
+        CHECK_THAT(expected, has_water);
+        CHECK(g->save(false));
+        CHECK(saved_fluid(dimension_id(), at) == expected);
+    }
+    {
+        INFO("two dimensions keep their own liquids at the same place");
+        CHECK(put_water(4) == at);
+        CHECK(water_at(at) == 4);
+        get_overmapbuffer(dimension_id()).get_om_global(at);
 
-    REQUIRE(g->save(false));
+        CHECK(g->save(false));
 
-    CHECK(saved_fluid(dimension_id(), at) == expected);
-}
+        CHECK(saved_fluid(dimension_id(), at) == expected);
+        const auto there = saved_fluid(two.other, at);
+        CHECK_THAT(there, has_water);
+        CHECK(there != expected);
+    }
+    {
+        INFO("travel there and back keeps the liquids of home");
+        REQUIRE(two.go(dimension_id()));
+        fluid_grid::load(get_map());
+        CHECK(water_at(at) == 10);
+        CHECK(g->save(false));
+        const auto saved = saved_fluid(dimension_id(), at);
+        CHECK_THAT(saved, has_water);
 
-TEST_CASE("two dimensions keep their own liquids at the same place", "[dimension][save][fluid]") {
-    clear_all_state();
-    const auto two = two_dimensions();
-    const auto at = put_water(10);
-    REQUIRE(two.go(two.other));
-    const auto expected = saved_fluid(dimension_id(), at);
-    REQUIRE(put_water(4) == at);
-    CHECK(water_at(at) == 4);
-    get_overmapbuffer(dimension_id()).get_om_global(at);
+        REQUIRE(two.go(two.other));
+        REQUIRE(two.go(dimension_id()));
 
-    REQUIRE(g->save(false));
-
-    CHECK(saved_fluid(dimension_id(), at) == expected);
-    const auto there = saved_fluid(two.other, at);
-    CHECK_THAT(there, Catch::Matchers::Contains("water"));
-    CHECK(there != expected);
+        CHECK(saved_fluid(dimension_id(), at) == saved);
+        fluid_grid::load(get_map());
+        CHECK(water_at(at) == 10);
+    }
 }
 
 /// Dropping the overmaps of one dimension unbound the pipes of all, and the next tank that changed
