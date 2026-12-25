@@ -10,6 +10,7 @@
 #include "game_client/minimap_color.h"
 #include "map/map.h"
 #include "map_helpers.h"
+#include "monster.h"
 #include "output.h"
 #include "state_helpers.h"
 #include "type_id.h"
@@ -63,4 +64,36 @@ TEST_CASE("minimap_draws_pavement_dark_gray", "[minimap]") {
     g->draw_pixel_minimap(w);
     // The avatar is in the middle, at (22, 8).
     CHECK(background(w, point(20, 8)) == 8);
+}
+
+TEST_CASE("minimap_marks_the_avatar_and_the_creatures_it_sees", "[minimap]") {
+    const auto restore_turn = restore_on_out_of_scope<time_point>(calendar::turn);
+    clear_all_state();
+    build_test_map(ter_id("t_pavement"));
+    calendar::turn = calendar::turn_zero + 12_hours;
+    get_weather().weather_id = weather_type_id("clear");
+    g->reset_light_level();
+    auto& here = get_map();
+    auto& you = get_avatar();
+    const auto at = tripoint_bub_ms(60, 60, 0);
+    you.setpos(at);
+    const auto& zombie = spawn_test_monster("mon_zombie", at + tripoint(3, 0, 0));
+    const auto& squirrel = spawn_test_monster("mon_squirrel", at + tripoint(-3, 0, 0));
+    here.build_map_cache(0);
+    here.update_visibility_cache(0);
+    REQUIRE(you.sees(zombie));
+    REQUIRE(you.sees(squirrel));
+    REQUIRE(zombie.attitude(&you) == MATT_ATTACK);
+    const auto w = catacurses::newwin(16, 44, point_zero);
+    g->draw_pixel_minimap(w);
+    const auto fill_of = [](const nc_color& color) {
+        const auto probe = catacurses::newwin(1, 1, point_zero);
+        mvwputch(probe, point_zero, game_client::minimap_fill(color), " ");
+        return background(probe, point_zero);
+    };
+    CHECK(background(w, point(22, 8)) == fill_of(you.symbol_color()));
+    CHECK(background(w, point(22, 8)) != 8);
+    CHECK(background(w, point(25, 8)) == 1);
+    CHECK(background(w, point(19, 8)) == fill_of(squirrel.symbol_color()));
+    CHECK(background(w, point(19, 8)) != 8);
 }

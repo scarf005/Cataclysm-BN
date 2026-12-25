@@ -5151,6 +5151,16 @@ auto minimap_color_at( const map &here, const tripoint_bub_ms &p ) -> nc_color
     if( const auto furn = here.furn( p ) ) { return furn->color(); }
     return here.ter( p )->color();
 }
+
+auto minimap_color_of( const Creature &critter, const avatar &u ) -> nc_color
+{
+    // BN blinks these red. A cell does not blink, so it stays red.
+    if( const auto *const mon = dynamic_cast<const monster *>( &critter ) ) {
+        const auto attitude = mon->attitude( &u );
+        if( attitude == MATT_ATTACK || attitude == MATT_FOLLOW ) { return c_red; }
+    }
+    return critter.symbol_color();
+}
 } // namespace
 
 void game::draw_pixel_minimap( const catacurses::window &w )
@@ -5167,7 +5177,11 @@ void game::draw_pixel_minimap( const catacurses::window &w )
             if( !here.inbounds( at ) ) { continue; }
             const auto lighting = cache.visibility_cache[cache.idx( at.x(), at.y() )];
             if( lighting == lit_level::DARK || lighting == lit_level::BLANK ) { continue; }
-            mvwputch( w, point( x, y ), game_client::minimap_fill( minimap_color_at( here, at ) ), " " );
+            // The avatar and the creatures it sees cover their tile, as the beacons of BN's tiles do.
+            const auto *const critter = critter_at( at, true );
+            const auto color = critter && u.sees( *critter ) ? minimap_color_of( *critter, u )
+                               : minimap_color_at( here, at );
+            mvwputch( w, point( x, y ), game_client::minimap_fill( color ), " " );
         }
     }
 }
