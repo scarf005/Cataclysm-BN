@@ -89,7 +89,8 @@ void wishskill( Character * );
 void mutation_wish();
 void benchmark( int max_difference, bench_kind kind );
 
-/// Boards `who` on a vehicle that the debug menu has put under them, if the seat there is whole.
+/// Boards `who` on a vehicle that the debug menu has put under them, if it has a whole seat there.
+/// Otherwise says why they stay standing.
 auto board_spawned_vehicle( vehicle &veh, Character &who ) -> void;
 
 void debug();

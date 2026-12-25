@@ -1491,15 +1491,18 @@ static std::optional<tripoint_range<tripoint_bub_ms>> select_area()
 auto board_spawned_vehicle( vehicle &veh, Character &who ) -> void
 {
     // A vehicle that is spawned into a wall is smashed, so its seat can be broken.
-    const auto seat = get_map().veh_at( who.bub_pos() ).part_with_feature( VPFLAG_BOARDABLE, false );
-    if( !seat || &seat->vehicle() != &veh ) {
+    const auto there = get_map().veh_at( who.bub_pos() );
+    const auto whole = there.part_with_feature( VPFLAG_BOARDABLE, true );
+    if( whole && &whole->vehicle() == &veh ) {
+        get_map().board_vehicle( who.bub_pos(), &who );
         return;
     }
-    if( seat->part().is_broken() ) {
-        add_msg( m_bad, _( "The %s was damaged.  You cannot board it." ), veh.name );
-        return;
+    const auto broken = there.part_with_feature( VPFLAG_BOARDABLE, false );
+    if( broken && &broken->vehicle() == &veh ) {
+        add_msg( m_bad, _( "The %s was damaged.  You stay standing." ), veh.name );
+    } else {
+        add_msg( m_info, _( "The %s has no seat where you are.  You stay standing." ), veh.name );
     }
-    get_map().board_vehicle( who.bub_pos(), &who );
 }
 
 void debug()
