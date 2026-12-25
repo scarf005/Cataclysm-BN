@@ -951,6 +951,23 @@ auto forget_vehicles(map& here) -> void {
     for (auto z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z) { here.clear_vehicle_list(z); }
 }
 
+auto forget_vehicles(map& here, const std::set<vehicle*>& leaving) -> void {
+    for (auto* const veh : leaving) { here.dirty_vehicle_list.erase(veh); }
+    for (const auto z : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
+        auto& cache = here.access_cache(z);
+        // Parts outside the bubble are in the cache as well.
+        auto tiles = std::vector<std::pair<vehicle*, tripoint_bub_ms>>{};
+        for (const auto& [pos, part] : cache.veh_cached_parts) {
+            if (leaving.contains(part.first)) { tiles.emplace_back(part.first, pos); }
+        }
+        for (const auto& [veh, pos] : tiles) { here.clear_vehicle_point_from_cache(veh, pos); }
+        for (auto* const veh : leaving) {
+            cache.vehicle_list.erase(veh);
+            cache.zone_vehicles.erase(veh);
+        }
+    }
+}
+
 void map::clear_vehicle_list(const int zlev) {
     auto& ch = get_cache(zlev);
     ch.vehicle_list.clear();

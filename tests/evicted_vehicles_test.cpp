@@ -194,3 +194,40 @@ TEST_CASE("a later load links a pair again whose tower had left the memory", "[m
     CHECK(tower.tow_data.get_towed() == &towed);
     CHECK(towed.tow_data.get_towed_by() == &tower);
 }
+
+/// A vehicle that rolls off the map stays listed until the map moves. Its square can leave the
+/// memory before that, and the next turn read the vehicle.
+TEST_CASE("the map forgets a vehicle that rolled away and left the memory", "[map][vehicle]") {
+    const auto start = map_place();
+    auto& here = start.here;
+    const auto edge = here.getmapsize() * SEEX;
+    auto& stays = put_vehicle(map_local_to_abs(here, tripoint_bub_ms(60, 60, 0)), false);
+    auto* const rolls =
+        &put_vehicle(map_local_to_abs(here, tripoint_bub_ms(edge - 5, 60, 0)), false);
+    // Far enough that no part of the overmap square is on the map.
+    const auto way = tripoint_rel_ms(5 + 2 * SEEX, 0, 0);
+    const auto end = rolls->abs_ms_location() + way;
+    const auto square = project_to<coords::sm>(end);
+    if (MAPBUFFER.lookup_submap_in_memory(square) == nullptr) {
+        auto made = std::make_unique<submap>(square, here.get_bound_dimension());
+        made->set_all_ter(ter_id("t_grass"));
+        REQUIRE(MAPBUFFER.add_submap(square, made));
+    }
+    REQUIRE(here.displace_vehicle(*rolls, way));
+    REQUIRE(rolls->abs_ms_location() == end);
+    const auto& cache = here.get_cache_ref(0);
+    REQUIRE(cache.vehicle_list.contains(rolls));
+    here.dirty_vehicle_list.insert(rolls);
+
+    unload(end, false);
+
+    CHECK(cache.vehicle_list.contains(&stays));
+    CHECK(here.veh_at(tripoint_bub_ms(60, 60, 0)));
+    CHECK_FALSE(here.dirty_vehicle_list.contains(rolls));
+    CHECK(std::ranges::none_of(cache.veh_cached_parts | std::views::values, [&](const auto& part) {
+        return part.first == rolls;
+    }));
+    REQUIRE_FALSE(cache.vehicle_list.contains(rolls));
+    here.vehmove();
+    CHECK(here.get_vehicles().size() == 1);
+}

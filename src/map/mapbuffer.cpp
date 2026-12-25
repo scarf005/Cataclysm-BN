@@ -1182,6 +1182,17 @@ auto mapbuffer::get_boundary_terrain() const -> ter_id {
     return ter_id("t_null");
 }
 
+namespace {
+
+/// Another buffer can have the same dimension, such as the preview of the map editor.
+auto is_buffer_of_map(const mapbuffer& buffer) -> bool {
+    const auto& dimension = buffer.get_dimension_id();
+    return g != nullptr && g->m.get_bound_dimension() == dimension
+        && MAPBUFFER_REGISTRY.find(dimension) == &buffer;
+}
+
+} // namespace
+
 void mapbuffer::clear() {
     // A worker that is not done yet would put its squares into the empty map.
     submap_loader.discard_lazy_loads();
@@ -1199,10 +1210,8 @@ void mapbuffer::clear() {
         forget_recent_lookups();
         pocket_info_.reset();
     }
-    // The map keeps pointers to its squares and to their vehicles. Another buffer can have the
-    // same dimension, such as the preview of the map editor.
-    if (g != nullptr && g->m.get_bound_dimension() == dimension_id_
-        && MAPBUFFER_REGISTRY.find(dimension_id_) == this) {
+    // The map keeps pointers to its squares and to their vehicles.
+    if (is_buffer_of_map(*this)) {
         forget_vehicles(g->m);
         // Looks its squares up again.
         g->m.bind_dimension(dimension_id_);
@@ -1288,6 +1297,7 @@ void mapbuffer::unload_omt(const tripoint_abs_omt& omt_addr, const bool save) {
         for (auto* const veh : loaded_vehicles_) {
             if (!leaving.contains(veh)) { veh->tow_data.forget(leaving); }
         }
+        if (is_buffer_of_map(*this)) { forget_vehicles(g->m, leaving); }
     }
     for (const auto& p : positions) {
         unregister_submap_vehicles(p);
