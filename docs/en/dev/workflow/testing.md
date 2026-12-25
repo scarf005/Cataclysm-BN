@@ -24,15 +24,25 @@ The game itself has no such variable. Start it with `exp-server --calculate-for 
 
 ## Running every case
 
-To run every case of one or more test programs, split them into parts of about equal length:
+To run every case of one or more test programs:
 
 ```sh
 build-scripts/run-test-parts.py out/build/linux-full/tests/cata_test-mcp
 ```
 
-The script remembers how long each case took, prints the failures of all parts at the end, and fails
-if a case did not run exactly once. If no case or section of a part ends for 10 minutes (`--time-limit`), it
-stops the part and prints the case that hangs, with a backtrace if `gdb` is installed.
+Each program loads the game data once, and every case then runs in a process of its own, forked from
+it. So a case never sees what another one left behind, and a crash costs only the case that crashes.
+The longest cases start first, four at once unless `--parts` says otherwise. The script remembers how
+long each case took, prints all failures at the end, and fails if a case did not run exactly once. If
+a case or section does not end for 10 minutes (`--time-limit`), it kills the case and prints a
+backtrace if `gdb` is installed.
+
+Such a process starts in the state after `clear_all_state()`, so the first call of it does nothing. A
+case that changes the state before that call says so with `set_state_is_clear( false )`.
+
+With `--shared` whole files share processes, as when you start a test program yourself. Use it to find
+cases that need or disturb what others leave behind. After a change of the script, run
+`build-scripts/run_test_parts_test.py`.
 
 The tests run on a map 11 submaps wide, the default on Android. The default on desktop is 15. Cases on
 that map or on the largest map a player can choose have the tag `[larger_map]`.
