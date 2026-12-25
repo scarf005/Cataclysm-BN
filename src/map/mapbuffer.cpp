@@ -544,7 +544,8 @@ auto decay_cosmetic_fields(const actualize_tile_options& options) -> void {
 
         const auto added_age = 2 * options.elapsed / rng(2, 4);
         fd.mod_field_age(added_age);
-        const auto intensity_drop = fd.get_field_age() / half_life;
+        // Whole half-lives. The quotient is a fraction, and any fraction took a whole level.
+        const auto intensity_drop = static_cast<int>(fd.get_field_age() / half_life);
         if (intensity_drop > 0) {
             fd.set_field_intensity(fd.get_field_intensity() - intensity_drop);
             fd.mod_field_age(-half_life * intensity_drop);

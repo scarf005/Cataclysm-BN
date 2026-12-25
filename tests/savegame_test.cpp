@@ -1,4 +1,5 @@
 #include "avatar.h"
+#include "calendar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "craft_command.h"
@@ -169,4 +170,32 @@ TEST_CASE("saves_the_map_reroll_of_a_dimension_reset", "[save][dimension]") {
     auto saved = std::smatch{};
     REQUIRE(std::regex_search(master, saved, std::regex(R"re("map_rerolls": *(\d+))re")));
     CHECK(std::stoi(saved[1]) == rerolls + 1);
+}
+
+/// Blood lost a level each time its map loaded, whatever its age. A half-life of blood is two days.
+/// Three loads with an hour between them must leave it as it is, and a week must not.
+TEST_CASE("blood keeps its level over a load", "[save][load][field]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    const auto map_size = keep_map_size();
+    // Mapgen that is off also keeps the squares out of a save.
+    const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
+    disable_mapgen = false;
+    auto& here = get_map();
+    const auto blood = field_type_id("fd_blood");
+    const auto spot = map_local_to_abs(here, get_avatar().bub_pos() + point_east);
+    REQUIRE(here.add_field(abs_to_map_local(here, spot), blood, 3));
+    const auto reload_after = [&](const time_duration& passed) {
+        calendar::turn += passed;
+        REQUIRE(g->save(false));
+        // Only what lies outside the map can leave the memory.
+        here.load(here.get_abs_sub() + point_rel_sm(here.getmapsize() + 1, 0), false);
+        MAPBUFFER.unload_omt(project_to<coords::omt>(spot), false);
+        REQUIRE(MAPBUFFER.lookup_submap_in_memory(project_to<coords::sm>(spot)) == nullptr);
+        REQUIRE(g->load(save_t::from_save_id(get_avatar().get_save_id())));
+        return here.get_field_intensity(abs_to_map_local(here, spot), blood);
+    };
+
+    for (auto i = 0; i < 3; ++i) { CHECK(reload_after(1_hours) == 3); }
+    CHECK(reload_after(7_days) < 3);
 }
