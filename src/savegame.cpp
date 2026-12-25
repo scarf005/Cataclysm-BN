@@ -20,6 +20,7 @@
 #include "map/map.h"
 #include "messages.h"
 #include "game/mission.h"
+#include "game/save_version.h"
 #include "mongroup.h"
 #include "monster.h"
 #include "monster_evolution/monster_evolution.h"
@@ -170,6 +171,27 @@ void game::serialize( std::ostream &fout )
 
 namespace
 {
+/// The version of the file that this thread reads, if it has its own; negative otherwise.
+thread_local auto own_version = -1;
+} // namespace
+
+auto loading_save_version() -> int
+{
+    return own_version >= 0 ? own_version : savegame_loading_version;
+}
+
+scoped_save_version::scoped_save_version( const int version ) : previous_( own_version )
+{
+    own_version = version;
+}
+
+scoped_save_version::~scoped_save_version()
+{
+    own_version = previous_;
+}
+
+namespace
+{
 /// Headerless overmap responses from exp-server use the current format. Keep the version
 /// of this stream even when another worker is loading a different overmap.
 auto read_save_version( std::istream &fin ) -> int
@@ -183,16 +205,19 @@ auto read_save_version( std::istream &fin ) -> int
         std::stringstream vliness( vline );
         vliness >> tmphash >> tmpver >> savedver;
         if( tmpver == "version" && savedver != -1 ) {
-            savegame_loading_version = savedver;
             return savedver;
         }
     }
     return savegame_version;
 }
 
+/// Read the header of a file of the character's save, whose version the whole load follows. A file
+/// without one keeps the version.
 auto chkversion( std::istream &fin ) -> void
 {
-    read_save_version( fin );
+    if( fin.peek() == '#' ) {
+        savegame_loading_version = read_save_version( fin );
+    }
 }
 } // namespace
 
@@ -536,6 +561,7 @@ void overmap::load_legacy_monstergroups( JsonIn &jsin )
 void overmap::unserialize( std::istream &fin, const std::string &file_path )
 {
     const auto version = read_save_version( fin );
+    const auto reading = scoped_save_version( version );
     JsonIn jsin( fin, file_path );
     jsin.start_object();
     while( !jsin.end_object() ) {
@@ -855,7 +881,8 @@ static void unserialize_array_from_compacted_sequence( JsonIn &jsin, bool ( &arr
 // throws std::exception
 void overmap::unserialize_view( std::istream &fin, const std::string &file_path )
 {
-    chkversion( fin );
+    // Only to pass the header.
+    read_save_version( fin );
     JsonIn jsin( fin, file_path );
     jsin.start_object();
     while( !jsin.end_object() ) {

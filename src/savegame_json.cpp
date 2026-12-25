@@ -59,6 +59,7 @@
 #include "map_memory.h"
 #include "mattack_common.h"
 #include "game/mission.h"
+#include "game/save_version.h"
 #include "monster.h"
 #include "morale.h"
 #include "morale_types.h"
@@ -1303,7 +1304,7 @@ void avatar::load( const JsonObject &data )
     } else {
         const scenario *generic_scenario = scenario::generic();
         // Only display error message if from a game file after scenarios existed.
-        if( savegame_loading_version > 20 ) {
+        if( loading_save_version() > 20 ) {
             debugmsg( "Tried to use non-existent scenario '%s'. Setting to generic '%s'.",
                       scen_ident.c_str(), generic_scenario->ident().c_str() );
         }
@@ -1331,7 +1332,7 @@ void avatar::load( const JsonObject &data )
 
     int tmpactive_mission = 0;
     if( data.read( "active_mission", tmpactive_mission ) ) {
-        if( savegame_loading_version <= 23 ) {
+        if( loading_save_version() <= 23 ) {
             // In 0.C, active_mission was an index of the active_missions array (-1 indicated no active mission).
             // And it would as often as not be out of bounds (e.g. when a questgiver died).
             // Later, it became a mission * and stored as the mission's uid, and this change broke backward compatibility.
@@ -1364,7 +1365,7 @@ void avatar::load( const JsonObject &data )
         }
     }
 
-    if( savegame_loading_version <= 23 && is_player() ) {
+    if( loading_save_version() <= 23 && is_player() ) {
         // In 0.C there was no player_id member of mission, so it'll be the default -1.
         // When the member was introduced, no steps were taken to ensure compatibility with 0.C, so
         // missions will be buggy for saves between experimental commits bd2088c033 and dd83800.
@@ -1547,7 +1548,7 @@ void npc_chatbin::deserialize( JsonIn &jsin )
     int tmpmission_selected = 0;
     mission_selected = nullptr;
     if( data.read( "mission_selected", tmpmission_selected ) && tmpmission_selected != -1 ) {
-        if( savegame_loading_version <= 23 ) {
+        if( loading_save_version() <= 23 ) {
             // In 0.C, it was an index into the missions_assigned vector
             if( tmpmission_selected >= 0 &&
                 tmpmission_selected < static_cast<int>( missions_assigned.size() ) ) {
@@ -2995,7 +2996,7 @@ void item::deserialize( JsonIn &jsin )
     io::JsonObjectInputArchive archive( data );
     io( archive );
     // made for fast forwarding time from 0.D to 0.E
-    if( savegame_loading_version < 27 ) {
+    if( loading_save_version() < 27 ) {
         legacy_fast_forward_time();
     }
     if( data.has_array( "contents" ) ) {
@@ -3356,7 +3357,7 @@ void vehicle::deserialize( JsonIn &jsin )
     data.read( "flying", is_flying );
     data.read( "cruise_velocity", loaded_cruise_velocity );
     data.read( "vertical_velocity", loaded_vertical_velocity );
-    if( savegame_loading_version < 29 ) {
+    if( loading_save_version() < 29 ) {
         velocity = std::lround( static_cast<double>( loaded_velocity ) * 0.44704 );
         cruise_velocity = std::lround( static_cast<double>( loaded_cruise_velocity ) * 0.44704 );
         vertical_velocity = std::lround( static_cast<double>( loaded_vertical_velocity ) * 0.44704 );
@@ -3482,12 +3483,12 @@ void vehicle::deserialize( JsonIn &jsin )
 
     /* After loading, check if the vehicle is from the old rules and is missing
      * frames. */
-    if( savegame_loading_version < 11 ) {
+    if( loading_save_version() < 11 ) {
         add_missing_frames();
     }
 
     // Handle steering changes
-    if( savegame_loading_version < 25 ) {
+    if( loading_save_version() < 25 ) {
         add_steerable_wheels();
     }
 
@@ -4543,6 +4544,8 @@ void submap::store( JsonOut &jsout ) const
 void submap::load( JsonIn &jsin, const std::string &member_name, int version,
                    const tripoint_abs_ms offset, const dimension_id &dim )
 {
+    // What a square holds converts by its own version, not by that of another file.
+    const auto reading = scoped_save_version( version );
     if( member_name == "turn_last_touched" ) {
         last_touched = calendar::turn_zero + time_duration::from_turns( jsin.get_int() );
         // Guard against corrupted saves: last_touched must not be in the future.
@@ -4631,9 +4634,6 @@ void submap::load( JsonIn &jsin, const std::string &member_name, int version,
                     update_lum_add( p, *tmp );
                 }
 
-                if( savegame_loading_version >= 27 && version < 27 ) {
-                    tmp->legacy_fast_forward_time();
-                }
                 item &obj = *tmp;
                 itm[p.x()][p.y()].push_back( std::move( tmp ) );
                 if( obj.needs_processing() ) {
