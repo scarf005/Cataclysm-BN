@@ -330,7 +330,8 @@ auto item_facts(const item& it, const std::size_t count) -> json {
     if (charges <= 0 && it.contents.num_item_stacks() == 1) {
         charges = it.contents.front().charges;
     }
-    return {{"key", std::string(1, it.invlet)},
+    // No letter is 0, which would put a NUL into the memorial file.
+    return {{"key", std::string(1, it.invlet == 0 ? ' ' : it.invlet)},
             {"name", it.tname(static_cast<unsigned>(count), false)},
             {"count", count},
             {"charges", charges}};
@@ -568,7 +569,8 @@ auto memorial(const std::string& epitaph) -> std::string {
     calculation::demand("records.memorial/1", life(epitaph), [&](const json& answer) {
         text = text_of(answer.at("text"));
     });
-    return text;
+    // A text file has no colors.
+    return remove_color_tags(text);
 }
 
 } // namespace records
