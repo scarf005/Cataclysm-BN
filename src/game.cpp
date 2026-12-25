@@ -64,6 +64,7 @@
 #include "game_client/client_choice.h"
 #include "game_client/client_interaction.h"
 #include "game_client/client_memory.h"
+#include "game_client/minimap_color.h"
 #include "game_client/shown_map.h"
 #include "enums.h"
 #include "event/event.h"
@@ -5166,7 +5167,7 @@ void game::draw_pixel_minimap( const catacurses::window &w )
             if( !here.inbounds( at ) ) { continue; }
             const auto lighting = cache.visibility_cache[cache.idx( at.x(), at.y() )];
             if( lighting == lit_level::DARK || lighting == lit_level::BLANK ) { continue; }
-            mvwputch_inv( w, point( x, y ), minimap_color_at( here, at ), " " );
+            mvwputch( w, point( x, y ), game_client::minimap_fill( minimap_color_at( here, at ) ), " " );
         }
     }
 }
