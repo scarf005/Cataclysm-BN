@@ -54,8 +54,9 @@ public:
         const auto output = open_pipe();
         // exp-server gives its address only to a program that it starts. This one waits for the end
         // of its input, which comes with the end of this process, however that ends.
+        // The end of the input makes `read` fail, which is no fault of the server.
         constexpr auto tell =
-            "echo \"$EXP_CALC_PORT $EXP_CALC_TOKEN $EXP_CALC_GENERATION\"; read -r end";
+            "echo \"$EXP_CALC_PORT $EXP_CALC_TOKEN $EXP_CALC_GENERATION\"; read -r end; exit 0";
         const auto arguments = std::array{
             program, "--calculate-for", "/bin/sh", "-c", tell, static_cast<const char*>(nullptr)};
         auto handles = posix_spawn_file_actions_t{};
@@ -83,10 +84,22 @@ public:
     own_server(const own_server&) = delete;
     auto operator=(const own_server&) -> own_server& = delete;
 
-    /// Waits, so that the time of the server counts as that of this process.
-    ~own_server() {
+    ~own_server() { stop(); }
+
+    /// Closes the world and waits, so that the time of the server counts as that of this process.
+    /// Returns the status of the server, which is not 0 if it could not finish the last save.
+    auto stop() -> int {
+        if (process < 0) { return 0; }
         close(lifeline);
-        waitpid(process, nullptr, 0);
+        auto status = 0;
+        while (waitpid(process, &status, 0) < 0) {
+            if (errno != EINTR) {
+                status = -1;
+                break;
+            }
+        }
+        process = -1;
+        return status;
     }
 
 private:
@@ -156,11 +169,16 @@ auto serve_forked_cases(
             redirect(wanted.log, O_CREAT | O_WRONLY | O_TRUNC, {STDOUT_FILENO, STDERR_FILENO});
             auto code = EXIT_FAILURE;
             try {
-                const auto server = own_server{};
+                auto server = own_server{};
                 settle(user_dir, fs::path(wanted.log).replace_extension("").string() + "/");
                 code = run(wanted.pattern);
+                if (const auto status = server.stop(); status != 0) {
+                    throw std::runtime_error(
+                        string_format("exp-server failed after the case (wait status %d)", status));
+                }
             } catch (const std::exception& error) {
                 cata_print_stderr(string_format("Terminated: %s\n", error.what()));
+                code = EXIT_FAILURE;
             }
             std::cout.flush();
             std::fflush(nullptr);
