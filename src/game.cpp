@@ -15770,11 +15770,14 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
             }
         }
         here.build_map_cache( target_player_pos.z() );
+        // Back before what was stored is placed again: a mount joins a rider on its square.
+        if( !entered ) {
+            player.setpos( old_player_pos );
+        }
 
         load_npcs();
         here.spawn_monsters( true );
         if( !entered ) {
-            player.setpos( old_player_pos );
             if( in_vehicle ) {
                 here.board_vehicle( player.bub_pos(), &player );
                 player.controlling_vehicle = controlling_vehicle;
