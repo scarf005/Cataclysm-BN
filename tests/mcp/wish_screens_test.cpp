@@ -4,6 +4,7 @@
 #include "client_screen_support.h"
 #include "debug.h"
 #include "debug_menu.h"
+#include "effect.h"
 #include "game.h"
 #include "inventory.h"
 #include "item.h"
@@ -296,7 +297,7 @@ TEST_CASE("the monster wish menu tells and offers what BN does", "[wish][screens
 /// which effect it means: they took the row that the native cursor was on, the first one.
 TEST_CASE("the effect menu takes the row that a client names", "[wish][screens][mcp]") {
     auto& you = get_avatar();
-    const auto stunned = efftype_id("stunned");
+    const auto grabbed = efftype_id("grabbed");
     const auto downed = efftype_id("downed");
     const auto global = [](const efftype_id& id) { return "effect:global:" + id.str(); };
     const auto key_of = [](const screen_view& top, const std::string& name) {
@@ -310,25 +311,27 @@ TEST_CASE("the effect menu takes the row that a client names", "[wish][screens][
     };
     play(
         [&] {
-            you.add_effect(stunned, 5_minutes);
+            you.add_effect(grabbed, 5_minutes);
             you.add_effect(downed, 5_minutes);
             debug_menu::effect_edit_menu(you);
         },
         {
             [&](const snapshot_t&, const screen_view& top) {
                 CHECK(affordance_of(top, "ADD_NEW_EFFECT").label == "Add new effect");
-                return invoke_event(top, key_of(top, "Change intensity"), {.row = global(stunned)});
+                return invoke_event(top, key_of(top, "Change intensity"), {.row = global(grabbed)});
             },
             [](const snapshot_t& snapshot, const screen_view&) { return fill(snapshot, "2"); },
             [&](const snapshot_t&, const screen_view& top) {
-                CHECK(highlighted().identity == global(stunned));
+                // Only the row that was named changes. The new list starts at its top, as in BN.
+                CHECK(you.get_effect(grabbed).get_intensity() == 2);
+                CHECK(you.get_effect(downed).get_intensity() == 1);
                 CHECK(you.has_effect(downed));
                 return invoke_event(
                     top, key_of(top, "Remove effect(s) at cursor"), {.row = global(downed)});
             },
             [&](const snapshot_t&, const screen_view&) {
                 CHECK_FALSE(you.has_effect(downed));
-                CHECK(you.has_effect(stunned));
+                CHECK(you.has_effect(grabbed));
                 const auto rows = all_choices();
                 CHECK_FALSE(std::ranges::contains(
                     rows, global(downed), &game_client::interaction_choice::identity));

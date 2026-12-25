@@ -175,16 +175,21 @@ TEST_CASE("a map job keeps its hooks until the loader takes it", "[map][lazy_bor
             MAPBUFFER.unload_omt({project_to<coords::omt>(start), z}, false);
         }
     });
-    loader.update();
     auto& jobs = border_jobs(loader);
-    REQUIRE_FALSE(jobs.empty());
+    // An update starts a few levels. Those of only rock or air run no hook, so go on to the ground.
+    const auto ground = std::pair(border.dim, tripoint_abs_omt(project_to<coords::omt>(start), 0));
+    for (auto updates = 0; updates < OVERMAP_LAYERS && !jobs.contains(ground); ++updates) {
+        loader.update();
+    }
+    REQUIRE(jobs.contains(ground));
     for (const auto& [key, job] : jobs) { job.wait(); }
+    const auto before = border.applied();
     run_deferred_mapgen_hooks();
-    CHECK(border.applied().empty());
+    CHECK(border.applied() == before);
 
     loader.drain_lazy_loads();
 
-    CHECK_FALSE(border.applied().empty());
+    CHECK(border.applied().size() > before.size());
 }
 
 /// The player came to a square whose job had failed. The error was told, but the job stayed in the

@@ -9,6 +9,7 @@
 #include "game.h"
 #include "game/map_constants.h"
 #include "game/mission.h"
+#include "map_iterator.h"
 #include "memory_fast.h"
 #include "mongroup.h"
 #include "npc.h"
@@ -219,10 +220,16 @@ TEST_CASE("land that could not be kept gives its unique specials back", "[overma
         REQUIRE(g->load(save_t::from_save_id(save_id)));
     };
     const auto claims = [&] { return overmaps().unique_specials() | std::ranges::to<std::set>(); };
+    // The start overmap has most of the unique specials, so the others would hardly get one.
+    const auto reload_without_claims = [&] {
+        reload();
+        const auto taken = overmaps().unique_specials();
+        overmaps().release_unique_specials({taken.begin(), taken.end()});
+    };
 
-    reload();
-    // Far enough from the start that a load does not open it. Most new overmaps have a unique
-    // special, but not every one.
+    reload_without_claims();
+    // Far enough from the start that a load does not open it. Not every new overmap has a unique
+    // special.
     const auto before = claims();
     auto unlucky = std::vector<point_abs_om>{};
     auto found = std::optional<point_abs_om>{};
@@ -239,7 +246,7 @@ TEST_CASE("land that could not be kept gives its unique specials back", "[overma
     const auto wanted = claims();
 
     // Make the same land again, now while the file is in use.
-    reload();
+    reload_without_claims();
     for (const auto& at : unlucky) { overmaps().get(at); }
     REQUIRE(claims() == before);
     {
@@ -306,7 +313,11 @@ TEST_CASE("no special is placed on an unreadable overmap", "[overmap][save]") {
     // A crater can be on any field, and an overmap that failed to load is all field.
     const auto crater = overmap_special_id("Crater");
     const auto near = [&](const point_abs_om& om) {
-        overmaps.ter_set(in(om), oter_id("field"));
+        // The search leaves out the center itself.
+        for (const auto& p : tripoint_range<
+                 tripoint_abs_omt>(in(om)-point_rel_omt(5, 5), in(om) + point_rel_omt(5, 5))) {
+            overmaps.ter_set(p, oter_id("field"));
+        }
         return overmaps.place_special_near({.center = in(om), .max_radius = 10, .special = crater});
     };
     CHECK_FALSE(near(unreadable_neighbour::west));
