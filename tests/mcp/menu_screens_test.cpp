@@ -7,6 +7,7 @@
 #include "debug_log_capture.h"
 #include "engine_client/engine_client_component.h"
 #include "filesystem.h"
+#include "fork_cases.h"
 #include "fresh_world.h"
 #include "game.h"
 #include "game/map_constants.h"
@@ -32,17 +33,12 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
 #include <future>
-#include <iostream>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <sstream>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -614,22 +610,22 @@ TEST_CASE(
     CHECK_FALSE(made);
 }
 
-/// The other half of the test below, run by it in a process of its own.
-TEST_CASE("a character becomes a template", "[.reopened]") {
-    const auto world = world_generator->active_world->info->world_name;
-    const auto restore = restore_on_out_of_scope(disable_mapgen);
-    disable_mapgen = false;
-    get_avatar().name = "Kestrel";
-    REQUIRE(g->save(false));
-    // As the menu does when it opens.
-    world_generator->set_active_world(nullptr);
+/// The menu loads the character for it, and then drops the maps. Workers still made squares at the
+/// edge of them. The menu loads all game data anew, so this has a process of its own.
+TEST_CASE("the menu makes a template of a saved character", "[menu_screens][save]") {
+    CHECK(passes_in_own_process([] {
+        const auto world = world_generator->active_world->info->world_name;
+        disable_mapgen = false;
+        get_avatar().name = "Kestrel";
+        REQUIRE(g->save(false));
+        // As the menu does when it opens.
+        world_generator->set_active_world(nullptr);
 
-    auto menu = main_menu{};
-    (menu.*menu_member(menu_strings{}))();
-    menu.*menu_member(menu_row{}) = 1;
-    auto questions = 0;
-    auto drained = false;
-    {
+        auto menu = main_menu{};
+        (menu.*menu_member(menu_strings{}))();
+        menu.*menu_member(menu_row{}) = 1;
+        auto questions = 0;
+        auto drained = false;
         const auto guard = screen_guard{};
         open_stack(
             [&] {
@@ -641,33 +637,11 @@ TEST_CASE("a character becomes a template", "[.reopened]") {
                 // "Character to Template", then the only character.
                 return choose(snapshot, ++questions == 1 ? "entry:3" : "entry:0");
             });
-    }
-    // The test program goes on with this world, and with a map and an avatar.
-    g->get_active_world()->allow_saves();
-    get_map().load(get_map().get_abs_sub(), false);
-    new_avatar();
-    clear_all_state();
 
-    CHECK(questions == 2);
-    CHECK(file_exist(PATH_INFO::templatedir() + "Kestrel.template"));
-    CHECK(drained);
-}
-
-/// The menu loads the character for it, and then drops the maps. Workers still made squares at the
-/// edge of them. The menu loads all game data anew, so this has a process of its own.
-TEST_CASE("the menu makes a template of a saved character", "[menu_screens][save]") {
-    const auto user = PATH_INFO::user_dir() + "template" + get_pid_string();
-    const auto log = user + ".log";
-    const auto command =
-        "'" + std::filesystem::read_symlink("/proc/self/exe").string()
-        + "' -w NoTests --rng-seed 424242 --user-dir='" + user
-        + "/' 'a character becomes a template' > '" + log + "' 2>&1";
-    const auto status = std::system(command.c_str());
-    auto text = std::ostringstream{};
-    text << std::ifstream(log).rdbuf();
-    const auto child_log = text.str();
-    CAPTURE(child_log);
-    CHECK(status == 0);
+        CHECK(questions == 2);
+        CHECK(file_exist(PATH_INFO::templatedir() + "Kestrel.template"));
+        CHECK(drained);
+    }));
 }
 
 /// The main menu publishes its title art, color markup kept, as the banner over its tabs.
@@ -826,21 +800,15 @@ struct two_left_worlds {
     tripoint_abs_omt home;
     tripoint_abs_omt far;
     dimension_id other = dimension_id("other_marked");
-    bool right = true;
 
-    auto check(bool passed, const char* what) -> void {
-        CAPTURE(what);
-        CHECK(passed);
-        right = right && passed;
-    }
+    /// Whether the squares of the first world are in the save of the active one.
+    auto check_markers(bool are_there, const char* after) const -> void;
     /// Opens the second world from the menu and saves it. With `job`, a map job of the last world
     /// still runs when the menu does that, which takes a way that leaves the game data loaded.
     auto save_second(const char* after, bool job = false) -> void;
     /// Breaks the save of `character` and returns what it was.
     auto break_save(const std::string& character) -> std::string;
     auto mend_save(const std::string& character, const std::string& good) -> void;
-    /// The process ends here, because the data of its first world is gone.
-    [[noreturn]] auto end() -> void;
 };
 
 two_left_worlds::two_left_worlds() {
@@ -895,12 +863,18 @@ auto two_left_worlds::save_second(const char* after, bool job) -> void {
     g->setup();
     // Also without a wait in setup(), the job must not outlive `saw_data`.
     submap_loader.drain_lazy_loads();
-    if (job) { check(saw_data, "setup() waits for map jobs before the data goes"); }
+    // setup() waits for map jobs before the data goes.
+    if (job) { CHECK(saw_data); }
     REQUIRE(g->load(save_t::from_save_id("Bree")));
     REQUIRE(g->save(false));
-    check(!saved_square_has_marker(dimension_id(), home), after);
-    check(!saved_square_has_marker(other, far), after);
+    check_markers(false, after);
     save_and_quit();
+}
+
+auto two_left_worlds::check_markers(bool are_there, const char* after) const -> void {
+    CAPTURE(after);
+    CHECK(saved_square_has_marker(dimension_id(), home) == are_there);
+    CHECK(saved_square_has_marker(other, far) == are_there);
 }
 
 auto two_left_worlds::break_save(const std::string& character) -> std::string {
@@ -916,13 +890,8 @@ auto two_left_worlds::mend_save(const std::string& character, const std::string&
     write_save(character, good);
 }
 
-auto two_left_worlds::end() -> void {
-    std::cout.flush();
-    std::_Exit(right ? EXIT_SUCCESS : EXIT_FAILURE);
-}
-
 /// Saving and quitting, and "Character to Template", each followed by a save elsewhere.
-[[noreturn]] auto leave_by_template() -> void {
+auto leave_by_template() -> void {
     auto worlds = two_left_worlds();
     worlds.save_second("save and quit");
 
@@ -937,12 +906,12 @@ auto two_left_worlds::end() -> void {
     get_avatar().set_save_id("Newt");
     REQUIRE(((*g).*menu_member(menu_start_game{}))());
     REQUIRE(g->save(false));
-    worlds.check(!read_save("Newt").contains("other_marked"), "a new character after a template");
-    worlds.end();
+    // The new character knows nothing of the world that was left.
+    CHECK_FALSE(read_save("Newt").contains("other_marked"));
 }
 
 /// Loads that fail, of a character of the main world and of one outside it.
-[[noreturn]] auto leave_by_failed_loads() -> void {
+auto leave_by_failed_loads() -> void {
     auto worlds = two_left_worlds();
     auto good = worlds.break_save("Robin");
     use_menu(menu_action::failed_load, *worlds.first, "Robin");
@@ -959,40 +928,17 @@ auto two_left_worlds::end() -> void {
     g->setup();
     REQUIRE(g->load(save_t::from_save_id("Kestrel")));
     REQUIRE(g->save(false));
-    worlds.check(saved_square_has_marker(dimension_id(), worlds.home),
-                 "its own world after a failed load");
-    worlds.check(saved_square_has_marker(worlds.other, worlds.far),
-                 "its own world after a failed load");
-    worlds.end();
-}
-
-auto run_in_new_process(const std::string& way) -> void {
-    const auto user = PATH_INFO::user_dir() + "next_save" + get_pid_string() + "/";
-    const auto log = PATH_INFO::user_dir() + "next_save" + get_pid_string() + ".log";
-    const auto command =
-        "'" + std::filesystem::read_symlink("/proc/self/exe").string()
-        + "' -w NoTests --rng-seed 424242 --user-dir='" + user + "' '" + way + "' > '" + log
-        + "' 2>&1";
-    const auto status = std::system(command.c_str());
-    auto text = std::ostringstream{};
-    text << std::ifstream(log).rdbuf();
-    const auto child_log = text.str();
-    CAPTURE(way, child_log);
-    CHECK(status == 0);
+    worlds.check_markers(true, "a failed load, in its own world");
 }
 
 } // namespace
 
-TEST_CASE("leaving a world by its template", "[.reopened]") { leave_by_template(); }
-
-TEST_CASE("leaving a world by failed loads", "[.reopened]") { leave_by_failed_loads(); }
-
 /// The menu loads all game data anew and the fault is state that stays in the process, so each
 /// kind of way has a process of its own.
 TEST_CASE("a template leaves nothing of its world behind", "[menu_screens][save]") {
-    run_in_new_process("leaving a world by its template");
+    CHECK(passes_in_own_process(leave_by_template));
 }
 
 TEST_CASE("a failed load leaves nothing of its world behind", "[menu_screens][save]") {
-    run_in_new_process("leaving a world by failed loads");
+    CHECK(passes_in_own_process(leave_by_failed_loads));
 }

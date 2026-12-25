@@ -1,10 +1,14 @@
 #include "fork_cases.h"
 
+#include <stdexcept>
+
 #if !defined(_WIN32)
 
 #    include "../src/map/submap_load_manager.h"
 #    include "avatar.h"
+#    include "debug.h"
 #    include "engine_client/calculation.h"
+#    include "filesystem.h"
 #    include "forked_process.h"
 #    include "game.h"
 #    include "game/map_constants.h"
@@ -27,7 +31,6 @@
 #    include <poll.h>
 #    include <spawn.h>
 #    include <sstream>
-#    include <stdexcept>
 #    include <sys/resource.h>
 #    include <sys/wait.h>
 #    include <unistd.h>
@@ -237,6 +240,51 @@ auto serve_forked_cases(
     }
     for (const auto& it : children) { kill(-it.process, SIGKILL); }
     return EXIT_SUCCESS;
+}
+
+auto passes_in_own_process(const std::function<auto()->void>& body) -> bool {
+    submap_loader.drain_lazy_loads();
+    clear_all_state();
+    submap_loader.drain_lazy_loads();
+    const auto loaded = PATH_INFO::user_dir();
+    // Beside the folder, which cannot be copied into itself.
+    const auto own = fs::path(loaded).parent_path().string() + "_own_" + get_pid_string() + "/";
+    std::cout.flush();
+    std::fflush(nullptr);
+    const auto process = fork();
+    if (process == 0) {
+        auto passed = false;
+        try {
+            auto server = own_server{};
+            settle(loaded, own);
+            const auto failed = failed_assertions();
+            const auto had_error = debug_has_error_been_observed();
+            body();
+            passed = failed_assertions() == failed && debug_has_error_been_observed() == had_error
+                  && server.stop() == 0;
+        } catch (const std::exception& error) {
+            cata_print_stderr(string_format("Terminated: %s\n", error.what()));
+        } catch (...) {
+            // A REQUIRE that failed has said so.
+        }
+        std::cout.flush();
+        std::fflush(nullptr);
+        // The globals belong to the first process.
+        _exit(passed ? EXIT_SUCCESS : EXIT_FAILURE);
+    }
+    if (process < 0) { throw std::runtime_error("no fork"); }
+    auto status = 0;
+    while (waitpid(process, &status, 0) < 0) {
+        if (errno != EINTR) { throw std::runtime_error("the process is lost"); }
+    }
+    if (status == 0) { fs::remove_all(own); }
+    return status == 0;
+}
+
+#else
+
+auto passes_in_own_process(const std::function<auto()->void>& /*body*/) -> bool {
+    throw std::runtime_error("This needs fork().");
 }
 
 #endif

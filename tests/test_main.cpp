@@ -398,6 +398,12 @@ auto describe_leaks(const global_snapshot& before, const global_snapshot& after)
 
 } // namespace
 
+namespace {
+auto assertions_that_failed = 0;
+} // namespace
+
+auto failed_assertions() -> int { return assertions_that_failed; }
+
 struct CataListener: Catch::TestEventListenerBase {
     using TestEventListenerBase::TestEventListenerBase;
 
@@ -445,6 +451,7 @@ struct CataListener: Catch::TestEventListenerBase {
     }
 
     auto assertionEnded(Catch::AssertionStats const& assertionStats) -> bool override {
+        if (!assertionStats.assertionResult.isOk()) { ++assertions_that_failed; }
 #ifdef BACKTRACE
         Catch::AssertionResult const& result = assertionStats.assertionResult;
 
