@@ -488,7 +488,6 @@ auto map::bind_dimension(const dimension_id& dim) -> void {
     refresh_active_submap_view();
     if (changed) {
         // Cached vehicle pointers belong to the old buffer, which may now be unloaded.
-        dirty_vehicle_list.clear();
         forget_vehicles(*this);
         for (const auto p : bubble_submaps()) {
             update_vehicle_list(get_submap_at(project_to<coords::ms>(p)), p.z());
@@ -947,6 +946,7 @@ void map::clear_vehicle_cache() {
 }
 
 auto forget_vehicles(map& here) -> void {
+    here.dirty_vehicle_list.clear();
     here.clear_vehicle_cache();
     for (auto z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z) { here.clear_vehicle_list(z); }
 }
@@ -7372,7 +7372,10 @@ auto actualize_submaps(mapbuffer& buffer, const std::vector<tripoint_abs_sm>& su
 
 void map::load(const point_abs_sm& w, const bool update_vehicle, const bool pump_events) {
     funnel_locations_.clear();
-    // Nothing tells this map later that a vehicle of the old squares has left the memory.
+    // Nothing tells this map later that a vehicle of the old squares has left the memory. One that
+    // lost parts and is still here afterwards, as when the bubble gets another size, must still
+    // be cleaned up.
+    const auto lost_parts = dirty_vehicle_list;
     forget_vehicles(*this);
     set_abs_sub(w);
     auto columns = std::set<point_abs_omt>{};
@@ -7393,6 +7396,9 @@ void map::load(const point_abs_sm& w, const bool update_vehicle, const bool pump
     actualize_submaps(MAPBUFFER_REGISTRY.get(bound_dimension_), loaded);
     for (const auto zlev : std::views::iota(-OVERMAP_DEPTH, OVERMAP_HEIGHT + 1)) {
         mark_level_caches_dirty(*this, zlev);
+        for (auto* const veh : get_cache(zlev).vehicle_list) {
+            if (lost_parts.contains(veh)) { dirty_vehicle_list.insert(veh); }
+        }
     }
     refresh_active_submap_view();
     validate_active_submap_view_complete("map::load");

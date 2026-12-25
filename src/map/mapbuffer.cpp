@@ -25,6 +25,7 @@
 #include "map.h"
 #include "map_iterator.h"
 #include "map_mutation_hooks.h"
+#include "mapbuffer_registry.h"
 #include "mapdata.h"
 #include "mapgen/mapgen.h"
 #include "mapgen/mapgen_async.h"
@@ -1198,8 +1199,10 @@ void mapbuffer::clear() {
         forget_recent_lookups();
         pocket_info_.reset();
     }
-    // The map keeps pointers to its squares and to their vehicles.
-    if (g != nullptr && g->m.get_bound_dimension() == dimension_id_) {
+    // The map keeps pointers to its squares and to their vehicles. Another buffer can have the
+    // same dimension, such as the preview of the map editor.
+    if (g != nullptr && g->m.get_bound_dimension() == dimension_id_
+        && MAPBUFFER_REGISTRY.find(dimension_id_) == this) {
         forget_vehicles(g->m);
         // Looks its squares up again.
         g->m.bind_dimension(dimension_id_);
