@@ -5,6 +5,7 @@
 #    include "../src/map/submap_load_manager.h"
 #    include "avatar.h"
 #    include "engine_client/calculation.h"
+#    include "event/records.h"
 #    include "forked_process.h"
 #    include "game.h"
 #    include "game/map_constants.h"
@@ -119,8 +120,9 @@ auto settle(const std::string& loaded_user_dir, const std::string& user_dir) -> 
     forked_process::start_threads();
     forked_process::forget_moods();
     forked_process::forget_records();
-    // This opens the session of the moods. A case that answers in the place of exp-server does not
-    // expect to be asked for it.
+    // These two tell the server what it would else be told in the first use. A case that answers in
+    // the place of exp-server does not expect these requests.
+    records::check_definitions();
     new_avatar();
     clear_avatar();
     get_avatar().setpos(tripoint_bub_ms(g_half_mapsize * SEEX, g_half_mapsize * SEEY, 0));
