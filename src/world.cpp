@@ -23,6 +23,7 @@
 #include "utils/path_info.h"
 #include "utils/string_utils.h"
 #include "utils/unread_files.h"
+#include "world_news.h"
 #include "worldfactory.h"
 #include "utils/memory_stream.h"
 
@@ -98,29 +99,8 @@ auto tell_news( const json &result ) -> void
                                       path->get<std::string>() ) );
     }
     if( const auto repaired = result.find( "repaired" ); repaired != result.end() ) {
-        // At most five names of each kind fit on a small screen.
-        const auto listed = []( const std::string & title, std::vector<std::string> names ) {
-            if( names.empty() ) {
-                return std::string{};
-            }
-            const auto count = names.size();
-            names.resize( std::min<size_t>( count, 5 ) );
-            return string_format( "\n\n%s: %d\n%s", title, count, join( names, "\n" ) );
-        };
-        std::ranges::for_each( *repaired, [&]( const json & one ) {
-            const auto unnamed = one.at( "lost_unnamed" ).get<bool>() ?
-                                 _( "\n\nMore parts may be lost whose names could not be read." ) : "";
-            // An overmap is "o.X.Y", in another dimension "dimensions/<name>/o.X.Y".
-            const auto land = std::ranges::any_of( one.at( "lost" ), []( const json & name ) {
-                const auto &path = name.get_ref<const std::string &>();
-                return path.substr( path.rfind( '/' ) + 1 ).starts_with( "o." );
-            } ) ? _( "\n\nThe land of a lost overmap is made anew.  The explored map of it stays." ) : "";
-            calculation::tell_player( string_format(
-                                          _( "Damaged save file repaired:\n%1$s\n\nThe damaged file is kept in:\n%2$s" ),
-                                          one.at( "file" ).get<std::string>(), one.at( "kept" ).get<std::string>() )
-                                      + listed( _( "Lost parts" ), one.at( "lost" ) ) + unnamed
-                                      + listed( _( "Parts that may be out of date" ), one.at( "uncertain" ) )
-                                      + land );
+        std::ranges::for_each( *repaired, []( const json & one ) {
+            calculation::tell_player( world_news::repair_text( one ) );
         } );
     }
 }
@@ -191,6 +171,33 @@ auto create_database( const WORLDINFO &info ) -> void
 }
 
 } // namespace
+
+auto world_news::repair_text( const json &repaired ) -> std::string
+{
+    // At most five names of each kind fit on a small screen.
+    const auto listed = []( const std::string & title, std::vector<std::string> names ) {
+        if( names.empty() ) {
+            return std::string{};
+        }
+        const auto count = names.size();
+        names.resize( std::min<size_t>( count, 5 ) );
+        return string_format( "\n\n%s: %d\n%s", title, count, join( names, "\n" ) );
+    };
+    const auto &lost = repaired.at( "lost" );
+    const auto unnamed = repaired.at( "lost_unnamed" ).get<bool>() ?
+                         _( "\n\nMore parts may be lost whose names could not be read." ) : "";
+    // An overmap is "o.X.Y", in another dimension "dimensions/<name>/o.X.Y".
+    const auto land = std::ranges::any_of( lost, []( const json & name ) {
+        const auto &path = name.get_ref<const std::string &>();
+        return path.substr( path.rfind( '/' ) + 1 ).starts_with( "o." );
+    } ) ? _( "\n\nThe land of a lost overmap is made anew.  The explored map of it stays." ) : "";
+    return string_format(
+               _( "Damaged save file repaired:\n%1$s\n\nThe damaged file is kept in:\n%2$s" ),
+               repaired.at( "file" ).get<std::string>(), repaired.at( "kept" ).get<std::string>() )
+           + listed( _( "Lost parts" ), lost ) + unnamed
+           + listed( _( "Parts that may be out of date" ), repaired.at( "uncertain" ) )
+           + land;
+}
 
 auto engine_client::define_worlds() -> void
 {
@@ -693,7 +700,7 @@ auto world::parse( const json &name, calculation::world_answer answer,
         // The next save may replace it. The server keeps a copy of the damaged one.
         request( "world.unreadable", {{ "name", name }} );
         const auto kind = name.at( "kind" ).get<std::string>();
-        if( kind == "memory" ) {
+        if( kind == "memory" || kind == "seen" ) {
             // A message here would send the client a map, which reads the same document again.
             throw damaged_document( err.what() );
         }

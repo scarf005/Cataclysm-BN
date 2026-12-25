@@ -23,12 +23,15 @@
 #include "thread_pool.h"
 #include "type_id.h"
 #include "world.h"
+#include "world_news.h"
 #include "worldfactory.h"
 
 #include <algorithm>
 #include <array>
 #include <future>
 #include <iterator>
+#include <memory>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <ranges>
 #include <sqlite3.h>
@@ -692,32 +695,35 @@ TEST_CASE(
     }
 }
 
-/// A damaged database can lose the row of an overmap. The land is then made anew, and what the
-/// character saw of the old one stays.
-TEST_CASE("an overmap made anew keeps what the character saw of it", "[overmap][notes][save]") {
-    clear_all_state();
-    const auto dim = own_dimension("lost");
-    const auto extra = string_id<map_extra>("mx_test_path_cost");
-    {
-        const auto at = dim.buffer().get_om_global(first);
-        at.om->seen(at.local) = true;
-        at.om->explored(at.local) = true;
-        at.om->path(at.local) = true;
-        at.om->add_extra(at.local, extra);
+namespace {
+
+/// The first character of a world saw parts of an overmap whose terrain the save then lost.
+struct lost_land {
+    explicit lost_land(const own_dimension& dim): dim(dim) {
+        {
+            const auto at = dim.buffer().get_om_global(first);
+            at.om->seen(at.local) = true;
+            at.om->explored(at.local) = true;
+            at.om->path(at.local) = true;
+            at.om->add_extra(at.local, extra);
+        }
+        dim.buffer().add_note(first, "cache");
+        dim.save(first);
+        dim.forget();
+        const auto map = opened(folder + "/map.sqlite3");
+        const auto lose = "DELETE FROM files WHERE path LIKE '%" + dim.id.str() + "%/o.%'";
+        REQUIRE(sqlite3_exec(map.get(), lose.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
+        REQUIRE(sqlite3_changes(map.get()) == 1);
     }
-    dim.buffer().add_note(first, "cache");
-    dim.save(first);
-    dim.forget();
-
-    const auto path = g->get_active_world()->info->folder_path() + "/map.sqlite3";
-    auto* database = static_cast<sqlite3*>(nullptr);
-    const auto close = on_out_of_scope([&] { sqlite3_close(database); });
-    REQUIRE(sqlite3_open(path.c_str(), &database) == SQLITE_OK);
-    const auto lose = "DELETE FROM files WHERE path LIKE '%" + dim.id.str() + "%/o.%'";
-    REQUIRE(sqlite3_exec(database, lose.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
-    REQUIRE(sqlite3_changes(database) == 1);
-
-    const auto check = [&] {
+    using database = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
+    static auto opened(const std::string& path) -> database {
+        auto* open = static_cast<sqlite3*>(nullptr);
+        const auto result = sqlite3_open(path.c_str(), &open);
+        auto owned = database(open, &sqlite3_close);
+        REQUIRE(result == SQLITE_OK);
+        return owned;
+    }
+    auto check() const -> void {
         const auto at = dim.buffer().get_om_global(first);
         CHECK(at.om->seen(at.local));
         CHECK(at.om->explored(at.local));
@@ -725,9 +731,100 @@ TEST_CASE("an overmap made anew keeps what the character saw of it", "[overmap][
         REQUIRE(at.om->has_extra(at.local));
         CHECK(at.om->extra(at.local) == extra);
         CHECK(at.om->note(at.local) == "cache");
-    };
-    check();
+    }
+    /// The database of the character.
+    auto own_file() const -> std::string {
+        return folder + "/" + base64_encode(get_avatar().get_save_id()) + ".sqlite3";
+    }
+    /// What the character saw, as the save has it.
+    auto seen_document() const -> std::string {
+        auto text = std::string{};
+        g->get_active_world()->read_overmap_player_visibility(
+            dim.id.str(), project_to<coords::om>(first.xy()),
+            [&](std::istream& in) { text.assign(std::istreambuf_iterator<char>(in), {}); });
+        return text;
+    }
+
+    const own_dimension& dim;
+    std::string folder = g->get_active_world()->info->folder_path();
+    string_id<map_extra> extra = string_id<map_extra>("mx_test_path_cost");
+};
+
+} // namespace
+
+/// A damaged database can lose the row of an overmap. The land is then made anew, and what the
+/// character saw of the old one stays.
+TEST_CASE("an overmap made anew keeps what the character saw of it", "[overmap][notes][save]") {
+    clear_all_state();
+    const auto dim = own_dimension("lost");
+    const auto land = lost_land(dim);
+    land.check();
     dim.save(first);
     dim.forget();
-    check();
+    land.check();
+}
+
+/// Another program can have the file of the character when the land is made anew. What was seen was
+/// taken for lost then, and the next save wrote a blank document over it.
+TEST_CASE("an overmap made anew keeps what cannot be read for a moment", "[overmap][notes][save]") {
+    clear_all_state();
+    const auto dim = own_dimension("busy");
+    const auto land = lost_land(dim);
+    const auto before = land.seen_document();
+    REQUIRE_FALSE(before.empty());
+    {
+        const auto other = lost_land::opened(land.own_file());
+        REQUIRE(
+            sqlite3_exec(other.get(), "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE", nullptr,
+                         nullptr, nullptr)
+            == SQLITE_OK);
+        const auto told = capture_debugmsg_during([&] {
+            CHECK(dim.buffer().get_om_global(first).om->failed_to_load());
+        });
+        CHECK_THAT(told, Catch::Matchers::Contains("failed to load"));
+        REQUIRE(sqlite3_exec(other.get(), "ROLLBACK", nullptr, nullptr, nullptr) == SQLITE_OK);
+    }
+    dim.save(first);
+    CHECK(land.seen_document() == before);
+    dim.forget();
+    land.check();
+}
+
+/// Only a damaged document of what was seen is given up. The new land is then saved with a new one.
+TEST_CASE("an overmap made anew replaces a damaged seen document", "[overmap][notes][save]") {
+    clear_all_state();
+    const auto dim = own_dimension("damaged");
+    const auto land = lost_land(dim);
+    {
+        const auto own = lost_land::opened(land.own_file());
+        const auto damage =
+            "UPDATE files SET data = x'00' WHERE path LIKE '%" + dim.id.str() + "%'";
+        REQUIRE(sqlite3_exec(own.get(), damage.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
+        REQUIRE(sqlite3_changes(own.get()) == 1);
+    }
+    const auto told = capture_debugmsg_during([&] {
+        CHECK_FALSE(dim.buffer().get_om_global(first).om->failed_to_load());
+    });
+    CHECK_THAT(told, Catch::Matchers::Contains("is lost"));
+    dim.buffer().set_seen(second, true);
+    dim.save(first);
+    dim.reopen(first);
+    CHECK_FALSE(dim.buffer().get_om_global(first).om->failed_to_load());
+    CHECK(dim.buffer().seen(second));
+}
+
+TEST_CASE("the repair message says what becomes of a lost overmap", "[save]") {
+    const auto text = [](const nlohmann::json& lost) {
+        return world_news::repair_text(
+            {{"file", "map.sqlite3"},
+             {"kept", "map.sqlite3.damaged"},
+             {"lost_unnamed", false},
+             {"lost", lost},
+             {"uncertain", nlohmann::json::array()}});
+    };
+    const auto land = Catch::Matchers::Contains("The explored map of it stays.");
+    CHECK_THAT(text(nlohmann::json::array({"maps/1.2.3/4.5.6.map", "o.0.-1"})), land);
+    CHECK_THAT(text(nlohmann::json::array({"dimensions/pocket/o.0.0"})), land);
+    CHECK_THAT(text(nlohmann::json::array({"dimensions/o.0.0/maps/4.5.6.map"})), !land);
+    CHECK_THAT(text(nlohmann::json::array()), !land);
 }

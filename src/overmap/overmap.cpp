@@ -1850,11 +1850,12 @@ auto overmap::open(const dimension_id& dim_id) -> void {
         g->get_active_world()->read_overmap_player_visibility(dim_id.str(), loc, plr_reader);
     } else {
         generate(dim_id);
-        // A damaged save can lose an overmap and keep what the character saw of it. A document
-        // that cannot be read must not keep the new land out of the save.
+        // A damaged save can lose an overmap and keep what the character saw of it. A damaged
+        // document must not keep the new land out of the save. After any other failed read the
+        // document may still be good, so the overmap counts as not loaded and replaces nothing.
         try {
             g->get_active_world()->read_overmap_player_visibility(dim_id.str(), loc, plr_reader);
-        } catch (const std::exception& err) {
+        } catch (const damaged_document& err) {
             debugmsg("what was seen of overmap %s is lost: %s", loc.to_string(), err.what());
         }
     }
