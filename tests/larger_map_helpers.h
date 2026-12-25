@@ -33,8 +33,8 @@ private:
     override_option option_;
 };
 
-/// Checks light in the last corner of a map of the bubble size `size`, and sight far beyond the map
-/// of the other cases.
-auto check_light_and_sight(int size) -> void;
+/// Checks light in the last corner of the map, and sight far beyond the map of the other cases.
+/// Takes the fire and the wall for that away again.
+auto check_light_and_sight(const larger_bubble& bubble) -> void;
 
 #endif // CATA_TESTS_LARGER_MAP_HELPERS_H

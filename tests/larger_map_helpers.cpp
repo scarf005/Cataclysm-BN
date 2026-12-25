@@ -54,9 +54,7 @@ auto larger_bubble::last_tile() const -> tripoint_bub_ms {
     return tripoint_bub_ms(width * SEEX - 1, width * SEEY - 1, 0);
 }
 
-auto check_light_and_sight(const int size) -> void {
-    const auto bubble = larger_bubble{size};
-    bubble.require_ready();
+auto check_light_and_sight(const larger_bubble& bubble) -> void {
     auto& here = get_map();
     auto& you = get_avatar();
     const auto last_tile = bubble.last_tile();
@@ -82,16 +80,25 @@ auto check_light_and_sight(const int size) -> void {
     calendar::turn = calendar::turn_zero + 12_hours;
     // Farther than the 60 tiles that sight reaches on the map of the other cases.
     const auto distance = std::min(90, g_max_view_distance - 9);
-    REQUIRE(distance > 70);
+    CHECK(distance > 70);
     const auto far = you.bub_pos() + point(distance, 0);
     const auto beside = you.bub_pos() + point(distance, 30);
     rebuild();
     CHECK(you.sees(far));
     CHECK(you.sees(beside));
-    for (const auto y : std::views::iota(-3, 4)) {
-        here.ter_set(you.bub_pos() + point(45, y), ter_id("t_wall"));
-    }
+    const auto old_ground = here.ter(you.bub_pos() + point(45, 0));
+    const auto set_wall = [&](const ter_id& to) {
+        for (const auto y : std::views::iota(-3, 4)) {
+            here.ter_set(you.bub_pos() + point(45, y), to);
+        }
+    };
+    set_wall(ter_id("t_wall"));
     rebuild();
     CHECK_FALSE(you.sees(far));
     CHECK(you.sees(beside));
+
+    set_wall(old_ground);
+    here.remove_field(last_tile, field_type_id("fd_fire"));
+    calendar::turn = calendar::turn_zero;
+    rebuild();
 }
