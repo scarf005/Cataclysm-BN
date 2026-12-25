@@ -1,0 +1,53 @@
+#include "utils/unread_files.h"
+
+#include "filesystem.h"
+#include "fstream_utils.h"
+#include "translations.h"
+#include "utils/file_access.h"
+
+#include <iterator>
+#include <mutex>
+#include <set>
+#include <stdexcept>
+
+namespace {
+
+auto noted = std::set<std::string>{};
+auto noted_lock = std::mutex{};
+
+} // namespace
+
+auto note_unread_file(const std::string& path) -> void {
+    const auto lock = std::lock_guard(noted_lock);
+    noted.insert(path);
+}
+
+auto forget_unread_file(const std::string& path) -> void {
+    const auto lock = std::lock_guard(noted_lock);
+    noted.erase(path);
+}
+
+auto is_unread_file(const std::string& path) -> bool {
+    const auto lock = std::lock_guard(noted_lock);
+    return noted.contains(path);
+}
+
+auto keep_unread_file(const std::string& path) -> void {
+    if (!is_unread_file(path)) { return; }
+    // An empty file has nothing to keep.
+    if (const auto text = file_exist(path) ? whole_file(path) : std::string{}; !text.empty()) {
+        auto copy = path + ".unreadable";
+        for (auto number = 2; file_exist(copy); ++number) {
+            copy = path + ".unreadable." + std::to_string(number);
+        }
+        write_to_file(copy, [&](std::ostream& out) { out << text; });
+    }
+    forget_unread_file(path);
+}
+
+auto whole_file(const std::string& path) -> std::string {
+    auto file = std::move(cata_ifstream().mode(cata_ios_mode::binary).open(long_path(path)));
+    if (!file.is_open()) { throw std::runtime_error(_("the file that is there cannot be read")); }
+    // An iterator throws at an error of the system, which copying the buffer takes for the end.
+    return std::string(std::istreambuf_iterator<char>(*file), {});
+}

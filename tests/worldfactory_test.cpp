@@ -228,13 +228,11 @@ TEST_CASE("a world without readable options is not deleted at its end", "[world]
     SECTION("damaged") {
         put(options, "[{ first");
         CHECK_FALSE(capture_debugmsg_during(check_asks).empty());
+        // It stays until something else is saved, and then a copy does.
+        CHECK(read_entire_file(options) == "[{ first");
+        CHECK(factory.get_world(info.world_name)->save());
         CHECK(read_entire_file(kept) == "[{ first");
-        // The new file can be read.
-        check_asks();
-
-        put(options, "[{ second");
-        CHECK_FALSE(capture_debugmsg_during(check_asks).empty());
-        CHECK(read_entire_file(kept) == "[{ first");
-        CHECK(read_entire_file(options) == "[{ second");
+        factory.init();
+        CHECK(factory.get_world(info.world_name)->load_options());
     }
 }

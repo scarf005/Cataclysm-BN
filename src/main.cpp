@@ -50,6 +50,7 @@
 #include "options.h"
 #include "output.h"
 #include "utils/path_info.h"
+#include "utils/unread_files.h"
 #include "replay/replay.h"
 #include "rng.h"
 #include "type_id.h"
@@ -843,7 +844,10 @@ int main( int argc, char *argv[] )
 
     get_options().init();
     get_options().load();
-    get_options().save();
+    // Defaults stand in for options that could not be read. Those stay until the player changes one.
+    if( !is_unread_file( PATH_INFO::options() ) ) {
+        get_options().save();
+    }
     set_language(); // Have to set locale before initializing ncurses
 #if defined(CATA_SDL)
     switch( use_offscreen_video_driver_for_headless_sdl() ) {

@@ -15,6 +15,7 @@
 #include "debug.h"
 #include "utils/enum_conversions.h"
 #include "utils/file_access.h"
+#include "utils/unread_files.h"
 #include "filesystem.h"
 #include "json.h"
 #include "utils/memory_stream.h"
@@ -469,6 +470,7 @@ std::istream *cata_ifstream::operator->()
 bool write_to_file( const std::string &path, file_write_fn &writer, const char *const fail_message )
 {
     try {
+        keep_unread_file( path );
         // Any of the below may throw. ofstream_wrapper will clean up the temporary path on its own.
         ofstream_wrapper fout( path, cata_ios_mode::binary );
         writer( fout.stream() );
@@ -529,27 +531,24 @@ std::istream &safe_getline( std::istream &ins, std::string &str )
 
 bool read_from_file( const std::string &path, file_read_fn reader, bool optional )
 {
-    if( optional && !file_exist( path ) ) {
+    if( !file_exist( path ) ) {
+        forget_unread_file( path );
+        if( !optional ) {
+            debugmsg( _( "Failed to read from \"%1$s\": %2$s" ), path.c_str(), "opening file failed" );
+        }
         return false;
     }
 
     try {
-        cata_ifstream fin = std::move( cata_ifstream().mode( cata_ios_mode::binary ).open( path ) );
-        if( !fin.is_open() ) {
-            throw std::runtime_error( "opening file failed" );
-        }
         // Hand the contents out from memory: most readers parse JSON, which seeks and tells
         // a lot. That is slow on file streams and has a much faster path on memory.
-        auto buffer = std::ostringstream{};
-        buffer << ( *fin ).rdbuf();
-        if( fin.bad() ) {
-            throw std::runtime_error( "reading file failed" );
-        }
-        auto contents = memory_istream( std::move( buffer ).str() );
+        auto contents = memory_istream( whole_file( path ) );
         reader( contents );
+        forget_unread_file( path );
         return true;
 
     } catch( const std::exception &err ) {
+        note_unread_file( path );
         debugmsg( _( "Failed to read from \"%1$s\": %2$s" ), path.c_str(), err.what() );
         return false;
     }

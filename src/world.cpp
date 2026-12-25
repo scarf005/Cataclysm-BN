@@ -19,6 +19,7 @@
 #include "overmap/overmapbuffer_registry.h"
 #include "utils/path_info.h"
 #include "utils/string_utils.h"
+#include "utils/unread_files.h"
 #include "worldfactory.h"
 #include "utils/memory_stream.h"
 
@@ -274,9 +275,15 @@ bool WORLDINFO::load_options()
 
     using namespace std::placeholders;
     const auto path = folder_path() + "/" + PATH_INFO::worldoptions();
-    return read_from_file_json( path, [&]( JsonIn & jsin ) {
-        load_options( jsin );
-    }, true );
+    if( read_from_file_json( path, [&]( JsonIn & jsin ) {
+    load_options( jsin );
+    }, true ) ) {
+        return true;
+    }
+    WORLD_OPTIONS = get_options().get_world_defaults();
+    // What the player chose is unknown, so the end of the world asks.
+    WORLD_OPTIONS["WORLD_END"].setValue( "query" );
+    return false;
 }
 
 bool WORLDINFO::save( const bool is_conversion ) const
@@ -298,6 +305,7 @@ bool WORLDINFO::save( const bool is_conversion ) const
                 }
             }
             try {
+                keep_unread_file( savefile );
                 const auto answer = ask( "world.save_options", {
                     { "folder", path_parameter( folder_path() ) }, { "options", std::move( values ) },
                     { "definitions", engine_client::world_options() }

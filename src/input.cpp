@@ -33,7 +33,9 @@
 #include "json.h"
 #include "options.h"
 #include "output.h"
+#include "utils/file_access.h"
 #include "utils/path_info.h"
+#include "utils/unread_files.h"
 #include "popup.h"
 #include "profile.h"
 #include "replay/replay.h"
@@ -192,13 +194,18 @@ void input_manager::init()
 
 void input_manager::load( const std::string &file_name, bool is_user_preferences )
 {
-    std::ifstream data_file( file_name.c_str(), std::ifstream::in | std::ifstream::binary );
+    std::ifstream data_file( long_path( file_name ).c_str(),
+                             std::ifstream::in | std::ifstream::binary );
 
     if( !data_file.good() ) {
         // Only throw if this is the first file to load, that file _must_ exist,
         // otherwise the keybindings can not be read at all.
         if( action_contexts.empty() ) {
             throw std::runtime_error( std::string( "Could not read " ) + file_name );
+        }
+        if( file_exist( file_name ) ) {
+            note_unread_file( file_name );
+            debugmsg( _( "Failed to read from \"%1$s\": %2$s" ), file_name, "opening file failed" );
         }
         return;
     }

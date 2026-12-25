@@ -1,7 +1,6 @@
 #include "distraction_manager.h"
 
 #include <functional>
-#include <fstream>
 #include <string>
 
 #include "cata_utility.h"
@@ -196,21 +195,9 @@ void distraction_manager_gui::load()
         distractions.emplace( static_cast<distraction_type>( i ), false );
     }
 
-    std::ifstream distr;
-    std::string file = PATH_INFO::distraction();
-
-    distr.open( file.c_str(), std::ifstream::in | std::ifstream::binary );
-
-    if( distr.good() ) {
-        try {
-            JsonIn jsin( distr );
-            deserialize( jsin );
-        } catch( const JsonError &e ) {
-            debugmsg( "Error while loading distraction manager settings: %s", e.what() );
-        }
-    }
-
-    distr.close();
+    read_from_file_json( PATH_INFO::distraction(), [&]( JsonIn & jsin ) {
+        deserialize( jsin );
+    }, true );
 }
 
 void distraction_manager_gui::serialize( JsonOut &json ) const

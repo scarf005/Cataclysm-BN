@@ -1,0 +1,189 @@
+#include "auto_pickup.h"
+#include "cata_utility.h"
+#include "catch/catch.hpp"
+#include "color.h"
+#include "debug.h"
+#include "distraction_manager.h"
+#include "filesystem.h"
+#include "fstream_utils.h"
+#include "input.h"
+#include "options.h"
+#include "panels.h"
+#include "safemode_ui.h"
+#include "utils/path_info.h"
+#include "utils/unread_files.h"
+
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace {
+
+namespace fs = std::filesystem;
+
+/// A file of the player, with what the game reads and writes it with.
+struct file_kind {
+    std::string name;
+    std::string path;
+    std::function<void()> load;
+    std::function<void()> save;
+    /// Damaged keybindings stop the start of the game, so nothing is saved over them.
+    bool damaged_stops = false;
+};
+
+// Not write_to_file(), which follows the rule that is tested here.
+auto put(const std::string& path, const std::string& text) -> void {
+    auto out = std::ofstream(path, std::ios::binary | std::ios::trunc);
+    out << text;
+    REQUIRE(out.good());
+}
+
+auto bytes(const std::string& path) -> std::optional<std::string> {
+    auto in = std::ifstream(path, std::ios::binary);
+    if (!in) { return std::nullopt; }
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+/// As a file that another program holds.
+auto lock(const std::string& path) -> void {
+    fs::permissions(path, fs::perms::none);
+    INFO("This test cannot run as root, who can read every file.");
+    REQUIRE_FALSE(std::ifstream(path).good());
+}
+
+auto unlock(const std::string& path) -> void {
+    fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write);
+}
+
+/// Put the file back as it was, and read it again.
+struct file_as_it_was {
+    const file_kind& kind;
+    std::optional<std::string> before = bytes(kind.path);
+
+    explicit file_as_it_was(const file_kind& kind): kind(kind) {}
+    file_as_it_was(const file_as_it_was&) = delete;
+    auto operator=(const file_as_it_was&) -> file_as_it_was& = delete;
+    ~file_as_it_was() {
+        auto error = std::error_code{};
+        fs::remove(kind.path, error);
+        fs::remove(kind.path + ".unreadable", error);
+        fs::remove(kind.path + ".unreadable.2", error);
+        if (before) { std::ofstream(kind.path, std::ios::binary) << *before; }
+        forget_unread_file(kind.path);
+        kind.load();
+    }
+};
+
+/// A file of the config folder that has no public save of its own.
+auto rewrite(const std::string& path) -> void {
+    write_to_file(path, [](std::ostream& out) { out << "[]"; }, "");
+}
+
+auto file_kinds() -> std::vector<file_kind> {
+    return {
+        {"options", PATH_INFO::options(), [] { get_options().load(); },
+         [] { get_options().save(); }},
+        {"auto pickup", PATH_INFO::autopickup(), [] { get_auto_pickup().load_global(); },
+         [] { get_auto_pickup().save_global(); }},
+        {"safe mode", PATH_INFO::safemode(), [] { get_safemode().load_global(); },
+         [] { get_safemode().save_global(); }},
+        {"distractions", PATH_INFO::distraction(), [] { get_distraction_manager().load(); },
+         [] { get_distraction_manager().save(); }},
+        {"keybindings", PATH_INFO::user_keybindings(), [] { inp_mngr.init(); },
+         [] { inp_mngr.save(); }, true},
+        {"colours", PATH_INFO::custom_colors(), [] { get_all_colors().load_custom(); },
+         [] { rewrite(PATH_INFO::custom_colors()); }},
+        {"panels", PATH_INFO::panel_options(), [] { panel_manager::get_manager().init(); },
+         [] { rewrite(PATH_INFO::panel_options()); }},
+    };
+}
+
+} // namespace
+
+TEST_CASE("settings that cannot be used are not lost", "[save][unread_files]") {
+    for (const auto& kind : file_kinds()) {
+        CAPTURE(kind.name);
+        const auto& path = kind.path;
+        const auto copy = path + ".unreadable";
+        const auto restore = file_as_it_was(kind);
+
+        // Absent: nothing to keep, so it is written.
+        fs::remove(path);
+        kind.load();
+        kind.save();
+        const auto written = bytes(path);
+        REQUIRE(written);
+
+        // Held by another program: it stays for as long as that has it.
+        const auto held = *written + "\n\n\n";
+        put(path, held);
+        lock(path);
+        CHECK(capture_debugmsg_during([&] { kind.load(); }).contains(path));
+        kind.save();
+        unlock(path);
+        CHECK(bytes(path) == held);
+        CHECK_FALSE(file_exist(copy));
+        // The game still has not read it, so a copy stays beside what replaces it.
+        kind.save();
+        CHECK(bytes(path) != held);
+        CHECK(bytes(copy) == held);
+
+        // Free again before a second look: it is as if nothing had happened.
+        fs::remove(copy);
+        put(path, held);
+        lock(path);
+        capture_debugmsg_during([&] { kind.load(); });
+        unlock(path);
+        kind.load();
+        kind.save();
+        CHECK_FALSE(file_exist(copy));
+
+        // Deleted since.
+        lock(path);
+        capture_debugmsg_during([&] { kind.load(); });
+        fs::remove(path);
+        kind.save();
+        CHECK(bytes(path));
+        CHECK_FALSE(file_exist(copy));
+
+        if (kind.damaged_stops) { continue; }
+        // Damaged, twice. The first copy stays.
+        for (const auto& [text, kept] :
+             {std::pair("[{ first", copy), std::pair("[{ second", copy + ".2")}) {
+            put(path, text);
+            CHECK(capture_debugmsg_during([&] { kind.load(); }).contains(path));
+            kind.save();
+            CHECK(bytes(path) != text);
+            CHECK(bytes(kept) == text);
+        }
+        CHECK(bytes(copy) == "[{ first");
+
+        // An empty file has nothing to keep.
+        fs::remove(copy);
+        put(path, "");
+        capture_debugmsg_during([&] { kind.load(); });
+        kind.save();
+        CHECK(bytes(path) != "");
+        CHECK_FALSE(file_exist(copy));
+    }
+}
+
+/// The name of the copy leaves no room for that of its temporary file.
+TEST_CASE("a damaged file stays if it cannot be copied", "[save][unread_files]") {
+    const auto folder = PATH_INFO::savedir() + "unread_copies_" + get_pid_string() + "/";
+    REQUIRE(assure_dir_exist(folder));
+    const auto cleanup = on_out_of_scope([&] { CHECK(remove_tree(folder)); });
+    // Every system counts at most 255 in a name. Its own temporary file still fits.
+    const auto path = folder + std::string(230, 'k');
+    put(path, "[{ broken");
+    note_unread_file(path);
+    CHECK_THROWS(write_to_file(path, [](std::ostream& out) { out << "new"; }));
+    CHECK(bytes(path) == "[{ broken");
+    forget_unread_file(path);
+}

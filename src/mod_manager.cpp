@@ -461,7 +461,7 @@ void mod_manager::load_mods_list( WORLDINFO *world ) const
     std::vector<mod_id> &amo = world->active_mod_order;
     amo.clear();
     bool obsolete_mod_found = false;
-    read_from_file_json( get_mods_list_file( world ), [&]( JsonIn & jsin ) {
+    const auto read = read_from_file_json( get_mods_list_file( world ), [&]( JsonIn & jsin ) {
         for( const std::string line : jsin.get_array() ) {
             const mod_id mod( line );
             if( std::ranges::contains( amo, mod ) ) {
@@ -478,7 +478,7 @@ void mod_manager::load_mods_list( WORLDINFO *world ) const
             amo.push_back( mod );
         }
     }, true );
-    if( obsolete_mod_found ) {
+    if( read && obsolete_mod_found ) {
         // If we found an obsolete mod, overwrite the mod list without the obsolete one.
         save_mods_list( world );
     }
