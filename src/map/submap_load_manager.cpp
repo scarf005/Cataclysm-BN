@@ -370,6 +370,23 @@ auto submap_load_manager::load_lazy_omt_zlevel_data(
     return result;
 }
 
+auto submap_load_manager::run_lazy_omt_job(mapbuffer& mb, const tripoint_abs_omt& omt_addr)
+    -> lazy_omt_load_result {
+    auto outbox = mapgen_outbox{};
+    auto result = lazy_omt_load_result{};
+    {
+        const auto scope = mapgen_outbox_scope(outbox);
+        result = load_lazy_omt_zlevel_data(
+            mb, omt_addr,
+            {
+                .defer_postprocess_hooks = true,
+                .worker_safe = true,
+            });
+    }
+    result.outbox = std::move(outbox);
+    return result;
+}
+
 auto submap_load_manager::run_deferred_mapgen_hooks_and_omt_post_passes(
     const horizontal_omt_set& generated_omt_columns) -> void {
     run_deferred_mapgen_hooks();
@@ -384,6 +401,7 @@ auto submap_load_manager::run_deferred_mapgen_hooks_and_omt_post_passes(
 
 auto submap_load_manager::complete_lazy_omt_result_on_main_thread(
     const omt_key& key, lazy_omt_load_result result) -> lazy_omt_load_result {
+    queue_mapgen_outbox(std::exchange(result.outbox, {}));
     if (!result.generation.needs_main_thread()) { return result; }
 
     auto& mb = MAPBUFFER_REGISTRY.get(key.first);
@@ -496,12 +514,7 @@ auto submap_load_manager::start_lazy_omt_job(const omt_key& key) -> lazy_omt_sta
 
     lazy_omt_futures_
         .emplace(key, get_thread_pool().submit_returning([&mb, omt_addr = key.second]() {
-            return load_lazy_omt_zlevel_data(
-                mb, omt_addr,
-                {
-                    .defer_postprocess_hooks = true,
-                    .worker_safe = true,
-                });
+            return run_lazy_omt_job(mb, omt_addr);
         }));
     return {.started = true};
 }

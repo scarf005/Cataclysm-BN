@@ -1,14 +1,28 @@
 #include "avatar.h"
+#include "calendar.h"
+#include "cata_utility.h"
+#include "catalua/catalua_impl.h"
+#include "catalua_sol.h"
 #include "catch/catch.hpp"
+#include "clzones.h"
 #include "coordinates.h"
+#include "faction.h"
+#include "game/map_constants.h"
+#include "init.h"
 #include "map/mapbuffer.h"
 #include "map/submap_load_manager.h"
+#include "mapgen/mapgen_async.h"
 #include "state_helpers.h"
+#include "thread_pool.h"
 
+#include <algorithm>
 #include <exception>
 #include <future>
 #include <map>
 #include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -27,7 +41,153 @@ auto failed_job(const std::map<Key, std::future<Result>>& /*jobs*/) -> std::futu
     return job.get_future();
 }
 
+/// Two squares beyond the loaded map with a Lua hook that notes each square it runs for. The jobs
+/// of the squares leave a hook and a zone each, through the calls that mapgen makes.
+class two_border_squares {
+public:
+    two_border_squares();
+    two_border_squares(const two_border_squares&) = delete;
+    auto operator=(const two_border_squares&) -> two_border_squares& = delete;
+    ~two_border_squares();
+
+    /// What the job of square `at` does and leaves.
+    template <typename Result> auto run_job(const size_t at) const -> Result {
+        auto result = Result{.generation = {.status = mapgen_result_status::generated}};
+        const auto scope = mapgen_outbox_scope(result.outbox);
+        push_deferred_mapgen_hook({
+            .dim = dim,
+            .omt_pos = squares[at],
+            .when = calendar::turn_zero + 1_turns * static_cast<int>(at),
+        });
+        const auto corner = project_to<coords::ms>(squares[at]);
+        defer_zone_add(zone_prefix + std::to_string(at), zone_type_id("NO_AUTO_PICKUP"), your_fac,
+                       false, true, corner, corner);
+        return result;
+    }
+    /// The squares whose hook ran and whose zone was added, in that order.
+    auto applied() const -> std::vector<std::string>;
+
+    const dimension_id dim = MAPBUFFER.get_dimension_id();
+    std::vector<tripoint_abs_omt> squares;
+
+private:
+    static constexpr auto zone_prefix = "border job ";
+    static auto clear_zones() -> void;
+
+    cata::lua_state& state_ = *DynamicDataLoader::get_instance().lua;
+    sol::table hooks_ = state_.lua["game"]["hooks"].get<sol::table>();
+    sol::object previous_ = hooks_["on_mapgen_postprocess"].get<sol::object>();
+    std::vector<std::string> hook_calls_;
+};
+
+two_border_squares::two_border_squares() {
+    clear_all_state();
+    clear_zones();
+    const auto here = project_to<coords::omt>(get_avatar().abs_pos());
+    for (const auto x : {40, 41}) {
+        squares.push_back(here + tripoint_rel_omt(x, 40, 0));
+        REQUIRE(MAPBUFFER.generate_omt(squares.back(), {}).is_generated());
+    }
+    auto hooks = state_.lua.create_table();
+    hooks[1] = [this](const sol::table& params) {
+        const auto at = to_turns<int>(params.get<time_point>("when") - calendar::turn_zero);
+        hook_calls_.push_back("hook " + std::to_string(at));
+    };
+    hooks_["on_mapgen_postprocess"] = hooks;
+    refresh_mapgen_postprocess_hook_presence(state_);
+}
+
+two_border_squares::~two_border_squares() {
+    hooks_["on_mapgen_postprocess"] = previous_;
+    refresh_mapgen_postprocess_hook_presence(state_);
+    clear_zones();
+    for (const auto& square : squares) { MAPBUFFER.unload_omt(square, false); }
+}
+
+auto two_border_squares::applied() const -> std::vector<std::string> {
+    auto all = hook_calls_;
+    for (const auto& zone : zone_manager::get_manager().get_zones()) {
+        const auto name = zone.get().get_name();
+        if (name.starts_with(zone_prefix)) { all.push_back(name); }
+    }
+    return all;
+}
+
+auto two_border_squares::clear_zones() -> void {
+    auto& zones = zone_manager::get_manager();
+    for (;;) {
+        auto all = zones.get_zones();
+        const auto found = std::ranges::find_if(all, [](const auto& zone) {
+            return zone.get().get_name().starts_with(zone_prefix);
+        });
+        if (found == all.end()) { return; }
+        zones.remove(found->get());
+    }
+}
+
+const auto in_place_order =
+    std::vector<std::string>{"hook 0", "hook 1", "border job 0", "border job 1"};
+
+/// A job that has ended.
+template <typename Key, typename Result>
+auto ended_job(const std::map<Key, std::future<Result>>& /*jobs*/, const auto& work)
+    -> std::future<Result> {
+    auto job = std::promise<Result>{};
+    job.set_value(work.template operator()<Result>());
+    return job.get_future();
+}
+
 } // namespace
+
+/// Workers end their squares in any order. Zones and the hooks of Lua mods came in that order, so
+/// the same game gave the zones another order, and a hook that builds on an earlier one another
+/// map.
+TEST_CASE("what map jobs leave comes in the order of the places", "[map][lazy_border]") {
+    const auto first_to_end = GENERATE(size_t{0}, size_t{1});
+    CAPTURE(first_to_end);
+    const auto border = two_border_squares();
+    auto loader = submap_load_manager{};
+    auto& jobs = border_jobs(loader);
+    for (const auto at : {first_to_end, 1 - first_to_end}) {
+        jobs.emplace(
+            std::pair(border.dim, border.squares[at]),
+            ended_job(jobs, [&]<typename Result>() { return border.run_job<Result>(at); }));
+    }
+    // A shift of the map runs what is queued. It must not take part of what the jobs left.
+    run_deferred_mapgen_hooks();
+    CHECK(border.applied().empty());
+
+    loader.drain_lazy_loads();
+
+    CHECK(border.applied() == in_place_order);
+}
+
+/// The same for a job that the loader starts itself.
+TEST_CASE("a map job keeps its hooks until the loader takes it", "[map][lazy_border]") {
+    const auto border = two_border_squares();
+    const auto start = project_to<coords::sm>(border.squares[1]).xy() + point_rel_sm(20, 0);
+    auto loader = submap_load_manager{};
+    const auto handle = loader.request_load(
+        load_request_source::lazy_border, border.dim, start, start + point_rel_sm(1, 1));
+    const auto cleanup = on_out_of_scope([&] {
+        loader.release_load(handle);
+        loader.drain_lazy_loads();
+        for (auto z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z) {
+            MAPBUFFER.unload_omt({project_to<coords::omt>(start), z}, false);
+        }
+    });
+    loader.update();
+    auto& jobs = border_jobs(loader);
+    // Without workers the loader makes the square itself.
+    if (get_thread_pool().num_workers() > 0) { REQUIRE_FALSE(jobs.empty()); }
+    for (const auto& [key, job] : jobs) { job.wait(); }
+    run_deferred_mapgen_hooks();
+    if (get_thread_pool().num_workers() > 0) { CHECK(border.applied().empty()); }
+
+    loader.drain_lazy_loads();
+
+    CHECK_FALSE(border.applied().empty());
+}
 
 /// The player came to a square whose job had failed. The error was told, but the job stayed in the
 /// list without a result, and every later save ended with "No associated state".

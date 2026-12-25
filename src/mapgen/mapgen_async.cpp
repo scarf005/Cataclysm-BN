@@ -3,6 +3,7 @@
 #include "../overmap/overmapbuffer.h"
 #include "auto_note.h"
 #include "catalua.h"
+#include "clzones.h"
 #include "color.h"
 #include "game.h"
 #include "init.h"
@@ -40,11 +41,33 @@ std::vector<deferred_autonote> g_autonotes;
 // (the atomic_ref<float> workaround in shadowcasting.cpp does not apply here).
 std::atomic<bool> g_has_mapgen_hooks{false};
 
+constinit thread_local mapgen_outbox* tl_outbox = nullptr;
+
 } // namespace
+
+mapgen_outbox_scope::mapgen_outbox_scope(mapgen_outbox& outbox)
+    : outer_(std::exchange(tl_outbox, &outbox)) {}
+
+mapgen_outbox_scope::~mapgen_outbox_scope() { tl_outbox = outer_; }
+
+auto current_mapgen_outbox() -> mapgen_outbox* { return tl_outbox; }
+
+auto queue_mapgen_outbox(mapgen_outbox outbox) -> void {
+    std::ranges::for_each(outbox.hooks, push_deferred_mapgen_hook);
+    std::ranges::for_each(outbox.autonotes, push_deferred_autonote);
+    std::ranges::for_each(outbox.zones, [](const deferred_zone& zone) {
+        defer_zone_add(
+            zone.name, zone.type, zone.fac, zone.invert, zone.enabled, zone.start, zone.end);
+    });
+}
 
 void push_deferred_mapgen_hook(deferred_mapgen_hook h) {
     // Fast path: skip the lock and the queue entirely when no hooks exist.
     if (!g_has_mapgen_hooks.load(std::memory_order_relaxed)) { return; }
+    if (tl_outbox != nullptr) {
+        tl_outbox->hooks.push_back(std::move(h));
+        return;
+    }
     std::lock_guard<std::mutex> lk(g_hook_mutex);
     g_hooks.push_back(std::move(h));
 }
@@ -54,6 +77,10 @@ void refresh_mapgen_postprocess_hook_presence(cata::lua_state& state) {
 }
 
 void push_deferred_autonote(deferred_autonote entry) {
+    if (tl_outbox != nullptr) {
+        tl_outbox->autonotes.push_back(std::move(entry));
+        return;
+    }
     std::lock_guard<std::mutex> lk(g_autonote_mutex);
     g_autonotes.push_back(std::move(entry));
 }
@@ -111,8 +138,9 @@ void run_deferred_mapgen_hooks() {
     // Fast path: nothing queued.  Skip the Lua state access entirely.
     if (pending.empty()) { return; }
 
-    // Sort by dimension so each batch can reuse one constructor.
-    std::ranges::sort(pending, [](const auto& a, const auto& b) { return a.dim < b.dim; });
+    // Sort by dimension so each batch can reuse one constructor. The hooks of a dimension keep
+    // their order.
+    std::ranges::stable_sort(pending, [](const auto& a, const auto& b) { return a.dim < b.dim; });
 
     // Reuse one constructor per dimension group so the batch function can
     // amortise Lua table allocation and hook-table lookup over all OMTs.

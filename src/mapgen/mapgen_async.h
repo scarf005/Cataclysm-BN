@@ -5,6 +5,7 @@
 #include "type_id.h"
 
 #include <string>
+#include <vector>
 
 namespace cata {
 struct lua_state;
@@ -41,6 +42,43 @@ struct deferred_autonote {
     tripoint_abs_omt omt_pos;
     std::string extra_id; // raw string backing a string_id<map_extra>
 };
+
+/// A zone that mapgen adds. The zone manager belongs to the main thread.
+struct deferred_zone {
+    std::string name;
+    zone_type_id type;
+    faction_id fac;
+    bool invert = false;
+    bool enabled = true;
+    tripoint_abs_ms start;
+    tripoint_abs_ms end;
+};
+
+/// What one map job leaves for the main thread. The jobs end in any order, so each keeps its own
+/// and the main thread takes them in the order of the places.
+struct mapgen_outbox {
+    std::vector<deferred_mapgen_hook> hooks;
+    std::vector<deferred_autonote> autonotes;
+    std::vector<deferred_zone> zones;
+};
+
+/// While it lives, what mapgen defers on this thread goes to the outbox and not to the queues.
+class mapgen_outbox_scope {
+public:
+    explicit mapgen_outbox_scope(mapgen_outbox& outbox);
+    mapgen_outbox_scope(const mapgen_outbox_scope&) = delete;
+    auto operator=(const mapgen_outbox_scope&) -> mapgen_outbox_scope& = delete;
+    ~mapgen_outbox_scope();
+
+private:
+    mapgen_outbox* outer_;
+};
+
+/// The outbox of this thread, or null without a scope.
+auto current_mapgen_outbox() -> mapgen_outbox*;
+
+/// Puts what a job left into the queues.
+auto queue_mapgen_outbox(mapgen_outbox outbox) -> void;
 
 /** Push a hook entry from a worker thread (thread-safe).
  *  No-op if no on_mapgen_postprocess hooks are registered — avoids queuing

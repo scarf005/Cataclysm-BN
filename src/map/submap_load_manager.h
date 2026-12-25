@@ -1,6 +1,7 @@
 #pragma once
 
 #include "coordinates.h"
+#include "mapgen/mapgen_async.h"
 #include "mapgen/mapgen_result.h"
 #include "math/point.h"
 #include "submap_load_listener.h"
@@ -254,6 +255,7 @@ private:
     };
     struct lazy_omt_load_result {
         mapgen_result generation;
+        mapgen_outbox outbox;
 
         auto generated() const -> bool { return generation.is_generated(); }
     };
@@ -312,6 +314,9 @@ private:
         const horizontal_omt_set& generated_omt_columns) -> void;
     static auto load_lazy_omt_zlevel_data(
         mapbuffer& mb, const tripoint_abs_omt& omt_addr, const lazy_omt_load_options& options)
+        -> lazy_omt_load_result;
+    /// What a job of the thread pool does for one z-level.
+    static auto run_lazy_omt_job(mapbuffer& mb, const tripoint_abs_omt& omt_addr)
         -> lazy_omt_load_result;
     auto complete_lazy_omt_result_on_main_thread(const omt_key& key, lazy_omt_load_result result)
         -> lazy_omt_load_result;

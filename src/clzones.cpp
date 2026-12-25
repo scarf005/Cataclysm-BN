@@ -23,6 +23,7 @@
 #include "make_static.h"
 #include "map/map.h"
 #include "map_iterator.h"
+#include "mapgen/mapgen_async.h"
 #include "memory_fast.h"
 #include "output.h"
 #include "player.h"
@@ -1374,15 +1375,6 @@ void zone_manager::create_vehicle_loot_zone( vehicle &vehicle, tripoint_mnt_veh 
 
 namespace
 {
-struct deferred_zone {
-    std::string         name;
-    zone_type_id        type;
-    faction_id          fac;
-    bool                invert;
-    bool                enabled;
-    tripoint_abs_ms     start;
-    tripoint_abs_ms     end;
-};
 std::mutex                 g_deferred_zones_mutex;
 std::vector<deferred_zone> g_deferred_zones;
 } // namespace
@@ -1391,8 +1383,13 @@ void defer_zone_add( const std::string &name, const zone_type_id &type,
                      const faction_id &fac, bool invert, bool enabled,
                      const tripoint_abs_ms &start, const tripoint_abs_ms &end )
 {
+    auto zone = deferred_zone{ name, type, fac, invert, enabled, start, end };
+    if( auto *const outbox = current_mapgen_outbox() ) {
+        outbox->zones.push_back( std::move( zone ) );
+        return;
+    }
     auto lock = std::lock_guard( g_deferred_zones_mutex );
-    g_deferred_zones.push_back( { name, type, fac, invert, enabled, start, end } );
+    g_deferred_zones.push_back( std::move( zone ) );
 }
 
 void flush_deferred_zones()
