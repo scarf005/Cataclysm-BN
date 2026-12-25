@@ -6,9 +6,11 @@
 #    include <cstdlib>
 
 auto use_offscreen_video_driver_for_headless_sdl() -> offscreen_sdl_hint_result {
-#    if defined(__linux__) && !defined(__ANDROID__)
-    if (std::getenv("SDL_VIDEO_DRIVER") != nullptr || std::getenv("SDL_VIDEODRIVER") != nullptr
-        || std::getenv("DISPLAY") != nullptr || std::getenv("WAYLAND_DISPLAY") != nullptr) {
+    // The headless engine draws nothing, so it must run where there is no display: a server, a
+    // remote session or a locked desktop. SDL's Metal backend asks the video driver for a view, so
+    // macOS keeps its own driver. D3D12 ignores the driver and the offscreen one provides Vulkan.
+#    if !defined(__APPLE__) && !defined(__ANDROID__)
+    if (std::getenv("SDL_VIDEO_DRIVER") != nullptr || std::getenv("SDL_VIDEODRIVER") != nullptr) {
         return offscreen_sdl_hint_result::skipped;
     }
 
