@@ -714,6 +714,9 @@ bool main_menu::new_character_tab()
     }
     try {
         world_generator->set_active_world( world );
+        if( !g->get_active_world()->ready_to_load() ) {
+            return false;
+        }
         g->setup();
     } catch( const calculation::world_in_use & ) {
         popup( _( "The world %s is open in another running game.  Close that one first." ),
@@ -812,6 +815,9 @@ bool main_menu::load_character_tab( const std::string &worldname )
     world_generator->save_last_world_info();
     try {
         world_generator->set_active_world( world );
+        if( !g->get_active_world()->ready_to_load( savegames[opt_val].decoded_name() ) ) {
+            return false;
+        }
         g->setup();
     } catch( const calculation::world_in_use & ) {
         popup( _( "The world %s is open in another running game.  Close that one first." ),

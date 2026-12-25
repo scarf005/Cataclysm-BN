@@ -1009,7 +1009,6 @@ bool game::start_game()
     new_game = true;
     save_progress::mark_changed();
     saving_blocked_by_failed_load = false;
-    get_active_world()->allow_saves();
     // The files keep their names when the character gets another one.
     u.set_save_id( u.get_save_id() );
     next_activity_fixed_window_check_ = calendar::turn_zero;
@@ -1031,6 +1030,10 @@ bool game::start_game()
     refresh_display();
 
     load_master();
+    if( !get_active_world()->loaded_whole() ) {
+        return false;
+    }
+    get_active_world()->allow_saves();
     // A retry drops the overmaps, and with them this record of the world. Keep it as it was read,
     // without the specials of a failed try.
     const auto recorded_specials = get_overmapbuffer( current_dimension_id_ ).unique_specials()
@@ -4173,6 +4176,9 @@ bool game::load( const std::string &world )
 
     try {
         world_generator->set_active_world( wptr );
+        if( !get_active_world()->ready_to_load( wptr->world_saves.front().decoded_name() ) ) {
+            return false;
+        }
         g->setup();
         if( !g->load( wptr->world_saves.front() ) ) {
             return false;
@@ -4279,11 +4285,9 @@ bool game::load( const save_t &name )
 
     const auto text_of_file = [this]( const std::string & path ) {
         auto text = std::ostringstream{};
-        if( get_active_world()->file_exist( path ) ) {
-            get_active_world()->read_from_file( path, [&]( std::istream & fin ) {
-                text << fin.rdbuf();
-            }, true );
-        }
+        get_active_world()->read_from_file( path, [&]( std::istream & fin ) {
+            text << fin.rdbuf();
+        }, true );
         return text.str();
     };
     const auto save_file = name.base_path() + SAVE_EXTENSION;
@@ -4381,6 +4385,9 @@ bool game::load( const save_t &name )
     m.update_visibility_cache( get_levz() );
     m.invalidate_map_cache( get_levz() );
 
+    if( !get_active_world()->loaded_whole() ) {
+        return false;
+    }
     get_active_world()->allow_saves();
     saving_blocked_by_failed_load = false;
     save_progress::mark_saved();
@@ -16809,9 +16816,12 @@ void game::quickload()
     }
 
     if( active_world->info->save_exists( save_t::from_save_id( u.get_save_id() ) ) ) {
-        // Their squares would belong to the game that ends here.
-        submap_loader.discard_lazy_loads();
         try {
+            if( !active_world->ready_to_load( u.get_save_id() ) ) {
+                return;
+            }
+            // Their squares would belong to the game that ends here.
+            submap_loader.discard_lazy_loads();
             // First, because a failure must leave the game as it is.
             active_world->reopen();
         } catch( const std::exception &err ) {

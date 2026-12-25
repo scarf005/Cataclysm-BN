@@ -222,6 +222,12 @@ class world
                                   bool optional = true ) const;
         /// The next save keeps a copy of this file, whose damage showed only after it was read.
         auto keep_unreadable( const std::string &path ) const -> void;
+        /// Whether a game can load every file of the world and of this character, if there is one. Call
+        /// it before anything changes for the load. Tells the player what is wrong with which file.
+        auto ready_to_load( const std::string &save_id = {} ) const -> bool;
+        /// Whether every file was read since the world was opened. One can be lost after ready_to_load()
+        /// too. Call it before allow_saves(). Tells the player if not.
+        auto loaded_whole() const -> bool;
         auto has_dimension_data( const std::string &dim_id ) -> bool;
         auto delete_dimension_data( const std::string &dim_id ) -> bool;
 
@@ -237,6 +243,8 @@ class world
         /// The open save on the server.
         uint64_t save_number = 0;
         bool saves_allowed = false;
+        /// What the load could not read and must not go on without, and why.
+        mutable std::string lost_file;
 
         /// Open the world if another one is open, or in any case `again`. Returns its number.
         auto open( bool again ) const -> uint64_t;

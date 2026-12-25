@@ -122,6 +122,23 @@ auto ask( const std::string &method, const json &params,
     return answer;
 }
 
+/// Files that a game must not go on without. The others have settings, or a log to read.
+auto is_needed( const std::string &file ) -> bool
+{
+    return file.ends_with( ".gsav" ) || file.ends_with( ".sav" ) || file == "lua_state.json" ||
+           file == "mods.json";
+}
+
+/// Throws if the text is cut off or damaged.
+auto check_json( std::istream &in, const std::string &file ) -> void
+{
+    if( in.peek() == '#' ) {
+        auto version = std::string{};
+        std::getline( in, version );
+    }
+    JsonIn( in, file ).skip_value();
+}
+
 /// Checks of mods run without the server. They make worlds, but never save a game.
 auto has_server() -> bool { return calculation::configured_server().port != 0; }
 
@@ -510,6 +527,7 @@ auto world::request( const std::string &method, json params,
 auto world::reopen() -> void
 {
     saves_allowed = false;
+    lost_file.clear();
     open( true );
 }
 
@@ -591,11 +609,25 @@ auto world::exists( const json &name ) const -> bool
 
 auto world::read( const json &name, file_read_fn reader ) const -> bool
 {
-    auto answer = request( "world.read", {{ "name", name }} );
-    if( !answer.result.at( "found" ).get<bool>() ) {
-        return false;
+    const auto is_file = name.at( "kind" ) == "file";
+    const auto path = is_file ? name.at( "path" ).get<std::string>() : std::string{};
+    auto is_held = true;
+    try {
+        auto answer = request( "world.read", {{ "name", name }} );
+        is_held = false;
+        return answer.result.at( "found" ).get<bool>() && parse( name, std::move( answer ), reader );
+    } catch( const calculation::world_in_use & ) {
+        throw;
+    } catch( const std::exception &err ) {
+        if( is_file && !saves_allowed && ( is_held || is_needed( path ) ) ) {
+            lost_file = whole_path( info->folder_path() + "/" + path ) + "\n" + err.what();
+        }
+        if( is_file && is_held ) {
+            // Another program can have the file. The next save replaces it only beside a copy, or fails.
+            keep_unreadable( path );
+        }
+        throw;
     }
-    return parse( name, std::move( answer ), reader );
 }
 
 auto world::parse( const json &name, calculation::world_answer answer,
@@ -771,7 +803,75 @@ bool world::read_from_player_file_json( const std::string &path, file_read_json_
     return read_from_file_json( player_path() + path, reader, optional );
 }
 
-auto world::file_exist( const std::string &path ) const -> bool { return exists( file_name( path ) ); }
+auto world::file_exist( const std::string &path ) const -> bool
+{
+    try {
+        return exists( file_name( path ) );
+    } catch( const calculation::world_in_use & ) {
+        throw;
+    } catch( const std::exception &err ) {
+        // The server reads the file to find it, and only one that is there can refuse that.
+        dbg( DL::Warn ) << "Unable to read " << path << ": " << err.what();
+        return true;
+    }
+}
+
+auto world::ready_to_load( const std::string &save_id ) const -> bool
+{
+    lost_file.clear();
+    const auto folder = info->folder_path();
+    const auto own = base64_encode( save_id ) + ".";
+    const auto own_diary = base64_encode( save_id + "_diary" ) + ".json";
+    auto problems = std::string{};
+    for( const auto &path : get_files_from_path( "", folder, false ) ) {
+        const auto file = path.substr( path.rfind( '/' ) + 1 );
+        const auto endings = { ".gsav", ".json", ".jsonl", ".sav", ".log", ".shortcuts" };
+        // The files of other characters start with # as well.
+        if( ( file.starts_with( '#' ) && !file.starts_with( own ) && file != own_diary ) ||
+        std::ranges::none_of( endings, [&]( const char *ending ) { return file.ends_with( ending ); } ) ||
+        !::file_exist( path ) ) {
+            continue;
+        }
+        try {
+            read( file_name( file ), [&]( std::istream & in ) {
+                if( is_needed( file ) ) {
+                    check_json( in, file );
+                }
+            } );
+        } catch( const calculation::world_in_use & ) {
+            throw;
+        } catch( const std::exception &err ) {
+            problems += "\n\n" + whole_path( path ) + "\n" + err.what();
+        }
+    }
+    if( problems.empty() ) {
+        // The menu reads these two when it lists the worlds, and they can be readable only now.
+        const auto mods = folder + "/mods.json";
+        if( is_unread_file( mods ) ) {
+            world_generator->get_mod_manager().load_mods_list( info );
+        }
+        if( is_unread_file( folder + "/" + PATH_INFO::worldoptions() ) ) {
+            info->load_options();
+        }
+        if( !is_unread_file( mods ) ) {
+            return true;
+        }
+        problems = "\n\n" + whole_path( mods );
+    }
+    popup( _( "The game is not loaded, because it would go on without what these files have:%s\n\nClose other programs that use them, and load again.  Put a good copy in the place of a damaged file, or move it away to go on without it.  The mods of a world can also be chosen again in the menu of the world." ),
+           problems );
+    return false;
+}
+
+auto world::loaded_whole() const -> bool
+{
+    if( lost_file.empty() ) {
+        return true;
+    }
+    popup( _( "The game is not loaded, because it would go on without what this file has:\n\n%s\n\nNothing was saved.  Load again." ),
+           lost_file );
+    return false;
+}
 
 bool world::write_to_file( const std::string &path, file_write_fn writer,
                            const char *fail_message ) const
