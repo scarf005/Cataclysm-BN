@@ -318,57 +318,112 @@ TEST_CASE(
     CHECK(g->get_active_world()->ready_to_load());
 }
 
-/// The game has only what it took along from the dimension before.
+namespace {
+
+/// A small dimension of its own that the character can visit. It is gone afterwards.
+struct visited_dimension {
+    visited_dimension() {
+        const auto target = project_to<coords::sm>(tripoint_abs_omt(80, 80, 0));
+        pocket.entry_point = project_to<coords::ms>(target);
+        pocket.bounds = dimension_bounds{
+            .min_bound = target,
+            .max_bound = target + point_rel_sm::south_east(),
+            .boundary_terrain = ter_str_id("t_pd_border"),
+            .boundary_overmap_terrain = oter_str_id("pd_border"),
+        };
+        origin = target - tripoint_rel_sm(g_half_mapsize, g_half_mapsize, 0);
+    }
+    visited_dimension(const visited_dimension&) = delete;
+    auto operator=(const visited_dimension&) -> visited_dimension& = delete;
+    ~visited_dimension() {
+        if (g->get_current_dimension_id() == id) { leave(); }
+        CHECK(g->delete_dimension(id));
+    }
+    auto enter() const -> bool {
+        return g->travel_to_dimension(id, world_type_id("pocket_dimension"), pocket, origin);
+    }
+    auto leave() const -> bool {
+        return g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, home);
+    }
+
+    dimension_id id = dimension_id("unread_journey_" + get_pid_string());
+    tripoint_abs_sm home = player_reality_bubble_origin();
+    pocket_dimension_data pocket;
+    tripoint_abs_sm origin;
+};
+
+} // namespace
+
+/// The next visit can perhaps read it.
 TEST_CASE(
-    "a journey does not write dimension data that it could not read",
+    "a journey does not write dimension data that another program holds",
     "[save][dimension][unread_files]") {
-    const auto held = GENERATE(true, false);
-    CAPTURE(held);
     const auto own = saved_game();
-    const auto dim = dimension_id("unread_journey_" + get_pid_string());
-    const auto home = player_reality_bubble_origin();
-    const auto cleanup = on_out_of_scope([&] {
-        if (g->get_current_dimension_id() == dim) {
-            g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, home);
-        }
-        CHECK(g->delete_dimension(dim));
-    });
-    const auto target = project_to<coords::sm>(tripoint_abs_omt(80, 80, 0));
-    auto pocket = pocket_dimension_data{};
-    pocket.entry_point = project_to<coords::ms>(target);
-    pocket.bounds = dimension_bounds{
-        .min_bound = target,
-        .max_bound = target + point_rel_sm::south_east(),
-        .boundary_terrain = ter_str_id("t_pd_border"),
-        .boundary_overmap_terrain = oter_str_id("pd_border"),
-    };
-    const auto origin = target - tripoint_rel_sm(g_half_mapsize, g_half_mapsize, 0);
-    REQUIRE(g->travel_to_dimension(dim, world_type_id("pocket_dimension"), pocket, origin));
+    const auto other = visited_dimension();
+    REQUIRE(other.enter());
 
     const auto path = own.file("dimension_data.gsav");
     REQUIRE(file_exist(path));
-    const auto text = held ? bytes(path) + "\n\n\n" : std::string("[{ broken");
+    const auto text = bytes(path) + "\n\n\n";
     put(path, text);
     {
-        const auto holder = held ? std::make_unique<held_file>(path) : nullptr;
-        const auto told = capture_debugmsg_during([&] {
-            CHECK(g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, home));
-        });
+        const auto holder = held_file(path);
+        const auto told = capture_debugmsg_during([&] { CHECK(other.leave()); });
         CAPTURE(told);
         CHECK(told.contains("dimension_data.gsav"));
         CHECK_FALSE(told.contains("Failed to save"));
     }
     CHECK(bytes(path) == text);
     // Leaving does not write it either.
-    REQUIRE(g->travel_to_dimension(dim, world_type_id("pocket_dimension"), pocket, origin));
+    REQUIRE(other.enter());
     CHECK(bytes(path) == text);
     CHECK_FALSE(file_exist(path + ".unreadable"));
 
     // A visit that reads it can.
     const auto good = std::string(R"({"region_type":"default"})");
     put(path, good);
-    CHECK(g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, home));
+    CHECK(other.leave());
     CHECK(bytes(path) != good);
+}
+
+/// Every visit told of the damage again, and a game that was saved there did not load.
+TEST_CASE(
+    "a journey repairs damaged dimension data beside a copy",
+    "[save][load][dimension][unread_files]") {
+    const auto is_home = GENERATE(false, true);
+    CAPTURE(is_home);
+    const auto own = saved_game();
+    const auto other = visited_dimension();
+    REQUIRE(other.enter());
+    if (!is_home) { REQUIRE(other.leave()); }
+    const auto arrive = [&] { return is_home ? other.leave() : other.enter(); };
+    const auto depart = [&] { return is_home ? other.enter() : other.leave(); };
+    const auto there = is_home ? dimension_id() : other.id;
+
+    const auto path = own.file(dimension_data_file(there));
+    REQUIRE(file_exist(path));
+    const auto good = bytes(path);
+    const auto damaged = std::string("[{ broken");
+    put(path, damaged);
+    const auto told = capture_debugmsg_during([&] { CHECK(arrive()); });
+    CHECK(told.contains(dimension_data_file(there)));
+    CHECK_FALSE(told.contains("Failed to save"));
+    CHECK(bytes(path) == good);
+    CHECK(bytes(path + ".unreadable") == damaged);
+
+    CHECK(g->save(false));
+    get_avatar().name = "playing";
+    CHECK_FALSE(capture_debugmsg_during(quickload).contains("dimension_data"));
+    CHECK(get_avatar().name == "saved");
+    CHECK(g->get_current_dimension_id() == there);
+    // The next visit has nothing to tell, and makes no second copy.
+    CHECK_FALSE(
+        capture_debugmsg_during([&] {
+            CHECK(depart());
+            CHECK(arrive());
+        }).contains("dimension_data"));
+    CHECK(bytes(path + ".unreadable") == damaged);
+    CHECK_FALSE(file_exist(path + ".unreadable.2"));
 }
 
 /// Its load is still running.

@@ -4146,8 +4146,8 @@ void game::load_master()
 namespace
 {
 
-/// The files of dimensions whose data is there, but was not read. The game has only what it took
-/// along from another dimension, so it leaves such a file alone until a visit can read it.
+/// The files of dimensions whose data is there, but was not read, as another program had it. The
+/// game leaves such a file alone until a visit can read it.
 auto unread_dimension_files = std::set<std::string> {};
 
 auto whole_dimension_file( const dimension_id &dim ) -> std::string
@@ -4171,18 +4171,26 @@ auto is_loading_save = false;
 
 bool game::load_dimension_data()
 {
-    using namespace std::placeholders;
-
     // DO NOT reset region type here - it may have been pre-set by travel_to_dimension
     // Load dimension-specific data from dimension-specific file
     // If file exists, unserialize_dimension_data will set the correct region_type
+    auto was_read = false;
+    const auto read_data = [&]( std::istream & fin ) {
+        was_read = true;
+        unserialize_dimension_data( fin );
+    };
     const auto found = get_active_world()->read_from_file( dimension_data_file( current_dimension_id_ ),
-                       std::bind( &game::unserialize_dimension_data, this, _1 ),
-                       true );
-    if( !found && is_dimension_file_there( current_dimension_id_ ) ) {
+                       read_data, true );
+    if( !found && !was_read && is_dimension_file_there( current_dimension_id_ ) ) {
         unread_dimension_files.insert( whole_dimension_file( current_dimension_id_ ) );
     } else {
         unread_dimension_files.erase( whole_dimension_file( current_dimension_id_ ) );
+    }
+    if( !found && was_read ) {
+        // No later visit can read it, and a save here with this file would not load. It has only the
+        // region type, which the world type gives as well. The server copies it before the next write.
+        add_msg( m_bad,
+                 _( "The data of this dimension was damaged.  The game writes it anew, and keeps the damaged file with the ending .unreadable." ) );
     }
     return found;
 }
