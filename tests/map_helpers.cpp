@@ -40,7 +40,9 @@ void clear_vehicles() {
     for (vehicle* veh : vehicles) { g->m.destroy_vehicle(veh); }
 }
 
-void wipe_map_terrain() {
+void wipe_map_terrain() { wipe_map_terrain(cache_build::now); }
+
+void wipe_map_terrain(const cache_build build) {
     auto& here = get_map();
     const int mapsize = here.getmapsize() * SEEX;
     for (int z = -2; z <= OVERMAP_HEIGHT; ++z) {
@@ -65,7 +67,7 @@ void wipe_map_terrain() {
     }
     clear_vehicles();
     g->m.invalidate_map_cache(0);
-    g->m.build_map_cache(0, true);
+    if (build == cache_build::now) { g->m.build_map_cache(0, true); }
 }
 
 void clear_creatures() {
@@ -177,11 +179,13 @@ auto drop_columns_without_ground() -> void {
 }
 } // namespace
 
-void clear_map() {
+void clear_map() { clear_map(cache_build::now); }
+
+void clear_map(const cache_build build) {
     // Fields can spread between z-levels and affect later tests' lighting.
     for (auto z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z) { clear_fields(z); }
     clear_simulated_fields();
-    wipe_map_terrain();
+    wipe_map_terrain(build);
     clear_npcs();
     clear_creatures();
     g->m.clear_traps();

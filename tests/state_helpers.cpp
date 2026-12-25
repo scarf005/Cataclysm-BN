@@ -6,6 +6,7 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_arena.h"
+#include "debug.h"
 #include "fork_cases.h"
 #include "game.h"
 #include "game/map_constants.h"
@@ -18,9 +19,46 @@
 #include "timed_event.h"
 #include "weather/weather.h"
 
+#include <cstdlib>
 #include <utility>
+#include <vector>
 
 namespace {
+
+/// Logs an error, which fails the case, if the builds that a reset leaves out would have given
+/// other caches.
+auto check_reset_against_full_build() -> void {
+    auto& here = get_map();
+    const auto levels = [&here] {
+        auto copies = std::vector<level_cache>{};
+        for (auto z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z) {
+            copies.push_back(here.access_cache(z));
+        }
+        return copies;
+    };
+    const auto left_out = levels();
+    wipe_map_terrain(cache_build::now);
+    for (auto z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z) { here.invalidate_map_cache(z); }
+    const auto viewed = get_avatar().bub_pos().z();
+    here.build_map_cache(viewed);
+    here.update_visibility_cache(viewed);
+    const auto full = levels();
+    // Not a Catch assertion: the run also resets after its last case, where Catch has gone.
+    for (auto i = size_t{0}; i < full.size(); ++i) {
+        const auto& was = left_out[i];
+        const auto& now = full[i];
+        const auto differs = [&](const bool same, const char* const name) {
+            if (!same) { debugmsg("reset differs: %s at level %d", name, int(i) - OVERMAP_DEPTH); }
+        };
+        differs(was.floor_cache == now.floor_cache, "floor");
+        differs(was.outside_cache == now.outside_cache, "outside");
+        differs(was.sheltered_cache == now.sheltered_cache, "sheltered");
+        differs(was.vehicle_floor_cache == now.vehicle_floor_cache, "vehicle floor");
+        differs(was.transparency_cache == now.transparency_cache, "transparency");
+        differs(was.seen_cache == now.seen_cache, "seen");
+        differs(was.lm == now.lm, "light");
+    }
+}
 
 auto full_test_state() -> enum_bitset<test_state> {
     return state::avatar | state::creature | state::npc | state::vehicle | state::map | state::time
@@ -79,7 +117,8 @@ auto clear_states(const enum_bitset<test_state>& states) -> void {
         submap_loader.drain_lazy_loads();
         g->release_active_load_regions();
         submap_loader.flush_prev_desired();
-        clear_map();
+        // The reset of the time below rebuilds everything.
+        clear_map(normalized_states.test(state::time) ? cache_build::later : cache_build::now);
         sounds::reset_sounds();
         if (normalized_states.test(state::avatar)) {
             g->u.setpos(tripoint_bub_ms(g_half_mapsize * SEEX, g_half_mapsize * SEEY, 0));
@@ -117,6 +156,10 @@ auto clear_states(const enum_bitset<test_state>& states) -> void {
         get_map().get_mapbuffer().for_each_simulated_submap([](const tripoint_abs_sm&, submap& sm) {
             sm.last_touched = calendar::turn;
         });
+    }
+    if (normalized_states.test(state::time) && normalized_states.test(state::map)
+        && std::getenv("CATA_TEST_CHECK_RESET") != nullptr) {
+        check_reset_against_full_build();
     }
     if (normalized_states.test(state::name)) { Name::clear(); }
     if (normalized_states.test(state::arena)) { cleanup_arenas(); }

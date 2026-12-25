@@ -11,12 +11,17 @@
 class monster;
 class time_point;
 
+/// A caller that rebuilds every cache of every level itself passes `later`, which saves a build.
+enum class cache_build : int { now, later };
+
 void wipe_map_terrain();
+void wipe_map_terrain(cache_build build);
 void clear_creatures();
 void clear_npcs();
 void clear_fields(int zlevel);
 void clear_items(int zlevel);
 void clear_map();
+void clear_map(cache_build build);
 /// Makes the open air above the ground the uniform submaps the game generates for it, as
 /// `clear_map` leaves every square written to.
 auto make_open_air_uniform() -> void;
