@@ -16901,6 +16901,10 @@ void game::quickload()
     }
 
     if( active_world->info->save_exists( save_t::from_save_id( u.get_save_id() ) ) ) {
+        const auto tell_failure = []( const std::exception & err ) {
+            popup( _( "The last save could not be loaded, and this game can no longer be saved.  Try to load again.\n\n%s" ),
+                   err.what() );
+        };
         try {
             if( !active_world->ready_to_load( u.get_save_id() ) ) {
                 return;
@@ -16910,8 +16914,7 @@ void game::quickload()
             // First, because a failure must leave the game as it is.
             active_world->reopen();
         } catch( const std::exception &err ) {
-            popup( _( "The last save could not be loaded, and this game can no longer be saved.  Try to load again.\n\n%s" ),
-                   err.what() );
+            tell_failure( err );
             return;
         }
         // Clear all registered dimension slots before reloading (see the same pattern in
@@ -16927,7 +16930,11 @@ void game::quickload()
             debugmsg( "Error: %s", err.what() );
             return;
         }
-        load( save_t::from_save_id( u.get_save_id() ) );
+        try {
+            load( save_t::from_save_id( u.get_save_id() ) );
+        } catch( const std::exception &err ) {
+            tell_failure( err );
+        }
     } else {
         popup_getkey( _( "No saves for current character yet." ) );
     }

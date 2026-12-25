@@ -819,6 +819,9 @@ bool main_menu::load_character_tab( const std::string &worldname )
             return false;
         }
         g->setup();
+        if( !g->load( savegames[opt_val] ) ) {
+            return false;
+        }
     } catch( const calculation::world_in_use & ) {
         popup( _( "The world %s is open in another running game.  Close that one first." ),
                world->world_name );
@@ -828,12 +831,8 @@ bool main_menu::load_character_tab( const std::string &worldname )
         return false;
     }
 
-    if( g->load( savegames[opt_val] ) ) {
-        cleanup.cancel();
-        return true;
-    }
-
-    return false;
+    cleanup.cancel();
+    return true;
 }
 
 void main_menu::world_tab( const std::string &worldname )
