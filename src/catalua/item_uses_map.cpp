@@ -31,8 +31,8 @@
 
 namespace {
 
-/// Makes the overmaps under a square area in parallel. They are made in rings from the center
-/// outwards, so that each has neighbors for its roads and rivers to go on from.
+/// Makes the overmaps under a square area, one after another. They are made in rings from the
+/// center outwards, so that each has neighbors for its roads and rivers to go on from.
 auto generate_around(const tripoint_abs_omt& center, const int radius) -> void {
     const auto reach = point_rel_omt(radius, radius);
     const auto middle = project_to<coords::om>(center.xy());
@@ -138,7 +138,7 @@ auto cata::item_uses_map::reg_game_api(luna::userlib& lib) -> void {
 }
 
 auto cata::item_uses_map::reg_overmapbuffer(luna::userlib& lib) -> void {
-    DOC("Makes all overmaps within a square radius, in parallel. A search of a large area is much faster after this.");
+    DOC("Makes all overmaps within a square radius. A search of a large area is much faster after this.");
     DOC_PARAMS("center: TripointAbsOmt", "radius: integer");
     luna::set_fx(lib, "generate_around", &generate_around);
 }

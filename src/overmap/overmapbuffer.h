@@ -237,7 +237,7 @@ public:
     void delete_note(const tripoint_abs_omt& p);
     void mark_note_dangerous(const tripoint_abs_omt& p, int radius, bool is_dangerous);
     auto has_extra(const tripoint_abs_omt& p) -> bool;
-    auto extra(const tripoint_abs_omt& p) -> const string_id<map_extra>&;
+    auto extra(const tripoint_abs_omt& p) -> string_id<map_extra>;
     void add_extra(const tripoint_abs_omt& p, const string_id<map_extra>& id);
     void delete_extra(const tripoint_abs_omt& p);
     auto is_explored(const tripoint_abs_omt& p) -> bool;
@@ -417,6 +417,9 @@ public:
      * (x,y) are global overmap coordinates (same as @ref get).
      */
     auto get_existing(const point_abs_om& p) -> overmap*;
+    /// Whether the save has the overmap and the memory not all of it, so that only the game thread
+    /// can read it.
+    auto is_unloaded_save(const point_abs_om& p) -> bool;
 
     using t_point_with_note = std::pair<point_abs_omt, std::string>;
     using t_notes_vector = std::vector<t_point_with_note>;
@@ -586,6 +589,8 @@ private:
      * to not exist on disk. See @ref get_existing for usage.
      */
     std::set<point_abs_om> known_non_existing;
+    /// The overmaps in `overmaps` that the game thread still fills. Guarded by `mutex`.
+    std::set<point_abs_om> filling_;
 
     // Optional dimension bounds for pocket dimension rendering
     std::optional<pocket_dimension_data> pocket_info_;

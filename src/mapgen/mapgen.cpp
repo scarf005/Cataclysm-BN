@@ -53,6 +53,7 @@
 #include "profile.h"
 #include "regional_settings.h"
 #include "rng.h"
+#include "shared_write.h"
 #include "text_snippets.h"
 #include "thread_pool.h"
 #include "to_string_id.h"
@@ -442,6 +443,7 @@ auto map::place_npc(const tripoint_bub_ms& p, const string_id<npc_template>& typ
     if (!force && !get_option<bool>("STATIC_NPC")) {
         return character_id(); // Do not generate an npc.
     }
+    require_game_thread("a new person");
     shared_ptr_fast<npc> temp = make_shared_fast<npc>();
     const auto proj = project_remain<coords::sm>(map_local_to_abs(*this, p));
     temp->load_npc_template(type);

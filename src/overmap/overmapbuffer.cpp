@@ -43,6 +43,7 @@
 #include "utils/string_utils.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vehicle_part.h"
+#include "worker_reads.h"
 #include "world.h"
 
 #include <algorithm>
@@ -81,7 +82,14 @@ auto overmapbuffer::get(const point_abs_om& p) -> overmap& {
     {
         read_lock<std::shared_mutex> _l(mutex);
         const auto it = overmaps.find(p);
-        if (it != overmaps.end()) { return *it->second.get(); }
+        if (it != overmaps.end() && !(is_pool_worker_thread() && filling_.contains(p))) {
+            return *it->second.get();
+        }
+    }
+    if (is_pool_worker_thread()) {
+        DebugLog(DL::Warn, DC::Main)
+            << "A worker read overmap " << p.to_string() << " before the game thread had made it.";
+        throw overmap_not_ready{p};
     }
 
     overmap* new_om;
@@ -97,7 +105,12 @@ auto overmapbuffer::get(const point_abs_om& p) -> overmap& {
         // find the entry immediately and return rather than recursing infinitely.
         overmaps[p] = std::make_unique<overmap>(p, dimension_id_);
         new_om = overmaps[p].get();
+        filling_.insert(p);
     }
+    const auto filled = on_out_of_scope([&] {
+        write_lock<std::shared_mutex> _l(mutex);
+        filling_.erase(p);
+    });
     // Note: fix_mongroups might load other overmaps, so overmaps.back() is not
     // necessarily the overmap at (x,y)
     new_om->populate(dimension_id_);
@@ -109,84 +122,17 @@ auto overmapbuffer::get(const point_abs_om& p) -> overmap& {
 }
 
 namespace {
-/// The unique specials that the overmap on this worker places, while generate() runs it.
-thread_local auto* worker_unique_specials = static_cast<std::unordered_set<overmap_special_id>*>(
-    nullptr);
-/// Several threads can make overmaps.
+/// Several threads can ask for unique specials.
 auto unique_specials_lock = std::mutex{};
 } // namespace
 
 void overmapbuffer::generate(const std::vector<point_abs_om>& locs) {
-    // The result must not depend on the timing of the workers. Each worker sees only the overmaps
-    // and the unique specials from before this call, and keeps its own unique specials. This
-    // thread then adds the overmaps in the order of `locs`.
-    struct generated {
-        std::unique_ptr<overmap> om;
-        std::unordered_set<overmap_special_id> unique_specials;
-    };
-    struct pending {
-        point_abs_om loc;
-        std::future<generated> future;
-    };
-    std::vector<pending> futures;
-    futures.reserve(locs.size());
-
-    for (const point_abs_om& loc : locs) {
-        {
-            std::shared_lock lock(mutex);
-            if (overmaps.count(loc)) { continue; }
-        }
-        // Capture loc by value — [&] would reference the loop variable, which
-        // advances each iteration, creating a latent race if threads outlive the loop.
-        auto dim_id = dimension_id_;
-        futures.push_back(
-            {loc, get_thread_pool().submit_returning([loc, dim_id] {
-                 auto result =
-                     generated{.om = std::make_unique<overmap>(loc, dim_id), .unique_specials = {}};
-                 worker_unique_specials = &result.unique_specials;
-                 const auto reset = on_out_of_scope([] { worker_unique_specials = nullptr; });
-                 result.om->populate(dim_id);
-                 return result;
-             })});
-    }
-
+    // One after another and on this thread, because only it may make an overmap. Each then sees the
+    // neighbors and the unique specials of the ones before it, as on foot.
     auto popup = make_shared_fast<throbber_popup>(_("Please wait..."));
-    for (auto& p : futures) {
-        while (p.future.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready) {
-            popup->refresh();
-        }
-    }
-    for (auto& p : futures) {
-        auto result = p.future.get();
-        // An earlier overmap in `locs` placed one of the same unique specials. Generate this one
-        // again here, where it sees the specials of the earlier overmaps.
-        if (std::ranges::any_of(result.unique_specials, [this](const auto& id) {
-                return contains_unique_special(id);
-            })) {
-            get(p.loc);
-            continue;
-        }
-        const auto [it, inserted] = [&] {
-            const auto _l = write_lock<std::shared_mutex>(mutex);
-            return overmaps.emplace(p.loc, std::move(result.om));
-        }();
-        auto* const om_ptr = it->second.get();
-        // Run fix passes after releasing the write lock.
-        // fix_mongroups / fix_nemesis / fix_npcs all call get() or has(),
-        // which acquire the mutex themselves.  Holding the write lock here
-        // causes same-thread deadlock on the non-recursive std::shared_mutex.
-        //
-        // Only run if we won the insertion race.  If another path (e.g.
-        // get() called from a neighbour's fix_nemesis) already inserted
-        // this overmap, it already ran the fix passes; running them again
-        // can corrupt mongroup data for the already-fixed entry.
-        if (inserted) {
-            placed_unique_specials
-                .insert(result.unique_specials.begin(), result.unique_specials.end());
-            fix_mongroups(*om_ptr);
-            fix_nemesis(*om_ptr);
-            fix_npcs(*om_ptr);
-        }
+    for (const auto& loc : locs) {
+        popup->refresh();
+        get(loc);
     }
 }
 
@@ -359,7 +305,11 @@ auto overmapbuffer::get_existing(const point_abs_om& p) -> overmap* {
     {
         read_lock<std::shared_mutex> _l(mutex);
         const auto it = overmaps.find(p);
-        if (it != overmaps.end()) { return it->second.get(); }
+        if (it != overmaps.end()) {
+            // It exists, so a worker must not be told otherwise while it is being filled.
+            if (is_pool_worker_thread() && filling_.contains(p)) { throw overmap_not_ready{p}; }
+            return it->second.get();
+        }
 
         if (known_non_existing.contains(p)) {
             // This overmap does not exist on disk (this has already been
@@ -383,6 +333,15 @@ auto overmapbuffer::get_existing(const point_abs_om& p) -> overmap* {
         known_non_existing.insert(p);
     }
     return nullptr;
+}
+
+auto overmapbuffer::is_unloaded_save(const point_abs_om& p) -> bool {
+    {
+        read_lock<std::shared_mutex> _l(mutex);
+        if (overmaps.contains(p)) { return filling_.contains(p); }
+        if (known_non_existing.contains(p)) { return false; }
+    }
+    return g->get_active_world() && g->get_active_world()->overmap_exists(dimension_id_.str(), p);
 }
 
 auto overmapbuffer::has(const point_abs_om& p) -> bool { return get_existing(p) != nullptr; }
@@ -450,13 +409,13 @@ auto overmapbuffer::has_extra(const tripoint_abs_omt& p) -> bool {
     return false;
 }
 
-auto overmapbuffer::extra(const tripoint_abs_omt& p) -> const string_id<map_extra>& {
+auto overmapbuffer::extra(const tripoint_abs_omt& p) -> string_id<map_extra> {
+    // A copy, because a worker can add an extra once the lock is gone.
     if (const overmap_with_local_coords om_loc = get_existing_om_global(p)) {
         auto lk = std::lock_guard(extras_mutex_);
         return om_loc.om->extra(om_loc.local);
     }
-    static const string_id<map_extra> id;
-    return id;
+    return {};
 }
 
 auto overmapbuffer::is_explored(const tripoint_abs_omt& p) -> bool {
@@ -1012,8 +971,7 @@ auto overmapbuffer::claim_unique_specials(const std::vector<overmap_special_id>&
     if (std::ranges::any_of(ids, [&](const auto& id) { return contains_unique_special(id); })) {
         return false;
     }
-    (worker_unique_specials != nullptr ? *worker_unique_specials : placed_unique_specials)
-        .insert(ids.begin(), ids.end());
+    placed_unique_specials.insert(ids.begin(), ids.end());
     return true;
 }
 
@@ -1021,15 +979,11 @@ auto overmapbuffer::unique_specials() const -> std::vector<std::string> {
     const auto guard = std::lock_guard(unique_specials_lock);
     auto ids = std::vector<std::string>();
     for (const auto& id : placed_unique_specials) { ids.push_back(id.str()); }
-    if (worker_unique_specials != nullptr) {
-        for (const auto& id : *worker_unique_specials) { ids.push_back(id.str()); }
-    }
     return ids;
 }
 
 auto overmapbuffer::contains_unique_special(const overmap_special_id& id) const -> bool {
-    return placed_unique_specials.contains(id)
-        || (worker_unique_specials != nullptr && worker_unique_specials->contains(id));
+    return placed_unique_specials.contains(id);
 }
 
 auto overmapbuffer::is_findable_location(
@@ -1256,20 +1210,14 @@ auto overmapbuffer::find_all_async(const tripoint_abs_omt& origin, const omt_fin
 
         auto& [task_om, task_omts] = task_data.value();
 
-        if (params.existing_only && !has(task_om)) { continue; }
+        // Loaded or generated here, because a worker never does that.
+        auto* const om_loc = params.existing_only ? get_existing(task_om) : &get(task_om);
+        if (!om_loc) { continue; }
 
         // auto task_func = [params, this]( point_abs_om l,
         auto task_func =
-            [&](point_abs_om l, std::vector<std::pair<tripoint_abs_omt, tripoint_om_omt>> locals) {
+            [&](overmap* om_loc, std::vector<std::pair<tripoint_abs_omt, tripoint_om_omt>> locals) {
                 std::vector<tripoint_abs_omt> result;
-
-                overmap* om_loc;
-                if (params.existing_only) {
-                    om_loc = get_existing(l);
-                } else {
-                    om_loc = &get(l);
-                }
-                if (!om_loc) { return result; }
 
                 for (const auto& loc : locals) {
                     overmap_with_local_coords q{om_loc, loc.second};
@@ -1283,7 +1231,7 @@ auto overmapbuffer::find_all_async(const tripoint_abs_omt& origin, const omt_fin
                 return result;
             };
 
-        auto task = get_thread_pool().submit_returning(task_func, task_om, std::move(task_omts));
+        auto task = get_thread_pool().submit_returning(task_func, om_loc, std::move(task_omts));
 
         tasks.push_back(std::move(task));
 
@@ -1768,6 +1716,7 @@ auto overmapbuffer::get_notes(int z, const std::string* pattern) -> overmapbuffe
 auto overmapbuffer::get_extras(int z, const std::string* pattern)
     -> overmapbuffer::t_extras_vector {
     overmapbuffer::t_extras_vector result;
+    auto lk = std::lock_guard(extras_mutex_);
     for (auto& it : overmaps) {
         const overmap& om = *it.second;
         for (int i = 0; i < OMAPX; i++) {

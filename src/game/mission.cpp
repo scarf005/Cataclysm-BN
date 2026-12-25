@@ -13,6 +13,7 @@
 #include "item.h"
 #include "item/material.h"
 #include "item_group.h"
+#include "mapgen/shared_write.h"
 #include "math/line.h"
 #include "messages.h"
 #include "monster.h"
@@ -64,6 +65,7 @@ auto mission_type::tname() const -> std::string { return name.translated(); }
 static std::unordered_map<int, mission> world_missions;
 
 auto mission::reserve_new(const mission_type_id& type, const character_id& npc_id) -> mission* {
+    require_game_thread("a new mission");
     auto tmp = mission_type::get(type)->create(npc_id);
     if (npc_id.is_valid()) {
         const npc* giver = g->find_npc(npc_id);

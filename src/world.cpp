@@ -686,7 +686,7 @@ auto world::parse( const json &name, calculation::world_answer answer,
             ( kind == "file" || info->world_save_format != save_format::V1 ) ) {
             throw;
         }
-        debugmsg( "Failed to read %s: %s", name.dump(), err.what() );
+        calculation::tell_error( "Failed to read " + name.dump() + ": " + err.what() );
         return false;
     }
 }
@@ -722,6 +722,10 @@ auto world::borrow_map_omt( const std::string &dim_id, const tripoint_abs_omt &o
 {
     const auto name = square_name( dim_id, omt_addr );
     auto answer = request( "world.lend", {{ "dimension", dim_id }, { "at", name.at( "at" ) }} );
+    // Never "missing": the square would be made anew over the saved one.
+    if( answer.result.at( "loan" ) == "lent" ) {
+        throw std::runtime_error( "the map square " + omt_addr.to_string() + " is lent already" );
+    }
     return answer.result.at( "loan" ) == "given" &&
            parse( name, std::move( answer ), json_reader( name, reader ) );
 }

@@ -18,6 +18,7 @@
 #include "clzones.h"
 #include "game/damage.h"
 #include "debug.h"
+#include "mapgen/shared_write.h"
 #include "utils/detached_ptr.h"
 #include "effect.h"
 #include "enums.h"
@@ -500,6 +501,7 @@ void npc::randomize( const npc_class_id &type )
 
 void npc::set_fac( const faction_id &id )
 {
+    require_game_thread( "the members of a faction" );
     if( my_fac ) {
         my_fac->remove_member( getID() );
     }

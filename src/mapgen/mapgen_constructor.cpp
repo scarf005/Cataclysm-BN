@@ -27,6 +27,7 @@
 #include "overmap/omdata.h"
 #include "point_float.h"
 #include "rng.h"
+#include "shared_write.h"
 #include "thread_pool.h"
 #include "trap.h"
 #include "units/units_utility.h"
@@ -786,6 +787,7 @@ auto mapgen_constructor::place_spawns(
 auto mapgen_constructor::place_npc(
     const point_omt_ms& p, const string_id<npc_template>& type, const bool force) -> character_id {
     if (!force && !get_option<bool>("STATIC_NPC")) { return character_id(); }
+    require_game_thread("a new person");
     shared_ptr_fast<npc> temp = make_shared_fast<npc>();
     const auto split = project_remain<coords::sm>(project_combine(abs_offset_, p));
     temp->load_npc_template(type);

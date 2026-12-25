@@ -87,6 +87,22 @@ auto ask_world(
 auto report(const std::string& name, const std::string& reason) -> void;
 /// Show something that the player must know. Any thread may call it.
 auto tell_player(const std::string& text) -> void;
+/// While one lives on a thread, the messages of tell_player(), tell_error() and debugmsg() wait, as
+/// showing one draws the game, which loads squares. The last to end shows them, so declare it before
+/// a lock to show them after the lock. Workers queue their messages already.
+class held_messages {
+public:
+    held_messages();
+    ~held_messages();
+    held_messages(const held_messages&) = delete;
+    auto operator=(const held_messages&) -> held_messages& = delete;
+};
+/// For debugmsg(): whether held_messages takes the prompt into the queue of the workers.
+auto keeps_prompt() -> bool;
+/// A debugmsg() that held_messages delays.
+auto tell_error(const std::string& text) -> void;
+/// For tests: called with each text of tell_player() and tell_error() that the game thread shows.
+auto watch_messages(std::function<auto(const std::string&)->void> watcher) -> void;
 /// Show what report() and tell_player() could not show from worker threads. Call it on the main
 /// thread after their work.
 auto show_worker_reports() -> void;

@@ -26,8 +26,10 @@
 #include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
+#include "overmap/worker_reads.h"
 #include "regional_settings.h"
 #include "rng.h"
+#include "shared_write.h"
 #include "text_snippets.h"
 #include "translations.h"
 #include "utils/enum_conversions.h"
@@ -152,8 +154,16 @@ auto add_computer(mapgen_constructor& m, const point_omt_ms& p, const nlohmann::
     if (!access_denied.empty()) { cpu->set_access_denied_msg(access_denied.translated()); }
 }
 
+/// What apply() needs beside the effect.
+struct apply_context {
+    mission* goal = nullptr;
+    /// The city that signs name, looked up before anything is applied.
+    const city* near = nullptr;
+};
+
 /// Do what exp-server cannot, because it needs the language or the state of the game.
-auto apply(mapgen_constructor& m, const nlohmann::json& effect, mission* const goal) -> void {
+auto apply(mapgen_constructor& m, const nlohmann::json& effect, const apply_context& context)
+    -> void {
     const auto place = [&](const char* name) {
         const auto at = effect.at(name).get<std::array<int, 2>>();
         return point_omt_ms(at[0], at[1]);
@@ -161,9 +171,7 @@ auto apply(mapgen_constructor& m, const nlohmann::json& effect, mission* const g
     const auto p = place("at");
     const auto kind = effect.at("effect").get<std::string>();
     if (kind == "sign" || kind == "graffiti") {
-        auto& omap = get_overmapbuffer(m.get_bound_dimension());
-        const auto* const near = omap.closest_city(project_to<coords::sm>(m.get_abs_omt())).city;
-        const auto text = words(effect, near);
+        const auto text = words(effect, context.near);
         if (kind == "sign") {
             m.set_signage(p, text);
         } else {
@@ -174,7 +182,9 @@ auto apply(mapgen_constructor& m, const nlohmann::json& effect, mission* const g
     } else if (kind == "npc") {
         const auto type = string_id<npc_template>(effect.at("class").get<std::string>());
         const auto id = m.place_npc(p, type);
-        if (goal != nullptr && effect.at("target").get<bool>()) { goal->set_target_npc_id(id); }
+        if (context.goal != nullptr && effect.at("target").get<bool>()) {
+            context.goal->set_target_npc_id(id);
+        }
         if (auto* const who = g->find_npc(id)) {
             for (const auto& trait : effect.at("traits")) {
                 who->set_mutation(trait_id(trait.get<std::string>()));
@@ -491,10 +501,45 @@ auto take_early(const dimension_id& dim, const tripoint_abs_omt& pos, const ques
     return std::move(made);
 }
 
+/// Whether apply() writes what the whole game shares for this effect.
+auto is_shared_write(const nlohmann::json& effect) -> bool {
+    const auto kind = effect.at("effect").get<std::string>();
+    return kind == "npc" || kind == "artifact" || kind == "liquid";
+}
+
+/// Whether apply() looks for the closest city for this effect.
+auto names_a_city(const nlohmann::json& effect) -> bool {
+    const auto kind = effect.at("effect").get<std::string>();
+    return kind == "sign" || kind == "graffiti";
+}
+
+/// Whether closest_city() would have to load an overmap of the save, which a worker must not.
+auto misses_a_neighbor(overmapbuffer& omap, const tripoint_abs_omt& pos) -> bool {
+    const auto own = project_to<coords::om>(pos.xy());
+    for (auto dx = -1; dx <= 1; ++dx) {
+        for (auto dy = -1; dy <= 1; ++dy) {
+            if (omap.is_unloaded_save(own + point_rel_om(dx, dy))) { return true; }
+        }
+    }
+    return false;
+}
+
+/// The city that the signs and graffiti of a square name. Looked up once and before anything is
+/// applied, so that a worker that has to give the square up leaves nothing behind.
+auto city_for_signs(overmapbuffer& omap, const tripoint_abs_omt& pos) -> const city* {
+    static constexpr auto reason = "a sign that needs a saved overmap";
+    if (is_worker_mapgen() && misses_a_neighbor(omap, pos)) { throw needs_game_thread{reason}; }
+    // The game thread can start to fill a neighbor between the check and the read.
+    try {
+        return omap.closest_city(project_to<coords::sm>(pos)).city;
+    } catch (const overmap_not_ready&) { throw needs_game_thread{reason}; }
+}
+
 /// Ask for one square and take the answer. Without an answer the game stops. Returns false if
 /// exp-server cannot do it, and then nothing has changed.
-auto ask(mapgen_constructor& m, question asked,
-         const std::function<auto(const nlohmann::json& made)->void>& take) -> bool {
+auto ask(
+    mapgen_constructor& m, question asked,
+    const std::function<auto(const nlohmann::json& made, const city* near)->void>& take) -> bool {
     static const auto name = std::string("mapgen.generate/1");
     const auto pos = m.get_abs_omt();
     const auto dim = m.get_bound_dimension();
@@ -512,6 +557,15 @@ auto ask(mapgen_constructor& m, question asked,
             result = false;
             return;
         }
+        // Stop before the arguments are claimed and before anything of the answer is used.
+        if (is_worker_mapgen() && made.contains("effects")
+            && std::ranges::any_of(made.at("effects"), is_shared_write)) {
+            throw needs_game_thread{"an effect of the answer"};
+        }
+        const auto* near = static_cast<const city*>(nullptr);
+        if (made.contains("effects") && std::ranges::any_of(made.at("effects"), names_a_city)) {
+            near = city_for_signs(omap, pos);
+        }
         if (made.contains("args") && !made.at("args").is_null()) {
             auto args = mapgen_arguments{};
             auto stream = std::istringstream(made.at("args").dump());
@@ -520,7 +574,7 @@ auto ask(mapgen_constructor& m, question asked,
             // Another square of the special came first, maybe with other arguments.
             if (!omap.claim_mapgen_args(pos, args)) { return; }
         }
-        take(made);
+        take(made, near);
         if (made.contains("faults")) {
             for (const auto& fault : made.at("faults")) {
                 if (is_new(fault.at("cause").get<std::string>())) {
@@ -670,7 +724,7 @@ auto ask_ahead(const plan_options& options) -> void {
 
 auto make(mapgen_constructor& m, const square_options& options) -> bool {
     return ask(m, {.square = {{"density", options.density}}, .when = options.when},
-               [&](const nlohmann::json& made) {
+               [&](const nlohmann::json& made, const city* const near) {
                    // A new submap is not in the buffer yet.
                    const auto is_kept = [&](const size_t corner) {
                        const auto pos = project_combine(m.get_abs_omt(), corners.at(corner));
@@ -685,7 +739,9 @@ auto make(mapgen_constructor& m, const square_options& options) -> bool {
                    }
                    for (const auto& effect : made.at("effects")) {
                        const auto at = effect.at("at").get<std::array<size_t, 2>>();
-                       if (!is_kept(at[1] / SEEY * 2 + at[0] / SEEX)) { apply(m, effect, nullptr); }
+                       if (!is_kept(at[1] / SEEY * 2 + at[0] / SEEX)) {
+                           apply(m, effect, {.near = near});
+                       }
                    }
                });
 }
@@ -709,13 +765,16 @@ auto change(mapgen_constructor& m, const change_options& options) -> std::option
     };
     if (options.goal != nullptr) { square["mission"] = options.goal->get_id(); }
     auto is_changed = false;
-    const auto is_done = ask(
-        m, {.square = std::move(square), .when = options.when}, [&](const nlohmann::json& made) {
-            if (made.value("blocked", false)) { return; }
-            change_places(m, made.at("changes"));
-            for (const auto& effect : made.at("effects")) { apply(m, effect, options.goal); }
-            is_changed = true;
-        });
+    const auto is_done =
+        ask(m, {.square = std::move(square), .when = options.when},
+            [&](const nlohmann::json& made, const city* const near) {
+                if (made.value("blocked", false)) { return; }
+                change_places(m, made.at("changes"));
+                for (const auto& effect : made.at("effects")) {
+                    apply(m, effect, {.goal = options.goal, .near = near});
+                }
+                is_changed = true;
+            });
     if (!is_done) { return std::nullopt; }
     return is_changed;
 }

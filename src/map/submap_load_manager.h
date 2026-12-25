@@ -231,6 +231,9 @@ public:
     void remove_listener(submap_load_listener* listener);
 
 private:
+    /// Tests start single lazy jobs and take each of the ways in which one ends.
+    friend struct submap_load_manager_test_access;
+
     using desired_key = std::pair<dimension_id, point_abs_sm>;
     using omt_key = std::pair<dimension_id, tripoint_abs_omt>;
     using omt_column_key = std::pair<dimension_id, point_abs_omt>;

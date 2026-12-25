@@ -8,6 +8,7 @@
 #include "json.h"
 #include "map/mapbuffer.h"
 #include "map/mapbuffer_registry.h"
+#include "map/submap_load_manager.h"
 #include "mapgen/mapgen_server.h"
 #include "options.h"
 #include "overmap.h"
@@ -289,6 +290,9 @@ auto overmapbuffer::place_special(json request, const std::vector<overmap*>& oms
 }
 
 auto overmapbuffer::place_special_at(const special_spot& spot) -> std::optional<placed_special> {
+    // This changes overmaps that a lazy job may be reading. Before any overmap is taken, because
+    // the drain runs Lua, which can travel and clear them.
+    submap_loader.drain_lazy_loads();
     if (!spot.special.is_valid()) { return std::nullopt; }
     auto request = json::object();
     request["special"] = spot.special.str();
@@ -305,6 +309,8 @@ auto overmapbuffer::place_special_at(const special_spot& spot) -> std::optional<
 
 auto overmapbuffer::place_special_near(const special_search& search)
     -> std::optional<placed_special> {
+    // Before any overmap is taken, as in place_special_at().
+    submap_loader.drain_lazy_loads();
     if (search.special && !search.special->is_valid()) { return std::nullopt; }
     auto request = json::object();
     request["place"]["near"] =

@@ -15,6 +15,7 @@
 #include "mapgen/mapgen_async.h"
 #include "math/point.h"
 #include "overmap/omdata.h"
+#include "overmap/worker_reads.h"
 #include "profile.h"
 #include "replay/replay.h"
 #include "thread_pool.h"
@@ -339,11 +340,15 @@ auto submap_load_manager::load_or_plan(
             if (!is_omt_zlevel_loaded(mb, pos)) { missing.push_back(pos); }
         }
     }
-    auto loads = std::vector<std::future<void>>{};
+    auto loads = std::vector<std::future<bool>>{};
     for (const auto& pos : missing) {
-        loads.push_back(get_thread_pool().submit_returning([&mb, pos] { mb.preload_omt(pos); }));
+        loads.push_back(get_thread_pool().submit_returning([&mb, pos] {
+            return mb.preload_omt(pos);
+        }));
     }
-    std::ranges::for_each(loads, [](auto& load) { load.get(); });
+    // All end before the error of one leaves this function.
+    for (auto& load : loads) { load.wait(); }
+    for (auto& load : loads) { load.get(); }
     std::erase_if(missing, [&](const auto& pos) { return is_omt_zlevel_loaded(mb, pos); });
     mapgen::plan(dim, missing);
 }
@@ -376,12 +381,18 @@ auto submap_load_manager::run_lazy_omt_job(mapbuffer& mb, const tripoint_abs_omt
     auto result = lazy_omt_load_result{};
     {
         const auto scope = mapgen_outbox_scope(outbox);
-        result = load_lazy_omt_zlevel_data(
-            mb, omt_addr,
-            {
-                .defer_postprocess_hooks = true,
-                .worker_safe = true,
-            });
+        try {
+            result = load_lazy_omt_zlevel_data(
+                mb, omt_addr,
+                {
+                    .defer_postprocess_hooks = true,
+                    .worker_safe = true,
+                });
+        } catch (const overmap_not_ready&) {
+            // Nothing of the square is kept. The game thread makes it.
+            outbox = {};
+            result.generation.status = mapgen_result_status::needs_main_thread;
+        }
     }
     result.outbox = std::move(outbox);
     return result;
@@ -435,14 +446,13 @@ template <typename Result> auto wait_for_job(const std::future<Result>& job) -> 
 
 auto submap_load_manager::finish_lazy_omt_job(const omt_key& key) -> bool {
     erase_lazy_omt_job(key);
-    const auto it = lazy_omt_futures_.find(key);
-    if (it == lazy_omt_futures_.end()) { return false; }
+    // Out of the container first. Making the square runs Lua, which may change it.
+    auto job = lazy_omt_futures_.extract(key);
+    if (job.empty()) { return false; }
 
-    wait_for_job(it->second);
-    // A job that failed is over too.
-    auto job = std::move(it->second);
-    lazy_omt_futures_.erase(it);
-    const auto generated = complete_lazy_omt_result_on_main_thread(key, job.get()).generated();
+    wait_for_job(job.mapped());
+    const auto generated =
+        complete_lazy_omt_result_on_main_thread(key, job.mapped().get()).generated();
     if (generated) {
         auto generated_omt_columns = horizontal_omt_set{};
         generated_omt_columns.emplace(key.first, key.second.xy());
@@ -471,22 +481,32 @@ auto keep_first_failure(std::exception_ptr& first) -> void {
 auto submap_load_manager::reap_lazy_omt_jobs() -> void {
     ZoneScopedN("slm_lazy_z_reap");
     auto generated = false;
-    auto completed = std::size_t{0};
     auto generated_omt_columns = horizontal_omt_set{};
-    std::erase_if(lazy_omt_futures_, [&](auto& entry) {
-        auto& [key, future] = entry;
-        if (future.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { return false; }
-        auto result = complete_lazy_omt_result_on_main_thread(key, future.get());
-        if (result.generated()) {
-            generated = true;
-            generated_omt_columns.emplace(key.first, key.second.xy());
+    // The finished jobs leave the container before a square is made, which runs Lua.
+    auto finished = std::vector<decltype(lazy_omt_futures_)::node_type>{};
+    for (auto it = lazy_omt_futures_.begin(); it != lazy_omt_futures_.end();) {
+        if (it->second.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            finished.push_back(lazy_omt_futures_.extract(it++));
+        } else {
+            ++it;
         }
-        ++completed;
-        return true;
-    });
+    }
+    // A job that failed must not lose what the others made.
+    auto failure = std::exception_ptr{};
+    for (auto& job : finished) {
+        const auto& key = job.key();
+        try {
+            auto result = complete_lazy_omt_result_on_main_thread(key, job.mapped().get());
+            if (result.generated()) {
+                generated = true;
+                generated_omt_columns.emplace(key.first, key.second.xy());
+            }
+        } catch (...) { keep_first_failure(failure); }
+    }
 
     if (generated) { run_deferred_mapgen_hooks_and_omt_post_passes(generated_omt_columns); }
-    TracyPlot("Lazy Border Z Jobs Completed", static_cast<int64_t>(completed));
+    if (failure) { std::rethrow_exception(failure); }
+    TracyPlot("Lazy Border Z Jobs Completed", static_cast<int64_t>(finished.size()));
     TracyPlot("Lazy Border Z Jobs In-Flight", static_cast<int64_t>(lazy_omt_futures_.size()));
 }
 
@@ -512,6 +532,7 @@ auto submap_load_manager::start_lazy_omt_job(const omt_key& key) -> lazy_omt_sta
         };
     }
 
+    prepare_worker_reads(get_overmapbuffer(key.first), key.second);
     lazy_omt_futures_
         .emplace(key, get_thread_pool().submit_returning([&mb, omt_addr = key.second]() {
             return run_lazy_omt_job(mb, omt_addr);

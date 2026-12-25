@@ -547,6 +547,9 @@ private:
     auto vehicle_part_at_loaded_tile(const tripoint_abs_ms& p) -> optional_vpart_position;
     auto remove_active_npc_from_location_map(const npc& npc_) -> void;
     auto run_omt_pillar_post_pass_if_complete(const point_abs_omt& omt_pos) -> bool;
+    /// Put blank ground where the saved square cannot be had.
+    auto hold_out(const tripoint_abs_omt& omt_addr) -> void;
+    [[nodiscard]] auto is_held_out(const tripoint_abs_omt& omt_addr) -> bool;
 
     /// Guards all accesses to `submaps` that may overlap with background
     /// worker threads calling add_submap().  std::recursive_mutex allows
@@ -559,6 +562,9 @@ private:
     std::mutex lent_mutex_;
     /// Lent squares that nobody has made yet, or that are uniform. The server has no contents.
     std::set<tripoint_abs_omt> missing_omts_;
+    /// Squares that are saved but cannot be had. Blank ground stands in their place, and nothing
+    /// of it is ever stored.
+    std::set<tripoint_abs_omt> held_out_omts_;
     const bool lends_from_server_;
 
 public:

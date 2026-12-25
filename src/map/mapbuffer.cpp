@@ -8,6 +8,7 @@
 #include "creature.h"
 #include "debug.h"
 #include "distribution_grid.h"
+#include "engine_client/calculation.h"
 #include "engine_client/engine_client_presentation.h"
 #include "field_type.h"
 #include "filesystem.h"
@@ -30,6 +31,8 @@
 #include "mapgen/mapgen.h"
 #include "mapgen/mapgen_async.h"
 #include "mapgen/mapgen_constructor.h"
+#include "mapgen/omt_claim.h"
+#include "mapgen/shared_write.h"
 #include "math/rng_scope.h"
 #include "messages.h"
 #include "mongroup.h"
@@ -68,7 +71,6 @@
 #include <cassert>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <cstdlib>
 #include <exception>
 #include <functional>
@@ -1219,6 +1221,7 @@ void mapbuffer::clear() {
     if (auto* const w = lender()) { w->forget_map_omts(dimension_id_.str()); }
     const auto lock = std::lock_guard(lent_mutex_);
     missing_omts_.clear();
+    held_out_omts_.clear();
 }
 
 auto mapbuffer::add_submap(const tripoint_abs_sm& p, std::unique_ptr<submap>& sm) -> bool {
@@ -1276,8 +1279,10 @@ void mapbuffer::unload_omt(const tripoint_abs_omt& omt_addr, const bool save) {
     if (auto* const w = lender()) {
         const auto lock = std::lock_guard(lent_mutex_);
         auto contents = submaps_to_store(omt_addr);
-        // The server need not hear of a square that it does not have and that has no contents.
-        if (!missing_omts_.contains(omt_addr) || !contents.empty()) {
+        // The server need not hear of a square that it does not have and that has no contents. Of
+        // one that is held out it must not hear: the loan is not ours to end.
+        if (held_out_omts_.erase(omt_addr) == 0
+            && (!missing_omts_.contains(omt_addr) || !contents.empty())) {
             if (!save) { contents.clear(); }
             // Before the submaps go, so that one of the two programs always has the square.
             w->give_back_map_omt(dimension_id_.str(), omt_addr, writer_of(contents));
@@ -3028,6 +3033,7 @@ void mapbuffer::save() {
     for (const auto& [pos, sm] : submaps) { unique.insert(project_to<coords::omt>(pos)); }
     const auto omts = std::vector(unique.begin(), unique.end());
     parallel_for(0, static_cast<int>(omts.size()), [&](const int i) {
+        if (is_held_out(omts[i])) { return; }
         if (const auto contents = submaps_to_store(omts[i]); !contents.empty()) {
             g->get_active_world()->write_map_omt(dimension_id_.str(), omts[i], writer_of(contents));
             const auto lock = std::lock_guard(lent_mutex_);
@@ -3080,8 +3086,10 @@ void mapbuffer::deserialize_into_vec(
 
 auto mapbuffer::preload_omt(const tripoint_abs_omt& omt_addr) -> bool {
     ZoneScoped;
+    // What the server or the reader has to say shows once the lock is released.
+    const auto held = calculation::held_messages{};
     // The server lends a square once. A second thread that wants it waits here and then finds it.
-    const auto one_loader = std::lock_guard(
+    auto one_loader = std::unique_lock(
         load_mutexes_[std::hash<tripoint_abs_omt>{}(omt_addr) % load_mutexes_.size()]);
     const auto resident = [this](const tripoint_abs_sm& p) {
         return lookup_submap_in_memory(p) != nullptr;
@@ -3091,13 +3099,32 @@ auto mapbuffer::preload_omt(const tripoint_abs_omt& omt_addr) -> bool {
         const auto lock = std::lock_guard(lent_mutex_);
         if (missing_omts_.contains(omt_addr)) { return false; }
     }
+    auto* const w = lender();
+    // The server lends a square once. With a part of it here, the game holds that loan already and
+    // there is nothing to load. A second request without any of it here is an error.
+    if (w != nullptr && std::ranges::any_of(submaps_of(omt_addr), resident)) { return false; }
     auto loaded = std::vector<std::pair<tripoint_abs_sm, std::unique_ptr<submap>>>{};
     const auto reader = [&](JsonIn& jsin) { deserialize_into_vec(jsin, loaded, resident); };
-    auto* const w = lender();
-    const auto found =
-        w != nullptr
-            ? w->borrow_map_omt(dimension_id_.str(), omt_addr, reader)
-            : g->get_active_world()->read_map_omt(dimension_id_.str(), omt_addr, reader);
+    auto found = false;
+    try {
+        found = w != nullptr
+                    ? w->borrow_map_omt(dimension_id_.str(), omt_addr, reader)
+                    : g->get_active_world()->read_map_omt(dimension_id_.str(), omt_addr, reader);
+    } catch (const std::exception& err) {
+        // The square is lent already, or exp-server could not read it. Either way the saved one may
+        // be good, so it is not made anew, which the next save would store over it.
+        hold_out(omt_addr);
+        // The message can draw the game, which loads squares.
+        one_loader.unlock();
+        debugmsg("Failed to read %s: %s", omt_addr.to_string(), err.what());
+        return true;
+    }
+    // A saved square without a single submap has nothing to keep.
+    if (found && loaded.empty() && std::ranges::none_of(submaps_of(omt_addr), resident)) {
+        DebugLog(DL::Warn, DC::Map)
+            << "The saved map square " << omt_addr << " holds no submaps, so it is made anew.";
+        found = false;
+    }
     if (!found) {
         const auto lock = std::lock_guard(lent_mutex_);
         missing_omts_.insert(omt_addr);
@@ -3109,50 +3136,35 @@ auto mapbuffer::preload_omt(const tripoint_abs_omt& omt_addr) -> bool {
     return true;
 }
 
-namespace {
-
-/// The right of one thread to make a square. A lazy worker and the main thread can want the same
-/// one at the same time, and its monsters, notes and people would come twice.
-class omt_claim {
-public:
-    explicit omt_claim(const mapbuffer& buffer, const tripoint_abs_omt& pos): key_(&buffer, pos) {
-        auto lock = std::unique_lock(mutex_);
-        // A thread that makes a square already must not wait, as others may wait for that one.
-        if (held_ == 0) {
-            is_free_.wait(lock, [&] { return !claimed_.contains(key_); });
-        }
-        is_owner_ = claimed_.insert(key_).second;
-        ++held_;
+auto mapbuffer::hold_out(const tripoint_abs_omt& omt_addr) -> void {
+    {
+        const auto lock = std::lock_guard(lent_mutex_);
+        held_out_omts_.insert(omt_addr);
     }
-    omt_claim(const omt_claim&) = delete;
-    auto operator=(const omt_claim&) -> omt_claim& = delete;
-    ~omt_claim() {
-        --held_;
-        if (!is_owner_) { return; }
-        const auto lock = std::scoped_lock(mutex_);
-        claimed_.erase(key_);
-        is_free_.notify_all();
+    const auto lock = std::lock_guard(submaps_mutex_);
+    for (const auto& pos : submaps_of(omt_addr)) {
+        auto sm = std::make_unique<submap>(pos, dimension_id_);
+        sm->is_uniform = true;
+        sm->set_all_ter(get_boundary_terrain());
+        sm->last_touched = calendar::turn;
+        add_submap(pos, sm);
     }
+}
 
-private:
-    using key = std::pair<const mapbuffer*, tripoint_abs_omt>;
-
-    inline static auto mutex_ = std::mutex{};
-    inline static auto is_free_ = std::condition_variable{};
-    inline static auto claimed_ = std::set<key>{};
-    inline static thread_local auto held_ = 0;
-
-    key key_;
-    bool is_owner_ = false;
-};
-
-} // namespace
+auto mapbuffer::is_held_out(const tripoint_abs_omt& omt_addr) -> bool {
+    const auto lock = std::lock_guard(lent_mutex_);
+    return held_out_omts_.contains(omt_addr);
+}
 
 auto mapbuffer::generate_omt(
     const tripoint_abs_omt& omt_addr, const mapbuffer_generate_omt_options& options)
     -> mapgen_result {
     ZoneScopedN("mapbuffer_generate_omt");
     const auto claim = omt_claim(*this, omt_addr);
+    // Further up the stack this thread makes it, and finishes it there.
+    if (claim.is_reentry()) { return {}; }
+    // Another thread makes it. A worker does not wait, so the game thread looks at it again.
+    if (!claim.is_owner()) { return {.status = mapgen_result_status::needs_main_thread}; }
     const auto base = project_to<coords::sm>(omt_addr);
     const auto all_loaded =
         lookup_submap_in_memory(base) && lookup_submap_in_memory(base + point_east)
@@ -3178,13 +3190,21 @@ auto mapbuffer::generate_omt(
 
     {
         ZoneScopedN("mapbuffer_generate_mapgen_constructor");
+        const auto job = worker_mapgen_scope(options.worker_safe);
         auto constructor = mapgen_constructor(*this);
-        const auto generate_result = constructor.generate(
-            omt_addr, calendar::turn,
-            {
-                .defer_postprocess_hooks = options.defer_postprocess_hooks,
-                .worker_safe = options.worker_safe,
-            });
+        auto generate_result = mapgen_result{};
+        try {
+            generate_result = constructor.generate(
+                omt_addr, calendar::turn,
+                {
+                    .defer_postprocess_hooks = options.defer_postprocess_hooks,
+                    .worker_safe = options.worker_safe,
+                });
+        } catch (const needs_game_thread& stop) {
+            DebugLog(DL::Info, DC::Map)
+                << "The game thread makes " << omt_addr << " because of " << stop.write;
+            return {.status = mapgen_result_status::needs_main_thread};
+        }
         if (generate_result.needs_main_thread()) { return generate_result; }
         if (!generate_result.is_generated()) { return generate_result; }
     }

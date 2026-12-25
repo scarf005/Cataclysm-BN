@@ -127,6 +127,41 @@ auto reports_lock = std::mutex{};
 auto waiting_reports = std::vector<std::string>{};
 auto waiting_messages = std::vector<std::string>{};
 
+struct held_text {
+    bool error = false;
+    std::string text;
+};
+thread_local auto message_holds = 0;
+thread_local auto held_texts = std::vector<held_text>{};
+thread_local auto kept_prompt = false;
+auto message_watcher = std::function<auto(const std::string&)->void>{};
+
+auto show(const held_text& message) -> void {
+    if (message_watcher) { message_watcher(message.text); }
+    if (message.error) {
+        debugmsg("%s", message.text);
+    } else {
+        popup("%s", message.text);
+    }
+}
+
+/// Run `act`, and only log what it throws.
+auto log_failure(const std::function<auto()->void>& act) -> void {
+    try {
+        act();
+    } catch (const std::exception& err) {
+        DebugLog(DL::Warn, DC::Main) << "Could not show a message: " << err.what();
+    } catch (...) { DebugLog(DL::Warn, DC::Main) << "Could not show a message"; }
+}
+
+auto show_or_hold(held_text message) -> void {
+    if (message_holds > 0) {
+        held_texts.push_back(std::move(message));
+    } else {
+        show(message);
+    }
+}
+
 auto close_socket(socket_type handle) -> void {
 #if defined(_WIN32)
     closesocket(handle);
@@ -576,8 +611,38 @@ auto tell_player(const std::string& text) -> void {
         const auto guard = std::lock_guard(reports_lock);
         waiting_messages.push_back(text);
     } else {
-        popup("%s", text);
+        show_or_hold({.error = false, .text = text});
     }
+}
+
+auto tell_error(const std::string& text) -> void {
+    if (is_pool_worker_thread()) {
+        debugmsg("%s", text);
+    } else {
+        show_or_hold({.error = true, .text = text});
+    }
+}
+
+held_messages::held_messages() { ++message_holds; }
+
+held_messages::~held_messages() {
+    if (--message_holds > 0) { return; }
+    // Taken first: a message draws the game, which can hold and tell again.
+    // A message draws the game and reads input. A destructor cannot pass on what that throws.
+    for (const auto& message : std::exchange(held_texts, {})) {
+        log_failure([&] { show(message); });
+    }
+    if (std::exchange(kept_prompt, false)) { log_failure(drain_worker_thread_debugmsgs); }
+}
+
+auto keeps_prompt() -> bool {
+    if (message_holds == 0) { return false; }
+    kept_prompt = true;
+    return true;
+}
+
+auto watch_messages(std::function<auto(const std::string&)->void> watcher) -> void {
+    message_watcher = std::move(watcher);
 }
 
 auto show_worker_reports() -> void {

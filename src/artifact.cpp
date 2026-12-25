@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "game_constants.h"
+#include "mapgen/shared_write.h"
 #include "utils/assign.h"
 #include "game/bodypart.h"
 #include "cata_utility.h"
@@ -712,6 +713,7 @@ void it_artifact_armor::create_name( const std::string &type )
 
 itype_id new_artifact()
 {
+    require_game_thread( "a new kind of artifact" );
     if( one_in( 2 ) ) {
         // Generate a "tool" artifact
 
@@ -957,6 +959,7 @@ itype_id new_artifact()
 
 itype_id new_natural_artifact( artifact_natural_property prop )
 {
+    require_game_thread( "a new kind of artifact" );
     // Natural artifacts are always tools.
     it_artifact_tool def;
 

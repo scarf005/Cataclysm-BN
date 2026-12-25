@@ -38,6 +38,7 @@
 #include "cached_options.h"
 #include "color.h"
 #include "cursesdef.h"
+#include "engine_client/calculation.h"
 #include "enum_bitset.h"
 #include "utils/enum_conversions.h"
 #include "filesystem.h"
@@ -661,8 +662,9 @@ void realDebugmsg( const char *filename, const char *line, const char *funcname,
     // Show excessive repetition prompt once per excessive set
     bool excess_repetition = rep_folder.repeat_count == repetition_folder::repetition_threshold;
 
-    // Worker threads cannot drive the UI. Queue the prompt for the main thread.
-    if( is_pool_worker_thread() ) {
+    // Worker threads cannot drive the UI. Queue the prompt for the main thread. So does a thread
+    // that holds a lock of the squares, which the prompt would draw.
+    if( is_pool_worker_thread() || calculation::keeps_prompt() ) {
         std::lock_guard<std::mutex> lock( g_worker_prompts_mutex );
         g_worker_thread_prompts.push_back( { filename, line, funcname, text, false } );
         if( excess_repetition ) {

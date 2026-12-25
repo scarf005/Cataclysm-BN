@@ -11,6 +11,7 @@
 #include "map/mapbuffer.h"
 #include "map/mapdata.h"
 #include "map/submap.h"
+#include "mapgen/shared_write.h"
 #include "memory_fast.h"
 #include "messages.h"
 #include "output.h"
@@ -1450,6 +1451,7 @@ auto seed_liquid_charges_for_mapgen( const seed_liquid_mapgen_opts &options )
     if( options.charges <= 0 ) {
         return 0;
     }
+    require_game_thread( "the liquid of a tank" );
     if( !is_supported_liquid( options.liquid_type ) ) {
         return 0;
     }
