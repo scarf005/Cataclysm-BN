@@ -1,6 +1,5 @@
 if (BUILD_TESTING AND MCP)
-    file(GLOB CATACLYSM_BN_TEST_SOURCES
-            ${CMAKE_SOURCE_DIR}/tests/*.cpp)
+    file(GLOB CATACLYSM_BN_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tests/*.cpp)
 
     # Enabling benchmarks
     add_definitions(-DCATCH_CONFIG_ENABLE_BENCHMARKING)
