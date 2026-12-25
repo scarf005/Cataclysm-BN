@@ -87,7 +87,7 @@ TEST_CASE(
                     CHECK(farthest->label.find("sword") != std::string::npos);
                     CHECK(farthest->highlighted);
                     CHECK_FALSE(row(snapshot, items.front())->highlighted);
-                    CHECK(row(snapshot, "action:EXAMINE") != snapshot.choices.end());
+                    CHECK(rows_with(snapshot, "action:").empty());
                     return cancel(snapshot);
                 }
                 default:
