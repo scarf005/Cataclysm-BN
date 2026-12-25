@@ -27,6 +27,7 @@
 #include "flag.h"
 #include "flat_set.h"
 #include "game.h"
+#include "game/mount.h"
 #include "game_constants.h"
 #include "game_inventory.h"
 #include "int_id.h"
@@ -3078,10 +3079,14 @@ void npc::on_load()
             }
         }
     }
-    if( has_effect( effect_riding ) && !mounted_creature ) {
-        if( const monster *const mon = g->critter_at<monster>( pos ) ) {
-            mounted_creature = g->shared_from( *mon );
+    // The mount may have been stored and placed again since this NPC last saw it.
+    if( has_effect( effect_riding ) && ( !mounted_creature ||
+                                         g->critter_at<monster>( mounted_creature->bub_pos() ) != mounted_creature.get() ) ) {
+        monster *const mon = g->critter_at<monster>( pos );
+        if( mon && ( !mon->has_effect( effect_ridden ) || mon->mounted_player_id == getID() ) ) {
+            mount::join( *this, *mon );
         } else {
+            mounted_creature = nullptr;
             add_msg( m_debug, "NPC is meant to be riding, though the mount is not found when %s is loaded",
                      disp_name() );
         }

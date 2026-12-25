@@ -1,15 +1,22 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_utility.h"
+#include "catalua/catalua_impl.h"
+#include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
+#include "creature_tracker.h"
+#include "fresh_world.h"
 #include "game.h"
+#include "init.h"
+#include "item.h"
 #include "map/map.h"
 #include "map_helpers.h"
 #include "mongroup.h"
 #include "monster.h"
 #include "npc.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_place.h"
 #include "overmap/overmapbuffer.h"
 #include "player_helpers.h"
 #include "state_helpers.h"
@@ -66,6 +73,75 @@ auto keep_place() -> on_out_of_scope {
         g->place_player_overmap(start);
         clear_all_state();
     });
+}
+
+/// An NPC that sits on a horse called "steed", next to the avatar.
+struct mounted_pair {
+    character_id rider;
+    tripoint_abs_ms home;
+};
+
+auto spawn_mounted_npc() -> mounted_pair {
+    auto& here = get_map();
+    const auto spot = get_avatar().bub_pos() + point(3, 0);
+    auto& horse = spawn_test_monster("mon_horse", spot);
+    horse.unique_name = "steed";
+    auto& rider = spawn_npc(spot + point(1, 0), "test_talker");
+    rider.mount_creature(horse);
+    return {.rider = rider.getID(), .home = map_local_to_abs(here, spot)};
+}
+
+/// The horse is there once and the NPC sits on it.
+auto check_rides_again(const mounted_pair& pair) -> void {
+    const auto found = count_copies("steed", pair.home);
+    CHECK(found.active == 1);
+    CHECK(found.stored == 0);
+    const auto* const back = g->find_npc(pair.rider);
+    const auto* const horse = find_active("steed");
+    REQUIRE(back != nullptr);
+    REQUIRE(horse != nullptr);
+    CHECK(back->is_mounted());
+    CHECK(back->mounted_creature.get() == horse);
+    CHECK(horse->mounted_player == back);
+    CHECK(horse->abs_pos() == back->abs_pos());
+}
+
+/// Walks away until the overmap stores the horse.
+auto leave_behind(const tripoint_abs_ms& home) -> void {
+    walk({3 * get_map().getmapsize(), 0});
+    REQUIRE(count_copies("steed", home).active == 0);
+    REQUIRE(count_copies("steed", home).stored == 1);
+}
+
+auto walk_back(const tripoint_abs_ms& home) -> void {
+    const auto column = project_to<coords::sm>(home).x();
+    while (get_map().get_abs_sub().x() > column) { walk({-1, 0}); }
+}
+
+/// A second dimension in a world of its own, with the avatar at home.
+struct other_dimension {
+    other_dimension() = default;
+    other_dimension(const other_dimension&) = delete;
+    auto operator=(const other_dimension&) -> other_dimension& = delete;
+    ~other_dimension() {
+        go(dimension_id());
+        g->delete_dimension(id);
+    }
+    auto go(const dimension_id& to) const -> bool {
+        const auto type = to.is_empty() ? world_type_id() : world_type_id("default");
+        return g->travel_to_dimension(to, type, std::nullopt, origin);
+    }
+
+    format_world place{save_format::V2_COMPRESSED_SQLITE3};
+    dimension_id id{"stored_monsters_other"};
+    const tripoint_abs_sm origin = player_reality_bubble_origin();
+};
+
+/// Stores a horse called `name` that stands on `at`.
+auto store_horse(const std::string& name, const tripoint_bub_ms& at) -> void {
+    auto& horse = spawn_test_monster("mon_horse", at);
+    horse.unique_name = name;
+    g->despawn_monster(horse);
 }
 
 } // namespace
@@ -200,28 +276,180 @@ TEST_CASE("a mounted NPC gets the mount back", "[monster][map][npc]") {
     const auto cleanup = keep_place();
     const auto map_size = keep_map_size();
     load_around_avatar();
-    auto& here = get_map();
-    const auto spot = get_avatar().bub_pos() + point(3, 0);
-    auto& horse = spawn_test_monster("mon_horse", spot);
+    const auto pair = spawn_mounted_npc();
+
+    leave_behind(pair.home);
+    walk_back(pair.home);
+
+    check_rides_again(pair);
+}
+
+TEST_CASE("a mounted NPC gets the mount back after a load", "[monster][map][npc][save][load]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto map_size = keep_map_size();
+    load_around_avatar();
+    const auto pair = spawn_mounted_npc();
+    leave_behind(pair.home);
+
+    REQUIRE(g->save(false));
+    ACTIVE_OVERMAP_BUFFER.clear();
+    clear_creatures();
+    REQUIRE(g->load(save_t::from_save_id(get_avatar().get_save_id())));
+    walk_back(pair.home);
+
+    check_rides_again(pair);
+}
+
+/// The map places the stored monsters before the NPCs, so the horse comes back first.
+TEST_CASE("a teleport beside a mounted NPC keeps the ride", "[monster][map][npc]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto map_size = keep_map_size();
+    load_around_avatar();
+    const auto pair = spawn_mounted_npc();
+
+    load_around_avatar();
+
+    check_rides_again(pair);
+}
+
+TEST_CASE("a trip to another dimension keeps a mounted NPC", "[monster][npc][dimension][save]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto two = other_dimension();
+    load_around_avatar();
+    const auto pair = spawn_mounted_npc();
+
+    REQUIRE(two.go(two.id));
+    REQUIRE(two.go(dimension_id()));
+
+    check_rides_again(pair);
+}
+
+TEST_CASE("a refused trip leaves the avatar on the mount", "[monster][dimension][save]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto two = other_dimension();
+    load_around_avatar();
+    auto& you = get_avatar();
+    auto& horse = spawn_test_monster("mon_horse", you.bub_pos() + point(1, 0));
     horse.unique_name = "steed";
-    auto& rider = spawn_npc(spot + point(1, 0), "test_talker");
-    rider.mount_creature(horse);
-    const auto id = rider.getID();
+    you.mount_creature(horse);
+    REQUIRE(you.is_mounted());
+
+    REQUIRE_FALSE(g->travel_to_dimension(
+        two.id, world_type_id("default"), std::nullopt, two.origin,
+        dimension_preload{.place = [] { return false; }}));
+
+    const auto* const mount = find_active("steed");
+    REQUIRE(mount != nullptr);
+    CHECK(count_copies("steed", you.abs_pos()).active == 1);
+    CHECK(count_copies("steed", you.abs_pos()).stored == 0);
+    CHECK(you.is_mounted());
+    CHECK(you.mounted_creature.get() == mount);
+    CHECK(mount->mounted_player == &you);
+}
+
+TEST_CASE("a mount whose rider is gone comes back without one", "[monster][map][npc]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto map_size = keep_map_size();
+    load_around_avatar();
+    const auto pair = spawn_mounted_npc();
+    leave_behind(pair.home);
+
+    REQUIRE(ACTIVE_OVERMAP_BUFFER.remove_npc(pair.rider) != nullptr);
+    walk_back(pair.home);
+
+    CHECK(count_copies("steed", pair.home).active == 1);
+    const auto* const horse = find_active("steed");
+    REQUIRE(horse != nullptr);
+    CHECK_FALSE(horse->has_effect(efftype_id("ridden")));
+    CHECK(horse->mounted_player == nullptr);
+    CHECK_FALSE(horse->mounted_player_id.is_valid());
+}
+
+TEST_CASE("a stored monster waits while every square is taken", "[monster][map]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto map_size = keep_map_size();
+    load_around_avatar();
+    auto& here = get_map();
+    const auto spot = get_avatar().bub_pos() + point(5, 0);
+    store_horse("steed", spot);
     const auto home = map_local_to_abs(here, spot);
-    const auto column = project_to<coords::sm>(home).x();
+    for (const auto& p : here.points_in_radius(spot, 3)) { here.ter_set(p, ter_id("t_wall")); }
 
-    walk({3 * here.getmapsize(), 0});
-    REQUIRE(count_copies("steed", home).active == 0);
-    REQUIRE(count_copies("steed", home).stored == 1);
-    while (here.get_abs_sub().x() > column) { walk({-1, 0}); }
+    here.spawn_monsters(false);
+    CHECK(count_copies("steed", home).active == 0);
+    CHECK(count_copies("steed", home).stored == 1);
 
-    const auto found = count_copies("steed", home);
-    CHECK(found.active == 1);
-    CHECK(found.stored == 0);
-    const auto* const back = g->find_npc(id);
+    for (const auto& p : here.points_in_radius(spot, 3)) { here.ter_set(p, ter_id("t_floor")); }
+    here.spawn_monsters(false);
+    here.spawn_monsters(false);
+    CHECK(count_copies("steed", home).active == 1);
+    CHECK(count_copies("steed", home).stored == 0);
+}
+
+/// A pen of two squares, one of them taken: the pet must not come back outside it.
+TEST_CASE("a pet whose square is taken stays in its pen with its bags", "[monster][map]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto map_size = keep_map_size();
+    load_around_avatar();
+    auto& here = get_map();
+    const auto spot = get_avatar().bub_pos() + point(5, 0);
+    const auto inside = spot + point(1, 0);
+    for (const auto& p : here.points_in_radius(spot, 3)) { here.ter_set(p, ter_id("t_floor")); }
+    for (const auto& p : here.points_in_radius(spot, 2)) {
+        if (p != spot && p != inside) { here.ter_set(p, ter_id("t_wall")); }
+    }
+    auto& pet = spawn_test_monster("mon_horse", spot);
+    pet.unique_name = "steed";
+    pet.make_pet();
+    pet.set_storage_item(item::spawn(itype_id("backpack")));
+    pet.add_item(item::spawn(itype_id("rock")));
+    pet.add_item(item::spawn(itype_id("rock")));
+    g->despawn_monster(pet);
+    spawn_test_monster("mon_test_bash", spot);
+
+    here.spawn_monsters(false);
+
+    const auto* const back = find_active("steed");
     REQUIRE(back != nullptr);
-    CHECK(back->is_mounted());
-    REQUIRE(back->mounted_creature);
-    CHECK(back->mounted_creature->unique_name == "steed");
-    CHECK(back->mounted_creature->abs_pos() == back->abs_pos());
+    CHECK(back->bub_pos() == inside);
+    CHECK(back->get_storage_item() != nullptr);
+    CHECK(back->get_items().size() == 2);
+    for (const auto& p : here.points_in_radius(spot, 3)) { CHECK(here.i_at(p).empty()); }
+}
+
+TEST_CASE("a script may kill a stored monster as it loads", "[monster][map][lua]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto map_size = keep_map_size();
+    load_around_avatar();
+    auto& here = get_map();
+    const auto spot = get_avatar().bub_pos() + point(5, 0);
+    store_horse("doomed", spot);
+    store_horse("steed", spot);
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    lua.script(R"(
+        game.add_hook("on_monster_loaded", function(params)
+            if params.monster.unique_name == "doomed" then params.monster:die(nil) end
+        end)
+    )");
+    const auto undo = on_out_of_scope([&lua] {
+        lua.script("table.remove(game.hooks.on_monster_loaded)");
+    });
+
+    here.spawn_monsters(false);
+    g->cleanup_dead();
+    here.spawn_monsters(false);
+
+    const auto home = map_local_to_abs(here, spot);
+    CHECK(count_copies("doomed", home).active == 0);
+    CHECK(count_copies("doomed", home).stored == 0);
+    CHECK(count_copies("steed", home).active == 1);
+    CHECK(count_copies("steed", home).stored == 0);
 }
