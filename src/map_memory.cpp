@@ -20,6 +20,24 @@ namespace
 {
 auto edit_count = std::uint64_t { 0 };
 auto owner_count = std::uint64_t { 0 };
+
+/// What could not be read since tell_unreadable() last spoke.
+auto unreadable = std::vector<std::string> {};
+auto unreadable_lock = std::mutex {};
+
+/// Tell the player about it. The message waits for input, and the engine then sends the client a map, which
+/// reads the map memory. So call this only when the memory is complete and nothing holds a lock.
+auto tell_unreadable() -> void
+{
+    auto lost = std::vector<std::string> {};
+    {
+        const auto lock = std::lock_guard( unreadable_lock );
+        lost.swap( unreadable );
+    }
+    if( !lost.empty() ) {
+        debugmsg( "Failed to load %d memory map regions, the first of them %s", lost.size(), lost.front() );
+    }
+}
 } // namespace
 
 auto mm_submap::edits() -> std::uint64_t { return edit_count; }
@@ -172,19 +190,21 @@ bool map_memory::prepare_region( const tripoint_abs_ms &p1, const tripoint_abs_m
 
     dbg( DL::Info ) << "Preparing memory map for area: pos: " << sm_p1 << " size: " << sm_size;
 
-    cache_pos = sm_p1;
-    cache_size = sm_size;
-
-    cached.clear();
-    cached.reserve( cache_size.x() * cache_size.y() * ( OVERMAP_HEIGHT - -OVERMAP_DEPTH + 1 ) );
+    // A read can show a message, and the client gets a map meanwhile. So the old cache stays until then.
+    auto fresh = std::vector<shared_ptr_fast<mm_submap>> {};
+    fresh.reserve( sm_size.x() * sm_size.y() * ( OVERMAP_HEIGHT - -OVERMAP_DEPTH + 1 ) );
 
     for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; z++ ) {
-        for( int dy = 0; dy < cache_size.y(); dy++ ) {
-            for( int dx = 0; dx < cache_size.x(); dx++ ) {
-                cached.push_back( fetch_submap( tripoint_abs_sm( cache_pos.xy(), z ) + point_rel_sm( dx, dy ) ) );
+        for( int dy = 0; dy < sm_size.y(); dy++ ) {
+            for( int dx = 0; dx < sm_size.x(); dx++ ) {
+                fresh.push_back( fetch_submap( tripoint_abs_sm( sm_p1.xy(), z ) + point_rel_sm( dx, dy ) ) );
             }
         }
     }
+    cache_pos = sm_p1;
+    cache_size = sm_size;
+    cached.swap( fresh );
+    tell_unreadable();
     return true;
 }
 
@@ -205,7 +225,6 @@ shared_ptr_fast<mm_submap> map_memory::allocate_submap( const tripoint_abs_sm &s
 {
     // Since all save/load operations are done on regions of submaps,
     // we need to allocate the whole region at once.
-    shared_ptr_fast<mm_submap> ret;
     const auto reg = project_to<coords::mmr>( sm_pos );
 
     dbg( DL::Info ) << "Allocated mm_region " << reg << " [" << project_to<coords::sm>( reg ) << "]";
@@ -213,15 +232,11 @@ shared_ptr_fast<mm_submap> map_memory::allocate_submap( const tripoint_abs_sm &s
     for( size_t y = 0; y < MM_REG_SIZE; y++ ) {
         for( size_t x = 0; x < MM_REG_SIZE; x++ ) {
             const auto pos = project_combine( reg, point_mmr_sm( x, y ) );
-            shared_ptr_fast<mm_submap> sm = make_shared_fast<mm_submap>();
-            if( pos == sm_pos ) {
-                ret = sm;
-            }
-            submaps.insert( std::make_pair( pos, sm ) );
+            submaps.insert( std::make_pair( pos, make_shared_fast<mm_submap>() ) );
         }
     }
 
-    return ret;
+    return find_submap( sm_pos );
 }
 
 shared_ptr_fast<mm_submap> map_memory::find_submap( const tripoint_abs_sm &sm_pos )
@@ -269,30 +284,25 @@ shared_ptr_fast<mm_submap> map_memory::load_submap( const tripoint_abs_sm &sm_po
             return nullptr;
         }
     } catch( const std::exception &err ) {
-        debugmsg( "Failed to load memory map region (%d,%d,%d): %s",
-                  reg.x(), reg.y(), reg.z(), err.what() );
+        const auto lock = std::lock_guard( unreadable_lock );
+        unreadable.push_back( string_format( "(%d,%d,%d): %s", reg.x(), reg.y(), reg.z(), err.what() ) );
         return nullptr;
     }
 
     dbg( DL::Info ) << "Loaded mm_region " << reg << " [" << project_to<coords::sm>( reg ) << "]";
 
-    shared_ptr_fast<mm_submap> ret;
-
     for( size_t y = 0; y < MM_REG_SIZE; y++ ) {
         for( size_t x = 0; x < MM_REG_SIZE; x++ ) {
             const auto pos = project_combine( reg, point_mmr_sm( x, y ) );
             shared_ptr_fast<mm_submap> &sm = mmr.submaps[x][y];
-            if( pos == sm_pos ) {
-                ret = sm;
-            }
-
             temp_remove_open_air( mmr.submaps[x][y] );
 
             submaps.insert( std::make_pair( pos, sm ) );
         }
     }
 
-    return ret;
+    // A message of the read may have let another read put the region here first.
+    return find_submap( sm_pos );
 }
 
 mm_submap &map_memory::get_submap( const tripoint_abs_sm &sm_pos )
@@ -309,8 +319,13 @@ mm_submap &map_memory::get_submap( const tripoint_abs_sm &sm_pos )
     // The submaps count their owners without care for threads, so several threads may look one up
     // only one after the other. The submap itself stays where it is.
     static auto lookups = std::mutex {};
-    const auto lock = std::lock_guard( lookups );
-    return *fetch_submap( sm_pos );
+    auto *found = static_cast<mm_submap *>( nullptr );
+    {
+        const auto lock = std::lock_guard( lookups );
+        found = fetch_submap( sm_pos ).get();
+    }
+    tell_unreadable();
+    return *found;
 }
 
 void map_memory::load( const tripoint_abs_ms &pos )
@@ -328,6 +343,7 @@ void map_memory::load( const tripoint_abs_ms &pos )
             fetch_submap( start + tripoint( dx, dy, 0 ) );
         }
     }
+    tell_unreadable();
     dbg( DL::Info ) << "[LOAD] Done.";
 }
 
