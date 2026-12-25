@@ -159,6 +159,10 @@ class wish_mutate_callback: public uilist_callback
 
         bool key( const input_context &, const input_event &event, int entnum, uilist *menu ) override {
             const int input = event.get_first_input();
+            // The filter can leave no entry.
+            if( entnum < 0 || static_cast<size_t>( entnum ) >= vTraits.size() ) {
+                return false;
+            }
             if( input == 't' && p->has_trait( vTraits[ entnum ] ) ) {
                 if( p->has_base_trait( vTraits[ entnum ] ) ) {
                     p->toggle_trait( vTraits[ entnum ] );

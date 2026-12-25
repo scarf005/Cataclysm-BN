@@ -289,6 +289,11 @@ class effect_edit_callback : public uilist_callback
         bool key( const input_context &ctx, const input_event &key, int entnum,
                   uilist *parent_menu ) override {
             const std::string &action = ctx.input_to_action( key );
+            // The filter can leave no entry.
+            const auto is_of_entry = action == "REMOVE" || action.starts_with( "CHANGE_" );
+            if( is_of_entry && ( entnum < 0 || static_cast<size_t>( entnum ) >= meta.size() ) ) {
+                return true;
+            }
             auto iter = handled_actions.find( action );
             if( iter != handled_actions.end() ) {
                 // This ugly thing is a call to method using a pointer-to-member-method
