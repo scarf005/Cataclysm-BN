@@ -325,6 +325,33 @@ TEST_CASE("a new cable unlinks the vehicle that was tied before", "[map][vehicle
     save_squares();
 }
 
+/// The one in the middle told only the vehicle that it tows. Its own tower kept a pointer to it and
+/// read it on the next move.
+TEST_CASE("both neighbors in a chain let go of a destroyed vehicle", "[map][vehicle]") {
+    const auto start = map_place();
+    auto& here = start.here;
+    const auto pair = towed_pair(false);
+    auto& first = put_vehicle(pair.tower_at + tripoint_rel_ms(-8, 0, 0), true);
+    auto* const middle = pair.tower;
+    auto* const last = pair.towed;
+    REQUIRE(first.tow_data.set_towing(&first, middle));
+    REQUIRE(middle->is_towing());
+    REQUIRE(middle->is_towed());
+
+    here.destroy_vehicle(middle);
+
+    // To go on would read the destroyed vehicle.
+    REQUIRE(first.tow_data.get_towed() == nullptr);
+    REQUIRE(last->tow_data.get_towed_by() == nullptr);
+    CHECK(here.move_vehicle(first, tripoint_rel_ms(0, 1, 0), first.face) == &first);
+    CHECK(here.move_vehicle(*last, tripoint_rel_ms(0, 1, 0), last->face) == last);
+    CHECK_FALSE(first.is_towing());
+
+    here.destroy_vehicle(last);
+    here.destroy_vehicle(&first);
+    CHECK(here.get_vehicles().empty());
+}
+
 /// The place of the tower belongs to the cable, as a link does.
 TEST_CASE("a split takes the place of the tower along with the cable", "[map][vehicle]") {
     const auto start = map_place();

@@ -6563,6 +6563,17 @@ auto towing_data::set_towing(vehicle* tower_veh, vehicle* towed_veh) -> bool {
     return true;
 }
 
+void towing_data::clear_towing() {
+    const auto is_mine = [this](const vehicle* const veh) {
+        return veh != nullptr && &veh->tow_data == this;
+    };
+    if (towing && is_mine(towing->tow_data.towed_by)) { towing->tow_data.towed_by = nullptr; }
+    if (towed_by && is_mine(towed_by->tow_data.towing)) { towed_by->tow_data.towing = nullptr; }
+    towing = nullptr;
+    towed_by = nullptr;
+    unloaded_tower.reset();
+}
+
 auto towing_data::forget(const std::set<vehicle*>& leaving) -> void {
     if (leaving.contains(towing)) { towing = nullptr; }
     if (!leaving.contains(towed_by)) { return; }

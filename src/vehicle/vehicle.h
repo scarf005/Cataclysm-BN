@@ -171,11 +171,8 @@ public:
     auto get_towed_by() const -> vehicle* { return towed_by; }
     auto set_towing(vehicle* tower_veh, vehicle* towed_veh) -> bool;
     auto get_towed() const -> vehicle* { return towing; }
-    void clear_towing() {
-        towing = nullptr;
-        towed_by = nullptr;
-        unloaded_tower.reset();
-    }
+    /// Drops both links, also on the side of the other vehicles.
+    void clear_towing();
     /// Drops the links to the vehicles that are about to leave the memory.
     auto forget(const std::set<vehicle*>& leaving) -> void;
     towing_point_side tow_direction;
