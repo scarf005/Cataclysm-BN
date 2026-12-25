@@ -3044,6 +3044,24 @@ TEST_CASE(
     CHECK(menu.as_interaction().filter.empty());
 }
 
+TEST_CASE("what a menu draws over an entry reaches the client", "[client][interaction][mcp]") {
+    const auto guard = screen_guard{};
+    auto menu = uilist{};
+    menu.entries.emplace_back(0, false, -1, "");
+    menu.entries.back().extratxt = mvwzstr{.color = c_yellow, .txt = "Generic techniques"};
+    menu.entries.emplace_back(1, true, 'a', "bone plating");
+    menu.entries.back().extratxt = mvwzstr{.left = 1, .color = c_white, .sym = LINE_OXOX};
+    menu.filterlist();
+    const auto choices = menu.as_interaction().choices;
+    REQUIRE(choices.size() == 2);
+    CHECK(choices[0].label == "Generic techniques");
+    CHECK(choices[0].columns.empty());
+    CHECK(choices[1].label == "bone plating");
+    REQUIRE(choices[1].columns.size() == 1);
+    CHECK(choices[1].columns[0].value == LINE_OXOX_S);
+    CHECK(choices[1].columns[0].color == string_from_color(c_white));
+}
+
 TEST_CASE(
     "a menu entry's second column reaches the client as a column of its row",
     "[client][interaction][mcp]") {

@@ -1191,6 +1191,13 @@ void uilist::query( bool loop, int timeout )
 /// the list as the client sees it
 namespace
 {
+/// What native draws over a row at an offset of its own: a part's shape, a favorite's mark or the
+/// words of a heading. Empty when it draws nothing there.
+auto extra_text( const mvwzstr &extra ) -> std::string
+{
+    return extra.sym != 0 ? string_from_int( extra.sym ) : remove_color_tags( extra.txt );
+}
+
 /// `columns` and, when the entry has one, the second column native draws after its text, colored by its first tag.
 auto with_second_column( std::vector<game_client::interaction_column> columns,
                          const std::string &ctxt ) -> std::vector<game_client::interaction_column>
@@ -1247,9 +1254,12 @@ auto uilist::as_interaction() const -> game_client::interaction_snapshot
                        static_cast<int>( entry_index ) ) : uilist_row_details{};
         // Native draws the entry description under a rule, apart from the callback's panel.
         const auto separator = entry.desc.empty() || details.description.empty() ? "" : "\n--\n";
+        const auto extra = extra_text( entry.extratxt );
+        // A row without words of its own, such as a heading, is named by what is drawn over it.
+        const auto heading = entry.txt.empty() && !extra.empty();
         snapshot.choices.push_back( {
             .id = "entry:" + std::to_string( entry_index ),
-            .label = remove_color_tags( entry.txt ),
+            .label = heading ? extra : remove_color_tags( entry.txt ),
             .description = remove_color_tags( entry.desc ) + separator + details.description,
             .hotkey = entry.hotkey >= 33 && entry.hotkey < 126 ? std::string( 1, static_cast<char>( entry.hotkey ) ) : std::string{},
             .enabled = entry.enabled,
@@ -1265,6 +1275,14 @@ auto uilist::as_interaction() const -> game_client::interaction_snapshot
             .identity = details.identity.empty() ? identities[entry_index] : details.identity,
             .toggled = entry.toggled,
         } );
+        if( !heading && !extra.empty() ) {
+            auto &columns = snapshot.choices.back().columns;
+            columns.insert( columns.begin(), {
+                .key = "mark", .label = "", .value = extra,
+.color = entry.extratxt.color == c_unset ? std::string{} :
+                string_from_color( entry.extratxt.color ),
+            } );
+        }
     }
     return snapshot;
 }
