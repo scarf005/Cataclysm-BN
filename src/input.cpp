@@ -223,8 +223,13 @@ void input_manager::load( const std::string &file_name, bool is_user_preferences
     }
 
     // A file that breaks off because the system cannot read it is not a damaged one.
-    auto contents = memory_istream( whole_file( file_name ) );
+    auto text = whole_file( file_name );
     forget_unread_file( file_name );
+    // As after a power cut. There is nothing to keep, so it is as good as absent.
+    if( is_user_preferences && text.empty() ) {
+        return;
+    }
+    auto contents = memory_istream( std::move( text ) );
     JsonIn jsin( contents, file_name );
 
     //Crawl through once and create an entry for every definition

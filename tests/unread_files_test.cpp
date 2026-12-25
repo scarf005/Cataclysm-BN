@@ -7,6 +7,7 @@
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "input.h"
+#include "json.h"
 #include "mod_manager.h"
 #include "options.h"
 #include "panels.h"
@@ -23,6 +24,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -281,6 +283,74 @@ TEST_CASE("damaged keybindings leave the default keys", "[save][keybindings][unr
     CHECK(fight_keys() == std::vector{tab.front(), static_cast<int>('q')});
     CHECK(bytes(copy) == damaged);
     CHECK_FALSE(bytes(copy + ".2"));
+}
+
+/// As after a power cut. The message came at each start and told of a copy that was never made.
+TEST_CASE("an empty file of keys is as good as none", "[save][keybindings][unread_files]") {
+    const auto keys = file_kind{
+        "keybindings", PATH_INFO::user_keybindings(), [] { inp_mngr.init(); },
+        [] { inp_mngr.save(); }};
+    const auto restore = file_as_it_was(keys);
+    put(keys.path, "");
+    CHECK(capture_debugmsg_during([&] { keys.load(); }).empty());
+    CHECK(fight_keys() == std::vector{inp_mngr.get_keycode("TAB")});
+    CHECK_FALSE(is_unread_file(keys.path));
+    add_fight_key('q');
+    keys.save();
+    CHECK(bytes(keys.path)->contains("autoattack"));
+    CHECK_FALSE(bytes(keys.path + ".unreadable"));
+}
+
+TEST_CASE("a reader of JSON has to read to the end", "[json][unread_files]") {
+    using reader = std::function<void(JsonIn&)>;
+    const auto whole_list = reader([](JsonIn& json) {
+        json.start_array();
+        while (!json.end_array()) { json.skip_value(); }
+    });
+    const auto first_only = reader([](JsonIn& json) {
+        json.start_array();
+        json.get_int();
+    });
+    const auto object = reader([](JsonIn& json) { json.get_object().allow_omitted_members(); });
+    const auto nothing = reader([](JsonIn&) {});
+    struct sample {
+        std::string text;
+        reader read;
+        bool is_whole;
+    };
+    for (
+        const auto& [text, read, is_whole] : std::vector<sample>{
+            {"[1,2]", whole_list, true},
+            {" [ 1 , 2 ] \r\n\t\n", whole_list, true},
+            {"/* a */ [ 1, // b\n 2 /* c */ ] // d\n", whole_list, true},
+            {R"({"a":1})", object, true},
+            {"{\"a\":1}\n\n", object, true},
+            // It knows the length of its list.
+            {"[1]", first_only, true},
+            {"[ 1 \n ]\n", first_only, true},
+            {"[1,2]", first_only, false},
+            {"[1]", nothing, false},
+            {R"("text")", nothing, false},
+            {R"({"a":1})", nothing, false},
+            {"[1", first_only, false},
+            {"[1,", first_only, false},
+            {"[1,[2]", first_only, false},
+            {"", nothing, false},
+            {" \n", nothing, false},
+            {"[1,2] junk", whole_list, false}}) {
+        CAPTURE(text);
+        auto in = std::istringstream(text);
+        auto json = JsonIn(in, "sample.json");
+        const auto load = [&] {
+            read(json);
+            check_read_to_end(in, "sample.json");
+        };
+        if (is_whole) {
+            CHECK_NOTHROW(load());
+        } else {
+            CHECK_THROWS_AS(load(), JsonError);
+        }
+    }
 }
 
 /// A new file needs an entry in file_kinds(), so that the case above asks what damage to it does.
