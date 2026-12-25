@@ -140,7 +140,7 @@ struct branch {
 };
 
 struct outcome {
-    /// Each prompt read, as the client sees the screen.
+    /// Each prompt read, as the client sees the screen, or empty where nothing compares it.
     std::vector<std::string> screens;
     census before;
     census after;
@@ -197,15 +197,17 @@ auto run_branch(const branch_of& of) -> outcome {
             if (behind && !result.saved) { parting.cancels_prompt(); }
             return timeout_event();
         }
-        result.screens.push_back(screen_now());
         const auto read = reads++;
+        const auto given = static_cast<int>(of.path.keys.size());
         behind = behind || (of.path.behind_at && read >= *of.path.behind_at);
+        // The search compares only the prompt after the answers with the one before it.
+        const auto is_compared = !behind && (read == given || read + 1 == given);
+        result.screens.push_back(is_compared ? screen_now() : std::string{});
         if (behind) {
             if (!parting.cancels_prompt()) { throw abandoned{}; }
             return input_event(KEY_ESCAPE, input_event_t::keyboard);
         }
         if (read > 60) { throw abandoned{}; }
-        const auto given = static_cast<int>(of.path.keys.size());
         if (read < given) { return input_event(of.path.keys[read], input_event_t::keyboard); }
         constexpr auto refusals = std::array<int, 3>{KEY_ESCAPE, 'N', 'q'};
         // Taken-out liquid has to go somewhere: its menu comes back until it is poured out, here on
