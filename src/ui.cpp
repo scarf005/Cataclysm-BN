@@ -1284,7 +1284,7 @@ auto uilist::as_interaction() const -> game_client::interaction_snapshot
         .kind = game_client::interaction_kind::choices,
         .title = remove_color_tags( title ),
         // A menu that only keeps a line free for its callback has no text.
-.message = trim_whitespaces( text ).empty() ? std::string{} :
+.message = text.find_first_not_of( " \t\n" ) == std::string::npos ? std::string{} :
         remove_color_tags( text ),
         .allow_cancel = allow_cancel,
         .categories = { .names = categories, .shown = current_category },
