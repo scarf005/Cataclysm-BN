@@ -953,6 +953,7 @@ TEST_CASE("a wrong answer about a special changes nothing", "[calculation][overm
     };
     // Making the second overmap can add monster groups to the first, so make both before comparing.
     saves();
+    auto before = saves();
     const auto cases = std::vector<std::pair<std::string, json>>{
         {"tiles", {{{0, 0, 0}, "no such terrain"}}},
         {"mapgen_arg_index", {{{0, 0, 0}, 1}}},
@@ -966,7 +967,6 @@ TEST_CASE("a wrong answer about a special changes nothing", "[calculation][overm
         {"fluid_grid_connections", "no grid"},
         {"monster_groups", "no group"}};
     for (const auto& wrong : cases) {
-        const auto before = saves();
         const auto unique = buffer.unique_specials();
         CAPTURE(wrong.first);
         const auto server = scripted_server([&](const json& request) {
@@ -997,8 +997,11 @@ TEST_CASE("a wrong answer about a special changes nothing", "[calculation][overm
             CHECK_FALSE(buffer.place_special_at(spot));
         });
         CHECK(errors.contains("wrong answer"));
-        const auto unchanged = saves() == before;
+        auto after = saves();
+        const auto unchanged = after == before;
         CHECK(unchanged);
+        // So a change by one answer does not fail the next ones too.
+        before = std::move(after);
         CHECK(buffer.unique_specials() == unique);
     }
     unload_overmapbuffer_dimension(dim);
