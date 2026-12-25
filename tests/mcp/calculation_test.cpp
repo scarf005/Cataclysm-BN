@@ -16,6 +16,7 @@
 #    include "engine_client/engine_client_session.h"
 #    include "engine_client/game_session.h"
 #    include "engine_client/server_screen.h"
+#    include "event/records.h"
 #    include "filesystem.h"
 #    include "game.h"
 #    include "game/creation.h"
@@ -107,6 +108,8 @@ struct scripted_server {
         REQUIRE(bind(listener, reinterpret_cast<const sockaddr*>(&address), size) == 0);
         REQUIRE(listen(listener, 8) == 0);
         REQUIRE(getsockname(listener, reinterpret_cast<sockaddr*>(&address), &size) == 0);
+        // The first event of a process sends the definitions, which no script expects.
+        records::check_definitions();
         calculation::use_server(
             {.port = ntohs(address.sin_port), .token = "secret", .patience = patience});
         thread = std::jthread([this, answer = std::move(answer)](const std::stop_token& stop) {
