@@ -4317,10 +4317,11 @@ bool game::load( const save_t &name )
 
     get_weather().nextweather = calendar::turn;
 
-    const auto text_of_file = [this]( const std::string & path ) {
+    const auto text_of_file = [this]( const std::string & path, const bool can_be_empty ) {
         auto text = std::ostringstream{};
         get_active_world()->read_from_file( path, [&]( std::istream & fin ) {
             text << fin.rdbuf();
+            if( !can_be_empty && text.view().empty() ) { throw std::runtime_error( "the file is empty" ); }
         }, true );
         return text.str();
     };
@@ -4328,9 +4329,9 @@ bool game::load( const save_t &name )
     const auto log_file = name.base_path() + SAVE_EXTENSION_LOG;
     const auto lines_file = name.base_path() + log_lines_extension;
     records::load_files( {
-        .log = text_of_file( log_file ),
-        .lines = text_of_file( lines_file ),
-        .diary = text_of_file( diary_file( u ) )
+        .log = text_of_file( log_file, true ),
+        .lines = text_of_file( lines_file, true ),
+        .diary = text_of_file( diary_file( u ), false )
     }, {
         { "stats", save_file }, { "achievements", save_file },
         { "log", log_file }, { "lines", lines_file }, { "diary", diary_file( u ) }

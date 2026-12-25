@@ -733,6 +733,8 @@ TEST_CASE(
             CAPTURE(form, path.filename().string());
             const auto text = bytes(path.string());
             const auto is_text = form == std::string("another form");
+            // Only a start reads it. A quickload has the artifacts already, and saves them whole.
+            if (is_text && path.filename() == "artifacts.gsav") { continue; }
             const auto bad =
                 is_text ? std::string(R"("text")")
                 : form == std::string("empty")
@@ -748,7 +750,8 @@ TEST_CASE(
             if (is_ready && is_text && (name.ends_with(".gsav") || name == "lua_state.json")) {
                 // Only the load itself can tell that these are not what they should be.
                 capture_debugmsg_during([&] { shown = popups_of(quickload); });
-                is_ready = you.name == "saved";
+                // One that is refused at its end has read the character already.
+                is_ready = you.name == "saved" && !shown.contains("Thegameisnotloaded");
                 g->clear_failed_load_save_block();
             }
             if (is_ready) {
@@ -765,6 +768,7 @@ TEST_CASE(
         auto shown = std::string{};
         const auto told = capture_debugmsg_during([&] { shown = popups_of(quickload); });
         CHECK(you.name == "saved");
+        CHECK_FALSE(shown.contains("Thegameisnotloaded"));
         CHECK(save());
         for (const auto& [path, bad] : damaged) {
             CAPTURE(form, path.filename().string(), told, shown);
