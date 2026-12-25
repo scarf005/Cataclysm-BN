@@ -59,6 +59,7 @@
 #include <algorithm>
 #include <memory>
 #include <ranges>
+#include <string>
 #include <vector>
 
 namespace {
@@ -1896,37 +1897,63 @@ TEST_CASE("flammable_fields_can_be_ignited", "[map][field][fire]") {
     const auto pos = tripoint_bub_ms(60, 60, 0);
     here.ter_set(pos, ter_str_id("t_rock_floor").id());
     here.furn_set(pos, f_null);
-    const auto fuel = field_type_id(
-        GENERATE("fd_fuel", "fd_sticky_fuel", "fd_oil", "fd_alcohol_strong", "test_fd_flammable"));
-    const auto inert = field_type_id(GENERATE("test_fd_nonflammable", "fd_alcohol"));
-    REQUIRE(here.add_field(pos, inert));
-    CHECK_FALSE(here.is_flammable(pos));
-    const auto intensity = GENERATE(1, 2, 3);
-    REQUIRE(here.add_field(pos, fuel, intensity));
-    CHECK(here.is_flammable(pos));
 
-    SECTION("firestarter") { firestarter_actor::resolve_firestarter_use(get_avatar(), pos); }
-    SECTION("heat projectile") {
-        auto shot = projectile{};
-        shot.impact.add_damage(DT_HEAT, 1);
-        here.shoot(pos, pos, shot, false);
-    }
-    SECTION("mixed combustible fields") {
-        const auto other_fuel =
-            fuel == field_type_id("test_fd_flammable")
-                ? field_type_id("fd_fuel")
-                : field_type_id("test_fd_flammable");
-        REQUIRE(here.add_field(pos, other_fuel, intensity));
-        firestarter_actor::resolve_firestarter_use(get_avatar(), pos);
-        CHECK(here.get_field(pos, other_fuel) == nullptr);
-    }
+    struct ignition {
+        std::string way;
+        std::string fuel_name;
+        std::string inert_name;
+        int intensity = 0;
+    };
+    const auto ignite = [&](const ignition& it) {
+        const auto& [way, fuel_name, inert_name, intensity] = it;
+        CAPTURE(way, fuel_name, inert_name, intensity);
+        const auto fuel = field_type_id(fuel_name);
+        const auto inert = field_type_id(inert_name);
+        // The one before this left only fields on this square: a fire spreads and burns the ground
+        // when a turn passes, and none does.
+        const auto left = here.field_at(pos) | std::views::keys | std::ranges::to<std::vector>();
+        for (const auto& type : left) { here.remove_field(pos, type); }
+        CHECK(here.field_at(pos).field_count() == 0);
+        CHECK(here.add_field(pos, inert));
+        CHECK_FALSE(here.is_flammable(pos));
+        CHECK(here.add_field(pos, fuel, intensity));
+        CHECK(here.is_flammable(pos));
 
-    CHECK(here.get_field(pos, fuel) == nullptr);
-    CHECK(here.get_field(pos, inert) != nullptr);
-    const auto* fire = here.get_field(pos, fd_fire);
-    REQUIRE(fire != nullptr);
-    CHECK(fire->get_field_intensity() == std::max(2, intensity));
-    CHECK(fire->get_field_age() == -10_minutes * intensity);
+        if (way == "heat projectile") {
+            auto shot = projectile{};
+            shot.impact.add_damage(DT_HEAT, 1);
+            here.shoot(pos, pos, shot, false);
+        } else if (way == "mixed combustible fields") {
+            const auto other_fuel =
+                fuel == field_type_id("test_fd_flammable")
+                    ? field_type_id("fd_fuel")
+                    : field_type_id("test_fd_flammable");
+            CHECK(here.add_field(pos, other_fuel, intensity));
+            firestarter_actor::resolve_firestarter_use(get_avatar(), pos);
+            CHECK(here.get_field(pos, other_fuel) == nullptr);
+        } else {
+            firestarter_actor::resolve_firestarter_use(get_avatar(), pos);
+        }
+
+        CHECK(here.get_field(pos, fuel) == nullptr);
+        CHECK(here.get_field(pos, inert) != nullptr);
+        CHECK(here.get_field_intensity(pos, fd_fire) == std::max(2, intensity));
+        CHECK(here.get_field_age(pos, fd_fire) == -10_minutes * intensity);
+    };
+    for (const auto* const way : {"firestarter", "heat projectile", "mixed combustible fields"}) {
+        for (const auto* const fuel :
+             {"fd_fuel", "fd_sticky_fuel", "fd_oil", "fd_alcohol_strong", "test_fd_flammable"}) {
+            for (const auto* const inert : {"test_fd_nonflammable", "fd_alcohol"}) {
+                for (const auto intensity : {1, 2, 3}) {
+                    ignite(
+                        {.way = way,
+                         .fuel_name = fuel,
+                         .inert_name = inert,
+                         .intensity = intensity});
+                }
+            }
+        }
+    }
 }
 
 TEST_CASE("bubble_guard_frees_other_dimension_submap_at_bubble_position") {

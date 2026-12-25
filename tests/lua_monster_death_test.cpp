@@ -15,6 +15,7 @@
 #include "monster.h"
 #include "morale_types.h"
 #include "mtype.h"
+#include "rng.h"
 #include "state_helpers.h"
 #include "type_id.h"
 
@@ -32,7 +33,6 @@ auto spawn_east(const std::string& type, const int distance) -> monster& {
 
 auto clear_all() -> void {
     clear_all_state();
-    clear_map();
     g->get_kill_tracker().clear();
 }
 
@@ -65,28 +65,38 @@ auto spawn_dead(const int distance) -> shared_ptr_fast<monster> {
 
 /// Every id that the monsters of the game and of mods can name must run without an error, although
 /// nobody killed the monster. An error in Lua shows up as a debug message.
+///
+/// A death can leave fire, blobs and a hurt avatar, so each one starts on a clean map. One reset
+/// before it is enough for that.
 TEST_CASE("every monster death function runs without a killer", "[monster][lua][mdeath]") {
-    const auto id = GENERATE(
-        as<std::string>{}, "NORMAL", "SPLATTER", "BROKEN", "ACID", "BOOMER", "BOOMER_GLOW",
-        "KILL_VINES", "VINE_CUT", "TRIFFID_HEART", "FUNGUS", "DISINTEGRATE", "WORM", "DISAPPEAR",
-        "GUILT", "BRAINBLOB", "BLOBSPLIT", "JACKSON", "MELT", "AMIGARA", "THING", "EXPLODE",
-        "FOCUSEDBEAM", "RATKING", "DARKMAN", "GAS", "KILL_BREATHERS", "BROKEN_AMMO", "SMOKEBURST",
-        "FUNGALBURST", "JABBERWOCKY", "DETONATE", "GAMEOVER", "PREG_ROACH", "FIREBALL",
-        "CONFLAGRATION");
-    CAPTURE(id);
-    clear_all();
-    CHECK(mdeath::exists(id));
-    // Only the robot has an item for its wreck, which these two deaths need.
-    const auto type = id.starts_with("BROKEN") ? "mon_test_gun_robot" : "mon_test_vanisher";
-    auto& mon = spawn_east(type, 3);
-    const auto keep = g->shared_from(mon);
-    mon.set_hp(-10);
-    const auto burning = GENERATE(false, true);
-    if (burning) { mon.add_effect(efftype_id("onfire"), 1_minutes); }
-    CHECK(capture_debugmsg_during([&] {
-              mon.die(nullptr);
-              mdeath::run(id, mon);
-          }).empty());
+    const auto ids = std::to_array<std::string>(
+        {"NORMAL",         "SPLATTER",    "BROKEN",     "ACID",          "BOOMER",
+         "BOOMER_GLOW",    "KILL_VINES",  "VINE_CUT",   "TRIFFID_HEART", "FUNGUS",
+         "DISINTEGRATE",   "WORM",        "DISAPPEAR",  "GUILT",         "BRAINBLOB",
+         "BLOBSPLIT",      "JACKSON",     "MELT",       "AMIGARA",       "THING",
+         "EXPLODE",        "FOCUSEDBEAM", "RATKING",    "DARKMAN",       "GAS",
+         "KILL_BREATHERS", "BROKEN_AMMO", "SMOKEBURST", "FUNGALBURST",   "JABBERWOCKY",
+         "DETONATE",       "GAMEOVER",    "PREG_ROACH", "FIREBALL",      "CONFLAGRATION"});
+    for (const auto& id : ids) {
+        CAPTURE(id);
+        CHECK(mdeath::exists(id));
+        for (const auto burning : {false, true}) {
+            CAPTURE(burning);
+            clear_all();
+            // The numbers that it has as the only one.
+            rng_set_engine_seed(Catch::rngSeed());
+            // Only the robot has an item for its wreck, which these two deaths need.
+            const auto type = id.starts_with("BROKEN") ? "mon_test_gun_robot" : "mon_test_vanisher";
+            auto& mon = spawn_east(type, 3);
+            const auto keep = g->shared_from(mon);
+            mon.set_hp(-10);
+            if (burning) { mon.add_effect(efftype_id("onfire"), 1_minutes); }
+            CHECK(capture_debugmsg_during([&] {
+                      mon.die(nullptr);
+                      mdeath::run(id, mon);
+                  }).empty());
+        }
+    }
     clear_all();
 }
 
