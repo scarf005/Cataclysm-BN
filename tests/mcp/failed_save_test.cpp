@@ -5,6 +5,7 @@
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_utility.h"
+#include "catacharset.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "engine_client/message_feed.h"
@@ -106,6 +107,44 @@ TEST_CASE("a death that is not saved gets no memorial", "[save][death]") {
     CHECK(std::ranges::none_of(files, [](const auto& entry) {
         return entry.path().extension() == ".txt";
     }));
+}
+
+/// The name of the character can be longer than that of the save. No folder of the graveyard and no
+/// memorial could have it, so the dead character stayed in the world.
+TEST_CASE("a dead character with a very long name gets a grave", "[save][death]") {
+    clear_all_state();
+    g->place_player_overmap(tripoint_abs_omt::zero());
+    const auto game_end = end_of_game{};
+    const auto keep_world = override_option("WORLD_END", "keep");
+    auto letters = std::string{};
+    for (auto i = 0; i < 100; ++i) { letters += "나"; }
+    const auto id = "long_death_" + get_pid_string();
+    g->u.set_save_id(id);
+    g->u.name = letters;
+    REQUIRE(g->save(false));
+    const auto save = g->get_active_world()->info->folder_path() + "/" + base64_encode(id) + ".sav";
+    REQUIRE(file_exist(save));
+
+    const auto screen = screen_guard{};
+    g->uquit = QUIT_DIED;
+    open_stack([] { g->cleanup_at_end(); },
+               [](const snapshot_t&, const screen_view&) {
+                   return input_event(KEY_ESCAPE, input_event_t::keyboard);
+               });
+    CHECK_FALSE(file_exist(save));
+    auto memorial = std::string{};
+    for (const auto& entry : fs::recursive_directory_iterator(game_end.memorials)) {
+        if (entry.path().extension() == ".txt") { memorial = entry.path().stem().string(); }
+    }
+    REQUIRE_FALSE(memorial.empty());
+    // The start of the name, whole letters only.
+    const auto start = memorial.substr(0, memorial.find('~'));
+    CHECK(start.size() > 150);
+    CHECK(start.size() % 3 == 0);
+    CHECK(letters.starts_with(start));
+    const auto grave = PATH_INFO::graveyarddir() + memorial + "/";
+    CHECK(file_exist(grave + base64_encode(id) + ".sav"));
+    remove_tree(grave);
 }
 
 /// Map squares that are still queued at death can add auto notes. The server takes no note while a

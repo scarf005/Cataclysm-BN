@@ -23,6 +23,7 @@
 #include "debug.h"
 #include "engine_client/engine_client_component.h"
 #include "enums.h"
+#include "utils/file_name_limit.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "game.h"
@@ -1177,6 +1178,9 @@ bool worldfactory::valid_worldname( const std::string &name, bool automated )
         msg = string_format( _( "A world named %s already exists!" ), name );
     } else if( name.front() == ' ' || name.back() == ' ' ) {
         msg = string_format( _( "A world name cannot start or end with spaces!" ) );
+    } else if( const auto start = file_name_limit::fitting_world( name,
+                                  file_name_limit::on_disk( PATH_INFO::savedir() ) ); start != name ) {
+        return !automated && file_name_limit::accepted( name, start );
     } else {
         return true;
     }

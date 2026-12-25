@@ -32,6 +32,7 @@
 #include "cursesdef.h"
 #include "enchantments/enchantment.h"
 #include "engine_client/engine_client_component.h"
+#include "utils/file_name_limit.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "game.h"
@@ -579,8 +580,12 @@ bool avatar::create( character_type type, const std::string &tempname )
             break;
     }
 
-    auto nameExists = [&]( const std::string & name ) {
-        return world_generator->active_world->info->save_exists( save_t::from_save_id( name ) ) &&
+    const auto name_refused = [&]( const std::string & name ) {
+        const auto &world = *world_generator->active_world->info;
+        if( !file_name_limit::character_accepted( name, world.folder_path() ) ) {
+            return true;
+        }
+        return world.save_exists( save_t::from_save_id( name ) ) &&
                !query_yn( _( "A save with the name '%s' already exists in this world.\n"
                              "Saving will overwrite the already existing character.\n\n"
                              "Continue anyways?" ), name );
@@ -591,7 +596,7 @@ bool avatar::create( character_type type, const std::string &tempname )
     do {
         if( !interactive ) {
             // no window is created because "Play now"  does not require any configuration
-            if( nameExists( name ) ) {
+            if( name_refused( name ) ) {
                 return false;
             }
 
@@ -650,7 +655,7 @@ bool avatar::create( character_type type, const std::string &tempname )
         }
 
         if( !( tab >= 0 && tab <= get_max_tabs( prof ) ) ) {
-            if( tab != -1 && nameExists( name ) ) {
+            if( tab != -1 && name_refused( name ) ) {
                 tab = get_max_tabs( prof );
             } else {
                 break;
@@ -3317,6 +3322,11 @@ void avatar::character_to_template( const std::string &name )
 void avatar::save_template( const std::string &name, const points_left &points )
 {
     std::string name_san = ensure_valid_file_name( name );
+    const auto templates = file_name_limit::on_disk( PATH_INFO::templatedir() );
+    if( !file_name_limit::accepted( name_san,
+                                    file_name_limit::fitting_template( name_san, templates ) ) ) {
+        return;
+    }
     write_to_file( PATH_INFO::templatedir() + name_san + ".template", [&]( std::ostream & fout ) {
         JsonOut jsout( fout, true );
         write_template( jsout, points );

@@ -69,6 +69,7 @@
 #include "event/event_bus.h"
 #include "explosion_queue.h"
 #include "faction.h"
+#include "utils/file_name_limit.h"
 #include "filesystem.h"
 #include "fire_spread_loader.h"
 #include "flag.h"
@@ -1610,23 +1611,24 @@ void game::create_starting_npcs()
     } );
 }
 
-static std::string generate_memorial_filename( const std::string &char_name )
+static std::string generate_memorial_filename( const avatar &who )
 {
     // <name>-YYYY-MM-DD-HH-MM-SS.txt
     //       123456789012345678901234 ~> 24 chars + a null
     constexpr size_t suffix_len = 24 + 1;
-    constexpr size_t max_name_len = FILENAME_MAX - suffix_len;
 
-    const size_t name_len = char_name.size();
-    // Here -1 leaves space for the ~
-    const size_t truncated_name_len = ( name_len >= max_name_len ) ? ( max_name_len - 1 ) : name_len;
+    const auto name = ensure_valid_file_name( who.name );
+    const auto &world_name = g->get_active_world()->info->world_name;
+    const auto start = file_name_limit::fitting_memorial( name, {
+        .save_id = who.get_save_id(),
+        .memorials = file_name_limit::on_disk( PATH_INFO::memorialdir() + world_name ),
+        .graveyard = file_name_limit::on_disk( PATH_INFO::graveyarddir() ),
+    } );
 
     std::ostringstream memorial_file_path;
 
-    memorial_file_path << ensure_valid_file_name( char_name );
-
     // Add a ~ if the player name was actually truncated.
-    memorial_file_path << ( ( truncated_name_len != name_len ) ? "~-" : "-" );
+    memorial_file_path << start << ( start != name ? "~-" : "-" );
 
     // Add a timestamp for uniqueness.
     char buffer[suffix_len] {};
@@ -1686,7 +1688,7 @@ bool game::cleanup_at_end()
         const bool is_suicide = uquit == QUIT_SUICIDE;
         events().send<event_type::game_over>( is_suicide, sLastWords );
         // Struck the save_player_data here to forestall Weirdness
-        std::string char_filename = generate_memorial_filename( u.name );
+        std::string char_filename = generate_memorial_filename( u );
         if( world_saved ) {
             move_save_to_graveyard( char_filename );
             write_memorial_file( char_filename, sLastWords );

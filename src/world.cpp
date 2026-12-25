@@ -8,6 +8,7 @@
 #include "catacharset.h"
 #include "debug.h"
 #include "engine_client/calculation.h"
+#include "utils/file_name_limit.h"
 #include "filesystem.h"
 #include "game.h"
 #include "map/mapbuffer.h"
@@ -517,6 +518,9 @@ void world::release_player_db()
 
 auto world::rename_player( const std::string &from, const std::string &to ) -> bool
 {
+    if( !file_name_limit::character_accepted( to, info->folder_path() ) ) {
+        return false;
+    }
     try {
         request( "world.rename_player",
         {{ "from", base64_encode( from ) }, { "to", base64_encode( to ) }} );
