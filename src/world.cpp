@@ -110,11 +110,17 @@ auto tell_news( const json &result ) -> void
         std::ranges::for_each( *repaired, [&]( const json & one ) {
             const auto unnamed = one.at( "lost_unnamed" ).get<bool>() ?
                                  _( "\n\nMore parts may be lost whose names could not be read." ) : "";
+            // An overmap is "o.X.Y", in another dimension "dimensions/<name>/o.X.Y".
+            const auto land = std::ranges::any_of( one.at( "lost" ), []( const json & name ) {
+                const auto &path = name.get_ref<const std::string &>();
+                return path.substr( path.rfind( '/' ) + 1 ).starts_with( "o." );
+            } ) ? _( "\n\nThe land of a lost overmap is made anew.  The explored map of it stays." ) : "";
             calculation::tell_player( string_format(
                                           _( "Damaged save file repaired:\n%1$s\n\nThe damaged file is kept in:\n%2$s" ),
                                           one.at( "file" ).get<std::string>(), one.at( "kept" ).get<std::string>() )
                                       + listed( _( "Lost parts" ), one.at( "lost" ) ) + unnamed
-                                      + listed( _( "Parts that may be out of date" ), one.at( "uncertain" ) ) );
+                                      + listed( _( "Parts that may be out of date" ), one.at( "uncertain" ) )
+                                      + land );
         } );
     }
 }

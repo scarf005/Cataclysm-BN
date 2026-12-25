@@ -688,3 +688,43 @@ TEST_CASE(
         CHECK(dim.buffer().note(second) == "theirs");
     }
 }
+
+/// A damaged database can lose the row of an overmap. The land is then made anew, and what the
+/// character saw of the old one stays.
+TEST_CASE("an overmap made anew keeps what the character saw of it", "[overmap][notes][save]") {
+    clear_all_state();
+    const auto dim = own_dimension("lost");
+    const auto extra = string_id<map_extra>("mx_test_path_cost");
+    {
+        const auto at = dim.buffer().get_om_global(first);
+        at.om->seen(at.local) = true;
+        at.om->explored(at.local) = true;
+        at.om->path(at.local) = true;
+        at.om->add_extra(at.local, extra);
+    }
+    dim.buffer().add_note(first, "cache");
+    dim.save(first);
+    dim.forget();
+
+    const auto path = g->get_active_world()->info->folder_path() + "/map.sqlite3";
+    auto* database = static_cast<sqlite3*>(nullptr);
+    const auto close = on_out_of_scope([&] { sqlite3_close(database); });
+    REQUIRE(sqlite3_open(path.c_str(), &database) == SQLITE_OK);
+    const auto lose = "DELETE FROM files WHERE path LIKE '%" + dim.id.str() + "%/o.%'";
+    REQUIRE(sqlite3_exec(database, lose.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
+    REQUIRE(sqlite3_changes(database) == 1);
+
+    const auto check = [&] {
+        const auto at = dim.buffer().get_om_global(first);
+        CHECK(at.om->seen(at.local));
+        CHECK(at.om->explored(at.local));
+        CHECK(at.om->path(at.local));
+        REQUIRE(at.om->has_extra(at.local));
+        CHECK(at.om->extra(at.local) == extra);
+        CHECK(at.om->note(at.local) == "cache");
+    };
+    check();
+    dim.save(first);
+    dim.forget();
+    check();
+}

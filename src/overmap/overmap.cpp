@@ -1842,14 +1842,21 @@ auto overmap::open(const dimension_id& dim_id) -> void {
         overmap::unserialize(fin, string_format("overmap terrain %d.%d", loc.x(), loc.y()));
     };
 
+    const auto plr_reader = [&](std::istream& fin) {
+        overmap::unserialize_view(fin, string_format("overmap visibility %d.%d", loc.x(), loc.y()));
+    };
+
     if (g->get_active_world()->read_overmap(dim_id.str(), loc, ter_reader)) {
-        const auto plr_reader = [&](std::istream& fin) {
-            overmap::
-                unserialize_view(fin, string_format("overmap visibility %d.%d", loc.x(), loc.y()));
-        };
         g->get_active_world()->read_overmap_player_visibility(dim_id.str(), loc, plr_reader);
     } else {
         generate(dim_id);
+        // A damaged save can lose an overmap and keep what the character saw of it. A document
+        // that cannot be read must not keep the new land out of the save.
+        try {
+            g->get_active_world()->read_overmap_player_visibility(dim_id.str(), loc, plr_reader);
+        } catch (const std::exception& err) {
+            debugmsg("what was seen of overmap %s is lost: %s", loc.to_string(), err.what());
+        }
     }
     // Also for a new overmap: the server may hold notes that are not saved yet.
     read_notes();
