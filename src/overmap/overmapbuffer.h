@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+class Character;
 class character_id;
 enum class cube_direction : int;
 class map_extra;
@@ -492,6 +493,8 @@ public:
      * (monster::pos()) is interpreted as relative to the main map.
      */
     void despawn_monster(const monster& critter);
+    /** Ends the ride of the stored monster that `rider` sat on at `at`. */
+    auto part_stored_mount(const Character& rider, const tripoint_abs_ms& at) -> void;
     /**
      * Find radio station with given frequency, search an unspecified area around
      * the current player location.

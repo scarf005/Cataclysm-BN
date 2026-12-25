@@ -6,10 +6,14 @@
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "creature_tracker.h"
+#include "debug.h"
+#include "filesystem.h"
 #include "fresh_world.h"
 #include "game.h"
+#include "game/mount.h"
 #include "init.h"
 #include "item.h"
+#include "map/field_type.h"
 #include "map/map.h"
 #include "map_helpers.h"
 #include "mongroup.h"
@@ -142,6 +146,39 @@ auto store_horse(const std::string& name, const tripoint_bub_ms& at) -> void {
     auto& horse = spawn_test_monster("mon_horse", at);
     horse.unique_name = name;
     g->despawn_monster(horse);
+}
+
+/// The avatar on a horse called "steed" that carries a backpack with two rocks.
+auto ride_pack_horse() -> monster& {
+    auto& you = get_avatar();
+    auto& horse = spawn_test_monster("mon_horse", you.bub_pos() + point(1, 0));
+    horse.unique_name = "steed";
+    horse.make_pet();
+    horse.set_storage_item(item::spawn(itype_id("backpack")));
+    horse.add_item(item::spawn(itype_id("rock")));
+    horse.add_item(item::spawn(itype_id("rock")));
+    you.mount_creature(horse);
+    REQUIRE(you.is_mounted());
+    return horse;
+}
+
+auto check_no_items_around(const tripoint_bub_ms& at) -> void {
+    for (const auto& p : get_map().points_in_radius(at, 3)) { CHECK(get_map().i_at(p).empty()); }
+}
+
+/// The horse stands at home, free, with its bags.
+auto check_free_pack_horse(const tripoint_abs_ms& home) -> void {
+    const auto found = count_copies("steed", home);
+    CHECK(found.active == 1);
+    CHECK(found.stored == 0);
+    const auto* const horse = find_active("steed");
+    REQUIRE(horse != nullptr);
+    CHECK_FALSE(horse->has_effect(efftype_id("ridden")));
+    CHECK(horse->mounted_player == nullptr);
+    CHECK_FALSE(horse->mounted_player_id.is_valid());
+    CHECK(horse->get_storage_item() != nullptr);
+    CHECK(horse->get_items().size() == 2);
+    CHECK_FALSE(get_avatar().is_mounted());
 }
 
 } // namespace
@@ -452,4 +489,114 @@ TEST_CASE("a script may kill a stored monster as it loads", "[monster][map][lua]
     CHECK(count_copies("doomed", home).stored == 0);
     CHECK(count_copies("steed", home).active == 1);
     CHECK(count_copies("steed", home).stored == 0);
+}
+
+/// The avatar travels alone. The mount that stayed must not suffer what happens to the avatar.
+TEST_CASE("a trip to another dimension ends the avatar's ride", "[monster][dimension][save]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto two = other_dimension();
+    load_around_avatar();
+    auto& you = get_avatar();
+    auto& here = get_map();
+    auto& horse = ride_pack_horse();
+    horse.set_hp(1);
+    const auto home = horse.abs_pos();
+    const auto spot = you.bub_pos();
+    clear_items(spot.z());
+
+    REQUIRE(two.go(two.id));
+
+    CHECK_FALSE(you.is_mounted());
+    CHECK(you.mounted_creature.get() == nullptr);
+    clear_items(spot.z());
+    // Walking takes a mount along, and what lies on the way hurts it.
+    const auto fire = you.bub_pos() + point(0, 1);
+    here.ter_set(fire, ter_id("t_floor"));
+    here.furn_set(fire, f_null);
+    here.add_field(fire, fd_fire, 3);
+    const auto burning = map_local_to_abs(here, fire);
+    g->place_player(fire);
+    g->cleanup_dead();
+    // The map can shift under the step.
+    CHECK(you.abs_pos() == burning);
+    check_no_items_around(abs_to_bub(burning));
+    here.remove_field(abs_to_bub(burning), fd_fire);
+
+    REQUIRE(two.go(dimension_id()));
+    check_free_pack_horse(home);
+    check_no_items_around(abs_to_bub(home));
+}
+
+TEST_CASE(
+    "the mount left behind is free after a load elsewhere", "[monster][dimension][save][load]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto two = other_dimension();
+    load_around_avatar();
+    const auto home = ride_pack_horse().abs_pos();
+
+    REQUIRE(two.go(two.id));
+    REQUIRE(g->save(false));
+    ACTIVE_OVERMAP_BUFFER.clear();
+    clear_creatures();
+    REQUIRE(g->load(save_t::from_save_id(get_avatar().get_save_id())));
+    CHECK_FALSE(get_avatar().is_mounted());
+    REQUIRE(two.go(dimension_id()));
+
+    check_free_pack_horse(home);
+}
+
+TEST_CASE("a trip to another dimension leaves the mech gun behind", "[monster][dimension][save]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto two = other_dimension();
+    load_around_avatar();
+    auto& you = get_avatar();
+    auto& mech = spawn_test_monster("mon_mech_recon", you.bub_pos() + point(1, 0));
+    mech.unique_name = "mech";
+    you.mount_creature(mech);
+    REQUIRE(you.is_mounted());
+    REQUIRE(you.primary_weapon().typeId() == itype_id("recon_mech_laser"));
+
+    REQUIRE(two.go(two.id));
+
+    CHECK_FALSE(you.is_mounted());
+    CHECK(you.primary_weapon().typeId() != itype_id("recon_mech_laser"));
+}
+
+TEST_CASE("parting from a mech takes its gun", "[monster]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    auto& you = get_avatar();
+    auto& mech = spawn_test_monster("mon_mech_recon", you.bub_pos() + point(1, 0));
+    you.mount_creature(mech);
+    REQUIRE(you.primary_weapon().typeId() == itype_id("recon_mech_laser"));
+
+    mount::part(&you, mech);
+
+    CHECK_FALSE(you.is_mounted());
+    CHECK(you.primary_weapon().typeId() != itype_id("recon_mech_laser"));
+}
+
+TEST_CASE("a trip whose save fails leaves the avatar on the mount", "[monster][dimension][save]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto two = other_dimension();
+    load_around_avatar();
+    auto& you = get_avatar();
+    ride_pack_horse();
+    // A folder in the place of a file makes every write to it fail.
+    const auto blocked = g->get_active_world()->info->folder_path() + "/dimension_data.gsav";
+    if (file_exist(blocked)) { REQUIRE(remove_file(blocked)); }
+    REQUIRE(assure_dir_exist(blocked));
+    const auto unblock = on_out_of_scope([&] { remove_directory(blocked); });
+
+    const auto errors = capture_debugmsg_during([&] { CHECK_FALSE(two.go(two.id)); });
+
+    const auto* const mount = find_active("steed");
+    REQUIRE(mount != nullptr);
+    CHECK(you.is_mounted());
+    CHECK(you.mounted_creature.get() == mount);
+    CHECK(mount->mounted_player == &you);
 }

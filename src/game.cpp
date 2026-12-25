@@ -131,6 +131,7 @@
 #include "monexamine.h"
 #include "game/monfaction.h"
 #include "game/monster_plans.h"
+#include "game/mount.h"
 #include "monster.h"
 #include "monster_action.h"
 #include "monster_evolution/monster_evolution.h"
@@ -15731,6 +15732,12 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
                 debugmsg( "%s", err.what() );
             }
         }
+    }
+
+    // The mount stays behind, both as the avatar holds it and as the old dimension stored it.
+    if( entered && player.is_mounted() ) {
+        get_overmapbuffer( old_dim_id ).part_stored_mount( player, old_player_pos );
+        mount::part( &player, *player.mounted_creature );
     }
 
     {

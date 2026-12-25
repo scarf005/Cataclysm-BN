@@ -1724,6 +1724,18 @@ void overmapbuffer::discard_monster_map(const tripoint_abs_sm& p) {
     om.monster_map->erase(submap_loc);
 }
 
+auto overmapbuffer::part_stored_mount(const Character& rider, const tripoint_abs_ms& at) -> void {
+    point_abs_om omp;
+    tripoint_om_sm sm;
+    std::tie(omp, sm) = project_remain<coords::om>(project_to<coords::sm>(at));
+    const auto [first, last] = get(omp).monster_map->equal_range(sm);
+    for (auto it = first; it != last; ++it) {
+        if (it->second.mounted_player_id == rider.getID() && it->second.abs_pos() == at) {
+            mount::part(nullptr, it->second);
+        }
+    }
+}
+
 void overmapbuffer::despawn_monster(const monster& critter) {
     const tripoint_abs_sm abs_sm = project_to<coords::sm>(critter.abs_pos());
     // Get the overmap coordinates and get the overmap, sm is now local to that overmap

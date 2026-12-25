@@ -3,7 +3,9 @@
 #include "calendar.h"
 #include "character.h"
 #include "game.h"
+#include "item.h"
 #include "monster.h"
+#include "mtype.h"
 
 namespace mount {
 
@@ -30,6 +32,11 @@ auto part(Character* const rider, monster& ridden) -> void {
             : nullptr;
     const auto rides_another = other && other != &ridden && other == rider->mounted_creature.get();
     if (rider && !rides_another) {
+        // A mech's gun cannot be unwielded, so it goes with the mech.
+        const auto& weapon = ridden.type->mech_weapon;
+        if (!weapon.is_empty() && rider->primary_weapon().typeId() == weapon) {
+            rider->remove_primary_weapon();
+        }
         rider->remove_effect(effect_riding);
         rider->mounted_creature = nullptr;
     }
