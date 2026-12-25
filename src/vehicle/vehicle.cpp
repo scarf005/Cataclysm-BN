@@ -2808,6 +2808,9 @@ auto vehicle::split_vehicles(
                 } else if (is_towing()) {
                     tow_data.get_towed()->tow_data.set_towing(new_vehicle, tow_data.get_towed());
                     tow_data.clear_towing();
+                } else if (tow_data.unloaded_tower) {
+                    new_vehicle->tow_data.unloaded_tower =
+                        std::exchange(tow_data.unloaded_tower, std::nullopt);
                 }
             }
             // transfer the vehicle_part to the new vehicle
@@ -6550,6 +6553,8 @@ auto towing_data::set_towing(vehicle* tower_veh, vehicle* towed_veh) -> bool {
     towed_veh->tow_data.towed_by = tower_veh;
     towed_veh->tow_data.unloaded_tower.reset();
     tower_veh->tow_data.towing = towed_veh;
+    // The two can have been tied the other way round before.
+    tower_veh->tow_data.unloaded_tower.reset();
     tower_veh->set_tow_directions();
     towed_veh->set_tow_directions();
     return true;

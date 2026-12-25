@@ -252,6 +252,51 @@ TEST_CASE("a later load links a pair again whose tower had left the memory", "[m
     CHECK(towed.tow_data.get_towed_by() == &tower);
 }
 
+/// The vehicle that now tows still remembered its own tower, so the load linked both ways.
+TEST_CASE("a pair tied the other way round keeps the new direction", "[map][vehicle]") {
+    const auto start = map_place();
+    const auto pair = towed_pair(false);
+    start.leave();
+    unload(pair.tower_at);
+    REQUIRE(pair.towed->tow_data.get_towed_by() == nullptr);
+    start.go_back();
+    REQUIRE(pair.towed->tow_data.set_towing(pair.towed, &vehicle_near(pair.tower_at)));
+
+    save_and_reopen(start, pair);
+
+    auto& before_tower = vehicle_near(pair.tower_at);
+    auto& before_towed = vehicle_near(pair.towed_at);
+    CHECK(before_towed.tow_data.get_towed() == &before_tower);
+    CHECK(before_tower.tow_data.get_towed_by() == &before_towed);
+    CHECK(before_towed.tow_data.get_towed_by() == nullptr);
+    CHECK(before_tower.tow_data.get_towed() == nullptr);
+}
+
+/// The place of the tower belongs to the cable, as a link does.
+TEST_CASE("a split takes the place of the tower along with the cable", "[map][vehicle]") {
+    const auto start = map_place();
+    const auto pair = towed_pair(false);
+    start.leave();
+    unload(pair.tower_at);
+    REQUIRE(pair.towed->tow_data.get_towed_by() == nullptr);
+    start.go_back();
+    auto& towed = *pair.towed;
+    REQUIRE(towed.install_part({1, 0, 0}, vpart_id("frame_vertical"), true) >= 0);
+    REQUIRE(towed.tow_data.unloaded_tower == pair.tower_at);
+
+    // The first frame and the cable on it.
+    REQUIRE(towed.split_vehicles({{0, 1}}));
+
+    auto vehicles = start.here.get_vehicles();
+    const auto split_off = std::ranges::find_if(vehicles, [&](const wrapped_vehicle& veh) {
+        return veh.v != &towed && veh.v->has_tow_attached()
+            && veh.v->abs_ms_location() != pair.tower_at;
+    });
+    REQUIRE(split_off != vehicles.end());
+    CHECK(split_off->v->tow_data.unloaded_tower == pair.tower_at);
+    CHECK_FALSE(towed.tow_data.unloaded_tower);
+}
+
 /// The saved point counts from the corner of the map of its time. Any vehicle can be there later.
 TEST_CASE("a load does not link a vehicle that has no tow cable", "[map][vehicle]") {
     const auto start = map_place();
