@@ -96,6 +96,8 @@ struct application_error {
     error kind = error::validation_failed;
     required_action action = required_action::none;
     std::optional<clock_point> at = std::nullopt;
+    /// The engine's own words for this refusal, where those of `kind` would not tell the player why.
+    std::string message = {};
 };
 
 struct engine_info {

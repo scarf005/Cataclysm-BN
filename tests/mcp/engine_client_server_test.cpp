@@ -1734,6 +1734,18 @@ TEST_CASE(
     CHECK_FALSE(contains(test.output.str(), R"("stage":"completed")"));
 }
 
+TEST_CASE("an interrupt of sleep is refused and queues no key", "[engine_client_robustness]") {
+    auto run = running_activity{};
+    auto& test = run.test;
+    const auto sleep = efftype_id("sleep");
+    const auto awake = on_out_of_scope([&]() { get_avatar().remove_effect(sleep); });
+    get_avatar().add_effect(sleep, 1_hours);
+    test.queued.clear();
+    test.poll(rpc("bn.interrupt", "{}", "5"));
+    CHECK(contains(test.output.str(), R"("message":"You can't interrupt sleep.")"));
+    CHECK(test.queued.empty());
+}
+
 TEST_CASE(
     "reads and credits during an activity neither complete nor restart its command",
     "[engine_client_robustness]") {

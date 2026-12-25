@@ -2501,6 +2501,10 @@ void game::process_activity()
 {
     ZoneScoped;
     if( !u.activity ) {
+        // Sleep has no activity, and a night is as long as one: keep the client told.
+        if( u.in_sleep_state() ) {
+            bn::mcp::publish_activity();
+        }
         return;
     }
 

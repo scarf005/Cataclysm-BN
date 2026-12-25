@@ -7,6 +7,7 @@
 #include "engine_client/squad_followers.h"
 #include "engine_client/tile_description.h"
 #include "engine_client/world_profile.h"
+#include "avatar.h"
 #include "game.h"
 #include "game/map_constants.h"
 #include "game_client/client_input.h"
@@ -699,6 +700,16 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
     }
     if (request.method == "bn.interrupt") {
         if (!decode_empty_request(params)) { return invalid(); }
+        // Sleep takes no key, as in BN. A queued one would be played after waking.
+        if (get_avatar().in_sleep_state()) {
+            const auto refusal = serialize_application_error(
+                {.kind = error::validation_failed,
+                 .at = session_.at(),
+                 .message = _("You can't interrupt sleep.")});
+            if (!refusal) { return rpc::make_error({.id = request.id}); }
+            return rpc::make_error(
+                {.id = request.id, .code = rpc::error_code::application_error, .data = *refusal});
+        }
         // Only an activity that is running can be interrupted; otherwise input is awaited and the
         // client answers it with a command.
         if (!polling_) { return fail(error::not_ready); }
