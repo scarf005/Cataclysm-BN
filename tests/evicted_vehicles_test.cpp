@@ -343,6 +343,9 @@ TEST_CASE("both neighbors in a chain let go of a destroyed vehicle", "[map][vehi
     // To go on would read the destroyed vehicle.
     REQUIRE(first.tow_data.get_towed() == nullptr);
     REQUIRE(last->tow_data.get_towed_by() == nullptr);
+    // A vehicle that stands is not moved.
+    first.velocity = 100;
+    last->velocity = 100;
     CHECK(here.move_vehicle(first, tripoint_rel_ms(0, 1, 0), first.face) == &first);
     CHECK(here.move_vehicle(*last, tripoint_rel_ms(0, 1, 0), last->face) == last);
     CHECK_FALSE(first.is_towing());
@@ -441,7 +444,8 @@ TEST_CASE("the map forgets the rope of a vehicle that left the memory", "[map][v
     roll_off_map(*hangs);
     roll_off_map(*covers, -2);
     const auto end = hangs->abs_ms_location();
-    const auto top = abs_to_map_local(here, end);
+    // The parts can stand beside the point of the vehicle.
+    const auto top = abs_to_map_local(here, hangs->abs_part_location(0));
     const auto& tiles = here.get_cache_ref(0).veh_cached_parts;
     REQUIRE(tiles.contains(top));
     REQUIRE(tiles.at(top).first == covers);
@@ -462,7 +466,10 @@ TEST_CASE("the player loses a remote vehicle that left the memory", "[map][vehic
     remote->activate();
     you.i_add(std::move(remote));
     auto* const rolls = &put_vehicle(near_east_edge(60), false);
+    // Without it the move off the map already ends the control.
+    REQUIRE(rolls->install_part({0, 0, 0}, vpart_id("robot_controls"), true) >= 0);
     g->setremoteveh(rolls);
+    REQUIRE(g->remoteveh() == rolls);
     roll_off_map(*rolls);
     REQUIRE(g->remoteveh() == rolls);
 

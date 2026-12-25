@@ -3585,7 +3585,8 @@ void vehicle::serialize( JsonOut &json ) const
             other_tow_temp_point = tower->bub_part_location( tower->get_tow_part() );
         }
     } else if( tow_data.unloaded_tower ) {
-        other_tow_temp_point = abs_to_bub( *tow_data.unloaded_tower );
+        // As the loaded tower gives it, and as the load reads it: in the places of the map.
+        other_tow_temp_point = abs_to_map_local( get_map(), *tow_data.unloaded_tower );
     }
     json.member( "other_tow_point", other_tow_temp_point );
 
