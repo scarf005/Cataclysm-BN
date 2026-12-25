@@ -22,6 +22,7 @@ auto state_is_left() -> bool { return left_state; }
 #    include "game.h"
 #    include "game/map_constants.h"
 #    include "player_helpers.h"
+#    include "preload_config.h"
 #    include "state_helpers.h"
 #    include "utils/path_info.h"
 #    include "utils/string_formatter.h"
@@ -265,6 +266,8 @@ auto passes_in_own_process(const std::function<auto()->void>& body) -> bool {
     if (process == 0) {
         auto passed = false;
         try {
+            // A compute device waits for its threads, which stay in the first process.
+            preload_config::set_compute_accel(preload_config::compute_accel::cpu);
             auto server = own_server{};
             settle(loaded, own);
             const auto failed = failed_assertions();
