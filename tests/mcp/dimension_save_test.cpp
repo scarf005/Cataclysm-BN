@@ -26,6 +26,7 @@
 #include "options_helpers.h"
 #include "output.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_place.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "player_helpers.h"
@@ -541,6 +542,29 @@ TEST_CASE("another character of the world does not see the map of the first", "[
     g->setup(false);
     REQUIRE(g->load(save_t::from_save_id(first)));
     CHECK(get_overmapbuffer(dimension_id()).seen(at));
+}
+
+/// Placing the inside of a new dimension can make notes and then fail. The dimension is dropped,
+/// but the server kept its notes, and the next save made the overmap of each of them again.
+TEST_CASE("a refused visit leaves no notes of the dimension", "[dimension][save][notes]") {
+    clear_all_state();
+    const auto two = two_dimensions();
+    constexpr auto at = tripoint_abs_omt(10, 20, 0);
+    const auto refuse = dimension_preload{.place = [&] {
+        get_overmapbuffer(two.other).add_note(at, "nowhere");
+        return false;
+    }};
+
+    REQUIRE_FALSE(g->travel_to_dimension(
+        two.other, world_type_id("default"), std::nullopt, two.origin, refuse));
+    REQUIRE_FALSE(has_any_overmapbuffer(two.other));
+    REQUIRE(g->save(false));
+
+    CHECK_FALSE(has_any_overmapbuffer(two.other));
+    CHECK_FALSE(
+        g->get_active_world()->overmap_exists(two.other.str(), project_to<coords::om>(at.xy())));
+    REQUIRE(two.go(two.other));
+    CHECK_FALSE(get_overmapbuffer(two.other).has_note(at));
 }
 
 /// The other half of the test below, run by it in a process of its own.

@@ -15873,6 +15873,13 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
             loaded_dimensions_.erase( dim_id );
             MAPBUFFER_REGISTRY.unload_dimension( dim_id );
             unload_overmapbuffer_dimension( dim_id );
+            // The server holds the notes of these overmaps, and the next save would make the
+            // overmaps again for them. Leaving home saved all notes from before.
+            try {
+                overmap_notes::discard( dim_id );
+            } catch( const std::exception &err ) {
+                debugmsg( "%s", err.what() );
+            }
         }
     }
 
