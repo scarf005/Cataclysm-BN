@@ -296,6 +296,8 @@ TEST_CASE("weather realism", "[.]")
 TEST_CASE("windchill sanity check", "[wind_chill][slow]") {
     // Windchill function must be strictly monotonous with temperature
     // At all possible wind velocities and humidities
+    // Six million comparisons: a Catch assertion for each takes nearly all of the time.
+    auto compared = 0;
     for (auto humidity = 0.0; humidity <= 100; humidity++) {
         for (int wind_kmh = 0; wind_kmh <= 160; wind_kmh++) {
             int last_windchill = INT_MIN;
@@ -304,12 +306,16 @@ TEST_CASE("windchill sanity check", "[wind_chill][slow]") {
                     {.temperature_f = temperature_f,
                      .humidity = humidity,
                      .wind = units::from_kmh(wind_kmh)});
-                CAPTURE(temperature_f, humidity, wind_kmh);
-                CHECK(cur_windchill >= last_windchill);
+                ++compared;
+                if (cur_windchill < last_windchill) {
+                    CAPTURE(temperature_f, humidity, wind_kmh);
+                    CHECK(cur_windchill >= last_windchill);
+                }
                 last_windchill = cur_windchill;
             }
         }
     }
+    CHECK(compared == 101 * 161 * 401);
 }
 
 TEST_CASE("local wind chill calculation", "[weather][wind_chill]") {
