@@ -44,6 +44,7 @@ auto clear_states(const enum_bitset<test_state>& states) -> void {
         auto& weather = get_weather();
         weather.weather_id = weather_type_id("clear");
         weather.weather_override = weather_type_id::NULL_ID();
+        weather.clear_all_omt_weather_overrides();
         weather.nextweather = calendar::before_time_starts;
         weather.last_weather_position = tripoint_abs_ms::zero();
         weather.temperature = 0_c;
