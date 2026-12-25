@@ -28,6 +28,15 @@ struct noting_callback: uilist_callback {
     std::vector<int> noted;
 };
 
+/// An input that names the row itself. The contract refuses a row that is off, so only a client
+/// whose list is out of date sends it.
+auto late_event(const std::string& target, const std::string& row) -> input_event {
+    auto event = press('k');
+    event.interaction->target_id = target;
+    event.interaction->arguments->row = row;
+    return event;
+}
+
 } // namespace
 
 /// Two rows have the same name and value, and one is off. A key works on the row the client names,
@@ -35,6 +44,8 @@ struct noting_callback: uilist_callback {
 TEST_CASE("a list key takes the named one of two equal rows", "[screens][mcp][uilist_rows]") {
     const auto highlights_disabled = GENERATE(false, true);
     CAPTURE(highlights_disabled);
+    // A list cannot be made in test mode, which the guard ends.
+    const auto guard = screen_guard{};
     auto callback = noting_callback{};
     auto menu = uilist{};
     menu.hilight_disabled = highlights_disabled;
@@ -42,7 +53,6 @@ TEST_CASE("a list key takes the named one of two equal rows", "[screens][mcp][ui
     menu.addentry(7, true, 0, "same");
     menu.addentry(7, true, 0, "same");
     menu.addentry(8, false, 0, "off");
-    const auto guard = screen_guard{};
     auto step = 0;
     open_stack([&] { menu.query(); },
                [&](const snapshot_t&, const screen_view& top) {
@@ -57,10 +67,10 @@ TEST_CASE("a list key takes the named one of two equal rows", "[screens][mcp][ui
                            CHECK(menu.selected == 0);
                            return invoke_event(top, key, {.row = "entry:7#1"});
                        case 3:
-                           return invoke_event(top, select_row, {.row = "entry:8"});
+                           return late_event(select_row, "entry:8");
                        case 4:
                            CHECK(menu.selected == (highlights_disabled ? 2 : 1));
-                           return invoke_event(top, key, {.row = "entry:8"});
+                           return late_event(key, "entry:8");
                        default:
                            return invoke_event(top, "bn:choose:list:choices", {.row = "entry:7#1"});
                    }

@@ -161,9 +161,7 @@ TEST_CASE("the item wish menu tells and offers what BN does", "[wish][screens][m
                 CHECK_FALSE(highlighted().description.contains("rock (in "));
                 return invoke_event(top, key_id('F'));
             },
-            [&](const snapshot_t& snapshot, const screen_view&) {
-                return fill(snapshot, "FILTHY");
-            },
+            [&](const snapshot_t& snapshot, const screen_view&) { return fill(snapshot, "FIT"); },
             [&](const snapshot_t&, const screen_view& top) {
                 says("rock (flagged)");
                 return invoke_event(top, key_id('E'));
