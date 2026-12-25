@@ -663,6 +663,9 @@ TEST_CASE(
             get_options().set_world_options(&world_generator->active_world->info->WORLD_OPTIONS);
         }
     });
+    // Without a world the options of the data are 0, such as the most stamina. Only the data would
+    // bring them back.
+    const auto data_options = restore_on_out_of_scope(get_options().external_overrides);
     auto menu = main_menu{};
     auto stage = 0;
     open_stack(
