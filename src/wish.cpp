@@ -5,6 +5,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "debug_menu.h" // IWYU pragma: associated
+#include "engine_client/tile_parts.h"
 #include "item/digital_media.h"
 #include "flag.h"
 #include "flat_set.h"
@@ -46,6 +47,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace
@@ -59,6 +61,27 @@ auto display_item( const itype *type, const time_point &birthday ) -> item * // 
     return item::spawn_temporary( type, birthday );
 }
 
+/// What the last wish did. The menu draws it once, and a client reads it until the next choice.
+class wish_notice
+{
+    public:
+        auto set( std::string text ) -> void {
+            text_ = std::move( text );
+            is_drawn_ = false;
+        }
+        auto text() const -> const std::string& { // *NOPAD*
+            return text_;
+        }
+        auto text_to_draw() -> std::string {
+            return std::exchange( is_drawn_, true ) ? std::string{} :
+                   text_;
+        }
+
+    private:
+        std::string text_;
+        bool is_drawn_ = false;
+};
+
 } // namespace
 
 class wish_mutate_callback: public uilist_callback
@@ -66,8 +89,7 @@ class wish_mutate_callback: public uilist_callback
     public:
         // Last menu entry
         int lastlen = 0;
-        // Feedback message
-        std::string msg;
+        wish_notice msg;
         bool started = false;
         std::vector<trait_id> vTraits;
         std::map<trait_id, bool> pTraits;
@@ -83,6 +105,58 @@ class wish_mutate_callback: public uilist_callback
         }
 
         wish_mutate_callback() = default;
+
+        auto notice() const -> std::string override {
+            return msg.text();
+        }
+
+        auto follows_cursor() const -> bool override {
+            return true;
+        }
+
+        auto keys() const -> std::vector<uilist_key> override {
+            return { { .key = 't', .name = _( "Toggle base trait" ), .of_entry = true } };
+        }
+
+        /// What refresh() draws beside the list.
+        auto row_details( const uilist &menu, const int entry_index ) const
+        -> uilist_row_details override {
+            if( entry_index < 0 || static_cast<size_t>( entry_index ) >= vTraits.size() ) {
+                return {};
+            }
+            const mutation_branch &mdata = vTraits[entry_index].obj();
+            auto details = uilist_row_details{ .identity = "mutation:" + mdata.id.str() };
+            if( entry_index != menu.selected ) {
+                return details;
+            }
+            auto &text = details.description;
+            text = std::string( mdata.valid ? _( "Valid" ) : _( "Nonvalid" ) );
+            text += std::string( "\n" ) + _( "Id:" ) + " " + mdata.id.str();
+            const auto list = [&]( const std::string & label, const auto & ids, const auto & name ) {
+                if( !ids.empty() ) {
+                    text += "\n" + label + " " + enumerate_as_string( ids, name, enumeration_conjunction::none );
+                }
+            };
+            const auto trait_name = [&]( const trait_id & id ) {
+                return colorize( mutation_branch::get_name( id ), p->has_trait( id ) ? c_green : c_light_gray );
+            };
+            list( _( "Prereqs:" ), mdata.prereqs, trait_name );
+            list( _( "Prereqs, 2d:" ), mdata.prereqs2, trait_name );
+            if( mdata.threshold_tier != 0 ) {
+                text += "\n" + string_format( _( "Threshold tier: %d" ), mdata.threshold_tier );
+            }
+            list( _( "Cancels:" ), mdata.cancels, trait_name );
+            list( _( "Becomes:" ), mdata.replacements, trait_name );
+            list( _( "Add-ons:" ), mdata.additions, trait_name );
+            list( _( "Type:" ), mdata.types, []( const std::string & type ) { return type; } );
+            list( _( "Category:" ), mdata.category, []( const mutation_category_id & id ) { return id.str(); } );
+            //~ pts: points, vis: visibility, ugly: ugliness
+            text += "\n" + string_format( _( "pts: %d vis: %d ugly: %d" ), mdata.points,
+                                          mdata.visibility, mdata.ugliness );
+            text += "\n" + mdata.desc();
+            return details;
+        }
+
         bool key( const input_context &, const input_event &event, int entnum, uilist *menu ) override {
             const int input = event.get_first_input();
             if( input == 't' && p->has_trait( vTraits[ entnum ] ) ) {
@@ -266,8 +340,7 @@ class wish_mutate_callback: public uilist_callback
 
             lastlen = line2 + 1;
 
-            mvwprintz( menu->window, point( startx, menu->w_height - 3 ), c_green, msg );
-            msg.clear();
+            mvwprintz( menu->window, point( startx, menu->w_height - 3 ), c_green, msg.text_to_draw() );
             input_context ctxt( menu->input_category );
             ctxt.register_action( "NEXT_TAB" );
             ctxt.register_action( "PREV_TAB" );
@@ -516,6 +589,7 @@ void debug_menu::wishmutate( Character *who )
     wmenu.callback = &cb;
     while( true ) {
         wmenu.query();
+        cb.msg.set( {} );
         if( wmenu.ret == UILIST_ADDITIONAL ) {
             // TAB and SHIFT+TAB page through the mutation categories.  LEFT and
             // RIGHT are handled by the menu itself.
@@ -559,7 +633,7 @@ void debug_menu::wishmutate( Character *who )
                 rc++;
             } while( !who->has_trait( mstr ) && rc < 10 );
         }
-        cb.msg = string_format( _( "%s Mutation changes: %d" ), mstr.c_str(), rc );
+        cb.msg.set( string_format( _( "%s Mutation changes: %d" ), mstr.c_str(), rc ) );
         uistate.wishmutate_selected = wmenu.selected;
         if( rc != 0 ) {
             for( size_t i = 0; i < cb.vTraits.size(); i++ ) {
@@ -713,8 +787,7 @@ class wish_monster_callback: public uilist_callback
     public:
         // last menu entry
         int lastent;
-        // feedback message
-        std::string msg;
+        wish_notice msg;
         // spawn friendly critter?
         bool friendly;
         bool hallucination;
@@ -730,6 +803,51 @@ class wish_monster_callback: public uilist_callback
             hallucination = false;
             group = 0;
             lastent = -2;
+        }
+
+        auto notice() const -> std::string override {
+            return msg.text();
+        }
+
+        auto follows_cursor() const -> bool override {
+            return true;
+        }
+
+        auto keys() const -> std::vector<uilist_key> override {
+            auto keys = std::vector<uilist_key> {
+                { .key = 'f', .name = _( "Toggle friendly" ) },
+                { .key = 'h', .name = _( "Toggle hallucination" ) },
+                { .key = 'i', .name = _( "Increase the group size" ) },
+            };
+            if( group != 0 ) {
+                keys.push_back( { .key = 'd', .name = _( "Decrease the group size" ) } );
+            }
+            return keys;
+        }
+
+        /// What refresh() draws beside the list, of the monster that it has made.
+        auto row_details( const uilist &menu, const int entry_index ) const
+        -> uilist_row_details override {
+            if( entry_index < 0 || static_cast<size_t>( entry_index ) >= mtypes.size() ) {
+                return {};
+            }
+            auto details = uilist_row_details{ .identity = "monster:" + mtypes[entry_index]->id.str() };
+            if( entry_index != menu.selected || entry_index != lastent || !tmp ) {
+                return details;
+            }
+            details.description = colorize( header(), c_cyan );
+            for( const auto &fact : tmp->info_facts() ) {
+                details.description += "\n" + fact.label +
+                                       ( fact.color ? colorize( fact.text, *fact.color ) : fact.text );
+            }
+            return details;
+        }
+
+        /// Names the monster that refresh() has made, and how it will be spawned.
+        auto header() const -> std::string {
+            return string_format( "#%d: %s (%d)%s%s", lastent, tmp->type->nname(), group,
+                                  friendly ? _( " (friendly)" ) : "",
+                                  hallucination ? _( " (hallucination)" ) : "" );
         }
 
         bool key( const input_context &, const input_event &event, int /*entnum*/,
@@ -775,14 +893,11 @@ class wish_monster_callback: public uilist_callback
             if( valid_entnum ) {
                 tmp->print_info( w_info, 2, 5, 1 );
 
-                std::string header = string_format( "#%d: %s (%d)%s%s", entnum, tmp->type->nname(),
-                                                    group, friendly ? _( " (friendly)" ) : "",
-                                                    hallucination ? _( " (hallucination)" ) : "" );
-                mvwprintz( w_info, point( ( getmaxx( w_info ) - utf8_width( header ) ) / 2, 0 ), c_cyan, header );
+                mvwprintz( w_info, point( ( getmaxx( w_info ) - utf8_width( header() ) ) / 2, 0 ), c_cyan,
+                           header() );
             }
 
-            mvwprintz( w_info, point( 0, getmaxy( w_info ) - 3 ), c_green, msg );
-            msg.clear();
+            mvwprintz( w_info, point( 0, getmaxy( w_info ) - 3 ), c_green, msg.text_to_draw() );
             input_context ctxt( menu->input_category );
             mvwprintw( w_info, point( 0, getmaxy( w_info ) - 2 ),
                        _( "[%s] find, [f]riendly, [h]allucination, [i]ncrease group, [d]ecrease group, [%s] quit" ),
@@ -822,6 +937,7 @@ void debug_menu::wishmonster( const std::optional<tripoint_bub_ms> &p )
 
     do {
         wmenu.query();
+        cb.msg.set( {} );
         if( wmenu.ret >= 0 ) {
             const mtype_id &mon_type = mtypes[ wmenu.ret ]->id;
             if( std::optional<tripoint_bub_ms> spawn = p ? p : g->look_around( LA_MODE_3D ) ) {
@@ -840,11 +956,12 @@ void debug_menu::wishmonster( const std::optional<tripoint_bub_ms> &p )
                     ++num_spawned;
                 }
                 input_context ctxt( wmenu.input_category );
-                cb.msg = string_format( _( "Spawned %d monsters, choose another or [%s] to quit." ),
-                                        num_spawned, ctxt.get_desc( "QUIT" ) );
+                auto result = string_format( _( "Spawned %d monsters, choose another or [%s] to quit." ),
+                                             num_spawned, ctxt.get_desc( "QUIT" ) );
                 if( num_spawned == 0 ) {
-                    cb.msg += _( "\nTarget location is not suitable for placing this kind of monster.  Choose a different target or [i]ncrease the groups size." );
+                    result += _( "\nTarget location is not suitable for placing this kind of monster.  Choose a different target or [i]ncrease the groups size." );
                 }
+                cb.msg.set( std::move( result ) );
                 uistate.wishmonster_selected = wmenu.selected;
             }
         }
@@ -859,7 +976,7 @@ class wish_item_callback: public uilist_callback
         bool spawn_everything;
         std::optional<itype_id> container;
         int configured_item = -1;
-        std::string msg;
+        wish_notice msg;
         std::string flag;
         const std::vector<const itype *> &standard_itype_ids;
         // Labels of the item category pages, the first one being the page that
@@ -869,6 +986,53 @@ class wish_item_callback: public uilist_callback
                             const std::vector<std::string> &tabs ) :
             incontainer( false ), has_flag( false ), spawn_everything( false ),
             standard_itype_ids( ids ), category_tabs( tabs ) {
+        }
+
+        auto notice() const -> std::string override {
+            const auto everything = spawn_everything ? std::string( everything_text() ) : std::string{};
+            const auto separator = everything.empty() || msg.text().empty() ? "" : "\n";
+            return everything + separator + msg.text();
+        }
+
+        auto follows_cursor() const -> bool override {
+            return true;
+        }
+
+        auto keys() const -> std::vector<uilist_key> override {
+            return {
+                { .key = 'f', .name = _( "Choose a container" ), .of_entry = true },
+                { .key = 'F', .name = _( "Add a flag" ) },
+                { .key = 'E', .name = _( "Toggle spawning everything" ) },
+            };
+        }
+
+        /// What refresh() draws beside the list. Only the highlighted item has the long text, because
+        /// the list has thousands of them.
+        auto row_details( const uilist &menu, const int entry_index ) const
+        -> uilist_row_details override {
+            if( entry_index < 0 || static_cast<size_t>( entry_index ) >= standard_itype_ids.size() ) {
+                return {};
+            }
+            const auto *type = standard_itype_ids[entry_index];
+            auto details = uilist_row_details{ .identity = "item:" + type->get_id().str() };
+            if( entry_index == menu.selected ) {
+                details.description = colorize( header( entry_index ), c_cyan ) + "\n" +
+                                      format_item_info( display_item( type, calendar::turn )->info(), {} );
+            }
+            return details;
+        }
+
+        /// Names the item type at `entnum`, and how it will be spawned.
+        auto header( const int entnum ) const -> std::string {
+            return string_format( "#%d: %s%s%s", entnum,
+                                  standard_itype_ids[entnum]->get_id().c_str(),
+                                  incontainer ? string_format( _( " (in %s)" ),
+                                          container ? container->str() : _( "default container" ) ) : "",
+                                  has_flag ? _( " (flagged)" ) : "" );
+        }
+
+        static auto everything_text() -> const char * { // *NOPAD*
+            return _( "Select any item to spawn everything (ignores filters)." );
         }
 
         void select( uilist *menu ) override {
@@ -984,13 +1148,9 @@ class wish_item_callback: public uilist_callback
             const int entnum = menu->selected;
             if( entnum >= 0 && static_cast<size_t>( entnum ) < standard_itype_ids.size() ) {
                 auto &tmp = *display_item( standard_itype_ids[entnum], calendar::turn );
-                const std::string header = string_format( "#%d: %s%s%s", entnum,
-                                           standard_itype_ids[entnum]->get_id().c_str(),
-                                           incontainer ? string_format( _( " (in %s)" ),
-                                                   container ? container->str() : _( "default container" ) ) : "",
-                                           has_flag ? _( " (flagged)" ) : "" );
-                mvwprintz( menu->window, point( startx + ( menu->pad_right - 1 - utf8_width( header ) ) / 2, 1 ),
-                           c_cyan, header );
+                const std::string title = header( entnum );
+                mvwprintz( menu->window, point( startx + ( menu->pad_right - 1 - utf8_width( title ) ) / 2, 1 ),
+                           c_cyan, title );
 
                 std::vector<iteminfo> info = tmp.info();
                 std::string info_string = format_item_info( info, {} );
@@ -1016,10 +1176,9 @@ class wish_item_callback: public uilist_callback
 
             if( spawn_everything ) {
                 mvwprintz( menu->window, point( startx, menu->w_height - 4 ), c_green,
-                           _( "Select any item to spawn everything (ignores filters)." ) );
+                           everything_text() );
             }
-            mvwprintz( menu->window, point( startx, menu->w_height - 3 ), c_green, msg );
-            msg.erase();
+            mvwprintz( menu->window, point( startx, menu->w_height - 3 ), c_green, msg.text_to_draw() );
             input_context ctxt( menu->input_category );
             mvwprintw( menu->window, point( startx, menu->w_height - 2 ),
                        _( "[%s] find, [f] choose container, [F] flag, [E] everything, [%s] quit" ),
@@ -1144,6 +1303,7 @@ void debug_menu::wishitem( Character *who, const tripoint_bub_ms &pos )
     }
     while( true ) {
         wmenu.query();
+        cb.msg.set( {} );
         if( wmenu.ret == UILIST_ADDITIONAL ) {
             // TAB and SHIFT+TAB page through the item categories.  LEFT and RIGHT
             // are handled by the menu itself.
@@ -1241,8 +1401,8 @@ void debug_menu::wishitem( Character *who, const tripoint_bub_ms &pos )
                 }
                 if( amount > 0 ) {
                     input_context ctxt( wmenu.input_category );
-                    cb.msg = string_format( _( "Wish granted.  Wish for more or hit [%s] to quit." ),
-                                            ctxt.get_desc( "QUIT" ) );
+                    cb.msg.set( string_format( _( "Wish granted.  Wish for more or hit [%s] to quit." ),
+                                               ctxt.get_desc( "QUIT" ) ) );
                 }
             }
             uistate.wishitem_selected = wmenu.selected;
