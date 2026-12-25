@@ -4483,7 +4483,7 @@ bool game::save_dimension_data()
                  _( "The data of this dimension was damaged.  It is written anew, and the damaged file is kept with the ending .unreadable." ) );
     } else {
         add_msg( m_bad,
-                 _( "The data of this dimension is still damaged, because the damaged file could not be copied or replaced:  %s" ),
+                 _( "The data of this dimension is still damaged, because the damaged file could not be copied or replaced.  A game that is saved here will not open until this file is moved away:  %s" ),
                  unread->first );
     }
     return true;

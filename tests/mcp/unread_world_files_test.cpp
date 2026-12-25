@@ -494,6 +494,7 @@ TEST_CASE(
             const auto told = capture_debugmsg_during([&] { CHECK(other.enter()); });
             CHECK_FALSE(told.contains("Failed to save"));
             CHECK(was_told("is still damaged"));
+            CHECK(was_told("will not open until this file is moved away:  " + path));
             CHECK_FALSE(was_told("It is written anew"));
             CHECK(g->save(false));
             CHECK(other.leave());
