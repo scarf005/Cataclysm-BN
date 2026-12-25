@@ -12,6 +12,7 @@
 #include "debug.h"
 #include "dimension_info.h"
 #include "effect.h"
+#include "engine_client/calculation.h"
 #include "engine_client/message_feed.h"
 #include "event/records.h"
 #include "filesystem.h"
@@ -19,6 +20,7 @@
 #include "game.h"
 #include "game/map_constants.h"
 #include "init.h"
+#include "main_menu.h"
 #include "map/map.h"
 #include "messages.h"
 #include "options.h"
@@ -30,6 +32,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -43,7 +46,16 @@
 #include <set>
 #include <string>
 #include <system_error>
+#include <thread>
+#include <utility>
 #include <vector>
+
+#if defined(__unix__) || defined(__APPLE__)
+#    include <netinet/in.h>
+#    include <poll.h>
+#    include <sys/socket.h>
+#    include <unistd.h>
+#endif
 
 namespace ec = engine_client;
 using namespace client_screen_test;
@@ -70,10 +82,22 @@ struct quickload_member {
     using type = void (game::*)();
     friend auto native_member(quickload_member) -> type;
 };
+/// The main menu loads with it, and it is private.
+struct refused_menu_load_member {
+    using type = bool (main_menu::*)(const std::string&);
+    friend auto native_member(refused_menu_load_member) -> type;
+};
+/// Makes a world one that the menu finds by its name, and it is private.
+struct list_world_member {
+    using type = WORLDINFO* (worldfactory::*)(std::unique_ptr<WORLDINFO>);
+    friend auto native_member(list_world_member) -> type;
+};
 template <typename Tag, typename Tag::type Member> struct native_test_member {
     friend auto native_member(Tag /*tag*/) -> typename Tag::type { return Member; }
 };
 template struct native_test_member<quickload_member, &game::quickload>;
+template struct native_test_member<refused_menu_load_member, &main_menu::load_character_tab>;
+template struct native_test_member<list_world_member, &worldfactory::add_world>;
 template struct native_test_member<item_filter_member, &game::sFilter>;
 template struct native_test_member<upvote_member, &game::list_item_upvote>;
 template struct native_test_member<downvote_member, &game::list_item_downvote>;
@@ -160,6 +184,15 @@ auto open_again() -> void {
     REQUIRE(g->load(save));
 }
 
+/// The text of screens without the places where their lines break.
+auto squeezed(std::string shown) -> std::string {
+    for (auto at = shown.find("\\n"); at != std::string::npos; at = shown.find("\\n")) {
+        shown.erase(at, 2);
+    }
+    std::erase(shown, ' ');
+    return shown;
+}
+
 /// The popups of an action, without the places where their lines break.
 auto popups_of(const std::function<void()>& action) -> std::string {
     const auto guard = screen_guard{};
@@ -168,11 +201,7 @@ auto popups_of(const std::function<void()>& action) -> std::string {
         shown += top_json().dump();
         return input_event(' ', input_event_t::keyboard);
     });
-    for (auto at = shown.find("\\n"); at != std::string::npos; at = shown.find("\\n")) {
-        shown.erase(at, 2);
-    }
-    std::erase(shown, ' ');
-    return shown;
+    return squeezed(std::move(shown));
 }
 
 /// What a mod of the world stores. Scripts reach it as game.mod_storage.
@@ -974,3 +1003,232 @@ TEST_CASE("a failed load leaves the lists of the world before", "[save][load][un
     CHECK(uistate.lastreload[kind] == itype_id("9mm"));
     CHECK(filters.all_are("rock"));
 }
+
+#if defined(__unix__) || defined(__APPLE__)
+/// Stands between the game and exp-server. It refuses the requests of one kind and passes on the
+/// others, because a load needs a server that has the world.
+class refusing_server {
+public:
+    explicit refusing_server(std::string method): method_(std::move(method)) {
+        listener_ = socket(AF_INET, SOCK_STREAM, 0);
+        auto address = loopback(0);
+        auto size = socklen_t{sizeof(address)};
+        REQUIRE(bind(listener_, reinterpret_cast<const sockaddr*>(&address), size) == 0);
+        REQUIRE(listen(listener_, 8) == 0);
+        REQUIRE(getsockname(listener_, reinterpret_cast<sockaddr*>(&address), &size) == 0);
+        auto between = calculation::configured_server();
+        REQUIRE(between.port != 0);
+        between.port = ntohs(address.sin_port);
+        calculation::use_server(between);
+        accepting_ = std::jthread([this](const std::stop_token& stop) {
+            auto connections = std::vector<std::jthread>{};
+            while (!stop.stop_requested()) {
+                if (!has_input(listener_)) { continue; }
+                const auto engine = accept(listener_, nullptr, nullptr);
+                connections.emplace_back([this, engine](const std::stop_token& ends) {
+                    pass_on(engine, ends);
+                });
+            }
+        });
+    }
+    refusing_server(const refusing_server&) = delete;
+    auto operator=(const refusing_server&) -> refusing_server& = delete;
+    ~refusing_server() {
+        calculation::use_server(calculation::configured_server());
+        accepting_.request_stop();
+        accepting_.join();
+        close(listener_);
+    }
+
+    std::atomic<int> refused = 0;
+
+private:
+    static auto loopback(int port) -> sockaddr_in {
+        auto address = sockaddr_in{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = htons(port);
+        return address;
+    }
+    static auto has_input(int handle) -> bool {
+        auto ready = pollfd{.fd = handle, .events = POLLIN, .revents = 0};
+        return poll(&ready, 1, 5) > 0;
+    }
+    static auto send_whole(int to, std::string_view bytes) -> void {
+        while (!bytes.empty()) {
+#    if defined(MSG_NOSIGNAL)
+            const auto sent = send(to, bytes.data(), bytes.size(), MSG_NOSIGNAL);
+#    else
+            const auto sent = send(to, bytes.data(), bytes.size(), 0);
+#    endif
+            if (sent <= 0) { return; }
+            bytes.remove_prefix(sent);
+        }
+    }
+    static auto receive(int from, std::string& into) -> bool {
+        auto buffer = std::array<char, 16384>{};
+        const auto count = recv(from, buffer.data(), buffer.size(), 0);
+        if (count > 0) { into.append(buffer.data(), count); }
+        return count > 0;
+    }
+
+    auto refuses(const nlohmann::json& request) const -> bool {
+        if (request.value("method", std::string{}) != method_) { return false; }
+        // Of the files, only the one of the lists, which the load asks about in its middle.
+        return method_ != "world.exists"
+            || request.at("params").at("name").value("path", "") == "uistate.json";
+    }
+
+    auto pass_on(int engine, const std::stop_token& stop) -> void {
+        const auto server = socket(AF_INET, SOCK_STREAM, 0);
+        const auto closes = on_out_of_scope([=] {
+            close(engine);
+            close(server);
+        });
+        const auto address = loopback(calculation::configured_server().port);
+        if (connect(server, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+            return;
+        }
+        auto asked = std::string{};
+        while (!stop.stop_requested()) {
+            // Both ends at once, so that nothing waits for the other one.
+            auto ready = std::array{
+                pollfd{.fd = server, .events = POLLIN, .revents = 0},
+                pollfd{.fd = engine, .events = POLLIN, .revents = 0}};
+            if (poll(ready.data(), ready.size(), 20) <= 0) { continue; }
+            if (ready[0].revents != 0) {
+                auto answer = std::string{};
+                if (!receive(server, answer)) { return; }
+                send_whole(engine, answer);
+            }
+            if (ready[1].revents == 0) { continue; }
+            if (!receive(engine, asked)) { return; }
+            // A request is one line, and then the document if it carries one.
+            for (auto end = asked.find('\n'); end != std::string::npos; end = asked.find('\n')) {
+                const auto request = nlohmann::json::parse(asked.substr(0, end));
+                const auto size = end + 1 + request.value("bytes", size_t{0});
+                if (asked.size() < size) { break; }
+                if (refuses(request)) {
+                    ++refused;
+                    // world::file_exist takes every other error for a file that is there.
+                    const auto code = method_ == "world.exists" ? -32002 : -32000;
+                    const auto reply = nlohmann::json{
+                        {"jsonrpc", "2.0"},
+                        {"id", request.at("id")},
+                        {"error", {{"code", code}, {"message", "the test refuses"}}}};
+                    send_whole(engine, reply.dump() + "\n");
+                } else {
+                    send_whole(server, std::string_view(asked).substr(0, size));
+                }
+                asked.erase(0, size);
+            }
+        }
+    }
+
+    std::string method_;
+    int listener_ = -1;
+    std::jthread accepting_;
+};
+
+auto save_is_refused() -> void {
+    CHECK(popups_of([] { CHECK_FALSE(g->save(false)); }).contains("Thegameisnotsaved"));
+}
+
+auto quickload_is_refused(const std::string& method) -> void {
+    const auto own = saved_game();
+    // Only a load of the world that was loaded before asks for the file of the lists.
+    quickload();
+    {
+        const auto server = refusing_server(method);
+        CHECK(popups_of(quickload).contains("thetestrefuses"));
+        CHECK(server.refused == 1);
+        save_is_refused();
+    }
+    quickload();
+    CHECK(g->save(false));
+}
+
+auto menu_load_is_refused(const std::string& method) -> void {
+    auto own = saved_game();
+    const auto name = own.place.info.world_name;
+    const auto character = get_avatar().get_save_id();
+    // Only a load of the world that was loaded before asks for the file of the lists.
+    quickload();
+    // The menu takes a world by its name from those of the player.
+    auto* const listed = (world_generator.get()->*native_member(list_world_member{}))(
+        std::make_unique<WORLDINFO>(own.place.info));
+    REQUIRE(listed != nullptr);
+    const auto unlists = on_out_of_scope([&] {
+        world_generator->delete_world(name, true);
+        world_generator->set_active_world(&own.place.info);
+    });
+    const auto saves = listed->world_saves;
+    const auto found = std::ranges::find_if(saves, [&](const save_t& save) {
+        return save.decoded_name() == character;
+    });
+    REQUIRE(found != saves.end());
+    const auto row = "entry:" + std::to_string(std::ranges::distance(saves.begin(), found));
+    // The menu keeps the last world and character in a file.
+    const auto writes = on_out_of_scope([] { world_generator->save_last_world_info(); });
+    const auto last_world =
+        restore_on_out_of_scope<std::string>(world_generator->last_world_name);
+    const auto last_character =
+        restore_on_out_of_scope<std::string>(world_generator->last_character_name);
+    auto loaded = false;
+    auto popups = std::string{};
+    const auto load = [&] {
+        const auto guard = screen_guard{};
+        auto menu = main_menu{};
+        auto chosen = false;
+        popups.clear();
+        const auto told = capture_debugmsg_during([&] {
+            open_stack(
+                [&] { loaded = (menu.*native_member(refused_menu_load_member{}))(name); },
+                [&](const snapshot_t& snapshot, const ec::screen_view&) {
+                    // The list of characters comes first, and any screen after it is a popup.
+                    if (!std::exchange(chosen, true)) { return choose(snapshot, row); }
+                    popups += top_json().dump();
+                    return input_event(' ', input_event_t::keyboard);
+                });
+        });
+        popups = squeezed(std::move(popups));
+        return told;
+    };
+    {
+        const auto server = refusing_server(method);
+        const auto told = load();
+        if (method == "world.exists") {
+            CHECK(popups.contains("openinanotherrunninggame"));
+        } else {
+            CHECK(told.contains("the test refuses"));
+        }
+        CHECK_FALSE(loaded);
+        CHECK(server.refused == 1);
+        // The menu leaves no world, and the game of the one that failed stays blocked.
+        CHECK(world_generator->active_world == nullptr);
+        CHECK_FALSE(g->save(false));
+        world_generator->set_active_world(listed);
+        save_is_refused();
+    }
+    CHECK(load().empty());
+    REQUIRE(loaded);
+    quickload();
+    CHECK(g->save(false));
+}
+
+TEST_CASE("a quickload that cannot ask for the lists tells why", "[save][load][unread_files]") {
+    quickload_is_refused("world.exists");
+}
+
+TEST_CASE("a quickload that cannot allow saves tells why", "[save][load][unread_files]") {
+    quickload_is_refused("world.loaded");
+}
+
+TEST_CASE("a menu load that cannot ask for the lists tells why", "[save][load][unread_files]") {
+    menu_load_is_refused("world.exists");
+}
+
+TEST_CASE("a menu load that cannot allow saves tells why", "[save][load][unread_files]") {
+    menu_load_is_refused("world.loaded");
+}
+#endif
