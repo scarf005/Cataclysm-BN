@@ -4146,9 +4146,11 @@ void game::load_master()
 namespace
 {
 
-/// The files of dimensions whose data is there, but was not read, as another program had it. The
-/// game leaves such a file alone until a visit can read it.
-auto unread_dimension_files = std::set<std::string> {};
+enum class unread_file { held, damaged };
+
+/// The files of dimensions whose data is there, but was not read. The game leaves one that another
+/// program had alone until a visit can read it. It replaces a damaged one, see save_dimension_data().
+auto unread_dimension_files = std::map<std::string, unread_file> {};
 
 auto whole_dimension_file( const dimension_id &dim ) -> std::string
 {
@@ -4181,16 +4183,11 @@ bool game::load_dimension_data()
     };
     const auto found = get_active_world()->read_from_file( dimension_data_file( current_dimension_id_ ),
                        read_data, true );
-    if( !found && !was_read && is_dimension_file_there( current_dimension_id_ ) ) {
-        unread_dimension_files.insert( whole_dimension_file( current_dimension_id_ ) );
+    const auto file = whole_dimension_file( current_dimension_id_ );
+    if( !found && ( was_read || is_dimension_file_there( current_dimension_id_ ) ) ) {
+        unread_dimension_files[file] = was_read ? unread_file::damaged : unread_file::held;
     } else {
-        unread_dimension_files.erase( whole_dimension_file( current_dimension_id_ ) );
-    }
-    if( !found && was_read ) {
-        // No later visit can read it, and a save here with this file would not load. It has only the
-        // region type, which the world type gives as well. The server copies it before the next write.
-        add_msg( m_bad,
-                 _( "The data of this dimension was damaged.  The game writes it anew, and keeps the damaged file with the ending .unreadable." ) );
+        unread_dimension_files.erase( file );
     }
     return found;
 }
@@ -4467,13 +4464,29 @@ bool game::save_factions_missions_npcs()
 //Saves per-dimension data like Weather and overmapbuffer state
 bool game::save_dimension_data()
 {
-    if( unread_dimension_files.contains( whole_dimension_file( current_dimension_id_ ) ) ) {
+    const auto file = dimension_data_file( current_dimension_id_ );
+    const auto writer = [&]( std::ostream & fout ) { serialize_dimension_data( fout ); };
+    const auto unread = unread_dimension_files.find( whole_dimension_file( current_dimension_id_ ) );
+    if( unread == unread_dimension_files.end() ) {
+        return get_active_world()->write_to_file( file, writer, _( "dimension data" ) );
+    }
+    // The server copies a damaged file before it writes. In a save of the whole game a copy that
+    // fails would stop that save, and every later one.
+    if( unread->second == unread_file::held || get_active_world()->is_save_tx_active() ) {
         return true;
     }
-    return get_active_world()->write_to_file( dimension_data_file( current_dimension_id_ ), [&](
-    std::ostream & fout ) {
-        serialize_dimension_data( fout );
-    }, _( "dimension data" ) );
+    // No later visit can read it, and a game that is saved here would not load. The file has only
+    // the region type, which the world type gives as well.
+    if( get_active_world()->write_to_file( file, writer, "" ) ) {
+        unread_dimension_files.erase( unread );
+        add_msg( m_bad,
+                 _( "The data of this dimension was damaged.  It is written anew, and the damaged file is kept with the ending .unreadable." ) );
+    } else {
+        add_msg( m_bad,
+                 _( "The data of this dimension is still damaged, because the damaged file could not be copied or replaced:  %s" ),
+                 unread->first );
+    }
+    return true;
 }
 
 bool game::save_artifacts()

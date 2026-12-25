@@ -11,12 +11,15 @@
 #include "debug.h"
 #include "dimension_info.h"
 #include "effect.h"
+#include "engine_client/message_feed.h"
 #include "filesystem.h"
 #include "fresh_world.h"
 #include "game.h"
 #include "game/map_constants.h"
 #include "init.h"
 #include "map/map.h"
+#include "messages.h"
+#include "overmap/overmap_place.h"
 #include "state_helpers.h"
 #include "world.h"
 #include "worldfactory.h"
@@ -372,8 +375,8 @@ struct visited_dimension {
         if (g->get_current_dimension_id() == id) { leave(); }
         CHECK(g->delete_dimension(id));
     }
-    auto enter() const -> bool {
-        return g->travel_to_dimension(id, world_type_id("pocket_dimension"), pocket, origin);
+    auto enter(const std::function<void()>& door = nullptr) const -> bool {
+        return g->travel_to_dimension(id, world_type_id("pocket_dimension"), pocket, origin, door);
     }
     auto leave() const -> bool {
         return g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, home);
@@ -384,6 +387,13 @@ struct visited_dimension {
     pocket_dimension_data pocket;
     tripoint_abs_sm origin;
 };
+
+/// Whether the player was told `text` since the last clear_messages().
+auto was_told(const std::string& text) -> bool {
+    return std::ranges::any_of(Messages::feed_since({}), [&](const auto& entry) {
+        return entry.text.contains(text);
+    });
+}
 
 } // namespace
 
@@ -438,7 +448,9 @@ TEST_CASE(
     const auto good = bytes(path);
     const auto damaged = std::string("[{ broken");
     put(path, damaged);
+    Messages::clear_messages();
     const auto told = capture_debugmsg_during([&] { CHECK(arrive()); });
+    CHECK(was_told("It is written anew"));
     CHECK(told.contains(dimension_data_file(there)));
     CHECK_FALSE(told.contains("Failed to save"));
     CHECK(bytes(path) == good);
@@ -457,6 +469,63 @@ TEST_CASE(
         }).contains("dimension_data"));
     CHECK(bytes(path + ".unreadable") == damaged);
     CHECK_FALSE(file_exist(path + ".unreadable.2"));
+}
+
+/// The player can still leave and save, and a later visit repairs it.
+TEST_CASE(
+    "damaged dimension data stays as long as it cannot be copied",
+    "[save][dimension][unread_files]") {
+    const auto own = saved_game();
+    const auto other = visited_dimension();
+    REQUIRE(other.enter());
+    REQUIRE(other.leave());
+    const auto path = own.file(dimension_data_file(other.id));
+    const auto good = bytes(path);
+    const auto damaged = std::string("[{ broken");
+    const auto copy = path + ".unreadable";
+    put(path, damaged);
+    // The server has to compare with an earlier copy, and cannot.
+    put(copy, "earlier");
+    {
+        const auto holder = held_file(copy);
+        for (auto visit = 0; visit < 2; ++visit) {
+            CAPTURE(visit);
+            Messages::clear_messages();
+            const auto told = capture_debugmsg_during([&] { CHECK(other.enter()); });
+            CHECK_FALSE(told.contains("Failed to save"));
+            CHECK(was_told("is still damaged"));
+            CHECK_FALSE(was_told("It is written anew"));
+            CHECK(g->save(false));
+            CHECK(other.leave());
+            CHECK(bytes(path) == damaged);
+        }
+    }
+    Messages::clear_messages();
+    capture_debugmsg_during([&] { CHECK(other.enter()); });
+    CHECK(was_told("It is written anew"));
+    CHECK(bytes(path) == good);
+    CHECK(bytes(copy) == "earlier");
+    CHECK(bytes(copy + ".2") == damaged);
+}
+
+TEST_CASE(
+    "a refused visit leaves damaged dimension data alone", "[save][dimension][unread_files]") {
+    const auto own = saved_game();
+    const auto other = visited_dimension();
+    REQUIRE(other.enter());
+    REQUIRE(other.leave());
+    const auto path = own.file(dimension_data_file(other.id));
+    const auto damaged = std::string("[{ broken");
+    put(path, damaged);
+    Messages::clear_messages();
+    capture_debugmsg_during([&] {
+        CHECK_FALSE(other.enter(dimension_preload{.place = [] { return false; }}));
+    });
+    CHECK(g->get_current_dimension_id() == dimension_id());
+    CHECK_FALSE(was_told("The data of this dimension"));
+    CHECK(g->save(false));
+    CHECK(bytes(path) == damaged);
+    CHECK_FALSE(file_exist(path + ".unreadable"));
 }
 
 /// Its load is still running.
