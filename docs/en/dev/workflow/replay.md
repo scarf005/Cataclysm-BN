@@ -32,6 +32,10 @@ and `debug.log`. Examine it before you share it.
 
 ## Limits
 
+A recording from the headless engine also holds how many squares of the map the client showed, as
+`squares` in the header and with an input. They limit how far the view moves ahead of a vehicle.
+A recording without them plays with the whole terrain window, as it was made.
+
 At each input, playback compares the turn and the next random number with the recording. When they
 are different, playback stops with `Replay stopped at line N of replay.jsonl` and the game goes on
 live: the session went another way before line N. Playback also stops, with the cause in the

@@ -12,6 +12,8 @@
 #include "game.h"
 #include "game/map_constants.h"
 #include "game_client/client_memory.h"
+#include "game_client/client_memory_scope.h"
+#include "game_client/shown_map.h"
 #include "get_version.h"
 #include "input.h"
 #include "language.h"
@@ -692,4 +694,58 @@ TEST_CASE("replay_preserves_smaller_recorded_terminal_size_in_headless_mode", "[
     CHECK(get_option<int>("TERMINAL_Y") == 35);
     replay::stop();
     CHECK_FALSE(replay::is_playback_requested());
+}
+
+/// Playback has no client that says how much of the map it shows, and that limits how far the view
+/// moves while driving. A size declared between two inputs waits for the next one, as in playback.
+TEST_CASE("replays_the_squares_that_the_client_shows", "[replay]") {
+    using game_client::shown_map::declared;
+    const auto scope = replay_scope{};
+    const auto memory = game_client::memory::scoped_state{};
+    const auto dir = scope.root / "replay";
+    REQUIRE(replay::record_to(dir, "w"));
+    replay::declare_squares({29, 23});
+    replay::start();
+    CHECK(declared() == point(29, 23));
+    CHECK(read_key('a') == 'a');
+    replay::declare_squares({15, 19});
+    CHECK(declared() == point(29, 23));
+    CHECK(read_key('b') == 'b');
+    CHECK(declared() == point(15, 19));
+    replay::input([] {
+        replay::declare_squares({49, 33});
+        CHECK(declared() == point(49, 33));
+        return key('c');
+    });
+    CHECK(read_key('d') == 'd');
+    replay::stop();
+
+    declared().reset();
+    REQUIRE(replay::play_from(dir));
+    replay::declare_squares({7, 7});
+    CHECK_FALSE(declared());
+    replay::start();
+    CHECK(declared() == point(29, 23));
+    CHECK(read_key('x') == 'a');
+    CHECK(declared() == point(29, 23));
+    CHECK(read_key('x') == 'b');
+    CHECK(declared() == point(15, 19));
+    replay::declare_squares({7, 7});
+    CHECK(declared() == point(15, 19));
+    CHECK(read_key('x') == 'c');
+    CHECK(declared() == point(49, 33));
+    CHECK(read_key('x') == 'd');
+    CHECK(declared() == point(49, 33));
+}
+
+TEST_CASE("replays_a_recording_without_the_squares_that_the_client_shows", "[replay]") {
+    const auto scope = replay_scope{};
+    const auto memory = game_client::memory::scoped_state{};
+    const auto dir = record(scope.root);
+    CHECK_FALSE(lines(dir).at(0).contains("squares"));
+    CHECK_FALSE(lines(dir).at(1).contains("squares"));
+    REQUIRE(replay::play_from(dir));
+    replay::start();
+    CHECK(read_key('x') == 'a');
+    CHECK_FALSE(game_client::shown_map::declared());
 }

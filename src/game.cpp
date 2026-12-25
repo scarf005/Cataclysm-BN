@@ -64,6 +64,7 @@
 #include "game_client/client_choice.h"
 #include "game_client/client_interaction.h"
 #include "game_client/client_memory.h"
+#include "game_client/shown_map.h"
 #include "enums.h"
 #include "event/event.h"
 #include "event/event_bus.h"
@@ -1849,17 +1850,13 @@ void game::calc_driving_offset( vehicle *veh )
     const int light_sight_range = u.sight_range( g_light_level );
     int sight = std::max( veh_lumi( *veh ), light_sight_range );
 
-    // The maximal offset will leave at least this many tiles
-    // between the PC and the edge of the main window.
-    static const int border_range = 2;
-    point max_offset( ( getmaxx( w_terrain ) + 1 ) / 2 - border_range - 1,
-                      ( getmaxy( w_terrain ) + 1 ) / 2 - border_range - 1 );
+    const auto shown = game_client::shown_map::size();
+    const auto max_offset = game_client::shown_map::maximum_offset();
 
     // velocity at or below this results in no offset at all
     static const float min_offset_vel = 1 * vehicles::cmps_per_tile;
     // velocity at or above this results in maximal offset
-    static const float max_offset_vel = std::min( max_offset.y, max_offset.x ) *
-                                        vehicles::cmps_per_tile;
+    const float max_offset_vel = std::min( max_offset.y, max_offset.x ) * vehicles::cmps_per_tile;
     float velocity = veh->velocity;
     rl_vec2d offset = veh->move_vec();
     if( !veh->skidding && veh->player_in_control( u ) &&
@@ -1897,8 +1894,8 @@ void game::calc_driving_offset( vehicle *veh )
     // [ --@------ ] offset=2
     // [ -@------# ] offset=3
     // can see sights square in every direction, total visible area is
-    // (2*sight+1)x(2*sight+1), but the window is only
-    // getmaxx(w_terrain) x getmaxy(w_terrain)
+    // (2*sight+1)x(2*sight+1), but the player is shown only
+    // shown.x x shown.y
     // The area outside of the window is maxoff (sight-getmax/2).
     // If that value is <= 0, the whole visible area fits the window.
     // don't apply the view offset at all.
@@ -1906,8 +1903,8 @@ void game::calc_driving_offset( vehicle *veh )
     // above leads to invisible area in front of the car.
     // It will display (getmax/2+offset) squares in one direction and
     // (getmax/2-offset) in the opposite direction (centered on the PC).
-    const point maxoff( ( sight * 2 + 1 - getmaxx( w_terrain ) ) / 2,
-                        ( sight * 2 + 1 - getmaxy( w_terrain ) ) / 2 );
+    const point maxoff( ( sight * 2 + 1 - shown.x ) / 2,
+                        ( sight * 2 + 1 - shown.y ) / 2 );
     if( maxoff.x <= 0 ) {
         offset.x = 0;
     } else if( offset.x > 0 && offset.x > maxoff.x ) {
@@ -1935,6 +1932,9 @@ void game::calc_driving_offset( vehicle *veh )
                ( driving_view_offset.x + offset_sign.x ) : offset.x;
     offset.y = ( std::abs( offset_difference.y ) > 1 ) ?
                ( driving_view_offset.y + offset_sign.y ) : offset.y;
+    // The map can have become smaller since the last step.
+    offset.x = std::clamp<float>( offset.x, -max_offset.x, max_offset.x );
+    offset.y = std::clamp<float>( offset.y, -max_offset.y, max_offset.y );
 
     set_driving_view_offset( point( offset.x, offset.y ) );
 }

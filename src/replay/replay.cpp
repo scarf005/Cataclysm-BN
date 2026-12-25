@@ -1,9 +1,11 @@
 #include "replay/replay.h"
 
 #include "calendar.h"
+#include "cata_utility.h"
 #include "cursesport.h"
 #include "debug.h"
 #include "engine_client/protocol_engine.h"
+#include "game_client/shown_map.h"
 #include "get_version.h"
 #include "input.h"
 #include "json.h"
@@ -28,6 +30,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -50,6 +53,8 @@ struct header {
     std::string format;
     std::string version;
     std::string language;
+    /// The squares of the map that the client declared before the start.
+    std::vector<point> squares{};
 };
 
 /// A line of `replay.jsonl` after the header: an input, or a value when `value` is set.
@@ -72,6 +77,10 @@ struct session {
     int line = 0;
     /// During playback, the recorded version and language that differ from this game.
     std::string notes;
+    /// During recording, the squares of the map declared since the last line, in order.
+    std::vector<point> squares;
+    /// Whether an input is being read, where declared squares take effect at once.
+    bool reading = false;
 };
 
 /// The session of this process. `record_to()` or `play_from()` sets it up, `start()` starts it.
@@ -219,6 +228,35 @@ auto write_interaction(JsonOut& json, const game_client::interaction_event& inte
     json.end_object();
 }
 
+auto read_squares(const JsonObject& json) -> std::vector<point> {
+    auto result = std::vector<point>{};
+    if (!json.has_member("squares")) { return result; }
+    auto sizes = json.get_array("squares");
+    while (sizes.has_more()) {
+        auto size = sizes.next_array();
+        const auto cols = size.next_int();
+        const auto rows = size.next_int();
+        if (cols < 1 || rows < 1) { json.throw_error("squares must be positive", "squares"); }
+        result.emplace_back(cols, rows);
+    }
+    return result;
+}
+
+/// Writes the squares declared since the last line, and forgets them.
+auto write_squares(JsonOut& json) -> void {
+    const auto declared = std::exchange(state.squares, {});
+    if (declared.empty()) { return; }
+    json.member("squares");
+    json.start_array();
+    for (const auto& size : declared) {
+        json.start_array();
+        json.write(size.x);
+        json.write(size.y);
+        json.end_array();
+    }
+    json.end_array();
+}
+
 /// The next record during playback. Nothing when playback is off, has ended or stopped at a
 /// malformed line.
 auto next() -> std::optional<record> {
@@ -256,6 +294,7 @@ auto next() -> std::optional<record> {
         } else if (json.has_member("interaction")) {
             json.throw_error("Classic input event must not carry semantic interaction");
         }
+        std::ranges::for_each(read_squares(json), game_client::shown_map::declare);
         return result;
     } catch (const JsonError& err) {
         fail(err.what());
@@ -323,6 +362,7 @@ auto play_from(const fs::path& dir) -> std::expected<std::string, std::string> {
             .format = head.get_string("format", ""),
             .version = head.get_string("version", ""),
             .language = head.get_string("language", ""),
+            .squares = read_squares(head),
         };
         state.in = std::move(in);
         state.line = 1;
@@ -370,10 +410,12 @@ auto start() -> void {
             if (!state.head.format.empty()) { json.member("format", state.head.format); }
             json.member("version", state.head.version);
             json.member("language", state.head.language);
+            write_squares(json);
         });
         // fail() stopped the recording at the header. Skip the seed and the CPU light.
         if (state.active == mode::off) { return; }
     } else {
+        std::ranges::for_each(state.head.squares, game_client::shown_map::declare);
         // A recording made before the header had the version and the language has empty values.
         // Skip them.
         if (!state.head.version.empty() && state.head.version != getVersionString()) {
@@ -393,6 +435,8 @@ auto start() -> void {
 
 auto stop() -> void {
     preload_config::override_compute_accel(std::nullopt);
+    // No input follows that would let these take effect.
+    std::ranges::for_each(std::exchange(state.squares, {}), game_client::shown_map::declare);
     state.requested = mode::off;
     state.active = mode::off;
     state.out.close();
@@ -423,7 +467,12 @@ auto input(const std::function<auto()->input_event>& read_client) -> input_event
     if (state.active == mode::recording) {
         using clock = std::chrono::steady_clock;
         const auto begin = clock::now();
-        const auto event = read_client();
+        std::ranges::for_each(state.squares, game_client::shown_map::declare);
+        const auto event = [&] {
+            const auto reading = restore_on_out_of_scope(state.reading);
+            state.reading = true;
+            return read_client();
+        }();
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - begin);
         // The player resized the terminal during this read. The game acts on the input at the new
         // size.
@@ -442,6 +491,7 @@ auto input(const std::function<auto()->input_event>& read_client) -> input_event
             json.member("edit", event.edit);
             json.member("edit_refresh", event.edit_refresh);
             if (!event.action.empty()) { json.member("action", event.action); }
+            write_squares(json);
             if (event.type == input_event_t::interaction && event.interaction) {
                 write_interaction(json, *event.interaction);
             }
@@ -480,6 +530,15 @@ auto input(const std::function<auto()->input_event>& read_client) -> input_event
     // The player resized the terminal during the wait.
     if (!same_size()) { return read_client(); }
     return recorded->event;
+}
+
+auto declare_squares(const point squares) -> void {
+    if (state.requested == mode::playing) { return; }
+    if (state.requested == mode::recording) {
+        state.squares.push_back(squares);
+        if (state.active == mode::recording && !state.reading) { return; }
+    }
+    game_client::shown_map::declare(squares);
 }
 
 auto value(const int measured) -> int {

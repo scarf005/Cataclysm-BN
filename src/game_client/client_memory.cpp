@@ -3,6 +3,7 @@
 #include "cursesdef.h"
 #include "cursesport.h"
 #include "game_client/client_memory_scope.h"
+#include "game_client/shown_map.h"
 #include "game_ui.h"
 #include "hsv_color.h"
 #include "output.h"
@@ -11,6 +12,7 @@
 #include "ui_manager.h"
 
 #include <algorithm>
+#include <optional>
 #include <ranges>
 #include <utility>
 
@@ -23,6 +25,7 @@ struct memory_state {
     std::vector<game_client::screen_cell> below;
     int width = 0;
     int height = 0;
+    std::optional<point> shown_squares;
     bool cursor_visible = false;
     int timeout = -1;
     game_client::memory::input_provider input;
@@ -226,6 +229,8 @@ auto read_input() -> input_event {
 
 } // namespace game_client::memory
 
+auto game_client::shown_map::declared() -> std::optional<point>& { return state().shown_squares; }
+
 auto game_ui::resize_terrain_window(const point cells) -> void {
     if (replay::is_playing() || replay::is_playback_requested()) { return; }
     namespace memory = game_client::memory;
@@ -236,4 +241,5 @@ auto game_ui::resize_terrain_window(const point cells) -> void {
         std::max({FULL_SCREEN_HEIGHT, memory::minimum_terminal.y, cells.y}));
     init_ui();
     ui_manager::screen_resized();
+    replay::declare_squares(cells);
 }
