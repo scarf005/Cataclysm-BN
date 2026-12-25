@@ -28,6 +28,7 @@
 #include "faction.h"
 #include "game.h"
 #include "game/gamemode.h"
+#include "game/last_words.h"
 #include "game/save_progress.h"
 #include "game_client/client_command.h"
 #include "game_client/client_input.h"
@@ -611,6 +612,28 @@ TEST_CASE(
     CHECK(canceled.text("unchanged").query_string().empty());
     CHECK(canceled.canceled());
 }
+TEST_CASE("the last words are asked on a screen that says who died", "[client][interaction][mcp]") {
+    const auto guard = screen_guard{};
+    auto asked = game_client::interaction_snapshot{};
+    game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        asked = game_client::current_interaction();
+        return resolve({
+            .input_id = asked.input_id,
+            .operation = game_client::interaction_operation::fill,
+            .target_id = asked.field->id,
+            .value = "Tell them.",
+            .submit = true,
+        });
+    });
+
+    const auto words = query_last_words(
+        {.name = "Kestrel", .survived = 1_days + 2_hours + 3_minutes, .kills = 5});
+
+    CHECK(words == "Tell them.");
+    CHECK(asked.title == "Last Words:");
+    CHECK(asked.message == "In memory of: Kestrel\nSurvived: 1d 2h 3m\nKills: 5");
+}
+
 TEST_CASE(
     "real target UI moves the cursor by invoke and holds a move beyond the range at its end",
     "[client][interaction][target][mcp]") {
