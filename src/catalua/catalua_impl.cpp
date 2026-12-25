@@ -163,8 +163,8 @@ auto compare_values(const sol::object& a, const sol::object& b) -> bool {
     if (type == sol::type::number) {
         if (is_number_integer(lua, a) != is_number_integer(lua, b)) { return false; }
         if (is_number_integer(lua, a)) {
-            int num_a = a.as<int>();
-            int num_b = b.as<int>();
+            const auto num_a = a.as<int64_t>();
+            const auto num_b = b.as<int64_t>();
             return num_a == num_b;
         } else {
             double num_a = a.as<double>();

@@ -52,6 +52,7 @@
 #include "overmap/overmapbuffer_registry.h"
 #include "player_activity.h"
 #include "player_helpers.h"
+#include "requirements.h"
 #include "scenario.h"
 #include "sqlite3.h"
 #include "state_helpers.h"
@@ -74,8 +75,10 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -3339,6 +3342,57 @@ static void run_serde_test(sol::state& lua, sol::table original) {
     REQUIRE(eq);
 }
 
+/// A type can have serialize() and still not be readable, such as one without a constructor.
+TEST_CASE("each type that can be saved is read again or left out of the save", "[lua]") {
+    auto lua = make_lua_state();
+    const auto types =
+        lua.safe_script(R"(
+        local found = {}
+        for name, kind in pairs(_G) do
+            local ok, serialize = pcall(function() return kind.serialize end)
+            if ok and serialize then
+                local made, value = pcall(function() return kind.new() end)
+                found[name] = made and value or false
+            end
+        end
+        return found
+    )")
+            .get<sol::table>();
+    auto made = std::map<std::string, sol::object>{
+        {"Effect", sol::make_object(lua, effect())},
+        {"RequirementData", sol::make_object(lua, requirement_data())},
+        {"PointCoord",
+         sol::make_object(lua, cata::detail::lua_coords::to_lua(point_bub_ms(13, 37)))},
+        {"TripointCoord",
+         sol::make_object(lua, cata::detail::lua_coords::to_lua(tripoint_abs_omt(1, 2, 3)))},
+    };
+    auto names = std::set<std::string>{};
+    types.for_each([&](const sol::object& name, const sol::object& value) {
+        names.insert(name.as<std::string>());
+        if (value.get_type() == sol::type::userdata) { made[name.as<std::string>()] = value; }
+    });
+    for (const auto* const known : {"Effect", "RequirementData", "Mission", "Point"}) {
+        CAPTURE(known);
+        CHECK(names.contains(known));
+    }
+    for (const auto& name : names) {
+        CAPTURE(name);
+        // A new type without a constructor needs a value above.
+        REQUIRE(made.contains(name));
+        const auto stored = lua.create_table_with("value", made.at(name), "kept", 1);
+        auto lost = std::vector<cata::lua_loss>{};
+        const auto data = serialize_wrapper([&](JsonOut& out) {
+            lost = cata::write_lua_table(stored, out);
+        });
+        CAPTURE(data, cata::list_of_losses(lost));
+        const auto got = lua.create_table();
+        deserialize_wrapper(
+            [&](JsonIn& in) { CHECK(cata::read_lua_table(got, in.get_object()).empty()); }, data);
+        CHECK(got["kept"].get<int>() == 1);
+        CHECK(got["value"].valid() == lost.empty());
+    }
+}
+
 TEST_CASE("catalua_table_serde", "[lua]") {
     sol::state lua = make_lua_state();
     sol::table t = lua.create_table();
@@ -3376,6 +3430,8 @@ TEST_CASE("catalua_table_serde", "[lua]") {
         t["inner"] = inner;
         t["kept"] = 1;
         t["text"] = "한글";
+        t["largest"] = -std::numeric_limits<double>::max();
+        t["mission"] = lua.safe_script("return Mission.new()").get<sol::object>();
         t["infinity"] = -std::numeric_limits<double>::infinity();
         t[std::numeric_limits<double>::infinity()] = 3;
         t["callback"] = lua.safe_script("return function() end").get<sol::object>();

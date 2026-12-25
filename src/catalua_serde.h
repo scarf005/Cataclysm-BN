@@ -15,7 +15,6 @@ namespace cata
 struct lua_loss {
     /// The keys that lead to it.
     std::string path;
-    /// Empty if a message told it already.
     std::string reason;
 };
 

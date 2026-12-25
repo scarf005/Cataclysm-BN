@@ -119,6 +119,7 @@
 #include <span>
 #include <sstream>
 #include <stack>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -3691,6 +3692,10 @@ void mission::deserialize( JsonIn &jsin )
 
 void mission::serialize( JsonOut &json ) const
 {
+    if( type == nullptr ) {
+        // Mission.new() of a script makes one.
+        throw std::runtime_error( "a mission without a type cannot be saved" );
+    }
     json.start_object();
 
     json.member( "type_id", type->id );

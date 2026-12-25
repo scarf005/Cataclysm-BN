@@ -11,6 +11,7 @@
 #include <iterator>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -266,7 +267,10 @@ bool save_world_lua_state( const world *world, const std::string &path )
                 continue;
             }
             jsout.member( mod.str() );
-            if( const auto lost = write_lua_table( t[mod.str()], jsout ); !lost.empty() ) {
+            const auto lost = write_lua_table( t[mod.str()], jsout );
+            // Once is enough, because a mod can keep such a value for the whole game.
+            static auto told = std::set<std::string> {};
+            if( !lost.empty() && told.insert( world->info->folder_path() + "/" + mod.str() ).second ) {
                 debugmsg( "The mod %s stores values that no save can hold.  They are not saved:%s",
                           mod.str(), list_of_losses( lost ) );
             }
@@ -291,7 +295,7 @@ bool load_world_lua_state( const world *world, const std::string &path )
         auto is_damaged = false;
 
         for( const mod_id &mod : mods ) {
-            if( !jsobj.has_object( mod.str() ) ) {
+            if( !jsobj.has_member( mod.str() ) ) {
                 // Mod could have been added to existing save
                 continue;
             }
@@ -299,8 +303,16 @@ bool load_world_lua_state( const world *world, const std::string &path )
                 // Trying to load without the mod
                 continue;
             }
-            JsonObject mod_obj = jsobj.get_object( mod.str() );
-            if( const auto lost = read_lua_table( t[mod.str()], mod_obj ); !lost.empty() ) {
+            const auto lost = [&]() -> std::vector<lua_loss> {
+                try
+                {
+                    return read_lua_table( t[mod.str()], jsobj.get_object( mod.str() ) );
+                } catch( const std::exception &err )
+                {
+                    return { { .path = "game.mod_storage", .reason = err.what() } };
+                }
+            }();
+            if( !lost.empty() ) {
                 is_damaged = true;
                 debugmsg( "Values that the mod %s stored cannot be read.  The next save goes on without them, and keeps a copy of %s:%s",
                           mod.str(), path, list_of_losses( lost ) );

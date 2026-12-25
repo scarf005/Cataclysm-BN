@@ -9,6 +9,7 @@
 #include "client_screen_support.h"
 #include "debug.h"
 #include "dimension_info.h"
+#include "effect.h"
 #include "filesystem.h"
 #include "fresh_world.h"
 #include "game.h"
@@ -100,6 +101,15 @@ struct held_file {
 
     std::string path;
 };
+
+/// As the menu does.
+auto open_again() -> void {
+    auto* const world = g->get_active_world();
+    const auto save = save_t::from_save_id(get_avatar().get_save_id());
+    REQUIRE(world->ready_to_load(save.decoded_name()));
+    world->reopen();
+    REQUIRE(g->load(save));
+}
 
 /// The popups of an action, without the places where their lines break.
 auto popups_of(const std::function<void()>& action) -> std::string {
@@ -214,16 +224,28 @@ TEST_CASE(
     storage["callback"] = stored.lua().safe_script("return function() end").get<sol::object>();
     storage["inner"] =
         stored.lua().create_table_with("kept", 7, "nan", std::numeric_limits<double>::quiet_NaN());
+    // It has serialize(), but a load cannot make a new one.
+    storage["effect"] =
+        effect(&efftype_id("bleed").obj(), 1_minutes, body_part_torso, 1, calendar::turn);
     const auto told = capture_debugmsg_during([] { CHECK(g->save(false)); });
-    for (const auto& part : {stored.mod.c_str(), "speed", "callback", "inner.nan"}) {
+    for (const auto& part : {stored.mod.c_str(), "speed", "callback", "inner.nan", "effect"}) {
         CAPTURE(part, told);
         CHECK(told.contains(part));
     }
+    // Not again at every save.
+    CHECK(g->save(false));
 
+    const auto from_menu = GENERATE(false, true);
+    CAPTURE(from_menu);
     stored.clear();
     get_avatar().name = "playing";
-    quickload();
+    if (from_menu) {
+        open_again();
+    } else {
+        quickload();
+    }
     CHECK(get_avatar().name == "saved");
+    CHECK_FALSE(stored.table()["effect"].valid());
     storage = stored.table();
     CHECK(storage["big"].get<int64_t>() == int64_t{1} << 31);
     CHECK_FALSE(storage["speed"].valid());
@@ -248,6 +270,12 @@ TEST_CASE(
         + pair("least", R"({"type":"float","data":-inf},)")
         + pair("ratio", R"({"type":"float","data":-nan},)") + pair("callback", "{},")
         + pair("self", R"({"type":"lua_table","data":null},)")
+        + pair("effect", R"({"type":"userdata","kind":"Effect","data":{"eff_type":"bleed"}},)")
+        + pair("gone", R"({"type":"userdata","kind":"NoSuchType","data":{"a":1}},)")
+        + pair("odd", R"({"type":"userdata","kind":"no such type","data":1},)")
+        + pair("wrong", R"({"type":"userdata","kind":"Point","data":"x"},)")
+        + pair("list", R"({"type":"lua_table","data":{"entries":5}},)")
+        + pair("later", R"({"type":"of_a_later_version","data":[1]},)")
         + pair("text", R"({"type":"string","data":"\"type\":\"float\",\"data\":inf"})") + "]}}";
     const auto path = own.file("lua_state.json");
     put(path, old);
@@ -255,7 +283,9 @@ TEST_CASE(
     get_avatar().name = "playing";
     const auto told = capture_debugmsg_during(quickload);
     CHECK(get_avatar().name == "saved");
-    for (const auto& part : {stored.mod.c_str(), "speed", "least", "ratio", "callback", "self"}) {
+    for (const auto& part :
+         {stored.mod.c_str(), "speed", "least", "ratio", "callback", "self", "effect", "gone",
+          "odd", "wrong", "list", "later"}) {
         CAPTURE(part, told);
         CHECK(told.contains(part));
     }

@@ -73,52 +73,23 @@ auto try_serialize_lua_coord( const sol::object &val, JsonOut &jsout ) -> bool
     return false;
 }
 
-auto deserialize_lua_point_coord_data( const JsonObject &data ) ->
-std::optional<detail::lua_coords::lua_point_coord>
+template <typename Coord>
+struct coord_parts {
+    coords::origin origin;
+    coords::scale scale;
+    Coord raw;
+};
+
+template <typename Coord>
+auto read_coord_parts( const JsonObject &data ) -> coord_parts<Coord>
 {
     const auto origin = detail::lua_coords::parse_origin( data.get_string( "origin" ) );
     const auto scale = detail::lua_coords::parse_scale( data.get_string( "scale" ) );
-    if( !origin || !scale ) {
-        debugmsg( "Failed to deserialize PointCoord: invalid coordinate kind." );
-        return std::nullopt;
+    auto raw = Coord{};
+    if( !origin || !scale || !data.read( "raw", raw ) ) {
+        throw std::runtime_error( "invalid coordinate" );
     }
-
-    auto raw = point{};
-    if( !data.read( "raw", raw ) ) {
-        debugmsg( "Failed to deserialize PointCoord: missing raw coordinate." );
-        return std::nullopt;
-    }
-
-    try {
-        return detail::lua_coords::make_point_coord( *origin, *scale, raw );
-    } catch( const std::exception &err ) {
-        debugmsg( "Failed to deserialize PointCoord: %s", err.what() );
-        return std::nullopt;
-    }
-}
-
-auto deserialize_lua_tripoint_coord_data( const JsonObject &data ) ->
-std::optional<detail::lua_coords::lua_tripoint_coord>
-{
-    const auto origin = detail::lua_coords::parse_origin( data.get_string( "origin" ) );
-    const auto scale = detail::lua_coords::parse_scale( data.get_string( "scale" ) );
-    if( !origin || !scale ) {
-        debugmsg( "Failed to deserialize TripointCoord: invalid coordinate kind." );
-        return std::nullopt;
-    }
-
-    auto raw = tripoint{};
-    if( !data.read( "raw", raw ) ) {
-        debugmsg( "Failed to deserialize TripointCoord: missing raw coordinate." );
-        return std::nullopt;
-    }
-
-    try {
-        return detail::lua_coords::make_tripoint_coord( *origin, *scale, raw );
-    } catch( const std::exception &err ) {
-        debugmsg( "Failed to deserialize TripointCoord: %s", err.what() );
-        return std::nullopt;
-    }
+    return { .origin = *origin, .scale = *scale, .raw = raw };
 }
 
 auto deserialize_lua_coord( sol::state_view lua, const JsonObject &jo,
@@ -126,17 +97,13 @@ auto deserialize_lua_coord( sol::state_view lua, const JsonObject &jo,
 {
     const auto data = jo.get_object( "data" );
     if( kind == point_coord_kind ) {
-        const auto coord = deserialize_lua_point_coord_data( data );
-        if( coord ) {
-            return sol::make_object( lua, *coord );
-        }
-    } else if( kind == tripoint_coord_kind ) {
-        const auto coord = deserialize_lua_tripoint_coord_data( data );
-        if( coord ) {
-            return sol::make_object( lua, *coord );
-        }
+        const auto parts = read_coord_parts<point>( data );
+        return sol::make_object( lua, detail::lua_coords::make_point_coord( parts.origin, parts.scale,
+                                 parts.raw ) );
     }
-    return sol::nil;
+    const auto parts = read_coord_parts<tripoint>( data );
+    return sol::make_object( lua, detail::lua_coords::make_tripoint_coord( parts.origin, parts.scale,
+                             parts.raw ) );
 }
 
 } // namespace
@@ -168,75 +135,30 @@ auto name_of_key( const sol::object &key ) -> std::string
     }
 }
 
-auto is_lua_coord( const sol::object &val ) -> bool
+struct lua_table_reader {
+    /// The keys that lead to the current value.
+    std::string path;
+    std::vector<lua_loss> lost;
+};
+
+/// A later line of an error shows the file or the stack of the script.
+auto first_line( const std::string &text ) -> std::string
 {
-    return val.is<detail::lua_coords::lua_point_coord>() ||
-           val.is<detail::lua_coords::lua_tripoint_coord>();
+    const auto line = text.substr( 0, text.find( '\n' ) );
+    return line.empty() ? "unknown error" : line;
 }
 
-/// Scripts can keep any bytes in a string.
-auto is_text( const std::string &val ) -> bool
+auto check_result( const sol::protected_function_result &result ) -> void
 {
-    if( std::ranges::all_of( val, []( const char c ) { return static_cast<unsigned char>( c ) < 0x80; } ) ) {
-        return true;
-    }
-    auto trial = std::stringstream{};
-    JsonOut( trial ).write( val );
-    try {
-        return JsonIn( trial ).get_string() == val;
-    } catch( const JsonError & ) {
-        return false;
-    }
-}
-
-/// Why no later load could read it, or an empty text.
-auto why_not_saved( const sol::object &val, const std::vector<sol::table> &stack ) -> std::string
-{
-    switch( val.get_type() ) {
-        case sol::type::boolean:
-            return {};
-        case sol::type::string:
-            return is_text( val.as<std::string>() ) ? "" : "JSON has only text in UTF-8.";
-        case sol::type::number:
-            return std::isfinite( val.as<double>() ) ? "" : "JSON has no infinity and no NaN.";
-        case sol::type::table:
-            return std::ranges::contains( stack, val.as<sol::table>() ) ?
-                   "Tried to serialize recursive table structure." : "";
-        case sol::type::userdata: {
-            const auto luna_type = get_luna_type( val );
-            if( !luna_type ) {
-                return "Tried to serialize usertype that was not registered with luna.";
-            }
-            if( is_lua_coord( val ) ) {
-                return {};
-            }
-            const sol::protected_function serialize_func = val.as<sol::table>()["serialize"];
-            if( !serialize_func ) {
-                return "Tried to serialize usertype that does not allow serialization.";
-            }
-            // A failure in the middle would leave a file that is no JSON.
-            try {
-                auto trial = std::stringstream{};
-                auto trial_out = JsonOut( trial );
-                const sol::protected_function_result res = serialize_func( val, trial_out );
-                if( !res.valid() ) {
-                    const sol::error err = res;
-                    throw std::runtime_error( err.what() );
-                }
-                JsonIn( trial ).skip_value();
-            } catch( const std::exception &err ) {
-                return string_format( "Failed to serialize type '%s': %s", *luna_type, err.what() );
-            }
-            return {};
-        }
-        default:
-            return "Unsupported type encountered when serializing Lua table.";
+    if( !result.valid() ) {
+        const sol::error err = result;
+        throw std::runtime_error( err.what() );
     }
 }
 
 auto write_table( const sol::table &t, lua_table_writer &out ) -> void;
 
-/// Call it only for what why_not_saved() has nothing against.
+/// Throws at a value that has no form in JSON. What it wrote until then is no JSON.
 auto write_object( const sol::object &val, lua_table_writer &out ) -> void
 {
     auto &jsout = out.jsout;
@@ -275,20 +197,89 @@ auto write_object( const sol::object &val, lua_table_writer &out ) -> void
             break;
         }
         case sol::type::userdata: {
+            const auto luna_type = get_luna_type( val );
+            if( !luna_type ) {
+                throw std::runtime_error( "Tried to serialize usertype that was not registered with luna." );
+            }
             if( try_serialize_lua_coord( val, jsout ) ) {
                 break;
             }
-            jsout.member_as_string( "type", "userdata" );
-            jsout.member_as_string( "kind", *get_luna_type( val ) );
-            jsout.member( "data" );
             const sol::protected_function serialize_func = val.as<sol::table>()["serialize"];
-            serialize_func( val, jsout );
+            if( !serialize_func ) {
+                throw std::runtime_error( "Tried to serialize usertype that does not allow serialization." );
+            }
+            jsout.member_as_string( "type", "userdata" );
+            jsout.member_as_string( "kind", *luna_type );
+            jsout.member( "data" );
+            check_result( serialize_func( val, jsout ) );
             break;
         }
         default:
-            break;
+            throw std::runtime_error( "Unsupported type encountered when serializing Lua table." );
     }
     jsout.end_object();
+}
+
+auto deserialize_lua_object( sol::state_view lua, const JsonObject &jo,
+                             lua_table_reader &in ) -> sol::object;
+
+/// Most values are plain, and need no proof.
+auto is_plain( const sol::object &val ) -> bool
+{
+    switch( val.get_type() ) {
+        case sol::type::boolean:
+            return true;
+        case sol::type::number:
+            return std::abs( val.as<double>() ) < 1e15;
+        case sol::type::string:
+            return std::ranges::all_of( val.as<std::string>(), []( const char c ) {
+                return static_cast<unsigned char>( c ) < 0x80;
+            } );
+        default:
+            return false;
+    }
+}
+
+/// Why no later load could read it, or an empty text. Writes the value and reads it back, so that a
+/// type needs no entry here. The values of a table have their own turn.
+auto why_not_saved( const sol::object &val, const std::vector<sol::table> &stack ) -> std::string
+{
+    if( val.get_type() == sol::type::table ) {
+        return std::ranges::contains( stack, val.as<sol::table>() ) ?
+               "Tried to serialize recursive table structure." : "";
+    }
+    if( is_plain( val ) ) {
+        return {};
+    }
+    if( val.get_type() == sol::type::number && !std::isfinite( val.as<double>() ) ) {
+        return "JSON has no infinity and no NaN.";
+    }
+    try {
+        auto text = std::stringstream{};
+        auto jsout = JsonOut( text );
+        auto out = lua_table_writer{ .jsout = jsout, .stack = {}, .path = {}, .lost = {} };
+        write_object( val, out );
+        auto jsin = JsonIn( text );
+        const auto json = jsin.get_object();
+        auto in = lua_table_reader{};
+        const auto again = deserialize_lua_object( val.lua_state(), json, in );
+        const auto is_same = [&] {
+            switch( val.get_type() )
+            {
+                case sol::type::number: {
+                    const auto number = val.as<double>();
+                    return std::abs( again.as<double>() - number ) <= std::abs( number ) * 1e-9;
+                }
+                case sol::type::string:
+                    return again.as<std::string>() == val.as<std::string>();
+                default:
+                    return true;
+            }
+        }();
+        return is_same ? "" : "A load would read another value.";
+    } catch( const std::exception &err ) {
+        return first_line( err.what() );
+    }
 }
 
 auto write_table( const sol::table &t, lua_table_writer &out ) -> void
@@ -343,7 +334,7 @@ auto list_of_losses( const std::vector<lua_loss> &lost ) -> std::string
     constexpr auto max_shown = size_t{ 10 };
     auto list = std::string{};
     for( const auto &loss : lost | std::views::take( max_shown ) ) {
-        list += "\n" + loss.path + ( loss.reason.empty() ? "" : ": " + loss.reason );
+        list += "\n" + loss.path + ": " + loss.reason;
     }
     return lost.size() <= max_shown ? list :
            list + string_format( "\nand %d more", lost.size() - max_shown );
@@ -367,21 +358,14 @@ auto without_bare_numbers( std::string text ) -> std::string
     return text;
 }
 
+static auto read_table( sol::table t, const JsonObject &obj, lua_table_reader &in ) -> void;
+
 namespace
 {
 
-struct lua_table_reader {
-    /// The keys that lead to the current value.
-    std::string path;
-    std::vector<lua_loss> lost;
-};
-
-} // namespace
-
-static auto read_table( sol::table t, const JsonObject &obj, lua_table_reader &in ) -> void;
-
-static sol::object
-deserialize_lua_object( sol::state_view lua, const JsonObject &jo, lua_table_reader &in )
+/// Throws at whatever it cannot read. The caller loses only this value.
+auto deserialize_lua_object( sol::state_view lua, const JsonObject &jo,
+                             lua_table_reader &in ) -> sol::object
 {
     std::string entry_type = jo.get_member( "type" );
     if( entry_type == "string" ) {
@@ -402,7 +386,7 @@ deserialize_lua_object( sol::state_view lua, const JsonObject &jo, lua_table_rea
         read_table( new_table, data, in );
         return new_table;
     } else if( entry_type == bare_number_type ) {
-        return sol::nil;
+        throw std::runtime_error( "JSON has no infinity and no NaN." );
     } else if( entry_type == "userdata" ) {
         std::string kind = jo.get_member( "kind" );
         if( kind == point_coord_kind || kind == tripoint_coord_kind ) {
@@ -410,48 +394,34 @@ deserialize_lua_object( sol::state_view lua, const JsonObject &jo, lua_table_rea
         }
         JsonIn &data_raw = *jo.get_raw( "data" );
         // Horrible hack ahead
-        std::string script = string_format( "return %s.new()", kind );
-        sol::protected_function_result res = lua.script( script, "deserialize_init", sol::load_mode::any );
-        if( res.status() != sol::call_status::ok ) {
-            debugmsg( "Failed to init container for deserializable type '%s'", kind );
-        } else {
-            sol::object obj = res;
-            sol::table obj_table = obj.as<sol::table>();
-            if( !obj_table ) {
-                debugmsg( "Failed to init container for deserializable type '%s'", kind );
-            } else {
-                sol::protected_function deserialize_func = obj_table["deserialize"];
-                if( !deserialize_func ) {
-                    debugmsg( "Failed to deserialize type '%s': not deserializable.", kind );
-                } else {
-                    sol::protected_function_result res = deserialize_func( obj, data_raw );
-                    if( res.status() != sol::call_status::ok ) {
-                        sol::error err = res;
-                        debugmsg( "Failed to deserialize type '%s': %s", kind, err.what() );
-                    } else {
-                        return obj;
-                    }
-                }
-            }
+        const std::string script = string_format( "return %s.new()", kind );
+        const auto made = lua.safe_script( script, sol::script_pass_on_error, "deserialize_init" );
+        check_result( made );
+        const sol::object obj = made;
+        const sol::protected_function deserialize_func = obj.as<sol::table>()["deserialize"];
+        if( !deserialize_func ) {
+            throw std::runtime_error( string_format( "type '%s' has no deserialize()", kind ) );
         }
-    } else {
-        debugmsg( "Deserialization of record type '%s' is not implemented.", entry_type );
+        check_result( deserialize_func( obj, data_raw ) );
+        return obj;
     }
-    return sol::nil;
+    throw std::runtime_error( string_format( "unknown type '%s'", entry_type ) );
 }
+
+} // namespace
 
 static auto read_table( sol::table t, const JsonObject &obj, lua_table_reader &in ) -> void
 {
     sol::state_view lua( t.lua_state() );
 
-    if( !obj.has_array( "entries" ) ) {
+    // An empty table has none.
+    if( !obj.has_member( "entries" ) ) {
         return;
     }
 
     JsonArray arr = obj.get_array( "entries" );
     if( arr.size() % 2 != 0 ) {
-        debugmsg( "invalid array size %d", arr.size() );
-        in.lost.push_back( { .path = in.path, .reason = {} } );
+        in.lost.push_back( { .path = in.path, .reason = "a key has no value" } );
         return;
     }
     const auto path = in.path;
@@ -463,19 +433,11 @@ static auto read_table( sol::table t, const JsonObject &obj, lua_table_reader &i
             // A broken key leaves the value unread.
             jo_val.allow_omitted_members();
             const auto key = deserialize_lua_object( lua, jo_key, in );
-            if( key.valid() ) {
-                in.path = path + ( path.empty() ? "" : "." ) + name_of_key( key );
-                const auto val = deserialize_lua_object( lua, jo_val, in );
-                if( val.valid() ) {
-                    t.set( key, val );
-                    continue;
-                }
-            }
-            in.lost.push_back( { .path = in.path, .reason = {} } );
-        } catch( const JsonError &err ) {
-            // Only this pair is lost. The rest of the text shows the file.
-            const auto reason = std::string( err.what() );
-            in.lost.push_back( { .path = in.path, .reason = reason.substr( 0, reason.find( '\n' ) ) } );
+            in.path = path + ( path.empty() ? "" : "." ) + name_of_key( key );
+            t.set( key, deserialize_lua_object( lua, jo_val, in ) );
+        } catch( const std::exception &err ) {
+            // Only this pair is lost.
+            in.lost.push_back( { .path = in.path, .reason = first_line( err.what() ) } );
         }
     }
     in.path = path;
