@@ -29,6 +29,7 @@
 #include "utils/string_formatter.h"
 #include "string_input_popup.h"
 #include "translations.h"
+#include "utils/unread_files.h"
 #include "type_id_implement.h"
 #include "ui.h"
 #include "value_ptr.h"
@@ -44,6 +45,7 @@
 #include <iterator>
 #include <mutex>
 #include <ranges>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -1605,16 +1607,6 @@ void zone_manager::deserialize( JsonIn &jsin )
     // Those of the character before must not stay if the file has something else than a list.
     zones.clear();
     jsin.read( zones, true );
-    zones.erase( std::remove_if( zones.begin(), zones.end(),
-    [this]( const zone_data & it ) -> bool {
-        const zone_type_id zone_type = it.get_type();
-        const bool is_valid = has_type( zone_type );
-
-        if( !is_valid ) debugmsg( "Invalid zone type: %s", zone_type.c_str() );
-
-        return !is_valid;
-    } ),
-    zones.end() );
 }
 
 void zone_data::serialize( JsonOut &json ) const
@@ -1694,9 +1686,26 @@ bool zone_manager::save_zones()
 
 void zone_manager::load_zones()
 {
-    g->get_active_world()->read_from_player_file_json( ".zones.json", [&]( JsonIn & jsin ) {
-        deserialize( jsin );
+    g->get_active_world()->read_from_player_file( ".zones.json", [&]( std::istream & fin ) {
+        try {
+            auto jsin = JsonIn( fin, ".zones.json" );
+            deserialize( jsin );
+            check_read_to_end( fin, ".zones.json" );
+        } catch( const JsonError &err ) {
+            throw std::runtime_error( string_format(
+                                          _( "%s\n\nZones that came after the damage may be missing.  The next time that the zones are saved, a copy of the damaged file is kept." ),
+                                          err.what() ) );
+        }
     }, true );
+    // Also those that were read before the damage.
+    std::erase_if( zones, [this]( const zone_data & it ) {
+        const auto type = it.get_type();
+        if( has_type( type ) ) {
+            return false;
+        }
+        debugmsg( "Invalid zone type: %s", type.c_str() );
+        return true;
+    } );
     revert_vzones();
     added_vzones.clear();
     changed_vzones.clear();

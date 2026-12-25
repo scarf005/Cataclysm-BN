@@ -822,3 +822,33 @@ TEST_CASE("a damaged memorial log is made again from its lines", "[save][load][u
         CHECK(bytes(path) == log);
     }
 }
+
+/// The types are checked after the load, which the damage ended before.
+TEST_CASE("the zones before the damage are loaded and checked", "[save][load][unread_files]") {
+    const auto own = saved_game();
+    auto& zones = zone_manager::get_manager();
+    const auto cleanup = on_out_of_scope([] { zone_manager::reset_manager(); });
+    zone_manager::reset_manager();
+    const auto at = tripoint_abs_ms(1, 2, 0);
+    const auto type = zone_type_id("NO_AUTO_PICKUP");
+    zones.add("first", type, faction_id("your_followers"), false, true, at, at);
+    REQUIRE(zones.save_zones());
+    const auto path = own.file(".zones.json");
+    const auto list = bytes(path);
+    const auto good = list.substr(1, list.rfind(']') - 1);
+    auto unknown = good;
+    unknown.replace(unknown.find(type.str()), type.str().size(), "GONE_TYPE");
+    const auto damaged = "[" + good + "," + unknown + "," + good.substr(0, good.size() / 2);
+    put(path, damaged);
+
+    const auto told = capture_debugmsg_during([&] { zones.load_zones(); });
+    CAPTURE(told);
+    CHECK(zones.size() == 1);
+    CHECK(zones.has(type, at));
+    CHECK(told.contains("GONE_TYPE"));
+    CHECK(told.contains(fs::path(path).filename().string()));
+    CHECK(told.contains("Zones that came after the damage may be missing"));
+    CHECK(zones.save_zones());
+    CHECK(bytes(path + ".unreadable") == damaged);
+    CHECK(capture_debugmsg_during([&] { zones.load_zones(); }).empty());
+}
