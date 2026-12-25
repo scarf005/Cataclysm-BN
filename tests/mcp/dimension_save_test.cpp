@@ -515,6 +515,30 @@ TEST_CASE("each dimension keeps its unique specials over a load", "[dimension][s
     check();
 }
 
+/// The save makes an overmap that has nothing but a note. The unique specials that stand on it were
+/// not in the record, which was written before, so each could be placed a second time.
+TEST_CASE("a save records the unique specials of overmaps that it makes", "[dimension][save]") {
+    clear_all_state();
+    const auto place = format_world(save_format::V2_COMPRESSED_SQLITE3);
+    REQUIRE(g->save(false));
+    auto& home = get_overmapbuffer(dimension_id());
+    home.add_note(tripoint_abs_omt(OMAPX * 5 + 10, 20, 0), "far");
+    // The overmap goes from memory before it is saved, and the note does not.
+    home.clear();
+    REQUIRE(home.unique_specials().empty());
+
+    REQUIRE(g->save(false));
+    auto placed = home.unique_specials();
+    REQUIRE_FALSE(placed.empty());
+    g->setup(false);
+    REQUIRE(g->load(save_t::from_save_id(get_avatar().get_save_id())));
+
+    for (const auto& id : placed) {
+        CAPTURE(id);
+        CHECK(home.contains_unique_special(overmap_special_id(id)));
+    }
+}
+
 /// A character for whom the dimension is new is refused at its door. What another character found
 /// there still exists.
 TEST_CASE("a refused visit keeps the unique specials of a dimension", "[dimension][save]") {

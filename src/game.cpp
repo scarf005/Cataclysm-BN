@@ -1655,8 +1655,8 @@ bool game::cleanup_at_end()
                 // Queued squares can add notes, which the server does not take while a save is open.
                 submap_loader.drain_lazy_loads();
                 world->start_save_tx();
-                // The missions and factions, the artifacts, and the maps with the NPCs in them.
-                if( save_factions_missions_npcs() && save_artifacts() && save_maps() ) {
+                // The maps with the NPCs in them, the missions and factions, and the artifacts.
+                if( save_maps() && save_factions_missions_npcs() && save_artifacts() ) {
                     world->commit_save_tx();
                     world_saved = true;
                 }
@@ -4521,9 +4521,11 @@ bool game::save( bool quitting )
     try {
         cata::run_on_game_save_hooks( *DynamicDataLoader::get_instance().lua );
         reset_save_ids( time( nullptr ), quitting );
-        if( !save_factions_missions_npcs() ||
+        // The maps first: the save makes overmaps that only have notes, and what they place goes into
+        // the two files after them.
+        if( !save_maps() ||
+            !save_factions_missions_npcs() ||
             !save_artifacts() ||
-            !save_maps() ||
             !save_player_data() ||
             !get_auto_pickup().save_character() ||
             !get_auto_notes_settings().save() ||
