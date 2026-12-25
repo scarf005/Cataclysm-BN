@@ -298,7 +298,7 @@ auto server::on_own_thread(const std::string_view call) const -> bool {
     if (std::this_thread::get_id() == thread_) { return true; }
     const auto text = "mcp: bug: " + std::string(call) + " was called off the game thread";
     std::cerr << text << std::endl;
-#ifndef __OPTIMIZE__
+#if !defined(__OPTIMIZE__) || defined(CATA_THROW_ON_BUG)
     throw std::logic_error(text);
 #else
     return false;

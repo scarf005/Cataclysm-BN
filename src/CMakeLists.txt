@@ -188,21 +188,37 @@ if (MCP)
     # The Lua bindings have other options.
     set(precompiled ${CATACLYSM_BN_SOURCES})
     list(REMOVE_ITEM precompiled ${CATALUA_BINDINGS_SOURCES})
-    # A build without optimization spends most of its test time in a few files: the caches of the map
-    # and the body of a character. Optimize only those, so that the rest still compiles fast.
-    option(CATA_HOT_O1 "Compile the files where the time goes with -O1 in builds that use -O0." ON)
+    # The tests of a build without optimization spend most of their time in the game itself. "hot" is
+    # only the caches of the map and the body of a character, so that the rest still compiles fast.
+    set(CATA_O1 all CACHE STRING "Files of the game that get -O1 in builds that use -O0: none, hot or all.")
+    set_property(CACHE CATA_O1 PROPERTY STRINGS none hot all)
+    if (NOT CATA_O1 MATCHES "^(none|hot|all)$")
+        message(FATAL_ERROR "CATA_O1 is \"${CATA_O1}\", but it has to be none, hot or all.")
+    elseif (DEFINED CATA_HOT_O1 AND NOT CATA_HOT_O1)
+        message(FATAL_ERROR "CATA_HOT_O1 is gone. Use -UCATA_HOT_O1 -DCATA_O1=none.")
+    endif ()
     set(hot)
     # libstdc++ checks indexes and the like by itself only without optimization.
     set(hot_options -O1 -D_GLIBCXX_ASSERTIONS)
     string(TOUPPER "${CMAKE_BUILD_TYPE}" build_type)
-    if (CATA_HOT_O1 AND NOT MSVC AND CMAKE_CXX_FLAGS_${build_type} MATCHES "-O0")
-        foreach (name character character_turn creature game/bodypart map/lightmap map/map map/mapbuffer
-                map/submap morale mutation compute/gpu_lm compute/gpu_transparency)
-            list(APPEND hot ${CMAKE_SOURCE_DIR}/src/${name}.cpp)
-        endforeach ()
+    if (NOT MSVC AND CMAKE_CXX_FLAGS_${build_type} MATCHES "-O0")
+        if (CATA_O1 STREQUAL "all")
+            set(hot ${precompiled})
+            # The files of the Lua interface are mostly templates and stay as they are.
+            list(FILTER hot EXCLUDE REGEX "/src/catalua")
+        elseif (CATA_O1 STREQUAL "hot")
+            foreach (name character character_turn creature game/bodypart map/lightmap map/map map/mapbuffer
+                    map/submap morale mutation compute/gpu_lm compute/gpu_transparency)
+                list(APPEND hot ${CMAKE_SOURCE_DIR}/src/${name}.cpp)
+            endforeach ()
+        endif ()
+    endif ()
+    if (hot)
         list(REMOVE_ITEM precompiled ${hot})
         # Without a precompiled header, this is all that they get.
         set_source_files_properties(${hot} PROPERTIES COMPILE_OPTIONS "${hot_options}")
+        # It only tells of a call from a wrong thread where it is optimized, as in a release.
+        set_source_files_properties(mcp/mcp_server.cpp PROPERTIES COMPILE_DEFINITIONS CATA_THROW_ON_BUG)
     endif ()
     cata_shared_pch(cataclysm-bn-game ${CMAKE_SOURCE_DIR}/pch/main_pch.cpp "${precompiled}")
     if (hot)
