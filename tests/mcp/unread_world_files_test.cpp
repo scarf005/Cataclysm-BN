@@ -1,3 +1,4 @@
+#include "auto_note.h"
 #include "avatar.h"
 #include "cached_options.h"
 #include "cata_utility.h"
@@ -23,6 +24,7 @@
 #include "options.h"
 #include "overmap/overmap_place.h"
 #include "state_helpers.h"
+#include "uistate.h"
 #include "world.h"
 #include "worldfactory.h"
 
@@ -851,4 +853,21 @@ TEST_CASE("the zones before the damage are loaded and checked", "[save][load][un
     CHECK(zones.save_zones());
     CHECK(bytes(path + ".unreadable") == damaged);
     CHECK(capture_debugmsg_during([&] { zones.load_zones(); }).empty());
+}
+
+/// Every new world. What the game had in memory was saved into it.
+TEST_CASE("a load without lists of the player has empty ones", "[save][load][unread_files]") {
+    const auto own = saved_game();
+    const auto state = restore_on_out_of_scope<uistatedata>(uistate);
+    auto& notes = get_auto_notes_settings();
+    const auto notes_before = restore_on_out_of_scope<auto_notes::auto_note_settings>(notes);
+    const auto seen = string_id<map_extra>("mx_minefield");
+    uistate.favorite_recipes = {recipe_id("water_clean")};
+    notes.set_discovered(seen);
+    for (const auto* const name : {"uistate.json", ".ano.json"}) {
+        REQUIRE(fs::remove(own.file(name)));
+    }
+    quickload();
+    CHECK(uistate.favorite_recipes.empty());
+    CHECK_FALSE(notes.was_discovered(seen));
 }

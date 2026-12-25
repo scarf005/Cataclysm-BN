@@ -505,6 +505,15 @@ bool is_valid_in_w_terrain( point p )
 /// The memorial log for any language, beside the one that BN reads.
 static constexpr auto log_lines_extension = ".log.jsonl";
 
+/// A world without the file must not get the favourite recipes of the world before.
+static auto load_uistate() -> void
+{
+    uistate = uistatedata();
+    g->get_active_world()->read_from_file_json( "uistate.json", []( JsonIn & jsin ) {
+        uistate.deserialize( jsin );
+    }, true );
+}
+
 static auto diary_file( const avatar &u ) -> std::string
 {
     return base64_encode( u.get_save_id() + "_diary" ) + ".json";
@@ -1036,6 +1045,7 @@ bool game::start_game()
         return false;
     }
     get_active_world()->allow_saves();
+    load_uistate();
     // A retry drops the overmaps, and with them this record of the world. Keep it as it was read,
     // without the specials of a failed try.
     const auto recorded_specials = get_overmapbuffer( current_dimension_id_ ).unique_specials()
@@ -4361,9 +4371,7 @@ bool game::load( const save_t &name )
     get_auto_notes_settings().load();   // Load character auto notes settings
     get_safemode().load_character(); // Load character safemode rules
     zone_manager::get_manager().load_zones(); // Load character world zones
-    get_active_world()->read_from_file_json( "uistate.json", []( JsonIn & jsin ) {
-        uistate.deserialize( jsin );
-    }, true );
+    load_uistate();
     reload_npcs();
     validate_npc_followers();
     validate_mounted_npcs();

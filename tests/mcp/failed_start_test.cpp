@@ -1,3 +1,4 @@
+#include "auto_note.h"
 #include "avatar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
@@ -18,9 +19,12 @@
 #include "rng.h"
 #include "state_helpers.h"
 #include "type_id.h"
+#include "uistate.h"
 #include "units.h"
+#include "utils/unread_files.h"
 #include "world.h"
 
+#include <set>
 #include <string>
 
 namespace {
@@ -236,4 +240,49 @@ TEST_CASE("a retried start drops the people of the first map", "[new_game][start
         CHECK(ACTIVE_OVERMAP_BUFFER.find_npc(id) != nullptr);
     }
     CHECK(zones.get_zones(members).size() == older_zones + 1);
+}
+
+/// The favourites of one world were saved into every world that was started after it. The start
+/// fails here, after it has read what the world has.
+TEST_CASE("a start takes no favourites from the world before", "[new_game][save][slow]") {
+    using namespace client_screen_test;
+    clear_all_state();
+    const auto state = restore_on_out_of_scope<uistatedata>(uistate);
+    auto& notes = get_auto_notes_settings();
+    const auto notes_before = restore_on_out_of_scope<auto_notes::auto_note_settings>(notes);
+    const auto favorite = recipe_id("water_clean");
+    const auto hidden = recipe_id("cudgel");
+    const auto seen = string_id<map_extra>("mx_minefield");
+    const auto start = [] {
+        save_empty_overmaps_around_start();
+        const auto failing = failing_start();
+        const auto screen = screen_guard{};
+        open_stack([] { CHECK_FALSE((g.get()->*native_member(start_game_member{}))()); },
+                   [](const snapshot_t& snapshot, const screen_view&) {
+                       return snapshot.context == "YESNO"
+                                ? choose(snapshot, no_row)
+                                : input_event(KEY_ESCAPE, input_event_t::keyboard);
+                   });
+    };
+    const auto first = format_world(save_format::V2_COMPRESSED_SQLITE3);
+    uistate = uistatedata{};
+    uistate.favorite_recipes = {favorite};
+    uistate.hidden_recipes = {hidden};
+    notes.set_discovered(seen);
+    REQUIRE(g->save(false));
+    {
+        const auto second = format_world(save_format::V2_COMPRESSED_SQLITE3);
+        start();
+        CHECK(uistate.favorite_recipes.empty());
+        CHECK(uistate.hidden_recipes.empty());
+        CHECK_FALSE(notes.was_discovered(seen));
+        REQUIRE(g->save(false));
+        const auto written = whole_file(second.info.folder_path() + "/uistate.json");
+        CHECK_FALSE(written.contains(favorite.str()));
+    }
+    // Another character of the first world has its favourites, but has seen nothing yet.
+    start();
+    CHECK(uistate.favorite_recipes == std::set{favorite});
+    CHECK(uistate.hidden_recipes == std::set{hidden});
+    CHECK_FALSE(notes.was_discovered(seen));
 }

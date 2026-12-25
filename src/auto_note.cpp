@@ -40,6 +40,7 @@ namespace auto_notes
 void auto_note_settings::clear()
 {
     autoNoteEnabled.clear();
+    discovered.clear();
 }
 
 bool auto_note_settings::save()
