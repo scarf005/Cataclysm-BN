@@ -140,6 +140,17 @@ TEST_CASE("a name that no save can have is refused before the game starts", "[ne
     }
 }
 
+/// The file of the save has such a name as it is. The menu decodes it if it can, and then finds no
+/// character of the name that comes out.
+TEST_CASE("a name that looks like the name of a save is refused", "[new_character]") {
+    const auto cleanup = new_character{};
+    const auto name = std::string("#Dave");
+    REQUIRE(save_t::from_base_path(save_t::from_save_id(name).base_path()).decoded_name() != name);
+    const auto result = create({.type = character_type::CUSTOM, .typed = name});
+    CHECK(result.refusals == 1);
+    CHECK(get_avatar().name == "Kestrel");
+}
+
 TEST_CASE("the longest name of a character starts a game", "[new_character]") {
     const auto cleanup = new_character{};
     const auto name = GENERATE(std::string(longest, 'a'), hangul(longest / 3));

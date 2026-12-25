@@ -121,6 +121,13 @@ auto accepted(const std::string& name, const std::string& fitting) -> bool {
 }
 
 auto character_accepted(const std::string& name, const std::string& world) -> bool {
+    // base64_encode() leaves such a name as it is, and the menu can decode it to another one.
+    if (name.starts_with('#')) {
+        popup(
+            _("The name of a character cannot start with #, because the names of save files do:\n%s"),
+            name);
+        return false;
+    }
     return accepted(name, fitting_character(name, on_disk(world)));
 }
 
