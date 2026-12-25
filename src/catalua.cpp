@@ -651,12 +651,12 @@ auto build_hook_entries( sol::state_view lua, std::string_view hook_name,
 }
 
 /// A script can put a function in the place of a table, or the other way round, without a new length
-/// of the list. The cached entries do not notice that.
+/// of the list. The cached entries do not notice that. A table with __call is a function, as it is
+/// for build_hook_entries().
 auto function_of_hook( const sol::object &hook ) -> sol::protected_function
 {
-    return hook.get_type() == sol::type::table ?
-           hook.as<sol::table>().get<sol::protected_function>( "fn" ) :
-           hook.as<sol::protected_function>();
+    return hook.is<sol::protected_function>() ? hook.as<sol::protected_function>() :
+           hook.as<sol::table>().get<sol::protected_function>( "fn" );
 }
 
 auto get_hook_entries( sol::state_view lua, std::string_view hook_name,

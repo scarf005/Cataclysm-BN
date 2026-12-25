@@ -3839,6 +3839,39 @@ TEST_CASE("lua_has_hooks_tracks_registered_entries", "[lua]") {
     CHECK(cata::has_hooks("on_creature_do_turn", {.state = &state}));
 }
 
+TEST_CASE("a hook can be a table that is callable", "[lua]") {
+    cata::lua_state state;
+    init_test_lua_hook_state(state);
+    sol::state& lua = state.lua;
+    lua.safe_script(R"(
+        calls = {}
+        local function callable(name)
+            return setmetatable({}, { __call = function(_, params)
+                calls[#calls + 1] = name
+                return name
+            end })
+        end
+        game.hooks.on_game_load = { callable("alone"), { fn = callable("in fn") } }
+    )");
+    const auto run = [&] {
+        return capture_debugmsg_during([&] {
+            cata::run_hooks("on_game_load", nullptr, {.state = &state});
+        });
+    };
+    CHECK(run().empty());
+    CHECK(lua["calls"][1].get_or(std::string{}) == "alone");
+    CHECK(lua["calls"][2].get_or(std::string{}) == "in fn");
+    // The list keeps its length, so the cached entries stay.
+    lua.safe_script(R"(
+        calls = {}
+        local hooks = game.hooks.on_game_load
+        hooks[1], hooks[2] = hooks[2], hooks[1]
+    )");
+    CHECK(run().empty());
+    CHECK(lua["calls"][1].get_or(std::string{}) == "in fn");
+    CHECK(lua["calls"][2].get_or(std::string{}) == "alone");
+}
+
 TEST_CASE("lua_hooks_order_and_chaining", "[lua]") {
     cata::lua_state state;
     init_test_lua_hook_state(state);
