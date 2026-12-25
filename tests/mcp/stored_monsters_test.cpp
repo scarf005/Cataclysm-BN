@@ -7,6 +7,7 @@
 #include "coordinates.h"
 #include "creature_tracker.h"
 #include "debug.h"
+#include "engine_client/message_feed.h"
 #include "filesystem.h"
 #include "fresh_world.h"
 #include "game.h"
@@ -16,6 +17,7 @@
 #include "map/field_type.h"
 #include "map/map.h"
 #include "map_helpers.h"
+#include "messages.h"
 #include "mongroup.h"
 #include "monster.h"
 #include "mtype.h"
@@ -505,9 +507,15 @@ TEST_CASE("a trip to another dimension ends the avatar's ride", "[monster][dimen
     const auto home = horse.abs_pos();
     const auto spot = you.bub_pos();
     clear_items(spot.z());
+    const auto told = "You leave your " + horse.get_name() + " behind.";
+    Messages::clear_messages();
 
     REQUIRE(two.go(two.id));
 
+    // The test binary keeps messages in a feed of its own.
+    CHECK(std::ranges::any_of(Messages::feed_since({}), [&](const auto& entry) {
+        return entry.text.find(told) != std::string::npos;
+    }));
     CHECK_FALSE(you.is_mounted());
     CHECK(you.mounted_creature.get() == nullptr);
     clear_items(spot.z());

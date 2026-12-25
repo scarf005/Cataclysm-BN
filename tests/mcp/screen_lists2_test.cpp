@@ -34,7 +34,20 @@ template <auto Member> struct nearby_lists_access {
 };
 template struct nearby_lists_access<&game::list_items_monsters>;
 
-auto open_nearby_lists() -> void { nearby_lists_call(nearby_lists_tag{}); }
+/// The monster list registers `look` and `fire` by a flag that only `game::setup` and the look
+/// screen set, and a test run need not have run either.
+struct look_fire_tag {
+    friend auto look_fire_of(look_fire_tag) -> bool game::*;
+};
+template <bool game::* Member> struct look_fire_access {
+    friend auto look_fire_of(look_fire_tag) -> bool game::* { return Member; }
+};
+template struct look_fire_access<&game::bVMonsterLookFire>;
+
+auto open_nearby_lists() -> void {
+    g.get()->*look_fire_of(look_fire_tag{}) = true;
+    nearby_lists_call(nearby_lists_tag{});
+}
 
 /// The open screen offers each action beside its rows, with its keys.
 auto check_offered(const std::vector<std::string>& ids) -> void {
@@ -107,6 +120,43 @@ TEST_CASE(
         return input_event{};
     });
     CHECK(stage == 2);
+}
+
+TEST_CASE(
+    "the monster list tells an inattentive character nothing about health",
+    "[client][interaction][mcp][screens]") {
+    clear_all_state();
+    clear_map();
+    auto& you = get_avatar();
+    clear_character(you, false);
+    you.set_mutation(trait_id("INATTENTIVE"));
+    spawn_test_monster("mon_zombie", you.bub_pos() + tripoint_east);
+    calendar::turn = calendar::turn_zero + 12_hours;
+    get_weather().weather_id = weather_type_id("clear");
+    g->reset_light_level();
+    g->m.invalidate_map_cache(0);
+    g->m.build_map_cache(0);
+    g->refresh_player_visibility_cache_if_needed();
+    const auto guard = screen_guard{};
+    auto stage = 0;
+    open_screen(open_nearby_lists, [&](const auto& snapshot) {
+        switch (stage++) {
+            case 0: {
+                CHECK(snapshot.context == "LIST_MONSTERS");
+                const auto monsters = rows_with(snapshot, "monster:");
+                REQUIRE(monsters.size() == 1);
+                const auto& health = row(snapshot, monsters.front())->columns[1];
+                CHECK(health.key == "health");
+                CHECK(health.value.empty());
+                CHECK(health.color.empty());
+                return cancel(snapshot);
+            }
+            default:
+                FAIL("unexpected extra screen " << snapshot.context);
+        }
+        return input_event{};
+    });
+    CHECK(stage == 1);
 }
 
 TEST_CASE(
