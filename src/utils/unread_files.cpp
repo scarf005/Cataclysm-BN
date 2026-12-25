@@ -15,6 +15,14 @@ namespace {
 auto noted = std::set<std::string>{};
 auto noted_lock = std::mutex{};
 
+auto free_place_beside(const std::string& path) -> std::string {
+    auto copy = path + ".unreadable";
+    for (auto number = 2; file_exist(copy); ++number) {
+        copy = path + ".unreadable." + std::to_string(number);
+    }
+    return copy;
+}
+
 } // namespace
 
 auto note_unread_file(const std::string& path) -> void {
@@ -36,13 +44,20 @@ auto keep_unread_file(const std::string& path) -> void {
     if (!is_unread_file(path)) { return; }
     // An empty file has nothing to keep.
     if (const auto text = file_exist(path) ? whole_file(path) : std::string{}; !text.empty()) {
-        auto copy = path + ".unreadable";
-        for (auto number = 2; file_exist(copy); ++number) {
-            copy = path + ".unreadable." + std::to_string(number);
-        }
-        write_to_file(copy, [&](std::ostream& out) { out << text; });
+        write_to_file(free_place_beside(path), [&](std::ostream& out) { out << text; });
     }
     forget_unread_file(path);
+}
+
+auto set_aside_damaged_file(const std::string& path) -> std::optional<std::string> {
+    note_unread_file(path);
+    const auto place = free_place_beside(path);
+    try {
+        // An empty file has nothing to keep.
+        if (whole_file(path).empty() || !rename_file(path, place)) { return std::nullopt; }
+    } catch (const std::exception&) { return std::nullopt; }
+    forget_unread_file(path);
+    return place;
 }
 
 auto whole_file(const std::string& path) -> std::string {

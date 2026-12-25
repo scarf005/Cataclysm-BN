@@ -33,8 +33,6 @@ struct file_kind {
     std::string path;
     std::function<void()> load;
     std::function<void()> save;
-    /// Damaged keybindings stop the start of the game, so nothing is saved over them.
-    bool damaged_stops = false;
 };
 
 // Not write_to_file(), which follows the rule that is tested here.
@@ -90,6 +88,14 @@ template <typename Tag, typename Tag::type Member> struct native_test_member {
 };
 template struct native_test_member<save_panels_member, &panel_manager::save>;
 
+/// The player reaches it with the menu of the keys, and it is private.
+struct add_key_member {
+    using type =
+        void (input_manager::*)(const std::string&, const std::string&, const input_event&);
+    friend auto native_member(add_key_member) -> type;
+};
+template struct native_test_member<add_key_member, &input_manager::add_input_for_action>;
+
 /// A file of the config folder that has no public save of its own.
 auto rewrite(const std::string& path) -> void {
     write_to_file(path, [](std::ostream& out) { out << "[]"; }, "");
@@ -106,7 +112,7 @@ auto file_kinds() -> std::vector<file_kind> {
         {"distractions", PATH_INFO::distraction(), [] { get_distraction_manager().load(); },
          [] { get_distraction_manager().save(); }},
         {"keybindings", PATH_INFO::user_keybindings(), [] { inp_mngr.init(); },
-         [] { inp_mngr.save(); }, true},
+         [] { inp_mngr.save(); }},
         {"colours", PATH_INFO::custom_colors(), [] { get_all_colors().load_custom(); },
          [] { rewrite(PATH_INFO::custom_colors()); }},
         {"panels", PATH_INFO::panel_options(), [] { panel_manager::get_manager().init(); },
@@ -162,7 +168,6 @@ TEST_CASE("settings that cannot be used are not lost", "[save][unread_files]") {
         CHECK(bytes(path));
         CHECK_FALSE(file_exist(copy));
 
-        if (kind.damaged_stops) { continue; }
         // Damaged, twice. The first copy stays.
         for (const auto& [text, kept] :
              {std::pair("[{ first", copy), std::pair("[{ second", copy + ".2")}) {
@@ -182,6 +187,78 @@ TEST_CASE("settings that cannot be used are not lost", "[save][unread_files]") {
         CHECK(bytes(path) != "");
         CHECK_FALSE(file_exist(copy));
     }
+}
+
+namespace {
+
+auto fight_keys() -> std::vector<int> {
+    auto keys = std::vector<int>{};
+    for (const auto& event : inp_mngr.get_input_for_action("autoattack", "DEFAULTMODE")) {
+        keys.push_back(event.get_first_input());
+    }
+    return keys;
+}
+
+auto add_fight_key(const char key) -> void {
+    const auto event = input_event(key, input_event_t::keyboard);
+    (inp_mngr.*native_member(add_key_member{}))("autoattack", "DEFAULTMODE", event);
+}
+
+} // namespace
+
+/// Such a file stopped the start of the game.
+TEST_CASE("damaged keybindings leave the default keys", "[save][keybindings][unread_files]") {
+    const auto keys = file_kind{
+        "keybindings", PATH_INFO::user_keybindings(), [] { inp_mngr.init(); },
+        [] { inp_mngr.save(); }};
+    const auto& path = keys.path;
+    const auto copy = path + ".unreadable";
+    const auto first =
+        std::string(R"([{"id":"autoattack","category":"DEFAULTMODE","bindings":[)")
+        + R"({"input_method":"keyboard","key":"z"}]},)";
+    // Cut off after a key that the player had changed, and JSON that has no keys.
+    const auto damaged = GENERATE_COPY(
+        first + R"({"id":"LE)", first + R"({"bindings":[]}])", std::string("{}"),
+        std::string("[1]"));
+    const auto can_copy = GENERATE(true, false);
+    CAPTURE(damaged, can_copy);
+    const auto restore = file_as_it_was(keys);
+    fs::remove(path);
+    keys.load();
+    const auto tab = std::vector{inp_mngr.get_keycode("TAB")};
+    REQUIRE(fight_keys() == tab);
+
+    const auto folder = fs::path(path).parent_path();
+    const auto open_folder = on_out_of_scope([&] {
+        fs::permissions(folder, fs::perms::owner_all);
+    });
+    put(path, damaged);
+    if (!can_copy) { fs::permissions(folder, fs::perms::owner_read | fs::perms::owner_exec); }
+    const auto told = capture_debugmsg_during([&] { keys.load(); });
+    CAPTURE(told);
+    CHECK(told.contains(path));
+    CHECK(told.contains(copy) == can_copy);
+    CHECK(fight_keys() == tab);
+    if (can_copy) {
+        CHECK(bytes(copy) == damaged);
+        CHECK_FALSE(bytes(path));
+        // The next start has nothing to tell.
+        CHECK(capture_debugmsg_during([&] { keys.load(); }).empty());
+        add_fight_key('q');
+        keys.save();
+    } else {
+        add_fight_key('q');
+        keys.save();
+        CHECK(bytes(path) == damaged);
+        CHECK_FALSE(bytes(copy));
+        fs::permissions(folder, fs::perms::owner_all);
+        keys.save();
+        CHECK(bytes(copy) == damaged);
+    }
+    CHECK(capture_debugmsg_during([&] { keys.load(); }).empty());
+    CHECK(fight_keys() == std::vector{tab.front(), static_cast<int>('q')});
+    CHECK(bytes(copy) == damaged);
+    CHECK_FALSE(bytes(copy + ".2"));
 }
 
 /// The name of the copy leaves no room for that of its temporary file.

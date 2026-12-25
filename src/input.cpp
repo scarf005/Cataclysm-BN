@@ -35,6 +35,7 @@
 #include "options.h"
 #include "output.h"
 #include "utils/file_access.h"
+#include "utils/memory_stream.h"
 #include "utils/path_info.h"
 #include "utils/unread_files.h"
 #include "popup.h"
@@ -140,10 +141,20 @@ void input_manager::init()
     }
 
     // user keybindings are searched from separate directory
+    const auto user_file = PATH_INFO::user_keybindings();
+    const auto defaults = action_contexts;
     try {
-        load( PATH_INFO::user_keybindings(), true );
+        load( user_file, true );
     } catch( const JsonError &err ) {
-        throw std::runtime_error( err.what() );
+        // It can have changed some keys before the damage.
+        action_contexts = defaults;
+        const auto kept = set_aside_damaged_file( user_file );
+        debugmsg( _( "The file with your keys is damaged, so the game starts with the default keys:\n%1$s\n\n%2$s\n\n%3$s" ),
+                  user_file, kept ? string_format( _( "The damaged file is kept in:\n%s" ), *kept ) :
+                  _( "The damaged file stays there.  New keys replace it only beside a copy." ), err.what() );
+    } catch( const std::exception &err ) {
+        note_unread_file( user_file );
+        debugmsg( _( "Failed to read from \"%1$s\": %2$s" ), user_file, err.what() );
     }
 
     if( keymap_file_loaded_from.empty() || ( keymap.empty() && unbound_keymap.empty() ) ) {
@@ -211,8 +222,10 @@ void input_manager::load( const std::string &file_name, bool is_user_preferences
         return;
     }
 
+    // A file that breaks off because the system cannot read it is not a damaged one.
+    auto contents = memory_istream( whole_file( file_name ) );
     forget_unread_file( file_name );
-    JsonIn jsin( data_file, file_name );
+    JsonIn jsin( contents, file_name );
 
     //Crawl through once and create an entry for every definition
     jsin.start_array();
