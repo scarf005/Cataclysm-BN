@@ -86,8 +86,10 @@ auto clear_states(const enum_bitset<test_state>& states) -> void {
     // A case that stopped in another dimension would leave every later one there. Travel changes
     // the weather, so it comes before that is reset.
     if (normalized_states.test(state::map) && !g->get_current_dimension_id().is_empty()) {
-        g->travel_to_dimension(
-            dimension_id(), world_type_id(), std::nullopt, player_reality_bubble_origin());
+        if (!g->travel_to_dimension(
+                dimension_id(), world_type_id(), std::nullopt, player_reality_bubble_origin())) {
+            throw std::runtime_error("clear_states could not travel back to the first dimension");
+        }
     }
 
     if (normalized_states.test(state::weather)) {
