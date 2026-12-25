@@ -399,11 +399,12 @@ std::string JsonObject::str() const
     // complain about unvisited members.
     allow_omitted_members();
 
-    if( jsin && end_ >= start ) {
-        return jsin->substr( start, end_ - start );
-    } else {
+    if( !jsin ) {
         return "{}";
     }
+    // An object that ends the stream, as in a file of only one, has no position for its end.
+    jsin->seek( start );
+    return jsin->substr( start, end_ < start ? std::string::npos : end_ - start );
 }
 
 void JsonObject::throw_error( const std::string &err, const std::string &name ) const

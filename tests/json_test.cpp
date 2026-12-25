@@ -1060,3 +1060,23 @@ TEST_CASE("a json error names the whole path of its file", "[json]") {
     auto jsin = JsonIn(stream, path);
     CHECK_THROWS_WITH(jsin.get_string(), Catch::StartsWith("Json error: " + shown + ":1:"));
 }
+
+/// A data file may be only one object. Its text goes to exp-server.
+TEST_CASE("json_object_that_ends_the_file_has_its_text", "[json]") {
+    const auto object = std::string(R"({ "id": "one", "list": [ 1, { "a": 2 } ] })");
+    const auto after = GENERATE(as<std::string>{}, "", "\n", "\n\n", " // the end\n", ", 1");
+    const auto is_memory = GENERATE(true, false);
+    CAPTURE(after, is_memory);
+    auto in_memory = memory_istream(object + after);
+    auto in_string = std::istringstream(object + after);
+    auto jsin = JsonIn(is_memory ? static_cast<std::istream&>(in_memory) : in_string);
+    const auto jo = jsin.get_object();
+    CHECK(jo.get_string("id") == "one");
+    const auto text = jo.str();
+    CHECK(text.starts_with(object));
+    auto copy = std::istringstream(text);
+    auto again = JsonIn(copy);
+    const auto same = again.get_object();
+    CHECK(same.get_string("id") == "one");
+    CHECK(same.get_array("list").size() == 2);
+}
