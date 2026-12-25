@@ -1297,7 +1297,14 @@ void mapbuffer::unload_omt(const tripoint_abs_omt& omt_addr, const bool save) {
         for (auto* const veh : loaded_vehicles_) {
             if (!leaving.contains(veh)) { veh->tow_data.forget(leaving); }
         }
-        if (is_buffer_of_map(*this)) { forget_vehicles(g->m, leaving); }
+        if (is_buffer_of_map(*this)) {
+            forget_vehicles(g->m, leaving);
+            // Another vehicle can hold the tile of the ladder, so the tiles do not lead to each
+            // rope. The ropes are private to the map and to this class.
+            std::erase_if(g->m.cached_veh_rope, [&](const auto& rope) {
+                return leaving.contains(rope.second.first);
+            });
+        }
     }
     for (const auto& p : positions) {
         unregister_submap_vehicles(p);

@@ -338,3 +338,26 @@ TEST_CASE("the map forgets a vehicle that rolled away and left the memory", "[ma
     here.vehmove();
     CHECK(here.get_vehicles().size() == 1);
 }
+
+/// The rope of a ladder is found by its tile, also when another vehicle holds that tile.
+TEST_CASE("the map forgets the rope of a vehicle that left the memory", "[map][vehicle]") {
+    const auto start = map_place();
+    auto& here = start.here;
+    auto* const hangs = &put_vehicle(near_east_edge(60), false);
+    REQUIRE(hangs->install_part({0, 0, 0}, vpart_id("ladder_3"), true) >= 0);
+    auto* const covers = &put_vehicle(near_east_edge(62), false);
+    roll_off_map(*hangs);
+    roll_off_map(*covers, -2);
+    const auto end = hangs->abs_ms_location();
+    const auto top = abs_to_map_local(here, end);
+    const auto& tiles = here.get_cache_ref(0).veh_cached_parts;
+    REQUIRE(tiles.contains(top));
+    REQUIRE(tiles.at(top).first == covers);
+    REQUIRE(here.has_rope_at(top));
+    REQUIRE(here.has_rope_at(top + tripoint_below));
+
+    unload(end, false);
+
+    CHECK_FALSE(here.has_rope_at(top));
+    CHECK_FALSE(here.has_rope_at(top + tripoint_below));
+}
