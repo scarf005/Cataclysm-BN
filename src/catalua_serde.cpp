@@ -24,7 +24,8 @@
 // The macro does not work inside of cata, which has a namespace detail of its own.
 static auto log_losses( const std::string &list ) -> void
 {
-    DebugLog( DL::Warn, DC::Lua ) << "More values of the same mod were lost:" << list;
+    // The options can turn off what scripts log, but not this class.
+    DebugLog( DL::Warn, DC::DebugMsg ) << "More values of the same mod were lost:" << list;
 }
 
 namespace cata

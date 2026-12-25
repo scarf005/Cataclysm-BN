@@ -268,12 +268,18 @@ bool save_world_lua_state( const world *world, const std::string &path )
             }
             jsout.member( mod.str() );
             const auto lost = write_lua_table( t[mod.str()], jsout );
-            // Once is enough, because a mod can keep such a value for the whole game.
+            // Once for each value is enough, because a mod can keep it for the whole game.
             static auto told = std::set<std::string> {};
-            if( !lost.empty() && told.insert( world->info->folder_path() + "/" + mod.str() ).second ) {
+            const auto name_of = [&]( const lua_loss & loss ) {
+                return world->info->folder_path() + "/" + mod.str() + "/" + loss.path;
+            };
+            const auto is_new = [&]( const lua_loss & loss ) { return !told.contains( name_of( loss ) ); };
+            const auto news = lost | std::views::filter( is_new ) | std::ranges::to<std::vector>();
+            if( !news.empty() ) {
                 debugmsg( "The mod %s stores values that no save can hold.  They are not saved:%s",
-                          mod.str(), list_of_losses( lost ) );
+                          mod.str(), list_of_losses( news ) );
             }
+            told.insert_range( news | std::views::transform( name_of ) );
         }
         jsout.end_object();
     }, "world_lua_state" );

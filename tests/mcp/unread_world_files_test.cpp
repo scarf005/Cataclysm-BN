@@ -21,6 +21,7 @@
 #include "world.h"
 #include "worldfactory.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -236,7 +237,12 @@ TEST_CASE(
         CHECK(told.contains(part));
     }
     // Not again at every save.
-    CHECK(g->save(false));
+    CHECK(capture_debugmsg_during([] { CHECK(g->save(false)); }).empty());
+    // But a value that was not lost before is news.
+    storage["second"] = stored.lua().safe_script("return function() end").get<sol::object>();
+    const auto second = capture_debugmsg_during([] { CHECK(g->save(false)); });
+    CHECK(second.contains("second"));
+    CHECK_FALSE(second.contains("speed"));
 
     const auto from_menu = GENERATE(false, true);
     CAPTURE(from_menu);
@@ -255,6 +261,32 @@ TEST_CASE(
     CHECK_FALSE(storage["callback"].valid());
     CHECK(storage["inner"]["kept"].get<int>() == 7);
     CHECK_FALSE(file_exist(own.file("lua_state.json.unreadable")));
+}
+
+/// The player can turn off what scripts log.
+TEST_CASE("debug.log names each value of a mod that is lost", "[save][lua][unread_files]") {
+    const auto own = saved_game();
+    const auto stored = stored_by_mod();
+    auto storage = stored.table();
+    const auto add = [&](const int from, const int to) {
+        for (auto i = from; i < to; ++i) {
+            storage["lost_" + std::to_string(i) + "_"] = std::numeric_limits<double>::infinity();
+        }
+    };
+    const auto names_all = [](const std::string& text, const int from, const int to) {
+        return std::ranges::all_of(std::views::iota(from, to), [&](const int i) {
+            return text.contains("lost_" + std::to_string(i) + "_");
+        });
+    };
+    add(0, 1);
+    CHECK(names_all(capture_debugmsg_during([] { CHECK(g->save(false)); }), 0, 1));
+    add(1, 13);
+    const auto told = capture_debugmsg_during([] { CHECK(g->save(false)); });
+    CAPTURE(told);
+    CHECK(told.contains("and 2 more"));
+    CHECK(told.contains("More values of the same mod were lost"));
+    CHECK(names_all(told, 1, 13));
+    CHECK_FALSE(told.contains("lost_0_"));
 }
 
 TEST_CASE(
@@ -292,8 +324,9 @@ TEST_CASE(
         CAPTURE(part, told);
         CHECK(told.contains(part));
     }
-    // The popup names ten, and debug.log has the rest.
+    // The popup names ten, and debug.log has the rest. The capture holds both.
     CHECK(told.contains("and 1 more"));
+    CHECK(told.contains("later"));
     const auto storage = stored.table();
     CHECK_FALSE(storage["later"].valid());
     CHECK(storage["big"].get<int64_t>() == int64_t{1} << 31);

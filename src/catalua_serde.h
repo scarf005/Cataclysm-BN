@@ -23,6 +23,7 @@ struct lua_loss {
 /// Leaves out and returns the pairs that it cannot read.
 [[nodiscard]] auto read_lua_table( const sol::table &t,
                                    const JsonObject &obj ) -> std::vector<lua_loss>;
+/// Names ten at most, and writes the others into debug.log.
 auto list_of_losses( const std::vector<lua_loss> &lost ) -> std::string;
 
 /// Older versions wrote infinity and NaN into lua_state.json, which is no JSON. With this text only
