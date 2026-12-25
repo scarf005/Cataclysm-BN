@@ -17,6 +17,7 @@
 #include "state_helpers.h"
 #include "trap.h"
 #include "type_id.h"
+#include "weather/weather.h"
 #include "world.h"
 
 #include <filesystem>
@@ -108,6 +109,25 @@ TEST_CASE("clears the last craft when a save loads", "[save][load][crafting]") {
     CHECK(you.lastrecipe.is_empty());
     CHECK(you.last_batch == 0);
     CHECK(you.lastconsumed == itype_id("null"));
+}
+
+/// A quickload showed "NULL Weather - BUG" in the dark until a turn passed.
+TEST_CASE("the weather is known as soon as a save loads", "[save][load][weather]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+    const auto map_size = keep_map_size();
+    REQUIRE(g->save(false));
+    // What setup() leaves for a quickload.
+    get_weather().weather_id = weather_type_id::NULL_ID();
+    get_weather().windspeed = {};
+    get_weather().winddirection = 0;
+
+    REQUIRE(g->load(save_t::from_save_id(get_avatar().get_save_id())));
+
+    CHECK(get_weather().weather_id != weather_type_id::NULL_ID());
+    CHECK(get_weather().nextweather > calendar::turn);
+    CHECK(units::to_kmh(get_weather().windspeed)
+          == static_cast<int>(get_weather().get_precise().windpower));
 }
 
 TEST_CASE("manual combat mode is serialized in save data", "[save]") {

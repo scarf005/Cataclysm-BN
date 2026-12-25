@@ -4523,6 +4523,11 @@ bool game::load( const save_t &name )
 
     cata::load_world_lua_state( get_active_world(), "lua_state.json" );
 
+    // Now, not at the first turn, so that the light and the sidebar are right from the start.
+    get_weather().update_weather();
+    // The wind of new weather applies at the next call.
+    get_weather().update_weather();
+
     // Build caches once so any immediate post-load draws don't use uninitialized lighting/visibility,
     // then re-invalidate so the first real in-game draw rebuilds everything again.
     m.invalidate_map_cache( get_levz() );
