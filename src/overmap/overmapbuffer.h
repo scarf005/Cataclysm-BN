@@ -630,6 +630,8 @@ public:
     /// Adds globally unique specials to those that the world has. Returns false and adds none if it
     /// has one of them already.
     auto claim_unique_specials(const std::vector<overmap_special_id>& ids) -> bool;
+    /// Lets the world have these again, because no save gets the overmap that claimed them.
+    auto release_unique_specials(const std::vector<overmap_special_id>& ids) -> void;
     /**
      * Returns true if the given globally unique overmap special has already been placed.
      */

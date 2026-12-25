@@ -979,6 +979,11 @@ auto overmapbuffer::claim_unique_specials(const std::vector<overmap_special_id>&
     return true;
 }
 
+auto overmapbuffer::release_unique_specials(const std::vector<overmap_special_id>& ids) -> void {
+    const auto guard = std::lock_guard(unique_specials_lock);
+    for (const auto& id : ids) { placed_unique_specials.erase(id); }
+}
+
 auto overmapbuffer::unique_specials() const -> std::vector<std::string> {
     const auto guard = std::lock_guard(unique_specials_lock);
     auto ids = std::vector<std::string>();

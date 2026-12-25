@@ -878,8 +878,11 @@ auto overmap::populate(const dimension_id& dim_id) -> void {
         npcs.clear();
         zg.clear();
         monster_map->clear();
+        // The save keeps the claims but not this land, so the world would never have them.
+        get_overmapbuffer(dim_id).release_unique_specials(claimed);
         debugmsg("overmap %s failed to load: %s", loc.to_string(), err.what());
     }
+    claimed.clear();
 }
 
 void overmap::generate(const dimension_id& dim_id) {
@@ -921,7 +924,9 @@ void overmap::generate(const dimension_id& dim_id) {
              {"unique_specials", buffer.unique_specials()}},
             [&](const nlohmann::json& answer) {
                 const auto names = answer.at("unique_specials").get<std::vector<std::string>>();
-                if (!buffer.claim_unique_specials({names.begin(), names.end()})) { return; }
+                auto wanted = std::vector<overmap_special_id>(names.begin(), names.end());
+                if (!buffer.claim_unique_specials(wanted)) { return; }
+                claimed = std::move(wanted);
                 is_done = true;
                 auto save = std::istringstream(answer.dump());
                 unserialize(save, "overmap.generate/1");

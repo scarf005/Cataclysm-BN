@@ -1,4 +1,6 @@
+#include "avatar.h"
 #include "cata_utility.h"
+#include "catacharset.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "debug.h"
@@ -19,8 +21,13 @@
 #include <algorithm>
 #include <functional>
 #include <iterator>
+#include <optional>
 #include <ostream>
+#include <ranges>
+#include <set>
+#include <sqlite3.h>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -192,4 +199,65 @@ TEST_CASE("nobody leaves a half-read overmap", "[overmap][save][horde][npc]") {
     const auto& west = overmaps.get(unreadable_neighbour::west);
     CHECK(home.find_npc(id) == nullptr);
     CHECK(west.find_npc(id) != nullptr);
+}
+
+/// Another program can have the file of the character while the player walks into new land. Such an
+/// overmap is never saved, but the unique specials on it counted as placed, also in the save. The
+/// land was made without them later, and the world never got them.
+TEST_CASE("land that could not be kept gives its unique specials back", "[overmap][save]") {
+    clear_all_state();
+    const auto place = format_world(save_format::V2_COMPRESSED_SQLITE3);
+    const auto overmaps = []() -> overmapbuffer& { return get_overmapbuffer(dimension_id()); };
+    overmaps().get(point_abs_om());
+    REQUIRE(g->save(false));
+    const auto save_id = get_avatar().get_save_id();
+    const auto reload = [&] {
+        g->setup(false);
+        REQUIRE(g->load(save_t::from_save_id(save_id)));
+    };
+    const auto claims = [&] { return overmaps().unique_specials() | std::ranges::to<std::set>(); };
+
+    reload();
+    // Far enough from the start that a load does not open it. Most new overmaps have a unique
+    // special, but not every one.
+    const auto before = claims();
+    auto unlucky = std::vector<point_abs_om>{};
+    auto found = std::optional<point_abs_om>{};
+    for (auto x = 10; x < 20 && !found; ++x) {
+        const auto at = point_abs_om(x, 10);
+        overmaps().get(at);
+        if (claims() != before) {
+            found = at;
+        } else {
+            unlucky.push_back(at);
+        }
+    }
+    REQUIRE(found);
+    const auto wanted = claims();
+
+    // Make the same land again, now while the file is in use.
+    reload();
+    for (const auto& at : unlucky) { overmaps().get(at); }
+    REQUIRE(claims() == before);
+    {
+        auto* other = static_cast<sqlite3*>(nullptr);
+        const auto path = place.info.folder_path() + "/" + base64_encode(save_id) + ".sqlite3";
+        const auto opened = sqlite3_open(path.c_str(), &other);
+        const auto close = on_out_of_scope([&] { sqlite3_close(other); });
+        REQUIRE(opened == SQLITE_OK);
+        REQUIRE(
+            sqlite3_exec(other, "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE", nullptr,
+                         nullptr, nullptr)
+            == SQLITE_OK);
+        const auto told = capture_debugmsg_during([&] { overmaps().get(*found); });
+        CAPTURE(told);
+        REQUIRE(overmaps().get(*found).failed_to_load());
+        REQUIRE(sqlite3_exec(other, "ROLLBACK", nullptr, nullptr, nullptr) == SQLITE_OK);
+    }
+    CHECK(claims() == before);
+    REQUIRE(g->save(false));
+
+    reload();
+    CHECK_FALSE(overmaps().get(*found).failed_to_load());
+    CHECK(claims() == wanted);
 }

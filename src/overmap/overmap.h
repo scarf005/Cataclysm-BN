@@ -381,6 +381,8 @@ private:
     bool nullbool = false;
     /// True when the save data of this overmap did not load. `save` then keeps that data.
     bool load_failed = false;
+    /// The unique specials that `generate` claimed while `populate` still runs.
+    std::vector<overmap_special_id> claimed;
     point_abs_om loc;
     dimension_id dimension_id_;
 
