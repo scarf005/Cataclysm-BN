@@ -5,6 +5,7 @@
 #include "client_screen_support.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_state.h"
+#include "hsv_color.h"
 #include "item.h"
 #include "map/map.h"
 #include "map_helpers.h"
@@ -12,12 +13,14 @@
 #include "player_helpers.h"
 #include "state_helpers.h"
 #include "type_id.h"
+#include "units_angle.h"
 #include "vehicle/veh_interact.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vehicle_part.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <memory>
 #include <ranges>
 #include <string>
@@ -89,14 +92,14 @@ auto part_rows_at(const vehicle& veh, const tripoint_mnt_veh& at) -> std::vector
 
 /// A bicycle east of the avatar, three squares long from mount -1,0 to 1,0, in daylight so the
 /// avatar can see to work on it.
-auto bicycle_beside_avatar() -> vehicle& {
+auto bicycle_beside_avatar(const units::angle facing = 0_degrees) -> vehicle& {
     clear_all_state();
     clear_map();
     auto& you = get_avatar();
     clear_character(you, false);
     set_time(calendar::turn_zero + 12_hours);
     auto* const veh = get_map().add_vehicle(
-        vproto_id("bicycle_test"), you.bub_pos() + tripoint_rel_ms(5, 0, 0), 0_degrees, 0, 0);
+        vproto_id("bicycle_test"), you.bub_pos() + tripoint_rel_ms(5, 0, 0), facing, 0, 0);
     REQUIRE(veh != nullptr);
     return *veh;
 }
@@ -216,6 +219,64 @@ TEST_CASE(
     CHECK(act->str_values.front() == veh.part(picked_index).info().get_id().str());
     REQUIRE(act->targets.size() == 2);
     CHECK(act->targets[1] == veh.part(picked_index).get_base());
+    clear_vehicles();
+}
+
+/// The native screen draws the vehicle with the tileset, front up. The published grid named no
+/// looks, so a client with a tileset drew letters. This opens the screen on a painted bicycle that
+/// faces another way each time: every square with a part names the look of the part shown there,
+/// turned with the front up whichever way the bicycle faces, and a square without one names none.
+TEST_CASE(
+    "the vehicle screen names the look of the part on each square",
+    "[vehicle_interact_screen][engine_client_component]") {
+    const auto turn = restore_on_out_of_scope<time_point>{calendar::turn};
+    const auto facing = GENERATE(0_degrees, 90_degrees, 180_degrees, 270_degrees);
+    CAPTURE(to_degrees(facing));
+    auto& veh = bicycle_beside_avatar(facing);
+    const auto front = veh.part_displayed_at(tripoint_mnt_veh(1, 0, 0));
+    REQUIRE(front >= 0);
+    veh.part(front).set_color(RGBColor{0x11, 0x22, 0x33, 0xff}, RGBColor{0x44, 0x55, 0x66, 0xff});
+    // A part can be mounted sideways: a quarter turn right of the front, which is up, is east.
+    const auto rear = veh.part_displayed_at(tripoint_mnt_veh(-1, 0, 0));
+    REQUIRE(rear >= 0);
+    veh.part(rear).direction = 90_degrees;
+    const auto guard = screen_guard{};
+    auto opened = false;
+    open_stack(
+        [&] { veh_interact::run(veh, tripoint_mnt_veh::zero()); },
+        [&](const snapshot_t&, const ec::screen_view& screen) {
+            opened = true;
+            const auto& grid = grid_of(screen);
+            CHECK(part_cells(grid).size() == 3U);
+            for (const auto& cell : grid.cells) {
+                CAPTURE(cell.id);
+                if (cell.glyph == " ") {
+                    CHECK(cell.looks.empty());
+                    continue;
+                }
+                REQUIRE(cell.looks.size() == 1U);
+                REQUIRE(static_cast<std::size_t>(cell.looks.front()) < grid.looks.size());
+                const auto& look = grid.looks[cell.looks.front()];
+                // The front is the top row, and the squares go back from it.
+                const auto shown = veh.part_displayed_at(tripoint_mnt_veh(2 - cell.at.y, 0, 0));
+                REQUIRE(shown >= 0);
+                const auto id = veh.part(shown).info().get_id().str();
+                CHECK(look.kind == "vehicle_part");
+                CHECK(look.id == id);
+                CHECK(look.tile == "vp_" + id);
+                CHECK(look.rotation == (shown == rear ? 3 : 0));
+                if (shown == front) {
+                    REQUIRE(look.tint);
+                    CHECK(look.tint->bg == "#112233");
+                    CHECK(look.tint->fg == "#445566");
+                }
+            }
+            for (const auto& look : grid.looks) {
+                CHECK(std::ranges::count(grid.looks, look) == 1);
+            }
+            return run_action("QUIT");
+        });
+    CHECK(opened);
     clear_vehicles();
 }
 

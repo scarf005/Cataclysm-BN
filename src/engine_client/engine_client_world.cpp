@@ -14,6 +14,7 @@
 #include "engine_client/item_facts.h"
 #include "engine_client/lua_attitude_record.h"
 #include "engine_client/map_perception.h"
+#include "engine_client/vehicle_look.h"
 #include "engine_client_event.h"
 #include "engine_client_mode.h"
 #include "exp_grid.h"
@@ -47,6 +48,7 @@
 #include "translations.h"
 #include "trap.h"
 #include "type_id.h"
+#include "units/units_utility.h"
 #include "units_angle.h"
 #include "utils/enum_conversions.h"
 #include "utils/string_utils.h"
@@ -1511,6 +1513,14 @@ auto item_appearance(const item& thing) -> look { return item_look(thing); }
 auto terrain_appearance(const ter_id& id) -> look { return terrain_look(id, id->symbol(), {}); }
 
 auto furniture_appearance(const furn_id& id) -> look { return furniture_look(id, {}); }
+
+auto front_up_part_look(const vehicle& veh, const int index) -> look {
+    auto result = part_look(veh, index, false);
+    const auto facing = normalize(270_degrees + veh.part_display_direction(index) - veh.face.dir());
+    result.glyph = glyph_of(special_symbol(tileray(facing).dir_symbol(veh.part_sym(index))));
+    result.rotation = vehicle_rotation(static_cast<int>(std::round(to_degrees(facing))));
+    return result;
+}
 
 auto set_tint_ids(std::set<std::string> ids) -> void {
     tint_ids() = std::move(ids);

@@ -14,6 +14,7 @@
 #include "debug.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_state.h"
+#include "engine_client/vehicle_look.h"
 #include "enums.h"
 #include "faction.h"
 #include "game.h"
@@ -241,14 +242,6 @@ auto refusal_of(const char mode, const task_reason reason) -> std::optional<std:
             break;
     }
     return std::nullopt;
-}
-
-/// The symbol the vehicle view draws for the part shown at the mount of `p`, turned as the view
-/// turns the vehicle.
-auto part_glyph(const vehicle& veh, const int p) -> int {
-    const auto part_direction = normalize(
-        270_degrees + veh.part_display_direction(p) - veh.face.dir());
-    return special_symbol(tileray(part_direction).dir_symbol(veh.part_sym(p)));
 }
 
 /// The name the details pane gives the bonus of `part`; empty for a bonus it does not show.
@@ -547,7 +540,8 @@ struct blueprint_options {
 };
 
 /// The vehicle as its view draws it, front up: a square for each mount with a part and for each
-/// square around them, where a frame may go, with the cursor on the square it is over.
+/// square around them, where a frame may go, with the cursor on the square it is over. A square
+/// with a part names its look, as the native view draws the vehicle with the tileset.
 auto blueprint(const blueprint_options& opts) -> ec::component {
     const auto& veh = opts.veh;
     auto low = opts.cursor.xy().raw();
@@ -564,6 +558,14 @@ auto blueprint(const blueprint_options& opts) -> ec::component {
         return ec::grid_point{.x = at.y - low.y, .y = high.x - at.x};
     };
     const auto affordance = opts.pickable ? std::string{cursor_action} : std::string{};
+    auto looks = std::vector<engine_client::look>{};
+    // The place of `value` in `looks`, which lists each look once.
+    const auto index_of = [&](engine_client::look value) {
+        const auto found = std::ranges::find(looks, value);
+        const auto index = static_cast<int>(found - looks.begin());
+        if (found == looks.end()) { looks.push_back(std::move(value)); }
+        return index;
+    };
     auto cells = std::vector<ec::grid_cell>{};
     for (auto x = low.x; x <= high.x; ++x) {
         for (auto y = low.y; y <= high.y; ++y) {
@@ -572,9 +574,11 @@ auto blueprint(const blueprint_options& opts) -> ec::component {
             auto cell = ec::grid_cell{
                 .at = square_of(at), .id = mount_id(at), .glyph = " ", .affordance = affordance};
             if (shown >= 0) {
-                cell.glyph = string_from_int(part_glyph(veh, shown));
+                auto look = engine_client::world::front_up_part_look(veh, shown);
+                cell.glyph = look.glyph;
                 cell.label = veh.cpart(shown).name();
-                cell.color = string_from_color(veh.part_color(shown));
+                cell.color = look.color;
+                cell.looks = {index_of(std::move(look))};
             }
             cells.push_back(std::move(cell));
         }
@@ -589,6 +593,7 @@ auto blueprint(const blueprint_options& opts) -> ec::component {
                 .rows = high.x - low.x + 1,
                 .cursor = square_of(opts.cursor.xy().raw()),
                 .cells = std::move(cells),
+                .looks = std::move(looks),
                 .blank = ec::grid_cell{.glyph = " ", .affordance = affordance},
             },
     };
