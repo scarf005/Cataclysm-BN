@@ -8,6 +8,7 @@
 #include "cursesdef.h"
 #include "engine_client/engine_client_contract.h"
 #include "engine_client/engine_client_state.h"
+#include "engine_client/game_session.h"
 #include "engine_client/engine_client_world.h"
 #include "game.h"
 #include "game_client/client_memory.h"
@@ -195,6 +196,10 @@ TEST_CASE("published_view_follows_the_driver_after_look_closes", "[driving_view]
     game_ui::resize_terrain_window({49, 33});
     on_road.drive(fast);
     look([] { game_ui::resize_terrain_window({15, 19}); });
+    // A world is captured only while a game runs.
+    const auto running = game_session::running();
+    game_session::set_running(true);
+    const auto stop = on_out_of_scope([&] { game_session::set_running(running); });
     read_map([] {
         const auto state = engine_client::world::capture_world();
         REQUIRE(state.view);
@@ -238,7 +243,8 @@ TEST_CASE("driver_stays_on_a_map_of_even_or_hardly_any_squares", "[driving_view]
     const auto shown = GENERATE(
         point(16, 20), point(30, 24), point(7, 7), point(8, 8), point(9, 9), point(10, 10));
     // Backwards the view moves behind the vehicle.
-    const auto speed = GENERATE(fast, -fast);
+    // Without the type, Catch keeps a reference to a named first value and gives zero.
+    const auto speed = GENERATE(as<int>{}, fast, -fast);
     CAPTURE(units::to_degrees(facing), shown, speed);
     const auto on_road = driver(facing);
     game_ui::resize_terrain_window(shown);

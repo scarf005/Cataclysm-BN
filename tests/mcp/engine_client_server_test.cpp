@@ -249,9 +249,8 @@ TEST_CASE(
         CHECK(declared_viewport.empty());
     }
     SECTION("a client without a viewport does not take over that of the one before") {
-        test.pump(declare(R"({"cols":40,"rows":25})") + subscribe);
-        CHECK(forgotten_viewports == 0);
-        test.pump(hello);
+        // One pump: a pump that ends without queued input ends the server.
+        test.pump(declare(R"({"cols":40,"rows":25})") + subscribe + hello);
         CHECK(declared_viewport.size() == 1);
         CHECK(forgotten_viewports == 1);
     }
