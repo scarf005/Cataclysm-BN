@@ -20,6 +20,7 @@
 #include "utils/path_info.h"
 #include "utils/string_id.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <functional>
@@ -347,6 +348,24 @@ TEST_CASE("starting_items", "[slow]") {
     for (const auto& id : scenario::generic()->permitted_professions()) {
         scen_prof_combos[scenario::generic()].push_back(id);
     }
+    // Traits take long to set, so professions with the same ones follow each other.
+    for (auto& [scen, profs] : scen_prof_combos) {
+        std::ranges::stable_sort(profs, {}, [](const string_id<profession>& id) {
+            return id->get_locked_traits();
+        });
+    }
+    // Traits that restrict gear, horns and the wool allergy, which Lua checks, decide what a
+    // character can wear. The other traits above only concern food. So the same clothes are put on
+    // once for each set of the traits without them.
+    auto other_traits = [&](const Character& who) {
+        auto result = who.get_mutations();
+        std::erase_if(result, [&](const trait_id& trait) {
+            return std::ranges::contains(mutations, trait) && trait->restricts_gear.empty()
+                && trait != trait_id("WOOLALLERGY");
+        });
+        return result;
+    };
+    auto put_on = std::set<std::pair<std::vector<trait_id>, std::vector<itype_id>>>{};
 
     std::set<failure> failures;
 
@@ -367,16 +386,30 @@ TEST_CASE("starting_items", "[slow]") {
     for (const auto& traits : starting_item_trait_sets(mutations)) {
         for (const auto& pair : scen_prof_combos) {
             g->scen = pair.first;
+            auto set_traits = std::optional<std::vector<trait_id>>{};
+            auto is_possible = false;
             for (const auto& prof : pair.second) {
                 ch.prof = prof;
-                if (!try_set_traits(ch, traits)) {
+                if (auto wanted = prof->get_locked_traits(); wanted != set_traits) {
+                    is_possible = try_set_traits(ch, traits);
+                    set_traits = std::move(wanted);
+                }
+                if (!is_possible) {
                     continue; // Trait conflict: this prof/scen/trait combo is impossible to attain
                 }
                 for (const auto male : {true, false}) {
-                    ch.worn.clear();
-                    ch.reset_encumbrance();
                     ch.male = male;
                     std::vector<detached_ptr<item>> items = prof->items(ch.male, traits);
+                    auto clothes = std::vector<itype_id>{};
+                    for (const auto& it : items) {
+                        if (it->is_armor()) { clothes.push_back(it->typeId()); }
+                    }
+                    const auto is_dressing =
+                        put_on.emplace(other_traits(ch), std::move(clothes)).second;
+                    if (is_dressing) {
+                        ch.worn.clear();
+                        ch.reset_encumbrance();
+                    }
                     /*
                     for( item * const &it : items ) {
                         const std::vector<item *> it_contents = it->contents.all_items_top();
@@ -391,7 +424,7 @@ TEST_CASE("starting_items", "[slow]") {
                             !it->is_seed() && it->is_food() && !ch.can_eat(*it).success()
                             && control.can_eat(*it).success();
                         const bool is_armor =
-                            it->is_armor() && ch.wear_item(std::move(det_it), false);
+                            is_dressing && it->is_armor() && ch.wear_item(std::move(det_it), false);
                         // Seeds don't count- they're for growing things, not eating
                         if (is_food || is_armor) {
                             failures.insert(
