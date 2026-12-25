@@ -8,6 +8,7 @@
 #include "fresh_world.h"
 #include "game.h"
 #include "game/map_constants.h"
+#include "game/mission.h"
 #include "memory_fast.h"
 #include "mongroup.h"
 #include "npc.h"
@@ -300,11 +301,48 @@ TEST_CASE("no special is placed on an unreadable overmap", "[overmap][save]") {
 
     CHECK_FALSE(overmaps.place_special_at(
         {.special = special, .places = {in(unreadable_neighbour::west)}}));
-    CHECK_FALSE(overmaps.place_special_near(
-        {.center = in(unreadable_neighbour::west), .max_radius = 10, .special = special}));
     CHECK_FALSE(overmaps.contains_unique_special(special));
+
+    // A crater can be on any field, and an overmap that failed to load is all field.
+    const auto crater = overmap_special_id("Crater");
+    const auto near = [&](const point_abs_om& om) {
+        overmaps.ter_set(in(om), oter_id("field"));
+        return overmaps.place_special_near({.center = in(om), .max_radius = 10, .special = crater});
+    };
+    CHECK_FALSE(near(unreadable_neighbour::west));
+    CHECK(near(unreadable_neighbour::home));
 
     CHECK(overmaps.place_special_at(
         {.special = special, .places = {in(unreadable_neighbour::home)}}));
     CHECK(overmaps.contains_unique_special(special));
+}
+
+/// The save would keep the mission and not the place that it made.
+TEST_CASE("no mission makes its place on an unreadable overmap", "[overmap][mission][save]") {
+    clear_all_state();
+    const auto neighbour = unreadable_neighbour();
+    auto& overmaps = unreadable_neighbour::overmaps();
+    auto& you = get_avatar();
+    const auto restore = on_out_of_scope([&, start = you.abs_pos()] { you.setpos(start); });
+    // No type has the name of a turned tile, so the search finds none and always makes one.
+    const auto made = oter_id("omt_ore_vein_gold_north");
+    const auto place_near = [&](const point_abs_om& om) {
+        const auto center = project_combine(om, tripoint_om_omt(90, 90, 0));
+        overmaps.ter_set(center, oter_id("field"));
+        you.setpos(project_to<coords::ms>(center));
+        return mission_util::get_om_terrain_pos({
+            .overmap_terrain = made.id().str(),
+            .offset = std::nullopt,
+            .replaceable_overmap_terrain = "field",
+            .search_range = 5,
+        });
+    };
+
+    const auto told = capture_debugmsg_during([&] {
+        const auto at = place_near(unreadable_neighbour::west);
+        CHECK(overmaps.ter(at) != made);
+    });
+    CHECK_THAT(told, Catch::Matchers::Contains("Unable to find and assign mission target"));
+
+    CHECK(overmaps.ter(place_near(unreadable_neighbour::home)) == made);
 }

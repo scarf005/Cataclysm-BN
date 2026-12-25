@@ -252,12 +252,26 @@ static std::optional<tripoint_abs_omt> find_or_create_om_terrain(
                 // terrain specified. Find a random location of that replacement type.
                 find_params.seen = std::nullopt;
                 find_params.types.front().first = *params.replaceable_overmap_terrain;
-                target_pos = omb.find_random( origin_pos, find_params );
+                // An overmap that failed to load is never saved, and the mission would lose its place.
+                const auto is_unsaved = [&]( const tripoint_abs_omt & p ) {
+                    return omb.get_om_global( p ).om->failed_to_load();
+                };
+                const auto find_saved_land = [&]() {
+                    auto found = omb.find_all( origin_pos, find_params );
+                    auto at = random_entry( found, overmap::invalid_tripoint );
+                    // There can be millions, so they are looked through only if that is needed.
+                    if( !found.empty() && is_unsaved( at ) ) {
+                        std::erase_if( found, is_unsaved );
+                        at = random_entry( found, overmap::invalid_tripoint );
+                    }
+                    return at;
+                };
+                target_pos = find_saved_land();
 
                 // We didn't find it, so allow this search to create new overmaps and try again.
                 find_params.existing_only = false;
                 if( target_pos == overmap::invalid_tripoint ) {
-                    target_pos = omb.find_random( origin_pos, find_params );
+                    target_pos = find_saved_land();
                 }
 
                 // We found a match, so set this position (which was our replacement terrain)
