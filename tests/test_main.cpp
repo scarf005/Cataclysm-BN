@@ -32,6 +32,7 @@
 #include "filesystem.h"
 #include "game.h"
 #include "game/map_constants.h"
+#include "game/mission.h"
 #include "init.h"
 #include "language.h"
 #include "loading_ui.h"
@@ -50,6 +51,7 @@
 #include "utils/string_formatter.h"
 #include "utils/string_utils.h"
 #include "weather/weather.h"
+#include "world.h"
 #include "worldfactory.h"
 
 #include <algorithm>
@@ -358,6 +360,26 @@ auto take_global_snapshot() -> global_snapshot {
     return state;
 }
 
+/// More of what later cases read. A change is only printed: which cases make one is not known yet.
+auto take_noted_snapshot() -> global_snapshot {
+    const auto* const world = g->get_active_world();
+    const auto here = project_to<coords::omt>(map_local_to_abs(get_map(), tripoint_bub_ms::zero()));
+    auto state = global_snapshot{
+        {"active world", world ? world->info->world_name : ""},
+        {"active missions", std::to_string(mission::get_all_active().size())},
+        {"weather set by a script",
+         std::to_string(std::ranges::any_of(
+             points_in_radius(here, g_mapsize),
+             [](const tripoint_abs_omt& at) {
+                 return get_weather().has_omt_weather_override(at, calendar::turn_zero);
+             }))},
+    };
+    for (const auto& [name, opt] : get_options().external_overrides) {
+        state.emplace("data option " + name, opt.getValue(true));
+    }
+    return state;
+}
+
 auto describe_leaks(const global_snapshot& before, const global_snapshot& after) -> std::string {
     auto out = std::string{};
     for (const auto& [name, now] : after) {
@@ -395,6 +417,10 @@ struct CataListener: Catch::TestEventListenerBase {
         const auto after = take_global_snapshot();
         const auto leaks = after == baseline ? std::string{} : describe_leaks(*before, after);
         before.reset();
+        if (const auto noted = describe_leaks(noted_before, take_noted_snapshot());
+            !noted.empty()) {
+            cata_printf("left behind by %s:%s\n", case_name.c_str(), noted.c_str());
+        }
         if (leaks.empty()) { return; }
         const auto message = "test case leaked global state:" + leaks;
         auto reaction = Catch::AssertionReaction{};
@@ -434,6 +460,7 @@ struct CataListener: Catch::TestEventListenerBase {
 
     auto testCaseStarting(Catch::TestCaseInfo const& info) -> void override {
         TestEventListenerBase::testCaseStarting(info);
+        case_name = info.name;
         error_seen_before_case = debug_has_error_been_observed();
         // build-scripts/run-test-parts.py names the case that hangs by the last of these lines.
         if (std::getenv("CATA_TEST_SHOW_STARTS") != nullptr) {
@@ -472,6 +499,7 @@ private:
         // Nor with a world type, which sets the hours of sunrise and sunset.
         calendar::set_active_world_type("");
         before = take_global_snapshot();
+        noted_before = take_noted_snapshot();
     }
 
     int section_depth = 0;
@@ -479,6 +507,8 @@ private:
     time_point start_turn;
     point_abs_sm start_origin;
     std::optional<global_snapshot> before;
+    global_snapshot noted_before;
+    std::string case_name;
 };
 
 CATCH_REGISTER_LISTENER(CataListener)
