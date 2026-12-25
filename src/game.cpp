@@ -505,10 +505,19 @@ bool is_valid_in_w_terrain( point p )
 /// The memorial log for any language, beside the one that BN reads.
 static constexpr auto log_lines_extension = ".log.jsonl";
 
-/// A world without the file must not get the favourite recipes of the world before.
-static auto load_uistate() -> void
+/// A world without the file must not get the favourite recipes of the world before. The file has
+/// only a part of the state, such as not the last ammo of each type, so the rest stays for a load of
+/// the same world. `filters` are those of the list of items, which begin with what the file has.
+static auto load_uistate( const bool is_new_game,
+                          const std::initializer_list<std::string *> filters ) -> void
 {
-    uistate = uistatedata();
+    static auto world_of_state = std::string{};
+    const auto &world_name = g->get_active_world()->info->world_name;
+    if( is_new_game || world_name != world_of_state ) {
+        uistate = uistatedata();
+        std::ranges::for_each( filters, []( std::string * filter ) { filter->clear(); } );
+    }
+    world_of_state = world_name;
     g->get_active_world()->read_from_file_json( "uistate.json", []( JsonIn & jsin ) {
         uistate.deserialize( jsin );
     }, true );
@@ -1045,7 +1054,7 @@ bool game::start_game()
         return false;
     }
     get_active_world()->allow_saves();
-    load_uistate();
+    load_uistate( true, { &sFilter, &list_item_upvote, &list_item_downvote } );
     // A retry drops the overmaps, and with them this record of the world. Keep it as it was read,
     // without the specials of a failed try.
     const auto recorded_specials = get_overmapbuffer( current_dimension_id_ ).unique_specials()
@@ -4371,7 +4380,7 @@ bool game::load( const save_t &name )
     get_auto_notes_settings().load();   // Load character auto notes settings
     get_safemode().load_character(); // Load character safemode rules
     zone_manager::get_manager().load_zones(); // Load character world zones
-    load_uistate();
+    load_uistate( false, { &sFilter, &list_item_upvote, &list_item_downvote } );
     reload_npcs();
     validate_npc_followers();
     validate_mounted_npcs();

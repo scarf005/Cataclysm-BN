@@ -50,6 +50,11 @@ namespace {
 
 namespace fs = std::filesystem;
 
+/// The list of items sets it, and it is private.
+struct item_filter_member {
+    using type = std::string game::*;
+    friend auto native_member(item_filter_member) -> type;
+};
 /// The player reaches it with a key, and it is private.
 struct quickload_member {
     using type = void (game::*)();
@@ -59,6 +64,7 @@ template <typename Tag, typename Tag::type Member> struct native_test_member {
     friend auto native_member(Tag /*tag*/) -> typename Tag::type { return Member; }
 };
 template struct native_test_member<quickload_member, &game::quickload>;
+template struct native_test_member<item_filter_member, &game::sFilter>;
 auto quickload() -> void { (g.get()->*native_member(quickload_member{}))(); }
 
 /// A character with an own name in a world of its own, saved once.
@@ -870,4 +876,30 @@ TEST_CASE("a load without lists of the player has empty ones", "[save][load][unr
     quickload();
     CHECK(uistate.favorite_recipes.empty());
     CHECK_FALSE(notes.was_discovered(seen));
+}
+
+/// The file has only a part of the state.
+TEST_CASE("the last ammo stays in its world", "[save][load][unread_files]") {
+    const auto state = restore_on_out_of_scope<uistatedata>(uistate);
+    auto& filter = g.get()->*native_member(item_filter_member{});
+    const auto filter_before = restore_on_out_of_scope<std::string>(filter);
+    const auto own = saved_game();
+    open_again();
+    const auto kind = ammotype("9mm");
+    uistate.lastreload[kind] = itype_id("9mm");
+    uistate.construction_filter = "wall";
+    filter = "rock";
+    // It is in the file, which has none.
+    uistate.favorite_recipes = {recipe_id("water_clean")};
+    quickload();
+    CHECK(uistate.lastreload[kind] == itype_id("9mm"));
+    CHECK(uistate.construction_filter == "wall");
+    CHECK(filter == "rock");
+    CHECK(uistate.favorite_recipes.empty());
+
+    const auto other = saved_game();
+    open_again();
+    CHECK(uistate.lastreload.empty());
+    CHECK(uistate.construction_filter.empty());
+    CHECK(filter.empty());
 }
