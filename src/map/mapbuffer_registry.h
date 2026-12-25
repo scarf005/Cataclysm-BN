@@ -63,6 +63,12 @@ public:
     auto unload_dimension(const dimension_id& dim_id) -> void;
 
     /**
+     * Delete the submaps of every dimension without saving them. For the end of a world or of the
+     * game data: items and vehicles point into the data.
+     */
+    auto clear_all() -> void;
+
+    /**
      * Invoke @p fn for every registered dimension.
      * Callback signature: void( const dimension_id& dim_id, mapbuffer& buf )
      */

@@ -676,6 +676,10 @@ void game::setup( bool load_world_modfiles )
     // Squares give their items ids before the first save, also in the next session.
     reset_save_ids( time( nullptr ), false );
 
+    // Not every way back to the menu clears the squares of the last world. A load that failed and
+    // "Character to Template" leave some, and the next save would write them into this world.
+    MAPBUFFER_REGISTRY.clear_all();
+
     // Clear all dimension overmapbuffers before reloading JSON data.
     // Each overmapbuffer holds raw `settings` pointers into region_settings_map,
     // which is wiped by load_world_modfiles → unload_data below.

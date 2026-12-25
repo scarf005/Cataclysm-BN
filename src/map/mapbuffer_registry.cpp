@@ -1,5 +1,6 @@
 #include "mapbuffer_registry.h"
 
+#include "map/submap_load_manager.h"
 #include "mapbuffer.h"
 #include "overmap/overmapbuffer_registry.h" // g_active_dimension_id
 #include "profile.h"
@@ -57,6 +58,13 @@ auto mapbuffer_registry::unload_dimension(const dimension_id& dim_id) -> void {
         buffers_.erase(dim_id);
         ++generation_;
     }
+}
+
+auto mapbuffer_registry::clear_all() -> void {
+    // A worker that still makes a map reads the data and adds its squares to a buffer, also to a
+    // new one, so it ends before the walk.
+    submap_loader.discard_lazy_loads();
+    for_each([](const dimension_id&, mapbuffer& buffer) { buffer.clear(); });
 }
 
 auto mapbuffer_registry::for_each(const std::function<void(const dimension_id&, mapbuffer&)>& fn)

@@ -42,6 +42,7 @@
 #include "map/emit.h"
 #include "map/map_feature_descriptions.h"
 #include "map/mapbuffer.h"
+#include "map/mapbuffer_registry.h"
 #include "map/mapdata.h"
 #include "mapgen/map_extras.h"
 #include "mapgen/mapgen.h"
@@ -538,6 +539,9 @@ void DynamicDataLoader::load_all_from_json( JsonIn &jsin, const std::string &src
 
 void DynamicDataLoader::unload_data()
 {
+    // Squares hold items and vehicles of the data that goes.
+    MAPBUFFER_REGISTRY.clear_all();
+
     finalized = false;
     loaded_data_files().clear();
     get_options().external_overrides.clear();

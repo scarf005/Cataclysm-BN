@@ -1,12 +1,21 @@
 #include "avatar.h"
 #include "bionics.h"
+#include "catacharset.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
+#include "coordinates.h"
+#include "debug_log_capture.h"
 #include "engine_client/engine_client_component.h"
 #include "filesystem.h"
+#include "fresh_world.h"
 #include "game.h"
+#include "game/map_constants.h"
+#include "init.h"
+#include "json.h"
 #include "main_menu.h"
 #include "map/map.h"
+#include "map/mapbuffer.h"
+#include "map/mapbuffer_registry.h"
 #include "map/submap_load_manager.h"
 #include "mod_manager.h"
 #include "mutation.h"
@@ -14,20 +23,29 @@
 #include "player_helpers.h"
 #include "skill.h"
 #include "state_helpers.h"
+#include "type_id.h"
 #include "units/units_utility.h"
 #include "utils/path_info.h"
 #include "world.h"
 #include "worldfactory.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <iostream>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -46,6 +64,10 @@ struct menu_world_tab {
     using type = auto (main_menu::*)(const std::string&) -> void;
     friend auto menu_member(menu_world_tab) -> type;
 };
+struct menu_load {
+    using type = bool (main_menu::*)(const std::string&);
+    friend auto menu_member(menu_load) -> type;
+};
 struct menu_row {
     using type = int main_menu::*;
     friend auto menu_member(menu_row) -> type;
@@ -56,6 +78,7 @@ template <typename Tag, typename Tag::type Member> struct open_menu_member {
 template struct open_menu_member<menu_strings, &main_menu::init_strings>;
 template struct open_menu_member<menu_world_tab, &main_menu::world_tab>;
 template struct open_menu_member<menu_row, &main_menu::sel2>;
+template struct open_menu_member<menu_load, &main_menu::load_character_tab>;
 
 /// The row a client sends to answer "yes" to a yes/no question.
 constexpr auto yes_row = "option:0";
@@ -689,4 +712,213 @@ TEST_CASE(
             }
         });
     CHECK(stage == 3);
+}
+
+namespace {
+
+enum class leave_by : int {
+    template_menu,
+    failed_load,
+    failed_load_then_same_world,
+    save_and_quit
+};
+
+auto marker_place() -> tripoint_bub_ms { return get_avatar().bub_pos() + tripoint_rel_ms(3, 0, 0); }
+
+/// Whether the saved square at `at` of the open world has the furniture of the first world.
+auto saved_square_has_marker(const dimension_id& dimension, const tripoint_abs_omt& at) -> bool {
+    auto text = std::string{};
+    g->get_active_world()->read_map_omt(dimension.str(), at, [&](JsonIn& in) {
+        text = in.substr(0);
+    });
+    return text.contains("test_fluid_tank");
+}
+
+auto save_of(const std::string& character) -> std::string {
+    return base64_encode(character) + SAVE_EXTENSION;
+}
+
+auto read_save(const std::string& character) -> std::string {
+    auto text = std::string{};
+    REQUIRE(g->get_active_world()->read_from_file(save_of(character), [&](std::istream& in) {
+        text.assign(std::istreambuf_iterator<char>(in), {});
+    }));
+    return text;
+}
+
+auto write_save(const std::string& character, const std::string& text) -> void {
+    g->get_active_world()->allow_saves();
+    REQUIRE(g->get_active_world()->write_to_file(
+        save_of(character), [&](std::ostream& out) { out << text; }, "save of the test"));
+}
+
+/// The same save, but its load fails when the maps are already there.
+auto broken_after_its_maps(std::string text) -> std::string {
+    const auto key = std::string{"\"stair_monsters\":"};
+    const auto at = text.find(key);
+    REQUIRE(at != std::string::npos);
+    return text.replace(at, key.size(), key + "5,\"was_stair_monsters\":");
+}
+
+/// Choose "Character to Template" or "Load" in the menu, then the only character.
+auto use_menu(leave_by way, const std::string& world) -> void {
+    auto menu = main_menu{};
+    (menu.*menu_member(menu_strings{}))();
+    menu.*menu_member(menu_row{}) = 1;
+    const auto guard = screen_guard{};
+    auto questions = 0;
+    auto loaded = false;
+    const auto message = capture_debugmsg_during([&] {
+        open_stack(
+            [&] {
+                if (way == leave_by::template_menu) {
+                    (menu.*menu_member(menu_world_tab{}))(world);
+                } else {
+                    loaded = (menu.*menu_member(menu_load{}))(world);
+                }
+            },
+            [&](const snapshot_t& snapshot, const ec::screen_view&) {
+                const auto to_template = way == leave_by::template_menu && ++questions == 1;
+                return choose(snapshot, to_template ? "entry:3" : "entry:0");
+            });
+    });
+    REQUIRE_FALSE(loaded);
+    REQUIRE(message.contains("Bad save") == (way != leave_by::template_menu));
+}
+
+auto& menu_lazy_jobs(submap_load_manager& loader);
+template <auto Member> struct open_menu_lazy_jobs {
+    friend auto& menu_lazy_jobs(submap_load_manager& loader) { return loader.*Member; }
+};
+template struct open_menu_lazy_jobs<&submap_load_manager::lazy_omt_futures_>;
+
+/// A job for `jobs` that runs for a while and then says whether the game data was still there.
+template <typename Key, typename Result>
+auto slow_job(const std::map<Key, std::future<Result>>& /*jobs*/, std::atomic<bool>& saw_data)
+    -> std::future<Result> {
+    return std::async(std::launch::async, [&saw_data] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        saw_data = DynamicDataLoader::get_instance().is_data_finalized();
+        return Result{};
+    });
+}
+
+/// Whether a map job that is still running when the game sets up again ends before the data goes.
+auto setup_waits_for_map_jobs() -> bool {
+    auto saw_data = std::atomic<bool>{false};
+    auto& jobs = menu_lazy_jobs(submap_loader);
+    jobs.emplace(typename std::remove_reference_t<decltype(jobs)>::key_type{},
+                 slow_job(jobs, saw_data));
+    g->setup();
+    // Also without the wait, the job must not outlive `saw_data`.
+    submap_loader.drain_lazy_loads();
+    return saw_data;
+}
+
+/// Leaves a world with a character in another dimension, then saves again, in a second world or in
+/// the same one. The data of the first load is gone at the end, so this ends its process.
+[[noreturn]] auto leave_then_save(leave_by way) -> void {
+    auto* const first = world_generator->active_world->info;
+    // Never destroyed: the process ends with it open.
+    auto* const second = new format_world(save_format::V2_COMPRESSED_SQLITE3);
+    get_avatar().name = "Bree";
+    get_avatar().set_save_id("Bree");
+    REQUIRE(g->save(false));
+    format_world::open(*first);
+    disable_mapgen = false;
+    MAPBUFFER_REGISTRY.for_each([](const dimension_id&, mapbuffer& buffer) { buffer.clear(); });
+    g->release_active_load_regions();
+    g->m = map(g_mapsize);
+    g->load_map(point_abs_sm(g->m.get_abs_sub().x(), g->m.get_abs_sub().y()));
+
+    get_avatar().name = "Kestrel";
+    get_avatar().set_save_id("Kestrel");
+    get_map().furn_set(marker_place(), furn_str_id("test_fluid_tank"));
+    const auto home = project_to<coords::omt>(map_local_to_abs(get_map(), marker_place()));
+    const auto other = dimension_id("other_marked");
+    REQUIRE(g->travel_to_dimension(
+        other, world_type_id("default"), std::nullopt, player_reality_bubble_origin()));
+    get_map().furn_set(marker_place(), furn_str_id("test_fluid_tank"));
+    const auto far = project_to<coords::omt>(map_local_to_abs(get_map(), marker_place()));
+    REQUIRE(g->save(false));
+    REQUIRE(saved_square_has_marker(dimension_id(), home));
+    REQUIRE(saved_square_has_marker(other, far));
+    // As the player leaves the game for the menu.
+    g->uquit = QUIT_SAVED;
+    g->cleanup_at_end();
+
+    auto good_save = std::string{};
+    if (way == leave_by::failed_load || way == leave_by::failed_load_then_same_world) {
+        world_generator->set_active_world(first);
+        good_save = read_save("Kestrel");
+        write_save("Kestrel", broken_after_its_maps(good_save));
+    }
+    world_generator->set_active_world(nullptr);
+    if (way != leave_by::save_and_quit) { use_menu(way, first->world_name); }
+
+    const auto same = way == leave_by::failed_load_then_same_world;
+    world_generator->set_active_world(same ? first : &second->info);
+    if (same) { write_save("Kestrel", good_save); }
+    g->setup();
+    REQUIRE(g->load(save_t::from_save_id(same ? "Kestrel" : "Bree")));
+    REQUIRE(g->save(false));
+    const auto home_right = saved_square_has_marker(dimension_id(), home) == same;
+    const auto other_right = saved_square_has_marker(other, far) == same;
+    const auto waited = setup_waits_for_map_jobs();
+    CHECK(home_right);
+    CHECK(other_right);
+    CHECK(waited);
+    std::cout.flush();
+    std::_Exit(home_right && other_right && waited ? EXIT_SUCCESS : EXIT_FAILURE);
+}
+
+/// The menu loads all game data anew, so each way has a process of its own. The process runs the
+/// case `way`.
+auto run_in_new_process(const std::string& way) -> void {
+    const auto user = PATH_INFO::user_dir() + "next_save" + get_pid_string() + "/";
+    const auto log = PATH_INFO::user_dir() + "next_save" + get_pid_string() + ".log";
+    const auto command =
+        "'" + std::filesystem::read_symlink("/proc/self/exe").string()
+        + "' -w NoTests --rng-seed 424242 --user-dir='" + user + "' '" + way + "' > '" + log
+        + "' 2>&1";
+    const auto status = std::system(command.c_str());
+    auto text = std::ostringstream{};
+    text << std::ifstream(log).rdbuf();
+    const auto child_log = text.str();
+    CAPTURE(way, child_log);
+    CHECK(status == 0);
+}
+
+} // namespace
+
+TEST_CASE("next save after a character becomes a template", "[.reopened]") {
+    leave_then_save(leave_by::template_menu);
+}
+
+TEST_CASE("next save after a load fails", "[.reopened]") { leave_then_save(leave_by::failed_load); }
+
+TEST_CASE("next save after a load fails in the same world", "[.reopened]") {
+    leave_then_save(leave_by::failed_load_then_same_world);
+}
+
+TEST_CASE("next save after save and quit", "[.reopened]") {
+    leave_then_save(leave_by::save_and_quit);
+}
+
+TEST_CASE(
+    "a template from another dimension leaves no square to the next world",
+    "[menu_screens][save]") {
+    run_in_new_process("next save after a character becomes a template");
+}
+
+TEST_CASE("a failed load leaves no square to the next world", "[menu_screens][save]") {
+    run_in_new_process("next save after a load fails");
+}
+
+TEST_CASE("a world keeps its squares after its load failed", "[menu_screens][save]") {
+    run_in_new_process("next save after a load fails in the same world");
+}
+
+TEST_CASE("save and quit leaves no square to the next world", "[menu_screens][save]") {
+    run_in_new_process("next save after save and quit");
 }
