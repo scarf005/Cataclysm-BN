@@ -9,6 +9,7 @@
 #include "fresh_world.h"
 #include "game.h"
 #include "game/map_constants.h"
+#include "json.h"
 #include "map/map.h"
 #include "mongroup.h"
 #include "npc.h"
@@ -24,11 +25,14 @@
 #include "world.h"
 #include "worldfactory.h"
 
+#include <algorithm>
 #include <array>
 #include <future>
 #include <iterator>
+#include <optional>
 #include <ranges>
 #include <sqlite3.h>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -65,6 +69,36 @@ struct own_dimension {
 
 constexpr auto first = tripoint_abs_omt(10, 20, 0);
 constexpr auto second = tripoint_abs_omt(12, 20, 0);
+
+/// The monster groups that `om` saves, each with its place in the world and everything else it has.
+auto groups_held_by(const overmap& om) -> std::vector<std::string> {
+    auto text = std::stringstream();
+    om.serialize(text);
+    auto version = std::string();
+    std::getline(text, version);
+    auto found = std::vector<std::string>();
+    auto in = JsonIn(text);
+    in.start_object();
+    while (!in.end_object()) {
+        if (in.get_member_name() != "monster_groups") {
+            in.skip_value();
+            continue;
+        }
+        in.start_array();
+        while (!in.end_array()) {
+            in.start_array();
+            auto group = mongroup();
+            group.deserialize(in);
+            in.start_array();
+            while (!in.end_array()) {
+                group.abs_pos.deserialize(in);
+                found.push_back(serialize(group));
+            }
+            in.end_array();
+        }
+    }
+    return found;
+}
 
 /// Put terrain that does not load where the overmap of `at` is saved, and open it.
 auto open_broken(const dimension_id& dimension, const tripoint_abs_omt& at) -> void {
@@ -519,7 +553,7 @@ TEST_CASE(
     const auto place = format_world(save_format::V2_COMPRESSED_SQLITE3);
     const auto origin = player_reality_bubble_origin();
     const auto pocket = dimension_id("notes_travel_" + get_pid_string());
-    const auto dim = own_dimension("unsaved");
+    auto dim = std::optional<own_dimension>();
     const auto cleanup = on_out_of_scope([&] {
         if (travelling) {
             g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, origin);
@@ -527,57 +561,71 @@ TEST_CASE(
         }
     });
     constexpr auto sides = std::array{point_north, point_east, point_south, point_west};
-    /// The monster groups on the overmaps at `pos` moved by each of `offsets`.
-    const auto groups = [&](const point_abs_om& pos, const std::vector<point>& offsets) {
+    /// How many monster groups stand on the overmaps beside `pos`.
+    const auto groups_beside = [&](const point_abs_om& pos) {
         auto count = size_t{0};
-        for (const auto offset : offsets) {
+        for (const auto offset : sides) {
             const auto base = project_to<coords::sm>(tripoint_abs_om(pos + offset, 0));
             for (auto x = 0; x < OMAPX * 2; ++x) {
                 for (auto y = 0; y < OMAPY * 2; ++y) {
-                    count += dim.buffer().groups_at(base + point(x, y)).size();
+                    count += dim->buffer().groups_at(base + point(x, y)).size();
                 }
             }
         }
         return count;
     };
-    const auto around = std::vector<point>(sides.begin(), sides.end());
-    // Loading can hand a group back to the middle one, so the reload is compared with all five.
-    auto all = around;
-    all.push_back(point_zero);
+    /// Every group that the overmap at `pos` and the ones beside it hold, sorted. This has also the
+    /// groups that wait to go over a border, which `groups_at` does not show: a load can hand them
+    /// on.
+    const auto held_around = [&](const point_abs_om& pos) {
+        auto held = std::vector<std::string>();
+        const auto add = [&](const point_abs_om& om) {
+            for (auto& group : groups_held_by(dim->buffer().get(om))) {
+                held.push_back(std::move(group));
+            }
+        };
+        add(pos);
+        for (const auto side : sides) { add(pos + side); }
+        std::ranges::sort(held);
+        return held;
+    };
     const auto corner = [](const point_abs_om& pos) {
         return tripoint_abs_omt(project_combine(pos, point_om_omt(10, 20)), 0);
     };
     // Making an overmap moves the groups that it puts over a border into the saved neighbours. Not
     // every overmap puts one there, so try some. The neighbours go into the world first, because no
-    // overmap can be saved alone once a note waits.
-    constexpr auto tries = 2;
-    for (auto i = 0; i < tries; ++i) {
-        for (const auto side : sides) {
-            const auto at = corner(point_abs_om(i * 4, 0) + side);
-            dim.buffer().get_om_global(at);
-            dim.save(at);
-        }
-    }
-    auto middle = point_abs_om();
-    auto moved = size_t{0};
+    // overmap can be saved alone once a note waits. Each try has a dimension of its own for that.
+    constexpr auto middle = point_abs_om();
     auto found = false;
-    for (auto i = 0; i < tries && !found; ++i) {
-        middle = point_abs_om(i * 4, 0);
-        const auto before = groups(middle, around);
-        dim.buffer().add_note(corner(middle), "cache");
-        const auto after = groups(middle, around);
+    for (auto i = 0; i < 8 && !found; ++i) {
+        dim.reset();
+        dim.emplace("unsaved" + std::to_string(i) + "_");
+        for (const auto side : sides) {
+            const auto at = corner(middle + side);
+            dim->buffer().get_om_global(at);
+            dim->save(at);
+        }
+        const auto before = groups_beside(middle);
+        dim->buffer().add_note(corner(middle), "cache");
+        const auto after = groups_beside(middle);
         cata_printf("monster groups around, try %d: %zu, then %zu\n", i, before, after);
         found = after > before;
-        moved = groups(middle, all);
     }
     REQUIRE(found);
+    const auto before = held_around(middle);
 
     REQUIRE(save_game(travelling, pocket));
 
-    dim.forget();
-    for (const auto side : sides) { dim.buffer().get_om_global(corner(middle + side)); }
-    dim.buffer().get_om_global(corner(middle));
-    CHECK(groups(middle, all) == moved);
+    dim->forget();
+    for (const auto side : sides) { dim->buffer().get_om_global(corner(middle + side)); }
+    dim->buffer().get_om_global(corner(middle));
+    const auto after = held_around(middle);
+    auto lost = std::vector<std::string>();
+    std::ranges::set_difference(before, after, std::back_inserter(lost));
+    auto twice = std::vector<std::string>();
+    std::ranges::set_difference(after, before, std::back_inserter(twice));
+    CHECK(lost == std::vector<std::string>());
+    CHECK(twice == std::vector<std::string>());
 }
 
 /// B writes a note on a loaded overmap that A saved, and its file is damaged. When it leaves memory
