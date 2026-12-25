@@ -11959,13 +11959,7 @@ game::vmenu_ret game::list_items( const std::vector<map_item_stack> &item_list )
                 },
             } );
         }
-        for( const auto *id : {
-                 "LEFT", "RIGHT", "EXAMINE", "COMPARE", "TRAVEL_TO", "FILTER", "RESET_FILTER",
-                 "PRIORITY_INCREASE", "PRIORITY_DECREASE", "SORT", "NEXT_TAB"
-             } ) {
-            snapshot.choices.push_back( { .id = std::string( "action:" ) + id,
-                                          .label = remove_color_tags( ctxt.get_action_name( id ) ) } );
-        }
+        // The actions of this screen are the registered ones; a client offers them beside the rows.
         return snapshot;
     } );
 
