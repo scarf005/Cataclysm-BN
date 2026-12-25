@@ -21,6 +21,12 @@
 #include <utility>
 #include <vector>
 
+// The macro does not work inside of cata, which has a namespace detail of its own.
+static auto log_losses( const std::string &list ) -> void
+{
+    DebugLog( DL::Warn, DC::Lua ) << "More values of the same mod were lost:" << list;
+}
+
 namespace cata
 {
 namespace
@@ -387,8 +393,15 @@ auto list_of_losses( const std::vector<lua_loss> &lost ) -> std::string
     for( const auto &loss : lost | std::views::take( max_shown ) ) {
         list += "\n" + loss.path + ": " + loss.reason;
     }
-    return lost.size() <= max_shown ? list :
-           list + string_format( "\nand %d more", lost.size() - max_shown );
+    if( lost.size() <= max_shown ) {
+        return list;
+    }
+    auto rest = std::string{};
+    for( const auto &loss : lost | std::views::drop( max_shown ) ) {
+        rest += "\n" + loss.path + ": " + loss.reason;
+    }
+    log_losses( rest );
+    return list + string_format( "\nand %d more", lost.size() - max_shown );
 }
 
 auto without_bare_numbers( std::string text ) -> std::string

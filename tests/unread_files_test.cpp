@@ -80,6 +80,16 @@ struct file_as_it_was {
     }
 };
 
+/// The player reaches it with the menu of the sidebar, and it is private.
+struct save_panels_member {
+    using type = bool (panel_manager::*)();
+    friend auto native_member(save_panels_member) -> type;
+};
+template <typename Tag, typename Tag::type Member> struct native_test_member {
+    friend auto native_member(Tag /*tag*/) -> typename Tag::type { return Member; }
+};
+template struct native_test_member<save_panels_member, &panel_manager::save>;
+
 /// A file of the config folder that has no public save of its own.
 auto rewrite(const std::string& path) -> void {
     write_to_file(path, [](std::ostream& out) { out << "[]"; }, "");
@@ -100,7 +110,7 @@ auto file_kinds() -> std::vector<file_kind> {
         {"colours", PATH_INFO::custom_colors(), [] { get_all_colors().load_custom(); },
          [] { rewrite(PATH_INFO::custom_colors()); }},
         {"panels", PATH_INFO::panel_options(), [] { panel_manager::get_manager().init(); },
-         [] { rewrite(PATH_INFO::panel_options()); }},
+         [] { (panel_manager::get_manager().*native_member(save_panels_member{}))(); }},
     };
 }
 
@@ -179,8 +189,9 @@ TEST_CASE("a damaged file stays if it cannot be copied", "[save][unread_files]")
     const auto folder = PATH_INFO::savedir() + "unread_copies_" + get_pid_string() + "/";
     REQUIRE(assure_dir_exist(folder));
     const auto cleanup = on_out_of_scope([&] { CHECK(remove_tree(folder)); });
-    // Every system counts at most 255 in a name. Its own temporary file still fits.
-    const auto path = folder + std::string(230, 'k');
+    // Every system counts at most 255 in a name. ".<pid>.temp" adds 7 to 13 to it, so that the
+    // temporary file of this name fits, and with ".unreadable" before that no longer does.
+    const auto path = folder + std::string(240, 'k');
     put(path, "[{ broken");
     note_unread_file(path);
     CHECK_THROWS(write_to_file(path, [](std::ostream& out) { out << "new"; }));

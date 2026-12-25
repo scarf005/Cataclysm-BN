@@ -7,6 +7,7 @@
 #include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
+#include "clzones.h"
 #include "debug.h"
 #include "dimension_info.h"
 #include "effect.h"
@@ -63,6 +64,7 @@ struct saved_game {
     ~saved_game() {
         g->clear_failed_load_save_block();
         clear_all_state();
+        get_avatar().name = name_before;
     }
     /// A name that starts with a point is one of the character.
     auto file(const std::string& name) const -> std::string {
@@ -70,6 +72,7 @@ struct saved_game {
         return place.info.folder_path() + "/" + own + name;
     }
 
+    std::string name_before = get_avatar().name;
     format_world place;
 };
 
@@ -285,11 +288,14 @@ TEST_CASE(
     CHECK(get_avatar().name == "saved");
     for (const auto& part :
          {stored.mod.c_str(), "speed", "least", "ratio", "callback", "self", "effect", "gone",
-          "odd", "wrong", "list", "later"}) {
+          "odd", "wrong", "list"}) {
         CAPTURE(part, told);
         CHECK(told.contains(part));
     }
+    // The popup names ten, and debug.log has the rest.
+    CHECK(told.contains("and 1 more"));
     const auto storage = stored.table();
+    CHECK_FALSE(storage["later"].valid());
     CHECK(storage["big"].get<int64_t>() == int64_t{1} << 31);
     CHECK(storage["text"].get<std::string>() == R"("type":"float","data":inf)");
     CHECK_FALSE(storage["speed"].valid());
@@ -388,8 +394,8 @@ TEST_CASE("a save of a script in a load shows no popup", "[save][load][lua][unre
 TEST_CASE("a start with a world tells which file stops it", "[save][load][unread_files]") {
     clear_all_state();
     REQUIRE(g->save(false));
-    const auto* const info = g->get_active_world()->info;
-    const auto path = info->folder_path() + "/dimension_data_held.gsav";
+    const auto world = g->get_active_world()->info->world_name;
+    const auto path = g->get_active_world()->info->folder_path() + "/dimension_data_held.gsav";
     put(path, "{}");
     const auto cleanup = on_out_of_scope([&] {
         fs::remove(path);
@@ -397,15 +403,22 @@ TEST_CASE("a start with a world tells which file stops it", "[save][load][unread
         clear_all_state();
     });
     const auto holder = held_file(path);
-    CHECK(popups_of([&] {
-              CHECK_FALSE(g->load(info->world_name));
-          }).contains("dimension_data_held.gsav"));
+    const auto start = [&] {
+        // It has no world open, and lists them anew.
+        world_generator->set_active_world(nullptr);
+        CHECK_FALSE(g->load(world));
+    };
+    CHECK(popups_of(start).contains("dimension_data_held.gsav"));
 }
 
 /// A new character can have the name of one that could not be loaded.
 TEST_CASE("a save replaces what it could not read only beside a copy", "[save][unread_files]") {
     const auto name = GENERATE(as<std::string>{}, ".sav", ".zones.json", "uistate.json");
     CAPTURE(name);
+    // The menu of the zones writes them, and a save of the game leaves their file alone.
+    const auto save = [&] {
+        return name == ".zones.json" ? zone_manager::get_manager().save_zones() : g->save(false);
+    };
     const auto own = saved_game();
     const auto path = own.file(name);
     // What the game would not write itself.
@@ -418,10 +431,10 @@ TEST_CASE("a save replaces what it could not read only beside a copy", "[save][u
             world->read_from_file(fs::path(path).filename().string(), [](std::istream&) {});
         });
         CHECK(world->file_exist(fs::path(path).filename().string()));
-        CHECK_FALSE(g->save(false));
+        CHECK_FALSE(save());
     }
     CHECK(bytes(path) == old);
-    CHECK(g->save(false));
+    CHECK(save());
     CHECK(bytes(path) != old);
     CHECK(bytes(path + ".unreadable") == old);
 }
