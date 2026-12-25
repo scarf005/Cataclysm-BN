@@ -109,6 +109,9 @@ TEST_CASE("minimap_marks_only_the_creatures_that_the_avatar_sees", "[minimap]") 
     auto& you = get_avatar();
     const auto at = tripoint_bub_ms(60, 60, 0);
     you.setpos(at);
+    // A worm digs only in ground that gives way. The tile beside it has no creature.
+    REQUIRE(here.ter_set(at + tripoint(3, 0, 0), ter_id("t_dirt")));
+    REQUIRE(here.ter_set(at + tripoint(3, 1, 0), ter_id("t_dirt")));
     const auto& digger = spawn_test_monster("mon_worm", at + tripoint(3, 0, 0));
     // Over the pavement is open air, which holds no zombie.
     REQUIRE(here.ter_set(at + tripoint(-3, 0, 1), ter_id("t_pavement")));
@@ -125,7 +128,7 @@ TEST_CASE("minimap_marks_only_the_creatures_that_the_avatar_sees", "[minimap]") 
     REQUIRE(you.sees(phantom));
     const auto w = catacurses::newwin(16, 44, point_zero);
     g->draw_pixel_minimap(w);
-    CHECK(background(w, point(25, 8)) == 8);
+    CHECK(background(w, point(25, 8)) == background(w, point(25, 9)));
     CHECK(background(w, point(19, 8)) == 8);
     CHECK(background(w, point(22, 5)) == 1);
     CHECK(background(w, point(22, 11)) == 1);
