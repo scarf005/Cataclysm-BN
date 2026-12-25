@@ -15742,7 +15742,9 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
             // portals change dimensions that the player is not in.
             save_all_overmapbuffers();
             MAPBUFFER_REGISTRY.save_all();
-            if( save_dimension_data() && player.save_map_memory() ) {
+            // These files name NPCs and missions. The next IDs have to be saved with them, and after
+            // them, because the save can still make overmaps with new NPCs.
+            if( save_factions_missions_npcs() && save_dimension_data() && player.save_map_memory() ) {
                 active_world->commit_save_tx();
                 saved = true;
             }

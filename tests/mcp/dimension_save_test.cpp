@@ -43,6 +43,7 @@
 #include <fstream>
 #include <iterator>
 #include <ostream>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -565,6 +566,29 @@ TEST_CASE("a refused visit leaves no notes of the dimension", "[dimension][save]
         g->get_active_world()->overmap_exists(two.other.str(), project_to<coords::om>(at.xy())));
     REQUIRE(two.go(two.other));
     CHECK_FALSE(get_overmapbuffer(two.other).has_note(at));
+}
+
+/// Travel saved the NPCs that the last save did not have, but not the next free ID. When the game
+/// ended before another save, the next new NPC got the ID of a saved one. Loading without a save
+/// stands for that end.
+TEST_CASE("an NPC saved by a travel keeps the ID alone", "[dimension][save][npc]") {
+    clear_all_state();
+    const auto two = two_dimensions();
+    REQUIRE(g->save(false));
+    const auto save_id = get_avatar().get_save_id();
+    // The load can give out some IDs itself, so the last of several NPCs has to keep theirs.
+    auto id = character_id();
+    for (const auto x : std::views::iota(1, 6)) {
+        id = spawn_npc(get_avatar().bub_pos() + point(x, 0), "test_talker").getID();
+    }
+    REQUIRE(two.go(two.other));
+
+    // Workers still make squares after the travel.
+    g->setup(false);
+    REQUIRE(g->load(save_t::from_save_id(save_id)));
+
+    REQUIRE(get_overmapbuffer(dimension_id()).find_npc(id) != nullptr);
+    CHECK(id < g->assign_npc_id());
 }
 
 /// The other half of the test below, run by it in a process of its own.
