@@ -147,7 +147,10 @@ TEST_CASE("an npc comes back after years with its morale faded", "[npc][morale]"
     away.set_mutation(trait_id("HOARDER"));
     away.add_morale(morale_type("morale_book"), 20, 20, 1_days, 1_hours);
     REQUIRE(away.get_morale(morale_type("morale_book")) == 20);
-    on_load_test(away, 0_turns, 800_days);
+    // Not at midnight: the days of healing are counted by the clock of the return, so just after
+    // midnight each half hour away counts as a whole day. The events of that would take most of the
+    // time of this case.
+    on_load_test(away, 0_turns, 800_days + 12_hours);
     CHECK_FALSE(away.has_morale(morale_type("morale_book")));
     CHECK(away.get_morale_level() <= 0);
 }
