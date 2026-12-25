@@ -16187,11 +16187,12 @@ auto game::update_map( const tripoint_abs_ms &center ) -> point_rel_sm
         m.build_map_cache( get_levz() );
     }
 
-    // Spawn monsters only in the strip of submaps that just entered the bubble
-    // to avoid duplicating already-active monsters from stale monster_map entries.
+    // Take in the stored monsters of the strip that just entered, and hordes that walked onto the
+    // rest. A monster left in the store is lost if the game is saved now: a load drops what is
+    // stored for the loaded map. Taking a monster in removes it from the store.
     {
-        ZoneScopedN( "update_map_spawn_monsters_new_submaps" );
-        m.spawn_monsters_new_submaps( shift ); // Static monsters
+        ZoneScopedN( "update_map_spawn_monsters" );
+        m.spawn_monsters( false );
     }
 
     // Update what parts of the world map we can see
