@@ -246,6 +246,14 @@ struct interaction_key {
     std::string id;
     std::string label;
     std::vector<std::string> keys;
+    /// It acts on a choice, which the client names.
+    bool of_choice = false;
+};
+
+/// The pages of a list, of which it shows one.
+struct interaction_categories {
+    std::vector<std::string> names;
+    std::size_t shown = 0;
 };
 
 /// Pure data describing the interaction currently waiting at an input boundary.
@@ -266,6 +274,11 @@ struct interaction_snapshot {
     /// The keys the screen's handler tests besides its actions; they are screen buttons, never
     /// rows.
     std::vector<interaction_key> keys;
+    /// Empty when the list has only one page.
+    interaction_categories categories;
+    /// The highlighted choice says more than the others, so the client moves the highlight along
+    /// with its cursor.
+    bool follows_cursor = false;
     std::optional<interaction_field> field;
     std::optional<interaction_target> target;
     /// Nonzero where the engine redraws the screen on its own every this many milliseconds, with no
@@ -276,6 +289,8 @@ struct interaction_snapshot {
     std::size_t choice_total = 0;
     /// The native list cursor, reported before paging so it survives an off-page row.
     std::string focus_choice_id;
+    /// What its row is known by, when that is not `focus_choice_id`.
+    std::string focus_identity;
     /// The choice any key press acknowledges, for a "press any key" screen that binds no key; empty
     /// otherwise.
     std::string any_key_choice_id;

@@ -166,6 +166,8 @@ class uilist;
 struct uilist_key {
     int key;
     std::string name;
+    /// The key does something with the highlighted entry, so a client says which one it means.
+    bool of_entry = false;
 };
 
 struct uilist_detail_column {
@@ -201,6 +203,12 @@ class uilist_callback
         /// The raw keys `key` reacts to, for clients that only send actions and choices.
         virtual auto keys() const -> std::vector<uilist_key> {
             return {};
+        }
+
+        /// Whether the callback tells more of the highlighted entry than of the others. A client then
+        /// says where its cursor is.
+        virtual auto follows_cursor() const -> bool {
+            return false;
         }
 
         /**
@@ -338,6 +346,8 @@ class uilist // NOLINT(cata-xy)
         auto enable_dynamic_categories() -> void;
         auto refresh_category_filter() -> void;
         auto get_current_category() const -> std::size_t;
+        /// Shows the entries of a category; nothing changes when the list has no such one.
+        auto show_category( std::size_t category ) -> void;
 
         void reset();
 

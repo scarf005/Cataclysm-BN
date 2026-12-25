@@ -193,6 +193,7 @@ auto materialize(interaction_snapshot full, const interaction_page page) -> inte
     const auto count = std::min(total - offset, std::min(page.limit, maximum_page_size));
     const auto focus = std::ranges::find(full.choices, true, &interaction_choice::highlighted);
     full.focus_choice_id = focus == full.choices.end() ? std::string{} : focus->id;
+    full.focus_identity = focus == full.choices.end() ? std::string{} : focus->identity;
     full.choices.erase(full.choices.begin() + offset + count, full.choices.end());
     full.choices.erase(full.choices.begin(), full.choices.begin() + offset);
     full.input_id = current_input_id();

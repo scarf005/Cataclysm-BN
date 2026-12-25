@@ -120,6 +120,9 @@ auto row_of(const interaction_choice& choice) -> row {
 /// The registered action that opens a list's filter prompt.
 constexpr auto filter_action = "FILTER";
 
+/// The list of the native choices.
+constexpr auto choices_id = "list:choices";
+
 auto text_part(std::string id, std::string markup) -> component {
     return {.id = std::move(id), .body = text_body{.markup = std::move(markup)}};
 }
@@ -128,7 +131,7 @@ auto make_list(build& b) -> std::optional<component> {
     const auto& native = b.native;
     // A filter that leaves no row still shows its list, which is where it is changed.
     if (native.choice_total == 0 && !native.filterable) { return std::nullopt; }
-    const auto id = std::string{"list:choices"};
+    const auto id = std::string{choices_id};
     auto result = list(
         {.id = id,
          .rows = native.choices | std::views::transform(row_of) | std::ranges::to<std::vector>(),
@@ -156,8 +159,39 @@ auto make_list(build& b) -> std::optional<component> {
              .args = {.row = row_shape{.component_id = id}},
              .runs = invoke_kind::choose});
         result.affordances.push_back(body.activate);
+        if (native.follows_cursor) {
+            result.affordances.push_back(b.add(
+                {.id = "bn:select:" + id,
+                 .label = _("Select"),
+                 .role = "select",
+                 .args = {.row = row_shape{.component_id = id}},
+                 .runs = invoke_kind::screen}));
+        }
     }
     return result;
+}
+
+/// The list below the tabs of its categories, when it has some.
+auto make_paged_list(build& b) -> std::optional<component> {
+    auto result = make_list(b);
+    const auto& [names, shown] = b.native.categories;
+    if (!result || names.empty()) { return result; }
+    const auto id = std::string{"tabs:categories"};
+    auto entries = std::vector<tab_entry>{};
+    for (const auto& name : names) {
+        const auto index = entries.size();
+        entries.push_back(
+            {.id = "category:" + std::to_string(index), .label = name, .selected = index == shown});
+    }
+    return tabs(
+        {.id = id,
+         .tabs = std::move(entries),
+         .select = b.add(
+             {.id = "bn:category:" + id,
+              .label = _("Show"),
+              .args = {.row = row_shape{.component_id = id}},
+              .runs = invoke_kind::screen}),
+         .child = std::move(*result)});
 }
 
 auto make_editors(build& b) -> std::optional<component> {
@@ -241,7 +275,13 @@ auto native_affordances(build& b) -> void {
     }
     // The keys the screen's handler tests itself are buttons of the screen, never rows of its list.
     for (const auto& key : native.keys) {
-        b.add({.id = key.id, .label = key.label, .keys = key.keys, .runs = invoke_kind::screen});
+        b.add(
+            {.id = key.id,
+             .label = key.label,
+             .keys = key.keys,
+             .args = key.of_choice ? arg_shape{.row = row_shape{.component_id = choices_id}}
+                                   : arg_shape{},
+             .runs = invoke_kind::screen});
     }
     if (!native.any_key_choice_id.empty()) {
         // The screen's own word: the row any key acknowledges.
@@ -380,7 +420,7 @@ auto generic_view(const boundary_state& state, const interaction_snapshot& nativ
         && std::ranges::all_of(native.choices, [&](const auto& choice) {
                return choice.id == native.any_key_choice_id;
            });
-    if (!only_acknowledgement) { add(make_list(b)); }
+    if (!only_acknowledgement) { add(make_paged_list(b)); }
     add(make_editors(b));
     // The message asks what the parts after it answer.
     if (parts.size() > 1 && parts.front().id == "text:message") {
@@ -390,7 +430,10 @@ auto generic_view(const boundary_state& state, const interaction_snapshot& nativ
     const auto focused =
         std::ranges::find(native.choices, native.focus_choice_id, &interaction_choice::id);
     const auto focus_row =
-        focused == native.choices.end() ? native.focus_choice_id : row_of(*focused).id;
+        focused != native.choices.end() ? row_of(*focused).id
+        : native.focus_identity.empty()
+            ? native.focus_choice_id
+            : native.focus_identity;
     auto result = screen_view{
         .title = native.title,
         .affordances = std::move(b.affordances),
@@ -403,7 +446,7 @@ auto generic_view(const boundary_state& state, const interaction_snapshot& nativ
             : split({.id = "split:root", .children = std::move(parts)});
     // Only a component the tree holds; an off-page row's list may not be there.
     const auto focus =
-        !native.focus_choice_id.empty() ? "list:choices"
+        !native.focus_choice_id.empty() ? choices_id
         : native.field
             ? "form:field"
             : "";
@@ -1020,7 +1063,7 @@ auto read_rows(const choices_request& request, const boundary_state& state)
     if (held == nullptr) { return std::unexpected(error::validation_failed); }
     auto result = rows_page{
         .boundary_id = state.id, .component_id = request.component_id, .total = held->total};
-    if (!row_ids(*found) && found->id == "list:choices") {
+    if (!row_ids(*found) && found->id == choices_id) {
         // The generic list holds one page of a longer native list: the rest is read from the
         // screen.
         auto native = game_client::current_interaction(

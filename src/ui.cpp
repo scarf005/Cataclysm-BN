@@ -87,6 +87,76 @@ namespace
 /// The screen affordance that presses a key the callback tests itself, followed by the key's code.
 constexpr auto key_affordance_prefix = std::string_view { "bn:key:" };
 
+/// The identities of all entries of `menu`, in their order. An entry is known by its own return
+/// value; entries that share one are told apart by their order among them, whatever the filter shows.
+auto entry_identities( const uilist &menu ) -> std::vector<std::string>
+{
+    auto seen = std::map<int, int> {};
+    return menu.entries | std::views::transform( [&seen]( const auto & entry ) {
+        const auto count = seen[entry.retval]++;
+        return "entry:" + std::to_string( entry.retval ) + ( count == 0 ? "" : "#" + std::to_string(
+                    count ) );
+    } ) | std::ranges::to<std::vector>();
+}
+
+/// Highlights the entry at `shown` of those that the filter leaves.
+auto highlight( uilist &menu, const int shown ) -> void
+{
+    menu.selected = menu.get_filtered()[shown];
+    menu.fselected = shown;
+    if( menu.callback != nullptr ) {
+        menu.callback->select( &menu );
+    }
+}
+
+/// Highlights the entry that a client names by the identity of its row, as the native cursor can.
+/// False if the list does not show it now.
+auto highlight_row( uilist &menu, const std::string &row ) -> bool
+{
+    const auto &rows = menu.get_filtered();
+    const auto identities = entry_identities( menu );
+    const auto found = std::ranges::find_if( rows, [&]( const auto entry_index ) {
+        const auto details = menu.callback != nullptr ? menu.callback->row_details( menu,
+                             entry_index ) : uilist_row_details{};
+        return row == ( details.identity.empty() ? identities[entry_index] : details.identity );
+    } );
+    if( found == rows.end() || !( menu.entries[*found].enabled || menu.hilight_disabled ) ) {
+        return false;
+    }
+    if( *found != menu.selected ) {
+        highlight( menu, static_cast<int>( std::distance( rows.begin(), found ) ) );
+    }
+    return true;
+}
+
+/// Carries out what a client invokes on `menu`; false for what is not of the list itself.
+auto apply_invoke( uilist &menu, const input_context &ctxt,
+                   const game_client::interaction_event &interaction ) -> bool
+{
+    const auto &target = interaction.target_id;
+    const auto row = interaction.arguments ? interaction.arguments->row : std::nullopt;
+    const auto text = interaction.arguments ? interaction.arguments->text : std::nullopt;
+    constexpr auto category_prefix = std::string_view { "category:" };
+    if( menu.filtering && target.starts_with( "bn:filter:" ) && text ) {
+        // A client set the filter text without opening the prompt.
+        menu.set_filter( *text );
+    } else if( target.starts_with( "bn:select:" ) && row ) {
+        highlight_row( menu, *row );
+    } else if( target.starts_with( "bn:category:" ) && row && row->starts_with( category_prefix ) ) {
+        menu.show_category( std::stoul( row->substr( category_prefix.size() ) ) );
+    } else if( target.starts_with( key_affordance_prefix ) ) {
+        // A client pressed a key the callback tests itself, on an entry if it is for one.
+        const auto pressed = input_event( std::stoi( target.substr( key_affordance_prefix.size() ) ),
+                                          input_event_t::keyboard );
+        if( menu.callback != nullptr && ( !row || highlight_row( menu, *row ) ) ) {
+            menu.callback->key( ctxt, pressed, menu.selected, &menu );
+        }
+    } else {
+        return false;
+    }
+    return true;
+}
+
 /// Carries out a client's cancel, filter text, callback key or row choice on `menu`; false for any other input.
 auto apply_interaction( uilist &menu, const input_context &ctxt, const input_event &event ) -> bool
 {
@@ -97,31 +167,15 @@ auto apply_interaction( uilist &menu, const input_context &ctxt, const input_eve
     const auto &interaction = *event.interaction;
     if( interaction.operation == interaction_operation::cancel ) {
         menu.ret = UILIST_CANCEL;
-    } else if( menu.filtering && interaction.operation == interaction_operation::invoke &&
-               interaction.target_id.starts_with( "bn:filter:" ) && interaction.arguments &&
-               interaction.arguments->text ) {
-        // A client set the filter text without opening the prompt.
-        menu.set_filter( *interaction.arguments->text );
-    } else if( interaction.operation == interaction_operation::invoke &&
-               interaction.target_id.starts_with( key_affordance_prefix ) ) {
-        // A client pressed a key the callback tests itself.
-        const auto pressed = input_event( std::stoi( interaction.target_id.substr(
-                                              key_affordance_prefix.size() ) ),
-                                          input_event_t::keyboard );
-        if( menu.callback != nullptr ) {
-            menu.callback->key( ctxt, pressed, menu.selected, &menu );
-        }
+    } else if( interaction.operation == interaction_operation::invoke ) {
+        return apply_invoke( menu, ctxt, interaction );
     } else if( interaction.operation == interaction_operation::choose ) {
         const auto &rows = menu.get_filtered();
         const auto choice = std::ranges::find_if( rows, [&]( const auto entry_index ) {
             return interaction.target_id == "entry:" + std::to_string( entry_index );
         } );
         if( choice != rows.end() ) {
-            menu.selected = *choice;
-            menu.fselected = static_cast<int>( std::distance( rows.begin(), choice ) );
-            if( menu.callback != nullptr ) {
-                menu.callback->select( &menu );
-            }
+            highlight( menu, static_cast<int>( std::distance( rows.begin(), choice ) ) );
             if( menu.entries[menu.selected].enabled || menu.allow_disabled ) {
                 menu.ret = menu.entries[menu.selected].retval;
             }
@@ -475,10 +529,18 @@ auto uilist::cycle_category( const bool forward ) -> void
         current_category = 0;
     }
     if( forward ) {
-        current_category = current_category == categories.size() - 1 ? 0 : current_category + 1;
+        show_category( current_category == categories.size() - 1 ? 0 : current_category + 1 );
     } else {
-        current_category = current_category == 0 ? categories.size() - 1 : current_category - 1;
+        show_category( current_category == 0 ? categories.size() - 1 : current_category - 1 );
     }
+}
+
+auto uilist::show_category( const std::size_t category ) -> void
+{
+    if( category >= categories.size() ) {
+        return;
+    }
+    current_category = category;
     filterlist();
 }
 
@@ -1221,8 +1283,12 @@ auto uilist::as_interaction() const -> game_client::interaction_snapshot
     auto snapshot = game_client::interaction_snapshot{
         .kind = game_client::interaction_kind::choices,
         .title = remove_color_tags( title ),
-        .message = remove_color_tags( text ),
+        // A menu that only keeps a line free for its callback has no text.
+.message = trim_whitespaces( text ).empty() ? std::string{} :
+        remove_color_tags( text ),
         .allow_cancel = allow_cancel,
+        .categories = { .names = categories, .shown = current_category },
+        .follows_cursor = callback != nullptr && callback->follows_cursor(),
         .filterable = filtering,
         .filter = filter,
     };
@@ -1236,18 +1302,12 @@ auto uilist::as_interaction() const -> game_client::interaction_snapshot
                 .id = std::string{ key_affordance_prefix } + std::to_string( callback_key.key ),
                 .label = callback_key.name,
                 .keys = { inp_mngr.get_keyname( callback_key.key, input_event_t::keyboard, true ) },
+                .of_choice = callback_key.of_entry,
             } );
         }
     }
     snapshot.choices.reserve( fentries.size() );
-    // A row is known by its entry's own return value; entries that share one are told apart by
-    // their order among them, whatever the filter shows.
-    auto seen = std::map<int, int> {};
-    const auto identities = entries | std::views::transform( [&seen]( const auto & entry ) {
-        const auto count = seen[entry.retval]++;
-        return "entry:" + std::to_string( entry.retval ) + ( count == 0 ? "" : "#" + std::to_string(
-                    count ) );
-    } ) | std::ranges::to<std::vector>();
+    const auto identities = entry_identities( *this );
     for( const auto entry_index : fentries ) {
         const auto &entry = entries[entry_index];
         auto details = callback != nullptr ? callback->row_details( *this,
