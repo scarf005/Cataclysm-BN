@@ -1,6 +1,7 @@
 #include "avatar.h"
 #include "catch/catch.hpp"
 #include "item.h"
+#include "item_handling_util.h"
 #include "map/map.h"
 #include "npc.h"
 #include "player_helpers.h"
@@ -49,6 +50,23 @@ TEST_CASE("an overflow keeps what the ground does not take", "[inventory][drop]"
 
     you.process_turn();
     you.process_turn();
+
+    CHECK(rocks_at(you.bub_pos()) == 2);
+    CHECK(you.amount_of(rock) == 0);
+    CHECK(you.charges_of(battery) == 7);
+    CHECK(you.amount_of(file) == files);
+}
+
+/// Dropping such an item on purpose destroyed it too. The rock beside it goes down as before.
+TEST_CASE("a dropped item that the ground does not take comes back", "[inventory][drop]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    fill_bag(you);
+    auto what = drop_locations{};
+    for (auto* const it : you.inv_dump()) { what.emplace_back(*it, it->count()); }
+
+    you.drop(what, you.bub_pos());
+    process_activity(you);
 
     CHECK(rocks_at(you.bub_pos()) == 2);
     CHECK(you.amount_of(rock) == 0);

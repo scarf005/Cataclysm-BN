@@ -365,6 +365,16 @@ void drop_on_map( Character &c, item_drop_reason reason,
                   std::vector<detached_ptr<item>> &items,
                   const tripoint_bub_ms &where )
 {
+    // The map takes no such item, so it would be gone.
+    std::erase_if( items, [&]( detached_ptr<item> &it ) {
+        if( !it || !it->has_flag( flag_NO_DROP ) ) {
+            return false;
+        }
+        c.add_msg_if_player( m_info, _( "You can't put the %s down on its own." ),
+                             it->tname( it->count() ) );
+        c.i_add( std::move( it ) );
+        return true;
+    } );
     if( items.empty() ) {
         return;
     }
