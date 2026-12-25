@@ -91,7 +91,8 @@ class wish_mutate_callback: public uilist_callback
                     p->unset_mutation( vTraits[ entnum ] );
 
                 } else {
-                    p->set_mutation( vTraits[ entnum ] );
+                    // toggle_trait() adds it again, and reports a mutation that is no base trait.
+                    p->unset_mutation( vTraits[ entnum ] );
                     p->toggle_trait( vTraits[ entnum ] );
                 }
                 uilist_entry &entry = menu->entries[entnum];
