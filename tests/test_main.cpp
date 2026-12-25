@@ -419,7 +419,7 @@ struct CataListener: Catch::TestEventListenerBase {
     // failure reported here is attributed to the leaking test case itself.
     void sectionEnded(Catch::SectionStats const& sectionStats) override {
         TestEventListenerBase::sectionEnded(sectionStats);
-        if (--section_depth != 0 || !before) { return; }
+        if (--section_depth != 0 || !before || state_is_left()) { return; }
         // A test that begins dirty and ends at the baseline cleaned up after an earlier leaker.
         const auto after = take_global_snapshot();
         const auto leaks = after == baseline ? std::string{} : describe_leaks(*before, after);
@@ -496,6 +496,9 @@ struct CataListener: Catch::TestEventListenerBase {
 
 private:
     auto start_run() -> void {
+        if (state_is_left()) {
+            throw std::logic_error("A test case that left its state runs again in its process.");
+        }
         // Game time is harness-owned: every run starts at the same turn, whatever earlier runs
         // did.
         if (calendar::turn != start_turn) { set_time(start_turn); }

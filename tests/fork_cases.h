@@ -20,6 +20,16 @@ auto serve_forked_cases(
 /// it likes. It starts with the state after `clear_all_state` in a copy of the user folder.
 auto passes_in_own_process(const std::function<auto()->void>& body) -> bool;
 
+/// Leaves the state of the running test case as it is if this process ends with the case, and says
+/// so. A case that dropped the game data need not read it again then, which takes 20 s. Other
+/// processes run the next case, so there the answer is false and the case has to restore its state.
+///
+/// Only for a case without sections, because Catch runs each of them in the same process.
+auto leave_state() -> bool;
+
+/// Whether `leave_state` left the state.
+auto state_is_left() -> bool;
+
 /// The failed assertions of this process so far.
 auto failed_assertions() -> int;
 

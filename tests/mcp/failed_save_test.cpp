@@ -10,6 +10,7 @@
 #include "client_screen_support.h"
 #include "engine_client/message_feed.h"
 #include "filesystem.h"
+#include "fork_cases.h"
 #include "game.h"
 #include "game/gamemode.h"
 #include "iexamine.h"
@@ -57,6 +58,7 @@ struct end_of_game {
     std::string old_memorials = PATH_INFO::memorialdir();
     fs::path memorials = fs::absolute(PATH_INFO::user_dir() + "failed_save_test/");
     quit_status old_quit = g->uquit;
+    bool another_follows = false; ///< Whether the test plays on with another character.
 
     end_of_game() {
         fs::create_directories(memorials);
@@ -70,8 +72,9 @@ struct end_of_game {
         PATH_INFO::set_memorialdir(old_memorials);
         auto error = std::error_code{};
         fs::remove_all(memorials, error);
-        // The end of a game unloads the data and clears every map.
         g->uquit = old_quit;
+        if (!another_follows && leave_state()) { return; }
+        // The end of a game unloads the data and clears every map.
         auto ui = loading_ui(false);
         init::load_world_modfiles(ui, g->get_active_world(), SAVE_ARTIFACTS);
         get_active_overmapbuffer().clear();
@@ -113,10 +116,18 @@ TEST_CASE("a death that is not saved gets no memorial", "[save][death]") {
 }
 
 namespace {
+struct burial {
+    std::string id;
+    std::string name;
+    bool another_follows = false;
+};
+
 /// Saves the avatar under these names and lets it die. Returns the start of the name that its
 /// memorial and its grave have, and removes the grave.
-auto bury(const std::string& id, const std::string& name) -> std::string {
-    const auto game_end = end_of_game{};
+auto bury(const burial& options) -> std::string {
+    const auto& [id, name, another_follows] = options;
+    auto game_end = end_of_game{};
+    game_end.another_follows = another_follows;
     const auto keep_world = override_option("WORLD_END", "keep");
     g->u.set_save_id(id);
     g->u.name = name;
@@ -151,7 +162,7 @@ TEST_CASE("a dead character with a very long name gets a grave", "[save][death]"
     g->place_player_overmap(tripoint_abs_omt::zero());
     auto letters = std::string{};
     for (auto i = 0; i < 100; ++i) { letters += "나"; }
-    auto start = bury("long_death_" + get_pid_string(), letters);
+    auto start = bury({.id = "long_death_" + get_pid_string(), .name = letters});
     REQUIRE(start.ends_with('~'));
     start.pop_back();
     // Whole letters only.
@@ -164,7 +175,7 @@ TEST_CASE("a dead character with a very long name gets a grave", "[save][death]"
 TEST_CASE("a memorial keeps the name of a character with a long save", "[save][death]") {
     clear_all_state();
     g->place_player_overmap(tripoint_abs_omt::zero());
-    CHECK(bury(std::string(177, 'a'), "Kestrel") == "Kestrel");
+    CHECK(bury({.id = std::string(177, 'a'), .name = "Kestrel"}) == "Kestrel");
 }
 
 /// A new character cannot have such a name, but one of an older version can.
@@ -181,9 +192,9 @@ TEST_CASE("a character whose name starts with a number sign lives on", "[save][l
     REQUIRE(g->save(false));
     const auto other = "Annie_" + get_pid_string();
     REQUIRE(g->get_active_world()->rename_player(name, other));
-    CHECK(bury(name, name) == name);
+    CHECK(bury({.id = name, .name = name, .another_follows = true}) == name);
     g->place_player_overmap(tripoint_abs_omt::zero());
-    CHECK(bury(other, name) == name);
+    CHECK(bury({.id = other, .name = name}) == name);
 }
 
 /// The next character of the world has them. The death saved the world without them.

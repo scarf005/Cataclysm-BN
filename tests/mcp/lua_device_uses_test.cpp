@@ -6,6 +6,7 @@
 #include "coordinates.h"
 #include "debug.h"
 #include "fluid_grid.h"
+#include "fork_cases.h"
 #include "game.h"
 #include "game_client/client_memory.h"
 #include "game_constants.h"
@@ -469,6 +470,7 @@ TEST_CASE("a saved artifact loads with the use that Lua gives it", "[iuse][lua][
             "artifact file"));
     }
     const auto restore = on_out_of_scope([&] {
+        if (leave_state()) { return; }
         clear_all_state();
         reload(SAVE_ARTIFACTS);
         clear_all_state();

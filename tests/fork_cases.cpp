@@ -2,6 +2,15 @@
 
 #include <stdexcept>
 
+namespace {
+auto ends_with_case = false; ///< Whether this process was forked for one test case.
+auto left_state = false;
+} // namespace
+
+auto leave_state() -> bool { return left_state = ends_with_case; }
+
+auto state_is_left() -> bool { return left_state; }
+
 #if !defined(_WIN32)
 
 #    include "../src/map/submap_load_manager.h"
@@ -128,6 +137,7 @@ auto settle(const std::string& loaded_user_dir, const std::string& user_dir) -> 
     clear_avatar();
     get_avatar().setpos(tripoint_bub_ms(g_half_mapsize * SEEX, g_half_mapsize * SEEY, 0));
     set_state_is_clear(true);
+    ends_with_case = true;
 }
 
 struct request {
