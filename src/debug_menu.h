@@ -11,6 +11,7 @@ class Character;
 class Creature;
 struct itype;
 class player;
+class vehicle;
 
 namespace debug_menu
 {
@@ -87,6 +88,9 @@ void wishbionics( Character &c );
 void wishskill( Character * );
 void mutation_wish();
 void benchmark( int max_difference, bench_kind kind );
+
+/// Boards `who` on a vehicle that the debug menu has put under them, if the seat there is whole.
+auto board_spawned_vehicle( vehicle &veh, Character &who ) -> void;
 
 void debug();
 

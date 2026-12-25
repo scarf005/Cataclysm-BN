@@ -86,6 +86,7 @@
 #include "utils/url.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
+#include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 #include "item/vitamin.h"
 #include "weather/weather.h"
@@ -1487,6 +1488,20 @@ static std::optional<tripoint_range<tripoint_bub_ms>> select_area()
                first.position.value(), second.position.value() );
 }
 
+auto board_spawned_vehicle( vehicle &veh, Character &who ) -> void
+{
+    // A vehicle that is spawned into a wall is smashed, so its seat can be broken.
+    const auto seat = get_map().veh_at( who.bub_pos() ).part_with_feature( VPFLAG_BOARDABLE, false );
+    if( !seat || &seat->vehicle() != &veh ) {
+        return;
+    }
+    if( seat->part().is_broken() ) {
+        add_msg( m_bad, _( "The %s was damaged.  You cannot board it." ), veh.name );
+        return;
+    }
+    get_map().board_vehicle( who.bub_pos(), &who );
+}
+
 void debug()
 {
     bool debug_menu_has_hotkey = hotkey_for_action( ACTION_DEBUG, false ) != -1;
@@ -1710,7 +1725,7 @@ void debug()
                                                           true );
                             if( veh != nullptr ) {
                                 veh->set_owner( u );
-                                m.board_vehicle( dest, &u );
+                                board_spawned_vehicle( *veh, u );
                             }
                         }
                     }
