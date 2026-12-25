@@ -4002,6 +4002,10 @@ std::vector<detached_ptr<item>> remove_randomly_by_weight( location_inventory &i
         if( dropped_weight >= weight ) {
             break;
         }
+        // It weighs nothing, and the map takes no such item, so it would be gone.
+        if( e->has_flag( flag_NO_DROP ) ) {
+            continue;
+        }
         dropped_weight += e->weight();
         result.push_back( e->detach() );
     }

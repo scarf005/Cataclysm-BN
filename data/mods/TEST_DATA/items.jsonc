@@ -1,5 +1,11 @@
 [
   {
+    "type": "GENERIC",
+    "id": "test_digital_file",
+    "copy-from": "digital_collection",
+    "name": { "str": "test file" },
+  },
+  {
     "type": "TOOL",
     "id": "test_harvest_ballast",
     "copy-from": "anvil",

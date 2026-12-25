@@ -636,16 +636,23 @@ std::vector<detached_ptr<item>> location_inventory::remove_randomly_by_volume(
     units::volume volume_dropped = 0_ml;
     while( volume_dropped < volume ) {
         units::volume cumulative_volume = 0_ml;
-        auto chosen_stack = inv.items.begin();
-        auto chosen_item = chosen_stack->begin();
+        auto chosen_stack = inv.items.end();
+        auto chosen_item = std::vector<item *>::iterator{};
         for( auto stack = inv.items.begin(); stack != inv.items.end(); ++stack ) {
             for( auto stack_it = stack->begin(); stack_it != stack->end(); ++stack_it ) {
+                // The map takes no such item, so it would be gone.
+                if( ( *stack_it )->has_flag( flag_NO_DROP ) ) {
+                    continue;
+                }
                 cumulative_volume += ( *stack_it )->volume();
                 if( x_in_y( ( *stack_it )->volume().value(), cumulative_volume.value() ) ) {
                     chosen_item = stack_it;
                     chosen_stack = stack;
                 }
             }
+        }
+        if( chosen_stack == inv.items.end() ) {
+            break;
         }
         volume_dropped += ( *chosen_item )->volume();
         //TODO!: check
