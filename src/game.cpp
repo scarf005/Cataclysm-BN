@@ -11537,7 +11537,7 @@ static auto list_vehicles( const vehicle_list_t &vehicle_list ) -> vehicle_menu_
                 },
             } );
         }
-        snapshot.choices.push_back( { .id = "action:NEXT_TAB", .label = remove_color_tags( ctxt.get_action_name( "NEXT_TAB" ) ) } );
+        // The actions of this screen are the registered ones; a client offers them beside the rows.
         return snapshot;
     } );
 
@@ -12262,7 +12262,8 @@ game::vmenu_ret game::list_monsters( const std::vector<Creature *> &monster_list
     ctxt.register_action( "QUIT" );
     if( bVMonsterLookFire ) {
         ctxt.register_action( "look" );
-        ctxt.register_action( "fire" );
+        // Its default name is its id, and a client offers no action that has no name of its own.
+        ctxt.register_action( "fire", to_translation( "Fire at the creature" ) );
     }
     ctxt.register_action( "HELP_KEYBINDINGS" );
 
@@ -12498,15 +12499,7 @@ game::vmenu_ret game::list_monsters( const std::vector<Creature *> &monster_list
                 },
             } );
         }
-        auto actions = std::vector<const char *> { "NEXT_TAB", "SAFEMODE_BLACKLIST_ADD", "SAFEMODE_BLACKLIST_REMOVE" };
-        if( bVMonsterLookFire ) {
-            actions.push_back( "look" );
-            actions.push_back( "fire" );
-        }
-        for( const auto *id : actions ) {
-            snapshot.choices.push_back( { .id = std::string( "action:" ) + id,
-                                          .label = remove_color_tags( ctxt.get_action_name( id ) ) } );
-        }
+        // The actions of this screen are the registered ones; a client offers them beside the rows.
         return snapshot;
     } );
 

@@ -2,6 +2,8 @@
 #include "calendar.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
+#include "engine_client/engine_client_component.h"
+#include "engine_client/engine_client_contract.h"
 #include "game.h"
 #include "game_client/technique_reference.h"
 #include "item.h"
@@ -13,6 +15,7 @@
 #include "vehicle/vehicle.h"
 #include "weather/weather.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -32,6 +35,24 @@ template <auto Member> struct nearby_lists_access {
 template struct nearby_lists_access<&game::list_items_monsters>;
 
 auto open_nearby_lists() -> void { nearby_lists_call(nearby_lists_tag{}); }
+
+/// The open screen offers each action beside its rows, with its keys.
+auto check_offered(const std::vector<std::string>& ids) -> void {
+    const auto state = engine_client::capture_boundary(
+        {.epoch = "epoch:test",
+         .ready = {.phase = "waiting_for_input",
+                   .accepts_interaction_commands = true,
+                   .accepts_registered_actions = true}});
+    REQUIRE(state.has_value());
+    REQUIRE(state->stack != nullptr);
+    const auto& offered = state->stack->back().affordances;
+    for (const auto& id : ids) {
+        CAPTURE(id);
+        const auto action = std::ranges::find(offered, id, &engine_client::affordance::id);
+        REQUIRE(action != offered.end());
+        CHECK_FALSE(action->keys.empty());
+    }
+}
 
 } // namespace
 
@@ -65,7 +86,10 @@ TEST_CASE(
                 CHECK_FALSE(nearest->description.empty());
                 CHECK(nearest->columns.size() == 6);
                 CHECK_FALSE(row(snapshot, monsters.back())->highlighted);
-                CHECK(row(snapshot, "action:SAFEMODE_BLACKLIST_ADD") != snapshot.choices.end());
+                CHECK(rows_with(snapshot, "action:").empty());
+                check_offered(
+                    {"NEXT_TAB", "SAFEMODE_BLACKLIST_ADD", "SAFEMODE_BLACKLIST_REMOVE", "look",
+                     "fire"});
                 return choose(snapshot, monsters.back());
             }
             case 1: {
@@ -106,7 +130,8 @@ TEST_CASE(
                 CHECK(listed->highlighted);
                 CHECK(listed->description.find("Engine") != std::string::npos);
                 CHECK(listed->columns.front().value == "1");
-                CHECK(row(snapshot, "action:NEXT_TAB") != snapshot.choices.end());
+                CHECK(rows_with(snapshot, "action:").empty());
+                check_offered({"NEXT_TAB"});
                 return choose(snapshot, vehicles.front());
             }
             case 1: {
