@@ -23,5 +23,9 @@ auto set_aside_damaged_file(const std::string& path) -> std::optional<std::strin
 /// it.
 auto check_read_to_end(std::istream& in, const std::string& path) -> void;
 
+/// Tells the player why a world is not loaded. The engine ends after that if it was started for
+/// this world, and exp-server then shows what is on stderr as the reason.
+auto tell_why_not_loaded(const std::string& reason) -> void;
+
 /// All of a file. Throws if it cannot be read to its end.
 auto whole_file(const std::string& path) -> std::string;

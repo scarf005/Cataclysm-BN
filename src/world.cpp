@@ -913,8 +913,9 @@ auto world::ready_to_load( const std::string &save_id ) const -> bool
         }
         problems = "\n\n" + whole_path( mods );
     }
-    popup( _( "The game is not loaded, because it would go on without what these files have:%s\n\n%s  The mods of a world can also be chosen again in the menu of the world." ),
-           problems, what_to_do_with_unread() );
+    tell_why_not_loaded( string_format(
+                             _( "The game is not loaded, because it would go on without what these files have:%s\n\n%s  The mods of a world can also be chosen again in the menu of the world." ),
+                             problems, what_to_do_with_unread() ) );
     return false;
 }
 
@@ -923,8 +924,9 @@ auto world::loaded_whole() const -> bool
     if( lost_file.empty() ) {
         return true;
     }
-    popup( _( "The game is not loaded, because it would go on without what this file has:\n\n%s\n\nNothing was saved.  %s" ),
-           lost_file, what_to_do_with_unread() );
+    tell_why_not_loaded( string_format(
+                             _( "The game is not loaded, because it would go on without what this file has:\n\n%s\n\nNothing was saved.  %s" ),
+                             lost_file, what_to_do_with_unread() ) );
     return false;
 }
 

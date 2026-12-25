@@ -182,6 +182,7 @@
 #include "utils/string_id.h"
 #include "string_input_popup.h"
 #include "utils/string_utils.h"
+#include "utils/unread_files.h"
 #include "thread_pool.h"
 #include "math/tileray.h"
 #include "timed_event.h"
@@ -4214,8 +4215,9 @@ bool game::load( const std::string &world )
             return false;
         }
     } catch( const calculation::world_in_use & ) {
-        popup( _( "The world %s is open in another running game.  Close that one first." ),
-               world );
+        tell_why_not_loaded( string_format(
+                                 _( "The world %s is open in another running game.  Close that one first." ),
+                                 world ) );
         return false;
     } catch( const std::exception &err ) {
         debugmsg( "cannot load world '%s': %s", world, err.what() );

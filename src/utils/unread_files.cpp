@@ -1,11 +1,14 @@
 #include "utils/unread_files.h"
 
+#include "engine_client/protocol_engine.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "json.h"
+#include "output.h"
 #include "translations.h"
 #include "utils/file_access.h"
 
+#include <iostream>
 #include <iterator>
 #include <mutex>
 #include <set>
@@ -83,6 +86,11 @@ auto check_read_to_end(std::istream& in, const std::string& path) -> void {
     in.clear();
     in.seekg(stopped);
     json.error("this is not what the game expects here");
+}
+
+auto tell_why_not_loaded(const std::string& reason) -> void {
+    if (protocol_engine()) { std::cerr << reason << std::endl; }
+    popup("%s", reason);
 }
 
 auto whole_file(const std::string& path) -> std::string {
