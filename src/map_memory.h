@@ -237,8 +237,10 @@ class map_memory
     private:
         std::map<tripoint_abs_sm, shared_ptr_fast<mm_submap>> submaps;
         /// Regions whose last read failed without damage. They are not saved, because the save has more
-        /// of them than this memory. Every save reads them again first.
-        std::set<tripoint_abs_mmr> unread;
+        /// of them than this memory. Every save reads them again first. Each has the squares that were
+        /// cleared since then, which look as if they had not been seen.
+        std::map<tripoint_abs_mmr, std::set<tripoint_abs_ms>> unread;
+        auto note_cleared( const tripoint_abs_ms &pos ) -> void;
         /// Read these regions again, and add what the save has to what was seen since.
         auto read_unread() -> void;
         /// Replaced whenever submaps are loaded, dropped or cleared, which no single write shows.

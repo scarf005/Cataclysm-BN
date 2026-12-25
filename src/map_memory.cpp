@@ -16,6 +16,7 @@
 #include <exception>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <utility>
 
 const memorized_terrain_tile mm_submap::default_tile { "", 0, 0 };
@@ -93,22 +94,37 @@ auto read_region( const tripoint_abs_mmr &reg ) -> std::optional<mm_region>
     return region;
 }
 
-/// Add what `old` has and `sm` does not. A square that was seen since is as it was seen.
-auto add_older( mm_submap &sm, const mm_submap &old ) -> void
+/// The parts of a submap that was read late, and of the memory that was used until then.
+struct late_submap {
+    const mm_submap &old;
+    tripoint_abs_sm pos;
+    const std::set<tripoint_abs_ms> &cleared;
+};
+
+/// Add what the memory lacks. A square that was seen or cleared since is as it is now. Only the ground
+/// below it can come from the save, because clearing leaves that alone.
+auto add_older( mm_submap &sm, const late_submap &late ) -> void
 {
+    const auto &old = late.old;
     if( old.is_empty() ) {
         return;
     }
     for( const auto p : submap_tiles() ) {
-        if( sm.tile( p ) == mm_submap::default_tile && sm.terrain_tile( p ) == mm_submap::default_tile ) {
-            if( old.tile( p ) != mm_submap::default_tile ) {
-                sm.set_tile( p, old.tile( p ) );
-            }
-            if( old.terrain_tile( p ) != mm_submap::default_tile ) {
-                sm.set_terrain_tile( p, old.terrain_tile( p ) );
-            }
+        const auto is_newer = sm.tile( p ) != mm_submap::default_tile ||
+                              sm.terrain_tile( p ) != mm_submap::default_tile ||
+                              sm.symbol( p ) != mm_submap::default_symbol ||
+                              late.cleared.contains( project_combine( late.pos, p ) );
+        if( sm.terrain_tile( p ) == mm_submap::default_tile &&
+            old.terrain_tile( p ) != mm_submap::default_tile ) {
+            sm.set_terrain_tile( p, old.terrain_tile( p ) );
         }
-        if( sm.symbol( p ) == mm_submap::default_symbol && old.symbol( p ) != mm_submap::default_symbol ) {
+        if( is_newer ) {
+            continue;
+        }
+        if( old.tile( p ) != mm_submap::default_tile ) {
+            sm.set_tile( p, old.tile( p ) );
+        }
+        if( old.symbol( p ) != mm_submap::default_symbol ) {
             sm.set_symbol( p, old.symbol( p ) );
         }
     }
@@ -208,10 +224,18 @@ auto map_memory::get_terrain_tile( const tripoint_abs_ms &pos ) -> const memoriz
     return sm.terrain_tile( p.remainder );
 }
 
+auto map_memory::note_cleared( const tripoint_abs_ms &pos ) -> void
+{
+    if( const auto region = unread.find( project_to<coords::mmr>( pos ) ); region != unread.end() ) {
+        region->second.insert( pos );
+    }
+}
+
 void map_memory::clear_memorized_overlay( const tripoint_abs_ms &pos )
 {
     const auto p = project_remain<coords::sm>( pos );
     mm_submap &sm = get_submap( p.quotient_tripoint );
+    note_cleared( pos );
     sm.set_symbol( p.remainder, mm_submap::default_symbol );
     sm.set_tile( p.remainder, mm_submap::default_tile );
 }
@@ -220,6 +244,7 @@ void map_memory::clear_memorized_tile( const tripoint_abs_ms &pos )
 {
     const auto p = project_remain<coords::sm>( pos );
     mm_submap &sm = get_submap( p.quotient_tripoint );
+    note_cleared( pos );
     sm.set_symbol( p.remainder, mm_submap::default_symbol );
     sm.set_tile( p.remainder, mm_submap::default_tile );
     sm.set_terrain_tile( p.remainder, mm_submap::default_tile );
@@ -340,7 +365,7 @@ shared_ptr_fast<mm_submap> map_memory::load_submap( const tripoint_abs_sm &sm_po
         // The server keeps a copy of a damaged region, so that one may be replaced. A message of this read
         // may have let another read put the region here.
         if( dynamic_cast<const damaged_document *>( &err ) == nullptr && !submaps.contains( sm_pos ) ) {
-            unread.insert( reg );
+            unread.try_emplace( reg );
         }
         return nullptr;
     }
@@ -407,7 +432,7 @@ auto map_memory::read_unread() -> void
 {
     // A locked database can make each read wait for seconds, and then the next save goes on.
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds( 1 );
-    const auto regions = unread;
+    const auto regions = unread | std::views::keys | std::ranges::to<std::vector>();
     for( const auto &reg : regions ) {
         if( std::chrono::steady_clock::now() > deadline ) {
             return;
@@ -421,14 +446,15 @@ auto map_memory::read_unread() -> void
             dbg( DL::Warn ) << "Map memory is still not readable: " << err.what();
             continue;
         }
-        unread.erase( reg );
-        if( !old ) {
+        const auto waited = unread.extract( reg );
+        if( !old || waited.empty() ) {
             continue;
         }
         for( size_t y = 0; y < MM_REG_SIZE; y++ ) {
             for( size_t x = 0; x < MM_REG_SIZE; x++ ) {
-                if( const auto sm = find_submap( project_combine( reg, point_mmr_sm( x, y ) ) ) ) {
-                    add_older( *sm, *old->submaps[x][y] );
+                const auto pos = project_combine( reg, point_mmr_sm( x, y ) );
+                if( const auto sm = find_submap( pos ) ) {
+                    add_older( *sm, { .old = *old->submaps[x][y], .pos = pos, .cleared = waited.mapped() } );
                 }
             }
         }
@@ -484,8 +510,8 @@ void map_memory::forget_far( const tripoint_abs_ms &pos )
         const auto end = start + point_rel_sm( MM_REG_SIZE, MM_REG_SIZE );
         return !half_open_rectangle<point_abs_sm>( start, end ).overlaps( rect_keep );
     } );
-    std::erase_if( unread, [&]( const auto & reg ) {
-        return !submaps.contains( project_to<coords::sm>( reg ) );
+    std::erase_if( unread, [&]( const auto & region ) {
+        return !submaps.contains( project_to<coords::sm>( region.first ) );
     } );
     // The save itself may have found a damaged region.
     tell_unreadable();

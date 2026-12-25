@@ -320,3 +320,38 @@ TEST_CASE("a save tells of the damaged map memory that it finds", "[map_memory][
     you.clear_map_memory();
     CHECK(you.get_memorized_tile(here).tile == "f_table");
 }
+
+/// A vehicle that drove away since the failed read came back from the save.
+TEST_CASE("late map memory does not bring back what is gone", "[map_memory][save]") {
+    const auto own = forgetful(save_format::V1);
+    auto& you = get_avatar();
+    const auto here = you.abs_pos();
+    const auto east = here + tripoint_east;
+    const auto south = here + tripoint_south;
+    for (const auto& pos : {here, east, south}) {
+        you.memorize_terrain_tile(pos, "t_floor", 0, 0);
+        you.memorize_tile(pos, "f_chair", 0, 0);
+        you.memorize_symbol(pos, 'h');
+    }
+    REQUIRE(g->save(false));
+    you.clear_map_memory();
+    const auto reading = restore_on_out_of_scope(test_mode);
+    test_mode = false;
+    {
+        const auto blocked = closed_file(own.file(".mm1/" + document_of(here)));
+        const auto told = capture_debugmsg_during([&] { you.clear_memorized_overlay(east); });
+        CHECK(told.contains("Failed to load 1 memory map regions"));
+        you.memorize_tile(south, "f_table", 0, 0);
+    }
+    REQUIRE(g->save(false));
+    you.clear_map_memory();
+    CHECK(you.get_memorized_tile(here).tile == "f_chair");
+    CHECK(you.get_memorized_symbol(here) == 'h');
+    CHECK(you.get_memorized_tile(east).tile.empty());
+    CHECK(you.get_memorized_symbol(east) == 0);
+    CHECK(you.get_memorized_tile(south).tile == "f_table");
+    CHECK(you.get_memorized_symbol(south) == 0);
+    for (const auto& pos : {here, east, south}) {
+        CHECK(you.get_terrain_tile(pos).tile == "t_floor");
+    }
+}
