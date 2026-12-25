@@ -2,22 +2,29 @@
 #include "cached_options.h"
 #include "cata_utility.h"
 #include "catacharset.h"
+#include "catalua.h"
+#include "catalua/catalua_impl.h"
+#include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
 #include "debug.h"
 #include "filesystem.h"
 #include "fresh_world.h"
 #include "game.h"
+#include "init.h"
 #include "state_helpers.h"
 #include "world.h"
 #include "worldfactory.h"
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <memory>
+#include <ranges>
 #include <string>
 #include <system_error>
 
@@ -106,6 +113,30 @@ auto popups_of(const std::function<void()>& action) -> std::string {
     return shown;
 }
 
+/// What a mod of the world stores. Scripts reach it as game.mod_storage.
+struct stored_by_mod {
+    stored_by_mod() {
+        const auto& mods = g->get_active_world()->info->active_mod_order;
+        const auto found = std::ranges::find_if(mods, [](const mod_id& mod) {
+            return mod.is_valid();
+        });
+        REQUIRE(found != mods.end());
+        mod = found->str();
+        before = all()[mod].get<sol::object>();
+        clear();
+    }
+    stored_by_mod(const stored_by_mod&) = delete;
+    auto operator=(const stored_by_mod&) -> stored_by_mod& = delete;
+    ~stored_by_mod() { all()[mod] = before; }
+    static auto lua() -> sol::state& { return DynamicDataLoader::get_instance().lua->lua; }
+    static auto all() -> sol::table { return lua()["game"]["cata_internal"]["mod_storage"]; }
+    auto table() const -> sol::table { return all()[mod]; }
+    auto clear() const -> void { all()[mod] = lua().create_table(); }
+
+    std::string mod;
+    sol::object before;
+};
+
 } // namespace
 
 /// Defaults stood in for such a file, and the next save wrote them over it. Or every save failed.
@@ -166,6 +197,74 @@ TEST_CASE("a file that is lost after the check stops the load", "[save][load][un
     CHECK(bytes(path) == good);
     world->reopen();
     CHECK(g->load(save));
+}
+
+/// The save wrote such values, and no load could read the file again.
+TEST_CASE(
+    "values of a mod that no save can hold do not close the world",
+    "[save][load][lua][unread_files]") {
+    const auto own = saved_game();
+    const auto stored = stored_by_mod();
+    auto storage = stored.table();
+    storage["big"] = int64_t{1} << 31;
+    storage["speed"] = std::numeric_limits<double>::infinity();
+    storage["callback"] = stored.lua().safe_script("return function() end").get<sol::object>();
+    storage["inner"] =
+        stored.lua().create_table_with("kept", 7, "nan", std::numeric_limits<double>::quiet_NaN());
+    const auto told = capture_debugmsg_during([] { CHECK(g->save(false)); });
+    for (const auto& part : {stored.mod.c_str(), "speed", "callback", "inner.nan"}) {
+        CAPTURE(part, told);
+        CHECK(told.contains(part));
+    }
+
+    stored.clear();
+    get_avatar().name = "playing";
+    quickload();
+    CHECK(get_avatar().name == "saved");
+    storage = stored.table();
+    CHECK(storage["big"].get<int64_t>() == int64_t{1} << 31);
+    CHECK_FALSE(storage["speed"].valid());
+    CHECK_FALSE(storage["callback"].valid());
+    CHECK(storage["inner"]["kept"].get<int>() == 7);
+    CHECK_FALSE(file_exist(own.file("lua_state.json.unreadable")));
+}
+
+TEST_CASE(
+    "a world opens with the values of a mod that an old save could not hold",
+    "[save][load][lua][unread_files]") {
+    const auto own = saved_game();
+    const auto stored = stored_by_mod();
+    const auto pair = [](const std::string& key, const std::string& value) {
+        return R"({"type":"string","data":")" + key + R"("},)" + value;
+    };
+    // The function has no type, and a table in itself was null.
+    const auto old =
+        R"({")" + stored.mod + R"(":{"entries":[)"
+        + pair("big", R"({"type":"int","data":2147483648},)")
+        + pair("speed", R"({"type":"float","data":inf},)")
+        + pair("least", R"({"type":"float","data":-inf},)")
+        + pair("ratio", R"({"type":"float","data":-nan},)") + pair("callback", "{},")
+        + pair("self", R"({"type":"lua_table","data":null},)")
+        + pair("text", R"({"type":"string","data":"\"type\":\"float\",\"data\":inf"})") + "]}}";
+    const auto path = own.file("lua_state.json");
+    put(path, old);
+
+    get_avatar().name = "playing";
+    const auto told = capture_debugmsg_during(quickload);
+    CHECK(get_avatar().name == "saved");
+    for (const auto& part : {stored.mod.c_str(), "speed", "least", "ratio", "callback", "self"}) {
+        CAPTURE(part, told);
+        CHECK(told.contains(part));
+    }
+    const auto storage = stored.table();
+    CHECK(storage["big"].get<int64_t>() == int64_t{1} << 31);
+    CHECK(storage["text"].get<std::string>() == R"("type":"float","data":inf)");
+    CHECK_FALSE(storage["speed"].valid());
+
+    CHECK(bytes(path) == old);
+    CHECK(g->save(false));
+    CHECK(bytes(path + ".unreadable") == old);
+    CHECK_FALSE(bytes(path).contains(R"("data":inf)"));
 }
 
 TEST_CASE("a start with a world tells which file stops it", "[save][load][unread_files]") {

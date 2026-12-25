@@ -6,6 +6,7 @@
 #include "avatar.h"
 #include "cata_utility.h"
 #include "catacharset.h"
+#include "catalua_serde.h"
 #include "debug.h"
 #include "engine_client/calculation.h"
 #include "utils/file_name_limit.h"
@@ -26,6 +27,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <iterator>
 #include <nlohmann/json.hpp>
 #include <mutex>
 #include <optional>
@@ -132,6 +134,12 @@ auto is_needed( const std::string &file ) -> bool
 /// Throws if the text is cut off or damaged.
 auto check_json( std::istream &in, const std::string &file ) -> void
 {
+    if( file == "lua_state.json" ) {
+        auto text = memory_istream( cata::without_bare_numbers( std::string(
+                                        std::istreambuf_iterator<char>( in ), {} ) ) );
+        JsonIn( text, file ).skip_value();
+        return;
+    }
     if( in.peek() == '#' ) {
         auto version = std::string{};
         std::getline( in, version );

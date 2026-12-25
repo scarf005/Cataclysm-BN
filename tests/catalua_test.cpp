@@ -71,7 +71,9 @@
 #include "world.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -3361,6 +3363,32 @@ TEST_CASE("catalua_table_serde", "[lua]") {
         t["my_key"] = 1337;
         t["another_key"] = 1234;
         run_serde_test(lua, t);
+    }
+    SECTION("table with integers of more than 32 bits") {
+        t["my_key"] = int64_t{1} << 31;
+        t["another_key"] = std::numeric_limits<int64_t>::min();
+        t["third_key"] = std::numeric_limits<int64_t>::max();
+        run_serde_test(lua, t);
+    }
+    SECTION("a value that cannot be saved costs only its own pair") {
+        auto inner = lua.create_table_with("kept", 2, "nan", std::nan(""));
+        inner["self"] = inner;
+        t["inner"] = inner;
+        t["kept"] = 1;
+        t["text"] = "한글";
+        t["infinity"] = -std::numeric_limits<double>::infinity();
+        t[std::numeric_limits<double>::infinity()] = 3;
+        t["callback"] = lua.safe_script("return function() end").get<sol::object>();
+        t["unknown"] = custom_udata{};
+        t["bytes"] = std::string("\xff\x01");
+        auto data = std::string{};
+        CHECK(capture_debugmsg_during([&] { data = serialize_table(t); }).contains("infinity"));
+        // Neither the values nor their keys.
+        CHECK_FALSE(data.contains("inf"));
+        const auto got = deserialize_table(lua, data);
+        const auto expected = lua.create_table_with(
+            "kept", 1, "text", "한글", "inner", lua.create_table_with("kept", 2));
+        CHECK(compare_tables(expected, got));
     }
     SECTION("table with floating values") {
         t["my_key"] = 13.37;

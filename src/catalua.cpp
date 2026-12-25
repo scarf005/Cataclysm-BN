@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <clocale>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <sstream>
@@ -57,6 +58,7 @@ constexpr int LUA_API_VERSION = 2;
 #include "utils/path_info.h"
 #include "player_activity.h"
 #include "math/point.h"
+#include "utils/memory_stream.h"
 #include "worldfactory.h"
 
 namespace cata
@@ -264,7 +266,10 @@ bool save_world_lua_state( const world *world, const std::string &path )
                 continue;
             }
             jsout.member( mod.str() );
-            serialize_lua_table( t[mod.str()], jsout );
+            if( const auto lost = write_lua_table( t[mod.str()], jsout ); !lost.empty() ) {
+                debugmsg( "The mod %s stores values that no save can hold.  They are not saved:%s",
+                          mod.str(), list_of_losses( lost ) );
+            }
         }
         jsout.end_object();
     }, "world_lua_state" );
@@ -278,9 +283,12 @@ bool load_world_lua_state( const world *world, const std::string &path )
     sol::table t = get_mod_storage_table( state );
 
     const auto ret = world->read_from_file( path, [&]( std::istream & stream ) {
-        JsonIn jsin( stream );
+        auto text = memory_istream( without_bare_numbers( std::string(
+                                        std::istreambuf_iterator<char>( stream ), {} ) ) );
+        JsonIn jsin( text );
         JsonObject jsobj = jsin.get_object();
         jsobj.allow_omitted_members();
+        auto is_damaged = false;
 
         for( const mod_id &mod : mods ) {
             if( !jsobj.has_object( mod.str() ) ) {
@@ -292,7 +300,14 @@ bool load_world_lua_state( const world *world, const std::string &path )
                 continue;
             }
             JsonObject mod_obj = jsobj.get_object( mod.str() );
-            deserialize_lua_table( t[mod.str()], mod_obj );
+            if( const auto lost = read_lua_table( t[mod.str()], mod_obj ); !lost.empty() ) {
+                is_damaged = true;
+                debugmsg( "Values that the mod %s stored cannot be read.  The next save goes on without them, and keeps a copy of %s:%s",
+                          mod.str(), path, list_of_losses( lost ) );
+            }
+        }
+        if( is_damaged ) {
+            world->keep_unreadable( path );
         }
     }, true );
 
