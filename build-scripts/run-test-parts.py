@@ -74,6 +74,7 @@ class Run:
     cpu: float = 0.0
     status: int = 0
     hung: str = ""  # why the time limit ended the process
+    killed: float = 0.0  # when it did
 
 
 class JobPool:
@@ -252,7 +253,7 @@ def start(run, args, folder, label):
     pipes = (subprocess.DEVNULL, None) if run.cases else (subprocess.PIPE, subprocess.PIPE)
     run.began = time.monotonic()
     with open(run.log, "wb") as out:
-        process = subprocess.Popen(command, stdin=pipes[0], stdout=pipes[1] or out, stderr=out, env=env,
+        process = subprocess.Popen(command, bufsize=0, stdin=pipes[0], stdout=pipes[1] or out, stderr=out, env=env,
                                    start_new_session=True)
     run.pid = process.pid
     return process
@@ -275,6 +276,17 @@ def signal_group(run, sign):
         pass
 
 
+def kill_session(run):
+    """Ends all processes below this one, also a case that it forked and did not name yet."""
+    signal_group(run, signal.SIGKILL)
+    for entry in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            if os.getsid(int(entry.name)) == run.pid:
+                os.kill(int(entry.name), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
 class WarmProgram:
     """A test program that has loaded the game data and forks a process for each case."""
 
@@ -285,6 +297,7 @@ class WarmProgram:
         os.set_blocking(self.output, False)
         self.text = b""
         self.is_ready = self.has_ended = False
+        self.phase, self.since = "loads the game data", self.run.began  # until it is ready
         self.cases = {}  # number: a run that did not end yet
 
     def jobs(self):
@@ -294,8 +307,10 @@ class WarmProgram:
         run.log = folder / f"{number:04}-{run.file}.log"
         run.began = time.monotonic()
         self.cases[number] = run
-        self.process.stdin.write(f"{number}\t{run.log}\t{pattern(run.cases[0])}\n".encode())
-        self.process.stdin.flush()
+        try:
+            self.process.stdin.write(f"{number}\t{run.log}\t{pattern(run.cases[0])}\n".encode())
+        except BrokenPipeError:
+            pass  # The program is dying. The end of its output fails its cases.
 
     def read(self):
         """The runs that have ended since the last call."""
@@ -304,17 +319,13 @@ class WarmProgram:
         except BlockingIOError:
             return []
         if not data:
-            self.has_ended = True
-            ended, self.cases = list(self.cases.values()), {}
-            for run in ended:
-                run.status = 1
-                if run.pid:
-                    signal_group(run, signal.SIGKILL)
-            return ended
+            return self.end()
         *lines, self.text = (self.text + data).split(b"\n")
         ended = []
         for line in lines:
             match line.decode(errors="replace").split():
+                case ["fork:", "loaded"]:
+                    self.phase, self.since = "clears the state before the first case", time.monotonic()
                 case ["fork:", "ready"]:
                     self.is_ready = True
                 case ["fork:", "started", number, pid]:
@@ -327,10 +338,44 @@ class WarmProgram:
                     ended.append(run)
         return ended
 
-    def stop(self):
+    def end(self):
+        """The runs that did not end before the program. They fail."""
+        self.has_ended = True
+        kill_session(self.run)
+        ended, self.cases = list(self.cases.values()), {}
+        for run in ended:
+            run.status = run.status or 1
+        return ended
+
+    def check(self, limit):
+        """The runs that fail because the program itself did nothing for the time limit."""
+        steps = [(self.since, self.phase)] if not self.is_ready else []
+        for run in self.cases.values():
+            if not run.pid:
+                steps.append((run.began, f"forks a process for: {run.cases[0]}"))
+            elif run.hung:
+                steps.append((run.killed, f"waits for the end of: {run.cases[0]}"))
+        since, phase = min(steps, default=(time.monotonic(), ""))
+        if time.monotonic() - since < limit:
+            return []
+        self.fail(phase, limit)
+        return self.end()
+
+    def fail(self, phase, limit):
+        self.run.hung = (f"The program that forks the cases hangs while it {phase}. "
+                         f"Nothing happened for {limit:.0f} s\n{backtrace(self.run)}")
+
+    def stop(self, limit):
         """Ends the program, which ends its cases first."""
         self.process.stdin.close()
-        wait(self.run)
+        asked = time.monotonic()
+        while not wait(self.run, os.WNOHANG):
+            if time.monotonic() - asked > limit:
+                self.fail("ends", limit)
+                kill_session(self.run)
+                wait(self.run)
+                break
+            time.sleep(0.05)
         self.process.returncode = self.run.status
         self.process.stdout.close()
 
@@ -455,7 +500,7 @@ def run_queue(queue, args, folder):
                 if it.has_ended:
                     continue
                 was_loading = not it.is_ready
-                finished += it.read()
+                finished += it.read() or it.check(args.time_limit)
                 if was_loading and (it.is_ready or it.has_ended):
                     pool.give()
                 if it.has_ended:
@@ -471,6 +516,7 @@ def run_queue(queue, args, folder):
             for run in [run for _, run, _ in active.values()] + forked:
                 if not run.hung:
                     run.hung = watch.check(run)
+                    run.killed = time.monotonic()
                 if run.hung:
                     signal_group(run, signal.SIGKILL)
             if time.monotonic() - told > 60:
@@ -478,8 +524,9 @@ def run_queue(queue, args, folder):
                 print(f"{done} of {len(queue)} processes ended after {told - began:.0f} s", flush=True)
     finally:
         signal.set_wakeup_fd(-1)
+        is_done = not waiting and not active and not any(it.cases for it in warm.values())
         for it in warm.values():
-            it.stop()
+            it.stop(args.time_limit if is_done else 5)
         for _, run, _ in active.values():
             signal_group(run, signal.SIGTERM)
         for _, run, _ in active.values():

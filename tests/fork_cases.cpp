@@ -136,6 +136,9 @@ auto redirect(const std::string& path, const int flags, const std::vector<int>& 
 
 auto serve_forked_cases(
     const std::string& user_dir, const std::function<auto(const std::string&)->int>& run) -> int {
+    // The runner names the step that hangs.
+    cata_printf("fork: loaded\n");
+    std::fflush(stdout);
     submap_loader.drain_lazy_loads();
     clear_all_state();
     submap_loader.drain_lazy_loads();

@@ -35,10 +35,12 @@ it. So a case never sees what another one left behind, and a crash costs only th
 The longest cases start first, four at once unless `--parts` says otherwise. The script remembers how
 long each case took, prints all failures at the end, and fails if a case did not run exactly once. If
 a case or section does not end for 10 minutes (`--time-limit`), it kills the case and prints a
-backtrace if `gdb` is installed.
+backtrace if `gdb` is installed. If the program that forks the cases hangs that long, its cases fail
+and the script prints the step that it was in.
 
 Such a process starts in the state after `clear_all_state()`, so the first call of it does nothing. A
-case that changes the state before that call says so with `set_state_is_clear( false )`.
+case that makes the state dirty before that call has to call `set_state_is_clear( false )` first, or
+its own changes stay.
 
 With `--shared` whole files share processes, as when you start a test program yourself. Use it to find
 cases that need or disturb what others leave behind. After a change of the script, run

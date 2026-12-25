@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Checks the queue of run-test-parts.py with a small program that behaves like the test programs."""
 
+import fcntl
 import json
 import os
 import pathlib
@@ -8,13 +9,14 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 
 SCRIPT = pathlib.Path(__file__).with_name("run-test-parts.py")
 # Each case is named by what it does. The file of a case is the word before the colon.
 PROGRAM = r'''#!/usr/bin/env python3
-import os, signal, sys, time
+import fcntl, os, signal, sys, time
 
 CASES = [line.split(": ") for line in open(__file__ + ".cases").read().splitlines()]
 
@@ -58,9 +60,20 @@ elif "--list-tests" in sys.argv:
     for file, name in CASES:
         print(f"  {name}\n      [#{file}]")
 elif "--fork-cases" in sys.argv:
-    if CASES[0][1] == "breaks the data":
+    fault = CASES[0][1]
+    if fault == "breaks the data":
         sys.exit("Terminated: bad data")
+    if fault == "stops in the data":
+        time.sleep(60)
+    print("fork: loaded", flush=True)
+    if fault == "stops in the state":
+        time.sleep(60)
+    if fault == "breaks before the first fork":
+        os.close(0)
     print("fork: ready", flush=True)
+    if fault == "breaks before the first fork":
+        time.sleep(0.5)
+        sys.exit("Terminated: bad map job")
     children = {}
     signal.set_wakeup_fd(-1)
     signal.signal(signal.SIGCHLD, lambda *_: None)
@@ -76,6 +89,8 @@ elif "--fork-cases" in sys.argv:
             time.sleep(0.01)
             continue
         if not data:
+            if fault == "stops at the end":
+                time.sleep(60)
             break
         *lines, text = (text + data).split(b"\n")
         for line in lines:
@@ -86,9 +101,17 @@ elif "--fork-cases" in sys.argv:
                 out = os.open(log, os.O_CREAT | os.O_WRONLY)
                 os.dup2(out, 1)
                 os.dup2(out, 2)
+                lock = open(log + ".lock", "w")
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if fault == "stops in the fork":
+                    time.sleep(60)
                 total(1, run(unquoted(pattern), parent))
             children[pid] = number
+            if fault == "stops in the fork":
+                time.sleep(60)
             print(f"fork: started {number} {pid}", flush=True)
+            if fault == "stops after a fork":
+                time.sleep(60)
     for pid in children:
         os.kill(pid, signal.SIGKILL)
 else:
@@ -158,6 +181,38 @@ class QueueTest(unittest.TestCase):
     def test_a_program_that_cannot_load_the_data_fails_all_its_cases(self):
         self.assertEqual(self.run_script("a_test: breaks the data", "a_test: passes", "vision_test: one"), 1)
         self.assertIn("Terminated: bad data", self.output)
+        self.assertIn("1 of 3 cases", self.output)
+
+    def test_a_hang_of_the_program_that_forks_ends_with_its_phase(self):
+        for case, phase, ran in (("stops in the data", "loads the game data", 1),
+                                 ("stops in the state", "clears the state before the first case", 1),
+                                 ("stops in the fork", "forks a process for: stops in the fork", 1),
+                                 ("stops after a fork", "waits for the end of: stops after a fork", 2),
+                                 ("stops at the end", "ends", 3)):
+            with self.subTest(case):
+                cases = [f"a_test: {case}", "a_test: passes", "vision_test: one"]
+                self.assertEqual(self.run_script(*cases, options=["-n", "1"], seconds={"passes": 0.1}), 1)
+                self.assertRegex(self.output, rf"(?m)^The program that forks the cases hangs while it {phase}\.")
+                self.assertRegex(self.output, r"warm-tests.log \(exit -9\)")
+                self.assertIn(f"{ran} of 3 cases", self.output)
+                self.assert_no_process_is_left()
+
+    def assert_no_process_is_left(self):
+        for path in self.out.glob("*.lock"):
+            with open(path) as lock:
+                for _ in range(50):
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        time.sleep(0.1)
+                else:
+                    self.fail(f"the process of {path.stem} still runs")
+
+    def test_the_end_of_the_program_before_a_fork_is_reported(self):
+        self.assertEqual(self.run_script("a_test: breaks before the first fork", "a_test: passes",
+                                         "vision_test: one"), 1)
+        self.assertIn("Terminated: bad map job", self.output)
         self.assertIn("1 of 3 cases", self.output)
 
     def test_the_shared_jobs_limit_the_processes_and_come_back(self):
