@@ -19,6 +19,7 @@
 #include "init.h"
 #include "map/map.h"
 #include "messages.h"
+#include "options.h"
 #include "overmap/overmap_place.h"
 #include "state_helpers.h"
 #include "world.h"
@@ -568,6 +569,9 @@ TEST_CASE("a start with a world tells which file stops it", "[save][load][unread
         g->get_active_world()->allow_saves();
         clear_all_state();
     });
+    // Without a world the options of the data are 0, such as the most stamina. Only the data would
+    // bring them back.
+    const auto data_options = restore_on_out_of_scope(get_options().external_overrides);
     const auto holder = held_file(path);
     const auto start = [&] {
         // It has no world open, and lists them anew.
