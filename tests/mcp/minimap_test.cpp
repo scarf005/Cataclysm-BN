@@ -110,6 +110,8 @@ TEST_CASE("minimap_marks_only_the_creatures_that_the_avatar_sees", "[minimap]") 
     const auto at = tripoint_bub_ms(60, 60, 0);
     you.setpos(at);
     const auto& digger = spawn_test_monster("mon_worm", at + tripoint(3, 0, 0));
+    // Over the pavement is open air, which holds no zombie.
+    REQUIRE(here.ter_set(at + tripoint(-3, 0, 1), ter_id("t_pavement")));
     const auto& above = spawn_test_monster("mon_zombie", at + tripoint(-3, 0, 1));
     const auto& real = spawn_test_monster("mon_zombie", at + tripoint(0, -3, 0));
     auto& phantom = spawn_test_monster("mon_zombie", at + tripoint(0, 3, 0));
