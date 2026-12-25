@@ -1706,10 +1706,35 @@ auto om_direction::turn_right(type dir) -> om_direction::type {
     return rotate_internal(dir, static_cast<int>(size) / 4);
 }
 
+namespace {
+
+/// Whether a vehicle stands on an overmap square, also with only a part of it.
+auto holds_vehicle(mapbuffer& buffer, const tripoint_abs_omt& p) -> bool {
+    const auto corner = project_to<coords::sm>(p);
+    const auto starts_on = [&](const point offset) {
+        // Reads the whole square if it is not in the memory.
+        const auto* const sm = buffer.lookup_submap(corner + offset);
+        return sm != nullptr && !sm->vehicles.empty();
+    };
+    const auto submaps = {point_zero, point_east, point_south, point_south_east};
+    if (std::ranges::any_of(submaps, starts_on)) { return true; }
+    const auto options = mapbuffer_lookup_options{.mode = mapbuffer_lookup_mode::resident_only};
+    const auto tiles =
+        point_range<point_rel_ms>(point_rel_ms::zero(), point_rel_ms(2 * SEEX - 1, 2 * SEEY - 1));
+    return std::ranges::any_of(tiles, [&](const point_rel_ms offset) {
+        return buffer.veh_at(project_to<coords::ms>(p) + offset, options).has_value();
+    });
+}
+
+} // namespace
+
 // Inside empty rock spawn some ores maybe
 void overmap::spawn_ores(const tripoint_abs_omt& p) {
     // One in 15 at lowest level, goes up as you get closer to surface. Dig deep!
     if (one_in(65 - abs(5 * p.z()))) {
+        // The rock is made anew, and the vehicle would go with it. Someone dug here already, so
+        // this is no longer the untouched rock that a vein can be found in.
+        if (holds_vehicle(MAPBUFFER_REGISTRY.get(dimension_id_), p)) { return; }
         std::string depth;
         switch (p.z()) {
             case -1:
