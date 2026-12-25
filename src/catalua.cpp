@@ -565,7 +565,6 @@ namespace
 struct hook_entry {
     int priority = 0;
     int index = 0;
-    bool is_table = false;
     std::string mod_id;
 };
 
@@ -610,7 +609,6 @@ auto build_hook_entries( sol::state_view lua, std::string_view hook_name,
                 entries.emplace_back( hook_entry{
                     .priority = 0,
                     .index = idx,
-                    .is_table = false,
                     .mod_id = "<unknown>",
                 } );
                 continue;
@@ -633,7 +631,6 @@ auto build_hook_entries( sol::state_view lua, std::string_view hook_name,
                 entries.emplace_back( hook_entry{
                     .priority = priority,
                     .index = idx,
-                    .is_table = true,
                     .mod_id = mod_id,
                 } );
                 continue;
@@ -650,6 +647,15 @@ auto build_hook_entries( sol::state_view lua, std::string_view hook_name,
     }
 
     return entries;
+}
+
+/// A script can put a function in the place of a table, or the other way round, without a new length
+/// of the list. The cached entries do not notice that.
+auto function_of_hook( const sol::object &hook ) -> sol::protected_function
+{
+    return hook.get_type() == sol::type::table ?
+           hook.as<sol::table>().get<sol::protected_function>( "fn" ) :
+           hook.as<sol::protected_function>();
 }
 
 auto get_hook_entries( sol::state_view lua, std::string_view hook_name,
@@ -738,16 +744,7 @@ auto run_hooks( std::string_view hook_name,
                 continue;
             }
 
-            sol::protected_function func;
-            if( e.is_table ) {
-                const sol::table tbl = obj.as<sol::table>();
-                const sol::object hook_obj = tbl.get_or<sol::object>( "fn", sol::lua_nil );
-                func = hook_obj.as<sol::protected_function>();
-            } else {
-                func = obj.as<sol::protected_function>();
-            }
-
-            sol::protected_function_result res = func( params );
+            sol::protected_function_result res = function_of_hook( obj )( params );
             check_func_result( res );
 
             sol::object result = sol::make_object( lua, sol::lua_nil );
@@ -1575,16 +1572,7 @@ void run_on_mapgen_postprocess_hooks_batch( lua_state &state, mapgen_constructor
                     return;
                 }
 
-                sol::protected_function func;
-                if( e.is_table ) {
-                    func = obj.as<sol::table>()
-                           .get_or<sol::object>( "fn", sol::lua_nil )
-                           .as<sol::protected_function>();
-                } else {
-                    func = obj.as<sol::protected_function>();
-                }
-
-                sol::protected_function_result res = func( params );
+                sol::protected_function_result res = function_of_hook( obj )( params );
                 check_func_result( res );
 
                 if( res.valid() ) {
