@@ -6550,6 +6550,9 @@ void vehicle::set_tow_directions() {
 
 auto towing_data::set_towing(vehicle* tower_veh, vehicle* towed_veh) -> bool {
     if (!towed_veh || !tower_veh) { return false; }
+    // One that either was tied to before would keep a pointer that nothing clears.
+    if (auto* const other = tower_veh->tow_data.towing) { other->tow_data.towed_by = nullptr; }
+    if (auto* const other = towed_veh->tow_data.towed_by) { other->tow_data.towing = nullptr; }
     towed_veh->tow_data.towed_by = tower_veh;
     towed_veh->tow_data.unloaded_tower.reset();
     tower_veh->tow_data.towing = towed_veh;

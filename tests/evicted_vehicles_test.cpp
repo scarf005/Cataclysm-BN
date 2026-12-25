@@ -272,6 +272,56 @@ TEST_CASE("a pair tied the other way round keeps the new direction", "[map][vehi
     CHECK(before_tower.tow_data.get_towed() == nullptr);
 }
 
+/// Only the newest cable of a tower or of a towed vehicle pulls. The vehicle that was tied before
+/// kept its pointer, and a save read it after the other vehicle was destroyed.
+TEST_CASE("a new cable unlinks the vehicle that was tied before", "[map][vehicle]") {
+    const auto start = map_place();
+    const auto pair = towed_pair(false);
+    auto& other = put_vehicle(pair.towed_at + tripoint_rel_ms(0, 4, 0), true);
+    auto* const tower = pair.tower;
+    auto* const towed = pair.towed;
+
+    SECTION("the tower gets another vehicle to tow") {
+        REQUIRE(tower->tow_data.set_towing(tower, &other));
+
+        CHECK(tower->tow_data.get_towed() == &other);
+        CHECK(other.tow_data.get_towed_by() == tower);
+        REQUIRE(towed->tow_data.get_towed_by() == nullptr);
+        CHECK(towed->has_tow_attached());
+        start.here.destroy_vehicle(tower);
+        CHECK(other.tow_data.get_towed_by() == nullptr);
+    }
+    SECTION("the towed vehicle gets another tower") {
+        REQUIRE(tower->tow_data.set_towing(&other, towed));
+
+        CHECK(other.tow_data.get_towed() == towed);
+        CHECK(towed->tow_data.get_towed_by() == &other);
+        REQUIRE(tower->tow_data.get_towed() == nullptr);
+        CHECK(tower->has_tow_attached());
+        start.here.destroy_vehicle(towed);
+        CHECK(other.tow_data.get_towed() == nullptr);
+    }
+    SECTION("two saved vehicles name the same tower") {
+        tower->tow_data.clear_towing();
+        towed->tow_data.clear_towing();
+        for (auto* const veh : {towed, &other}) {
+            veh->tow_data.other_towing_point = pair.saved_point();
+        }
+        g->validate_linked_vehicles();
+
+        const auto* const pulled = tower->tow_data.get_towed();
+        REQUIRE((pulled == towed || pulled == &other));
+        auto* const left = pulled == towed ? &other : towed;
+        CHECK(pulled->tow_data.get_towed_by() == tower);
+        REQUIRE(left->tow_data.get_towed_by() == nullptr);
+        start.here.destroy_vehicle(tower);
+        CHECK(pulled->tow_data.get_towed_by() == nullptr);
+    }
+
+    // Asks each vehicle that is left for the other one.
+    save_squares();
+}
+
 /// The place of the tower belongs to the cable, as a link does.
 TEST_CASE("a split takes the place of the tower along with the cable", "[map][vehicle]") {
     const auto start = map_place();
