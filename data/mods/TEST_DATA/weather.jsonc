@@ -25,6 +25,12 @@
   },
   {
     "type": "weather_type",
+    "id": "test_weather_dangerous",
+    "copy-from": "test_weather_basic",
+    "dangerous": true,
+  },
+  {
+    "type": "weather_type",
     "id": "test_weather_pattern_thresholds",
     "copy-from": "test_weather_basic",
     "requirements": { "required_weather_patterns": { "test_weather_front": 1.0, "test_weather_secondary": 2.0 } },

@@ -125,9 +125,21 @@ TEST_CASE("the weather is known as soon as a save loads", "[save][load][weather]
     REQUIRE(g->load(save_t::from_save_id(get_avatar().get_save_id())));
 
     CHECK(get_weather().weather_id != weather_type_id::NULL_ID());
-    CHECK(get_weather().nextweather > calendar::turn);
     CHECK(units::to_kmh(get_weather().windspeed)
           == static_cast<int>(get_weather().get_precise().windpower));
+
+    // The first turn computes the weather once more, and only once: an override shows whether it
+    // did.
+    auto& weather = get_weather();
+    const auto drop_override = on_out_of_scope([&]() {
+        weather.weather_override = weather_type_id::NULL_ID();
+    });
+    weather.weather_override = weather_type_id("test_weather_basic");
+    weather.update_weather();
+    CHECK(weather.weather_id == weather_type_id("test_weather_basic"));
+    weather.weather_override = weather_type_id("test_heavy_snow");
+    weather.update_weather();
+    CHECK(weather.weather_id == weather_type_id("test_weather_basic"));
 }
 
 TEST_CASE("manual combat mode is serialized in save data", "[save]") {

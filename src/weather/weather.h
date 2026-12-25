@@ -240,6 +240,9 @@ public:
 
     // Updates the temperature and weather pattern
     void update_weather();
+    /// The present weather and wind for a game that has just loaded. Asks and tells nothing: the
+    /// next update_weather() does, as it does for new weather.
+    auto show_loaded_weather() -> void;
     // The air temperature
     units::temperature temperature = 0_c;
     /// Empty until something is in the water after a refresh. Read it with get_water_temperature().
@@ -299,6 +302,9 @@ public:
     void override_humidity(int h) { weather_precise.humidity = h; }
 
 private:
+    auto refresh(bool announce) -> void;
+    /// The weather is shown, but update_weather() has not reacted to it yet.
+    bool unannounced = false;
     // Cached weather data
     w_point weather_precise;
     std::unordered_map<point_abs_omt, omt_weather_override> omt_weather_overrides;

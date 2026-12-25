@@ -1216,7 +1216,11 @@ auto weather_manager::needs_forced_position_refresh(const tripoint_abs_ms& curre
     return project_to<coords::sm>(current_pos) != project_to<coords::sm>(last_weather_position);
 }
 
-void weather_manager::update_weather() {
+void weather_manager::update_weather() { refresh(true); }
+
+auto weather_manager::show_loaded_weather() -> void { refresh(false); }
+
+auto weather_manager::refresh(const bool announce) -> void {
     ZoneScoped;
 
     const tripoint_abs_ms current_pos = g->u.abs_pos();
@@ -1224,22 +1228,33 @@ void weather_manager::update_weather() {
     w_point& w = weather_precise;
     winddirection = wind_direction_override.value_or(w.winddirection);
     windspeed = windspeed_override.value_or(units::from_kmh(static_cast<int>(w.windpower)));
-    if (weather_id && calendar::turn < nextweather && !needs_forced_position_refresh(current_pos)) {
+    if (announce && weather_id && calendar::turn < nextweather
+        && !needs_forced_position_refresh(current_pos)) {
         return;
     }
 
     const weather_generator& weather_gen = get_cur_weather_gen();
     w = weather_gen.points({.tracks = {{.pos = current_pos.xy()}}, .seed = g->get_seed()}).at(0);
-    weather_type_id old_weather = weather_id;
+    // Weather that was only shown counts as new, so that the game reacts to it now.
+    const weather_type_id old_weather =
+        announce && !unannounced ? weather_id : weather_type_id::NULL_ID();
+    unannounced = !announce;
     if (const weather_type_id* omt_override =
             get_omt_weather_override(project_to<coords::omt>(current_pos), calendar::turn)) {
         weather_id = *omt_override;
     } else {
         weather_id = weather_override ? weather_override : w.type;
     }
-    if (!g->u.has_artifact_with(AEP_BAD_WEATHER)) { weather_override = weather_type_id::NULL_ID(); }
-
-    sfx::do_ambient();
+    if (announce) {
+        if (!g->u.has_artifact_with(AEP_BAD_WEATHER)) {
+            weather_override = weather_type_id::NULL_ID();
+        }
+        sfx::do_ambient();
+    } else {
+        // The early return takes the wind from the weather before this one.
+        winddirection = wind_direction_override.value_or(w.winddirection);
+        windspeed = windspeed_override.value_or(units::from_kmh(static_cast<int>(w.windpower)));
+    }
     temperature = w.temperature;
     last_weather_position = current_pos;
     lightning_active = false;
@@ -1254,14 +1269,16 @@ void weather_manager::update_weather() {
         earliest_expiration && *earliest_expiration < nextweather) {
         nextweather = *earliest_expiration;
     }
-    if (weather_id != old_weather && weather_id->dangerous && g->get_levz() >= 0
+    // Due at once, so that no turn skips ahead before the game has reacted to the weather.
+    if (!announce) { nextweather = calendar::turn; }
+    if (announce && weather_id != old_weather && weather_id->dangerous && g->get_levz() >= 0
         && get_map().is_outside(g->u.bub_pos()) && !g->u.has_activity(ACT_WAIT_WEATHER)) {
         g->cancel_activity_or_ignore_query(
             distraction_type::weather_change,
             string_format(_("The weather changed to %s!"), weather_id->name));
     }
 
-    if (weather_id != old_weather && g->u.has_activity(ACT_WAIT_WEATHER)) {
+    if (announce && weather_id != old_weather && g->u.has_activity(ACT_WAIT_WEATHER)) {
         g->u.assign_activity(ACT_WAIT_WEATHER, 0, 0);
     }
 
