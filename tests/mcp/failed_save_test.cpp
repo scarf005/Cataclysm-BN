@@ -24,7 +24,9 @@
 #include "overmap/overmapbuffer.h"
 #include "player_helpers.h"
 #include "state_helpers.h"
+#include "uistate.h"
 #include "utils/path_info.h"
+#include "utils/unread_files.h"
 #include "world.h"
 #include "worldfactory.h"
 
@@ -182,6 +184,29 @@ TEST_CASE("a character whose name starts with a number sign lives on", "[save][l
     CHECK(bury(name, name) == name);
     g->place_player_overmap(tripoint_abs_omt::zero());
     CHECK(bury(other, name) == name);
+}
+
+/// The next character of the world has them. The death saved the world without them.
+TEST_CASE("a favourite recipe outlives the character", "[save][death]") {
+    clear_all_state();
+    g->place_player_overmap(tripoint_abs_omt::zero());
+    const auto state = restore_on_out_of_scope<uistatedata>(uistate);
+    const auto game_end = end_of_game{};
+    const auto keep_world = override_option("WORLD_END", "keep");
+    uistate = uistatedata{};
+    g->u.set_save_id("favourite_" + get_pid_string());
+    REQUIRE(g->save(false));
+    const auto path = g->get_active_world()->info->folder_path() + "/uistate.json";
+    REQUIRE_FALSE(whole_file(path).contains("water_clean"));
+    uistate.favorite_recipes = {recipe_id("water_clean")};
+
+    const auto screen = screen_guard{};
+    g->uquit = QUIT_DIED;
+    open_stack([] { g->cleanup_at_end(); },
+               [](const snapshot_t&, const screen_view&) {
+                   return input_event(KEY_ESCAPE, input_event_t::keyboard);
+               });
+    CHECK(whole_file(path).contains("water_clean"));
 }
 
 /// Map squares that are still queued at death can add auto notes. The server takes no note while a

@@ -1689,8 +1689,10 @@ bool game::cleanup_at_end()
                 // Queued squares can add notes, which the server does not take while a save is open.
                 submap_loader.drain_lazy_loads();
                 world->start_save_tx();
-                // The maps with the NPCs in them, the missions and factions, and the artifacts.
-                if( save_maps() && save_factions_missions_npcs() && save_artifacts() ) {
+                // The maps with the NPCs in them, the missions and factions, the artifacts, and the
+                // favourite recipes for the next character.
+                if( save_maps() && save_factions_missions_npcs() && save_artifacts() &&
+                    save_uistate_data() ) {
                     world->commit_save_tx();
                     world_saved = true;
                 }
