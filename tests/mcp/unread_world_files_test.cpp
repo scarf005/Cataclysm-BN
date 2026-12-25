@@ -12,6 +12,7 @@
 #include "dimension_info.h"
 #include "effect.h"
 #include "engine_client/message_feed.h"
+#include "event/records.h"
 #include "filesystem.h"
 #include "fresh_world.h"
 #include "game.h"
@@ -712,13 +713,23 @@ TEST_CASE(
     "no damaged file of a world is replaced without a word and a copy",
     "[save][load][unread_files]") {
     const auto own = saved_game();
+    const auto diary = base64_encode(get_avatar().get_save_id() + "_diary") + ".json";
+    put(own.file(diary),
+        R"({"owner":"saved","pages":[{"text":"one","turn":1},{"text":"two","turn":2}]})");
+    quickload();
+    for (const auto* const line : {"The first line.", "A second line, which is longer."}) {
+        records::remember_text(line, line);
+    }
     const auto save = [] { return g->save(false) && zone_manager::get_manager().save_zones(); };
     REQUIRE(save());
+    const auto log = bytes(own.file(".log"));
+    REQUIRE(log.contains("A second line"));
+    REQUIRE(bytes(own.file(diary)).contains("two"));
     const auto files = files_of(own);
     // Some of those that the game writes for each character and each world.
     for (const auto* const name :
          {".sav", ".zones.json", ".apu.json", ".ano.json", ".sfm.json", "uistate.json",
-          "master.gsav", "lua_state.json"}) {
+          "master.gsav", "lua_state.json", ".log", ".log.jsonl", diary.c_str()}) {
         CAPTURE(name);
         REQUIRE(
             std::ranges::contains(files, fs::path(own.file(name)).filename(), [](const auto& path) {
@@ -735,6 +746,11 @@ TEST_CASE(
             const auto is_text = form == std::string("another form");
             // Only a start reads it. A quickload has the artifacts already, and saves them whole.
             if (is_text && path.filename() == "artifacts.gsav") { continue; }
+            // The .log has no form that can be wrong. The case below damages it. The .log.jsonl can
+            // have a text as a line.
+            if (path == own.file(".log") || (is_text && path == own.file(".log.jsonl"))) {
+                continue;
+            }
             const auto bad =
                 is_text ? std::string(R"("text")")
                 : form == std::string("empty")
@@ -774,7 +790,10 @@ TEST_CASE(
             CAPTURE(form, path.filename().string(), told, shown);
             if (bytes(path.string()) != bad) {
                 const auto name = path.filename().string();
-                CHECK((told.contains(name) || shown.contains(name)));
+                // The .log has the lines of an empty .log.jsonl.
+                const auto is_whole =
+                    bad.empty() && name.ends_with(".log.jsonl") && bytes(own.file(".log")) == log;
+                CHECK((is_whole || told.contains(name) || shown.contains(name)));
                 // An empty file has nothing to keep.
                 CHECK((bad.empty() || has_copy(path, bad)));
             }
@@ -782,5 +801,24 @@ TEST_CASE(
         }
         g->get_active_world()->reopen();
         REQUIRE(g->load(save_t::from_save_id(you.get_save_id())));
+    }
+}
+
+/// Both files of the memorial log have the same lines.
+TEST_CASE("a damaged memorial log is made again from its lines", "[save][load][unread_files]") {
+    const auto own = saved_game();
+    for (const auto* const line : {"The first line.", "A second line, which is longer."}) {
+        records::remember_text(line, line);
+    }
+    REQUIRE(g->save(false));
+    const auto path = own.file(".log");
+    const auto log = bytes(path);
+    REQUIRE(log.contains("A second line"));
+    for (const auto& bad : {log.substr(0, log.size() / 2), std::string{}, std::string("junk")}) {
+        CAPTURE(bad);
+        put(path, bad);
+        CHECK(capture_debugmsg_during(quickload).empty());
+        CHECK(g->save(false));
+        CHECK(bytes(path) == log);
     }
 }
