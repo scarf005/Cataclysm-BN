@@ -440,7 +440,11 @@ auto follower_waypoints(const boundary_state& state) -> std::vector<waypoint_pla
         const auto from = map_local_to_abs(g->m, member->bub_pos());
         auto to = from;
         auto label = std::string{member->is_guarding() ? "Guard" : "Follow"};
-        if (!member->path.empty()) {
+        // A guard stays put. The path left from following is not where they are headed, and one
+        // told to guard in talk has no post recorded but the square they stand on.
+        if (member->is_guarding() && !member->is_patrolling()) {
+            if (member->guard_pos != tripoint_abs_ms::min()) { to = member->guard_pos; }
+        } else if (!member->path.empty()) {
             to = map_local_to_abs(g->m, member->path.back());
             label = squad_route_label(*member);
         } else if (member->guard_pos != tripoint_abs_ms::min()
