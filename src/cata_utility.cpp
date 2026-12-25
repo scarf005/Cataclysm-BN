@@ -14,6 +14,7 @@
 
 #include "debug.h"
 #include "utils/enum_conversions.h"
+#include "utils/file_access.h"
 #include "filesystem.h"
 #include "json.h"
 #include "utils/memory_stream.h"
@@ -577,7 +578,7 @@ void ofstream_wrapper::open( cata_ios_mode mode )
         remove_file( temp_path );
     }
 
-    file_stream = std::move( cata_ofstream().mode( mode ).open( temp_path ) );
+    file_stream = std::move( cata_ofstream().mode( mode ).open( long_path( temp_path ) ) );
     if( !file_stream.is_open() ) {
         throw std::runtime_error( "opening file failed" );
     }

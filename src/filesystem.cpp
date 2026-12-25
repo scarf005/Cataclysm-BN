@@ -20,6 +20,7 @@
 #include "debug.h"
 #include "catacharset.h"
 #include "fstream_utils.h"
+#include "utils/file_access.h"
 #include "utils/string_utils.h"
 
 #if defined(_WIN32)
@@ -39,7 +40,7 @@
 #if defined _WIN32
 static bool do_mkdir( const std::string &path )
 {
-    return CreateDirectoryW( utf8_to_wstr( path ).c_str(), nullptr ) != 0;
+    return CreateDirectoryW( utf8_to_wstr( long_path( path ) ).c_str(), nullptr ) != 0;
 }
 #else
 static bool do_mkdir( const std::string &path )
@@ -58,18 +59,24 @@ bool assure_dir_exist( const std::string &path )
 
 bool dir_exist( const std::string &path )
 {
+#if defined(_WIN32)
+    // opendir() takes no name of 260 units.
+    const auto found = GetFileAttributesW( utf8_to_wstr( long_path( path ) ).c_str() );
+    return found != INVALID_FILE_ATTRIBUTES && ( found & FILE_ATTRIBUTE_DIRECTORY );
+#else
     DIR *dir = opendir( path.c_str() );
     if( dir != nullptr ) {
         closedir( dir );
         return true;
     }
     return false;
+#endif
 }
 
 #if defined(_WIN32)
 bool file_exist( const std::string &path )
 {
-    DWORD dwAttrib = GetFileAttributesW( utf8_to_wstr( path ).c_str() );
+    DWORD dwAttrib = GetFileAttributesW( utf8_to_wstr( long_path( path ) ).c_str() );
 
     return ( dwAttrib != INVALID_FILE_ATTRIBUTES &&
              !( dwAttrib & FILE_ATTRIBUTE_DIRECTORY ) );
@@ -98,7 +105,7 @@ std::string as_norm_dir( const std::string &path )
 
 bool remove_file( const std::string &path )
 {
-    return DeleteFileW( utf8_to_wstr( path ).c_str() ) != 0;
+    return DeleteFileW( utf8_to_wstr( long_path( path ) ).c_str() ) != 0;
 }
 #else
 bool remove_file( const std::string &path )
@@ -111,8 +118,8 @@ bool remove_file( const std::string &path )
 bool rename_file( const std::string &old_path, const std::string &new_path )
 {
     return MoveFileExW(
-               utf8_to_wstr( old_path ).c_str(),
-               utf8_to_wstr( new_path ).c_str(),
+               utf8_to_wstr( long_path( old_path ) ).c_str(),
+               utf8_to_wstr( long_path( new_path ) ).c_str(),
                MOVEFILE_REPLACE_EXISTING
            ) != 0;
 }
@@ -126,7 +133,7 @@ bool rename_file( const std::string &old_path, const std::string &new_path )
 bool remove_directory( const std::string &path )
 {
 #if defined(_WIN32)
-    return RemoveDirectoryW( utf8_to_wstr( path ).c_str() ) != 0;
+    return RemoveDirectoryW( utf8_to_wstr( long_path( path ) ).c_str() ) != 0;
 #else
     return remove( path.c_str() ) == 0;
 #endif
@@ -147,7 +154,7 @@ bool remove_tree( const std::string &path )
 std::string read_entire_file( const std::string &path )
 {
     cata_ifstream infile;
-    infile.mode( cata_ios_mode::binary ).open( path );
+    infile.mode( cata_ios_mode::binary ).open( long_path( path ) );
     if( !infile.is_open() ) {
         return "";
     }
@@ -188,7 +195,8 @@ void for_each_dir_entry( const std::string &path, Function function )
         return;
     }
 
-    const dir_ptr root = opendir( path.c_str() );
+    // Without the prefix a folder near 260 units lists as nothing, and its world is not found.
+    const dir_ptr root = opendir( long_path( path ).c_str() );
     if( !root ) {
         const auto e_str = strerror( errno );
         dbg( DL::Warn ) << "opendir [" << path << "] failed with \"" << e_str << "\".";
@@ -473,7 +481,7 @@ std::vector<std::string> get_directories_with( const std::vector<std::string> &p
 bool copy_file( const std::string &source_path, const std::string &dest_path )
 {
     cata_ifstream source_stream = std::move( cata_ifstream().mode( cata_ios_mode::binary ).open(
-                                      source_path ) );
+                                      long_path( source_path ) ) );
     if( !source_stream.is_open() ) {
         return false;
     }

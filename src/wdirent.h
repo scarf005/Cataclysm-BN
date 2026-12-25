@@ -571,15 +571,19 @@ static DIR *opendir( const char *dirname )
     }
 
     /* Convert directory name to wide-character string */
-    wchar_t wname[PATH_MAX + 1];
+    /* A long name with its prefix is longer than PATH_MAX. There are no more
+     * UTF-16 units than bytes of UTF-8. */
+    const size_t room = strlen( dirname ) + 1;
+    wchar_t *wname = ( wchar_t * ) malloc( room * sizeof( wchar_t ) );
     size_t n;
-    int error = dirent_mbstowcs_s( &n, wname, PATH_MAX + 1, dirname, PATH_MAX + 1 );
-    if( error ) {
+    if( !wname || dirent_mbstowcs_s( &n, wname, room, dirname, room ) ) {
+        free( wname );
         goto exit_failure;
     }
 
     /* Open directory stream using wide-character name */
     dirp->wdirp = _wopendir( wname );
+    free( wname );
     if( !dirp->wdirp ) {
         goto exit_failure;
     }
