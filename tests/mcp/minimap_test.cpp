@@ -97,3 +97,34 @@ TEST_CASE("minimap_marks_the_avatar_and_the_creatures_it_sees", "[minimap]") {
     CHECK(background(w, point(19, 8)) == fill_of(squirrel.symbol_color()));
     CHECK(background(w, point(19, 8)) != 8);
 }
+
+TEST_CASE("minimap_marks_only_the_creatures_that_the_avatar_sees", "[minimap]") {
+    const auto restore_turn = restore_on_out_of_scope<time_point>(calendar::turn);
+    clear_all_state();
+    build_test_map(ter_id("t_pavement"));
+    calendar::turn = calendar::turn_zero + 12_hours;
+    get_weather().weather_id = weather_type_id("clear");
+    g->reset_light_level();
+    auto& here = get_map();
+    auto& you = get_avatar();
+    const auto at = tripoint_bub_ms(60, 60, 0);
+    you.setpos(at);
+    const auto& digger = spawn_test_monster("mon_worm", at + tripoint(3, 0, 0));
+    const auto& above = spawn_test_monster("mon_zombie", at + tripoint(-3, 0, 1));
+    const auto& real = spawn_test_monster("mon_zombie", at + tripoint(0, -3, 0));
+    auto& phantom = spawn_test_monster("mon_zombie", at + tripoint(0, 3, 0));
+    phantom.hallucination = true;
+    here.build_map_cache(0);
+    here.update_visibility_cache(0);
+    REQUIRE(digger.digging());
+    REQUIRE_FALSE(you.sees(digger));
+    REQUIRE(above.bub_pos().z() == 1);
+    REQUIRE(you.sees(real));
+    REQUIRE(you.sees(phantom));
+    const auto w = catacurses::newwin(16, 44, point_zero);
+    g->draw_pixel_minimap(w);
+    CHECK(background(w, point(25, 8)) == 8);
+    CHECK(background(w, point(19, 8)) == 8);
+    CHECK(background(w, point(22, 5)) == 1);
+    CHECK(background(w, point(22, 11)) == 1);
+}
