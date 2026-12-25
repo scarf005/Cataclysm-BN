@@ -258,6 +258,7 @@ TEST_CASE(
         test.pump(declare(R"({"cols":40,"rows":25})") + subscribe);
         CHECK(declared_viewport == std::vector<std::pair<int, int>>{{40, 25}});
         test.next_boundary();
+        CHECK(forgotten_viewports == 0);
         CHECK(test.authority.current()->value.world.view->max == position{.x = 39, .y = 24});
     }
     SECTION("an invalid viewport is rejected without resizing") {
