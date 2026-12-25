@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Run whole test programs in N parts at once, balanced by the durations of the last runs.
+"""Run whole test programs as a queue of processes, N at once, sized by the durations of the last runs.
 
     build-scripts/run-test-parts.py out/build/linux-full/tests/cata_test-mcp \\
         out/build/linux-full/tests/cata_test-mcp-messages
 
 The cases of one source file stay together and in order, as they may share an expensive state. Only
-a file that is longer than a fair share is cut. The files that need a compute device run with
+a file that is longer than a fair share is cut. Each process takes the longest files that are left, up
+to a share of the time that is left, so the run stays short when fewer than N jobs are free. The files that need a compute device run with
 software GPU compute, all others with CPU compute. At the end the script prints the failures of all
 parts and checks that every case ran. With --cases it runs and checks only the cases that a file
 names. Each part but the first holds a job of the GNU make job pool that MAKEFLAGS names, if any
@@ -33,6 +34,7 @@ import time
 GPU_FILES = {"vision_test", "shadowcasting_test", "zlevel_visibility_cache_test",
              "visibility_prefetch_test", "engine_client_world_test", "desktop_map_vision_test"}
 START_SECONDS = 8.0  # loading the game data, for each process
+SHORTEST_SECONDS = 120.0  # a shorter process would spend much of its time on that
 UNKNOWN_SECONDS = 0.3
 DURATION = re.compile(r"^(\d+\.\d+) s: (.*)$")
 COUNT = re.compile(r"^(?:All tests passed \(.* in|test cases: +)(?: )?(\d+)(?: test cases?\)| \|)")
@@ -170,20 +172,29 @@ def make_units(program, cases, known, limit):
 
 
 def split(units, parts):
-    """Longest unit first, each to the part that ends first with it."""
-    loads = [0.0] * parts
-    runs = [collections.OrderedDict() for _ in range(parts)]
-    for unit in sorted(units, key=lambda u: -u.seconds):
-        key = (unit.program, unit.compute)
-        cost = [load + unit.seconds + (0 if key in run else START_SECONDS)
-                for load, run in zip(loads, runs)]
-        best = cost.index(min(cost))
-        loads[best] = cost[best]
-        runs[best].setdefault(key, []).extend(unit.cases)
+    """Processes for a queue, the longest first. Each takes a share of the time that is left, so the
+    first are long and the last short, and however many jobs are free, they end close together."""
+    left = sum(unit.seconds for unit in units)
+    waiting = sorted(units, key=lambda u: -u.seconds)
     # Catch runs the cases in the order of the program, whatever the order of the names file.
     order = {(u.program, name): i for i, u in enumerate(units) for name in u.cases}
-    return [[Run(program, compute, sorted(cases, key=lambda name: order[program, name]))
-             for (program, compute), cases in run.items()] for run in runs], loads
+    queue, loads = [], []
+    while waiting:
+        want = max(SHORTEST_SECONDS, left / (2 * parts))
+        key, cases, seconds, kept = None, [], 0.0, []
+        for unit in waiting:
+            own = (unit.program, unit.compute)
+            if key in (None, own) and (not cases or seconds + unit.seconds <= want):
+                key = own
+                cases.extend(unit.cases)
+                seconds += unit.seconds
+            else:
+                kept.append(unit)
+        waiting, left = kept, left - seconds
+        program, compute = key
+        queue.append([Run(program, compute, sorted(cases, key=lambda n: order[program, n]))])
+        loads.append(START_SECONDS + seconds)
+    return queue, loads
 
 
 def start(run, args, folder, label):
@@ -282,7 +293,7 @@ class Watch:
 
 
 def run_parts(parts, args, folder):
-    """Runs the processes of each part one after another, the parts at once as far as jobs allow."""
+    """Runs the queue, at most args.parts at once and as far as jobs allow."""
     pool = JobPool()
     waiting = [(i, list(part)) for i, part in enumerate(parts) if part]
     active = {}  # process id: (part number, its processes still to run, run, process, start time)
@@ -305,9 +316,11 @@ def run_parts(parts, args, folder):
         signal.signal(sign, lambda *_: sys.exit("terminated"))
     try:
         while waiting or active:
-            while waiting and pool.take():
+            while waiting and len(active) < args.parts and pool.take():
                 next_of(*waiting.pop(0))
-            select.select([ended, pool.fifo] if waiting else [ended], [], [],
+            # A free token wakes the script only when it can use one.
+            wanted = waiting and len(active) < args.parts and pool.fifo is not None
+            select.select([ended, pool.fifo] if wanted else [ended], [], [],
                           min(10, args.time_limit / 4))
             try:
                 os.read(ended, 4096)
@@ -410,7 +423,7 @@ def main():
     if args.cases:
         listed = select_cases(listed, args.cases)
     total = sum(known.get(n, UNKNOWN_SECONDS) for cases in listed.values() for _, n in cases)
-    limit = total / args.parts / 4
+    limit = min(total / args.parts / 4, SHORTEST_SECONDS / 2)
     units = [u for p, cases in listed.items() for u in make_units(p, cases, known, limit)]
     parts, loads = split(units, args.parts)
     for i, (part, load) in enumerate(zip(parts, loads)):
