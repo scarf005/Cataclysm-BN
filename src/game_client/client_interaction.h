@@ -248,6 +248,8 @@ struct interaction_key {
     std::vector<std::string> keys;
     /// It acts on a choice, which the client names.
     bool of_choice = false;
+    /// The registered action that it performs; empty for none.
+    std::string action = {};
 };
 
 /// The pages of a list, of which it shows one.

@@ -1425,49 +1425,114 @@ void debug_menu::wishitem( Character *who, const tripoint_bub_ms &pos )
     }
 }
 
+namespace
+{
+
+/// The skills of a character with their levels. The arrow keys change the highlighted one by a level.
+class wish_skill_callback: public uilist_callback
+{
+    public:
+        /// The rows before the skills.
+        static constexpr auto offset = 1;
+
+        Character &who;
+        const std::vector<const Skill *> skills;
+        std::vector<int> original_levels;
+        std::string last_change;
+
+        explicit wish_skill_callback( Character &who )
+            : who( who ),
+              skills( Skill::get_skills_sorted_by( []( const Skill & a, const Skill & b ) {
+            return localized_compare( a.name(), b.name() );
+        } ) ) {
+            for( const Skill *const skill : skills ) {
+                original_levels.push_back( who.get_skill_level( skill->ident() ) );
+            }
+        }
+
+        /// The place in `skills` of the row; nullopt for the row before them, or no row.
+        auto skill_at( const int entry_index ) const -> std::optional<int> {
+            const auto place = entry_index - offset;
+            return place >= 0 &&
+                   place < static_cast<int>( skills.size() ) ? std::optional( place ) : std::nullopt;
+        }
+
+        auto notice() const -> std::string override {
+            return last_change;
+        }
+
+        auto keys() const -> std::vector<uilist_key> override {
+            return {
+                { .key = KEY_LEFT, .name = _( "Lower by one level" ), .of_entry = true },
+                { .key = KEY_RIGHT, .name = _( "Raise by one level" ), .of_entry = true },
+            };
+        }
+
+        auto row_details( const uilist &, const int entry_index ) const -> uilist_row_details override {
+            const auto place = skill_at( entry_index );
+            return { .identity = place ? "skill:" + skills[*place]->ident().str() : std::string{} };
+        }
+
+        auto key( const input_context &, const input_event &event, const int entnum,
+                  uilist *menu ) -> bool override {
+            const auto input = event.get_first_input();
+            const auto place = skill_at( entnum );
+            if( !place || ( input != KEY_LEFT && input != KEY_RIGHT ) ) {
+                return false;
+            }
+            const auto level = who.get_skill_level( skills[*place]->ident() ) + ( input == KEY_LEFT ? -1 : 1 );
+            if( level >= 0 ) {
+                set_level( *menu, *place, level );
+            }
+            return true;
+        }
+
+        auto set_level( uilist &menu, const int place, const int level ) -> void {
+            const Skill &skill = *skills[place];
+            who.set_skill_level( skill.ident(), level );
+            show_level( menu, place );
+            // The blanks cover what the line said before.
+            const auto line = string_format( _( "%s set to %d             " ), skill.name(),
+                                             who.get_skill_level( skill.ident() ) );
+            menu.textformatted[0] = line.substr( 0, menu.w_width - 4 );
+            last_change = trim_whitespaces( line );
+        }
+
+        /// Writes the level into the row, in yellow if it is another one than the menu opened with.
+        auto show_level( uilist &menu, const int place ) const -> void {
+            const Skill &skill = *skills[place];
+            const auto level = who.get_skill_level( skill.ident() );
+            auto &entry = menu.entries[place + offset];
+            entry.txt = string_format( _( "@ %d: %s  " ), level, skill.name() );
+            entry.text_color = level == original_levels[place] ? menu.text_color : c_yellow;
+        }
+};
+
+} // namespace
+
 /*
  * Set skill on any player object; player character or NPC
  */
 void debug_menu::wishskill( Character *who )
 {
-    const int skoffset = 1;
+    auto callback = wish_skill_callback( *who );
+    const auto &skills = callback.skills;
     uilist skmenu;
     skmenu.text = _( "Select a skill to modify" );
-    skmenu.allow_anykey = true;
+    skmenu.callback = &callback;
     skmenu.addentry( 0, true, '1', _( "Modify all skills…" ) );
-
-    auto sorted_skills = Skill::get_skills_sorted_by( []( const Skill & a, const Skill & b ) {
-        return localized_compare( a.name(), b.name() );
-    } );
-
-    std::vector<int> origskills;
-    origskills.reserve( sorted_skills.size() );
-
-    for( const auto &s : sorted_skills ) {
-        const int level = who->get_skill_level( s->ident() );
-        skmenu.addentry( origskills.size() + skoffset, true, -2, _( "@ %d: %s  " ), level,
-                         s->name() );
-        origskills.push_back( level );
+    for( size_t i = 0; i < skills.size(); i++ ) {
+        skmenu.addentry( i + callback.offset, true, -2, _( "@ %d: %s  " ), callback.original_levels[i],
+                         skills[i]->name() );
     }
 
     shared_ptr_fast<ui_adaptor> skmenu_ui = skmenu.create_or_get_ui_adaptor();
 
     do {
         skmenu.query();
-        int skill_id = -1;
-        int skset = -1;
-        const int sksel = skmenu.selected - skoffset;
-        if( skmenu.ret == UILIST_UNBOUND && ( skmenu.keypress == KEY_LEFT ||
-                                              skmenu.keypress == KEY_RIGHT ) ) {
-            if( sksel >= 0 && sksel < static_cast<int>( sorted_skills.size() ) ) {
-                skill_id = sksel;
-                skset = who->get_skill_level( sorted_skills[skill_id]->ident() ) +
-                        ( skmenu.keypress == KEY_LEFT ? -1 : 1 );
-            }
-        } else if( skmenu.ret >= 0 && sksel >= 0 &&
-                   sksel < static_cast<int>( sorted_skills.size() ) ) {
-            skill_id = sksel;
-            const Skill &skill = *sorted_skills[skill_id];
+        const auto place = callback.skill_at( skmenu.selected );
+        if( skmenu.ret >= 0 && place ) {
+            const Skill &skill = *skills[*place];
             const int NUM_SKILL_LVL = 21;
             uilist sksetmenu;
             sksetmenu.w_height_setup = NUM_SKILL_LVL + 4;
@@ -1484,22 +1549,10 @@ void debug_menu::wishskill( Character *who )
                 sksetmenu.addentry( i, true, i + 48, "%d%s", i, skcur == i ? _( " (current)" ) : "" );
             }
             sksetmenu.query();
-            skset = sksetmenu.ret;
-        }
-
-        if( skill_id >= 0 && skset >= 0 ) {
-            const Skill &skill = *sorted_skills[skill_id];
-            who->set_skill_level( skill.ident(), skset );
-            skmenu.textformatted[0] = string_format( _( "%s set to %d             " ),
-                                      skill.name(),
-                                      who->get_skill_level( skill.ident() ) ).substr( 0, skmenu.w_width - 4 );
-            skmenu.entries[skill_id + skoffset].txt = string_format( _( "@ %d: %s  " ),
-                    who->get_skill_level( skill.ident() ),
-                    skill.name() );
-            skmenu.entries[skill_id + skoffset].text_color =
-                who->get_skill_level( skill.ident() ) == origskills[skill_id] ?
-                skmenu.text_color : c_yellow;
-        } else if( skmenu.ret == 0 && sksel == -1 ) {
+            if( sksetmenu.ret >= 0 ) {
+                callback.set_level( skmenu, *place, sksetmenu.ret );
+            }
+        } else if( skmenu.ret == 0 ) {
             const int ret = uilist( _( "Alter all skill values" ), {
                 _( "Add 3" ), _( "Add 1" ),
                 _( "Subtract 1" ), _( "Subtract 3" ), _( "Set to 0" ),
@@ -1513,17 +1566,13 @@ void debug_menu::wishskill( Character *who )
                 } else if( ret < 7 ) {
                     skset = ( ret - 4 ) * 5;
                 }
-                for( size_t skill_id = 0; skill_id < sorted_skills.size(); skill_id++ ) {
-                    const Skill &skill = *sorted_skills[skill_id];
+                for( size_t i = 0; i < skills.size(); i++ ) {
+                    const Skill &skill = *skills[i];
                     int changeto = skmod != 0 ? who->get_skill_level( skill.ident() ) + skmod :
-                                   skset != -1 ? skset : origskills[skill_id];
+                                   skset != -1 ? skset : callback.original_levels[i];
                     who->set_skill_level( skill.ident(), std::max( 0, changeto ) );
-                    skmenu.entries[skill_id + skoffset].txt = string_format( _( "@ %d: %s  " ),
-                            who->get_skill_level( skill.ident() ),
-                            skill.name() );
                     who->get_skill_level_object( skill.ident() ).practice();
-                    skmenu.entries[skill_id + skoffset].text_color =
-                        who->get_skill_level( skill.ident() ) == origskills[skill_id] ? skmenu.text_color : c_yellow;
+                    callback.show_level( skmenu, i );
                 }
             }
         }

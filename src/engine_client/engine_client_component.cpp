@@ -281,7 +281,8 @@ auto native_affordances(build& b) -> void {
              .keys = key.keys,
              .args = key.of_choice ? arg_shape{.row = row_shape{.component_id = choices_id}}
                                    : arg_shape{},
-             .runs = invoke_kind::screen});
+             .runs = invoke_kind::screen,
+             .covers = key.action});
     }
     if (!native.any_key_choice_id.empty()) {
         // The screen's own word: the row any key acknowledges.

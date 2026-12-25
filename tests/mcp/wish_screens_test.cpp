@@ -15,6 +15,7 @@
 #include "player_helpers.h"
 #include "replay/replay.h"
 #include "replay_scope.h"
+#include "skill.h"
 #include "state_helpers.h"
 #include "type_id.h"
 #include "uistate.h"
@@ -289,6 +290,121 @@ TEST_CASE("the monster wish menu tells and offers what BN does", "[wish][screens
     REQUIRE(spawned != nullptr);
     CHECK(spawned->type->id == mtype_id("mon_zombie"));
     CHECK(spawned->friendly == -1);
+}
+
+/// The keys of the effect menu that work on a row came as plain actions, so a client could not say
+/// which effect it means: they took the row that the native cursor was on, the first one.
+TEST_CASE("the effect menu takes the row that a client names", "[wish][screens][mcp]") {
+    auto& you = get_avatar();
+    const auto stunned = efftype_id("stunned");
+    const auto downed = efftype_id("downed");
+    const auto global = [](const efftype_id& id) { return "effect:global:" + id.str(); };
+    const auto key_of = [](const screen_view& top, const std::string& name) {
+        const auto named = std::ranges::count(top.affordances, name, &ec::affordance::label);
+        CAPTURE(name);
+        // The plain action is not offered beside it.
+        REQUIRE(named == 1);
+        const auto found = std::ranges::find(top.affordances, name, &ec::affordance::label);
+        REQUIRE(found->args.row);
+        return found->id;
+    };
+    play(
+        [&] {
+            you.add_effect(stunned, 5_minutes);
+            you.add_effect(downed, 5_minutes);
+            debug_menu::effect_edit_menu(you);
+        },
+        {
+            [&](const snapshot_t&, const screen_view& top) {
+                CHECK(affordance_of(top, "ADD_NEW_EFFECT").label == "Add new effect");
+                return invoke_event(top, key_of(top, "Change intensity"), {.row = global(stunned)});
+            },
+            [](const snapshot_t& snapshot, const screen_view&) { return fill(snapshot, "2"); },
+            [&](const snapshot_t&, const screen_view& top) {
+                CHECK(highlighted().identity == global(stunned));
+                CHECK(you.has_effect(downed));
+                return invoke_event(
+                    top, key_of(top, "Remove effect(s) at cursor"), {.row = global(downed)});
+            },
+            [&](const snapshot_t&, const screen_view&) {
+                CHECK_FALSE(you.has_effect(downed));
+                CHECK(you.has_effect(stunned));
+                const auto rows = all_choices();
+                CHECK_FALSE(std::ranges::contains(
+                    rows, global(downed), &game_client::interaction_choice::identity));
+                return run_action("ADD_NEW_EFFECT");
+            },
+            [&](const snapshot_t&, const screen_view& top) {
+                return invoke_event(top, select_row, {.row = "effect:downed"});
+            },
+            [&](const snapshot_t&, const screen_view&) {
+                const auto text = highlighted().description;
+                CHECK(text.contains("ID: downed"));
+                CHECK(text.contains("Body part: Global"));
+                CHECK(text.contains("Force: No"));
+                CHECK(text.contains("Permanent: "));
+                return run_action("TOGGLE_FORCE");
+            },
+            [&](const snapshot_t&, const screen_view& top) {
+                CHECK(highlighted().description.contains("Force: Yes"));
+                return invoke_event(top, choose_row, {.row = "effect:downed"});
+            },
+            [&](const snapshot_t& snapshot, const screen_view&) {
+                CHECK(you.has_effect(downed));
+                return cancel(snapshot);
+            },
+        });
+}
+
+/// The arrow keys that change a level, and the line that tells the new one, were only drawn.
+TEST_CASE("the skill menu tells and offers what BN does", "[wish][screens][mcp]") {
+    auto& you = get_avatar();
+    const auto cooking = skill_id("cooking");
+    const auto row = std::string("skill:cooking");
+    const auto message = [&](const int level) {
+        return cooking->name() + " set to " + std::to_string(level);
+    };
+    play(
+        [&] {
+            you.set_skill_level(cooking, 0);
+            debug_menu::wishskill(&you);
+        },
+        {
+            [&](const snapshot_t& snapshot, const screen_view& top) {
+                CHECK(snapshot.message == "Select a skill to modify");
+                return invoke_event(top, key_id(KEY_RIGHT), {.row = row});
+            },
+            [&](const snapshot_t& snapshot, const screen_view& top) {
+                CHECK(you.get_skill_level(cooking) == 1);
+                CHECK(snapshot.message.ends_with(message(1)));
+                CHECK(highlighted().identity == row);
+                CHECK(highlighted().label.contains("@ 1: "));
+                return invoke_event(top, key_id(KEY_LEFT), {.row = row});
+            },
+            [&](const snapshot_t& snapshot, const screen_view& top) {
+                CHECK(you.get_skill_level(cooking) == 0);
+                CHECK(snapshot.message.ends_with(message(0)));
+                // No level is below 0.
+                return invoke_event(top, key_id(KEY_LEFT), {.row = row});
+            },
+            [&](const snapshot_t&, const screen_view& top) {
+                CHECK(you.get_skill_level(cooking) == 0);
+                return invoke_event(top, choose_row, {.row = row});
+            },
+            [](const snapshot_t& snapshot, const screen_view&) {
+                return choose(snapshot, "entry:7");
+            },
+            [&](const snapshot_t& snapshot, const screen_view& top) {
+                CHECK(you.get_skill_level(cooking) == 7);
+                CHECK(snapshot.message.ends_with(message(7)));
+                // The first row is no skill.
+                return invoke_event(top, key_id(KEY_RIGHT), {.row = "entry:0"});
+            },
+            [&](const snapshot_t& snapshot, const screen_view&) {
+                CHECK(you.get_skill_level(cooking) == 7);
+                return cancel(snapshot);
+            },
+        });
 }
 
 /// The filter leaves no row, and the key t read the trait before the first one.

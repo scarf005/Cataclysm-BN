@@ -168,6 +168,8 @@ struct uilist_key {
     std::string name;
     /// The key does something with the highlighted entry, so a client says which one it means.
     bool of_entry = false;
+    /// The registered action that the key runs, which a client is then not offered beside it.
+    std::string action = {};
 };
 
 struct uilist_detail_column {

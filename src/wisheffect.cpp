@@ -1,6 +1,9 @@
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <sstream>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "calendar.h"
@@ -49,6 +52,20 @@ void register_callback( uilist &menu, T &callback )
     for( const F &action : T::get_handled_actions() ) {
         menu.additional_actions.emplace_back( action.first, translation() );
     }
+}
+
+/// The key of a registered action that works on the highlighted entry. Without a key bound to it a
+/// client has only the action itself.
+auto entry_key( const std::string &category,
+                const std::string &action ) -> std::optional<uilist_key>
+{
+    auto ctxt = input_context( category );
+    ctxt.register_action( action );
+    const auto bound = ctxt.keys_bound_to( action );
+    if( bound.empty() ) {
+        return std::nullopt;
+    }
+    return uilist_key{ .key = bound.front(), .name = ctxt.get_action_name( action ), .of_entry = true, .action = action };
 }
 
 void foreach_effect( Creature &c,
@@ -180,8 +197,56 @@ class effect_select_callback : public uilist_callback
 
         }
 
+        auto follows_cursor() const -> bool override {
+            return true;
+        }
+
+        /// What refresh() draws beside the list.
+        auto row_details( const uilist &menu, const int entry_index ) const
+        -> uilist_row_details override {
+            if( entry_index < 0 || static_cast<size_t>( entry_index ) >= all_effects.size() ) {
+                return {};
+            }
+            const auto &type = all_effects[entry_index];
+            auto details = uilist_row_details{ .identity = "effect:" + type.str() };
+            if( entry_index != menu.selected ) {
+                return details;
+            }
+            details.description = string_format( "ID: %s\n", type.str() );
+            for( const auto &[action, label, value] : settings_of( type ) ) {
+                details.description += string_format( "%s: %s\n", label, value );
+            }
+            details.description += permanence_of( type );
+            return details;
+        }
+
+        /// What the next effect gets, and the action that changes it.
+        struct setting {
+            std::string action;
+            std::string label;
+            std::string value;
+        };
+
+        static auto settings_of( const efftype_id &type ) -> std::vector<setting> {
+            const wisheffect_state &last_val = uistate.debug_menu.effect;
+            const auto duration = last_val.duration <= 0_seconds ? type->get_max_duration() :
+                                  last_val.duration;
+            return {
+                { "CHANGE_BODY_PART", "Body part", last_val.bodypart ? last_val.bodypart->name.translated() : "Global" },
+                {
+                    "CHANGE_DURATION", "Duration",
+                    string_format( "%d (max: %d)", to_turns<int>( duration ), to_turns<int>( type->get_max_duration() ) )
+                },
+                { "CHANGE_INTENSITY", "Intensity", std::to_string( std::max( last_val.intensity, 1 ) ) },
+                { "TOGGLE_FORCE", "Force", last_val.force ? "Yes" : "No" },
+            };
+        }
+
+        static auto permanence_of( const efftype_id &type ) -> std::string {
+            return string_format( "Permanent: %s", type->is_permanent() ? "Yes" : "No" );
+        }
+
         void refresh( uilist *menu ) override {
-            wisheffect_state &last_val = uistate.debug_menu.effect;
             size_t selected = clamp<size_t>( menu->selected, 0, all_effects.size() - 1 );
             input_context ctxt( menu->input_category );
 
@@ -189,35 +254,10 @@ class effect_select_callback : public uilist_callback
             const int width = menu->w_width - start.x;
             std::stringstream ss;
             ss << string_format( "ID: %s\n", all_effects[selected].str() );
-            const auto eff_type = all_effects[ selected];
-            ss << string_format( "[%s] <bold>Body part</bold>: %s\n",
-                                 ctxt.get_desc( "CHANGE_BODY_PART" ),
-                                 last_val.bodypart
-                                 ? last_val.bodypart->name.translated().c_str()
-                                 : "Global" );
-
-            time_duration dur = last_val.duration <= 0_seconds
-                                ? eff_type->get_max_duration()
-                                : last_val.duration;
-            ss << string_format( "[%s] <bold>Duration</bold>: %10d (max: %d)\n",
-                                 ctxt.get_desc( "CHANGE_DURATION" ),
-                                 to_turns<int>( dur ),
-                                 to_turns<int>( eff_type->get_max_duration() ) );
-
-            ss << string_format( "[%s] <bold>Intensity</bold>: %d\n",
-                                 ctxt.get_desc( "CHANGE_INTENSITY" ),
-                                 std::max( last_val.intensity, 1 ) );
-
-            ss << string_format( "[%s] <bold>Force</bold>: %s\n",
-                                 ctxt.get_desc( "TOGGLE_FORCE" ),
-                                 last_val.force
-                                 ? "Yes"
-                                 : "No" );
-
-            ss << '\n';
-            ss << string_format( "Permanent: %s\n", eff_type->is_permanent()
-                                 ? "Yes"
-                                 : "No" );
+            for( const auto &[action, label, value] : settings_of( all_effects[selected] ) ) {
+                ss << string_format( "[%s] <bold>%s</bold>: %s\n", ctxt.get_desc( action ), label, value );
+            }
+            ss << '\n' << permanence_of( all_effects[selected] ) << '\n';
             fold_and_print_from( menu->window, start, width, 0, c_light_gray, replace_colors( ss.str() ) );
             wnoutrefresh( menu->window );
         }
@@ -285,6 +325,25 @@ class effect_edit_callback : public uilist_callback
             return handled_actions;
         }
 
+        auto keys() const -> std::vector<uilist_key> override {
+            auto keys = std::vector<uilist_key> {};
+            for( const auto &action : { "REMOVE", "CHANGE_BODY_PART", "CHANGE_INTENSITY", "CHANGE_DURATION" } ) {
+                if( auto key = entry_key( "edit_creature_effects", action ) ) {
+                    keys.push_back( *std::move( key ) );
+                }
+            }
+            return keys;
+        }
+
+        /// The rows move when an effect is added or removed.
+        auto row_details( const uilist &, const int entry_index ) const -> uilist_row_details override {
+            if( entry_index < 0 || static_cast<size_t>( entry_index ) >= meta.size() ) {
+                return {};
+            }
+            const auto &entry = meta[entry_index];
+            const auto part = entry.body_part.is_null() ? std::string( "global" ) : entry.body_part.str();
+            return { .identity = entry.eff ? "effect:" + part + ":" + ( *entry.eff )->get_id().str() : "part:" + part };
+        }
 
         bool key( const input_context &ctx, const input_event &key, int entnum,
                   uilist *parent_menu ) override {

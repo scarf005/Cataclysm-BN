@@ -1303,6 +1303,7 @@ auto uilist::as_interaction() const -> game_client::interaction_snapshot
                 .label = callback_key.name,
                 .keys = { inp_mngr.get_keyname( callback_key.key, input_event_t::keyboard, true ) },
                 .of_choice = callback_key.of_entry,
+                .action = callback_key.action,
             } );
         }
     }
