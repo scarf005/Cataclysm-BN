@@ -188,7 +188,24 @@ if (MCP)
     # The Lua bindings have other options.
     set(precompiled ${CATACLYSM_BN_SOURCES})
     list(REMOVE_ITEM precompiled ${CATALUA_BINDINGS_SOURCES})
+    # A build without optimization spends most of its test time in a few files: the caches of the map
+    # and the body of a character. Optimize only those, so that the rest still compiles fast.
+    option(CATA_HOT_O1 "Compile the files where the time goes with -O1 in builds that use -O0." ON)
+    set(hot)
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" build_type)
+    if (CATA_HOT_O1 AND NOT MSVC AND CMAKE_CXX_FLAGS_${build_type} MATCHES "-O0")
+        foreach (name character character_turn creature game/bodypart map/lightmap map/map map/mapbuffer
+                map/submap morale mutation compute/gpu_lm compute/gpu_transparency)
+            list(APPEND hot ${CMAKE_SOURCE_DIR}/src/${name}.cpp)
+        endforeach ()
+        list(REMOVE_ITEM precompiled ${hot})
+        # Without a precompiled header, this is all that they get.
+        set_source_files_properties(${hot} PROPERTIES COMPILE_OPTIONS -O1)
+    endif ()
     cata_shared_pch(cataclysm-bn-game ${CMAKE_SOURCE_DIR}/pch/main_pch.cpp "${precompiled}")
+    if (hot)
+        cata_shared_pch(cataclysm-bn-game ${CMAKE_SOURCE_DIR}/pch/main_pch.cpp "${hot}" -O1)
+    endif ()
 endif ()
 
 # Build the headless protocol engine if requested
