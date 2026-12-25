@@ -1,0 +1,196 @@
+#include "cata_utility.h"
+#include "catch/catch.hpp"
+#include "coordinates.h"
+#include "game.h"
+#include "game_constants.h"
+#include "map/map.h"
+#include "map/mapbuffer.h"
+#include "map/submap.h"
+#include "state_helpers.h"
+#include "type_id.h"
+#include "units.h"
+#include "vehicle/vehicle.h"
+
+#include <algorithm>
+#include <memory>
+#include <ranges>
+
+extern bool disable_mapgen;
+
+namespace {
+
+/// A frame, with a tow cable if it is one of a pair.
+auto put_vehicle(const tripoint_abs_ms& place, const bool cable) -> vehicle& {
+    auto& here = get_map();
+    auto* const veh =
+        here.add_vehicle(vproto_id("none"), abs_to_map_local(here, place), 0_degrees, 0, 0);
+    REQUIRE(veh != nullptr);
+    REQUIRE(veh->install_part({0, 0, 0}, vpart_id("frame_vertical"), true) >= 0);
+    if (cable) { REQUIRE(veh->install_part({0, 0, 0}, vpart_id("hd_tow_cable"), true) >= 0); }
+    here.add_vehicle_to_cache(veh);
+    return *veh;
+}
+
+/// Drops the squares around a place as the game does for one that the player left long ago.
+/// Without `save`, the server keeps what it has of them.
+auto unload(const tripoint_abs_ms& place, const bool save = true) -> void {
+    // Mapgen that is off also keeps the squares out of a save.
+    const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
+    disable_mapgen = false;
+    MAPBUFFER.unload_omt(project_to<coords::omt>(place), save);
+    REQUIRE(MAPBUFFER.lookup_submap_in_memory(project_to<coords::sm>(place)) == nullptr);
+}
+
+auto save_squares() -> void {
+    const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
+    disable_mapgen = false;
+    MAPBUFFER.save();
+}
+
+/// The only vehicle on the square of a place, which is read again if it was unloaded.
+auto vehicle_near(const tripoint_abs_ms& place) -> vehicle& {
+    auto* const square = MAPBUFFER.lookup_submap(project_to<coords::sm>(place));
+    REQUIRE(square != nullptr);
+    REQUIRE(square->vehicles.size() == 1);
+    return *square->vehicles.front();
+}
+
+/// Where the map stands when a case begins. It goes back there at the end.
+struct map_place {
+    map_place() { clear_all_state(); }
+    map_place(const map_place&) = delete;
+    auto operator=(const map_place&) -> map_place& = delete;
+    ~map_place() {
+        go_back();
+        clear_all_state();
+    }
+
+    auto leave() const -> void { here.load(origin + point_rel_sm(here.getmapsize() + 1, 0), true); }
+    auto go_back() const -> void { here.load(origin, true); }
+
+    map& here = get_map();
+    const point_abs_sm origin = here.get_abs_sub();
+};
+
+/// Two vehicles that a tow cable joins, eight tiles apart, on one overmap square or on two.
+struct towed_pair {
+    explicit towed_pair(const bool on_one_square)
+        : tower_at(corner() + tripoint_rel_ms(on_one_square ? 8 : 20, 3, 0)),
+          towed_at(tower_at + tripoint_rel_ms(8, 0, 0)),
+          tower(&put_vehicle(tower_at, true)),
+          towed(&put_vehicle(towed_at, true)) {
+        REQUIRE((project_to<coords::omt>(tower_at) == project_to<coords::omt>(towed_at))
+                == on_one_square);
+        REQUIRE(tower->tow_data.set_towing(tower, towed));
+        REQUIRE(tower->is_towing());
+        REQUIRE(towed->is_towed());
+    }
+
+    static auto corner() -> tripoint_abs_ms {
+        const auto middle = map_local_to_abs(get_map(), tripoint_bub_ms(60, 60, 0));
+        return project_to<coords::ms>(project_to<coords::omt>(middle));
+    }
+    /// What the save of the towed vehicle says while the two are linked.
+    auto saved_point() const -> tripoint_bub_ms { return abs_to_map_local(get_map(), tower_at); }
+
+    const tripoint_abs_ms tower_at;
+    const tripoint_abs_ms towed_at;
+    vehicle* tower;
+    vehicle* towed;
+};
+
+} // namespace
+
+/// Each of the two keeps a pointer to the other. The squares leave the memory one after the other,
+/// and writing the towed one read the tower, which was gone.
+TEST_CASE("a towed vehicle is saved after its tower has left the memory", "[map][vehicle]") {
+    const auto start = map_place();
+    const auto pair = towed_pair(false);
+    start.leave();
+
+    unload(pair.tower_at);
+    // To go on would read the tower.
+    REQUIRE(pair.towed->tow_data.get_towed_by() == nullptr);
+    CHECK_FALSE(pair.towed->is_towed());
+    CHECK(pair.towed->has_tow_attached());
+
+    SECTION("its square leaves the memory as well") { unload(pair.towed_at); }
+    SECTION("the game is saved while it is still there") {
+        save_squares();
+        unload(pair.towed_at, false);
+    }
+
+    CHECK(vehicle_near(pair.towed_at).tow_data.other_towing_point == pair.saved_point());
+    CHECK(vehicle_near(pair.tower_at).tow_data.other_towing_point == tripoint_bub_ms::zero());
+}
+
+TEST_CASE("a tower is saved after its towed vehicle has left the memory", "[map][vehicle]") {
+    const auto start = map_place();
+    const auto pair = towed_pair(false);
+    start.leave();
+
+    unload(pair.towed_at);
+    REQUIRE(pair.tower->tow_data.get_towed() == nullptr);
+    CHECK_FALSE(pair.tower->is_towing());
+    CHECK(pair.tower->has_tow_attached());
+
+    SECTION("its square leaves the memory as well") { unload(pair.tower_at); }
+    SECTION("the game is saved while it is still there") {
+        save_squares();
+        unload(pair.tower_at, false);
+    }
+
+    CHECK(vehicle_near(pair.towed_at).tow_data.other_towing_point == pair.saved_point());
+    CHECK(vehicle_near(pair.tower_at).tow_data.other_towing_point == tripoint_bub_ms::zero());
+}
+
+TEST_CASE("a towed pair on one square is saved with its link", "[map][vehicle]") {
+    const auto start = map_place();
+    const auto pair = towed_pair(true);
+    start.leave();
+
+    unload(pair.tower_at);
+
+    CHECK(vehicle_near(pair.towed_at).tow_data.other_towing_point == pair.saved_point());
+    CHECK(vehicle_near(pair.tower_at).tow_data.other_towing_point == tripoint_bub_ms::zero());
+}
+
+/// The turns after the return ask the vehicle that stayed for the other one.
+TEST_CASE("the player returns to a pair of which one had left the memory", "[map][vehicle]") {
+    const auto tower_left = GENERATE(true, false);
+    CAPTURE(tower_left);
+    const auto start = map_place();
+    const auto pair = towed_pair(false);
+    start.leave();
+    unload(tower_left ? pair.tower_at : pair.towed_at);
+    REQUIRE(pair.towed->tow_data.get_towed_by() == nullptr);
+
+    start.go_back();
+    start.here.vehmove();
+
+    CHECK(start.here.get_vehicles().size() == 2);
+    CHECK_FALSE(vehicle_near(pair.tower_at).is_towing());
+    CHECK_FALSE(vehicle_near(pair.towed_at).is_towed());
+}
+
+/// The towed vehicle remembers where the cable went, so the next start of the game links the two.
+TEST_CASE("a later load links a pair again whose tower had left the memory", "[map][vehicle]") {
+    const auto start = map_place();
+    const auto pair = towed_pair(false);
+    start.leave();
+    unload(pair.tower_at);
+    REQUIRE(pair.towed->tow_data.get_towed_by() == nullptr);
+    start.go_back();
+
+    save_squares();
+    start.leave();
+    unload(pair.tower_at, false);
+    unload(pair.towed_at, false);
+    start.go_back();
+    g->validate_linked_vehicles();
+
+    auto& tower = vehicle_near(pair.tower_at);
+    auto& towed = vehicle_near(pair.towed_at);
+    CHECK(tower.tow_data.get_towed() == &towed);
+    CHECK(towed.tow_data.get_towed_by() == &tower);
+}

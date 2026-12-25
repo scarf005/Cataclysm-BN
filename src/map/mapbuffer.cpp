@@ -1275,6 +1275,20 @@ void mapbuffer::unload_omt(const tripoint_abs_omt& omt_addr, const bool save) {
             missing_omts_.erase(omt_addr);
         }
     }
+    auto leaving = std::set<vehicle*>{};
+    for (const auto& p : positions) {
+        const auto* const sm = lookup_submap_in_memory(p);
+        if (sm == nullptr) { continue; }
+        for (const auto& veh : sm->vehicles) {
+            if (veh != nullptr) { leaving.insert(veh.get()); }
+        }
+    }
+    if (!leaving.empty()) {
+        // After the square is written, because a pair on it is still linked there.
+        for (auto* const veh : loaded_vehicles_) {
+            if (!leaving.contains(veh)) { veh->tow_data.forget(leaving); }
+        }
+    }
     for (const auto& p : positions) {
         unregister_submap_vehicles(p);
         submaps_with_active_items_.erase(p);

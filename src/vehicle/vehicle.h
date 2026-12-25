@@ -174,8 +174,13 @@ public:
     void clear_towing() {
         towing = nullptr;
         towed_by = nullptr;
+        unloaded_tower.reset();
     }
+    /// Drops the links to the vehicles that are about to leave the memory.
+    auto forget(const std::set<vehicle*>& leaving) -> void;
     towing_point_side tow_direction;
+    /// Where the cable is attached to a tower that has left the memory. A save needs it.
+    std::optional<tripoint_abs_ms> unloaded_tower;
     // temp variable used for saving/loading
     tripoint_bub_ms other_towing_point;
 };

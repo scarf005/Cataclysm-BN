@@ -6548,10 +6548,20 @@ void vehicle::set_tow_directions() {
 auto towing_data::set_towing(vehicle* tower_veh, vehicle* towed_veh) -> bool {
     if (!towed_veh || !tower_veh) { return false; }
     towed_veh->tow_data.towed_by = tower_veh;
+    towed_veh->tow_data.unloaded_tower.reset();
     tower_veh->tow_data.towing = towed_veh;
     tower_veh->set_tow_directions();
     towed_veh->set_tow_directions();
     return true;
+}
+
+auto towing_data::forget(const std::set<vehicle*>& leaving) -> void {
+    if (leaving.contains(towing)) { towing = nullptr; }
+    if (!leaving.contains(towed_by)) { return; }
+    if (const auto part = towed_by->get_tow_part(); part >= 0) {
+        unloaded_tower = towed_by->abs_part_location(part);
+    }
+    towed_by = nullptr;
 }
 
 void vehicle::invalidate_towing(bool first_vehicle) {
