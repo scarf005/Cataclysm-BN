@@ -7,6 +7,7 @@
 #include "game_client/client_memory.h"
 #include "game_client/context_interaction.h"
 #include "input.h"
+#include "math/rng_scope.h"
 #include "ui_manager.h"
 #include "utils/char_validity_check.h"
 #include "utils/string_to_double.h"
@@ -178,6 +179,9 @@ auto acquire(const input_context& context) -> interaction_snapshot {
     // Pin the original callable: nested registration can grow the registry, and mutable
     // callbacks must retain their own state rather than run on a copied callable.
     const auto provider = entry->provider;
+    // Describing an item can draw random numbers. Only a client asks for it, so a replay without
+    // one would come out differently.
+    const auto scope = rng_scope(rng_gfx_engine());
     return normalize(context, (*provider)());
 }
 

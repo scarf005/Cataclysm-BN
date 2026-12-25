@@ -22,6 +22,7 @@
 #include "item/stow_weapon.h"
 #include "itype.h"
 #include "map/map.h"
+#include "math/rng_scope.h"
 #include "messages.h"
 #include "monster.h"
 #include "pickup_token.h"
@@ -539,6 +540,8 @@ private:
 
 auto capture_boundary(const capture_options& options) -> std::expected<boundary_state, error> {
     if (options.epoch.empty()) { return std::unexpected(error::resource_limit); }
+    // What a client is shown takes nothing from the random numbers of the game, as with a redraw.
+    const auto scope = rng_scope(rng_gfx_engine());
     auto result = boundary_state{};
     result.ready = options.ready;
     result.id = live_boundary_id(options.epoch);
