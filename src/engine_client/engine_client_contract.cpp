@@ -763,6 +763,23 @@ auto takes(const form_field& field) -> std::string {
         name, field.max_length);
 }
 
+/// Why the prompt that is open does not take the text, or nothing if its length is not the reason.
+auto too_long(
+    const game_client::interaction_snapshot& prompt, const game_client::interaction_command& given)
+    -> std::string {
+    if (given.operation != game_client::interaction_operation::fill || !prompt.field
+        || prompt.field->id != given.target_id || prompt.field->type == "key"
+        || prompt.field->max_length <= 0) {
+        return {};
+    }
+    const auto width = utf8_width(given.value);
+    if (width <= prompt.field->max_length) { return {}; }
+    //~ A prompt turns away a text: %1$d is how many columns it fills, %2$d how many fit.
+    return string_format(
+        _("The text is too long: it fills %1$d columns, and %2$d fit.  A wide letter fills two."),
+        width, prompt.field->max_length);
+}
+
 /// The field of the form `shape` names by row whose value `args` gives and it does not take;
 /// nullptr when there is none.
 auto refused_field(const screen_view& view, const arg_shape& shape, const invoke_args& args)
@@ -1108,7 +1125,8 @@ auto command_lifecycle::validate(
             return reject(
                 checked.error().kind == game_client::interaction_rejection::stale_boundary
                     ? error::stale_boundary
-                    : error::validation_failed);
+                    : error::validation_failed,
+                too_long(*current.interaction, command));
         }
         resolved->type = input_event_t::interaction;
         resolved->interaction = std::move(*checked);

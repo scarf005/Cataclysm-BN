@@ -16,6 +16,7 @@
 #include "output.h"
 #include "player_helpers.h"
 #include "state_helpers.h"
+#include "string_input_popup.h"
 #include "ui.h"
 #include "utils/path_info.h"
 #include "worldfactory.h"
@@ -130,9 +131,11 @@ auto boundary_now() -> ec::boundary_state {
     return *state;
 }
 
-/// Sends the protocol's `choose` with the row id `id`, as a client does, unlike `choose`, which
-/// hands the screen its own native id.
-auto submit_choose(const std::string& id) -> std::expected<input_event, ec::error> {
+/// Sends an operation as a client does, and gives its receipt to `read` if there is one.
+auto submit_operation(
+    const ec::command_operation& operation,
+    const std::function<auto(const ec::command_result&)->void>& read = {})
+    -> std::expected<input_event, ec::error> {
     class authority final: public ec::command_authority {
     public:
         auto current_permissions() const -> ec::command_permissions override {
@@ -142,17 +145,22 @@ auto submit_choose(const std::string& id) -> std::expected<input_event, ec::erro
     const auto state = boundary_now();
     const auto owner = authority{};
     auto lifecycle = ec::command_lifecycle{"epoch:test", owner};
-    REQUIRE(
-        lifecycle
-            .submit(
-                {.epoch = "epoch:test",
-                 .expect = {.revision = 1, .boundary_id = state.id},
-                 .operation =
-                     ec::semantic_operation{
-                         .command = {.operation = interaction_operation::choose, .target_id = id}}})
-            .has_value());
-    return lifecycle
-        .validate({.epoch = "epoch:test", .sequence = 1, .revision = 1}, state, point{80, 24});
+    const auto receipt = lifecycle.submit(
+        {.epoch = "epoch:test",
+         .expect = {.revision = 1, .boundary_id = state.id},
+         .operation = operation});
+    REQUIRE(receipt.has_value());
+    auto event = lifecycle.validate(
+        {.epoch = "epoch:test", .sequence = 1, .revision = 1}, state, point{80, 24});
+    if (read) { read(lifecycle.result(receipt->command_id).value()); }
+    return event;
+}
+
+/// Sends the protocol's `choose` with the row id `id`, as a client does, unlike `choose`, which
+/// hands the screen its own native id.
+auto submit_choose(const std::string& id) -> std::expected<input_event, ec::error> {
+    return submit_operation(ec::semantic_operation{
+        .command = {.operation = interaction_operation::choose, .target_id = id}});
 }
 
 /// The id the screen shows for the only row of its list with the text `label`.
@@ -490,4 +498,49 @@ TEST_CASE("an inventory action by name is not a typed count", "[client][inventor
         });
     REQUIRE(dropped.size() == 1);
     CHECK(&*dropped.front().loc == &rock);
+}
+
+/// The player was told "Not possible here", as if the thing could have no name at all. A letter of
+/// Korean fills two columns, so the message counts columns.
+TEST_CASE("a text that is too long for a prompt is refused with its limit", "[client][mcp]") {
+    const auto guard = screen_guard{};
+    auto reads = 0;
+    auto name = std::string{};
+    game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        REQUIRE(++reads == 1);
+        const auto field = game_client::current_interaction().field;
+        REQUIRE(field);
+        const auto submit = [&](const std::string& text, const auto& read) {
+            // By the button of the form, and as the older protocol has it.
+            CHECK_FALSE(submit_operation(
+                ec::semantic_operation{
+                    .command =
+                        {.operation = interaction_operation::fill,
+                         .target_id = field->id,
+                         .value = text,
+                         .submit = true}},
+                read));
+            return submit_operation(
+                ec::invoke_operation{
+                    .affordance_id = "bn:submit:form:field", .args = {.text = text}},
+                read);
+        };
+        CHECK_FALSE(submit("우리 집에 가는 작은 딱정벌레", [](const ec::command_result& result) {
+            CHECK(result.failure == ec::error::validation_failed);
+            CHECK(result.message.contains("28 columns"));
+            CHECK(result.message.contains("20 fit"));
+        }));
+        // Another fault keeps the general words.
+        CHECK_FALSE(submit("a\tb", [](const ec::command_result& result) {
+            CHECK(result.failure == ec::error::validation_failed);
+            CHECK(result.message.empty());
+        }));
+        const auto taken = submit_operation(ec::invoke_operation{
+            .affordance_id = "bn:submit:form:field", .args = {.text = "우리집 가는 작은 차"}});
+        REQUIRE(taken);
+        return *taken;
+    });
+    // As a vehicle is renamed.
+    name = string_input_popup().title("Enter new vehicle name:").width(20).query_string();
+    CHECK(name == "우리집 가는 작은 차");
 }
