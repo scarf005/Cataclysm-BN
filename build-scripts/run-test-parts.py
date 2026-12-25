@@ -42,6 +42,7 @@ GPU_FILES = {"vision_test", "shadowcasting_test", "zlevel_visibility_cache_test"
              "visibility_prefetch_test", "engine_client_world_test", "desktop_map_vision_test"}
 TICKS = os.sysconf("SC_CLK_TCK")
 IDLE_SHARE = 0.05  # of one CPU. A process that uses less than this for the time limit hangs, too.
+CEILING = 6  # times the time limit, by the clock, for a process that uses more but never ends
 START_SECONDS = 8.0  # loading the game data, for each process
 SHORTEST_SECONDS = 120.0  # a shorter process would spend much of its time on that
 UNKNOWN_SECONDS = 0.3
@@ -408,6 +409,13 @@ def backtrace(run):
     return "the test program is gone: no backtrace"
 
 
+def last_started(run):
+    """The name of the case that this process runs or ran last, or nothing before the first."""
+    started = [line.removeprefix(STARTED) for line in run.log.read_text(errors="replace").splitlines()
+               if line.startswith(STARTED)] if run.log.exists() else []
+    return started[-1] if started else ""
+
+
 def cpu_of_groups():
     """The CPU seconds of the processes in each process group, with the children that they waited for."""
     used = collections.Counter()
@@ -430,6 +438,7 @@ class Progress:
     spent: float = 0.0  # CPU seconds since the last end
     rested: float = 0.0  # those since it was last known to work
     worked: float = 0.0  # when that was
+    ended: float = 0.0  # when the last case or section did
 
 
 class Watch:
@@ -437,7 +446,8 @@ class Watch:
 
     The limit is for the CPU time of the case and of all programs that work for it, such as its
     exp-server. So a busy computer or a CPU quota cannot make a slow case look like one that hangs. A
-    process that waits for ever uses no CPU. It ends when it has rested for the limit by the clock.
+    process that waits for ever uses no CPU. It ends when it has rested for the limit by the clock. One
+    that asks again and again uses a little, so the clock ends it, too, but much later.
     """
 
     def __init__(self, limit):
@@ -454,7 +464,7 @@ class Watch:
         """Text about the case that hangs, else nothing."""
         self.look()
         now = self.looked
-        it = self.seen.setdefault(run.log, Progress(worked=run.began))
+        it = self.seen.setdefault(run.log, Progress(worked=run.began, ended=run.began))
         # The time of a process whose parent does not wait for it is lost at its end.
         used, it.cpu = max(0.0, self.used.get(run.pid, 0.0) - it.cpu), self.used.get(run.pid, 0.0)
         it.spent += used
@@ -466,18 +476,27 @@ class Watch:
             it.size, before = run.log.stat().st_size, it.count
             it.count = sum(1 for line in lines if DURATION.match(line))
             if it.count != before:
-                it.spent, it.rested, it.worked = 0.0, 0.0, now
+                it.spent, it.rested, it.worked, it.ended = 0.0, 0.0, now, now
         if it.spent >= self.limit:
             what = f"in {it.spent:.0f} s of CPU time"
         elif now - it.worked >= self.limit:
             what = f"for {now - it.worked:.0f} s, with only {it.rested:.1f} s of CPU time"
+        elif now - it.ended >= self.limit * CEILING:
+            what = f"for {now - it.ended:.0f} s by the clock, in {it.spent:.0f} s of CPU time"
         else:
             return ""
-        started = [line.removeprefix(STARTED) for line in run.log.read_text(errors="replace").splitlines()
-                   if line.startswith(STARTED)] if run.log.exists() else []
-        where = f"in: {started[-1]}" if started else "before the first case"
+        name = last_started(run)
+        where = f"in: {name}" if name else "before the first case"
         return (f"No case or section ended {what}. The process hangs {where}\n"
                 + backtrace(run))
+
+    def long_cases(self, runs):
+        """The cases that have run for longer than the limit by the clock, with their seconds."""
+        # A process with many cases does not tell when one began, but the last one ended just before.
+        since = [(run.began if run.file or run.log not in self.seen else self.seen[run.log].ended, run)
+                 for run in runs]
+        return [f"{last_started(run) or 'the game data'} ({time.monotonic() - began:.0f} s)"
+                for began, run in since if time.monotonic() - began >= self.limit]
 
 
 def run_queue(queue, args, folder):
@@ -562,15 +581,18 @@ def run_queue(queue, args, folder):
                     print(f"FAILED (exit {run.status}, {run.seconds:.0f} s, {run.cpu:.0f} s CPU): {run.cases[0]}",
                           flush=True)
             forked = [run for it in warm.values() for run in it.cases.values() if run.pid]
-            for run in [run for _, run, _ in active.values()] + forked:
+            running = [run for _, run, _ in active.values()] + forked
+            for run in running:
                 if not run.hung:
                     run.hung = watch.check(run)
                     run.killed = time.monotonic()
                 if run.hung:
                     signal_group(run, signal.SIGKILL)
-            if time.monotonic() - told > 60:
+            if time.monotonic() - told > min(60, args.time_limit / 2):
                 told = time.monotonic()
-                print(f"{done} of {len(queue)} processes ended after {told - began:.0f} s", flush=True)
+                slow = "; ".join(watch.long_cases(running))
+                print(f"{done} of {len(queue)} processes ended after {told - began:.0f} s"
+                      + (f". Still running: {slow}" if slow else ""), flush=True)
     finally:
         signal.set_wakeup_fd(-1)
         is_done = not waiting and not active and not any(it.cases for it in warm.values())

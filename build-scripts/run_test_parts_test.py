@@ -21,20 +21,12 @@ import fcntl, os, signal, sys, time
 CASES = [line.split(": ") for line in open(__file__ + ".cases").read().splitlines()]
 
 
-def work(seconds):
-    """Uses CPU time, but gets only a quarter of a CPU, as under a CPU quota."""
-    worker, helper = os.getpid(), os.fork()
-    if helper == 0:
-        while True:
-            os.kill(worker, signal.SIGSTOP)
-            time.sleep(0.075)
-            os.kill(worker, signal.SIGCONT)
-            time.sleep(0.025)
-    while time.process_time() < seconds:
-        pass
-    os.kill(helper, signal.SIGKILL)
-    os.waitpid(helper, 0)
-    os.kill(worker, signal.SIGCONT)
+def work(seconds, share=0.25):
+    """Uses CPU time, but no more than this share of a CPU, as under a CPU quota. Catches up if it got less."""
+    began, before = time.monotonic(), time.process_time()
+    while (used := time.process_time() - before) < seconds:
+        if used > (time.monotonic() - began) * share:
+            time.sleep(0.02)
 
 
 def ask_server(serve):
@@ -56,6 +48,8 @@ def run(name, parent=0):
         time.sleep(60)
     if name.startswith("spins"):
         work(60)
+    if name.startswith("asks again and again"):
+        work(60, share=0.1)
     if name.startswith("is slow"):
         work(1.2)
     if name.startswith("asks a slow server"):
@@ -226,6 +220,21 @@ class QueueTest(unittest.TestCase):
                 self.assertRegex(self.output, rf"FAILED \(exit -9, .* CPU\): {case}")
                 self.assertIn("1 of 2 cases", self.output)
                 self.assert_no_process_is_left()
+
+    def test_a_case_that_always_works_a_little_is_ended_by_the_clock(self):
+        self.assertEqual(self.run_script("a_test: asks again and again", "a_test: passes"), 1)
+        self.assertRegex(self.output, r"No case or section ended for \d+ s by the clock, in \d+ s of CPU time\. "
+                                      r"The process hangs in: asks again and again")
+        self.assertIn("1 of 2 cases", self.output)
+        self.assert_no_process_is_left()
+
+    def test_the_minute_line_names_a_case_that_runs_for_longer_than_the_limit(self):
+        for option in ([], ["--shared"]):
+            with self.subTest(option):
+                self.assertEqual(self.run_script("a_test: passes", "a_test: is slow", options=option), 0, self.output)
+                lines = re.findall("^.* processes ended after .*$", self.output, re.M)
+                self.assertRegex("\n".join(lines), r"(?m) s\. Still running: is slow \(\d+ s\)$")
+                self.assertNotIn("passes", "".join(lines))
 
     def test_the_end_of_the_program_that_forks_fails_all_cases_that_are_left(self):
         self.assertEqual(self.run_script("a_test: ends the program", "a_test: passes", options=["-n", "1"],
