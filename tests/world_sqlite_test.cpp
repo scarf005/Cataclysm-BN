@@ -602,6 +602,8 @@ TEST_CASE("a file that cannot be read is reported and kept", "[world][save]") {
         std::string text = "{ ";
     };
     const auto records_file = std::string("records_test.json");
+    // The next session of the records would report the damage again.
+    const auto forget_records = on_out_of_scope([]() { records::clear(); });
     const auto load_records = [&records_file, w](const std::string& piece) {
         return [&records_file, w, piece]() {
             auto text = std::ostringstream{};
