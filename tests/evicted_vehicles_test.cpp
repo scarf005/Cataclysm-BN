@@ -55,6 +55,12 @@ auto vehicle_near(const tripoint_abs_ms& place) -> vehicle& {
     return *square->vehicles.front();
 }
 
+/// The first tile of the overmap square in the middle of the map.
+auto middle_square() -> tripoint_abs_ms {
+    const auto middle = map_local_to_abs(get_map(), tripoint_bub_ms(60, 60, 0));
+    return project_to<coords::ms>(project_to<coords::omt>(middle));
+}
+
 /// Where the map stands when a case begins. It goes back there at the end.
 struct map_place {
     map_place() { clear_all_state(); }
@@ -63,6 +69,30 @@ struct map_place {
     ~map_place() {
         go_back();
         clear_all_state();
+        forget_saved_vehicles();
+    }
+
+    /// The server keeps the squares that a case has saved, for every later case in the process.
+    /// Gives it the squares again now that no vehicle is on them.
+    auto forget_saved_vehicles() const -> void {
+        const auto west = project_to<coords::omt>(middle_square());
+        const auto squares = {west, west + tripoint_east};
+        for (const auto& omt : squares) {
+            const auto base = project_to<coords::sm>(omt);
+            for (const auto offset : {point_zero, point_east, point_south, point_south_east}) {
+                // One without a change would not be written.
+                if (auto* const sm = MAPBUFFER.lookup_submap_in_memory(base + offset)) {
+                    sm->is_uniform = false;
+                }
+            }
+        }
+        leave();
+        {
+            const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
+            disable_mapgen = false;
+            for (const auto& omt : squares) { MAPBUFFER.unload_omt(omt, true); }
+        }
+        go_back();
     }
 
     auto leave() const -> void { here.load(origin + point_rel_sm(here.getmapsize() + 1, 0), true); }
@@ -75,7 +105,7 @@ struct map_place {
 /// Two vehicles that a tow cable joins, eight tiles apart, on one overmap square or on two.
 struct towed_pair {
     explicit towed_pair(const bool on_one_square)
-        : tower_at(corner() + tripoint_rel_ms(on_one_square ? 8 : 20, 3, 0)),
+        : tower_at(middle_square() + tripoint_rel_ms(on_one_square ? 8 : 20, 3, 0)),
           towed_at(tower_at + tripoint_rel_ms(8, 0, 0)),
           tower(&put_vehicle(tower_at, true)),
           towed(&put_vehicle(towed_at, true)) {
@@ -86,10 +116,6 @@ struct towed_pair {
         REQUIRE(towed->is_towed());
     }
 
-    static auto corner() -> tripoint_abs_ms {
-        const auto middle = map_local_to_abs(get_map(), tripoint_bub_ms(60, 60, 0));
-        return project_to<coords::ms>(project_to<coords::omt>(middle));
-    }
     /// What the save of the towed vehicle says while the two are linked.
     auto saved_point() const -> tripoint_bub_ms { return abs_to_map_local(get_map(), tower_at); }
 
@@ -98,6 +124,37 @@ struct towed_pair {
     vehicle* tower;
     vehicle* towed;
 };
+
+/// Saves the pair, reads it again and links it as the start of a saved game does.
+auto save_and_reopen(const map_place& start, const towed_pair& pair) -> void {
+    save_squares();
+    start.leave();
+    unload(pair.tower_at, false);
+    unload(pair.towed_at, false);
+    start.go_back();
+    g->validate_linked_vehicles();
+}
+
+/// Moves a vehicle that is five tiles from the east edge so far off the map that no part of its
+/// overmap square is on it.
+auto roll_off_map(vehicle& veh, const int south = 0) -> void {
+    auto& here = get_map();
+    const auto way = tripoint_rel_ms(5 + 2 * SEEX, south, 0);
+    const auto end = veh.abs_ms_location() + way;
+    const auto square = project_to<coords::sm>(end);
+    if (MAPBUFFER.lookup_submap_in_memory(square) == nullptr) {
+        auto made = std::make_unique<submap>(square, here.get_bound_dimension());
+        made->set_all_ter(ter_id("t_grass"));
+        REQUIRE(MAPBUFFER.add_submap(square, made));
+    }
+    REQUIRE(here.displace_vehicle(veh, way));
+    REQUIRE(veh.abs_ms_location() == end);
+}
+
+auto near_east_edge(const int y) -> tripoint_abs_ms {
+    auto& here = get_map();
+    return map_local_to_abs(here, tripoint_bub_ms(here.getmapsize() * SEEX - 5, y, 0));
+}
 
 } // namespace
 
@@ -163,7 +220,12 @@ TEST_CASE("the player returns to a pair of which one had left the memory", "[map
     const auto pair = towed_pair(false);
     start.leave();
     unload(tower_left ? pair.tower_at : pair.towed_at);
-    REQUIRE(pair.towed->tow_data.get_towed_by() == nullptr);
+    // Only the one that stayed can be asked.
+    if (tower_left) {
+        REQUIRE(pair.towed->tow_data.get_towed_by() == nullptr);
+    } else {
+        REQUIRE(pair.tower->tow_data.get_towed() == nullptr);
+    }
 
     start.go_back();
     start.here.vehmove();
@@ -182,12 +244,7 @@ TEST_CASE("a later load links a pair again whose tower had left the memory", "[m
     REQUIRE(pair.towed->tow_data.get_towed_by() == nullptr);
     start.go_back();
 
-    save_squares();
-    start.leave();
-    unload(pair.tower_at, false);
-    unload(pair.towed_at, false);
-    start.go_back();
-    g->validate_linked_vehicles();
+    save_and_reopen(start, pair);
 
     auto& tower = vehicle_near(pair.tower_at);
     auto& towed = vehicle_near(pair.towed_at);
@@ -198,7 +255,7 @@ TEST_CASE("a later load links a pair again whose tower had left the memory", "[m
 /// The saved point counts from the corner of the map of its time. Any vehicle can be there later.
 TEST_CASE("a load does not link a vehicle that has no tow cable", "[map][vehicle]") {
     const auto start = map_place();
-    const auto place = towed_pair::corner() + tripoint_rel_ms(8, 3, 0);
+    const auto place = middle_square() + tripoint_rel_ms(8, 3, 0);
     const auto cable_on_first = GENERATE(true, false);
     CAPTURE(cable_on_first);
     auto& first = put_vehicle(place, cable_on_first);
@@ -216,21 +273,10 @@ TEST_CASE("a load does not link a vehicle that has no tow cable", "[map][vehicle
 TEST_CASE("the map forgets a vehicle that rolled away and left the memory", "[map][vehicle]") {
     const auto start = map_place();
     auto& here = start.here;
-    const auto edge = here.getmapsize() * SEEX;
     auto& stays = put_vehicle(map_local_to_abs(here, tripoint_bub_ms(60, 60, 0)), false);
-    auto* const rolls =
-        &put_vehicle(map_local_to_abs(here, tripoint_bub_ms(edge - 5, 60, 0)), false);
-    // Far enough that no part of the overmap square is on the map.
-    const auto way = tripoint_rel_ms(5 + 2 * SEEX, 0, 0);
-    const auto end = rolls->abs_ms_location() + way;
-    const auto square = project_to<coords::sm>(end);
-    if (MAPBUFFER.lookup_submap_in_memory(square) == nullptr) {
-        auto made = std::make_unique<submap>(square, here.get_bound_dimension());
-        made->set_all_ter(ter_id("t_grass"));
-        REQUIRE(MAPBUFFER.add_submap(square, made));
-    }
-    REQUIRE(here.displace_vehicle(*rolls, way));
-    REQUIRE(rolls->abs_ms_location() == end);
+    auto* const rolls = &put_vehicle(near_east_edge(60), false);
+    roll_off_map(*rolls);
+    const auto end = rolls->abs_ms_location();
     const auto& cache = here.get_cache_ref(0);
     REQUIRE(cache.vehicle_list.contains(rolls));
     here.dirty_vehicle_list.insert(rolls);
