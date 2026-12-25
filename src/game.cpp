@@ -12491,7 +12491,7 @@ game::vmenu_ret game::list_monsters( const std::vector<Creature *> &monster_list
                         .key = "attitude", .label = _( "Attitude" ), .value = player_knows
                         ? Creature::get_attitude_ui_data( critter->attitude_to( u ) ).first.translated() : std::string()
                     },
-                    { .key = "health", .label = _( "Health" ), .value = player_knows ? hp_text : std::string() },
+                    { .key = "health", .label = _( "Health" ), .value = player_knows ? hp_text : std::string(), .color = string_from_color( hp_color ) },
                     { .key = "state", .label = _( "State" ), .value = attitude },
                     { .key = "aware", .label = _( "Aware" ), .value = player_knows && critter->sees( g->u ) ? _( "Yes" ) : _( "No" ) },
                     { .key = "distance", .label = _( "Distance" ), .value = std::to_string( rl_dist( u.bub_pos(), critter->bub_pos() ) ) },

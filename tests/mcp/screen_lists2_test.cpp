@@ -85,6 +85,8 @@ TEST_CASE(
                 CHECK(nearest->highlighted);
                 CHECK_FALSE(nearest->description.empty());
                 CHECK(nearest->columns.size() == 6);
+                // The bar of an unhurt zombie is green, as native draws it.
+                CHECK(nearest->columns[1].color == "c_green");
                 CHECK_FALSE(row(snapshot, monsters.back())->highlighted);
                 CHECK(rows_with(snapshot, "action:").empty());
                 check_offered(
