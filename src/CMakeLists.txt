@@ -192,6 +192,8 @@ if (MCP)
     # and the body of a character. Optimize only those, so that the rest still compiles fast.
     option(CATA_HOT_O1 "Compile the files where the time goes with -O1 in builds that use -O0." ON)
     set(hot)
+    # libstdc++ checks indexes and the like by itself only without optimization.
+    set(hot_options -O1 -D_GLIBCXX_ASSERTIONS)
     string(TOUPPER "${CMAKE_BUILD_TYPE}" build_type)
     if (CATA_HOT_O1 AND NOT MSVC AND CMAKE_CXX_FLAGS_${build_type} MATCHES "-O0")
         foreach (name character character_turn creature game/bodypart map/lightmap map/map map/mapbuffer
@@ -200,11 +202,11 @@ if (MCP)
         endforeach ()
         list(REMOVE_ITEM precompiled ${hot})
         # Without a precompiled header, this is all that they get.
-        set_source_files_properties(${hot} PROPERTIES COMPILE_OPTIONS -O1)
+        set_source_files_properties(${hot} PROPERTIES COMPILE_OPTIONS "${hot_options}")
     endif ()
     cata_shared_pch(cataclysm-bn-game ${CMAKE_SOURCE_DIR}/pch/main_pch.cpp "${precompiled}")
     if (hot)
-        cata_shared_pch(cataclysm-bn-game ${CMAKE_SOURCE_DIR}/pch/main_pch.cpp "${hot}" -O1)
+        cata_shared_pch(cataclysm-bn-game ${CMAKE_SOURCE_DIR}/pch/main_pch.cpp "${hot}" ${hot_options})
     endif ()
 endif ()
 
