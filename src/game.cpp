@@ -15452,6 +15452,9 @@ auto game::delete_dimension( const dimension_id &dim_id, const bool remove_zones
             }
             return false;
         }
+    } else if( !save( false ) ) {
+        // The save from before the deletion still says which unique specials stood there.
+        return false;
     }
 
     return true;

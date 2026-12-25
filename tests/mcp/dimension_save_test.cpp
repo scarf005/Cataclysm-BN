@@ -515,6 +515,23 @@ TEST_CASE("each dimension keeps its unique specials over a load", "[dimension][s
     check();
 }
 
+/// A reset dimension is made anew, so its unique specials can come up again. The save on disk still
+/// had their record, and a game that ended before the next save never placed them.
+TEST_CASE("a reset dimension forgets its unique specials on disk", "[dimension][save]") {
+    clear_all_state();
+    const auto two = two_dimensions();
+    const auto placed = overmap_special_id("test_placed_once");
+    REQUIRE(two.go(two.other));
+    REQUIRE(get_overmapbuffer(two.other).claim_unique_specials({placed}));
+    REQUIRE(two.go(dimension_id()));
+
+    REQUIRE(g->reset_dimension(two.other));
+    g->setup(false);
+    REQUIRE(g->load(save_t::from_save_id(get_avatar().get_save_id())));
+
+    CHECK_FALSE(get_overmapbuffer(two.other).contains_unique_special(placed));
+}
+
 /// The save makes an overmap that has nothing but a note. The unique specials that stand on it were
 /// not in the record, which was written before, so each could be placed a second time.
 TEST_CASE("a save records the unique specials of overmaps that it makes", "[dimension][save]") {
