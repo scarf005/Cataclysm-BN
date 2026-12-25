@@ -102,7 +102,8 @@ struct late_submap {
 };
 
 /// Add what the memory lacks. A square that was seen or cleared since is as it is now. Only the ground
-/// below it can come from the save, because clearing leaves that alone.
+/// below it can come from the save. clear_memorized_tile() clears the ground as well, but its caller
+/// memorizes the new ground right after.
 auto add_older( mm_submap &sm, const late_submap &late ) -> void
 {
     const auto &old = late.old;
