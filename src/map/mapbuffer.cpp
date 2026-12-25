@@ -1298,6 +1298,7 @@ void mapbuffer::unload_omt(const tripoint_abs_omt& omt_addr, const bool save) {
             if (!leaving.contains(veh)) { veh->tow_data.forget(leaving); }
         }
         if (is_buffer_of_map(*this)) {
+            if (leaving.contains(g->remoteveh())) { g->setremoteveh(nullptr); }
             forget_vehicles(g->m, leaving);
             // Another vehicle can hold the tile of the ladder, so the tiles do not lead to each
             // rope. The ropes are private to the map and to this class.

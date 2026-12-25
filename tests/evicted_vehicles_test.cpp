@@ -1,8 +1,10 @@
+#include "avatar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "game.h"
 #include "game_constants.h"
+#include "item.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/submap.h"
@@ -14,6 +16,7 @@
 #include <algorithm>
 #include <memory>
 #include <ranges>
+#include <utility>
 
 extern bool disable_mapgen;
 
@@ -422,4 +425,22 @@ TEST_CASE("the map forgets the rope of a vehicle that left the memory", "[map][v
 
     CHECK_FALSE(here.has_rope_at(top));
     CHECK_FALSE(here.has_rope_at(top + tripoint_below));
+}
+
+/// The game keeps the vehicle under remote control for the rest of the turn.
+TEST_CASE("the player loses a remote vehicle that left the memory", "[map][vehicle]") {
+    const auto start = map_place();
+    auto& you = get_avatar();
+    auto remote = item::spawn(itype_id("remotevehcontrol"));
+    remote->activate();
+    you.i_add(std::move(remote));
+    auto* const rolls = &put_vehicle(near_east_edge(60), false);
+    g->setremoteveh(rolls);
+    roll_off_map(*rolls);
+    REQUIRE(g->remoteveh() == rolls);
+
+    unload(rolls->abs_ms_location(), false);
+
+    CHECK(g->remoteveh() == nullptr);
+    CHECK(you.get_value("remote_controlling_vehicle").empty());
 }
