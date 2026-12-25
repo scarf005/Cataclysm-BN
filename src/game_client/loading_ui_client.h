@@ -19,7 +19,8 @@ struct loading_progress {
     bool done = false;
 };
 /// Receives each loading_ui step on the game thread, and `done` when a loading_ui that showed
-/// anything ends. Unset means nobody but the native screen observes loading.
+/// anything ends. Unset means nobody but the native screen observes loading. Only the thread that
+/// set it calls it: on any other one a loading_ui or a waiting_notice tells nothing.
 using loading_observer = auto (*)(const loading_progress&) -> void;
 auto set_loading_observer(loading_observer observer) -> void;
 
@@ -31,7 +32,7 @@ public:
     waiting_notice(const waiting_notice&) = delete;
     auto operator=(const waiting_notice&) -> waiting_notice& = delete;
     ~waiting_notice();
-    /// Call it on the game thread, several times a second.
+    /// Call it several times a second. Only the game thread shows anything.
     auto refresh() -> void;
 
 private:

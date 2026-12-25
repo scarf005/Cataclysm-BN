@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 struct input_event;
@@ -104,6 +105,11 @@ public:
     /// Why input ended, for the line the engine writes before it exits.
     auto end_reason() const -> std::string;
 
+    /// Whether the caller is the thread that made the server, the only one that may write to the
+    /// client or touch what waits to be written: nothing locks them. Another one is named on
+    /// stderr with its `call`; a build without optimization also throws.
+    auto on_own_thread(std::string_view call) const -> bool;
+
 protected:
     /// A `tools/call` request: the tool's `name` and its `arguments`.
     struct tool_call {
@@ -155,6 +161,7 @@ protected:
     bool failed_ = false;
 
 private:
+    std::thread::id thread_ = std::this_thread::get_id();
     bool initialize_requested_ = false;
     bool initialized_ = false;
     std::optional<jsonrpc::response_frame> deferred_frame_;

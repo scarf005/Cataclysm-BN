@@ -30,6 +30,7 @@
 #include <chrono>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <limits>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -1175,6 +1176,35 @@ TEST_CASE("loading notifications reach only a client that said hello", "[engine_
     CHECK(contains(out, R"("method":"bn.loading","params":{"epoch":")" + test.authority.epoch()));
     CHECK(contains(out, R"("title":"Loading","entries":["a"],"index":0})"));
     CHECK(index_of(out, R"("title":"Loading")") < index_of(out, R"("done":true)"));
+}
+
+/// Nothing locks the frames and the lists of a server, so a call from another thread is refused.
+TEST_CASE("only the thread that made the server writes to its client", "[engine_client_server]") {
+    auto boundary = input_boundary{};
+    auto test = fixture{};
+    REQUIRE(test.authority.publish_boundary());
+    test.pump(hello);
+    test.output.str("");
+    const auto refused = [](const auto& call) {
+        auto done = std::async(std::launch::async, call);
+#ifdef __OPTIMIZE__
+        CHECK_NOTHROW(done.get());
+#else
+        CHECK_THROWS_AS(done.get(), std::logic_error);
+#endif
+    };
+    const auto progress = game_client::loading_progress{.title = "Loading", .entries = {"a"}};
+    refused([&] { test.server.notify_loading(progress, test.output); });
+    refused([&] { test.server.heartbeat(test.output); });
+    refused([&] { test.server.open_panel(R"({"kind":"kills"})"); });
+    refused([&] { static_cast<void>(test.server.publish_step(test.output)); });
+    refused([&] { static_cast<void>(test.server.publish_activity(test.output)); });
+    refused([&] { static_cast<void>(test.server.finish(test.output)); });
+    CHECK(test.output.str().empty());
+    // Nothing of the refused calls is left to be written later.
+    test.server.notify_loading({.done = true}, test.output);
+    CHECK_FALSE(contains(test.output.str(), "bn.panel.open"));
+    CHECK_FALSE(test.server.failed());
 }
 
 TEST_CASE("an item kill panel reaches the controller without a command", "[engine_client_server]") {

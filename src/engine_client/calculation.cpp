@@ -416,8 +416,7 @@ private:
             const auto late = clock_type::now() >= deadline_;
             if (!is_readable()) {
                 if (late) { return false; }
-                // Only the game thread may write to the client.
-                if (!is_pool_worker_thread()) { notice.refresh(); }
+                notice.refresh();
                 continue;
             }
             const auto count = recv(handle_, buffer, static_cast<int>(sizeof(buffer)), 0);

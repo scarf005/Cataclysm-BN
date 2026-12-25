@@ -226,6 +226,7 @@ auto server::serve_frame(std::istream& in, std::ostream& out, std::ostream& err)
 }
 
 auto server::pump_until_input(const pump_options& pump) -> bool {
+    if (!on_own_thread("pump_until_input")) { return false; }
     const auto& [in, out, err] = pump;
     if (failed_ || eof_) { return false; }
     if (host_.has_input()) { return true; }
@@ -264,6 +265,7 @@ auto server::pump_until_input(const pump_options& pump) -> bool {
 }
 
 auto server::poll_input(std::istream& in, std::ostream& out, std::ostream& err) -> bool {
+    if (!on_own_thread("poll_input")) { return false; }
     if (failed_ || eof_) { return false; }
     polling_ = true;
     const auto served = serve_frame(in, out, err);
@@ -292,6 +294,17 @@ auto server::read_resource(const std::string& uri) -> std::optional<tool_result>
     return uri == "bn://screen" ? std::optional{observe()} : std::nullopt;
 }
 
+auto server::on_own_thread(const std::string_view call) const -> bool {
+    if (std::this_thread::get_id() == thread_) { return true; }
+    const auto text = "mcp: bug: " + std::string(call) + " was called off the game thread";
+    std::cerr << text << std::endl;
+#ifndef __OPTIMIZE__
+    throw std::logic_error(text);
+#else
+    return false;
+#endif
+}
+
 auto server::failed() const -> bool { return failed_; }
 
 auto server::end_reason() const -> std::string {
@@ -315,6 +328,7 @@ auto server::defer(const rpc::request& request, deferred_response pending) -> re
 }
 
 auto server::finish_pending(std::ostream& out, std::ostream& err) -> void {
+    if (!on_own_thread("finish_pending")) { return; }
     if (!pending_response_) { return; }
     const auto pending = *std::exchange(pending_response_, std::nullopt);
     const auto request = rpc::request{.id = pending.id, .method = "tools/call"};

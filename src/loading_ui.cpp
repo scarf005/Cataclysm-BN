@@ -10,6 +10,7 @@
 #include <optional>
 #include <ranges>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -224,19 +225,30 @@ loading_ui::loading_ui( bool display )
 namespace
 {
 auto loading_observer = game_client::loading_observer {};
+// Only the game thread may write to the client, and it is the one that sets the observer.
+auto observer_thread = std::thread::id {};
+
+auto observed() -> bool
+{
+    return loading_observer != nullptr && std::this_thread::get_id() == observer_thread;
+}
 } // namespace
 
-auto game_client::set_loading_observer( const loading_observer observer ) -> void { ::loading_observer = observer; }
+auto game_client::set_loading_observer( const loading_observer observer ) -> void
+{
+    ::loading_observer = observer;
+    observer_thread = std::this_thread::get_id();
+}
 
 game_client::waiting_notice::~waiting_notice()
 {
-    if( shown_ && ::loading_observer != nullptr ) { ::loading_observer( { .done = true } ); }
+    if( shown_ && observed() ) { ::loading_observer( { .done = true } ); }
 }
 
 auto game_client::waiting_notice::refresh() -> void
 {
     const auto now = std::chrono::steady_clock::now();
-    if( ::loading_observer == nullptr || now < next_ ) { return; }
+    if( !observed() || now < next_ ) { return; }
     // Repeated, so that a client can tell a long wait from an engine that hangs.
     next_ = now + std::chrono::seconds( 2 );
     shown_ = true;
@@ -245,7 +257,7 @@ auto game_client::waiting_notice::refresh() -> void
 
 void loading_ui::report()
 {
-    if( menu == nullptr || loading_observer == nullptr ) { return; }
+    if( menu == nullptr || !observed() ) { return; }
     reported = true;
     auto &selection = loading_image_selection;
     if( get_option<bool>( "LOADING_SCREEN_IMAGES" ) ) {
@@ -279,7 +291,7 @@ void loading_ui::report()
 
 loading_ui::~loading_ui()
 {
-    if( reported && loading_observer != nullptr ) { loading_observer( { .done = true } ); }
+    if( reported && observed() ) { loading_observer( { .done = true } ); }
 }
 
 void loading_ui::add_entry( const std::string &description )

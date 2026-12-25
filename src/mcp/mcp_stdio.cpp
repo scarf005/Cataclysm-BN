@@ -310,6 +310,7 @@ auto stdio_hub::controller_fell_behind() const -> bool {
 
 auto stdio_hub::service(const int wait_ms) -> void {
     auto& item = *connection_;
+    if (!item.protocol->on_own_thread("stdio_hub::service")) { return; }
     auto entries = std::array{
         pollfd{.fd = item.in_fd, .events = POLLIN, .revents = 0},
         // poll skips a negative descriptor.

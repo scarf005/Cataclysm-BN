@@ -1,5 +1,6 @@
 #include "mcp/mcp_engine_server.h"
 
+#include "avatar.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_panels.h"
 #include "engine_client/engine_client_wire.h"
@@ -7,7 +8,6 @@
 #include "engine_client/squad_followers.h"
 #include "engine_client/tile_description.h"
 #include "engine_client/world_profile.h"
-#include "avatar.h"
 #include "game.h"
 #include "game/map_constants.h"
 #include "game_client/client_input.h"
@@ -345,6 +345,7 @@ auto engine_server::delivered(input_event event) -> input_event {
 }
 
 auto engine_server::publish_step(std::ostream& out) -> bool {
+    if (!on_own_thread("publish_step")) { return false; }
     if (failed_ || eof_) { return false; }
     // The walk goes on after this step: its command completes at the boundary where input is
     // awaited.
@@ -357,6 +358,7 @@ auto engine_server::publish_step(std::ostream& out) -> bool {
 }
 
 auto engine_server::publish_activity(std::ostream& out) -> bool {
+    if (!on_own_thread("publish_activity")) { return false; }
     if (failed_ || eof_) { return false; }
     if (!credits_) { return true; }
     const auto now = options_.now ? options_.now : []() {
@@ -377,12 +379,14 @@ auto engine_server::publish_activity(std::ostream& out) -> bool {
 }
 
 auto engine_server::finish(std::ostream& out) -> bool {
+    if (!on_own_thread("finish")) { return false; }
     session_.interrupt(engine_client::error::not_ready);
     return flush_push(out);
 }
 
 auto engine_server::notify_loading(const game_client::loading_progress& progress, std::ostream& out)
     -> void {
+    if (!on_own_thread("notify_loading")) { return; }
     if (!hello_ || failed_) { return; }
     notifications_.push_back(rpc::make_notification(
         "bn.loading", engine_client::serialize_loading(session_.epoch(), progress)));
@@ -390,6 +394,7 @@ auto engine_server::notify_loading(const game_client::loading_progress& progress
 }
 
 auto engine_server::open_panel(const std::string& screen) -> void {
+    if (!on_own_thread("open_panel")) { return; }
     if (!hello_ || failed_) { return; }
     notifications_.push_back(rpc::make_notification(
         "bn.panel.open",
@@ -398,6 +403,7 @@ auto engine_server::open_panel(const std::string& screen) -> void {
 }
 
 auto engine_server::heartbeat(std::ostream& out) -> void {
+    if (!on_own_thread("heartbeat")) { return; }
     if (!hello_ || failed_) { return; }
     notifications_.push_back(
         rpc::make_notification("bn.progress", nlohmann::json{{"epoch", session_.epoch()}}.dump()));

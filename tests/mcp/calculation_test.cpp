@@ -451,6 +451,36 @@ TEST_CASE("the wait for an overmap is long and ends with the server", "[calculat
     }
 }
 
+/// The check of the maps runs beside the load of the game, on a thread of its own, and its wait is
+/// long enough to tell the client. Only the game thread may write to the client.
+TEST_CASE(
+    "a slow map check tells the client nothing from its own thread", "[calculation][mapgen]") {
+    static auto game_thread = std::thread::id{};
+    static auto from_others = std::atomic<int>{0};
+    static auto from_game = 0;
+    game_thread = std::this_thread::get_id();
+    from_others = 0;
+    from_game = 0;
+    game_client::set_loading_observer([](const auto&) {
+        if (std::this_thread::get_id() != game_thread) {
+            ++from_others;
+        } else {
+            ++from_game;
+        }
+    });
+    const auto cleanup = on_out_of_scope([] { game_client::set_loading_observer(nullptr); });
+    const auto server = scripted_server([&](const json& request) {
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        return line_of(request, {{"result", json::object()}});
+    });
+    auto check = mapgen_server::start_check({});
+    REQUIRE(check.valid());
+    CHECK(mapgen_server::await_check(std::move(check)) == json::object());
+    CHECK(from_others == 0);
+    // The wait is long, so the game thread tells the client, and at its end that it is over.
+    CHECK(from_game >= 2);
+}
+
 /// Each line that says that the work goes on renews the time. Together they take longer than
 /// the patience, and the last one may share a packet with the answer.
 TEST_CASE("a calculation goes on while the server says that it works", "[calculation]") {

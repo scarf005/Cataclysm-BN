@@ -10,6 +10,7 @@
 #include "fluid_grid.h"
 #include "game.h"
 #include "game/mission.h"
+#include "game_client/loading_ui_client.h"
 #include "item.h"
 #include "json.h"
 #include "map/map.h"
@@ -580,6 +581,15 @@ auto start_check(const std::vector<mod_id>& mods) -> std::future<nlohmann::json>
         if (!answer) { throw std::runtime_error("The world cannot have maps: " + answer.error()); }
         return *answer;
     });
+}
+
+auto await_check(std::future<nlohmann::json> check) -> nlohmann::json {
+    // The thread of the check must not write to the client, so this one does.
+    auto notice = game_client::waiting_notice{};
+    while (check.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready) {
+        notice.refresh();
+    }
+    return check.get();
 }
 
 auto use(const nlohmann::json& findings) -> void {

@@ -869,7 +869,7 @@ static void load_and_finalize_packs( loading_ui &ui, const std::string &msg,
 
     check_overmap_generation( available );
     if( maps.valid() ) {
-        mapgen_server::use( maps.get() );
+        mapgen_server::use( mapgen_server::await_check( std::move( maps ) ) );
     }
     loader.check_consistency( ui );
 

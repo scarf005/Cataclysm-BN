@@ -24,6 +24,8 @@ auto content_of(const std::vector<mod_id>& mods) -> nlohmann::json;
 /// Let exp-server read the data of the world while this engine loads its own.
 /// The end of the load has to wait for the result with use().
 auto start_check(const std::vector<mod_id>& mods) -> std::future<nlohmann::json>;
+/// The findings of `check`, once it has them. A long wait shows the client that the game loads.
+auto await_check(std::future<nlohmann::json> check) -> nlohmann::json;
 /// Report what the result says about the data, and forget what was reported before.
 auto use(const nlohmann::json& findings) -> void;
 
