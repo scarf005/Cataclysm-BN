@@ -54,7 +54,7 @@ struct header {
     std::string version;
     std::string language;
     /// The squares of the map that the client declared before the start.
-    std::vector<point> squares{};
+    std::vector<std::optional<point>> squares{};
 };
 
 /// A line of `replay.jsonl` after the header: an input, or a value when `value` is set.
@@ -78,7 +78,7 @@ struct session {
     /// During playback, the recorded version and language that differ from this game.
     std::string notes;
     /// During recording, the squares of the map declared since the last line, in order.
-    std::vector<point> squares;
+    std::vector<std::optional<point>> squares;
     /// Whether an input is being read, where declared squares take effect at once.
     bool reading = false;
 };
@@ -228,16 +228,21 @@ auto write_interaction(JsonOut& json, const game_client::interaction_event& inte
     json.end_object();
 }
 
-auto read_squares(const JsonObject& json) -> std::vector<point> {
-    auto result = std::vector<point>{};
+/// A size without numbers stands for a new client that has not said one.
+auto read_squares(const JsonObject& json) -> std::vector<std::optional<point>> {
+    auto result = std::vector<std::optional<point>>{};
     if (!json.has_member("squares")) { return result; }
     auto sizes = json.get_array("squares");
     while (sizes.has_more()) {
         auto size = sizes.next_array();
+        if (!size.has_more()) {
+            result.emplace_back();
+            continue;
+        }
         const auto cols = size.next_int();
         const auto rows = size.next_int();
         if (cols < 1 || rows < 1) { json.throw_error("squares must be positive", "squares"); }
-        result.emplace_back(cols, rows);
+        result.emplace_back(point(cols, rows));
     }
     return result;
 }
@@ -250,8 +255,10 @@ auto write_squares(JsonOut& json) -> void {
     json.start_array();
     for (const auto& size : declared) {
         json.start_array();
-        json.write(size.x);
-        json.write(size.y);
+        if (size) {
+            json.write(size->x);
+            json.write(size->y);
+        }
         json.end_array();
     }
     json.end_array();
@@ -532,7 +539,7 @@ auto input(const std::function<auto()->input_event>& read_client) -> input_event
     return recorded->event;
 }
 
-auto declare_squares(const point squares) -> void {
+auto declare_squares(const std::optional<point> squares) -> void {
     if (state.requested == mode::playing) { return; }
     if (state.requested == mode::recording) {
         state.squares.push_back(squares);

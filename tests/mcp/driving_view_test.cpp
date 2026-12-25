@@ -14,13 +14,18 @@
 #include "input.h"
 #include "map_helpers.h"
 #include "options_helpers.h"
+#include "replay/replay.h"
+#include "replay_scope.h"
 #include "state_helpers.h"
 #include "type_id.h"
 #include "units.h"
 #include "vehicle/vehicle.h"
 
 #include <algorithm>
+#include <functional>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -75,16 +80,31 @@ auto squares_to_edge(const point shown) -> int {
     return std::min({player.x, player.y, shown.x - 1 - player.x, shown.y - 1 - player.y});
 }
 
-/// The client changes the size of its map while the game reads a key under `category`.
-auto declare_while_reading(const point squares, const std::string& category) -> void {
-    auto ctxt = input_context(category);
+/// The map reads one input, for which the client does `act`.
+auto read_map(const std::function<auto()->void>& act) -> void {
+    auto ctxt = input_context("DEFAULTMODE");
     ctxt.register_action("inventory");
     game_client::memory::set_input_provider([&](const int /*timeout*/) {
-        CHECK(engine_client::map_reads_input() == (category == "DEFAULTMODE"));
-        game_ui::resize_terrain_window(squares);
+        REQUIRE(engine_client::map_reads_input());
+        act();
         return input_event(0, input_event_t::timeout);
     });
     ctxt.handle_input(0);
+}
+
+/// Looks from the middle of the view, one square to the right, and confirms. The client does `act`
+/// while the look cursor is open.
+auto look(const std::function<auto()->void>& act) -> std::optional<tripoint_bub_ms> {
+    auto reads = 0;
+    game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        if (reads++ == 0) {
+            act();
+            return client_screen_test::run_action("RIGHT");
+        }
+        return client_screen_test::run_action("CONFIRM");
+    });
+    auto center = get_avatar().bub_pos() + get_avatar().view_offset;
+    return g->look_around(false, center, center, false, false, false).position;
 }
 
 constexpr auto fast = 30;
@@ -113,20 +133,30 @@ TEST_CASE("driver_stays_on_the_map_when_the_client_zooms_in", "[driving_view]") 
     const auto zoomed = point(15, 19);
 
     SECTION("the view moves back at once while the map reads input") {
-        declare_while_reading(zoomed, "DEFAULTMODE");
+        read_map([&] { game_ui::resize_terrain_window(zoomed); });
         CHECK(squares_to_edge(zoomed) == 2);
         CHECK(get_avatar().view_offset.xy().raw() == g->driving_view_offset);
     }
-    SECTION("a menu keeps the view, and the next step of the vehicle moves it back") {
+    SECTION("look keeps the view, and the map moves it back when it reads input again") {
         const auto before = g->driving_view_offset;
-        declare_while_reading(zoomed, "LOOK");
+        look([&] { game_ui::resize_terrain_window(zoomed); });
         CHECK(g->driving_view_offset == before);
-        g->calc_driving_offset(on_road.bike);
-        CHECK(squares_to_edge(zoomed) == 2);
+        CHECK(get_avatar().view_offset.xy().raw() == before);
+        // What the client is shown with this read, before any turn.
+        read_map([&] { CHECK(squares_to_edge(zoomed) == 2); });
+        CHECK(get_avatar().view_offset.xy().raw() == g->driving_view_offset);
+    }
+    SECTION("zooming in and out again within look leaves the view where it was") {
+        const auto before = g->driving_view_offset;
+        look([&] {
+            game_ui::resize_terrain_window(zoomed);
+            game_ui::resize_terrain_window({49, 33});
+        });
+        read_map([&] { CHECK(g->driving_view_offset == before); });
     }
     SECTION("zooming out again gives the room back") {
-        declare_while_reading(zoomed, "DEFAULTMODE");
-        declare_while_reading({49, 33}, "DEFAULTMODE");
+        read_map([&] { game_ui::resize_terrain_window(zoomed); });
+        read_map([&] { game_ui::resize_terrain_window({49, 33}); });
         on_road.drive(fast);
         CHECK(g->driving_view_offset.x > 15);
     }
@@ -143,7 +173,7 @@ TEST_CASE(
 
 TEST_CASE("client_map_larger_than_the_window_counts_as_the_window", "[driving_view]") {
     const auto on_road = driver(90_degrees);
-    game_client::shown_map::declare({301, 301});
+    game_client::shown_map::declare(point(301, 301));
     on_road.drive(fast);
     CHECK(squares_to_edge(engine_window) >= 2);
     CHECK(squares_to_edge(engine_window) <= 3);
@@ -154,4 +184,79 @@ TEST_CASE("map_of_a_few_squares_keeps_the_driver_in_the_middle", "[driving_view]
     game_ui::resize_terrain_window({1, 3});
     on_road.drive(fast);
     CHECK(g->driving_view_offset == point_zero);
+}
+
+TEST_CASE("driver_stays_on_a_map_of_even_or_hardly_any_squares", "[driving_view]") {
+    const auto facing = GENERATE(0_degrees, 90_degrees, 180_degrees, 270_degrees);
+    // Even sizes have no middle square. The last ones leave the view one square to move, and two.
+    const auto shown = GENERATE(
+        point(16, 20), point(30, 24), point(7, 7), point(8, 8), point(9, 9), point(10, 10));
+    // Backwards the view moves behind the vehicle.
+    const auto speed = GENERATE(fast, -fast);
+    CAPTURE(units::to_degrees(facing), shown, speed);
+    const auto on_road = driver(facing);
+    game_ui::resize_terrain_window(shown);
+    on_road.drive(speed);
+    CHECK(g->driving_view_offset != point_zero);
+    CHECK(squares_to_edge(shown) >= 2);
+    CHECK(squares_to_edge(shown) <= 3);
+}
+
+TEST_CASE("new_client_without_a_size_gets_the_whole_window", "[driving_view]") {
+    const auto on_road = driver(90_degrees);
+    game_ui::resize_terrain_window({15, 19});
+    on_road.drive(fast);
+    REQUIRE(g->driving_view_offset.y == 7);
+    replay::declare_squares(std::nullopt);
+    CHECK_FALSE(game_client::shown_map::declared());
+    on_road.drive(fast);
+    CHECK(g->driving_view_offset.y == 22);
+}
+
+/// Look starts in the middle of the view, so the same keys choose another square when the view of
+/// the playback is not where that of the recording was.
+TEST_CASE("replays_a_drive_with_another_client_map_and_a_look", "[driving_view][replay]") {
+    const auto scope = replay_scope{};
+    const auto dir = scope.root / "replay";
+    // Gives where the view was, and which square look chose, from the player.
+    const auto play = [] {
+        const auto on_road = driver(90_degrees);
+        auto seen = std::vector<point>{};
+        const auto note = [&] { seen.push_back(get_avatar().view_offset.xy().raw()); };
+        const auto look_at = [&](const std::function<auto()->void>& act) {
+            const auto chosen = look(act);
+            REQUIRE(chosen);
+            seen.push_back((*chosen - get_avatar().bub_pos()).xy().raw());
+        };
+        replay::start();
+        on_road.drive(fast);
+        note();
+        read_map([] { game_ui::resize_terrain_window({29, 23}); });
+        note();
+        look_at([] { game_ui::resize_terrain_window({15, 19}); });
+        note();
+        read_map([] {});
+        note();
+        // Between two inputs, as during an activity.
+        game_ui::resize_terrain_window({49, 33});
+        on_road.drive(fast);
+        note();
+        read_map([] {});
+        on_road.drive(fast);
+        look_at([] {});
+        replay::declare_squares(std::nullopt);
+        read_map([] {});
+        on_road.drive(fast);
+        note();
+        CHECK(replay::active());
+        replay::stop();
+        return seen;
+    };
+    REQUIRE(replay::record_to(dir, "w"));
+    const auto recorded = play();
+    CHECK(recorded
+          == std::vector<point>{{0, 22}, {0, 9}, {1, 9}, {0, 9}, {0, 7}, {0, 7}, {1, 14}, {0, 22}});
+
+    REQUIRE(replay::play_from(dir));
+    CHECK(play() == recorded);
 }

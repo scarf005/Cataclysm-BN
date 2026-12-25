@@ -19,6 +19,8 @@ struct engine_options {
     /// Resize the terrain window to this many map cells, as a native window resize would.
     /// Optional: unset means the client's viewport is ignored.
     std::function<auto(int, int)->void> resize_viewport;
+    /// Forget the viewport of an earlier client, for a hello that names none.
+    std::function<auto()->void> forget_viewport;
     /// The wall clock that paces activity publication; unset means the steady clock.
     std::function<auto()->std::chrono::steady_clock::time_point> now;
 };

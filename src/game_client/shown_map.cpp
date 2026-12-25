@@ -8,9 +8,12 @@
 
 namespace game_client::shown_map {
 
-auto declare(const point squares) -> void {
+auto declare(const std::optional<point> squares) -> void {
     declared() = squares;
-    // A menu or the look cursor holds the view offset and puts it back when it closes.
+    keep_driver_on_map();
+}
+
+auto keep_driver_on_map() -> void {
     if (!g || g->driving_view_offset == point_zero || !engine_client::map_reads_input()) { return; }
     const auto limit = maximum_offset();
     g->set_driving_view_offset(

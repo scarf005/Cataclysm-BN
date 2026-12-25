@@ -3,6 +3,7 @@
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 
 struct point;
@@ -43,9 +44,10 @@ auto is_playing() -> bool;
 /// Records the input that `read_client` gives, or gives the recorded input.
 auto input(const std::function<auto()->input_event>& read_client) -> input_event;
 /// Takes the squares of the map a client now shows, which limit how far the view moves while
-/// driving. A recording holds them with the next input. Between two inputs they wait for that
-/// input, as in playback. Playback takes only the recorded ones.
-auto declare_squares(point squares) -> void;
+/// driving, or nothing for a new client that has not said them. A recording holds them with the
+/// next input. Between two inputs they wait for that input, as in playback. Playback takes only the
+/// recorded ones.
+auto declare_squares(std::optional<point> squares) -> void;
 /// Records a value the game read from outside its state, or gives the recorded value. Call it at
 /// the same points in every client. A call that only one client makes stops playback.
 auto value(int measured) -> int;

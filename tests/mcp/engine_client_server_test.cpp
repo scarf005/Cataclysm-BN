@@ -96,6 +96,7 @@ auto world_cell(const int x) -> cell {
 }
 auto known_cells = std::vector<int>{1, 2};
 auto declared_viewport = std::vector<std::pair<int, int>>{};
+auto forgotten_viewports = 0;
 auto with_avatar = true;
 /// Where the test world puts the avatar; a step moves it by changing this.
 auto avatar_x = 0;
@@ -153,12 +154,14 @@ struct fixture {
         {.authority = &authority,
          .resize_viewport =
              [](const int cols, const int rows) { declared_viewport.push_back({cols, rows}); },
+         .forget_viewport = [] { ++forgotten_viewports; },
          .now = [this] { return clock(); }}};
     /// Reads what the authority publishes, as a connection of its own would.
     engine_client::push_reader tap = authority.open_push();
     fixture() {
         known_cells = {1, 2};
         declared_viewport.clear();
+        forgotten_viewports = 0;
         with_avatar = true;
         avatar_x = 0;
         authority.set_world_capture(&capture_test_world);
@@ -244,6 +247,13 @@ TEST_CASE(
     SECTION("a hello without a viewport leaves the terminal alone") {
         test.pump(hello);
         CHECK(declared_viewport.empty());
+    }
+    SECTION("a client without a viewport does not take over that of the one before") {
+        test.pump(declare(R"({"cols":40,"rows":25})") + subscribe);
+        CHECK(forgotten_viewports == 0);
+        test.pump(hello);
+        CHECK(declared_viewport.size() == 1);
+        CHECK(forgotten_viewports == 1);
     }
     SECTION("a declared viewport reaches the host once and shapes the next published view") {
         test.pump(declare(R"({"cols":40,"rows":25})") + subscribe);

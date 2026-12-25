@@ -20,6 +20,7 @@
 #include "npctalk.h"
 #include "overmap/overmap_notes.h"
 #include "overmap/overmap_ui.h"
+#include "replay/replay.h"
 
 #include <algorithm>
 #include <chrono>
@@ -655,6 +656,8 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         engine_client::world::set_tint_ids({decoded->tint_ids.begin(), decoded->tint_ids.end()});
         if (decoded->view && options_.resize_viewport) {
             options_.resize_viewport(decoded->view->cols, decoded->view->rows);
+        } else if (!decoded->view && options_.forget_viewport) {
+            options_.forget_viewport();
         }
         const auto grant =
             credits_
@@ -973,9 +976,11 @@ auto engine_server::call_tool(const tool_call& call) -> reply {
 }
 
 auto make_server(mcp_host host) -> std::unique_ptr<server> {
-    auto options = engine_options{.resize_viewport = [](const int cols, const int rows) {
-        game_ui::resize_terrain_window({cols, rows});
-    }};
+    auto options = engine_options{
+        .resize_viewport =
+            [](const int cols, const int rows) { game_ui::resize_terrain_window({cols, rows}); },
+        .forget_viewport = [] { replay::declare_squares(std::nullopt); },
+    };
     return std::make_unique<engine_server>(std::move(host), std::move(options));
 }
 

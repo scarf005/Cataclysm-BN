@@ -5,6 +5,7 @@
 #include "engine_client/engine_client_mode.h"
 #include "engine_client/protocol_engine.h"
 #include "game_client/client_interaction.h"
+#include "game_client/shown_map.h"
 #include "game_client/client_command.h"
 #include "game_client/client_input.h"
 #include <algorithm>
@@ -1601,6 +1602,8 @@ int input_manager::get_previously_pressed_key() const
 auto input_manager::get_input_event() -> input_event
 {
     game_client::begin_input_boundary();
+    // The client's map can have become smaller while a menu was open.
+    game_client::shown_map::keep_driver_on_map();
     const auto event = replay::input( [this] { return read_input_event(); } );
     previously_pressed_key = 0;
     if( event.type == input_event_t::keyboard ) {
