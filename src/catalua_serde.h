@@ -32,6 +32,8 @@ auto without_bare_numbers( std::string text ) -> std::string;
 
 /// Whether an object can be read again may depend on the mods. Call it when they change.
 auto forget_known_objects() -> void;
+/// Call it after each save, so that the known objects are never more than one save holds.
+auto forget_objects_of_older_saves() -> void;
 
 // The same two for a caller that has no better name for the table. They tell what is lost.
 void serialize_lua_table( const sol::table &t, JsonOut &jsout );

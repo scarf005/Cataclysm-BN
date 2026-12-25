@@ -3412,6 +3412,17 @@ TEST_CASE("an object is read back for the first save only", "[lua]") {
     t["b"] = tripoint(7, 8, 9);
     CHECK(serialize_table(t) != data);
     CHECK(made == 3);
+    // Only what the last save wrote is kept.
+    cata::forget_objects_of_older_saves();
+    serialize_table(t);
+    CHECK(made == 3);
+    cata::forget_objects_of_older_saves();
+    serialize_table(lua.create_table_with("a", tripoint(1, 2, 3)));
+    cata::forget_objects_of_older_saves();
+    made = 0;
+    serialize_table(t);
+    CHECK(made == 1);
+    made = 3;
     cata::forget_known_objects();
     serialize_table(t);
     CHECK(made == 5);

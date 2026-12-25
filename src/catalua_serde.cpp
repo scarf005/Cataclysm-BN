@@ -257,21 +257,26 @@ struct written_value {
 
 /// The texts of objects that were read back before. Each save writes mostly the same objects, and to
 /// read one takes much longer than to write it.
-auto known_to_load() -> std::unordered_set<std::string> &
+struct known_texts {
+    /// Those that were written since the last save, and those of that save that were not.
+    std::unordered_set<std::string> used;
+    std::unordered_set<std::string> old;
+};
+
+auto known_to_load() -> known_texts &
 {
-    static auto texts = std::unordered_set<std::string> {};
+    static auto texts = known_texts{};
     return texts;
 }
 
-auto remember_that_it_loads( std::string text ) -> void
+auto is_known_to_load( const std::string &text ) -> bool
 {
-    // Some megabytes at most. The next save proves again what is dropped here.
-    constexpr auto max_known = size_t{ 50'000 };
     auto &known = known_to_load();
-    if( known.size() >= max_known ) {
-        known.clear();
+    if( auto node = known.old.extract( text ) ) {
+        known.used.insert( std::move( node ) );
+        return true;
     }
-    known.insert( std::move( text ) );
+    return known.used.contains( text );
 }
 
 /// Writes the value and reads it back, so that a type needs no entry here. The values of a table
@@ -294,7 +299,7 @@ auto try_to_write( const sol::object &val, const std::vector<sol::table> &stack 
         auto jsout = JsonOut( text );
         auto out = lua_table_writer{ .jsout = jsout, .stack = {}, .path = {}, .lost = {} };
         write_object( val, out );
-        if( is_userdata && known_to_load().contains( text.str() ) ) {
+        if( is_userdata && is_known_to_load( text.str() ) ) {
             return { .text = std::move( text ).str() };
         }
         auto jsin = JsonIn( text );
@@ -318,7 +323,7 @@ auto try_to_write( const sol::object &val, const std::vector<sol::table> &stack 
             return { .reason = "A load would read another value." };
         }
         if( is_userdata ) {
-            remember_that_it_loads( text.str() );
+            known_to_load().used.insert( text.str() );
         }
         return { .text = std::move( text ).str() };
     } catch( const std::exception &err ) {
@@ -384,7 +389,13 @@ void serialize_lua_table( const sol::table &t, JsonOut &jsout )
 
 auto forget_known_objects() -> void
 {
-    known_to_load().clear();
+    known_to_load() = {};
+}
+
+auto forget_objects_of_older_saves() -> void
+{
+    auto &known = known_to_load();
+    known.old = std::exchange( known.used, {} );
 }
 
 auto list_of_losses( const std::vector<lua_loss> &lost ) -> std::string

@@ -542,3 +542,60 @@ TEST_CASE("the time of the check before a load", "[.][unread_files_time]") {
     const auto time = std::chrono::steady_clock::now() - start;
     WARN("64 MiB in 64 files: " << std::chrono::duration<double>(time).count() << " s");
 }
+
+namespace {
+
+/// Counts how often a save reads a Tripoint back, which makes a new one first.
+struct counted_tripoints {
+    counted_tripoints() {
+        auto& lua = stored_by_mod::lua();
+        before = lua["Tripoint"].get<sol::object>();
+        const auto make = before.as<sol::table>()["new"].get<sol::protected_function>();
+        lua["Tripoint"] = lua.create_table_with("new", [this, make]() -> sol::object {
+            ++made;
+            return make().get<sol::object>();
+        });
+    }
+    counted_tripoints(const counted_tripoints&) = delete;
+    auto operator=(const counted_tripoints&) -> counted_tripoints& = delete;
+    ~counted_tripoints() { stored_by_mod::lua()["Tripoint"] = before; }
+
+    int made = 0;
+    sol::object before;
+};
+
+auto store_tripoints(const stored_by_mod& stored, const int count) -> void {
+    auto storage = stored.table();
+    for (auto i = 1; i <= count; ++i) { storage[i] = tripoint(i, 0, 0); }
+}
+
+} // namespace
+
+/// Each save had to read them all back again.
+TEST_CASE("a save knows more than 50,000 objects of the last one", "[save][lua][unread_files]") {
+    const auto own = saved_game();
+    const auto stored = stored_by_mod();
+    constexpr auto count = 50'001;
+    store_tripoints(stored, count);
+    const auto counted = counted_tripoints();
+    CHECK(g->save(false));
+    CHECK(counted.made == count);
+    CHECK(g->save(false));
+    CHECK(counted.made == count);
+}
+
+/// Run it by name.
+TEST_CASE("the time of a save with 10,000 objects of a mod", "[.][lua_save_time]") {
+    const auto own = saved_game();
+    const auto stored = stored_by_mod();
+    const auto time_of_save = [] {
+        const auto start = std::chrono::steady_clock::now();
+        CHECK(g->save(false));
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    };
+    const auto without = time_of_save();
+    store_tripoints(stored, 10'000);
+    const auto first = time_of_save();
+    const auto second = time_of_save();
+    WARN("without: " << without << " s, first: " << first << " s, second: " << second << " s");
+}

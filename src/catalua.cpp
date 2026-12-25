@@ -283,6 +283,7 @@ bool save_world_lua_state( const world *world, const std::string &path )
         }
         jsout.end_object();
     }, "world_lua_state" );
+    forget_objects_of_older_saves();
     return ret;
 }
 
