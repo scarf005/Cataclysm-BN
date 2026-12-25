@@ -708,15 +708,15 @@ TEST_CASE("no worker still makes a square of a world that closes", "[dimension][
     const auto two = two_dimensions();
     REQUIRE(two.go(two.other));
     REQUIRE_FALSE(submap_loader.is_fully_drained());
-    auto* const open = world_generator->active_world->info;
 
-    world_generator->set_active_world(nullptr);
-    const auto drained = submap_loader.is_fully_drained();
-    submap_loader.drain_lazy_loads();
-    world_generator->set_active_world(open);
-    g->get_active_world()->allow_saves();
+    auto drained = false;
+    while_world_is_closed([&] {
+        drained = submap_loader.is_fully_drained();
+        submap_loader.drain_lazy_loads();
+    });
 
     CHECK(drained);
+    CHECK(get_option<int>("PLAYER_MAX_STAMINA") > 0);
 }
 
 /// A worker met a square that it could not read. The menu closes the world in a destructor, where
@@ -730,17 +730,15 @@ TEST_CASE("a map job that failed ends neither the menu nor the saves", "[dimensi
         jobs.insert_or_assign(
             {dimension_id(), tripoint_abs_omt(500, 500, 0)}, failed_job(jobs, "broken square"));
     };
-    auto* const open = world_generator->active_world->info;
 
     fail_job();
     const auto errors = capture_debug_errors_during([&] {
-        CHECK_NOTHROW(world_generator->set_active_world(nullptr));
+        CHECK_NOTHROW(while_world_is_closed([&] {
+            CHECK(jobs.empty());
+            jobs.clear();
+        }));
     });
     CHECK_THAT(errors, Catch::Matchers::Contains("broken square"));
-    CHECK(jobs.empty());
-    jobs.clear();
-    world_generator->set_active_world(open);
-    g->get_active_world()->allow_saves();
 
     fail_job();
     auto told = std::string{};
