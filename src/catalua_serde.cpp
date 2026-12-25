@@ -8,6 +8,7 @@
 #include "utils/string_formatter.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -16,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <stdexcept>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -240,25 +242,54 @@ auto is_plain( const sol::object &val ) -> bool
     }
 }
 
-/// Why no later load could read it, or an empty text. Writes the value and reads it back, so that a
-/// type needs no entry here. The values of a table have their own turn.
-auto why_not_saved( const sol::object &val, const std::vector<sol::table> &stack ) -> std::string
+/// Why no later load could read a value, and its text if the proof already wrote it.
+struct written_value {
+    std::string reason = {};
+    std::string text = {};
+};
+
+/// The texts of objects that were read back before. Each save writes mostly the same objects, and to
+/// read one takes much longer than to write it.
+auto known_to_load() -> std::unordered_set<std::string> &
+{
+    static auto texts = std::unordered_set<std::string> {};
+    return texts;
+}
+
+auto remember_that_it_loads( std::string text ) -> void
+{
+    // Some megabytes at most. The next save proves again what is dropped here.
+    constexpr auto max_known = size_t{ 50'000 };
+    auto &known = known_to_load();
+    if( known.size() >= max_known ) {
+        known.clear();
+    }
+    known.insert( std::move( text ) );
+}
+
+/// Writes the value and reads it back, so that a type needs no entry here. The values of a table
+/// have their own turn.
+auto try_to_write( const sol::object &val, const std::vector<sol::table> &stack ) -> written_value
 {
     if( val.get_type() == sol::type::table ) {
-        return std::ranges::contains( stack, val.as<sol::table>() ) ?
-               "Tried to serialize recursive table structure." : "";
+        return { .reason = std::ranges::contains( stack, val.as<sol::table>() ) ?
+                           "Tried to serialize recursive table structure." : "" };
     }
     if( is_plain( val ) ) {
         return {};
     }
     if( val.get_type() == sol::type::number && !std::isfinite( val.as<double>() ) ) {
-        return "JSON has no infinity and no NaN.";
+        return { .reason = "JSON has no infinity and no NaN." };
     }
+    const auto is_userdata = val.get_type() == sol::type::userdata;
     try {
         auto text = std::stringstream{};
         auto jsout = JsonOut( text );
         auto out = lua_table_writer{ .jsout = jsout, .stack = {}, .path = {}, .lost = {} };
         write_object( val, out );
+        if( is_userdata && known_to_load().contains( text.str() ) ) {
+            return { .text = std::move( text ).str() };
+        }
         auto jsin = JsonIn( text );
         const auto json = jsin.get_object();
         auto in = lua_table_reader{};
@@ -276,9 +307,15 @@ auto why_not_saved( const sol::object &val, const std::vector<sol::table> &stack
                     return true;
             }
         }();
-        return is_same ? "" : "A load would read another value.";
+        if( !is_same ) {
+            return { .reason = "A load would read another value." };
+        }
+        if( is_userdata ) {
+            remember_that_it_loads( text.str() );
+        }
+        return { .text = std::move( text ).str() };
     } catch( const std::exception &err ) {
-        return first_line( err.what() );
+        return { .reason = first_line( err.what() ) };
     }
 }
 
@@ -295,14 +332,23 @@ auto write_table( const sol::table &t, lua_table_writer &out ) -> void
         // TODO: persistent key order?
         t.for_each( [&]( const sol::object & key, const sol::object & val ) {
             out.path = path + ( path.empty() ? "" : "." ) + name_of_key( key );
-            for( const auto &part : { key, val } ) {
-                if( auto reason = why_not_saved( part, out.stack ); !reason.empty() ) {
-                    out.lost.push_back( { .path = out.path, .reason = std::move( reason ) } );
+            const auto pair = std::array{ std::pair{ key, try_to_write( key, out.stack ) },
+                                          std::pair{ val, try_to_write( val, out.stack ) } };
+            for( const auto &[part, written] : pair ) {
+                if( !written.reason.empty() ) {
+                    out.lost.push_back( { .path = out.path, .reason = written.reason } );
                     return;
                 }
             }
-            write_object( key, out );
-            write_object( val, out );
+            for( const auto &[part, written] : pair ) {
+                if( written.text.empty() ) {
+                    write_object( part, out );
+                    continue;
+                }
+                out.jsout.write_separator();
+                *out.jsout.get_stream() << written.text;
+                out.jsout.set_need_separator();
+            }
         } );
 
         out.jsout.end_array();
@@ -327,6 +373,11 @@ void serialize_lua_table( const sol::table &t, JsonOut &jsout )
     for( const auto &loss : write_lua_table( t, jsout ) ) {
         debugmsg( "%s", loss.reason );
     }
+}
+
+auto forget_known_objects() -> void
+{
+    known_to_load().clear();
 }
 
 auto list_of_losses( const std::vector<lua_loss> &lost ) -> std::string

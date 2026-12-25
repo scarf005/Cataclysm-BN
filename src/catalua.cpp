@@ -348,6 +348,7 @@ void init_global_state_tables( lua_state &state, const std::vector<mod_id> &modl
 {
     sol::state &lua = state.lua;
     cata::lua_action_menu::clear_entries();
+    forget_known_objects();
 
     sol::table active_mods = lua.create_table();
     sol::table mod_runtime = lua.create_table();

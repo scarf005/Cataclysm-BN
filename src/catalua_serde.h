@@ -29,6 +29,9 @@ auto list_of_losses( const std::vector<lua_loss> &lost ) -> std::string;
 /// those values are lost.
 auto without_bare_numbers( std::string text ) -> std::string;
 
+/// Whether an object can be read again may depend on the mods. Call it when they change.
+auto forget_known_objects() -> void;
+
 // The same two for a caller that has no better name for the table. They tell what is lost.
 void serialize_lua_table( const sol::table &t, JsonOut &jsout );
 void deserialize_lua_table( sol::table t, JsonObject &obj );

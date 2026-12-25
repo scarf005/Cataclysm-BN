@@ -3393,6 +3393,30 @@ TEST_CASE("each type that can be saved is read again or left out of the save", "
     }
 }
 
+/// A mod can store thousands of them, and each save writes them again.
+TEST_CASE("an object is read back for the first save only", "[lua]") {
+    auto lua = make_lua_state();
+    cata::forget_known_objects();
+    // Reading an object makes a new one first.
+    auto made = 0;
+    const auto make = lua["Tripoint"]["new"].get<sol::protected_function>();
+    lua["Tripoint"] = lua.create_table_with("new", [&]() -> sol::object {
+        ++made;
+        return make().get<sol::object>();
+    });
+    auto t = lua.create_table_with("a", tripoint(1, 2, 3), "b", tripoint(4, 5, 6));
+    const auto data = serialize_table(t);
+    CHECK(made == 2);
+    CHECK(serialize_table(t) == data);
+    CHECK(made == 2);
+    t["b"] = tripoint(7, 8, 9);
+    CHECK(serialize_table(t) != data);
+    CHECK(made == 3);
+    cata::forget_known_objects();
+    serialize_table(t);
+    CHECK(made == 5);
+}
+
 TEST_CASE("catalua_table_serde", "[lua]") {
     sol::state lua = make_lua_state();
     sol::table t = lua.create_table();
