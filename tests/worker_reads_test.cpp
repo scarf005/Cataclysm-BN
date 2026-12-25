@@ -1,13 +1,20 @@
+#include "artifact.h"
+#include "avatar.h"
+#include "calendar.h"
 #include "cata_utility.h"
 #include "catalua/catalua_impl.h"
 #include "catch/catch.hpp"
 #include "clzones.h"
 #include "coordinates.h"
 #include "debug.h"
+#include "faction.h"
 #include "filesystem.h"
+#include "forked_process.h"
 #include "game.h"
+#include "game/mission.h"
 #include "init.h"
 #include "item.h"
+#include "item_factory.h"
 #include "json.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
@@ -18,6 +25,7 @@
 #include "map_helpers.h"
 #include "mapgen/omt_claim.h"
 #include "mapgen/shared_write.h"
+#include "npc.h"
 #include "options_helpers.h"
 #include "overmap/overmap.h"
 #include "overmap/overmap_place.h"
@@ -32,17 +40,18 @@
 #include "vehicle/vehicle.h"
 #include "world.h"
 
-#include <sqlite3.h>
-
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <functional>
 #include <future>
 #include <optional>
+#include <sqlite3.h>
 #include <sstream>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -117,6 +126,34 @@ auto set_terrain(overmapbuffer& buffer, const tripoint_abs_omt& pos, const std::
     buffer.ter_set(pos, turned.is_valid() ? turned.id() : oter_str_id(name).id());
 }
 
+/// The people on a square.
+auto people_at(overmapbuffer& buffer, const tripoint_abs_omt& pos) -> std::vector<character_id> {
+    auto found = std::vector<character_id>{};
+    for (const auto& who : buffer.get_overmap_npcs()) {
+        if (who->abs_omt_pos() == pos) { found.push_back(who->getID()); }
+    }
+    return found;
+}
+
+/// A thread pool as it is on a machine with one core, and a usual one at the end. The threads of
+/// the pools before have nothing to do and stay.
+struct pool_without_workers {
+    pool_without_workers() {
+        submap_loader.drain_lazy_loads();
+        forked_process::start_threads();
+        REQUIRE(get_thread_pool().num_workers() == 0);
+    }
+    pool_without_workers(const pool_without_workers&) = delete;
+    auto operator=(const pool_without_workers&) -> pool_without_workers& = delete;
+    ~pool_without_workers() {
+        submap_loader.discard_lazy_loads();
+        option.reset();
+        forked_process::start_threads();
+    }
+
+    std::optional<override_option> option{std::in_place, "MULTITHREADING_ENABLED", "false"};
+};
+
 } // namespace
 
 /// The private steps of a lazy job.
@@ -190,6 +227,66 @@ TEST_CASE("a write that the game shares stops only a worker's square", "[mapgen]
     CHECK_NOTHROW(require_game_thread("test"));
     const auto on_game_thread = worker_mapgen_scope(false);
     CHECK_NOTHROW(require_game_thread("test"));
+}
+
+/// Each function itself stops a map job, so that one which comes by a new path stops as well.
+TEST_CASE("what the whole game shares stops a map job that reaches it", "[mapgen][thread_pool]") {
+    clear_all_state();
+    auto& factions = *g->faction_manager_ptr;
+    const auto unread = faction_id("unread_by_map_jobs");
+    REQUIRE(factions.add_new_faction("unread", unread, faction_id("no_faction")) != nullptr);
+    const auto forget = on_out_of_scope([&] { factions.remove_faction(unread); });
+    auto& people = get_active_overmapbuffer();
+    const auto someone = get_avatar().getID();
+    const auto next = g->assign_mission_id();
+
+    const auto stops = [](const std::function<void()>& reach) {
+        return get_thread_pool()
+            .submit_returning([&] {
+                const auto job = worker_mapgen_scope(true);
+                try {
+                    reach();
+                } catch (const needs_game_thread&) { return true; }
+                return false;
+            })
+            .get();
+    };
+    CHECK(stops([] { g->assign_npc_id(); }));
+    CHECK(stops([] { g->assign_mission_id(); }));
+    CHECK(stops([&] { people.find_npc(someone); }));
+    CHECK(stops([&] { g->find_npc(someone); }));
+    CHECK(stops([] { mission::get_all_active(); }));
+    CHECK(stops([] { mission::find(1); }));
+    CHECK(stops([&] {
+        mission::reserve_new(mission_type_id("MISSION_GET_ANTIBIOTICS"), someone);
+    }));
+    CHECK(stops([] { new_artifact(); }));
+    CHECK(stops([] { new_natural_artifact(ARTPROP_NULL); }));
+    CHECK(stops([] { item_controller->create_artifact_id(); }));
+    CHECK(stops([&] { factions.get(unread); }));
+
+    CHECK(g->assign_mission_id() == next + 1);
+    // Whoever has read it once may read it anywhere.
+    REQUIRE(factions.get(unread) != nullptr);
+    CHECK_FALSE(stops([&] { factions.get(unread); }));
+}
+
+/// Several workers load saved squares, and an item without a definition gets one there.
+TEST_CASE("workers agree on the type of an item without a definition", "[item][thread_pool]") {
+    const auto lost = itype_id("lost_item_of_worker_reads_test");
+    REQUIRE_FALSE(lost.is_valid());
+    auto found = std::vector<const itype*>{};
+    capture_debugmsg_during([&] {
+        auto looks = std::vector<std::future<const itype*>>{};
+        for (auto i = 0; i < 32; ++i) {
+            looks.push_back(get_thread_pool().submit_returning([&] { return &lost.obj(); }));
+        }
+        for (auto& look : looks) { found.push_back(look.get()); }
+        drain_worker_thread_debugmsgs();
+    });
+    CHECK(found.front() != nullptr);
+    CHECK(std::ranges::all_of(found, [&](const auto* type) { return type == found.front(); }));
+    CHECK(lost.is_valid());
 }
 
 /// People and the liquid of tanks are shared by the whole game, so a worker keeps nothing of a
@@ -277,6 +374,113 @@ TEST_CASE("a stopped lazy job makes its square once", "[mapgen][thread_pool]") {
     check(40, [&](const tripoint_abs_omt& pos) { access::reap(dim.id, pos); });
     check(60, [&](const tripoint_abs_omt& pos) { access::finish(dim.id, pos); });
     check(80, [&](const tripoint_abs_omt&) { submap_loader.drain_lazy_loads(); });
+}
+
+/// The loader takes a job in a later turn. The square that the game thread then makes in its place
+/// was of that turn, and its items were younger than those that a worker had made.
+TEST_CASE("a square with people is as old as its job", "[mapgen][thread_pool]") {
+    clear_all_state();
+    const auto people = override_option("STATIC_NPC", "true");
+    const auto start = calendar::turn;
+    const auto pos = project_combine(point_abs_om(64, 44), tripoint_om_omt(30, 30, 0));
+    using access = submap_load_manager_test_access;
+    const auto make = [&](const bool as_job) {
+        const auto dim = worker_dimension("age");
+        const auto turn = restore_on_out_of_scope<time_point>(calendar::turn);
+        prepare_worker_reads(dim.overmaps(), pos);
+        set_terrain(dim.overmaps(), pos, "moonshine_still");
+        if (as_job) {
+            REQUIRE(access::start(dim.id, pos));
+            REQUIRE(access::ends(dim.id, pos, std::chrono::seconds(60)));
+            calendar::turn += 1_hours;
+            access::finish(dim.id, pos);
+            CHECK(calendar::turn == start + 1_hours);
+        } else {
+            REQUIRE(dim.squares().generate_omt(pos, {}).is_generated());
+        }
+        CHECK(people_at(dim.overmaps(), pos).size() == 1);
+        return saved(dim.squares(), pos);
+    };
+    CHECK(make(true) == make(false));
+}
+
+/// Workers end their squares in any order, and people got their ids in that order.
+TEST_CASE("people get the same ids whichever map job ends first", "[mapgen][thread_pool]") {
+    clear_all_state();
+    const auto people = override_option("STATIC_NPC", "true");
+    const auto first = GENERATE(0, 1);
+    CAPTURE(first);
+    const auto dim = worker_dimension("ids");
+    const auto places = std::array{
+        project_combine(point_abs_om(68, 44), tripoint_om_omt(30, 30, 0)),
+        project_combine(point_abs_om(68, 44), tripoint_om_omt(60, 30, 0)),
+    };
+    for (const auto& pos : places) {
+        prepare_worker_reads(dim.overmaps(), pos);
+        set_terrain(dim.overmaps(), pos, "moonshine_still");
+    }
+    using access = submap_load_manager_test_access;
+    for (const auto at : {first, 1 - first}) {
+        REQUIRE(access::start(dim.id, places[at]));
+        REQUIRE(access::ends(dim.id, places[at], std::chrono::seconds(60)));
+    }
+
+    submap_loader.drain_lazy_loads();
+
+    const auto west = people_at(dim.overmaps(), places[0]);
+    const auto east = people_at(dim.overmaps(), places[1]);
+    REQUIRE(west.size() == 1);
+    REQUIRE(east.size() == 1);
+    CHECK(east.front().get_value() == west.front().get_value() + 1);
+}
+
+/// Without workers the loader made a square at the start of its job.
+TEST_CASE("a pool without workers leaves a job for the loader as well", "[mapgen][thread_pool]") {
+    clear_all_state();
+    const auto people = override_option("STATIC_NPC", "true");
+    const auto pool = pool_without_workers{};
+    const auto dim = worker_dimension("alone");
+    const auto field = project_combine(point_abs_om(72, 44), tripoint_om_omt(30, 30, 0));
+    const auto still = project_combine(point_abs_om(72, 44), tripoint_om_omt(60, 30, 0));
+    prepare_worker_reads(dim.overmaps(), field);
+    prepare_worker_reads(dim.overmaps(), still);
+    set_terrain(dim.overmaps(), field, "field");
+    set_terrain(dim.overmaps(), still, "moonshine_still");
+    using access = submap_load_manager_test_access;
+
+    REQUIRE(access::start(dim.id, field));
+    REQUIRE(access::start(dim.id, still));
+    CHECK(access::pending() == 2);
+    CHECK(is_there(dim.squares(), field));
+    // The job stopped as one of a worker does.
+    CHECK_FALSE(is_there(dim.squares(), still));
+    CHECK(people_at(dim.overmaps(), still).empty());
+
+    access::next_turn();
+    CHECK(access::pending() == 0);
+    CHECK(is_there(dim.squares(), still));
+    CHECK(people_at(dim.overmaps(), still).size() == 1);
+}
+
+TEST_CASE("a save takes the map jobs that are still open", "[mapgen][save][thread_pool]") {
+    clear_all_state();
+    const auto people = override_option("STATIC_NPC", "true");
+    const auto dim = worker_dimension("open");
+    const auto pos = project_combine(point_abs_om(76, 44), tripoint_om_omt(30, 30, 0));
+    prepare_worker_reads(dim.overmaps(), pos);
+    set_terrain(dim.overmaps(), pos, "moonshine_still");
+    using access = submap_load_manager_test_access;
+    REQUIRE(access::start(dim.id, pos));
+
+    REQUIRE(g->save(false));
+
+    CHECK(access::pending() == 0);
+    REQUIRE(is_there(dim.squares(), pos));
+    CHECK(people_at(dim.overmaps(), pos).size() == 1);
+    const auto made = saved(dim.squares(), pos);
+    dim.squares().unload_omt(pos, false);
+    REQUIRE(dim.squares().preload_omt(pos));
+    CHECK(saved(dim.squares(), pos) == made);
 }
 
 /// load_or_plan() reads saved squares on workers without the overmaps around them.
@@ -548,7 +752,9 @@ TEST_CASE("a square that the server fails to read once is not made anew", "[mapg
     // What load_or_generate does, with a table that is away only for the load.
     REQUIRE(run("ALTER TABLE files RENAME TO files_away") == SQLITE_OK);
     auto* found = static_cast<submap*>(nullptr);
-    const auto message = capture_debugmsg_during([&] { found = dim.squares().lookup_submap(base); });
+    const auto message = capture_debugmsg_during([&] {
+        found = dim.squares().lookup_submap(base);
+    });
     REQUIRE(run("ALTER TABLE files_away RENAME TO files") == SQLITE_OK);
     CHECK(message.find("Failed to") != std::string::npos);
     if (found == nullptr) { dim.squares().generate_omt(pos, {}); }
@@ -559,9 +765,10 @@ TEST_CASE("a square that the server fails to read once is not made anew", "[mapg
     CHECK(saved(dim.squares(), pos) == before);
 }
 
-/// A save waits for the jobs of the queued squares. A job that the server fails must not stop it, and
-/// must leave nothing behind that the next turn trips over.
-TEST_CASE("a job that cannot read its square leaves the next turn whole", "[mapgen][save][thread_pool]") {
+/// A save waits for the jobs of the queued squares. A job that the server fails must not stop it,
+/// and must leave nothing behind that the next turn trips over.
+TEST_CASE(
+    "a job that cannot read its square leaves the next turn whole", "[mapgen][save][thread_pool]") {
     clear_all_state();
     if (get_thread_pool().num_workers() == 0) { return; }
     const auto dim = worker_dimension("unread_job");

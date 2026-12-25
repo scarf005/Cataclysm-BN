@@ -33,10 +33,14 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <functional>
+#include <future>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace {
 
@@ -113,6 +117,50 @@ TEST_CASE("a death that is not saved gets no memorial", "[save][death]") {
     CHECK(std::ranges::none_of(files, [](const auto& entry) {
         return entry.path().extension() == ".txt";
     }));
+}
+
+namespace {
+
+/// The jobs of the map loader are private.
+auto& death_map_jobs(submap_load_manager& loader);
+template <auto Member> struct open_death_map_jobs {
+    friend auto& death_map_jobs(submap_load_manager& loader) { return loader.*Member; }
+};
+template struct open_death_map_jobs<&submap_load_manager::lazy_omt_futures_>;
+
+/// Adds a job that does this once the loader waits for it.
+template <typename Key, typename Result>
+auto add_job(std::map<Key, std::future<Result>>& jobs, const Key& key, std::function<void()> work)
+    -> void {
+    jobs.emplace(key, std::async(std::launch::deferred, [work = std::move(work)] {
+                     work();
+                     return Result{};
+                 }));
+}
+
+} // namespace
+
+/// A death walked the people and the missions while map jobs still ran.
+TEST_CASE("a death waits for the map jobs before it touches the world", "[save][death]") {
+    clear_all_state();
+    g->place_player_overmap(tripoint_abs_omt::zero());
+    const auto game_end = end_of_game{};
+    const auto keep_world = override_option("WORLD_END", "keep");
+    spawn_test_monster("mon_zombie", g->u.bub_pos() + tripoint_rel_ms(5, 0, 0));
+    REQUIRE(g->num_creatures() > 1);
+    auto creatures_at_job = size_t{0};
+    add_job(death_map_jobs(submap_loader),
+            {g->m.get_bound_dimension(), g->u.abs_omt_pos() + tripoint_rel_omt(40, 40, 0)},
+            [&] { creatures_at_job = g->num_creatures(); });
+
+    const auto screen = screen_guard{};
+    g->uquit = QUIT_DIED;
+    open_stack([] { g->cleanup_at_end(); },
+               [](const snapshot_t&, const screen_view&) {
+                   return input_event(KEY_ESCAPE, input_event_t::keyboard);
+               });
+
+    CHECK(creatures_at_job > 1);
 }
 
 namespace {

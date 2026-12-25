@@ -13,7 +13,6 @@
 #include "map/submap_load_manager.h"
 #include "mapgen/mapgen_async.h"
 #include "state_helpers.h"
-#include "thread_pool.h"
 
 #include <algorithm>
 #include <exception>
@@ -178,11 +177,10 @@ TEST_CASE("a map job keeps its hooks until the loader takes it", "[map][lazy_bor
     });
     loader.update();
     auto& jobs = border_jobs(loader);
-    // Without workers the loader makes the square itself.
-    if (get_thread_pool().num_workers() > 0) { REQUIRE_FALSE(jobs.empty()); }
+    REQUIRE_FALSE(jobs.empty());
     for (const auto& [key, job] : jobs) { job.wait(); }
     run_deferred_mapgen_hooks();
-    if (get_thread_pool().num_workers() > 0) { CHECK(border.applied().empty()); }
+    CHECK(border.applied().empty());
 
     loader.drain_lazy_loads();
 
