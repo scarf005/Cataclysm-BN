@@ -316,6 +316,9 @@ class game : public submap_load_listener
          */
         const dimension_info *get_current_dimension_info() const;
 
+        /** The same for any dimension. */
+        const dimension_info *get_dimension_info( const dimension_id &dim_id ) const;
+
         /**
          * Retrieve the save prefix for the current dimension.
          * Equivalent to current_dimension_id_.

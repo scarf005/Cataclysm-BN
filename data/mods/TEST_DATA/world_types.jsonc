@@ -1,0 +1,10 @@
+[
+  {
+    "type": "world_type",
+    "id": "test_desert_world",
+    "name": { "str": "Test desert" },
+    "description": { "str": "Its region is not the default one." },
+    "region_settings": "desert_test",
+    "save_prefix": "test_desert_world_",
+  },
+]

@@ -16,6 +16,7 @@
 #include "fluid_grid.h"
 #include "fstream_utils.h"
 #include "game.h"
+#include "game/dimension_world_type.h"
 #include "game/world_type.h"
 #include "init.h"
 #include "json.h"
@@ -767,8 +768,12 @@ void overmap_special::load(const JsonObject& jo, const std::string& src) {
 }
 // *** BEGIN overmap FUNCTIONS ***
 overmap::overmap(const point_abs_om& p, const dimension_id& dim_id): loc(p), dimension_id_(dim_id) {
-    // Try to use current_region_type if set, otherwise fall back to DEFAULT_REGION option
     std::string rsettings_id = get_overmapbuffer(dimension_id_).current_region_type;
+    // Only entering a dimension sets it.
+    if (rsettings_id.empty()) {
+        const auto type = world_type_of(dimension_id_);
+        if (type.is_valid()) { rsettings_id = type->region_settings_id; }
+    }
 
     // If current_region_type is empty or "default", use the DEFAULT_REGION option
     if (rsettings_id.empty() || rsettings_id == "default") {
@@ -875,12 +880,10 @@ auto overmap::populate(const dimension_id& dim_id) -> void {
 void overmap::generate(const dimension_id& dim_id) {
     if (g->gametype() == special_game_type::DEFENSE) { return; }
     // Bounded pocket dimensions place their own specials.
-    if (const dimension_info* dim = g->get_current_dimension_info()) {
-        if (dim->pocket_info.has_value()
-            || (dim->world_type.is_valid() && !dim->world_type.obj().generate_overmap)) {
-            return;
-        }
-    }
+    const auto* const dim = g->get_dimension_info(dim_id);
+    if (dim && dim->pocket_info.has_value()) { return; }
+    const auto type = world_type_of(dim_id);
+    if (type.is_valid() && !type->generate_overmap) { return; }
 
     auto& buffer = get_overmapbuffer(dim_id);
     auto neighbors = nlohmann::json::object();
