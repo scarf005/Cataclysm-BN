@@ -76,7 +76,8 @@ TEST_CASE("gives_monster_plans_the_same_random_numbers_on_any_thread", "[monster
     REQUIRE(std::ranges::contains(serial, false));
     CHECK(plan_aggro({.monsters = ants, .lure_tiles = lure_tiles, .parallel = true}) == serial);
     auto other_thread = std::vector<bool>{};
-    std::thread([&]() {
+    std::thread([&, turn = calendar::turn]() {
+        calendar::turn = turn;
         rng_set_worker_seed(7);
         other_thread = plan_aggro({.monsters = ants, .lure_tiles = lure_tiles});
     }).join();

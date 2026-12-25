@@ -80,7 +80,7 @@ class cata_thread_pool
             return queue_.size();
         }
 
-        /** Enqueue a callable for execution on a worker thread. */
+        /** Enqueue a callable for execution on a worker thread. It sees the calendar::turn of now. */
         void submit( std::function<void()> task );
 
         /**

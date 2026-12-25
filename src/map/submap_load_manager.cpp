@@ -473,8 +473,8 @@ auto submap_load_manager::start_lazy_omt_job(const omt_key& key) -> lazy_omt_sta
     auto& mb = MAPBUFFER_REGISTRY.get(key.first);
     if (is_omt_zlevel_loaded(mb, key.second)) { return {}; }
 
-    // During a replay, load on this thread. A worker can read the turn while this thread advances
-    // it, so the map could get the turn before or after.
+    // During a replay, load on this thread. The squares then come at the same point of the turn on
+    // any machine.
     if (get_thread_pool().num_workers() == 0 || replay::active()
         || is_any_omt_zlevel_loaded(mb, key.second)) {
         auto result = load_lazy_omt_zlevel_data(

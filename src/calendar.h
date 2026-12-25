@@ -148,7 +148,9 @@ std::string name_season( season_type s );
 const extern time_point &start_of_cataclysm;
 const extern time_point &start_of_game;
 const extern season_type &initial_season;
-extern time_point turn;
+/// The turn it is on this thread. A task of the thread pool sees the turn at which it was submitted,
+/// also if the game goes on meanwhile. Any other new thread starts at turn 0 and sets its own.
+extern constinit thread_local time_point turn;
 
 extern calendar_config config;
 

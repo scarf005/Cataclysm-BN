@@ -5,6 +5,7 @@
 #include <memory>
 #include <thread>
 
+#include "calendar.h"
 #include "crash.h"
 #include "forked_process.h"
 #include "options.h"
@@ -76,9 +77,14 @@ void cata_thread_pool::worker_loop()
 
 void cata_thread_pool::submit( std::function<void()> task )
 {
+    // The task can run after this thread has gone on to later turns.
+    auto at_this_turn = [turn = calendar::turn, task = std::move( task )]() {
+        calendar::turn = turn;
+        task();
+    };
     {
         std::lock_guard<std::mutex> lock( mutex_ );
-        queue_.push_back( std::move( task ) );
+        queue_.emplace_back( std::move( at_this_turn ) );
     }
     cv_.notify_one();
 }
