@@ -3,6 +3,7 @@
 #include "coordinates.h"
 #include "filesystem.h"
 #include "game.h"
+#include "game/mission.h"
 #include "overmap/overmap_notes.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
@@ -33,6 +34,8 @@ format_world::~format_world() {
 auto format_world::open(WORLDINFO& next) -> void {
     clear_all_state();
     forget_overmaps();
+    // No NPC is left who could hold one.
+    mission::clear_all();
     overmap_notes::forget_changed();
     world_generator->set_active_world(&next);
     g->get_active_world()->allow_saves();

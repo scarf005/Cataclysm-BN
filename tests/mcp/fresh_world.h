@@ -12,7 +12,7 @@ struct format_world {
     format_world(const format_world&) = delete;
     auto operator=(const format_world&) -> format_world& = delete;
     ~format_world();
-    /// The overmaps and unsaved notes of one world mean nothing in another.
+    /// The overmaps, missions and unsaved notes of one world mean nothing in another.
     static auto open(WORLDINFO& next) -> void;
 
     WORLDINFO* before;
