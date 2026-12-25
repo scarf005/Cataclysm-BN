@@ -163,62 +163,68 @@ struct stored_by_mod {
 
 /// Defaults stood in for such a file, and the next save wrote them over it. Or every save failed.
 TEST_CASE("a load does not start without a file of the world", "[save][load][unread_files]") {
-    const auto name =
-        GENERATE(as<std::string>{}, ".sav", "master.gsav", "dimension_data.gsav", "artifacts.gsav",
-                 "lua_state.json", "mods.json", ".log", "worldoptions.json");
-    const auto held = GENERATE(true, false);
-    CAPTURE(name, held);
     const auto own = saved_game();
-    const auto path = own.file(name);
-    if (!file_exist(path)) { put(path, name == "artifacts.gsav" ? "[]" : "{}"); }
-    const auto good = bytes(path);
     auto& you = get_avatar();
     you.name = "playing";
-    if (!held) {
-        // As after a power cut.
-        put(path, "[{ broken");
-        if (name == ".log" || name == "worldoptions.json") {
-            // These cost no progress, and the next save keeps a copy.
-            CHECK(g->get_active_world()->ready_to_load(you.get_save_id()));
-            return;
+    const auto is_ready = [&] { return g->get_active_world()->ready_to_load(you.get_save_id()); };
+    for (const auto* const name :
+         {".sav", "master.gsav", "dimension_data.gsav", "artifacts.gsav", "lua_state.json",
+          "mods.json", ".log", "worldoptions.json"}) {
+        const auto path = own.file(name);
+        const auto file = fs::path(path).filename().string();
+        if (!file_exist(path)) { put(path, file == "artifacts.gsav" ? "[]" : "{}"); }
+        const auto good = bytes(path);
+        // These cost no progress, and the next save keeps a copy.
+        const auto can_break = file.ends_with(".log") || file == "worldoptions.json";
+        for (const auto held : {true, false}) {
+            CAPTURE(name, held);
+            // As after a power cut.
+            const auto text = held ? good : "[{ broken";
+            put(path, text);
+            if (!held && can_break) {
+                CHECK(is_ready());
+            } else {
+                const auto holder = held ? std::make_unique<held_file>(path) : nullptr;
+                CHECK(popups_of(quickload).contains(file));
+                // The game goes on as it was.
+                CHECK(you.name == "playing");
+            }
+            CHECK(bytes(path) == text);
+            put(path, good);
+            CHECK(is_ready());
         }
     }
-    {
-        const auto holder = held ? std::make_unique<held_file>(path) : nullptr;
-        CHECK(popups_of(quickload).contains(fs::path(path).filename().string()));
-        // The game goes on as it was.
-        CHECK(you.name == "playing");
-    }
-    CHECK(bytes(path) == (held ? good : "[{ broken"));
-    put(path, good);
+    // The load was refused before it changed anything, so one load is enough for all files.
     quickload();
     CHECK(you.name == "saved");
     CHECK(g->save(false));
 }
 
 TEST_CASE("a file that is lost after the check stops the load", "[save][load][unread_files]") {
-    const auto name =
-        GENERATE(as<std::string>{}, ".sav", "master.gsav", "dimension_data.gsav", "lua_state.json",
-                 ".log", ".log.jsonl");
-    CAPTURE(name);
     const auto own = saved_game();
-    const auto path = own.file(name);
-    if (!file_exist(path)) { put(path, "{}"); }
-    const auto good = bytes(path);
-    const auto save = save_t::from_save_id(get_avatar().get_save_id());
+    const auto id = get_avatar().get_save_id();
+    const auto save = save_t::from_save_id(id);
     auto* const world = g->get_active_world();
-    REQUIRE(world->ready_to_load(get_avatar().get_save_id()));
-    world->reopen();
-    {
-        const auto holder = held_file(path);
-        CHECK(capture_debugmsg_during([&] {
-                  CHECK_FALSE(g->load(save));
-              }).contains(fs::path(path).filename().string()));
-        CHECK(popups_of([] { CHECK_FALSE(g->save(false)); }).contains("Thegameisnotsaved"));
+    for (const auto* const name :
+         {".sav", "master.gsav", "dimension_data.gsav", "lua_state.json", ".log", ".log.jsonl"}) {
+        CAPTURE(name);
+        const auto path = own.file(name);
+        if (!file_exist(path)) { put(path, "{}"); }
+        const auto good = bytes(path);
+        REQUIRE(world->ready_to_load(id));
+        world->reopen();
+        {
+            const auto holder = held_file(path);
+            CHECK(capture_debugmsg_during([&] {
+                      CHECK_FALSE(g->load(save));
+                  }).contains(fs::path(path).filename().string()));
+            CHECK(popups_of([] { CHECK_FALSE(g->save(false)); }).contains("Thegameisnotsaved"));
+        }
+        CHECK(bytes(path) == good);
+        world->reopen();
+        // Each file stops the load at another place. The next one needs a whole game again.
+        REQUIRE(g->load(save));
     }
-    CHECK(bytes(path) == good);
-    world->reopen();
-    CHECK(g->load(save));
 }
 
 /// The save wrote such values, and no load could read the file again.
