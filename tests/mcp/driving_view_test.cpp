@@ -7,6 +7,8 @@
 #include "client_screen_support.h"
 #include "cursesdef.h"
 #include "engine_client/engine_client_contract.h"
+#include "engine_client/engine_client_state.h"
+#include "engine_client/engine_client_world.h"
 #include "game.h"
 #include "game_client/client_memory.h"
 #include "game_client/shown_map.h"
@@ -160,6 +162,50 @@ TEST_CASE("driver_stays_on_the_map_when_the_client_zooms_in", "[driving_view]") 
         on_road.drive(fast);
         CHECK(g->driving_view_offset.x > 15);
     }
+}
+
+TEST_CASE("a_smaller_map_keeps_the_shift_that_the_player_made", "[driving_view]") {
+    const auto on_road = driver(0_degrees);
+    game_ui::resize_terrain_window({49, 33});
+    on_road.drive(fast);
+    const auto shift = point(5, -3);
+    get_avatar().view_offset += tripoint_rel_ms(shift.x, shift.y, 0);
+    read_map([] { game_ui::resize_terrain_window({15, 19}); });
+    CHECK(squares_to_edge({15, 19}) == 2);
+    CHECK(get_avatar().view_offset.xy().raw() == shift + g->driving_view_offset);
+}
+
+TEST_CASE("a_smaller_map_moves_the_view_during_the_key_poll_of_an_activity", "[driving_view]") {
+    const auto on_road = driver(0_degrees);
+    game_ui::resize_terrain_window({49, 33});
+    on_road.drive(fast);
+    // The context and the timeout with which an activity polls for keys.
+    auto ctxt = get_default_mode_input_context();
+    game_client::memory::set_input_provider([](const int /*timeout*/) {
+        game_ui::resize_terrain_window({15, 19});
+        CHECK(squares_to_edge({15, 19}) == 2);
+        return input_event(0, input_event_t::timeout);
+    });
+    ctxt.handle_input(0);
+    CHECK(squares_to_edge({15, 19}) == 2);
+}
+
+TEST_CASE("published_view_follows_the_driver_after_look_closes", "[driving_view]") {
+    const auto on_road = driver(0_degrees);
+    game_ui::resize_terrain_window({49, 33});
+    on_road.drive(fast);
+    look([] { game_ui::resize_terrain_window({15, 19}); });
+    read_map([] {
+        const auto state = engine_client::world::capture_world();
+        REQUIRE(state.view);
+        REQUIRE(state.avatar);
+        // The client shows the middle of this view.
+        const auto middle = point(
+            state.view->min.x + engine_window.x / 2, state.view->min.y + engine_window.y / 2);
+        const auto ahead = middle - point(state.avatar->at.x, state.avatar->at.y);
+        CHECK(ahead == g->driving_view_offset);
+        CHECK(squares_to_edge({15, 19}) == 2);
+    });
 }
 
 TEST_CASE(
