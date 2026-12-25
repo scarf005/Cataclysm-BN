@@ -5,6 +5,7 @@
 #include "calendar.h"
 #include "cata_cartesian_product.h"
 #include "clzones.h"
+#include "debug.h"
 #include "engine_client/calculation.h"
 #include "game/map_constants.h"
 #include "game_client/loading_ui_client.h"
@@ -25,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <future>
 #include <map>
 #include <ranges>
@@ -426,6 +428,23 @@ auto submap_load_manager::finish_lazy_omt_job(const omt_key& key) -> bool {
     return generated;
 }
 
+namespace {
+
+/// Call in a catch block. The first error is kept, to be thrown once all jobs are done.
+auto keep_first_failure(std::exception_ptr& first) -> void {
+    if (!first) {
+        first = std::current_exception();
+        return;
+    }
+    try {
+        throw;
+    } catch (const std::exception& err) {
+        DebugLog(DL::Error, DC::Map) << "Another map job failed: " << err.what();
+    } catch (...) { DebugLog(DL::Error, DC::Map) << "Another map job failed"; }
+}
+
+} // namespace
+
 auto submap_load_manager::reap_lazy_omt_jobs() -> void {
     ZoneScopedN("slm_lazy_z_reap");
     auto generated = false;
@@ -708,15 +727,29 @@ void submap_load_manager::drain_lazy_loads() {
     assert(!is_pool_worker_thread());
     auto generated = false;
     auto generated_omt_columns = horizontal_omt_set{};
-    std::ranges::for_each(lazy_omt_futures_, [&](auto& entry) {
-        auto result = complete_lazy_omt_result_on_main_thread(entry.first, entry.second.get());
-        if (result.generated()) {
-            generated = true;
-            generated_omt_columns.emplace(entry.first.first, entry.first.second.xy());
-        }
-    });
-    lazy_omt_futures_.clear();
+    // No worker may still run when this returns, also for a caller inside the loop below.
+    for (auto& [key, future] : lazy_omt_futures_) { future.wait(); }
+    auto finished = std::exchange(lazy_omt_futures_, {});
+    auto failure = std::exception_ptr{};
+    for (auto& [key, future] : finished) {
+        try {
+            auto result = complete_lazy_omt_result_on_main_thread(key, future.get());
+            if (result.generated()) {
+                generated = true;
+                generated_omt_columns.emplace(key.first, key.second.xy());
+            }
+        } catch (...) { keep_first_failure(failure); }
+    }
     if (generated) { run_deferred_mapgen_hooks_and_omt_post_passes(generated_omt_columns); }
+    if (failure) { std::rethrow_exception(failure); }
+}
+
+auto submap_load_manager::discard_lazy_loads() noexcept -> void {
+    try {
+        drain_lazy_loads();
+    } catch (const std::exception& err) {
+        DebugLog(DL::Error, DC::Map) << "A map job failed: " << err.what();
+    } catch (...) { DebugLog(DL::Error, DC::Map) << "A map job failed"; }
 }
 
 auto submap_load_manager::update(bool defer_lazy_border_work) -> void {

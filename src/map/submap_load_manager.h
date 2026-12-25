@@ -103,8 +103,14 @@ public:
      * Must be called before saving the game, switching dimensions, or
      * shutting down the thread pool so that no worker holds raw submap
      * pointers across those operations.
+     *
+     * Throws the first error of a task, once all of them are done.
      */
     void drain_lazy_loads();
+
+    /// drain_lazy_loads() before the squares are dropped. An error of a task is only logged,
+    /// because nobody needs its square, and a destructor may call this.
+    auto discard_lazy_loads() noexcept -> void;
 
     /// Load the squares of these columns that a save has, and let exp-server make the others, all
     /// at once. What it makes is not on the map yet: mapbuffer::generate_omt() takes it.

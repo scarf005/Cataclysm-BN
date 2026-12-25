@@ -216,7 +216,7 @@ void worldfactory::set_active_world( WORLDINFO *new_world )
                                    new_world->folder_path() : "NULL" );
 
     // A start or a load that failed leaves workers that still read the world that closes here.
-    submap_loader.drain_lazy_loads();
+    submap_loader.discard_lazy_loads();
 
     if( new_world ) {
         get_options().set_world_options( &new_world->WORLD_OPTIONS );

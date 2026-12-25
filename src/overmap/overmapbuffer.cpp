@@ -305,7 +305,7 @@ auto overmapbuffer::loaded_overmaps() -> std::vector<overmap*> {
 
 void overmapbuffer::clear() {
     // Workers that make squares read the overmaps, and need this lock to end.
-    submap_loader.drain_lazy_loads();
+    submap_loader.discard_lazy_loads();
     write_lock<std::shared_mutex> _l(mutex);
 
     overmaps.clear();

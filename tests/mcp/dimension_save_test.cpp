@@ -2,9 +2,11 @@
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "catch/catch.hpp"
+#include "client_screen_support.h"
 #include "coordinates.h"
 #include "creature_tracker.h"
 #include "debug.h"
+#include "debug_log_capture.h"
 #include "dimension_info.h"
 #include "filesystem.h"
 #include "fluid_grid.h"
@@ -41,14 +43,34 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
+#include <map>
 #include <ostream>
 #include <ranges>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace {
+
+/// The jobs of the map loader are private; the explicit instantiation reaches them without changing
+/// the game's headers.
+auto& lazy_jobs(submap_load_manager& loader);
+template <auto Member> struct open_lazy_jobs {
+    friend auto& lazy_jobs(submap_load_manager& loader) { return loader.*Member; }
+};
+template struct open_lazy_jobs<&submap_load_manager::lazy_omt_futures_>;
+
+/// A job for `jobs` that ended with an error.
+template <typename Key, typename Result>
+auto failed_job(const std::map<Key, std::future<Result>>& /*jobs*/, const std::string& error)
+    -> std::future<Result> {
+    auto job = std::promise<Result>{};
+    job.set_exception(std::make_exception_ptr(std::runtime_error(error)));
+    return job.get_future();
+}
 
 /// A fresh world and a second dimension in it, with the player at home.
 struct two_dimensions {
@@ -695,6 +717,47 @@ TEST_CASE("no worker still makes a square of a world that closes", "[dimension][
     g->get_active_world()->allow_saves();
 
     CHECK(drained);
+}
+
+/// A worker met a square that it could not read. The menu closes the world in a destructor, where
+/// an error ends the game. A save tells the error once, and the next save goes through.
+TEST_CASE("a map job that failed ends neither the menu nor the saves", "[dimension][save]") {
+    using namespace client_screen_test;
+    clear_all_state();
+    const auto place = format_world(save_format::V2_COMPRESSED_SQLITE3);
+    auto& jobs = lazy_jobs(submap_loader);
+    const auto fail_job = [&] {
+        jobs.insert_or_assign(
+            {dimension_id(), tripoint_abs_omt(500, 500, 0)}, failed_job(jobs, "broken square"));
+    };
+    auto* const open = world_generator->active_world->info;
+
+    fail_job();
+    const auto errors = capture_debug_errors_during([&] {
+        CHECK_NOTHROW(world_generator->set_active_world(nullptr));
+    });
+    CHECK_THAT(errors, Catch::Matchers::Contains("broken square"));
+    CHECK(jobs.empty());
+    jobs.clear();
+    world_generator->set_active_world(open);
+    g->get_active_world()->allow_saves();
+
+    fail_job();
+    auto told = std::string{};
+    auto saved = true;
+    {
+        const auto screen = screen_guard{};
+        open_stack([&] { saved = g->save(false); },
+                   [&](const snapshot_t&, const engine_client::screen_view&) {
+                       told += top_json().dump();
+                       return input_event(KEY_ESCAPE, input_event_t::keyboard);
+                   });
+    }
+    CHECK_FALSE(saved);
+    CHECK_THAT(told, Catch::Matchers::Contains("broken square"));
+    CHECK(jobs.empty());
+    jobs.clear();
+    CHECK(g->save(false));
 }
 
 /// The other half of the test below, run by it in a process of its own.

@@ -13,7 +13,7 @@
 void exit_handler( int status )
 {
     // A worker that still makes a map reads the data.
-    submap_loader.drain_lazy_loads();
+    submap_loader.discard_lazy_loads();
     DynamicDataLoader::get_instance().unload_data();
     // Not in the destructor of a global: this thread has no connection to the server by then.
     if( world_generator ) {

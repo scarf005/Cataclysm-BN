@@ -1767,7 +1767,7 @@ bool game::cleanup_at_end()
 
     // A worker that still makes a map would read the data that is unloaded below. Only a save has
     // waited for them already.
-    submap_loader.drain_lazy_loads();
+    submap_loader.discard_lazy_loads();
 
     // Clear dimension tracking state before clearing MAPBUFFER and item types.
     // Metadata must be cleared so stale pointers are not accessed after unload_data().
@@ -16800,7 +16800,7 @@ void game::quickload()
 
     if( active_world->info->save_exists( save_t::from_save_id( u.get_save_id() ) ) ) {
         // Their squares would belong to the game that ends here.
-        submap_loader.drain_lazy_loads();
+        submap_loader.discard_lazy_loads();
         try {
             // First, because a failure must leave the game as it is.
             active_world->reopen();
