@@ -140,8 +140,7 @@ struct portal_to_garage {
         const auto at = get_avatar().bub_pos() + tripoint_rel_ms(2, 0, 0);
         here.furn_set(at, furn_str_id("test_f_gate_node"));
         socket = {.dim = dimension_id(), .pos = map_local_to_abs(here, at)};
-        power_link::connect(socket, {.dim = far, .pos = project_to<coords::ms>(garage)});
-        load();
+        connect();
     }
     portal_to_garage(const portal_to_garage&) = delete;
     auto operator=(const portal_to_garage&) -> portal_to_garage& = delete;
@@ -154,6 +153,10 @@ struct portal_to_garage {
         clear_all_state();
     }
 
+    auto connect() const -> void {
+        power_link::connect(socket, {.dim = far, .pos = project_to<coords::ms>(garage)});
+        load();
+    }
     static auto load() -> void {
         submap_loader.update();
         submap_loader.drain_lazy_loads();
@@ -353,92 +356,86 @@ TEST_CASE("a reset dimension keeps no liquid", "[dimension][save][fluid]") {
 
 /// Travel wrote only the dimension that was left, and then dropped the overmaps of the other
 /// one. What a power portal had made there was gone.
-TEST_CASE("travel keeps what mapgen put in the other end of a power portal", "[dimension][save]") {
+///
+/// Both steps share a world, which takes most of the time to make.
+TEST_CASE("travel keeps what a power portal has at its other end", "[dimension][save]") {
     clear_all_state();
     const auto portal = portal_to_garage();
-    REQUIRE(portal.bandits() == 2);
-    REQUIRE(portal.squares().size() == 4);
-    portal.squares().front()->get_items({1, 1}).push_back(item::spawn("test_rock"));
-    const auto items = items_in(portal.squares());
-
-    REQUIRE(portal.visit());
-
-    CHECK(portal.bandits() == 2);
-    CHECK(items_in(portal.squares()) == items);
-    cata_printf("items in the far garage: %zu\n", items);
-    // A save that has the NPCs of a square and not the square would make it, and them, again.
-    CHECK(g->get_active_world()->read_map_omt(portal.far.str(), portal.garage, [](JsonIn&) {}));
-}
-
-/// Pausing the portal unloads the far area, and its monsters go to the overmap.
-TEST_CASE("travel keeps a monster that a paused power portal unloads", "[dimension][save]") {
-    clear_all_state();
-    const auto portal = portal_to_garage();
-    auto monsters = [&] {
-        auto found = 0;
-        for (const auto& one :
-             MAPBUFFER_REGISTRY.get(portal.far).creature_tracker().get_monsters_list()) {
-            found += one && !one->is_dead() && one->unique_name == "tagged";
-        }
-        return found;
-    };
     {
-        const auto zombie = make_shared_fast<monster>(mtype_id("mon_zombie"));
-        zombie->unique_name = "tagged";
-        zombie->set_dimension(portal.far);
-        zombie->spawn(
-            abs_to_map_local(get_map(), project_to<coords::ms>(portal.garage) + point_rel_ms(3, 3)));
-        REQUIRE(MAPBUFFER_REGISTRY.get(portal.far).creature_tracker().add(zombie));
-    }
-    REQUIRE(monsters() == 1);
-    power_link::set_paused(portal.socket, true);
-    portal_to_garage::load();
-    REQUIRE(monsters() == 0);
-
-    REQUIRE(portal.visit());
-
-    CHECK(monsters() == 1);
-}
-
-/// The squares of the far area stay in memory over the travel, with what is in them.
-TEST_CASE("travel keeps the items and vehicles of a loaded portal area", "[dimension][save]") {
-    clear_all_state();
-    const auto portal = portal_to_garage();
-    const auto spot = project_to<coords::ms>(portal.garage) + point_rel_ms(12, 12);
-    const auto vehicles = [&] {
-        auto count = size_t{0};
-        for (auto* const sm : portal.squares()) { count += sm->vehicles.size(); }
-        return count;
-    };
-    {
-        auto area = map{2};
-        area.bind_dimension(portal.far);
-        area.load(project_to<coords::sm>(portal.garage).xy(), false);
-        const auto at = abs_to_map_local(area, spot);
-        // The garage's mapgen parks vehicles of a random kind, which can reach the spot.
-        for (auto* const sm : portal.squares()) {
-            while (!sm->vehicles.empty()) { area.destroy_vehicle(sm->vehicles.front().get()); }
-        }
-        REQUIRE(vehicles() == 0);
-        // Room for the item and the bicycle, whatever terrain mapgen put there.
-        for (auto dx = -3; dx <= 3; ++dx) {
-            for (auto dy = -3; dy <= 3; ++dy) {
-                area.ter_set(at + point(dx, dy), ter_str_id("t_pavement"));
-                area.furn_set(at + point(dx, dy), furn_str_id("f_null"));
+        INFO("what mapgen put there, an item and a vehicle, on squares that stay in memory");
+        CHECK(portal.bandits() == 2);
+        CHECK(portal.squares().size() == 4);
+        const auto spot = project_to<coords::ms>(portal.garage) + point_rel_ms(12, 12);
+        const auto vehicles = [&] {
+            auto count = size_t{0};
+            for (auto* const sm : portal.squares()) { count += sm->vehicles.size(); }
+            return count;
+        };
+        {
+            auto area = map{2};
+            area.bind_dimension(portal.far);
+            area.load(project_to<coords::sm>(portal.garage).xy(), false);
+            const auto at = abs_to_map_local(area, spot);
+            // The garage's mapgen parks vehicles of a random kind, which can reach the spot.
+            for (auto* const sm : portal.squares()) {
+                while (!sm->vehicles.empty()) { area.destroy_vehicle(sm->vehicles.front().get()); }
             }
+            CHECK(vehicles() == 0);
+            // Room for the item and the bicycle, whatever terrain mapgen put there.
+            for (auto dx = -3; dx <= 3; ++dx) {
+                for (auto dy = -3; dy <= 3; ++dy) {
+                    area.ter_set(at + point(dx, dy), ter_str_id("t_pavement"));
+                    area.furn_set(at + point(dx, dy), furn_str_id("f_null"));
+                }
+            }
+            area.add_item_or_charges(at, item::spawn("test_rock"));
+            CHECK(
+                area.add_vehicle(vproto_id("bicycle_test"), at + point_south, 0_degrees, 0, 0, false)
+                != nullptr);
         }
-        area.add_item_or_charges(at, item::spawn("test_rock"));
-        REQUIRE(
-            area.add_vehicle(vproto_id("bicycle_test"), at + point_south, 0_degrees, 0, 0, false));
+        CHECK(get_option<int>("POWER_PORTAL_LOAD_RADIUS") == 3);
+        const auto items = items_in(portal.squares());
+        CHECK(items > 0);
+        CHECK(vehicles() == 1);
+
+        CHECK(portal.visit());
+
+        CHECK(portal.bandits() == 2);
+        CHECK(items_in(portal.squares()) == items);
+        CHECK(vehicles() == 1);
+        // A save that has the NPCs of a square and not the square would make it, and them, again.
+        CHECK(g->get_active_world()->read_map_omt(portal.far.str(), portal.garage, [](JsonIn&) {}));
     }
-    REQUIRE(get_option<int>("POWER_PORTAL_LOAD_RADIUS") == 3);
-    const auto items = items_in(portal.squares());
-    REQUIRE(vehicles() == 1);
+    {
+        INFO("a monster that went to the overmap when the paused portal unloaded its squares");
+        REQUIRE(portal.go(dimension_id(), portal.origin));
+        portal.connect();
+        auto monsters = [&] {
+            auto found = 0;
+            for (const auto& one :
+                 MAPBUFFER_REGISTRY.get(portal.far).creature_tracker().get_monsters_list()) {
+                found += one && !one->is_dead() && one->unique_name == "tagged";
+            }
+            return found;
+        };
+        {
+            const auto zombie = make_shared_fast<monster>(mtype_id("mon_test_zombie"));
+            zombie->unique_name = "tagged";
+            zombie->set_dimension(portal.far);
+            zombie->spawn(abs_to_map_local(
+                get_map(), project_to<coords::ms>(portal.garage) + point_rel_ms(3, 3)));
+            REQUIRE(MAPBUFFER_REGISTRY.get(portal.far).creature_tracker().add(zombie));
+        }
+        REQUIRE(monsters() == 1);
+        REQUIRE(portal.squares().size() == 4);
+        power_link::set_paused(portal.socket, true);
+        portal_to_garage::load();
+        REQUIRE(monsters() == 0);
 
-    REQUIRE(portal.visit());
+        REQUIRE(portal.visit());
 
-    CHECK(items_in(portal.squares()) == items);
-    CHECK(vehicles() == 1);
+        CHECK(monsters() == 1);
+    }
 }
 
 /// A save that the database refuses leaves the player, the NPCs, the monsters and the vehicle
