@@ -6,19 +6,27 @@
 #include "filesystem.h"
 #include "game.h"
 #include "main_menu.h"
+#include "map/map.h"
+#include "map/submap_load_manager.h"
 #include "mod_manager.h"
 #include "mutation.h"
 #include "options_helpers.h"
 #include "player_helpers.h"
 #include "skill.h"
+#include "state_helpers.h"
 #include "units/units_utility.h"
 #include "utils/path_info.h"
+#include "world.h"
 #include "worldfactory.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <variant>
@@ -27,6 +35,27 @@
 namespace {
 namespace ec = engine_client;
 using namespace client_screen_test;
+
+/// Parts of `main_menu` that are private; the explicit instantiations reach them without changing
+/// the game's headers.
+struct menu_strings {
+    using type = auto (main_menu::*)() -> void;
+    friend auto menu_member(menu_strings) -> type;
+};
+struct menu_world_tab {
+    using type = auto (main_menu::*)(const std::string&) -> void;
+    friend auto menu_member(menu_world_tab) -> type;
+};
+struct menu_row {
+    using type = int main_menu::*;
+    friend auto menu_member(menu_row) -> type;
+};
+template <typename Tag, typename Tag::type Member> struct open_menu_member {
+    friend auto menu_member(Tag /*tag*/) -> typename Tag::type { return Member; }
+};
+template struct open_menu_member<menu_strings, &main_menu::init_strings>;
+template struct open_menu_member<menu_world_tab, &main_menu::world_tab>;
+template struct open_menu_member<menu_row, &main_menu::sel2>;
 
 /// The row a client sends to answer "yes" to a yes/no question.
 constexpr auto yes_row = "option:0";
@@ -555,6 +584,62 @@ TEST_CASE(
         });
     CHECK(stage == 8);
     CHECK_FALSE(made);
+}
+
+/// The other half of the test below, run by it in a process of its own.
+TEST_CASE("a character becomes a template", "[.reopened]") {
+    const auto world = world_generator->active_world->info->world_name;
+    const auto restore = restore_on_out_of_scope(disable_mapgen);
+    disable_mapgen = false;
+    get_avatar().name = "Kestrel";
+    REQUIRE(g->save(false));
+    // As the menu does when it opens.
+    world_generator->set_active_world(nullptr);
+
+    auto menu = main_menu{};
+    (menu.*menu_member(menu_strings{}))();
+    menu.*menu_member(menu_row{}) = 1;
+    auto questions = 0;
+    auto drained = false;
+    {
+        const auto guard = screen_guard{};
+        open_stack(
+            [&] {
+                (menu.*menu_member(menu_world_tab{}))(world);
+                drained = submap_loader.is_fully_drained();
+                submap_loader.drain_lazy_loads();
+            },
+            [&](const snapshot_t& snapshot, const ec::screen_view&) {
+                // "Character to Template", then the only character.
+                return choose(snapshot, ++questions == 1 ? "entry:3" : "entry:0");
+            });
+    }
+    // The test program goes on with this world, and with a map and an avatar.
+    g->get_active_world()->allow_saves();
+    get_map().load(get_map().get_abs_sub(), false);
+    new_avatar();
+    clear_all_state();
+
+    CHECK(questions == 2);
+    CHECK(file_exist(PATH_INFO::templatedir() + "Kestrel.template"));
+    CHECK(drained);
+}
+
+/// The menu loads the character for it, and then drops the maps. Workers still made squares at the
+/// edge of them. The menu loads all game data anew, so this has a process of its own.
+TEST_CASE("the menu makes a template of a saved character", "[menu_screens][save]") {
+    const auto user = PATH_INFO::user_dir() + "template" + get_pid_string();
+    const auto log = user + ".log";
+    const auto command =
+        "'" + std::filesystem::read_symlink("/proc/self/exe").string()
+        + "' -w NoTests --rng-seed 424242 --user-dir='" + user
+        + "/' 'a character becomes a template' > '" + log + "' 2>&1";
+    const auto status = std::system(command.c_str());
+    auto text = std::ostringstream{};
+    text << std::ifstream(log).rdbuf();
+    const auto child_log = text.str();
+    CAPTURE(child_log);
+    CHECK(status == 0);
 }
 
 /// The main menu publishes its title art, color markup kept, as the banner over its tabs.

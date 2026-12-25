@@ -704,6 +704,8 @@ auto submap_load_manager::has_deferred_lazy_border_work() const noexcept -> bool
 
 void submap_load_manager::drain_lazy_loads() {
     ZoneScopedN("drain_lazy_loads");
+    // A worker would wait for itself.
+    assert(!is_pool_worker_thread());
     auto generated = false;
     auto generated_omt_columns = horizontal_omt_set{};
     std::ranges::for_each(lazy_omt_futures_, [&](auto& entry) {

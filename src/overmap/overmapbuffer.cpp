@@ -14,6 +14,7 @@
 #include "game/map_constants.h"
 #include "int_id.h"
 #include "map/map.h"
+#include "map/submap_load_manager.h"
 #include "map_iterator.h"
 #include "mapgen/map_extras.h"
 #include "mapgen/mapgen_arguments.h"
@@ -303,6 +304,8 @@ auto overmapbuffer::loaded_overmaps() -> std::vector<overmap*> {
 }
 
 void overmapbuffer::clear() {
+    // Workers that make squares read the overmaps, and need this lock to end.
+    submap_loader.drain_lazy_loads();
     write_lock<std::shared_mutex> _l(mutex);
 
     overmaps.clear();

@@ -680,6 +680,23 @@ TEST_CASE("an NPC saved by a travel keeps the ID alone", "[dimension][save][npc]
     CHECK(id < g->assign_npc_id());
 }
 
+/// A start or a load can fail after the map is there. The menu closes the world at once.
+TEST_CASE("no worker still makes a square of a world that closes", "[dimension][save]") {
+    clear_all_state();
+    const auto two = two_dimensions();
+    REQUIRE(two.go(two.other));
+    REQUIRE_FALSE(submap_loader.is_fully_drained());
+    auto* const open = world_generator->active_world->info;
+
+    world_generator->set_active_world(nullptr);
+    const auto drained = submap_loader.is_fully_drained();
+    submap_loader.drain_lazy_loads();
+    world_generator->set_active_world(open);
+    g->get_active_world()->allow_saves();
+
+    CHECK(drained);
+}
+
 /// The other half of the test below, run by it in a process of its own.
 TEST_CASE("reopened after a travel", "[.reopened]") {
     const auto* const from = std::getenv("REOPEN_WORLD");

@@ -1181,6 +1181,8 @@ auto mapbuffer::get_boundary_terrain() const -> ter_id {
 }
 
 void mapbuffer::clear() {
+    // A worker that is not done yet would put its squares into the empty map.
+    submap_loader.drain_lazy_loads();
     {
         std::lock_guard<std::recursive_mutex> lk(submaps_mutex_);
         creature_tracker_.clear();

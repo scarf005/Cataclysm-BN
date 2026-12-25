@@ -29,6 +29,7 @@
 #include "ime.h"
 #include "input.h"
 #include "json.h"
+#include "map/submap_load_manager.h"
 #include "mod_manager.h"
 #include "output.h"
 #include "utils/path_info.h"
@@ -213,6 +214,9 @@ void worldfactory::set_active_world( WORLDINFO *new_world )
 {
     DebugLog( DL::Info, DC::Main ) << "Setting active world to " << ( new_world ?
                                    new_world->folder_path() : "NULL" );
+
+    // A start or a load that failed leaves workers that still read the world that closes here.
+    submap_loader.drain_lazy_loads();
 
     if( new_world ) {
         get_options().set_world_options( &new_world->WORLD_OPTIONS );
