@@ -8,8 +8,10 @@
 #include "map_helpers.h"
 #include "mongroup.h"
 #include "monster.h"
+#include "npc.h"
 #include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
+#include "player_helpers.h"
 #include "state_helpers.h"
 #include "type_id.h"
 #include "world.h"
@@ -162,4 +164,64 @@ TEST_CASE("a horde inside the map appears when the map moves", "[monster][map]")
     CHECK(std::ranges::none_of(ACTIVE_OVERMAP_BUFFER.groups_at(at), [](const mongroup* left) {
         return !left->monsters.empty();
     }));
+}
+
+/// Two stored monsters on one square, and one stored where the avatar stands: none is dropped.
+TEST_CASE("a stored monster whose square is taken is placed next to it", "[monster][map]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto map_size = keep_map_size();
+    load_around_avatar();
+    auto& here = get_map();
+    const auto shared = get_avatar().bub_pos() + point(3, 0);
+    const auto store = [&](const std::string& name, const tripoint_bub_ms& at) {
+        auto& critter = spawn_test_monster("mon_test_bash", at);
+        critter.unique_name = name;
+        g->despawn_monster(critter);
+    };
+    store("first", shared);
+    store("second", shared);
+    const auto under = get_avatar().bub_pos() + point(-3, 0);
+    store("under", under);
+    get_avatar().setpos(map_local_to_abs(here, under));
+    here.spawn_monsters(false);
+
+    for (const auto* const name : {"first", "second", "under"}) {
+        CAPTURE(name);
+        const auto found = count_copies(name, map_local_to_abs(here, shared));
+        CHECK(found.active == 1);
+        CHECK(found.stored == 0);
+    }
+}
+
+/// Leaves an NPC on a horse behind and comes back: the NPC sits on the same horse again.
+TEST_CASE("a mounted NPC gets the mount back", "[monster][map][npc]") {
+    clear_all_state();
+    const auto cleanup = keep_place();
+    const auto map_size = keep_map_size();
+    load_around_avatar();
+    auto& here = get_map();
+    const auto spot = get_avatar().bub_pos() + point(3, 0);
+    auto& horse = spawn_test_monster("mon_horse", spot);
+    horse.unique_name = "steed";
+    auto& rider = spawn_npc(spot + point(1, 0), "test_talker");
+    rider.mount_creature(horse);
+    const auto id = rider.getID();
+    const auto home = map_local_to_abs(here, spot);
+    const auto column = project_to<coords::sm>(home).x();
+
+    walk({3 * here.getmapsize(), 0});
+    REQUIRE(count_copies("steed", home).active == 0);
+    REQUIRE(count_copies("steed", home).stored == 1);
+    while (here.get_abs_sub().x() > column) { walk({-1, 0}); }
+
+    const auto found = count_copies("steed", home);
+    CHECK(found.active == 1);
+    CHECK(found.stored == 0);
+    const auto* const back = g->find_npc(id);
+    REQUIRE(back != nullptr);
+    CHECK(back->is_mounted());
+    REQUIRE(back->mounted_creature);
+    CHECK(back->mounted_creature->unique_name == "steed");
+    CHECK(back->mounted_creature->abs_pos() == back->abs_pos());
 }

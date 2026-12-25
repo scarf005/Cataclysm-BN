@@ -1621,6 +1621,27 @@ auto overmapbuffer::get_description_at(const tripoint_abs_sm& where) -> std::str
     return string_format(format_string, ter_name, dir_name, closest_city_name);
 }
 
+namespace {
+
+/// Puts a stored monster back on the map: under the NPC who waits on it, else on its square or one
+/// close by. Null when none of those takes it.
+auto place_stored_monster(const monster& stored, const tripoint_bub_ms& at) -> monster* {
+    static const efftype_id effect_ridden("ridden");
+    auto* const rider = stored.has_effect(effect_ridden) ? g->critter_at<npc>(at) : nullptr;
+    if (rider && rider->getID() == stored.mounted_player_id && !g->critter_at<monster>(at)) {
+        auto* const mount = g->place_critter_around(make_shared_fast<monster>(stored), at, 0, true);
+        // The NPC was loaded first and found no mount then.
+        if (mount) {
+            rider->mounted_creature = g->shared_from(*mount);
+            mount->mounted_player = rider;
+        }
+        return mount;
+    }
+    return g->place_critter_around(make_shared_fast<monster>(stored), at, 3);
+}
+
+} // namespace
+
 void overmapbuffer::spawn_monster(const tripoint_abs_sm& p) {
     // Create a copy, so we can reuse x and y later
     point_abs_sm abs_sm = p.xy();
@@ -1630,23 +1651,24 @@ void overmapbuffer::spawn_monster(const tripoint_abs_sm& p) {
     overmap& om = get(omp);
     const tripoint_om_sm current_submap_loc(sm, p.z());
     auto monster_bucket = om.monster_map->equal_range(current_submap_loc);
-    std::for_each(
-        monster_bucket.first, monster_bucket.second,
-        [&](std::pair<const tripoint_om_sm, monster>& monster_entry) {
-            monster& this_monster = monster_entry.second;
-            const auto ms = this_monster.abs_pos();
-            const map& here = get_map();
-            const auto local = abs_to_bub(ms);
-            if (!here.inbounds(local)) {
-                debugmsg(
-                    "Monster at bub( %s, %s, %s ), abs( %s, %s, %s ) was out of bounds. Skipping spawn",
-                    local.x(), local.y(), local.z(), ms.x(), ms.y(), ms.z());
-            }
-            monster* const placed =
-                g->place_critter_at(make_shared_fast<monster>(this_monster), local);
-            if (placed) { placed->on_load(); }
-        });
-    om.monster_map->erase(current_submap_loc);
+    // What finds no square stays stored for the next time the map takes this submap in.
+    for (auto it = monster_bucket.first; it != monster_bucket.second;) {
+        const auto ms = it->second.abs_pos();
+        const map& here = get_map();
+        const auto local = abs_to_bub(ms);
+        if (!here.inbounds(local)) {
+            debugmsg(
+                "Monster at bub( %s, %s, %s ), abs( %s, %s, %s ) was out of bounds. Skipping spawn",
+                local.x(), local.y(), local.z(), ms.x(), ms.y(), ms.z());
+        }
+        monster* const placed = place_stored_monster(it->second, local);
+        if (placed) {
+            placed->on_load();
+            it = om.monster_map->erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 void overmapbuffer::discard_monster_map(const tripoint_abs_sm& p) {
