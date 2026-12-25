@@ -8,6 +8,7 @@
 #include "debug_log_capture.h"
 #include "dialogue.h"
 #include "filesystem.h"
+#include "fresh_world.h"
 #include "game.h"
 #include "game/map_constants.h"
 #include "game/mission.h"
@@ -370,10 +371,12 @@ TEST_CASE("a pocket dimension places its inside", "[overmap][dimension]") {
 }
 
 /// A start in a building that no overmap around the start has. The first special with that terrain
-/// is placed, and the character starts in it.
+/// is placed, and the character starts in it. The search picks one of 49 overmaps for it, and 48 of
+/// them are empty here. So the same request also has to find room in the one that was generated.
 TEST_CASE("a start location places the special that it needs", "[overmap][start_location][slow]") {
     clear_all_state();
-    ACTIVE_OVERMAP_BUFFER.clear();
+    const auto place = format_world(save_format::V2_COMPRESSED_SQLITE3);
+    save_empty_overmaps_around_start();
     auto text = std::istringstream(
         R"({"name": "test", "terrain": [{"om_terrain": "test_special_args_b"}]})");
     auto reader = JsonIn(text);
@@ -383,5 +386,16 @@ TEST_CASE("a start location places the special that it needs", "[overmap][start_
     REQUIRE(start != overmap::invalid_tripoint);
     CHECK(ACTIVE_OVERMAP_BUFFER.ter(start) == second_tile.id());
     CHECK(ACTIVE_OVERMAP_BUFFER.overmap_special_at(start) == two_tiles);
+
+    const auto middle = tripoint_om_omt(OMAPX / 2, OMAPY / 2, 0);
+    const auto among_others = ACTIVE_OVERMAP_BUFFER.place_special_near({
+        .center = project_combine(point_abs_om(), middle),
+        .max_radius = OMAPX / 2 - 2,
+        .terrain = std::pair{second_tile.str(), ot_match_type::type},
+    });
+    REQUIRE(among_others);
+    REQUIRE(among_others->found);
+    CHECK(project_to<coords::om>(among_others->found->xy()) == point_abs_om());
+    CHECK(ACTIVE_OVERMAP_BUFFER.ter(*among_others->found) == second_tile.id());
     ACTIVE_OVERMAP_BUFFER.clear();
 }

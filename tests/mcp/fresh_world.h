@@ -13,6 +13,10 @@ auto forget_overmaps() -> void;
 /// again only with the data. So this puts them back.
 auto while_world_is_closed(const std::function<void()>& during) -> void;
 
+/// Saves an empty overmap at each place where the search for a start looks, except at the start
+/// itself. The search reads them, and does not have to generate 48 overmaps.
+auto save_empty_overmaps_around_start() -> void;
+
 /// A world of its own in one save format, active until the end of the object.
 struct format_world {
     explicit format_world(save_format format);

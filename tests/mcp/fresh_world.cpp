@@ -4,7 +4,9 @@
 #include "filesystem.h"
 #include "game.h"
 #include "game/mission.h"
+#include "map_iterator.h"
 #include "options.h"
+#include "overmap/overmap.h"
 #include "overmap/overmap_notes.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
@@ -14,6 +16,16 @@
 
 auto forget_overmaps() -> void {
     for_each_overmapbuffer([](const dimension_id&, overmapbuffer& buffer) { buffer.clear(); });
+}
+
+auto save_empty_overmaps_around_start() -> void {
+    auto& world = *g->get_active_world();
+    world.start_save_tx();
+    // The radius of start_location::find_player_initial_location.
+    for (const auto& at : closest_points_first(point_abs_om(), 3)) {
+        if (at != point_abs_om()) { overmap(at).save(dimension_id()); }
+    }
+    world.commit_save_tx();
 }
 
 auto while_world_is_closed(const std::function<void()>& during) -> void {

@@ -87,10 +87,13 @@ struct failing_start {
 /// map caches of a boarded start. Answer "yes" once and "no" once: the game must ask twice and
 /// give up. A note of the first attempt, as map generation makes them, must not be on the map of
 /// the second one, which is made after the game dropped the first. A unique special that the world
-/// has placed before must stay recorded, or it could be placed a second time.
+/// has placed before must stay recorded, or it could be placed a second time. Only the overmap of
+/// the start is made twice here. generates_the_same_overmaps_on_every_run does that with more.
 TEST_CASE("a boarded start that finds no place tries again", "[new_game][start_location][slow]") {
     using namespace client_screen_test;
     clear_all_state();
+    const auto place = format_world(save_format::V2_COMPRESSED_SQLITE3);
+    save_empty_overmaps_around_start();
     const auto placed = overmap_special_id("test_special_args");
     ACTIVE_OVERMAP_BUFFER.clear();
     ACTIVE_OVERMAP_BUFFER.claim_unique_specials({placed});
@@ -131,6 +134,8 @@ TEST_CASE("a boarded start that finds no place tries again", "[new_game][start_l
 TEST_CASE("a start whose notes cannot be dropped is given up", "[new_game][start_location][slow]") {
     using namespace client_screen_test;
     clear_all_state();
+    const auto place = format_world(save_format::V2_COMPRESSED_SQLITE3);
+    save_empty_overmaps_around_start();
     const auto start = failing_start();
 
     auto questions = 0;
