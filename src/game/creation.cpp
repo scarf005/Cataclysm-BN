@@ -153,9 +153,7 @@ auto run(avatar& who, points_left& points, const json& act) -> bool {
 
 auto keep_definition(const JsonObject& record) -> void {
     if (!std::ranges::contains(kinds, record.get_string("type"))) { return; }
-    auto text = std::istringstream(record.str());
-    auto reader = JsonIn(text);
-    definitions.push_back(read_json(reader));
+    definitions.push_back(read_json(record));
     is_defined = false;
 }
 

@@ -407,9 +407,7 @@ auto subscriber() -> event_subscriber& {
 }
 
 auto load_definition(const JsonObject& definition) -> void {
-    auto text = std::istringstream(definition.str());
-    auto reader = JsonIn(text);
-    current().definitions.push_back(read_json(reader));
+    current().definitions.push_back(read_json(definition));
     current().is_defined = false;
 }
 

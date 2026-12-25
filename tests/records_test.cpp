@@ -161,16 +161,29 @@ TEST_CASE("a_damaged_file_does_not_end_the_game", "[stats]") {
     CHECK(saved.diary.find("\"one\"") != std::string::npos);
 }
 
-/// The reader of BN takes comments and tabs in a string. A mod may have both.
+/// BN never reads a member that is a comment, so it takes a tab there. A mod may have one.
 TEST_CASE("a_definition_may_be_loose_json", "[stats]") {
     auto in = std::istringstream(
-        "{ // a comment\n\"type\": \"score\", \"id\": \"loose\", \"description\": \"two\twords: %s\", "
-        "\"statistic\": \"num_avatar_kills\" }");
+        "[{ // a comment\n\"type\": \"event_statistic\", \"id\": \"loose\", \"//\": \"two\twords\", "
+        "\"stat_type\": \"count\", \"event_type\": \"throws_up\" }]");
     auto reader = JsonIn(in);
+    reader.start_array();
     const auto definition = reader.get_object();
     definition.allow_omitted_members();
     CHECK_NOTHROW(records::load_definition(definition));
     CHECK_NOTHROW(records::check_definitions());
+}
+
+/// BN refuses a tab in a text that it reads. The player has to find the file.
+TEST_CASE("a_broken_definition_names_its_file", "[stats]") {
+    auto in = std::istringstream(
+        "[{ \"type\": \"score\", \"id\": \"tab\", \"description\": \"a\tb\" }]");
+    auto reader = JsonIn(in, std::string("mods/broken/scores.json"));
+    reader.start_array();
+    const auto definition = reader.get_object();
+    definition.allow_omitted_members();
+    CHECK_THROWS_WITH(
+        records::load_definition(definition), Catch::Contains("mods/broken/scores.json"));
 }
 
 /// Mods call these from Lua.
