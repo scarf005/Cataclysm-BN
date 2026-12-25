@@ -20,6 +20,7 @@
 #include "utils/string_formatter.h"
 #include "world.h"
 
+#include <filesystem>
 #include <optional>
 #include <ostream>
 #include <sqlite3.h>
@@ -164,4 +165,69 @@ TEST_CASE("a failed read of map memory loses nothing", "[map_memory][save]") {
     you.clear_map_memory();
     CHECK(you.get_memorized_tile(old).tile == "f_chair");
     CHECK(you.get_memorized_tile(here).tile == "f_table");
+}
+
+/// The character stays at home, so nothing drops the region that could not be read. It was never
+/// read again, and no save had what was seen there from then on.
+TEST_CASE("map memory that can be read again is saved again", "[map_memory][save]") {
+    const auto format = GENERATE(save_format::V1, save_format::V2_COMPRESSED_SQLITE3);
+    const auto own = forgetful(format);
+    auto& you = get_avatar();
+    const auto here = you.abs_pos();
+    const auto east = here + tripoint_east;
+    const auto south = here + tripoint_south;
+    const auto far = here + tripoint(1000, 0, 0);
+    you.memorize_tile(here, "f_chair", 0, 0);
+    you.memorize_tile(east, "f_chair", 0, 0);
+    you.memorize_symbol(east, 'h');
+    REQUIRE(g->save(false));
+    you.clear_map_memory();
+    const auto reading = restore_on_out_of_scope(test_mode);
+    test_mode = false;
+    const auto look = [&] {
+        const auto told = capture_debugmsg_during([&] {
+            CHECK(you.get_memorized_tile(east).tile.empty());
+        });
+        CHECK(told.contains("Failed to load 1 memory map regions"));
+        CHECK(told.contains("not saved until they can be read"));
+    };
+    const auto see = [&] {
+        you.memorize_tile(here, "f_table", 0, 0);
+        you.memorize_tile(south, "f_table", 0, 0);
+        you.memorize_tile(far, "f_table", 0, 0);
+    };
+    if (format == save_format::V1) {
+        namespace fs = std::filesystem;
+        const auto file = fs::path(own.file(".mm1/" + document_of(here)));
+        const auto before = fs::status(file).permissions();
+        fs::permissions(file, fs::perms::none);
+        const auto readable = on_out_of_scope([&] { fs::permissions(file, before); });
+        look();
+        see();
+        // It is left alone for as long as it cannot be read, and the region beside it is saved.
+        REQUIRE(g->save(false));
+        REQUIRE(g->save(false));
+        CHECK(file_exist(own.file(".mm1/" + document_of(far))));
+    } else {
+        const auto other = database(own.file(".sqlite3"));
+        other.run("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
+        look();
+        other.run("ROLLBACK");
+    }
+    // The database is free again only after the other program has closed it.
+    see();
+    const auto check = [&] {
+        CHECK(you.get_memorized_tile(here).tile == "f_table");
+        CHECK(you.get_memorized_tile(south).tile == "f_table");
+        CHECK(you.get_memorized_tile(far).tile == "f_table");
+        CHECK(you.get_memorized_tile(east).tile == "f_chair");
+        CHECK(you.get_memorized_symbol(east) == 'h');
+    };
+    REQUIRE(g->save(false));
+    check();
+    you.memorize_tile(south + tripoint_south, "f_table", 0, 0);
+    REQUIRE(g->save(false));
+    you.clear_map_memory();
+    check();
+    CHECK(you.get_memorized_tile(south + tripoint_south).tile == "f_table");
 }

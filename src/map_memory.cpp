@@ -11,7 +11,12 @@
 #include "translations.h"
 #include "world.h"
 
+#include <algorithm>
+#include <chrono>
+#include <exception>
 #include <mutex>
+#include <optional>
+#include <utility>
 
 const memorized_terrain_tile mm_submap::default_tile { "", 0, 0 };
 const int mm_submap::default_symbol = 0;
@@ -22,20 +27,90 @@ auto edit_count = std::uint64_t { 0 };
 auto owner_count = std::uint64_t { 0 };
 
 /// What could not be read since tell_unreadable() last spoke.
-auto unreadable = std::vector<std::string> {};
+struct unreadable_regions {
+    std::vector<std::string> names;
+    /// The save still has one of them, see map_memory::unread.
+    bool is_kept = false;
+};
+auto unreadable = unreadable_regions {};
 auto unreadable_lock = std::mutex {};
+
+auto note_unreadable( const tripoint_abs_mmr &reg, const std::exception &err ) -> void
+{
+    const auto is_kept = dynamic_cast<const damaged_document *>( &err ) == nullptr;
+    const auto lock = std::lock_guard( unreadable_lock );
+    unreadable.names.push_back( string_format( "(%d,%d,%d): %s", reg.x(), reg.y(), reg.z(),
+                                err.what() ) );
+    unreadable.is_kept |= is_kept;
+}
 
 /// Tell the player about it. The message waits for input, and the engine then sends the client a map, which
 /// reads the map memory. So call this only when the memory is complete and nothing holds a lock.
 auto tell_unreadable() -> void
 {
-    auto lost = std::vector<std::string> {};
+    auto lost = unreadable_regions {};
     {
         const auto lock = std::lock_guard( unreadable_lock );
-        lost.swap( unreadable );
+        std::swap( lost, unreadable );
     }
-    if( !lost.empty() ) {
-        debugmsg( "Failed to load %d memory map regions, the first of them %s", lost.size(), lost.front() );
+    if( !lost.names.empty() ) {
+        debugmsg( "Failed to load %d memory map regions, the first of them %s%s", lost.names.size(),
+                  lost.names.front(), lost.is_kept ?
+                  "\nWhat you see there is not saved until they can be read.  Every save tries it again." : "" );
+    }
+}
+
+//FIXME: This is to fix old (mid 2022) saves. It can be removed at some point.
+auto temp_remove_open_air( const shared_ptr_fast<mm_submap> &sm ) -> void
+{
+    if( sm->is_empty() ) {
+        return;
+    }
+    for( const auto sm_ms : submap_tiles() ) {
+        const memorized_terrain_tile &t = sm->tile( sm_ms );
+
+        if( !t.tile.empty() && ( t.tile == "t_open_air" || t.tile == "t_open_air_rooved" ||
+                                 t.tile == "t_open_air_rooved_outside" ) ) {
+            sm->set_tile( sm_ms, mm_submap::default_tile );
+        }
+    }
+}
+
+/// Returns nothing if the save does not have the region. Throws damaged_document if it is damaged, and
+/// other exceptions if the read failed.
+auto read_region( const tripoint_abs_mmr &reg ) -> std::optional<mm_region>
+{
+    auto region = mm_region {};
+    const auto loader = [&]( JsonIn & jsin ) {
+        region.deserialize( jsin );
+    };
+    if( !g->get_active_world()->read_player_mm_omt( reg, loader ) ) {
+        return std::nullopt;
+    }
+    for( auto &column : region.submaps ) {
+        std::ranges::for_each( column, temp_remove_open_air );
+    }
+    return region;
+}
+
+/// Add what `old` has and `sm` does not. A square that was seen since is as it was seen.
+auto add_older( mm_submap &sm, const mm_submap &old ) -> void
+{
+    if( old.is_empty() ) {
+        return;
+    }
+    for( const auto p : submap_tiles() ) {
+        if( sm.tile( p ) == mm_submap::default_tile && sm.terrain_tile( p ) == mm_submap::default_tile ) {
+            if( old.tile( p ) != mm_submap::default_tile ) {
+                sm.set_tile( p, old.tile( p ) );
+            }
+            if( old.terrain_tile( p ) != mm_submap::default_tile ) {
+                sm.set_terrain_tile( p, old.terrain_tile( p ) );
+            }
+        }
+        if( sm.symbol( p ) == mm_submap::default_symbol && old.symbol( p ) != mm_submap::default_symbol ) {
+            sm.set_symbol( p, old.symbol( p ) );
+        }
     }
 }
 } // namespace
@@ -249,22 +324,6 @@ shared_ptr_fast<mm_submap> map_memory::find_submap( const tripoint_abs_sm &sm_po
     }
 }
 
-//FIXME: This is to fix old (mid 2022) saves. It can be removed at some point.
-static void temp_remove_open_air( const shared_ptr_fast<mm_submap> &sm )
-{
-    if( sm->is_empty() ) {
-        return;
-    }
-    for( const auto sm_ms : submap_tiles() ) {
-        const memorized_terrain_tile &t = sm->tile( sm_ms );
-
-        if( !t.tile.empty() && ( t.tile == "t_open_air" || t.tile == "t_open_air_rooved" ||
-                                 t.tile == "t_open_air_rooved_outside" ) ) {
-            sm->set_tile( sm_ms, mm_submap::default_tile );
-        }
-    }
-}
-
 shared_ptr_fast<mm_submap> map_memory::load_submap( const tripoint_abs_sm &sm_pos )
 {
     if( test_mode ) {
@@ -273,24 +332,19 @@ shared_ptr_fast<mm_submap> map_memory::load_submap( const tripoint_abs_sm &sm_po
 
     const auto reg = project_to<coords::mmr>( sm_pos );
 
-    mm_region mmr;
-    const auto loader = [&]( JsonIn & jsin ) {
-        mmr.deserialize( jsin );
-    };
-
-    unread.erase( reg );
+    auto region = std::optional<mm_region> {};
     try {
-        if( !g->get_active_world()->read_player_mm_omt( reg, loader ) ) {
-            // Region not found
-            return nullptr;
-        }
+        region = read_region( reg );
     } catch( const std::exception &err ) {
-        // The server keeps a copy of a damaged region, so that one may be replaced.
-        if( dynamic_cast<const damaged_document *>( &err ) == nullptr ) {
+        note_unreadable( reg, err );
+        // The server keeps a copy of a damaged region, so that one may be replaced. A message of this read
+        // may have let another read put the region here.
+        if( dynamic_cast<const damaged_document *>( &err ) == nullptr && !submaps.contains( sm_pos ) ) {
             unread.insert( reg );
         }
-        const auto lock = std::lock_guard( unreadable_lock );
-        unreadable.push_back( string_format( "(%d,%d,%d): %s", reg.x(), reg.y(), reg.z(), err.what() ) );
+        return nullptr;
+    }
+    if( !region ) {
         return nullptr;
     }
 
@@ -299,10 +353,7 @@ shared_ptr_fast<mm_submap> map_memory::load_submap( const tripoint_abs_sm &sm_po
     for( size_t y = 0; y < MM_REG_SIZE; y++ ) {
         for( size_t x = 0; x < MM_REG_SIZE; x++ ) {
             const auto pos = project_combine( reg, point_mmr_sm( x, y ) );
-            shared_ptr_fast<mm_submap> &sm = mmr.submaps[x][y];
-            temp_remove_open_air( mmr.submaps[x][y] );
-
-            submaps.insert( std::make_pair( pos, sm ) );
+            submaps.insert( std::make_pair( pos, region->submaps[x][y] ) );
         }
     }
 
@@ -352,8 +403,41 @@ void map_memory::load( const tripoint_abs_ms &pos )
     dbg( DL::Info ) << "[LOAD] Done.";
 }
 
-auto map_memory::save() const -> bool
+auto map_memory::read_unread() -> void
 {
+    // A locked database can make each read wait for seconds, and then the next save goes on.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds( 1 );
+    const auto regions = unread;
+    for( const auto &reg : regions ) {
+        if( std::chrono::steady_clock::now() > deadline ) {
+            return;
+        }
+        auto old = std::optional<mm_region> {};
+        try {
+            old = read_region( reg );
+        } catch( const damaged_document &err ) {
+            note_unreadable( reg, err );
+        } catch( const std::exception &err ) {
+            dbg( DL::Warn ) << "Map memory is still not readable: " << err.what();
+            continue;
+        }
+        unread.erase( reg );
+        if( !old ) {
+            continue;
+        }
+        for( size_t y = 0; y < MM_REG_SIZE; y++ ) {
+            for( size_t x = 0; x < MM_REG_SIZE; x++ ) {
+                if( const auto sm = find_submap( project_combine( reg, point_mmr_sm( x, y ) ) ) ) {
+                    add_older( *sm, *old->submaps[x][y] );
+                }
+            }
+        }
+    }
+}
+
+auto map_memory::save() -> bool
+{
+    read_unread();
     dbg( DL::Info ) << "N submaps to save: " << submaps.size();
 
     // Since mm_submaps are always allocated in regions,
@@ -400,6 +484,9 @@ void map_memory::forget_far( const tripoint_abs_ms &pos )
         const auto end = start + point_rel_sm( MM_REG_SIZE, MM_REG_SIZE );
         return !half_open_rectangle<point_abs_sm>( start, end ).overlaps( rect_keep );
     } );
+    std::erase_if( unread, [&]( const auto & reg ) {
+        return !submaps.contains( project_to<coords::sm>( reg ) );
+    } );
 }
 
 void map_memory::clear()
@@ -407,6 +494,7 @@ void map_memory::clear()
     clear_cache();
     replaced();
     submaps.clear();
+    unread.clear();
     dbg( DL::Info ) << "[CLEAR] Done.";
 }
 

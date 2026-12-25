@@ -152,7 +152,7 @@ class map_memory
         void load( const tripoint_abs_ms &pos );
 
         /// Put the memorized submaps into the save. They stay in memory, because the save can fail.
-        auto save() const -> bool;
+        auto save() -> bool;
 
         /// Drop what is far from given global map square pos. Call it only after a save has succeeded.
         void forget_far( const tripoint_abs_ms &pos );
@@ -236,9 +236,11 @@ class map_memory
 
     private:
         std::map<tripoint_abs_sm, shared_ptr_fast<mm_submap>> submaps;
-        /// Regions whose last read failed without damage. They are never saved, because the save has more
-        /// of them than this memory.
+        /// Regions whose last read failed without damage. They are not saved, because the save has more
+        /// of them than this memory. Every save reads them again first.
         std::set<tripoint_abs_mmr> unread;
+        /// Read these regions again, and add what the save has to what was seen since.
+        auto read_unread() -> void;
         /// Replaced whenever submaps are loaded, dropped or cleared, which no single write shows.
         std::uint64_t owner = 0;
         auto replaced() -> void;
