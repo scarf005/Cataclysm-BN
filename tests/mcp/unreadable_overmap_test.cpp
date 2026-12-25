@@ -30,11 +30,15 @@ struct unreadable_neighbour {
         overmaps().get(west);
         overmaps().get(home);
         REQUIRE(g->save(false));
+        read_good();
+        write("not an overmap");
+        reload();
+    }
+    /// Keep the file as it is now for repair().
+    auto read_good() -> void {
         REQUIRE(g->get_active_world()->read_overmap("", west, [&](std::istream& in) {
             good.assign(std::istreambuf_iterator<char>(in), {});
         }));
-        write("not an overmap");
-        reload();
     }
     static auto overmaps() -> overmapbuffer& { return get_overmapbuffer(dimension_id()); }
     static auto write(const std::string& text) -> void {
@@ -69,6 +73,11 @@ struct unreadable_neighbour {
 /// The first submap of the start overmap, and one behind its west border.
 constexpr auto inside = tripoint_abs_sm(0, 8, 0);
 constexpr auto outside = tripoint_abs_sm(-1, 8, 0);
+
+/// The good text, broken at its end: whatever the reader took from it before the end was taken.
+auto cut(const std::string& good) -> std::string {
+    return good.substr(0, good.rfind('}')) + ", \"cut\": [";
+}
 
 /// How many groups at `at` head for `target`. No generated group does.
 auto groups(const tripoint_abs_sm& at, const tripoint_abs_sm& target) -> int {
@@ -146,4 +155,41 @@ TEST_CASE("an NPC who walks into an unreadable overmap is not lost", "[overmap][
     const auto& owner = unreadable_neighbour::overmaps().get(unreadable_neighbour::west);
     REQUIRE(owner.find_npc(id) != nullptr);
     CHECK(owner.find_npc(id)->abs_sm_pos() == outside);
+}
+
+/// The read of a damaged file can fail after its hordes and NPCs were taken in. They walked over to
+/// the neighbour, were saved there, and were in the world twice once the file was repaired.
+TEST_CASE("nobody leaves a half-read overmap", "[overmap][save][horde][npc]") {
+    clear_all_state();
+    auto neighbour = unreadable_neighbour();
+    neighbour.repair();
+    auto& overmaps = unreadable_neighbour::overmaps();
+    constexpr auto target = tripoint_abs_sm(20, 8, 0);
+    auto group = mongroup(mongroup_id("GROUP_ZOMBIE"), outside, 1, 5);
+    group.horde = true;
+    group.horde_behaviour = "roam";
+    group.set_target(target);
+    group.set_interest(100);
+    REQUIRE(overmaps.create_horde(group) != nullptr);
+    const auto who = make_shared_fast<npc>();
+    who->randomize(NC_NONE);
+    who->spawn_at_sm(outside);
+    overmaps.insert_npc(who);
+    const auto id = who->getID();
+    REQUIRE(g->save(false));
+    neighbour.read_good();
+
+    unreadable_neighbour::write(cut(neighbour.good));
+    unreadable_neighbour::reload();
+    if (const auto half_read = overmaps.find_npc(id)) { half_read->travel_overmap(inside); }
+    for (auto turn = 0; turn < 80; ++turn) { overmaps.move_hordes(); }
+    REQUIRE(g->save(false));
+    neighbour.repair();
+
+    CHECK(groups(outside, target) == 1);
+    CHECK(groups(inside, target) == 0);
+    const auto& home = overmaps.get(unreadable_neighbour::home);
+    const auto& west = overmaps.get(unreadable_neighbour::west);
+    CHECK(home.find_npc(id) == nullptr);
+    CHECK(west.find_npc(id) != nullptr);
 }

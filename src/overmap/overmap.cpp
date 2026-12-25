@@ -873,6 +873,11 @@ auto overmap::populate(const dimension_id& dim_id) -> void {
         open(dim_id);
     } catch (const std::exception& err) {
         load_failed = true;
+        // What was read before the fault would walk to the neighbours, which are saved. Once the
+        // file is repaired, it would be in the world twice.
+        npcs.clear();
+        zg.clear();
+        monster_map->clear();
         debugmsg("overmap %s failed to load: %s", loc.to_string(), err.what());
     }
 }
