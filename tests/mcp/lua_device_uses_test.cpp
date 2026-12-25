@@ -20,6 +20,7 @@
 #include "map/field.h"
 #include "map/field_type.h"
 #include "map/map.h"
+#include "map/mapbuffer_registry.h"
 #include "map/mapdata.h"
 #include "map_helpers.h"
 #include "mcp/client_screen_support.h"
@@ -430,7 +431,8 @@ TEST_CASE("a saved artifact loads with the use that Lua gives it", "[iuse][lua][
     start_state();
     const auto file = std::string{"artifacts_test.gsav"};
     const auto reload = [](const std::string& artifacts) {
-        // Overmaps point into the data that the load drops.
+        // Squares and overmaps point into the data that the load drops.
+        MAPBUFFER_REGISTRY.clear_all();
         get_active_overmapbuffer().clear();
         auto ui = loading_ui(false);
         const auto message = capture_debugmsg_during([&] {
