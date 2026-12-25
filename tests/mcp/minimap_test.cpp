@@ -124,8 +124,8 @@ TEST_CASE("minimap_marks_only_the_creatures_that_the_avatar_sees", "[minimap]") 
     REQUIRE(digger.digging());
     REQUIRE_FALSE(you.sees(digger));
     REQUIRE(above.bub_pos().z() == 1);
-    // The floor under it hides it, so this does not show what the level alone does.
-    REQUIRE_FALSE(you.sees(above));
+    // The avatar sees it, so only its level keeps it off the minimap.
+    REQUIRE(you.sees(above));
     REQUIRE(you.sees(real));
     REQUIRE(you.sees(phantom));
     const auto w = catacurses::newwin(16, 44, point_zero);
