@@ -62,7 +62,7 @@ auto fitting(std::string name, const std::function<auto(const std::string&)->boo
 }
 
 auto character_file(const std::string& name) -> std::string {
-    return base64_encode(name).append(longest_ending).append(growing);
+    return base64_encode(name).append(longest_ending);
 }
 
 } // namespace
@@ -87,7 +87,7 @@ auto on_disk(const std::string& folder) -> place {
 auto fitting_character(const std::string& name, const place& world) -> std::string {
     return fitting(name, [&](const std::string& start) {
         return start.size() <= longest_character
-            && fits(world.folder + character_file(start), world);
+            && fits(world.folder + character_file(start) + std::string(growing), world);
     });
 }
 
@@ -106,6 +106,7 @@ auto fitting_template(const std::string& name, const place& templates) -> std::s
 }
 
 auto fitting_memorial(const std::string& name, const memorial& at) -> std::string {
+    // The files are only moved there, and their database is closed, so they do not grow.
     const auto grave_fits = [&](const std::string& start) {
         return fits(
             at.graveyard.folder + start + std::string(memorial_ending) + "/"

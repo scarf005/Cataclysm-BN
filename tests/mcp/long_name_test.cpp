@@ -262,6 +262,25 @@ TEST_CASE("names fit into the paths of Windows", "[world][save]") {
     const auto id = std::string(96, 'a');
     const auto start =
         fitting_memorial(id, {.save_id = id, .memorials = at(60), .graveyard = at(60)});
-    // 60 of the folder, 21 of the time, a separator and 156 of the file leave 21.
-    CHECK(start == std::string(21, 'a'));
+    // 60 of the folder, 21 of the time, a separator and 140 of the file leave 37.
+    CHECK(start == std::string(37, 'a'));
+}
+
+/// The graveyard of the longest user name, C:/Users/<20>/AppData/Local/Cataclysm-exp/compat/
+/// graveyard/, has 75 units. A save of an older version can have a longer name than a new one.
+TEST_CASE("the longest saves that fit a grave of Windows shorten the memorial", "[death][save]") {
+    using namespace file_name_limit;
+    const auto windows = [](const size_t folder) {
+        auto path = "C:/" + std::string(folder - 4, 'u') + "/";
+        return place{.folder = std::move(path), .name = 255, .path = 259, .utf16 = true};
+    };
+    const auto name_for = [&](const std::string& id) {
+        return fitting_memorial(
+            "Kestrel", {.save_id = id, .memorials = windows(75), .graveyard = windows(75)});
+    };
+    // 75, 21 of the time, a separator, 11 of the ending and 149 of the name leave 2.
+    CHECK(name_for(hangul(37)) == "Ke");
+    CHECK(name_for(std::string(111, 'a')) == "Ke");
+    // No name leaves room for this one, so the memorial keeps its own.
+    CHECK(name_for(std::string(112, 'a')) == "Kestrel");
 }
