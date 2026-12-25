@@ -1,0 +1,149 @@
+#include "cata_utility.h"
+#include "catch/catch.hpp"
+#include "coordinates.h"
+#include "debug.h"
+#include "fresh_world.h"
+#include "game.h"
+#include "game/map_constants.h"
+#include "memory_fast.h"
+#include "mongroup.h"
+#include "npc.h"
+#include "npc_class.h"
+#include "overmap/overmap.h"
+#include "overmap/overmapbuffer.h"
+#include "overmap/overmapbuffer_registry.h"
+#include "state_helpers.h"
+#include "type_id.h"
+#include "world.h"
+
+#include <algorithm>
+#include <functional>
+#include <iterator>
+#include <ostream>
+#include <string>
+
+namespace {
+
+/// A world of its own whose overmap west of the start does not load until repair() is called.
+struct unreadable_neighbour {
+    unreadable_neighbour(): place(save_format::V2_COMPRESSED_SQLITE3) {
+        overmaps().get(west);
+        overmaps().get(home);
+        REQUIRE(g->save(false));
+        REQUIRE(g->get_active_world()->read_overmap("", west, [&](std::istream& in) {
+            good.assign(std::istreambuf_iterator<char>(in), {});
+        }));
+        write("not an overmap");
+        reload();
+    }
+    static auto overmaps() -> overmapbuffer& { return get_overmapbuffer(dimension_id()); }
+    static auto write(const std::string& text) -> void {
+        auto* const world = g->get_active_world();
+        world->start_save_tx();
+        world->write_overmap("", west, [&](std::ostream& out) { out << text; });
+        world->commit_save_tx();
+    }
+    /// Read both overmaps from the save again, as loading the game does.
+    static auto reload() -> void {
+        forget_overmaps();
+        const auto messages = capture_debugmsg_during([] {
+            overmaps().get(home);
+            overmaps().get(west);
+        });
+        CAPTURE(messages);
+        REQUIRE(overmaps().get(west).failed_to_load());
+    }
+    auto repair() const -> void {
+        write(good);
+        forget_overmaps();
+        overmaps().get(home);
+        REQUIRE_FALSE(overmaps().get(west).failed_to_load());
+    }
+
+    static constexpr auto home = point_abs_om(0, 0);
+    static constexpr auto west = point_abs_om(-1, 0);
+    format_world place;
+    std::string good;
+};
+
+/// The first submap of the start overmap, and one behind its west border.
+constexpr auto inside = tripoint_abs_sm(0, 8, 0);
+constexpr auto outside = tripoint_abs_sm(-1, 8, 0);
+
+/// How many groups at `at` head for `target`. No generated group does.
+auto groups(const tripoint_abs_sm& at, const tripoint_abs_sm& target) -> int {
+    return std::ranges::
+        count_if(unreadable_neighbour::overmaps().groups_at(at), [&](const mongroup* group) {
+            return group->target == target;
+        });
+}
+
+} // namespace
+
+/// An overmap that did not load is never written, so that its file can still be repaired. A horde
+/// that walked into it was gone after the next save. It must be there once the file is repaired.
+TEST_CASE("a horde that walks into an unreadable overmap is not lost", "[overmap][save][horde]") {
+    clear_all_state();
+    const auto neighbour = unreadable_neighbour();
+    constexpr auto target = tripoint_abs_sm(-20, 8, 0);
+    auto& overmaps = unreadable_neighbour::overmaps();
+    auto group = mongroup(mongroup_id("GROUP_ZOMBIE"), inside, 1, 5);
+    group.horde = true;
+    group.set_target(target);
+    group.set_interest(100);
+
+    SECTION("an ordinary one") {
+        group.horde_behaviour = "roam";
+        REQUIRE(overmaps.create_horde(group) != nullptr);
+        for (auto turn = 0; turn < 80 && groups(inside, target) > 0; ++turn) {
+            overmaps.move_hordes();
+        }
+    }
+    SECTION("a nemesis") {
+        group.horde_behaviour = "nemesis";
+        group.set_nemesis_target(target);
+        REQUIRE(overmaps.create_horde(group) != nullptr);
+        for (auto turn = 0; turn < 80 && groups(inside, target) > 0; ++turn) {
+            overmaps.move_nemesis();
+        }
+    }
+    REQUIRE(groups(inside, target) == 0);
+    // It keeps the place that it walked to, and shows up nowhere else.
+    CHECK(groups(tripoint_abs_sm(OMAPX * 2 - 1, 8, 0), target) == 0);
+
+    REQUIRE(g->save(false));
+    // A second session with the damaged file, in which nothing moves.
+    unreadable_neighbour::reload();
+    REQUIRE(g->save(false));
+    neighbour.repair();
+
+    CHECK(groups(outside, target) == 1);
+}
+
+/// The same for an NPC, who also must be able to walk back.
+TEST_CASE("an NPC who walks into an unreadable overmap is not lost", "[overmap][save][npc]") {
+    clear_all_state();
+    const auto neighbour = unreadable_neighbour();
+    const auto who = make_shared_fast<npc>();
+    who->randomize(NC_NONE);
+    who->spawn_at_sm(inside);
+    unreadable_neighbour::overmaps().insert_npc(who);
+    const auto id = who->getID();
+
+    const auto walk = capture_debugmsg_during([&] {
+        who->travel_overmap(outside);
+        who->travel_overmap(inside);
+        who->travel_overmap(outside);
+    });
+    CHECK(walk.empty());
+
+    REQUIRE(g->save(false));
+    unreadable_neighbour::reload();
+    REQUIRE(unreadable_neighbour::overmaps().find_npc(id) != nullptr);
+    REQUIRE(g->save(false));
+    neighbour.repair();
+
+    const auto& owner = unreadable_neighbour::overmaps().get(unreadable_neighbour::west);
+    REQUIRE(owner.find_npc(id) != nullptr);
+    CHECK(owner.find_npc(id)->abs_sm_pos() == outside);
+}

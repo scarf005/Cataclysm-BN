@@ -203,14 +203,14 @@ void overmapbuffer::fix_mongroups(overmap& new_overmap) {
             ++it;
             continue;
         }
-        if (!has(proj.quotient)) {
-            // Don't generate new overmaps, as this can be called from the
-            // overmap-generating code.
+        // Don't generate new overmaps, as this can be called from the
+        // overmap-generating code. One that failed to load is never saved.
+        auto* const om = get_existing(proj.quotient);
+        if (!om || om->failed_to_load()) {
             ++it;
             continue;
         }
-        overmap& om = get(proj.quotient);
-        om.add_mon_group(mg);
+        om->add_mon_group(mg);
         new_overmap.zg.erase(it++);
     }
 }
@@ -231,6 +231,8 @@ void overmapbuffer::fix_nemesis(overmap& new_overmap) {
         }
 
         overmap& om = get(proj.quotient);
+        // It is never saved, so the nemesis would be lost with it.
+        if (om.failed_to_load()) { break; }
         om.add_mon_group(mg);
         new_overmap.zg.erase(it++);
         break;
@@ -281,8 +283,9 @@ void overmapbuffer::fix_npcs(overmap& new_overmap) {
             continue;
         }
 
-        // Simplest case: just move the pointer
-        get(npc_om_pos).insert_npc(ptr);
+        // Simplest case: just move the pointer. An overmap that failed to load is never saved.
+        auto& target = get(npc_om_pos);
+        (target.failed_to_load() ? new_overmap : target).insert_npc(ptr);
     }
 }
 
@@ -630,6 +633,8 @@ auto overmapbuffer::groups_at(const tripoint_abs_sm& p) -> std::vector<mongroup*
     for (auto it = groups_range.first; it != groups_range.second; ++it) {
         mongroup& mg = it->second;
         if (mg.empty()) { continue; }
+        // One that walked out to an overmap that is not there or not readable waits here.
+        if (project_to<coords::om>(mg.abs_pos.xy()) != omp) { continue; }
         result.push_back(&mg);
     }
     return result;

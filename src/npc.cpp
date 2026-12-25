@@ -56,6 +56,7 @@
 #include "npc_class.h"
 #include "options.h"
 #include "output.h"
+#include "overmap/npc_owner.h"
 #include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
@@ -768,16 +769,8 @@ auto npc::setpos_impl( const tripoint_abs_ms &new_pos, const bool preserve_movem
         clear_transient_movement_state_after_reposition();
     }
     if( !is_fake() && pos_om_old != pos_om_new ) {
-        auto &dim_ob = get_overmapbuffer( get_dimension() );
-        overmap &om_old = dim_ob.get( pos_om_old );
-        overmap &om_new = dim_ob.get( pos_om_new );
-        if( const auto ptr = om_old.erase_npc( getID() ) ) {
-            om_new.insert_npc( ptr );
-        } else {
-            // Don't move the npc pointer around to avoid having two overmaps
-            // with the same npc pointer
-            debugmsg( "could not find npc %s on its old overmap", name );
-        }
+        hand_over_npc( get_overmapbuffer( get_dimension() ), *this,
+        { .from = pos_om_old, .to = pos_om_new } );
     }
 }
 
@@ -812,14 +805,8 @@ void npc::travel_overmap( const tripoint_abs_sm &pos )
     }
     const auto pos_om_new = project_to<coords::om>( project_to<coords::sm>( position ).xy() );
     if( !is_fake() && pos_om_old != pos_om_new ) {
-        auto &dim_ob = get_overmapbuffer( get_dimension() );
-        overmap &om_old = dim_ob.get( pos_om_old );
-        overmap &om_new = dim_ob.get( pos_om_new );
-        if( const auto ptr = om_old.erase_npc( getID() ) ) {
-            om_new.insert_npc( ptr );
-        } else {
-            debugmsg( "could not find npc %s on its old overmap", name );
-        }
+        hand_over_npc( get_overmapbuffer( get_dimension() ), *this,
+        { .from = pos_om_old, .to = pos_om_new } );
     }
 }
 
