@@ -195,6 +195,22 @@ TEST_CASE("a later load links a pair again whose tower had left the memory", "[m
     CHECK(towed.tow_data.get_towed_by() == &tower);
 }
 
+/// The saved point counts from the corner of the map of its time. Any vehicle can be there later.
+TEST_CASE("a load does not link a vehicle that has no tow cable", "[map][vehicle]") {
+    const auto start = map_place();
+    const auto place = towed_pair::corner() + tripoint_rel_ms(8, 3, 0);
+    const auto cable_on_first = GENERATE(true, false);
+    CAPTURE(cable_on_first);
+    auto& first = put_vehicle(place, cable_on_first);
+    auto& second = put_vehicle(place + tripoint_rel_ms(8, 0, 0), !cable_on_first);
+    second.tow_data.other_towing_point = abs_to_map_local(start.here, place);
+
+    g->validate_linked_vehicles();
+
+    CHECK(first.tow_data.get_towed() == nullptr);
+    CHECK(second.tow_data.get_towed_by() == nullptr);
+}
+
 /// A vehicle that rolls off the map stays listed until the map moves. Its square can leave the
 /// memory before that, and the next turn read the vehicle.
 TEST_CASE("the map forgets a vehicle that rolled away and left the memory", "[map][vehicle]") {
