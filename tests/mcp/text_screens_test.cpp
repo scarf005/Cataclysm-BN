@@ -106,6 +106,31 @@ TEST_CASE(
     CHECK(stage == 3);
 }
 
+/// A client's topics name only the small letter of their hotkey, and BN takes both.
+TEST_CASE(
+    "the help menu opens a topic by the capital of its hotkey",
+    "[text_screens][engine_client_component]") {
+    get_help().load();
+    const auto guard = screen_guard{};
+    auto stage = 0;
+    open_stack(
+        [] { get_help().display_help(); },
+        [&](const snapshot_t&, const ec::screen_view& screen) {
+            switch (stage++) {
+                case 0:
+                    CHECK(screen.kind == "help");
+                    return invoke_event(screen, "bn:key", {.text = "B"});
+                case 1:
+                    CHECK(screen.kind == "scrollable_text");
+                    return run_action("QUIT");
+                default:
+                    CHECK(screen.kind == "help");
+                    return run_action("QUIT");
+            }
+        });
+    CHECK(stage == 3);
+}
+
 /// The extended description shows its three targets as tabs over the text of the selected one;
 /// a client picks a tab, which runs that target's action.
 TEST_CASE(

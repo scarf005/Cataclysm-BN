@@ -472,6 +472,9 @@ struct invoke_options {
 };
 /// An affordance the screen runs itself: its loop reads the invoke with `invoked`.
 auto invoke_affordance(invoke_options options) -> affordance;
+/// The keyboard of a client for a screen whose loop matches typed keys itself: it gets each key that
+/// nothing else takes, so both cases of a hotkey work, of which a tab or row can name only one.
+auto key_affordance() -> affordance;
 
 /// The affordance a client invoked in the input read that just returned, with its arguments.
 struct invoked_affordance {

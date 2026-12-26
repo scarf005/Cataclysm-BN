@@ -462,14 +462,7 @@ auto drawn_view(const boundary_state& state) -> screen_view {
     return {
         .title = state.interaction ? state.interaction->title : std::string{},
         .root = component{.id = "canvas:screen", .body = game_client::composed_canvas()},
-        .affordances =
-            {
-                {.id = "bn:key",
-                 .label = _("Press a key"),
-                 .role = "edit",
-                 .args = {.text = text_shape{}},
-                 .runs = invoke_kind::key},
-            },
+        .affordances = {key_affordance()},
     };
 }
 
@@ -988,6 +981,16 @@ auto invoke_affordance(invoke_options options) -> affordance {
         .runs = invoke_kind::screen,
         .covers = std::move(options.covers),
         .group = std::move(options.group),
+    };
+}
+
+auto key_affordance() -> affordance {
+    return {
+        .id = "bn:key",
+        .label = _("Press a key"),
+        .role = "edit",
+        .args = {.text = text_shape{}},
+        .runs = invoke_kind::key,
     };
 }
 

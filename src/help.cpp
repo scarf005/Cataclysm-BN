@@ -156,6 +156,7 @@ void help::display_help()
             } ),
             .affordances = {
                 ec::invoke_affordance( { .id = "help:topic", .label = _( "Read" ), .args = { .row = ec::row_shape{ .component_id = "help:topics" } } } ),
+                ec::key_affordance(),
             },
             .focus_component = "help:topics",
         };

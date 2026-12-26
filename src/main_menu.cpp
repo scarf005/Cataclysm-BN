@@ -449,6 +449,7 @@ bool main_menu::opening_screen()
             .affordances = {
                 ec::invoke_affordance( { .id = "main_menu:tab", .label = _( "Show" ), .args = { .row = ec::row_shape{ .component_id = "main_menu:tabs" } } } ),
                 ec::invoke_affordance( { .id = "main_menu:pick", .label = _( "Select" ), .args = { .row = ec::row_shape{ .component_id = "main_menu:entries" } }, .role = "select" } ),
+                ec::key_affordance(),
             },
             .focus_component = listed ? "main_menu:entries" : "main_menu:tabs",
             .focus_row = has_row ? rows[sel2].id : menu_tab_ids[std::clamp( sel1, 0, max_menu_opts )],

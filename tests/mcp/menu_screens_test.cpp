@@ -646,28 +646,39 @@ TEST_CASE("the menu makes a template of a saved character", "[menu_screens][save
     }));
 }
 
-/// The main menu publishes its title art, color markup kept, as the banner over its tabs.
-TEST_CASE(
-    "the main menu publishes its title art as a banner",
-    "[menu_screens][engine_client_component]") {
+/// What a test of the whole main menu gives back.
+struct main_menu_worlds {
     // The main menu leaves a blank avatar.
-    const auto restore_avatar = on_out_of_scope([] {
+    on_out_of_scope restore_avatar{[] {
         new_avatar();
         clear_avatar();
-    });
-    const auto guard = screen_guard{};
+    }};
+    screen_guard guard = screen_guard{};
     // The main menu rescans the worlds and deactivates the active one, so it gets its own factory.
-    auto factory = std::make_unique<worldfactory>();
-    std::swap(world_generator, factory);
-    const auto restore = on_out_of_scope([&] {
+    std::unique_ptr<worldfactory> factory = swapped_factory();
+    on_out_of_scope restore{[this] {
         std::swap(world_generator, factory);
         if (world_generator->active_world) {
             get_options().set_world_options(&world_generator->active_world->info->WORLD_OPTIONS);
         }
-    });
+    }};
     // Without a world the options of the data are 0, such as the most stamina. Only the data would
     // bring them back.
-    const auto data_options = restore_on_out_of_scope(get_options().external_overrides);
+    restore_on_out_of_scope<options_manager::options_container> data_options{
+        get_options().external_overrides};
+
+    static auto swapped_factory() -> std::unique_ptr<worldfactory> {
+        auto factory = std::make_unique<worldfactory>();
+        std::swap(world_generator, factory);
+        return factory;
+    }
+};
+
+/// The main menu publishes its title art, color markup kept, as the banner over its tabs.
+TEST_CASE(
+    "the main menu publishes its title art as a banner",
+    "[menu_screens][engine_client_component]") {
+    const auto worlds = main_menu_worlds{};
     auto menu = main_menu{};
     auto stage = 0;
     open_stack(
@@ -947,3 +958,44 @@ TEST_CASE("a template leaves nothing of its world behind", "[menu_screens][save]
 TEST_CASE("a failed load leaves nothing of its world behind", "[menu_screens][save]") {
     CHECK(passes_in_own_process(leave_by_failed_loads));
 }
+
+/// A tab and a row name one hotkey each, so the menu reads every other key as typed, as BN does.
+TEST_CASE(
+    "the main menu takes both cases of a hotkey",
+    "[menu_screens][engine_client_component]") {
+    const auto worlds = main_menu_worlds{};
+    auto menu = main_menu{};
+    auto stage = 0;
+    const auto steps = std::array<std::pair<std::string, std::string>, 9>{{
+        {"w", "world"},
+        {"c", "credits"},
+        {"m", "motd"},
+        {"n", "new_game"},
+        {"A", "load"},
+        {"W", "world"},
+        {"t", "settings"},
+        {"T", "settings"},
+        // The hotkey of Distractions, which the client names by its capital.
+        {"d", ""},
+    }};
+    open_stack(
+        [&] { CHECK_FALSE(menu.opening_screen()); },
+        [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
+            const auto at = static_cast<size_t>(stage++);
+            if (at > 0 && at < steps.size()) {
+                CAPTURE(steps[at - 1].first);
+                CHECK(selected_tab(screen, "main_menu:tabs") == steps[at - 1].second);
+            }
+            if (at < steps.size()) {
+                return invoke_event(screen, "bn:key", {.text = steps[at].first});
+            }
+            if (at == steps.size()) {
+                CHECK(screen.kind == "distraction_manager");
+                return run_action("QUIT");
+            }
+            if (snapshot.context == "YESNO") { return choose(snapshot, yes_row); }
+            return invoke_event(screen, "bn:key", {.text = "q"});
+        });
+    CHECK(stage == static_cast<int>(steps.size()) + 3);
+}
+
