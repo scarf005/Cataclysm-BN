@@ -5,6 +5,7 @@
 
 #if defined(__unix__) || defined(__APPLE__)
 #    include "avatar.h"
+#    include "cached_options.h"
 #    include "calendar.h"
 #    include "cata_utility.h"
 #    include "catch/catch.hpp"
@@ -30,6 +31,8 @@
 #    include "map/mapbuffer_registry.h"
 #    include "map/mapdata.h"
 #    include "map/submap.h"
+#    include "map_helpers.h"
+#    include "map_iterator.h"
 #    include "mapgen/map_extras.h"
 #    include "mapgen/mapgen.h"
 #    include "mapgen/mapgen_constructor.h"
@@ -1009,6 +1012,95 @@ TEST_CASE("a wrong answer about a special changes nothing", "[calculation][overm
         CHECK(buffer.unique_specials() == unique);
     }
     unload_overmapbuffer_dimension(dim);
+}
+
+/// The server decides which squares of the overmap the player sees. The request must hold the costs
+/// row by row, the marks must be those of the answer, and a wrong answer must mark nothing but the
+/// square of the player. A different terrain on two squares shows a mix-up of the axes.
+TEST_CASE("the server decides what is seen of the overmap", "[calculation][overmap]") {
+    clear_all_state();
+    const auto restore_trigdist = restore_on_out_of_scope<bool>(trigdist);
+    trigdist = true;
+    set_time(calendar::turn_zero + 12_hours);
+    auto& you = get_avatar();
+    auto& overmaps = get_overmapbuffer(dimension_id());
+    const auto home = you.abs_pos();
+    const auto center = tripoint_abs_omt(OMAPX / 2, OMAPY / 2, 0);
+    // Not avatar::setpos(), which would move the map too.
+    const auto go_home = on_out_of_scope([&] { you.Character::setpos(home); });
+    you.Character::setpos(project_to<coords::ms>(center));
+    const auto range = you.overmap_sight_range(g->light_level(0));
+    REQUIRE(range >= 3);
+    REQUIRE(range <= 32);
+    const auto area = points_in_radius(center, range);
+    auto old_terrain = std::vector<oter_id>{};
+    auto old_seen = std::vector<bool>{};
+    for (const auto& p : area) {
+        old_terrain.push_back(overmaps.ter(p));
+        old_seen.push_back(overmaps.seen(p));
+        overmaps.ter_set(p, oter_id("field"));
+        overmaps.set_seen(p, false);
+    }
+    const auto cleanup = on_out_of_scope([&] {
+        auto i = size_t{0};
+        for (const auto& p : area) {
+            overmaps.set_seen(p, old_seen[i]);
+            overmaps.ter_set(p, old_terrain[i++]);
+        }
+    });
+    overmaps.ter_set(center + point(2, 0), oter_id("forest"));
+    overmaps.ter_set(center + point(0, -1), oter_id("forest"));
+    REQUIRE(oter_id("forest")->get_see_cost() != oter_id("field")->get_see_cost());
+
+    const auto width = 2 * range + 1;
+    const auto middle = width * width / 2;
+    auto costs = std::vector<int>{};
+    for (auto y = -range; y <= range; ++y) {
+        for (auto x = -range; x <= range; ++x) {
+            costs.push_back(overmaps.ter(center + point(x, y))->get_see_cost());
+        }
+    }
+    auto visible = json{middle - width, middle, middle + 1};
+    auto requests = 0;
+    const auto server = scripted_server([&](const json& request) {
+        ++requests;
+        CHECK(request.at("method") == "overmap.sight/1");
+        CHECK(request.at("params") == json{{"range", range}, {"costs", costs}});
+        return line_of(request, {{"result", {{"visible", visible}}}});
+    });
+    const auto seen = [&] {
+        auto found = std::vector<point>{};
+        for (const auto& p : area) {
+            if (overmaps.seen(p)) { found.push_back((p - center).xy().raw()); }
+        }
+        return found;
+    };
+    SECTION("a right answer") {
+        g->update_overmap_seen();
+        CHECK(seen() == std::vector<point>{point_north, point_zero, point_east});
+        CHECK(requests == 1);
+    }
+    SECTION("a wrong answer") {
+        const auto wrong = std::vector<json>{
+            nullptr, middle, json::array(), json::array({middle + 1}),
+            json::array({middle, middle}), json::array({middle, middle - 1}),
+            json::array({-1, middle}), json::array({middle, width * width}),
+            // The corner is outside the circle.
+            json::array({0, middle}), json::array({middle, middle + 1.5})};
+        for (const auto& value : wrong) {
+            visible = value;
+            CAPTURE(visible.dump());
+            CHECK_THROWS_WITH(g->update_overmap_seen(), Catch::Contains("overmap.sight/1"));
+            CHECK(seen() == std::vector<point>{point_zero});
+        }
+        CHECK(requests == static_cast<int>(wrong.size()));
+    }
+    SECTION("square distances stay in the game") {
+        trigdist = false;
+        g->update_overmap_seen();
+        CHECK(requests == 0);
+        CHECK(seen().size() > 3);
+    }
 }
 
 /// Someone who comes back after years tells a change of morale for each half hour away. All went in

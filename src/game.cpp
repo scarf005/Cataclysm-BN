@@ -16320,6 +16320,57 @@ auto game::update_map( const tripoint_abs_ms &center ) -> point_rel_sm
     return shift;
 }
 
+namespace
+{
+
+/// The squares that exp-server sees from `center`, in the order of points_in_radius(). Empty for the
+/// cases that stay in update_overmap_seen(). The overmap of `center` must be loaded.
+auto ask_overmap_sight( const tripoint_abs_omt &center, const int range )
+-> std::optional<std::vector<tripoint_abs_omt>>
+{
+    const auto &dimension = g->get_current_dimension_id();
+    const auto area = points_in_radius( center, range );
+    if( calculation::configured_server().port == 0 || !trigdist || !dimension.is_empty() ||
+        center.z() != 0 || range < 1 || range > 32 ||
+        project_to<coords::om>( area.min() ) != project_to<coords::om>( area.max() ) ) {
+        return std::nullopt;
+    }
+    auto &overmaps = get_overmapbuffer( dimension );
+    auto costs = std::vector<int> {};
+    for( const auto &p : area ) {
+        const auto &ter = overmaps.ter( p );
+        // set_seen() can turn this into an ore vein, which changes the costs of the squares after it.
+        if( !overmaps.seen( p ) && is_ot_match( "empty_rock", ter, ot_match_type::type ) ) {
+            return std::nullopt;
+        }
+        costs.push_back( ter->get_see_cost() );
+    }
+    auto visible = std::vector<tripoint_abs_omt> {};
+    calculation::demand( "overmap.sight/1", {{"range", range}, {"costs", costs}},
+    [&]( const nlohmann::json & answer ) {
+        const auto width = 2 * range + 1;
+        auto last = std::int64_t{ -1 };
+        for( const auto &value : answer.at( "visible" ).get_ref<const nlohmann::json::array_t &>() ) {
+            const auto index = value.is_number_integer() ? value.get<std::int64_t>() : -1;
+            if( index <= last || index >= width * width ) {
+                throw std::runtime_error( "invalid index of a visible square" );
+            }
+            last = index;
+            const auto offset = point( index % width - range, index / width - range );
+            if( offset.x * offset.x + offset.y * offset.y > range * range ) {
+                throw std::runtime_error( "a visible square is out of range" );
+            }
+            visible.push_back( center + offset );
+        }
+        if( !std::ranges::contains( visible, center ) ) {
+            throw std::runtime_error( "the square of the observer is not visible" );
+        }
+    } );
+    return visible;
+}
+
+} // namespace
+
 void game::update_overmap_seen()
 {
     const tripoint_abs_omt ompos = u.abs_omt_pos();
@@ -16327,6 +16378,12 @@ void game::update_overmap_seen()
     const int dist_squared = dist * dist;
     // We can always see where we're standing
     get_overmapbuffer( current_dimension_id_ ).set_seen( ompos, true );
+    if( const auto visible = ask_overmap_sight( ompos, dist ) ) {
+        for( const auto &p : *visible ) {
+            get_overmapbuffer( current_dimension_id_ ).set_seen( p, true );
+        }
+        return;
+    }
     for( const tripoint_abs_omt &p : points_in_radius( ompos, dist ) ) {
         const point_rel_omt delta = p.xy() - ompos.xy();
         const int h_squared = delta.x() * delta.x() + delta.y() * delta.y();
