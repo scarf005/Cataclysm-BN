@@ -20,6 +20,7 @@
 #include "output.h"
 #include "overmap/overmap_notes.h"
 #include "overmap/overmapbuffer_registry.h"
+#include "overmap/packed_masks.h"
 #include "utils/path_info.h"
 #include "utils/string_utils.h"
 #include "utils/unread_files.h"
@@ -37,6 +38,7 @@
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #define dbg(x) DebugLogFL((x),DC::Main)
@@ -726,7 +728,11 @@ auto world::write( const json &name, file_write_fn writer ) const -> bool
     auto contents = std::ostringstream{};
     writer( contents );
     const auto save = is_save_tx_active() ? json( save_number ) : json{};
-    request( "world.put", {{ "save", save }, { "name", name }}, contents.view() );
+    auto params = json{{ "save", save }, { "name", name }};
+    if( packed_masks( contents ) != 0 ) {
+        params["masks"] = 1;
+    }
+    request( "world.put", std::move( params ), contents.view() );
     return true;
 }
 

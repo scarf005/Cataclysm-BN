@@ -18,6 +18,7 @@
 #include "overmap/overmap_notes.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
+#include "overmap/packed_masks.h"
 #include "player_helpers.h"
 #include "state_helpers.h"
 #include "thread_pool.h"
@@ -30,6 +31,7 @@
 #include <array>
 #include <future>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -744,6 +746,90 @@ TEST_CASE("seen squares are read again after each save", "[overmap][notes][save]
     get_avatar().set_save_id("notes_seen" + get_pid_string());
     dim.reopen(first);
     CHECK_FALSE(dim.buffer().seen(second));
+}
+
+/// The server reads the masks byte by byte, so a wrong bit would show another square. Compares the
+/// bytes of all three masks with ones made by hand, for mixed, empty and full levels.
+TEST_CASE("a seen document starts with its packed masks", "[overmap][notes][save]") {
+    clear_all_state();
+    const auto extra = string_id<map_extra>("mx_test_path_cost");
+    const auto om = std::make_unique<overmap>(point_abs_om());
+    om->seen(tripoint_om_omt(9, 0, -OVERMAP_DEPTH)) = true;
+    om->seen(tripoint_om_omt(0, 1, -OVERMAP_DEPTH)) = true;
+    om->explored(tripoint_om_omt(OMAPX - 1, OMAPY - 1, 0)) = true;
+    for (const auto x : std::views::iota(0, OMAPX)) {
+        for (const auto y : std::views::iota(0, OMAPY)) {
+            om->path(tripoint_om_omt(x, y, OVERMAP_HEIGHT)) = true;
+        }
+    }
+    om->add_extra(tripoint_om_omt(3, 4, 0), extra);
+
+    auto out = std::ostringstream{};
+    CHECK(packed_masks(out) == 0);
+    om->serialize_view(out);
+    CHECK(packed_masks(out) == 1);
+
+    const auto mixed = [](const std::map<int, int>& bytes) {
+        auto bits = std::string(4050, '\0');
+        for (const auto& [at, value] : bytes) { bits[at] = static_cast<char>(value); }
+        return '\2' + bits;
+    };
+    const auto empty = [](int levels) { return std::string(levels, '\0'); };
+    const auto visible = mixed({{1, 0x02}, {22, 0x10}}) + empty(20);
+    const auto explored = empty(10) + mixed({{4049, 0x80}}) + empty(10);
+    const auto path = empty(20) + '\1';
+    const auto masks = visible + explored + path;
+    const auto text = out.str();
+    REQUIRE(text.starts_with(masks));
+
+    const auto document = text.substr(masks.size());
+    CHECK(document.starts_with("# version "));
+    const auto members = nlohmann::json::parse(document.substr(document.find('\n')));
+    CHECK(members.size() == 2);
+    CHECK(members.at("notes").size() == OVERMAP_LAYERS);
+    CHECK(members.at("extras").at(OVERMAP_DEPTH).dump() == R"([[3,4,"mx_test_path_cost"]])");
+}
+
+/// The server makes the saved document from the masks, also when no save is open. Each mask has
+/// another square off the diagonal, so that swapped masks, rows or bits show in the document and
+/// after a reload, and the note must come through unchanged.
+TEST_CASE("packed masks are saved as the squares of the document", "[overmap][notes][save]") {
+    const auto direct = GENERATE(false, true);
+    CAPTURE(direct);
+    clear_all_state();
+    const auto dim = own_dimension("packed");
+    constexpr auto third = tripoint_abs_omt(15, 20, 0);
+    dim.buffer().set_seen(first, true);
+    dim.buffer().toggle_explored(second);
+    dim.buffer().toggle_path(third);
+    dim.buffer().add_note(first, "cache \u00e9");
+    if (direct) {
+        dim.buffer().get_om_global(first).om->save(dim.id);
+    } else {
+        dim.save(first);
+    }
+
+    auto text = std::string{};
+    REQUIRE(g->get_active_world()->read_overmap_player_visibility(
+        dim.id.str(), project_to<coords::om>(first.xy()),
+        [&](std::istream& in) { text.assign(std::istreambuf_iterator<char>(in), {}); }));
+    REQUIRE(text.starts_with("# version "));
+    const auto document = nlohmann::json::parse(text.substr(text.find('\n')));
+    const auto level = [&](const std::string& name) {
+        return document.at(name).at(OVERMAP_DEPTH).dump();
+    };
+    CHECK(level("visible") == "[[false,3610],[true,1],[false,28789]]");
+    CHECK(level("explored") == "[[false,3612],[true,1],[false,28787]]");
+    CHECK(level("path") == "[[false,3615],[true,1],[false,28784]]");
+
+    dim.reopen(first);
+    CHECK(dim.buffer().note(first) == "cache \u00e9");
+    for (const auto& at : {first, second, third}) {
+        CAPTURE(at);
+        CHECK(dim.buffer().seen(at) == (at == first));
+        CHECK(dim.buffer().is_explored(at) == (at == second));
+        CHECK(dim.buffer().is_path(at) == (at == third));
+    }
 }
 
 namespace {

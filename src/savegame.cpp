@@ -32,6 +32,7 @@
 #include "overmap/overmap_types.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
+#include "overmap/packed_masks.h"
 #include "popup.h"
 #include "regional_settings.h"
 #include "utils/string_id.h"
@@ -43,8 +44,11 @@
 #include "map/mapbuffer.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <cstring>
 #include <map>
+#include <ostream>
 #include <ranges>
 #include <sstream>
 #include <string>
@@ -918,68 +922,54 @@ void overmap::unserialize_view( std::istream &fin, const std::string &file_path 
     }
 }
 
-static void serialize_array_to_compacted_sequence( JsonOut &json,
-        const bool ( &array )[OMAPX][OMAPY] )
+namespace
 {
-    int count = 0;
-    int lastval = -1;
-    for( int j = 0; j < OMAPY; j++ ) {
-        for( const auto &array_col : array ) {
-            const int value = array_col[j];
-            if( value != lastval ) {
-                if( count ) {
-                    json.write( count );
-                    json.end_array();
-                }
-                lastval = value;
-                json.start_array();
-                json.write( static_cast<bool>( value ) );
-                count = 1;
-            } else {
-                count++;
+
+/// Write the tag 0 or 1 when every square has that value. Otherwise write 2 and one bit for each
+/// square, row by row from the northwest, with the first square in the lowest bit.
+auto write_mask( std::ostream &out, const bool ( &squares )[OMAPX][OMAPY] ) -> void
+{
+    static_assert( OMAPX * OMAPY % 8 == 0 );
+    // Almost every mask is empty, and the loop below is slow. It also handles every mismatch.
+    static constexpr bool empty[OMAPX][OMAPY] = {};
+    if( std::memcmp( squares, empty, sizeof( empty ) ) == 0 ) {
+        out.put( '\0' );
+        return;
+    }
+    auto bits = std::array < char, OMAPX * OMAPY / 8 > {};
+    auto count = 0;
+    for( auto y = 0; y < OMAPY; ++y ) {
+        for( auto x = 0; x < OMAPX; ++x ) {
+            if( squares[x][y] ) {
+                const auto at = y * OMAPX + x;
+                bits[at / 8] |= static_cast<char>( 1 << at % 8 );
+                ++count;
             }
         }
     }
-    json.write( count );
-    json.end_array();
+    if( count == 0 || count == OMAPX * OMAPY ) {
+        out.put( count == 0 ? '\0' : '\1' );
+        return;
+    }
+    out.put( '\2' );
+    out.write( bits.data(), bits.size() );
 }
 
+} // namespace
+
+/// exp-server turns the masks before the header into the members of the saved document.
 void overmap::serialize_view( std::ostream &fout ) const
 {
+    packed_masks( fout ) = 1;
+    for( const auto mask : { &map_layer::visible, &map_layer::explored, &map_layer::path } ) {
+        for( const auto &level : layer ) {
+            write_mask( fout, level.*mask );
+        }
+    }
     fout << "# version " << savegame_version << '\n';
 
     JsonOut json( fout, false );
     json.start_object();
-
-    json.member( "visible" );
-    json.start_array();
-    for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
-        json.start_array();
-        serialize_array_to_compacted_sequence( json, layer[z].visible );
-        json.end_array();
-        fout << '\n';
-    }
-    json.end_array();
-
-    json.member( "explored" );
-    json.start_array();
-    for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
-        json.start_array();
-        serialize_array_to_compacted_sequence( json, layer[z].explored );
-        json.end_array();
-        fout << '\n';
-    }
-    json.end_array();
-
-    json.member( "path" );
-    json.start_array();
-    for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
-        json.start_array();
-        serialize_array_to_compacted_sequence( json, layer[z].path );
-        json.end_array();
-        fout << '\n';
-    }
-    json.end_array();
 
     json.member( "notes" );
     json.start_array();
