@@ -126,7 +126,9 @@ static tripoint_abs_omt random_house_in_city( const city_reference &cref, overma
         project_to<coords::omt>( cref.abs_sm_pos );
     std::vector<tripoint_abs_omt> valid;
     for( const tripoint_abs_omt &p : points_in_radius( city_center_omt, cref.city->size ) ) {
-        if( omb.check_ot( "house", ot_match_type::prefix, p ) ) {
+        // The city can reach over the border, onto an overmap that failed to load.
+        if( omb.check_ot( "house", ot_match_type::prefix, p ) &&
+            !omb.get_om_global( p ).om->failed_to_load() ) {
             valid.push_back( p );
         }
     }
@@ -252,26 +254,12 @@ static std::optional<tripoint_abs_omt> find_or_create_om_terrain(
                 // terrain specified. Find a random location of that replacement type.
                 find_params.seen = std::nullopt;
                 find_params.types.front().first = *params.replaceable_overmap_terrain;
-                // An overmap that failed to load is never saved, and the mission would lose its place.
-                const auto is_unsaved = [&]( const tripoint_abs_omt & p ) {
-                    return omb.get_om_global( p ).om->failed_to_load();
-                };
-                const auto find_saved_land = [&]() {
-                    auto found = omb.find_all( origin_pos, find_params );
-                    auto at = random_entry( found, overmap::invalid_tripoint );
-                    // There can be millions, so they are looked through only if that is needed.
-                    if( !found.empty() && is_unsaved( at ) ) {
-                        std::erase_if( found, is_unsaved );
-                        at = random_entry( found, overmap::invalid_tripoint );
-                    }
-                    return at;
-                };
-                target_pos = find_saved_land();
+                target_pos = omb.find_random( origin_pos, find_params );
 
                 // We didn't find it, so allow this search to create new overmaps and try again.
                 find_params.existing_only = false;
                 if( target_pos == overmap::invalid_tripoint ) {
-                    target_pos = find_saved_land();
+                    target_pos = omb.find_random( origin_pos, find_params );
                 }
 
                 // We found a match, so set this position (which was our replacement terrain)
@@ -296,6 +284,10 @@ static std::optional<tripoint_abs_omt> find_or_create_om_terrain(
     // If we got here and this is still invalid, it means that we couldn't find it nor create it
     // on any overmap (new or existing) within the allowed search range.
     if( target_pos == overmap::invalid_tripoint ) {
+        return std::nullopt;
+    }
+    // The caller goes on by the offset, which can lead onto an overmap that failed to load.
+    if( params.offset && omb.get_om_global( target_pos + *params.offset ).om->failed_to_load() ) {
         return std::nullopt;
     }
     return target_pos;
@@ -391,20 +383,16 @@ tripoint_abs_omt mission_util::target_om_ter_random( const std::string &omter, i
     find_params.seen = must_see ? std::make_optional( true ) : std::nullopt;
 
     auto places = omb.find_all( loc, find_params );
+    const overmap *loc_om = omb.get_existing_om_global( loc ).om;
+    assert( loc_om );
+    std::erase_if( places, [&]( const tripoint_abs_omt & p ) {
+        return loc_om != omb.get_existing_om_global( p ).om;
+    } );
     if( places.empty() ) {
         return g->u.abs_omt_pos();
     }
-    const overmap *loc_om = omb.get_existing_om_global( loc ).om;
-    assert( loc_om );
 
-    std::vector<tripoint_abs_omt> places_om;
-    for( auto &i : places ) {
-        if( loc_om == omb.get_existing_om_global( i ).om ) {
-            places_om.push_back( i );
-        }
-    }
-
-    const tripoint_abs_omt place = random_entry( places_om );
+    const tripoint_abs_omt place = random_entry( places );
     if( reveal_rad >= 0 ) {
         omb.reveal( place, reveal_rad );
     }

@@ -1009,7 +1009,8 @@ auto overmapbuffer::is_findable_location(
 
 auto overmapbuffer::is_findable_location(
     const overmap_with_local_coords& om_loc, const omt_find_params& params) -> bool {
-    if (om_loc.om == nullptr) { return false; }
+    // An overmap that failed to load holds only what was read before the fault, and is never saved.
+    if (om_loc.om == nullptr || om_loc.om->failed_to_load()) { return false; }
 
     const auto is_seen = om_loc.om->seen(om_loc.local);
     if (params.seen.has_value() && params.seen.value() != is_seen) { return false; }

@@ -357,3 +357,102 @@ TEST_CASE("no mission makes its place on an unreadable overmap", "[overmap][miss
 
     CHECK(overmaps.ter(place_near(unreadable_neighbour::home)) == made);
 }
+
+/// Change the good file, and break it at its end. All of its terrain and cities are read then.
+auto break_at_end(
+    unreadable_neighbour& neighbour, const std::function<void(overmapbuffer&)>& change) -> void {
+    neighbour.repair();
+    change(unreadable_neighbour::overmaps());
+    REQUIRE(g->save(false));
+    neighbour.read_good();
+    unreadable_neighbour::write(cut(neighbour.good));
+    unreadable_neighbour::reload();
+}
+
+/// The terrain that was read before the fault looked like land for a mission. Nobody can say
+/// whether the rest of such a place is there, and no save keeps what the mission puts on it.
+TEST_CASE("no mission finds its place on a half-read overmap", "[overmap][mission][save]") {
+    clear_all_state();
+    auto neighbour = unreadable_neighbour();
+    const auto middle = tripoint_om_omt(90, 90, 0);
+    const auto west = project_combine(unreadable_neighbour::west, middle);
+    const auto home = project_combine(unreadable_neighbour::home, middle);
+    const auto wanted = oter_id("omt_ore_vein_gold_north");
+    break_at_end(neighbour, [&](overmapbuffer& overmaps) {
+        overmaps.ter_set(west, wanted);
+        overmaps.ter_set(home, wanted);
+        overmaps.get(unreadable_neighbour::west).cities.emplace_back(middle.xy(), 4);
+    });
+    auto& overmaps = unreadable_neighbour::overmaps();
+    REQUIRE(overmaps.ter(west) == wanted);
+
+    SECTION("by a search") {
+        const auto finds = [&](const tripoint_abs_omt& at) {
+            auto params = omt_find_params{};
+            params.types.emplace_back(wanted.id().str(), ot_match_type::exact);
+            params.search_range = {0, 5};
+            const auto found = overmaps.find_closest(at, params) == at;
+            for (const auto on_this_thread : {true, false}) {
+                CAPTURE(on_this_thread);
+                params.force_sync = on_this_thread;
+                CHECK(overmaps.find_all(at, params).size() == (found ? 1 : 0));
+            }
+            return found;
+        };
+        CHECK_FALSE(finds(west));
+        CHECK(finds(home));
+    }
+    // Only the other overmap has the place, and the target was at 0, 0, 0 then.
+    SECTION("at random") {
+        auto job = mission();
+        const auto target = mission_util::
+            target_om_ter_random(wanted->get_type_id().str(), -1, &job, false, 200, west);
+        CHECK(target == get_avatar().abs_omt_pos());
+        CHECK_FALSE(job.has_target());
+    }
+    SECTION("in a city") {
+        const auto city = overmaps.closest_city(project_to<coords::sm>(west));
+        CHECK(
+            (!city || project_to<coords::om>(city.abs_sm_pos.xy()) != unreadable_neighbour::west));
+    }
+}
+
+TEST_CASE("no mission goes over the border of a half-read overmap", "[overmap][mission][save]") {
+    clear_all_state();
+    auto neighbour = unreadable_neighbour();
+    const auto edge = project_combine(unreadable_neighbour::home, tripoint_om_omt(1, 90, 0));
+    const auto house = oter_id("house_01_north");
+    const auto wanted = oter_id("omt_ore_vein_gold_north");
+    REQUIRE(house.is_valid());
+    break_at_end(neighbour, [&](overmapbuffer& overmaps) {
+        for (const auto& p : points_in_radius(edge, 4)) {
+            const auto is_west = project_to<coords::om>(p.xy()) == unreadable_neighbour::west;
+            overmaps.ter_set(p, is_west ? house : oter_id("field"));
+        }
+        overmaps.ter_set(edge, wanted);
+        auto& cities = overmaps.get(unreadable_neighbour::home).cities;
+        cities.clear();
+        cities.emplace_back(point_om_omt(1, 90), 4);
+    });
+    auto& overmaps = unreadable_neighbour::overmaps();
+    REQUIRE(overmaps.ter(edge + point_rel_omt(-3, 0)) == house);
+    auto& you = get_avatar();
+    const auto restore = on_out_of_scope([&, start = you.abs_pos()] { you.setpos(start); });
+    you.setpos(project_to<coords::ms>(edge));
+
+    // The middle of the city stands for a city without a house.
+    CHECK(mission_util::random_house_in_closest_city(overmaps) == edge);
+
+    const auto target_beside = [&](const int x) {
+        auto job = mission();
+        auto params = mission_target_params{};
+        params.overmap_terrain = wanted->get_type_id().str();
+        params.offset = tripoint_rel_omt(x, 0, 0);
+        params.create_if_necessary = false;
+        params.search_range = 5;
+        params.mission_pointer = &job;
+        return mission_util::assign_mission_target(params);
+    };
+    CHECK_FALSE(target_beside(-3));
+    CHECK(target_beside(3) == edge + point_rel_omt(3, 0));
+}

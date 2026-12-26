@@ -878,6 +878,8 @@ auto overmap::populate(const dimension_id& dim_id) -> void {
         npcs.clear();
         zg.clear();
         monster_map->clear();
+        // A mission would look for a house in a city whose land may not be there.
+        cities.clear();
         // The save keeps the claims but not this land, so the world would never have them.
         get_overmapbuffer(dim_id).release_unique_specials(claimed);
         debugmsg("overmap %s failed to load: %s", loc.to_string(), err.what());
