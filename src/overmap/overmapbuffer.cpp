@@ -8,6 +8,7 @@
 #include "coordinates.h"
 #include "debug.h"
 #include "distribution_grid.h"
+#include "exploration.h"
 #include "filesystem.h"
 #include "fluid_grid.h"
 #include "game.h"
@@ -430,8 +431,7 @@ auto overmapbuffer::is_explored(const tripoint_abs_omt& p) -> bool {
 }
 
 void overmapbuffer::toggle_explored(const tripoint_abs_omt& p) {
-    const overmap_with_local_coords om_loc = get_om_global(p);
-    om_loc.om->explored(om_loc.local) = !om_loc.om->explored(om_loc.local);
+    overmap_notes::toggle_explored(get_om_global(p));
 }
 
 auto overmapbuffer::is_path(const tripoint_abs_omt& p) -> bool {

@@ -90,6 +90,8 @@ auto line_of(const json& request, const json& rest) -> std::string {
 }
 
 const auto no_notes = std::vector<json>(OVERMAP_LAYERS, json::array());
+const auto no_marks =
+    std::vector<json>(OVERMAP_LAYERS, json::array({json::array({false, OMAPX * OMAPY})}));
 
 /// A server that greets with any token and answers calculations from a script, one connection at a
 /// time. The configured server returns when it is destroyed.
@@ -165,7 +167,7 @@ private:
                 request.at("method") == "exp.calc.hello"
                     ? line_of(request, {{"result", {{"version", 1}}}})
                 : request.at("method") == "notes.read"
-                    ? line_of(request, {{"result", {{"levels", no_notes}}}})
+                    ? line_of(request, {{"result", {{"levels", no_notes}, {"explored", no_marks}}}})
                     : answer(request, tell);
             if (reply.empty()) { return; }
             tell(reply);

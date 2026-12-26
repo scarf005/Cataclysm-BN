@@ -75,7 +75,7 @@ constexpr auto in_use_code = -32002;
 auto longest_answer(const std::string& name) -> size_t {
     constexpr auto families = std::array{"records.", "scores.", "kills.", "diary."};
     const auto is_long =
-        name == "overmap.generate/1" || name == "mapgen.generate/1"
+        name == "overmap.generate/1" || name == "mapgen.generate/1" || name == "notes.read"
         || std::ranges::any_of(families, [&](const auto* const family) {
                return name.starts_with(family);
            });

@@ -695,6 +695,28 @@ TEST_CASE(
     }
 }
 
+/// Travel can drop a region before saving. Reopen it from the server, then check that the mark
+/// and note survive together and that a change to one leaves the other alone.
+TEST_CASE("exploration marks and notes survive a region reload", "[overmap][notes][save]") {
+    clear_all_state();
+    const auto dim = own_dimension("marks");
+    dim.buffer().get_om_global(first);
+    dim.save(first);
+    dim.buffer().toggle_explored(first);
+    dim.buffer().add_note(first, "scout");
+    dim.reopen(first);
+    CHECK(dim.buffer().is_explored(first));
+    CHECK_FALSE(dim.buffer().is_explored(second));
+    CHECK(dim.buffer().note(first) == "scout");
+    dim.save(first);
+    dim.buffer().add_note(first, "return");
+    dim.buffer().toggle_explored(first);
+    dim.save(first);
+    dim.reopen(first);
+    CHECK_FALSE(dim.buffer().is_explored(first));
+    CHECK(dim.buffer().note(first) == "return");
+}
+
 namespace {
 
 /// The first character of a world saw parts of an overmap whose terrain the save then lost.
@@ -703,7 +725,7 @@ struct lost_land {
         {
             const auto at = dim.buffer().get_om_global(first);
             at.om->seen(at.local) = true;
-            at.om->explored(at.local) = true;
+            dim.buffer().toggle_explored(first);
             at.om->path(at.local) = true;
             at.om->add_extra(at.local, extra);
         }

@@ -6,6 +6,7 @@
 #include "debug.h"
 #include "engine_client/calculation.h"
 #include "engine_client/game_session.h"
+#include "exploration.h"
 #include "game.h"
 #include "game/map_constants.h"
 #include "overmap.h"
@@ -16,11 +17,14 @@
 #include "world.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <expected>
 #include <memory>
 #include <mutex>
 #include <ostream>
 #include <ranges>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -66,6 +70,53 @@ auto level_of(const nlohmann::json& list) -> std::vector<om_note> {
          | std::ranges::to<std::vector>();
 }
 
+/// The compact runs follow rows, but a layer stores columns.
+auto read_explored(map_layer& layer, const nlohmann::json& runs) -> void {
+    if (!runs.is_array()) { throw std::runtime_error("invalid exploration layer"); }
+    auto next = std::uint64_t{0};
+    for (const auto& run : runs) {
+        if (!run.is_array() || run.size() != 2 || !run[0].is_boolean()
+            || !run[1].is_number_unsigned()) {
+            throw std::runtime_error("invalid exploration run");
+        }
+        const auto count = run[1].get<std::uint64_t>();
+        if (count == 0 || count > OMAPX * OMAPY - next) {
+            throw std::runtime_error("invalid exploration run length");
+        }
+        const auto end = next + count;
+        const auto value = run[0].get<bool>();
+        for (; next < end; ++next) { layer.explored[next % OMAPX][next / OMAPX] = value; }
+    }
+    if (next != OMAPX * OMAPY) { throw std::runtime_error("incomplete exploration layer"); }
+}
+
+/// The cached layer supplies map reads and searches. Only the server can authorize a change.
+auto mark(const overmap_with_local_coords& square, std::optional<bool> value)
+    -> std::expected<exploration_result, std::string> {
+    if (!square || square.om->failed_to_load() || !overmap::inbounds(square.local)) {
+        return std::unexpected(not_loaded());
+    }
+    const auto lock = std::lock_guard(copy_lock);
+    auto& cached = square.om->explored(square.local);
+    if (!value || cached == *value) { return exploration_result{.explored = cached}; }
+    const auto pos = square.om->pos();
+    const auto at = project_combine(pos, square.local);
+    const auto& dimension = square.om->get_dimension_id();
+    try {
+        const auto answer = g->get_active_world()->request(
+            "notes.explored",
+            {{"player", player()},
+             {"dimension", dimension.str()},
+             {"at", {at.x(), at.y(), at.z()}},
+             {"explored", *value}});
+        const auto accepted = answer.result.at("explored").get<bool>();
+        if (accepted != *value) { throw std::runtime_error("exploration mark was not applied"); }
+        cached = accepted;
+        changed.emplace(dimension.str(), pos);
+        return exploration_result{.explored = cached, .changed = true};
+    } catch (const std::exception& err) { return std::unexpected(err.what()); }
+}
+
 auto tell(const world& in, const nlohmann::json& who) -> void {
     {
         // Before the request: it can show a popup, whose input boundary comes here again.
@@ -103,11 +154,32 @@ auto read(const copy& notes) -> void {
         "notes.read",
         {{"player", player()},
          {"dimension", notes.dimension.str()},
-         {"overmap", {notes.pos.x(), notes.pos.y()}}});
+         {"overmap", {notes.pos.x(), notes.pos.y()}},
+         {"exploration", true}});
     const auto& levels = answer.result.at("levels");
+    const auto& explored = answer.result.at("explored");
+    if (!explored.is_array() || explored.size() != notes.layers.size()) {
+        throw std::runtime_error("invalid exploration layers");
+    }
     for (auto i = size_t{0}; i < notes.layers.size(); ++i) {
         notes.layers[i].notes = level_of(levels.at(i));
+        read_explored(notes.layers[i], explored.at(i));
     }
+}
+
+auto toggle_explored(const overmap_with_local_coords& square) -> void {
+    const auto result = mark(square, !square.om->is_explored(square.local));
+    if (!result) {
+        calculation::tell_player(
+            string_format(_("The exploration mark was not changed: %s"), result.error()));
+    }
+}
+
+auto explore(const exploration_request& request) -> std::expected<exploration_result, std::string> {
+    if (!request.dimension.empty() && request.dimension != g->get_current_dimension_id().str()) {
+        return std::unexpected(_("That square is in another dimension."));
+    }
+    return mark(ACTIVE_OVERMAP_BUFFER.get_existing_om_global(request.at), request.value);
 }
 
 auto change(const copy& notes, const change_request& wanted) -> void {

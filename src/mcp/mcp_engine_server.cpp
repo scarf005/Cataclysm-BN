@@ -20,12 +20,14 @@
 #include "map/map.h"
 #include "npc.h"
 #include "npctalk.h"
+#include "overmap/exploration.h"
 #include "overmap/overmap_notes.h"
 #include "overmap/overmap_ui.h"
 #include "replay/replay.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <limits>
@@ -52,11 +54,6 @@ constexpr auto engine_resources = R"json(,
 
 using outcome = std::expected<tool_result, engine_client::error>;
 
-struct note_request {
-    std::string epoch;
-    overmap_notes::client_change wanted;
-};
-
 /// Whether `value` is an object with no other members than `known`.
 auto only_members(const nlohmann::json& value, const std::initializer_list<std::string_view> known)
     -> bool {
@@ -74,8 +71,12 @@ struct int_range {
 
 auto integer_in(const nlohmann::json& object, const char* name, const int_range range) -> bool {
     const auto member = object.find(name);
-    return member != object.end() && member->is_number_integer()
-        && member->get<std::int64_t>() >= range.low && member->get<std::int64_t>() <= range.high;
+    if (member == object.end() || !member->is_number_integer()) { return false; }
+    if (member->is_number_unsigned() && !std::in_range<int>(member->get<std::uint64_t>())) {
+        return false;
+    }
+    const auto value = member->get<std::int64_t>();
+    return value >= range.low && value <= range.high;
 }
 
 /// The `change` of a note request, in one of the three forms of `notes.change`.
@@ -91,30 +92,19 @@ auto is_note_change(const nlohmann::json& change) -> bool {
         && integer_in(*danger, "radius", {.low = 0, .high = std::numeric_limits<int>::max()});
 }
 
-/// The frame of `exp.overmap.note`. The server checks `was` against its notes and the limits of the
-/// radius; the game needs only the change.
-auto decode_note_request(const std::string_view params) -> std::optional<note_request> {
-    const auto frame = nlohmann::json::parse(params, nullptr, false);
-    if (!only_members(frame, {"epoch", "at", "change", "was"}) || !frame.contains("epoch")
-        || !frame.at("epoch").is_string() || !frame.contains("at") || !frame.contains("change")
-        || (frame.contains("was") && !frame.at("was").is_string())) {
+/// Both map edits address an absolute overmap square in the current session.
+auto overmap_square(const nlohmann::json& frame) -> std::optional<tripoint_abs_omt> {
+    if (!frame.contains("epoch") || !frame.at("epoch").is_string() || !frame.contains("at")) {
         return std::nullopt;
     }
     constexpr auto across = int_range{.low = -(1 << 24), .high = 1 << 24};
     const auto& at = frame.at("at");
     if (!only_members(at, {"dim", "x", "y", "z"}) || !at.contains("dim")
         || !at.at("dim").is_string() || !integer_in(at, "x", across) || !integer_in(at, "y", across)
-        || !integer_in(at, "z", {.low = -OVERMAP_DEPTH, .high = OVERMAP_HEIGHT})
-        || !is_note_change(frame.at("change"))) {
+        || !integer_in(at, "z", {.low = -OVERMAP_DEPTH, .high = OVERMAP_HEIGHT})) {
         return std::nullopt;
     }
-    return note_request{
-        .epoch = frame.at("epoch").get<std::string>(),
-        .wanted =
-            {.dimension = at.at("dim").get<std::string>(),
-             .at = tripoint_abs_omt(
-                 at.at("x").get<int>(), at.at("y").get<int>(), at.at("z").get<int>()),
-             .change = frame.at("change")}};
+    return tripoint_abs_omt(at.at("x").get<int>(), at.at("y").get<int>(), at.at("z").get<int>());
 }
 
 /// What a tool shows: `value`, or the text of the error that kept the engine from reading it.
@@ -611,10 +601,11 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
     const auto order = request.method == "exp.squad.order";
     const auto step = request.method == "exp.squad.step";
     const auto note = request.method == "exp.overmap.note";
+    const auto explored = request.method == "exp.overmap.explored";
     const auto autosave = request.method == "exp.options.autosave";
     const auto profile = request.method == "exp.options.profile";
-    if (!request.method.starts_with("bn.") && !status && !order && !step && !note && !autosave
-        && !profile) {
+    if (!request.method.starts_with("bn.") && !status && !order && !step && !note && !explored
+        && !autosave && !profile) {
         return server::call_method(request);
     }
     const auto fail = [&](const error reason) {
@@ -923,20 +914,50 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         if (wire.size() > maximum_inline_bytes) { return fail(error::resource_limit); }
         return rpc::make_result(request, wire);
     }
-    if (note) {
-        const auto decoded = decode_note_request(params);
-        if (!decoded) { return invalid(); }
+    if (note || explored) {
+        const auto frame = nlohmann::json::parse(params, nullptr, false);
+        const auto at = overmap_square(frame);
+        if (!at) { return invalid(); }
+        if (note) {
+            // The server checks `was` against its notes and checks the limits of the radius.
+            if (!only_members(frame, {"epoch", "at", "change", "was"}) || !frame.contains("change")
+                || !is_note_change(frame.at("change"))
+                || (frame.contains("was") && !frame.at("was").is_string())) {
+                return invalid();
+            }
+        } else if (!only_members(frame, {"epoch", "at", "explored"})
+                   || (frame.contains("explored") && !frame.at("explored").is_boolean())) {
+            return invalid();
+        }
         const auto current = session_.current();
         if (!current) { return fail(current.error()); }
-        if (decoded->epoch != current->at.epoch) { return fail(error::stale_epoch); }
+        if (frame.at("epoch").get_ref<const std::string&>() != current->at.epoch) {
+            return fail(error::stale_epoch);
+        }
         if (!current->value.interaction.ready.game_ready) { return fail(error::not_ready); }
-        if (const auto reason = overmap_notes::apply(decoded->wanted)) { return refused(*reason); }
-        // The notes are part of what the client reads, the open overmap screen among it.
+        const auto& position = frame.at("at");
+        const auto dimension = position.at("dim").get<std::string>();
+        auto wire = std::string{"{}"};
+        if (note) {
+            if (const auto reason = overmap_notes::apply(
+                    {.dimension = dimension, .at = *at, .change = frame.at("change")})) {
+                return refused(*reason);
+            }
+        } else {
+            auto value = std::optional<bool>{};
+            if (frame.contains("explored")) { value = frame.at("explored").get<bool>(); }
+            const auto result = overmap_notes::explore(
+                {.dimension = dimension, .at = *at, .value = value});
+            if (!result) { return refused(result.error()); }
+            wire = nlohmann::json{{"at", position}, {"explored", result->explored}}.dump();
+            if (!result->changed) { return rpc::make_result(request, wire); }
+        }
+        // Refresh the open overmap screen too, without opening or closing any screen.
         if (const auto published = session_.publish_boundary(!polling_); !published) {
             return fail(published.error());
         }
         queue_push();
-        return rpc::make_result(request, "{}");
+        return rpc::make_result(request, wire);
     }
     if (request.method == "bn.panel.view" || request.method == "bn.panel.act") {
         const auto decoded = decode_panel_request(params);
